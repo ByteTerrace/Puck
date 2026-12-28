@@ -113,7 +113,8 @@ const cell_bytes: u32 = 64
 /// passes make of them, as in a linked program. [upper] has them made for ISA 2, whose loops take other lanes, which
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
-/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [least] takes the processor
+/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [reads] makes them as ARM64
+/// code for a host that runs that itself ([ReaderHosting]). [least] takes the processor
 /// for one of ISA 1 without SHA instructions in choosing which blocks run as machine code ([Shell.Shell]).
 export struct Tries {
   passes: bool = false
@@ -121,6 +122,7 @@ export struct Tries {
   web: bool = false
   scribbles: bool = false
   arm64: [u8] = ""
+  reads: bool = false
   least: bool = false
   /// How hard the run looks. Who makes the program hands it to that ([Sourcing.Program.effort]), where [check_tried]
   /// reads the limits of a block.
@@ -168,6 +170,31 @@ example {
     &m.room,
     Untried(blocks = 4, needs = Needs(sha = true)),
   ) == "4 blocks were not tried as machine code, for want of SHA instructions, which this processor lacks"
+}
+
+/// What says that the ARM64 reader did not finish blocks. [Eaching] looks for it in what each of its programs says.
+export const unread_here: [u8] = " not run to an end as ARM64 code"
+
+/// Says in [room] that the ARM64 reader did not finish [count] blocks ([Told.unread]), or nothing for none.
+export positional fn unread_words(room: &Supplies.Supply, count: u32) -> [u8] {
+  if count == 0 { return "" }
+  return room.joined([
+    room.decimal(count),
+    if count == 1 then " block was" else " blocks were",
+    unread_here,
+    ", which takes `puckc` longer than they may take"
+  ])
+}
+
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 12]))
+  m.room.open(&m.arena.source)
+  unread_words(&m.room, 0) == ""
+  unread_words(
+    &m.room,
+    1,
+  ) == "1 block was not run to an end as ARM64 code, which takes `puckc` longer than they may take"
 }
 
 /// Says in [room] how many blocks [unended] counts, which nothing tried to their end, and for want of what, or nothing
@@ -253,6 +280,7 @@ export struct Told {
   hidden: u32 = 0          /// How many of the blocks take secrets,
   twice: u32 = 0           /// how many of these ran twice as machine code, with other secrets the second time,
   twice_cut: u32 = 0       /// and of how many of them a run had more instructions than are written down.
+  unread: u32 = 0          /// Those that the ARM64 reader did not run to their end in the time that they may take.
 }
 
 /// What says that blocks which take secrets did not run twice. [Eaching] looks for it too.
@@ -356,7 +384,7 @@ export positional fn check_tried(
   tries: Tries,
 ) -> bool {
   let order = Making.Order(
-    target = if tries.upper then .x64_wide else .x64,
+    target = if tries.reads then .arm64 else if tries.upper then .x64_wide else .x64,
     windows = host.windows,
     examples = true,
     keeps_on = true,
@@ -1346,7 +1374,7 @@ positional fn run_coded(
     // The processor would stop at an instruction that it lacks, so such a block stays with the interpreter. The
     // WebAssembly of a block works these out without them.
     let lacked = lacking(meets[k] else Needs(), has, tries.least)
-    if not tries.web and (lacked.sha or lacked.aes) {
+    if not tries.web and not tries.reads and (lacked.sha or lacked.aes) {
       // One that the interpreter gave up on has then not been tried to its end by anything.
       let gave_up = left[k] else false
       if gave_up { count_in(&told.unended, lacked) } else { count_in(&told.untried, lacked) }
@@ -1388,7 +1416,8 @@ positional fn run_coded(
     stacks[k] = entry.stack else { break }
     places[k] = if tries.web then place - 1 else sat(place - u64(cell_bytes)) else { break }
     let inputs = views.inputs[k] else Trying.Coverage()
-    let every = not tries.web and Trying.is_quick(inputs, steps[k] else 0)
+    // The reader takes some hundred times as long as the processor, so it tries no whole table.
+    let every = not tries.web and not tries.reads and Trying.is_quick(inputs, steps[k] else 0)
     if let one = &results[k] {
       one.is_run = true
       one.every = every
@@ -1486,6 +1515,11 @@ positional fn run_coded(
         if one.views != null { by.release(at = one.views, bytes = reserved) }
         break
       }
+      // A host that holds code to what it was given has to be told of these.
+      for n in 0..shared.places {
+        let at = one.views + (page + u64(n) * sat(shared.place_bytes + page))
+        Hosting.lend(host, k, wrap(n + 1), at, shared.place_bytes)
+      }
     }
     room.push(&cores, u64(address(one)))
     laid = (laid + 1)
@@ -1497,7 +1531,9 @@ positional fn run_coded(
   if shared.is_short != 0 or (laid == many and shared.next < count) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
   } else if laid == many {
-    let where_: [u8] = if tries.web then " as WebAssembly" else " in native code"
+    let where_: [u8] = if tries.web then " as WebAssembly"
+        else if tries.reads then " as ARM64 code in the reader"
+        else " in native code"
     for k in 0..count {
       let got = results[k] else { break }
       let one = all[k] else { break }
@@ -1527,6 +1563,11 @@ positional fn run_coded(
         // One that the interpreter gave up has its whole table tried here alone.
         let is_table = (left[k] else false) and (views.inputs[k] else Trying.Coverage()).is_all
         if got.is_run and (got.every or is_table) { count_every(&told, one.version.home) }
+        continue
+      }
+      // The reader takes some hundred times as long, so a block that it does not finish says nothing of the block.
+      if tries.reads and (got.way == .endless or got.way == .overdue) {
+        told.unread = sat(told.unread + 1)
         continue
       }
       told.failed = sat(told.failed + 1)

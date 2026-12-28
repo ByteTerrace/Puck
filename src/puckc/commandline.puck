@@ -383,8 +383,12 @@ export const opt_arm64: CommandLines.Option = CommandLines.Option(
   name = "--arm64",
   value = "<program>",
   kind = .text,
-  says = "Run the tests as an ARM64 program of Linux too, with this program in front, such as an emulator. Its arguments can stand behind it in the same word.",
+  optional = true,
+  operand_ending = ".puck",
+  says = "Run the tests as ARM64 code too. Without a program, `puckc` runs that code itself: then write this behind the paths or before another option. With one, an ARM64 program of Linux is run with that program in front, such as an emulator. Its arguments can stand behind it in the same word.",
 )
+// `ask` takes the same word, and no program behind it.
+const arm64_code: CommandLines.Option = CommandLines.Option(name = opt_arm64.name, says = "Show the ARM64 code of Linux.")
 export const opt_update_cases: CommandLines.Option = CommandLines.Option(
   name = "--update-cases",
   says = "Rewrite expected diagnostics in each source file.",
@@ -878,8 +882,12 @@ export positional fn with_command(
       summary = "Show a declaration, its uses or its machine code.",
       details = "Ask about Module.function or an enum variant. Request code to select an instruction set. Defaults to baseline.",
       least = 1,
-      options = [opt_root, opt_and, opt_source, opt_code, opt_steps, opt_isa],
-      rules = [wants(opt_isa, opt_code)],
+      options = [opt_root, opt_and, opt_source, opt_code, opt_steps, opt_isa, arm64_code],
+      rules = [
+        wants(opt_isa, opt_code),
+        wants(arm64_code, opt_code),
+        CommandLines.Rule(option = arm64_code.name, other = opt_isa.name, relation = .excludes)
+      ],
     ))
     return does(command = command, shared = shared)
   }
@@ -1322,6 +1330,10 @@ example {
   accepts("profile", ["a", "--", "--not-ours"])
   accepts("why", ["a", "A.x", "--tick", "2", "--compare-path", "abc"])
   accepts("check", ["a", "--platform", "web", "--passes"])
+  accepts("check", ["a.puck", "--arm64"]) and accepts("check", ["--arm64", "a.puck"])
+  accepts("check", ["--arm64", "qemu-aarch64", "a.puck"]) and not accepts("check", ["--arm64", "qemu-aarch64"])
+  accepts("ask", ["A.x", "--code", "--arm64"])
+  not accepts("ask", ["A.x", "--arm64"]) and not accepts("ask", ["A.x", "--code", "--arm64", "--isa", "upper"])
   accepts("explain", ["T011.stack"])
   accepts("format", ["a", "--check"])
   accepts("build", ["a"])
@@ -1388,6 +1400,12 @@ positional fn tries(command: CommandLines.Command, shared: [CommandLines.Option]
   let alone = read(command, shared, all[0..1 + takes], &parsed)
   if alone.fault == .unknown_option or alone.fault == .missing_value or alone.fault == .not_a_number { return false }
   if alone.fault == .outside_range or alone.fault == .not_a_choice or alone.fault == .not_hex { return false }
+  // One whose value can be left out reads without it too, and only once.
+  if o.optional {
+    let once = read(command, shared, [o.name], &parsed).fault
+    let twice = read(command, shared, [o.name, o.name], &parsed).fault
+    return once != .missing_value and twice == .duplicate_option
+  }
   if takes == 1 and read(command, shared, [o.name], &parsed).fault != .missing_value { return false }
   if o.multiple { return true }
   if takes == 0 { return read(command, shared, [o.name, o.name], &parsed).fault != .sound }

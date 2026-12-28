@@ -1,36 +1,61 @@
 /// Reads the code of ARM64 back and runs it, one instruction after the other, by the table that wrote it
-/// ([Arm64Instructions]): `puckc check --arm64` tries every block so on the machine that builds, where no processor
-/// runs the code itself (`spec/arm64.md` §6).
+/// ([Arm64Instructions]): `puckc check --arm64` runs every block so on the machine that builds, where no processor runs
+/// the code itself (`spec/arm64.md` §6).
 ///
 /// What an instruction does is said here once more, from the manual and not from who chose it. So a wrong bit in the
 /// table shows as a wrong result. A wrong belief about an instruction that both share does not: that is what the trials
 /// on an emulator and on the device are for.
 ///
-/// It runs one thread. A pair of exclusive instructions always stores, and an atomic instruction is a plain one.
+/// It runs one thread. A pair of exclusive instructions always stores, and an atomic instruction is a plain one. So it
+/// finds what the instructions compute, and a load or a store outside of what the code was given, but no race, no
+/// barrier or order that is missing, no fault in the loop behind a store that fails, and no address that has to be
+/// aligned and is not.
+///
+/// Each load and store is held against what the call may use ([Call]). What it may not use, and what the reader does
+/// not know, ends the call: [Call.cause] says why, and [explain] which instruction, where and at what address.
 raw module Arm64Reader
 import Arm64Instructions
 import Texts
 
-/// How a call ended, by the numbers of `Faults.Cause`.
+/// How a call ended. Up to [instruction] the numbers are those of `Faults.Cause`.
 export const returned: u32 = 0
-export const program: u32 = 1    /// `udf #1`: a fault of the program, whose text [Call.message] is.
-export const division: u32 = 3   /// `udf #2`: a fault of division.
-export const lacking: u32 = 6    /// `udf #3`: code that is not written yet. [Call.message] is the word behind it.
-export const stack: u32 = 7      /// The stack pointer went below [Call.low].
-export const instruction: u32 = 4  /// An instruction that this reader does not know, or a jump out of the code.
+export const program: u32 = 1      /// `udf #1`: a fault of the program, whose text [Call.message] is.
+export const memory: u32 = 2       /// A load or a store of [Call.address] that the call may not make.
+export const division: u32 = 3     /// `udf #2`: a fault of division.
+export const instruction: u32 = 4  /// An instruction that this reader does not know.
+export const astray: u32 = 5       /// It went on to [Call.address], where no code is.
+export const overflow: u32 = 7     /// The stack pointer went below [Call.low].
+export const unreturned: u32 = 8      /// It ran [Call.most] instructions and had not returned.
 
-/// A call of code that was read: what to run, and how it ended.
+/// Bytes that a call may read beside its code and its stack, and write too if [writes].
+export struct Stretch {
+  at: u64
+  bytes: u64
+  writes: bool
+}
+
+/// The most stretches that a call can be given.
+export const most_stretches: u32 = 128
+
+/// A call of code that was read: what to run, what it may use, and how it ended. It may read its code, and read and
+/// write its stack and the stretches that are given.
 export struct Call {
   target: u64          /// The address of the function. It takes [context], and gives a `u32`.
   context: u64
   text: u64            /// Where the code that it may run begins,
   rows: ptr            /// and for each of its instructions the row of the table and 1, 16 bits each ([read]).
   count: u64           /// How many instructions that are.
-  stack: u64           /// The end of the stack that it has for itself, a multiple of 16,
-  low: u64             /// and the least that its stack pointer may be.
+  top: u64             /// The end of the stack that it has for itself, a multiple of 16,
+  low: u64             /// and its beginning, which the stack pointer may not go below.
+  given: ptr           /// The [Stretch]es that it may use beside,
+  given_count: u32     /// and how many they are.
+  most: u64            /// The most instructions that it runs.
   cause: u32
   message: u64
-  at: u64              /// The instruction that ended it, for a fault.
+  at: u64              /// The instruction that ended it, for a fault,
+  address: u64         /// the address that it could not use or go to,
+  touched: u32         /// how many bytes it asked for there,
+  writes: bool         /// and whether to write them.
 }
 
 /// Finds the row of each instruction of [text] for [Call.rows].
@@ -645,18 +670,35 @@ const sxtx: u32 = 7
 // The numbers of `udf` that the encoder writes, one for each way in which a program ends there.
 const udf_program: u32 = 1
 const udf_division: u32 = 2
-const udf_lacking: u32 = 3
+
+// The registers that count, by the numbers that `mrs` names them with: `CNTVCT_EL0`, and from the first of these to
+// the last `PMEVCNTR<n>_EL0` (Arm ARM D12.2, D24.5.8). Each reads as the instructions that have run, which is the same
+// on every machine.
+const time_counter: u32 = 0x5F02
+const first_event_counter: u32 = 0x5F40
+const last_event_counter: u32 = 0x5F5F
+
+// What `x30` holds as a call begins: it has returned once it goes on there. No code lies there, and it is not 0, where
+// a call of a function that nothing bound goes.
+const home: u64 = greatest(u64) - 3
+
+// An access so far below the stack is one of a stack that is used up, and not a wild one: the probes of a frame go
+// down page by page.
+const overflow_reach: u64 = 65536
+
+// So many bytes the text of a fault has at most.
+const most_text: u32 = 200
 
 // The registers, the flags and the place in the code.
 struct State {
   x: [u64; 32]         // `x[31]` is the stack pointer.
   q: [u64; 64]         // The low half of each vector register, and its high half behind it.
-  fpcr: u64
   n: bool
   z: bool
   c: bool
   v: bool
   pc: u64
+  done: u64            // How many instructions have run.
 }
 
 const all: u64 = greatest(u64)
@@ -739,14 +781,62 @@ positional fn extended(value: u64, option: u32) -> u64 {
   return low | (all << bits)
 }
 
-positional fn peek(at: u64, bytes: u32) -> u64 {
+// Whether the [bytes] at [at] lie in the [count] bytes at [from].
+positional fn within(at: u64, bytes: u32, from: u64, count: u64) -> bool {
+  return at >= from and count >= u64(bytes) and wrap(at - from) <= wrap(count - u64(bytes))
+}
+
+example {
+  within(16, 4, 16, 4) and within(19, 1, 16, 4)
+  not within(17, 4, 16, 4)
+  not within(15, 1, 16, 4)
+  not within(16, 8, 16, 4)
+  not within(greatest(u64), 4, 16, 4)
+}
+
+// Whether [c] may read the [bytes] at [at], or write them if [writes].
+positional fn may(c: &Call, at: u64, bytes: u32, writes: bool) -> bool {
+  if within(at, bytes, c.text, wrap(4 * c.count)) { return not writes }
+  if within(at, bytes, c.low, wrap(c.top - c.low)) { return true }
+  let given = view_from_pointer([Stretch], c.given, min(c.given_count, most_stretches))
+  return any(for one in given { within(at, bytes, one.at, one.bytes) and (one.writes or not writes) })
+}
+
+// Notes that [c] may not use the [bytes] at [at]. The first such access is the one that is told.
+positional fn deny(c: &Call, at: u64, bytes: u32, writes: bool) {
+  if c.cause != returned { return }
+  c.cause = if at < c.low and wrap(c.low - at) <= overflow_reach then overflow else memory
+  c.address = at
+  c.touched = bytes
+  c.writes = writes
+}
+
+// Reads [bytes] at [at] for the code, or notes that it may not and gives 0.
+positional fn peek(c: &Call, at: u64, bytes: u32) -> u64 {
+  if not c.may(at, bytes, false) {
+    c.deny(at, bytes, false)
+    return 0
+  }
+  return fetch(at, bytes)
+}
+
+// Writes the low [bytes] of [value] at [at] for the code, or notes that it may not.
+positional fn poke(c: &Call, at: u64, bytes: u32, value: u64) {
+  if not c.may(at, bytes, true) {
+    c.deny(at, bytes, true)
+    return
+  }
+  put_at(at, bytes, value)
+}
+
+positional fn fetch(at: u64, bytes: u32) -> u64 {
   return if bytes == 1 then load(u8, view_from_pointer([u8], ptr(at), 1))
       else if bytes == 2 then load(u16, view_from_pointer([u8], ptr(at), 2))
       else if bytes == 4 then load(u32, view_from_pointer([u8], ptr(at), 4))
       else load(u64, view_from_pointer([u8], ptr(at), 8))
 }
 
-positional fn poke(at: u64, bytes: u32, value: u64) {
+positional fn put_at(at: u64, bytes: u32, value: u64) {
   if bytes == 1 {
     store(u8, view_from_pointer(&[u8], ptr(at), 1), wrap(u8(value & 0xFF)))
   } else if bytes == 2 {
@@ -929,8 +1019,129 @@ positional fn far(row: u16, word: u32) -> u64 {
   return wrap(u64(Arm64Instructions.signed_field(row, word, 'i')))
 }
 
+// ---- Floating point of 64 bits. Only a root takes it (`Arm64Emitter`), of numbers that are not below zero, and Puck
+// has no `float64`, so these work it out in whole numbers (IEEE 754, to the nearest, an even one from the middle). Of
+// any other operand the reader knows nothing.
+
+const wide_fraction: u32 = 52
+const wide_hidden: u64 = 1 << 52
+const wide_ends: u64 = 2047
+// What is taken from an exponent as it is written for the power of 2 that goes with all 53 bits as a whole number.
+const wide_bias: i64 = 1075
+
+// Whether [a] is zero, or a number above it with all bits of its fraction: the sign bit of one below puts it past the
+// exponents.
+positional fn is_plain(a: u64) -> bool {
+  let exponent = a >> wide_fraction
+  return a == 0 or (exponent >= 1 and exponent < wide_ends)
+}
+
+// The 53 bits of [a] as a whole number, and the power of 2 that goes with them.
+positional fn significand(a: u64) -> u64 { return if a == 0 then 0 else (a & (wide_hidden - 1)) | wide_hidden }
+positional fn scale_of(a: u64) -> i64 { return wrap(i64(a >> wide_fraction) - wide_bias) }
+
+// The `float64` nearest to [m] times 2 to the [scale], and to a little more than that if [more], or `none` where that
+// has no such number with all its bits.
+positional fn rounded_wide(m: u128, scale: i64, more: bool) -> u64? {
+  if m == 0 { return 0 }
+  let high: u64 = wrap(u64(m >> 64))
+  let top: u32 = if high != 0 then wrap(127 - lzcnt(high)) else wrap(63 - lzcnt(wrap(u64(m))))
+  var kept: u64 = 0
+  var up: i64 = 0
+  if top > wide_fraction {
+    let shift: u32 = wrap(top - wide_fraction) & 127
+    kept = wrap(u64(m >> shift))
+    let half: u128 = 1u128 << (wrap(shift - 1) & 127)
+    let rest: u128 = m & wrap((1u128 << shift) - 1)
+    if rest > half or (rest == half and (more or kept & 1 == 1)) { kept = wrap(kept + 1) }
+    up = i64(shift)
+  } else {
+    let shift: u32 = wrap(wide_fraction - top) & 63
+    kept = wrap(u64(m)) << shift
+    up = wrap(0 - i64(shift))
+  }
+  if kept == wide_hidden << 1 {
+    kept = wide_hidden
+    up = wrap(up + 1)
+  }
+  let exponent: i64 = wrap(scale + up + wide_bias)
+  if exponent < 1 or exponent >= i64(wide_ends) { return none }
+  return (wrap(u64(exponent)) << wide_fraction) | (kept & (wide_hidden - 1))
+}
+
+positional fn wide_product(a: u64, b: u64) -> u64? {
+  return rounded_wide(wrap(u128(significand(a)) * u128(significand(b))), wrap(scale_of(a) + scale_of(b)), false)
+}
+
+positional fn wide_sum(a: u64, b: u64) -> u64? {
+  if a == 0 { return b }
+  if b == 0 { return a }
+  // Of two numbers that are not below zero the greater bits are the greater number.
+  let large = max(a, b)
+  let small = min(a, b)
+  let apart: u64 = wrap((large >> wide_fraction) - (small >> wide_fraction))
+  let x: u128 = u128(significand(large)) << 64
+  let y: u128 = u128(significand(small)) << 64
+  let by: u32 = wrap(u32(min(apart, 127)))
+  let moved: u128 = y >> (by & 127)
+  return rounded_wide(wrap(x + moved), wrap(scale_of(large) - 64), (moved << (by & 127)) != y)
+}
+
+positional fn wide_root(a: u64) -> u64? {
+  if a == 0 { return 0 }
+  let scale = scale_of(a)
+  // The root of m times 2^s is that of m times 2^k, times 2^((s - k) / 2). With k 54 or 55, whichever leaves s - k
+  // even, it has 54 bits: those of the result and one to round by.
+  let k: u32 = if wrap(u64(scale)) & 1 == 0 then 54 else 55
+  let of: u128 = u128(significand(a)) << k
+  var root: u64 = 0
+  for n in 0..54u32 {
+    let next: u64 = root | (1u64 << (wrap(53 - n) & 63))
+    if wrap(u128(next) * u128(next)) <= of { root = next }
+  }
+  return rounded_wide(u128(root), wrap(scale - i64(k)) / 2, wrap(u128(root) * u128(root)) != of)
+}
+
+// [a] as a whole number with a sign, of 64 bits if [wide] and else of 32: the nearest if [nearest] and else the one
+// toward zero, and the most that fits for one above that.
+positional fn wide_whole(a: u64, wide: bool, nearest: bool) -> u64 {
+  let most: u64 = if wide then 0x7FFFFFFFFFFFFFFF else 0x7FFFFFFF
+  if a == 0 { return 0 }
+  let m = significand(a)
+  let scale = scale_of(a)
+  if scale >= 0 {
+    // From 2^11 on the number is 2^63 or more.
+    return if scale >= 11 then most else min(m << (wrap(u32(wrap(u64(scale)))) & 63), most)
+  }
+  let down: u64 = wrap(u64(wrap(0 - scale)))
+  // From 54 on the number is below one half.
+  if down >= 54 { return 0 }
+  let by: u32 = wrap(u32(down)) & 63
+  let kept = m >> by
+  let rest = m & wrap((1u64 << by) - 1)
+  let half: u64 = (1u64 << by) >> 1
+  let one = nearest and (rest > half or (rest == half and kept & 1 == 1))
+  return min(if one then wrap(kept + 1) else kept, most)
+}
+
+example {
+  // 2 is 0x4000000000000000, its root 0x3FF6A09E667F3BCD, and 2^64 is 0x43F0000000000000.
+  (rounded_wide(2, 0, false) else 0) == 0x4000000000000000
+  (wide_root(0x4000000000000000) else 0) == 0x3FF6A09E667F3BCD
+  (wide_product(0x4000000000000000, 0x4000000000000000) else 0) == 0x4010000000000000
+  (wide_sum(0x43F0000000000000, 0x3FF0000000000000) else 0) == 0x43F0000000000000
+  (wide_sum(0x3FF0000000000000, 0x3FF0000000000000) else 0) == 0x4000000000000000
+  // 2^64 - 1 rounds up to 2^64.
+  (rounded_wide(0xFFFFFFFFFFFFFFFF, 0, false) else 0) == 0x43F0000000000000
+  // 2.5 and 3.5 go to the even one, and toward zero without that.
+  wide_whole(0x4004000000000000, true, true) == 2 and wide_whole(0x400C000000000000, true, true) == 4
+  wide_whole(0x400C000000000000, true, false) == 3
+  wide_whole(0x43F0000000000000, false, false) == 0x7FFFFFFF
+  not is_plain(0xBFF0000000000000)
+}
+
 // Does the instruction [word] of the [row], which lies at [State.pc]. Returns how it ended the call, or [returned]
-// where the next one follows.
+// where the next one follows. A load or a store that the call may not make is noted in [c].
 positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
   let does = classes[row] else .unknown
   let name = named[row] else 0
@@ -1159,26 +1370,26 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       if name == n_blr { s.x[Arm64Instructions.link_register] = next }
     }
     stop {
-      c.at = s.pc
       if name == n_udf and field(row, word, 'i') == udf_division { return division }
-      if name == n_udf and field(row, word, 'i') == udf_lacking {
-        c.message = load(u32, view_from_pointer([u8], ptr(next), 4))
-        return lacking
-      }
       if name != n_udf or field(row, word, 'i') != udf_program { return instruction }
       // Behind it stands how far the text lies from those four bytes, or zero where `x16` has its address.
-      let by: i64 = load(i32, view_from_pointer([u8], ptr(next), 4))
-      c.message = if by == 0 then s.x[16] else wrap(next + wrap(u64(by)))
+      let by: u64 = c.peek(next, 4)
+      c.message = if by == 0 then s.x[16] else wrap(next + spread(by, 4))
       return program
     }
     nothing { }
     system {
-      // `FPCR` (Arm ARM D23.2.57) reads as it was written, and every other register as zero.
-      let is_control = field(row, word, 'i') == Arm64Instructions.fpcr_bits
-      if name == n_mrs {
-        s.put(d, if is_control then s.fpcr else 0, true)
+      // Floating point here is as `FPCR` 0 has it (Arm ARM D23.2.57), so no other value can be written to it.
+      let which = field(row, word, 'i')
+      let is_control = which == Arm64Instructions.fpcr_bits
+      if name == n_msr {
+        if not is_control or s.get(d) != 0 { return instruction }
       } else if is_control {
-        s.fpcr = s.get(d)
+        s.put(d, 0, true)
+      } else if which == time_counter or (which >= first_event_counter and which <= last_event_counter) {
+        s.put(d, s.done, true)
+      } else {
+        return instruction
       }
     }
     float_move {
@@ -1195,7 +1406,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
         by = u64(field(row, word, 'i')) * a.scale
       }
       let at: u64 = if a.after then base else wrap(base + by)
-      s.move_vector(a.loads, d, at, bytes)
+      s.move_vector(&c, a.loads, d, at, bytes)
       if a.before or a.after { s.put_sp(n, wrap(base + by), true) }
     }
     float_pair {
@@ -1204,8 +1415,8 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       let base = s.get_sp(n)
       let by: u64 = wrap(far(row, word) * a.scale)
       let at: u64 = if a.after then base else wrap(base + by)
-      s.move_vector(a.loads, d, at, bytes)
-      s.move_vector(a.loads, field(row, word, 'a'), wrap(at + bytes), bytes)
+      s.move_vector(&c, a.loads, d, at, bytes)
+      s.move_vector(&c, a.loads, field(row, word, 'a'), wrap(at + bytes), bytes)
       if a.before or a.after { s.put_sp(n, wrap(base + by), true) }
     }
     float_raw {
@@ -1220,12 +1431,27 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       s.set_vector(d, s.q[2 * (n & 31)] & low_word, 0)
     }
     two_floats {
-      if field(row, word, 'z') != 0 { return instruction }
-      s.set_vector(d, float_two(name, s.float(n), s.float(m)), 0)
+      let size = field(row, word, 'z')
+      if size == 0 {
+        s.set_vector(d, float_two(name, s.float(n), s.float(m)), 0)
+      } else {
+        let a = s.q[2 * (n & 31)]
+        let b = s.q[2 * (m & 31)]
+        if size != 1 or (name != n_fadd and name != n_fmul) or not is_plain(a) or not is_plain(b) { return instruction }
+        let made = (if name == n_fadd then wide_sum(a, b) else wide_product(a, b)) else { return instruction }
+        s.set_vector(d, made, 0)
+      }
     }
     one_float {
-      if field(row, word, 'z') != 0 { return instruction }
-      s.set_vector(d, float_one(name, s.float(n)), 0)
+      let size = field(row, word, 'z')
+      if size == 0 {
+        s.set_vector(d, float_one(name, s.float(n)), 0)
+      } else {
+        let a = s.q[2 * (n & 31)]
+        if size != 1 or name != n_fsqrt or not is_plain(a) { return instruction }
+        let made = wide_root(a) else { return instruction }
+        s.set_vector(d, made, 0)
+      }
     }
     float_compare {
       if field(row, word, 'z') != 0 { return instruction }
@@ -1248,16 +1474,28 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       s.set_vector(d, if size == 1 then s.q[2 * (from & 31)] else u64(s.float(from)), 0)
     }
     from_whole {
-      if field(row, word, 'z') != 0 { return instruction }
+      let size = field(row, word, 'z')
       let from = cut(s.get(n), wide)
       let negative = name == n_scvtf and (from >> (width(wide) - 1)) & 1 == 1
-      let whole = if negative then cut(wrap(0 - from), wide) else from
-      s.set_vector(d, float_from(whole, negative), 0)
+      if size == 0 {
+        let whole = if negative then cut(wrap(0 - from), wide) else from
+        s.set_vector(d, float_from(whole, negative), 0)
+      } else {
+        if size != 1 or negative { return instruction }
+        let made = rounded_wide(u128(from), 0, false) else { return instruction }
+        s.set_vector(d, made, 0)
+      }
     }
     to_whole {
-      if field(row, word, 'z') != 0 { return instruction }
-      let signed = name == n_fcvtns or name == n_fcvtas or name == n_fcvtps or name == n_fcvtms or name == n_fcvtzs
-      s.put(d, float_to(name, s.float(n), wide, signed), wide)
+      let size = field(row, word, 'z')
+      if size == 0 {
+        let signed = name == n_fcvtns or name == n_fcvtas or name == n_fcvtps or name == n_fcvtms or name == n_fcvtzs
+        s.put(d, float_to(name, s.float(n), wide, signed), wide)
+      } else {
+        let a = s.q[2 * (n & 31)]
+        if size != 1 or (name != n_fcvtns and name != n_fcvtzs) or not is_plain(a) { return instruction }
+        s.put(d, wide_whole(a, wide, name == n_fcvtns), wide)
+      }
     }
     count_bits {
       // Each byte holds how many of its bits are set (Arm ARM C7.2.38).
@@ -1376,10 +1614,10 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       }
       let at: u64 = if a.after then base else wrap(base + by)
       if a.loads {
-        let raw = peek(at, bytes)
+        let raw = c.peek(at, bytes)
         s.put(d, if a.signed then spread(raw, bytes) else raw, not a.signed or wide_of(row))
       } else {
-        poke(at, bytes, s.get(d))
+        c.poke(at, bytes, s.get(d))
       }
       if a.before or a.after { s.put_sp(n, wrap(base + by), true) }
     }
@@ -1391,11 +1629,11 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       let by: u64 = wrap(far(row, word) * a.scale)
       let at: u64 = if a.after then base else wrap(base + by)
       if a.loads {
-        s.put(d, peek(at, bytes), true)
-        s.put(other, peek(wrap(at + bytes), bytes), true)
+        s.put(d, c.peek(at, bytes), true)
+        s.put(other, c.peek(wrap(at + bytes), bytes), true)
       } else {
-        poke(at, bytes, s.get(d))
-        poke(wrap(at + bytes), bytes, s.get(other))
+        c.poke(at, bytes, s.get(d))
+        c.poke(wrap(at + bytes), bytes, s.get(other))
       }
       if a.before or a.after { s.put_sp(n, wrap(base + by), true) }
     }
@@ -1404,26 +1642,26 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       let bytes: u32 = a.bytes
       let at = s.get_sp(n)
       if name == n_casal {
-        let was = peek(at, bytes)
-        if was == cut(s.get(m), bytes == 8) { poke(at, bytes, s.get(d)) }
+        let was = c.peek(at, bytes)
+        if was == cut(s.get(m), bytes == 8) { c.poke(at, bytes, s.get(d)) }
         s.put(m, was, true)
       } else if name == n_ldaddal or name == n_swpal or (name >= n_ldclral and name <= n_ldsetal) {
-        let was = peek(at, bytes)
+        let was = c.peek(at, bytes)
         let given = s.get(m)
         let made = if name == n_swpal then given
             else if name == n_ldclral then was & ~given
             else if name == n_ldeoral then was ^ given
             else if name == n_ldsetal then was | given
             else wrap(was + given)
-        poke(at, bytes, made)
+        c.poke(at, bytes, made)
         s.put(d, was, true)
       } else if name == n_stlx {
-        poke(at, bytes, s.get(d))
+        c.poke(at, bytes, s.get(d))
         s.put(m, 0, true)
       } else if a.loads {
-        s.put(d, peek(at, bytes), true)
+        s.put(d, c.peek(at, bytes), true)
       } else {
-        poke(at, bytes, s.get(d))
+        c.poke(at, bytes, s.get(d))
       }
     }
   }
@@ -1804,18 +2042,18 @@ positional fn set_vector(s: &State, r: u32, low: u64, high: u64) {
 positional fn float(s: &State, r: u32) -> u32 { return wrap(u32(s.q[2 * (r & 31)] & low_word)) }
 
 // Reads the vector register [r] at [at], or writes it there, [bytes] of it. What a load does not fill is zero.
-positional fn move_vector(s: &State, loads: bool, r: u32, at: u64, bytes: u32) {
+positional fn move_vector(s: &State, c: &Call, loads: bool, r: u32, at: u64, bytes: u32) {
   if loads {
     if bytes == 16 {
-      s.set_vector(r, peek(at, 8), peek(wrap(at + 8), 8))
+      s.set_vector(r, c.peek(at, 8), c.peek(wrap(at + 8), 8))
     } else {
-      s.set_vector(r, peek(at, bytes), 0)
+      s.set_vector(r, c.peek(at, bytes), 0)
     }
   } else if bytes == 16 {
-    poke(at, 8, s.q[2 * (r & 31)])
-    poke(wrap(at + 8), 8, s.q[2 * (r & 31) + 1])
+    c.poke(at, 8, s.q[2 * (r & 31)])
+    c.poke(wrap(at + 8), 8, s.q[2 * (r & 31) + 1])
   } else {
-    poke(at, bytes, s.q[2 * (r & 31)])
+    c.poke(at, bytes, s.q[2 * (r & 31)])
   }
 }
 
@@ -1828,29 +2066,250 @@ export positional fn run(context: ptr) -> u32 {
   let rows = view_from_pointer([u16], c.rows, min(c.count, 1 << 30))
   let s = stack(State)
   s.x[0] = c.context
-  s.x[Arm64Instructions.zero_register] = c.stack
+  s.x[Arm64Instructions.link_register] = home
+  s.x[Arm64Instructions.zero_register] = c.top
   s.pc = c.target
   c.cause = returned
-  while s.pc != 0 unbounded {
-    let index = wrap(s.pc - c.text) / 4
+  // The instruction that went to the one at hand.
+  var from = c.target
+  while s.pc != home unbounded {
+    let here = s.pc
+    let index = wrap(here - c.text) / 4
+    if s.x[Arm64Instructions.zero_register] < c.low { return c.ends(overflow, here) }
+    if index >= c.count or here & 3 != 0 {
+      c.address = here
+      return c.ends(astray, from)
+    }
     let row = rows[index] else 0
-    if s.x[Arm64Instructions.zero_register] < c.low {
-      c.cause = stack
-      c.at = s.pc
-      return 0
-    }
-    if row == 0 or s.pc & 3 != 0 {
-      c.cause = instruction
-      c.at = s.pc
-      return 0
-    }
-    let word = load(u32, view_from_pointer([u8], ptr(s.pc), 4))
+    if row == 0 { return c.ends(instruction, here) }
+    if s.done >= c.most { return c.ends(unreturned, here) }
+    wrap(s.done += 1)
+    let word = load(u32, view_from_pointer([u8], ptr(here), 4))
     let ended = s.step(&c, (row - 1), word)
-    if ended != returned {
-      c.cause = ended
-      c.at = s.pc
+    // A load or a store that the call may not make is noted already.
+    if c.cause != returned {
+      c.at = here
       return 0
     }
+    if ended != returned { return c.ends(ended, here) }
+    from = here
   }
   return wrap(u32(s.x[0] & low_word))
+}
+
+// Notes that the call ended by [cause] at the instruction at [at].
+positional fn ends(c: &Call, cause: u32, at: u64) -> u32 {
+  c.cause = cause
+  c.at = at
+  return 0
+}
+
+/// Whether a text that a zero byte ends lies at [at] in what [c] may read, as that of a fault of the program does.
+export positional fn text_at(c: &Call, at: u64) -> bool {
+  for k in 0..most_text {
+    let one = wrap(at + u64(k))
+    if not c.may(one, 1, false) { return false }
+    if fetch(one, 1) == 0 { return true }
+  }
+  return false
+}
+
+/// Writes to [w] why the call of [c] ended, for every cause but [returned] and [program], whose text is at
+/// [Call.message].
+export positional fn explain(c: &Call, w: &Texts.Writer) {
+  if c.cause == division {
+    w.write("a division by zero, or one whose quotient does not fit its type")
+  } else if c.cause == overflow {
+    w.write("stack overflow")
+  } else if c.cause == unreturned {
+    w.write("more than ")
+    w.write_number(c.most)
+    w.write(" instructions without a return")
+  } else if c.cause == astray {
+    if c.address == 0 {
+      w.write("a call of a function of the system, which nothing binds here, by ")
+    } else {
+      w.write("a jump to address 0x")
+      put_address(&w, c.address)
+      w.write(", where no code is, by ")
+    }
+    put_instruction(&c, &w)
+  } else if c.cause == memory {
+    put_instruction(&c, &w)
+    w.write(if c.writes then " wrote " else " read ")
+    w.write_number(c.touched)
+    w.write(if c.touched == 1 then " byte at address 0x" else " bytes at address 0x")
+    put_address(&w, c.address)
+    w.write(", which the call was not given")
+  } else {
+    w.write("an instruction that the ARM64 reader does not run: ")
+    put_instruction(&c, &w)
+  }
+}
+
+positional fn put_address(w: &Texts.Writer, value: u64) {
+  let digits = stack([u8; 8])
+  store(u64, digits, bswap(value))
+  w.write_hex(digits)
+}
+
+// Writes the instruction at [Call.at]: its name and operands, its word and where it lies in the code.
+positional fn put_instruction(c: &Call, w: &Texts.Writer) {
+  let offset = wrap(c.at - c.text)
+  if offset / 4 >= c.count or c.at & 3 != 0 {
+    w.write("the instruction at address 0x")
+    put_address(&w, c.at)
+    return
+  }
+  let word = load(u32, view_from_pointer([u8], ptr(c.at), 4))
+  if let row = Arm64Instructions.read(word, true) {
+    w.write("`")
+    w.write(Arm64Instructions.name_of(row))
+    w.write(" ")
+    w.write(Arm64Instructions.operands_of(row))
+    w.write("`, ")
+  }
+  w.write("word 0x")
+  let digits = stack([u8; 4])
+  store(u32, digits, bswap(word))
+  w.write_hex(digits)
+  w.write(" at byte ")
+  w.write_number(offset)
+  w.write(" of the code")
+}
+
+// Runs [words], and `ret` behind them, with [x0] in `x0`, [data] to read and write and a stack of 256 bytes, for [most]
+// instructions at most, and leaves in [to] how it ended. Returns what `w0` held. The words are written by hand, as the
+// manual has them, so that neither the table nor the writer says what an instruction is.
+positional fn tried(words: [u32], x0: u64, data: &[u64], most: u64, to: &Call) -> u32 {
+  let code = stack([u32; 16])
+  for k in 0..length(words) { code[k] = (words[k] else 0) else { break } }
+  code[length(words)] = 0xD65F03C0 else { return 0 }
+  let rows = stack([u16; 16])
+  read(view_from_pointer([u8], address(code), 64), &rows)
+  let below = stack([u64; 34])
+  let given = stack([Stretch(at = u64(address(data)), bytes = wrap(8 * length(data)), writes = true)])
+  to = Call(
+    target = u64(address(code)),
+    context = x0,
+    text = u64(address(code)),
+    rows = address(rows),
+    count = 16,
+    top = wrap(u64(address(below)) + 272) / 16 * 16,
+    low = wrap(u64(address(below)) + 15) / 16 * 16,
+    given = address(given),
+    given_count = 1,
+    most = most,
+    cause = returned,
+    message = 0,
+    at = 0,
+    address = 0,
+    touched = 0,
+    writes = false,
+  )
+  return run(address(to))
+}
+
+// Numbers: sums and their flags, bits, numbers that are written, fields, divisions and products.
+example {
+  let c = stack(Call)
+  let unused = stack([0u64])
+  // add x0, x0, #5
+  tried([0x91001400], 37, &unused, 9, &c) == 42
+  c.cause == returned
+  // add x0, x0, x0, lsl #3
+  tried([0x8B000C00], 3, &unused, 9, &c) == 27
+  // subs w0, w0, #1; cset w0, eq
+  tried([0x71000400, 0x1A9F17E0], 1, &unused, 9, &c) == 1
+  tried([0x71000400, 0x1A9F17E0], 2, &unused, 9, &c) == 0
+  // and w0, w0, #0xff, and orr x0, x0, x0, lsl #8
+  tried([0x12001C00], 0x1234, &unused, 9, &c) == 0x34
+  tried([0xAA002000], 1, &unused, 9, &c) == 0x101
+  // movz x0, #0x1234, lsl #16; movk w0, #1
+  tried([0xD2A24680, 0x72800020], 0, &unused, 9, &c) == 0x12340001
+  // lsr w0, w0, #4, sxtb w0, w0 and ror x0, x0, #8
+  tried([0x53047C00], 0x100, &unused, 9, &c) == 16
+  tried([0x13001C00], 0x80, &unused, 9, &c) == 0xFFFFFF80
+  tried([0x93C02000], 0x1100, &unused, 9, &c) == 0x11
+  // movz w1, #7; udiv w0, w0, w1
+  tried([0x528000E1, 0x1AC10800], 100, &unused, 9, &c) == 14
+  // rev w0, w0, clz w0, w0 and madd w0, w0, w0, w0
+  tried([0x5AC00800], 1, &unused, 9, &c) == 0x01000000
+  tried([0x5AC01000], 1, &unused, 9, &c) == 31
+  tried([0x1B000000], 5, &unused, 9, &c) == 30
+}
+
+// Choices and jumps, and the end of a call that runs too long or goes where no code is.
+example {
+  let c = stack(Call)
+  let unused = stack([0u64])
+  // cmp w0, #0; ccmp w0, #5, #0, ne; cset w0, eq
+  tried([0x7100001F, 0x7A451800, 0x1A9F17E0], 5, &unused, 9, &c) == 1
+  tried([0x7100001F, 0x7A451800, 0x1A9F17E0], 4, &unused, 9, &c) == 0
+  // tbz w0, #0, behind the next one; movz w0, #7
+  tried([0x36000040, 0x528000E0], 2, &unused, 9, &c) == 2
+  tried([0x36000040, 0x528000E0], 3, &unused, 9, &c) == 7
+  // subs x0, x0, #1; b.ne back: three turns and `ret` are seven instructions.
+  tried([0xF1000400, 0x54FFFFE1], 3, &unused, 7, &c) == 0 and c.cause == returned
+  tried([0xF1000400, 0x54FFFFE1], 3, &unused, 6, &c) == 0 and c.cause == unreturned
+  // b to itself
+  tried([0x14000000], 0, &unused, 10, &c) == 0 and c.cause == unreturned
+  // blr x1, with 0 in `x1`, as a slot of a function that nothing bound has it.
+  tried([0xD63F0020], 0, &unused, 9, &c) == 0 and c.cause == astray and c.address == 0
+}
+
+// What ends a call as a fault: an instruction that is not read, and those that the program itself ends by.
+example {
+  let c = stack(Call)
+  let unused = stack([0u64])
+  tried([0xFFFFFFFF], 0, &unused, 9, &c) == 0 and c.cause == instruction and c.at == c.text
+  // udf #2, and udf #1 with no distance behind it, so that `x16` has the text.
+  tried([0x00000002], 0, &unused, 9, &c) == 0 and c.cause == division
+  tried([0x00000001, 0x00000000], 0, &unused, 9, &c) == 0 and c.cause == program and c.message == 0
+}
+
+// Loads and stores, each held against what the call was given.
+example {
+  let c = stack(Call)
+  let data = stack([42u64, 0])
+  let at = u64(address(data))
+  // ldr w0, [x0]
+  tried([0xB9400000], at, &data, 9, &c) == 42 and c.cause == returned
+  // movz w1, #9; str w1, [x0, #4]
+  tried([0x52800121, 0xB9000401], at, &data, 9, &c) == wrap(u32(at & 0xFFFFFFFF))
+  data[0] == ((9 << 32) | 42)
+  // ldr w0, [x0, #16] lies behind the 16 bytes.
+  tried([0xB9401000], at, &data, 9, &c) == 0 and c.cause == memory
+  c.address == wrap(at + 16) and c.touched == 4 and not c.writes
+  // adr x0, .; str w0, [x0]: the code is read and never written.
+  tried([0x10000000, 0xB9000000], 0, &data, 9, &c) == 0 and c.cause == memory and c.writes
+  // movz x0, #1; movz x1, #2; stp x0, x1, [sp, #-16]!; ldp x1, x0, [sp], #16
+  tried([0xD2800020, 0xD2800041, 0xA9BF07E0, 0xA8C103E1], 0, &data, 9, &c) == 2
+  // sub sp, sp, #1, lsl #12
+  tried([0xD14007FF], 0, &data, 9, &c) == 0 and c.cause == overflow
+  // movz w1, #3; ldaddal w1, w2, [x0]; mov w0, w2
+  let kept = stack([10u64])
+  tried([0x52800061, 0xB8E10002, 0x2A0203E0], u64(address(kept)), &kept, 9, &c) == 10
+  kept[0] == 13
+}
+
+// Vectors, floating point and the registers of the system.
+example {
+  let c = stack(Call)
+  let unused = stack([0u64])
+  // dup v0.16b, w0; add v0.16b, v0.16b, v0.16b; addv b1, v0.16b; umov w0, v1.b[0]
+  tried([0x4E010C00, 0x4E208400, 0x4E31B801, 0x0E013C20], 3, &unused, 9, &c) == 96
+  // fmov d0, x0; cnt v0.8b, v0.8b; addv b0, v0.8b; fmov w0, s0
+  tried([0x9E670000, 0x0E205800, 0x0E31B800, 0x1E260000], 0xFF01, &unused, 9, &c) == 9
+  // aese v0.16b, v1.16b; umov w0, v0.b[0]: `SubBytes` of 0 is 0x63.
+  tried([0x4E284820, 0x0E013C00], 0, &unused, 9, &c) == 0x63
+  // fmov s0, w0; fadd s0, s0, s0; fmov w0, s0: twice 1.5.
+  tried([0x1E270000, 0x1E202800, 0x1E260000], 0x3FC00000, &unused, 9, &c) == 0x40400000
+  // ucvtf d0, x0; fsqrt d0, d0; then fcvtzs x0, d0 or fcvtns x0, d0
+  tried([0x9E630000, 0x1E61C000, 0x9E780000], 144, &unused, 9, &c) == 12
+  tried([0x9E630000, 0x1E61C000, 0x9E780000], 3, &unused, 9, &c) == 1
+  tried([0x9E630000, 0x1E61C000, 0x9E600000], 3, &unused, 9, &c) == 2
+  // mrs x0, cntvct_el0 counts the instructions, and mrs x0, tpidr_el0 is not read.
+  tried([0xD53BE040], 7, &unused, 9, &c) == 1
+  tried([0xD53BD040], 7, &unused, 9, &c) == 7 and c.cause == instruction
 }

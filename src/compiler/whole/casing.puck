@@ -23,6 +23,7 @@ import Making
 import Measuring
 import Os
 import Paths
+import ReaderHosting
 import Said
 import Shell
 import Sourcing
@@ -176,6 +177,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
       // `--platform web` adds its trials to the native ones and takes the place of none: a block can fail in only one.
       var usual = order.tries
       usual.web = false
+      usual.reads = false
       tried(&m, &h, crew, host, usual)
     } else {
       let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew))
@@ -187,9 +189,33 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
       web.program.effort = order.tries.effort
       for one in sources { Examining.add(&m, &web, one.path, one.text, one.is_asked) }
       for one in ran.used() { Sourcing.runs(&web.program, one.name, one.state) }
-      tried(&m, &web, crew, host, order.tries)
+      var paged = order.tries
+      paged.reads = false
+      tried(&m, &web, crew, host, paged)
       put_all(&m, &web.program, to.heard.count, &to)
       Making.close(&web)
+    }
+    // And `--arm64` without a program adds their run in the ARM64 reader.
+    if order.tests and order.tries.reads and h.program.wrong == 0 {
+      let reading = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+      if not ReaderHosting.open(&reading) {
+        m.room.push_all(&to.stops, "no ARM64 code runs here: the reader needs machine code of this processor\n")
+      } else {
+        let reread = stack(Making.Making)
+        if not Making.open(&reread, &m.system) { return no_memory() }
+        reread.program.effort = order.tries.effort
+        for one in sources { Examining.add(&m, &reread, one.path, one.text, one.is_asked) }
+        for one in ran.used() { Sourcing.runs(&reread.program, one.name, one.state) }
+        let tries = Examining.Tries(
+          passes = order.tries.passes,
+          reads = true,
+          least = order.tries.least,
+          effort = order.tries.effort,
+        )
+        tried(&m, &reread, crew, reading, tries)
+        put_all(&m, &reread.program, to.heard.count, &to)
+        Making.close(&reread)
+      }
     }
     // A program has all of its modules or none, so one with a mistake has nothing to run.
     if order.tests and order.tries.arm64 != "" and h.program.wrong == 0 {
@@ -229,7 +255,10 @@ positional fn tried(m: &Shell.Shell, h: &Making.Making, crew: Crews.Crew, host: 
   let unended = Examining.unended_words(&m.room, told.unended)
   if unended != "" { Shell.warn(m.room.joined([unended, ".\n"])) }
   let unpaired = Examining.unpaired_words(&m.room, told.hidden, told.twice)
-  if unpaired != "" { Shell.warn(m.room.joined([unpaired, ".\n"])) }
+  // The reader runs no two runs, and the run of machine code has told of them.
+  if unpaired != "" and not tries.reads { Shell.warn(m.room.joined([unpaired, ".\n"])) }
+  let unread = Examining.unread_words(&m.room, told.unread)
+  if unread != "" { Shell.warn(m.room.joined([unread, ".\n"])) }
 }
 
 fn no_memory() -> bool {
@@ -601,7 +630,7 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     if file != 0 { Os.close(file = file) }
     let said = m.read(log) else ""
     if wanted == "" {
-      if code == 0 { continue }
+      if code == 0 and (printed == "" or (shown != "" and Texts.find(text = said, part = shown) != none)) { continue }
     } else {
       // A fault of `puckc` is no answer.
       let part = wanted[1..sat(length(wanted) - 1)] else ""

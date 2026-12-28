@@ -103,6 +103,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   var untried: u32 = 0
   var unended: u32 = 0
   var unpaired: u32 = 0
+  var unread: u32 = 0
   if own.count != 0 {
     let folder = m.room.joined([root, "/", m.room.decimal(Os.now_ns())])
     // It is there already for a run that began in the same nanosecond, and else the system said why.
@@ -124,6 +125,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       if tries.scribbles then "--scribble\0" else "",
       if tries.web then "--platform\0web\0" else "",
       if tries.arm64 != "" then m.room.joined(["--arm64\0", tries.arm64, "\0"]) else "",
+      // An option stands behind it, so no word is taken for its program.
+      if tries.reads then "--arm64\0" else "",
       if json then "--json\0" else ""
     ])
     for k in 0..length(jobs) {
@@ -154,6 +157,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       if says(said, Examining.untried_here) { wrap(untried += 1) }
       if says(said, Examining.unended_here) { wrap(unended += 1) }
       if says(said, Examining.unpaired_here) { wrap(unpaired += 1) }
+      if says(said, Examining.unread_here) { wrap(unread += 1) }
       if one.ran and one.code == 0 { continue }
       wrap(wrong += 1)
       if json {
@@ -183,7 +187,9 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     if wrong == 0 {
       Shell.say("All ")
       Shell.say_number(own.count)
-      Shell.say(" programs say and do what they should.\n")
+      Shell.say(" programs say and do what they should")
+      if tries.reads { Shell.say(", their blocks also as ARM64 code in the reader of `puckc`") }
+      Shell.say(".\n")
     } else {
       Shell.say_number(wrong)
       Shell.say(" of ")
@@ -215,6 +221,13 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       many,
       " of them have blocks that take secrets and did not run twice with other secrets. `puckc check <file>` says how ",
       "many.\n"
+    ])
+    if json { Shell.warn(what) } else { Shell.say(what) }
+  }
+  if unread != 0 {
+    let many: [u8] = m.room.decimal(unread)
+    let what = m.room.joined([
+      many, " of them have blocks that were", Examining.unread_here, ". `puckc check <file> --arm64` says how many.\n"
     ])
     if json { Shell.warn(what) } else { Shell.say(what) }
   }

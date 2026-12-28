@@ -2,9 +2,9 @@
 /// `property` and `identity` blocks, and holds the worlds and nodes that they declare against their modules.
 ///
 ///     puckc check <file or folder>.. [--root <file>] [--each] [--fix] [--update-cases] [--json] [--unjudged]
-///                 [--passes] [--isa upper] [--scribble] [--platform web]
+///                 [--passes] [--isa upper] [--scribble] [--platform web] [--arm64 [<program>]]
 ///
-/// With one of the last four all blocks run once more ([Examining.Tries]).
+/// With one of the last five all blocks run once more ([Examining.Tries]).
 raw module Reviewing
 import Arenas
 import CommandLines
@@ -24,6 +24,7 @@ import JsonRooms
 import LinkChecks
 import Lists
 import Making
+import ReaderHosting
 import Rooting
 import Shell
 import Sourcing
@@ -93,6 +94,8 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   asked.tries.upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
   asked.tries.web = (CommandLines.value(&typed, CommandLine.opt_platform) else "") == "web"
   asked.tries.arm64 = CommandLines.value(&typed, CommandLine.opt_arm64) else ""
+  // Without a program the reader of `puckc` runs the ARM64 code.
+  asked.tries.reads = CommandLines.given(&typed, CommandLine.opt_arm64) and asked.tries.arm64 == ""
   if asked.tries.upper and (not Cpu.is_there() or Cpu.isa_level() < 2) {
     let first: [u8] = "`--isa upper` runs code of ISA 2, which this processor or its system lacks"
     return Checkouts.refuse(first = first, second = "", third = "")
@@ -153,11 +156,13 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     if code == 0 and not tried_again(&m, sources.used(), asked, host, &told) { code = wrong }
     let untried = Examining.untried_words(&m.room, round.untried)
     let unended = Examining.unended_words(&m.room, round.unended)
+    let unread = Examining.unread_words(&m.room, told.unread)
     if code == 0 and not asked.json {
-      praise(&m, &v, round.ran, coded, asked.tries, told.cut, untried, unended)
+      praise(&m, &v, round.ran, coded, asked.tries, told.cut, untried, unended, unread)
     } else {
       if untried != "" { tell(m.room.joined([untried, ".\n"]), asked.json) }
       if unended != "" { tell(m.room.joined([unended, ".\n"]), asked.json) }
+      if unread != "" { tell(m.room.joined([unread, ".\n"]), asked.json) }
       let unpaired = Examining.unpaired_words(&m.room, round.ran.hidden, round.ran.twice)
       if unpaired != "" { tell(m.room.joined([unpaired, ".\n"]), asked.json) }
     }
@@ -283,10 +288,44 @@ positional fn tried_again(
     Making.close(&h)
     if not holds { return false }
   }
+  if all.reads and not read_again(&m, sources, asked, &told) { return false }
   if all.arm64 == "" { return true }
   let why = Emulating.wrong(&m, sources, all.arm64, all.passes)
   tell(why, asked.json)
   return why == ""
+}
+
+// Runs all blocks once more as ARM64 code in the reader of `puckc` ([ReaderHosting]). Returns whether all hold, and
+// says why where none can run.
+positional fn read_again(
+  m: &Shell.Shell,
+  sources: [Assembling.Source],
+  asked: Asked,
+  told: &Examining.Told,
+) -> bool {
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  if not ReaderHosting.open(&host) {
+    tell("no block ran as ARM64 code: the reader needs machine code of this processor to run in\n", asked.json)
+    return false
+  }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) {
+    return Checkouts.refuse(first = "out of memory", second = "", third = "") == 0
+  }
+  h.program.effort = asked.tries.effort
+  for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
+  let tries = Examining.Tries(
+    passes = asked.tries.passes,
+    reads = true,
+    least = asked.tries.least,
+    effort = asked.tries.effort,
+  )
+  let found = stack(Examining.Told)
+  let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
+  if not holds { say(&m, &h.program, asked.json) }
+  told.unread = found.unread
+  Making.close(&h)
+  return holds
 }
 
 positional fn is_told(p: &Sourcing.Program, one: Sourcing.Told) -> bool {
@@ -389,8 +428,8 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
 }
 
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
-// processor runs the blocks as machine code too, [untried] says which of them it did not, or nothing, and [unended]
-// which of them nothing ran to their end, or nothing.
+// processor runs the blocks as machine code too, [untried] says which of them it did not, or nothing, [unended] which
+// of them nothing ran to their end, or nothing, and [unread] which the ARM64 reader did not finish, or nothing.
 positional fn praise(
   m: &Shell.Shell,
   v: &Verdicts.Book,
@@ -400,6 +439,7 @@ positional fn praise(
   cut: u32,
   untried: [u8],
   unended: [u8],
+  unread: [u8],
 ) {
   let told = stack(ran)
   for at in 0..u32(min(length(v.how), greatest(u32))) {
@@ -439,8 +479,17 @@ positional fn praise(
   if tries.passes { Shell.say(", and so did what the passes make of them") }
   if tries.upper { Shell.say(", all of it for ISA 2 too") }
   if tries.web and coded { Shell.say(if tries.passes then ", also as WebAssembly" else ", and as WebAssembly") }
+  if tries.reads {
+    Shell.say(if unread == "" then ", and as ARM64 code in the reader of `puckc`"
+        else ", and the others as ARM64 code in the reader of `puckc`")
+  }
   if tries.arm64 != "" { Shell.say(", and as ARM64 code by the program that `--arm64` names") }
   Shell.say(".")
+  if unread != "" {
+    Shell.say(" ")
+    Shell.say(unread)
+    Shell.say(".")
+  }
   if untried != "" {
     Shell.say(" ")
     Shell.say(untried)

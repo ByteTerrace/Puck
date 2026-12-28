@@ -60,6 +60,9 @@ and names the first missing feature on stderr.
 `states` says in one line if the processor has nothing of ISA 2, since then no world ran as code for it. A test that can
 reach a SHA instruction runs in the interpreter alone without SHA-NI.
 
+`check --arm64` also runs the tests as ARM64 code in `puckc` itself ([ARM64 §6](../../spec/arm64.md#6-how-the-code-is-tried)),
+and its last line says so. Without a program, write it behind the paths or before another option.
+
 `check --arm64 <program>` also makes an ARM64 program for Linux of the tests and has it run by that program, such as an
 emulator, or by one that starts it in a container. Arguments for it can stand behind its path in the same word. The
 checkout has to have the same place there, since the file is named from the folder of the command.
