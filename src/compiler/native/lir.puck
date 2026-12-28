@@ -109,14 +109,15 @@ export enum Op: u8 {
   mask_store = 68      /// Writes the lanes of u2 whose bits u3 has to such places.
 }
 
-/// By which way an [Op.root] is found, rounded down or to the nearest whole number.
+/// By which way an [Op.root] is found, rounded down or to the nearest whole number. No secret has one (`SEC03`), so a way
+/// may ask what the number is.
 export enum Root: u8 {
-  down = 0             /// Of any number of two words,
-  nearest = 1
-  /// of one of at most `Quotients.exact_root_bits`, which u0 has alone: the floating-point root says it,
+  down = 0             /// Of any number of one word, which u0 is.
+  nearest = 1          /// Of any number of two words, but at most that of an `i64`.
+  /// Of one of at most `Quotients.exact_root_bits`, which u0 has alone: the floating-point root says it.
   short_down = 2
   short_nearest = 3
-  /// and of one of at most `Quotients.near_root_bits`: the whole part of the floating-point root is it or one less.
+  /// Of one of at most `Quotients.near_root_bits`: the whole part of the floating-point root is it or one less.
   middle_nearest = 4
 }
 

@@ -390,7 +390,9 @@ positional fn operator_of_one(w: &Work, step: Pir.Step) {
   for k in 0..u32(max(type.lanes, 1)) {
     if step.op == .root and from == .u128 {
       // The root of a number of two words is one word.
-      s.room.push(&made, IselWide.root(&s, w.pair(a, k), (IselRanges.size_of(&s, a) else IselRanges.Size()).most))
+      let x = w.pair(a, k)
+      let size = IselRanges.size_of(&s, a) else IselRanges.Size()
+      s.room.push(&made, IselWords.nearest_root(&s, x.low, x.high, size.most))
     } else if Leaves.is_pair(from) {
       let found = IselWide.unary(&s, step.op, from, w.pair(a, k))
       s.room.push(&made, found.low)

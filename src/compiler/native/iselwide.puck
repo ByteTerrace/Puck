@@ -11,8 +11,6 @@ import Pir
 
 const most: u64 = 0x7FFFFFFFFFFFFFFF
 const lowest: u64 = 0x8000000000000000
-// The upper word of 2^126.
-const past_root: u64 = 1 << 62
 
 /// The two words of a number of 128 bits.
 export struct Pair {
@@ -368,18 +366,6 @@ export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, x: Pai
   }
   s.refuse(.kind)
   return x
-}
-
-/// The nearest square root of [x] as an `i64`, which stops at the most of that (`spec/pir.md` §3). [x] is at most
-/// [top].
-export positional fn root(s: &Leaves.Work, x: Pair, top: u128) -> Lir.Arg {
-  if top >> 64 < past_root - 1 { return IselWords.nearest_root(&s, x.low, x.high, top) }
-  let ins = Lir.Ins(op = .root, member = 1)
-  // A number of 2^126 or more has a root past the most.
-  let held = s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(past_root), Lir.number(0), x.high)
-  let made = s.make(ins, [x.low, held])
-  let capped = s.select(Lir.Ins(cond = .above), made, Lir.number(most), Lir.number(most), made)
-  return s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(past_root), Lir.number(most), capped)
 }
 
 /// The number [a] of [from], which is a word or less, as two words.

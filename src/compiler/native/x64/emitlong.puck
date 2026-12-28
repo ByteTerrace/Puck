@@ -2,18 +2,22 @@
 /// and quotients of fixed-point numbers, the root, shifts of two words, the steps that threads share, the counters and
 /// the zeros over a buffer. `Chips` says which registers each takes for itself.
 ///
-/// None of them jumps by a number that may be a secret but those of division, which no secret gets to.
+/// None of them jumps by a number that may be a secret but those of division and the root, which no secret gets to
+/// (`SEC03`).
 module EmitLong
 import Assembler
 import EmitWords
 import Features
 import Instructions
 import Lir
+import Quotients
 import Seats
 
 const most: u64 = 0x7FFFFFFFFFFFFFFF
 // 2^64 as the bits of an `f64`.
 const two_to_64: u64 = 0x43F0000000000000
+// Every number of fewer bits is below `Quotients.past_word_root`.
+const most_bits_within = 126
 
 // The rows of the instructions that are asked for by name, each found once.
 const the_addsd: Instructions.Named = Seats.named("addsd")
@@ -269,30 +273,17 @@ positional fn fixed_divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.put(d, Seats.rax)
 }
 
-// n - rcx^2 in r11:r10, where n is the two words, with the borrow in the carry flag.
-positional fn short_of(w: &Seats.Work, low: Lir.Arg, high: Lir.Arg) {
-  copy(&w, Seats.rax, Seats.rcx)
-  w.one(the_mul, 8, Seats.rcx)
-  w.get(Seats.r10, low)
-  w.get(Seats.r11, high)
-  alu(&w, 5, Seats.r10, Seats.rax)
-  alu(&w, 3, Seats.r11, Seats.rdx)
-}
-
 // Has xmm14 be the root of the two words in floating point.
-positional fn root_near(w: &Seats.Work, low: Lir.Arg, high: Lir.Arg) {
-  let to_double = the_cvtsi2sd
-  let add = the_addsd
-  w.get(Seats.r11, high)
-  w.three(to_double, 8, Seats.xmm14, Seats.xmm14, Seats.r11)
+positional fn root_near(w: &Seats.Work, low: u8, high: u8) {
+  w.three(the_cvtsi2sd, 8, Seats.xmm14, Seats.xmm14, high)
   w.n.load(Seats.r11, two_to_64)
   w.pair(the_movq, 8, Seats.xmm15, Seats.r11)
   w.three(the_mulsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm15)
-  w.get(Seats.r11, low)
+  copy(&w, Seats.r11, low)
   w.with(the_shr, 8, Seats.r11, 1)
-  w.three(to_double, 8, Seats.xmm15, Seats.xmm15, Seats.r11)
-  w.three(add, 8, Seats.xmm15, Seats.xmm15, Seats.xmm15)
-  w.three(add, 8, Seats.xmm14, Seats.xmm14, Seats.xmm15)
+  w.three(the_cvtsi2sd, 8, Seats.xmm15, Seats.xmm15, Seats.r11)
+  w.three(the_addsd, 8, Seats.xmm15, Seats.xmm15, Seats.xmm15)
+  w.three(the_addsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm15)
   w.three(the_sqrtsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm14)
 }
 
@@ -304,77 +295,120 @@ positional fn root_of_word(w: &Seats.Work, from: u8) {
   w.three(the_sqrtsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm14)
 }
 
-// The root of a number that is known to be short ([Lir.Root]).
-positional fn short_root(w: &Seats.Work, i: Lir.Ins, d: Lir.Arg, low: Lir.Arg, high: Lir.Arg) {
-  if i.member != u8(Lir.Root.middle_nearest) {
-    root_of_word(&w, w.held(low))
-    let to = w.target(d)
-    w.pair(if i.member == u8(Lir.Root.short_down) then the_cvttsd2si else the_cvtsd2si, 8, to, Seats.xmm14)
-    w.put(d, to)
-    return
-  }
-  if i.number < 64 { root_of_word(&w, w.held_in(low, Seats.r11)) } else { root_near(&w, low, high) }
-  w.pair(the_cvttsd2si, 8, Seats.r10, Seats.xmm14)
+// Has [to] be the whole number nearest to the root of a number of at most `Quotients.near_root_bits`, which xmm14 is
+// near to. [low] has the low word of the number.
+positional fn nearest_to(w: &Seats.Work, to: u8, low: u8) {
+  w.pair(the_cvttsd2si, 8, to, Seats.xmm14)
   // One up where x * x + x is less than the number. The two are so near each other that their low words say it.
-  copy(&w, Seats.r11, Seats.r10)
-  w.pair(the_imul, 8, Seats.r11, Seats.r10)
-  alu(&w, 0, Seats.r11, Seats.r10)
-  w.read(EmitWords.alu_row(5), 8, Seats.r11, low)
+  copy(&w, Seats.r11, to)
+  w.pair(the_imul, 8, Seats.r11, to)
+  alu(&w, 0, Seats.r11, to)
+  alu(&w, 5, Seats.r11, low)
   w.with(the_shr, 8, Seats.r11, 63)
-  alu(&w, 0, Seats.r10, Seats.r11)
-  w.put(d, Seats.r10)
+  alu(&w, 0, to, Seats.r11)
 }
 
-// The root of the two words: an estimate in floating point, one step of Newton, and what that is too great or too small
-// by. It is exact, since what decides is whole numbers.
-positional fn root(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
-  let d = c.defined(i)[0] else { return }
-  let uses = c.used(i)
-  let low = uses[0] else { return }
-  let high = uses[1] else { return }
-  if i.member > u8(Lir.Root.nearest) {
-    short_root(&w, i, d, low, high)
-    return
+// The root of the number [low] of one word, rounded down. The one in floating point, to the nearest whole number, is it or
+// one more, also where the lowest bit is dropped of a number that has its top bit.
+positional fn root_down(w: &Seats.Work, i: Lir.Ins, low: u8) {
+  if i.number < 64 {
+    root_of_word(&w, low)
+  } else {
+    let long = w.n.new_label()
+    let ready = w.n.new_label()
+    w.pair(the_test, 8, low, low)
+    w.n.jump_if_so(.sign, long)
+    root_of_word(&w, low)
+    w.n.jump(ready)
+    w.n.bind(long, 0)
+    copy(&w, Seats.r11, low)
+    w.with(the_shr, 8, Seats.r11, 1)
+    w.three(the_cvtsi2sd, 8, Seats.xmm14, Seats.xmm14, Seats.r11)
+    w.three(the_addsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+    w.three(the_sqrtsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+    w.n.bind(ready, 0)
   }
+  w.pair(the_cvtsd2si, 8, Seats.r10, Seats.xmm14)
+  // One down where its square is more than the number. The two are less than 2^63 from each other.
+  copy(&w, Seats.r11, Seats.r10)
+  w.pair(the_imul, 8, Seats.r11, Seats.r10)
+  alu(&w, 5, Seats.r11, low)
+  w.one(the_neg, 8, Seats.r11)
+  w.with(the_sar, 8, Seats.r11, 63)
+  alu(&w, 0, Seats.r10, Seats.r11)
+}
+
+// The root of any number of two words, to the nearest, in rcx: one of less than 64 bits, as most are, takes no division.
+// What the registers and the frame hold has to be the same behind both ways, so neither lends one or reads an operand.
+positional fn root_of_any(w: &Seats.Work, i: Lir.Ins, low: u8, high: u8) {
+  let long = w.n.new_label()
+  let done = w.n.new_label()
+  w.pair(the_test, 8, high, high)
+  w.n.jump_if_so(.unequal, long)
+  w.pair(the_test, 8, low, low)
+  w.n.jump_if_so(.sign, long)
+  root_of_word(&w, low)
+  nearest_to(&w, Seats.rcx, low)
+  w.n.jump(done)
+  w.n.bind(long, 0)
+  if i.number >= most_bits_within {
+    let within = w.n.new_label()
+    w.n.load(Seats.r11, wrap(u64(Quotients.past_word_root >> 64)))
+    alu(&w, 7, high, Seats.r11)
+    w.n.jump_if_so(.below, within)
+    w.n.load(Seats.rcx, most)
+    w.n.jump(done)
+    w.n.bind(within, 0)
+  }
+  // The mean of the estimate and the quotient lies no more than a small part of 1 above the root. Rounded up it is the
+  // nearest number x or one more, which it is where x * (x - 1) is no less than the number.
   root_near(&w, low, high)
   w.pair(the_cvttsd2si, 8, Seats.rcx, Seats.xmm14)
-  // Nothing divides by 0.
-  w.n.load(Seats.r11, 1)
-  w.pair(the_test, 8, Seats.rcx, Seats.rcx)
-  EmitWords.move_if(&w, .equal, 8, Seats.rcx, Seats.r11)
-  w.get(Seats.rax, low)
-  w.get(Seats.rdx, high)
+  copy(&w, Seats.rax, low)
+  copy(&w, Seats.rdx, high)
   w.one(the_div, 8, Seats.rcx)
-  if i.member == u8(Lir.Root.nearest) {
-    // The mean of the estimate and the quotient lies no more than a small part of 1 above the root. Rounded up it is the
-    // nearest number x or one more, which it is where x * (x - 1) is no less than the number.
-    w.with(EmitWords.alu_row(0), 8, Seats.rcx, 1)
-    alu(&w, 0, Seats.rax, Seats.rcx)
-    w.with(the_rcr, 8, Seats.rax, 1)
-    copy(&w, Seats.rcx, Seats.rax)
-    w.with(EmitWords.alu_row(5), 8, Seats.rax, 1)
-    w.one(the_mul, 8, Seats.rcx)
-    w.read(EmitWords.alu_row(5), 8, Seats.rax, low)
-    w.read(EmitWords.alu_row(3), 8, Seats.rdx, high)
-    w.with(EmitWords.alu_row(2), 8, Seats.rcx, -1)
-    w.put(d, Seats.rcx)
-    return
-  }
+  w.with(EmitWords.alu_row(0), 8, Seats.rcx, 1)
   alu(&w, 0, Seats.rax, Seats.rcx)
   w.with(the_rcr, 8, Seats.rax, 1)
   copy(&w, Seats.rcx, Seats.rax)
-  short_of(&w, low, high)
-  w.with(EmitWords.alu_row(3), 8, Seats.rcx, 0)
-  // One up where what is left is more than twice the root.
-  short_of(&w, low, high)
-  copy(&w, Seats.rax, Seats.rcx)
-  w.n.load(Seats.rdx, 0)
-  alu(&w, 0, Seats.rax, Seats.rax)
-  w.with(EmitWords.alu_row(2), 8, Seats.rdx, 0)
-  alu(&w, 7, Seats.rax, Seats.r10)
-  alu(&w, 3, Seats.rdx, Seats.r11)
-  w.with(EmitWords.alu_row(2), 8, Seats.rcx, 0)
-  w.put(d, Seats.rcx)
+  w.with(EmitWords.alu_row(5), 8, Seats.rax, 1)
+  w.one(the_mul, 8, Seats.rcx)
+  alu(&w, 5, Seats.rax, low)
+  alu(&w, 3, Seats.rdx, high)
+  w.with(EmitWords.alu_row(2), 8, Seats.rcx, -1)
+  w.n.bind(done, 0)
+}
+
+// A root by the way that [Lir.Root] names. It is exact: what is found in floating point is a number of which whole numbers
+// say whether it is the root, or no more than an estimate.
+positional fn root(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let first = uses[0] else { return }
+  let second = uses[1] else { return }
+  let way = Lir.Root(i.member) else { return }
+  let low = w.held(first)
+  match way {
+    nearest {
+      root_of_any(&w, i, low, w.held(second))
+      w.put(d, Seats.rcx)
+    }
+    down {
+      root_down(&w, i, low)
+      w.put(d, Seats.r10)
+    }
+    short_down, short_nearest {
+      root_of_word(&w, low)
+      let to = w.target(d)
+      w.pair(if way == .short_down then the_cvttsd2si else the_cvtsd2si, 8, to, Seats.xmm14)
+      w.put(d, to)
+    }
+    middle_nearest {
+      if i.number < 64 { root_of_word(&w, low) } else { root_near(&w, low, w.held(second)) }
+      nearest_to(&w, Seats.r10, low)
+      w.put(d, Seats.r10)
+    }
+  }
 }
 
 positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {

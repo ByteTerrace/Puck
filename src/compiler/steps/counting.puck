@@ -1333,8 +1333,12 @@ positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, t
   let range = (if from.of == a then l.range_here(a) else l.range(from.of)).meet(Bounds.from(Edges.End()))
   let top = range.high.times(up)
   let kind = size_kind(top) else .none
-  if l.words_in(from.of) == 0 and kind != .none and down.is_below(Edges.power(61)) {
-    let steps = times(&l, l.into(steps_in(&l, from.of, lane), Pir.single(kind = kind)), up)
+  if kind != .none and down.is_below(Edges.power(61)) {
+    let size = Pir.single(kind = kind)
+    // A number that stands in words has only zeros above those of its size.
+    let part_ = if l.words_in(from.of) == 0 then l.into(steps_in(&l, from.of, lane), size)
+        else l.narrowed(l.long_lane(from.of, lane, 4), size)
+    let steps = times(&l, part_, up)
     let all = Bounds.Range(low = range.low.times(up), high = top)
     if down == Edges.of(1) {
       return counted_in(&l, l.of_one(.root, proved(&l, l.into(steps, long), all), half), type)
