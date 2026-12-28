@@ -23,7 +23,7 @@ positional fn even_step(n: u32 in 1..=3) -> u64 {
   var least: u64 = 0
   for k in 0..bits(u64) {
     let tried = least | (1u64 << (bits(u64) - 1 - k))
-    var power = tried
+    var power: u64 = tried
     for _ in 1..n { power = mul_wide(power, tried) >> bits(u64) }
     let next: u64 = mul_wide(power, tried) >> bits(u64)
     if u128(power) + next < 1 << 64 { least = tried }

@@ -132,7 +132,9 @@ and [player transfers](#ports).
 Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](arithmetic.md#2-fixed-point), structs, enums, and flag sets.
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
 Arrays, views, structs and enums stand in each other up to 64 deep, a number among them (`R013`).
-Statements and expressions nest up to 100 deep, and at most 1,000 lines of one block may leave it (`R013`).
+Statements and expressions nest up to 100 deep (`R013`). A line may leave its block with a `return`, a `break` or a
+`continue`, and a line of a test ends the test where it fails. In front of a line, in its block and in the blocks around
+it, stand [at most 1,000 such lines](../cases/refused/R013-lines-that-leave.puck) that have lines behind them (`R013`).
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
@@ -975,7 +977,8 @@ exceeds 256 bits. For example, with `const m: u128 = greatest(u128)`,
 untyped binding. A name or a variable with a written type, and a member, says the width for whoever reads the value by
 it, and for nobody else: not for an untyped binding of the same value, nor for the same operation written without one.
 By a variable count, `<<` keeps the low bits of that width. Implicit widening requires proof that the result fits
-or agrees with the wider computation (`T050`). Widen an operand in
+or agrees with the wider computation (`T050`). A loop that changes a variable without a written type
+[hides no cut](../cases/refused/T050-loops.puck) from what widens it behind the loop. Widen an operand in
 `wrap(u64(a) * b) / c` or explicitly widen the result in `u64(wrap(a * b))`.
 
 For the high half of a product of two `u64` or two `u128` values, use

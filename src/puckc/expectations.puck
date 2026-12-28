@@ -109,7 +109,7 @@ export positional fn read(m: &Shell.Shell, text: [u8], source: u32, to: &Lists.L
   for k in 0..length(all) {
     let line = all[k].text
     let at = says_at(line) else { continue }
-    var target = wrap(u32(k))
+    var target: u32 = wrap(u32(k))
     if Texts.trimmed(line[0..at] else "") == "" {
       target = wrap(target + 1)
       while target < length(all) bound greatest(u32) {
