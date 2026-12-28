@@ -15,12 +15,17 @@ import Hosting
 import Os
 import Texts
 
-// How often the thread that looks does so, and for how many times one call may be there, or one turn of a call that
-// counts them ([Hosting.Ended.turn]), before it is ended. It counts its looks and asks no clock, so a computer that
-// slept has not used up the time.
+// How often the thread that looks does so. It counts its looks and asks no clock, so a computer that slept has not used
+// up the time.
 const each_look: u32 = 250
-const most_seconds: u32 = 10
+/// How long one call may take, or one turn of a call that counts them ([Hosting.Ended.turn]).
+export const most_seconds: u32 = 10
 const most_looks: u32 = most_seconds * 1000 / each_look
+/// How long all calls of a block may take together ([Hosting.Ended.block]). The heaviest block that is right is the
+/// `property` of `worlds/court` that winds back: under a minute on an i5-8400 at 512 inputs. This is ten times that,
+/// for a slower machine that has other work beside it.
+export const most_block_seconds: u32 = 600
+const most_block_looks: u32 = most_block_seconds * 1000 / each_look
 const no_event: u64 = greatest(u64)
 
 const page: u64 = 4096
@@ -62,6 +67,11 @@ struct State {
   looks: u32
   turn: ptr            // Where the call counts its turns, or null,
   seen_turn: u64       // and the turn that the other thread saw.
+  entered: u32         // How often a thread entered the seat.
+  block: u64           // The block of the call and that number, or 0,
+  seen_block: u64      // what the other thread saw of it, and how often it looked at a call of that block.
+  block_looks: u32
+  is_overdue: u32      // Whether the other thread ended the call for the time of its block.
 }
 
 // Where the [State] of the seat [seat] lies.
@@ -174,6 +184,7 @@ fn release(copy: ptr) {
 // The calling thread hears faults on a stack of its own, if the system has that.
 fn enter(seat: u32) {
   let s = &State(state_at(seat))
+  s.entered = max(wrap(s.entered + 1), 1)
   if s.handlers == null { s.handlers = Os.reserve(bytes = handler_stack) }
   if s.handlers != null { let _ = Os.hear_on(at = s.handlers, bytes = handler_stack) }
 }
@@ -210,6 +221,8 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   for _ in 0..100 {
     let number = max(wrap(s.number + 1), 1)
     s.turn = to.turn
+    s.block = if to.block == 0 then 0 else (u64(s.entered) << 32) | u64(to.block)
+    s.is_overdue = 0
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)
     let is_stepped = to.steps != 0 and Faults.step(place = seat, count = to.steps)
@@ -231,10 +244,11 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
         Os.sleep_ms(milliseconds = 1)
         continue
       }
-      to.way = .endless
+      let is_overdue = s.is_overdue != 0
+      to.way = if is_overdue then .overdue else .endless
       let w = stack(Texts.Writer(to = to.text))
       w.write("execution exceeded ")
-      w.write_number(most_seconds)
+      w.write_number(if is_overdue then most_block_seconds else most_seconds)
       w.write(" seconds")
       to.count = wrap(u32(length(w.shortened())))
       return 0
@@ -271,32 +285,49 @@ fn look_at() {
   atomic_exchange(u32, looking, 0)
 }
 
-// Counts a look at a call that still runs and is in its turn [turn], and says whether it has been there for too long.
-positional fn is_late(s: &State, turn: u64) -> bool {
-  if turn != s.seen_turn {
-    s.seen_turn = turn
-    s.looks = 0
-    return false
-  }
-  s.looks = sat(s.looks + 1)
-  return s.looks >= most_looks
+// What ends a call.
+enum Late: u8 { no = 0 turn = 1 block = 2 }
+
+// Counts a look at the call [number] of [block] that still runs and is in its turn [turn], and says what has taken too
+// long.
+positional fn late(s: &State, number: u32, block: u64, turn: u64) -> Late {
+  if block != s.seen_block { s.block_looks = 0 }
+  s.seen_block = block
+  s.block_looks = sat(s.block_looks + 1)
+  let is_here = number == s.seen and turn == s.seen_turn
+  s.seen = number
+  s.seen_turn = turn
+  s.looks = if is_here then sat(s.looks + 1) else 0
+  if s.looks >= most_looks { return .turn }
+  return if block != 0 and s.block_looks >= most_block_looks then .block else .no
 }
 
 // A call may take longer than one turn may, but no turn longer than that.
 example {
   let s = stack(State)
   for turn in 1..=3u64 {
-    s.is_late(turn) == false
-    for _ in 1..most_looks { s.is_late(turn) == false }
+    for _ in 0..most_looks { s.late(1, 0, turn) == .no }
   }
-  s.is_late(3) == true
+  s.late(1, 0, 3) == .turn
+  // Another call has its own time.
+  s.late(2, 0, 3) == .no
+}
+
+// All calls of a block have a time together, however short each of them is. The next block has its own, and a call by
+// itself has none.
+example {
+  let s = stack(State)
+  for k in 1..most_block_looks { s.late(k, 7, 0) == .no }
+  s.late(most_block_looks, 7, 0) == .block
+  s.late(most_block_looks + 1, 8, 0) == .no
+  for k in 1..=2 * most_block_looks { s.late(k, 0, 0) == .no }
 }
 
 positional fn look_at_seat(seat: u32) {
   let r = &Root(address(root))
   let s = &State(state_at(seat))
   let number = atomic_add(u32, address(s.number), 0)
-  if number != s.seen or atomic_add(u32, address(s.busy), 0) == 0 {
+  if atomic_add(u32, address(s.busy), 0) == 0 {
     s.seen = number
     s.looks = 0
     return
@@ -304,7 +335,9 @@ positional fn look_at_seat(seat: u32) {
   // Read once: the next call may count elsewhere, or not at all.
   let place = atomic_add(u64, address(s.turn), 0)
   let turn = if place == 0 then 0 else atomic_add(u64, ptr(place), 0)
-  if not s.is_late(turn) { return }
+  let why = s.late(number, atomic_add(u64, address(s.block), 0), turn)
+  if why == .no { return }
+  s.is_overdue = if why == .block then 1 else 0
   let event = address(r.event)
   atomic_exchange(u32, address(s.ended), number)
   atomic_exchange(u64, event, 0)
@@ -314,4 +347,5 @@ positional fn look_at_seat(seat: u32) {
   }
   atomic_exchange(u64, event, no_event)
   s.looks = 0
+  s.block_looks = 0
 }

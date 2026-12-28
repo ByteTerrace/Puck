@@ -45,7 +45,8 @@ const more: u64 = 4 * u64(Domains.cases)
 // The conditions of an `identity` lie in the report, a byte each.
 const conditions_at: u32 = 8
 const most_conditions: u32 = 16
-// Where the cell has the turn that a `property` or an `identity` is in, behind the numbers of [Kept].
+// Where the cell has the turn that a `property` or an `identity` is in, and behind it how many there are, both behind the
+// numbers of [Kept].
 const turn_at: u32 = 24
 // A cell has so many bytes.
 const cell_bytes: u32 = 64
@@ -99,6 +100,17 @@ export positional fn cell_names(room: &Supplies.Supply, nth: u32, to: &Lists.Lis
 
 /// The bytes of the cell of a block in which the machine code counts the inputs that it has begun.
 export positional fn turn(cells: &[u8]) -> &[u8] { return cells[turn_at..turn_at + 8] else [] }
+
+/// How far a block came: [done] of [all] inputs held, and the next one was not done. An `example` has none.
+export struct Progress { done: u64 = 0 all: u64 = 0 }
+
+/// What the bytes [cells] of the cell of a block say of how far it came.
+export positional fn progress(cells: [u8]) -> Progress {
+  return Progress(
+    done = Views.read_number(cells, turn_at, 8, 0u64),
+    all = Views.read_number(cells, turn_at + 8, 8, 0u64),
+  )
+}
 
 /// What the bytes [cells] of the cell of a block say.
 export positional fn read(cells: [u8]) -> Kept {
@@ -508,6 +520,7 @@ positional fn put_property(
     say(&room, &text, ["  %add = const u32 1\n  %counts = stack 64\n  %seen = stack 64\n"])
   }
   say(&room, &text, ["  %own = address @", name, "'kept\n"])
+  say(&room, &text, ["  store %count, %own + ", room.decimal(turn_at + 8), "\n"])
   say(&room, &text, ["  %turns, %bad, %end = loop bound ", room.decimal(made)])
   say(&room, &text, [" carry(%k: u64 = %zero, %was: u32 = %none, %at: u64 = %zero) -> (u64, u32, u64) {\n"])
   say(&room, &text, ["    store %k, %own + ", room.decimal(turn_at), "\n    erase %frame, %head\n"])

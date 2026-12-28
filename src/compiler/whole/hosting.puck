@@ -25,7 +25,8 @@ const align: u64 = 64
 export enum Way: u8 {
   returned = 0
   fault = 1            /// With a fault, which [Ended.text] tells of.
-  endless = 2          /// Not by itself.
+  endless = 2          /// Not by itself: it, or one turn of it, took longer than one may.
+  overdue = 3          /// Not by itself: the calls of its [Ended.block] took longer than all of them together may.
 }
 
 /// What a call gave. The program around the compiler writes it, so its members and their order are those of
@@ -46,6 +47,9 @@ export struct Ended {
   /// Where the code counts its turns, 8 bytes that lie as long as the [Spot] does, or null. A call that goes on
   /// counting goes on: the time that a call may take is then that of a turn.
   turn: ptr
+  /// The number of the block of a program that the call belongs to, from 1, whose calls have a time together. 0 is a
+  /// call by itself, which has none beside its own. A seat that is entered again begins anew.
+  block: u32
 }
 
 /// What the program around the compiler does for it.

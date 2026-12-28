@@ -349,11 +349,33 @@ export positional fn check_tried(
       if goes_on { run_all(&h, &room, all.used(), failed, left, lines, meets, views, &again, crew, &by) }
       told.failed = sat(told.failed + again.failed)
     }
-    if goes_on and tries.web { goes_on = Making.through_web(&h, functions_of(&room, all.count, false)) }
+    // Where the cell of each block lies as WebAssembly.
+    let web_places: &[u32] = room.zeros(all.count)
+    if goes_on and tries.web {
+      let names = stack(Lists.List([u8]))
+      for k in 0..all.count { Trying.cell_names(&room, k, &names) }
+      goes_on = Making.through_web(&h, functions_of(&room, all.count, false), names.used(), web_places)
+    }
     if not goes_on {
       // It said why.
     } else if Hosting.is_there(host) and not comes_behind(&h, &room, failed, all.count) {
-      run_coded(&h, &room, order, host, all.used(), failed, left, lines, meets, views, &told, crew, &by, tries)
+      run_coded(
+        &h,
+        &room,
+        order,
+        host,
+        all.used(),
+        failed,
+        left,
+        lines,
+        meets,
+        views,
+        web_places,
+        &told,
+        crew,
+        &by,
+        tries,
+      )
     } else {
       for k in 0..length(left) {
         if not left[k] { continue }
@@ -790,6 +812,7 @@ positional fn run_all(
 struct Ran {
   way: Hosting.Way = .returned
   kept: Trying.Kept = Trying.Kept()
+  progress: Trying.Progress = Trying.Progress()
   is_run: bool = false
   is_cut: bool = false
   text: u64 = 0        // The address of the words of a fault, in the memory of the core that ran it,
@@ -865,27 +888,21 @@ fn run_some(given: ptr) -> u32 {
     ended.steps = all.steps
     for n in 0..length(report) { report[n] = 0 }
     ended.stack = sat((stacks[k] else 0) + u64(report_bytes))
-    // Each input of the block may take as long as a call. Where a module of WebAssembly counts them is not known here.
+    let memory = if all.is_web then Hosting.constants(spot) else Hosting.cells(spot)
     let at = cells[k] else 0
-    let own = Hosting.cells(spot)[at..sat(at + u64(cell_bytes))] else []
-    let turn = Trying.turn(own)
-    ended.turn = if all.is_web or length(turn) == 0 then null else address(turn)
-    Hosting.run(host, spot, offsets[k] else 0, report, &ended)
-    ended.turn = null
-    to.is_cut = ended.is_cut
-    if all.is_web {
-      // What the block kept of its input lies where the page would have it, so only whether it held is known.
-      to.kept.what = if ended.way == .returned and ended.line != 0 then 1 else 0
-      to.kept.input = Trying.no_input
-      to.way = ended.way
-      continue
-    }
-    let memory = Hosting.cells(spot)
-    let bytes = memory[at..sat(at + u64(cell_bytes))] else {
+    let bytes = &memory[at..sat(at + u64(cell_bytes))] else {
       atomic_exchange(u32, address(all.is_short), 1)
       break
     }
+    // Each input of the block may take as long as a call.
+    let turn = Trying.turn(bytes)
+    ended.turn = if length(turn) == 0 then null else address(turn)
+    ended.block = k + 1
+    Hosting.run(host, spot, offsets[k] else 0, report, &ended)
+    ended.turn = null
+    to.is_cut = ended.is_cut
     to.kept = Trying.read(bytes)
+    to.progress = Trying.progress(bytes)
     to.way = ended.way
     if ended.way != .returned {
       let said: &[u8] = room.zeros(min(ended.count, report_bytes))
@@ -1016,6 +1033,7 @@ positional fn run_coded(
   lines: [u32],
   meets: [Needs],
   views: Handed,
+  web_places: [u32],
   told: &Told,
   crew: Crews.Crew,
   by: &Pages.System,
@@ -1061,8 +1079,9 @@ positional fn run_coded(
     let names = stack(Lists.List([u8]))
     Trying.cell_names(&room, k, &names)
     let name = names.get(0) else { return }
-    let number = if tries.web then 1 else (cells[(Pir.find(of = &m, name = name) else 0)] else 0)
-    if number == 0 {
+    let place: u64 = if tries.web then u64(Making.web_place(&h, web_places[k] else 0))
+        else u64(cells[(Pir.find(of = &m, name = name) else 0)] else 0) * u64(cell_bytes)
+    if place == 0 {
       Sourcing.complain(&h.program, "puckc", lost)
       return
     }
@@ -1084,7 +1103,7 @@ positional fn run_coded(
     }
     offsets[k] = entry.offset else { break }
     stacks[k] = entry.stack else { break }
-    places[k] = u64(number - 1) * u64(cell_bytes) else { break }
+    places[k] = if tries.web then place - 1 else sat(place - u64(cell_bytes)) else { break }
     if let one = &results[k] { one.is_run = true }
   }
   let many = min(min(max(crew.cores, 1), count), Trapping.seats)
@@ -1188,9 +1207,15 @@ positional fn run_coded(
       told.failed = sat(told.failed + 1)
       let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
       let how: [u8] = match got.way {
-        returned { if tries.web then " did not hold as WebAssembly" else "" }
+        returned { "" }
         fault { room.joined([" failed", where_, ": ", said]) }
-        endless { room.joined([" timed out", where_, ": ", said]) }
+        endless, overdue { "" }
+      }
+      if got.way == .endless or got.way == .overdue {
+        var came = got.progress
+        if is_outside { came.done = got.outside.input }
+        tell_late(&h, &room, one, came, got.way == .overdue, is_outside, where_)
+        continue
       }
       if is_outside {
         let plan = views.plans[k] else { break }
@@ -1242,6 +1267,10 @@ positional fn kept_of(room: &Supplies.Supply, m: &Pir.Module, cells: [u32], nth:
 // The words of what a block says that does not hold. `{a}` stands for what is noted of it.
 const failed_example: [u8] = "Example failed"
 const noted_example: [u8] = "Example failed\nnote: {a}"
+const late_example: [u8] = "This `example` did not end in time\nnote: {a}\nhelp: Look for a loop that does not end, or have the block do less."
+const late_input: [u8] = "This block did not end in time for one of its inputs\nnote: {a}\nhelp: Look for a loop that does not end for that input, or have the block do less for each."
+const late_inputs: [u8] = "This block did not end in time for all of its inputs\nnote: {a}\nhelp: Have the block do less for each input, or split it."
+const stopped_block: [u8] = "This block did not come to its end\nnote: {a}"
 const failed_property: [u8] = "`property` test failed\nnote: {a}\nhelp: Check the result for this input against the condition in `property`."
 const failed_identity: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
 const idle_identity: [u8] = "Too few inputs meet the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
@@ -1345,6 +1374,52 @@ positional fn parameter_name(h: &Making.Making, one: Trying.Block, nth: u32) -> 
   return t.run(param.name)
 }
 
+// Puts behind [to] the input number [input] of the block [one] as the author reads it, or nothing where it has none.
+positional fn put_input(h: &Making.Making, room: &Supplies.Supply, one: Trying.Block, input: u64, to: &Lists.List(u8)) {
+  let words = stack(Lists.List(u8))
+  if not Trying.told(&room, &h.program, &h.versions, one, clamp(input), &words) or words.count == 0 { return }
+  room.push_all(&to, ", `")
+  room.push_all(&to, words.used())
+  room.push_all(&to, "`,")
+}
+
+// Says that the block [one] was ended for the time that it took, [where_] it ran, when it had come as far as [came]: for
+// that of one input, or [is_overdue] for that of all together. [is_guarded] says that it ran where it can reach only
+// what it is given.
+positional fn tell_late(
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  one: Trying.Block,
+  came: Trying.Progress,
+  is_overdue: bool,
+  is_guarded: bool,
+  where_: [u8],
+) {
+  let note = stack(Lists.List(u8))
+  let has_inputs = one.test.sort != .example and came.all != 0
+  let around: [u8] = if is_guarded then ", with nothing around its views" else ""
+  let seconds: [u8] = room.decimal(if is_overdue then Trapping.most_block_seconds else Trapping.most_seconds)
+  if not has_inputs {
+    room.push_all(&note, "It")
+  } else if is_overdue {
+    room.push_all(&note, "The inputs together")
+  } else {
+    room.push_all(&note, room.joined(["Input ", room.decimal(sat(came.done + 1)), " of ", room.decimal(came.all)]))
+    put_input(&h, &room, one, came.done, &note)
+  }
+  room.push_all(&note, room.joined([" took more than ", seconds, " seconds", where_, around, "."]))
+  if has_inputs {
+    let count: [u8] = room.decimal(came.done)
+    room.push_all(
+      &note,
+      if is_overdue then room.joined([" By then ", count, " of ", room.decimal(came.all), " held."])
+          else room.joined([" The ", count, " before it held."]),
+    )
+  }
+  let text: [u8] = if one.test.sort == .example then late_example else if is_overdue then late_inputs else late_input
+  Sourcing.failed(&h.program, one.version.home, one.test.node, 1, .X004, text, note.used())
+}
+
 // Says which block did not hold, the one at [nth], and for which input. [how] says how it did not come to its end, or
 // nothing, and then [stopped] the line at which, and [where_] by what it was run, or nothing for the interpreter.
 positional fn tell(
@@ -1366,6 +1441,7 @@ positional fn tell(
   var line: u32 = 1
   if how != "" {
     line = stopped
+    text = stopped_block
     room.push_all(&note, "The block")
     room.push_all(&note, how)
   } else if one.test.sort != .example and kept.input == Trying.no_input {
