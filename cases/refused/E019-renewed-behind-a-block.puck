@@ -94,3 +94,17 @@ fn given_what_was_left(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
   })
   return v[0] else 0  // says E019
 }
+
+// Set anew between two runs: the first one finds what is over.
+fn between_two(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  put(d = &d, a = &a)
+  a.reset(0)
+  do()
+  put(d = &d, a = &a)
+  do()
+}
+fn found_by_the_first(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var got: u32 = 0
+  between_two(d = &d, a = &a, do = () { got = d.taken[0] else 0 })  // says E019
+  return got
+}
