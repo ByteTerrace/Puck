@@ -7,8 +7,8 @@ state {
 }
 const stride: fixed64 = 0.01
 tick {
-  // says E001 placeholder, T001 placeholder
+  // says E001 placeholder, T001
   let step: float32 = lever.dir.y * stride
-  // says T001 placeholder
+  // says T001
   height = clamp(height + step, -1, 1)
 }

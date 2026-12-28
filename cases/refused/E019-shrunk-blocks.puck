@@ -12,7 +12,7 @@ fn past_a_range(kept: &Arenas.Arena) -> u32 {
   let words = room([u32; 8], &kept.source) else { return 0 }
   let few = room([u32; 1], &kept.source, words) else { return 0 }
   let rows = room([Row; 2], &kept.source) else { return 0 }
-  words[4] = 100  // says E019 "`words` is used after", "The memory ends here"
+  words[4] = 100  // says E019 "This view outlives the memory released by `room([u32; 1], &kept.source, words)`", "The memory ends here"
   return rows[0].n ^ few[0]
 }
 

@@ -1,4 +1,4 @@
 // edits mend it
 raw module Wrong
-// says T039 placeholder "u8('0')"
+// says T039 placeholder "The bit width of `'0'` is unknown"
 fn f() -> u8 { return ~'0' }

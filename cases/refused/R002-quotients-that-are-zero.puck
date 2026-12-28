@@ -2,20 +2,20 @@
 /// that.
 module QuotientsThatAreZero
 fn over(a: fixed64 in -2..=2, b: fixed64 in 1..=8) -> fixed64 {
-  return 1 / (a / b)  // says R002 "nonzero"
+  return 1 / (a / b)  // says R002 "The divisor `(a / b)` may be zero"
 }
 fn stored(a: fixed64 in -2..=2, b: fixed64 in 1..=8) -> fixed64 {
   let c: fixed64 = a / b
-  return 1 / c  // says R002 "nonzero"
+  return 1 / c  // says R002 "The divisor `c` may be zero"
 }
 fn small(a: fixed64 in 0.001..=2, b: fixed64 in 1..=8000) -> fixed64 {
   let c: fixed64 = a / b
-  return 1 / c  // says R002 "nonzero"
+  return 1 / c  // says R002 "The divisor `c` may be zero"
 }
 fn rounded(a: fixed64) -> fixed64 {
   if a == 0 { return 0 }
   let by: fixed64 = a * 0.25
-  return 1 / by  // says R002 "nonzero"
+  return 1 / by  // says R002 "The divisor `by` may be zero"
 }
 fn right(a: fixed64 in 1..=2, b: fixed64 in 1..=8) -> fixed64 { return 1 / (a / b) }
 fn right_too(a: i32) -> fixed64 {

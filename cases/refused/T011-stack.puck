@@ -8,7 +8,7 @@ fn empty() -> u64 {
   return length(s)
 }
 fn typed() -> u32 {
-  // says T016 placeholder
+  // says T011 placeholder "This list needs storage"
   let s = stack([u8])
   return s[0]
 }
@@ -18,7 +18,7 @@ fn made() -> u32 {
   return 0
 }
 fn mixed() -> u32 {
-  // says T001 placeholder
+  // says T001
   let s = stack([1u32, true])
   return s[0]
 }

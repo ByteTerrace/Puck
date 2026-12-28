@@ -8,6 +8,6 @@ state {
 const stride: fixed64 = 0.01
 tick {
   let step = lever.dir.y * stride
-  // says S007 suggestion
+  // says S007 fix
   on = on && true height = clamp(height + step, -1, 1)
 }

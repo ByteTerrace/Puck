@@ -2,15 +2,15 @@
 /// has to fit.
 module NamesOfTwoTypes
 fn mixed(a: u32, b: u8) -> bool {
-  let c = a + b  // says R001 "fits `u32`"
+  let c = a + b  // says R001 "`a + b` may fall outside the range of `u32`"
   return c > 9
 }
 fn halved(a: u32, b: u32) -> bool {
-  let c = a + b / 2  // says R001 "fits `u32`"
+  let c = a + b / 2  // says R001 "`a + b / 2` may fall outside the range of `u32`"
   return c > 9
 }
 fn chosen(a: u32, b: u32, is_both: bool) -> bool {
-  let c = if is_both then a + b else 3  // says R001 "fits `u32`"
+  let c = if is_both then a + b else 3  // says R001 "`if is_both then a + b else 3` may fall outside the range of `u32`"
   return c > 9
 }
 fn right(a: u32, b: u32) -> bool {

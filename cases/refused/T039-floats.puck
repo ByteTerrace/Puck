@@ -4,7 +4,7 @@ module Nowhere
 fn half(x: fixed64) -> fixed64 { return x * 0.5 }
 fn half(x: float32) -> float32 { return x * 0.5 }
 
-// says T039 placeholder
+// says T041 placeholder "Several signatures of `half` match this call"
 fn f(x: float32) -> float32 { let y = half(x = 3) return x }
 
 /// The other factor does not say it.

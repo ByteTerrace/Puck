@@ -73,7 +73,7 @@ fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
 fn keep(x: T) -> T where T in any { return x }
 fn f() -> u32 {
-  let act = keep(rules[0])  // says T011
+  let act = keep(rules[0])  // says T033 "This call needs argument names"
   return act(n = 1)
 }
 
@@ -101,7 +101,7 @@ fn f(c: u32 in 0..2) -> u32 {
 module ComparedWithAnother
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 2] = [same, same]
-fn f(at: u32 in 0..2) -> bool { return rules[at] == rules[0] }  // says T045
+fn f(at: u32 in 0..2) -> bool { return rules[at] == rules[0] }  // says T011 "Values of `fn` cannot be compared as a whole"
 module HandedAsABlock
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
@@ -110,11 +110,11 @@ fn f() -> u32 { return each(do = rules[0]) }  // says T046
 module MixedUpWithNumbers
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
-fn f() -> u32 { return rules[0] + 1 }  // says T045
+fn f() -> u32 { return rules[0] + 1 }  // says T006 "This operation needs numbers, but one operand is `fn`"
 module AsANumber
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
-fn f() -> u32 { return rules[0] }  // says T001
+fn f() -> u32 { return rules[0] }  // says T045 "`rules[0]` contains a function"
 raw module AsAnAddress
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]

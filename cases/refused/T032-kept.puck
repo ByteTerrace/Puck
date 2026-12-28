@@ -2,11 +2,11 @@
 raw module Kept
 struct Name { text: [u8] }
 struct Spot { x: float32 }
-// says T032 "A struct with a view"
+// says T032 "A choice cannot return an optional view or `float32`"
 fn a(of: Name?) -> bool { return true }
-// says T032 "A floating-point number"
+// says T032 "A choice cannot return an optional view or `float32`"
 fn b(of: float32?) -> bool { return true }
-// says T032 "A struct with floating-point numbers"
+// says T032 "A choice cannot return an optional view or `float32`"
 struct Held { at: Spot? = none }
 // says T032 "A pointer"
 fn c(of: ptr?) -> bool { return true }

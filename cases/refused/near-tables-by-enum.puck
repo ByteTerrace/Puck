@@ -32,22 +32,22 @@ enum Kind { idle hunt flee }
 const letters: [u8; Kind] = "abc"  // says T033 no edit
 module Missing
 enum Kind { idle hunt flee }
-const speeds: [u32; Kind] = [flee = 5, idle = 0]  // says T016 placeholder "no element for `hunt`"
+const speeds: [u32; Kind] = [flee = 5, idle = 0]  // says T016 "no element for `hunt`"
 module MissingInARow
 enum Kind { idle hunt }
-const rows: [[u32; Kind]; 2] = [[idle = 1, hunt = 2], [idle = 3]]  // says T016 placeholder "no element for `hunt`"
+const rows: [[u32; Kind]; 2] = [[idle = 1, hunt = 2], [idle = 3]]  // says T016 "no element for `hunt`"
 module Twice
 enum Kind { idle hunt flee }
-const speeds: [u32; Kind] = [idle = 0, hunt = 3, idle = 5]  // says N002 placeholder "`idle` already"
+const speeds: [u32; Kind] = [idle = 0, hunt = 3, idle = 5]  // says N002 "Variant `idle` has two entries"
 module NoVariant
 enum Kind { idle hunt flee }
 const speeds: [u32; Kind] = [idle = 0, hunt = 3, fled = 5]  // says N010 suggestion "`flee`"
 module NamesWithoutAnEnum
-const speeds: [u32; 2] = [idle = 0, hunt = 3]  // says T033 placeholder, T033 placeholder
+const speeds: [u32; 2] = [idle = 0, hunt = 3]  // says T033, T033
 module NamesInARow
-const rows: [[u32; 2]; 2] = [[1, 2], second = [3, 4]]  // says T033 placeholder
+const rows: [[u32; 2]; 2] = [[1, 2], second = [3, 4]]  // says T033
 module NamesInAList
 fn total(of: [u32]) -> u32 { return of[0] else 0 }
 fn f() -> u32 { return total(of = [first = 1]) }  // says T033 placeholder
 module NamesInTheState
-state { stock: [u8; 2] = [one = 1, two = 2] }  // says T033 placeholder
+state { stock: [u8; 2] = [one = 1, two = 2] }  // says T033

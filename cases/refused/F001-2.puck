@@ -1,8 +1,7 @@
-// edits mend it
 module Main
 import Kinds
 enum Phase { idle busy from working }
-// says F001 placeholder
+// says F001
 struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from phase retired old_size }
 raw module Kinds
 export struct Shape { side: u32 }

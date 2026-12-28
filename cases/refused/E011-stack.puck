@@ -11,7 +11,7 @@ fn itself() -> u32 {
   return w.weight
 }
 fn changed() -> u32 {
-  // says T026 suggestion
+  // says T026
   var w = stack(Crate(weight = 3))
   return w.weight
 }

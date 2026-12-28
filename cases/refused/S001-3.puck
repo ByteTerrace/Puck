@@ -6,7 +6,7 @@ struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from wid
 state { row: Row = Row(phase = .idle, shape = Kinds.Shape(side = 1), uses = .read, size2 = 0) count: u32 = 0 }
 export fn run(m: &State, p: &Kinds.Shape) -> u32 {
   match m.row.phase
-    // says S001 placeholder
+    // says S001 fix
     idle { m.row.phase = .busy }
 raw module Kinds
 export struct Shape { side: u32 }

@@ -12,11 +12,11 @@ module Holders3
 fn f(v: [u32]) -> u32 { let c = v[0] return c }
 module Holders4
 fn first(v: [u32]) -> u32? { return none }
-// says T032
+// says T022 "This call leaves its result unused"
 fn f(v: [u32]) { first(v = v) }
 module Holders5
 struct Arr { a: [u8; 4] }
-// says T032
+// says T011 "An optional result cannot hold an array"
 fn f(a: Arr?) { }
 module Holders6
 struct Arr { a: [u8; 4] }
@@ -28,9 +28,9 @@ struct Arr { a: [u8; 4] }
 fn f() -> Arr { return Arr() }
 module Holders8
 struct Arr { a: [u8; 4] }
-// says T011
+// says T026 "Only a parameter can specify a view length"
 fn f() -> [u8; 4] { return stack([u8; 4]) }
 module Holders9
 struct Arr { a: [u8; 4] }
-// says T032
+// says T011 "An optional result cannot hold an array"
 struct Two { b: Arr? }

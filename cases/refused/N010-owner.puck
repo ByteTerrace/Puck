@@ -35,5 +35,5 @@ fn next(keys: &Keys.State) -> u32 { return keys.next() }
 
 module Names
 import Hidden
-// says N010 placeholder
+// says N010
 fn next(all: &Hidden.State) -> u32 { return all.n }

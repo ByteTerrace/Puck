@@ -19,7 +19,7 @@ positional fn fill(d: &Desk) { d.room.push(&d.rows, Row(number = 1, name = d.roo
 fn in_a_struct(d: &Desk) -> u8 {
   d.name = room([u8; 16], &d.arena.source) else { return 0 }
   d.arena.reset(0)
-  // says E019 "A view is used here after `d.arena.reset(0)`"
+  // says E019 "This view outlives the memory released by `d.arena.reset(0)`"
   return d.name[0] else 0
 }
 
@@ -28,7 +28,7 @@ fn in_a_list(arena: &Arenas.Arena, all: &Lists.List([u8])) -> u8 {
   if not all.push(own) { return 0 }
   arena.reset(0)
   let last = all.last() else { return 0 }
-  // says E019 "after `arena.reset(0)` gave its memory back"
+  // says E019 "This view outlives the memory released by `arena.reset(0)`"
   return last[0] else 0
 }
 
@@ -39,13 +39,13 @@ fn maybe(arena: &Arenas.Arena) -> [u8]? {
 fn in_an_optional(arena: &Arenas.Arena) -> u8 {
   let own = maybe(arena = &arena) else { return 0 }
   arena.close()
-  return own[0] else 0  // says E019 "`own` is used after `arena.close()`"
+  return own[0] else 0  // says E019 "This view outlives the memory released by `arena.close()`"
 }
 
 // What lies in the memory of what another function has said, [begin] and [fill].
 fn in_what_it_was_lent(d: &Desk) -> u32 {
   d.arena.reset(0)
-  return (d.rows.get(0) else Row(number = 0, name = "")).number  // says E019 "`Lists.get` reads what `of.memory` shows"
+  return (d.rows.get(0) else Row(number = 0, name = "")).number  // says E019 "`get` reads through `of` after `d.arena.reset(0)` released the memory"
 }
 
 // The list stays, and what its elements show does not.
@@ -54,7 +54,7 @@ fn in_an_element(d: &Desk, kept: &Supplies.Supply) -> u8 {
   kept.push_all(&all, d.rows.used())
   d.arena.reset(0)
   let first = all.get(0) else { return 0 }
-  return first.name[0] else 0  // says E019 "`first` is used after `d.arena.reset(0)`"
+  return first.name[0] else 0  // says E019 "This view outlives the memory released by `d.arena.reset(0)`"
 }
 
 fn each(count: u32, do: fn(k: u32)) { for k in 0..count { do(k = k) } }
@@ -63,21 +63,21 @@ fn to_a_block(arena: &Arenas.Arena) -> u32 {
   arena.reset(0)
   var sum: u32 = 0
   each(count = 3, do = (k) {
-    sum = sat(sum + (own[k] else 0))  // says E019 "after `arena.reset(0)` gave its memory back"
+    sum = sat(sum + (own[k] else 0))  // says E019 "This view outlives the memory released by `arena.reset(0)`"
   })
   return sum
 }
 fn by_a_block(arena: &Arenas.Arena) -> u32 {
   let own = room([u32; 4], &arena.source) else { return 0 }
   each(count = 3, do = (k) { arena.reset(0) })
-  return own[1]  // says E019 "`own` is used after `arena.reset(0)`"
+  return own[1]  // says E019 "This view outlives the memory released by `arena.reset(0)`"
 }
 
 fn at_the_end_of_a_turn(arena: &Arenas.Arena, n: u32) -> u32 {
   var last: [u32] = []
   var sum: u32 = 0
   for k in 0..n {
-    // says E019 "after `arena.reset(0)` gave its memory back"
+    // says E019 "This view outlives the memory released by `arena.reset(0)`"
     for x in last { sum = sat(sum + x) }
     last = room([u32; 4], &arena.source) else { return 0 }
     arena.reset(0)
@@ -90,7 +90,7 @@ fn at_the_start_of_a_turn(arena: &Arenas.Arena, n: u32) -> u32 {
   var sum: u32 = 0
   for k in 0..n {
     arena.reset(0)
-    // says E019 "after `arena.reset(0)` gave its memory back"
+    // says E019 "This view outlives the memory released by `arena.reset(0)`"
     for x in last { sum = sat(sum + x) }
     last = room([u32; 4], &arena.source) else { return 0 }
   }
@@ -104,7 +104,7 @@ fn from_an_earlier_turn(a: u32 in 1..=8, b: u32 in 1..=8) -> u32 {
     let own = stack([u32; if k == 0 then a else b])
     if k == 0 { kept = own }
   }
-  return kept[7] else 99  // says E019 "a buffer of an earlier turn"
+  return kept[7] else 99  // says E019 "This view refers to a buffer from an earlier loop iteration"
 }
 
 // What the function put into a struct of its own is gone, though only the list knows whether it did.
@@ -114,7 +114,7 @@ fn in_its_own_struct() -> u32 {
   arena.over(stack([u8; 256]))
   if not Growable.push(to = &all, item = 3, from = &arena.source) { return 0 }
   arena.reset(0)
-  return all.get(0) else 0  // says E019 "`Lists.get` reads what `of.memory` shows"
+  return all.get(0) else 0  // says E019 "`get` reads through `of` after `arena.reset(0)` released the memory"
 }
 
 // It finds the room as another function has opened it, on the arena.
@@ -124,26 +124,26 @@ fn turns(d: &Shop) { d.room.open(&d.other.source) }
 fn as_it_is_found(d: &Shop) -> u8 {
   let text = d.room.copy("abc")
   d.arena.reset(0)
-  return text[0] else 0  // says E019 "`text` is used after `d.arena.reset(0)`"
+  return text[0] else 0  // says E019 "This view outlives the memory released by `d.arena.reset(0)`"
 }
 fn as_another_left_it(d: &Shop) -> u8 {
   turns(d = &d)
   let text = d.room.copy("abc")
   d.other.reset(0)
-  return text[0] else 0  // says E019 "`text` is used after `d.other.reset(0)`"
+  return text[0] else 0  // says E019 "This view outlives the memory released by `d.other.reset(0)`"
 }
 
 fn in_one_arm(arena: &Arenas.Arena, clears: bool) -> u32 {
   let own = room([u32; 4], &arena.source) else { return 0 }
   if clears { arena.reset(0) }
-  return own[0]  // says E019 "`own` is used after `arena.reset(0)`"
+  return own[0]  // says E019 "This view outlives the memory released by `arena.reset(0)`"
 }
 
 fn since_a_mark(arena: &Arenas.Arena) -> u32 {
   let mark = arena.mark()
   let own = room([u32; 4], &arena.source) else { return 0 }
   arena.reset(mark)
-  return own[0]  // says E019 "`own` is used after `arena.reset(mark)`"
+  return own[0]  // says E019 "This view outlives the memory released by `arena.reset(mark)`"
 }
 
 // Who gives memory back says so, and those between need not.
@@ -152,14 +152,14 @@ fn between(supply: &Supplies.Supply) { drop(from = &supply.from) }
 fn by_a_source(arena: &Arenas.Arena) -> u32 {
   let own = room([u32; 4], &arena.source) else { return 0 }
   drop(from = &arena.source)
-  return own[0]  // says E019 "`own` is used after `drop(from = &arena.source)`"
+  return own[0]  // says E019 "This view outlives the memory released by `drop(from = &arena.source)`"
 }
 fn by_a_supply(arena: &Arenas.Arena) -> u32 {
   let supply = stack(Supplies.Supply)
   supply.open(&arena.source)
   let own = room([u32; 4], &arena.source) else { return 0 }
   between(supply = &supply)
-  return own[0]  // says E019 "`own` is used after `between(supply = &supply)`"
+  return own[0]  // says E019 "This view outlives the memory released by `between(supply = &supply)`"
 }
 
 // A pool of its own says it the same way.
@@ -173,17 +173,17 @@ fn clear(of: &Pool) ends of { of.count = 0 }
 fn from_a_pool(pool: &Pool) -> u32 {
   let own = pool.take()
   pool.clear()
-  return own[0] else 0  // says E019 "`own` is used after `pool.clear()`"
+  return own[0] else 0  // says E019 "This view outlives the memory released by `pool.clear()`"
 }
 
 fn first_of(all: [u32]) -> u32 { return all[0] else 0 }
 fn handed_on(arena: &Arenas.Arena) -> u32 {
   let own = room([u32; 4], &arena.source) else { return 0 }
   arena.reset(0)
-  return first_of(all = own)  // says E019 "`own` is used after `arena.reset(0)`"
+  return first_of(all = own)  // says E019 "This view outlives the memory released by `arena.reset(0)`"
 }
 fn given(arena: &Arenas.Arena) -> [u32] {
   let own = room([u32; 4], &arena.source) else { return [] }
   arena.reset(0)
-  return own  // says E019 "This gives `own`, whose memory `arena.reset(0)` gave back"
+  return own  // says E019 "This view refers to memory released by `arena.reset(0)`"
 }

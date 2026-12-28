@@ -7,7 +7,7 @@ fn slowly(x: u32) -> u32 {
   return made
 }
 identity(x: u32 in 0..1) {
-  // says X011 "the code runs through more steps than it takes", "To try every input takes too many steps"
+  // says X011 "Nothing shows that this `=>` holds for every input", "To try every input takes too many steps"
   slowly(x = x) => x
 }
 

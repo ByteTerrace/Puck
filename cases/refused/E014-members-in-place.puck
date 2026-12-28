@@ -5,7 +5,7 @@ state { units: [Unit; ..=4] }
 fn last(own: &State, id: units.Id) -> u32 {
   let unit = own.units[id] else { return 0 }
   own.units.remove(id)
-  // says E014 "may have been removed"
+  // says E014 "A write may invalidate this reference"
   return unit.way[0]
 }
 
@@ -16,7 +16,7 @@ state { camps: [Camp; 2] }
 fn last(own: &State, id: Camp.units.Id) -> u32 {
   let unit = own.camps[0].units[id] else { return 0 }
   own.camps[0] = Camp()
-  // says E014 "may have been removed"
+  // says E014 "A write may invalidate this reference"
   return unit.way[0]
 }
 
@@ -28,7 +28,7 @@ fn fall(own: &State) -> u32 {
   var all: u32 = 0
   for unit in own.camps[0].units {
     own.camps[0] = Camp()
-    // says E014 "may have been removed"
+    // says E014 "A write may invalidate this reference"
     all = wrap(all + unit.way[0])
   }
   return all
@@ -40,6 +40,6 @@ state { units: [Unit; ..=4] others: [Unit; ..=4] }
 fn last(own: &State, other: &State, id: units.Id) -> u32 {
   let unit = own.units[id] else { return 0 }
   own.units = other.units
-  // says E014 "may have been removed"
+  // says E014 "A write may invalidate this reference"
   return unit.way[0]
 }

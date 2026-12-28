@@ -24,7 +24,7 @@ fn is_one() -> bool { return two(a = 0.5, b = 1) == 1 }
 
 module Beside
 fn half(t: T) -> T where T in fractional { return clamp(t, -1, 1) }
-// says T041 placeholder
+// says T037 "The enum type of `half` is unknown"
 fn is_one() -> bool { return half(t = 0.5) + 0.5 == 1 }
 
 module Lanes

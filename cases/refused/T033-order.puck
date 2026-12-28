@@ -12,7 +12,7 @@ fn turn(own: &State, by: u32) { own.count = wrap(own.count + by) }
 fn run(at: u32, by: u32, with: fn(it: u32) -> u32) -> u32 { return with(it = wrap(at + by)) }
 fn four() -> u32 { return 4 }
 tick {
-  // says T033 placeholder "out of order"
+  // says T033 fix "out of order"
   turn(by = four(), own = &state)
 }
 example {
@@ -30,6 +30,6 @@ example {
   // A block runs in the call, wherever it stands.
   // says T033 fix
   run(with = (it) { wrap(it + 1) }, at = next(at = &at), by = 2) == 8
-  // says T033 placeholder "out of order"
+  // says T033 fix "out of order"
   run(with = (it) { wrap(it + 1) }, by = next(at = &at), at = next(at = &at)) == 14
 }

@@ -1,6 +1,6 @@
 module Main
-// says A007 placeholder "This block can end without a value"
+// says T022 placeholder "This arm ends without a value"
 const one: i32 = { let k: i32 = 3 }
 positional fn each(n: u32, f: fn(x: u32) -> u32) -> u32 { return f(x = n) }
-// says A007 placeholder "End it with a value on every path"
+// says T022 placeholder "This arm ends without a value", T022 placeholder "This value is unused"
 fn a(n: u32) -> u32 { return each(n, (x) { if x > 1 { 7 } }) }

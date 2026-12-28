@@ -14,7 +14,7 @@ fn dropped(v: [u32], i: u64, n: u64, from: &Memory.Source) -> u32 {
   let past: u32 = n
   // says T032 placeholder
   let _: u32 = find(k = 3)
-  // says T032 placeholder
+  // says T022 suggestion "This call leaves its result unused"
   find(k = 3)
   return past
 }

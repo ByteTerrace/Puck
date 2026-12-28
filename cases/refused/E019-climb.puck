@@ -28,5 +28,5 @@ export fn first(n: u32) -> u32 {
   let list = stack(Lists.List(u32))
   climb(&r, &list, n)
   arena.reset(0)
-  return list.get(0) else 0  // says E019 "gave that memory back"
+  return list.get(0) else 0  // says E019 "`get` reads through `of` after `arena.reset(0)` released the memory"
 }

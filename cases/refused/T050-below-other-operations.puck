@@ -2,19 +2,19 @@
 /// two hang on all of it, so there it works in the type of its operands, and the place is no wider.
 module BelowOtherOperations
 fn quotient(a: u32) -> u64 {
-  return wrap((a << 3) / 5)  // says T050 "`<<` works in `u32`"
+  return wrap((a << 3) / 5)  // says T050 "`<<` runs in `u32` before conversion to `u64`"
 }
 fn down(a: u32) -> u64 {
-  return wrap((a << 3) >> 2)  // says T050 "`<<` works in `u32`"
+  return wrap((a << 3) >> 2)  // says T050 "`<<` runs in `u32` before conversion to `u64`"
 }
 fn greater(a: u32, b: u32) -> u64 {
-  return wrap(max(a << 3, b))  // says T050 "`<<` works in `u32`"
+  return wrap(max(a << 3, b))  // says T050 "`<<` runs in `u32` before conversion to `u64`"
 }
 fn others(a: u32) -> u64 {
-  return wrap(~(a << 3))  // says T050 "`~` works in `u32`"
+  return wrap(~(a << 3))  // says T050 "`~` runs in `u32` before conversion to `u64`"
 }
 fn behind(a: u32) -> u64 {
-  return wrap(a << 3) / 5  // says T050 "`wrap` works in `u32`"
+  return wrap(a << 3) / 5  // says T050 "`wrap` runs in `u32` before conversion to `u64`"
 }
 fn right(a: u32) -> u64 { return wrap((a << 3) + a) }
 fn right_too(a: u32) -> u32 { return wrap((a << 3) / 5) }

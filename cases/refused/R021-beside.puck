@@ -1,6 +1,6 @@
 // What a struct says of its members holds where it begins, where one is made and after each write of one of them.
 module Begins
-// says R021 placeholder
+// says R021
 struct Span { low: u32 = 0 high: u32 = 0 } where low < high
 
 module Zeros

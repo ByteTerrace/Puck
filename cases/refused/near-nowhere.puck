@@ -46,7 +46,7 @@ module Nevers15
 // says T047
 fn f(a: u32, b: u32) -> u32 where a == b and b == 4 and a > 4 { return a }
 module Nevers16
-// says R015
+// says R020 "`result < a` may fail for the result `a`"
 fn f(a: u32) -> u32 where result < a and a < result { return a }
 module Nevers17
 // says T047

@@ -23,5 +23,5 @@ fn given() -> [u8] {
 fn fill(to: &[T; 3], with: T) where T in any { to = with }
 fn filled(to: &[[u8]; 3]) {
   let own = stack([u8; 4])
-  fill(to = &to, with = own)  // says E011 placeholder "`fill` may keep `with`"
+  fill(to = &to, with = own)  // says E011 placeholder "`fill` may store a local buffer view from `with` through `to`"
 }

@@ -20,7 +20,7 @@ struct Box { v: [u8] = "" }
 fn f(n: u8, d: bool) -> [u8] {
   let own = stack([n, n])
   if d { return "b" }
-  // says T001
+  // says E011 "The result may contain a view of a local buffer"
   return if n > 3 then own else "a"
 }
 raw module Outs3

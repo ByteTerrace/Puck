@@ -1,5 +1,5 @@
 module Main
-// says T018 placeholder "Lanes stand in parentheses where the type is known"
+// says T018 placeholder "`fixed64x3` repeats one number but has 3"
 fn a(x: fixed64) -> fixed64x3 { return fixed64x3(x, 2, 3) }
-// says T018 placeholder "`isqrt` needs 1 argument and has 2"
+// says T018 placeholder "`isqrt` takes 1 argument but has 2"
 fn b(x: u32) -> u32 { return isqrt(x, 2) }

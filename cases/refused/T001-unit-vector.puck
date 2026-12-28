@@ -19,6 +19,6 @@ fn short(v: fixed32x2) -> unit64x2 {
 
 module Longer
 fn longer(v: fixed64x2) -> fixed64x2 {
-  // says T001 placeholder
+  // says T001
   return unit_vector(v)
 }

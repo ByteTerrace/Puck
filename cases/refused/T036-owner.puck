@@ -21,13 +21,13 @@ tick { }
 module Named
 input keys: Keys
 state { n: u32 = 0 v: [u8; 4] }
-// says T036 placeholder
+// says N011 placeholder "`keys` is read-only"
 tick { n = Keys.next(own = keys) }
 
 module Plain
 input keys: Keys
 state { n: u32 = 0 v: [u8; 4] }
-// says T036 suggestion
+// says T018 placeholder "This call needs 0 arguments but has 1"
 tick { n = keys.plain(more = 3) }
 
 module Given
@@ -38,5 +38,5 @@ fn next(keys: &Keys.State) -> u32 { return Keys.next(own = &keys) }
 module Other
 import Hidden
 state { n: u32 = 0 }
-// says T036 placeholder
+// says T001 "This argument needs `&Hidden.State`, but `&own` has type `State`"
 fn next(own: &State) -> u32 { return Hidden.next(own = &own) }

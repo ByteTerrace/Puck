@@ -12,7 +12,7 @@ fn turned_round(kept: &Arenas.Arena) -> u32 {
   all[0] = words
   Views.reverse(items = all)
   kept.reset(0)
-  return all[1][0] else 0  // says E019 "A view is used here after"
+  return all[1][0] else 0  // says E019 "This view outlives the memory released by `kept.reset(0)`"
 }
 
 // They lie in structs.
@@ -21,7 +21,7 @@ fn structs_turned_round(kept: &Arenas.Arena) -> u32 {
   let all = stack([Item(key = 2, v = words), Item(key = 1)])
   Views.reverse(items = all)
   kept.reset(0)
-  return all[1].v[0] else 0  // says E019 "A view is used here after"
+  return all[1].v[0] else 0  // says E019 "This view outlives the memory released by `kept.reset(0)`"
 }
 
 // They are copied to another row.
@@ -32,7 +32,7 @@ fn copied(kept: &Arenas.Arena) -> u32 {
   all[1] = words
   Views.copy_items(to = to, from = all)
   kept.reset(0)
-  return to[1][0] else 0  // says E019 "A view is used here after"
+  return to[1][0] else 0  // says E019 "This view outlives the memory released by `kept.reset(0)`"
 }
 
 // The module copies them itself, one in each turn.
@@ -46,7 +46,7 @@ fn copied_here(kept: &Arenas.Arena) -> u32 {
   all[1] = words
   put(to = to, from = all)
   kept.reset(0)
-  return to[1][0] else 0  // says E019 "A view is used here after"
+  return to[1][0] else 0  // says E019 "This view outlives the memory released by `kept.reset(0)`"
 }
 
 // What one element showed, put at another one, puts nothing back at a third.
@@ -60,5 +60,5 @@ fn not_put_back(kept: &Arenas.Arena) -> u32 {
   let to = stack([&[u32]; 3])
   change(to = to, one = words, i = 1, k = 0)
   kept.reset(0)
-  return to[1][0] else 0  // says E019 "A view is used here after"
+  return to[1][0] else 0  // says E019 "This view outlives the memory released by `kept.reset(0)`"
 }

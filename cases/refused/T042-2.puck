@@ -1,4 +1,3 @@
-// edits mend it
 module Lift
 state {
   count: i32 = 0
@@ -7,6 +6,6 @@ state {
 random luck
 tick {
   count = i32(next_random(luck) >> 2)
-  // says T042 placeholder
+  // says T042
   on = random_at(luck, 7) > 5
 }

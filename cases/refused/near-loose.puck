@@ -106,7 +106,7 @@ state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
 tick { n = clamp(a - b, -5, 5) } // says R001
 
 module ClampedBound
-fn f(a: u32, b: u32) -> u32 { let x = clamp(a - b, -5, 5) return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = clamp(a - b, -5, 5) return x } // says T002 "`clamp(a - b, -5, 5)` is outside the range of `u32`"
 
 module SizeReturned
 fn f(a: u32, b: u32) -> u32 { return abs(a - b) + a } // says R001
@@ -176,7 +176,7 @@ state { n: u32 = 0 a: u32 = 0 b: u32 = 0 }
 tick { n = min(max((a - b) >> 1, -9) % 5, 3) } // says R001
 
 module DeepBound
-fn f(a: u32, b: u32) -> u32 { let x = min(max((a - b) >> 1, -9) % 5, 3) return x } // says R001
+fn f(a: u32, b: u32) -> u32 { let x = min(max((a - b) >> 1, -9) % 5, 3) return x } // says T002 "`max((a - b) >> 1, -9)` is outside the range of `u32`"
 
 module LanesShifted
 fn f(a: u32x2, b: u32x2) -> u32x2 { return (a - b) >> 1 } // says R001

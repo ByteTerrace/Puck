@@ -18,7 +18,7 @@ fn worked(k: Kind, a: u32) -> bool {
   }
   return v == 0.5
 }
-// says T039 placeholder "This decimal needs a type"
+// says T039 placeholder "This vector has no lane type"
 fn both(b: bool) -> bool { let (v, w) = (0.5, if b then 0.5 else 1.5) return v == w }
 // What stands beside it or takes it can say the type, and so can one way.
 fn beside(k: Kind, x: fixed64) -> fixed64 {

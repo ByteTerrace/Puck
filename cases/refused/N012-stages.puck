@@ -1,10 +1,10 @@
 module Refused
-// says N012 "A graphics pass has one `vertex`, one `fragment` and one `draw`"
+// says N012 "A graphics pass allows one `vertex`, `fragment` and `draw`"
 pass sky: graphics(screen) {
   vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
   vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
   fragment -> color0 { (1, 0, 0, 1) }
   draw 3
 }
-// says N012 "A compute pass has one `kernel` and nothing else"
+// says N012 "A compute pass needs exactly one `kernel`"
 pass rows: compute(3) { }

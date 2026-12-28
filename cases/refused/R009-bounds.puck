@@ -1,11 +1,11 @@
 module Bounds
-// says R009 "A bound is a constant"
+// says R009 "A bound must be constant and in `1..=4294967295`"
 fn a(n: u32) { var i: u32 = 0 while i < n bound 0 { i += 1 } }
-// says R009 "A bound is a constant"
+// says R009 "A bound must be constant and in `1..=4294967295`"
 fn b(n: u32) { var i: u32 = 0 while i < n bound n { i += 1 } }
-// says R009 "A bound is a constant"
+// says R009 "A bound must be constant and in `1..=4294967295`"
 fn c(n: u64) { for i in 0..n bound 1 << 32 { } }
 // says R009 "This loop takes 10 turns"
 fn d() -> u32 { var k: u32 = 0 for i in 0..10 bound 5 { k += 1 } return k }
-// says R009 "more turns than can be counted"
+// says R009 "This loop may exceed 4294967295 iterations"
 fn e(n: u64) -> u64 { return sum(for i in 0..n { 1u8 }) }

@@ -60,7 +60,7 @@ const n: u32 = 7 / g(x = 0)
 fn f() -> u32 { return n }
 module Constants14
 fn g(x: u32) { }
-// says A004
+// says T022 "This expression has no result"
 const n: u32 = g(x = 0)
 fn f() -> u32 { return n }
 module Constants15

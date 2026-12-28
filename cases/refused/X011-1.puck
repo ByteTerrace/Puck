@@ -5,21 +5,21 @@ fn least_of(a: u32, b: u32) -> u32 { return min(a, b) }
 identity(a: u32, b: u32) {
   // says X011 placeholder "two sides"
   least_of(a = a, b = b) <= a
-  // says X011 placeholder "does not call `least_of`"
+  // says X011 placeholder "The left side needs a call to `least_of`"
   half(x = a) => a / 2
-  // says X011 placeholder "must call fewer functions"
+  // says X011 placeholder "`=>` must simplify"
   least_of(a = a, b = b) => least_of(a = b, b = a)
 }
 
 // Two calls less, and yet all that `a` stands for would be there twice.
 identity(a: u32, b: u32) {
-  // says X011 placeholder "`a` stands more often"
+  // says X011 placeholder "`=>` repeats `a`"
   least_of(a = a, b = 0) => a - a
 }
 
 // Where the left side stands nothing says what `c` is.
 identity(a: u32, b: u32, c: u32) {
-  // says X011 placeholder "`c` stands behind `when`"
+  // says X011 placeholder "`when` uses `c`"
   least_of(a = a, b = b) => a when a < b and c == 7
 }
 
@@ -30,5 +30,5 @@ identity(x: T) {
 }
 
 fn turned(x: T) -> T where T in float32 { return -x }
-// says X011 placeholder "`turned` has no version of which this can be tried"
+// says X011 placeholder "No version of `turned` can be tried"
 identity(x: T) { turned(x = turned(x = x)) => x }

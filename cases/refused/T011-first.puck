@@ -3,6 +3,6 @@ module Main
 struct Ship { load: [u32; 4] ready: bool = false }
 state { ships: [Ship; ..=3] n: u32 = 0 }
 tick {
-  let ship = first(for s in ships where s.ready) else { return }  // says T011 "Give its name or its index in the block."
+  let ship = first(for s in ships where s.ready) else { return }  // says T011 "`first` cannot copy this value"
   n = ship.load[0]
 }

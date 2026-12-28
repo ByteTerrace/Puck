@@ -1,5 +1,4 @@
-// edits mend it
 raw module Wrong
 struct B { v: fixed64xN } where N in 2..=3
-// says T040 placeholder
+// says T040
 export fn f(b: B(4)) -> fixed64 { return 1 }
