@@ -1077,12 +1077,8 @@ positional fn room_for(ratio: Ratio, all: Bounds.Range) -> Room? {
   if top.is_far() or bottom.high.is_far() or bottom.high.is_below(bottom.low) { return none }
   let is_odd = ratio.is_number and bottom.high.bits() & 1 != 0
   let more = if is_odd then bottom.high.quotient(Edges.of(2)) else Edges.End()
-  let sized_ = size_kind(top.plus(more).greater(bottom.high)) else { return none }
+  let kind = size_kind(top.plus(more).greater(bottom.high)) else { return none }
   if not bottom.high.is_below(Edges.power(127)) { return none }
-  // What is left is below the divisor, and twice that and 1 more is compared with it. Past 2^126 an `i128` has no room
-  // for that.
-  let is_past = sized_ == .i128 and Edges.power(126).is_below(bottom.high)
-  let kind: Kinds.Kind = if is_past then .u128 else sized_
   let highest = top.plus(more).quotient(bottom.low)
   if all.low.near() > 0 or all.high.near() < 0 { return none }
   if not all.within(Bounds.full(.i64)) and not highest.is_below(Bounds.full(.i64).high) { return none }
@@ -1102,7 +1098,7 @@ positional fn room_for(ratio: Ratio, all: Bounds.Range) -> Room? {
 //
 // The sizes are divided, in the fewest bits that have all that they can be, and the sign comes back at the end. With
 // q and r for what the division gives and leaves, the next number is nearer if 2 * r and the lowest bit of q are more
-// than the divisor. An odd constant leaves no half: the quotient is that of the dividend and half the divisor.
+// than the divisor, which is asked without the doubling. An odd constant leaves no half: the quotient is that of the dividend and half the divisor.
 positional fn nearest_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range) -> u32? {
   let word = Pir.single(kind = .u64)
   let room = room_for(ratio, all) else { return none }
@@ -1131,8 +1127,10 @@ positional fn nearest_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range
   let back = l.both(.multiply, .wrap, l.resized(q, rests), l.resized(d, rests))
   let r = l.both(.subtract, .wrap, l.resized(n, rests), back)
   let odd = l.both(.bits_and, .proved, l.resized(q, rests), l.constant(rests, 1))
-  let twice = l.both(.bits_or, .proved, l.both(.shift_left, .wrap, r, l.constant(rests, 1)), odd)
-  let is_up = l.both(.less, .proved, l.resized(d, rests), twice)
+  // Twice what is left loses its top bit where the divisor fills its type. What the divisor still lacks says the same
+  // and fits: 2 * r + odd > d is r + odd > d - r, and r is below d.
+  let missing = l.both(.subtract, .wrap, l.resized(d, rests), r)
+  let is_up = l.both(.less, .proved, missing, l.both(.add, .wrap, r, odd))
   // Past the ends it does not matter what was left.
   let size = short_size(&l, q, highest, all)
   let made = l.both(.add, .wrap, size.of, l.into(is_up, word))
