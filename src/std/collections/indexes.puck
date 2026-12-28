@@ -375,12 +375,7 @@ workload suffix(seed: u64, pick: u32x2, back: u32 in 0..64) {
   let index = stack(Index(slots = stack([u64; large]), seed = seed))
   if draw_numbers(of = &index, pick = pick, hit = true) == none { return }
   let key = sat(index.count - 1 - back)
-  remove_and_shift(
-    from = &index,
-    hash = (s) { hash(key, s) },
-    same = (n) { n == key },
-    hash_at = (n, s) { hash(n, s) },
-  )
+  remove_and_shift(from = &index, hash = (s) { hash(key, s) }, same = (n) { n == key }, hash_at = (n, s) { hash(n, s) })
 }
 
 /// Removes all numbers in one pass over the slots, retaining capacity and seed.
@@ -676,14 +671,14 @@ property(steps: [u32x2; 64], seed: u64, power: u32 in 0..=tzcnt(tried), kind: u3
     } else {
       // Both ordered removals shift the row, `scan` without a rule for the hashes.
       let gone: u32? = match action {
-        .remove {
+        remove {
           index.remove_and_shift(
             hash = (s) { model_hash(n = key, kind = kind, seed = s) },
             same = (n) { (row[n] else tried) == key },
             hash_at = (n, s) { model_hash(n = row[n] else tried, kind = kind, seed = s) },
           )
         }
-        .scan {
+        scan {
           index.remove_and_shift(
             hash = (s) { model_hash(n = key, kind = kind, seed = s) },
             same = (n) { (row[n] else tried) == key },
@@ -741,10 +736,10 @@ property(seed: u64) {
 example {
   let index = stack(Index(slots = stack([u64; 4])))
   for i in 0..3u32 { index.find_or_insert(hash = (_) { 0 }, number = i, same = (k) { k == i }) == i }
-  let old = index.slots
+  let kept = index.slots
   let dirty = stack([7u64, 8, 0, 9])
   not index.move_into_zeroed(dirty)
-  index.slots == old and index.count == 3
+  index.slots == kept and index.count == 3
   for i in 0..3u32 { index.find(hash = (_) { 0 }, same = (k) { k == i }) == i }
 }
 
@@ -753,20 +748,27 @@ example {
   let memory = stack([u64; 8])
   var calls = 0
   for n in stack([0u32, 1, 3]) {
-    let index = stack(Index(slots = &memory[0..n] else { return false }))
-    not index.insert_new(hash = (_) {
-      wrap(calls += 1)
-      0
-    }, number = 0)
+    let room = &memory[0..n] else { return false }
+    let index = stack(Index(slots = room))
+    not index.insert_new(
+      hash = (_) {
+        wrap(calls += 1)
+        0
+      },
+      number = 0,
+    )
     index.capacity() == 0
   }
   let index = stack(Index(slots = memory))
   index.is_empty()
   for i in 0..6u32 { index.insert_new(hash = (_) { 0 }, number = i) }
-  not index.insert_new(hash = (_) {
-    wrap(calls += 1)
-    0
-  }, number = 6)
+  not index.insert_new(
+    hash = (_) {
+      wrap(calls += 1)
+      0
+    },
+    number = 6,
+  )
   calls == 0 and index.count == 6 and not index.is_empty()
   for i in 0..6u32 { index.find(hash = (_) { 0 }, same = (k) { k == i }) == i }
 }
@@ -776,32 +778,50 @@ example {
   let memory = stack([u64; 8])
   var calls = 0
   for n in stack([0u32, 1, 3]) {
-    let index = stack(Index(slots = &memory[0..n] else { return false }))
-    index.find_or_insert(hash = (_) {
-      wrap(calls += 1)
-      0
-    }, number = 0, same = (_) { true }) == none
+    let room = &memory[0..n] else { return false }
+    let index = stack(Index(slots = room))
+    index.find_or_insert(
+      hash = (_) {
+        wrap(calls += 1)
+        0
+      },
+      number = 0,
+      same = (_) { true },
+    ) == none
     index.find_or_insert_text(text = "key", number = 0, same = (_) { true }) == none
   }
   // One index was never filled and one is cleared.
   let index = stack(Index(slots = memory))
   for round in 0..2u32 {
-    index.find(hash = (_) {
-      wrap(calls += 1)
-      0
-    }, same = (_) { true }) == none
-    index.remove(hash = (_) {
-      wrap(calls += 1)
-      0
-    }, same = (_) { true }) == none
-    index.remove_and_shift(hash = (_) {
-      wrap(calls += 1)
-      0
-    }, same = (_) { true }) == none
-    not index.renumber(hash = (_) {
-      wrap(calls += 1)
-      0
-    }, from = 0, to = 1)
+    index.find(
+      hash = (_) {
+        wrap(calls += 1)
+        0
+      },
+      same = (_) { true },
+    ) == none
+    index.remove(
+      hash = (_) {
+        wrap(calls += 1)
+        0
+      },
+      same = (_) { true },
+    ) == none
+    index.remove_and_shift(
+      hash = (_) {
+        wrap(calls += 1)
+        0
+      },
+      same = (_) { true },
+    ) == none
+    not index.renumber(
+      hash = (_) {
+        wrap(calls += 1)
+        0
+      },
+      from = 0,
+      to = 1,
+    )
     index.find_text(text = "key", same = (_) { true }) == none
     index.remove_text(text = "key", same = (_) { true }) == none and index.is_empty()
     if round == 0 {

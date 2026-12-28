@@ -547,10 +547,16 @@ example {
   arena.source.secret = 7
   let index = stack(Indexes.Index)
   var calls = 0
-  find_or_insert(into = &index, hash = (seed) {
-    wrap(calls += 1)
-    hash(1u32, seed)
-  }, number = 0, same = (_) { true }, from = &arena.source) == 0
+  find_or_insert(
+    into = &index,
+    hash = (seed) {
+      wrap(calls += 1)
+      hash(1u32, seed)
+    },
+    number = 0,
+    same = (_) { true },
+    from = &arena.source,
+  ) == 0
   calls == 1 and index.seed == 7
   index.find(hash = (seed) { hash(1u32, seed) }, same = (_) { true }) == 0
 }
