@@ -610,7 +610,7 @@ positional fn retold(p: &Program, at: u32, level: u32 in 0..=20) -> u32 depth 21
 }
 
 // The type that the node [at] has, where `whole` also stands for a constant, which takes that of the other side.
-positional fn type_of(p: &Program, at: u32, level: u32 in 0..=20) -> Kind depth 21 - level bound 100000 {
+positional fn type_of(p: &Program, at: u32, level: u32 in 0..=20) -> Kind bound 21 - level {
   let one = node(&p, at)
   if one.does == .constant { return .whole }
   return if one.does == .opposite and level < 20 then type_of(&p, one.a, level + 1) else one.kind
@@ -1258,7 +1258,7 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
   put_result(&p)
   p.room.push_all(
     &to,
-    " depth deep + 1 {\n  return if deep > 0 then far(a = a, b = b, c = c, u = u, w = w, n = n, deep = deep - 1)",
+    " bound deep + 1 {\n  return if deep > 0 then far(a = a, b = b, c = c, u = u, w = w, n = n, deep = deep - 1)",
   )
   p.room.push_all(&to, " else one(a = a, b = b, c = c, u = u, w = w, n = n)\n}\n")
   if p.lanes == 1 {

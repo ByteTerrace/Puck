@@ -367,7 +367,7 @@ positional fn put_function(p: &Program, nth: u32) {
   put_type(&p)
   p.room.push_all(&to, ", t0: bool, t1: bool, i0: i32, i1: i32")
   if is_deep {
-    p.room.push_all(&to, ", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 {\n    return run")
+    p.room.push_all(&to, ", deep: u32 in 0..2) -> u32 bound deep + 1 {\n  if deep > 0 {\n    return run")
     p.room.push_number(&to, nth)
     p.room.push_all(
       &to,

@@ -1070,7 +1070,7 @@ positional fn write_widths(p: &Program, one: Widths, at: u32) {
   p.room.push_number(&to, one.from * one.most)
   p.room.push_all(&to, "], n: u32 in 0..=")
   p.room.push_number(&to, one.most)
-  p.room.push_all(&to, ", deep: u32 in 0..2) depth deep + 1 {\n  if deep > 0 {\n")
+  p.room.push_all(&to, ", deep: u32 in 0..2) bound deep + 1 {\n  if deep > 0 {\n")
   p.room.push_all(&to, "    turns")
   p.room.push_number(&to, at)
   p.room.push_all(&to, "(to = &to, from = from, n = n, deep = deep - 1)\n    return\n  }\n")
@@ -1205,7 +1205,7 @@ positional fn write_function(p: &Program, k: u32) {
   p.room.push_all(&p.body, parameters)
   if own.stays {
     // It calls itself first, so that it stays a call and does not know what its names lead to.
-    p.room.push_all(&p.body, ", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 { return f")
+    p.room.push_all(&p.body, ", deep: u32 in 0..2) -> u32 bound deep + 1 {\n  if deep > 0 { return f")
     p.room.push_number(&p.body, k)
     p.room.push_all(&p.body, "(p = &p, q = &q, s = &s, v = &v, w = &w, y = &y, k = k, j = j, deep = deep - 1) }\n")
   } else {
@@ -1234,21 +1234,21 @@ fn low(x: u64) -> u32 { return wrap(u32(x ^ (x >> 32))) }
 fn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + low(x = x)) }
 fn word_at(v: [u32], i: u64) -> u64 { return u64(v[i] else 9) }
 fn byte_at(v: [u8], i: u64) -> u64 { return u64(v[i] else 9) }
-fn past_at(v: [u32], i: u64, deep: u32 in 0..2) -> u64 depth deep + 1 {
+fn past_at(v: [u32], i: u64, deep: u32 in 0..2) -> u64 bound deep + 1 {
   if deep > 0 { return past_at(v = v, i = i, deep = deep - 1) }
   return u64(v[i] else 9)
 }
 struct Rows { a: [u32] b: [u32] which: u32 }
-fn chosen(o: &Rows, deep: u32 in 0..2) -> [u32] depth deep + 1 {
+fn chosen(o: &Rows, deep: u32 in 0..2) -> [u32] bound deep + 1 {
   if deep > 0 { return chosen(o = &o, deep = deep - 1) }
   return if o.which == 0 then o.a else o.b
 }
-fn put_row(to: &[u32; 8], by: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {
+fn put_row(to: &[u32; 8], by: u32, deep: u32 in 0..2) -> u32 bound deep + 1 {
   if deep > 0 { return put_row(to = &to, by = by, deep = deep - 1) }
   for i: u32 in 0..8 { to[i] = wrap(by * 7 + i) }
   return by & 1
 }
-fn turn_part(o: &Part, by: u32, deep: u32 in 0..2) depth deep + 1 {
+fn turn_part(o: &Part, by: u32, deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 { turn_part(o = &o, by = by, deep = deep - 1) }
   o.y = wrap(u8(o.x * 3 + by))
   o.x = wrap(o.x + by)
@@ -1404,7 +1404,7 @@ positional fn draw_calls(p: &Program) {
   }
   p.room.push_all(&to, "  return 0\n}\n")
   if p.is_far {
-    p.room.push_all(&to, "fn far(o: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
+    p.room.push_all(&to, "fn far(o: u32, deep: u32 in 0..2) -> u32 bound deep + 1 {\n")
     p.room.push_all(&to, "  if deep > 0 { return far(o = o, deep = deep - 1) }\n  return all(o = o)\n}\n")
   }
 }

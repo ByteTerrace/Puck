@@ -760,7 +760,7 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     put_type(&p, "(x: u")
     put_type(&p, ", y: u")
     put_type(&p, ", left: u32) -> u")
-    p.room.push_all(&p.sheet, " depth 3 bound 8 {\n  if left != 0 { return called")
+    p.room.push_all(&p.sheet, " bound 8 {\n  if left != 0 { return called")
     p.room.push_number(&p.sheet, k)
     p.room.push_all(&p.sheet, "(x = x, y = y, left = left / 8) }\n  return ")
     p.room.push_all(&p.sheet, if k == 0 then "x ^ y" else if k == 1 then "x & y" else "x | y")
@@ -894,7 +894,7 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
   if not p.is_far { return }
   write_head(&p, "fn far(", true)
   let names = "a_in = a_in, b_in = b_in, c_in = c_in, at_in = at_in, is_a = is_a, is_b = is_b, is_c = is_c, is_set = is_set"
-  p.room.push_all(&p.sheet, " depth deep + 1 {\n  if deep > 0 { return far(")
+  p.room.push_all(&p.sheet, " bound deep + 1 {\n  if deep > 0 { return far(")
   p.room.push_all(&p.sheet, names)
   p.room.push_all(&p.sheet, ", is_at = is_at, is_h = is_h, is_m = is_m, deep = deep - 1) }\n  return all(")
   p.room.push_all(&p.sheet, names)

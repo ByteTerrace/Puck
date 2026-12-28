@@ -833,7 +833,7 @@ positional fn write_far(p: &Program, number: u32) {
   let names = if p.result == .are_same then "(x = x, y = y, n = n, m = m, is_z = is_z, is_h = is_h"
       else "(x = x, y = y, n = n, m = m"
   write_head(&p, "fn far", number, true)
-  p.room.push_all(&p.sheet, " depth deep + 1 {\n  if deep > 0 { return ")
+  p.room.push_all(&p.sheet, " bound deep + 1 {\n  if deep > 0 { return ")
   p.room.push_all(&p.sheet, "far")
   p.room.push_number(&p.sheet, number)
   p.room.push_all(&p.sheet, names)

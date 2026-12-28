@@ -767,7 +767,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   } else {
     WideNumbers.write_name(&p.room, &p.sheet, "", p.result)
   }
-  p.room.push_all(&p.sheet, " depth deep + 1 {\n  if deep > 0 { return far")
+  p.room.push_all(&p.sheet, " bound deep + 1 {\n  if deep > 0 { return far")
   put_handed(&p)
   p.room.push_all(&p.sheet, ", is_two = is_two, deep = deep - 1) }\n  return if is_two then two")
   put_handed(&p)

@@ -1086,7 +1086,7 @@ positional fn write_far(p: &Program) {
   p.room.push_all(&p.sheet, "fn far(")
   write_side(&p, .parameters, Call(), 0, false)
   write_side(&p, .parameters, Call(), 0, true)
-  p.room.push_all(&p.sheet, ", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 { return far(")
+  p.room.push_all(&p.sheet, ", deep: u32 in 0..2) -> u32 bound deep + 1 {\n  if deep > 0 { return far(")
   write_side(&p, .names, Call(), 0, false)
   write_side(&p, .names, Call(), 0, true)
   p.room.push_all(&p.sheet, ", deep = deep - 1) }\n  return all(")
