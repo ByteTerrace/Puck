@@ -44,17 +44,18 @@ positional fn of_both(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool {
   return near(wide(a) * wide(d) * 65536, wide(b) * wide(c), a * d / (b * c))
 }
 
-// A product of three has up to 138 bits here, more than a type of a processor has.
+// A product of three has up to 156 bits here, more than a type of a processor has.
 positional fn by_three(
   a: fixed64,
-  b: fixed64 in -1000000000..=1000000000,
-  c: fixed64 in -1000000000..=1000000000,
-  d: fixed64 in -1000000000..=1000000000,
+  b: fixed64 in -1000000..=1000000,
+  c: fixed64 in -1000000..=1000000,
+  d: fixed64 in -1000000..=1000000,
 ) -> bool {
   let q = a / (b * c * d) else 5
   if b == 0 or c == 0 or d == 0 { return q == 5 }
   let n = wide(a) * (1i256 << 48)
-  let by = wide(b) * wide(c) * wide(d)
+  // By the numbers themselves, whose ends are known here: [wide] gives any word.
+  let by = i256(raw(b)) * i256(raw(c)) * i256(raw(d))
   return near(n, by, q) and near(n, by, a / (b * c * d))
 }
 
