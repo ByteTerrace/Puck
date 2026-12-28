@@ -13,6 +13,8 @@
 /// If two nonzero columns are proportional, the totals cannot distinguish their costs. For example, if the second
 /// quantity is always twice the first, the rows determine only the first cost plus twice the second. The initial
 /// estimates help split that sum. See [Fit.apart].
+///
+/// All arithmetic uses integers, so results agree bit for bit across machines.
 module Fits
 import Arenas
 import Sorts

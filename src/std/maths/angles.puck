@@ -61,7 +61,8 @@ fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
 /// terms truncate individually, so the last bits need not match π rounded to this scale.
 export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
 
-// This scale leaves 15 guard bits beyond the finest table and must be even because [times] halves the shift.
+// This scale leaves 15 guard bits beyond the finest table and must be even because [times] halves the shift. No reason
+// is recorded for choosing 80 over another even value.
 /// Number of fractional bits in [pi].
 export const pi_bits: i128 = 80
 

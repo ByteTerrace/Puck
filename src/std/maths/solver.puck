@@ -1,6 +1,7 @@
 /// Solves Boolean satisfiability problems expressed as clauses. Each clause requires at least one of its literals (a
 /// variable or its negation) to be true. [solve] returns a satisfying assignment, a proof that none exists, or
-/// [Answer.unknown]. The budget counts steps. The outcome can depend on clause order, budget and available storage.
+/// [Answer.unknown]. The budget counts steps rather than time, so the same clauses, budget and storage give the same
+/// answer on every machine. The outcome can depend on clause order, budget and available storage.
 ///
 /// The search learns a clause from each conflict (Marques-Silva and Sakallah, GRASP, 1996), watches two literals per
 /// nontrivial clause (Moskewicz and others, Chaff, 2001) and prioritizes variables from recent conflicts (Biere and
@@ -155,7 +156,7 @@ positional fn place_of(s: &Search, bit: u32) -> u32 { return s.place[bit >> 1] e
 /// step, as does each literal scanned for a replacement watch, during conflict resolution or when testing whether to
 /// shorten a clause. Choosing a decision costs one step per assigned variable skipped. The search checks the budget
 /// between iterations, so [Clauses.steps] can exceed [most]. The initial scan for empty clauses and conflicting single
-/// literals runs even with a zero budget. Allow space for variable tables sized by [Clauses.count], two links per input
+/// literals runs even with a zero budget. Allow space for variable tables sized by [Clauses.count], two links per
 /// clause, the assignment trail, learned clauses and the proof.
 ///
 /// The call clears [found]. On [Answer.found], read it by variable number starting at 1. Pass an empty [proof] list
