@@ -881,9 +881,31 @@ positional fn ready(p: &Pattern) -> bool {
 
 /// Makes all states of the pattern that a text could ask for. From then on matching makes none: it takes one step of a
 /// table for a letter, and cannot fail for want of states. Returns `false` if there are more than
-/// [Pattern.state_limit], or if the pattern has not been read; the pattern then stays as usable as it was.
+/// [Pattern.state_limit], or if the pattern has not been read, and then [Pattern.fault] says which. A call that fails
+/// keeps none of the states that it made: the pattern has the states and the room that it had before the call.
 export fn make_whole(p: &Pattern) -> bool {
   if not ready(&p) { return false }
+  let before = PatternTerms.extent(&p.store)
+  if not make_all(&p) {
+    PatternTerms.cut_back(&p.store, before)
+    forget_taken(&p, before.states)
+    return false
+  }
+  p.is_whole = true
+  return true
+}
+
+// Forgets the states with a body taken up that lead to a state from [states] on, or begin at one.
+positional fn forget_taken(p: &Pattern, states: u32) {
+  let joined = p.joined
+  let kept = u64(states) * PatternTables.most_branches
+  for i in 0..length(joined) {
+    if i >= kept or joined[i] > states { joined[i] = 0 }
+  }
+}
+
+// Goes on from every state until none is new, or returns `false` if there is no room for one.
+positional fn make_all(p: &Pattern) -> bool {
   // The finders that take up their bodies go their own way, which only they can.
   for b in 0..p.branch_count {
     let branch = p.branches[b] else { return false }
@@ -918,8 +940,32 @@ export fn make_whole(p: &Pattern) -> bool {
     }
     state += 1
   }
-  p.is_whole = true
   return true
+}
+
+// A `make_whole` that fails leaves the room for states as it found it: the text behind it needs ten states that are not
+// made yet, and finds them.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 24))
+  p.read(spelling = "a{10}|b{10}", from = &arena.source)
+  let states = p.store.states
+  let terms = p.store.count
+  not p.make_whole()
+  p.fault == .many_states
+  not p.is_whole
+  p.store.states == states and p.store.count == terms
+  p.accepts("aaaaaaaaaa") == true
+  p.accepts("aaaaaaaaab") == false
+  not p.make_whole()
+  p.accepts("aaaaaaaaaa") == true
+  arena.reset(0)
+  let ahead = stack(Pattern(state_limit = 24))
+  ahead.read(spelling = "c(?=a{10}|b{10})", from = &arena.source)
+  not ahead.make_whole()
+  let words = stack([u64; 64])
+  ahead.first(text = "caaaaaaaaaa", from = 0, room = words) != .failed
 }
 
 // ---- The machine as the passes take it

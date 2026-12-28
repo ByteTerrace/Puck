@@ -139,6 +139,45 @@ export positional fn open(
   return s.full == .no
 }
 
+/// How much a store holds at one moment, for [cut_back].
+export struct Extent { terms: u32 parts: u32 states: u32 }
+
+/// Returns how much [s] holds now.
+export positional fn extent(s: &Store) -> Extent {
+  return Extent(terms = s.count, parts = s.part_count, states = s.states)
+}
+
+/// Takes out of [s] every term and state that was made since [extent] gave [to], and the steps that lead to those
+/// states, so that the room is free again. The terms and states of before stay as they are. [Store.full] is `.no` then.
+export positional fn cut_back(s: &Store, to: Extent) {
+  // A later term took a slot that was free, and linear probing moves no entry, so emptying those slots gives back the
+  // table of slots as it was.
+  let buckets = s.buckets
+  for i in 0..length(buckets) { if buckets[i] > to.terms { buckets[i] = 0 } }
+  for state in to.states..s.states bound greatest(u32) {
+    let t = s.term_of[state] else { break }
+    if t >= to.terms { continue }
+    let one = term(&s, t)
+    s.terms[t] = Term(kind = one.kind, a = one.a, b = one.b, c = one.c, nullable = one.nullable) else { break }
+  }
+  // A step is the state behind it and one more, so it leads to a later state where it is above `to.states`.
+  let next = s.next
+  let kept = u64(to.states) * s.letters
+  for i in 0..u64(s.states) * s.letters bound greatest(u32) {
+    let step = next[i] else { break }
+    if i >= kept or step > to.states { next[i] = 0 else { break } }
+  }
+  let mirrored = s.mirrored
+  for t in 0..s.count bound greatest(u32) {
+    let reverse = mirrored[t] else { break }
+    if t >= to.terms or reverse > to.terms { mirrored[t] = 0 else { break } }
+  }
+  s.count = to.terms
+  s.part_count = to.parts
+  s.states = to.states
+  s.full = .no
+}
+
 /// Returns the term [t].
 export positional fn term(s: &Store, t: u32) -> Term { return s.terms[t] else Term() }
 
