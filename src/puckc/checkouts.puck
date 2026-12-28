@@ -176,7 +176,12 @@ export positional fn put_program(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 
 /// be written, and `--cache-report`, `--cache-verify` and `--cache-fault` ([Shell.use_cache]). `--memory`, `--guard`,
 /// `--hashes` and `--processor` are read before, by [Shell.open]. Nobody but `check --each` says `--cache-read-only`.
 /// Returns `false` once it said what is wrong with one.
-export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
+export positional fn put_rest(
+  m: &Shell.Shell,
+  all: [Shell.Path],
+  shared: [CommandLines.Option],
+  rest: &Lists.List(Shell.Path),
+) -> bool {
   var folder: [u8] = ""
   var within: [u8] = ""
   var at: u64 = 1
@@ -199,7 +204,7 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
       continue
     }
     if one.text == CommandLine.opt_memory.name or one.text == CommandLine.opt_guard.name { continue }
-    if not any(for option in CommandLine.common { option.name == one.text and option.value != "" }) {
+    if not any(for option in shared { option.name == one.text and option.value != "" }) {
       m.room.push(&rest, one)
       continue
     }

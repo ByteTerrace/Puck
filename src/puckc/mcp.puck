@@ -406,6 +406,8 @@ const parameters: [Parameter] = [
 
 // The most texts that an argument has: as many words as a command takes ([Shell]).
 const most_texts: u32 = CommandLines.most_words
+// The bytes of what is said of a refused command: the words that it quotes are those of a tool's call.
+const refusal_bytes: u64 = 1 << 17
 
 struct Element { type: [u8] }
 struct Property {
@@ -439,11 +441,12 @@ positional fn tools(r: &Supplies.Supply) -> [u8] {
         texts { "array" }
       }
       var own = Property(type = type, description = p.says)
-      for rule in CommandLine.requirements {
-        if rule.command == one.name and rule.setting.name[2..] == p.name {
-          own.description = r.joined([p.says, " Requires ", rule.other.name[2..], "."])
-        }
-      }
+      let other = stack(Texts.Writer(to = r.zeros(CommandLines.most_name)))
+      let _ = CommandLine.with_command(one.name, (command, shared) {
+        for rule in command.rules { if rule.option[2..] == p.name { other.write(rule.other[2..]) } }
+        0
+      })
+      if other.used != 0 { own.description = r.joined([p.says, " Requires ", other.written() else "", "."]) }
       if p.takes == .number { own.minimum = p.least }
       if p.choices != "" {
         let allowed = stack(Lists.List([u8]))
@@ -572,15 +575,19 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
   if tool == .rename or tool == .ask or tool == .check or tool == .edit or tool == .puckc {
     let words = words_of(&r, m, tool)
     let first = words[0] else { return "`words` has no command" }
-    let k = CommandLine.index(first) else {
+    let to = stack(Texts.Writer(to = r.zeros(refusal_bytes)))
+    let is_command = CommandLine.with_command(first, (command, shared) {
+      let bad = CommandLine.read(command, shared, words[1..] else [], &stack(CommandLines.Parsed))
+      if bad.fault != .sound { CommandLines.say(bad, &to) }
+      0
+    }) != none
+    if not is_command {
       return format_problem(
         &r,
         CommandLines.Problem(fault = .unknown_command, word = first, other = CommandLine.nearest_verb(first)),
       )
     }
-    let v = CommandLine.verbs[k] else CommandLine.verbs[0]
-    let bad = CommandLine.inspect(v, words[1..])
-    if bad.fault != .sound { return format_problem(&r, bad) }
+    if to.used != 0 or to.missed != 0 { return to.written() else "the refused word is too long" }
   }
   return ""
 }

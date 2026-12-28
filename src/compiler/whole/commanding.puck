@@ -9,6 +9,7 @@ import Changing
 import Checkouts
 import CodeShowing
 import CommandLine
+import CommandLines
 import Editing
 import Expounding
 import Formats
@@ -56,9 +57,13 @@ fn command(start: ptr) -> u32 {
   }
   let all = m.arguments() else { return 2 }
   let word = (all[0] else Shell.Path(text = CommandLine.verb_help)).text
-  if not Usage.accepts(&m, word, all[1..] else []) { return CommandLine.invalid }
+  return Usage.reading(&m, word, all[1..] else [], (asked) { ran(&m, word, all, asked.shared) })
+}
+
+// Does the command [word] of the words [all], which its declaration takes. Returns the exit code.
+positional fn ran(m: &Shell.Shell, word: [u8], all: [Shell.Path], shared: [CommandLines.Option]) -> u32 {
   let rest = stack(Lists.List(Shell.Path))
-  if not Checkouts.put_rest(&m, all, &rest) { return CommandLine.invalid }
+  if not Checkouts.put_rest(&m, all, shared, &rest) { return CommandLine.invalid }
   let takes_nothing = not any(for one in keeping { one == word })
   if m.reports_cache and takes_nothing {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))

@@ -8,32 +8,15 @@ import Texts
 
 const page_size: u32 = 16384
 
-// The help of the options of the command [name], or of the shared ones for no name.
-positional fn options(w: &Texts.Writer, name: [u8]) {
-  if name == "" {
-    for o in CommandLine.common { CommandLines.write_option(o, &w) }
-    return
-  }
-  let own = stack([CommandLines.Option; CommandLine.most_own])
-  let rules = stack([CommandLines.Rule; CommandLine.most_rules])
-  let notes = stack([CommandLines.Note; CommandLine.most_notes])
-  let own_count = CommandLine.own_options(name, &own)
-  let rule_count = CommandLine.rules_of(name, &rules)
-  let note_count = CommandLine.notes_of(name, &notes)
-  let command = stack(CommandLines.Command(
-    name = name,
-    options = own[0..own_count],
-    rules = rules[0..rule_count],
-    notes = notes[0..note_count],
-  ))
-  CommandLines.write_options(command, &w)
+// Writes the help of the options that every command takes.
+positional fn put_shared(w: &Texts.Writer) {
+  let _ = CommandLine.with_command(CommandLine.verb_help, (command, shared) {
+    for o in shared { CommandLines.write_option(o, &w) }
+    0
+  })
 }
 
-positional fn print_options(name: [u8]) {
-  let w = stack(Texts.Writer(to = stack([u8; page_size])))
-  options(&w, name)
-  Shell.say(w.written() else "Option help is too long.\n")
-}
+positional fn say_written(w: &Texts.Writer) { Shell.say(w.written() else "Option help is too long.\n") }
 
 positional fn heading(lines: &Texts.Cursor) -> [u8] {
   while lines.rest != "" bound page_size {
@@ -43,41 +26,44 @@ positional fn heading(lines: &Texts.Cursor) -> [u8] {
   return ""
 }
 
-// Read the actual headings back. Every accepted option must occur exactly once, and no others.
-positional fn matches(v: CommandLine.Verb) -> bool {
+// Reads the actual headings back: 1 if every option of [command] and then of [shared] stands there once, in its order,
+// and no other.
+positional fn matches(command: CommandLines.Command, shared: [CommandLines.Option]) -> u32 {
   let w = stack(Texts.Writer(to = stack([u8; page_size])))
-  options(&w, v.name)
-  options(&w, "")
-  let page = w.written() else { return false }
+  CommandLines.write_options(command, &w)
+  for o in shared { CommandLines.write_option(o, &w) }
+  let page = w.written() else { return 0 }
   let lines = stack(Texts.Cursor(rest = page))
-  for b in CommandLine.bindings {
-    if b.command == v.name and heading(&lines) != b.setting.name { return false }
-  }
-  for o in CommandLine.common { if heading(&lines) != o.name { return false } }
-  return heading(&lines) == ""
+  for o in command.options { if heading(&lines) != o.name { return 0 } }
+  for o in shared { if heading(&lines) != o.name { return 0 } }
+  return if heading(&lines) == "" then 1 else 0
 }
 
 example {
-  for v in CommandLine.verbs { matches(v) }
+  for name in CommandLine.verbs {
+    (CommandLine.with_command(name, (command, shared) { matches(command, shared) }) else 0) == 1
+  }
 }
 
-positional fn show(v: CommandLine.Verb) {
+// Writes the head of the help of [command] and its own options.
+positional fn put_command(command: CommandLines.Command) -> u32 {
   let head = stack(Texts.Writer(to = stack([u8; page_size])))
-  let command = stack(CommandLines.Command(
-    name = v.name,
-    operands = v.operands,
-    summary = v.summary,
-    details = v.details,
-  ))
   CommandLines.write_head("puckc", command, &head)
   Shell.say(head.written() else "Command help is too long.\n")
-  if any(for b in CommandLine.bindings { b.command == v.name and b.setting.name == CommandLine.opt_and.name }) {
+  if any(for o in command.options { o.name == CommandLine.opt_and.name }) {
     Shell.say("  Without paths, use the engine programs and worlds.")
-    if CommandLine.is_refactoring(v.name) { Shell.say(" Can edit imported modules.") }
+    if CommandLine.is_refactoring(command.name) { Shell.say(" Can edit imported modules.") }
     Shell.say("\n")
   }
-  print_options(v.name)
+  let w = stack(Texts.Writer(to = stack([u8; page_size])))
+  CommandLines.write_options(command, &w)
+  say_written(&w)
   Shell.say("\n")
+  return 0
+}
+
+positional fn show(name: [u8]) {
+  let _ = CommandLine.with_command(name, (command, shared) { put_command(command) })
 }
 
 fn shared() {
@@ -88,7 +74,9 @@ fn shared() {
     if flag == CommandLines.help_flags[0] { Shell.say(" or") }
   }
   Shell.say(" alone or immediately before or after the command.\nOptions for every command\n")
-  print_options("")
+  let w = stack(Texts.Writer(to = stack([u8; page_size])))
+  put_shared(&w)
+  say_written(&w)
   Shell.say("Use a separate output directory to protect existing saves.\n")
   Shell.say("Exit ")
   Shell.say_number(CommandLine.success)
@@ -101,18 +89,14 @@ fn shared() {
 
 /// Prints a page of commands and the shared options.
 export positional fn all(work: bool) {
-  for v in CommandLine.verbs { if v.compiler == work { show(v) } }
+  for name in CommandLine.verbs { if CommandLine.is_compiler(name) == work { show(name) } }
   shared()
 }
 
-/// Whether [name] names a command.
-export positional fn is_command(name: [u8]) -> bool { return CommandLine.index(name) != none }
-
 /// Prints a command or suggests a spelling.
 export positional fn say(name: [u8]) -> bool {
-  if let k = CommandLine.index(name) {
-    let v = CommandLine.verbs[k] else { return false }
-    show(v)
+  if CommandLine.is_command(name) {
+    show(name)
     shared()
     return true
   }
@@ -137,14 +121,40 @@ positional fn report(name: [u8], bad: CommandLines.Problem) -> bool {
   return false
 }
 
-/// Checks the entire invocation before any option takes effect, also for the persistent worker.
-export positional fn accepts(m: &Shell.Shell, name: [u8], rest: [Shell.Path]) -> bool {
-  let k = CommandLine.index(name) else { return say(name) }
-  let v = CommandLine.verbs[k] else { return false }
+// Reads [words] by the declaration of the command [name] and hands what they say to [does], or says what is wrong.
+positional fn read_by(
+  name: [u8],
+  command: CommandLines.Command,
+  shared: [CommandLines.Option],
+  words: [[u8]],
+  does: fn(asked: &CommandLines.Parsed) -> u32,
+) -> u32 {
+  let asked = stack(CommandLines.Parsed)
+  let bad = CommandLine.read(command, shared, words, &asked)
+  if bad.fault != .sound {
+    let _ = report(name, bad)
+    return CommandLine.invalid
+  }
+  return does(asked = &asked)
+}
+
+/// Reads [rest] as the words behind the name of the command [name] and hands what they say to [does], whose result it
+/// returns. It says what is wrong with them and returns [CommandLine.invalid] instead, before any option takes effect.
+export positional fn reading(
+  m: &Shell.Shell,
+  name: [u8],
+  rest: [Shell.Path],
+  does: fn(asked: &CommandLines.Parsed) -> u32,
+) -> u32 {
+  if not CommandLine.is_command(name) {
+    let _ = say(name)
+    return CommandLine.invalid
+  }
   let words = stack(Lists.List([u8]))
   for one in rest { m.room.push(&words, one.text) }
-  let bad = CommandLine.inspect(v, words.used())
-  return bad.fault == .sound or report(name, bad)
+  return CommandLine.with_command(name, (command, shared) {
+    read_by(name, command, shared, words.used(), does)
+  }) else CommandLine.invalid
 }
 
 /// Prints the grammar after an invalid combination of words.
