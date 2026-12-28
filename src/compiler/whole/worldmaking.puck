@@ -53,6 +53,7 @@ import Polishing
 import Placing
 import Planfaces
 import Processors
+import Purposes
 import Said
 import Sha256
 import Sourcing
@@ -157,6 +158,7 @@ export struct Maker {
 export positional fn open(w: &Maker, by: &Pages.System) -> bool {
   w.by = address(by)
   if not w.kept.open(by = &by, first = first_bytes) { return false }
+  w.kept.count_as(u32(Purposes.Purpose.realms))
   w.room.open(&w.kept.source)
   return Sourcing.open(&w.program, &by)
 }
@@ -1119,6 +1121,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   if is_web {
     let by = &system(&w)[0]
     if not again.arena.open(by = &by, first = first_bytes) { return refuse(&w, sheet.name, no_memory) }
+    again.arena.count_as(u32(Purposes.Purpose.realms))
     again.room.open(&again.arena.source)
     again.rows.open(&w.kept.source)
   }

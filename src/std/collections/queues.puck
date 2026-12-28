@@ -23,8 +23,8 @@
 /// keeps the saved one. Equal sequences can then differ in their bytes until [clear] resets every slot.
 module Queues
 
-/// The largest capacity. It bounds the elements that a single [pop] moves. Longer lines belong in a population, or in
-/// [Rings] outside saved state.
+/// The largest capacity `N` of a [Queue], in elements. It bounds the elements that a single [pop] moves. Longer lines
+/// belong in a population, or in [Rings] outside saved state.
 export const most: u32 = 256
 
 struct Order { unit: u32 = 7 weight: u32 in 3..=9 = 5 }
@@ -51,7 +51,8 @@ export struct Queue {
 /// Take a new view after the count changes. An old view keeps its length and can show shifted or spare slots.
 export fn used(of: &Queue(T, N)) -> &[T] where T in any, N in 1..=most { return of.items[0..of.count] }
 
-/// Returns the element at [index], or `none` for a negative or out-of-range index. Index zero is the oldest.
+/// Returns the element at [index], counting from zero at the oldest, or `none` if the index is negative or not below
+/// [Queue.count].
 export fn get(of: Queue(T, N), index: i64) -> T? where T in any, N in 1..=most {
   return of.items[0..of.count][index] else none
 }
@@ -66,7 +67,8 @@ workload(count: u32 in 0..=usual) {
 /// Returns the newest element, or `none` if the queue is empty.
 export fn last(of: Queue(T, N)) -> T? where T in any, N in 1..=most { return of.get(i64(of.count) - 1) }
 
-/// Replaces the element at [index], returning `false` without changes if the index is out of range.
+/// Replaces the element at [index], counting from zero at the oldest, returning `false` without changes if the index is
+/// negative or not below [Queue.count].
 export fn set(of: &Queue(T, N), index: i64, item: T) -> bool where T in any, N in 1..=most {
   let items = of.used()
   items[index] = item else { return false }
@@ -85,16 +87,19 @@ export fn push(to: &Queue(T, N), item: T) -> bool where T in any, N in 1..=most 
 /// Appends [items] in order, returning `false` without changes unless all fit. Copies each element once. If the source
 /// overlaps the destination, each read sees earlier writes, as with successive pushes.
 export fn push_all(to: &Queue(T, N), items: [T]) -> bool where T in any, N in 1..=most {
-  let past = to.count + length(items)
+  let start = to.count
+  let past = start + length(items)
   if past > N { return false }
-  let free = &to.items[to.count..past]
-  for i in 0..length(items) { free[i] = items[i] }
+  // The count first, so that nothing has to outlive the loop. It is no element, so a source in this queue reads the
+  // same.
   to.count = past
+  let free = &to.items[start..past]
+  for i in 0..length(items) { free[i] = items[i] }
   return true
 }
 
-/// Removes and returns the oldest element, or returns `none` if empty. Each remaining element moves one slot and the
-/// vacated slot reverts to [Queue.empty].
+/// Removes and returns the oldest element, or returns `none` without changes if the queue is empty. Each remaining
+/// element moves one slot toward the front and the vacated slot reverts to [Queue.empty].
 export fn pop(from: &Queue(T, N)) -> T? where T in any, N in 1..=most {
   return remove(from = &from, index = 0)
 }
@@ -106,30 +111,32 @@ workload(count: u32 in 1..=6) {
   pop(from = &q)
 }
 
-/// Removes and returns the element at [index], or returns `none` without changes for an invalid index. Use this to
-/// cancel an order. Each following element moves one slot toward the front and the vacated slot reverts to
-/// [Queue.empty].
+/// Removes and returns the element at [index], counting from zero at the oldest, or returns `none` without changes if
+/// the index is negative or not below [Queue.count]. Use this to cancel an order. Each following element moves one slot
+/// toward the front and the vacated slot reverts to [Queue.empty].
 export fn remove(from: &Queue(T, N), index: i64) -> T? where T in any, N in 1..=most {
-  let count = u32(from.count)
-  if index < 0 or index >= count { return none }
-  let at = u32(index)
-  let gone = from.items[at]
-  for i in at + 1..count { from.items[i - 1] = from.items[i] }
+  let count = from.count
+  let items = &from.items[0..count]
+  let gone = items[index] else { return none }
   let last = count - 1
-  from.items[last] = from.empty
   from.count = last
+  for i: i64 in index + 1..length(items) { items[i - 1] = items[i] }
+  from.items[last] = from.empty
   return gone
 }
 
-/// Discards up to [count] oldest elements. Moves each survivor once and restores each vacated slot to [Queue.empty].
-export fn drop_first(from: &Queue(T, N), count: u32) where T in any, N in 1..=most {
-  if count == 0 { return }
-  let held = u32(from.count)
+/// Discards the oldest [count] elements, or all of them if fewer are queued, and does nothing for a [count] of zero or
+/// an empty queue. Each element that stays moves once, to the front, and each vacated slot reverts to [Queue.empty].
+export fn drop_first(from: &Queue(T, N), count: u64) where T in any, N in 1..=most {
+  let held: u64 = from.count
   let gone = min(count, held)
+  if gone == 0 { return }
   let kept = held - gone
   for i in 0..kept { from.items[i] = from.items[i + gone] }
-  for i in kept..held { from.items[i] = from.empty }
-  from.count = kept
+  // A local, so that the loop does not read [Queue.empty] again after each slot that it writes.
+  let empty = from.empty
+  for i in kept..held { from.items[i] = empty }
+  from.count = u32(kept)
 }
 
 /// Removes all elements and restores every slot to [Queue.empty]. The cost is proportional to the capacity.
@@ -191,6 +198,7 @@ example {
 }
 
 struct Big { a: u64 = 1 b: u64 = 2 c: u64 = 3 }
+struct Aim { target: u32? = none shots: u32 = 3 }
 struct Maybe { target: u32? = none }
 
 fn peek(of: Queue(Order, 5)) -> Order? { return of.get(0) }
@@ -225,6 +233,56 @@ example {
   opt.pop() == Maybe(target = none) and opt.last() == Maybe(target = 7) and opt.items[1] == Maybe()
   opt.drop_first(0)
   opt.pop() == Maybe(target = 7) and opt.pop() == none
+}
+
+// What has nothing to do and what is refused write no slot: a value that no operation puts there stays in a spare one.
+example {
+  let q = stack(Queue(Order, 4))
+  let stray = Order(unit = 99, weight = 3)
+  q.items[3] = stray
+  q.drop_first(0)
+  q.drop_first(greatest(u64))
+  q.pop() == none and q.remove(0) == none and q.count == 0 and q.items[3] == stray
+  q.push(Order(unit = 1)) and q.push(Order(unit = 2)) and q.push(Order(unit = 3))
+  q.drop_first(0)
+  q.count == 3 and q.items[3] == stray
+  // Two where one fits, then none.
+  not q.push_all(stack([Order; 2])) and q.count == 3 and q.items[3] == stray
+  q.push_all([]) and q.count == 3 and q.items[3] == stray
+  q.remove(-1) == none and q.remove(3) == none and q.count == 3 and q.items[3] == stray
+  // The newest leaves and none moves, then the oldest.
+  q.remove(2) == Order(unit = 3) and q.count == 2 and q.items[2] == Order() and q.items[3] == stray
+  q.remove(0) == Order(unit = 1) and q.count == 1
+  q.get(0) == Order(unit = 2) and q.items[1] == Order() and q.items[3] == stray
+  q.drop_first(greatest(u64))
+  q.count == 0 and q.items[0] == Order() and q.items[3] == stray
+}
+
+// A 24-byte element, removed, and appended from the queue's own slots.
+example {
+  let q = stack(Queue(Big, 4))
+  q.push(Big(a = 10)) and q.push(Big(a = 20)) and q.push(Big(a = 30))
+  q.remove(1) == Big(a = 20) and q.count == 2 and q.get(1) == Big(a = 30) and q.items[2] == Big()
+  q.push_all(q.used()) and q.count == 4
+  q.items[2] == Big(a = 10) and q.items[3] == Big(a = 30)
+  not q.push_all(q.items[0..1]) and q.count == 4 and q.last() == Big(a = 30)
+  q.drop_first(3)
+  q.count == 1 and q.get(0) == Big(a = 30)
+  q.items[1] == Big() and q.items[2] == Big() and q.items[3] == Big()
+  // The source reaches into the destination, so the first element comes again and again.
+  q.push_all(q.items[0..3]) and q.count == 4 and all(for item in q.items { item == Big(a = 30) })
+}
+
+// One slot, with an element that holds an optional beside a member whose default is not zero.
+example {
+  let q = stack(Queue(Aim, 1))
+  q.push(Aim(target = 9, shots = 1)) and not q.push(Aim()) and q.count == 1
+  q.remove(1) == none and q.remove(0) == Aim(target = 9, shots = 1)
+  q.count == 0 and q.items[0] == Aim()
+  q.push_all(stack([Aim; 1])) and q.get(0) == Aim() and not q.push_all(q.used())
+  q.set(index = 0, item = Aim(target = 4)) and q.last() == Aim(target = 4)
+  q.drop_first(2)
+  q.count == 0 and q.items[0] == Aim()
 }
 
 // Queue capacity for the wide overlap test, exceeding 32-byte vector lanes.

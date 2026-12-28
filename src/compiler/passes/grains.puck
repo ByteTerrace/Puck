@@ -17,6 +17,7 @@ import Merged
 import Pages
 import Pir
 import Polishing
+import Purposes
 import Shares
 import Supplies
 
@@ -66,6 +67,7 @@ export positional fn split(
   if not any(for one in m.steps.used() { one.op == .loop }) { return true }
   let c = stack(Edited.Code)
   if not c.arena.open(by = &by, first = first_bytes) { return false }
+  c.arena.count_as(u32(Purposes.Purpose.polishing))
   c.room.open(&c.arena.source)
   // What is tried and what the passes make of it is gone behind this.
   let aside = stack(Arenas.Arena)
@@ -73,6 +75,7 @@ export positional fn split(
     c.arena.close()
     return false
   }
+  aside.count_as(u32(Purposes.Purpose.polishing))
   let is_done = splits(&c, &aside, &m, roots, &rows, &by, crew)
   aside.close()
   c.arena.close()

@@ -113,6 +113,8 @@ export positional fn link_up(
   l.room.push(&first, start)
   for name in p.roots { l.room.push(&first, Merged.symbol_in(&l.room, &m, name)) }
   if not Placing.link(&l, &m, first.used(), p.is_wide, &p.linked, &cache, &told, &by) { return false }
+  // A program is linked once, so no code is made behind this.
+  l.settle()
   // Nothing of the program goes out before its bytes hold what was declared.
   if not p.stays_here and not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
   if p.is_shown { return true }

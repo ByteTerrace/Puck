@@ -16,6 +16,7 @@ import Made
 import Maps
 import Modules
 import Pages
+import Purposes
 import Said
 import Subjects
 import Supplies
@@ -74,6 +75,8 @@ fn read_some(given: ptr) -> u32 {
   if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
     return 0
   }
+  hand.kept.count_as(u32(Purposes.Purpose.reading))
+  hand.work.count_as(u32(Purposes.Purpose.reading))
   let place = hand.kept.take(size(Writing.Writer))
   if place == null { return 0 }
   hand.writer = place

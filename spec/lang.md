@@ -1642,8 +1642,9 @@ Where a call is handed `all[k]` by a number that is not known, a reset to a
 mark from before it ends nothing of what the call puts there. `ends of` ends
 what the views in `of` show, for whoever shows it, also where `of` has a source
 of its own. `ends of.source` ends what was taken from that source alone. Of a
-struct with a source of its own the views are traced at the call of the function
-that says it, where that is handed one struct that is known.
+struct with a source of its own, a call that is handed one of several, or one in
+a row by a number that is not known, ends what the function put into the views
+of each, and not what they showed when it was called.
 What a function looks up behind a block and then puts elsewhere counts for its
 caller as what lay there at the call.
 `puckc check` names each function where it let go of a view. It can lose track
@@ -1867,7 +1868,12 @@ left one by more than a quarter in one of three things: the usual time, the long
 or the bytes of its code with that of what it still calls. A quarter is how far a price may
 be from what a Steam Deck measures. Less than a cycle (0.29 ns) or 16 bytes never counts,
 since the model cannot tell such code apart. A time for which no limit is known is more than
-any other. The message has both prices. With `==` the
+any other: that of a loop whose turns no case counted and whose limit is a million or more.
+The cases count how often each branch goes which way and each loop turns, if 32 of them meet
+the condition. With fewer, both ways count alike and a loop as long as its limit allows. The
+message has both prices. A side that cannot be made or priced, as where the model has no price
+for one of its instructions, is a fault of the compiler: the check fails and says so, and says
+nothing against the line. With `==` the
 line stays true and tried, and changes no code:
 
 ```puck
@@ -1877,7 +1883,9 @@ identity(a: u32) {
 }
 ```
 
-The longest time knows nothing of `when`. The prices are the same on every machine, and
+The longest time knows nothing of `when`, and a side is made for any input: what `when` promises of
+a number is not in its code, but where a step cannot be made without it, as for a divisor or a shift
+count. The prices are the same on every machine, and
 follow from the code of the two sides alone: no other line changes them. They change with
 the price model. What is known of a line is known for one compiler, so the first check with
 another model weighs each line of the library and of the worlds again, and one that is
