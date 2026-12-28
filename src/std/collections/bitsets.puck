@@ -372,7 +372,7 @@ property(steps: [u32]) {
         for i in 0..130 { if i >= number and i < number + fit { flags[i] = not flags[i] } }
       }
       7 {
-        other.add(number)
+        other.add(number) == not others[number]
         others[number] = true
       }
       8 {

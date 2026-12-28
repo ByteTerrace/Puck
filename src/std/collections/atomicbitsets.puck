@@ -233,7 +233,7 @@ export fn each(of: &Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
   for _ in 0..words_of(N) {
     if at >= words_of(N) { return }
     var left = word(of = &of, at = at)
-    // The word says how many turns it takes. A test of [left] in each turn would need a bound and its check beside it.
+    // The word says how many turns it takes. A test of `left` in each turn would need a bound and its check beside it.
     let members = popcount(left)
     for _ in 0..members {
       let number: u32 = word_bits * at + tzcnt(left)
@@ -244,13 +244,7 @@ export fn each(of: &Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
   }
 }
 
-workload(seed: u64) {
-  let set = stack(Set(usual))
-  draw(to = &set, seed = seed)
-  each(of = &set, do = (number) { tries(number = number) })
-}
-
-// The walk keeps the word as it read it, whatever [do] does to the set, and reads the next one behind that.
+// The walk keeps the word as it read it, whatever `do` does to the set, and reads the next one behind that.
 example {
   let set = stack(Set(130))
   set.add(3) and set.add(5) and set.add(64)
@@ -258,12 +252,18 @@ example {
   set.each(do = (number) {
     seen = wrap(seen * 100 + number)
     if number == 3 {
-      set.remove(5)
-      set.add(7)
-      set.add(65)
+      let _ = set.remove(5)
+      let _ = set.add(7)
+      let _ = set.add(65)
     }
   })
   seen == 3056465
+}
+
+workload(seed: u64) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  each(of = &set, do = (number) { tries(number = number) })
 }
 
 // ---- From one number to another
