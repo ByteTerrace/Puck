@@ -47,7 +47,7 @@ export fn used(of: &List(T)) -> &[T] where T in any { return of.memory[0..of.cou
 
 /// Returns the element at [index], or `none` for a negative or out-of-range index. For example, `list.get(list.count -
 /// 1)` returns the last element or `none` for an empty list.
-export fn get(of: List(T), index: i64) -> T? where T in any { return of.memory[0..of.count][index] else none }
+export fn get(of: &List(T), index: i64) -> T? where T in any { return of.used()[index] else none }
 
 example {
   let list = stack(List(memory = stack([7u32, 8, 9]), count = 2))
@@ -60,7 +60,7 @@ example {
 }
 
 /// Returns the last element, or `none` if the list is empty.
-export fn last(of: List(T)) -> T? where T in any { return of.get(i64(of.count) - 1) }
+export fn last(of: &List(T)) -> T? where T in any { return of.get(i64(of.count) - 1) }
 
 example {
   let list = stack(List(memory = stack([7u32, 8, 9]), count = 2))
