@@ -14,7 +14,6 @@ export const invalid: u32 = 2
 
 /// Shared limits, defaults and closed word lists referenced by help, checking and handlers.
 export const most_seed_digits: u64 = 32
-export const most_input_name: u64 = 64
 export const profile_world_seconds: u32 = 10
 export const judge_least_runs: u32 = 2
 export const judge_most_runs: u32 = 64

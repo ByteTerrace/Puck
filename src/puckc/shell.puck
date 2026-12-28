@@ -62,7 +62,9 @@ export fn open(m: &Shell, start: ptr) -> bool {
   Os.open_memory(to = &m.system)
   let word = stack([u8; 1024])
   // These are read ahead of every arena, so that what is given back was counted when it was taken. [arguments] comes
-  // later, as it needs memory. Whether the words are right is looked at there.
+  // later, as it needs memory. Whether the words are right is looked at once they are read by the declaration of their
+  // command. That takes none of these names for a value, which may not begin with `--`, and behind a `--` all words are
+  // operands, so what is taken here is what the declaration takes.
   m.tells_memory = false
   m.guards = false
   m.lessens = false

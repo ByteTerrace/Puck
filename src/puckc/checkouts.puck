@@ -183,63 +183,26 @@ export positional fn put_operands(
   }
 }
 
-/// Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
-/// with a number, `--cache-at` with a folder, `--in` with the folder to work in, `--within` with the one that alone may
-/// be written, and `--cache-report`, `--cache-verify` and `--cache-fault` ([Shell.use_cache]). `--memory`, `--guard`,
-/// `--hashes` and `--processor` are read before, by [Shell.open]. Nobody but `check --each` says `--cache-read-only`.
-/// Returns `false` once it said what is wrong with one.
-export positional fn put_rest(
-  m: &Shell.Shell,
-  all: [Shell.Path],
-  shared: [CommandLines.Option],
-  rest: &Lists.List(Shell.Path),
-) -> bool {
-  var folder: [u8] = ""
-  var within: [u8] = ""
-  var at: u64 = 1
-  while at < length(all) bound CommandLines.most_words {
-    let one = all[at]
-    // What stands behind this is for a program that the command starts.
-    if one.text == "--" {
-      m.room.push_all(&rest, all[at..])
-      break
-    }
-    at += 1
-    if one.text == CommandLine.opt_cache_read_only.name {
-      m.only_reads_cache = true
-      continue
-    }
-    if one.text == CommandLine.opt_cache_report.name
-        or one.text == CommandLine.opt_cache_verify.name
-        or one.text == CommandLine.opt_cache_fault.name {
-      m.use_cache(one.text[length("--cache-")..] else "")
-      continue
-    }
-    if one.text == CommandLine.opt_memory.name or one.text == CommandLine.opt_guard.name { continue }
-    if not any(for option in shared { option.name == one.text and option.value != "" }) {
-      m.room.push(&rest, one)
-      continue
-    }
-    let next = (all[at] else Shell.Path()).text
-    at += 1
-    if one.text == CommandLine.opt_in.name {
-      if m.work_in(next) { continue }
-      let _ = refuse(first = "`--in` needs a directory, and there is no `", second = next, third = "`")
+/// Has [m] work as the options that every command takes say: `--in` with the folder to work in, `--cores` with a
+/// number, `--cache-at` with a folder, `--within` with the one that alone may be written, `--cache-read-only`, which
+/// nobody but `check --each` says, and `--cache-report`, `--cache-verify` and `--cache-fault` ([Shell.use_cache]).
+/// `--memory`, `--guard`, `--hashes` and `--processor` are taken before, by [Shell.open]. Returns `false` once it said
+/// what is wrong with one.
+export positional fn take_settings(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool {
+  if CommandLines.given(&typed, CommandLine.opt_cache_read_only) { m.only_reads_cache = true }
+  if CommandLines.given(&typed, CommandLine.opt_cache_report) { m.use_cache("report") }
+  if CommandLines.given(&typed, CommandLine.opt_cache_verify) { m.use_cache("verify") }
+  if CommandLines.given(&typed, CommandLine.opt_cache_fault) { m.use_cache("fault") }
+  if let cores = CommandLines.value(&typed, CommandLine.opt_cores) { let _ = m.hold(cores) }
+  // The other folders are named from the one that this changes to.
+  if let folder = CommandLines.value(&typed, CommandLine.opt_in) {
+    if not m.work_in(folder) {
+      let _ = refuse(first = "`--in` needs a directory, and there is no `", second = folder, third = "`")
       return false
     }
-    if one.text == CommandLine.opt_hashes.name or one.text == CommandLine.opt_processor.name { continue }
-    if one.text == CommandLine.opt_cores.name {
-      if not m.hold(next) { return is_no_number("--cores", next) }
-      continue
-    }
-    if next == "" {
-      let _ = refuse(first = "`", second = one.text, third = "` needs a directory")
-      return false
-    }
-    if one.text == CommandLine.opt_within.name { within = next } else { folder = next }
   }
-  if within != "" { m.within = m.whole(within) }
-  if folder != "" {
+  if let within = CommandLines.value(&typed, CommandLine.opt_within) { m.within = m.whole(within) }
+  if let folder = CommandLines.value(&typed, CommandLine.opt_cache_at) {
     m.shared = m.whole(folder)
     if length(m.shared) > Shell.longest {
       let _ = refuse(first = "the `--cache-at` path is too long", second = "", third = "")
@@ -247,17 +210,6 @@ export positional fn put_rest(
     }
   }
   return true
-}
-
-positional fn is_no_number(name: [u8], number: [u8]) -> bool {
-  let low = Texts.decimal(CommandLine.opt_cores.low, stack([u8; Texts.longest_number]))
-  let high = Texts.decimal(CommandLine.opt_cores.high, stack([u8; Texts.longest_number]))
-  for text in stack([
-    "puckc: `", name, "` takes a number of cores from ", low, " to ", high, ", not `", number, "`\n"
-  ]) {
-    Shell.warn(text)
-  }
-  return false
 }
 
 /// Whether [text] has the module [name].

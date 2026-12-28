@@ -8,6 +8,7 @@
 /// The address of a thread is that of the instruction that runs next. One that waits for the one before it, as for a
 /// load, so has the time of that.
 raw module Profiling
+import CommandLines
 import Arenas
 import Assembling
 import Bytes
@@ -54,6 +55,9 @@ struct Options {
   paths: Lists.List(Shell.Path)
   given: Lists.List(u8)            // What the program gets, each with a NUL behind it.
   has_given: bool
+  has_end: bool                    // Whether the words say when the run ends,
+  has_pace: bool                   // whether they say that nobody draws it,
+  has_replay: bool                 // and whether a replay plays it.
 }
 
 // Memory of the process with code: which file it is of, and what stands there where that is not known from the file.
@@ -209,53 +213,48 @@ fn stop_look(given: ptr) {
 
 // ---- The command
 
-positional fn read_options(m: &Shell.Shell, words: [Shell.Path], o: &Options) -> bool {
-  var at: u64 = 0
-  var is_behind = false
-  while at < length(words) bound 4096 {
-    let word = words[at].text
-    let next = (words[at + 1] else Shell.Path()).text
-    at += 1
-    if o.has_given {
-      m.room.push_all(&o.given, m.room.joined([word, "\0"]))
-    } else if word == "--" {
-      o.has_given = true
-    } else if word == CommandLine.opt_json.name {
-      o.json = true
-    } else if word == CommandLine.opt_code.name {
-      o.code = true
-    } else if word == CommandLine.opt_function.name and next != "" {
-      o.function = next
-      o.code = true
-      at = (at + 1)
-    } else if word == CommandLine.opt_seconds.name {
-      o.seconds = Texts.parse_u64(text = next) else 0
-      o.has_seconds = true
-      at = (at + 1)
-      if o.seconds < CommandLine.opt_seconds.low or o.seconds > CommandLine.opt_seconds.high {
-        let _ = Checkouts.refuse(
-          first = "`--seconds` takes a number from 1 to 86400, not `",
-          second = next,
-          third = "`",
-        )
-        return false
-      }
-    } else {
-      m.room.push(&o.words, Shell.Path(text = word))
-      is_behind = is_behind or (word[0..2] else "") == "--"
-      // The paths come first. Of what stands behind an option only `run` knows whether it is one.
-      if not is_behind { m.room.push(&o.paths, Shell.Path(text = word)) }
+// Whether [name] is an option that `profile` takes for itself or that every command takes: `run` is not handed it.
+positional fn is_kept_from_run(typed: &CommandLines.Parsed, name: [u8]) -> bool {
+  return name == CommandLine.opt_json.name
+      or name == CommandLine.opt_code.name
+      or name == CommandLine.opt_function.name
+      or name == CommandLine.opt_seconds.name
+      or any(for one in typed.shared { one.name == name })
+}
+
+positional fn read_options(m: &Shell.Shell, typed: &CommandLines.Parsed, o: &Options) {
+  o.json = CommandLines.given(&typed, CommandLine.opt_json)
+  o.code = CommandLines.given(&typed, CommandLine.opt_code)
+      or CommandLines.given(&typed, CommandLine.opt_function)
+  if let function = CommandLines.value(&typed, CommandLine.opt_function) { o.function = function }
+  o.has_seconds = CommandLines.given(&typed, CommandLine.opt_seconds)
+  o.seconds = CommandLines.number(&typed, CommandLine.opt_seconds) else 0
+  o.has_end = CommandLines.given(&typed, CommandLine.opt_ticks)
+      or CommandLines.given(&typed, CommandLine.opt_frames)
+  o.has_pace = CommandLines.given(&typed, CommandLine.opt_headless)
+  o.has_replay = CommandLines.given(&typed, CommandLine.opt_replay)
+  o.has_given = length(typed.forwarded) != 0
+  for word in typed.forwarded { m.room.push_all(&o.given, m.room.joined([word, "\0"])) }
+  let at = stack([0u64])
+  let one = stack(CommandLines.Item)
+  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+    if one.is_operand {
+      let path = Shell.Path(text = m.room.copy(one.value))
+      m.room.push(&o.words, path)
+      m.room.push(&o.paths, path)
+      continue
     }
+    if is_kept_from_run(&typed, one.name) { continue }
+    m.room.push(&o.words, Shell.Path(text = m.room.copy(one.name)))
+    // A toggle has no value, and no value of another option is empty.
+    if one.value != "" { m.room.push(&o.words, Shell.Path(text = m.room.copy(one.value))) }
   }
-  if o.paths.count > 0 { return true }
-  let _ = Checkouts.refuse(first = "name first the files or folders of a world or a program", second = "", third = "")
-  return false
 }
 
 /// `puckc profile`.
-export positional fn profile(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn profile(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let o = stack(Options)
-  if not read_options(&m, words, &o) { return CommandLine.invalid }
+  read_options(&m, &typed, &o)
   let l = stack(Look)
   l.shell = address(m)
   if not l.arena.open(by = &m.system, first = 1 << 26) {
@@ -293,18 +292,13 @@ positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   }
   let file = Stores.host_name[1..]
   l.own = m.room.joined([file, Shell.suffix])
-  let has_end = any(for one in o.words.used() {
-    one.text == CommandLine.opt_ticks.name or one.text == CommandLine.opt_frames.name
-  })
-  let has_pace = any(for one in o.words.used() { one.text == CommandLine.opt_headless.name })
-  let has_replay = any(for one in o.words.used() { one.text == CommandLine.opt_replay.name })
-  let seconds = if o.has_seconds then o.seconds else if has_end then 0 else usual_seconds
+  let seconds = if o.has_seconds then o.seconds else if o.has_end then 0 else usual_seconds
   let p = stack(Played(
     shell = address(m),
     options = address(o),
     look = address(l),
     // A replay of some hundred ticks is over in a few milliseconds, so it is played again and again.
-    again = if has_replay and not has_end and not has_pace then sat(seconds * 1000000000) else 0,
+    again = if o.has_replay and not o.has_end and not o.has_pace then sat(seconds * 1000000000) else 0,
     until = 0,
     rounds = 0,
     is_told = false,

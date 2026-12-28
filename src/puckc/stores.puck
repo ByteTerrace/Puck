@@ -63,6 +63,7 @@ export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8])
   let _ = Checkouts.cannot(&m, "write", path)
   return false
 }
+import CommandLines
 import ContentStore
 import StorePaths
 import Arenas
@@ -965,109 +966,59 @@ export positional fn land(
   return if is_whole then 0 else 1
 }
 
+/// Takes what the words of `puckc run` say into [to], and the paths that they name behind [paths].
 export positional fn read_options(
   m: &Shell.Shell,
-  words: [Shell.Path],
+  typed: &CommandLines.Parsed,
   to: &Options,
   paths: &Lists.List(Shell.Path),
-) -> bool {
-  var at: u64 = 0
-  var web = false
-  var isa: [u8] = ""
-  while at < length(words) bound 4096 {
-    let word = words[at].text
-    let next = (words[at + 1] else Shell.Path()).text
-    at += 1
-    if word == CommandLine.opt_record.name {
-      to.record = true
-      continue
-    }
-    if word == CommandLine.opt_verify_replay.name {
-      to.twice = true
-      continue
-    }
-    if word == CommandLine.opt_network.name {
-      to.network = true
-      continue
-    }
-    if word == CommandLine.opt_split_screen.name {
-      to.beside = true
-      continue
-    }
-    if word == CommandLine.opt_fresh.name {
-      to.fresh = true
-      continue
-    }
-    if word == CommandLine.opt_joins.name and Systems.own == .web {
-      to.joins = true
-      continue
-    }
-    if word == CommandLine.opt_console.name
-        or word == CommandLine.opt_paused.name
-        or word == CommandLine.opt_json.name
-        or word == CommandLine.opt_no_gamepads.name {
-      to.console = to.console or word == CommandLine.opt_console.name or word == CommandLine.opt_paused.name
-      to.paused = to.paused or word == CommandLine.opt_paused.name
-      to.json = to.json or word == CommandLine.opt_json.name
-      to.no_gamepads = to.no_gamepads or word == CommandLine.opt_no_gamepads.name
-      continue
-    }
-    if word == CommandLine.opt_headless.name {
-      to.headless = true
-      continue
-    }
-    if (word[0..2] else "") != "--" {
-      m.room.push(&paths, Shell.Path(text = word))
-      continue
-    }
-    at = (at + 1)
-    let number = Texts.parse_u64(text = next) else 0
-    if word == CommandLine.opt_out.name and next != "" {
-      to.out = next
-    } else if word == CommandLine.opt_seed.name and next != "" {
-      to.seed = next
-    } else if word == CommandLine.opt_replay.name and next != "" {
-      to.replay = next
-    } else if word == CommandLine.opt_ticks.name and number > 0 {
-      to.ticks = number
-      to.headless = true
-    } else if word == CommandLine.opt_frames.name and number > 0 {
-      to.frames = number
-    } else if word == CommandLine.opt_owner.name and number > 0 {
-      to.owner = number
-    } else if word == CommandLine.opt_find.name and next != "" {
-      m.room.push(&to.hosts, Shell.Path(text = next))
-    } else if word == CommandLine.opt_data.name
-        or word == CommandLine.opt_text.name
-        or word == CommandLine.opt_export.name {
-      let cut = first_position(for c in next where c == '=') else 0
-      if cut == 0 or cut > CommandLine.most_input_name {
-        let _ = Checkouts.refuse(first = "`", second = word, third = "` needs a `name=value` pair")
-        return false
-      }
-      let one = Given(
-        name = next[0..cut] else "",
-        text = next[cut + 1..] else "",
-        is_file = word == CommandLine.opt_data.name,
-      )
-      if word == CommandLine.opt_export.name { m.room.push(&to.kept, one) } else { m.room.push(&to.given, one) }
-    } else if word == CommandLine.opt_platform.name and next == "web" {
-      web = true
-    } else if word == CommandLine.opt_isa.name and (next == "baseline" or next == "upper") {
-      isa = next
-    } else {
-      let _ = Checkouts.refuse(
-        first = "unsupported option or value `",
-        second = m.room.joined([word, " ", next]),
-        third = "`",
-      )
-      return false
-    }
+) {
+  to.record = CommandLines.given(&typed, CommandLine.opt_record)
+  to.twice = CommandLines.given(&typed, CommandLine.opt_verify_replay)
+  to.network = CommandLines.given(&typed, CommandLine.opt_network)
+  to.beside = CommandLines.given(&typed, CommandLine.opt_split_screen)
+  to.fresh = CommandLines.given(&typed, CommandLine.opt_fresh)
+  to.joins = CommandLines.given(&typed, CommandLine.opt_joins)
+  to.paused = CommandLines.given(&typed, CommandLine.opt_paused)
+  to.console = to.paused or CommandLines.given(&typed, CommandLine.opt_console)
+  to.json = CommandLines.given(&typed, CommandLine.opt_json)
+  to.no_gamepads = CommandLines.given(&typed, CommandLine.opt_no_gamepads)
+  to.headless = CommandLines.given(&typed, CommandLine.opt_headless)
+      or CommandLines.given(&typed, CommandLine.opt_ticks)
+  to.ticks = CommandLines.number(&typed, CommandLine.opt_ticks) else 0
+  to.frames = CommandLines.number(&typed, CommandLine.opt_frames) else 0
+  to.owner = CommandLines.number(&typed, CommandLine.opt_owner) else 0
+  if let out = CommandLines.value(&typed, CommandLine.opt_out) { to.out = out }
+  to.seed = CommandLines.value(&typed, CommandLine.opt_seed) else ""
+  to.replay = CommandLines.value(&typed, CommandLine.opt_replay) else ""
+  for k in 0..CommandLines.times_given(&typed, CommandLine.opt_find) {
+    let name = CommandLines.nth_value(&typed, CommandLine.opt_find, k) else ""
+    m.room.push(&to.hosts, Shell.Path(text = m.room.copy(name)))
   }
-  if web { to.through = if isa == "upper" then .wide else .web } else { to.low = isa == "baseline" }
-  if paths.count > 0 { return true }
-  let _ = Checkouts.refuse(first = "specify a file or directory containing a world", second = "", third = "")
-  return false
+  // What `--data` and `--text` give is one table in the order of the words.
+  let at = stack([0u64])
+  let one = stack(CommandLines.Item)
+  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+    let is_export = one.name == CommandLine.opt_export.name
+    let is_data = one.name == CommandLine.opt_data.name
+    if not is_data and not is_export and one.name != CommandLine.opt_text.name { continue }
+    let cut = first_position(for c in one.value where c == '=') else 0
+    let input = Given(
+      name = m.room.copy(one.value[0..cut] else ""),
+      text = m.room.copy(one.value[cut + 1..] else ""),
+      is_file = is_data,
+    )
+    if is_export { m.room.push(&to.kept, input) } else { m.room.push(&to.given, input) }
+  }
+  let is_upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
+  if CommandLines.given(&typed, CommandLine.opt_platform_web_run) {
+    to.through = if is_upper then .wide else .web
+  } else {
+    to.low = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "baseline"
+  }
+  for k in 0..typed.operands {
+    m.room.push(&paths, Shell.Path(text = m.room.copy(CommandLines.operand(&typed, k) else "")))
+  }
 }
 
 // The line of [log] with the first world that stopped by a fault and took no other plan after that, or nothing.
