@@ -594,6 +594,7 @@ positional fn word_of(c: &Writing.Writer, state: &Invoked, k: u64) -> u32 {
   let word: Kinds.Kind = if does == .carry and k < 2 then .u64
       else if does == .carryless then .u64
       else if does == .checksum then (if k == 0 then .u32 else .u64)
+      else if does == .hash and k == 1 then .u64
       else .none
   return if word == .none then 0 else c.s.plain(word)
 }

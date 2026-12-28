@@ -1,0 +1,31 @@
+/// What works on words takes a number that is worked out for it as a word, however narrow the numbers in it are: the
+/// seed of a `hash`, the parts of a sum with a carry, what goes into a CRC and into a product without carries.
+module Seeds
+
+fn sown(x: u64, t: u32) -> u64 { return hash(x, t * 48) }
+fn after(x: u64, t: u32) -> u64 { return hash(x, t + 1) }
+
+example {
+  let most = greatest(u32)
+  sown(x = 7, t = most) == hash(7u64, 206158430160u64)
+  sown(x = 7, t = most) != hash(7u64, u64(wrap(most * 48)))
+  after(x = 7, t = most) == hash(7u64, 1u64 << 32)
+  after(x = 7, t = 4) == hash(7u64, 5u64)
+}
+
+module Carries
+
+fn sum(t: u32, u: u64) -> u64 { return add_carry(a = t * 48, b = u, carry = false).sum }
+fn rest(t: u32, u: u64) -> u64 { return sub_borrow(a = u, b = t * 48, borrow = false).difference }
+
+example { sum(t = greatest(u32), u = 3) == 206158430163 }
+example { rest(t = greatest(u32), u = 206158430163) == 3 }
+
+module Checks
+
+fn check(t: u32) -> u32 { return crc32(0, t * 48) }
+fn whole(t: u64) -> u32 { return crc32(0, t) }
+fn product(t: u32, u: u64) -> u128 { return clmul(t * 48, u) }
+
+example { check(t = greatest(u32)) == whole(t = 206158430160) }
+example { product(t = greatest(u32), u = 1) == 206158430160 }
