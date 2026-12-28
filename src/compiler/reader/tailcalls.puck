@@ -6,7 +6,7 @@
 ///     Tailcalls.framed(&types, &body, frame)
 ///     let why = Tailcalls.keeps(&types, &body, at, due, given, frame)
 ///
-/// [Cycles] refuses a call that keeps its caller on a circle without a depth, [Effects] lets a shader have a cycle of
+/// `Cycles` refuses a call that keeps its caller on a circle without a depth, `Effects` lets a shader have a cycle of
 /// tail calls, and what makes the steps turns those of a cycle into turns of a loop.
 module Tailcalls
 import Core
