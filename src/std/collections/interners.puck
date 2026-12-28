@@ -24,17 +24,22 @@ export struct Interner {
   index: Indexes.Index
 }
 
+// Whether [texts] has [text] at [at].
+fn same_text(texts: [[u8]], at: u32, text: [u8]) -> bool {
+  let stored = texts[at] else { return false }
+  return stored == text
+}
+
 /// Returns the number for [text], assigning one if needed, or `none` if [from] cannot grow the table for a new name.
 /// Keep newly stored bytes readable and unchanged. Failure preserves all name assignments even if the index grew.
 export positional fn intern(n: &Interner, text: [u8], from: &Memory.Source) -> u32? {
   let next: u32 in 0..=Indexes.most = n.texts.count else { return none }
+  let texts = n.texts.used()
   let found = Growable.find_or_insert_text(
     into = &n.index,
     text = text,
     number = next,
-    same = (k) {
-      (n.texts.get(k) else "") == text
-    },
+    same = (k) { same_text(texts = texts, at = k, text = text) },
     from = &from,
   ) else { return none }
   if found == next and not Growable.push(to = &n.texts, item = text, from = &from) {
@@ -98,7 +103,8 @@ example {
 
 /// Returns the number for [text], or `none` without inserting it.
 export positional fn find(n: &Interner, text: [u8]) -> u32? {
-  return n.index.find_text(text = text, same = (k) { (n.texts.get(k) else "") == text })
+  let texts = n.texts.used()
+  return n.index.find_text(text = text, same = (k) { same_text(texts = texts, at = k, text = text) })
 }
 
 /// Returns the stored byte view for [number], or an empty string for an unknown number. An interned empty string gives
