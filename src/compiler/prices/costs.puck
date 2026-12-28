@@ -187,9 +187,6 @@ export struct Call {
   slot: u8
   longest: bool
   fooled: bool
-  is_unknown: bool
-  is_unsized: bool
-  taken: u64
   a: i64x2
   b: i64x2
   c: i64x2
@@ -252,9 +249,6 @@ export struct Cost {
   open_calls: u32
   turn: u32                            // Counts the questions of [is_always].
   weighed: u64                         // What [weighed] of the last run says by wrong guesses.
-  here_unknown: bool
-  here_unsized: bool
-  here_taken: u64
   /// The elements that a loop goes over of which nobody knows how often it runs, or 0 for its limit. It has as many
   /// turns as that takes, or one for each where nobody knows how many a turn takes.
   elements: u64
@@ -262,14 +256,8 @@ export struct Cost {
   turns: u64
   /// Whether a loop was met of which nobody knows how often it runs,
   is_unknown: bool
-  /// how many elements a turn of such a loop takes, in 65536ths, in the one where that is most, or 0,
-  taken: u64
-  /// one of which nobody knows that,
-  is_unsized: bool
-  /// one without any limit,
+  /// and one without any limit.
   is_endless: bool
-  /// or one that data ends, while the usual time was asked for.
-  is_turned: bool
   /// What [time] is asked for,
   asks: Asks
   /// and whether the answer to that is there already, so that only what else is met still counts.
@@ -283,14 +271,10 @@ export struct Cost {
   /// can be all of a compiler. [is_tired] says that one was, and its answer nothing.
   patience: u64
   is_tired: bool
-  ran: u64                             // The instructions that were run for the question,
-  ran_before: u64                      // and for all before it.
+  ran: u64                             // The instructions that were run for the question.
   /// Whether functions were met that call each other, or themselves, of whose calls nobody said how many there are
   /// while the usual time was asked for. It has all that their limit allows then, which says little.
   is_deep: bool
-  /// Whether a loop had all the turns that its limit allows, though data can end it sooner, while the usual time was
-  /// asked for.
-  is_limited: bool
 }
 
 // ---- Opening
@@ -343,18 +327,13 @@ export fn renew(c: &Cost, elements: u64, turns: u64) {
   c.elements = elements
   c.turns = turns
   c.is_unknown = false
-  c.is_unsized = false
-  c.taken = 0
   c.is_endless = false
   c.is_wrong = false
   c.lacks = 0
-  c.is_turned = false
   c.is_deep = false
-  c.is_limited = false
   c.is_enough = false
   c.is_tired = false
   c.is_said = false
-  c.ran_before = sat(c.ran_before + c.ran)
   c.ran = 0
   // Only the calls that were just forgotten, and the question before, had any of these.
   c.sets.count = 0
@@ -587,8 +566,8 @@ positional fn arms_of(c: &Cost, offset: u32, ways: Notes.Ways, told: [Emitted.To
     if any(for one in had { one.to == to }) { continue }
     c.room.push(&c.arms, Arm(to = to))
   }
-  let span = Spans.since(at = from, end = c.arms.count)
-  let arms = span.writable_of(c.arms.used()) else { return span }
+  let span = Spans.between(at = from, end = c.arms.count)
+  let arms = span.writable_view(c.arms.used()) else { return span }
   var is_said = false
   for one in told {
     if one.mark != .often or one.at != here { continue }
@@ -784,7 +763,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     let one = &c.blocks.used()[k] else { break }
     if one.jumps != nowhere { one.jumps = sat((block_at[one.jumps] else 0) - 1) }
     if one.falls != nowhere { one.falls = sat((block_at[one.falls] else 0) - 1) }
-    let arms = one.arms.writable_of(c.arms.used()) else { continue }
+    let arms = one.arms.writable_view(c.arms.used()) else { continue }
     for nth in 0..length(arms) { arms[nth].to = sat((block_at[arms[nth].to] else 0) - 1) }
   }
   // The order in which they run: each before those behind it, but for the ways back.
@@ -872,7 +851,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     }
     if let to = &c.loops.used()[k] {
       to.steps = steps
-      to.order = Spans.since(at = from_at, end = c.order.count)
+      to.order = Spans.between(at = from_at, end = c.order.count)
     }
   }
   // Each loop behind those within it, which have fewer blocks.
@@ -890,7 +869,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     c.choose_end(next, loops_at)
   }
   c.work_arena.reset(mark)
-  let loops = Spans.since(at = loops_at, end = c.loops.count)
+  let loops = Spans.between(at = loops_at, end = c.loops.count)
   return Graph(first = first, order = all, loops = loops, cycle = own.cycle, lacks = lacks)
 }
 
@@ -911,7 +890,7 @@ positional fn reached_in(c: &Cost, which: u32, loops: u32) -> [u32] {
     if inner != nowhere {
       let one = c.loops.get(inner) else { break }
       if one.head != own { continue }
-      for to in (one.leaves.of(c.leavings.used()) else []) {
+      for to in (one.leaves.view(c.leavings.used()) else []) {
         if to.to != nowhere and c.is_inside(loop, to.to) {
           come(&often, sat(to.to - loop.base), part_of(here, to.share, 31))
         }
@@ -919,7 +898,7 @@ positional fn reached_in(c: &Cost, which: u32, loops: u32) -> [u32] {
       continue
     }
     let b = c.block(own)
-    for arm in b.arms.each(c.arms.used()) {
+    for arm in (b.arms.view(c.arms.used()) else []) {
       if arm.to != loop.head { come(&often, sat(arm.to - loop.base), part_of(here, arm.share, 31)) }
     }
     if b.arms.count != 0 { continue }
@@ -1025,7 +1004,7 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
     }
     let b = c.block(own)
     // An arm that leaves is an end as such a jump is. What it costs that nobody foresees it stands at its jump.
-    let arms = b.arms.writable_of(c.arms.used()) else []
+    let arms = b.arms.writable_view(c.arms.used()) else []
     for k in 0..length(arms) {
       let to = arms[k].to
       if c.is_inside(loop, to) or c.block(to).faults or c.block(to).seldom { continue }
@@ -1088,7 +1067,7 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
     let share = min(part_of(e.shares[k], always, 0) / max(all, 1), always)
     c.room.push(&c.leavings, Leaving(to = e.places[k], share = u32(share)))
   }
-  to.leaves = Spans.since(at = from, end = c.leavings.count)
+  to.leaves = Spans.between(at = from, end = c.leavings.count)
   if not is_counted or not is_told or e.count < 2 { return }
   let most = most_of(&e)
   let rarer = always - min(part_of(e.shares[most], always, 0) / max(all, 1), always)
@@ -1140,7 +1119,7 @@ positional fn all_ends(c: &Cost, of: Loop, first: u32) -> u32 {
 
 // How often the loop [of] ends at [to], in parts of 2^31.
 positional fn share_to(c: &Cost, of: Loop, to: u32) -> u64 {
-  for one in (of.leaves.of(c.leavings.used()) else []) { if one.to == to { return one.share } }
+  for one in (of.leaves.view(c.leavings.used()) else []) { if one.to == to { return one.share } }
   return 0
 }
 
@@ -1158,7 +1137,7 @@ positional fn is_taken_elsewhere(c: &Cost, of: Loop, first: u32) -> bool {
 // In how many parts the loop around [of] ends where that leads to [to], or 0 where nobody counted it.
 positional fn around(c: &Cost, of: Loop, to: u32) -> u32 {
   if c.longest { return 0 }
-  for one in (of.leaves.of(c.leavings.used()) else []) { if one.to == to { return one.around } }
+  for one in (of.leaves.view(c.leavings.used()) else []) { if one.to == to { return one.around } }
   return 0
 }
 
@@ -1457,7 +1436,6 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     return way
   }
   if c.open_calls >= most_open {
-    c.here_unknown = true
     c.waits(way, 0, 0)
     return way
   }
@@ -1475,9 +1453,6 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     slot = u8(min(s.slot, 255)),
     longest = c.longest,
     fooled = s.fooled,
-    is_unknown = false,
-    is_unsized = false,
-    taken = 0,
     a = (said.by[0], said.by[1]),
     b = (said.by[2], said.by[3]),
     c = (said.by[4], said.by[5]),
@@ -1488,16 +1463,6 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   while at != 0 bound nowhere {
     let one = c.memo.get(at - 1) else { break }
     if is_same_call(one, key) and (c.met == 0 or one.met != 0) {
-      if one.is_unknown {
-        c.is_unknown = true
-        c.here_unknown = true
-      }
-      if one.is_unsized {
-        c.is_unsized = true
-        c.here_unsized = true
-      }
-      c.taken = max(c.taken, one.taken)
-      c.here_taken = max(c.here_taken, one.taken)
       c.waits(way, one.time, one.weighed)
       Pipelines.passes(&s, one.jumps, 0)
       c.add_all(c.met, one.met)
@@ -1562,9 +1527,6 @@ positional fn forget_calls(c: &Cost, count: u32) {
     key.met = 0
     key.jumps = 0
     key.next = 0
-    key.is_unknown = false
-    key.is_unsized = false
-    key.taken = 0
     c.memo_at[u32(hash(key) >> 54)] = one.next
   }
 }
@@ -1610,8 +1572,6 @@ positional fn whole(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound m
   if let to = &c.state(made)[0] {
     if calls >= nobody { to.past = greatest(u64) } else { Pipelines.count(&to, sat(more * took), sat(more * by)) }
   }
-  // Without a limit a recursion has no time.
-  if calls >= nobody { c.here_unknown = true }
   return made
 }
 
@@ -1769,7 +1729,6 @@ positional fn rounds(
         data = ended
       } else if endless or (turns > many and counts) {
         c.is_unknown = true
-        c.here_unknown = true
         if endless { c.is_endless = true }
         if c.elements != 0 {
           let own = c.taking(tests, loose, back)
@@ -1780,22 +1739,15 @@ positional fn rounds(
             turns = clamp(if c.longest then sat(left - 1) else left / 2, 2, clamp(turns, 2, max(c.elements, 2)))
           } else if own.by == 0 {
             turns = c.elements
-            c.is_unsized = true
-            c.here_unsized = true
           } else {
             let all = share_of(65536, sat(c.elements * 65536), own.by)
             turns = max(all >> 16, 2)
             share = if all >> 16 >= 2 then all & 0xFFFF else 0
-            c.taken = max(c.taken, own.by)
-            c.here_taken = max(c.here_taken, own.by)
           }
         }
       } else if not c.longest and ended {
-        c.is_turned = true
         data = true
         if c.turns != 0 { turns = clamp(c.turns, 2, max(turns, 2)) }
-      } else if not c.longest and any(for k in tests..c.tests.count { c.is_open_end(k) }) {
-        c.is_limited = true
       }
     }
     if turn < turns and c.is_answered(back) {
@@ -1849,7 +1801,7 @@ positional fn rounds(
     if (period == 0 and count < most) or period >= count or turns <= turn + 1 { continue }
     let left = turns - turn - 1
     let samples = period == 0 and c.keeping <= 1
-    // The last [own] turns, and those that are run beside, say what a turn takes: what goes on, and the [own] too.
+    // The last `own` turns, and those that are run beside, say what a turn takes: what goes on, and the `own` too.
     let own = if period != 0 then period else if samples then most - most / 4 else most / 2
     let there = c.ends.get(wrap(ends + count - 1 - own)) else { break }
     let by = if samples then c.sample(g, number, loop, way, own) else Sample(way = way, turns = own)
@@ -2044,12 +1996,6 @@ positional fn is_always(c: &Cost, loop: Loop, tests: u32, which: u32, only: bool
     for side in 0..sat(one.arms.count + 2) { c.room.push(&c.waiting, c.behind(one, side)) }
   }
   return true
-}
-
-// Whether nobody knows when the test [which] ends its loop.
-positional fn is_open_end(c: &Cost, which: u32) -> bool {
-  let test = c.tests.get(which) else { return false }
-  return not test.faults and test.until == greatest(u64)
 }
 
 positional fn loosened(c: &Cost, loose: u32, name: i64) -> Pipelines.Loosened? {
@@ -2602,7 +2548,8 @@ example {
       Emitted.Told(at = 44, mark = .ways, number = ways),
       Emitted.Told(at = 22, mark = .again, number = end)
     ])
-    times[k] = alone(code[0..table + 4], 0, told[0..if copied then 5 else 3])
+    let marks: u32 = if copied then 5 else 3
+    times[k] = alone(code[0..table + 4], 0, told[0..marks])
   }
   times[1] > 0 and times[1] <= times[0] and times[0] < 2 * times[1]
 }

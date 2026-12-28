@@ -265,12 +265,13 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
   let open = stack(Lists.List(u32))
   r.push_all(&open, values)
   while open.count != 0 and not r.short bound nowhere {
-    let at = (types[(open.pop() else nowhere)] else Pir.Value(step = nowhere)).step
+    let value = open.pop() else { break }
+    let at = (types[value] else Pir.Value(step = nowhere)).step
     let was = read[at] else true
     if was { continue }
     read[at] = true else { continue }
     let step = steps[at] else Pir.Step()
-    for v in step.operands.each(operands) { r.push(&open, v) }
+    for v in (step.operands.view(operands) else []) { r.push(&open, v) }
     // What a choice or a loop gives comes from the ends of its regions, which no operand names: all that stands in
     // them goes with it.
     var region = step.region
@@ -280,7 +281,7 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
         let had = read[inner] else true
         if had { continue }
         read[inner] = true else { continue }
-        for v in (steps[inner] else Pir.Step()).operands.each(operands) { r.push(&open, v) }
+        for v in ((steps[inner] else Pir.Step()).operands.view(operands) else []) { r.push(&open, v) }
       }
       region = Pir.next_region(step, region, own)
     }
@@ -341,7 +342,7 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
     if not is_read { continue }
     let step = steps[at] else { break }
     reads.count = 0
-    for v in step.operands.each(operands) { r.push(&reads, now[v] else nowhere) }
+    for v in (step.operands.view(operands) else []) { r.push(&reads, now[v] else nowhere) }
     let own: u32 = wrap(m.steps.count - f.steps.at)
     let gives = Spans.Span(at = wrap(m.values.count - f.values.at), count = step.results.count)
     for k in 0..step.results.count {
@@ -354,9 +355,9 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
     row.region = placed[step.region] else 0
     row.other = placed[step.other] else 0
     if step.op == .constant or step.op == .prove or step.op == .switch {
-      row.extra = put_numbers(&r, &m, &f, step.extra.of(numbers) else [])
+      row.extra = put_numbers(&r, &m, &f, step.extra.view(numbers) else [])
     } else if step.op == .load or step.op == .store or step.op == .index or step.op == .offset {
-      row.extra = put_distances(&r, &m, &f, step.extra.of(distances) else [])
+      row.extra = put_distances(&r, &m, &f, step.extra.view(distances) else [])
     }
     put_step(&r, &m, &f, row, reads.used(), gives)
   }
