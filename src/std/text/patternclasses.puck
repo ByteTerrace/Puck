@@ -14,10 +14,15 @@
 /// | `\w` | `\p{Alphabetic}`, `\p{M}`, `\p{Nd}`, `\p{Pc}` and `\p{Join_Control}` together |
 ///
 /// `\p{..}` takes a general category by its short or long name (`L`, `Letter`, `Lu`, `Uppercase_Letter`), also behind
-/// `gc=` or `General_Category=`, which take nothing else; `Alphabetic`, `White_Space`, `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by
-/// its name, also behind `sc=` or `Script=`; and a block behind `In`, `blk=` or `Block=`. Names are compared as UAX #44
-/// has it, so case, spaces, `-` and `_` do not count; a `is` in front is not left out. A script is the property `Script`,
-/// not `Script_Extensions`.
+/// `gc=` or `General_Category=`, which take nothing else, and `L&` for `LC`; `Alphabetic`, `White_Space`,
+/// `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by its name, also behind `sc=` or `Script=`; and a block
+/// behind `In`, `blk=` or `Block=`. `Unknown` is the script of the code points that have none, and `No_Block` the block
+/// of those in none. Names are compared as UAX #44 has it, so case, spaces, `-` and `_` do not count; a `is` in front is
+/// not left out.
+///
+/// Left out: the four letters of ISO 15924 for a script (`Latn`, `Grek`, `Zyyy`, `Zinh`, `Zzzz`), the other short names
+/// that `PropertyValueAliases.txt` gives scripts and blocks, the property `Script_Extensions`, for a script is the
+/// property `Script`, and every other property of the database.
 ///
 /// Two letters differ only in case if the simple case folding of `CaseFolding.txt` (status C and S) gives one for both.
 /// The full folding (F), which changes the length of a text, is not done, nor that of the Turkic languages (T).
@@ -30,14 +35,15 @@
 ///
 /// ## The tables
 ///
-/// Scripts and blocks are a table of ranges each, with their names, made from their files in the same way.
-///
 /// One byte for each code point, in two stages: the code point's block of 256 names one of the blocks that differ, so a
 /// lookup is two loads, with a shift and an addition between them and no question about the number that the first one
 /// gives. Some 166 blocks differ, and 4,352 bytes for the first stage and 256 for each block are 47 KB of the
 /// [table_bytes] that are reserved. Blocks of 256 make this smallest: with 128 the first stage would need two bytes
 /// for each entry. The byte has the general category in its low five bits and three properties that are no category
 /// above them. So a class of these is a mask ([digit], [space], [word]), and `\p{L}` is five of its bits.
+///
+/// Scripts and blocks are not in that byte: they are one table of ranges with their names, made from their files in the
+/// same way.
 module PatternClasses
 import PatternLetters
 import Texts
@@ -250,6 +256,7 @@ struct Group { short: [u8] long: [u8] mask: u64 }
 const category_groups: [Group] = [
   Group(short = "L", long = "Letter", mask = letters),
   Group(short = "LC", long = "Cased_Letter", mask = lu | ll | lt),
+  Group(short = "L&", long = "Cased_Letter", mask = lu | ll | lt),
   Group(short = "M", long = "Mark", mask = marks),
   Group(short = "M", long = "Combining_Mark", mask = marks),
   Group(short = "N", long = "Number", mask = nd | nl | no),
@@ -1015,13 +1022,31 @@ const listed: Listing = {
   made
 }
 
+// Puts into [to] the code points that none of the ranges from [first] up to before [end] of the table holds. Those are
+// the ranges of one file, in the order of their code points.
+positional fn add_gaps(to: &PatternLetters.Draft, first: u32, end: u32) {
+  var next: u32 = 0
+  for i in first..end {
+    let range = listed.ranges[i] else { break }
+    let low = low_of(range)
+    if low > next { PatternLetters.add(to = &to, low = next, high = sat(low - 1)) }
+    next = sat(high_of(range) + 1)
+  }
+  if next < code_points { PatternLetters.add(to = &to, low = next, high = code_points - 1) }
+}
+
 // Puts the code points of the script [name], or with [is_block] of the block of that name, into [to], or returns `false`
-// if no name of the table is that.
+// if no script or block is called so. `Unknown` is the script, and `No_Block` the block, of what no line of the file
+// names.
 positional fn add_listed(to: &PatternLetters.Draft, name: [u8], is_block: bool) -> bool {
   let first_name: u32 = if is_block then listed.script_names else 0
   let end_name = if is_block then listed.names else listed.script_names
   let first_range: u32 = if is_block then listed.script_ranges else 0
   let end_range = if is_block then listed.count else listed.script_ranges
+  if is_name(name, if is_block then "No_Block" else "Unknown") {
+    add_gaps(&to, first_range, end_range)
+    return true
+  }
   for n in first_name..end_name {
     let begin = listed.begins[n] else { return false }
     let end = listed.begins[sat(n + 1)] else { return false }
@@ -1175,6 +1200,27 @@ example {
   add_named(to = &draft, name = "b-lk= Basic_Latin")
   add_named(to = &draft, name = "Block =basic-latin")
   not add_named(to = &draft, name = "Basic_Latin")
+}
+
+// The code points that have no script or no block are a class of their own, and `L&` is `LC`.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Script=Unknown")
+  PatternLetters.contains(draft = draft, c = 0x2FE0) and PatternLetters.contains(draft = draft, c = 0x10FFFF)
+  not PatternLetters.contains(draft = draft, c = 0x41) and not draft.is_full
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "Block=No_Block")
+  PatternLetters.contains(draft = draft, c = 0x2FE0) and PatternLetters.contains(draft = draft, c = 0x2FEF)
+  not PatternLetters.contains(draft = draft, c = 0x2FF0) and not PatternLetters.contains(draft = draft, c = 0x10FFFF)
+  not PatternLetters.contains(draft = draft, c = 0) and not draft.is_full
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "L&")
+  PatternLetters.contains(draft = draft, c = 0x41) and PatternLetters.contains(draft = draft, c = 0x1C5)
+  not PatternLetters.contains(draft = draft, c = 0x4E00)
+  not add_named(to = &draft, name = "Latn")
+  not add_named(to = &draft, name = "sc=Zzzz")
+  not add_named(to = &draft, name = "No_Block")
+  not add_named(to = &draft, name = "sc=No_Block")
 }
 
 // `gc=` takes the values of `General_Category` and no property beside them.
