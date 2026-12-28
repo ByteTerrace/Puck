@@ -418,9 +418,10 @@ export positional fn address(l: &Loop, c: &Edited.Code, p: u32, near: bool) -> L
   return line
 }
 
-// Between which numbers [term] lies. What is claimed of it holds for each access that a turn makes, a write as a read,
-// and can be all that bounds it, as for a place that was loaded. Turns behind one that leaves or faults run too, but
-// what they write is read by nobody or is taken back (`spec/abi.md` §8).
+// Between which numbers [term] lies. A claim bounds a write as it bounds a read: the checker proved it for each turn
+// that makes the access, and it can be all that bounds it, as for a place that was loaded. A turn that runs behind a
+// leaving one makes only accesses whose claims its own tests guard, as the checker bounds no index by a later turn's
+// leaving.
 positional fn range_of(c: &Edited.Code, l: &Loop, term: Term) -> Bounds.Range {
   let some = if term.turns then Bounds.between(0, turns_of(&c, term.of) - 1) else l.facts.range(&c, term.of)
   let all = if some.is_empty() then Bounds.between(-far, far) else some
