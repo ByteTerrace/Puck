@@ -51,6 +51,12 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    At landing 66 (c5670a43), on the sources of 76a7cf6b62, thread 2, own tick: cells old 61.17 us, landing 64 66.81, 66
    65.95; shoal 106.5, 111, 111 ns. `arrange` is at 2.0 us as the old one, `walk` has 50.0 against 47.6. No `% 3` and no
    `/ 65536` in `walk` multiplies any more.
+   All 18 worlds, landing 71 (d68fb8b8) against the old compiler, on the sources of ae5c37cc75, as shipped, thread 2, ten
+   turns, twice: `worlds/rows-9bbee579ce-1.json` and `-2.json`, made by `worlds/worlds.py`. All end states agree. Geometric
+   means of new to old, series 1 and 2: an instant 1.28 and 1.31, own tick 1.41 and 1.44, node 0.90 and 0.94, user cycles
+   for an instant 1.25 and 1.26. The file indexer ran beside the first worlds of series 1, so series 2 is the one to cite.
+   The times are above the cycles probably since the new compiler starts in 0.1 s, the old one in 0.4 s, so that the
+   clock is still rising when the ticks of the new one begin. The first turn of a world is slow, mostly the old one's.
 4. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
 5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
 6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
