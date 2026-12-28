@@ -62,7 +62,9 @@ const first_bytes: u64 = 1 << 26
 const long_list: u64 = 1 << 29
 
 // A line is tried with every input where there are so many at most, and all of them together take so many steps in the
-// interpreter (spec/lang.md, "What the arrow changes").
+// interpreter (spec/lang.md, "What the arrow changes"). Sixteen bits of parameters are all tried, and 2^25 steps are
+// some hundred for each of them and some seconds. A line that is tried holds and can change the code that is made, so
+// both are the same for every run of a build (the head of [BitProofs]).
 const most_tried: u64 = 1 << 16
 const most_steps: u64 = 1 << 25
 
@@ -1076,18 +1078,58 @@ example { bare("Ways.over'f2") == "over" and bare("steps") == "steps" }
 
 // Why nobody knows whether [c] holds.
 positional fn why(room: &Supplies.Supply, c: &Claim) -> [u8] {
-  let searched: [u8] = match c.why.why {
+  return why_open(&room, c.why.why, c.why.op, c.is_slow)
+}
+
+// What the proof came to, with the limit that it reached by its number, and why trying every input said nothing, where
+// [is_slow] has that those were few enough and took too long.
+positional fn why_open(room: &Supplies.Supply, came: BitProofs.Why, op: Pir.Op, is_slow: bool) -> [u8] {
+  let searched: [u8] = match came {
     none { "" }
-    search { "The search for a wrong input took all the steps that it may." }
-    gates { "Its two sides have more bits to work out than the compiler takes." }
-    turns { "Its code runs through more steps than the compiler takes, as a loop with many turns does." }
+    search {
+      room.joined([
+        "The search for a wrong input took all the steps that it may, ",
+        room.decimal(BitProofs.patience),
+        ", or ten times as many over the cases of a power of two."
+      ])
+    }
+    gates {
+      room.joined([
+        "Its two sides have more bits to work out than the compiler takes, ",
+        room.decimal(BitProofs.Most().gates),
+        " gates."
+      ])
+    }
+    turns {
+      room.joined([
+        "Its code runs through more steps than the compiler takes, ",
+        room.decimal(BitProofs.most_steps),
+        ", as a loop with many turns does."
+      ])
+    }
     memory { "Its code has a step that the compiler knows nothing of, as one that works with memory." }
     outside { "The compiler does not see all of the code that it calls." }
-    loose { room.joined(["The compiler knows too little of what ", said(&room, c.why.op), " gives."]) }
+    loose { room.joined(["The compiler knows too little of what ", said(&room, op), " gives."]) }
   }
-  let tried: [u8] = if c.is_slow then " Every input together takes too many steps to try."
-      else " There are more inputs than the compiler tries."
+  let tried: [u8] = if is_slow
+      then room.joined([" To try every input takes too many steps, more than ", room.decimal(most_steps), "."])
+      else room.joined([" There are more inputs than the ", room.decimal(most_tried), " that the compiler tries."])
   return room.joined([searched, tried])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  why_open(&room, .turns, .nothing, true) == room.joined([
+        "Its code runs through more steps than the compiler takes, 200000, as a loop with many turns does.",
+        " To try every input takes too many steps, more than 33554432."
+      ])
+  why_open(&room, .gates, .nothing, false) == room.joined([
+        "Its two sides have more bits to work out than the compiler takes, 400000 gates.",
+        " There are more inputs than the 65536 that the compiler tries."
+      ])
 }
 
 // How a source writes [op].
