@@ -74,6 +74,18 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    Landing 89 (1716fd5b), 2026-12-27: the native images of all 18 worlds and the suite's program are those of 87, byte for byte,
    by `puckc build` and in the store of a run. Only the code tables of moon differ, in `counted`, by 32 bytes; it ran
    again, `worlds/rows-47b68f915b-moon.json`, and is no slower. So the rows of 87 stand for 89, and those of the suite at 80.
+   The work limit of the memory check, 2026-12-27, three cold checks in turn on thread 2: 6,000 (657b669cdd) takes 267 s and
+   leaves 318 functions not judged whole, 40,000 (bce711d3da) 370 s and 93. It then finds 26 errors in src/compiler/whole and
+   tries nothing of 38 modules, so 370 s is a lower bound. Both take 2.5 GB. The limit stays at 6,000.
+   Landing 94 (5681cf95), 2026-12-28, against 93 (5aea5298) and the old one: `worlds/cores-ed921d6909.json`. An instant on all
+   cores, 94 to 93: wilds 0.58, ambertide 0.64; to the old one 1.89 and 1.24. On one core 1.02 of 93 in both. The other worlds
+   with split loops, on the sources of 94: `worlds/others-ed921d6909.json`: millipede 0.90 on all cores, cells 1.10 on all and on
+   one, court, marks, nightshift and slice within 1.5%. All end states agree.
+   Each split loop by itself: `worlds/splits-ed921d6909.txt` by `worlds/splits.py`, and paired call by call in
+   `worlds/splits-pairs-ed921d6909.txt`. `worlds/sites.py` finds the split loops in the memory of a run, `ask --code` names them.
+   Breakpoints of perf need no root. They cost an instant 2% on one core and 7% on all.
+   cells has 200 turns in the loop at cells.puck:420, which is split from 513 on. The copy that runs them whole has 289
+   instructions with the stack where 93 had 59, and `Cells.evolve` takes 18.7 us a tick by itself for 7.9.
    The 32 bytes come with landing 89 and not 88. No table grows: `counted` is the stack that the world is counted with
    (`spec/budget.md` §2), and `Orbit.step` counts 32 more, 16 for each of its two last `i64(...) else { return false }`.
    With `wrap` in place of these two, 88 and 89 count alike (3,424 and 7,279).
