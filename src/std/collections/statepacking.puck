@@ -271,6 +271,12 @@ property(moves: u64, wide: bool, walk: u32) {
   }
 }
 
+// A drawn budget cannot fold away, and [brief] is already more than [round] needs.
+workload(patience: u64 in brief..=2 * brief) {
+  let shifts = stack([u8; 3])
+  find_shifts(table = round, symbols = 3, width = .narrow, patience = patience, into = &shifts)
+}
+
 // Symbol 0 preserves the state. Symbols 1 and 2 advance around a three-state cycle except that the final state
 // rejects 2.
 const round: [u8; 9] = [0, 1, 1, 1, 2, 2, 2, 0, StateMachines.reject]
@@ -295,9 +301,17 @@ const full: [u8; 32] = [for s in 0..32 { if s == 31 then StateMachines.reject el
 
 example {
   let shifts = stack([u8; 32])
+  // No shift is as large as 99, so a byte that still holds it was not written.
+  for i in 0..32 { shifts[i] = 99 }
   find_shifts(table = full, symbols = 1, width = .narrow, patience = brief, into = &shifts) == .impossible
   find_shifts(table = round, symbols = 3, width = .narrow, patience = 1, into = &shifts[0..3]) == .given_up
+  find_shifts(table = round, symbols = 3, width = .narrow, patience = 0, into = &shifts[0..3]) == .given_up
   // Nine transitions cannot form rows of two. Three states require exactly three output shifts.
   find_shifts(table = round, symbols = 2, width = .narrow, patience = brief, into = &shifts[0..3]) == .wrong_table
   find_shifts(table = round, symbols = 3, width = .narrow, patience = brief, into = &shifts[0..2]) == .wrong_table
+  all(for shift in shifts { shift == 99 })
+  // Six states that reject nothing have fields side by side, which takes no walk.
+  let six = stack([u8; 6])
+  find_shifts(table = [1, 2, 3, 4, 5, 0], symbols = 1, width = .narrow, patience = 0, into = &six) == .found
+  six[0] == 0 and six[1] == 5 and six[2] == 10 and six[3] == 15 and six[4] == 20 and six[5] == 25
 }
