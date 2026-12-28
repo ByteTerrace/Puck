@@ -884,9 +884,14 @@ positional fn whole(
   }
   widens(&c, a, type, node)
   widens(&c, b, type, y)
-  held_beside(&c, a, b, node)
-  held_beside(&c, b, a, y)
   let is_free = c.sense.is_free and not needs_width(op)
+  // In a place, a comparison and an index, which the end of a slice is too, and before an `else`, whole numbers are
+  // exact through `min` and `max`: only what comes out is asked, where it goes. `|`, `^` and `<<` work on the bits of
+  // a type, which ends that.
+  if not is_free and (c.fails == nowhere or needs_width(op)) {
+    held_beside(&c, a, b, node)
+    held_beside(&c, b, a, y)
+  }
   if not is_free and (not stands_beside(&c, a, type, node) or not stands_beside(&c, b, type, node)) {
     return c.broken()
   }
@@ -949,7 +954,7 @@ positional fn holding_both(c: &Writing.Writer, a: u32, b: u32) -> u32 {
 }
 
 // Where a constant of another type of whole numbers stands beside what a `min` or a `max` gives, what that took has
-// to be of its type.
+// to be of its type. For what is not worked out exactly, as in a `let` without a type.
 positional fn held_beside(c: &Writing.Writer, found: Writing.Found, other: Writing.Found, node: u32) {
   var of = if other.is == .exact then other.by else 0
   if other.is == .value { if let _ = c.draft.constant(other.value) { of = other.type } }

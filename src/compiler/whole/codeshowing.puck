@@ -1,5 +1,6 @@
 /// `puckc ask <function> --code`: the machine code of a function under the lines that it was made of, as a program has
-/// it that calls it: behind the passes, with what was put into it.
+/// it that calls it: behind the passes, with what was put into it. A block that the function hands over is shown too
+/// where it stayed a function.
 ///
 /// A function that leaves a type or a number open has no code of its own. There is a copy of it for each with which
 /// somebody in the program calls it: a block of any sort, or the `tick`, the `begin` or an export of a world's module.
@@ -127,13 +128,17 @@ positional fn shown(
   let bare = asked[sat(length(plain) - length(own))..] else ""
   let fronts: [[u8]] = [m.room.joined([plain, "'"]), m.room.joined([own, "'"])]
   let names = stack(Lists.List([u8]))
+  // Those of `names` that somebody calls from outside, which the passes keep as functions.
+  let kept = stack(Lists.List([u8]))
   for one in h.steps.functions.used() {
     let name = Pir.text(of = &h.steps, symbol = one.name)
     let is_one = name == asked or name == bare
     let is_version = asked == plain and any(for front in fronts { Texts.starts_with(text = name, front = front) })
-    // The blocks of the function are named by it too.
-    let is_block = Texts.find(text = name, part = "'test") != none
-    if (is_one or is_version) and not is_block { m.room.push(&names, m.room.copy(name)) }
+    let is_test = Texts.find(text = name, part = "'test") != none
+    if not (is_one or is_version) or is_test { continue }
+    let own_name = m.room.copy(name)
+    m.room.push(&names, own_name)
+    if stays_apart(name, is_one) { m.room.push(&kept, own_name) }
   }
   if names.count == 0 {
     let why = "`. No block or world in these files calls it, so they have no copy of it. Name the file of a caller too"
@@ -141,8 +146,6 @@ positional fn shown(
   }
   let image = stack(Binaries.Image)
   // The program begins at what runs the blocks, which reaches all versions.
-  let kept = stack(Lists.List([u8]))
-  m.room.push_all(&kept, names.used())
   m.room.push(&kept, Making.runner)
   if not Making.polish(&h, kept.used(), order.crew) {
     Shell.say(h.program.messages.used())
@@ -151,17 +154,26 @@ positional fn shown(
   // A limit of the search for where a line with `=>` fits, which is told where it is reached.
   if h.kept_calls != 0 {
     let many = m.room.decimal(h.kept_calls)
-    Shell.warn(m.room.joined(["Calls in this program that stay where a line with `=>` may fit, at a limit: ", many, "\n"]))
+    Shell.warn(m.room.joined([
+      "Calls in this program that stay where a line with `=>` may fit, at a limit: ", many, "\n"
+    ]))
+  }
+  // A block that went into all that called it is gone.
+  let left = stack(Lists.List([u8]))
+  for name in names.used() {
+    if any(for one in h.steps.functions.used() { Pir.text(of = &h.steps, symbol = one.name) == name }) {
+      m.room.push(&left, name)
+    }
   }
   if steps {
     let text = stack(Lists.List(u8))
     if not PirText.write(to = &text, of = &h.steps, from = &h.room.from) {
       return Checkouts.refuse(first = "out of memory", second = "", third = "")
     }
-    for name in names.used() { Shell.say(steps_of(&m, text.used(), name)) }
+    for name in left.used() { Shell.say(steps_of(&m, text.used(), name)) }
     return CommandLine.success
   }
-  if not Making.append(&h, if upper then guard else "module begins\n", names.used())
+  if not Making.append(&h, if upper then guard else "module begins\n", left.used())
       or not Making.program(&h, order, &image) {
     Shell.say(h.program.messages.used())
     return CommandLine.failed
@@ -169,7 +181,7 @@ positional fn shown(
   let map = CodeMaps.of(&m.room, "", &h.linked, &h.press.linked)
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
-  for name in names.used() {
+  for name in left.used() {
     for placed in map.functions {
       if placed.name != name { continue }
       if not any(for c in name where c == '.' { true }) { p.write(plain[0..sat(length(plain) - length(own))] else "") }
@@ -185,6 +197,18 @@ positional fn shown(
   Shell.say(p.text.used())
   p.arena.close()
   return CommandLine.success
+}
+
+// Whether the passes keep the function [name] as one, as called from outside. [is_asked] says that it was asked for
+// by this very name. A block is named by the function that hands it over, as `total'block1` is, and only the passes say
+// whether it goes in there: kept from outside, it would be called where a program has its steps in place.
+positional fn stays_apart(name: [u8], is_asked: bool) -> bool {
+  return is_asked or Texts.find(text = name, part = "'block") == none
+}
+
+example {
+  stays_apart("Maps.place_of'c8", false) and not stays_apart("Maps.place_of'c8'block1", false)
+  stays_apart("Maps.place_of'c8'block1", true)
 }
 
 // The steps of the function [name] in the text [all] of a module, or nothing where it has none by that name.

@@ -138,7 +138,9 @@ Which of two neighbours to take:
   [Springs](physics/springs.puck) follow a target, [Flocks](physics/flocks.puck) steer in a swarm, and a
   [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one. [Rivers](physics/rivers.puck) lets water run over
   a map of heights, forwards and back.
-- [UndoLogs](collections/undologs.puck) for what a state has to remember so that its steps can be undone.
+- [UndoLogs](collections/undologs.puck) for what a state has to remember so that its steps can be undone:
+  `UndoLogs.UndoLog(16, 512, 32)` has 16 lanes of 512 words and places for 2048 steps. A step pushes up to 64 bits at a
+  time, and the oldest steps go as their room is needed.
 - [Datagrams](datagrams.puck) for datagrams between games on several machines.
 - [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
@@ -169,7 +171,8 @@ Which of two neighbours to take:
   last 256 entries, and finds one by its step, a counter of the caller's such as the tick.
 - For what should be the same twice, a [state diff](collections/statediffs.puck): `StateDiffs.StateDiff(64, 256)` lays
   the second time of a step over the first. What does not cancel names the step, the word and the bit, as after a
-  rewind or a correction.
+  rewind or a correction. Rows that will not come a second time go by `discard`, or `discard_from` for all from a step
+  on.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.

@@ -94,7 +94,7 @@ export struct Unit {
   told: [Summaries.Lies] = []   /// What its reading learned of where views lie, which those that name it see.
   job: u32 = 0            /// One more than its number among the jobs, or 0 for one that nothing leads to.
   asides: [u32] = []      /// The units that its tests alone name.
-  has_lines: bool = false /// Whether it has a line with `=>` and [Program.lines] asks for these.
+  has_lines: bool = false  /// Whether it has a line with `=>` and [Program.lines] asks for these.
 }
 
 // The descriptor of the state of the module [name] as a running world has it.
@@ -362,8 +362,7 @@ struct Names {
 struct Closure { from: u32 = 0 seen: [bool] = [] }
 
 positional fn entered(p: &Program, to: &Maps.Map(u32, u32), name: u32, value: u32) {
-  if to.get(name) != none { return }
-  if not Growable.put(into = &to, key = name, value = value, from = &p.room.from) { p.room.mark_short() }
+  if Growable.put_if_absent(into = &to, key = name, value = value, from = &p.room.from) == none { p.room.mark_short() }
 }
 
 // Notes in [to] the names that the module at the node [node] declares. Where one is seen it wins over a module of the

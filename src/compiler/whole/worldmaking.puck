@@ -78,6 +78,8 @@ const nowhere: u32 = Pir.nowhere
 // The module from which the writer of shaders takes what a card has no instruction for.
 const shader_math: [u8] = "ShaderMath"
 
+const no_slot: [u8] = "puckc bug: an image takes a function that has no slot. Report with a minimal program"
+
 // The addresses that the arena of a world begins with.
 const first_bytes: u64 = 1 << 24
 
@@ -1049,13 +1051,11 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   let s = &read.writer.s
   let at = Planfaces.exports(&s)
   let symbols: &[u32] = w.room.zeros(length(at))
-  let names: &[[u8]] = w.room.zeros(length(at))
   sheet.tick = Blueprints.none
   sheet.begin = Blueprints.none
-  for n in 0..min(length(at), min(length(names), length(symbols))) {
+  for n in 0..min(length(at), length(symbols)) {
     let f = s.m.functions.get(at[n]) else { continue }
     if f.role == .tick { sheet.tick = sat(u32(n)) }
-    names[n] = if f.role == .tick then "tick" else s.text(f.name)
     symbols[n] = v.asked(k, at[n], 0)
   }
   // The beginning stands behind the exports.
@@ -1152,7 +1152,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     again.room.open(&again.arena.source)
     again.rows.open(&w.kept.source)
   }
-  let is_right = emitted(&w, &v, &m, &again, &roots, names, symbols, order, &sheet, &told)
+  let is_right = emitted(&w, &v, &m, &again, &roots, order, &sheet, &told)
   if is_web { again.arena.close() }
   return is_right
 }
@@ -1164,8 +1164,6 @@ positional fn emitted(
   m: &Pir.Module,
   again: &Edited.Code,
   roots: &Lists.List(u32),
-  names: [[u8]],
-  symbols: [u32],
   order: Order,
   sheet: &Composing.Sheet,
   told: &Texts.Writer,
@@ -1201,7 +1199,7 @@ positional fn emitted(
   if row.registers and order.polishes and not Polishing.ways(&m, &v.o.room, &system(&w)[0]) {
     return refuse(&w, sheet.name, no_memory)
   }
-  if not row.registers { return web(&w, &origins, &v, &m, names, symbols, &sheet, &told) }
+  if not row.registers { return web(&w, &origins, &v, &m, roots.used(), &sheet, &told) }
   return linked(&w, &origins, &v, &m, roots.used(), order, &sheet, &told)
 }
 
@@ -1365,32 +1363,45 @@ positional fn web(
   origins: &Inspecting.Origins,
   v: &Versions.Versions,
   m: &Pir.Module,
-  names: [[u8]],
-  symbols: [u32],
+  roots: [u32],
   sheet: &Composing.Sheet,
   told: &Texts.Writer,
 ) -> bool {
   let by = &system(&w)[0]
   if not Inspecting.web(&w.program, &origins, &v, &m, &by) { return false }
-  let exports = stack(Lists.List(WebTarget.Export))
-  for n in 0..min(length(names), length(symbols)) {
-    w.room.push(&exports, WebTarget.Export(name = names[n], symbol = symbols[n]))
-  }
+  // By their numbers, which is how a host finds them, with `begin` and `migrate` behind the others.
+  let exports = WebTarget.numbered(&w.room, roots)
   let made = stack(WebTarget.Made)
-  if not WebTarget.write(&w.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made) {
+  if not WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(), &told, &made) {
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }
   let all = stack(Lists.List(Modimage.Counted))
   for n in 0..m.functions.count {
     let symbol = (m.functions.get(n) else Pir.Function()).name
-    if not any(for root in symbols { root == symbol }) { continue }
+    if not any(for root in roots { root == symbol }) { continue }
     let need = made.needs[n] else { continue }
     let name = w.room.copy(Pir.text(of = &m, symbol = symbol))
     w.room.push(&all, Modimage.Counted(name = name, stack = max(need.memory, need.kept), calls = []))
   }
   sheet.functions = all.used()
   sheet.more = []
-  sheet.imports = []
+  // The slots of the code table say what the host gives this image as `m.0`, `m.1` and so on, so they are made of
+  // what the writer of the image took there.
+  let known = others(&w, &m, sheet.name) else { return false }
+  let imports = stack(Lists.List(Modimage.Import))
+  for row in made.called {
+    let e = m.externals.get(row) else { return refuse(&w, sheet.name, no_slot) }
+    let library = Pir.text(of = &m, symbol = e.library)
+    let symbol = Pir.text(of = &m, symbol = e.symbol)
+    let other = first(for one in known where one.library == library and one.symbol == symbol { one }) else {
+      return refuse(&w, sheet.name, no_slot)
+    }
+    w.room.push(
+      &imports,
+      Modimage.Import(kind = Modimage.of_function, binding = other.binding, ordinal = other.ordinal),
+    )
+  }
+  sheet.imports = imports.used()
   keep_image(&w, made.bytes, &sheet)
   return true
 }

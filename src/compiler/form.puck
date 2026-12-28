@@ -25,6 +25,7 @@ enum Op {
   Text      // the string over several lines that is the token `start`
   Space
   Break     // the end of a line, or in a flat group a space where `flag` says so
+  Close     // the `Break` before the brace that ends a body, whose first token is `start`
   Comma     // a comma that a flat group does not have
   Blank     // an empty line
   Remark    // a comment that has a line of its own
@@ -65,6 +66,8 @@ struct Formatter {
   supply: Supplies.Supply
   docs: Lists.List(Doc)
   opened: u32                 // how many blocks have a line for each statement
+  opens: &[bool]              // by the first token of a body, whether that is one of them
+  again: bool                 // whether the page broke a body that the document does not have as broken
   ends: &[u32]                // by the token after an item, one more than the number of its first
   // The page, and where the writer stands on it.
   out: Lists.List(u8)
@@ -451,7 +454,8 @@ positional fn plain(fm: &Formatter, id: u32) {
 }
 
 // Puts down what stands in the braces of the node [id], from the one at [open] on, and returns the one that closes them.
-// Where the author began a line, a line begins, and then the groups around the body are broken too.
+// Where the author began a line, a line begins, and then the groups around the body are broken too. So they are where the
+// page broke the body before.
 positional fn body(fm: &Formatter, id: u32, open: Part) -> Part {
   let within = fm.kind(id)
   let members = within == .Struct or within == .Enum or within == .State
@@ -479,9 +483,14 @@ positional fn body(fm: &Formatter, id: u32, open: Part) -> Part {
   }
   fm.above(one.first, true, false)
   fm.shift(-2)
-  fm.mark(.Break, true)
+  fm.put((.Close, true, open.first))
   fm.bare(one.first)
-  if broken or fm.opened != before or fm.commented(open.first, one.end) { wrap(fm.opened += 1) }
+  let opens = fm.opens
+  let was_broken = opens[open.first] else false
+  if broken or was_broken or fm.opened != before or fm.commented(open.first, one.end) {
+    wrap(fm.opened += 1)
+    if open.first < length(opens) { opens[open.first] = true }
+  }
   return one
 }
 
@@ -926,7 +935,7 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
         wrap(left -= 1)
       }
       Text { return false }
-      Break {
+      Break, Close {
         if not here.flat and not here.hugged { return true }
         if one.flag { wrap(left -= 1) }
       }
@@ -958,6 +967,15 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
   return true
 }
 
+// Says that the body whose first token is [open] is broken. If the document does not have it so, it is made again.
+positional fn breaks_body(fm: &Formatter, open: u32) {
+  let opens = fm.opens
+  let is_known = opens[open] else true
+  if is_known or open >= length(opens) { return }
+  opens[open] = true
+  fm.again = true
+}
+
 // Writes the document.
 positional fn write_all(fm: &Formatter) {
   var here = Frame(0)
@@ -968,7 +986,8 @@ positional fn write_all(fm: &Formatter) {
       Word { fm.write(fm.said(one), one.wide, here.by) }
       Text { fm.write_text(one.start, here.by) }
       Space { fm.write(" ", 1, here.by) }
-      Break {
+      Break, Close {
+        if one.op == .Close and not flat { fm.breaks_body(one.start) }
         if flat { fm.write(if one.flag then " " else "", if one.flag then 1 else 0, here.by) } else { fm.new_line() }
       }
       Comma { if not flat { fm.write(",", 1, here.by) } }
@@ -1011,14 +1030,41 @@ positional fn format_all(fm: &Formatter) {
   let count = length(fm.tree.tokens.kinds)
   fm.ends = fm.supply.zeros(count)
   fm.starts = fm.supply.zeros(count)
+  fm.opens = fm.supply.zeros(count)
   // As much as nearly every source needs, so that they need not move. Room that is not written to costs no time.
   let docs: &[Doc] = fm.supply.zeros(4 * count)
   let out: &[u8] = fm.supply.zeros(2 * length(fm.tree.tokens.source))
   if fm.supply.short { return }
   fm.docs = Lists.List(memory = docs)
   fm.out = Lists.List(memory = out)
-  tree(&fm, 0)
-  fm.write_all()
+  // A body that has no room on its line is broken, and the groups around one are written otherwise than around one on a
+  // line. So the document is made again with it broken, or formatting the page would change it. Each time breaks one
+  // more body at least.
+  while true bound Views.most {
+    tree(&fm, 0)
+    fm.write_all()
+    if not fm.again or fm.supply.short { return }
+    fm.begin_again()
+  }
+}
+
+// Leaves of the document and the page only which bodies are broken.
+positional fn begin_again(fm: &Formatter) {
+  fm.again = false
+  fm.opened = 0
+  fm.docs.count = 0
+  fm.out.count = 0
+  fm.frames.count = 0
+  let starts = fm.starts
+  for i in 0..length(starts) { starts[i] = (0, 0, false, false) }
+  fm.begins = none
+  fm.note = none
+  fm.line = 0
+  fm.column = 0
+  fm.written = false
+  fm.told = false
+  fm.filled = 0
+  fm.hangs = 0
 }
 
 // ---- examples
@@ -1153,6 +1199,20 @@ example {
     "module M\nfn put(to: &[B; 8], x: secret u64) where B in u8, secret u8 { store(secret_as(B, u64), to, x) }\n",
   )
   fmt_eq(source, source)
+}
+example {
+  // A body that the page breaks is as one that the author broke: what follows it stays on the line of its brace.
+  let source = "module M\nfn f(readings: [u32], limit: u32, low: u32, high: u32) -> u32 {\n  return max(for reading in readings where reading > low and reading < high { if reading > limit then reading - limit else limit - reading }) else limit\n}\n"
+  fmt_eq(
+    source,
+    "module M\nfn f(readings: [u32], limit: u32, low: u32, high: u32) -> u32 {\n  return max(for reading in readings where reading > low and reading < high {\n    if reading > limit then reading - limit else limit - reading\n  }) else limit\n}\n",
+  )
+  check_idempotent(source)
+}
+example {
+  // The same for the arguments of a call whose last one is a block.
+  let source = "module M\nfn f() {\n  walk(first = 1, each = (index, _) { gather(everything = index, that = index, a = index, line = index, has = index, no = index, room = index) })\n}\n"
+  check_idempotent(source)
 }
 example {
   // Scripts (`wait`) and compute pass kernels.
