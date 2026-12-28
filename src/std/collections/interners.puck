@@ -82,7 +82,7 @@ example {
   let letters = "abcdefghijklmnopqrstuvwxyz"
   var had: u32 = 2
   for k in 1..=26 {
-    if names.intern(letters[0..k] else "", &spent.source) != none { wrap(had += 1) }
+    if names.intern(letters[0..k], &spent.source) != none { wrap(had += 1) }
   }
   had < 28 and names.texts.count == had and names.index.count == had
   names.intern("depth", &spent.source) == none and names.find("depth") == none
