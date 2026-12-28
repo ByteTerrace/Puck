@@ -1086,13 +1086,16 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     Merging.module(&own, &m)
     let shown: &[[u8]] = w.room.zeros(roots.count)
     for n in 0..length(shown) { shown[n] = w.room.copy(Pir.text(of = &m, symbol = roots.get(n) else 0)) }
-    w.room.push(&w.steps, Steps(
-      name = w.room.copy(sheet.name),
-      output = u64(address(own)),
-      roots = shown,
-      tick = sheet.tick,
-      begin = sheet.begin,
-    ))
+    w.room.push(
+      &w.steps,
+      Steps(
+        name = w.room.copy(sheet.name),
+        output = u64(address(own)),
+        roots = shown,
+        tick = sheet.tick,
+        begin = sheet.begin,
+      ),
+    )
     sheet.kept = w.steps.count
   }
   // Counted before the passes, so a world is as deep with them as without ([WorldStacks]).

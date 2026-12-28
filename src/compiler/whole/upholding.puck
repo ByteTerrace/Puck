@@ -2,9 +2,9 @@
 /// functions that they stand behind. A line that nothing shows to hold is told, so none passes in silence.
 ///
 /// The reader makes a function of each such line, which says whether what stands behind `when` holds and whether both
-/// sides are the same then. Of its steps [BitProofs] proves that no input makes a difference, or comes to an input. That
-/// one runs in the interpreter before anybody is told of it, since the search can have taken a word for any number that
-/// is a certain one. What is not proved is tried with all inputs, where these are few.
+/// sides are the same then. Of its steps [BitProofs] proves that no input makes a difference, or comes to an input.
+/// That one runs in the interpreter before anybody is told of it, since the search can have taken a word for any number
+/// that is a certain one. What is not proved is tried with all inputs, where these are few.
 ///
 /// A line that could never change any code is refused before that ([Replacing]), and so is one that holds only for what
 /// the type of a parameter promises beside its numbers.
@@ -349,7 +349,14 @@ export positional fn uphold(
   let claims = stack(Lists.List(Claim))
   let found = stack(Found)
   if not list(&room, &p, &v, &m, &claims) or claims.count == 0 { return found }
-  let is_whole = decide(&room, &m, &claims.used(), crew, &by, () { tell(&room, &p, &m, &claims.used(), told_of, &found) })
+  let is_whole = decide(
+    &room,
+    &m,
+    &claims.used(),
+    crew,
+    &by,
+    () { tell(&room, &p, &m, &claims.used(), told_of, &found) },
+  )
   if not is_whole { Sourcing.complain(&p, "puckc", no_memory) }
   return found
 }
@@ -588,7 +595,9 @@ positional fn tell(
     if any(for n in 0..k { is_one(&all[n], &all[k]) }) { continue }
     // The one that says most: an input, or else a version that is open.
     var worst = k
-    for n in k..length(all) { if is_one(&all[n], &all[k]) and rank(all[n].verdict) > rank(all[worst].verdict) { worst = n } }
+    for n in k..length(all) {
+      if is_one(&all[n], &all[k]) and rank(all[n].verdict) > rank(all[worst].verdict) { worst = n }
+    }
     match all[worst].verdict {
       proved { found.proved = sat(found.proved + 1) }
       tried { found.tried = sat(found.tried + 1) }

@@ -192,13 +192,7 @@ struct Round {
 
 // Checks the sources that [v] asks for, says what is wrong with them, and has [v] keep what is right. Returns `false`,
 // and says nothing, if another one has to be checked with them after all.
-positional fn reading(
-  m: &Shell.Shell,
-  v: &Verdicts.Book,
-  asked: Asked,
-  host: Hosting.Host,
-  round: &Round,
-) -> bool {
+positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Hosting.Host, round: &Round) -> bool {
   let h = stack(Making.Making)
   let w = stack(Worldmaking.Maker)
   if not Making.open(&h, &m.system) or not Worldmaking.open(&w, &m.system) {
@@ -364,7 +358,7 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
     m.room.decimal(along),
     " for what they learn), ",
     m.room.decimal(read),
-    " new texts\n",
+    " new texts\n"
   ]))
   if known == 0 { return }
   var named: u32 = 0
@@ -458,7 +452,10 @@ positional fn say_unjudged(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked) {
   let json = asked.json
   tell(Texts.decimal(count, stack([u8; Texts.longest_number])), json)
   tell(if count == 1 then " function was" else " functions were", json)
-  tell(" not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold", json)
+  tell(
+    " not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold",
+    json,
+  )
   tell(if asked.unjudged then ":\n" else ". `puckc check .. --unjudged` lists them.\n", json)
   tell(names.used(), json)
 }
@@ -522,13 +519,16 @@ positional fn say(m: &Shell.Shell, p: &Sourcing.Program, json: bool) {
         note = one.note,
         help = one.help,
         severity = if is_remark then "info" else "error",
-        trust = if one.edits == 0 then "no edit" else if one.trust == .fix then "fix"
-            else if one.trust == .suggestion then "suggestion" else "placeholder",
+        trust = if one.edits == 0 then "no edit"
+            else if one.trust == .fix then "fix"
+            else if one.trust == .suggestion then "suggestion"
+            else "placeholder",
         fix = edits.used(),
       ),
       indent = 0,
       more = &page.room,
-    ) else ""
+    )
+        else ""
     page.write(line)
     page.write("\n")
   }

@@ -945,7 +945,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
       let is_written = written(&p, k, &to)
       Crews.let_go(wave.crew, &wave.gate)
       // Nobody else sees this module before it is done, so no other one shows what is closed here.
-      drop_read(u64(place) + read_at)
+      drop_read(u64(place + read_at))
       if let slot = &p.shown.used()[k] { slot.module = [] }
       if not is_written { return false }
       continue

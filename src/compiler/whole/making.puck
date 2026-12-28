@@ -876,7 +876,10 @@ positional fn count_list(h: &Making, what: [u8], each: u64, before: u32, behind:
   let last: [u8] = h.room.decimal(behind)
   let last_bytes_of: [u8] = h.room.decimal(sat(u64(behind) * each))
   h.room.push_all(&h.rows_counted, h.room.joined(["  ", what, ", ", size_of_row, " bytes a row: ", first, " rows, "]))
-  h.room.push_all(&h.rows_counted, h.room.joined([first_bytes_of, " bytes; ", last, " rows, ", last_bytes_of, " bytes\n"]))
+  h.room.push_all(
+    &h.rows_counted,
+    h.room.joined([first_bytes_of, " bytes; ", last, " rows, ", last_bytes_of, " bytes\n"]),
+  )
 }
 
 // The page calls what it finds under the name `entry`: the function [start] of the steps.

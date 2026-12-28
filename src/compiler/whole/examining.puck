@@ -120,7 +120,7 @@ export positional fn untried_words(room: &Supplies.Supply, untried: Untried) -> 
     if untried.blocks == 1 then " block was" else " blocks were",
     untried_here,
     named(untried.needs),
-    " instructions, which this processor lacks",
+    " instructions, which this processor lacks"
   ])
 }
 
@@ -129,8 +129,10 @@ example {
   m.arena.over(stack([u8; 1 << 12]))
   m.room.open(&m.arena.source)
   untried_words(&m.room, Untried()) == ""
-  untried_words(&m.room, Untried(blocks = 4, needs = Needs(sha = true)))
-      == "4 blocks were not tried as machine code, for want of SHA instructions, which this processor lacks"
+  untried_words(
+    &m.room,
+    Untried(blocks = 4, needs = Needs(sha = true)),
+  ) == "4 blocks were not tried as machine code, for want of SHA instructions, which this processor lacks"
 }
 
 /// Says in [room] how many blocks [unended] counts, which nothing tried to their end, and for want of what, or nothing
@@ -142,7 +144,7 @@ export positional fn unended_words(room: &Supplies.Supply, unended: Untried) -> 
     if unended.blocks == 1 then " block was not tried to its" else " blocks were not tried to their",
     unended_here,
     named(unended.needs),
-    " instructions, which this processor lacks",
+    " instructions, which this processor lacks"
   ])
 }
 
@@ -151,10 +153,14 @@ example {
   m.arena.over(stack([u8; 1 << 12]))
   m.room.open(&m.arena.source)
   unended_words(&m.room, Untried()) == ""
-  unended_words(&m.room, Untried(blocks = 1, needs = Needs(sha = true)))
-      == "1 block was not tried to its end, for want of SHA instructions, which this processor lacks"
-  unended_words(&m.room, Untried(blocks = 2, needs = Needs(sha = true)))
-      == "2 blocks were not tried to their end, for want of SHA instructions, which this processor lacks"
+  unended_words(
+    &m.room,
+    Untried(blocks = 1, needs = Needs(sha = true)),
+  ) == "1 block was not tried to its end, for want of SHA instructions, which this processor lacks"
+  unended_words(
+    &m.room,
+    Untried(blocks = 2, needs = Needs(sha = true)),
+  ) == "2 blocks were not tried to their end, for want of SHA instructions, which this processor lacks"
 }
 
 // Adds to [to] a block that has no run as machine code for want of [lacked].
