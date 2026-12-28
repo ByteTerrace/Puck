@@ -125,7 +125,7 @@ export positional fn failed(
     s.stop(own.node, say)
     return
   }
-  needless(&s, &body, &facts, is_several)
+  needless(&s, &body, &facts, is_several, f.role == .test)
 }
 
 // Tells what the arms of each `match` over a whole number lack of what can come there (`A010`), and each arm with a
@@ -242,15 +242,28 @@ positional fn is_told(body: &Core.Body, facts: &Proven.Facts, v: u32) -> bool {
 // Tells each `else` of the source to which no check leads: what stands in front of it is always there. One that leaves,
 // behind a statement, stays as long as something in front of it was asked, also if that is proved: so what the source
 // promises can change without it.
-positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, is_quiet: bool) {
+positional fn needless(
+  s: &Subjects.Subject,
+  body: &Core.Body,
+  facts: &Proven.Facts,
+  is_quiet: bool,
+  is_test: bool,
+) {
   let steps = body.steps
   let runs: &[bool] = s.work.zeros(length(steps))
   let fails: &[bool] = s.work.zeros(length(steps))
+  // Of each attempt the first check of it that never holds.
+  let nevers: &[u32] = s.work.zeros(length(steps))
+  for k in 0..length(nevers) { nevers[k] = Core.nowhere }
   for at in 0..length(steps) {
     let own = steps[at]
     if own.op != .check or own.to == nowhere { continue }
     let what = facts.outcome(sat(u32(at)))
     if what == .open { fails[own.to] = true else { continue } }
+    // Nothing gets to the step behind a check that never holds. A later one that leads there says nothing more.
+    let is_first = nevers[own.to] == Core.nowhere else false
+    let is_never = is_first and what == .open and not facts.is_reached(sat(u32(at) + 1))
+    if is_never { nevers[own.to] = sat(u32(at)) else { continue } }
     let around = body.step(own.to)
     let is_value = around.flags & .choice != .none or s.kind(around.node) == .If
     // What may be none by its type has to be opened, also where it is known to be there.
@@ -287,6 +300,70 @@ positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fa
     let end = s.tree.span(own.node).end
     s.book.more(s.tree.span(own.other).end, end, if is_value then "\nsuggestion: " else "\nplaceholder: ")
   }
+  // A test can ask what fails to see that it does.
+  if is_test { return }
+  // A condition that never holds is no mistake of an `if`, and neither is it one of an `if let`.
+  for at in 0..length(steps) {
+    let own = steps[at]
+    let never = nevers[at] else { continue }
+    if never == Core.nowhere or own.op != .attempt or own.other == 0 or s.kind(own.node) == .If { continue }
+    always_taken(&s, &body, &facts, sat(u32(at)), own, body.step(never))
+  }
+}
+
+// Tells at the `else` of the attempt [own] at [at] that what is [asked] in front of it never holds.
+positional fn always_taken(
+  s: &Subjects.Subject,
+  body: &Core.Body,
+  facts: &Proven.Facts,
+  at: u32,
+  own: Core.Step,
+  asked: Core.Step,
+) {
+  s.tell_at(
+    .T052,
+    else_of(&s, own),
+    match asked.asks {
+      fits { "{a} never fits `{b}`, so it always goes to this `else`" }
+      within { "{a} is never an index there, so it always goes to this `else`" }
+      given { "{a} is always `none`, so it always goes to this `else`" }
+      else { "{a} never passes its check, so it always goes to this `else`" }
+    },
+    s.quoted(asked.node, "What is asked here"),
+    if asked.asks == .fits then Typing.told(&s, asked.type) else "",
+  )
+  let goes_on = facts.is_reached(body.behind(at))
+  s.book.more(
+    0,
+    0,
+    if goes_on then "\nnote: What needs its result is never reached."
+        else "\nnote: What stands behind it is never reached.",
+  )
+  s.book.more(0, 0, "\nhelp: Keep only what the `else` does, or change what is asked.")
+}
+
+// The token `else` of the attempt [own]: the first one behind a value, and the last one of a statement, whose value can
+// have others. What stands in brackets has its own, and so has each `if` with `then`.
+positional fn else_of(s: &Subjects.Subject, own: Core.Step) -> u32 {
+  let is_value = own.flags & .choice != .none
+  var found = s.tree.node(own.node).first
+  var deep: u32 = 0
+  var ifs: u32 = 0
+  for token in s.tree.node(own.other).end..max(s.tree.node(own.node).end, s.tree.node(own.other).end) {
+    let text = s.tree.tokens.text(token)
+    if text == "(" or text == "[" or text == "{" { deep = sat(deep + 1) }
+    if text == ")" or text == "]" or text == "}" { deep = sat(deep - 1) }
+    if deep != 0 { continue }
+    if text == "if" { ifs = sat(ifs + 1) }
+    if text != "else" { continue }
+    if ifs != 0 {
+      ifs = sat(ifs - 1)
+      continue
+    }
+    found = token
+    if is_value { break }
+  }
+  return found
 }
 
 // Whether the number that the check [own] asks about lies outside only because a part of it does, which is told there:
