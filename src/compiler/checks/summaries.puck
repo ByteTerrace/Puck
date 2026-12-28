@@ -12,8 +12,15 @@ import Supplies
 import Types
 
 /// A place that a caller knows: a parameter, the way from it in [outer], as [Abodes] has it, and with [shown] what lies
-/// there and three steps from that. With [deep] it is what that shows in turn.
-export struct Entry { outer: u128 = 0 rest: u64 = 0 }
+/// there and three steps from that. With [deep] it is what that shows in turn, or with [below] what is shown behind the
+/// way that this says from there, up to four steps. Behind a step with [Abodes.through_mark] it goes on over another
+/// view.
+export struct Entry { outer: u128 = 0 rest: u64 = 0 below: u64 = 0 }
+
+/// How many steps [Entry.below] holds.
+export const most_below: u32 = 4
+/// All [Abodes.through_mark]s of that.
+export const views_on: u64 = 0x8000800080008000
 
 /// What a sentence says of its two entries, in the bits 12 to 15 of the first.
 export enum Verb: u32 {
@@ -126,7 +133,12 @@ export positional fn leads(types: &Types.Table, type: u32) -> bool {
 
 /// [of] as what [verb] says.
 export positional fn as_said(of: Entry, verb: Verb) -> Entry {
-  return Entry(outer = of.outer, rest = of.rest | (u64(u32(verb)) << 12))
+  return but(of, of.rest | (u64(u32(verb)) << 12))
+}
+
+/// The place that [of] speaks of, with [rest] in place of its own.
+export positional fn but(of: Entry, rest: u64) -> Entry {
+  return Entry(outer = of.outer, rest = rest, below = of.below)
 }
 
 /// What a sentence that begins with [of] says.
@@ -163,11 +175,14 @@ export positional fn is_own_put(of: Said) -> bool {
 /// Whether [of] says only that what lies at a place stays there.
 export positional fn is_kept(of: Said) -> bool {
   let link = of.by.rest & (shown | deep | outside)
-  if param(of.what) != param(of.by) or of.what.outer != of.by.outer or of.what.rest & (outside | result) != 0 {
+  if of.what.below != of.by.below
+      or param(of.what) != param(of.by)
+      or of.what.outer != of.by.outer
+      or of.what.rest & (outside | result) != 0 {
     return false
   }
   if of.what.rest & shown == 0 { return link == shown and inner(of.by) == 0 }
-  return link == shown | deep and of.what.rest & deep == 0 and inner(of.what) == inner(of.by)
+  return link == shown | deep and of.by.below == 0 and of.what.rest & deep == 0 and inner(of.what) == inner(of.by)
 }
 
 /// Which parameter [all] says two sides for, if it does for one.
@@ -185,11 +200,11 @@ positional fn low(way: u128) -> u64 { return wrap(way & 0xFFFFFFFFFFFFFFFF) }
 export positional fn row_of(of: Said) -> Modules.Kept {
   let words: u64x4 = (low(of.what.outer), of.what.rest, low(of.by.outer), of.by.rest)
   let more: u64x2 = (wrap(of.what.outer >> 64), wrap(of.by.outer >> 64))
-  return Modules.Kept(words = words, more = more)
+  return Modules.Kept(words = words, more = more, below = (of.what.below, of.by.below))
 }
 export positional fn said(of: Modules.Kept) -> Said {
-  let what = Entry(outer = (u128(of.more.x) << 64) | of.words.x, rest = of.words.y)
-  let by = Entry(outer = (u128(of.more.y) << 64) | of.words.z, rest = of.words.w)
+  let what = Entry(outer = (u128(of.more.x) << 64) | of.words.x, rest = of.words.y, below = of.below.x)
+  let by = Entry(outer = (u128(of.more.y) << 64) | of.words.z, rest = of.words.w, below = of.below.y)
   return Said(what = what, by = by)
 }
 

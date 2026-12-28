@@ -421,14 +421,21 @@ positional fn element_step(l: &Lifetimes, types: &Types.Table, v: u32) -> u32 {
   return if at < Abodes.last_by_value then Abodes.by_value + at else Abodes.any_element
 }
 
+// Over how many views what a parameter shows is known apart.
+const most_views: u32 = 4
+
 // What the place [k] showed when the function was called, or [nowhere] for room that it did not have then. What lies
-// more than two views deep counts as shown by the second one.
+// deeper than [most_views] counts as shown by the last of them.
 positional fn found_at(l: &Lifetimes, types: &Types.Table, k: u32) -> u32 {
   if k == outer { return nowhere }
   let one = abode(&l, k)
   let base = abode(&l, one.base)
   if base.kind != .place and base.kind != .found { return nowhere }
-  if base.kind == .found and base.level >= 3 { return one.base }
+  if base.kind == .found and base.level >= most_views {
+    // What is below that is taken for one with it, whatever ends it.
+    l.gaps = l.gaps | .deep
+    return one.base
+  }
   let type = Abodes.type_at(&types, base.type, one.path)
   let row = types.row(type)
   // What lies at an address that lay in memory is for a raw module to know, and it answers for that itself. Only those of
@@ -446,7 +453,7 @@ positional fn found_at(l: &Lifetimes, types: &Types.Table, k: u32) -> u32 {
       root = k,
       type = if is_view then row.is.of else 0,
       is_sum = is_sum,
-      level = min(base.level, 3) + 1,
+      level = if base.kind == .found then base.level + 1 else 1,
     ),
   )
   // What is there still shows what it showed.
@@ -1911,7 +1918,7 @@ positional fn is_of_nobody(l: &Lifetimes, set: u32) -> bool {
 // Adds that sentence, unless it was said or there is no room for it. They stand in the order in which things are done:
 // what is read behind an end is read behind all that are said before. So one that comes again goes behind the last end.
 positional fn say(l: &Lifetimes, verb: Summaries.Verb, what: Summaries.Entry, of_what: Summaries.Entry) depth 2 {
-  let by = Summaries.Entry(outer = of_what.outer, rest = of_what.rest | (if verb == .puts then l.side else 0))
+  let by = Summaries.but(of_what, of_what.rest | (if verb == .puts then l.side else 0))
   let one = Summaries.Said(what = Summaries.as_said(what, verb), by = by)
   if verb == .gives and l.lends_at != nowhere {
     let had = Lent(step = l.lends_at, said = one)
@@ -1954,7 +1961,7 @@ positional fn told(l: &Lifetimes, path: u128, count: u32) -> u128 {
 }
 
 // The place [k] as a caller knows it, if it does.
-positional fn entry_of(l: &Lifetimes, k: u32) -> Summaries.Entry? depth 4 {
+positional fn entry_of(l: &Lifetimes, k: u32) -> Summaries.Entry? depth most_views + 1 {
   let one = abode(&l, k)
   let base = abode(&l, one.base)
   if base.kind == .place {
@@ -1976,9 +1983,35 @@ positional fn entry_of(l: &Lifetimes, k: u32) -> Summaries.Entry? depth 4 {
     return none
   }
   let root = entry_of(&l, base.root) else { return none }
-  if root.rest & Summaries.shown != 0 { return Summaries.Entry(outer = root.outer, rest = root.rest | Summaries.deep) }
+  if root.rest & Summaries.deep != 0 { return entry_below(&l, base.root, root) }
+  if root.rest & Summaries.shown != 0 { return Summaries.but(root, root.rest | Summaries.deep) }
   let inner = u64(told(&l, one.path, inner_steps) & 0xFFFFFFFFFFFF) << above_flags
-  return Summaries.Entry(outer = root.outer, rest = root.rest | Summaries.shown | inner)
+  return Summaries.but(root, root.rest | Summaries.shown | inner)
+}
+
+// What the place [k] shows, which lies in memory that a caller knows as [of], over two views or more: [of] with the way to
+// that place behind it. Of a way that is longer than there is room for it says where that begins, so it speaks of all that
+// lies there.
+positional fn entry_below(l: &Lifetimes, k: u32, of: Summaries.Entry) -> Summaries.Entry {
+  let path = abode(&l, k).path
+  let own = Abodes.steps(of.below)
+  // The start of what is shown there has no step, so nothing would say that this is a view further on.
+  if own == 0 and path != 0 {
+    return Summaries.Entry(
+      outer = of.outer,
+      rest = of.rest,
+      below = u64(told(&l, path, Summaries.most_below) & greatest(u64)),
+    )
+  }
+  if own == 0 or of.below & Summaries.views_on != 0 {
+    l.gaps = l.gaps | .deep
+    return of
+  }
+  let first = min(own, max(sat(Summaries.most_below - Abodes.steps(path)), Summaries.most_below / 2))
+  let begun = Abodes.begun(of.below, first)
+  let on = u64(Abodes.through_mark) << ((sat(first - 1) * Abodes.step_bits) & 63)
+  let way = Abodes.joined(begun, told(&l, path, sat(Summaries.most_below - first)))
+  return Summaries.Entry(outer = of.outer, rest = of.rest, below = u64(way & greatest(u64)) | on)
 }
 
 // The memory [k] that the function took, as a caller hears of it: by a number that says by which place it is held
@@ -2004,7 +2037,7 @@ positional fn hashed(a: u128, b: u64) -> u64 {
 
 positional fn hashed_row(one: Summaries.Said, seed: u64) -> u64 {
   let row = Summaries.row_of(one)
-  return hash(row.more, hash(row.words, seed))
+  return hash(row.below, hash(row.more, hash(row.words, seed)))
 }
 
 // How deep memory lies in memory for which a holder is looked for by the memory around it.
@@ -2276,7 +2309,9 @@ positional fn mark_behind_runs(l: &Lifetimes) {
   for k in 0..length(said) {
     let what = said[k].what
     if Summaries.verb(what) != u32(Summaries.Verb.ends) { continue }
-    let is_early = any(for one in of.used() { one.outer == what.outer and one.rest & ~flags == what.rest & ~flags })
+    let is_early = any(for one in of.used() {
+      one.outer == what.outer and one.below == what.below and one.rest & ~flags == what.rest & ~flags
+    })
     if not is_early { said[k].what.rest = what.rest | Summaries.behind_runs }
   }
 }
@@ -2368,11 +2403,11 @@ positional fn say_kept(l: &Lifetimes, types: &Types.Table) {
     let by = entry_of(&l, one.of) else { continue }
     let rest = by.rest | Summaries.present
     if is_last and is_from_call(&l, one) {
-      say(&l, .later, what, Summaries.Entry(outer = by.outer, rest = rest | Summaries.since_run))
+      say(&l, .later, what, Summaries.but(by, rest | Summaries.since_run))
     }
     if not is_from_run(&l, one) { continue }
     let when = Summaries.left_by_run | (if is_last then Summaries.since_run else 0u64)
-    say(&l, .later, what, Summaries.Entry(outer = by.outer, rest = rest | when))
+    say(&l, .later, what, Summaries.but(by, rest | when))
   }
 }
 
@@ -2562,7 +2597,9 @@ positional fn marks_ends(l: &Lifetimes) -> bool {
     if Summaries.verb(one.what) != u32(Summaries.Verb.ends) { continue }
     var held: u64 = 0
     for had in of.used() {
-      if had.outer == one.what.outer and had.rest & ~flags == one.what.rest & ~flags { held = held | (had.rest & mask) }
+      if had.outer == one.what.outer and had.below == one.what.below and had.rest & ~flags == one.what.rest & ~flags {
+        held = held | (had.rest & mask)
+      }
     }
     if held == 0 or held == mask { continue }
     let row = &said[k]
@@ -2640,6 +2677,8 @@ positional fn is_side_all(l: &Lifetimes, from: u32, end: u32, at: u32, until: u3
     let one = l.said.get(k) else { return false }
     let is_there = any(for had in all {
       had.what.outer == one.what.outer
+          and had.what.below == one.what.below
+          and had.by.below == one.by.below
           and had.what.rest == one.what.rest
           and had.by.outer == one.by.outer
           and had.by.rest == one.by.rest & ~Summaries.side
@@ -2699,6 +2738,8 @@ positional fn is_said_again(l: &Lifetimes, from: u32, end: u32) -> bool {
     let one = l.said.get(k) else { return false }
     let is_there = any(for had in all {
       had.what.outer == one.what.outer
+          and had.what.below == one.what.below
+          and had.by.below == one.by.below
           and had.what.rest == one.what.rest & mask
           and had.by.outer == one.by.outer
           and had.by.rest == one.by.rest
@@ -2778,7 +2819,7 @@ positional fn taken(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes
       let there = base_of(&l, c)
       if c == outer or (there.kind == .found and has(&l, base.source, there.root)) { continue }
       let of = entry_of(&l, c) else { continue }
-      say(&l, .takes, what, Summaries.Entry(outer = of.outer, rest = of.rest | over))
+      say(&l, .takes, what, Summaries.but(of, of.rest | over))
       is_known = true
     }
     if not is_known { say(&l, .takes, what, Summaries.Entry(rest = Summaries.outside | over)) }
@@ -2788,7 +2829,7 @@ positional fn taken(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes
       if base_of(&l, other).kind == .room {
         if has(&l, done, other) { say(&l, .grows, what, site_of(&l, other, 0)) }
       } else if let of = entry_of(&l, other) {
-        say(&l, .grows, what, Summaries.Entry(outer = of.outer, rest = of.rest | Summaries.present))
+        say(&l, .grows, what, Summaries.but(of, of.rest | Summaries.present))
       }
     }
     near.clear()
@@ -3163,7 +3204,7 @@ positional fn move_away(
   var by = Summaries.Entry()
   if source != nowhere {
     if let asked = entry_of(&l, source) {
-      by = Summaries.Entry(outer = asked.outer, rest = asked.rest | Summaries.present)
+      by = Summaries.but(asked, asked.rest | Summaries.present)
     }
   }
   for m in 0..size(&l, gone) { if let what = entry_of(&l, member(&l, gone, m)) { say(&l, .moves, what, by) } }
@@ -3291,7 +3332,7 @@ positional fn say_taken(l: &Lifetimes, verb: Summaries.Verb, what: Summaries.Ent
     if verb == .owns {
       say(&l, .owns, of, Summaries.Entry())
     } else {
-      say(&l, verb, what, Summaries.Entry(outer = of.outer, rest = of.rest | flags))
+      say(&l, verb, what, Summaries.but(of, of.rest | flags))
     }
   }
 }
@@ -3565,7 +3606,18 @@ positional fn meant(
     made = value_at(&l, &types, v, path)
   }
   made = behind(&l, made, inner, false)
-  return if is_deep then contents(&l, &types, behind(&l, made, more, true)) else made
+  if not is_deep { return made }
+  if of.below == 0 { return contents(&l, &types, behind(&l, made, more, true)) }
+  let below = numbered(&l, &types, &m, f, step, u128(of.below & ~Summaries.views_on))
+  made = contents(&l, &types, made)
+  var on: u128 = 0
+  for k in 0..Abodes.steps(below) {
+    on = Abodes.pushed(on, Abodes.step(below, k))
+    if Abodes.step(of.below, k) & Abodes.through_mark == 0 { continue }
+    made = contents(&l, &types, behind(&l, made, on, false))
+    on = 0
+  }
+  return contents(&l, &types, behind(&l, behind(&l, made, on, false), more, true))
 }
 
 // The step that gave the mark that the value [v] is, if a call of this function did, or [nowhere].
@@ -3668,7 +3720,7 @@ positional fn find_sites(
       if one.what.rest & Summaries.outside == 0 {
         if round > 0 { continue }
         let flags = Summaries.sure | Summaries.only | Summaries.failing
-        let of = Summaries.Entry(outer = one.what.outer, rest = one.what.rest & ~flags)
+        let of = Summaries.but(one.what, one.what.rest & ~flags)
         let there = meant(&l, &types, &m, f, at, step, of, 0)
         if there != empty and there != SetPools.one(outer) { by = first_of(&l, there) }
       } else if round == 0 {
@@ -3878,6 +3930,7 @@ positional fn is_answered(l: &Lifetimes, all: [Modules.Kept], one: Summaries.Sai
 // Whether [one] puts something at the place [what] that did not lie there before.
 positional fn is_new_at(one: Summaries.Said, what: Summaries.Entry, which: u64, side: u64) -> bool {
   return one.what.outer == what.outer
+      and one.what.below == what.below
       and one.what.rest == what.rest
       and is_put(one, which, side)
       and not Summaries.is_empty(one)
@@ -4027,6 +4080,16 @@ positional fn is_by_address(
   if of.rest & Summaries.deep != 0 {
     if not is_place and type != 0 and Givers.is_address(&types, type) { return true }
     type = shown_type(&types, type)
+    var way: u128 = 0
+    for k in 0..Abodes.steps(of.below) {
+      let one = Abodes.step(of.below, k)
+      way = Abodes.pushed(way, one & ~Abodes.through_mark)
+      if one & Abodes.through_mark == 0 and k + 1 < Abodes.steps(of.below) { continue }
+      type = Abodes.type_at(&types, type, way)
+      if not is_place and type != 0 and Givers.is_address(&types, type) { return true }
+      type = shown_type(&types, type)
+      way = 0
+    }
   }
   return is_place and type != 0 and Givers.is_address(&types, type)
 }
@@ -4087,7 +4150,10 @@ struct Group { first: u32 = 0 end: u32 = 0 what: u32 = 0 times: u32 = 0 }
 
 // Whether [one] puts something at the place [what].
 positional fn is_of(one: Summaries.Said, what: Summaries.Entry, which: u64, side: u64) -> bool {
-  return one.what.outer == what.outer and one.what.rest == what.rest and is_put(one, which, side)
+  return one.what.outer == what.outer
+      and one.what.below == what.below
+      and one.what.rest == what.rest
+      and is_put(one, which, side)
 }
 
 // Whether what [by] means is found anew for each member where it is a value of several: it lies somewhere, or a block
@@ -4118,7 +4184,7 @@ positional fn put_group(
 ) {
   let what = Summaries.said(all[group.first] else Modules.Kept()).what
   let flags = Summaries.sure | Summaries.only | Summaries.failing
-  let of = Summaries.Entry(outer = what.outer, rest = what.rest & ~flags)
+  let of = Summaries.but(what, what.rest & ~flags)
   let raw_to = meant(&l, &types, &m, f, at, step, of, 0)
   let to_param = m.params.get(sat(i64(f.params.at) + Summaries.param(what))) else Modules.Param()
   let to_row = types.row(to_param.type)
@@ -4252,7 +4318,7 @@ positional fn no_longer(l: &Lifetimes, more: u32, these: PutOff) -> u32 {
 
 // The place that the first entry of a sentence speaks of, without its verb.
 positional fn what_alone(of: Summaries.Entry) -> Summaries.Entry {
-  return Summaries.Entry(outer = of.outer, rest = of.rest & ~u64(spared_field))
+  return Summaries.but(of, of.rest & ~u64(spared_field))
 }
 
 // What of [set] is over by [these] ends, whatever ended it before.
@@ -4551,10 +4617,10 @@ positional fn calls(
         say_taken(&l, .owns, Summaries.Entry(), Abodes.Abode(source = from), 0)
       }
       if Summaries.verb(row.what) != u32(Summaries.Verb.gives) { continue }
-      let what = Summaries.Entry(outer = row.what.outer, rest = row.what.rest & 0xF)
+      let what = Summaries.but(row.what, row.what.rest & 0xF)
       let rest = row.by.rest & ~Summaries.not_last
       if Summaries.is_buffer(row.by) {
-        say(&l, .gives, what, Summaries.Entry(outer = row.by.outer, rest = rest))
+        say(&l, .gives, what, Summaries.but(row.by, rest))
         continue
       }
       let its = meant(&l, &types, &m, f, at, step, row.by, 0)
@@ -4980,7 +5046,7 @@ positional fn is_read_late(rows: [Modules.Kept], what: Summaries.Entry) -> bool 
   return any(for row in rows {
     let its = Summaries.said(row)
     let is_after = its.what == what and its.by.rest & Summaries.behind_end != 0
-    is_after or (its.what.outer == one.outer and its.what.rest == one.rest)
+    is_after or (its.what.outer == one.outer and its.what.below == one.below and its.what.rest == one.rest)
   })
 }
 
@@ -5261,7 +5327,7 @@ positional fn ends(
 
 // Says that what a block of the caller took from the source at [place] is given back behind that.
 positional fn say_own(l: &Lifetimes, place: Summaries.Entry) {
-  say(&l, .ends, Summaries.Entry(outer = place.outer, rest = place.rest | Summaries.own), Summaries.Entry())
+  say(&l, .ends, Summaries.but(place, place.rest | Summaries.own), Summaries.Entry())
 }
 
 // Says so of each of the places [of], for a function that runs a block of the caller in a block of its own, or hands it
@@ -7307,7 +7373,7 @@ positional fn put_given(
     if verb != u32(Summaries.Verb.puts) and verb != u32(Summaries.Verb.later) { continue }
     if not is_given_by_block(one.by) or one.what.rest & Summaries.result != 0 { continue }
     let flags = Summaries.sure | Summaries.only | Summaries.failing
-    let of = Summaries.Entry(outer = one.what.outer, rest = one.what.rest & ~flags)
+    let of = Summaries.but(one.what, one.what.rest & ~flags)
     let there = showing(&l, &types, meant(&l, &types, &m, f, at, step, of, 0))
     for n in 0..size(&l, there) {
       let to = member(&l, there, n)
@@ -7512,7 +7578,7 @@ positional fn lend(
       }
       continue
     }
-    let by = Summaries.Entry(outer = one.by.outer, rest = one.by.rest & ~(Summaries.fresh | Summaries.not_last))
+    let by = Summaries.but(one.by, one.by.rest & ~(Summaries.fresh | Summaries.not_last))
     flow(&l, param, meant(&l, &types, &m, f, at, step, by, 0), empty)
     var atom = own.first
     while atom != nowhere bound greatest(u32) {

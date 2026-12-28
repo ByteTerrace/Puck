@@ -25,6 +25,9 @@ export const held: u32 = 0x3000
 /// and by the value behind this.
 export const by_value: u32 = 0x4000
 
+/// Beside a step, that the way goes on behind the view that lies there.
+export const through_mark: u32 = 0x8000
+
 /// How many steps a path holds.
 export const path_steps: u32 = 8
 
