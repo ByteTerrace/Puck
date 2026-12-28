@@ -30,6 +30,7 @@
 module Indexes
 import Bits
 import MulCrc
+import Views
 
 /// A table in caller-supplied memory. Copies share the slots but have separate counts. A change through one copy
 /// invalidates the others. Pass `&index` to share changes.
@@ -420,7 +421,7 @@ workload(seed: u64, pick: u32x2) {
 /// the same hash can take quadratic time.
 export fn move_into(of: &Index, memory: &[u64]) -> bool {
   if not of.can_move(memory) { return false }
-  for i in 0..length(memory) { memory[i] = 0 }
+  Views.fill(to = memory, value = 0)
   if not of.rehash(memory) { return false }
   of.slots = memory
   return true
