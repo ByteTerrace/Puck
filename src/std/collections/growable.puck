@@ -10,7 +10,7 @@
 /// doubling copies fewer than two elements per append on average. An arena can extend its last allocation in place.
 /// Sources that usually grow large blocks in place can use smaller increments. If spare capacity is unavailable, lists
 /// and rings retry with just enough space. New indexes start with at least 16 slots and double for the next insertion
-/// when three quarters full.
+/// when three quarters full. To allocate ahead for a number of keys, use [reserve_map] or [reserve_set].
 ///
 /// Start empty or supply whole blocks allocated by the same source, as required by [Memory]. The current
 /// [Arenas.resize] implementation can also copy a stack array into an arena on growth, leaving the original storage
@@ -559,7 +559,44 @@ example {
 /// Stores [value] for [key] as in [Maps.put], growing from [from] as needed. Returns `false` on growth failure and
 /// preserves all entries.
 export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> bool where K in zeroed, V in zeroed {
-  return update(into = &into, key = key, first = value, next = (_) { value }, from = &from)
+  let before = into.entries.count
+  let at = find_or_put(into = &into, key = key, first = value, from = &from) else { return false }
+  // A new entry already holds [value].
+  return at >= before or into.set_at(at = at, value = value)
+}
+
+/// Appends [key] with [value] if the map does not hold [key], growing from [from] as needed. Returns `true`, `false` or
+/// `none` as [Maps.put_if_absent] does, with `none` for failed growth, which preserves all entries.
+export fn put_if_absent(
+  into: &Maps.Map(K, V),
+  key: K,
+  value: V,
+  from: &Memory.Source,
+) -> bool? where K in zeroed, V in zeroed {
+  let before = into.entries.count
+  let at = find_or_put(into = &into, key = key, first = value, from = &from) else { return none }
+  return at == before
+}
+
+// Both inserts through growth, then in an arena that runs out. Present keys change or stay without new memory.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let map = stack(Maps.Map(u32, u32))
+  put_if_absent(into = &map, key = 0, value = 0, from = &arena.source) == true
+  var held: u32 = 1
+  for i in 1..200u32 {
+    if not put(into = &map, key = i, value = i, from = &arena.source) { break }
+    held = i + 1
+  }
+  u64(held) > first_capacity and held < 200 and map.count() == held
+  for i in 0..held { map.get(i) == i }
+  put(into = &map, key = 0, value = 7, from = &arena.source) and map.get(0) == 7
+  put_if_absent(into = &map, key = 0, value = 9, from = &arena.source) == false
+  map.get(0) == 7
+  not put(into = &map, key = held, value = 9, from = &arena.source)
+  put_if_absent(into = &map, key = held, value = 9, from = &arena.source) == none
+  map.count() == held and map.get(held) == none
 }
 
 /// Updates [key] by applying [next] to its value or to [first], returning `false` if growth fails. Growth uses [from].
@@ -596,11 +633,67 @@ export fn find_or_put(
 }
 
 // Reserve the index first. It can grow even if the following allocation for [of] fails.
+fn reserve_indexed(
+  of: &Lists.List(T),
+  index: &Indexes.Index,
+  least: u64 in 0..=Indexes.most,
+  from: &Memory.Source,
+) -> bool where T in zeroed {
+  return reserve_numbers(of = &index, least = least, from = &from) and reserve(of = &of, least = least, from = &from)
+}
+
 fn reserve_one_more(of: &Lists.List(T), index: &Indexes.Index, from: &Memory.Source) -> bool where T in zeroed {
   let least = u64(of.count) + 1
-  return least <= Indexes.most
-      and reserve_numbers(of = &index, least = least, from = &from)
-      and reserve(of = &of, least = least, from = &from)
+  return least <= Indexes.most and reserve_indexed(of = &of, index = &index, least = least, from = &from)
+}
+
+/// Ensures the map can hold [least] keys, growing its entry list and its index from [from]. Returns `false` if either
+/// allocation fails, which preserves all entries, though the index may have grown. Growth can invalidate views.
+export fn reserve_map(
+  of: &Maps.Map(K, V),
+  least: u64 in 0..=Indexes.most,
+  from: &Memory.Source,
+) -> bool where K in zeroed, V in zeroed {
+  return reserve_indexed(of = &of.entries, index = &of.index, least = least, from = &from)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let map = stack(Maps.Map(u32, u32))
+  reserve_map(of = &map, least = 40, from = &arena.source)
+  map.is_empty() and map.capacity() >= 40
+  let taken = arena.in_use()
+  for i in 0..40u32 { put(into = &map, key = i, value = i, from = &arena.source) }
+  reserve_map(of = &map, least = 8, from = &arena.source)
+  arena.in_use() == taken and map.count() == 40
+  not reserve_map(of = &map, least = Indexes.most, from = &arena.source)
+  map.count() == 40
+  for i in 0..40u32 { map.get(i) == i }
+}
+
+/// Ensures the set can hold [least] keys, as [reserve_map] does for a map.
+export fn reserve_set(
+  of: &Sets.Set(K),
+  least: u64 in 0..=Indexes.most,
+  from: &Memory.Source,
+) -> bool where K in zeroed {
+  return reserve_indexed(of = &of.keys, index = &of.index, least = least, from = &from)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let set = stack(Sets.Set(u32))
+  reserve_set(of = &set, least = 40, from = &arena.source)
+  set.count() == 0
+  let taken = arena.in_use()
+  for i in 0..40u32 { add(to = &set, key = i, from = &arena.source) == true }
+  reserve_set(of = &set, least = 8, from = &arena.source)
+  arena.in_use() == taken and set.count() == 40
+  not reserve_set(of = &set, least = Indexes.most, from = &arena.source)
+  set.count() == 40
+  for i in 0..40u32 { set.contains(i) }
 }
 
 example {

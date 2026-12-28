@@ -252,9 +252,10 @@ fn close_gap(of: &Index, gap: u32) {
   }
 }
 
-// One random cache line per lookup against a sequential pass over all lines.
 const line_bytes: u64 = 64
-const slots_per_line: u64 = line_bytes / size(u64)
+/// How many slots one cache line holds. A sequential pass over a table touches `length(slots) / slots_per_line` lines,
+/// which the owner of an index can weigh against one random line for each lookup.
+export const slots_per_line: u64 = line_bytes / size(u64)
 
 /// Removes the key as [remove] does and subtracts one from every larger number. Returns the old number, or `none`
 /// without changes if absent. Call this before shifting the keys in their list.
@@ -271,6 +272,7 @@ export fn remove_and_shift(
   let gap = from.remove(hash = hash, same = same) else { return none }
   if let rule = hash_at {
     let last = from.count
+    // One random cache line per lookup against a sequential pass over all lines.
     if gap <= last and last - gap <= length(from.slots) / slots_per_line {
       for at in gap..last {
         if not from.renumber(hash = (seed) { rule(number = at + 1, seed = seed) }, from = at + 1, to = at) {
