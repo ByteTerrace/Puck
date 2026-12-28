@@ -242,10 +242,9 @@ fn work(given: ptr) -> u32 {
     let by = &d.by[0] else { return 0 }
     let has_both = h.work.open(by = &by, first = first_bytes) and h.half.open(by = &by, first = first_bytes)
     if not has_both or not h.kept.open(by = &by, first = first_bytes) { return 0 }
-    let purpose = u32(Purposes.Purpose.polishing)
-    h.work.count_as(purpose)
-    h.half.count_as(purpose)
-    h.kept.count_as(purpose)
+    h.work.count_as(u32(Purposes.Purpose.polishing))
+    h.half.count_as(u32(Purposes.Purpose.polishing))
+    h.kept.count_as(u32(Purposes.Purpose.polishing))
     h.is_open = true
   }
   let crew = d.order.crew

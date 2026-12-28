@@ -236,11 +236,10 @@ export fn open(by: &Pages.System) -> ptr {
     t.close()
     return null
   }
-  let purpose = u32(Purposes.Purpose.types)
-  t.arena.count_as(purpose)
-  t.rows_room.count_as(purpose)
-  t.runs_room.count_as(purpose)
-  t.work.count_as(purpose)
+  t.arena.count_as(u32(Purposes.Purpose.types))
+  t.rows_room.count_as(u32(Purposes.Purpose.types))
+  t.runs_room.count_as(u32(Purposes.Purpose.types))
+  t.work.count_as(u32(Purposes.Purpose.types))
   return place
 }
 
