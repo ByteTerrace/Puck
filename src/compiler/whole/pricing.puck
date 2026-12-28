@@ -128,31 +128,14 @@ export positional fn count(
 }
 
 /// Says in the steps of [h] what [seen] counted, and takes from each branch what goes past it
-/// ([Regions.count_reached]). Behind all [count] and in front of [Making.program].
+/// ([Regions.count_reached_in]). Behind all [count] and in front of [Making.program].
 export positional fn note(m: &Shell.Shell, h: &Making.Making, seen: [Interpreter.Seen]) {
   Interpreter.note(&h.steps, seen)
   let c = stack(Edited.Code)
   if not c.arena.open(by = &m.system, first = first_bytes) { return }
   c.room.open(&c.arena.source)
   c.rows.open(&h.kept.source)
-  let written = stack(Edited.Written)
-  let body = stack(Pir.Body)
-  for k in 0..h.steps.functions.count {
-    let f = h.steps.functions.get(k) else { break }
-    if not Pir.show(of = &h.steps, function = f, to = &body) { continue }
-    if not any(for one in body.steps { one.op == .branch and one.mean != 0 }) { continue }
-    c.renew(&written)
-    c.read(&body)
-    Regions.count_reached(&c)
-    // The steps lie in the same order here, and only their counts changed.
-    for at in 0..c.steps.count {
-      let made = c.steps.get(at) else { break }
-      if let step = &h.steps.steps.used()[u64(f.steps.at) + at] {
-        step.mean = made.mean
-        step.wrong = made.wrong
-      }
-    }
-  }
+  Regions.count_reached_in(&c, &h.steps)
   c.arena.close()
 }
 

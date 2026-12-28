@@ -210,6 +210,30 @@ export positional fn count_reached(c: &Edited.Code) {
   }
 }
 
+/// Does [count_reached] for each function of [m] that a branch was counted in, with [c] to read them into. [m] keeps its
+/// rows: only what was counted in its steps changes. Who notes counts into steps (`Interpreter.note`) asks this behind
+/// that and in front of the code that is made of them.
+export positional fn count_reached_in(c: &Edited.Code, m: &Pir.Module) {
+  let written = stack(Edited.Written)
+  let body = stack(Pir.Body)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if not Pir.show(of = &m, function = f, to = &body) { continue }
+    if not any(for one in body.steps { one.op == .branch and one.mean != 0 }) { continue }
+    c.renew(&written)
+    c.read(&body)
+    count_reached(&c)
+    // The steps lie in the same order here.
+    for at in 0..c.steps.count {
+      let made = c.steps.get(at) else { break }
+      if let step = &m.steps.used()[u64(f.steps.at) + at] {
+        step.mean = made.mean
+        step.wrong = made.wrong
+      }
+    }
+  }
+}
+
 // Has the side [side] of the step [at] go on with the steps [moved] and then the branch [later], or the side of it
 // that is known to run, and end with [results]. It gets a copy if that [stays], and else the steps themselves.
 positional fn side(
