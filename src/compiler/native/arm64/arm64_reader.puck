@@ -12,7 +12,7 @@
 /// aligned and is not.
 ///
 /// Each load and store is held against what the call may use ([Call]). What it may not use, and what the reader does
-/// not know, ends the call: [Call.cause] says why, and [tell] which instruction, where and at what address.
+/// not know, ends the call: [Call.cause] says why, and [explain] which instruction, where and at what address.
 raw module Arm64Reader
 import Arm64Instructions
 import Texts
@@ -25,7 +25,7 @@ export const division: u32 = 3     /// `udf #2`: a fault of division.
 export const instruction: u32 = 4  /// An instruction that this reader does not know.
 export const astray: u32 = 5       /// It went on to [Call.address], where no code is.
 export const overflow: u32 = 7     /// The stack pointer went below [Call.low].
-export const endless: u32 = 8      /// It ran [Call.most] instructions and had not returned.
+export const unreturned: u32 = 8      /// It ran [Call.most] instructions and had not returned.
 
 /// Bytes that a call may read beside its code and its stack, and write too if [writes].
 export struct Stretch {
@@ -2082,7 +2082,7 @@ export positional fn run(context: ptr) -> u32 {
     }
     let row = rows[index] else 0
     if row == 0 { return c.ends(instruction, here) }
-    if s.done >= c.most { return c.ends(endless, here) }
+    if s.done >= c.most { return c.ends(unreturned, here) }
     wrap(s.done += 1)
     let word = load(u32, view_from_pointer([u8], ptr(here), 4))
     let ended = s.step(&c, (row - 1), word)
@@ -2116,12 +2116,12 @@ export positional fn text_at(c: &Call, at: u64) -> bool {
 
 /// Writes to [w] why the call of [c] ended, for every cause but [returned] and [program], whose text is at
 /// [Call.message].
-export positional fn tell(c: &Call, w: &Texts.Writer) {
+export positional fn explain(c: &Call, w: &Texts.Writer) {
   if c.cause == division {
     w.write("a division by zero, or one whose quotient does not fit its type")
   } else if c.cause == overflow {
     w.write("stack overflow")
-  } else if c.cause == endless {
+  } else if c.cause == unreturned {
     w.write("more than ")
     w.write_number(c.most)
     w.write(" instructions without a return")
@@ -2251,9 +2251,9 @@ example {
   tried([0x36000040, 0x528000E0], 3, &unused, 9, &c) == 7
   // subs x0, x0, #1; b.ne back: three turns and `ret` are seven instructions.
   tried([0xF1000400, 0x54FFFFE1], 3, &unused, 7, &c) == 0 and c.cause == returned
-  tried([0xF1000400, 0x54FFFFE1], 3, &unused, 6, &c) == 0 and c.cause == endless
+  tried([0xF1000400, 0x54FFFFE1], 3, &unused, 6, &c) == 0 and c.cause == unreturned
   // b to itself
-  tried([0x14000000], 0, &unused, 10, &c) == 0 and c.cause == endless
+  tried([0x14000000], 0, &unused, 10, &c) == 0 and c.cause == unreturned
   // blr x1, with 0 in `x1`, as a slot of a function that nothing bound has it.
   tried([0xD63F0020], 0, &unused, 9, &c) == 0 and c.cause == astray and c.address == 0
 }

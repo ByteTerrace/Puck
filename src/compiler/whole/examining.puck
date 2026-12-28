@@ -142,14 +142,14 @@ example {
 /// What says that the ARM64 reader did not finish blocks. [Eaching] looks for it in what each of its programs says.
 export const unread_here: [u8] = " not run to an end as ARM64 code"
 
-/// Says in [room] how many blocks the ARM64 reader did not finish, [count] of them ([Told.unread]), or nothing for none.
+/// Says in [room] that the ARM64 reader did not finish [count] blocks ([Told.unread]), or nothing for none.
 export positional fn unread_words(room: &Supplies.Supply, count: u32) -> [u8] {
   if count == 0 { return "" }
   return room.joined([
     room.decimal(count),
     if count == 1 then " block was" else " blocks were",
     unread_here,
-    ", which takes the reader of `puckc` more than the time that a call has"
+    ", which takes `puckc` longer than a call has"
   ])
 }
 
@@ -161,7 +161,7 @@ example {
   unread_words(
     &m.room,
     1,
-  ) == "1 block was not run to an end as ARM64 code, which takes the reader of `puckc` more than the time that a call has"
+  ) == "1 block was not run to an end as ARM64 code, which takes `puckc` longer than a call has"
 }
 
 /// Says in [room] how many blocks [unended] counts, which nothing tried to their end, and for want of what, or nothing

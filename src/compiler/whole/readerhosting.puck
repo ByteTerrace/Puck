@@ -214,7 +214,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   if to.way != .returned or s.call.cause == Arm64Reader.returned { return to.line }
   let w = stack(Texts.Writer(to = to.text))
   if s.call.cause != Arm64Reader.program {
-    Arm64Reader.tell(&s.call, &w)
+    Arm64Reader.explain(&s.call, &w)
   } else if Arm64Reader.text_at(&s.call, s.call.message) {
     let fault = stack(Faults.Call)
     fault.cause = .program
@@ -223,7 +223,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   } else {
     w.write("a fault of the program whose text lies outside of it")
   }
-  to.way = if s.call.cause == Arm64Reader.endless then .endless else .fault
+  to.way = if s.call.cause == Arm64Reader.unreturned then .endless else .fault
   to.address = if s.call.cause == Arm64Reader.memory then s.call.address else 0
   to.count = wrap(u32(length(w.shortened())))
   return 0

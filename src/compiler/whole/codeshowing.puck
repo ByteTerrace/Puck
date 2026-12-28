@@ -89,7 +89,7 @@ export positional fn show(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   if arm64 and upper {
-    return Checkouts.refuse(first = "`--arm64` has one instruction set here, so leave out `--isa`", second = "", third = "")
+    return Checkouts.refuse(first = "`--arm64` takes no `--isa`", second = "", third = "")
   }
   let which: Targets.Which = if arm64 then .arm64 else if upper then .x64_wide else .x64
   let order = stack(Making.Order(
