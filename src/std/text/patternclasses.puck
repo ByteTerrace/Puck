@@ -907,6 +907,19 @@ example {
   not is_name("Lu", "Ll") and not is_name("L", "Lu") and not is_name("", "L") and is_name("_", "")
 }
 
+// The place behind the `In` that [name] begins with, as [is_name] reads it, or `none` if it does not begin so.
+positional fn behind_in(name: [u8]) -> u64? {
+  let first = past_separators(name, 0)
+  let second = past_separators(name, sat(first + 1))
+  if Texts.lowercase(c = name[first] else 0) != 'i' or Texts.lowercase(c = name[second] else 0) != 'n' { return none }
+  return sat(second + 1)
+}
+
+example {
+  behind_in("InThai") == 2 and behind_in("_ In-Thai") == 4 and behind_in("i_nThai") == 3
+  behind_in("Thai") == none and behind_in("I") == none and behind_in("") == none
+}
+
 // Puts the value of `General_Category` that is called [name] into [to], or returns `false`.
 positional fn add_category(to: &PatternLetters.Draft, name: [u8]) -> bool {
   for i in 0..categories {
@@ -966,8 +979,23 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
     return true
   }
   if add_listed(&to, script_file, name) { return true }
-  let front = name[0..2] else { return false }
-  return is_name(front, "In") and add_listed(&to, block_file, from_on(name, 2))
+  let block = behind_in(name) else { return false }
+  return add_listed(&to, block_file, from_on(name, block))
+}
+
+// The names of scripts and blocks, with the separators that UAX #44 leaves out anywhere in them.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  add_named(to = &draft, name = " InBasicLatin")
+  add_named(to = &draft, name = "_InBasicLatin")
+  add_named(to = &draft, name = "-in_basic-latin ")
+  add_named(to = &draft, name = "I n Basic Latin")
+  PatternLetters.size_of(draft = draft) == 128
+  add_named(to = &draft, name = " s c = Gr_eek ")
+  add_named(to = &draft, name = "_Script=Greek")
+  add_named(to = &draft, name = "b-lk= Basic_Latin")
+  add_named(to = &draft, name = "Block =basic-latin")
+  not add_named(to = &draft, name = "Basic_Latin")
 }
 
 // `gc=` takes the values of `General_Category` and no property beside them.
