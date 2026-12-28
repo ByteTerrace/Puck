@@ -96,6 +96,21 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    second (`rivals/popstates.py`). 1MiB takes 0.58 ns, 16KiB 0.66 (`rivals/list_pop-4d1d70047d.txt`).
    The suite, 94, 104 and C# in turn: `rivals/puck94-*`, `puck104-*`, `csharp104-*`, `runs-104.json`, read by `rivals/suite3.py`. 102 and
    104 make the same program, and 107 differs from it in `run_pop` alone (`rivals/fdiff.py`).
+   Landings 108 to 113, 2026-12-28. `list_pop` from 110 on: 5 instructions a turn, 0.42 ns at 16KiB and 1MiB, one speed. `find`
+   from 112 on: 0.079, 0.095 and 0.115 ns a byte, 1.2 to 1.5 times C#. A block of 32 bytes takes 3.4 to 5.2 cycles
+   (`rivals/blocks.py`), 16.8 to 17.3 at 111, where the next address waited for the mask by a `cmove`. More than half of the row is
+   now the way from one hit to the next. big_to_text of 256 bits 0.59 of 108. The suite of 113 is that of 112 byte for byte:
+   `rivals/puck112-*`, `csharp112-*`, `runs-112.json`; `rivals/table.py` puts such runs into the table on `rivals-deck`.
+   112 against 108, eight worlds flat out, `worlds/cores-f645bae683.txt`: even, states agree. pinball loses 1% on one core by a loop
+   of 14 bytes that clears 40 KB of the frame and crosses a line since then (`worlds/hotworld.py`).
+   The compiler makes itself in 125 s on one core by 109 and by 110 (`worlds/make.py`, sources of 110, empty cache).
+   The place of loops: `rivals/places.py` moves one function to each offset of a line of 64 bytes within a program,
+   `rivals/places-112.txt` and `places-pop110.json`. The 14 bytes of `run_pop` take 0.42 ns at offsets 0 to 50 and 0.60 at 51 to 63,
+   where they cross. The 50 bytes of `Sorts.near` are 5% quicker at some places where they cross; why is not known. At ten offsets
+   the end of that loop is guessed wrongly each time, 4 to 20% of the row. `list_append` of 16KiB has the same code from 107 to 113 and takes 1.82 ns up
+   to 110 and 2.22 from 111. So compare the bytes and the place of a hot loop before a row is called slower.
+   NEXT: the landing that pads loops which would cross a line, the whole suite and the worlds against 114. The lead names it.
+   A session of the relay may not get a message: it answers each with one line, and what has none after 20 minutes goes again.
    Landing 100 (28d90734), 2026-12-28, `worlds/cores-9fd2a7c8c4.txt`: cells is back at 1.01 of 93, `Cells.evolve` at 6.9 to 7.9 us a
    tick. ambertide on one core is 1.5% slower than by 99. The worlds that split are even with 99 on all cores (`-split.txt`).
    `ranges` 1024 against 100, eight worlds on the clock and flat out by `worlds/clocked.py`: `worlds/clocked-ranges-1024.txt`. cells takes
