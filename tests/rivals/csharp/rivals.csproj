@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The C# side of the comparison with Puck and C++. The rules and the commands are in ../README.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- The .NET of the SDK that builds: net10.0 with SDK 10, net11.0 with SDK 11. So no other one has to be fetched. -->
+    <TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Native AOT takes the instructions of the processor that publishes, as the JIT takes those of the one that runs. -->
+    <IlcInstructionSet>native</IlcInstructionSet>
+  </PropertyGroup>
+
+</Project>
