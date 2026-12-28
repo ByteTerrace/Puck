@@ -41,7 +41,10 @@ positional fn kept(x: u32) -> bool {
     s = wrap(s * 3 + row[i])
     row[i] = s
   }
-  return row[0] == x and row[1] == wrap(u64(x) * 4) and row[19] == s and s == wrap(u64(x) * 1743392200)
+  // In `u32`, as the loop counts: a product in `u64` would not wrap where the sum does.
+  let second: u32 = wrap(x * 4)
+  let last: u32 = wrap(x * 1743392200)
+  return row[0] == x and row[1] == second and row[19] == s and s == last
 }
 
 property(x: u32) { kept(x) }
