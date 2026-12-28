@@ -1,3 +1,114 @@
+/// Regular expressions in the style of RE#, with intersection, complement and lookarounds, that read a text in time in
+/// step with its length and never go back.
+///
+///     let p = stack(Patterns.Pattern())
+///     if not p.read(spelling = "\\d+(?=px)", from = &arena.source) { log(p.message(stack([u8; 128]))) }
+///     let room = stack([u64; 256])
+///     match p.first(text = "12em 34px", from = 0, room = room) {
+///       found(m) { ... }      // m.at is 5 and m.end is 7
+///       absent { ... }
+///       failed { ... }        // p.fault says why
+///     }
+///
+/// ## What a pattern is
+///
+/// A pattern describes a language, a set of texts. A text is bytes in UTF-8, and a letter of it is one Unicode scalar
+/// value. A byte that begins no well-formed sequence is a letter of its own, which no set of characters holds: only `_`
+/// takes it, and what a complement leaves over. Places in results count bytes.
+///
+/// | written | matches |
+/// |---|---|
+/// | `a` | the letter itself; `\` in front of a character that is no letter or digit of ASCII takes it as itself |
+/// | `.` | any character but the end of a line, `\n`; also that one behind `(?s)` |
+/// | `_` | any letter at all |
+/// | `[abc]` `[a-z]` `[^a]` `[a-z-[aeiou]]` | a character of a class, not of it, or of one class without another |
+/// | `\d` `\D` | a decimal digit of all of Unicode 15.0, or a character that is none |
+/// | `\s` `\S` | a character with the property `White_Space`, or one without |
+/// | `\w` `\W` | a letter or digit of ASCII or `_`, or none; only with [PatternSyntax.Allows.ascii_words] |
+/// | `\n` `\r` `\t` `\f` `\v` `\a` `\e` `\xHH` `\uHHHH` | the character of that code |
+/// | `ab` | `a` and then `b` |
+/// | `a\|b` | `a` or `b` |
+/// | `a&b` | what both match; it binds tighter than `\|` and looser than a sequence |
+/// | `~(a)` | every text that `a` does not match |
+/// | `(a)` `(?:a)` `(?<name>a)` | a group; there are no captures |
+/// | `a*` `a+` `a?` | `a` any number of times, once or more, at most once |
+/// | `a{3}` `a{2,}` `a{2,5}` | `a` so many times; a `{` that begins none of these is the letter |
+/// | `(?i)` `(?-i)` `(?i:a)` | case does not count, for a pattern whose letters are all ASCII |
+/// | `^` `$` | the start and the end of a line |
+/// | `\A` `\z` `\Z` | the start and the end of the text, and the end of it but for a last `\n` |
+/// | `\b` `\B` | an edge of a word, or none; only with [PatternSyntax.Allows.ascii_words] |
+/// | `(?=a)` `(?!a)` | `a` follows, or does not |
+/// | `(?<=a)` `(?<!a)` | `a` stands in front, or does not |
+///
+/// Refused with a message, since RE# has them not or this library has not what they need: backreferences, lazy and
+/// possessive repetitions, atomic, conditional and balancing groups, `\G`, `\p{...}`, `(?x)` and `(?-m)`.
+///
+/// Anchors and lookarounds that look at one letter, such as `^`, `$`, `\b`, `\z` or `(?!x)`, can stand anywhere outside of
+/// a complement and of a repeated part. A lookaround of more letters stands at an end of the pattern, or of an
+/// alternative of it, or of a side of `&`, as in RE#. Lookarounds do not stand in each other. Alternatives may have
+/// lookarounds of their own, up to [most_branches] ways in all, which RE# refuses.
+///
+/// ## What a match means
+///
+/// A match is the one that begins first, and of those that begin there the longest. So `a|ab` finds `ab` in `xab`. All
+/// matches of a text stand one behind the other and do not lie over each other; an empty one can stand where the one
+/// before it ends. [accepts] asks instead whether the whole text is in the language. Which alternative is written first
+/// never counts.
+///
+/// ## Intersection and complement
+///
+/// `_*cat_*&_*dog_*` matches a text that holds both `cat` and `dog`, in any order and also over each other. A
+/// backtracking engine needs each order written out. `~(_*\d\d_*)` matches a text without two digits in a row, and
+/// `\w+&~(_*ing)` a word that does not end in `ing`. Write `_*` within a complement: `~(.*x.*)` says nothing about what
+/// lies beyond the end of a line.
+///
+/// ## How it is made
+///
+/// The sets of characters that a pattern names cut the characters into a few classes, its letters. The pattern becomes a
+/// term, and reading a letter takes a term to its derivative, what may still follow (PatternTerms). Each term that is
+/// reached is a state, and the states and the steps between them are a machine. Anchors and lookarounds become languages
+/// that the text in front of a match, and the text behind it, have to be in.
+///
+/// The first match, and all of them, are found in two passes, as RE# does it. One pass reads the text from its end with
+/// the reversed pattern and marks each place where a match begins. Then from the first mark a run forward finds the
+/// longest match, and the next one is asked for at the first mark behind it. Where each match begins with a certain
+/// literal, [Texts.find] looks for that first, and a pattern that is one literal is nothing but that search.
+///
+/// The terms, the derivatives and the machine (PatternTerms) read letters that are small numbers and know nothing of
+/// text. So a front for sequences of other values, such as whole numbers, cards or the cells of a board, can stand on
+/// the same core.
+///
+/// ## Memory, limits and cost
+///
+/// [read] takes all room that a pattern will ever need from the source that it is given, its tables and what it works
+/// with while it reads. Nothing grows afterwards and matching takes no memory. A search needs a little room for its
+/// marks, two bits for each byte and branch, which the caller gives ([room_for]).
+///
+/// Matching takes one step of a table for each letter and pass. It takes time in step with the length of the text,
+/// whatever the pattern is: where the run behind one match reads on for a longer one in vain, the search notes that and
+/// no later run reads it again.
+///
+/// - A pattern has at most [PatternSyntax.most_spelling] bytes, [PatternSyntax.most_nesting] groups open at once, counts
+///   of at most [PatternSyntax.most_repeat], [PatternLetters.most_letters] letters, [PatternLetters.most_sets] sets and
+///   [most_branches] branches.
+/// - Its machine has at most [Pattern.state_limit] states, 1,024 unless it says another number. A call that needs one
+///   more fails and says so, and never answers wrongly. `a{1000}` needs 1,000 states, and some patterns need a number
+///   that doubles with each letter of theirs, such as `_*a_{20}`.
+///
+/// ## Whole ahead, or as it goes
+///
+/// Left alone, a pattern makes each state when a text first asks for it, as RE# does. That is quick to read, and makes
+/// only what is used. But whether the limit is reached then depends on the texts that came before.
+///
+/// [make_whole] makes all states at once, or says that the limit does not allow them. From then on matching cannot fail
+/// for want of states and each call costs the same on every machine, whatever came before. Do that where the same answer
+/// has to come out everywhere, as in a simulation. A tick cannot hold a [Pattern], whose tables are views, but it can
+/// read the numbers that [write_table] made of a whole one ([table_accepts], [table_longest]).
+///
+/// The design follows Varatalu, Veanes and Ernits, "RE#: High Performance Derivative-Based Regex Matching with
+/// Intersection, Complement, and Lookarounds" (POPL 2025), on Brzozowski, "Derivatives of regular expressions" (JACM
+/// 1964), and Owens, Reppy and Turon, "Regular-expression derivatives re-examined" (JFP 2009). Anchors and lookarounds
+/// are carried out otherwise than in RE#: as conditions on the text on either side, not as parts of the machine.
 module Patterns
 import Arenas
 import Lists

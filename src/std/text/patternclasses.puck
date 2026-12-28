@@ -3,7 +3,7 @@
 /// The digits are those of the general category `Nd` of Unicode 15.0, and the blanks are the characters with the
 /// property `White_Space` there, which is what RE# takes for `\d` and `\s` below U+10000. The words are those of ASCII
 /// alone. The table of the words of all of Unicode is not here, so a pattern has to ask for these (see
-/// [Patterns.Allows]).
+/// [PatternSyntax.Allows]).
 module PatternClasses
 import PatternLetters
 

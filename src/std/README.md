@@ -48,6 +48,11 @@ Which of two neighbours to take:
   known to fit needs an `else`. [Bytes](memory/bytes.puck) takes pointers without lengths in `raw` code, and nothing checks them.
 - `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
   [Supplies](collections/supplies.puck) for a copy in new memory.
+- [Patterns](text/patterns.puck) for what one literal or a cursor cannot find: regular expressions in the style of RE#,
+  with `&` for what two patterns both match, `~(...)` for what one does not, `_` for any letter and lookarounds. A match
+  is the leftmost and longest one, and no pattern takes more than time in step with the text. `read` takes all memory
+  from the source of the caller, matching takes none, and `make_whole` makes all states ahead, for where each machine has
+  to give the same answer. The terms and the machine under it read letters that are small numbers, apart from text.
 - [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, one
   part by its number, the line and the column of a byte, a search for a text or a whole word, and numbers from digits and
   to them. Of the numbers with a point, `decimal_steps` is for who counts in steps such as hundredths, and rounds nothing.
