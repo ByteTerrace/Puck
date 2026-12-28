@@ -20,6 +20,7 @@ import Bounds
 import Core
 import Counting
 import Edges
+import Edited
 import Proven
 import Invoking
 import Lists
@@ -799,12 +800,18 @@ positional fn loops(
   turns(&w, at, own, region, begins.used(), test)
   Weaving.enters(&w, row, true, kept)
   w.threads = threads
+  let unentered = w.l.c.steps.count
   let _ = Weaving.binds_all(&w, region.params, begins.used())
   let to = stack(Lists.List(u32))
   let off = Surveying.off_of(&w, test)
   for nth in 0..own.count { Weaving.hands(&w, w.l.body.read(off, nth), sat(own.value + nth), &to) }
   for v in Weaving.brought_by(&w, at) { Weaving.hands(&w, v, v, &to) }
   go(&w, Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it, to.used())
+  // On this way the loop was not entered, so what it carries is what it began with, of which the steps can have more
+  // proved than the proof knows at a loop. After `var c = (a & 7) + 1` no number gets past `while c != 0` unentered,
+  // yet the proof says `c == 0` there and the steps say `1..=8`. Such a claim stands on a way that is never taken, here
+  // or in an arm further on, and is settled ([Edited.settle_claim]).
+  for step in unentered..max(unentered, w.l.c.steps.count) { w.l.c.settle_claim(step) }
   w.l.region = around
   w.l.ends(kept)
   w.threads = threads
