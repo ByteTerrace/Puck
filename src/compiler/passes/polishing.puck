@@ -527,8 +527,13 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
     // What a buffer of a function that went in opened is found by the second round.
     // And one more behind a round in which a loop came to hand a place on ([Rewriting.Walker.hands]).
     let rounds = 2 + min(d.order.again, 6)
+    // Each round reads what the one before made, so a copy that [Hand.kept] got from an earlier round is dead behind
+    // a later one. They are counted, so that only the last one stays there.
+    let from = h.kept.mark()
+    var copied: u32 = 0
     for round in 0..rounds + 1 {
       let had = length(body.steps)
+      let held = h.kept.in_use()
       // Behind the first round comes another one if a call went in.
       let did = goes(&d, &h, f, &body, round > 0 or d.order.again != 0)
       h.work.reset(to = 0)
@@ -541,19 +546,42 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
           let made = stack(body)
           copies(&kept, made, &body)
           if kept.short { h.is_short = true }
+          if h.kept.in_use() != held { copied = sat(copied + 1) }
         }
         break
       }
+      if h.kept.in_use() != held { copied = sat(copied + 1) }
       Pools.note(&d.is_new, at, true)
       if did == .done and round == 0 and d.order.again == 0 { break }
       if round == 1 and length(body.steps) != had { h.told.changed = sat(h.told.changed + 1) }
       if round + 1 >= rounds and did != .handed { break }
     }
+    if copied > 1 and not h.is_short { keeps_last(&h, from, &body) }
   } else {
     // What it holds is said in its own steps, and would be said nowhere in a caller.
     of.stays = true
   }
   counts(&h, f, &body, d.callees, &of)
+}
+
+// Has [Hand.kept] hold behind [from] nothing but the code [body], which lies there behind copies that are dead. It goes
+// by way of [Hand.half], which nothing reads any more. Without memory for that the copies stay.
+positional fn keeps_last(h: &Hand, from: u64, body: &Pir.Body) {
+  h.half.reset(to = 0)
+  let aside = stack(Supplies.Supply)
+  aside.open(&h.half.source)
+  let held = stack(body)
+  copies(&aside, held, &body)
+  if aside.short {
+    body = held
+    return
+  }
+  h.kept.reset(to = from)
+  let kept = stack(Supplies.Supply)
+  kept.open(&h.kept.source)
+  let moved = stack(body)
+  copies(&kept, moved, &body)
+  if kept.short { h.is_short = true }
 }
 
 // What one walk of a function came to.
