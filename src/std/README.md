@@ -169,7 +169,8 @@ Which of two neighbours to take:
   last 256 entries, and finds one by its step, a counter of the caller's such as the tick.
 - For what should be the same twice, a [state diff](collections/statediffs.puck): `StateDiffs.StateDiff(64, 256)` lays
   the second time of a step over the first. What does not cancel names the step, the word and the bit, as after a
-  rewind or a correction.
+  rewind or a correction. Rows that will not come a second time go by `discard`, or `discard_from` for all from a step
+  on.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.

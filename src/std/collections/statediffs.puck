@@ -33,11 +33,20 @@ export struct Mismatch {
   now: u64 = 0
 }
 
-/// The most words of a row and the most rows of a [StateDiff].
+// A state diff lies in the state of a world, all of which the node hashes and copies after each tick. The most of both
+// limits together is 32 MiB of rows.
+
+/// The most words of a row of a [StateDiff], 8 KiB. A state with more words than that takes several diffs, each over a
+/// part of its own. The checker refuses a larger number.
 export const most_words = 1024
+/// The most rows of a [StateDiff], which is more than a minute of steps at 60 a second. To look further back, number
+/// only every few ticks as a step. The checker refuses a larger number.
 export const most_rows = 4096
 
 /// `H` rows of `W` words. Use the operations here to change it.
+///
+/// Where the counter of the steps comes round to 0, an `H` that is not a power of 2 lets some rows go before `H` steps
+/// have passed, and [verify] says `none` for them.
 export struct StateDiff {
   /// What is left of each step, at the row `step % H`. All zeros are a row that cancelled, or that never was.
   rows: [[u64; W]; H] = 0
@@ -67,9 +76,11 @@ export fn record(
 }
 
 // A world records 64 words a step.
-workload(step: u32) {
+workload(step: u32, seed: u64) {
   let l = stack(StateDiff(64, 16))
-  l.record(step = step, words = stack([u64; 64]))
+  let words = stack([u64; 64])
+  for k in 0..64 { words[k] = hash(seed, k) }
+  l.record(step = step, words = words)
 }
 
 /// Lays [words] over the row of [step]. Returns whether all of it cancelled, or `none` if that row is not there: it was
@@ -83,44 +94,145 @@ export fn verify(
   if not to.recorded[at] or to.steps[at] != step { return none }
   to.recorded[at] = false
   sat(to.checks += 1)
-  var first: u32? = none
+  // Nearly every row cancels. The loop over all words asks nothing of any of them, so it runs in lanes, and which word
+  // was left is looked for only where one was.
+  var differs: u64 = 0
   for k in 0..W {
-    let was = to.rows[at][k]
-    let left = was ^ words[k]
+    let left = to.rows[at][k] ^ words[k]
     to.rows[at][k] = left
-    if left == 0 or first != none { continue }
-    first = u32(k)
-    if to.mismatch == none {
-      to.mismatch = Mismatch(step = step, place = u32(k), bit = min(tzcnt(left), 63), was = was, now = words[k])
+    differs = differs | left
+  }
+  if differs == 0 { return true }
+  sat(to.mismatches += 1)
+  if to.mismatch == none {
+    for k in 0..W {
+      let left = to.rows[at][k]
+      if left == 0 { continue }
+      let now = words[k]
+      to.mismatch = Mismatch(step = step, place = u32(k), bit = min(tzcnt(left), 63), was = left ^ now, now = now)
+      break
     }
   }
-  if first == none { return true }
-  sat(to.mismatches += 1)
   return false
+}
+
+// The counts stay at their most, also at the last step there is.
+example {
+  let l = stack(StateDiff(1, 1))
+  let words = stack([u64; 1])
+  l.checks = greatest(u32)
+  l.mismatches = greatest(u32)
+  l.record(step = greatest(u32), words = words)
+  words[0] = 1
+  l.verify(step = greatest(u32), words = words) == false
+  l.checks == greatest(u32) and l.mismatches == greatest(u32)
+  l.mismatch == Mismatch(step = greatest(u32), place = 0, bit = 0, was = 0, now = 1)
+}
+
+// A world checks 64 words a step, and all of them cancel.
+workload clean(step: u32, seed: u64) {
+  let l = stack(StateDiff(64, 16))
+  let words = stack([u64; 64])
+  for k in 0..64 { words[k] = hash(seed, k) }
+  l.record(step = step, words = words)
+  l.verify(step = step, words = words)
+}
+
+// The last word differs, so all of them are looked through.
+workload mismatched(step: u32, seed: u64) {
+  let l = stack(StateDiff(64, 16))
+  let words = stack([u64; 64])
+  for k in 0..64 { words[k] = hash(seed, k) }
+  l.record(step = step, words = words)
+  words[63] = words[63] ^ 1
+  l.verify(step = step, words = words)
+}
+
+// Leaves a row as if it had never been used.
+fn blank(to: &StateDiff(W, H), at: u32 in 0..H) where W in 1..=most_words, H in 1..=most_rows {
+  to.recorded[at] = false
+  to.steps[at] = 0
+  for k in 0..W { to.rows[at][k] = 0 }
+}
+
+/// Takes the row of [step] out without a check of it, if it waits for its second time.
+export fn discard(to: &StateDiff(W, H), step: u32) where W in 1..=most_words, H in 1..=most_rows {
+  let at = step % H
+  if not to.recorded[at] or to.steps[at] != step { return }
+  to.blank(at)
 }
 
 workload(step: u32) {
   let l = stack(StateDiff(64, 16))
   l.recorded[step % 16] = true
   l.steps[step % 16] = step
-  l.verify(step = step, words = stack([u64; 64]))
+  l.discard(step = step)
 }
 
-/// Takes the row of [step] out without a check of it, as where time goes back several steps at once.
-export fn discard(to: &StateDiff(W, H), step: u32) where W in 1..=most_words, H in 1..=most_rows {
-  let at = step % H
-  if not to.recorded[at] or to.steps[at] != step { return }
-  to.recorded[at] = false
-  for k in 0..W { to.rows[at][k] = 0 }
+/// Takes out without a check all rows of [step] and of later steps that wait for their second time, as where time goes
+/// back several steps at once. Returns how many. A row that had its second time stays with what it left.
+///
+/// Steps are compared as numbers: one that was counted behind the largest `u32` is before all others, and its row
+/// stays.
+export fn discard_from(
+  to: &StateDiff(W, H),
+  step: u32,
+) -> u32 in 0..=H extra where W in 1..=most_words, H in 1..=most_rows {
+  var many: u32 = 0
+  for i in 0..H {
+    if not to.recorded[i] or to.steps[i] < step { continue }
+    to.blank(i)
+    many += 1
+  }
+  return many
+}
+
+// What waits from the step on goes. What is older waits on, and what had its second time keeps what it left.
+example {
+  let l = stack(StateDiff(1, 4))
+  let words = stack([u64; 1])
+  words[0] = 5
+  for t in 3u32..7 { l.record(step = t, words = words) }
+  words[0] = 4
+  l.verify(step = 5, words = words) == false
+  l.discard_from(step = 5) == 1
+  l.rows[1][0] == 1 and l.steps[1] == 5
+  l.rows[2][0] == 0 and l.steps[2] == 0 and not l.recorded[2]
+  words[0] = 5
+  l.verify(step = 6, words = words) == none
+  l.verify(step = 3, words = words) == true
+  l.discard_from(step = 0) == 1
+  l.discard_from(step = 0) == 0
+  l.checks == 2 and l.mismatches == 1
+}
+
+// Where the counter has come round, the steps behind the turn are the small numbers.
+example {
+  let l = stack(StateDiff(1, 4))
+  let words = stack([u64; 1])
+  let top: u32 = greatest(u32)
+  l.record(step = top - 1, words = words)
+  l.record(step = top, words = words)
+  l.record(step = 0, words = words)
+  l.record(step = 1, words = words)
+  l.discard_from(step = top) == 1
+  l.verify(step = top, words = words) == none
+  l.verify(step = top - 1, words = words) == true
+  l.verify(step = 0, words = words) == true
+  l.verify(step = 1, words = words) == true
+}
+
+// A world goes eight steps back.
+workload(step: u32 in 0..=8) {
+  let l = stack(StateDiff(64, 16))
+  let words = stack([u64; 64])
+  for t in 0u32..16 { l.record(step = t, words = words) }
+  l.discard_from(step = 8 + step)
 }
 
 /// Empties all rows and the counts, and forgets the mismatch.
 export fn clear(to: &StateDiff(W, H)) where W in 1..=most_words, H in 1..=most_rows {
-  for i in 0..H {
-    to.recorded[i] = false
-    to.steps[i] = 0
-    for k in 0..W { to.rows[i][k] = 0 }
-  }
+  for i in 0..H { to.blank(i) }
   to.checks = 0
   to.mismatches = 0
   to.mismatch = none
@@ -228,4 +340,10 @@ example {
   l.mismatch == Mismatch(step = 3, place = 1, bit = 3, was = 0, now = 8)
   l.clear()
   l.mismatch == none and l.rows[3][1] == 0
+}
+
+workload(step: u32) {
+  let l = stack(StateDiff(64, 16))
+  l.record(step = step, words = stack([u64; 64]))
+  l.clear()
 }
