@@ -5,6 +5,6 @@ fn stuck(n: u32 in 0..=9) -> u32 bound n + 1 {  // says E004 "may leave the boun
   return stuck(n = n)
 }
 
-fn round(n: u32) -> u32 {  // says E004 "Add `bound`"
-  return round(n = n)
+fn spinning(n: u32) -> u32 {  // says E004 "Add `bound`"
+  return spinning(n = n)
 }
