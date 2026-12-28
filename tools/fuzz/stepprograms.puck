@@ -1252,15 +1252,11 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
   put_stored(&p, "\n  ")
   p.room.push_all(&to, "\n  return ")
   put_formula(&p, whole)
-  p.room.push_all(&to, "\n}\nfn far")
+  p.room.push_all(&to, "\n}\ndiscrete fn far")
   put_params(&p, false)
-  p.room.push_all(&to, ", deep: u32 in 0..2) -> ")
+  p.room.push_all(&to, ") -> ")
   put_result(&p)
-  p.room.push_all(
-    &to,
-    " bound deep + 1 {\n  return if deep > 0 then far(a = a, b = b, c = c, u = u, w = w, n = n, deep = deep - 1)",
-  )
-  p.room.push_all(&to, " else one(a = a, b = b, c = c, u = u, w = w, n = n)\n}\n")
+  p.room.push_all(&to, " {\n  return one(a = a, b = b, c = c, u = u, w = w, n = n)\n}\n")
   if p.lanes == 1 {
     p.room.push_all(&to, "// How many elements are not what they have to be.\nfn row")
     put_params(&p, true)
@@ -1353,7 +1349,7 @@ positional fn draw_call(p: &Program, whole: u32, call: u32 in 0..calls) {
     }
     if p.lanes > 1 { p.room.push_all(&to, ")") }
   }
-  p.room.push_all(&to, if p.is_far then ", deep = 1) == " else ") == ")
+  p.room.push_all(&to, ") == ")
   if p.lanes > 1 { p.room.push_all(&to, "(") }
   for lane in 0..p.lanes {
     if lane != 0 { p.room.push_all(&to, ", ") }

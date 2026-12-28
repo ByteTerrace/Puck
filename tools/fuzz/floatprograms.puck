@@ -346,8 +346,8 @@ positional fn draw_argument(p: &Program) -> u32 {
 positional fn put_function(p: &Program, nth: u32) {
   let to = &p.sheet
   p.width = 2 + p.drawn.below(3)
-  // One that calls itself does not go into its caller, whose numbers are known there.
-  let is_deep = p.drawn.is_so(50)
+  // A `discrete` one does not go into its caller, whose numbers are known there.
+  let is_apart = p.drawn.is_so(50)
   for k in 0..3 { p.numbers[k] = draw_argument(&p) }
   for k in 0..2 { for lane in 0..p.width { p.vectors[k].of[lane] = draw_argument(&p) } }
   for k in 0..2 {
@@ -359,23 +359,14 @@ positional fn put_function(p: &Program, nth: u32) {
   p.truth_count = 2
   p.steps = 0
   for k in 0..calls { p.answers[k] = 1 }
-  p.room.push_all(&to, "fn run")
+  p.room.push_all(&to, if is_apart then "discrete fn run" else "fn run")
   p.room.push_number(&to, nth)
   p.room.push_all(&to, "(a: float32, b: float32, c: float32, v0: ")
   put_type(&p)
   p.room.push_all(&to, ", v1: ")
   put_type(&p)
   p.room.push_all(&to, ", t0: bool, t1: bool, i0: i32, i1: i32")
-  if is_deep {
-    p.room.push_all(&to, ", deep: u32 in 0..2) -> u32 bound deep + 1 {\n  if deep > 0 {\n    return run")
-    p.room.push_number(&to, nth)
-    p.room.push_all(
-      &to,
-      "(a = a, b = b, c = c, v0 = v0, v1 = v1, t0 = t0, t1 = t1, i0 = i0, i1 = i1, deep = deep - 1)\n  }\n",
-    )
-  } else {
-    p.room.push_all(&to, ") -> u32 {\n")
-  }
+  p.room.push_all(&to, ") -> u32 {\n")
   p.room.push_all(&to, "  var h: u32 = 1\n")
   let count = 1 + p.drawn.below(7)
   for _ in 0..count {
@@ -416,7 +407,6 @@ positional fn put_function(p: &Program, nth: u32) {
       put_whole(&p, in_call(p.wholes[one], k))
       if one == 0 { p.room.push_all(&to, ", ") }
     }
-    if is_deep { p.room.push_all(&to, ", deep = 1") }
     p.room.push_all(&to, ") == ")
     p.room.push_number(&to, p.answers[k])
     p.room.push_all(&to, " }\n")
