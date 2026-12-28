@@ -2279,9 +2279,9 @@ example {
   // movz w1, #9; str w1, [x0, #4]
   tried([0x52800121, 0xB9000401], at, &data, 9, &c) == wrap(u32(at & 0xFFFFFFFF))
   data[0] == ((9 << 32) | 42)
-  // ldr w0, [x0, #16] lies behind the 16 bytes.
-  tried([0xB9401000], at, &data, 9, &c) == 0 and c.cause == memory
-  c.address == wrap(at + 16) and c.touched == 4 and not c.writes
+  // `ldr w0, [x0]` at an address that the call was not given. One right behind `data` may be its own stack.
+  tried([0xB9400000], 8, &data, 9, &c) == 0 and c.cause == memory
+  c.address == 8 and c.touched == 4 and not c.writes
   // `adr x0, .; str w0, [x0]: the code is read and never written.`
   tried([0x10000000, 0xB9000000], 0, &data, 9, &c) == 0 and c.cause == memory and c.writes
   // `movz x0, #1; movz x1, #2; stp x0, x1, [sp, #-16]!; ldp x1, x0, [sp], #16`
@@ -2312,5 +2312,5 @@ example {
   tried([0x9E630000, 0x1E61C000, 0x9E600000], 3, &unused, 9, &c) == 2
   // mrs x0, cntvct_el0 counts the instructions, and mrs x0, tpidr_el0 is not read.
   tried([0xD53BE040], 7, &unused, 9, &c) == 1
-  tried([0xD53BD040], 7, &unused, 9, &c) == 7 and c.cause == instruction
+  tried([0xD53BD040], 7, &unused, 9, &c) == 0 and c.cause == instruction
 }

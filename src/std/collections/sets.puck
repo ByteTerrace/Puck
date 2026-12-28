@@ -311,12 +311,12 @@ property(one: u32, two: u32, kind: u32 in 0..5, start: u32 in 0..tried_keys, see
   let every: u32 = (1 << tried_keys) - 1
   let in_a = one & every
   let in_b = every & match kind {
-    0 { two }
-    1 { in_a & two }
-    2 { in_a | two }
-    3 { in_a }
-    else { ~in_a & two }
-  }
+        0 { two }
+        1 { in_a & two }
+        2 { in_a | two }
+        3 { in_a }
+        else { ~in_a & two }
+      }
   let a = stack(Set(u32))
   a.keys = Lists.List(memory = stack([u32; tried_keys]))
   a.index.slots = stack([u64; key_slots])

@@ -358,8 +358,8 @@ module m
 table @kinds u8 [0, 1, 2, 1, 3, 0, 2, 3]
 
 fn @main(%k: u32, %x: u32) -> (u32) effect pure {
-  %p = prove %k, 0, 7
-  %i = lookup u8, @kinds, %p
+  %j = prove %k, 0, 7
+  %i = lookup u8, @kinds, %j
   %c0 = const u8 0
   %c1 = const u8 1
   %c2 = const u8 2
