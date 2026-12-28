@@ -1018,7 +1018,8 @@ export positional fn step(s: &Store, state: u32, letter: u32) -> u32? {
 
 // The term of the one letter [letter], below 64, for a trial.
 positional fn only(s: &Store, letter: u32) -> u32 {
-  let mask: [u64; words] = [1u64 << (letter % 64), 0, 0, 0]
+  let mask = stack([u64; words])
+  mask[0] = 1u64 << (letter % 64)
   mask_of(&s, mask, 0)
   return letters_of(&s)
 }

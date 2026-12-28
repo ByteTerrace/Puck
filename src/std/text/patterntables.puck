@@ -746,14 +746,13 @@ example {
   accepts(table = table, text = "aa") == true
   // A step that leads to no state, a letter of ASCII and of a run that there are not, runs out of order, a first run
   // that does not begin at 0 and a column that leads to no state.
-  let spoiled: [u64] = [
-    sat(l.next_at + 3),
-    sat(table_ascii + u64('a')),
-    sat(l.starts_at + 4),
-    sat(l.starts_at + 1),
-    l.starts_at,
-    l.columns_at,
-  ]
+  let spoiled = stack([u64; 6])
+  spoiled[0] = sat(l.next_at + 3)
+  spoiled[1] = table_ascii + 'a'
+  spoiled[2] = sat(l.starts_at + 4)
+  spoiled[3] = sat(l.starts_at + 1)
+  spoiled[4] = l.starts_at
+  spoiled[5] = l.columns_at
   for at in spoiled {
     write(into = table, of = machine) != none
     put_cell(table, at, 200)
