@@ -1,6 +1,7 @@
 /// What the right side of `=>` can take the place of. Each `property` is tried in the interpreter, which takes the code
 /// as it is written, and as machine code, in which the right sides stand. A line with `=>` holds for every input: the
 /// compiler has a proof of it, or there are at most 65536 inputs and it tried them all.
+// puckc check --passes
 module IdentitiesUsed
 
 struct Pair { a: u32 b: u64 }

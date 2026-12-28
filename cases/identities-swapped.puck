@@ -1,0 +1,62 @@
+/// Where the right side of `=>` takes the place of a call and where the call stays. Each function gives the same number
+/// either way, which the examples say.
+// puckc check --passes
+module IdentitiesSwapped
+
+// The condition is known since the code asked it in front, and is not known where nothing asked.
+fn rounded(x: u8, to: u8 in 1..) -> u8 { return x - x % to }
+identity(x: u8, to: u8 in 1..) { rounded(x = x, to = to) => x when x % to == 0 }
+
+fn whole_only(x: u8, to: u8 in 1..) -> u8 {
+  if x % to != 0 { return 0 }
+  return rounded(x = x, to = to)
+}
+fn any_number(x: u8, to: u8 in 1..) -> u8 { return rounded(x = x, to = to) }
+example {
+  whole_only(x = 12, to = 4) == 12 and whole_only(x = 13, to = 4) == 0
+  any_number(x = 13, to = 4) == 12 and any_number(x = 255, to = 16) == 240
+}
+
+// The line is one for the number 1 alone.
+fn times(x: u8, n: u8) -> u8 {
+  var made: u8 = 0
+  for k in 0..n { made = wrap(made + x) }
+  return made
+}
+identity(x: u8) { times(x = x, n = 1) => x }
+
+fn once(x: u8) -> u8 { return times(x = x, n = 1) }
+fn twice(x: u8) -> u8 { return times(x = x, n = 2) }
+example { once(x = 7) == 7 and twice(x = 7) == 14 and twice(x = 200) == 144 }
+
+// What the left side is handed works with memory, which stays whether the right side reads it or not.
+struct Tally { n: u32 = 0 }
+fn counted(t: &Tally) -> u8 {
+  t.n = wrap(t.n + 1)
+  return 7
+}
+fn kept(x: u8) -> u8 { return x }
+identity(x: u8) { kept(x = kept(x = x)) => kept(x = x) }
+fn nothing_of(x: u8) -> u8 { return x - x }
+identity(x: u8) { nothing_of(x = x) => 0 }
+
+fn counts_dropped() -> u32 {
+  let t = stack(Tally())
+  let zero = nothing_of(x = counted(t = t))
+  return wrap(t.n * 10 + u32(zero))
+}
+fn counts_read() -> u32 {
+  let t = stack(Tally())
+  let both = kept(x = kept(x = counted(t = t)))
+  return wrap(t.n * 10 + u32(both))
+}
+example { counts_dropped() == 10 and counts_read() == 17 }
+
+// What the inner call gives is read elsewhere, so that call stays, and only the outer one goes.
+fn flipped(x: u8) -> u8 { return ~x }
+identity(x: u8) { flipped(x = flipped(x = x)) => x }
+fn read_elsewhere(x: u8) -> u8 {
+  let one = flipped(x = x)
+  return flipped(x = one) ^ one
+}
+example { read_elsewhere(x = 0) == 255 and read_elsewhere(x = 0x0F) == 255 }

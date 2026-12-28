@@ -68,6 +68,12 @@ The price model runs linked machine code on a model of the pipelines of a proces
 makes each side of a line with `=>` a function, passes and links it and has both priced
 ([reference](../../spec/lang.md#what-the-arrow-changes)).
 
+## Lines with `=>`
+
+[`upholding.puck`](whole/upholding.puck) decides which lines hold and marks their functions.
+[`swaps.puck`](passes/swaps.puck) takes their right sides in front of the passes, where they pay.
+What came of that shows in the steps and the code that `puckc ask` shows ([what a program uses](../puckc/README.md#what-a-program-uses)).
+
 ## Tests
 
 Tests stand beside the code. "It makes itself" means that `puckc` made by itself makes the same bytes again, with the

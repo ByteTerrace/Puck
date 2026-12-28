@@ -1916,8 +1916,8 @@ The compiler uses a line before it puts functions into each other, and only wher
   that can end the program, such as a loop with a `bound` that it could reach.
 - What stands behind `when`, and what the types of the parameters say, is known at that
   place: by its numbers, by the ranges of its values, or since an `if`
-  around it asked the same. A range that a function on the left side asks for
-  anyway needs no proof.
+  around it, or one in front of it that returns, asked the same. A range that a function on the left side asks for
+  anyway needs no proof. A line with a parameter whose range is said by another parameter is not used.
 - More calls go than come, or as many where the line has as many on both sides. What the
   left side worked out may be read elsewhere, and then stays.
 - The right side calls no function that leads back to the one that is changed.
@@ -1930,7 +1930,10 @@ The compiler uses a line before it puts functions into each other, and only wher
   says what a side costs the call stays as well.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
-for it. Shaders are not changed.
+for it. Shaders are not changed, and neither is a function that holds a [secret](secrets.md).
+
+A program uses the lines of every module that it has, also of one that it only names. Such a line is
+decided there too, and nothing is told of it: that is for whoever checks its module.
 
 What only comes close is no identity. Two rotations that cancel each other leave
 the last bits of a rounding, and a `property` says how far off they may be. Text
