@@ -589,7 +589,7 @@ example {
     if not put(into = &map, key = i, value = i, from = &arena.source) { break }
     held = i + 1
   }
-  held > first_capacity and held < 200 and map.count() == held
+  u64(held) > first_capacity and held < 200 and map.count() == held
   for i in 0..held { map.get(i) == i }
   put(into = &map, key = 0, value = 7, from = &arena.source) and map.get(0) == 7
   put_if_absent(into = &map, key = 0, value = 9, from = &arena.source) == false
