@@ -208,11 +208,11 @@ For all else the checker puts `offset %p + 0 holds 1 by %n` in front of the call
 argument ([Claiming](../src/compiler/steps/claiming.puck)). Where that has a type left open it reads
 `holds of {open0, u32}`, and the call is asked for it only once the size is known.
 
-Where nobody asks, nothing is said:
+Where no caller can be asked:
 
-| Who calls | Why the function rests on nothing |
+| Who calls | What stands in the place of a proof |
 |---|---|
-| a host or a page | `Programs.free_roots` takes it from every function that an image gives out. The entry of a program takes one address, of which it says nothing |
+| a host or a page | nothing: no verifier looks there. A function that an image gives out trusts whoever calls it for what it says of its parameters, as it does for the bytes behind its pointers. The entry of a program takes one address, of which it says nothing |
 | foreign code, a pointer to the function, a test | the checker takes no function with a `where`, and the verifier refuses the address of one (`PIR14`). The bytes behind its pointers the function claims itself, where it begins |
 | another module, for the `State` of the owner | it does not know the size: the function claims that itself |
 | the cores of a `split`, a filler, a stage of a shader, an `inbound` function | the verifier refuses one (`PIR14`) |
