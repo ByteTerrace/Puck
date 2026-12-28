@@ -1,0 +1,967 @@
+rows of the steps, in front of the passes and behind them: 19937 and 6476 functions
+  steps, 104 bytes a row: 1220916 rows, 126975264 bytes; 1225184 rows, 127419136 bytes
+  values, 20 bytes a row: 1404415 rows, 28088300 bytes; 1237247 rows, 24744940 bytes
+  regions, 32 bytes a row: 221289 rows, 7081248 bytes; 212110 rows, 6787520 bytes
+  operands, 4 bytes a row: 2136147 rows, 8544588 bytes; 2174198 rows, 8696792 bytes
+  numbers, 16 bytes a row: 183737 rows, 2939792 bytes; 131474 rows, 2103584 bytes
+  names, 1 bytes a row: 6147418 rows, 6147418 bytes; 7070399 rows, 7070399 bytes
+memory of the compiler for win, committed now and at most:
+  everything else: 0.0 MiB, 6.1 MiB
+  sources and their trees: 0.0 MiB, 129.2 MiB
+  what the checker keeps of modules: 28.7 MiB, 405.8 MiB
+  the bodies of modules: 0.0 MiB, 146.6 MiB
+  what reading and proving work in: 0.0 MiB, 76.8 MiB
+  the types: 6.4 MiB, 6.4 MiB
+  the steps of the program: 299.0 MiB, 299.0 MiB
+  the passes over the steps: 0.0 MiB, 17.5 MiB
+  the code of functions as it is made: 0.0 MiB, 18.0 MiB
+  the linker's placing and the image: 69.0 MiB, 69.0 MiB
+  the rest of making a program: 30.5 MiB, 30.5 MiB
+  what the command holds, with the texts that it read: 45.1 MiB, 45.1 MiB
+  the finished bodies of the passes: 0.0 MiB, 356.7 MiB
+  all together: 478.8 MiB, 1607.0 MiB
+src/compiler/bit_proofs.puck:312:17: info T032: This value is always present
+  312 |   let is_done = call(&m, &w, one.name, args.used(), true, watch) else false
+      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  312 |   let is_done = call(&m, &w, one.name, args.used(), true, watch)
+src/compiler/bit_proofs.puck:510:37: info T032: This value is always present
+  510 |       let one = w.unknowns.all.get((opens[at] else 0) - 1) else { continue }
+      |                                     ^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  510 |       let one = w.unknowns.all.get((opens[at]) - 1) else { continue }
+src/compiler/bit_proofs.puck:940:14: info T032: This value is always present
+  940 |   let rest = apart(&w, bit, 0, sat(most - found.steps), watch) else nothing
+      |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  940 |   let rest = apart(&w, bit, 0, sat(most - found.steps), watch)
+src/compiler/bit_proofs.puck:1235:10: info T032: This value is always present
+ 1235 |   return call(&m, &w, symbol, args, false, (what, a, b) {
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1239 |   })
+src/compiler/bit_proofs.puck:1267:34: info T032: This value is always present
+ 1267 |     let one = if turn == 0 then (by_regions(&w, bit ^ 1, 0, most) else nothing)
+      |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1267 |     let one = if turn == 0 then (by_regions(&w, bit ^ 1, 0, most))
+src/compiler/bit_proofs.puck:1268:33: info T032: This value is always present
+ 1268 |         else if turn == 3 then (apart(&w, bit ^ 1, 0, most, (what, a, b) { }) else nothing)
+      |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1268 |         else if turn == 3 then (apart(&w, bit ^ 1, 0, most, (what, a, b) { }))
+src/compiler/bit_proofs.puck:1361:53: info T032: This value is always present
+ 1361 |       let is_end = (alone[one] else false) and not (given[one] else true) and not (ends[one] else true) and one != 0
+      |                                                     ^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1361 |       let is_end = (alone[one] else false) and not (given[one]) and not (ends[one] else true) and one != 0
+src/compiler/bit_proofs.puck:1361:84: info T032: This value is always present
+ 1361 |       let is_end = (alone[one] else false) and not (given[one] else true) and not (ends[one] else true) and one != 0
+      |                                                                                    ^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1361 |       let is_end = (alone[one] else false) and not (given[one] else true) and not (ends[one]) and one != 0
+src/compiler/bit_proofs.puck:1448:17: info T032: This value is always present
+ 1448 |       for v in (reads[0..count] else []) { w.c.room.push(&words, value(&w, &f, v)) }
+      |                 ^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1448 |       for v in (reads[0..count]) { w.c.room.push(&words, value(&w, &f, v)) }
+src/compiler/bit_proofs.puck:2041:21: info T032: This value is always present
+ 2041 |     let is_first = (reads[0] else nowhere) == v and times == 1
+      |                     ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 2041 |     let is_first = (reads[0]) == v and times == 1
+src/compiler/blocks.puck:1132:57: info T032: This value is always present
+ 1132 |   if is_simple and not any(for k in 0..length(gives) { (taken_whole(&c, &w, gives[k..], 0) else 0) != 0 }) {
+      |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1132 |   if is_simple and not any(for k in 0..length(gives) { (taken_whole(&c, &w, gives[k..], 0)) != 0 }) {
+src/compiler/blocks.puck:1160:17: info T032: This value is always present
+ 1160 |       let all = taken_whole(&c, &w, gives[k..], 0) else 0
+      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1160 |       let all = taken_whole(&c, &w, gives[k..], 0)
+src/compiler/case_proofs.puck:70:14: info T032: This value is always present
+   70 |   var last = case(&c, &desk, &w, cases, 0) else nowhere
+      |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   70 |   var last = case(&c, &desk, &w, cases, 0)
+src/compiler/case_proofs.puck:79:12: info T032: This value is always present
+   79 |     last = case(&c, &desk, &w, cases, 0) else nowhere
+      |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   79 |     last = case(&c, &desk, &w, cases, 0)
+src/compiler/checks/callorder.puck:147:50: info T032: This value is always present
+  147 |           if is_waiting { low[at] = min(low[at], met[to] else 0) else { return false } }
+      |                                                  ^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  147 |           if is_waiting { low[at] = min(low[at], met[to]) else { return false } }
+src/compiler/checks/forkings.puck:218:32: info T032: This value is always present
+  218 |     times[sat(nth - 1)] = sat((times[sat(nth - 1)] else 0) + 1) else { return false }
+      |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  218 |     times[sat(nth - 1)] = sat((times[sat(nth - 1)]) + 1) else { return false }
+src/compiler/checks/lastcheck.puck:1534:18: info T032: This value is always present
+ 1534 |       let from = s.at[to] else 0
+      |                  ^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1534 |       let from = s.at[to]
+src/compiler/checks/lastcheck.puck:1535:34: info T032: This value is always present
+ 1535 |       wipe(&s, from, sat(from + (s.at[count] else 0)))
+      |                                  ^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1535 |       wipe(&s, from, sat(from + (s.at[count])))
+src/compiler/checks/lastcheck.puck:1701:43: info T032: This value is always present
+ 1701 |     if (s.shape[sp] else 0) != framed or (s.at[sp] else 1) != 0 or s.varies & bit(sp) != 0 {
+      |                                           ^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1701 |     if (s.shape[sp] else 0) != framed or (s.at[sp]) != 0 or s.varies & bit(sp) != 0 {
+src/compiler/checks/lifetimes.puck:6136:64: info T032: This value is always present
+ 6136 |           l.times[v] = if l.now.is_reached then one_time(mark, l.times[v] else empty) else mark else { break }
+      |                                                                ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 6136 |           l.times[v] = if l.now.is_reached then one_time(mark, l.times[v]) else mark else { break }
+src/compiler/checks/setpools.puck:165:22: info T032: This value is always present
+  165 |       if mine[n] == (mine[last] else 0) { continue }
+      |                      ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  165 |       if mine[n] == (mine[last]) { continue }
+src/compiler/code_keys.puck:121:10: info T032: This value is always present
+  121 |   return nested_shape(&r, &room, &to, &m, number) else broken(&room)
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  121 |   return nested_shape(&r, &room, &to, &m, number)
+src/compiler/comments.puck:248:16: info T032: This value is always present
+  248 |     let part = path[at..end] else ""
+      |                ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  248 |     let part = path[at..end]
+src/compiler/comments.puck:443:56: info T032: This value is always present
+  443 |         follow(&c, &room, token, wrap(start + at + 1), text[at + 1..end] else "")
+      |                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  443 |         follow(&c, &room, token, wrap(start + at + 1), text[at + 1..end])
+src/compiler/emitter.puck:670:65: info T032: This value is always present
+  670 |     let here = if (before[i] else 0) == 0 then stands else sat((before[i] else 0) - 1)
+      |                                                                 ^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  670 |     let here = if (before[i] else 0) == 0 then stands else sat((before[i]) - 1)
+src/compiler/form.puck:193:27: info T032: This value is always present
+  193 |   if i == 0 or not is_doc(text[at..length(text)] else "") { return none }
+      |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  193 |   if i == 0 or not is_doc(text[at..length(text)]) { return none }
+src/compiler/forms.puck:1169:37: info T032: This value is always present
+ 1169 |   if (own[0] else 0) == ' ' { own = own[1..] else "" }
+      |                                     ^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1169 |   if (own[0] else 0) == ' ' { own = own[1..] }
+src/compiler/link/crossing.puck:84:18: info T032: This value is always present
+   84 |       let word = text[from..at] else ""
+      |                  ^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   84 |       let word = text[from..at]
+src/compiler/loops.puck:277:21: info T032: This value is always present
+  277 |       let is_same = is_twin(&c, one, at, &pairs) else false
+      |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  277 |       let is_same = is_twin(&c, one, at, &pairs)
+src/compiler/native/drains.puck:151:14: info T032: This value is always present
+  151 |     let on = goes(&c, at, goes_on, &found, most_deep) else false
+      |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  151 |     let on = goes(&c, at, goes_on, &found, most_deep)
+src/compiler/native/isel.puck:1045:60: info T032: This value is always present
+ 1045 |   for k in 0..carried { s.room.push_all(&from, s.leaves_of(reads[k] else 0)) }
+      |                                                            ^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1045 |   for k in 0..carried { s.room.push_all(&from, s.leaves_of(reads[k])) }
+src/compiler/passes/rewriting.puck:954:28: info T032: This value is always present
+  954 |     return Folds.claim(&p, kids[0] else n, low, high, one.traits & .nonzero != .none, kids[1] else nowhere, one.number)
+      |                            ^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  954 |     return Folds.claim(&p, kids[0], low, high, one.traits & .nonzero != .none, kids[1] else nowhere, one.number)
+src/compiler/passes/rewriting.puck:1644:59: info T032: This value is always present
+ 1644 |     let value = if op == .load then step.results.at else (reads[0] else nowhere)
+      |                                                           ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1644 |     let value = if op == .load then step.results.at else (reads[0])
+src/compiler/pir_text.puck:451:11: info T032: This value is always present
+  451 |   let _ = s.shape(number) else 0
+      |           ^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  451 |   let _ = s.shape(number)
+src/compiler/pir_text.puck:654:22: info T032: This value is always present
+  654 |       filler.shape = s.shape(filler.shape) else 0
+      |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  654 |       filler.shape = s.shape(filler.shape)
+src/compiler/pir_text.puck:675:22: info T032: This value is always present
+  675 |     distance.shape = s.shape(distance.shape) else 0
+      |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  675 |     distance.shape = s.shape(distance.shape)
+src/compiler/pir_text.puck:740:67: info T032: This value is always present
+  740 |       hides { if s.has(" hides ", step.shape != 0) { step.shape = s.shape(step.shape) else 0 } }
+      |                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  740 |       hides { if s.has(" hides ", step.shape != 0) { step.shape = s.shape(step.shape) } }
+src/compiler/pir_text.puck:772:26: info T032: This value is always present
+  772 |             step.shape = s.shape(step.shape) else 0
+      |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  772 |             step.shape = s.shape(step.shape)
+src/compiler/pir_text.puck:787:24: info T032: This value is always present
+  787 |           step.shape = s.shape(step.shape) else 0
+      |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  787 |           step.shape = s.shape(step.shape)
+src/compiler/pir_text.puck:814:48: info T032: This value is always present
+  814 |       if (row.text[5] else 0) == ' ' and s.has(row.text[6..] else "", false) { return row.op }
+      |                                                ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  814 |       if (row.text[5] else 0) == ' ' and s.has(row.text[6..], false) { return row.op }
+src/compiler/pir_text.puck:998:22: info T032: This value is always present
+  998 |       param.behind = s.shape(param.behind) else 0
+      |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  998 |       param.behind = s.shape(param.behind)
+src/compiler/pir_text.puck:1002:59: info T032: This value is always present
+ 1002 |     if s.has(" hides ", param.hides != 0) { param.hides = s.shape(param.hides) else 0 }
+      |                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1002 |     if s.has(" hides ", param.hides != 0) { param.hides = s.shape(param.hides) }
+src/compiler/pir_text.puck:1041:63: info T032: This value is always present
+ 1041 |     if s.has(" hides ", outcome.hides != 0) { outcome.hides = s.shape(outcome.hides) else 0 }
+      |                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1041 |     if s.has(" hides ", outcome.hides != 0) { outcome.hides = s.shape(outcome.hides) }
+src/compiler/pir_text.puck:1160:59: info T032: This value is always present
+ 1160 |     if s.has(" hides ", param.hides != 0) { param.hides = s.shape(param.hides) else 0 }
+      |                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1160 |     if s.has(" hides ", param.hides != 0) { param.hides = s.shape(param.hides) }
+src/compiler/pir_text.puck:1202:63: info T032: This value is always present
+ 1202 |     if s.has(" hides ", outcome.hides != 0) { outcome.hides = s.shape(outcome.hides) else 0 }
+      |                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1202 |     if s.has(" hides ", outcome.hides != 0) { outcome.hides = s.shape(outcome.hides) }
+src/compiler/prover/collisions.puck:360:10: info T032: This value is always present
+  360 |   return solves(&e, 0, 0, true) else .open
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  360 |   return solves(&e, 0, 0, true)
+src/compiler/prover/collisions.puck:368:10: info T032: This value is always present
+  368 |   return solves(&e, 0, i256(b.constant) - a.constant, false) else .open
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  368 |   return solves(&e, 0, i256(b.constant) - a.constant, false)
+src/compiler/prover/reaches.puck:51:11: info T032: This value is always present
+   51 |   if not (reads_twice(&r, &known, types, &room, v) else false) { return none }
+      |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   51 |   if not (reads_twice(&r, &known, types, &room, v)) { return none }
+src/compiler/prover/recurrences.puck:364:21: info T032: This value is always present
+  364 |     let is_worked = goes_on(&k, next, now, false) else true
+      |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  364 |     let is_worked = goes_on(&k, next, now, false)
+src/compiler/prover/recurrences.puck:621:17: info T032: This value is always present
+  621 |   let turning = all[nth] else Proof.Turning()
+      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  621 |   let turning = all[nth]
+src/compiler/prover/recurrences.puck:624:16: info T032: This value is always present
+  624 |   let within = all[nth + 1..] else []
+      |                ^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  624 |   let within = all[nth + 1..]
+src/compiler/prover/rulings.puck:332:10: info T032: This value is always present
+  332 |   return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type)) else k.body.value(v).of
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  332 |   return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type))
+src/compiler/prover/whereabouts.puck:128:15: info T032: This value is always present
+  128 |   if let to = &k.looked[place] { to = Proof.Looked(at = key, range = range) }
+      |               ^^^^^^^^^^^^^^^^
+  help: Replace `if let` with `let`.
+src/compiler/prover/whereabouts.puck:135:10: info T032: This value is always present
+  135 |   return found_or(&k, v) else k.c.spot(Contents.Spot())
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  135 |   return found_or(&k, v)
+src/compiler/reader/calling.puck:1438:14: info T032: This value is always present
+ 1438 |   let type = nested_hint(&c, node) else 0
+      |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1438 |   let type = nested_hint(&c, node)
+src/compiler/reader/calling.puck:1445:10: info T032: This value is always present
+ 1445 |   return nested_names(&c, node) else c.draft.locals.count
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1445 |   return nested_names(&c, node)
+src/compiler/reader/calling.puck:1568:78: info T032: This value is always present
+ 1568 | export positional fn lanes_in(c: &Writing.Writer, node: u32) -> u32 { return nested_lanes(&c, node) else 1 }
+      |                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1568 | export positional fn lanes_in(c: &Writing.Writer, node: u32) -> u32 { return nested_lanes(&c, node) }
+src/compiler/reader/calling.puck:1824:43: info T032: This value is always present
+ 1824 |     if not is_named_argument(&c, one) or (nested_bare(&c, c.s.first(one)) else .no) == .no { return false }
+      |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1824 |     if not is_named_argument(&c, one) or (nested_bare(&c, c.s.first(one))) == .no { return false }
+src/compiler/reader/calling.puck:1898:10: info T032: This value is always present
+ 1898 |   return nested_bare(&c, node) else .no
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1898 |   return nested_bare(&c, node)
+src/compiler/reader/calling.puck:2039:45: info T032: This value is always present
+ 2039 |     Unary { return c.s.own(one) == "~" and (waits_below(&c, c.s.first(one)) else false) }
+      |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 2039 |     Unary { return c.s.own(one) == "~" and (waits_below(&c, c.s.first(one))) }
+src/compiler/reader/calling.puck:2045:34: info T032: This value is always present
+ 2045 |     Binary, Conditional { return waits_below(&c, one) else false }
+      |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 2045 |     Binary, Conditional { return waits_below(&c, one) }
+src/compiler/reader/calling.puck:2162:10: info T032: This value is always present
+ 2162 |   return nested_open(&c, type, nth) else true
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 2162 |   return nested_open(&c, type, nth)
+src/compiler/reader/choosing.puck:294:73: info T032: This value is always present
+  294 | positional fn only_says(c: &Writing.Writer, node: u32) -> bool { return nested_only_says(&c, node) else false }
+      |                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  294 | positional fn only_says(c: &Writing.Writer, node: u32) -> bool { return nested_only_says(&c, node) }
+src/compiler/reader/comparing.puck:576:74: info T032: This value is always present
+  576 | positional fn is_bitwise(c: &Writing.Writer, type: u32) -> bool { return nested_bitwise(&c, type) else false }
+      |                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  576 | positional fn is_bitwise(c: &Writing.Writer, type: u32) -> bool { return nested_bitwise(&c, type) }
+src/compiler/reader/cycles.puck:538:10: info T032: This value is always present
+  538 |   return whole(&c, &w) else endless
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  538 |   return whole(&c, &w)
+src/compiler/reader/declaring.puck:468:73: info T032: This value is always present
+  468 | positional fn is_unsaid(c: &Writing.Writer, type: u32) -> bool { return nested_unsaid(&c, type) else true }
+      |                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  468 | positional fn is_unsaid(c: &Writing.Writer, type: u32) -> bool { return nested_unsaid(&c, type) }
+src/compiler/reader/exporting.puck:21:13: info T032: This value is always present
+   21 |     if not (names(&c, type, one.type) else false) { continue }
+      |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   21 |     if not (names(&c, type, one.type)) { continue }
+src/compiler/reader/families.puck:39:10: info T032: This value is always present
+   39 |   return nested_lanes(&s, node, part) else false
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   39 |   return nested_lanes(&s, node, part)
+src/compiler/reader/jsoncode.puck:240:10: info T032: This value is always present
+  240 |   return nested_why(&w, &c, type) else "its structs stand in each other too deep"
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  240 |   return nested_why(&w, &c, type)
+src/compiler/reader/jsoncode.puck:469:10: info T032: This value is always present
+  469 |   return nested_value(&w, &c, type) else "0"
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  469 |   return nested_value(&w, &c, type)
+src/compiler/reader/natives.puck:225:50: info T032: This value is always present
+  225 |   let low = if (by[0] else 0) != 0 then c.amount(by[0] else 0, long) else d.number_in(long, limits.low, 0)
+      |                                                  ^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  225 |   let low = if (by[0] else 0) != 0 then c.amount(by[0], long) else d.number_in(long, limits.low, 0)
+src/compiler/reader/natives.puck:226:51: info T032: This value is always present
+  226 |   let high = if (by[1] else 0) != 0 then c.amount(by[1] else 0, long) else d.number_in(long, limits.high, 0)
+      |                                                   ^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  226 |   let high = if (by[1] else 0) != 0 then c.amount(by[1], long) else d.number_in(long, limits.high, 0)
+src/compiler/reader/opens.puck:37:10: info T032: This value is always present
+   37 |   return nested_closed(&desk, type, with) else desk.unknown
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   37 |   return nested_closed(&desk, type, with)
+src/compiler/reader/people.puck:376:14: info T032: This value is always present
+  376 |   let many = pools(&c, c.s.row(at.type).is.of) else 0
+      |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  376 |   let many = pools(&c, c.s.row(at.type).is.of)
+src/compiler/reader/people.puck:702:68: info T032: This value is always present
+  702 |   return own != 0 and c.s.row(own).traits & .peopled != .none and (holds(&c, own, type) else true)
+      |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  702 |   return own != 0 and c.s.row(own).traits & .peopled != .none and (holds(&c, own, type))
+src/compiler/reader/people.puck:744:43: info T032: This value is always present
+  744 |   return any(for k in 0..f.params.count { reaches(&c, c.s.param_of(f, k).type, type) else true })
+      |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  744 |   return any(for k in 0..f.params.count { reaches(&c, c.s.param_of(f, k).type, type) })
+src/compiler/reader/people.puck:756:67: info T032: This value is always present
+  756 |   if is.form == .reference { return is.marks & .one == .none and (holds(&c, is.of, of) else true) }
+      |                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  756 |   if is.form == .reference { return is.marks & .one == .none and (holds(&c, is.of, of)) }
+src/compiler/reader/people.puck:757:60: info T032: This value is always present
+  757 |   if is.form == .view and is.marks & .writes != .none and (holds(&c, is.of, of) else true) { return true }
+      |                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  757 |   if is.form == .view and is.marks & .writes != .none and (holds(&c, is.of, of)) { return true }
+src/compiler/reader/reckoning.puck:586:17: info T032: This value is always present
+  586 |     let count = elements(&c, inner, of, &all) else 0
+      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  586 |     let count = elements(&c, inner, of, &all)
+src/compiler/reader/reckoning.puck:700:15: info T032: This value is always present
+  700 |       if not (listed(&c, inner, whole, &all) else false) { return false }
+      |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  700 |       if not (listed(&c, inner, whole, &all)) { return false }
+src/compiler/reader/reckoning.puck:701:20: info T032: This value is always present
+  701 |     } else if not (element(&c, node, whole, &all) else false) {
+      |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  701 |     } else if not (element(&c, node, whole, &all)) {
+src/compiler/reader/reckoning.puck:724:10: info T032: This value is always present
+  724 |   return by_variants(&c, &own, of, by, inner) else false
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  724 |   return by_variants(&c, &own, of, by, inner)
+src/compiler/reader/reckoning.puck:911:15: info T032: This value is always present
+  911 |   let count = elements(&c, node, of, &all) else 0
+      |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  911 |   let count = elements(&c, node, of, &all)
+src/compiler/reader/rooms.puck:69:80: info T032: This value is always present
+   69 | export positional fn can_erase(c: &Writing.Writer, type: u32) -> bool { return erases(&c, type) else false }
+      |                                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   69 | export positional fn can_erase(c: &Writing.Writer, type: u32) -> bool { return erases(&c, type) }
+src/compiler/reader/rulelines.puck:966:18: info T032: This value is always present
+  966 |     let is_one = is_written(&s, left, one) else false
+      |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  966 |     let is_one = is_written(&s, left, one)
+src/compiler/reader/rulelines.puck:971:22: info T032: This value is always present
+  971 |       let is_other = is_written(&s, right, other) else false
+      |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  971 |       let is_other = is_written(&s, right, other)
+src/compiler/reader/scripting.puck:266:34: info T032: This value is always present
+  266 |   if not c.s.is_known(named) or (members_of(&c, c.s.m.state, of.type, named) else 0) == many { return }
+      |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  266 |   if not c.s.is_known(named) or (members_of(&c, c.s.m.state, of.type, named)) == many { return }
+src/compiler/reader/scripting.puck:699:13: info T032: This value is always present
+  699 |     if not (has_rows(&c, is.of) else false) { return }
+      |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  699 |     if not (has_rows(&c, is.of)) { return }
+src/compiler/reader/scripting.puck:706:17: info T032: This value is always present
+  706 |       let has = has_rows(&c, parts[k].type) else false
+      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  706 |       let has = has_rows(&c, parts[k].type)
+src/compiler/reader/stirring.puck:35:76: info T032: This value is always present
+   35 | export positional fn waits(c: &Writing.Writer, type: u32) -> bool { return nested_waits(&c, type) else true }
+      |                                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   35 | export positional fn waits(c: &Writing.Writer, type: u32) -> bool { return nested_waits(&c, type) }
+src/compiler/reader/subjects.puck:342:10: info T032: This value is always present
+  342 |   return text[0..min(end, most_quoted)] else ""
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  342 |   return text[0..min(end, most_quoted)]
+src/compiler/reader/tests.puck:271:62: info T032: This value is always present
+  271 |   return if sort == .workload then is_number(&c, type) else (is_drawn(&c, type, false) else false)
+      |                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  271 |   return if sort == .workload then is_number(&c, type) else (is_drawn(&c, type, false))
+src/compiler/reader/types.puck:919:35: info T032: This value is always present
+  919 |     let one = if with_parts then (parts[k] else Part()).type else (others[k] else 0)
+      |                                   ^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  919 |     let one = if with_parts then (parts[k]).type else (others[k] else 0)
+src/compiler/reader/typing.puck:118:10: info T032: This value is always present
+  118 |   return nested_said(&s, node, at) else s.desk.unknown
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  118 |   return nested_said(&s, node, at)
+src/compiler/reader/typing.puck:1357:14: info T032: This value is always present
+ 1357 |   let made = amount_by(&s, s.first(line), true) else 0
+      |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1357 |   let made = amount_by(&s, s.first(line), true)
+src/compiler/rule_proofs.puck:1503:13: info T032: This value is always present
+ 1503 |   let one = left(&r, 1, main) else Given()
+      |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1503 |   let one = left(&r, 1, main)
+src/compiler/rule_proofs.puck:1512:17: info T032: This value is always present
+ 1512 |     let holds = given(&r, condition, false) else Given()
+      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1512 |     let holds = given(&r, condition, false)
+src/compiler/rule_proofs.puck:1528:15: info T032: This value is always present
+ 1528 |   let other = given(&r, right, true) else Given()
+      |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1528 |   let other = given(&r, right, true)
+src/compiler/steps/asked.puck:355:16: info T032: This value is always present
+  355 |     let part = says[32 + 128 * nth..] else ""
+      |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  355 |     let part = says[32 + 128 * nth..]
+src/compiler/steps/weaving.puck:265:28: info T032: This value is always present
+  265 |     l.c.room.push_all(&to, own[0..max(count, 1) - 1] else [])
+      |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  265 |     l.c.room.push_all(&to, own[0..max(count, 1) - 1])
+src/compiler/tails.puck:176:40: info T032: This value is always present
+  176 |     if has(notes[0..i], n) and not has(notes[from..i] else [], n) { return true }
+      |                                        ^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  176 |     if has(notes[0..i], n) and not has(notes[from..i], n) { return true }
+src/compiler/tests/exhausting.puck:63:14: info T032: This value is always present
+   63 |   let left = put_ways(&i, Domains.nowhere, 0, place) else 0
+      |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   63 |   let left = put_ways(&i, Domains.nowhere, 0, place)
+src/compiler/tests/exhausting.puck:98:18: info T032: This value is always present
+   98 |       let each = ways(&i, at, number, most) else 0
+      |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   98 |       let each = ways(&i, at, number, most)
+src/compiler/tests/satisfying.puck:144:33: info T032: This value is always present
+  144 |     let now = Domains.number_in(values[nth] else 0)
+      |                                 ^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  144 |     let now = Domains.number_in(values[nth])
+src/compiler/tests/trying.puck:783:11: info T032: This value is always present
+  783 |       if (constant_of(&body, body.read(step, 1)) else .unknown) == .false_ { all = all | (1u32 << nth) }
+      |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  783 |       if (constant_of(&body, body.read(step, 1))) == .false_ { all = all | (1u32 << nth) }
+src/compiler/verifier.puck:497:13: info T032: This value is always present
+  497 |       c.say(text[i + 1] else 0)
+      |             ^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  497 |       c.say(text[i + 1])
+src/compiler/verifier.puck:513:25: info T032: This value is always present
+  513 |     let is_before = u8((sorts[middle] else sorts[0]).last) < u8(op)
+      |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  513 |     let is_before = u8((sorts[middle]).last) < u8(op)
+src/compiler/web/webdesk.puck:488:14: info T032: This value is always present
+  488 |       home = begins[k] else 0
+      |              ^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  488 |       home = begins[k]
+src/compiler/web/webhelps.puck:475:35: info T032: This value is always present
+  475 |       let to = place(all, &index, word[1..] else "")
+      |                                   ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  475 |       let to = place(all, &index, word[1..])
+src/compiler/web/webhelps.puck:508:23: info T032: This value is always present
+  508 |         if find(from, word[1..] else "") == none { return false }
+      |                       ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  508 |         if find(from, word[1..]) == none { return false }
+src/compiler/web/webhelps.puck:598:16: info T032: This value is always present
+  598 |     let name = word[1..] else ""
+      |                ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  598 |     let name = word[1..]
+src/compiler/web/webhelps.puck:655:39: info T032: This value is always present
+  655 |   let number = Texts.parse_u64(text = text[1..] else "") else { return none }
+      |                                       ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  655 |   let number = Texts.parse_u64(text = text[1..]) else { return none }
+src/compiler/web/webrules.puck:249:13: info T032: This value is always present
+  249 |     if u16((all[middle] else all[0]).op) < code { low = middle + 1 } else { high = middle }
+      |             ^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  249 |     if u16((all[middle]).op) < code { low = middle + 1 } else { high = middle }
+src/compiler/web/webtarget.puck:694:14: info T032: This value is always present
+  694 |       return file[0..from] else file
+      |              ^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  694 |       return file[0..from]
+src/compiler/whole/asking.puck:942:13: info T032: This value is always present
+  942 |       a.say(use_words[k] else "")
+      |             ^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  942 |       a.say(use_words[k])
+src/compiler/whole/cardtimes.puck:135:56: info T032: This value is always present
+  135 |     if (end[length(end) - 1] else ' ') == '\r' { end = end[0..length(end) - 1] else end }
+      |                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  135 |     if (end[length(end) - 1] else ' ') == '\r' { end = end[0..length(end) - 1] }
+src/compiler/whole/casing.puck:565:32: info T032: This value is always present
+  565 |     let line = with_folder(&m, one[0..end] else one, own)
+      |                                ^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  565 |     let line = with_folder(&m, one[0..end], own)
+src/compiler/whole/casing.puck:610:28: info T032: This value is always present
+  610 |     m.room.push_all(&made, rest.rest[0..at] else "")
+      |                            ^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  610 |     m.room.push_all(&made, rest.rest[0..at])
+src/compiler/whole/casing.puck:612:17: info T032: This value is always present
+  612 |     rest.rest = rest.rest[at + length(own_folder)..] else ""
+      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  612 |     rest.rest = rest.rest[at + length(own_folder)..]
+src/compiler/whole/changing.puck:47:36: info T032: This value is always present
+   47 |   if (text[0] else ' ') != '(' or (text[sat(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
+      |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   47 |   if (text[0] else ' ') != '(' or (text[sat(length(text) - 1)]) != ')' or length(text) < 2 { return false }
+src/compiler/whole/codeshowing.puck:66:16: info T032: This value is always present
+   66 |   let module = plain[0..dot] else ""
+      |                ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   66 |   let module = plain[0..dot]
+src/compiler/whole/codeshowing.puck:170:67: info T032: This value is always present
+  170 |       if not any(for c in name where c == '.' { true }) { p.write(plain[0..sat(length(plain) - length(own))] else "") }
+      |                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  170 |       if not any(for c in name where c == '.' { true }) { p.write(plain[0..sat(length(plain) - length(own))]) }
+src/compiler/whole/codeshowing.puck:188:14: info T032: This value is always present
+  188 |   let rest = all[from..] else ""
+      |              ^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  188 |   let rest = all[from..]
+src/compiler/whole/codeshowing.puck:190:10: info T032: This value is always present
+  190 |   return rest[0..end + 3] else rest
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  190 |   return rest[0..end + 3]
+src/compiler/whole/descriptions.puck:260:23: info T032: This value is always present
+  260 |   return one_line(&r, own[0..min(cut, last)] else own)
+      |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  260 |   return one_line(&r, own[0..min(cut, last)])
+src/compiler/whole/descriptions.puck:270:29: info T032: This value is always present
+  270 |     let own = Texts.trimmed(line[0..end] else line)
+      |                             ^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  270 |     let own = Texts.trimmed(line[0..end])
+src/compiler/whole/measuring.puck:624:10: info T032: This value is always present
+  624 |   return front[0..at] else ""
+      |          ^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  624 |   return front[0..at]
+src/compiler/whole/mentions.puck:24:25: info T032: This value is always present
+   24 |         and (k == 0 or (kinds[k - 1] else .End) != .Dot) {
+      |                         ^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   24 |         and (k == 0 or (kinds[k - 1]) != .Dot) {
+src/compiler/whole/mistakes.puck:115:14: info T032: This value is always present
+  115 |   let rest = behind[1..] else ""
+      |              ^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  115 |   let rest = behind[1..]
+src/compiler/whole/moving.puck:125:13: info T032: This value is always present
+  125 |     let c = text[at - 1] else ' '
+      |             ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  125 |     let c = text[at - 1]
+src/compiler/whole/moving.puck:129:10: info T032: This value is always present
+  129 |   return text[at..end] else ""
+      |          ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  129 |   return text[at..end]
+src/compiler/whole/namebook.puck:906:35: info T032: This value is always present
+  906 |     if not Texts.is_name_byte(c = text[from - 1] else ' ') { break }
+      |                                   ^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  906 |     if not Texts.is_name_byte(c = text[from - 1]) { break }
+src/compiler/whole/namebook.puck:909:10: info T032: This value is always present
+  909 |   return text[from..at - 1] else ""
+      |          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  909 |   return text[from..at - 1]
+src/compiler/whole/namebook.puck:1002:34: info T032: This value is always present
+ 1002 |           is_dotted = k > 0 and (kinds[k - 1] else .End) == .Dot,
+      |                                  ^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1002 |           is_dotted = k > 0 and (kinds[k - 1]) == .Dot,
+src/compiler/whole/oneworld.puck:835:15: info T032: This value is always present
+  835 |       first = line[0..end] else ""
+      |               ^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  835 |       first = line[0..end]
+src/compiler/whole/renaming.puck:45:23: info T032: This value is always present
+   45 |     let text = m.read(now[1..] else "") else {
+      |                       ^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   45 |     let text = m.read(now[1..]) else {
+src/compiler/whole/renaming.puck:46:43: info T032: This value is always present
+   46 |       return Checkouts.cannot(&m, "read", now[1..] else "")
+      |                                           ^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   46 |       return Checkouts.cannot(&m, "read", now[1..])
+src/compiler/whole/renaming.puck:500:48: info T032: This value is always present
+  500 |   made.of = if (type[0] else ' ') == '&' then (type[1..] else "") else "state"
+      |                                                ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  500 |   made.of = if (type[0] else ' ') == '&' then (type[1..]) else "state"
+src/compiler/whole/replacing.puck:83:28: info T032: This value is always present
+   83 |   if asked != nowhere and (is_no(&body, asked) else false) { return Verdict(is_left_out = true) }
+      |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   83 |   if asked != nowhere and (is_no(&body, asked)) { return Verdict(is_left_out = true) }
+src/compiler/whole/ruling.puck:84:40: info T032: This value is always present
+   84 |   for nth in 0..count { if let place = &words[nth * each..] { room.push(&tasks, u64(address(place))) } }
+      |                                        ^^^^^^^^^^^^^^^^^^^^
+  help: Replace `if let` with `let`.
+src/compiler/whole/upholding.puck:167:41: info T032: This value is always present
+  167 |     let is_sure = param.fills == 0 and (is_kept(&l, &p, &v, &m, &body, c.fit.calls, param.type, from) else false)
+      |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  167 |     let is_sure = param.fills == 0 and (is_kept(&l, &p, &v, &m, &body, c.fit.calls, param.type, from))
+src/compiler/writer.puck:540:10: info T032: This value is always present
+  540 |   return own.label - 1 else 0
+      |          ^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  540 |   return own.label - 1
+src/puckc/expectations.puck:91:28: info T032: This value is always present
+   91 |       rest = Texts.trimmed(rest[length(word.text)..] else "")
+      |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   91 |       rest = Texts.trimmed(rest[length(word.text)..])
+src/puckc/keptfiles.puck:198:43: info T032: This value is always present
+  198 |         implements = room.copy(word_after(own[at..] else "", " implements ")),
+      |                                           ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  198 |         implements = room.copy(word_after(own[at..], " implements ")),
+src/puckc/linkchecks.puck:212:17: info T032: This value is always present
+  212 |     let words = line[level..] else ""
+      |                 ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  212 |     let words = line[level..]
+src/puckc/linkchecks.puck:213:9: info T032: This value is always present
+  213 |     if (words[0] else 'x') != ' ' { continue }
+      |         ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  213 |     if (words[0]) != ' ' { continue }
+src/puckc/shell.puck:719:10: info T032: This value is always present
+  719 |   return all[n + 1..] else all
+      |          ^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  719 |   return all[n + 1..]
+src/puckc/stores.puck:1048:16: info T032: This value is always present
+ 1048 |         name = next[0..cut] else "",
+      |                ^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1048 |         name = next[0..cut],
+src/puckc/stores.puck:1049:16: info T032: This value is always present
+ 1049 |         text = next[cut + 1..] else "",
+      |                ^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1049 |         text = next[cut + 1..],
+src/puckc/stores.puck:1591:10: info T032: This value is always present
+ 1591 |   return line[0..end] else ""
+      |          ^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+ 1591 |   return line[0..end]
+src/puckc/valued.puck:300:14: info T032: This value is always present
+  300 |   let name = line[0..end] else line
+      |              ^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+  300 |   let name = line[0..end]
+src/puckc/workspace.puck:27:14: info T032: This value is always present
+   27 |   let rest = line[length(from)..] else ""
+      |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   27 |   let rest = line[length(from)..]
+rows of the steps, in front of the passes and behind them: 19924 and 6460 functions
+  steps, 104 bytes a row: 1220090 rows, 126889360 bytes; 1225747 rows, 127477688 bytes
+  values, 20 bytes a row: 1403694 rows, 28073880 bytes; 1237801 rows, 24756020 bytes
+  regions, 32 bytes a row: 221057 rows, 7073824 bytes; 212111 rows, 6787552 bytes
+  operands, 4 bytes a row: 2135074 rows, 8540296 bytes; 2176628 rows, 8706512 bytes
+  numbers, 16 bytes a row: 183572 rows, 2937152 bytes; 131635 rows, 2106160 bytes
+  names, 1 bytes a row: 6144466 rows, 6144466 bytes; 7073771 rows, 7073771 bytes
+memory of the compiler for linux, committed now and at most:
+  everything else: 0.0 MiB, 6.1 MiB
+  sources and their trees: 0.0 MiB, 129.2 MiB
+  what the checker keeps of modules: 28.7 MiB, 405.8 MiB
+  the bodies of modules: 0.0 MiB, 146.6 MiB
+  what reading and proving work in: 0.0 MiB, 76.8 MiB
+  the types: 12.8 MiB, 12.8 MiB
+  the steps of the program: 299.0 MiB, 299.0 MiB
+  the passes over the steps: 0.0 MiB, 17.5 MiB
+  the code of functions as it is made: 0.0 MiB, 18.0 MiB
+  the linker's placing and the image: 69.1 MiB, 69.1 MiB
+  the rest of making a program: 30.5 MiB, 30.5 MiB
+  what the command holds, with the texts that it read: 53.9 MiB, 53.9 MiB
+  the finished bodies of the passes: 0.0 MiB, 356.7 MiB
+  all together: 494.2 MiB, 1622.4 MiB
+memory of puckc, committed now and at most:
+  everything else: 0.0 MiB, 6.1 MiB
+  sources and their trees: 0.0 MiB, 129.2 MiB
+  what the checker keeps of modules: 0.0 MiB, 405.8 MiB
+  the bodies of modules: 0.0 MiB, 146.6 MiB
+  what reading and proving work in: 0.0 MiB, 76.8 MiB
+  the types: 12.8 MiB, 12.8 MiB
+  the steps of the program: 0.0 MiB, 299.0 MiB
+  the passes over the steps: 0.0 MiB, 17.5 MiB
+  the code of functions as it is made: 0.0 MiB, 18.0 MiB
+  the linker's placing and the image: 0.0 MiB, 69.1 MiB
+  the rest of making a program: 0.0 MiB, 30.5 MiB
+  what the command holds, with the texts that it read: 17.1 MiB, 53.9 MiB
+  the finished bodies of the passes: 0.0 MiB, 356.7 MiB
+  all together: 30.0 MiB, 1622.4 MiB

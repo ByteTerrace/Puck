@@ -34,6 +34,8 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
   0.93 to 0.96 of the time and map_find of 32768 0.87 to 0.96; list_append of 16KiB takes 1.08 to 1.11, with the loop of `Bytes.copy` without its pad. No world moves beyond its spread.
 - `worlds/divide-333aff54bc.json`: P25 (333aff54bc, `borrows` with landing 118) against landing 117, the rows of the big integers, C++ beside big_divide, and the loop of
   `BigIntegers.divide` at eight places of a line by `worlds/divplaces.py`. big_divide of 4096 and 16384 bits takes 0.58 to 0.62 of the time, at each place 0.60 to 0.64.
+- `memory/`: `puckc seed --make` of the tree of landing 116 by the compiler of 116 (A) and by that of f3891679da (B, `memory`), six runs each in turn by `memrun.py`, on thread 4
+  and on all cores. B takes 1.004 and 1.007 of the processor time and 0.64 and 0.68 of the memory. 116 prints no table for `PUCK_MEMORY=1`.
 - `worlds/loopheads.py`: the heads of short loops, told from other labels that a jump goes back to by following the jumps. A return or a `ud1` between
   a head and its jump back does not say that there is no loop: a stop in a loop is jumped over.
 - `worlds/place.py`: which functions of two linked programs differ in their code, their pads and their place in a line, and which short loops cross
