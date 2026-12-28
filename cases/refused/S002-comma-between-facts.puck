@@ -1,0 +1,6 @@
+/// Facts are joined with `and`. The edit puts it where a `,` stands.
+// edits mend it
+module CommaBetweenFacts
+
+// says S002 fix "joined with `and`, not `,`"
+fn capped(n: u32) -> u32 where n <= 70, result <= n { return n }

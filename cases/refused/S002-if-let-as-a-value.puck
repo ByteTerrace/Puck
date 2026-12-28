@@ -1,0 +1,7 @@
+/// An `if` that is a value binds no name, and no edit says which of the things that do is meant.
+module IfLetAsAValue
+
+fn or_four(n: u32?) -> u32 {
+  let x = if let t = n then t else 4  // says S002 no edit "as in `let x = n else 4`"
+  return x
+}
