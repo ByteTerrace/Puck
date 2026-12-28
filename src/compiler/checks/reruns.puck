@@ -154,13 +154,13 @@ positional fn handed_on(
   var found: Twice = .no
   if runs.is_more { found = .unknown }
   for k in 0..runs.count {
-    let one = runs.items[k]
+    let one = &runs.items[k]
     if (one.by != nowhere or one.root != 0) and repeats_alone(&types, &m, &body, one) {
       if not is_open(one) { return .yes }
       found = .unknown
     }
     for later in k + 1..runs.count {
-      let other = runs.items[later]
+      let other = &runs.items[later]
       // Two calls of [f] itself in one place, and the runs that one callee makes of one block, are held elsewhere.
       if one.by == nowhere and other.by == nowhere and one.root == other.root { continue }
       if one.by != nowhere and one.by == other.by and one.nth == other.nth { continue }
@@ -219,6 +219,12 @@ positional fn adds(to: &Runs, one: Run) {
   to.count += 1
 }
 
+// Adds a run of which nothing is known.
+positional fn adds_open(to: &Runs) {
+  let open = stack(Run(is_open = true))
+  adds(&to, open)
+}
+
 // The value that the call [step] of [to] gives for the parameter [param], which is no block.
 positional fn operand_for(
   types: &Types.Table,
@@ -240,12 +246,12 @@ positional fn runs_in(
   to: &Runs,
 ) depth most_chain bound most_looked {
   let f = m.functions.get(at) else {
-    adds(&to, Run(is_open = true))
+    adds_open(&to)
     return
   }
   let body = stack(Core.Body)
   if not Callorder.has_code(&m, at) or not Core.show(&m.core, f.code, &body) {
-    adds(&to, Run(is_open = true))
+    adds_open(&to)
     return
   }
   for k in 0..length(body.steps) {
@@ -268,7 +274,7 @@ positional fn runs_in(
       let one = body.handed[sat(step.extra + nth)] else { break }
       if one.is != .param or blocks_before(&types, &m, f, one.number) != slot { continue }
       let from = to.count
-      runs_in(&types, &m, step.number, nth, &to) else { adds(&to, Run(is_open = true)) }
+      runs_in(&types, &m, step.number, nth, &to) else { adds_open(&to) }
       for j in from..to.count {
         let run = &to.items[j]
         for n in 0..run.count {
@@ -312,7 +318,7 @@ positional fn collects(
       let one = body.handed[sat(step.extra + nth)] else { break }
       if one.is != .param or blocks_before(&types, &m, f, one.number) != slot { continue }
       let from = to.count
-      runs_in(&types, &m, step.number, nth, &to) else { adds(&to, Run(is_open = true)) }
+      runs_in(&types, &m, step.number, nth, &to) else { adds_open(&to) }
       for j in from..to.count {
         let run = &to.items[j]
         run.at = here
@@ -616,7 +622,7 @@ export positional fn runs_again(
   region: u32,
 ) -> bool {
   let to = m.functions.get(own.number) else { return false }
-  let nth = block_at(&types, &m, body, own, region) else { return false }
+  let nth = block_at(&types, &m, &body, own, region) else { return false }
   return to.again & bit(nth) != 0
 }
 
@@ -629,7 +635,7 @@ export positional fn cannot_tell(
   region: u32,
 ) -> bool {
   let to = m.functions.get(own.number) else { return false }
-  let nth = block_at(&types, &m, body, own, region) else { return false }
+  let nth = block_at(&types, &m, &body, own, region) else { return false }
   return to.unsure & bit(nth) != 0
 }
 

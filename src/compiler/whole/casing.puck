@@ -314,7 +314,7 @@ positional fn compose(
     ))
     Assembling.resume(&m, name.name, &asked, folder, &how)
     let is_made = Worldmaking.compose(&w, name.name, how)
-    put_all(&m, &w.program, &to)
+    put_all(&m, &w.program, 0, &to)
     put_edits(&m, first.path, w.program.told.used(), &edits)
     if not is_made and to.wrong == 0 and to.stops.count == 0 {
       m.room.push_all(&to.stops, w.program.messages.used())
