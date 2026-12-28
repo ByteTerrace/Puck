@@ -39,7 +39,10 @@ positional fn escaped(
   if one.why == .kept {
     let name = called(&types, &m, one.callee)
     let param = parameter(&types, &m, one.callee, one.param)
-    let say = if one.has_into and one.is_shown
+    // Memory that the callee took itself has no name for whoever calls it.
+    let say = if param == "" and one.has_into then "`{a}` may store memory over a local buffer through `{c}`"
+        else if param == "" then "`{a}` may store memory over a local buffer in memory it allocates"
+        else if one.has_into and one.is_shown
         then "`{a}` may store a local buffer view from `{b}` through `{c}`"
         else if one.has_into then "`{a}` may store `{b}`, a view of a local buffer, through `{c}`"
         else if one.is_shown

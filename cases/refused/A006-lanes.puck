@@ -1,0 +1,70 @@
+// Each line of a function over lanes is checked for some number of lanes that its `where` allows, or told, once, as one
+// that none of them reaches.
+module Behind
+fn f(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  if N == 2 { return v.y }
+  if N == 3 { return v.z }
+  // says A006 "No number of lanes that the `where` allows, `2..=3`, reaches this"
+  return v.nonsense + "x"
+}
+module TwoWays
+fn f(v: fixed64xN) -> fixed64 where N in 2..=4 {
+  if N >= 3 { return v.z }
+  if N < 3 { return v.y }
+  // says A006 "`2..=4`"
+  return v.x
+}
+module NoSuchNumber
+fn f(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  // says A006 "`2..=3`"
+  if N == 4 { return v.w }
+  return v.x
+}
+module Holding
+fn f(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  var t = v.x
+  if N == 4 {
+    // says A006
+    for i in 0..4 {
+      if N == 4 { t += v.w }
+    }
+    t += v.w
+  }
+  t += v.y
+  return t
+}
+module Otherwise
+fn f(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  var t = v.x
+  if N <= 3 {
+    t += v.y
+  } else {
+    // says A006
+    t += v.w
+  }
+  return t
+}
+module EveryNumber
+fn f(v: fixed64xN) -> fixed64 where N in 2..=4 {
+  if N >= 2 {
+    return v.y
+  } else {
+    // says A006 "`2..=4`"
+    return v.q
+  }
+}
+module Chosen
+fn f(v: fixed64xN) -> fixed64 where N in 2..=3 { return if N == 4 then v.w else v.x }  // says A006
+module InAValue
+fn f(v: fixed64xN, k: u32) -> fixed64 where N in 2..=3 {
+  return match k {
+    // says A006
+    0 { if N == 4 { v.w } else { v.x } }
+    else { v.y }
+  }
+}
+module Ordinary
+fn f(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  return v.x
+  return v.y  // says A006 "No path reaches this statement"
+}

@@ -506,8 +506,9 @@ A struct can take just a lane parameter, as in `Box(3)`.
 An `if` whose condition only compares `N` with numbers, by comparisons that `and`, `or` and `not` may join, is settled for
 each number of lanes, and [only the way that it takes is read](../cases/lane-count-branch.puck) for that number:
 `if N == 3 { return v.z }` stands for two lanes too. Where the way that is taken leaves, what stands behind the `if` is
-not read either, unless the other way ends with `return` as well. Where all numbers of lanes answer alike, both ways are
-read, so that each line is checked for one of them.
+not read for that number either. The same holds for an `if` that gives a value. Each line is checked for at least one
+number of lanes that the `where` allows, [also one that no call has](../cases/lane-count-reached.puck), or
+[refused as one that none of them reaches](../cases/refused/A006-lanes.puck) (`A006`).
 `N` counts lanes where a type is written with it, as `TxN`, or in a function whose `where` allows no more than `1..=4`
 and leaves nothing else open. Otherwise it is [a number that a type takes](#a-number-that-a-type-takes).
 Shader overloads may have their own lanes (`fn unit(v: float32xN) -> float32xN? where N in 2..=4`).
@@ -1631,9 +1632,10 @@ What a function looks up behind a block and then puts elsewhere counts for its
 caller as what lay there at the call.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than four views deep, or reach a limit on
-loops or calls. In what a function is handed, its callers tell places apart up to
-two views deep. What it puts further in counts as shown by the second view: when
-that memory ends, all that is reached by the second view is over
+loops or calls. In what a function is handed, its callers tell memory apart up to
+four views deep ([`E019`](../cases/refused/E019-over-views-of-a-caller.puck)), and
+places in it up to two. What it puts further in can lie anywhere in the memory
+that it puts it into
 ([`E019`](../cases/refused/E019-deep-in-what-is-handed.puck)). `link`, `compose` and
 `run` leave that to `check`.
 A [growing](../src/std/collections/growable.puck) list ends the views of its old

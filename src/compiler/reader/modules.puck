@@ -330,7 +330,7 @@ export struct Test {
 }
 
 /// What a function does with memory that it is handed.
-export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) }
+export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) below: u64x2 = u64x2(0) }
 
 /// Another module that this one names.
 export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere at: u32 = nowhere }

@@ -1,0 +1,73 @@
+/// A function writes over a member between two runs, or hands the last run something else than the one before, and
+/// gives memory back behind that. What the last run finds or is handed is what it can leave behind, so none of these
+/// reads what is over. The other side is `cases/refused/E019-not-in-the-last-run.puck`.
+module NotInTheLastRun
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let made = room([u32; 2], &a.source) else { return [] }
+  made[0] = n
+  return made
+}
+
+fn empties_between(a: &Arenas.Arena, d: &Desk, q: bool, do: fn()) {
+  if q { return }
+  do()
+  d.taken = []
+  do()
+  a.reset(0)
+}
+fn copied_by_each_run(a: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  d.taken = some(a = &a, n = 5)
+  empties_between(a = &a, d = &d, q = q, do = () { d.other = d.taken })
+  return d.other[0] else 1
+}
+fn kept_by_name(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a, n = 5)
+  empties_between(a = &a, d = &d, q = false, do = () { was = d.taken })
+  return was[0] else 1
+}
+fn given_back_by_a_run(a: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  d.taken = some(a = &a, n = 5)
+  empties_between(a = &a, d = &d, q = q, do = () { empties_between(a = &a, d = &d, q = q, do = () { }) })
+  return d.taken[0] else 1
+}
+
+fn lends(a: &Arenas.Arena, d: &Desk, do: fn(v: [u32])) {
+  do(v = d.taken)
+  d.taken = []
+  do(v = d.taken)
+  a.reset(0)
+}
+fn stored_and_read_by_the_caller(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a, n = 5)
+  lends(a = &a, d = &d, do = (w) { d.taken = w })
+  return d.taken[0] else 1
+}
+
+fn lends_nothing_last(a: &Arenas.Arena, d: &Desk, do: fn(v: [u32])) {
+  do(v = d.taken)
+  do(v = [])
+  a.reset(0)
+}
+fn handed_nothing_last(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a, n = 5)
+  lends_nothing_last(a = &a, d = &d, do = (w) { was = w })
+  return was[0] else 1
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  let d = stack(Desk)
+  copied_by_each_run(a = &a, d = &d, q = false) == 1
+  kept_by_name(a = &a, d = &d) == 1
+  given_back_by_a_run(a = &a, d = &d, q = false) == 1
+  given_back_by_a_run(a = &a, d = &d, q = true) == 5
+  stored_and_read_by_the_caller(a = &a, d = &d) == 1
+  handed_nothing_last(a = &a, d = &d) == 1
+}
