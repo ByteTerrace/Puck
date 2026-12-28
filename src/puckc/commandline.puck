@@ -1284,10 +1284,6 @@ export positional fn read(
   words: [[u8]],
   to: &CommandLines.Parsed,
 ) -> CommandLines.Problem {
-  // Only profile forwards words behind a separator, and no other command understands the end of options yet.
-  if not command.forwards and any(for word in words { word == "--" }) {
-    return CommandLines.Problem(fault = .unknown_option, word = "--")
-  }
   let why = stack(CommandLines.Problem)
   match CommandLines.parse(command, shared, words, &to, &why) {
     read { }
@@ -1349,6 +1345,14 @@ example {
   accepts("worktree", ["a", "--remove"])
   accepts("mcp", ["--tool-timeout", "60"])
   accepts("measure", ["A.x", "--layouts", "1"])
+}
+
+// Behind `--` all words are operands, whatever they look like, or words for another program.
+example {
+  accepts("states", ["--", "stroll"])
+  accepts("page", ["--", "-folder"])
+  accepts("format", ["--check", "--", "--a"])
+  not accepts("seed", ["--", "a"])
 }
 
 example {
