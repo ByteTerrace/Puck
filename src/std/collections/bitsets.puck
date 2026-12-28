@@ -99,9 +99,9 @@ example {
 export fn is_empty(of: Set(N)) -> bool where N in 1..=most { return BitWords.is_empty(of = of.words) }
 
 /// Counts the members.
-export fn count(of: Set(N)) -> u32 where N in 1..=most {
-  // Even with the spare bits set, the words of a Set hold at most [most] bits.
-  return u32(BitWords.count(of = of.words))
+export fn count(of: Set(N)) -> u32 where N in 1..=most where result <= N {
+  // The bits at N and above are zero, so this changes no count. The checker does not know that: `bits N` is for saves.
+  return u32(min(BitWords.count(of = of.words), N))
 }
 
 /// Removes all members.
@@ -204,8 +204,8 @@ export fn flip_range(of: &Set(N), at: u32, count: u32) where N in 1..=most where
 }
 
 /// Counts the members among [count] consecutive numbers starting at [at]. The range can extend beyond `N`.
-export fn count_range(of: Set(N), at: u32, count: u32) -> u32 where N in 1..=most {
-  return BitWords.count_range(of = of.words, at = at, count = count)
+export fn count_range(of: Set(N), at: u32, count: u32) -> u32 where N in 1..=most where result <= N {
+  return min(BitWords.count_range(of = of.words, at = at, count = count), N)
 }
 
 /// Tests whether all [count] consecutive numbers starting at [at] are members. An empty range always returns `true`,
@@ -246,8 +246,8 @@ export fn is_subset(a: Set(N), of: Set(N)) -> bool where N in 1..=most {
 }
 
 /// Counts members common to both sets.
-export fn intersection_count(a: Set(N), b: Set(N)) -> u32 where N in 1..=most {
-  return u32(BitWords.intersection_count(a = a.words, b = b.words))
+export fn intersection_count(a: Set(N), b: Set(N)) -> u32 where N in 1..=most where result <= N {
+  return u32(min(BitWords.intersection_count(a = a.words, b = b.words), N))
 }
 
 /// Adds every member of [other].
@@ -298,40 +298,146 @@ example {
 
 positional fn is_same(a: u32?, b: u32?) -> bool { return a == b }
 
-// Compare each operation with one flag per number.
+// A number or a range that `N` has no room for is refused, and the set stays as it was.
+example {
+  let set = stack(Set(130))
+  set.add_range(at = 0, count = 9)
+  // 130, though the checker cannot know it.
+  let past = 121 + min(set.count(), 9)
+  past == 130
+  let is_new: bool? = set.add(past) else none
+  is_new == none
+  var refusals: u32 = 0
+  set.set(number = past, on = true) else { wrap(refusals += 1) }
+  set.flip(past) else { wrap(refusals += 1) }
+  set.add_range(at = past - 1, count = 2) else { wrap(refusals += 1) }
+  set.flip_range(at = past - 1, count = 2) else { wrap(refusals += 1) }
+  set.add_range(at = past + 1, count = 0) else { wrap(refusals += 1) }
+  refusals == 5
+  set.count() == 9 and set.next(8) == none
+}
+
+// The counts are at most `N`, so a caller takes them from it without `else`.
+example {
+  let a = stack(Set(130))
+  let b = stack(Set(130))
+  a.add_range(at = 0, count = 100)
+  b.add_range(at = 90, count = 40)
+  let free: u32 = 130 - a.count()
+  let outside: u32 = 130 - a.count_range(at = 0, count = 200)
+  let apart: u32 = 130 - a.intersection_count(b)
+  free == 30 and outside == 30 and apart == 120
+}
+
+// Compare each operation with one flag per number. The second set is for the operations on two.
 property(steps: [u32]) {
   let set = stack(Set(130))
+  let other = stack(Set(130))
   let flags = stack([bool; 130])
+  let others = stack([bool; 130])
   for step in steps {
-    let number = (step >> 2) % 130
+    let number = (step >> 8) % 130
+    let probe = (step >> 16) & 0xFF      // This one can lie beyond the set.
+    let span = step >> 24                // The length of a range that can reach beyond it,
+    let fit = min(span, 130 - number)    // and of one that does not.
+    let end = number + span
     let was = flags[number]
-    match step & 3 {
+    match step & 15 {
       0 {
         set.add(number) == not was
         flags[number] = true
       }
       1 {
-        set.remove(number) == was
-        flags[number] = false
+        set.remove(probe) == any(for i in 0..130 { i == probe and flags[i] })
+        for i in 0..130 { if i == probe { flags[i] = false } }
       }
       2 {
-        set.set(number = number, on = step & 0x8000 != 0)
-        flags[number] = step & 0x8000 != 0
+        set.set(number = number, on = step & 0x80 != 0)
+        flags[number] = step & 0x80 != 0
       }
-      else {
+      3 {
         set.flip(number)
         flags[number] = not was
       }
+      4 {
+        set.add_range(at = number, count = fit)
+        for i in 0..130 { if i >= number and i < number + fit { flags[i] = true } }
+      }
+      5 {
+        set.remove_range(at = number, count = span)
+        for i in 0..130 { if i >= number and i < end { flags[i] = false } }
+      }
+      6 {
+        set.flip_range(at = number, count = fit)
+        for i in 0..130 { if i >= number and i < number + fit { flags[i] = not flags[i] } }
+      }
+      7 {
+        other.add(number) == not others[number]
+        others[number] = true
+      }
+      8 {
+        other.add_range(at = number, count = fit)
+        for i in 0..130 { if i >= number and i < number + fit { others[i] = true } }
+      }
+      9 {
+        set.union_with(other)
+        for i in 0..130 { flags[i] = flags[i] or others[i] }
+      }
+      10 {
+        set.intersect_with(other)
+        for i in 0..130 { flags[i] = flags[i] and others[i] }
+      }
+      11 {
+        set.difference_with(other)
+        for i in 0..130 { flags[i] = flags[i] and not others[i] }
+      }
+      12 {
+        set.symmetric_difference_with(other)
+        for i in 0..130 { flags[i] = flags[i] != others[i] }
+      }
+      13 {
+        set.clear()
+        for i in 0..130 { flags[i] = false }
+      }
+      14 {
+        other.clear()
+        for i in 0..130 { others[i] = false }
+      }
+      else {
+        other.flip(number)
+        others[number] = not others[number]
+      }
     }
+    for i in 0..130 { set.contains(i) == flags[i] }
+    set.contains(probe) == any(for i in 0..130 { i == probe and flags[i] })
+    set.count() == count(for one in flags where one)
+    set.is_empty() == not any(for one in flags { one })
+    var top: u32? = none
+    var below: u32? = none
+    for i in 0..130 {
+      if flags[i] {
+        top = i
+        if i < probe { below = i }
+      }
+    }
+    is_same(set.first(), first(for i in 0..130 where flags[i] { i }))
+    is_same(set.last(), top)
+    is_same(set.next(probe), first(for i in 0..130 where i > probe and flags[i] { i }))
+    is_same(set.previous(probe), below)
+    is_same(set.previous(greatest(u32)), top)
+    is_same(set.first_from(probe), first(for i in 0..130 where i >= probe and flags[i] { i }))
+    is_same(set.first_absent(), first(for i in 0..130 where not flags[i] { i }))
+    is_same(set.next_absent(probe), first(for i in 0..130 where i > probe and not flags[i] { i }))
+    let there = count(for i in 0..130 where i >= number and i < end and flags[i])
+    set.count_range(at = number, count = span) == there
+    set.intersects_range(at = number, count = span) == (there != 0)
+    set.contains_range(at = number, count = span) == (span == 0 or (end <= 130 and there == span))
+    set.equal(other) == all(for i in 0..130 { flags[i] == others[i] })
+    set.intersects(other) == any(for i in 0..130 { flags[i] and others[i] })
+    set.is_subset(other) == all(for i in 0..130 { not flags[i] or others[i] })
+    set.intersection_count(other) == count(for i in 0..130 where flags[i] and others[i])
   }
-  set.count() == count(for one in flags where one)
-  set.is_empty() == not any(for one in flags { one })
   var met: u32 = 0
   set.each(do = (number) { if flags[number] { wrap(met += 1) } else { met = 1000 } })
   met == set.count()
-  for number in 0..130 {
-    set.contains(number) == flags[number]
-    is_same(set.first_from(number), first(for i in number..130 where flags[i] { i }))
-    is_same(set.next_absent(number), first(for i in number + 1..130 where not flags[i] { i }))
-  }
 }
