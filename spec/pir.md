@@ -455,9 +455,24 @@ places that a source does not look at. LaneTrials holds it to that.
 `fn @f(…) -> (…) effect sim depth 200 counted calls 4097 { … }`:
 - `depth N counted`: runtime-tracked max open depth `N` across counted cycle members.
 - `depth N`: statically proved max open depth between counted calls.
-- `calls M`: max total cycle calls per external entry (drives [longest time](budget.md#2-the-plans-budget-section)).
+- `calls M`: max total cycle calls per external entry, tail calls included (drives [longest time](budget.md#2-the-plans-budget-section)).
 
 Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Depths](../src/compiler/depths.puck)); interpreter enforces them.
+
+**PIR has no tail call.** The [tail calls](lang.md#tail-calls) of a cycle arrive as turns of a loop, so no back end has
+any code for them. The core has no mark for them either: a `call` step is a tail call where
+[`Tailcalls.keeps`](../src/compiler/reader/tailcalls.puck) says `nothing` of it, in the body as it was read and in each
+version of it. For each cycle that has a tail call, what makes the steps out of the core makes one function:
+
+- Its body is one loop. The loop carries which function of the cycle runs and the parameters, in slots that functions
+  with parameters of the same type share. A tail call gives the slots their new values and takes the next turn.
+  A parameter that every tail call passes on as it is stays a parameter and is not carried.
+- A call that keeps its caller calls that function, with the number of the one that it means.
+- Each function of the cycle that is called from outside it stays as a function that calls this one.
+- A cycle of one function needs no number. A table of bytes or a `switch` chooses the arm by it.
+- `depth` counts the calls that stay calls. A tail call takes nothing from it and one from `calls`. A function without
+  a call of itself left declares no `depth` and is no cycle here, and its loop has `calls` as its bound, the greatest
+  value of a formula, or `unbounded` ([loops](#31-loops)).
 
 ### 3.12 One of many ways
 
