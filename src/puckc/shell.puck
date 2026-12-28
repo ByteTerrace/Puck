@@ -175,8 +175,9 @@ export positional fn held(m: &Shell) -> [u8] { return m.held_besides("") }
 export positional fn held_besides(m: &Shell, line: [u8]) -> [u8] {
   let cores = if m.most == 0 or is_said(line, CommandLine.opt_cores.name) then ""
       else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
-  let within = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
-  return m.room.joined([cores, within, m.settings_besides(line), m.held_cache()])
+  let within = if m.within == "" or is_said(line, CommandLine.opt_within.name) then ""
+      else m.room.joined(["--within\0", m.within, "\0"])
+  return m.room.joined([cores, within, m.settings_besides(line), m.cache_besides(line)])
 }
 
 /// Those of them that are not the cores.
@@ -201,12 +202,16 @@ positional fn settings_besides(m: &Shell, line: [u8]) -> [u8] {
 }
 
 /// Those of them that are of the cache.
-export positional fn held_cache(m: &Shell) -> [u8] {
-  let does: [u8] = if m.injects_cache_fault then "--cache-fault\0"
-      else if m.verifies_cache then "--cache-verify\0"
-      else if m.reports_cache then "--cache-report\0"
+export positional fn held_cache(m: &Shell) -> [u8] { return m.cache_besides("") }
+
+positional fn cache_besides(m: &Shell, line: [u8]) -> [u8] {
+  let does: [u8] = if m.injects_cache_fault then CommandLine.opt_cache_fault.name
+      else if m.verifies_cache then CommandLine.opt_cache_verify.name
+      else if m.reports_cache then CommandLine.opt_cache_report.name
       else ""
-  return if m.shared == "" then does else m.room.joined([does, "--cache-at\0", m.shared, "\0"])
+  let told = if does == "" or is_said(line, does) then "" else m.room.joined([does, "\0"])
+  if m.shared == "" or is_said(line, CommandLine.opt_cache_at.name) { return told }
+  return m.room.joined([told, "--cache-at\0", m.shared, "\0"])
 }
 
 /// The folder of the build cache of a command that writes to the folder [out], or nothing if there is none: the shared

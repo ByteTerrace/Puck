@@ -154,9 +154,12 @@ positional fn arguments(m: &Shell.Shell, words: [[u8]], folder: [u8]) -> [u8] {
   let first = words[0] else ""
   let all = stack(Lists.List(u8))
   m.room.push_all(&all, m.room.joined([first, "\0--in\0", folder, "\0"]))
-  if first != "worktree" { m.room.push_all(&all, m.room.joined(["--within\0", folder, "\0"])) }
-  m.room.push_all(&all, m.held())
-  m.room.push_all(&all, joined(&m, words[1..] else []))
+  let within = if first != "worktree" then m.room.joined(["--within\0", folder, "\0"]) else ""
+  m.room.push_all(&all, within)
+  // What the call says itself the server does not say again, since an option stands once.
+  let said = joined(&m, words[1..] else [])
+  m.room.push_all(&all, m.held_besides(m.room.joined([within, said])))
+  m.room.push_all(&all, said)
   return all.used()
 }
 
