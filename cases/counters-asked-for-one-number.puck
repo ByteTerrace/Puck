@@ -1,0 +1,47 @@
+/// A counter that a loop asks for one number with `==` or `!=` goes no further than that, wherever in the turn it is
+/// asked, and so needs no wider type and no `<`.
+module Counters
+
+fn up_to(from: u8 in 0..=41) -> u8 {
+  var i: u8 = from
+  while i != 41 bound 256 { i += 1 }
+  return i
+}
+
+fn down_to(from: u8 in 3..=200) -> u8 {
+  var i: u8 = from
+  while i != 3 bound 256 { i -= 1 }
+  return i
+}
+
+fn asked_first(n: u32) -> u8 {
+  var i: u8 = 0
+  for _ in 0..n {
+    if i == 41 { break }
+    i += 1
+  }
+  return i
+}
+
+fn asked_last(n: u32) -> u8 {
+  var i: u8 = 0
+  for _ in 0..n {
+    i += 1
+    if i == 41 { break }
+  }
+  return i
+}
+
+fn around(n: u32) -> u8 {
+  var i: u8 = 0
+  for _ in 0..n { i = if i == 41 then 0 else i + 1 }
+  return i
+}
+
+example { up_to(from = 7) == 41 }
+example { down_to(from = 200) == 3 }
+example { asked_first(n = 9) == 9 }
+example { asked_first(n = 900) == 41 }
+example { asked_last(n = 900) == 41 }
+example { around(n = 42) == 0 }
+example { around(n = 100) == 16 }

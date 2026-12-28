@@ -122,6 +122,7 @@ export struct Moving {
   is_met: bool = false      // and whether one went on at all.
   has_moved: bool = false   // Whether the guess did not hold in the last trial,
   is_open: bool = false     // and whether one that does not hold again goes to the end of the type.
+  may_stop: bool = false    // Whether it stops on the way there at a number that the loop asks for.
 }
 
 /// That a sum of numbers is at most [gap] at the beginning of each turn: how one of them is beside another, or all that
