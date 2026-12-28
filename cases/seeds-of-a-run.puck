@@ -1,4 +1,5 @@
 // puckc run --headless --fresh --seed 7 --ticks 2 --out out/own
+// puckc run --headless --fresh --seed 7 --ticks 2 --out out/own --guard --memory --hashes 5
 // puckc run --headless --fresh --seed seven --ticks 2 --out out/own fails "a seed has 1 to 32 hexadecimal digits"
 // puckc run --fresh --ticks 2 --out out/own --export missing=out/unused fails "no world exports"
 // puckc run --fresh --ticks 2 --out out/own --data missing=out/no-such-input fails "cannot read"
