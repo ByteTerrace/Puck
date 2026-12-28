@@ -73,6 +73,8 @@ in perspective. Integers come from the first vertex. A fragment returns
 to push depth farther away. Both stages see `screen_size: float32x2` in pixels.
 
 `shown` reads snapshots of local state or an [owner's exported state](#8-worlds), accepting members and proved indices.
+`.count` of a population there, as in `shown(flock.count)`, counts the members that the snapshot has. It is a whole
+number, so `shown` gives that of the later tick. Each read takes one word of the snapshot for each 32 slots.
 For `let w = shown(walls[n])`, each member is read where used: fixed-point lanes become `float32`, booleans stay `bool`, and integers/flag sets through 32 bits become `i32` or `u32` by signedness.
 Constants and table elements follow the same rules without `shown` for shader types. Shader tables hold at most 256 elements.
 `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before conversion.

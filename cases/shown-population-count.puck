@@ -1,0 +1,16 @@
+// A pass reads how many members a population has, one of its module and one of an input. A card gives what a tick
+// counts, as `tests/consoletrials` tries it; `check` runs no pass, so here the shaders are only made.
+// puckc build
+module Flock
+input pond: Pond
+struct Sheep { at: i32 = 0 }
+struct Camp { army: [Sheep; ..=40] }
+state { flock: [Sheep; ..=8] herd: [Sheep; ..=1000] camps: [Camp; 2] }
+pass seen: compute(1) { kernel(i: element_index) -> u32 { u32(shown(flock.count)) } }
+pass theirs: compute(1) { kernel(i: element_index) -> u32x2 { (shown(pond.flock.count), latest(pond.flock.count)) } }
+pass camped: compute(2) {
+  kernel(i: element_index) -> u32 { wrap(shown(camps[i].army.count) + shown_before(herd.count)) }
+}
+module Pond
+export struct Sheep { at: i32 = 0 }
+export state { flock: [Sheep; ..=80] }
