@@ -1,0 +1,6 @@
+// An edit checks who names a declaration that has another head, writes what it made though that is wrong now, and counts
+// what was wrong before by itself.
+module Shop
+/// What [n] things cost.
+export fn price(n: u32, by: u32) -> u32 { return n / max(by, 1) }
+export const most: u32 = true  // says T001

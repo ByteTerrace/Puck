@@ -1489,7 +1489,9 @@ export positional fn number(s: &Subjects.Subject, node: u32) -> Constant? {
     let places = digits[2..] else ""
     for one in places {
       if one == '_' { continue }
-      let digit: i256 = if one <= '9' then one - '0' else if one >= 'a' then one - 'a' + 10 else sat(one - 'A') + 10
+      let digit: i256 = if one <= '9' then one - '0'
+          else if one >= 'a' then one - 'a' + 10
+          else i256(sat(one - 'A')) + 10
       made = made.times(Edges.of(16)).more(digit)
     }
     return Constant(number = r.of(made), type = type, is_there = true)

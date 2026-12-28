@@ -559,7 +559,11 @@ export positional fn members(c: &Writing.Writer, state: &Members) -> Writing.Fou
         else if is_open then Settling.stored(&c, one.found, now[k].type, one.node)
         else one.value
     if own == nowhere { return c.broken() }
-    for m in 0..length(d.atoms_of(now[k].type)) { d.room.push(&atoms, d.atom(own, sat(u32(m)))) }
+    // A member has the type that its struct says.
+    for m in 0..length(d.atoms_of(now[k].type)) {
+      let atom = d.under_written_type(d.atom(own, sat(u32(m))))
+      d.room.push(&atoms, atom)
+    }
   }
   let at = d.make_fresh(made_type, atoms.used())
   Keeping.made(&c, at, made_type, node)

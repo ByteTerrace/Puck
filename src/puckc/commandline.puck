@@ -265,6 +265,15 @@ export const opt_steps: Option = Option(
   word = "--steps",
   says = "Show the steps of the function behind the passes, as the text of PIR.",
 )
+export const opt_source: Option = Option(
+  word = "--source",
+  says = "Show the text of the declaration with its comment and tests, and the code that puckc edit takes for it.",
+)
+export const opt_edits: Option = Option(
+  word = "--edits",
+  value = "<file>",
+  says = "Read the edits from this file instead of standard input.",
+)
 export const opt_function: Option = Option(
   word = "--function",
   value = "<Module.function>",
@@ -498,6 +507,7 @@ export const verb_ask: [u8] = "ask"
 export const verb_rename: [u8] = "rename"
 export const verb_change: [u8] = "change"
 export const verb_move: [u8] = "move"
+export const verb_edit: [u8] = "edit"
 export const verb_plant: [u8] = "plant"
 export const verb_seed: [u8] = "seed"
 export const verb_worktree: [u8] = "worktree"
@@ -638,6 +648,12 @@ export const verbs: [Verb] = [
     summary = "Move declarations and their exclusive helpers to a module.",
     details = "Include leading comments and examples. Update imports and uses when checks pass.",
     least_count = 2,
+  ),
+  Verb(
+    name = verb_edit,
+    operands = "[<path>...]",
+    summary = "Replace, add or remove declarations by name, in all files or none.",
+    details = "Reads edits from standard input. Each begins with a line and has its text below, up to the next one:\n    === replace Module.name <code>\n    === replace Module.name <code> whole\n    === remove Module.name <code>\n    === add to Module\n    === add after Module.name\n    === add before Module.name\n  Take the code from puckc ask Module.name --source. It is refused once the declaration is another one. A comment and tests that a new text leaves out stay as they were, unless the edit says whole. Imports follow. Checks what changed, and who uses it unless only the body of a function is another one. Says the lines that differ and the mistakes that are new. Errors can remain.",
   ),
   Verb(
     name = verb_plant,
@@ -790,6 +806,7 @@ export const bindings: [Binding] = [
   (verb_states, opt_one),
   (verb_ask, opt_root),
   (verb_ask, opt_and),
+  (verb_ask, opt_source),
   (verb_ask, opt_code),
   (verb_ask, opt_steps),
   (verb_ask, opt_isa),
@@ -799,6 +816,9 @@ export const bindings: [Binding] = [
   (verb_change, opt_and),
   (verb_move, opt_root),
   (verb_move, opt_and),
+  (verb_edit, opt_edits),
+  (verb_edit, opt_root),
+  (verb_edit, opt_and),
   (verb_plant, opt_only),
   (verb_plant, opt_all),
   (verb_seed, opt_make),
@@ -922,7 +942,7 @@ export positional fn is_version(word: [u8]) -> bool {
 
 /// Whether [name] is a refactoring verb that can edit imported modules.
 export positional fn is_refactoring(name: [u8]) -> bool {
-  return name == verb_rename or name == verb_change or name == verb_move
+  return name == verb_rename or name == verb_change or name == verb_move or name == verb_edit
 }
 
 /// Nearest verb spelling to [word], or empty if none is close.
@@ -1029,6 +1049,9 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
     if topic != "compiler" and index(topic) == none {
       return Problem(reason = "unknown command", word = topic, suggestion = nearest_verb(topic))
     }
+  }
+  if name == verb_ask and has(words, opt_source) {
+    for o in stack([opt_code, opt_steps]) { if has(words, o) { return conflict(opt_source, o) } }
   }
   if name == verb_link {
     if n == 0 and not has(words, opt_root) { return Problem(reason = "supply paths or", word = opt_root.word) }
@@ -1260,6 +1283,7 @@ example {
   accepts("rename", ["A.x", "y"])
   accepts("change", ["A.x", "()"])
   accepts("move", ["A.x", "B"])
+  accepts("edit", []) and accepts("edit", ["a", "--edits", "b", "--and", "c"])
   accepts("plant", ["a"])
   accepts("seed", [])
   accepts("worktree", ["a", "--remove"])
@@ -1333,6 +1357,7 @@ example {
   not accepts("run", ["a", "--data", "level=a", "--text", "level=b"])
   not accepts("run", ["a", "--export", "x=first", "--export", "x=second"])
   not accepts("ask", ["A", "--and", "b"])
+  accepts("ask", ["A", "--source", "a"]) and not accepts("ask", ["A", "--source", "--code"])
   not accepts("check", ["a", "--platform", "linux"])
   not accepts("measure", ["--compare-runs", "a", "--judge", "b"])
   not accepts("hand", ["a", "--out", "b"])

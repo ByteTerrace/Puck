@@ -1,0 +1,2 @@
+=== replace Shop.price 026286ac
+export fn price(n: u32) -> u32 { return n / 3 }

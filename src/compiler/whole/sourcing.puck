@@ -94,6 +94,7 @@ export struct Unit {
   told: [Summaries.Lies] = []   /// What its reading learned of where views lie, which those that name it see.
   job: u32 = 0            /// One more than its number among the jobs, or 0 for one that nothing leads to.
   asides: [u32] = []      /// The units that its tests alone name.
+  has_lines: bool = false /// Whether it has a line with `=>` and [Program.lines] asks for these.
 }
 
 // The descriptor of the state of the module [name] as a running world has it.
@@ -111,6 +112,9 @@ export struct Program {
   /// Whether somebody asks what the names of the asked modules stand for ([Unit.names]), and nothing else: then nothing
   /// is proved and no checks are run. Said before [read].
   skims: bool
+  /// Whether the lines with `=>` of all modules are read, also of those that are only named, for who makes a program
+  /// that uses them. Said before [read].
+  lines: bool
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
@@ -351,6 +355,7 @@ struct Names {
   modules: Maps.Map(u32, u32)
   interfaces: Maps.Map(u32, u32)
   reads_tests: bool
+  reads_lines: bool
   closures: Lists.List(Closure)  // Of each module that the compiler relies on, once all that it names.
 }
 
@@ -404,6 +409,14 @@ export positional fn needs(p: &Program, name: [u8]) {
   }
 }
 
+/// Has each module of the name [name] that was added be read, though nobody asks what is wrong with it.
+export positional fn reads(p: &Program, name: [u8]) {
+  let t = &table(&p)[0] else { return }
+  for k in 0..p.units.count {
+    if let unit = &p.units.used()[k] { if t.run(unit.name) == name { unit.is_along = true } }
+  }
+}
+
 /// Reads all modules that were added and are asked, each behind those that it names, with their tests if [tests], and
 /// then holds each to the checks. Bodies are read on the cores of [crew]. Returns `false` if the system gives no
 /// memory, which leaves a message.
@@ -418,6 +431,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   let rows: &[Names] = p.room.zeros(1)
   let names = &rows[0] else { return false }
   names.reads_tests = tests
+  names.reads_lines = p.lines
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }
     p.room.push(&p.shown, Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface))
@@ -437,7 +451,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
       if (one.is_asked or one.is_along) and not plan(&p, &names, k, 0) { return false }
     }
     if not run(&p, &names, crew, &by) { return false }
-    if tests {
+    if tests or p.lines {
       for k in 0..p.units.count {
         if not read_tests(&p, &names, k, crew, &by) { return false }
       }
@@ -735,6 +749,7 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     }
     id += 1
   }
+  unit.has_lines = names.reads_lines and has_arrow(&tree, unit.node, end)
   unit.state = 2
   let sees = seen_by(&p, needs.used())
   p.room.push(&p.order, k)
@@ -957,7 +972,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
     // What only its tests need goes behind those ([read_tests]).
-    if not names.reads_tests or not unit.is_asked { Reading.settle(&to, &by) }
+    if not reads_tests_of(&names, unit.is_asked, unit.has_lines) { Reading.settle(&to, &by) }
     return is_whole
   }
   Crews.hold(wave.crew, &wave.gate)
@@ -1042,10 +1057,32 @@ positional fn shows(own: &Modules.Shown, to: &Reading.Read) {
   own.is_raw = to.writer.s.m.is_raw
 }
 
+// Whether the tests of a module are read behind all modules, all of them or only the lines with `=>`.
+positional fn reads_tests_of(names: &Names, is_asked: bool, has_lines: bool) -> bool {
+  return (names.reads_tests and is_asked) or has_lines
+}
+
+// Whether the module that stands in [tree] from [from] up to before [end] has an `identity` with a line `=>`.
+positional fn has_arrow(tree: &Grammar.Tree, from: u32, end: u32) -> bool {
+  var id = from
+  while id < end bound greatest(u32) {
+    if tree.kind(id) != .Example {
+      id = sat(id + 1)
+      continue
+    }
+    let own = tree.node(id)
+    if tree.tokens.text(own.first) == "identity" and any(for k in own.first..own.end { tree.tokens.text(k) == "=>" }) {
+      return true
+    }
+    id = max(own.next, sat(id + 1))
+  }
+  return false
+}
+
 // Tests can use modules that use this one, so those are read first.
 positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, by: &Pages.System) -> bool {
   let one = p.units.get(k) else { return true }
-  if not one.is_asked or one.read == 0 { return true }
+  if one.read == 0 or not reads_tests_of(&names, one.is_asked, one.has_lines) { return true }
   let tree = &tree_of(one)[0]
   let t = &table(&p)[0] else { return false }
   let own = stack(Maps.Map(u32, u32))
@@ -1061,7 +1098,9 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   if not run(&p, &names, crew, &by) { return false }
   let to = &view_from_pointer(&[Reading.Read], ptr(one.read), 1)[0]
   let reader = &p.readers[0] else { return false }
-  if not Reading.tests(&to, p.shown.used(), reader.digits, &by) { return false }
+  // Of a module that is only named, or where no tests are asked, the lines with `=>` are what a program needs.
+  let lines_only = not (names.reads_tests and one.is_asked)
+  if not Reading.tests(&to, p.shown.used(), lines_only, reader.digits, &by) { return false }
   // What only tests ask to be written is there for the next reading. The modules that import this one show it, so it
   // stays open until [forget] closes all of them together.
   if JsonCode.is_wanted(&to.writer) {

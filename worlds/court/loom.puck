@@ -9,7 +9,7 @@
 /// so undoing its rotation recovers the original bit. Two changes either leave two primary bits or cancel there and
 /// leave a difference in the group. Three can look like one and four can vanish.
 module CourtLoom
-import Looms
+import StateDiffs
 
 input court: Court
 
@@ -55,7 +55,7 @@ export struct Found {
 }
 
 export state {
-  loom: Looms.Loom(threads, rows)
+  loom: StateDiffs.StateDiff(threads, rows)
   words: [u64; threads]          /// The row of [clock].
   clock: u32 = 0
   round: u32 = 0
@@ -108,9 +108,9 @@ fn row_of(
 
 fn name(own: &State) {
   if own.found.part != .none { return }
-  let snag = own.loom.snag else { return }
+  let snag = own.loom.mismatch else { return }
   let k = snag.place
-  let row = &own.loom.cloth[snag.tick % rows]
+  let row = &own.loom.rows[snag.step % rows]
   var count: u32 = 0
   for i in 0..tags { count += popcount(row[i]) }
   var group: u32 in 0..128 = 0
@@ -137,7 +137,7 @@ fn name(own: &State) {
     part = part,
     number = if count == 1 then number else 0,
     bit = bit + (if k < panes_at and k % 2 == 1 then 64 else 0),
-    tick = snag.tick,
+    tick = snag.step,
     round = own.round,
     was = snag.was,
     now = snag.now,
@@ -147,20 +147,20 @@ fn name(own: &State) {
 fn follow(own: &State, now: u32, round: u32, words: [u64; threads]) {
   if round != own.round {
     // The rows of another round say nothing about this one. What was found stays.
-    for t in 0..rows { own.loom.cut(tick = own.loom.ticks[t]) }
+    for t in 0..rows { own.loom.discard(step = own.loom.steps[t]) }
     own.round = round
     own.clock = now
     own.edge = now
     own.words = words
-    own.loom.weave(tick = now, threads = own.words)
+    own.loom.record(step = now, words = own.words)
     return
   }
   if now == own.clock {
     // During the grace at the end, a changed word would otherwise be
     // thrown away by the first backwards step.
     if own.words != words {
-      own.loom.weave(tick = now, threads = own.words)
-      let _ = own.loom.unweave(tick = now, threads = words)
+      own.loom.record(step = now, words = own.words)
+      let _ = own.loom.verify(step = now, words = words)
       own.name()
       own.words = words
     }
@@ -168,23 +168,23 @@ fn follow(own: &State, now: u32, round: u32, words: [u64; threads]) {
   }
   if now > own.clock {
     // The row that time turned at had its second time, and gets a third one.
-    own.loom.weave(tick = own.clock, threads = own.words)
+    own.loom.record(step = own.clock, words = own.words)
     own.clock = now
     own.edge = now
     own.words = words
-    own.loom.weave(tick = now, threads = own.words)
+    own.loom.record(step = now, words = own.words)
     return
   }
   // Time can go back several ticks in one, and nobody sees those in between.
   let steps = own.clock - now
   for t in 0..min(steps, rows) {
     let at: u32 = own.clock - t else { break }
-    if t > 0 and own.loom.woven[at % rows] and own.loom.ticks[at % rows] == at { sat(own.skipped += 1) }
-    own.loom.cut(tick = at)
+    if t > 0 and own.loom.recorded[at % rows] and own.loom.steps[at % rows] == at { sat(own.skipped += 1) }
+    own.loom.discard(step = at)
   }
   own.clock = now
   own.words = words
-  let _ = own.loom.unweave(tick = now, threads = own.words)
+  let _ = own.loom.verify(step = now, words = own.words)
   own.name()
 }
 
@@ -217,9 +217,9 @@ example {
     if n == 65 { at[7].y += from_raw(4) }
     row_of(to = &words, at = at, way = way, n = 30, met = met, gone = met)
     own.follow(now = clock, round = 1, words = words)
-    if n == 49 { own.clock == 19 and own.loom.looks == 10 and own.loom.snags == 0 }
+    if n == 49 { own.clock == 19 and own.loom.checks == 10 and own.loom.mismatches == 0 }
   }
-  own.loom.looks == 20 and own.loom.snags == 1
+  own.loom.checks == 20 and own.loom.mismatches == 1
   own.found.part == .place and own.found.number == 7 and own.found.tick == 23 and own.found.bit == 66
 }
 
@@ -232,19 +232,19 @@ example {
   }
   w[0] = 256
   own.follow(now = 256, round = 1, words = w)
-  own.loom.looks == 1 and own.skipped == 3
+  own.loom.checks == 1 and own.skipped == 3
   for _ in 0..2 {
     w[0] = 257
     own.follow(now = 257, round = 1, words = w)
     w[0] = 256
     own.follow(now = 256, round = 1, words = w)
   }
-  own.loom.looks == 3 and own.loom.snags == 0
+  own.loom.checks == 3 and own.loom.mismatches == 0
   w[0] = 257
   own.follow(now = 256, round = 1, words = w)
   own.found.tick == 256 and own.found.part == .place and own.found.bit == 0
   own.follow(now = 0, round = 1, words = w)
-  all(for on in own.loom.woven { not on })
+  all(for on in own.loom.recorded { not on })
 }
 
 // A rotation repeats after 1,536 balls. The group bits still distinguish
@@ -257,25 +257,25 @@ example {
   let words = stack([u64; threads])
   let sizes: [u32] = [25, 48, 1536, 1537, 2048]
   for n in sizes {
-    own.loom.snag = none
+    own.loom.mismatch = none
     own.found = Found()
     let i = min(sat(n - 1), Court.most - 1)
-    own.loom.weave(tick = 257, threads = stack([u64; threads]))
+    own.loom.record(step = 257, words = stack([u64; threads]))
     way[i].y = from_raw(1i64 << 59)
     row_of(to = &words, at = at, way = way, n = i + 1, met = met, gone = met)
-    own.loom.unweave(tick = 257, threads = words) == false
+    own.loom.verify(step = 257, words = words) == false
     own.name()
     own.found.part == .way and own.found.number == i and own.found.bit == 123
     way[i].y = 0
   }
   // Ball 0 bit 1 and ball 24 bit 0 both land at bit 1.
-  own.loom.snag = none
+  own.loom.mismatch = none
   own.found = Found()
-  own.loom.weave(tick = 2, threads = stack([u64; threads]))
+  own.loom.record(step = 2, words = stack([u64; threads]))
   at[0].x = from_raw(2)
   at[24].x = from_raw(1)
   row_of(to = &words, at = at, way = way, n = 25, met = met, gone = met)
-  words[0] == 0 and own.loom.unweave(tick = 2, threads = words) == false
+  words[0] == 0 and own.loom.verify(step = 2, words = words) == false
   own.name()
   own.found.part == .multiple
 
@@ -287,12 +287,12 @@ example {
   all(for v in words { v == 0 })
 
   // A pane uses its column as its group. The high half records first touch.
-  own.loom.snag = none
+  own.loom.mismatch = none
   own.found = Found()
-  own.loom.weave(tick = 3, threads = stack([u64; threads]))
+  own.loom.record(step = 3, words = stack([u64; threads]))
   met[Court.bricks - 1] = 2048
   row_of(to = &words, at = at, way = way, n = 0, met = met, gone = stack([u32; Court.bricks]))
-  own.loom.unweave(tick = 3, threads = words) == false
+  own.loom.verify(step = 3, words = words) == false
   own.name()
   own.found.part == .panes and own.found.number == Court.bricks - 1 and own.found.bit == 43
 }

@@ -22,7 +22,7 @@ fn counted(n: u32 in 0..=9, of: fn(k: u32) -> bool) -> u32 { return count(for k 
 export fn best(n: u32 in 0..=9, of: fn(k: u32) -> bool) -> u32 { return counted(n = n, of = (k) { of(k = k) }) }
 
 /// Where [n] ends.
-export fn end_of(n: u32) -> u32 { return wrap(n + 1) }
+export fn end_of(n: u32) -> u32 { return wrap(n + 1) }  // One more than its last.
 example { end_of(n = 1) == 2 }
 
 module Texts

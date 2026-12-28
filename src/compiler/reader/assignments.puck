@@ -126,12 +126,24 @@ positional fn put_target(c: &Writing.Writer, to: Target, made: u32) {
     return
   }
   if own.atoms == 0 {
-    d.set(to.local, made)
+    var now = made
+    if own.is_untyped {
+      // It reads what it is given as that is, so where it goes into a wider place the cut in it is asked about.
+      if d.value(made).holds_cut { if let row = &d.locals.used()[to.local] { row.is_cut = true } }
+    } else {
+      now = d.under_written_type(made)
+    }
+    d.set(to.local, now)
     d.call_value(made, own.name)
+    d.call_value(now, own.name)
     return
   }
+  // A member has the type that its struct says.
   let count = u32(min(length(d.atoms_of(to.type)), Types.most_atoms))
-  for k in 0..count { d.set(sat(sat(to.local + 1) + sat(to.first + k)), d.atom(made, k)) }
+  for k in 0..count {
+    let now = d.under_written_type(d.atom(made, k))
+    d.set(sat(sat(to.local + 1) + sat(to.first + k)), now)
+  }
 }
 
 /// Writes [made] into the lane [nth] of the vector at [to] for the assignment [node]. The others stay.

@@ -233,7 +233,7 @@ positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bo
       let s = stack(Relations.Sum)
       return kept_sum(&k, own, a, &s) and k.r.proves(&s)
     }
-    widens { return cut_at(&k, a, own.type) == nowhere }
+    widens { return is_said_at(own, 0) or cut_at(&k, a, own.type) == nowhere }
     turns { return in_turns(&k, own) }
     calls {
       // From outside of its cycle there is always one more.
@@ -402,9 +402,13 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     bits_and {
       // What one side has no bits for the other can lose.
       let b = k.body.read(step, 1)
-      if from.low.near() >= 0 and (cut_in(&k, a, wide, kind) else own.of) == nowhere { return nowhere }
+      if from.low.near() >= 0 and (is_said_at(step, 0) or (cut_in(&k, a, wide, kind) else own.of) == nowhere) {
+        return nowhere
+      }
       let other = k.made[b] else Bounds.any
-      if other.low.near() >= 0 and (cut_in(&k, b, wide, kind) else own.of) == nowhere { return nowhere }
+      if other.low.near() >= 0 and (is_said_at(step, 1) or (cut_in(&k, b, wide, kind) else own.of) == nowhere) {
+        return nowhere
+      }
     }
     // A sum that can lie outside of its type is the exact number of its parts, and has no width of its own.
     add, subtract, multiply, negate {
@@ -419,6 +423,7 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
       for at in own.of..Proof.behind(&k, own.of, step) {
         let way = k.body.step(at)
         if way.op != .leave or way.to != own.of or not (k.reached[at] else false) { continue }
+        if is_said_at(way, own.nth) { continue }
         let found = cut_in(&k, k.body.read(way, own.nth), wide, kind) else own.of
         if found != nowhere { return found }
       }
@@ -426,11 +431,18 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     }
     else { return nowhere }
   }
-  for one in k.body.reads(step) {
-    let found = cut_in(&k, one, wide, kind) else own.of
+  for nth in 0..step.operands.count {
+    if is_said_at(step, nth) { continue }
+    let found = cut_in(&k, k.body.read(step, nth), wide, kind) else own.of
     if found != nowhere { return found }
   }
   return nowhere
+}
+
+// Whether [step] reads its operand [nth] under a name with a written type, so that somebody chose its width there
+// ([Core.Step.said]).
+positional fn is_said_at(step: Core.Step, nth: u32) -> bool {
+  return nth < 64 and (step.said >> nth) & 1 != 0
 }
 
 // How many elements a view of the type of the check [own] can have.

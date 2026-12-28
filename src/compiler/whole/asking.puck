@@ -1,6 +1,7 @@
-/// `puckc ask`: shows a declaration with its comment, and who uses it, or lists what a module exports. The names come
-/// from [NameBook], so only the files are looked into that have the word, and what a function does and a constant is
-/// worth from a reading of the module that has it, which proves nothing.
+/// `puckc ask`: shows a declaration with its comment, and who uses it, or lists what a module exports. With `--source`
+/// it shows the text of the declaration instead, with the code that `puckc edit` takes for it ([Passages]). The names
+/// come from [NameBook], so only the files are looked into that have the word, and what a function does and a constant
+/// is worth from a reading of the module that has it, which proves nothing.
 raw module Asking
 import Alterations
 import Checkouts
@@ -17,6 +18,7 @@ import Literals
 import Mentions
 import NameBook
 import Pages
+import Passages
 import Paths
 import Shell
 import Sourcing
@@ -51,7 +53,12 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let rest = stack(Lists.List(Shell.Path))
   var asked: [u8] = ""
   var is_root = false
+  var is_source = false
   for one in words {
+    if one.text == CommandLine.opt_source.word and not is_root {
+      is_source = true
+      continue
+    }
     if asked == "" and not is_root and (one.text[0..2] else "") != "--" {
       asked = one.text
       continue
@@ -66,12 +73,41 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not a.book.open(&m, &scope) or not a.text.open(&m.system) { return 1 }
   a.lines = a.book.now.table.room.zeros(a.book.now.table.sources.count)
   m.lap("reading the programs")
-  let code = answer(&a, &m, asked)
+  let code = if is_source then show_source(&a, &m, asked) else answer(&a, &m, asked)
   m.lap("telling it")
   a.flush()
   a.text.arena.close()
   a.book.close(&m)
   return code
+}
+
+// Says each declaration that [asked] names as its source has it.
+positional fn show_source(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
+  let t = &a.book.now.table
+  let all = stack(Lists.List(Passages.Found))
+  Passages.find(&t, asked, a.book.having(&m, stack([Passages.last_in(asked)])), &all)
+  if all.count > most_asked {
+    a.say_count("", all.count, " declarations are called so. Name the module, or give paths:\n")
+    for one in all.used() {
+      for text in stack(["  ", Passages.place_of(&t, one), "  ", Passages.name_of(&t, one), "\n"]) { a.say(text) }
+    }
+    return 0
+  }
+  let to = stack(Lists.List(u8))
+  for one in all.used() { Passages.show(&t, one, &to) }
+  a.say(to.used())
+  if all.count != 0 { return 0 }
+  if any(for page in t.pages.used() { page.name == asked }) {
+    a.say("`")
+    a.say(asked)
+    a.say("` is a module. Ask for one of its declarations, which `puckc ask` lists without `--source`.\n")
+    return 0
+  }
+  let every: &[bool] = t.room.zeros(t.sources.count)
+  Views.fill(to = every, value = true)
+  NameBook.parse(&m, &a.book.now, every)
+  say_none(&a, names_with(&a, &m, []), asked)
+  return 0
 }
 
 // Says what the text has, and empties it.

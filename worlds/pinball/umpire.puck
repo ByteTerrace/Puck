@@ -422,7 +422,7 @@ tick {
   var energy: fixed64 = 0
   for b in game.now.bodies[0..game.now.count] { energy += sum(b.v * b.v) * Table.weight(of = b.kind) / 2 }
   recent.add(
-    tick = game.now.ticks,
+    step = game.now.ticks,
     entry = Summary(
       bodies = game.now.count,
       events = told.events,

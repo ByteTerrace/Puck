@@ -1,0 +1,285 @@
+/// A declaration as its source has it: with the comment above it and the blocks of tests behind it. `puckc ask
+/// --source` shows that with its [code], `puckc edit` takes the code back to see that nobody changed it since, and
+/// `puckc move` takes all of it along.
+///
+///     let all = stack(Lists.List(Passages.Found))
+///     Passages.find(&t, "Shop.price", marks, &all)
+///     for one in all.used() { Passages.show(&t, one, &to) }
+module Passages
+import Arenas
+import Grammar
+import Lists
+import Spellings
+import Supplies
+import Symbols
+import Texts
+import Views
+import Xxh128
+
+const nowhere: u32 = Grammar.nowhere
+
+/// What a line begins with that says what to do with a declaration. No line of code begins so.
+export const mark: [u8] = "=== "
+
+// Nobody changes a text so that it keeps its code, so a code only tells versions apart: of four thousand million changes
+// one goes unseen with so many bytes of a digest. Whoever edits writes it out, so it is no longer.
+const code_bytes: u32 = 4
+
+/// Where the parts of a declaration lie, by the bytes of its source.
+export struct Passage {
+  start: u32 = 0             /// The comment above it, or [own] without one.
+  own: u32 = 0               /// The declaration itself.
+  last: u32 = 0              /// The end of that.
+  tests: u32 = 0             /// The end of the comment behind it on its last line, or [last] without one.
+  end: u32 = 0               /// The end of the last block of tests right behind it, or [tests] without one.
+}
+
+/// The parts of [item], an item of a module or an interface, or a world or a node.
+export positional fn of(tree: &Grammar.Tree, item: u32) -> Passage {
+  let text = tree.tokens.source
+  let kind = tree.kind(item)
+  let span = tree.span(item)
+  let least: u64 = tree.tokens.gap(tree.node(item).first)
+  let begins = Texts.line_start(text, span.start)
+  let column = sat(u64(span.start) - begins)
+  // The lines right above it that are comments in its column. Further in, one goes on with what stands behind the line
+  // before.
+  var line = begins
+  while line > least bound Views.most {
+    let before = Texts.line_start(text, line - 1)
+    if before < least or before >= line or comment_in(text, before, line) != column { break }
+    line = before
+  }
+  let made = stack(Passage(own = span.start, last = span.end))
+  made.start = if line < begins then u32(line) else span.start
+  made.tests = behind(text, span.end, column)
+  made.end = made.tests
+  if kind == .ForeignFunction or kind == .InterfaceFunction { return made }
+  var next = tree.node(item).next
+  while tree.kind(next) == .Example bound nowhere {
+    made.end = behind(text, tree.span(next).end, column)
+    next = tree.node(next).next
+  }
+  return made
+}
+
+// The column of the comment that is all that the line from [line] to [end] has, or `none`.
+positional fn comment_in(text: [u8], line: u64, end: u64) -> u64? {
+  let own = text[line..end] else { return none }
+  let at = first_position(for c in own where c != ' ') else { return none }
+  if (own[at..at + 2] else "") != "//" { return none }
+  return at
+}
+
+// The end of the line that has the byte [at].
+positional fn line_end(text: [u8], at: u64) -> u64 {
+  return sat(at + Texts.end_of_part(text[at..] else "", '\n'))
+}
+
+// Where the comment ends that stands behind the byte [end] on its line, with the lines below it that go on with it
+// further in than [column], or [end] without one.
+positional fn behind(text: [u8], end: u32, column: u64) -> u32 {
+  var last = line_end(text, end)
+  if comment_in(text, end, last) == none { return end }
+  while last < length(text) bound Views.most {
+    let next = last + 1
+    let next_end = line_end(text, next)
+    let there = comment_in(text, next, next_end) else { break }
+    if there <= column { break }
+    last = next_end
+  }
+  return sat(u32(last))
+}
+
+/// The bytes [start] to [end] of [text].
+export positional fn part(text: [u8], start: u32, end: u32) -> [u8] { return text[start..end] else "" }
+
+/// The code of a declaration whose [Passage] has the bytes [text]: comments and tests count too.
+export positional fn code(room: &Supplies.Supply, text: [u8]) -> [u8] {
+  let digest = stack([u8; Xxh128.digest_bytes])
+  Xxh128.hash(data = text, out = digest)
+  return room.hex(digest[0..code_bytes])
+}
+
+// ---- Finding
+
+/// What a name can stand for: the item [item] of a page of a [Symbols.Table], or for a world or a node the page itself.
+export struct Found { page: u32 = 0 item: u32 = 0 }
+
+/// The name [asked] without what stands behind its last dot, or nothing if it has none.
+export positional fn module_in(asked: [u8]) -> [u8] {
+  let own = length(last_in(asked))
+  return asked[0..sat(sat(length(asked) - own) - 1)]
+}
+
+/// What stands behind the last dot of [asked].
+export positional fn last_in(asked: [u8]) -> [u8] {
+  var at = length(asked)
+  while at > 0 bound Views.most {
+    if asked[at - 1] == '.' { break }
+    at -= 1
+  }
+  return asked[at..]
+}
+
+example {
+  module_in("Shop.price") == "Shop" and last_in("Shop.price") == "price"
+  module_in("price") == "" and last_in("price") == "price" and module_in("") == ""
+}
+
+/// Puts all that [asked] names behind [to], in the sources that [marks] has: an item as `Shop.price`, or `price` where
+/// any module will do, a block as `Shop.tick`, and a world or a node by its name.
+export positional fn find(t: &Symbols.Table, asked: [u8], marks: [bool], to: &Lists.List(Found)) {
+  let module = module_in(asked)
+  let last = last_in(asked)
+  for k in 0..t.pages.count {
+    let page = t.pages.get(k) else { break }
+    let is_marked = marks[page.source] else false
+    if not is_marked { continue }
+    if page.kind == .World or page.kind == .Node {
+      if page.name == asked { t.room.push(&to, Found(page = k, item = page.node)) }
+      continue
+    }
+    if module != "" and module != page.name { continue }
+    let tree = &t.tree(page.source)[0].tree
+    var item = Symbols.next_item(&tree, page.node, nowhere)
+    while item != nowhere bound nowhere {
+      if is_named(&tree, item) and tree.titled(item) == last { t.room.push(&to, Found(page = k, item = item)) }
+      item = Symbols.next_item(&tree, page.node, item)
+    }
+  }
+}
+
+/// Whether [item] is a declaration that has a name, or a block such as `tick`.
+export positional fn is_named(tree: &Grammar.Tree, item: u32) -> bool {
+  return tree.kind(item) != .Import and tree.kind(item) != .Example and tree.titled(item) != ""
+}
+
+/// The name of [one] with that of its module.
+export positional fn name_of(t: &Symbols.Table, one: Found) -> [u8] {
+  let page = t.pages.get(one.page) else { return "" }
+  if one.item == page.node { return page.name }
+  return t.room.joined([page.name, ".", t.tree(page.source)[0].tree.titled(one.item)])
+}
+
+/// The bytes of [one] with its comment and its tests.
+export positional fn text_of(t: &Symbols.Table, one: Found) -> [u8] {
+  let page = t.pages.get(one.page) else { return "" }
+  let own = of(&t.tree(page.source)[0].tree, one.item)
+  return part(t.text_of(one.page), own.start, own.end)
+}
+
+/// The place of [one] as `path:line`, where its comment begins.
+export positional fn place_of(t: &Symbols.Table, one: Found) -> [u8] {
+  let page = t.pages.get(one.page) else { return "" }
+  let own = of(&t.tree(page.source)[0].tree, one.item)
+  let path = (t.sources.get(page.source) else Symbols.Source()).path
+  return t.room.joined([path, ":", t.room.decimal(Texts.line_of(t.text_of(one.page), own.start))])
+}
+
+/// Puts [one] behind [to]: its place in a line, and below that the edit that would leave it as it is.
+export positional fn show(t: &Symbols.Table, one: Found, to: &Lists.List(u8)) {
+  let text = text_of(&t, one)
+  t.room.push_all(
+    &to,
+    t.room.joined([
+      place_of(&t, one),
+      "\n",
+      mark,
+      "replace ",
+      name_of(&t, one),
+      " ",
+      code(&t.room, text),
+      "\n",
+      text,
+      "\n"
+    ]),
+  )
+}
+
+/// The name that [asked] can have meant, where nothing is called so, or nothing. It is one of the module that [asked]
+/// says, or of any that was read before if there is no such module.
+export positional fn meant(t: &Symbols.Table, asked: [u8]) -> [u8] {
+  let module = module_in(asked)
+  let last = last_in(asked)
+  let has_module = any(for page in t.pages.used() { page.name == module })
+  var near: [u8] = ""
+  var made: [u8] = ""
+  for k in 0..t.pages.count {
+    let page = t.pages.get(k) else { break }
+    if page.kind != .Module and page.kind != .Interface { continue }
+    let is_near = if has_module then page.name == module else t.is_open(k)
+    if not is_near { continue }
+    let tree = &t.tree(page.source)[0].tree
+    var item = Symbols.next_item(&tree, page.node, nowhere)
+    while item != nowhere bound nowhere {
+      let name = if is_named(&tree, item) then tree.titled(item) else ""
+      if name != "" and Spellings.closer(last, name, near) {
+        near = name
+        made = name_of(&t, Found(page = k, item = item))
+      }
+      item = Symbols.next_item(&tree, page.node, item)
+    }
+  }
+  return made
+}
+
+// ---- Trials
+
+struct Bench { arena: Arenas.Arena room: Supplies.Supply made: Grammar.Parsed }
+
+const source: [u8] = """
+module Shop  // What a shop has.
+import Lists
+
+// Not of `most`.
+
+/// How much it holds.
+/// At most.
+const most: u32 = 4  /// Of each kind,
+                     /// as the shelf is full then.
+// What one costs.
+fn price(n: u32) -> u32 { return n / 2 }  // Half.
+// The least.
+example { price(n = 0) == 0 }
+
+example { price(n = 4) == 2 }
+
+tick { }
+foreign c {
+  // Ends it.
+  fn exit(code: i32)
+}
+example { true }
+"""
+
+positional fn said(b: &Bench, name: [u8], nth: u32) -> [u8] {
+  let tree = &b.made.tree
+  let page = tree.child(0, .Module)
+  var item = Symbols.next_item(&tree, page, nowhere)
+  while item != nowhere and tree.titled(item) != name bound nowhere { item = Symbols.next_item(&tree, page, item) }
+  let own = of(&tree, item)
+  let ends = stack([own.start, own.own, own.last, own.tests, own.end])
+  return part(source, ends[nth] else 0, ends[u64(nth) + 1] else 0)
+}
+
+example {
+  let b = stack(Bench)
+  b.arena.over(stack([u8; 1 << 16]))
+  Grammar.read(source = source, to = &b.made, from = &b.arena.source)
+  said(&b, "most", 0) == "/// How much it holds.\n/// At most.\n" and said(&b, "most", 1) == "const most: u32 = 4"
+  Texts.ends_with(text = said(&b, "most", 2), end = "/// as the shelf is full then.") and said(&b, "most", 3) == ""
+  said(&b, "price", 0) == "// What one costs.\n" and said(&b, "price", 2) == "  // Half."
+  Texts.starts_with(text = said(&b, "price", 3), front = "\n// The least.\nexample")
+  Texts.ends_with(text = said(&b, "price", 3), end = "== 2 }")
+  said(&b, "tick", 0) == "" and said(&b, "tick", 1) == "tick { }" and said(&b, "tick", 3) == ""
+  Texts.trimmed(said(&b, "exit", 0)) == "// Ends it." and said(&b, "exit", 3) == ""
+}
+
+example {
+  let b = stack(Bench)
+  b.arena.over(stack([u8; 1 << 12]))
+  b.room.open(&b.arena.source)
+  let one = code(&b.room, "fn f() { }")
+  length(one) == 2 * code_bytes and one == code(&b.room, "fn f() { }") and one != code(&b.room, "fn f() {  }")
+}

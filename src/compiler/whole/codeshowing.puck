@@ -148,6 +148,11 @@ positional fn shown(
     Shell.say(h.program.messages.used())
     return CommandLine.failed
   }
+  // A limit of the search for where a line with `=>` fits, which is told where it is reached.
+  if h.kept_calls != 0 {
+    let many = m.room.decimal(h.kept_calls)
+    Shell.warn(m.room.joined(["Calls in this program that stay where a line with `=>` may fit, at a limit: ", many, "\n"]))
+  }
   if steps {
     let text = stack(Lists.List(u8))
     if not PirText.write(to = &text, of = &h.steps, from = &h.room.from) {

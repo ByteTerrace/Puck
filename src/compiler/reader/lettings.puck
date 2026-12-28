@@ -233,16 +233,19 @@ export positional fn names(
   }
   if type == 0 {
     local.type = own.type
+    local.is_untyped = true
     local.is_cut = own.is_cut
     // A name that stays stands for the number itself, however great, if that is a sum of one type. A variable is a
     // place, which has to hold it, and any other of its type.
     if changes or own.is_mixed or not is_sum { in_own(&c, own, part) }
     if changes and Operators.kind_of(&c, own.type) != .none { local.type = Operators.bare(&c, own.type) }
   }
-  local.value = own.value
-  if type != 0 and own.is == .value { d.says_type(own.value) }
+  let now = if type != 0 and own.is == .value then d.under_written_type(own.value) else own.value
+  local.value = now
   let at = Designating.declare(&c, local, token)
-  d.call_value(own.value, (d.locals.get(at) else Draft.Local()).name)
+  let name = (d.locals.get(at) else Draft.Local()).name
+  d.call_value(own.value, name)
+  d.call_value(now, name)
 }
 
 /// `let (a, b) = e`: a name for each lane of the vector [found], or for each member of a struct. [part] is where it
@@ -284,7 +287,13 @@ export positional fn splits(c: &Writing.Writer, found: Writing.Found, bindings: 
     let one = c.s.part(bindings, k)
     let token = c.s.tree.node(one).first
     if c.s.tree.tokens.text(token) == "_" { continue }
-    var local = Draft.Local(node = one, type = c.s.desk.unknown, stands = .nothing, changes = changes)
+    var local = Draft.Local(
+      node = one,
+      type = c.s.desk.unknown,
+      stands = .nothing,
+      changes = changes,
+      is_untyped = true,
+    )
     if is_right {
       local.stands = .value
       if is.form == .record {
