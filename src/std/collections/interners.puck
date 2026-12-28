@@ -4,10 +4,10 @@
 ///     let names = stack(Interners.Interner)
 ///     let key = names.intern("width", &arena.source) else { return none }
 ///
-/// The table keeps views without copying bytes. Keep stored text readable and unchanged for the lifetime of the table.
-/// The first insertion determines which view [text] returns. Looking up the same bytes in another buffer leaves the
-/// original view in the table. Keep the list and index storage alive too. An arena lets you release both together when
-/// the table is no longer needed.
+/// [intern] keeps a view of the bytes without copying them. Keep them readable and unchanged for the lifetime of the
+/// table, or use [intern_copy], which keeps a copy of its own. The first insertion determines which view [text]
+/// returns. Looking up the same bytes in another buffer leaves the original view in the table. Keep the list and index
+/// storage alive too. An arena lets you release both together when the table is no longer needed.
 module Interners
 import Arenas
 import Growable
@@ -15,12 +15,13 @@ import Indexes
 import Lists
 import Memory
 import MulCrc
+import Views
 
 /// A table of interned names in numbering order. To reserve zero for a missing name, intern the empty string first.
 export struct Interner {
-  /// Borrowed byte strings indexed by name number. Leave their contents and order unchanged.
+  /// Byte strings indexed by name number, borrowed or copied. Leave their contents and order unchanged.
   texts: Lists.List([u8])
-  /// Maps text hashes to candidate numbers in [texts]. Maintain both fields through [intern].
+  /// Maps text hashes to candidate numbers in [texts]. Maintain both fields through the table's functions.
   index: Indexes.Index
 }
 
@@ -39,21 +40,33 @@ fn same_text(texts: [[u8]], at: u32, text: [u8]) -> bool {
   return stored == text
 }
 
-/// Returns the number for [text], assigning one if needed, or `none` if [from] cannot grow the table for a new name.
-/// Keep newly stored bytes readable and unchanged. Failure preserves all name assignments even if the index grew.
-export positional fn intern(n: &Interner, text: [u8], from: &Memory.Source) -> u32? {
+// The number of [text]. A text that the table does not hold gets the next number in the index, and the caller has to
+// keep it under that or [forget] it. A number below [count] is one that was there.
+fn enter(n: &Interner, text: [u8], from: &Memory.Source) -> u32? {
   let next: u32 in 0..=Indexes.most = n.texts.count else { return none }
   let texts = n.texts.used()
-  let found = Growable.find_or_insert_text(
+  return Growable.find_or_insert_text(
     into = &n.index,
     text = text,
     number = next,
     same = (k) { same_text(texts = texts, at = k, text = text) },
     from = &from,
-  ) else { return none }
-  if found == next and not Growable.push(to = &n.texts, item = text, from = &from) {
-    // Roll back the index insertion or the next name would reuse a number still mapped to this one.
-    let _ = n.index.remove_text(text = text, same = (k) { k == next })
+  )
+}
+
+// Takes [number], under which the index has [text], out of it again. Else the next new text would get a number that is
+// still mapped to this one.
+fn forget(n: &Interner, text: [u8], number: u32) {
+  let _ = n.index.remove_text(text = text, same = (k) { k == number })
+}
+
+/// Returns the number for [text], assigning one if needed, or `none` if [from] cannot grow the table for a new name.
+/// Keep newly stored bytes readable and unchanged. Failure preserves all name assignments even if the index grew. For
+/// bytes that do not last, use [intern_copy].
+export positional fn intern(n: &Interner, text: [u8], from: &Memory.Source) -> u32? {
+  let found = enter(n = &n, text = text, from = &from) else { return none }
+  if found == n.texts.count and not Growable.push(to = &n.texts, item = text, from = &from) {
+    forget(n = &n, text = text, number = found)
     return none
   }
   return found
@@ -108,6 +121,32 @@ example {
   let names = stack(Interner)
   names.intern("hdmi", &arena.source) == 0 and names.intern("obta", &arena.source) == 1
   names.index.seed == 0
+}
+
+/// Returns the number for [text] as [intern] does, but keeps a copy of a new text, so [text] may change or go away
+/// afterwards. The copy comes from [from] and only for a text that the table does not hold. An empty text takes none.
+/// Returns `none` if [from] has no room for the copy or for the table, which gives the copy back and preserves all name
+/// assignments, though the index may have grown.
+export positional fn intern_copy(n: &Interner, text: [u8], from: &Memory.Source) -> u32? {
+  let found = enter(n = &n, text = text, from = &from) else { return none }
+  if found != n.texts.count { return found }
+  if length(text) == 0 {
+    // Not [text] itself, which may be an empty part of a buffer that goes away.
+    if Growable.push(to = &n.texts, item = "", from = &from) { return found }
+    forget(n = &n, text = text, number = found)
+    return none
+  }
+  let own = room([u8; length(text)], &from) else {
+    forget(n = &n, text = text, number = found)
+    return none
+  }
+  Views.copy_items(to = &own, from = text)
+  if not Growable.push(to = &n.texts, item = own, from = &from) {
+    Growable.free_room(block = own, from = &from)
+    forget(n = &n, text = text, number = found)
+    return none
+  }
+  return found
 }
 
 /// Returns the number for [text], or `none` without inserting it.
