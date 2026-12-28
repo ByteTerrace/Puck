@@ -1,0 +1,68 @@
+/// A function reads what its block put into a member and gives the memory back only behind that. The other side is
+/// `cases/refused/E019-read-behind-its-own-end.puck`.
+module ReadAndThenGivenBack
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn look(d: &Desk) -> u32 { return d.taken[0] else 1 }
+
+fn reads(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  do()
+  let x = d.taken[0] else 1
+  a.reset(0)
+  return x
+}
+fn set_by_the_block(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a, n = 2)
+  return reads(a = &a, d = &d, do = () { d.taken = some(a = &a, n = 7) })
+}
+
+// By a function that it calls, and behind each of its runs.
+fn reads_each(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n {
+    do()
+    sum = wrap(sum + look(d = &d))
+  }
+  a.reset(0)
+  return sum
+}
+fn set_in_turns(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  return reads_each(a = &a, d = &d, n = n, do = () { d.taken = some(a = &a, n = 5) })
+}
+
+// The block goes through one more function.
+fn once(do: fn()) { do() }
+fn hands_on(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  once(do = do)
+  let x = d.taken[0] else 1
+  a.reset(0)
+  return x
+}
+fn set_behind_two(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return hands_on(a = &a, d = &d, do = () { d.taken = some(a = &a, n = 9) })
+}
+fn wraps(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 { return reads(a = &a, d = &d, do = () { do() }) }
+fn set_behind_a_block(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return wraps(a = &a, d = &d, do = () { d.taken = some(a = &a, n = 8) })
+}
+
+example {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let d = stack(Desk)
+  set_by_the_block(a = &a, d = &d) == 7
+  d.taken = []
+  set_in_turns(a = &a, d = &d, n = 3) == 15
+  d.taken = []
+  set_behind_two(a = &a, d = &d) == 9
+  d.taken = []
+  set_behind_a_block(a = &a, d = &d) == 8
+}
