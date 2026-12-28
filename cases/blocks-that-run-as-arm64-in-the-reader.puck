@@ -1,4 +1,5 @@
 // puckc check --arm64 prints "as ARM64 code in the reader"
+// puckc ask ReadAsArm64.side --code --arm64 prints "for ARM64"
 
 /// Blocks that `check --arm64` runs as ARM64 code in the reader of `puckc`: a root, which the code takes by `float64`,
 /// and a view. The command says that only where they ran there.

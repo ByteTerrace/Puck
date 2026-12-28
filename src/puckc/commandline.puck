@@ -338,6 +338,8 @@ export const opt_arm64: Option = Option(
   optional = true,
   says = "Run the tests as ARM64 code too. Without a program, `puckc` runs that code itself: then write this behind the paths or before another option. With one, an ARM64 program of Linux is run with that program in front, such as an emulator. Its arguments can stand behind it in the same word.",
 )
+// `ask` takes the same word, and no program behind it.
+const arm64_code: Option = Option(word = opt_arm64.word, says = "Show the ARM64 code of Linux.")
 export const opt_update_cases: Option = Option(
   word = "--update-cases",
   says = "Rewrite expected diagnostics in each source file.",
@@ -812,6 +814,7 @@ export const bindings: [Binding] = [
   (verb_ask, opt_code),
   (verb_ask, opt_steps),
   (verb_ask, opt_isa),
+  (verb_ask, arm64_code),
   (verb_rename, opt_root),
   (verb_rename, opt_and),
   (verb_change, opt_root),
@@ -850,6 +853,7 @@ export positional struct Requirement { command: [u8] setting: Option other: Opti
 
 export const requirements: [Requirement] = [
   (verb_ask, opt_isa, opt_code),
+  (verb_ask, arm64_code, opt_code),
   (verb_check, opt_worker, opt_each),
   (verb_hand, opt_seeds, opt_watch),
   (verb_why, opt_data, opt_replay),
