@@ -1,0 +1,25 @@
+module ACounterThatStartsAgain
+// What a turn asks about here is the number that the counter gets to in it. That is neither what the counter was where
+// the turn began nor what the turn hands on.
+fn after(n: u32) -> u8 {
+  var i: u8 = 0
+  for _ in 0..n {
+    i += 1
+    if i == 10 { i = 0 }
+  }
+  return i
+}
+example { after(n = 0) == 0 }
+example { after(n = 10) == 0 }
+example { after(n = 25) == 5 }
+
+fn left_of(n: u32) -> u8 {
+  var i: u8 = 10
+  for _ in 0..n {
+    i -= 1
+    if i == 0 { i = 10 }
+  }
+  return i
+}
+example { left_of(n = 0) == 10 }
+example { left_of(n = 13) == 7 }

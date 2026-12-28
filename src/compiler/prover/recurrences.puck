@@ -684,12 +684,16 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
 }
 
 // Where the guess of the number [one] ends that a turn of the loop [at] brought to [to] by [next]: at the end of its
-// type, or on the way there at a constant that the loop asks it for with `==` or `!=`. A turn that asks that first gets
-// to the constant, and one that counts first goes on with the number in front of it:
+// type, or on the way there at a constant that the loop asks with `==` or `!=` for it, or for a number that is worked
+// out from it. A turn that asks that first gets to the constant, and one that counts first goes on with the number in
+// front of it, also where it then begins again:
 //
 //     while i != 41 unbounded { i += 1 }
+//     for _ in 0..n { i += 1  if i == 10 { i = 0 } }      // `i` is at most 9 where a turn begins
 //
-// Only the first trials stop there, so that enough are left for what no such number holds.
+// Any end is sound, as a guess counts only if a trial keeps it: the constant only says where to try. So a counter that
+// can pass it, as by steps of 2, goes to the end of its type in a later trial. Only the first trials stop there, so
+// that enough are left for what no such number holds.
 positional fn opened(
   k: &Proof.Knowledge,
   at: u32,
@@ -708,7 +712,9 @@ positional fn opened(
       let asked = k.body.read(it, 1 - side)
       if limit == nowhere or asked == nowhere or k.body.value(limit).is != .constant { continue }
       let root = k.r.root(asked)
-      if root != k.r.root(one.atom) and root != k.r.root(next) { continue }
+      if root != k.r.root(one.atom) and root != k.r.root(next) and not goes_on(&k, asked, one.atom, false) {
+        continue
+      }
       let there = Proof.range_there(&k, limit)
       if there.is_empty() or there.low != there.high { continue }
       let before = there.low.more(if is_up then -1 else 1)
