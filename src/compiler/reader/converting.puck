@@ -14,13 +14,7 @@ import Writing
 const nowhere: u32 = Writing.nowhere
 
 /// The value [found], which stands at [x], as one of the type [type], for the call [node].
-export positional fn made(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  type: u32,
-  node: u32,
-  x: u32,
-) -> Writing.Found {
+export positional fn made(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32, x: u32) -> Writing.Found {
   let d = &c.draft
   if found.is == .broken or not c.s.is_known(type) { return c.broken() }
   let to = c.s.row(type).is
@@ -63,7 +57,9 @@ export positional fn made(
     let each = Operators.spread(&c, type, has)
     var made = single(&c, found, each, x)
     // A widening keeps the numbers and so takes no step, but no shader has vectors of 128 bits: the value says its type.
-    if made == found.value and Operators.kind_of(&c, each).bytes() == 16 and Operators.kind_of(&c, found.type).bytes() < 16 {
+    if made == found.value
+        and Operators.kind_of(&c, each).bytes() == 16
+        and Operators.kind_of(&c, found.type).bytes() < 16 {
       made = d.pure(Core.Step(op = .wrap, type = each), stack([made]))
     }
     return if made == nowhere then c.broken() else Operators.value(&c, made, each)
@@ -149,13 +145,7 @@ positional fn single(c: &Writing.Writer, found: Writing.Found, type: u32, x: u32
     return d.pure(Core.Step(op = .to_float, type = type), stack([own]))
   }
   if from.is_float() {
-    c.s.tell(
-      .T001,
-      x,
-      "Floating-point results vary by machine\nhelp: Use fixed-point arithmetic throughout.",
-      "",
-      "",
-    )
+    c.s.tell(.T001, x, "Floating-point results vary by machine\nhelp: Use fixed-point arithmetic throughout.", "", "")
     return nowhere
   }
   if from.is_integer() {

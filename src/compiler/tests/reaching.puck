@@ -56,11 +56,11 @@ export positional fn plan(room: &Supplies.Supply, i: &Domains.Inputs, to: &Lists
   var points: u32 = 0
   for leaf in i.leaves.used() {
     let item = i.items.get(leaf.item) else Domains.Item()
-    let own: u32 = sat(leaf.type.kind.bytes() * max(u32(leaf.type.lanes), 1))
+    let own: u32 = (leaf.type.kind.bytes() * max(u32(leaf.type.lanes), 1))
     var one = Register(at = leaf.at, bytes = if leaf.points then leaf.bytes else own, points = leaf.points)
     one.parameter = item.owner
     if leaf.points {
-      points = sat(points + 1)
+      points = (points + 1)
       // A view of any length is an item of its own, wherever it lies in the parameter.
       for view in i.items.used() {
         if view.many and view.at == leaf.at {
@@ -109,7 +109,7 @@ export positional fn point(registers: [Register], plan: Plan, frame: &[u8], base
   for one in (plan.registers.view(registers) else []) {
     if not one.points { continue }
     Views.write_number(&frame, slot_at(plan.bytes, nth), 8, sat(base + one.at))
-    nth = sat(nth + 1)
+    nth = (nth + 1)
   }
 }
 

@@ -365,7 +365,7 @@ positional fn path_end(text: [u8], from: u32) -> u32 {
   while at < length(text) bound nowhere {
     if not Texts.is_name_start(c = text[at]) { break }
     while at < length(text) and Texts.is_name_byte(c = text[at]) bound nowhere { at = wrap(at + 1) }
-    if at >= length(text) or text[at] != '.' or not Texts.is_name_start(c = text[sat(at + 1)] else 0) { break }
+    if at >= length(text) or text[at] != '.' or not Texts.is_name_start(c = text[(at + 1)] else 0) { break }
     at = wrap(at + 1)
   }
   return at
@@ -439,7 +439,7 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
     }
     if b == '[' {
       let end = path_end(text, wrap(at + 1))
-      if end > at + 1 and (text[end] else 0) == ']' and (text[sat(end + 1)] else 0) != '(' {
+      if end > at + 1 and (text[end] else 0) == ']' and (text[(end + 1)] else 0) != '(' {
         follow(&c, &room, token, wrap(start + at + 1), text[at + 1..end] else "")
         at = wrap(end + 1)
         continue
@@ -458,7 +458,7 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
           or before == '-')
           and not (Texts.is_name_byte(c = after) or after == '/' or after == '`')
       if is_doc and is_apart and is_code_name(name) { bare(&c, &room, token, wrap(start + at), name) }
-      at = max(end, sat(at + 1))
+      at = max(end, (at + 1))
       continue
     }
     if Texts.is_name_byte(c = b) {

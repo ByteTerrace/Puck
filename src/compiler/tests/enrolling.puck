@@ -288,7 +288,7 @@ positional fn hand_over(
   let all = stack(Lists.List(Lowered.Piece))
   let inner = if is_maybe then row.is.of else type
   l.pieces_of(inner, if is_maybe then sat(at + row.room) else at, &all)
-  if kinds.count != all.count and not (is_maybe and kinds.count == sat(all.count + 1)) { return false }
+  if kinds.count != all.count and not (is_maybe and kinds.count == (all.count + 1)) { return false }
   for k in 0..kinds.count {
     let kind = kinds.get(k) else { break }
     let piece = if k < all.count then (all.get(k) else Lowered.Piece()).at else at

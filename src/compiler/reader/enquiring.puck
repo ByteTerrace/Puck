@@ -99,13 +99,7 @@ export positional fn check(s: &Subjects.Subject, f: Modules.Function) {
     return
   }
   if fact != nowhere {
-    s.tell(
-      .T047,
-      fact,
-      "Other worlds cannot check this condition\nhelp: Check the inputs in the function.",
-      "",
-      "",
-    )
+    s.tell(.T047, fact, "Other worlds cannot check this condition\nhelp: Check the inputs in the function.", "", "")
     let at = s.tree.span(fact)
     s.book.more(at.start, at.end, "\nplaceholder: ")
     return

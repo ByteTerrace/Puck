@@ -403,13 +403,13 @@ export positional fn fill(
   let slots: &[u32] = room.zeros(m.symbols.count)
   for k in 0..m.cells.count {
     let name = m.cells.get(k) else { break }
-    cells[name] = sat(k + 1) else { continue }
+    cells[name] = (k + 1) else { continue }
   }
   let imports = stack(Lists.List(Import))
   let texts = stack(Lists.List(u8))
   for one in m.externals.used() {
     if one.convention == .puck or one.convention == .c { continue }
-    slots[one.name] = sat(imports.count + 1) else { continue }
+    slots[one.name] = (imports.count + 1) else { continue }
     let library = room.put_all(&texts, Pir.text(of = &m, symbol = one.library))
     let symbol = room.put_all(&texts, Pir.text(of = &m, symbol = one.symbol))
     let version = room.put_all(&texts, if one.versioned then Pir.text(of = &m, symbol = one.version) else "")

@@ -24,8 +24,18 @@ export flags Features: u32 {
 
 /// ISA 1 of x86-64, and ISA 2.
 export const isa1: Features = .v3 | .pclmulqdq | .aes | .adx
-export const isa2: Features = .v3 | .pclmulqdq | .aes | .adx | .avx512 | .ifma | .vbmi | .vbmi2 | .gfni
-    | .vpclmulqdq | .vpopcntdq | .places_bits
+export const isa2: Features = .v3
+    | .pclmulqdq
+    | .aes
+    | .adx
+    | .avx512
+    | .ifma
+    | .vbmi
+    | .vbmi2
+    | .gfni
+    | .vpclmulqdq
+    | .vpopcntdq
+    | .places_bits
 
 /// Whether [all] has each of [asked].
 export positional fn has(all: Features, asked: Features) -> bool { return all & asked == asked }

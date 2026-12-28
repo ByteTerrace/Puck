@@ -485,10 +485,10 @@ positional fn idle(m: &Modules.Module, tree: &Grammar.Tree, book: &Said.Book) {
     while at < end bound greatest(u32) {
       if at == node {
         // A script that starts itself again was started by somebody.
-        at = max(tree.node(node).next, sat(at + 1))
+        at = max(tree.node(node).next, (at + 1))
         continue
       }
-      if tree.kind(at) == .Invoke and tree.tokens.text(sat(tree.node(sat(at + 1)).end - 1)) == name {
+      if tree.kind(at) == .Invoke and tree.tokens.text(sat(tree.node((at + 1)).end - 1)) == name {
         is_started = true
         break
       }

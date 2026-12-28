@@ -88,7 +88,7 @@ export positional fn begin(
     steps = steps,
     changes = changes,
     offset = offset,
-    size = sat(u32(length(code))),
+    size = u32(length(code)),
     origin = origin,
     rows = &t.rows,
     data = &t.data,
@@ -179,7 +179,7 @@ positional fn ends(t: &Trial, row: Unwinding.Row, at: u32, to: &Found) -> bool {
     let own = byte(&t, if high then place + 1 else place)
     if own < pop_first or own > pop_last { break }
     made.saved[(own & 7) | (if high and byte(&t, place) & 1 != 0 then 8 else 0)] = bytes
-    sat(bytes += 8)
+    bytes += 8
     place = min(place + (if high then 2 else 1), far)
   }
   made.back = bytes

@@ -120,7 +120,7 @@ export positional fn symbol(v: &Versions, name: [u8]) -> u32 { return v.o.symbol
 export positional fn row_of(v: &Versions, name: u32) -> u32? {
   let found = v.rows.get(name) else { return none }
   if found == 0 { return none }
-  return sat(found - 1)
+  return (found - 1)
 }
 
 /// Makes the code of all that was asked for since, as [makes] does, for somebody who runs it. A function that has not
@@ -223,7 +223,7 @@ positional fn notes(v: &Versions) {
     if m.is_raw {
       for step in m.core.steps.used() {
         if step.op != .address or step.operands.count != 0 or step.number == 0 { continue }
-        let which = sat(step.number - 1)
+        let which = (step.number - 1)
         if u64(which) < length(addressed) { addressed[which] = true }
       }
     }

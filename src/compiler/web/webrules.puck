@@ -290,7 +290,7 @@ export positional fn next(b: &Readers.Reader, made: &Next) {
   if code >= first_prefix and code <= last_prefix {
     let behind = b.leb(32)
     if behind > 0xFF { return }
-    code = sat((code << 8) + behind)
+    code = ((code << 8) + behind)
   }
   made.op = Op(u16(code)) else { return }
   made.known = true

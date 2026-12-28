@@ -78,7 +78,7 @@ positional fn read_imports(
       let one = of.externals.get(nth) else Pir.External()
       if one.convention == .puck {
         w.must(library == "m" and name == room.decimal(slot), "unexpected module import")
-        slot = sat(slot + 1)
+        slot = (slot + 1)
       } else {
         let is_same = library == Pir.text(of = &of, symbol = one.library)
             and name == Pir.text(of = &of, symbol = one.symbol)
@@ -186,7 +186,7 @@ positional fn read_section(
       let is_right = count == w.functions.count - min(w.others, w.functions.count)
       w.must(is_right, "the function count differs from the declaration")
       for k in 0..clamp(count, 0, w.functions.count) {
-        let own = &w.functions.used()[sat(w.others + k)] else { break }
+        let own = &w.functions.used()[(w.others + k)] else { break }
         own.code = WebBytes.text_of(&s)
       }
     }
@@ -387,7 +387,7 @@ positional fn put_export(
   c.set_params(w.here, params.used())
   made.params.count = params.count
   if f.stacks {
-    let bytes = Integers.align_up(x = sat(u64(w.stack) + 16), to = 16) else greatest(u64)
+    let bytes = Integers.align_up(x = (u64(w.stack) + 16), to = 16) else greatest(u64)
     let none = w.constant(&c, 0, WebReader.long)
     let low = w.put_row(&c, Pir.Step(op = .stack, number = wrap(bytes)), stack([none]), WebReader.address)
     let end = w.put_row(&c, Pir.Step(op = .offset, number = wrap(bytes)), stack([low]), WebReader.address)

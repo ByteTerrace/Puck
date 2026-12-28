@@ -105,13 +105,13 @@ positional fn group(c: &Writing.Writer, calls: [Call], count: u32, found: &Found
     c.work.push(&inward, Graphs.Edge(from = one.from, to = one.to))
   }
   // A graph drops an edge to a number that is no vertex: each of these is one.
-  let most = max(functions, sat(u32(length(calls))))
-  let is_grouped = found.members.join(edges = of_members.used(), count = sat(functions + 1), from = &c.work.from)
-      and found.within.join(edges = of_calls.used(), count = sat(most + 1), from = &c.work.from)
+  let most = max(functions, u32(length(calls)))
+  let is_grouped = found.members.join(edges = of_members.used(), count = (functions + 1), from = &c.work.from)
+      and found.within.join(edges = of_calls.used(), count = (most + 1), from = &c.work.from)
       and found.inward.join(edges = inward.used(), count = functions, from = &c.work.from)
   found.inner = parts(&c, kept.used(), true)
-  let deep: &[u32] = c.work.zeros(sat(functions + 1))
-  let chooses: &[bool] = c.work.zeros(sat(functions + 1))
+  let deep: &[u32] = c.work.zeros((functions + 1))
+  let chooses: &[bool] = c.work.zeros((functions + 1))
   if not is_grouped or c.work.short {
     c.work.mark_short()
     return false
@@ -143,7 +143,7 @@ positional fn selves(c: &Writing.Writer, calls: [Call]) {
   if c.sets.count == 0 { return }
   let count = c.s.m.functions.count
   // Where the calls of each function begin.
-  let from: &[u32] = c.work.zeros(sat(count + 1))
+  let from: &[u32] = c.work.zeros((count + 1))
   let is_seen: &[bool] = c.work.zeros(count)
   if c.work.short { return }
   for one in calls {
@@ -151,7 +151,7 @@ positional fn selves(c: &Writing.Writer, calls: [Call]) {
   }
   for k in 0..count {
     let had = from[k] else 0
-    from[sat(k + 1)] = sat(from[sat(k + 1)] + had) else { continue }
+    from[(k + 1)] = sat(from[(k + 1)] + had) else { continue }
   }
   let way = stack(Lists.List(Reached))
   for k in 0..c.s.m.scripts.count {
@@ -171,7 +171,7 @@ positional fn selves(c: &Writing.Writer, calls: [Call]) {
         if own.comes and (by.function != own.function or not names_own(&c, one.node, own)) { continue }
         self_change(&c, one.node, own, by)
       }
-      for n in (from[by.function] else 0)..(from[sat(by.function + 1)] else 0) {
+      for n in (from[by.function] else 0)..(from[(by.function + 1)] else 0) {
         let call = calls[n] else { break }
         let step = if by.step == nowhere then call.step else by.step
         c.work.push(&way, Reached(function = call.to, step = step))
@@ -278,11 +278,11 @@ positional fn left_out(c: &Writing.Writer, body: &Core.Body, at_step: u32, own: 
     // The blocks of a call stand in the order of the parameters that take one.
     var nth: u32 = 0
     for k in 0..f.params.count {
-      let param = c.s.m.params.get(sat(i64(f.params.at) + k)) else Modules.Param()
+      let param = c.s.m.params.get((i64(f.params.at) + k)) else Modules.Param()
       if c.s.row(param.type).is.form != .behaviour { continue }
       if k == asks.number {
         let one = body.handed[sat(own.extra + nth)] else Core.Handed()
-        if one.is == .block or one.is == .function { return sat(asks.number + 1) }
+        if one.is == .block or one.is == .function { return (asks.number + 1) }
         break
       }
       wrap(nth += 1)
@@ -299,7 +299,8 @@ positional fn is_here(c: &Writing.Writer, of: u32) -> bool {
 // What the call [own] hands over for the parameters of its function that are functions.
 positional fn handed_by(c: &Writing.Writer, body: Core.Body, own: Core.Step) -> [Core.Handed] {
   let f = at(&c, own.number)
-  let count = count(for param in (f.params.view(c.s.m.params.used()) else []) where c.s.row(param.type).is.form == .behaviour)
+  let count = count(for param in (f.params.view(c.s.m.params.used())
+      else []) where c.s.row(param.type).is.form == .behaviour)
   return Spans.Span(at = own.extra, count = count).view(body.handed) else []
 }
 
@@ -452,8 +453,7 @@ positional fn in_all(c: &Writing.Writer, cycle: u32, found: &Found, of: Shares) 
       else if of.counted == of.members then of.own.depth
       else sat(open * (u64(of.own.depth) + 1))
   // What only chooses a function makes one call for each that it gets, so every other level has no more than the last.
-  let chooses = of.counted == 0
-      and any(for k in members { at(&c, k).chooses != nowhere })
+  let chooses = of.counted == 0 and any(for k in members { at(&c, k).chooses != nowhere })
   // One call makes at most `each` more, each of those as many again, and so on for each level.
   var all: u64 = if each == 1 then levels else 0
   var many: u64 = 1
@@ -474,7 +474,7 @@ positional fn in_all(c: &Writing.Writer, cycle: u32, found: &Found, of: Shares) 
 // circle, so each vertex is worked out once, behind what it leads to.
 positional fn opened(c: &Writing.Writer, count: u32, calls: [Call], found: &Found) -> [u64] {
   let functions = c.s.m.functions.count
-  let vertices = sat(functions * 2)
+  let vertices = (functions * 2)
   let edges = stack(Lists.List(Graphs.Edge))
   for one in calls {
     if Modules.counts(at(&c, one.to)) { continue }
@@ -645,7 +645,7 @@ positional fn turns_of(w: &Ways, own: Core.Step) -> u64 {
   let reads = w.body.reads(own)
   let from = constant_at(&w, reads[0] else nowhere) else { return endless }
   let until = constant_at(&w, reads[sat(length(reads) - 1)] else nowhere) else { return endless }
-  return sat(u64(clamp(sat(until - from), 0, greatest(u32))) + 1)
+  return (u64(clamp(sat(until - from), 0, greatest(u32))) + 1)
 }
 
 // The number that the value [at] is, if it is a constant.
@@ -776,8 +776,7 @@ positional fn lacks(c: &Writing.Writer, f: Modules.Function, decreases: bool) {
   c.s.tell(
     .E004,
     f.node,
-    if decreases
-        then "A recursive call in `{a}` may leave the depth unchanged\nhelp: Pass a smaller argument."
+    if decreases then "A recursive call in `{a}` may leave the depth unchanged\nhelp: Pass a smaller argument."
         else "Calls through `{a}` can repeat without a limit\nhelp: Add `depth` to each call cycle.",
     name_of(&c, f),
     "",

@@ -89,7 +89,7 @@ export fn check(program: ptr, length: u64, target: Target, fields: u32, to: &Nee
         or pass.blend != .none {
       return .not_a_program
     }
-    sat(to.words += sat(count * stride))
+    sat(to.words += (count * stride))
   }
   return .none
 }

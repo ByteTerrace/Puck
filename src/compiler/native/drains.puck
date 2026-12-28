@@ -25,12 +25,12 @@ import Verifier
 
 const nowhere: u32 = Pir.nowhere
 const most_deep: u32 = 6
-/// The most that a turn may cost whose loop gets a copy.
+// The most that a turn may cost whose loop gets a copy.
 const most_copied: u32 = 48
 
 // ---- Copies of a loop
 
-/// Makes a region with a copy of the loop [at], which it hands on what that gives. It belongs to no step yet.
+// Makes a region with a copy of the loop [at], which it hands on what that gives. It belongs to no step yet.
 positional fn copied(c: &Edited.Code, at: u32) -> u32 {
   wrap(c.copies += 1)
   let made = c.region(nowhere)
@@ -42,7 +42,7 @@ positional fn copied(c: &Edited.Code, at: u32) -> u32 {
   return made
 }
 
-/// Has the region [yes] of [copied] run in the place of the loop [at] where [question] holds. Returns the branch.
+// Has the region [yes] of [copied] run in the place of the loop [at] where [question] holds. Returns the branch.
 positional fn choose(c: &Edited.Code, at: u32, yes: u32, question: u32) -> u32 {
   let was = stack(Lists.List(u32))
   c.room.push_all(&was, c.gives(at))
@@ -67,28 +67,28 @@ positional fn choose(c: &Edited.Code, at: u32, yes: u32, question: u32) -> u32 {
   return around
 }
 
-/// The number that [value] is, if that is a constant from 0 to 2 to the 32nd.
+// The number that [value] is, if that is a constant from 0 to 2 to the 32nd.
 positional fn small_of(c: &Edited.Code, value: u32) -> i64 in 0..=1 << 32? {
   let number = c.known(c.stand(value))[0] else { return none }
   if c.step(c.maker(c.stand(value))).op != .constant or number > 1 << 32 { return none }
   return i64(number)
 }
 
-/// Whether [value] is made in the region [body], or handed to it.
+// Whether [value] is made in the region [body], or handed to it.
 positional fn is_in(c: &Edited.Code, value: u32, body: u32) -> bool {
   let maker = c.maker(value)
   if maker != nowhere { return c.within(maker, body) }
   return (c.values.get(value) else Pir.Value(region = body)).region == body
 }
 
-/// Puts a step like [row] in front of the step [at], and returns the value of [type] that it gives.
+// Puts a step like [row] in front of the step [at], and returns the value of [type] that it gives.
 positional fn put(c: &Edited.Code, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
   let value = c.fresh(type, nowhere, "drain", wrap(c.values.count))
   let _ = c.add(row, reads, [value], at)
   return value
 }
 
-/// The constant [value] of 64 bits.
+// The constant [value] of 64 bits.
 positional fn number(c: &Edited.Code, value: i256, at: u32) -> u32 {
   let type = Pir.single(kind = .u64)
   return put(&c, Pir.Step(op = .constant, extra = c.lanes_of(u128(wrap(u64(value))), type)), c.no_values(), type, at)

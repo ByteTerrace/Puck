@@ -35,8 +35,8 @@ export const below_mark: u32 = 4
 // The bits of a mark that say the node, above [below_mark]. Those of the unit lie above them.
 const node_bits: u32 = 20
 
-/// Has the steps that come next say that they are of the node [node], if [c] is asked to tell. One past what a mark
-/// can say is of none.
+/// Has the steps that come next say that they are of the node [node], if [c] is asked to tell. One past what a mark can
+/// say is of none.
 export positional fn from_node(c: &Code, node: u32) {
   if not c.tells { return }
   let fits = node < 1 << node_bits and c.unit < 1 << (30 - node_bits)
@@ -67,9 +67,9 @@ export struct Note {
   marked: u32 = 0  /// The turn in which [mark] was called.
 }
 
-/// Where the rules of the operators did not come to an end: the mark of the step that they were first used
-/// on, what that was and what it had become, as rules are written, and by their numbers the rules that were used last.
-/// Nothing of such code may be used.
+/// Where the rules of the operators did not come to an end: the mark of the step that they were first used on, what
+/// that was and what it had become, as rules are written, and by their numbers the rules that were used last. Nothing
+/// of such code may be used.
 export struct Endless {
   is_so: bool = false
   mark: u32 = 0
@@ -1224,7 +1224,7 @@ export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
     for k in 0..length(aside) { aside[k] = all[length(own) + k] else { break } }
   }
   // With more than one of some functions there is less room to spare.
-  c.full = sat(m.steps.count + m.steps.count / (if c.aside.count == 0 then 4 else 10))
+  c.full = (m.steps.count + m.steps.count / (if c.aside.count == 0 then 4 else 10))
 }
 
 positional fn tidy_rows(c: &Code, m: &Pir.Module, functions: &[Pir.Function], is_holder: bool) {

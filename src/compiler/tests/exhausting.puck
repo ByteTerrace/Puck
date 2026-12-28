@@ -1,5 +1,5 @@
-/// All the inputs that there are, where they are few: how many, the one at a place among them, and the one behind
-/// that. The last number turns fastest, and those that facts name turn behind all others.
+/// All the inputs that there are, where they are few: how many, the one at a place among them, and the one behind that.
+/// The last number turns fastest, and those that facts name turn behind all others.
 module Exhausting
 import Domains
 import Emptied
@@ -37,7 +37,7 @@ positional fn ways(
     let one = i.items.get(k) else { break }
     if not Domains.stands_by(one, tag, named) or Domains.is_walked(&i, one) { continue }
     all = sat(all * ways_of(&i, k, one, most))
-    if all > most { return sat(most + 1) }
+    if all > most { return (most + 1) }
   }
   return all
 }
@@ -48,7 +48,7 @@ positional fn ways_of(i: &Domains.Inputs, at: u32, one: Domains.Item, most: u64)
   var all: u64 = 0
   for nth in 0..Domains.choices(one) {
     all = sat(all + (ways(&i, at, Domains.choice(&i, one, nth), most) else greatest(u64)))
-    if all > most { return sat(most + 1) }
+    if all > most { return (most + 1) }
   }
   return all
 }
@@ -83,7 +83,7 @@ positional fn put_ways(
   let most = greatest(u64) - 1
   var left = place
   for back in 0..i.items.count {
-    let at: u32 = sat(i.items.count - sat(back + 1))
+    let at: u32 = sat(i.items.count - (back + 1))
     let one = i.items.get(at) else { break }
     if not Domains.stands_by(one, tag, named) or Domains.is_walked(&i, one) { continue }
     let many = max(ways_of(&i, at, one, most), 1)

@@ -385,7 +385,7 @@ export positional fn quoted(c: &Writing.Writer, text: [u8]) -> [u8] {
 
 // [name] as a text of JSON, in its quotes.
 positional fn named(c: &Writing.Writer, name: [u8]) -> [u8] {
-  let room: &[u8] = c.s.kept.zeros(sat(6 * length(name) + 2))
+  let room: &[u8] = c.s.kept.zeros((6 * length(name) + 2))
   let own = stack(Json.Writer(to = room))
   own.used = own.put_text(0, name)
   return own.written() else "\"\""
@@ -506,7 +506,7 @@ positional fn nested_value(w: &Work, c: &Writing.Writer, type: u32) -> [u8] dept
   for one in c.s.parts(type) {
     if may_lack(&c, one) { continue }
     if count != 0 { c.s.kept.push_all(&to, ", ") }
-    count = sat(count + 1)
+    count = (count + 1)
     if is.marks & .positional == .none {
       c.s.kept.push_all(&to, c.s.text(one.name))
       c.s.kept.push_all(&to, " = ")
@@ -966,7 +966,7 @@ positional fn read_by_order(w: &Work, c: &Writing.Writer, all: [Types.Part], pla
     let can_lack = not any(for i in k..length(all) { not may_lack(&c, all[i]) })
     if can_lack {
       put(&w, &c, ["if not r.is_end(at) {\n"])
-      open = sat(open + 1)
+      open = (open + 1)
     } else {
       put(&w, &c, ["if r.is_end(at) { return r.outside(from, ", quoted(&c, name), ", \"more elements\") }\n"])
     }
@@ -1398,7 +1398,7 @@ export struct Made {
 /// Has the names `json__type_1` and so on stand for the [types] of the reading before, in the order of [Made.types].
 export positional fn name_types(c: &Writing.Writer, types: [u32]) {
   for k in 0..length(types) {
-    let name = c.s.run(c.s.kept.joined(["json__type_", number(&c, sat(wrap(u32(k)) + 1))]))
+    let name = c.s.run(c.s.kept.joined(["json__type_", number(&c, (wrap(u32(k)) + 1))]))
     let row = Modules.Declared(name = name, state = .known, type = types[k])
     c.s.mean(Modules.Meaning(name = name, means = .type, at = c.s.kept.put(&c.s.m.declared, row)))
   }

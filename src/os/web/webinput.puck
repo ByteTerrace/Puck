@@ -128,7 +128,13 @@ export positional fn hear(h: &State, one: Heard, ring: &Devices.Ring, now: u32) 
     text { if one.id < Utf8.scalar_end { let _ = ring.put_scalar(kind = .text, scalar = one.id, time = time) } }
     compose {
       if one.way == .begin {
-        let _ = ring.put(kind = .composing, code = 0, device = 0, value = i32(min(one.id, Devices.composed_most)), time = time)
+        let _ = ring.put(
+          kind = .composing,
+          code = 0,
+          device = 0,
+          value = i32(min(one.id, Devices.composed_most)),
+          time = time,
+        )
       } else if one.id < Utf8.scalar_end {
         let _ = ring.put_scalar(kind = .composing, scalar = one.id, time = time)
       }

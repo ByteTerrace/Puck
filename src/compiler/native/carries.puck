@@ -11,8 +11,8 @@
 ///         to[k], carry = a[k] + b[k] + carry                 `adc`, and the place goes up by `lea`
 ///       }                                                    `dec left`, which leaves the carry; `jne turn`
 ///
-///   The number of turns that are left is counted down in place of the comparison, which would write the flag. What is
-///   a multiple of the number of the turn goes up by as much each time, as a shift would write the flag too.
+/// The number of turns that are left is counted down in place of the comparison, which would write the flag. What is a
+/// multiple of the number of the turn goes up by as much each time, as a shift would write the flag too.
 /// - Two long sums at once ([weave]), one in the carry flag by `adcx` and one in the overflow flag by `adox` (Intel,
 ///   New Instructions Supporting Large Integer Arithmetic, 2012). A difference has no such instruction, so one that
 ///   goes beside another ([part]) is a sum between two `not`: a - b - borrow = ~(~a + b + borrow), and that sum leaves
@@ -222,7 +222,7 @@ positional fn hands_on(w: &Work, c: &Lir.Code, n: u32) {
       let b = use(&c, next, 1)
       if not is_value(use(&c, next, 0), over.value) or b.what != .number or b.number != 0 { return }
       if is_value(use(&c, next, 2), over.value) or is_value(use(&c, next, 3), over.value) { return }
-      found = sat(found + 1)
+      found = (found + 1)
       if found < asked { continue }
       last = k
       break
@@ -330,7 +330,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
   if not is_counted { return false }
   // Nobody else goes to its head.
   var ways: u32 = 0
-  for i in c.ins.used() { if (i.op == .jump or i.op == .jcc) and i.label == head.label { ways = sat(ways + 1) } }
+  for i in c.ins.used() { if (i.op == .jump or i.op == .jcc) and i.label == head.label { ways = (ways + 1) } }
   if ways != 1 or any(for l in c.ways.used() { l == head.label }) { return false }
   return is_begun(&w, &c, &t)
 }
@@ -465,9 +465,7 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
   }
   // The end of a turn. A counter that nobody else reads has nothing to count.
   let compared = at(&c, t.asked)
-  let is_read = reads_in(&c, t.head, t.end, t.counter) != 1
-      or (w.reads[t.next] else 0) != 2
-      or outside != 0
+  let is_read = reads_in(&c, t.head, t.end, t.counter) != 1 or (w.reads[t.next] else 0) != 2 or outside != 0
   c.ins.used()[t.asked] = Lir.Ins(statement = compared.statement) else { return }
   add(&w, &c, &room, t.end, Lir.Ins(op = .count_down, size = size), [left], [left])
   for n in sat(t.head + 1)..t.end {
@@ -520,7 +518,7 @@ positional fn steps(c: &Lir.Code, n: u32, from: u32 in 0..most_long, to: &[bool;
     let begins = had.what == .number and had.number == 0
     if not is_step(i) or i.member != with_add or i.size != 8 { return Steps() }
     if begins != (made.count == 0) or (not begins and had.what != .flag) { return Steps() }
-    made = Steps(count = sat(made.count + 1), last = k)
+    made = Steps(count = (made.count + 1), last = k)
     to[k] = true
     let over = definition(&c, i, 1)
     if over.what == .none { return made }
@@ -719,8 +717,9 @@ positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
   }
 }
 
-/// Has the carries of [c] stay in the flag where they can, on a processor with [features]. Two long sums, one behind the
-/// other, go at once on one of the baseline: the upper level does them as they stand, faster by 3 % in the price model.
+/// Has the carries of [c] stay in the flag where they can, on a processor with [features]. Two long sums, one behind
+/// the other, go at once on one of the baseline: the upper level does them as they stand, faster by 3 % in the price
+/// model.
 export positional fn take(c: &Lir.Code, room: &Supplies.Supply, features: Features.Features) {
   if not any(for i in c.ins.used() { i.op == .overflows }) { return }
   let w = stack(Work)
@@ -750,9 +749,9 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply, features: Featur
     while n < count bound greatest(u32) {
       if is_step(at(&c, n)) and find(&p, &c, n) {
         weave(&w, &p, &c, &room)
-        n = sat(n + p.count)
+        n = (n + p.count)
       } else {
-        n = sat(n + 1)
+        n = (n + 1)
       }
     }
   }

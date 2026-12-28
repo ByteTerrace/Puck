@@ -1751,7 +1751,7 @@ fn free_below(registers: ptr) -> u64 {
   var last = end
   for k in 0..length(part_bytes) {
     if (kept >> (k + 2)) & 1 == 0 { continue }
-    end = sat(end + part_bytes[k])
+    end = (end + part_bytes[k])
     if (used >> (k + 2)) & 1 != 0 { last = end }
   }
   return sat(load(u64, registers + stack_pointer_at) - u64(state + last))

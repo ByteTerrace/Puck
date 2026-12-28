@@ -255,8 +255,9 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
   var at = node
   var above = c.s.tree.parent(at)
   // Parentheses, and an `else` behind it, leave a value where it is.
-  while at != 0 and ((c.s.kind(above) == .Group and c.s.count(above) == 1)
-      or (c.s.kind(above) == .Instead and c.s.first(above) == at)) bound nowhere {
+  while at != 0
+      and ((c.s.kind(above) == .Group and c.s.count(above) == 1)
+          or (c.s.kind(above) == .Instead and c.s.first(above) == at)) bound nowhere {
     at = above
     above = c.s.tree.parent(at)
   }
@@ -267,7 +268,7 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
   // An `else` of the line stands behind that.
   if is_value_line {
     let count = c.s.count(above)
-    let has_else = count > 1 and c.s.kind(c.s.part(above, sat(count - 1))) == .Block
+    let has_else = count > 1 and c.s.kind(c.s.part(above, (count - 1))) == .Block
     if at == c.s.part(above, sat(count - (if has_else then 2 else 1))) { return }
   }
   if around == .Assign and at == c.s.part(above, 1) { return }
@@ -286,8 +287,18 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
 }
 
 positional fn is_a_line(kind: Grammar.SyntaxKind) -> bool {
-  return kind == .Let or kind == .Var or kind == .Assign or kind == .Return or kind == .Call or kind == .Value
-      or kind == .If or kind == .While or kind == .For or kind == .Block or kind == .Constant or kind == .Identity
+  return kind == .Let
+      or kind == .Var
+      or kind == .Assign
+      or kind == .Return
+      or kind == .Call
+      or kind == .Value
+      or kind == .If
+      or kind == .While
+      or kind == .For
+      or kind == .Block
+      or kind == .Constant
+      or kind == .Identity
 }
 
 // Whether each arm of the `match` [node] is one value, or one such `match`.
@@ -317,7 +328,11 @@ positional fn only_names_before(c: &Writing.Writer, line: u32, node: u32) -> boo
     while part != at and part != nowhere bound nowhere {
       for one in part..max(part, c.s.tree.node(part).next) {
         let is = c.s.kind(one)
-        let holds = is == .Argument or is == .Group or is == .Between or is == .RangedType or is == .Bindings
+        let holds = is == .Argument
+            or is == .Group
+            or is == .Between
+            or is == .RangedType
+            or is == .Bindings
             or (kind == .Invoke and one == part and is == .Select)
         if not holds and is != .Name and is != .Number and is != .Text and is != .NamedType { return false }
       }
@@ -326,8 +341,16 @@ positional fn only_names_before(c: &Writing.Writer, line: u32, node: u32) -> boo
     // What stands behind an `else` may not run.
     if kind == .Instead and at != c.s.first(above) { return false }
     if above != line {
-      let is_way = kind == .Unary or kind == .Instead or kind == .Element or kind == .Part or kind == .Between
-          or kind == .Select or kind == .Invoke or kind == .Group or kind == .Arguments or kind == .Argument
+      let is_way = kind == .Unary
+          or kind == .Instead
+          or kind == .Element
+          or kind == .Part
+          or kind == .Between
+          or kind == .Select
+          or kind == .Invoke
+          or kind == .Group
+          or kind == .Arguments
+          or kind == .Argument
           or (kind == .Binary and c.s.own(above) != "and" and c.s.own(above) != "or")
       if not is_way { return false }
     }
@@ -489,7 +512,8 @@ positional fn own_of_numbers(c: &Writing.Writer, ways: [Way]) -> u32 {
     if one.left == nowhere or one.found.by == 0 { continue }
     let kind = Operators.kind_of(&c, one.found.by)
     let holds = holds_numbers(&c, ways, kind)
-    if best == 0 or (holds and not is_holding)
+    if best == 0
+        or (holds and not is_holding)
         or (holds == is_holding and kind.width() > Operators.kind_of(&c, best).width()) {
       best = one.found.by
       is_holding = holds
@@ -550,9 +574,7 @@ export positional fn way_value(c: &Writing.Writer, node: u32, found: Writing.Fou
 
 // Leaves the construct [at] with [found], which [node] gave there.
 export positional fn way_out(c: &Writing.Writer, at: u32, found: Writing.Found, want: u32, node: u32) -> Way {
-  var own = Settling.load(
-    &c, Settling.settled(&c, found, want, node), node
-  )
+  var own = Settling.load(&c, Settling.settled(&c, found, want, node), node)
   if c.draft.is_dead { return Way(found = own, node = node) }
   let is_maybe = c.s.row(want).is.form == .maybe
   if not is_maybe { own = Settling.asked(&c, own, node) }
@@ -748,12 +770,7 @@ export positional fn instead(c: &Writing.Writer, state: &Instead, given: Writing
 
 // [found], which an `else` stands behind: what may be `none` is opened, also where the place could take that, and a
 // number has to fit the place, or its own type where no place says one.
-export positional fn fitted(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  want: u32,
-  node: u32,
-) -> Writing.Found {
+export positional fn fitted(c: &Writing.Writer, found: Writing.Found, want: u32, node: u32) -> Writing.Found {
   let own = Settling.settled(&c, found, want, node)
   if own.is == .broken { return own }
   if own.is == .value and c.s.row(own.type).is.form == .maybe {

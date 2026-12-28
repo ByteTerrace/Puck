@@ -71,7 +71,6 @@ export struct Laid { name: [u8] text: [u8] bytes: u32 }
 
 // ---- What was made of the modules
 
-
 /// A part of the state that the passes of a module show: the member [member] of the module's own state, or of the
 /// module that the input [input] names. It lies at [offset] in what they read.
 export struct Shown { input: u32 member: u32 offset: u32 bytes: u32 }
@@ -602,23 +601,23 @@ positional fn furnish(w: &Work) {
     sat(one.offset += at)
     sat(one.players += at)
     w.enter_by(&o, &one, from.seats.used()[i].from else "")
-    sat(next += 1)
+    next += 1
   }
   for i in 0..o.ports.count {
     if let one = &o.ports.used()[i] { one.offset = all[next].at else 0 }
-    sat(next += 1)
+    next += 1
   }
   for i in 0..o.asks.count {
     if let one = &o.asks.used()[i] { one.offset = all[next].at else 0 }
-    sat(next += 1)
+    next += 1
   }
   for i in 0..o.answers.count {
     if let one = &o.answers.used()[i] { one.offset = all[next].at else 0 }
-    sat(next += 1)
+    next += 1
   }
   for i in 0..o.data.count {
     if let one = &o.data.used()[i] { one.offset = all[next].at else 0 }
-    sat(next += 1)
+    next += 1
   }
   w.plan.seats = o.seats.used()
   w.plan.ports = o.ports.used()
@@ -974,9 +973,15 @@ positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
   let types: &[Layouts.Type] = w.supply.zeros(length(layout) / 4)
   let why = opened.open(types = types, text = layout)
   let at = opened.offset_of(member = member) else {
-    w.halt(.order, w.supply.joined([
-      "the ", w.supply.decimal(length(layout)), "-byte layout has no member ", w.supply.decimal(member),
-    ]))
+    w.halt(
+      .order,
+      w.supply.joined([
+        "the ",
+        w.supply.decimal(length(layout)),
+        "-byte layout has no member ",
+        w.supply.decimal(member)
+      ]),
+    )
     return 0
   }
   if why != .none { w.halt(.order, "cannot read the layout") }
@@ -1138,7 +1143,7 @@ positional fn renamed(w: &Work) {
       let is_like = was.bytes != 0 and was.layout == (blocks[i + 1].layout else "")
       if kind != module and (not is_like or any(for m in w.world.known where m.name == kind)) { continue }
       if gone == Blueprints.none { gone = k }
-      sat(could += 1)
+      could += 1
     }
     let key = before[gone].key else { continue }
     if gone < length(taken) { taken[gone] = true }
@@ -1147,8 +1152,8 @@ positional fn renamed(w: &Work) {
       could,
       length(one.was) != 0,
       [
-        "Instance `{a}` may replace `{b}`\nnote: `{b}` loses state.\nhelp: Use `from {b}` to rename `{b}`.",
-        one.key, key
+        "Instance `{a}` may replace `{b}`\nnote: `{b}` loses state.\nhelp: Use `from {b}` to rename `{b}`.", one.key,
+        key
       ],
     )
   }
@@ -1172,8 +1177,8 @@ positional fn renamed(w: &Work) {
       gone.count,
       length(one.was) != 0,
       [
-        "Export `{a}` may replace `{b}`\nnote: `{b}` loses replies.\nhelp: Use `from {b}` to rename `{b}`.",
-        one.name, key
+        "Export `{a}` may replace `{b}`\nnote: `{b}` loses replies.\nhelp: Use `from {b}` to rename `{b}`.", one.name,
+        key
       ],
     )
   }
@@ -1264,9 +1269,9 @@ const page_digest: u64 = 16
 // The most bytes that the blocks of a plan get as their surroundings, and that the input of a tick takes.
 positional fn running(w: &Work, plan: &Blueprints.Plan) -> u64 {
   var all: u64 = least_input
-  for i in 1..length(plan.blocks) { sat(all += surroundings + 8 * length(plan.blocks[i].inputs)) }
-  for one in plan.seats { sat(all += seat_input + player_input * max(one.places, 1) + w.layout_of(one.layout).bytes) }
-  for one in plan.ports { sat(all += link_input + port_input + one.bytes) }
+  for i in 1..length(plan.blocks) { all += surroundings + 8 * length(plan.blocks[i].inputs) }
+  for one in plan.seats { all += seat_input + player_input * max(one.places, 1) + w.layout_of(one.layout).bytes }
+  for one in plan.ports { all += link_input + port_input + one.bytes }
   for one in plan.asks {
     sat(all += link_input)
     sat(all += sat(u64(one.places) * (answer_input + w.layout_of(one.answer).bytes)))

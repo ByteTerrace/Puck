@@ -500,7 +500,7 @@ positional fn lies_in(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, is_
       let first = Grounds.met_above(&l.g, k, up)
       var at = first
       while at != 0 and not is_new bound greatest(u32) {
-        let n = sat(at - 1)
+        let n = (at - 1)
         if is_written(&l, &s, n) and along(&l, n, k) == .sure {
           is_new = true
           if s.over_put != empty and has(&l, s.over_put, n) { is_open = true }
@@ -509,7 +509,7 @@ positional fn lies_in(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, is_
       }
       at = first
       while at != 0 bound greatest(u32) {
-        let n = sat(at - 1)
+        let n = (at - 1)
         at = abode(&l, n).next
         let what = holds_at(&l, &s, n)
         if what == empty { continue }
@@ -681,7 +681,7 @@ positional fn put_by_number(l: &Lifetimes, s: &State, k: u32, what: u32) depth A
     let row = Abodes.begun(one.path, nth)
     var at = Grounds.met_above(&l.g, k, own - nth - 1)
     while at != 0 bound greatest(u32) {
-      let n = sat(at - 1)
+      let n = (at - 1)
       let other = abode(&l, n)
       at = other.next
       if other.base != one.base or not is_written(&l, &s, n) { continue }
@@ -737,7 +737,7 @@ positional fn row_done(l: &Lifetimes, types: &Types.Table, k: u32, one: Abodes.A
   var is_all: u64 = 0
   var at = Grounds.met_above(&l.g, k, 0)
   while at != 0 bound greatest(u32) {
-    let n = sat(at - 1)
+    let n = (at - 1)
     let other = abode(&l, n)
     at = other.next
     let its = Abodes.last(other.path)
@@ -1138,7 +1138,7 @@ positional fn join_places(l: &Lifetimes, types: &Types.Table, facts: &Summaries.
       var k = SharedMaps.differs(&l.maps, a.holds, if is_wide then SharedMaps.empty else b.holds, key) else nowhere
       if is_wide { k = min(k, SharedMaps.differs(&l.maps, b.holds, SharedMaps.empty, key) else nowhere) }
       if k == nowhere { break }
-      key = sat(k + 1)
+      key = (k + 1)
       let had = entry(&l, &a, k)
       let value = joined_at(&l, &types, &facts, &a, &b, k, had, &more)
       if value == had { continue }
@@ -1154,7 +1154,7 @@ positional fn join_places(l: &Lifetimes, types: &Types.Table, facts: &Summaries.
     let value = noted(&l, at + 1)
     hold(&l, &a, noted(&l, at), value >> 1, value & 1 != 0)
     is_new = true
-    at = sat(at + 2)
+    at = (at + 2)
   }
   for nth in 0..more.count / 2 {
     let k = more.get(nth * 2) else 0
@@ -1352,7 +1352,7 @@ positional fn loaded(l: &Lifetimes, types: &Types.Table, to: u32, from: u32) {
           else empty
       l.room.push(&l.pieces, contents(&l, &types, there))
     }
-    l.spread[to] = sat(first + 1) else { return }
+    l.spread[to] = (first + 1) else { return }
   }
   var at = own.first
   while at != nowhere bound greatest(u32) {
@@ -1521,7 +1521,7 @@ positional fn over_by(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shap
       and had.facts == asks.facts
   let by = if is_there then had.by else judge(&l, &types, &facts, base, shown, s.spent)
   if not is_there { if let to = &l.judged[slot] { to = asks to.by = by } }
-  return if by == 0 then nowhere else abode(&l, sat(by - 1)).ender
+  return if by == 0 then nowhere else abode(&l, (by - 1)).ender
 }
 
 // One more than the place by which the found memory [base] is over, or 0.
@@ -1584,7 +1584,7 @@ positional fn finish(l: &Lifetimes, of: u32, by: u32) {
 positional fn is_before(l: &Lifetimes, base: Abodes.Abode, mark: u32) -> bool {
   if base.born < mark { return true }
   if base.turn == 0 { return false }
-  let loop = sat(base.turn - 1)
+  let loop = (base.turn - 1)
   return loop < mark and mark < l.body.behind(loop)
 }
 
@@ -1594,7 +1594,7 @@ positional fn is_covered(l: &Lifetimes, s: &State, k: u32) -> bool {
   for up in 0..Abodes.steps(one.path) + 1 {
     var at = Grounds.met_above(&l.g, k, up)
     while at != 0 bound greatest(u32) {
-      let n = sat(at - 1)
+      let n = (at - 1)
       let other = abode(&l, n)
       at = other.next
       if other.base == one.base and is_written(&l, &s, n) and Abodes.along(other.path, one.path) == .sure {
@@ -1676,7 +1676,7 @@ positional fn give_back(
     if one.source == empty or not is_made(&l, k) or (mark != nowhere and is_before(&l, one, mark)) { continue }
     if until != 0 and one.born >= until { continue }
     var at = asked
-    while at < l.desk.count and noted(&l, at) != one.source bound greatest(u32) { at = sat(at + 2) }
+    while at < l.desk.count and noted(&l, at) != one.source bound greatest(u32) { at = (at + 2) }
     if at >= l.desk.count {
       let is_hit = is_taken_from(&l, &types, &facts, one.source, of)
       l.room.push(&l.desk, one.source)
@@ -2054,8 +2054,8 @@ positional fn entry_below(l: &Lifetimes, k: u32, of: Summaries.Entry) -> Summari
   }
   let first = min(own, max(sat(Summaries.most_below - Abodes.steps(path)), Summaries.most_below / 2))
   let begun = Abodes.begun(of.below, first)
-  let on = u64(Abodes.through_mark) << ((sat(first - 1) * Abodes.step_bits) & 63)
-  let way = Abodes.joined(begun, told(&l, path, sat(Summaries.most_below - first)))
+  let on = u64(Abodes.through_mark) << (((first - 1) * Abodes.step_bits) & 63)
+  let way = Abodes.joined(begun, told(&l, path, (Summaries.most_below - first)))
   return Summaries.Entry(outer = of.outer, rest = of.rest, below = u64(way & greatest(u64)) | on)
 }
 
@@ -2438,7 +2438,7 @@ positional fn say_later(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
   while true bound greatest(u32) {
     let k = min(next_held(&l, &l.leaving, key) else nowhere, next_held(&l, &l.at_runs, key) else nowhere)
     if k == nowhere { break }
-    key = sat(k + 1)
+    key = (k + 1)
     let kind = base_of(&l, k).kind
     if (kind != .place and kind != .found) or not is_one(&l, k) { continue }
     let of = entry_of(&l, k) else { continue }
@@ -2687,9 +2687,9 @@ positional fn put_behind(l: &Lifetimes, types: &Types.Table, behind: &Lists.List
   take_gone(&l, &gone, false)
   var nth: u32 = 0
   while nth < behind.count bound greatest(u32) {
-    let value = behind.get(sat(nth + 1)) else 0
+    let value = behind.get((nth + 1)) else 0
     put_at(&l, &types, behind.get(nth) else 0, value >> 1, value & 1 != 0)
-    nth = sat(nth + 2)
+    nth = (nth + 2)
   }
 }
 
@@ -2766,7 +2766,7 @@ positional fn say_sides(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
   if l.asks == nowhere or l.asks > 14 or not l.holds.is_reached or not l.lacks.is_reached { return empty }
   var from: u32 = 0
   while from < l.said.count and not is_common(l.said.get(from) else Summaries.Said()) bound greatest(u32) {
-    from = sat(from + 1)
+    from = (from + 1)
   }
   let before = l.said.count
   beside(&l, &types, &facts, &l.holds)
@@ -2821,7 +2821,7 @@ positional fn beside(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shape
   while true bound greatest(u32) {
     let k = min(next_held(&l, &s, key) else nowhere, next_held(&l, &l.leaving, key) else nowhere)
     if k == nowhere { break }
-    key = sat(k + 1)
+    key = (k + 1)
     let had = entry(&l, &s, k)
     let is_all = entry(&l, &l.leaving, k) & 1 != 0
     let what = if is_all and had & 1 == 0 then lies_in(&l, &types, &s, k, false) else had >> 1
@@ -2833,7 +2833,7 @@ positional fn beside(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shape
   while at < l.desk.count bound greatest(u32) {
     let value = noted(&l, at + 1)
     hold(&l, &s, noted(&l, at), value >> 1, value & 1 != 0)
-    at = sat(at + 2)
+    at = (at + 2)
   }
   l.desk.truncate(from)
 }
@@ -3176,7 +3176,7 @@ positional fn expires(
   var k: u32 = 0
   var nth = step.extra
   for n in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
+    let param = m.params.get((i64(f.params.at) + n)) else Modules.Param()
     if types.row(param.type).is.form == .behaviour {
       let one = l.body.handed[nth] else Core.Handed()
       if one.is == .param { l.now.gone = l.all_refers }
@@ -3215,7 +3215,7 @@ positional fn refer(l: &Lifetimes, at: u32, around: u32) -> u32 {
   let had = l.made_at[at] else 0
   let own: u32 = if had != 0 then wrap(had - 1) else l.refers.count
   if had == 0 {
-    l.made_at[at] = sat(own + 1) else { return empty }
+    l.made_at[at] = (own + 1) else { return empty }
     let step = l.body.step(at)
     l.room.push(&l.refers, around)
     l.room.push(&l.names, if step.op == .element then l.body.read(step, 1) else nowhere)
@@ -3618,7 +3618,7 @@ positional fn grown_from(l: &Lifetimes, k: u32, of: u32) {
 positional fn place_of(types: &Types.Table, m: &Modules.Module, f: Modules.Function, nth: u32) -> u32 {
   var k: u32 = 0
   for n in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
+    let param = m.params.get((i64(f.params.at) + n)) else Modules.Param()
     if types.row(param.type).is.form == .behaviour { continue }
     if n == nth { return k }
     wrap(k += 1)
@@ -3705,7 +3705,7 @@ positional fn meant(
     l.share = both(&l, l.share, known)
     l.no_share = both(&l, l.no_share, SetPools.without(&l.sets, bases_of(&l, leads(&l, &types, v)), known))
   }
-  let param = m.params.get(sat(i64(f.params.at) + nth)) else Modules.Param()
+  let param = m.params.get((i64(f.params.at) + nth)) else Modules.Param()
   let form = types.row(param.type).is.form
   let way = numbered(&l, &types, &m, f, step, of.outer)
   let is_shown = of.rest & Summaries.shown != 0
@@ -4118,10 +4118,10 @@ positional fn puts(
     while k < count bound greatest(u32) {
       let one = Summaries.said(all[k])
       let first = k
-      k = sat(k + 1)
+      k = (k + 1)
       if not is_put(one, which, side) or one.what.rest & Summaries.result != 0 { continue }
       if is_deeper(one.what) != (is_behind == 1) { continue }
-      while k < count and is_of(Summaries.said(all[k]), one.what, which, side) bound greatest(u32) { k = sat(k + 1) }
+      while k < count and is_of(Summaries.said(all[k]), one.what, which, side) bound greatest(u32) { k = (k + 1) }
       // Behind the blocks only what these give is new, and all else was put before they ran.
       if not with_result and not any(for nth in first..k { is_given_by_block(Summaries.said(all[nth]).by) }) {
         continue
@@ -4193,7 +4193,7 @@ positional fn is_by_address(
   is_place: bool,
 ) -> bool {
   if of.rest & Summaries.outside != 0 { return false }
-  let param = m.params.get(sat(i64(f.params.at) + Summaries.param(of))) else Modules.Param()
+  let param = m.params.get((i64(f.params.at) + Summaries.param(of))) else Modules.Param()
   let row = types.row(param.type)
   let is_behind = row.is.form == .reference or row.is.form == .view
   var type = Abodes.type_at(&types, if is_behind then row.is.of else param.type, of.outer)
@@ -4309,7 +4309,7 @@ positional fn put_group(
   let flags = Summaries.sure | Summaries.only | Summaries.failing
   let of = Summaries.but(what, what.rest & ~flags)
   let raw_to = meant(&l, &types, &m, f, at, step, of, 0)
-  let to_param = m.params.get(sat(i64(f.params.at) + Summaries.param(what))) else Modules.Param()
+  let to_param = m.params.get((i64(f.params.at) + Summaries.param(what))) else Modules.Param()
   let to_row = types.row(to_param.type)
   let is_ptr_to = what.rest & Summaries.outside == 0 and to_row.is.form == .plain and to_row.is.kind == .ptr
   let there = if is_ptr_to then raw_to else showing(&l, &types, raw_to)
@@ -4853,7 +4853,7 @@ positional fn calls(
     var nth: u32 = 0
     while nth < behind.count bound greatest(u32) {
       l.now.over_put = SetPools.without(&l.sets, l.now.over_put, SetPools.one(behind.get(nth) else 0))
-      nth = sat(nth + 2)
+      nth = (nth + 2)
     }
     put_by_call(&l, &types, &m, at, step, f, all, &here)
     if l.given != empty { l.now.made = both(&l, l.now.made, l.given) }
@@ -5065,7 +5065,7 @@ positional fn shown_by_argument(
   step: Core.Step,
   nth: u32,
 ) -> u32 {
-  let param = m.params.get(sat(i64(f.params.at) + nth)) else Modules.Param()
+  let param = m.params.get((i64(f.params.at) + nth)) else Modules.Param()
   let row = types.row(param.type)
   if (row.is.form != .view and row.is.form != .reference) or not Summaries.leads(&types, row.is.of) { return empty }
   let v = argument(&l, &types, &m, f, step, nth)
@@ -5123,7 +5123,7 @@ positional fn placed(
   for _ in twins {
     for one in twins { if one.param == of.of { of = Twins.Twin(of = one.of, way = Abodes.joined(one.way, of.way)) } }
   }
-  let param = m.params.get(sat(i64(f.params.at) + of.of)) else Modules.Param()
+  let param = m.params.get((i64(f.params.at) + of.of)) else Modules.Param()
   var k = memory(&l, Abodes.Abode(kind = .place, root = of.of, type = types.row(param.type).is.of))
   for n in 0..Abodes.steps(of.way) {
     let one = Abodes.step(of.way, n)
@@ -5166,7 +5166,7 @@ positional fn hands_on_a_block(
 ) -> bool {
   var nth = step.extra
   for n in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
+    let param = m.params.get((i64(f.params.at) + n)) else Modules.Param()
     if types.row(param.type).is.form != .behaviour { continue }
     if (l.body.handed[nth] else Core.Handed()).is == .param { return true }
     wrap(nth += 1)
@@ -5205,13 +5205,13 @@ positional fn has_every_block(
 ) -> bool {
   var asked: u32 = 0
   for n in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
-    if types.row(param.type).is.form == .behaviour { asked = sat(asked + 1) }
+    let param = m.params.get((i64(f.params.at) + n)) else Modules.Param()
+    if types.row(param.type).is.form == .behaviour { asked = (asked + 1) }
   }
   var region = step.region
   while region != 0 bound greatest(u32) {
     if asked == 0 { return false }
-    asked = sat(asked - 1)
+    asked = (asked - 1)
     region = (l.body.regions[region] else Core.Region()).beside
   }
   return asked == 0
@@ -5247,7 +5247,7 @@ positional fn unknown(
         let to = argument(&l, &types, &m, f, step, into)
         // What it shows lies there already.
         if to == nowhere or (into == from and is_inside == 1) { continue }
-        let param = m.params.get(sat(i64(f.params.at) + into)) else Modules.Param()
+        let param = m.params.get((i64(f.params.at) + into)) else Modules.Param()
         let is_taking = Givers.has_source(&types, Givers.within(&types, param.type))
         let own = value_of(&l, to).type
         let is_kept = Givers.can_hold(&types, if param.type == 0 then own else param.type, shown, is_inside == 1, true)
@@ -5419,7 +5419,7 @@ positional fn ends(
   // Of a mark that the function was handed only its callers know what lay there before.
   var gone = give_back(&l, &types, &facts, of, at, mark, 0, mark == nowhere and since == 0)
   // Who gives back a view gives back what that shows.
-  let param = m.params.get(sat(i64(f.params.at) + Summaries.param(what))) else Modules.Param()
+  let param = m.params.get((i64(f.params.at) + Summaries.param(what))) else Modules.Param()
   if mark == nowhere
       and types.row(param.type).is.form == .view
       and what.outer == 0
@@ -6430,7 +6430,7 @@ positional fn given_by_steps(l: &Lifetimes, first: u32, end: u32, to: &Lists.Lis
         next = if v == nowhere then nowhere else value_of(&l, v).next
       }
     }
-    at = if is_deep then sat(at + 1) else max(l.body.behind(at), sat(at + 1))
+    at = if is_deep then (at + 1) else max(l.body.behind(at), (at + 1))
   }
 }
 
@@ -6455,7 +6455,7 @@ positional fn give_again(l: &Lifetimes, first: u32, end: u32, from: &Lists.List(
         next = if v == nowhere then nowhere else value_of(&l, v).next
       }
     }
-    at = sat(at + 1)
+    at = (at + 1)
   }
   return here
 }
@@ -6527,7 +6527,7 @@ positional fn walk_parted(
         next = if v == nowhere then nowhere else value_of(&l, v).next
       }
     }
-    at = max(l.body.behind(at), sat(at + 1))
+    at = max(l.body.behind(at), (at + 1))
   }
   let _ = join(&l, &types, &facts, &l.now, &one)
 }
@@ -6550,7 +6550,7 @@ positional fn spread_of(
     let now = met(&l, &types, &facts, l.pieces.get(i64(own) - 1 + nth) else empty, &l.now, &one)
     l.room.push(&l.pieces, both(&l, was, now))
   }
-  return sat(first + 1)
+  return (first + 1)
 }
 
 // The steps of the region [at].
@@ -6596,11 +6596,11 @@ positional fn walk_steps(
     let step = l.body.step(k)
     if step.region == 0 {
       plain(&l, &types, &m, others, k, step, &facts)
-      k = sat(k + 1)
+      k = (k + 1)
       continue
     }
     construct(&l, &types, &m, others, k, step, &facts)
-    k = max(l.body.behind(k), sat(k + 1))
+    k = max(l.body.behind(k), (k + 1))
   }
 }
 
@@ -7822,7 +7822,7 @@ positional fn construct(
       var word = next
       while word < l.desk.count bound greatest(u32) {
         note(&l, i64(word) + 2, any_time)
-        word = sat(word + lead_words)
+        word = (word + lead_words)
       }
       l.next_of[at] = next + 1 else { return }
       l.now = before
@@ -8016,7 +8016,7 @@ export positional fn walk(
   for v in 0..u32(length(body.values)) {
     let one = value_of(&l, v)
     if one.is != .param { continue }
-    let param = m.params.get(sat(i64(f.params.at) + one.of)) else Modules.Param()
+    let param = m.params.get((i64(f.params.at) + one.of)) else Modules.Param()
     if not Summaries.leads(&types, param.type) { continue }
     let row = types.row(param.type)
     let is_place = row.is.form == .reference or row.is.form == .view

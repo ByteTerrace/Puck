@@ -1,8 +1,8 @@
 /// Says of places in machine code that was just made which function, which line of the source and which instruction is
 /// there, for somebody who has only the places, such as `puckc profile` ([Profiling]).
 ///
-/// The code has to be made of steps that say where they come from ([Edited.place_of]). So nobody makes it for a run, and
-/// what was met there is made once more behind it. It comes out the same.
+/// The code has to be made of steps that say where they come from ([Edited.place_of]). So nobody makes it for a run,
+/// and what was met there is made once more behind it. It comes out the same.
 raw module CodeMaps
 import Columns
 import Edited
@@ -21,19 +21,24 @@ import Texts
 export struct Mapped { name: [u8] = "" offset: u32 = 0 bytes: u32 = 0 told: [Emitted.Told] = [] }
 
 /// The code of an image with the digest [digest], or of a program if that is nothing.
-export struct Map { digest: [u8] = "" functions: [Mapped] = [] code: [u8] = "" fixups: [Linked.Fixup] = [] names: [[u8]] = [] }
+export struct Map {
+  digest: [u8] = "" functions: [Mapped] = [] code: [u8] = "" fixups: [Linked.Fixup] = [] names: [[u8]] = []
+}
 
 /// The map of what was [linked] of the steps [m], in memory of [room].
 export positional fn of(room: &Supplies.Supply, digest: [u8], m: &Pir.Module, linked: &Linked.Program) -> Map {
   let all = stack(Lists.List(Mapped))
   for one in linked.functions.used() {
     if not one.stands { continue }
-    room.push(&all, Mapped(
-      name = room.copy(Pir.text(of = &m, symbol = one.piece.name)),
-      offset = one.offset,
-      bytes = sat(u32(length(one.piece.bytes))),
-      told = room.copy(one.piece.told),
-    ))
+    room.push(
+      &all,
+      Mapped(
+        name = room.copy(Pir.text(of = &m, symbol = one.piece.name)),
+        offset = one.offset,
+        bytes = u32(length(one.piece.bytes)),
+        told = room.copy(one.piece.told),
+      ),
+    )
   }
   let names: &[[u8]] = room.zeros(linked.fixups.count)
   for k in 0..length(names) {
@@ -129,7 +134,7 @@ export positional fn answer(a: &Asked, map: Map, p: &Sourcing.Program, name: [u8
     let function = room.joined([if is_dotted then "" else name, if is_dotted then "" else ".", placed.name])
     var met: u64 = 0
     for k in from..end bound greatest(u32) {
-      met = sat(met + (one.counts[k] else 0))
+      met = (met + (one.counts[k] else 0))
       let spot = &one.spots[k] else { break }
       spot.function = function
       let mark = statement_at(placed.told, sat((one.offsets[k] else 0) - placed.offset)) else { continue }
@@ -158,7 +163,8 @@ positional fn statement_at(told: [Emitted.Told], at: u32) -> u32? {
 // [part] of all that was met, in a column of [width], or blanks for nothing.
 positional fn write_share(p: &Excerpts.Page, total: u64, part: u64, width: u32) {
   let steps = if part == 0 then 0u64 else wrap(u64(u128(part) * 1000 / max(total, 1)))
-  let text = if part == 0 then "" else p.room.joined([Texts.decimal_steps(steps, 1, stack([u8; Texts.longest_number])), " %"])
+  let text = if part == 0 then ""
+      else p.room.joined([Texts.decimal_steps(steps, 1, stack([u8; Texts.longest_number])), " %"])
   Columns.put_right(&p.room, &p.text, text, width)
 }
 
@@ -225,8 +231,8 @@ positional fn instructions(
     }
     var own: u64 = 0
     while (offsets[next] else greatest(u32)) < step.next bound greatest(u32) {
-      own = sat(own + (counts[next] else 0))
-      next = sat(next + 1)
+      own = (own + (counts[next] else 0))
+      next = (next + 1)
     }
     write_share(&p, total, own, 8)
     Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)

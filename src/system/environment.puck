@@ -133,7 +133,7 @@ export positional fn whole_path(
   why: &SystemErrors.Failure,
 ) -> [u8]? {
   let here = e.working_folder(&room, &why) else { return none }
-  let to: &[u8] = room.zeros(sat(length(here) + length(path) + 2))
+  let to: &[u8] = room.zeros((length(here) + length(path) + 2))
   if let made = Paths.whole(path = path, here = here, to = &to) { return made }
   why = SystemErrors.Failure(kind = if room.short then .no_memory else .bad_name, path = path)
   return none

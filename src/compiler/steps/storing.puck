@@ -73,7 +73,7 @@ positional fn pieces(l: &Lowered.Lowered, bytes: u32, do: fn(type: Pir.Type, at:
     let type = if size == 16 then Pir.vector(kind = .u32, lanes = 4)
         else Pir.single(kind = if size == 8 then .u64 else if size == 4 then .u32 else if size == 2 then .u16 else .u8)
     do(type = type, at = at)
-    at = sat(at + size)
+    at = (at + size)
   }
 }
 
@@ -327,7 +327,7 @@ positional fn numbers_in(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most
   let is = types.row(type).is
   if is.form == .array { return sat((numbers_in(&l, is.of) else 1) * is.count) }
   var all: u64 = 0
-  for one in types.atoms(type) { all = sat(all + max(l.plain(one).lanes, 1)) }
+  for one in types.atoms(type) { all = (all + max(l.plain(one).lanes, 1)) }
   return all
 }
 

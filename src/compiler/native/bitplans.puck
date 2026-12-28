@@ -129,7 +129,7 @@ positional fn runs_of(mask: u64, up: bool, runs: &[Run; 32]) -> u32 in 0..=32 {
     let from = tzcnt(left)
     let ones = low_ones(tzcnt(~moved(left, from, false)))
     runs[count] = Run(ones = ones, from = if up then below else from, to = if up then from else below)
-    below = sat(below + popcount(ones))
+    below = (below + popcount(ones))
     left = left & ~moved(ones, from, true)
     count += 1
   }
@@ -170,7 +170,7 @@ positional fn by_product(p: &Plan, source: Term, mask: u64, wanted: u64, up: boo
       return only(&p, shift(&p, product, by, false), if up then mask else ones, wanted)
     }
     if by == lowest { break }
-    by = sat(by - 1)
+    by = (by - 1)
   }
   return none
 }
@@ -249,7 +249,7 @@ positional fn halve(mask: u64, steps: &[Halving; halvings]) -> u32 in 0..=halvin
     }
     steps[found] = one
     found += 1
-    by = sat(by * 2)
+    by = (by * 2)
   }
   return found
 }
@@ -297,8 +297,8 @@ positional fn is_clear(from: u64, stay: u64, onto: u64, by: u32, up: bool) -> bo
 positional fn trimmed(mask: u64, may: u64, wanted: u64, up: bool) -> u64 {
   var left = mask
   while left != 0 bound 65 {
-    let top: u32 = sat(63 - lzcnt(left))
-    let rank: u32 = sat(popcount(left) - 1)
+    let top: u32 = (63 - lzcnt(left))
+    let rank: u32 = (popcount(left) - 1)
     let from = moved(1, if up then rank else top, true)
     let to = moved(1, if up then top else rank, true)
     if may & from != 0 and wanted & to != 0 { break }

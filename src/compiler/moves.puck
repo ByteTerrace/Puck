@@ -158,7 +158,7 @@ export positional fn make_all(n: &Notes.Notes, moves: &[Move], spare: Spare, dea
     w.named = w.named | mentions(m)
     if not Notes.same(m.to, m.from) and w.count < length(moves) {
       moves[w.count] = m
-      sat(w.count += 1)
+      w.count += 1
     }
   }
   for _ in 0..=2 * length(moves) {
@@ -341,7 +341,7 @@ const all_words: u32 = above + 16
 positional fn wide_word(register: u8, past: u32 in 0..8) -> u32 {
   return if register < 16 then u32(register)
       else if Assembler.is_mask(register) then 16 + u32(register & 7)
-      else of_vectors + 8 * (u32(sat(register - 16)) & 31) + past
+      else of_vectors + 8 * (u32((register - 16)) & 31) + past
 }
 positional fn wide_word_at(disp: i32, past: u32 in 0..8) -> u32 {
   let at = sat(disp + 8 * i32(past))

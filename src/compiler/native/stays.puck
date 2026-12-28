@@ -176,11 +176,11 @@ positional fn free_up_to(s: &Stays, r: u8, from: u32) -> u32 {
   if bits != 0 { return sat(from + u32(tzcnt(bits))) }
   var until: u32 = greatest(u32)
   while word < s.words bound greatest(u32) {
-    word = sat(word + 1)
+    word = (word + 1)
     if word >= s.words { break }
     bits = s.taken[sat(row + word)] else greatest(u64)
     if bits == 0 { continue }
-    until = sat(u32(sat(sat(word * 64) + tzcnt(bits))))
+    until = sat(u32(((word * 64) + tzcnt(bits))))
     break
   }
   s.free_from[own] = from

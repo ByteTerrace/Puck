@@ -224,7 +224,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
       copy, call, unless, fewer { op.count }
       sext, zext { op.count * op.narrow }
       shrink { living_bytes(slots = op.count) }
-      gone { sat(op.count * length(op.bytes)) }
+      gone { (op.count * length(op.bytes)) }
       none, nullh, begin, put, repeat, hold, mend { 0 }
     }
     if sat(wrap(op.from + op.turns * op.from_step) + bytes) > arena { return false }

@@ -1167,7 +1167,7 @@ positional fn stands(p: &Plan, v: u32, by: u32) { p.made[v] = wrap(by + 1) else 
 // What a lane holds that changes nothing under [op].
 positional fn identity(c: &Edited.Code, p: &Plan, op: Pir.Op, signed: bool) -> u128 {
   let bits: u32 = 8 * max(p.width, 1)
-  let all: u128 = greatest(u128) >> (sat(128 - bits) & 127)
+  let all: u128 = greatest(u128) >> ((128 - bits) & 127)
   return if op == .bits_and then all
       else if op == .least then (if signed then all >> 1 else all)
       else if op == .greatest and signed then all ^ (all >> 1)
@@ -1516,7 +1516,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     let sum = p.sums.get(k) else Sum()
     var total = starts.get(sum.nth) else nowhere
     let type = c.type(total)
-    let vector = outs.get(sat(k + 1)) else nowhere
+    let vector = outs.get((k + 1)) else nowhere
     for lane in 0..p.lanes {
       let got = put(&c, &p, Pir.Step(op = .extract, number = i64(lane)), [vector], type, yes)
       total = two(&c, &p, sum.op, total, got, type, yes)

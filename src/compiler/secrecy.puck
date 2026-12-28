@@ -198,7 +198,7 @@ positional fn much(
   if size == 0 { return .all }
   // What shows several elements shows each as the shape has it.
   let low = u64(from) % size
-  let high = sat(low + u64(clamp(sat(to - from), 0, 1 << 40)))
+  let high = (low + u64(clamp(sat(to - from), 0, 1 << 40)))
   if high > size { return .some }
   f.ranges.count = 0
   Hidden.ranges(&m, &c.room, root.shape, 0, &f.ranges)

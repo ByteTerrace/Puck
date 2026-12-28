@@ -100,7 +100,7 @@ export positional fn list(
     at[nth] = here else { break }
     if bare or is.form != .plain { continue }
     let full = Bounds.full(own.kind)
-    ends(&to, sat(begins + here), own, types.limits(type).meet(full))
+    ends(&to, (begins + here), own, types.limits(type).meet(full))
   }
   if bare { return }
   for k in 0..f.claims.count {
@@ -124,7 +124,7 @@ export positional fn list(
       if row.param.ends.is_said {
         had = Bounds.between(number_of(own, row.param.ends.low), number_of(own, row.param.ends.high))
       }
-      ends(&to, sat(begins + x), own, had.meet(range))
+      ends(&to, (begins + x), own, had.meet(range))
       continue
     }
     if length(terms) != 2 { continue }

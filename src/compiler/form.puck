@@ -246,7 +246,7 @@ positional fn above(fm: &Formatter, i: u32, leads: bool, trails: bool) {
       any = true
       lines = 0
     } else {
-      if text[at] == '\n' { sat(lines += 1) }
+      if text[at] == '\n' { lines += 1 }
       at += 1
     }
   }
@@ -307,7 +307,7 @@ positional fn next_line(fm: &Formatter, i: u32) {
   let rest = text[fm.past_further(i)..length(text)] else ""
   for byte in rest {
     if byte == '/' and lines > 0 { break }
-    if byte == '\n' { sat(lines += 1) }
+    if byte == '\n' { lines += 1 }
   }
   if lines > 1 { fm.mark(.Blank, false) }
 }

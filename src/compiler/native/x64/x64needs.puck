@@ -1,6 +1,6 @@
 /// What each instruction of x86-64 needs of the processor, beside the table of [Instructions]: the features of those
-/// that come with a level of `spec/abi.md` §1 by their names, and AVX-512 for all that is written with EVEX or works
-/// on masks. Code that a target cannot run is not written ([lacking]).
+/// that come with a level of `spec/abi.md` §1 by their names, and AVX-512 for all that is written with EVEX or works on
+/// masks. Code that a target cannot run is not written ([lacking]).
 ///
 /// Each note costs a walk over the few names here.
 module X64Needs

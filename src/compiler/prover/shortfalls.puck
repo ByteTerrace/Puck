@@ -429,10 +429,10 @@ positional fn is_between_steps(text: [u8]) -> bool {
     if not is_behind or letter < '0' or letter > '9' { continue }
     // More digits than these are none that a formula takes.
     if scale >= 1000000000000 { break }
-    scale = sat(scale * 10)
-    rest = sat(sat(rest * 10) + u64(sat(letter - '0')))
+    scale = (scale * 10)
+    rest = ((rest * 10) + u64((letter - '0')))
   }
-  return sat(rest * 65536) % max(scale, 1) != 0
+  return (rest * 65536) % max(scale, 1) != 0
 }
 
 // Tells each `else` of the source to which no check leads: what stands in front of it is always there. One that leaves,
@@ -452,7 +452,7 @@ positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fa
     if what == .open { fails[own.to] = true else { continue } }
     // Nothing gets to the step behind a check that never holds. A later one that leads there says nothing more.
     let is_first = nevers[own.to] == Core.nowhere else false
-    let is_never = is_first and what == .open and not facts.is_reached(sat(u32(at) + 1))
+    let is_never = is_first and what == .open and not facts.is_reached((u32(at) + 1))
     if is_never { nevers[own.to] = sat(u32(at)) else { continue } }
     let around = body.step(own.to)
     let is_value = around.flags & .choice != .none or binds(&s, around.node)
@@ -546,13 +546,13 @@ positional fn else_of(s: &Subjects.Subject, own: Core.Step) -> u32 {
   var ifs: u32 = 0
   for token in s.tree.node(own.other).end..max(s.tree.node(own.node).end, s.tree.node(own.other).end) {
     let text = s.tree.tokens.text(token)
-    if text == "(" or text == "[" or text == "{" { deep = sat(deep + 1) }
+    if text == "(" or text == "[" or text == "{" { deep = (deep + 1) }
     if text == ")" or text == "]" or text == "}" { deep = sat(deep - 1) }
     if deep != 0 { continue }
-    if text == "if" { ifs = sat(ifs + 1) }
+    if text == "if" { ifs = (ifs + 1) }
     if text != "else" { continue }
     if ifs != 0 {
-      ifs = sat(ifs - 1)
+      ifs = (ifs - 1)
       continue
     }
     found = token

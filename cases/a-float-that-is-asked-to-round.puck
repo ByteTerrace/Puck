@@ -19,11 +19,12 @@ fn least() -> float32 {
   return -16777216
 }
 
-// The nearest one lies 2047 below: there a `float32` goes in steps of 8192.
+// The nearest one lies 2047 below: there a `float32` goes in steps of 8192, and what it is held against is a
+// `float32` too, so that lies more than a step away.
 example {
-  far() > 99999990000.0 and far() < 99999999000.0 and pointed() > 99999990000.0 and pointed() < 99999999000.0
+  far() > 99999980000.0 and far() < 100000010000.0 and pointed() > 99999980000.0 and pointed() < 100000010000.0
 }
 
 example {
-  most() > 16777215.5 and least() < -16777215.5
+  most() > 16777215.0 and least() < -16777215.0
 }

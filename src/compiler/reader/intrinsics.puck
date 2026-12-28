@@ -39,8 +39,8 @@ import Writing
 
 const nowhere: u32 = Writing.nowhere
 
-/// By this name a module asks for the digest of the host's table that it was built for (`spec/abi.md` §5), which it
-/// holds against the table that it is given.
+// By this name a module asks for the digest of the host's table that it was built for (`spec/abi.md` §5), which it
+// holds against the table that it is given.
 const interface_digest_name: [u8] = "host_interface_hash"
 
 /// Whether [node] is an operation that can leave its type, or the name of what one gave, as a `sat` goes around it.
@@ -345,7 +345,7 @@ export positional fn given(c: &Writing.Writer, state: &Invoked, given: Writing.F
   let own = Builtins.row(state.at)
   let k = state.count
   state.found[k] = given else { return }
-  state.count = sat(k + 1)
+  state.count = (k + 1)
   match own.does {
     wrap, sat { after_cut(&c, &state, given) }
     load, store, share, swap_if, claim, keep { given_addressed(&c, &state, k) }
@@ -1463,7 +1463,7 @@ export positional fn host_entry(c: &Writing.Writer, node: u32, callee: u32) -> u
     Naming.instead(&c.s, node, "\nplaceholder: 0")
     return nowhere
   }
-  return sat(u32(at))
+  return u32(at)
 }
 
 /// The parts that the entry [at] takes behind the value that it is asked on.

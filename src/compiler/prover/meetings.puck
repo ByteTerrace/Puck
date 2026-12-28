@@ -554,7 +554,7 @@ positional fn drops(k: &Proof.Knowledge, one: Proof.Open, is_kept: bool) {
     let way = k.ways.get(at) else { break }
     if way.of == one.step { continue }
     let _ = k.ways.set(index = count, item = way)
-    count = sat(count + 1)
+    count = (count + 1)
   }
   k.ways.truncate(count)
   if is_kept or count > one.ways.at { return }

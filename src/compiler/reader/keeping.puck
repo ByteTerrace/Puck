@@ -30,7 +30,7 @@ const nowhere: u32 = Core.nowhere
 // The numbers of the fact [one] of a struct: the constant, and four for each number that it names.
 positional fn numbers_of(c: &Writing.Writer, one: Types.Part, to: &Lists.List(i256)) {
   let bytes = c.s.text(one.start)
-  for k in 0..length(bytes) / 32 { c.work.push(&to, wrap(i256(Views.read_number(bytes, sat(u32(32 * k)), 32, 0u256)))) }
+  for k in 0..length(bytes) / 32 { c.work.push(&to, wrap(i256(Views.read_number(bytes, u32(32 * k), 32, 0u256)))) }
 }
 
 // Whether the fact [one] of a struct speaks of its member [nth], or of the lane [lane] of that alone.

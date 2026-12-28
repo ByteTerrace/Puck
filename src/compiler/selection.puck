@@ -580,7 +580,7 @@ positional fn list_steps(s: &Work) {
     var k = region.first
     while k < region.end bound nowhere {
       s.room.push(&s.own, k)
-      k = max(Pir.after(of = &s.b, at = k), sat(k + 1))
+      k = max(Pir.after(of = &s.b, at = k), (k + 1))
     }
     if let span = &s.owned[r] { span = Spans.between(at = at, end = s.own.count) }
   }
@@ -3550,8 +3550,8 @@ positional fn fits(s: &Work, step: Pir.Step) -> Operations.Fits {
   let is_word = raw.within(Bounds.between(-signed_most - 1, signed_most - scale / 2))
   if kind == .fixed64 and bits == 16 and is_word { return .product }
   let least = ends.low.near()
-  let high = sat(sat(ends.high.near() * scale) + sat(scale / 2 - 1))
-  let low = sat(sat(least * scale) - sat(scale / 2 - (if least % 2 == 0 then 0 else 1)))
+  let high = sat(sat(ends.high.near() * scale) + (scale / 2 - 1))
+  let low = sat(sat(least * scale) - (scale / 2 - (if least % 2 == 0 then 0 else 1)))
   return if raw.within(Bounds.between(low, high)) then .result else .nothing
 }
 
@@ -4459,7 +4459,7 @@ positional fn switch_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
     let often = (s.b.regions[region_of] else Pir.Region()).often
     // Of those that come to the table.
     let share = if k + 1 == length(labels) and past != 0 then 0u64
-        else u64(sat(often - 1)) * Operations.always / max(sat(Operations.always - past), 1)
+        else u64(sat(often - 1)) * Operations.always / max((Operations.always - past), 1)
     let way = Operations.Operation(
       number = wrap(i32(labels[k])),
       bits = wrap(i32(k)),

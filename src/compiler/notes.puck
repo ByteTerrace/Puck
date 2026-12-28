@@ -37,8 +37,8 @@ export enum Mark: u32 {
   /// Secret bytes of a buffer, as its type declares them: [Said.number] has the buffer above its 48 low bits, and in
   /// those where they begin and, in the lowest 24, where they end.
   hidden = 17
-  /// The function has to do with secrets, and its bytes are checked for what they tell of them. It stands
-  /// before the marks of its buffers.
+  /// The function has to do with secrets, and its bytes are checked for what they tell of them. It stands before the
+  /// marks of its buffers.
   secrets = 18
   /// Here begins a copy of what runs from a place of a loop up to its jump through a table, and that with it
   /// ([ThreadedJumps]). [Said.number] is the label of that place, and in [Emitter.Told] where in the code it is.
@@ -221,7 +221,7 @@ export positional fn rearrange(w: &Notes, gone: [bool], ahead: [u32], binds: [u3
     next[i] = made.count else { return }
     let label = binds[i] else 0
     if label != 0 { w.supply.push(&made, Assembler.Note(label = label - 1, what = .bind)) }
-    for k in i + 1..min(sat(i + most_ahead), count) {
+    for k in i + 1..min((i + most_ahead), count) {
       if (ahead[k] else 0) != i + 1 { continue }
       now[k] = made.count else { return }
       w.supply.push(&made, notes[k])

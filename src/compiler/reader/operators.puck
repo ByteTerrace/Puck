@@ -308,7 +308,7 @@ export positional fn outside(c: &Writing.Writer, type: u32, node: u32) {
   c.s.tell(
     .T002,
     node,
-    "`{}` is outside the range of `{a}`\nhelp: Choose a value in range or use a wider type.",
+    "`{}` is outside the range of `{a}`\nhelp: Choose a value in range or use a wider type.\nplaceholder: 0",
     Typing.told(&c.s, bare(&c, type)),
     "",
   )
@@ -354,7 +354,7 @@ fn digits_behind(text: [u8]) -> u32 {
     if byte == '.' {
       is_behind = true
     } else if is_behind and byte >= '0' and byte <= '9' {
-      count = sat(count + 1)
+      count = (count + 1)
     } else if is_behind and byte != '_' {
       break
     }
@@ -386,8 +386,8 @@ export positional fn constant_in(c: &Writing.Writer, number: Exacts.Number, type
         .T002,
         node,
         if c.s.kind(node) == .Binary
-          then "A `float32` keeps every integer only up to 16777216, and here is a greater one\nhelp: `float32(...)` rounds it.\nplaceholder: 0"
-          else "A `float32` keeps every integer only up to 16777216, and here is a greater one\nhelp: `float32(...)` rounds it.\nsuggestion: float32({})",
+            then "A `float32` keeps every integer only up to 16777216, and here is a greater one\nhelp: `float32(...)` rounds it.\nplaceholder: 0"
+            else "A `float32` keeps every integer only up to 16777216, and here is a greater one\nhelp: `float32(...)` rounds it.\nsuggestion: float32({})",
         "",
         "",
       )
@@ -1222,7 +1222,7 @@ positional fn takes_apart(c: &Writing.Writer, by: u32, to: &Lists.List(u32)) {
   var base = made.stored
   if base == nowhere {
     // Each way is a constant: the last one is what is divided by where no other is chosen.
-    base = pairs.get(sat(count - 1)) else { return }
+    base = pairs.get((count - 1)) else { return }
     count = sat(count - 2)
   } else if not made.is_positive and not made.is_safe {
     // The division by the stored number is made also where a constant is chosen, and it may be 0 there. One step
@@ -1376,7 +1376,7 @@ positional fn given_in(c: &Writing.Writer, region: u32, at: u32, nth: u32) -> u3
   let d = &c.draft
   let row = d.regions.get(region) else { return none }
   if row.end <= row.first { return none }
-  let last = d.steps.get(sat(row.end - 1)) else { return none }
+  let last = d.steps.get((row.end - 1)) else { return none }
   if last.op != .leave or last.to != at { return none }
   let given = d.operands.get(i64(last.operands.at) + nth) else { return none }
   return given
@@ -1441,7 +1441,7 @@ positional fn brought(c: &Writing.Writer, v: u32, level: u32) -> u32? depth 17 b
   let all = stack(Lists.List(u32))
   for k in 0..step.operands.count {
     let one = d.operands.get(i64(step.operands.at) + k) else { return none }
-    let it = brought(&c, one, sat(level + 1)) else { return none }
+    let it = brought(&c, one, (level + 1)) else { return none }
     d.room.push(&all, it)
   }
   var again = step
@@ -1578,7 +1578,7 @@ positional fn floating(
 
 positional fn in_float(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32, around: u32) -> u32 {
   if dropped(&c, found, kind_of(&c, type), node) { return nowhere }
-  if found.is == .exact { return constant(&c, found.exact, spread(&c, type, 1)) }
+  if found.is == .exact { return constant_in(&c, found.exact, spread(&c, type, 1), node) }
   let kind = kind_of(&c, found.type)
   let lanes = lanes_of(&c, found.type)
   if lanes != 1 and lanes != lanes_of(&c, type) {

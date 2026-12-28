@@ -67,7 +67,7 @@ positional fn room_of(
     if times > 0 {
       room.high = min(room.high, Integers.floor_divide(a = sat(0 - rest), b = max(times, 1)))
     } else {
-      room.low = max(room.low, sat(0 - Integers.floor_divide(a = sat(0 - rest), b = max(sat(0 - times), 1))))
+      room.low = max(room.low, sat(0 - Integers.floor_divide(a = sat(0 - rest), b = max((0 - times), 1))))
     }
   }
   return room
@@ -81,7 +81,7 @@ export positional fn tighten(i: &Domains.Inputs, all: &[Domains.Item]) {
       let room = room_of(&i, all, [], 0, wrap(u32(k)), Placed())
       if room.low > room.high { continue }
       all[k].low = Domains.bits_of(room.low)
-      all[k].span = Domains.bits_of(sat(i256(room.high) - room.low))
+      all[k].span = Domains.bits_of((i256(room.high) - room.low))
     }
   }
 }
@@ -112,7 +112,7 @@ positional fn agrees(i: &Domains.Inputs, all: [Domains.Item], values: [u256], fr
   for k in 0..wrap(u32(length(values))) {
     let one = all[sat(from + k)] else { break }
     if one.facts == 0 or is_right(&i, values, from, one, true) { continue }
-    if Domains.is_given(all, values, from, sat(from + k)) { return false }
+    if Domains.is_given(all, values, from, (from + k)) { return false }
   }
   return true
 }
@@ -159,7 +159,7 @@ positional fn draw_in(
 ) -> u256 {
   var own = one
   own.low = Domains.bits_of(room.low)
-  own.span = Domains.bits_of(sat(i256(room.high) - room.low))
+  own.span = Domains.bits_of((i256(room.high) - room.low))
   if one.many { return wrap(own.low + Dealing.next(&d, wrap(u32(own.span) + 1))) }
   return Dealing.draw(&i, &r, &d, own)
 }
@@ -285,7 +285,7 @@ positional fn go_on(i: &Domains.Inputs, upto: u32, is_first: bool) -> bool {
     if next <= room.high {
       i.walk[at] = Domains.bits_of(next) else { return false }
       if place + 1 >= upto { return true }
-      place = sat(place + 1)
+      place = (place + 1)
       is_new = true
     } else {
       if place == 0 { return false }

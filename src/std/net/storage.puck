@@ -312,7 +312,7 @@ example { wanted_part(&stack(How(part_bytes = 3 << 30))) == largest_part and wan
 // The bytes of each part of [size], [least] or more where there would be too many, and then whole MiB.
 positional fn part_size(size: u64, least: u64 in mib..=largest_part) -> u64 in mib..=greatest(u64) {
   let needed = sat(size - 1) / most_parts
-  return if needed < least then least else sat((needed / mib + 1) * mib)
+  return if needed < least then least else ((needed / mib + 1) * mib)
 }
 
 property(size: u64, least: u64 in mib..=largest_part) {
@@ -560,7 +560,7 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
   if thing.etag == "" { return j.fail(.failed, ["the service gives the thing no tag, so its parts could be of two"]) }
   let size = thing.size
   let part_bytes = part_size(size, wanted_part(&how))
-  let count = if size == 0 then 0 else u32(min(1 + sat(size - 1) / part_bytes, most_parts))
+  let count = if size == 0 then 0 else u32(min(1 + (size - 1) / part_bytes, most_parts))
   let own = j.room.joined([path, ".part\0"])
   let notes = j.room.joined([path, ".parts\0"])
   // A tag only tells the writes of one thing apart. The lengths keep the names apart, which can have any letter.

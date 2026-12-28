@@ -950,7 +950,7 @@ positional fn comes_back(i: u16, registers: u32, how: u32, disp: i32) -> bool {
     let own = if field == 'm' and beside then memory else place
     owns[k] = number_of(own)
     if n.count == 0 { n.a = own } else if n.count == 1 { n.b = own } else { n.c = own }
-    sat(n.count += 1)
+    n.count += 1
   }
   if r.forms & .evex != .none and not fixed {
     n.veil = u8((how >> 14) & 7)

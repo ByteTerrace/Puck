@@ -92,7 +92,7 @@ positional fn add(s: &Sums, to: &Sum, of: Spans.Span, times: u256) {
       return
     }
     if comes_first(own, other) { break }
-    sat(at += 1)
+    at += 1
   }
   s.room.push(&to.terms, Term(of = of, times = times))
   let all = to.terms.used()
@@ -124,7 +124,7 @@ positional fn tidy(to: &Sum, count: u32) {
     one.times = one.times & mask
     if one.times == 0 { continue }
     all[kept] = one else { break }
-    sat(kept += 1)
+    kept += 1
   }
   to.terms.truncate(kept)
   to.plus = to.plus & mask
@@ -250,7 +250,7 @@ positional fn multiply(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.S
       for _ in 0..length(mine) + length(more) {
         let first = parts_of(&s, x.of)[i] else nowhere
         let second = parts_of(&s, y.of)[j] else nowhere
-        if first <= second { sat(i += 1) } else { sat(j += 1) }
+        if first <= second { i += 1 } else { j += 1 }
         s.room.push(&s.parts, min(first, second))
       }
       cancel(&s, at)

@@ -309,12 +309,12 @@ positional fn joins(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, notes: &Su
       whole = body
       copies(&notes, whole, &body)
     }
-    sat(sizes.steps += length(body.steps))
-    sat(sizes.values += length(body.values))
-    sat(sizes.regions += length(body.regions))
-    sat(sizes.operands += length(body.operands))
-    sat(sizes.numbers += length(body.numbers))
-    sat(sizes.names += length(body.names))
+    sizes.steps += length(body.steps)
+    sizes.values += length(body.values)
+    sizes.regions += length(body.regions)
+    sizes.operands += length(body.operands)
+    sizes.numbers += length(body.numbers)
+    sizes.names += length(body.names)
   }
   if notes.short { return }
   if not d.order.writes_over { forgets_code(&m) }
@@ -649,7 +649,7 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
       if other.row != 0 and not other.is_done and step.symbol != f.name { of.stays = true }
     }
     if not Scouting.takes_time(op) { continue }
-    of.size = sat(of.size + 1)
+    of.size = (of.size + 1)
     if op == .loop { of.has_loops = true }
     if op == .stack { sat(of.buffers += u64(max(step.number, 0))) }
     if op == .call or op == .call_pointer or op == .split { of.has_calls = true }

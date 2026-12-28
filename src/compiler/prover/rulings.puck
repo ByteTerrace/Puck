@@ -456,6 +456,20 @@ positional fn kept_sum(k: &Proof.Knowledge, own: Core.Step, v: u32, s: &Relation
   return Whereabouts.fact_sum(&k, one, holder, own.type, &s)
 }
 
+// Has the range of [a] end [gap] below that of [b], which it was asked to lie below. What is learned of the two
+// together says the same of numbers, but of a sum only its own range keeps it, and that is what the guesses of a loop
+// read (`Premises.relates` does so for a comparison):
+//
+//     let m = n + more
+//     row.put(m, 0) else { return }   // `m` is 63 at the most behind this, whatever `n` and `more` are
+//     n = m + 1
+positional fn keeps_below(k: &Proof.Knowledge, a: u32, b: u32, gap: i256 in 0..=1) {
+  if b == nowhere or Proof.unit_of(&k, a) != Proof.unit_of(&k, b) { return }
+  let high = Proof.range_of(&k, b).high
+  if high.is_far() { return }
+  k.r.narrow(a, Bounds.up_to(high.more(-gap)))
+}
+
 // Knows what the check [own] says, which holds from here on.
 positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
   match own.asks {
@@ -473,11 +487,13 @@ positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
       if length(Bounding.type_ends(&k, own.type)) == 0 { k.r.narrow(a, Proof.limits(&k, own.type)) }
     }
     within {
+      keeps_below(&k, a, b, 1)
       k.r.learn_less(a, 1, b)
       k.r.narrow(a, Bounds.from(Edges.End()))
       Bounding.is_from(&k, a, 0)
     }
     ends_within {
+      keeps_below(&k, a, b, 0)
       k.r.learn_less(a, 0, b)
       Bounding.is_from(&k, a, 0)
     }

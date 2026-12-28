@@ -62,9 +62,9 @@ positional fn open_of(types: &Types.Table, type: u32) -> u64? {
 positional fn level_of(types: &Types.Table, m: &Modules.Module, f: Modules.Function, nth: u32) -> u32 {
   var level: u32 = 0
   for k in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + k)) else Modules.Param()
+    let param = m.params.get((i64(f.params.at) + k)) else Modules.Param()
     if types.row(param.type).is.form != .behaviour { continue }
-    level = sat(level + 1)
+    level = (level + 1)
     if k == nth { return level }
   }
   return 0
