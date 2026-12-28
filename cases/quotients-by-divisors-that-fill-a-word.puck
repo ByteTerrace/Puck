@@ -1,0 +1,25 @@
+/// A quotient by a formula whose divisor counts more than 2^63 of its steps. What the division leaves is then more than
+/// half of what a word holds, and it is still held against the divisor rightly: 40000 / (55000 * 55000) is 0.867 of a
+/// step, so one step.
+// puckc check --passes
+module QuotientsByDivisorsThatFillAWord
+
+fn share(a: fixed64 in 0..=60000, b: fixed64 in 1..=60000, c: fixed64 in 1..=60000) -> fixed64 {
+  return a / (b * c)
+}
+
+// The quotient in steps of 1/65536 is a * 65536 / (b * c).
+example {
+  share(a = 40000, b = 55000, c = 55000) == from_raw(1)
+}
+
+// Just below half a step goes down and just above goes up: 23078 * 65536 / 55000^2 is 0.49998, and with 23079 it is
+// 0.500002.
+example {
+  share(a = 23078, b = 55000, c = 55000) == from_raw(0) and share(a = 23079, b = 55000, c = 55000) == from_raw(1)
+}
+
+// A divisor below 2^63 of its steps beside it: 60000 / (300 * 200) is 1.
+example {
+  share(a = 60000, b = 300, c = 200) == 1 and share(a = 0, b = 60000, c = 60000) == 0
+}

@@ -31,10 +31,7 @@ const nowhere: u32 = Core.nowhere
 const longest_name: u64 = 64
 
 /// Works out the type [at] of [Modules.Module.declared].
-export positional fn type(
-  c: &Writing.Writer,
-  at: u32,
-) {
+export positional fn type(c: &Writing.Writer, at: u32) {
   let own = c.s.m.declared.get(at) else { return }
   if own.state != .unknown { return }
   Reckoning.begin(&c)
@@ -61,10 +58,7 @@ export positional fn type(
 
 // ---- Structs
 
-positional fn record(
-  c: &Writing.Writer,
-  own: &Modules.Declared,
-) -> u32 {
+positional fn record(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
   let node = own.node
   if own.lanes == 0 {
     own.opens = Opening.begin(&c.s, node)
@@ -92,7 +86,9 @@ positional fn record(
   if not is_right or not Scripting.members(&c, own.name, node, &parts) { return 0 }
   for open in c.s.types_in(own.opens) {
     let is_used = any(for one in parts.used() {
-      c.s.holds(one.type, open) or (one.by != 0 and c.s.holds(one.by, open)) or (one.bits != 0 and c.s.holds(one.bits, open))
+      c.s.holds(one.type, open)
+          or (one.by != 0 and c.s.holds(one.by, open))
+          or (one.bits != 0 and c.s.holds(one.bits, open))
     })
     if is_used { continue }
     c.s.tell(
@@ -159,12 +155,7 @@ positional fn retired_names(c: &Writing.Writer, node: u32) -> u32 {
 }
 
 // Reads the members of [node], which are of the [kind], behind [to]. Returns whether all are known.
-positional fn members(
-  c: &Writing.Writer,
-  node: u32,
-  kind: Grammar.SyntaxKind,
-  to: &Lists.List(Types.Part),
-) -> bool {
+positional fn members(c: &Writing.Writer, node: u32, kind: Grammar.SyntaxKind, to: &Lists.List(Types.Part)) -> bool {
   var is_right = true
   var part = c.s.first(node)
   while part != nowhere bound nowhere {
@@ -185,11 +176,7 @@ positional fn members(
   return is_right
 }
 
-positional fn member(
-  c: &Writing.Writer,
-  node: u32,
-  at: Typing.Place,
-) -> Types.Part {
+positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.Part {
   let type = Typing.said(&c.s, c.s.first(node), at)
   var own = Types.Part(
     name = c.s.name(node, 0),
@@ -220,15 +207,10 @@ positional fn member(
   let row = c.s.row(type)
   // One value does not begin all of an array of structs, as a number does for one of numbers.
   let holds_structs = row.is.form == .array and c.s.row(row.is.of).is.form == .record
-  if (holds_structs or (row.is.form == .record and row.traits & .in_place != .none)) and c.s.kind(value) == .Invoke
+  if (holds_structs or (row.is.form == .record and row.traits & .in_place != .none))
+      and c.s.kind(value) == .Invoke
       and c.s.called(c.s.name(c.s.first(value), 0)).means != .constant {
-    c.s.tell(
-      .A004,
-      value,
-      "Arrays use member defaults here\nhelp: Set defaults on the members.",
-      "",
-      "",
-    )
+    c.s.tell(.A004, value, "Arrays use member defaults here\nhelp: Set defaults on the members.", "", "")
     let equals = c.s.tree.tokens.token(sat(c.s.tree.node(value).first - 1))
     c.s.book.more(equals.start, c.s.tree.span(value).end, "\nplaceholder: ")
     return own
@@ -254,7 +236,9 @@ positional fn member(
   if row.is.form == .view and row.is.marks & (.one | .sized) == .none {
     let is_text = row.is.marks & .writes == .none and row.is.of == c.s.plain(.u8)
     let is_empty = c.s.kind(value) == .List and c.s.count(value) == 0
-    let is_blank = is_text and c.s.kind(value) == .Text and length(c.s.tree.tokens.value(c.s.tree.node(value).first)) == 0
+    let is_blank = is_text
+        and c.s.kind(value) == .Text
+        and length(c.s.tree.tokens.value(c.s.tree.node(value).first)) == 0
     if not is_empty and not is_blank {
       c.s.tell(
         .A004,
@@ -268,7 +252,10 @@ positional fn member(
     own.start = Constants.run_of(&c, stack([Edges.End(), Edges.End()]))
     return own
   }
-  if row.is.form == .plain and row.is.lanes == 1 and row.is.by != 0 and row.is.kind.is_integer()
+  if row.is.form == .plain
+      and row.is.lanes == 1
+      and row.is.by != 0
+      and row.is.kind.is_integer()
       and not fits_all(&c, value, type) {
     c.s.tell(
       .R015,
@@ -341,10 +328,7 @@ positional fn called(c: &Writing.Writer, node: u32) -> u32 {
 
 // ---- The state
 
-positional fn state(
-  c: &Writing.Writer,
-  own: &Modules.Declared,
-) -> u32 {
+positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
   let node = own.node
   let parts = stack(Lists.List(Types.Part))
   // Scripts without a `state` stand for one that declares nothing.
@@ -481,10 +465,7 @@ positional fn nested_unsaid(c: &Writing.Writer, type: u32) -> bool depth Desks.m
 
 // ---- Enums
 
-positional fn choice(
-  c: &Writing.Writer,
-  own: &Modules.Declared,
-) -> u32 {
+positional fn choice(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
   let node = own.node
   let is_set = own.sort == .flags
   let first = c.s.first(node)
@@ -521,7 +502,7 @@ positional fn choice(
       } else if is_twice(&c, node, part, one, all.used(), gone.used(), counts) {
         is_right = false
       }
-      if is_gone { put(&c, &gone, one) } else { put(&c, &all, one) }
+      if is_gone { c.s.work.push(&gone, one) } else { c.s.work.push(&all, one) }
     }
     part = c.s.after(node, part)
   }
@@ -544,6 +525,8 @@ positional fn choice(
   }
   let types = &c.s.desk.types[0] else { return 0 }
   if not is_right { return 0 }
+  by_number(&c, all.used())
+  by_number(&c, gone.used())
   return c.s.typed(Types.Type(
     form = .choice,
     kind = c.s.row(kind).is.kind,
@@ -568,12 +551,7 @@ positional fn retired_variant(c: &Writing.Writer, node: u32) {
 
 // The variant [node], in numbers of the type [kind], or one that has the number [nth] by its place for 0. Without a
 // number something in it is wrong.
-positional fn variant(
-  c: &Writing.Writer,
-  node: u32,
-  kind: u32,
-  nth: u32,
-) -> Types.Part {
+positional fn variant(c: &Writing.Writer, node: u32, kind: u32, nth: u32) -> Types.Part {
   let first = c.s.first(node)
   let is_said = first != nowhere and c.s.kind(first) != .Lineage
   let is_gone = c.s.kind(node) == .Retired
@@ -607,23 +585,13 @@ positional fn variant(
 }
 
 // The variant [own], which [node] declares, with what it holds.
-positional fn holding(
-  c: &Writing.Writer,
-  node: u32,
-  own: Types.Part,
-) -> Types.Part {
+positional fn holding(c: &Writing.Writer, node: u32, own: Types.Part) -> Types.Part {
   let first = c.s.first(node)
   var made = own
   if c.s.kind(first) == .Number {
     let at = c.s.tree.span(node)
     let from = c.s.tree.tokens.token(c.s.tree.node(node).first).end
-    c.s.tell(
-      .T028,
-      node,
-      "This enum needs a type for variant numbers\nhelp: Give the enum an integer type.",
-      "",
-      "",
-    )
+    c.s.tell(.T028, node, "This enum needs a type for variant numbers\nhelp: Give the enum an integer type.", "", "")
     c.s.book.more(from, at.end, "\nplaceholder: ")
     return own
   }
@@ -708,16 +676,7 @@ positional fn is_twice(
   return true
 }
 
-// Puts [one] among [all], in the order of their numbers.
-positional fn put(c: &Writing.Writer, all: &Lists.List(Types.Part), one: Types.Part) {
-  let number = c.s.number_in_run(one.number)
-  c.s.work.push(&all, one)
-  var at = sat(all.count - 1)
-  while at > 0 bound nowhere {
-    let before = all.get(i64(at) - 1) else { break }
-    if c.s.number_in_run(before.number).is_below(number) { break }
-    let _ = all.set(index = at, item = before)
-    let _ = all.set(index = i64(at) - 1, item = one)
-    sat(at -= 1)
-  }
+// Puts the variants [all] of an enum in the order of their numbers, of which no two are the same in one that is right.
+positional fn by_number(c: &Writing.Writer, all: &[Types.Part]) {
+  c.s.work.sort(items = all, less = (a, b) { c.s.number_in_run(a.number).is_below(c.s.number_in_run(b.number)) })
 }

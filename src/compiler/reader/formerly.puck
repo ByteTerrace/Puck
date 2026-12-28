@@ -11,8 +11,8 @@ import Writing
 
 const nowhere: u32 = greatest(u32)
 
-/// Checks all structs, states, enums and sets of flags of the module, once its scripts are placed, since a script has
-/// a field in what it belongs to.
+/// Checks all structs, states, enums and sets of flags of the module, once its scripts are placed, since a script has a
+/// field in what it belongs to.
 export positional fn all(c: &Writing.Writer) {
   for one in c.s.m.declared.used() {
     match one.sort {

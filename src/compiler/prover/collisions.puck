@@ -250,7 +250,7 @@ positional fn part(to: &Sum, value: u32, by: i256) -> bool {
     if all < -longest or all > longest { return false }
     own.by = clamp(all)
     if all == 0 {
-      to.count = sat(to.count - 1)
+      to.count = (to.count - 1)
       to.parts[k] = to.parts[min(to.count, most_parts - 1)]
     }
     return true
@@ -289,7 +289,7 @@ positional fn lay(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, 
         let from = range_of(&s, &body, &facts, region.owner, body.read(around, 0))
         let until = range_of(&s, &body, &facts, region.owner, body.read(around, sat(around.operands.count - 1)))
         first = clamp(from.low.near(), -longest, longest)
-        last = sat(i128(clamp(until.high.near(), -longest, longest)) - 1)
+        last = (i128(clamp(until.high.near(), -longest, longest)) - 1)
       } else {
         // Its turns have no number, and only that there can be two counts.
         let most = Proven.turns(&facts, region.owner) else 2
@@ -431,10 +431,10 @@ positional fn solves(e: &Equation, from: u32, target: i256, differs: bool) -> An
   while now <= last bound most_tried + 1 else { return .open } {
     if e.tried >= most_tried { return .open }
     e.tried += 1
-    let found = solves(&e, from + 1, sat(target - sat(by * now)), differs and now == 0) else .open
+    let found = solves(&e, from + 1, sat(target - (by * now)), differs and now == 0) else .open
     if found == .yes { return .yes }
     is_open = is_open or found == .open
-    now = sat(now + 1)
+    now = (now + 1)
   }
   return if is_open then .open else .no
 }

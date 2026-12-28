@@ -1,7 +1,7 @@
 /// What a version of a function is called. The name follows from the version alone: from the function, the types that
-/// are put into it, what it is handed and how it counts its calls. It never follows from a number that hangs on who came
-/// first, as that of a type does where several threads enter types. So two who ask for one version, at the same time or
-/// not, have one name for it and nothing to agree on.
+/// are put into it, what it is handed and how it counts its calls. It never follows from a number that hangs on who
+/// came first, as that of a type does where several threads enter types. So two who ask for one version, at the same
+/// time or not, have one name for it and nothing to agree on.
 ///
 /// A name costs what it says, which is the types and what is handed over.
 module Keyed
@@ -44,11 +44,7 @@ positional fn kind_into(o: &Output.Output, to: &Lists.List(u8), type: Pir.Type) 
 }
 
 // Puts behind [to] what the type [type] is, by nothing that hangs on when it was made.
-positional fn describes(
-  o: &Output.Output,
-  to: &Lists.List(u8),
-  type: u32,
-) depth Types.most_deep + 1 bound 1 << 16 {
+positional fn describes(o: &Output.Output, to: &Lists.List(u8), type: u32) depth Types.most_deep + 1 bound 1 << 16 {
   let types = &o.types[0] else { return }
   let row = types.row(type)
   let is = row.is

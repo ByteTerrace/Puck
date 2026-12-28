@@ -480,7 +480,7 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   // The loop counts in 16s. What an `erase` of a part leaves behind the last of them goes by words.
   let whole = bytes - bytes % 16
   var end = m
-  end.disp = sat(m.disp + sat(i32(min(whole, Seats.farthest_disp))))
+  end.disp = sat(m.disp + i32(min(whole, Seats.farthest_disp)))
   let last = w.scratch()
   w.memory(lea, 8, last, end)
   let again = w.n.new_label()
@@ -508,7 +508,7 @@ positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   w.memory(lea, 8, at, m)
   let whole = bytes - bytes % 64
   var end = m
-  end.disp = sat(m.disp + sat(i32(min(whole, Seats.farthest_disp))))
+  end.disp = sat(m.disp + i32(min(whole, Seats.farthest_disp)))
   let last = w.scratch()
   w.memory(lea, 8, last, end)
   let again = w.n.new_label()
@@ -552,7 +552,7 @@ positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
       } else {
         w.into(if size == 32 then the_movupd else the_movups, size, one, Seats.xmm15)
       }
-      at = sat(at + size)
+      at = (at + size)
     }
     return
   }
@@ -621,7 +621,7 @@ positional fn stamp(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let base = c.used(i)[0] else { return }
   let fence = the_lfence
-  if i.number > 0 { w.n.load(Seats.rcx, wrap(sat(i.number - (if i.number < 3 then 1 else 3)))) }
+  if i.number > 0 { w.n.load(Seats.rcx, wrap((i.number - (if i.number < 3 then 1 else 3)))) }
   w.bare(fence)
   w.bare(name(if i.number == 0 then "rdtsc" else if i.number < 3 then "rdpru" else "rdpmc"))
   w.bare(fence)
@@ -644,7 +644,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = defs[0] else { return true }
       let word = uses[1] else { return true }
       let to = EmitWords.begun(&w, d, uses[0], [word])
-      w.read(the_crc32, 8, to, word)
+      // `crc32` has no form that takes a number, so a word that is one goes through a register.
+      if word.what == .number { w.pair(the_crc32, 8, to, w.held(word)) } else { w.read(the_crc32, 8, to, word) }
       w.put(d, to)
     }
     deposit, gather {

@@ -42,7 +42,7 @@ struct Found {
   mistakes: [Said.Mistake] = []
   edits: [Said.Edit] = []
   words: [u8] = []
-  loose: [Writing.Loose] = []  /// The calls in cycles that no walk could place, for [Cycles].
+  loose: [Writing.Loose] = []  // The calls in cycles that no walk could place, for [Cycles].
 }
 
 fn prove_some(given: ptr) -> u32 {

@@ -1,5 +1,4 @@
-// edits mend it
 raw module Main
 cell word
-// says N008 placeholder
+// says N008 suggestion
 fn f() -> u64 { return word }

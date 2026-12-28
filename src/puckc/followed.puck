@@ -85,9 +85,9 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   let at = Texts.find(text = text, part = m.room.joined([one.front, one.was])) else {
     return m.room.joined(["it has no `", one.front, one.was, "` to change any more"])
   }
-  let first = sat(at + length(one.front))
+  let first = (at + length(one.front))
   let front = text[0..first] else ""
-  let back = text[sat(first + length(one.was))..] else ""
+  let back = text[(first + length(one.was))..] else ""
 
   c.said = m.room.joined([root, "/", one.world, ".txt"])
   // `--fresh` keeps the log of a store, and what is counted here is what this run says there.
@@ -173,7 +173,7 @@ positional fn go_back(
   let lines = stack(Texts.Cursor(rest = said))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
-    if Texts.nth_part(line, ' ', 1) == other and count_of(line, back) != 0 { sat(backs += 1) }
+    if Texts.nth_part(line, ' ', 1) == other and count_of(line, back) != 0 { backs += 1 }
   }
   if backs != 1 {
     return m.room.joined(["the save of ", damaged, " is damaged, and the other world does not go back with it"])
@@ -403,8 +403,8 @@ positional fn count_of(text: [u8], part: [u8]) -> u64 {
   var count: u64 = 0
   while true bound greatest(u32) {
     let at = Texts.find(text = rest, part = part) else { break }
-    sat(count += 1)
-    rest = rest[sat(at + max(length(part), 1))..] else ""
+    count += 1
+    rest = rest[(at + max(length(part), 1))..] else ""
   }
   return count
 }

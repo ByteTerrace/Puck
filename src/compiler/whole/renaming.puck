@@ -65,8 +65,8 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   var failed: u32 = 0
   for one in wanted.used() {
     let answer = prepare(&w, &m, every.used(), one, &todo)
-    if answer == .done { sat(done += 1) }
-    if answer == .failed or (answer == .present and wanted.count > 1) { sat(failed += 1) }
+    if answer == .done { done += 1 }
+    if answer == .failed or (answer == .present and wanted.count > 1) { failed += 1 }
   }
   if failed > 0 or done == 0 {
     if wanted.count > 1 {
@@ -843,7 +843,7 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
     var line: u32 = 0
     while lines.rest != "" bound greatest(u32) {
       let own = lines.read_part('\n')
-      sat(line += 1)
+      line += 1
       let is_one = any(for one in all { is_named(&w, own, one) })
       if is_one {
         Refactors.say(

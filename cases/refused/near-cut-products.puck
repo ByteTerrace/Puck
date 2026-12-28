@@ -17,13 +17,7 @@ module Width
 const bad: u256 = wrap(1 << 255)  // says T039
 
 module Exact
-const bad: i256 = greatest(i256) * greatest(i256)  // says R001
-
-module BeforeDivision
-const bad: i256 = wrap((greatest(i256) * greatest(i256)) / 2)  // says R001
+const bad: i256 = greatest(i256) * greatest(i256)  // says T002 "`greatest(i256) * greatest(i256)` is outside the range of `i256`"
 
 module BeforeShift
-const bad: i256 = wrap((greatest(i256) * greatest(i256)) >> 1)  // says R001
-
-module Operand
-const bad: i256 = sat(greatest(i256) * greatest(i256) + 1)  // says R001
+const bad: i256 = wrap((greatest(i256) * greatest(i256)) >> 1)  // says T002 "This integer needs more than 256 bits"

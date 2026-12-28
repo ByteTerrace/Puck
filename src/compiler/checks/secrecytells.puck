@@ -15,7 +15,7 @@ import Types
 
 const nowhere: u32 = Core.nowhere
 
-/// What is wrong with a step.
+// What is wrong with a step.
 enum Why: u8 {
   asks = 0
   address = 1
@@ -23,13 +23,13 @@ enum Why: u8 {
   handed = 3
   returned = 4
   stored = 5
-  shown = 6      /// A view of secrets goes into a place that shows what all may read,
-  written = 7    /// or a public buffer goes where secrets are written through it.
-  side = 8       /// A side of a choice by a secret cannot run where the other is meant.
+  shown = 6      // A view of secrets goes into a place that shows what all may read,
+  written = 7    // or a public buffer goes where secrets are written through it.
+  side = 8       // A side of a choice by a secret cannot run where the other is meant.
   open = 9
   through = 10
-  behind = 11    /// A secret is written into memory that was shown to all.
-  room = 12      /// A source of memory is asked for room for secrets.
+  behind = 11    // A secret is written into memory that was shown to all.
+  room = 12      // A source of memory is asked for room for secrets.
 }
 
 // The mistake that is told of the function: the first one so far.
@@ -40,7 +40,7 @@ struct Walk {
   body: Core.Body
   s: Secrecies.Secrecies
   given: [u32]
-  home: u32 = 0           /// The node of the function.
+  home: u32 = 0           // The node of the function.
   worst: Worst
 }
 

@@ -7,7 +7,7 @@ tick {
   let a = state.step(1)
   // says T036 placeholder
   m = sat(state.step(by = 1) + n)
-  // says T036 placeholder
+  // says T036 placeholder, R001
   let b = n + state.step(1)
 }
 // Not a state of its own.

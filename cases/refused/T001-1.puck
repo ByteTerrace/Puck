@@ -2,6 +2,6 @@
 module Doors
 state { stock: u32 in 0..=9 = 9 shut: u32 = 0 items: [u32; 4] }
 script knock(at: u32 in 0..4) {
-  // says T001 placeholder
+  // says N001 placeholder "`State` can only initialize state"
   stock = State()
 }

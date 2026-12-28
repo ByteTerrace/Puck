@@ -9,7 +9,7 @@ module Opens2
 fn f(x: [T], n: u32) -> u32 depth n where T in any { if n == 0 { return 0 } return f(x = x, n = n - 1) }
 module Opens3
 struct Two { a: T b: T } where T in any
-// says E017
+// says E017, E004
 fn f(x: T, n: u32) -> u32 depth n where T in any { if n == 0 { return 0 } return g(x = Two(a = x, b = x), n = n - 1) }
 // says E017
 fn g(x: T, n: u32) -> u32 depth n where T in any { if n == 0 { return 0 } return f(x = 1u8, n = n - 1) }

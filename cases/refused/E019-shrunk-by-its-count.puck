@@ -47,7 +47,7 @@ fn wrapped(d: &Desk, block: &[u8]) -> u8 {
 
 // The most that a small number holds.
 fn cut(d: &Desk, block: &[u8]) -> u8 {
-  let long: u64 = sat(length(block) + 1)
+  let long: u64 = length(block) + 1
   let count = sat(u8(long))
   let less = room([u8; count], &d.a.source, block) else { return 0 }
   less[0] = 1 else { return 0 }

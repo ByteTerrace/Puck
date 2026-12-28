@@ -506,8 +506,9 @@ A struct can take just a lane parameter, as in `Box(3)`.
 An `if` whose condition only compares `N` with numbers, by comparisons that `and`, `or` and `not` may join, is settled for
 each number of lanes, and [only the way that it takes is read](../cases/lane-count-branch.puck) for that number:
 `if N == 3 { return v.z }` stands for two lanes too. Where the way that is taken leaves, what stands behind the `if` is
-not read either, unless the other way ends with `return` as well. Where all numbers of lanes answer alike, both ways are
-read, so that each line is checked for one of them.
+not read for that number either. The same holds for an `if` that gives a value. Each line is checked for at least one
+number of lanes that the `where` allows, [also one that no call has](../cases/lane-count-reached.puck), or
+[refused as one that none of them reaches](../cases/refused/A006-lanes.puck) (`A006`).
 `N` counts lanes where a type is written with it, as `TxN`, or in a function whose `where` allows no more than `1..=4`
 and leaves nothing else open. Otherwise it is [a number that a type takes](#a-number-that-a-type-takes).
 Shader overloads may have their own lanes (`fn unit(v: float32xN) -> float32xN? where N in 2..=4`).
@@ -942,8 +943,18 @@ the place or from what stands beside it. With neither, as in
 `let bit = 1 << n`, it is an `i32` like any other bare number.
 
 `sat` saturates one operation to the type bounds. Its operands must fit.
-It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`, and of `unit64` also a
-quotient and a `sqrt`. A `fixed64` has no `sat` (`T019`). Around a formula of `unit64` it rounds that and stops at the
+It accepts `+ - *`, a quotient of whole numbers, `sum`, negation, `abs`, conversions, `round` and `floor`, and of
+`unit64` also a quotient and a `sqrt`.
+
+A quotient of whole numbers leaves its type in one case, the least number of a signed type by -1. There `a / b` needs
+proof that the case cannot come (`R003`) or an `else`, `a % b` is 0, and `sat(a / b)` and `sat(a /= b)` give the greatest
+number, lane by lane too. A shader has no number past its type, so there the quotient has to fit also inside `sat`.
+`sat` does nothing about a divisor of 0: prove it away or write `sat(a / b) else 0`.
+
+A `sat` around a whole number that the ranges show to fit is told (`T019`) and stops nothing, as a quotient without a
+sign always does. A function for several types or lane counts is not told this.
+
+A `fixed64` has no `sat` (`T019`). Around a formula of `unit64` it rounds that and stops at the
 ends of the type before the rest goes on: `a * sat(w * 3)` is at most twice `a` in magnitude.
 A quotient and a root round inside of a formula. Where the ranges let one lie past
 [-2, 2) it is [refused](../cases/refused/R007-unit64.puck) (`R007`), as is any quotient by a `unit64`
@@ -1491,6 +1502,11 @@ An `else` answers for a divisor that is one number, also one that is written as 
 `d` where `b * c` is exactly zero, so where `b` or `c` is, and nowhere else. A fixed-point divisor
 [does not round](arithmetic.md#fixed-formulas) in front of the quotient. A divisor with several lanes needs proof.
 
+A decimal that is no binary fraction makes a divisor finer than its type, and the division can take more than one word,
+as in `x / (a + 0.01)`. Where the decimal alone is why, and the divisor is not
+[taken apart](arithmetic.md#fixed-formulas), the checker tells it (`T053`) and stops nothing. A name with a type takes
+the nearest step: `let least: fixed64 = 0.01`.
+
 Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, and as the last value of
 a block or an arm, `a else b` supplies a lazy fallback, as in
@@ -1624,16 +1640,18 @@ It refuses only what it can trace. A view stays unchecked if it came through
 an address or from a foreign function. A view can show any number of places.
 Where a call is handed `all[k]` by a number that is not known, a reset to a
 mark from before it ends nothing of what the call puts there. `ends of` ends
-the views where they lie in `of`. If `of` has no source of its own, as a list,
-that is the memory they show, for whoever shows it. Beside a source of its own
-it can be memory of others, so a view that the caller holds beside that stays.
+what the views in `of` show, for whoever shows it, also where `of` has a source
+of its own. `ends of.source` ends what was taken from that source alone. Of a
+struct with a source of its own the views are traced at the call of the function
+that says it, where that is handed one struct that is known.
 What a function looks up behind a block and then puts elsewhere counts for its
 caller as what lay there at the call.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than four views deep, or reach a limit on
-loops or calls. In what a function is handed, its callers tell places apart up to
-two views deep. What it puts further in counts as shown by the second view: when
-that memory ends, all that is reached by the second view is over
+loops or calls. In what a function is handed, its callers tell memory apart up to
+four views deep ([`E019`](../cases/refused/E019-over-views-of-a-caller.puck)), and
+places in it up to two. What it puts further in can lie anywhere in the memory
+that it puts it into
 ([`E019`](../cases/refused/E019-deep-in-what-is-handed.puck)). `link`, `compose` and
 `run` leave that to `check`.
 A [growing](../src/std/collections/growable.puck) list ends the views of its old

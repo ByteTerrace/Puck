@@ -799,7 +799,7 @@ positional fn place(own: &State, lamp: u32 in 0..lamps) {
   own.me = walked(from = own.me, wish = wish)
   own.near = lamp
   wish.seal = seal(own.me, wrap(u32(own.burning[0])))
-  let _ = own.past.drop_latest()
+  own.past.drop_latest()
   own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
 }
 

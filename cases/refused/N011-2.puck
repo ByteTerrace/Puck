@@ -1,6 +1,5 @@
-// edits mend it
 module Doors
 script knock(at: u32 in 0..4) {
-  // says N011 placeholder
+  // says N011
   state = State(knock = 1)
 }

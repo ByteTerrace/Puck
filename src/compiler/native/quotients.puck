@@ -72,7 +72,7 @@ positional fn by_factor(found: Factor, most: u64, below: u64, before: u32 in 0..
   if u128(factor) * most <= fits { return Plan(way = .product, before = before, factor = factor, shift = min(n, 63)) }
   if n >= 64 { return Plan(way = .upper, before = before, factor = factor, shift = n - 64) }
   // The same product further up, whose bits from 64 on are a word of their own.
-  return Plan(way = .upper, before = before, factor = wrap(factor << (sat(64 - n) & 63)))
+  return Plan(way = .upper, before = before, factor = wrap(factor << ((64 - n) & 63)))
 }
 
 /// How the dividends from `-below` to [high] are divided by [c].

@@ -52,7 +52,7 @@ export positional fn files(m: &Shell.Shell, root: [u8], folders: [Shell.Path]) -
   var next: u32 = 0
   while next < s.taken.count bound greatest(u32) {
     follow(&m, &s, s.taken.get(next) else 0)
-    sat(next += 1)
+    next += 1
   }
   let all = stack(Lists.List(Shell.Path))
   for file in s.taken.used() { m.room.push(&all, s.files.get(file) else Shell.Path()) }
@@ -80,12 +80,10 @@ positional fn put_pages(m: &Shell.Shell, s: &Search, nth: u32) {
     let rest = words.rest[length(name)..] else ""
     let sign: [u8] = " implements "
     let implements = if Texts.starts_with(text = rest, front = sign) then front(rest[length(sign)..] else "") else ""
-    m.room.push(&s.pages, Page(
-      name = m.room.copy(name),
-      implements = m.room.copy(implements),
-      is_interface = is_interface,
-      file = nth,
-    ))
+    m.room.push(
+      &s.pages,
+      Page(name = m.room.copy(name), implements = m.room.copy(implements), is_interface = is_interface, file = nth),
+    )
   }
 }
 

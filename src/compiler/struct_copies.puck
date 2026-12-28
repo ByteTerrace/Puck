@@ -230,7 +230,7 @@ property(bytes: u32 in 1..=300, broad: bool) {
   while done < bytes bound 300 {
     let one = tile(bytes, done, widest)
     if one.at > done or one.at + u64(one.bytes) <= done or one.at + u64(one.bytes) > bytes { return false }
-    done = sat(one.at + one.bytes)
+    done = (one.at + one.bytes)
     wrap(count += 1)
   }
   count == tiles(bytes, widest) and count <= bytes / widest + 2
@@ -483,7 +483,7 @@ positional fn pieces(c: &Edited.Code, w: &Work, all: [Write], bytes: u32) {
       c.room.push(&w.pieces, Piece(stretch = stretch, from = from, at = at, bytes = one.bytes, value = value))
     }
     store(&c, &w, value, wrap(start.to + i64(one.at)))
-    done = max(sat(one.at + one.bytes), sat(done + 1))
+    done = max(sat(one.at + one.bytes), (done + 1))
   }
 }
 

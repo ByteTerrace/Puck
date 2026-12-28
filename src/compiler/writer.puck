@@ -392,11 +392,11 @@ positional fn stage(w: &Work, vector: bool) -> u8 {
   if vector {
     sat(w.staged_vectors += 1)
     w.most_staged_vectors = max(w.most_staged_vectors, w.staged_vectors)
-    return w.temp((named >> 4) + (sat(w.staged_vectors - 1) & 15), true)
+    return w.temp((named >> 4) + ((w.staged_vectors - 1) & 15), true)
   }
   sat(w.staged += 1)
   w.most_staged = max(w.most_staged, w.staged)
-  return w.temp((named & 15) + (sat(w.staged - 1) & 15), false)
+  return w.temp((named & 15) + ((w.staged - 1) & 15), false)
 }
 
 /// Makes a zero in the register that the first number of the next text goes into, which then finds it there. It writes
@@ -413,17 +413,17 @@ positional fn named(w: &Work, what: u8) -> u8 {
     return what
   }
   if what >= Forms.vector_temp {
-    w.vector_temps = max(w.vector_temps, sat(what - Forms.vector_temp + 1))
-    return w.temp(sat(what - Forms.vector_temp), true)
+    w.vector_temps = max(w.vector_temps, (what - Forms.vector_temp + 1))
+    return w.temp((what - Forms.vector_temp), true)
   }
   if what >= Forms.temp {
     let own = w.lent[what & 3]
-    w.temps = max(w.temps, sat(what - Forms.temp + 1))
+    w.temps = max(w.temps, (what - Forms.temp + 1))
     if not own.taken { w.alone = w.alone | (1u8 << (what & 3)) }
     // It may be the register of an operand, which is read as long as the texts name it.
     w.read(own.first, .none)
     w.read(own.second, .none)
-    return if own.register != none_such then own.register else w.temp(sat(what - Forms.temp), false)
+    return if own.register != none_such then own.register else w.temp((what - Forms.temp), false)
   }
   let k: u8 = sat(what - Forms.defined)
   let value = (w.defines[k] else Operations.Operand(value = 0)).value

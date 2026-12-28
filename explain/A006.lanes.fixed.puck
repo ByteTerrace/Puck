@@ -1,0 +1,5 @@
+module Depth
+fn last(v: fixed64xN) -> fixed64 where N in 2..=4 {
+  if N == 4 { return v.w }
+  return v.x
+}

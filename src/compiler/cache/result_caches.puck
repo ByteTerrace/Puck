@@ -238,7 +238,7 @@ positional fn write_within(s: &Cache, there: [u8], room: &Supplies.Supply, limit
   let p = stack(Pens.Pen)
   p.write(&room.from)
   let _ = p.digest("")
-  let _ = p.word(sat(left + own.count))
+  let _ = p.word((left + own.count))
   let all_rows = stack(Lists.List(Row))
   room.push_all(&all_rows, others.used()[s.gone..] else [])
   room.push_all(&all_rows, own.used())

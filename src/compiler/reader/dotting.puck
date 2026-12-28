@@ -287,7 +287,10 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
     if what.means == .type or what.means == .kind {
       let is = c.s.row(want).is
       // Only where the type was there before this word is read: elsewhere it can be the word that gives it.
-      if what.means == .type and is_behind(&c, node) and is.form == .choice and is.marks & .optional == .none
+      if what.means == .type
+          and is_behind(&c, node)
+          and is.form == .choice
+          and is.marks & .optional == .none
           and (c.s.m.declared.get(what.at) else Modules.Declared()).type == want {
         c.s.tell(
           .T037,
@@ -332,7 +335,9 @@ export positional fn behind(c: &Writing.Writer, node: u32, found: Writing.Found)
   if found.is == .broken { return found }
   if found.is == .constant and Constants.is_table(&c, found) { return no_member(&c, node, found) }
   return member(
-    &c, Settling.led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found), node
+    &c,
+    Settling.led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found),
+    node,
   )
 }
 

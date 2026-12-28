@@ -4,47 +4,47 @@
 module ExpectedProduct
 
 fn opposite(w: unit64, u: unit64, c: bool) -> fixed64 {
-  return fixed64(if c then w * 0.5 else -u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+  return fixed64(if c then w * 0.5 else -u)  // says T001 "`fixed64` and `unit64`" "The operands have different types, `fixed64` and `unit64`"
 }
 
 fn name(w: unit64, u: unit64, c: bool) -> fixed64 {
-  return fixed64(if c then w * 0.5 else u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+  return fixed64(if c then w * 0.5 else u)  // says T001 "`fixed64` and `unit64`" "The operands have different types, `fixed64` and `unit64`"
 }
 
 fn whole(w: unit64, u: unit64, n: i32, c: bool) -> fixed64 {
-  return fixed64(if c then w * n else u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+  return fixed64(if c then w * n else u)  // says T001 "`fixed64` and `unit64`" "The operands have different types, `fixed64` and `unit64`"
 }
 
 fn factor(a: fixed64, w: unit64, u: unit64, c: bool) -> fixed64 {
-  return a * (if c then w * 0.5 else u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+  return a * (if c then w * 0.5 else u)  // says T001 "`fixed64` and `unit64`" "The operands have different types, `fixed64` and `unit64`"
 }
 
 fn opposite_first(w: unit64, u: unit64, c: bool) -> fixed64 {
-  return fixed64(if c then -u else w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+  return fixed64(if c then -u else w * 0.5)  // says T001 "`unit64` and `fixed64`" "The operands have different types, `unit64` and `fixed64`"
 }
 
 fn whole_last(w: unit64, u: unit64, n: i32, c: bool) -> fixed64 {
-  return fixed64(if c then u else w * n)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+  return fixed64(if c then u else w * n)  // says T001 "`unit64` and `fixed64`" "The operands have different types, `unit64` and `fixed64`"
 }
 
 fn within(w: unit64, u: unit64, c: bool, d: bool) -> fixed64 {
-  return fixed64(if c then u else if d then 0.5 else w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`"
+  return fixed64(if c then u else if d then 0.5 else w * 0.5)  // says T001 "`unit64` and `fixed64`"
 }
 
 fn factor_last(a: fixed64, w: unit64, u: unit64, c: bool) -> fixed64 {
-  return a * (if c then u else w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+  return a * (if c then u else w * 0.5)  // says T001 "`unit64` and `fixed64`" "The operands have different types, `unit64` and `fixed64`"
 }
 
 fn sum(a: fixed64, w: unit64, u: unit64) -> fixed64 {
-  return a * (u + w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+  return a * (u + w * 0.5)  // says T001 "`unit64` and `fixed64`" "The operands have different types, `unit64` and `fixed64`"
 }
 
 fn lesser(a: fixed64, w: unit64, u: unit64) -> fixed64 {
-  return a * min(u, w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+  return a * min(u, w * 0.5)  // says T001 "`unit64` and `fixed64`" "The operands have different types, `unit64` and `fixed64`"
 }
 
 fn arms(w: unit64, u: unit64, n: u32) -> fixed64 {
-  return fixed64(match n {  // says T001 placeholder "`unit64` and `fixed64`"
+  return fixed64(match n {  // says T001 "`unit64` and `fixed64`"
     0 { u }
     else { w * 0.5 }
   })
@@ -52,32 +52,32 @@ fn arms(w: unit64, u: unit64, n: u32) -> fixed64 {
 
 fn divided(w: unit64, u: unit64, c: bool) -> fixed64 {
   // The quotient itself has two types, and no `else` is for that.
-  return fixed64(if c then -u else (w * 0.5) / u) else 9  // says T001 placeholder "`fixed64` and `unit64`"
+  return fixed64(if c then -u else (w * 0.5) / u) else 9  // says T001 "`fixed64` and `unit64`"
 }
 
 fn quotient_converted(w: unit64, u: unit64 in 0.5..=1) -> fixed64 {
-  return fixed64((w * 9) / u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+  return fixed64((w * 9) / u)  // says T001 "`fixed64` and `unit64`" "The operands have different types, `fixed64` and `unit64`"
 }
 
 fn quotient_returned(w: unit64, u: unit64 in 0.5..=1) -> fixed64 {
-  return (w * 9) / u  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+  return (w * 9) / u  // says T001 "`fixed64` and `unit64`" "The operands have different types, `fixed64` and `unit64`"
 }
 
 fn compared(w: unit64, u: unit64, a: fixed64) -> bool {
-  return w * 9 + u > a  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+  return w * 9 + u > a  // says T001 "`fixed64` and `unit64`" "The operands have different types, `fixed64` and `unit64`"
 }
 
 fn compared_last(w: unit64, u: unit64, a: fixed64) -> bool {
-  return a < w * 9 + u  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+  return a < w * 9 + u  // says T001 "`fixed64` and `unit64`" "The operands have different types, `fixed64` and `unit64`"
 }
 
 fn converted(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then w * 0.5 else fixed64(-u)) }
 
 // The quotient of a `fixed64` by a `unit64` is refused on either side of another factor.
 fn quotient_first(a: fixed64, w: unit64 in 0..=1, u: unit64) -> fixed64 {
-  return ((w * 9) / u) * a else 0  // says T001 placeholder "`fixed64` and `unit64`"
+  return ((w * 9) / u) * a else 0  // says T001 "`fixed64` and `unit64`"
 }
 
 fn quotient_last(a: fixed64, w: unit64 in 0..=1, u: unit64) -> fixed64 {
-  return a * ((w * 9) / u) else 0  // says T001 placeholder "`fixed64` and `unit64`"
+  return a * ((w * 9) / u) else 0  // says T001 "`fixed64` and `unit64`"
 }

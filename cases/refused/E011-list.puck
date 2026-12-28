@@ -25,14 +25,6 @@ fn found(n: u8, parts: [Part]) -> [u8] {
   return one
 }
 fn changed(it: T, by: fn(it: T) -> T) -> T where T in any { return by(it = it) }
-fn block(part: Part) -> [u8] {
-  // says E011 placeholder
-  let made = changed(it = part, by = (_) {
-    let own = stack([u8; 2])
-    Part(key = own)
-  })
-  return made.key
-}
 fn around(n: u8, part: Part) -> [u8] {
   let name = stack([n, n])
   let same = changed(it = part, by = (it) { it })

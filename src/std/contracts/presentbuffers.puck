@@ -306,7 +306,7 @@ property(slots: u64 in 2..=most_slots, steps: [u32]) {
       }
       1 {
         let own: u64 in 0..most_slots = held else { continue }
-        sat(last += 1)
+        last += 1
         let slot = slot_at(region = region, i = own, count = 8)
         publish(region = region, slot = slot, count = 8, t = last, schema = stack([u8; 32]), flags = 0)
         numbers[own] = last

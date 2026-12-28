@@ -186,7 +186,7 @@ positional fn encode(
     room.push_all(&table, signature(&room, &s))
     for n in stack([of_function, others[at].ordinal, 0, 0]) { Supplies.push_bytes(&room, &table, n) }
     room.push(&imports, Import(kind = of_function, binding = others[at].binding, ordinal = others[at].ordinal))
-    count = sat(count + 1)
+    count = (count + 1)
     slot_of[e.name] = count else { continue }
   }
   for k in 0..linked.platforms.count {
@@ -201,7 +201,7 @@ positional fn encode(
     room.push_all(&table, signature(&room, &s))
     for n in stack([of_platform, linux, windows, 0]) { Supplies.push_bytes(&room, &table, n) }
     room.push(&imports, Import(kind = of_platform, binding = nothing, ordinal = linux))
-    count = sat(count + 1)
+    count = (count + 1)
     slot_of[symbol] = count else { continue }
   }
   var split_slot: u32 = 0
@@ -212,7 +212,7 @@ positional fn encode(
     room.push_all(&table, signature(&room, &s))
     for n in stack([of_split, 0, 0, 0]) { Supplies.push_bytes(&room, &table, n) }
     room.push(&imports, Import(kind = of_split, binding = nothing, ordinal = 0))
-    count = sat(count + 1)
+    count = (count + 1)
     split_slot = count
   }
   for k in 0..m.cells.count {
@@ -221,7 +221,7 @@ positional fn encode(
     room.push_all(&table, nothing)
     for n in stack([of_cell, 0, 0, 0]) { Supplies.push_bytes(&room, &table, n) }
     room.push(&imports, Import(kind = of_cell, binding = nothing, ordinal = 0))
-    count = sat(count + 1)
+    count = (count + 1)
     slot_of[name] = count else { continue }
   }
   for x in linked.fixups.used() {
@@ -240,7 +240,7 @@ positional fn encode(
     }
     let own = &text.used()[x.at..u64(x.at) + 4] else { return fail(&told, "a patch lies outside the code") }
     // The text lies at the address 0 of the image, so its place there is its place in a page.
-    if not Targets.aim(x.kind, own, sat(sat(goal + x.past) - i64(x.next)), u64(x.next)) {
+    if not Targets.aim(x.kind, own, ((goal + x.past) - i64(x.next)), u64(x.next)) {
       return fail(&told, "the data is out of reach of the instruction that reads it")
     }
   }
@@ -252,7 +252,16 @@ positional fn encode(
   for n in stack([header_bytes, flags, isa, page]) { Supplies.push_bytes(&room, &out, n) }
   room.push_all(&out, face.binding)
   for n in stack([
-    text.count, constants_at, constants.count, slots_at, count, wrap(u32(length(roots))), rows_at, rows.count, 0, 0
+    text.count,
+    constants_at,
+    constants.count,
+    slots_at,
+    count,
+    wrap(u32(length(roots))),
+    rows_at,
+    rows.count,
+    0,
+    0
   ]) {
     Supplies.push_bytes(&room, &out, n)
   }
@@ -268,7 +277,9 @@ positional fn encode(
     }
     let f = m.functions.used()[row] else { return fail(&told, "an export does not name a function") }
     let _ = Crossing.of_function(&room, &m, f, &s)
-    for n in stack([wrap(u32(k)), 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { Supplies.push_bytes(&room, &out, n) }
+    for n in stack([wrap(u32(k)), 1, one.offset, wrap(u32(length(one.piece.bytes)))]) {
+      Supplies.push_bytes(&room, &out, n)
+    }
     room.push_all(&out, signature(&room, &s))
   }
   Supplies.fill_to(&room, &out, 16, 0)
@@ -293,7 +304,7 @@ export positional fn counts(m: &Pir.Module, linked: &Linked.Program, to: &Suppli
   let rows: &[u32] = to.zeros(m.symbols.count)
   for k in 0..m.externals.count {
     let e = m.externals.get(k) else { break }
-    rows[e.name] = sat(k + 1) else { continue }
+    rows[e.name] = (k + 1) else { continue }
   }
   let all = stack(Lists.List(Counted))
   for k in 0..linked.functions.count {
@@ -303,11 +314,14 @@ export positional fn counts(m: &Pir.Module, linked: &Linked.Program, to: &Suppli
       let row = rows[there.symbol] else 0
       if row == 0 { continue }
       let e = m.externals.get(row - 1) else { continue }
-      to.push(&calls, Call(
-        module = to.copy(Pir.text(of = &m, symbol = e.library)),
-        name = to.copy(Pir.text(of = &m, symbol = e.symbol)),
-        stack = there.stack,
-      ))
+      to.push(
+        &calls,
+        Call(
+          module = to.copy(Pir.text(of = &m, symbol = e.library)),
+          name = to.copy(Pir.text(of = &m, symbol = e.symbol)),
+          stack = there.stack,
+        ),
+      )
     }
     let name = to.copy(Pir.text(of = &m, symbol = one.piece.name))
     to.push(&all, Counted(name = name, stack = one.stack, calls = calls.used()))

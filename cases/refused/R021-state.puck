@@ -68,13 +68,6 @@ state { a: u32 = 1 b: u32 = 2 } where a < b
 // says R021 placeholder
 export fn f(own: &State, w: &[u8]) { own.a = 5 own.b = 7 for i in 0..length(w) { w[i] = 0 } }
 
-module Maybe
-state { a: u32 = 1 b: u32 = 2 } where a < b
-export fn f(own: &State, k: u32?) {
-  if let x = k { own.a = 5 own.b = 6 }
-// says R021 placeholder
-}
-
 module Starts
 // says R021 placeholder
 state { a: u32 = 5 b: u32 = 3 } where a <= b

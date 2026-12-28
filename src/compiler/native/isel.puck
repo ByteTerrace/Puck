@@ -44,9 +44,12 @@ export struct Work {
   forms: Lists.List(Address)
   buffer: &[u32]       // By value of a `stack` the number of its buffer.
   tests: &[u32]        // By value how many branches, ends of loops and choices ask it.
+  calls: &[u32]        // By step how many calls stand in front of it,
+  stores: &[u32]       // how many writes,
+  loops: &[u32]        // and how many loops.
 }
 
-/// Where the end of a region leads.
+// Where the end of a region leads.
 struct End {
   targets: Spans.Span = Spans.Span()  // What gets the values that it hands on, in the leaves.
   head: u32 = 0                       // For a loop: where it begins again,
@@ -86,9 +89,21 @@ positional fn survey(w: &Work) {
   w.by = s.room.zeros(length(body.values))
   w.form = s.room.zeros(length(body.values))
   w.buffer = s.room.zeros(length(body.values))
+  w.calls = s.room.zeros(length(body.steps) + 1)
+  w.stores = s.room.zeros(length(body.steps) + 1)
+  w.loops = s.room.zeros(length(body.steps) + 1)
   if s.room.short { return }
+  var calls: u32 = 0
+  var stores: u32 = 0
+  var loops: u32 = 0
   for at in 0..length(body.steps) {
     let step = body.steps[at] else { break }
+    if step.op == .call or step.op == .call_pointer { calls = sat(calls + 1) }
+    if step.op == .store { stores = sat(stores + 1) }
+    if step.op == .loop { loops = sat(loops + 1) }
+    w.calls[at + 1] = calls else { break }
+    w.stores[at + 1] = stores else { break }
+    w.loops[at + 1] = loops else { break }
     let reads = s.body.reads(step)
     for v in reads {
       let n = s.uses[v] else { continue }
@@ -194,7 +209,7 @@ positional fn reach(w: &Work, step: Pir.Step) {
   // An address inside of a buffer or a table is a number that needs no register.
   if made.index.what == .none and (base.what == .buffer or base.what == .symbol) {
     var same = base
-    same.past = wrap(i32(sat(i64(base.past) + made.disp)))
+    same.past = wrap(i32((i64(base.past) + made.disp)))
     s.set(value, [same])
     return
   }
@@ -371,7 +386,7 @@ positional fn operator(w: &Work, step: Pir.Step) {
       s.room.push(&made, IselFloats.binary(&s, step.op, s.leaf(a, k), s.leaf(b, k)))
     } else {
       let x = s.leaf(a, k)
-      let y = s.leaf(b, if Leaves.is_pair(second) then sat(2 * k) else k)
+      let y = s.leaf(b, if Leaves.is_pair(second) then (2 * k) else k)
       let reach = IselRanges.Reach(first = IselRanges.of(&s, a), second = IselRanges.of(&s, b))
       s.room.push(&made, IselWords.binary(&s, step.op, step.mode, type.kind, first, second, x, y, reach))
     }
@@ -817,8 +832,20 @@ positional fn jump_when(
     if step.op == .branch {
       let other = s.code.label()
       let done = s.code.label()
-      w.jump_when(&m, s.body.reads(step)[0] else 0, false, other, at)
-      w.way(&m, step.region, holds, to, at)
+      let behind = w.behind(step)
+      w.jump_when(&m, s.body.reads(step)[0] else 0, behind == .first, other, at)
+      w.way(&m, if behind == .first then step.other else step.region, holds, to, at)
+      // As in [branch].
+      if behind != .neither {
+        s.code.bind(&s.room, done)
+        let was = s.code.cold
+        s.code.cold = true
+        s.code.bind(&s.room, other)
+        w.way(&m, if behind == .first then step.region else step.other, holds, to, at)
+        s.code.jump(&s.room, done)
+        s.code.cold = was
+        return
+      }
       s.code.jump(&s.room, done)
       s.code.bind(&s.room, other)
       w.way(&m, step.other, holds, to, at)
@@ -854,6 +881,64 @@ positional fn way(w: &Work, m: &Pir.Module, number: u32, holds: bool, to: u32, a
 
 // ---- Control flow
 
+// Which way of a branch stands behind the body.
+enum Behind: u8 { neither = 0 first = 1 other = 2 }
+
+// How many steps of the region [number] [before] counts, which says of each step how many there are in front of it.
+positional fn in_region(w: &Work, before: [u32], number: u32) -> u32 {
+  let own = w.s.body.regions[number] else { return 0 }
+  return sat((before[own.end] else 0) - (before[own.first] else 0))
+}
+
+// In a loop a way that calls is taken for the rare one where the other way calls nobody and all that this one writes is
+// written behind the call too: what a list does where it has room, beside what it does to get some first. That both
+// come to the same says that the call only got what was missing. Of `if p(x) { f(x) } else { n += 1 }` nothing says
+// that `f` is rare, so it stays where it is. A way with a loop of its own is one that does the work, and behind the
+// body its loop would get what registers are left.
+//
+// That is a guess, and a wrong one costs two jumps in a turn. A right one leaves the call and what it needs out of the
+// lines that a turn walks, and out of what the registers are chosen by.
+positional fn behind(w: &Work, step: Pir.Step) -> Behind {
+  if w.s.code.cold or step.other == 0 { return .neither }
+  if step.answers == .apart or step.answers == .mostly { return .other }
+  if w.s.code.loop == Lir.none_such { return .neither }
+  if w.is_rare(step.other, step.region) { return .other }
+  if w.is_rare(step.region, step.other) { return .first }
+  return .neither
+}
+
+// How many writes the usual way may have. An element of a struct and the count of a list are some, and each is looked
+// for among all steps of the other way.
+const most_writes: u32 = 8
+
+// How many calls the rare way may have: a list asks for twice its room, and then for just enough. More are work that a
+// program does, as where balls meet each other and not a wall, which can be any turn's.
+const most_asked: u32 = 2
+
+positional fn is_rare(w: &Work, calling: u32, usual: u32) -> bool {
+  let writes = w.in_region(w.stores, usual)
+  let calls = w.in_region(w.calls, calling)
+  if calls == 0 or calls > most_asked or w.in_region(w.loops, calling) != 0 { return false }
+  if w.in_region(w.calls, usual) != 0 or writes == 0 or writes > most_writes { return false }
+  let body = &w.s.body
+  let own = body.regions[usual] else { return false }
+  let other = body.regions[calling] else { return false }
+  // At least one goes to the same place. Another may be the same value at a place that the call moved.
+  var is_there = false
+  for one in (body.steps[own.first..own.end] else []) {
+    if one.op != .store { continue }
+    var is_same = false
+    for two in (body.steps[other.first..other.end] else []) {
+      if two.op != .store { continue }
+      let is_place = (body.reads(one)[1] else 0) == (body.reads(two)[1] else 0) and one.number == two.number
+      if is_place { is_there = true }
+      if is_place or (body.reads(one)[0] else 0) == (body.reads(two)[0] else 0) { is_same = true }
+    }
+    if not is_same { return false }
+  }
+  return is_there
+}
+
 positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deepest bound most_calls {
   let s = &w.s
   let c = s.body.reads(step)[0] else 0
@@ -872,16 +957,17 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
     return
   }
   let other = s.code.label()
-  w.jump_when(&m, c, false, other, at)
-  w.region(&m, step.region, inner)
+  let behind = w.behind(step)
+  w.jump_when(&m, c, behind == .first, other, at)
+  w.region(&m, if behind == .first then step.other else step.region, inner)
   // Inside what stands behind, what is bound next lies behind this too, so the two ways stay together.
   // A way that is rarely taken stands behind the body, where its calls cost the other one no register.
-  if (step.answers == .apart or step.answers == .mostly) and not s.code.cold {
+  if behind != .neither {
     s.code.bind(&s.room, done)
     let was = s.code.cold
     s.code.cold = true
     s.code.bind(&s.room, other)
-    w.region(&m, step.other, inner)
+    w.region(&m, if behind == .first then step.region else step.other, inner)
     s.code.jump(&s.room, done)
     s.code.cold = was
     return
@@ -907,7 +993,7 @@ positional fn search(w: &Work, k: Lir.Arg, size: u8, runs: [Run]) {
   let waiting = stack(Lists.List(Stretch))
   s.room.push(&waiting, Stretch(high = wrap(u32(length(runs))), at = Lir.none_such))
   while waiting.count != 0 bound greatest(u32) {
-    let last: u32 = sat(waiting.count - 1)
+    let last: u32 = (waiting.count - 1)
     let one = waiting.used()[last] else { break }
     waiting.truncate(last)
     if one.at != Lir.none_such { s.code.bind(&s.room, one.at) }
@@ -1121,13 +1207,13 @@ positional fn goes_out(w: &Work, at: End, out: u32, to: [Lir.Arg], from: [Lir.Ar
     let count = length(s.leaves_of(value))
     if (s.uses[value] else 1) != 0 {
       for j in 0..count {
-        let place = to[sat(next + j)] else { break }
-        let had = from[sat(next + j)] else { break }
+        let place = to[(next + j)] else { break }
+        let had = from[(next + j)] else { break }
         s.room.push(&read, place)
         s.room.push(&made, had)
       }
     }
-    next = sat(next + count)
+    next = (next + count)
   }
   if read.count == 0 {
     s.code.bind(&s.room, out)

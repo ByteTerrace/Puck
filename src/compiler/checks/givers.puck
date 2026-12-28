@@ -101,8 +101,8 @@ export positional fn contains(types: &Types.Table, of: u32, one: u32) -> bool de
   return false
 }
 
-/// Whether a view of what lies in a value of the type [shown] can lie in a value of the type [into]: that has a view or a
-/// reference of something in it. With [is_inside] what the views in [shown] show counts in place of that itself, and
+/// Whether a view of what lies in a value of the type [shown] can lie in a value of the type [into]: that has a view or
+/// a reference of something in it. With [is_inside] what the views in [shown] show counts in place of that itself, and
 /// with [is_written] only what can be written through [into] counts, as for a parameter, and not that itself, as for
 /// what a function gives. A type that is left open can hold any.
 export positional fn can_hold(types: &Types.Table, into: u32, shown: u32, is_inside: bool, is_written: bool) -> bool {

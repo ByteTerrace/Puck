@@ -10,6 +10,7 @@
 ///
 /// Which registers there are, and in what order they are tried, the row of the processor says ([Chips]).
 module Allot
+import BitWords
 import Chips
 import LiveRanges
 import Lir
@@ -197,34 +198,27 @@ positional fn wishes(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
   }
 }
 
-// The bits of the word [word] that stand for the points from [from] up to [to], which reach into it.
-positional fn points_in(word: u64, from: u32, to: u32) -> u64 {
-  let start = word * 64
-  var made = greatest(u64)
-  if u64(from) > start { made = made << ((u64(from) - start) & 63) }
-  if u64(to) < start + 64 { made = made & (greatest(u64) >> ((start + 64 - u64(to)) & 63)) }
-  return made
-}
-
 positional fn is_free(s: &Scan, segments: [LiveRanges.Segment], register: u8, chain: u32) -> bool {
   let row = sat(u64(register) * s.words)
+  let end = sat(row + s.words)
+  let taken = &s.taken[row..end] else { return false }
+  let points = length(taken) * BitWords.word_bits
   var at = chain
   while at != 0 bound greatest(u32) {
     let one = segments[at - 1] else { return false }
     at = one.next
-    for word in u64(one.from) / 64..(u64(one.to) + 63) / 64 {
-      if (s.taken[row + word] else greatest(u64)) & points_in(word, one.from, one.to) != 0 { return false }
-    }
+    // A point that the row has no bit for counts as taken.
+    if u64(one.to) > points { return false }
+    if BitWords.intersects_range(of = taken, at = one.from, count = sat(one.to - one.from)) { return false }
   }
   return true
 }
 
 positional fn take(s: &Scan, register: u8, from: u32, to: u32) {
   let row = sat(u64(register) * s.words)
-  for word in u64(from) / 64..(u64(to) + 63) / 64 {
-    let had = s.taken[row + word] else { break }
-    s.taken[row + word] = had | points_in(word, from, to) else { break }
-  }
+  let end = sat(row + s.words)
+  let taken = &s.taken[row..end] else { return }
+  BitWords.add_range(to = taken, at = from, count = sat(to - from)) else { return }
 }
 
 // Gives the value [v] a register if one is free for all its stretches.
@@ -271,7 +265,7 @@ positional fn class_of(weight: u32, covered: u64) -> u32 {
   let density = (u64(weight) << 32) / sat(covered + spare_points)
   if density < 4 { return u32(density) }
   let top = 63 - lzcnt(density)
-  return min(u32(sat(top * 4) + ((density >> (sat(top - 2) & 63)) & 3)), classes - 1)
+  return min(u32((top * 4) + ((density >> ((top - 2) & 63)) & 3)), classes - 1)
 }
 
 /// Chooses the places of the values of [c], whose stretches are [lives], on [chip].
@@ -316,14 +310,14 @@ export positional fn choose(
     }
   }
   for j in 0..count {
-    let v: u32 = sat(sat(count - 1) - j)
+    let v: u32 = sat((count - 1) - j)
     if (scan.of[v] else 1) != 0 { continue }
     var at = lives.first[v] else { continue }
     if at == 0 { continue }
     var covered: u64 = 0
     while at != 0 bound greatest(u32) {
       let one = lives.segments.used()[at - 1] else { break }
-      covered = sat(covered + u64(sat(one.to - one.from)))
+      covered = (covered + u64(sat(one.to - one.from)))
       at = one.next
     }
     let of_class = class_of(lives.weight[v] else 0, covered)
@@ -380,7 +374,7 @@ positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
     else { }
   }
   var made: i32 = 0
-  for d in defs { if s.waits(&c, &to, d) { made = sat(made + 1) } }
+  for d in defs { if s.waits(&c, &to, d) { made = (made + 1) } }
   // The first operand of a sum goes where the result does, and the second one is read in its slot.
   let is_sum = i.op == .alu
       or i.op == .multiply
@@ -393,7 +387,7 @@ positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
   for k in 0..length(uses) {
     if not s.waits(&c, &to, uses[k]) { continue }
     if any(for j in 0..k { uses[j].what == .value and s.root(uses[j].value) == s.root(uses[k].value) }) { continue }
-    made = sat(made + 1)
+    made = (made + 1)
   }
   return made
 }
@@ -449,7 +443,7 @@ export positional fn strain_through(to: &Homes, c: &Lir.Code, lives: &LiveRanges
   var all: u64 = 0
   for n in first..sat(last + 1) {
     if (to.spare[n] else 1) > 0 or (c.ins.used()[n] else Lir.Ins(cold = true)).cold { continue }
-    all = sat(all + 2 * u64(lives.cost_at(n)))
+    all = (all + 2 * u64(lives.cost_at(n)))
   }
   return all
 }
@@ -465,6 +459,8 @@ export positional fn takes_through(to: &Homes, first: u32, last: u32) {
 // Adds [by] to what is to spare where the value with the stretches [chain] is, whose register is taken or given back.
 positional fn shifts(s: &Scan, segments: [LiveRanges.Segment], spare: &[i32], chain: u32, register: u8, by: i32) {
   let row = sat(u64(register) * s.words)
+  let last = sat(row + s.words)
+  let taken = &s.taken[row..last] else { return }
   var at = chain
   var next: u64 = 0
   while at != 0 bound greatest(u32) {
@@ -476,10 +472,11 @@ positional fn shifts(s: &Scan, segments: [LiveRanges.Segment], spare: &[i32], ch
       spare[n] = sat(had + by) else { break }
     }
     next = end
-    for word in u64(one.from) / 64..(u64(one.to) + 63) / 64 {
-      let had = s.taken[row + word] else { break }
-      let bits = points_in(word, one.from, one.to)
-      s.taken[row + word] = if by < 0 then had | bits else had & ~bits else { break }
+    let count = sat(one.to - one.from)
+    if by < 0 {
+      BitWords.add_range(to = taken, at = one.from, count = count) else { continue }
+    } else {
+      BitWords.remove_range(from = taken, at = one.from, count = count)
     }
   }
 }
@@ -533,7 +530,7 @@ positional fn relieve(
           of_class = class_of(sat(u32(gain)), weight)
         } else {
           if weight == 0 { continue }
-          of_class = class_of(sat(u32(weight)), 0)
+          of_class = class_of(u32(weight), 0)
         }
         next[v] = heads[of_class] else { continue }
         heads[of_class] = wrap(v + 1) else { continue }
@@ -602,7 +599,7 @@ positional fn save(
       while low < high bound 32 {
         let middle = low + (high - low) / 2
         let n = calls.used()[middle] else { break }
-        if u64(n) * LiveRanges.points + 2 < u64(one.from) { low = sat(middle + 1) } else { high = middle }
+        if u64(n) * LiveRanges.points + 2 < u64(one.from) { low = (middle + 1) } else { high = middle }
       }
       for k in low..calls.count {
         let n = calls.used()[k] else { break }
@@ -643,7 +640,7 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
   let next: &[u32] = room.zeros(count)
   if room.short { return }
   for j in 0..count {
-    let v: u32 = sat(sat(count - 1) - j)
+    let v: u32 = sat((count - 1) - j)
     if (s.of[v] else 1) != 0 or (to.of[v] else Home()).in_register { continue }
     let head = lives.first[v] else { continue }
     if head == 0 { continue }

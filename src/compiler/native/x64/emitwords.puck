@@ -415,7 +415,7 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let row = the_mov
   if at.at == .number and i.bytes != 2 and (i.bytes < 8 or Notes.is_small(at.number)) {
     var number = at.number
-    if i.bytes < 8 { number = number & (greatest(u64) >> (sat(64 - 8 * u32(i.bytes)) & 63)) }
+    if i.bytes < 8 { number = number & (greatest(u64) >> ((64 - 8 * u32(i.bytes)) & 63)) }
     w.into_number(row, i.bytes, m, wrap(number))
     return
   }

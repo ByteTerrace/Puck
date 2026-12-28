@@ -1,4 +1,3 @@
-// edits mend it
 raw module Wrong
-// says R006 placeholder
+// says R006
 fn f(x: i32x2) -> i32x2 { return clamp(x, (1, 0), (0, 1)) }

@@ -144,7 +144,7 @@ export positional fn run(r: &Revisions.Revision) {
     let carry = r.define(o, 1)
     tell(&r, i, carry)
     var next = i + 1
-    while next < n and keeps(r.at(next)) bound greatest(u32) { sat(next += 1) }
+    while next < n and keeps(r.at(next)) bound greatest(u32) { next += 1 }
     let other = r.at(next)
     // The flag of the carry is one of words without a sign.
     let is_sum = o.kind == .u64 and o.op != .multiply
@@ -269,14 +269,14 @@ positional fn loop_at(r: &Revisions.Revision, i: u32) -> Loop? {
     } else if not keeps(o) and not (o.code == .arithmetic and o.op == .add and Revisions.is(r.use(o, 1), 1)) {
       return none
     }
-    sat(at += 1)
+    at += 1
   }
   if l.chains == 0 or at >= n { return none }
   l.asks = at
   let asks = r.at(at)
-  let back = r.at(sat(at + 1))
-  let again = r.at(sat(at + 2))
-  let behind = r.at(sat(at + 3))
+  let back = r.at((at + 1))
+  let again = r.at((at + 2))
+  let behind = r.at((at + 3))
   if asks.op != .less
       or asks.traits & .tests != .none
       or (asks.kind != .u64 and asks.kind != .i64)
@@ -360,7 +360,7 @@ positional fn goes_on(r: &Revisions.Revision, at: u32, last: u32) -> bool {
     let taken = r.use(o, 2).value
     return taken >= 0 and r.define(r.at(last), 1) == taken and r.read(taken) == 1
   }
-  return last < at and r.define(r.at(last), 1) < 0 and not any(for k in sat(last + 1)..at { r.at(k).code == .carry })
+  return last < at and r.define(r.at(last), 1) < 0 and not any(for k in (last + 1)..at { r.at(k).code == .carry })
 }
 
 // The copies [o] without those to `first`, `second` and `third`, which leave the carry alone.
@@ -378,7 +378,7 @@ positional fn copies_without(
     let to = r.define(o, k)
     if to == first or to == second or to == third { continue }
     r.put(Operations.Operand(value = to))
-    sat(made.defines += 1)
+    made.defines += 1
   }
   made.uses = made.defines
   for k in 0..o.uses {
@@ -405,7 +405,7 @@ positional fn made_of(
   made.at = at.at
   made.first = r.operands.count
   made.defines = 1
-  made.uses = sat(u32(length(uses)))
+  made.uses = u32(length(uses))
   r.put(Operations.Operand(value = value))
   for u in uses { r.put(u) }
   return made
@@ -524,10 +524,10 @@ export positional fn turns(r: &Revisions.Revision) {
       i = sat(l.asks + 4)
     } else {
       Revisions.add(&all, &r, r.at(i))
-      sat(i += 1)
+      i += 1
     }
   }
-  if sat(u64(free)) > values {
+  if u64(free) > values {
     r.operations = all
     r.shapes = shapes
   }

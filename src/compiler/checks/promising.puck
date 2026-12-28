@@ -10,6 +10,7 @@
 ///     Lastcheck.check(&p.promise, length(code), read, &found, from)
 module Promising
 import ArmReading
+import BitWords
 import Chips
 import Lastcheck
 import Lists
@@ -114,7 +115,7 @@ positional fn lay(
       p.room.push(&p.stretches, Lastcheck.Stretch(shape = shape, from = at, to = to, every = every, is_behind = true))
     } else {
       let stride = i64(row.bytes / max(row.is.count, 1))
-      for k in 0..row.is.count { lay(&p, &types, row.is.of, sat(at + sat(stride * i64(k))), shape, every) }
+      for k in 0..row.is.count { lay(&p, &types, row.is.of, sat(at + (stride * i64(k))), shape, every) }
     }
   } else if row.is.form == .record {
     let parts = types.parts(row.is.parts)
@@ -152,10 +153,7 @@ positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool, is
   if p.shaped.count >= most_shapes { return Lastcheck.mixed }
   p.room.push(&p.shaped, key)
   let made: u8 = wrap(u8(p.shaped.count))
-  if not is_written {
-    let row = made / Lastcheck.row_bits
-    p.frozen[row] = p.frozen[row] | (1u64 << (made % Lastcheck.row_bits))
-  }
+  if not is_written { BitWords.add(to = p.frozen, number = made) }
   let bytes = i64(types.row(type).bytes)
   lay(&p, &types, type, 0, made, if is_many then bytes else 0)
   // Behind a thing that stands by itself lies something else.
@@ -211,7 +209,7 @@ positional fn fill(p: &Maker, types: &Types.Table, type: u32, at: i64, shape: u8
     for k in 0..length(parts) { fill(&p, &types, parts[k].type, sat(at + i64(offsets[k] else 0)), shape) }
   } else if row.is.form == .array and types.row(row.is.of).is.form == .record and row.is.count <= most_each {
     let stride = i64(row.bytes / max(row.is.count, 1))
-    for k in 0..row.is.count { fill(&p, &types, row.is.of, sat(at + sat(stride * i64(k))), shape) }
+    for k in 0..row.is.count { fill(&p, &types, row.is.of, sat(at + (stride * i64(k))), shape) }
   } else {
     put(&p, shape, at, sat(at + i64(row.bytes)), 0)
   }
@@ -225,8 +223,8 @@ positional fn put_member(p: &Maker, types: &Types.Table, atom: u32, at: i64, sha
       else if is.form == .tag then 1
       else if is.form == .entry then 4
       else 8
-  let from = sat(sat(at + sat(each - 1)) / each * each)
-  let to = sat(from + sat(each * max(i64(is.lanes), 1)))
+  let from = sat(sat(at + (each - 1)) / each * each)
+  let to = sat(from + (each * max(i64(is.lanes), 1)))
   put(&p, shape, from, to, 0)
   return to
 }
@@ -269,7 +267,7 @@ positional fn words(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(W
     // A vector goes lane by lane, and only floats lie in vector registers.
     let is_vector = kind == .float32
     let each: u32 = if kind == .i128 or kind == .u128 then 2 else if kind == .i256 or kind == .u256 then 4 else 1
-    let count: u32 = sat(each * max(u32(row.is.lanes), 1))
+    let count: u32 = (each * max(u32(row.is.lanes), 1))
     for _ in 0..count { p.room.push(&to, Word(is_vector = is_vector, secret = secret)) }
   }
 }
@@ -314,11 +312,11 @@ positional fn lies(p: &Maker, all: [Word], is_result: bool, before: u32, to: &La
   for word in all {
     var place: u32? = none
     if word.is_vector {
-      if vector < u32(p.cpu.vector_arguments) { place = sat(u32(p.cpu.vector_base) + vector) }
-      vector = sat(vector + 1)
+      if vector < u32(p.cpu.vector_arguments) { place = (u32(p.cpu.vector_base) + vector) }
+      vector = (vector + 1)
     } else {
       place = general(&p, whole, is_result)
-      whole = sat(whole + 1)
+      whole = (whole + 1)
     }
     if place == none and slot >= Lastcheck.most_slots {
       to.is_too_much = true
@@ -456,7 +454,7 @@ positional fn fill_up(p: &Maker, to: &Lists.List(Word), count: u32) {
 // Puts the declared types of the parameters of [f] behind [to].
 positional fn declared_types(p: &Maker, m: &Modules.Module, f: Modules.Function, to: &Lists.List(u32)) {
   for k in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + k)) else { continue }
+    let param = m.params.get((i64(f.params.at) + k)) else { continue }
     p.room.push(&to, param.type)
   }
 }
@@ -688,16 +686,12 @@ export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
   let end = sat(from + bytes)
   let first = from / 8
   if first >= 0 and first < i64(Lastcheck.most_words) {
-    let k: u32 = wrap(u32(first / Lastcheck.row_bits))
-    let had = p.started[k] else { return }
-    p.started[k] = had | (1u64 << wrap(u32(first % Lastcheck.row_bits))) else { return }
+    BitWords.add(to = p.started, number = wrap(u32(first))) else { return }
   }
   while from < end bound greatest(u32) {
     let word = from / 8
     if word >= 0 and word < i64(Lastcheck.most_words) {
-      let k: u32 = wrap(u32(word / Lastcheck.row_bits))
-      let had = p.buffered[k] else { return }
-      p.buffered[k] = had | (1u64 << wrap(u32(word % Lastcheck.row_bits))) else { return }
+      BitWords.add(to = p.buffered, number = wrap(u32(word))) else { return }
     }
     from = sat(from + 8)
   }
@@ -719,9 +713,9 @@ const each_distance: u32 = 4
 export positional fn goes_through(p: &Maker, chip: Chips.Chip, code: [u8], at: u32, lies: u32, count: u32, each: u32) {
   if chip != .x64 or each != each_distance or count == 0 { return }
   let from = X64Reading.by_table(code, at, lies) else { return }
-  let table = code[lies..sat(u64(lies) + sat(u64(count) * each_distance))] else { return }
+  let table = code[lies..(u64(lies) + (u64(count) * each_distance))] else { return }
   for k in 0..count {
-    let back = load(u32, table[sat(u64(k) * each_distance)..]) else { return }
+    let back = load(u32, table[(u64(k) * each_distance)..]) else { return }
     // One that leads nowhere in the code is told as a place behind it, where the check follows nobody.
     let to = lies - back else greatest(u32)
     p.room.push(&p.turns, Lastcheck.Turn(from = from, at = at, to = to))
@@ -749,13 +743,16 @@ const byte_rows: u32 = Lastcheck.most_words * Lastcheck.word_bytes / Lastcheck.r
 
 positional fn say(p: &Maker, at: i64, bytes: i64, shown: bool) {
   let from = sat(at + i64(Lastcheck.words_below) * 8)
-  for k in 0..clamp(bytes, 0, i64(greatest(i32))) {
-    let byte = sat(from + k)
-    let word = byte / Lastcheck.row_bits
-    if byte < 0 or word >= byte_rows { continue }
-    let own = 1u64 << (wrap(u32(byte)) % Lastcheck.row_bits)
-    let had = p.shown[wrap(u32(word))] else { return }
-    p.shown[wrap(u32(word))] = if shown then had | own else had & ~own else { return }
+  let end = sat(from + clamp(bytes, 0, i64(greatest(i32))))
+  // What lies outside of the frame that is followed is not said.
+  let followed = i64(byte_rows) * i64(Lastcheck.row_bits)
+  let low: u32 = wrap(u32(clamp(from, 0, followed)))
+  let high: u32 = wrap(u32(clamp(end, 0, followed)))
+  let count: u32 = sat(high - low)
+  if shown {
+    BitWords.add_range(to = p.shown, at = low, count = count) else { return }
+  } else {
+    BitWords.remove_range(from = p.shown, at = low, count = count)
   }
 }
 

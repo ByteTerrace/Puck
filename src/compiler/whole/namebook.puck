@@ -29,6 +29,7 @@ import Commands
 import Crews
 import Files
 import Grammar
+import Graphs
 import KeptFiles
 import Lists
 import NameTable
@@ -128,7 +129,7 @@ export positional fn read_scope(m: &Shell.Shell, command: [u8], words: [Shell.Pa
     at += 1
     if word == CommandLine.opt_root.word {
       to.root = (words[at] else Shell.Path()).text
-      at = sat(at + 1)
+      at = (at + 1)
       if to.root != "" { continue }
     } else if word == CommandLine.opt_and.word or (word[0..2] else "") != "--" {
       m.room.push(&to.paths, Shell.Path(text = word))
@@ -151,7 +152,7 @@ const launcher: [u8] = "src/launcher src/host/gates.puck src/host/faults.puck sr
 positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Listed)) -> bool {
   if length(words) > 0 {
     let paths = stack(Lists.List(Shell.Path))
-    for k in 0..sat(length(words) + 1) {
+    for k in 0..(length(words) + 1) {
       let word = (words[k] else Shell.Path(text = "--and"))
       if word.text != CommandLine.opt_and.word {
         m.room.push(&paths, word)
@@ -491,15 +492,9 @@ positional fn open_store(b: &Book, m: &Shell.Shell) {
 
 // Marks the sources [first] of the program [g] and all that these lead to.
 positional fn spread(e: &Edition, g: &Group, first: [u32], marks: &[bool]) {
-  let open = stack(Lists.List(u32))
-  e.table.room.push_all(&open, first)
-  while open.count > 0 bound nowhere {
-    let at = open.pop() else { break }
-    let is_had = marks[at] else true
-    if is_had { continue }
-    marks[at] = true else { continue }
-    e.table.room.push_all(&open, ((g.leads[at] else Spans.Span()).view(g.ways.used()) else []))
-  }
+  for at in first { marks[at] = true else { continue } }
+  let graph = stack(Graphs.Graph(ways = g.leads, ends = g.ways.used()))
+  if not Graphs.spread(of = &graph, marks = marks, from = &e.table.room.from) { e.table.room.mark_short() }
 }
 
 // What a stamp has of the source [at] for those that lead to it: what it declares, and how many before it have the names
@@ -614,7 +609,7 @@ positional fn put_quoted(e: &Edition, text: [u8], to: &Lists.List(u8)) {
     let rest = text[at..]
     let end = first_position(for b in rest where not Texts.is_name_byte(c = b)) else length(rest)
     let word = rest[0..end] else ""
-    at = sat(at + end)
+    at = (at + end)
     if word == "" or had.find(word) != none { continue }
     let _ = had.number(word, &e.table.room.from)
     e.table.room.push_all(&to, word)

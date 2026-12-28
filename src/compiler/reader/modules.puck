@@ -330,7 +330,7 @@ export struct Test {
 }
 
 /// What a function does with memory that it is handed.
-export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) }
+export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) below: u64x2 = u64x2(0) }
 
 /// Another module that this one names.
 export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere at: u32 = nowhere }
@@ -368,13 +368,21 @@ export struct Module {
   sees: Lists.List(Seen)
   kept: Lists.List(Kept)
   core: Core.Rows
-  asked: Lists.List(Core.Code)  /// What the code of constants asks, among [core]: who reads proves it.
+  asked: Lists.List(Asked)  /// What the code of constants asks: who reads proves it.
   /// The numbers of constants. The address of a text or of numbers that a constant shows is where they begin in
   /// [bytes].
   numbers: Lists.List(Edges.End)
   bytes: Lists.List(u8)
   exacts: Exacts.Room       /// The digits of constants without a type.
 }
+
+/// Something that nobody knows, by its node, what its run ended with, or nothing if there was none, and the node of the
+/// check that did not hold then, or 0.
+export struct Doubt { node: u32 why: [u8] = "" check: u32 = 0 }
+
+/// What the code of a constant asks, among [Module.core], and the nodes for which it ran and a check in it did not
+/// hold.
+export struct Asked { code: Core.Code refused: [Doubt] = [] }
 
 /// Another module as this one sees it. Without a [module] only its name is known: something in it is wrong.
 export struct Shown {

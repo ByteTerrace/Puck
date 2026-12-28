@@ -18,6 +18,7 @@ module Frametables
 import Chips
 import Linked
 import Lists
+import Spans
 import Supplies
 import Unwinding
 
@@ -191,9 +192,6 @@ positional fn put_codes(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Unwind
   r.push_all(&to, [u8((first | (x >> 2)) & 0xFF), u8((((x & 3) << 6) | z) & 0xFF)])
 }
 
-// The codes of one instruction each, so that they can be turned round.
-struct Code { at: u32 = 0 count: u32 = 0 }
-
 // Whether the change [c] only says that no frame stands from there on.
 positional fn ends_part(c: Unwinding.Change) -> bool { return c.from == c.at and c.stands == 0 and not c.ends }
 
@@ -254,7 +252,7 @@ positional fn record(
   if size >= longest { return false }
   // The codes of the prologue in the order in which its instructions run, one for each, and those of the epilogue.
   let made = stack(Lists.List(u8))
-  let prologue = stack(Lists.List(Code))
+  let prologue = stack(Lists.List(Spans.Span))  // The codes of each instruction, so that they can be turned round.
   let epilogue = stack(Lists.List(u8))
   var stands: u32 = 0
   var done: u32 = begin
@@ -280,13 +278,13 @@ positional fn record(
     } else if not is_body {
       // Each instruction in between does nothing that the unwinder has to undo.
       for _ in 0..(sat(c.from - done)) / instruction_bytes {
-        r.push(&prologue, Code(at = made.count, count = 1))
+        r.push(&prologue, Spans.Span(at = made.count, count = 1))
         r.push(&made, nop)
       }
       if now > stands {
         let at = made.count
         put_codes(&r, &made, steps, stands, now)
-        r.push(&prologue, Code(at = at, count = sat(made.count - at)))
+        r.push(&prologue, Spans.between(at = at, end = made.count))
       }
       done = c.at
     }
@@ -296,7 +294,7 @@ positional fn record(
   let codes = stack(Lists.List(u8))
   for k in 0..prologue.count {
     let one = prologue.get(prologue.count - 1 - k) else { break }
-    for j in 0..one.count { r.push(&codes, made.get(one.at + j) else nop) }
+    for j in 0..one.count { r.push(&codes, one.get(made.used(), j) else nop) }
   }
   r.push(&codes, stop)
   let index = codes.count

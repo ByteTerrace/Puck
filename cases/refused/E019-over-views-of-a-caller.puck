@@ -1,0 +1,89 @@
+// Beside `cases/over-views-of-a-caller.puck`: a function gives back what it reads behind that over two views or three from
+// its parameter. In this module nobody puts the one into the other, so only the caller knows that they belong together.
+module OverViewsOfACaller
+import Arenas
+
+struct Shelf { a: Arenas.Arena text: [u8] rows: &[[u8]] }
+struct Hall { all: &[Shelf] }
+struct Yard { halls: &[Hall] }
+
+fn of_hall(h: &Hall) -> u8 {
+  let there = &h.all[0] else { return 0 }
+  let name = there.text
+  there.a.reset(0)
+  return name[0] else 0
+}
+fn text_of_yard(y: &Yard) -> u8 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.text
+  there.a.reset(0)
+  return name[0] else 0
+}
+fn row_of_yard(y: &Yard) -> u8 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.rows[0] else ""
+  there.a.reset(0)
+  return name[0] else 0
+}
+fn hands_on(y: &Yard) -> u8 { return text_of_yard(y = &y) }
+
+fn given(y: &Yard) -> [u8] {
+  let h = &y.halls[0] else { return "" }
+  let there = &h.all[0] else { return "" }
+  return there.text
+}
+
+example {
+  let shelves = stack([Shelf; 1])
+  shelves[0].a.over(stack([u8; 64]))
+  shelves[0].text = room([u8; 4], &shelves[0].a.source) else { return }
+  let hall = stack(Hall)
+  hall.all = shelves
+  of_hall(h = &hall) == 0  // says E019
+}
+example {
+  let shelves = stack([Shelf; 1])
+  shelves[0].a.over(stack([u8; 64]))
+  shelves[0].text = room([u8; 4], &shelves[0].a.source) else { return }
+  let halls = stack([Hall; 1])
+  halls[0].all = shelves
+  let yard = stack(Yard)
+  yard.halls = halls
+  text_of_yard(y = &yard) == 0  // says E019
+}
+example {
+  let shelves = stack([Shelf; 1])
+  shelves[0].a.over(stack([u8; 64]))
+  shelves[0].text = room([u8; 4], &shelves[0].a.source) else { return }
+  let halls = stack([Hall; 1])
+  halls[0].all = shelves
+  let yard = stack(Yard)
+  yard.halls = halls
+  hands_on(y = &yard) == 0  // says E019
+}
+example {
+  let shelves = stack([Shelf; 1])
+  shelves[0].a.over(stack([u8; 64]))
+  let rows = stack([[u8]; 1])
+  rows[0] = room([u8; 4], &shelves[0].a.source) else { return }
+  shelves[0].rows = rows
+  let halls = stack([Hall; 1])
+  halls[0].all = shelves
+  let yard = stack(Yard)
+  yard.halls = halls
+  row_of_yard(y = &yard) == 0  // says E019
+}
+example {
+  let shelves = stack([Shelf; 1])
+  shelves[0].a.over(stack([u8; 64]))
+  shelves[0].text = room([u8; 4], &shelves[0].a.source) else { return }
+  let halls = stack([Hall; 1])
+  halls[0].all = shelves
+  let yard = stack(Yard)
+  yard.halls = halls
+  let name = given(y = &yard)
+  shelves[0].a.reset(0)
+  (name[0] else 0) == 0  // says E019
+}

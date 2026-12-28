@@ -292,7 +292,7 @@ positional fn ends_soon(w: &Weaving.Loom, at: u32) -> bool {
     let own = w.l.body.step(next)
     if own.op == .leave or own.op == .answer { return true }
     if own.op != .make and own.op != .variant and own.op != .note { return false }
-    next = sat(next + 1)
+    next = (next + 1)
   }
   return false
 }
@@ -320,7 +320,7 @@ export positional fn asks(w: &Weaving.Loom) {
   var next: u32 = 0
   while next < d.fresh.count bound greatest(u32) {
     let v = d.fresh.get(next) else { break }
-    next = sat(next + 1)
+    next = (next + 1)
     let value = w.l.body.value(v)
     let taking = if value.is == .atom then value.of else v
     var link = d.heads[taking] else 0
@@ -471,7 +471,7 @@ export positional fn test_of(w: &Weaving.Loom, own: Core.Step) -> u32 {
     let step = w.l.body.step(at)
     if step.op == .branch { break }
     if not Core.is_quiet(step.op) or not Weaving.is_reached(&w, at) { return nowhere }
-    at = sat(at + 1)
+    at = (at + 1)
   }
   let step = w.l.body.step(at)
   if step.op != .branch { return nowhere }

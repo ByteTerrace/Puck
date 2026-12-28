@@ -12,7 +12,7 @@ module Queries3
 const n: u32 = if any(for i in 0..8 { i > 3 }) then 1 else 2
 fn f() -> u32 { return n }
 module Queries4
-// says E002
+// says E002, T032
 const n: u32 = max(for i in 0..8 { i })
 fn f() -> u32 { return n }
 module Queries5

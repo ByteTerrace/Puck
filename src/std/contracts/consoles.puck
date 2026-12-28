@@ -349,9 +349,9 @@ export positional fn is_next(of: &[Operation; operations_most], i: u32 in 0..ope
 export positional fn tell(to: &Operation, room: &Room, it: Outcome) {
   let left = sat(steps_most - to.done)
   let kept = left * (outcome_head + 32 + short_reason + note_most)
-  let needs = outcome_head + sat(length(it.world) + length(it.value) + length(it.why) + length(it.note))
+  let needs = outcome_head + (length(it.world) + length(it.value) + length(it.why) + length(it.note))
   var one = it
-  if sat(to.told + needs) > sat(told_most - kept) and length(it.value) + length(it.why) > short_reason {
+  if (to.told + needs) > (told_most - kept) and length(it.value) + length(it.why) > short_reason {
     one.value = ""
     one.status = if it.status == .completed and it.act == .read then .refused else it.status
     one.why = "its answer has no room behind those before it; ask for less at a time"

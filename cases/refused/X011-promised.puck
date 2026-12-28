@@ -112,7 +112,7 @@ flags Can: u8 { none = 0 walk = 1 swim = 2 }
 fn price(x: u8) -> u8 { return if x < 4 then 1 else 0 }
 fn price_of(x: u8) -> u8 { return price(x = x) }
 identity(t: Can) {
-  // says X011 "The type of `t` says more than a use of this `=>` can ask"
+  // says X011 "The type of `t` says more than a use of this `=>` can ask", X004
   price_of(x = u8(t)) => 1
 }
 fn use(x: u8) -> u8 { return price_of(x = x) }

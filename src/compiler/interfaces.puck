@@ -465,7 +465,7 @@ export positional fn write_value(to: &[u8], parts: [Part], value: [Lane]) {
       let from = part.at + u64(i) * part.bytes
       let number = bytes[0..part.bytes] else { return }
       if let place = &to[from..from + part.bytes] { Views.copy(to = place, from = number) }
-      sat(next += 1)
+      next += 1
     }
   }
 }

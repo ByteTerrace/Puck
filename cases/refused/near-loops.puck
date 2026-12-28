@@ -36,7 +36,7 @@ module Walks10
 // says T048
 fn f(d: &[u32]) { for x in &d { } }
 module Walks11
-// says R011
+// says R011, T048
 fn f(d: &[u32]) { for x in &d[1..] { } }
 module Walks12
 // says T026

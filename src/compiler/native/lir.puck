@@ -114,8 +114,8 @@ export enum Op: u8 {
   count_down = 74      /// d = u0 - 1, and the flags say whether that is 0. The carry flag stays.
 }
 
-/// By which way an [Op.root] is found, rounded down or to the nearest whole number. No secret has one (`SEC03`), so a way
-/// may ask what the number is.
+/// By which way an [Op.root] is found, rounded down or to the nearest whole number. No secret has one (`SEC03`), so a
+/// way may ask what the number is.
 export enum Root: u8 {
   down = 0             /// Of any number of one word, which u0 is.
   nearest = 1          /// Of any number of two words, but at most that of an `i64`.
@@ -300,8 +300,8 @@ positional fn only_gives(i: Ins) -> bool {
         lanes_build, top_bits, sha, bytes_pack, lane_scatter, to_vector, from_vector, vector_table, vector_pack,
         vector_order, vector_beside, mask_compare, mask_choose { return true }
     label, jump, jcc, compare, moves, params, leave, call, store, divide, divide_long, float_compare, fixed_divide,
-        zero_bytes, atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store,
-        raise, clear, count_down { return false }
+        zero_bytes, atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store, raise, clear,
+        count_down { return false }
   }
 }
 

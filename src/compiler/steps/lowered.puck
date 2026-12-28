@@ -735,7 +735,7 @@ export positional fn read_spot(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
   let size = 8 * u32(spot.type.kind.bytes())
   for k in 0..spot.type.lanes {
     let all = sat(spot.bits + k * size)
-    let bits = l.bits_at(pieces, sat(spot.piece + all / 64), all % 64, spot.type.kind)
+    let bits = l.bits_at(pieces, (spot.piece + all / 64), all % 64, spot.type.kind)
     l.c.room.push(&lanes, l.from_bits(bits, spot.type.kind))
   }
   return l.vector(lanes.used(), spot.type)
@@ -747,7 +747,7 @@ positional fn bits_at(l: &Lowered, pieces: [u32], nth: u32, bits: u32, kind: Kin
   let type = l.c.type(word)
   if kind.bytes() == 16 {
     let wide = Pir.single(kind = .u128)
-    let high = l.both(.shift_left, .wrap, l.into(pieces[sat(nth + 1)] else word, wide), l.constant(wide, 64))
+    let high = l.both(.shift_left, .wrap, l.into(pieces[(nth + 1)] else word, wide), l.constant(wide, 64))
     return l.both(.bits_or, .proved, l.into(word, wide), high)
   }
   let moved = if bits == 0 then word else l.both(.shift_right, .proved, word, l.constant(type, bits))
@@ -811,7 +811,7 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
       let flag = to.count
       l.c.room.push(&to, Piece(type = Pir.single(kind = .bool), at = at))
       l.pieces_of(is.of, sat(at + row.room), &to)
-      for k in sat(flag + 1)..max(sat(flag + 1), to.count) {
+      for k in (flag + 1)..max((flag + 1), to.count) {
         let one = &to.used()[k] else { break }
         if one.flag == nowhere { one.flag = flag }
       }

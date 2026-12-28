@@ -255,7 +255,7 @@ export positional fn joined(op: Pir.Op, a: End, b: End) -> End {
   let y = b.laps - (if b.at < 0 then 1 else 0)
   let at = if op == .bits_and then a.at & b.at else if op == .bits_or then a.at | b.at else a.at ^ b.at
   let above = if op == .bits_and then x & y else if op == .bits_or then x | y else x ^ y
-  return stop(at, sat(above + (if at < 0 then 1 else 0)))
+  return stop(at, (above + (if at < 0 then 1 else 0)))
 }
 
 /// The least number of one bits alone that is not below [a].

@@ -99,13 +99,7 @@ export positional fn check(s: &Subjects.Subject, f: Modules.Function) {
     return
   }
   if fact != nowhere {
-    s.tell(
-      .T047,
-      fact,
-      "Other worlds cannot check this condition\nhelp: Check the inputs in the function.",
-      "",
-      "",
-    )
+    s.tell(.T047, fact, "Other worlds cannot check this condition\nhelp: Check the inputs in the function.", "", "")
     let at = s.tree.span(fact)
     s.book.more(at.start, at.end, "\nplaceholder: ")
     return
@@ -137,6 +131,14 @@ export positional fn whole(s: &Subjects.Subject, f: Modules.Function, all: u32, 
   let _ = all
   let is = s.row(f.gives).is
   if f.gives != 0 and not crosses(&s, if is.form == .maybe then is.of else f.gives) { no_crossing(&s, f.node) }
+}
+
+/// Whether another world can say each parameter of [f] from the parameter [from] on and hear what it gives. If not,
+/// [whole] tells it, and nothing is written that answers for [f].
+export positional fn is_askable(s: &Subjects.Subject, f: Modules.Function, from: u32) -> bool {
+  let is = s.row(f.gives).is
+  if f.gives != 0 and not crosses(&s, if is.form == .maybe then is.of else f.gives) { return false }
+  return all(for nth in from..max(from, f.params.count) { crosses(&s, s.param_of(f, nth).type) })
 }
 
 positional fn no_crossing(s: &Subjects.Subject, node: u32) {

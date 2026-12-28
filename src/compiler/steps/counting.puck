@@ -275,7 +275,14 @@ positional fn together(l: &Lowered.Lowered, all: [u32]) -> u32 {
 positional fn times_long(l: &Lowered.Lowered, x: [u32], by: Edges.End) -> [u32] {
   if by == Edges.of(1) { return x }
   if let shift = power_of(by) { return LongNumbers.shifted(&l, x, shift, true, false) }
-  return LongNumbers.product(&l, x, l.number_words(by, u32(min(length(x), LongNumbers.most))))
+  let words = u32(min(length(x), LongNumbers.most))
+  // Whole words of twos are shifted in behind the product, so that the words which they leave at 0 are known to be.
+  let twos = u32(min(tzcnt(by.bits()), 255))
+  if twos >= 64 {
+    let odd = LongNumbers.product(&l, x, l.number_words(by.quotient(Edges.power(twos)), words))
+    return LongNumbers.shifted(&l, odd, twos, true, false)
+  }
+  return LongNumbers.product(&l, x, l.number_words(by, words))
 }
 
 // Has code for the step [own], which works in so many [words], or returns `false` for one that is none of these. The lanes
@@ -626,7 +633,7 @@ export positional fn claimed(l: &Lowered.Lowered, x: u32, range: Bounds.Range, i
   if said.op == .prove
       and (traits == .none or said.traits & traits != .none)
       and (l.c.numbers.get(said.extra.at) else 0) == numbers[0]
-      and (l.c.numbers.get(sat(i64(said.extra.at) + 1)) else 0) == numbers[1] {
+      and (l.c.numbers.get((i64(said.extra.at) + 1)) else 0) == numbers[1] {
     return x
   }
   let extra = l.c.room.put_all(&l.c.numbers, numbers)
@@ -1029,7 +1036,7 @@ struct Ratio {
   x: u32
   over: Bounds.Range
   up: Edges.End
-  is_number: bool = false  /// Whether [y] is the number 1.
+  is_number: bool = false  // Whether [y] is the number 1.
   y: u32 = nowhere
   by: Bounds.Range
   down: Edges.End
@@ -1057,13 +1064,13 @@ positional fn size_as(l: &Lowered.Lowered, x: u32, range: Bounds.Range, type: Pi
 
 // In what a [Ratio] is worked out.
 struct Room {
-  kind: Kinds.Kind        /// The type that has all the sizes.
-  low: Edges.End          /// The least size of the dividend, and the greatest,
+  kind: Kinds.Kind        // The type that has all the sizes.
+  low: Edges.End          // The least size of the dividend, and the greatest,
   top: Edges.End
-  bottom: Bounds.Range    /// and between which the divisor lies.
-  is_odd: bool            /// Whether that is an odd constant,
-  more: Edges.End         /// and half of it then, or 0.
-  highest: Edges.End      /// The most that comes of it, rounded down.
+  bottom: Bounds.Range    // and between which the divisor lies.
+  is_odd: bool            // Whether that is an odd constant,
+  more: Edges.End         // and half of it then, or 0.
+  highest: Edges.End      // The most that comes of it, rounded down.
 }
 
 // The room for [ratio] held to the ends [all], which have 0 between them, or `none` where the sizes of the two do not
@@ -1077,12 +1084,8 @@ positional fn room_for(ratio: Ratio, all: Bounds.Range) -> Room? {
   if top.is_far() or bottom.high.is_far() or bottom.high.is_below(bottom.low) { return none }
   let is_odd = ratio.is_number and bottom.high.bits() & 1 != 0
   let more = if is_odd then bottom.high.quotient(Edges.of(2)) else Edges.End()
-  let sized_ = size_kind(top.plus(more).greater(bottom.high)) else { return none }
+  let kind = size_kind(top.plus(more).greater(bottom.high)) else { return none }
   if not bottom.high.is_below(Edges.power(127)) { return none }
-  // What is left is below the divisor, and twice that and 1 more is compared with it. Past 2^126 an `i128` has no room
-  // for that.
-  let is_past = sized_ == .i128 and Edges.power(126).is_below(bottom.high)
-  let kind: Kinds.Kind = if is_past then .u128 else sized_
   let highest = top.plus(more).quotient(bottom.low)
   if all.low.near() > 0 or all.high.near() < 0 { return none }
   if not all.within(Bounds.full(.i64)) and not highest.is_below(Bounds.full(.i64).high) { return none }
@@ -1102,7 +1105,7 @@ positional fn room_for(ratio: Ratio, all: Bounds.Range) -> Room? {
 //
 // The sizes are divided, in the fewest bits that have all that they can be, and the sign comes back at the end. With
 // q and r for what the division gives and leaves, the next number is nearer if 2 * r and the lowest bit of q are more
-// than the divisor. An odd constant leaves no half: the quotient is that of the dividend and half the divisor.
+// than the divisor, which is asked without the doubling. An odd constant leaves no half: the quotient is that of the dividend and half the divisor.
 positional fn nearest_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range) -> u32? {
   let word = Pir.single(kind = .u64)
   let room = room_for(ratio, all) else { return none }
@@ -1131,8 +1134,10 @@ positional fn nearest_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range
   let back = l.both(.multiply, .wrap, l.resized(q, rests), l.resized(d, rests))
   let r = l.both(.subtract, .wrap, l.resized(n, rests), back)
   let odd = l.both(.bits_and, .proved, l.resized(q, rests), l.constant(rests, 1))
-  let twice = l.both(.bits_or, .proved, l.both(.shift_left, .wrap, r, l.constant(rests, 1)), odd)
-  let is_up = l.both(.less, .proved, l.resized(d, rests), twice)
+  // Twice what is left loses its top bit where the divisor fills its type. What the divisor still lacks says the same
+  // and fits: 2 * r + odd > d is r + odd > d - r, and r is below d.
+  let missing = l.both(.subtract, .wrap, l.resized(d, rests), r)
+  let is_up = l.both(.less, .proved, missing, l.both(.add, .wrap, r, odd))
   // Past the ends it does not matter what was left.
   let size = short_size(&l, q, highest, all)
   let made = l.both(.add, .wrap, size.of, l.into(is_up, word))
@@ -1263,7 +1268,9 @@ positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
     let all = Bounds.result(.multiply, l.range(a), Bounds.only(by.up))
     type = Pir.vector(kind = l.kind_in(all.join(Bounds.only(by.down)), .i64), lanes = result.lanes)
   }
-  var x = times(&l, l.as_type(a, type), by.up)
+  // One number that stands for each lane is made a vector of `type` before anything is done to it: in its own shorter
+  // type a shift would drop bits, and a sum of lanes cannot be made of it.
+  var x = times(&l, widened(&l, l.as_type(a, broad(&l, a, type)), type), by.up)
   if by.down != Edges.of(1) {
     x = l.both(.divide, .proved, x, l.number(Pir.lane(of = type), by.down))
     x = l.into(x, whole)
@@ -1273,6 +1280,7 @@ positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
 }
 
 positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
+  if own.operands.count > 2 { return parted_quotient(&l, own, a) }
   let type = l.class(own.value)
   let is_plain = l.class(a) == type
       and l.class(b) == type
@@ -1295,6 +1303,22 @@ positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
     return l.vector(lanes.used(), type)
   }
   return quotient_one(&l, own, a, b, 0, type)
+}
+
+// The quotient of [a] by a divisor that is a choice, whose parts stand behind it as operands: one to divide by, and
+// then for each constant the truth value that says that it is chosen, and the constant. A constant is a factor, so no
+// more than the one division by a stored number is made.
+positional fn parted_quotient(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
+  let type = l.class(own.value)
+  var made = quotient_one(&l, own, a, l.body.read(own, 2), 0, type)
+  var k: u32 = 3
+  while k < own.operands.count bound greatest(u32) {
+    let flag = l.as_type(l.body.read(own, k), Pir.single(kind = .bool))
+    let other = quotient_one(&l, own, a, l.body.read(own, (k + 1)), 0, type)
+    made = l.chosen(flag, other, made)
+    k = sat(k + 2)
+  }
+  return made
 }
 
 // The nearest step of [type] to the lane [lane] of [a] over that of [b], held to the ends of the type.
@@ -1706,7 +1730,7 @@ export struct Counted { x: u32 = nowhere v: u32 = nowhere range: Bounds.Range = 
 export positional fn part_of(l: &Lowered.Lowered, v: u32, lane: u32, times: i256) -> Counted {
   let is_long = l.words_in(v) > 0 or l.body.value(v).is == .constant
   if is_long and lane == 0 { return Counted(v = v, range = l.range(v), times = times) }
-  return Counted(x = if lane == 0 then l.one(v) else l.lane_in(v, sat(lane - 1)), range = l.range(v), times = times)
+  return Counted(x = if lane == 0 then l.one(v) else l.lane_in(v, (lane - 1)), range = l.range(v), times = times)
 }
 
 /// Whether the sum of [all] and [plus] is at most 0. What counts below zero goes to the other side, so that no part of

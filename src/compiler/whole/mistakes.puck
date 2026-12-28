@@ -254,7 +254,7 @@ export positional fn of_constants(room: &Supplies.Supply, tree: &Grammar.Tree) -
   let made: &[bool] = room.zeros(length(tree.nodes))
   let items = stack(Lists.List(u32))
   let open = stack(Lists.List(u32))
-  for at in 0..sat(u32(length(tree.nodes))) {
+  for at in 0..u32(length(tree.nodes)) {
     if tree.kind(at) == .Function { room.push(&items, at) }
     if tree.kind(at) == .Constant { room.push(&open, at) }
   }

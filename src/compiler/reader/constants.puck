@@ -176,7 +176,8 @@ positional fn looked(c: &Writing.Writer, own: Modules.Constant, at: u32, type: u
 export positional fn known_at(c: &Writing.Writer, place: u32, type: u32) -> u32? {
   let d = &c.draft
   let is = c.s.row(type).is
-  let is_number = (is.form == .plain and is.lanes == 1) or (is.form == .choice and c.s.row(type).traits & .holds == .none)
+  let is_number = (is.form == .plain and is.lanes == 1)
+      or (is.form == .choice and c.s.row(type).traits & .holds == .none)
   if not is_number { return none }
   var at = place
   var nth: u64 = 0
@@ -222,15 +223,9 @@ export positional fn callable(c: &Writing.Writer, value: u32) -> u32 {
 
 // The element [made] of the constant [own] of the module [home] with the number [nth]: each function in it is that
 // number, of the type of the place with the name of the function that chooses there. While a constant is made it is a
-// function still.
-positional fn called_by(
-  c: &Writing.Writer,
-  own: Modules.Constant,
-  home: u32,
-  made: u32,
-  nth: u32,
-) -> Writing.Found {
-  if c.is_constant { return Operators.value(&c, made, own.type) }
+// function still, unless that lies in another module.
+positional fn called_by(c: &Writing.Writer, own: Modules.Constant, home: u32, made: u32, nth: u32) -> Writing.Found {
+  if c.is_constant and home == c.s.m.name { return Operators.value(&c, made, own.type) }
   let d = &c.draft
   let all = stack(Lists.List(u32))
   let types = d.atoms_of(own.type)
@@ -250,16 +245,19 @@ positional fn called_by(
   return Operators.value(&c, d.make(own.type, all.used()), own.type)
 }
 
+/// Whether [found] has a function of an element that lies in another module.
+export positional fn is_lent(c: &Writing.Writer, found: Writing.Found) -> bool {
+  let d = &c.draft
+  return any(for k in 0..length(d.atoms_of(found.type)) {
+    let is = c.s.row(d.type_of(d.atom(found.value, sat(u32(k))))).is
+    is.form == .entry and is.name != 0 and is.home != c.s.m.name
+  })
+}
+
 /// What the constant [found] is where its value is asked for. A table that has to be read by its elements has none.
 export positional fn value_of(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   if found.is != .constant { return found }
-  c.s.tell(
-    .T011,
-    node,
-    "Table `{}` cannot form a view\nhelp: Use `for` to read its elements.\nplaceholder: []",
-    "",
-    "",
-  )
+  c.s.tell(.T011, node, "Table `{}` cannot form a view\nhelp: Use `for` to read its elements.\nplaceholder: []", "", "")
   return c.broken()
 }
 
@@ -379,7 +377,7 @@ export positional fn read_run(c: &Writing.Writer, run: u32, type: u32, to: &[Edg
     let is = c.s.row(one).is
     for _ in 0..max(is.lanes, 1) {
       if at >= count { return }
-      let bits: i256 = wrap(i256(Views.read_number(bytes, sat(u32(32 * at)), 32, 0u256)))
+      let bits: i256 = wrap(i256(Views.read_number(bytes, u32(32 * at), 32, 0u256)))
       to[at] = Edges.read(is.kind, bits) else { return }
       wrap(at += 1)
     }
@@ -389,7 +387,7 @@ export positional fn read_run(c: &Writing.Writer, run: u32, type: u32, to: &[Edg
 /// The run that has [numbers], for [Types.Part.start].
 export positional fn run_of(c: &Writing.Writer, numbers: [Edges.End]) -> u32 {
   let bytes: &[u8] = c.s.work.zeros(32 * length(numbers))
-  for k in 0..length(numbers) { Views.write_number(&bytes, sat(u32(32 * k)), 32, numbers[k].bits()) }
+  for k in 0..length(numbers) { Views.write_number(&bytes, u32(32 * k), 32, numbers[k].bits()) }
   return c.s.run(bytes)
 }
 

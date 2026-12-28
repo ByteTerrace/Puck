@@ -144,8 +144,9 @@ Which of two neighbours to take:
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
   compiler calls for a population, and no author needs it.
 - [Cpu](cpu.puck) says what the processor and the system can run. It is for the node and the host, not for a world.
-- [Uuids](maths/uuids.puck) for names that nobody hands out: UUIDs of version 4 from the random bytes that you give it,
-  one or a row of them, their text both ways, and the GUIDs of Windows. `Jobs.new_uuid` makes one that nobody can guess.
+- [Uuids](maths/uuids.puck) for names that nobody hands out: a UUID is a `u128` in the order of RFC 9562, so it
+  compares, hashes and sorts as any number. It makes those of version 4 from the random bytes that you give it, one or
+  a row of them, their text both ways, and the GUIDs of Windows. `Jobs.new_uuid` makes one that nobody can guess.
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.

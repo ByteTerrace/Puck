@@ -228,7 +228,7 @@ positional fn kernel_head(c: &Writing.Writer, f: &Modules.Function) {
   }
   if let own = &c.s.m.passes.used()[f.of_pass] {
     own.elements = n
-    own.words = sat(is.lanes * (is.kind.bytes() / 4))
+    own.words = (is.lanes * (is.kind.bytes() / 4))
   }
   param(&c, c.s.first(params), index_type(&c, n))
 }
@@ -507,7 +507,7 @@ export positional fn all(c: &Writing.Writer) {
       return
     }
     pass.first_word = clamp(words, 0, greatest(u32))
-    sat(words += u64(pass.elements) * pass.words)
+    words += u64(pass.elements) * pass.words
     var frame = pass.kernel != nowhere or pass.first_word != 0
     for own in stack([pass.kernel, pass.vertex, pass.fragment]) {
       if own != nowhere { bare_constants(&c, own) }
@@ -655,24 +655,13 @@ positional fn earlier(a: Modules.Snapped, b: Modules.Snapped) -> bool {
 }
 
 positional fn lay_out(c: &Writing.Writer, read: &Lists.List(Modules.Snapped)) {
-  // A module shows its passes a few dozen members at most, so each is put where it belongs one after the other.
-  for k in 1..max(read.count, 1) {
-    var at = k
-    while at > 0 bound greatest(u32) {
-      let one = read.get(at) else { break }
-      let before = read.get(at - 1) else { break }
-      if not earlier(one, before) { break }
-      let _ = read.set(index = at - 1, item = one)
-      let _ = read.set(index = at, item = before)
-      at -= 1
-    }
-  }
+  c.s.work.sort(items = read.used(), less = (a, b) { earlier(a, b) })
   var offset: u64 = 0
   for one in read.used() {
     let row = c.s.row(one.type)
     let align: u64 = max(row.align, 4)
-    let at = sat(sat(offset + (align - 1)) / align * align)
-    offset = sat(at + row.bytes)
+    let at = ((offset + (align - 1)) / align * align)
+    offset = (at + row.bytes)
     if offset > greatest(u32) {
       c.s.tell(.R013, c.s.node, "The shader snapshot exceeds 4294967295 bytes", "", "")
       return

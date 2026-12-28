@@ -68,7 +68,7 @@ positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Mod
   let all: [Modules.Kept] = to.used()
   let found: u32? = Growable.find_or_insert(
     into = &index,
-    hash = (seed) { hash(one.more, hash(one.words, seed)) },
+    hash = (seed) { hash(one.below, hash(one.more, hash(one.words, seed))) },
     number = next,
     same = (n) { is_same(all[n] else Modules.Kept(), one) },
     from = &room.from,
@@ -84,6 +84,8 @@ positional fn is_same(a: Modules.Kept, b: Modules.Kept) -> bool {
       and a.words.w == b.words.w
       and a.more.x == b.more.x
       and a.more.y == b.more.y
+      and a.below.x == b.below.x
+      and a.below.y == b.below.y
 }
 
 // Has a function whose code nobody reads say what its declaration does.

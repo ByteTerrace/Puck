@@ -106,9 +106,9 @@ export struct Line {
 }
 
 /// What is known of the number of [kind] in the low bits of a lane of the parameters: it is one of the [span] above
-/// [low], or [low] itself. If there are any [known], it is one of these instead. If there are any
-/// [ties], it is nothing of that: then the numbers of these lanes, each as many times as it says, and [plus] are at
-/// most 0 together. All of it holds only for an input for which each of [by] does.
+/// [low], or [low] itself. If there are any [known], it is one of these instead. If there are any [ties], it is nothing
+/// of that: then the numbers of these lanes, each as many times as it says, and [plus] are at most 0 together. All of
+/// it holds only for an input for which each of [by] does.
 export struct Limit {
   lane: u32 = 0
   kind: Kinds.Kind = .none
@@ -582,13 +582,13 @@ positional fn put_clauses(
   while next < order.count bound nowhere {
     let at = order.get(next) else 0
     let gate = w.c.gates.get(at) else Circuits.Gate()
-    sat(next += 1)
+    next += 1
     if (gate.is == .both or gate.is == .differ) and not is_closed(&w, at) {
       reach(&q, places, &order, gate.a)
       reach(&q, places, &order, gate.b)
     }
   }
-  q.count = sat(order.count + 1)
+  q.count = (order.count + 1)
   for one in roots { if one != Circuits.yes { Solver.add(&q, [named(places, one)]) } }
   q.room.push(&rows, ChainProofs.Row())
   for at in order.used() {
@@ -968,7 +968,7 @@ positional fn apart(
   if met != 0 {
     // In a case little may be left to ask.
     let one = ask(&w, bit, w.quick, Spans.Span())
-    sat(steps += one.steps)
+    steps += one.steps
     let is_loose = one.answer == .found and has_power(&w, met)
     if one.answer != .unknown and not is_loose { return Asked(answer = one.answer, steps = steps, size = one.size) }
   }
@@ -1913,7 +1913,7 @@ positional fn work(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, reads: [
     set(&w, &f, result, Circuits.part(all, 0, wide))
     // A number with a sign fits if the bit above it is that sign.
     let past = Circuits.at(&c, all, wide)
-    let is_past = if has_sign then Circuits.differ(&c, past, Circuits.at(&c, all, sat(wide - 1))) else past
+    let is_past = if has_sign then Circuits.differ(&c, past, Circuits.at(&c, all, (wide - 1))) else past
     set(&w, &f, wrap(result + 1), one_bit(&w, is_past))
     return true
   } else if step.results.count != 1
@@ -2164,7 +2164,7 @@ positional fn multiplied(w: &Walk, own: Pir.Step, lane: Lane) -> Spans.Span {
 positional fn low_zeros(w: &Walk, word: Spans.Span) -> u32 {
   let c = &w.c
   var count: u32 = 0
-  while count < word.count and Circuits.at(&c, word, count) == Circuits.no bound nowhere { sat(count += 1) }
+  while count < word.count and Circuits.at(&c, word, count) == Circuits.no bound nowhere { count += 1 }
   if w.here.held.count == 0 { return count }
   // An odd number and its inverse leave some, which only their bits tell.
   for k in count..min(word.count, most_exact) {

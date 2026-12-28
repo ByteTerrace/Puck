@@ -1,0 +1,11 @@
+raw module Bad
+struct Part { key: [u8] }
+fn changed(it: T, by: fn(it: T) -> T) -> T where T in any { return by(it = it) }
+fn block(part: Part) -> [u8] {
+  let made = changed(it = part, by = (_) {
+    let own = stack([u8; 2])
+    Part(key = own)
+  })
+  // says E011 placeholder
+  return made.key
+}

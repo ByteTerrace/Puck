@@ -748,11 +748,11 @@ positional fn put_runner(h: &Making, tried: [[u8]], text: &Lists.List(u8)) {
   room.push_all(&text, "  %all.0 = const u32 0\n")
   var nth: u32 = 0
   for name in tried {
-    nth = sat(nth + 1)
+    nth = (nth + 1)
     let got: [u8] = room.decimal(nth)
     room.push_all(&text, room.joined(["  %new.", got, " = call @", clearer, "() -> (u32)\n"]))
     room.push_all(&text, room.joined(["  %got.", got, " = call @", name, "(%report) -> (u32)\n"]))
-    let before: [u8] = room.decimal(sat(nth - 1))
+    let before: [u8] = room.decimal((nth - 1))
     room.push_all(&text, room.joined(["  %all.", got, " = or %all.", before, ", %got.", got, "\n"]))
   }
   room.push_all(&text, "  return %all.")

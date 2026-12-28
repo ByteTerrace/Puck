@@ -10,5 +10,5 @@ module Hands
 input keys: Keys
 state { n: u32 = 0 v: [u8; 4] }
 fn count(keys: &Keys.State) -> u32 { return keys.n }
-// says T001 placeholder
+// says N011 placeholder "`keys` is read-only"
 tick { n = count(keys = keys) }

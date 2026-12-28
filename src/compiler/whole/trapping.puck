@@ -1,6 +1,6 @@
 /// The door to the processor for `check`, which runs code that the compiler has just made in this very process
-/// ([Hosting.Host]). Each call is one of [Faults], so a fault ends the call and not `puckc`. The code runs on a stack of
-/// its own, and another thread ends a call that does not end by itself.
+/// ([Hosting.Host]). Each call is one of [Faults], so a fault ends the call and not `puckc`. The code runs on a stack
+/// of its own, and another thread ends a call that does not end by itself.
 ///
 ///     let host = stack(Hosting.Host)
 ///     if Trapping.open(&host) { .. }

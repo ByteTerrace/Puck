@@ -227,12 +227,12 @@ property(seed: u64, steps: u32 in 0..=64) {
       sizes[k] = 0
     } else {
       let bytes = ((draw >> 8) % (most / step) + 1) * step
-      let fits = bytes <= sat(most - sum)
+      let fits = bytes <= (most - sum)
       s.claim(bytes) == fits
       if fits {
         sizes[k] = bytes
-        sum = sat(sum + bytes)
-        ranges = sat(ranges + 1)
+        sum = (sum + bytes)
+        ranges = (ranges + 1)
         peak = max(peak, sum)
       } else if refused == 0 {
         refused = bytes

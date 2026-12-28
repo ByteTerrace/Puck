@@ -244,7 +244,7 @@ export positional fn put_lines(
       let is_place = kind == .list or all_digits(key)
       let front = if name == "" then "" else if is_place then "[" else "."
       let whole = room.joined([name, if name == "" and is_place then "[" else front, key, if is_place then "]" else ""])
-      sat(nth += 1)
+      nth += 1
       put_lines(&room, &to, whole, all.value) else { return }
     }
     return

@@ -3,8 +3,8 @@
 /// that has [judge_file] judge it.
 ///
 /// Behind the check may stand that the edits of the messages mend the program (`// edits mend it`), that a command says
-/// the message (`by compose`), which programs ran before (`NAME.before.puck`), and which commands change the program
-/// or fail on it (`// puckc ..`, `NAME.after.puck`).
+/// the message (`by compose`), which programs ran before (`NAME.before.puck`), and which commands change the program or
+/// fail on it (`// puckc ..`, `NAME.after.puck`).
 raw module Casing
 import Assembling
 import Checkouts
@@ -68,8 +68,8 @@ export positional fn plain(m: &Shell.Shell, text: [u8]) -> [u8] {
 positional fn without_end(text: [u8]) -> [u8] {
   var last = length(text)
   while last > 0 bound greatest(u32) {
-    if text[sat(last - 1)] != ' ' { break }
-    last = sat(last - 1)
+    if text[(last - 1)] != ' ' { break }
+    last = (last - 1)
   }
   return text[0..last]
 }
@@ -244,7 +244,7 @@ positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, said: u32, to: &Loo
   Sourcing.settle(&p)
   var mistakes: u32 = 0
   for one in p.told.used() {
-    if not Sourcing.is_remark(one.said) { sat(mistakes += 1) }
+    if not Sourcing.is_remark(one.said) { mistakes += 1 }
     let heard = to.heard.used()
     let is_there = any(for k in 0..length(heard) {
       heard[k].path == one.path
@@ -253,17 +253,20 @@ positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, said: u32, to: &Loo
     })
     if is_there { continue }
     let trust = if one.edits == 0 then "no edit" else word_of(one.trust)
-    m.room.push(&to.heard, Expectations.Heard(
-      path = m.room.copy(one.path),
-      line = one.line,
-      code = m.room.copy(one.code),
-      trust = trust,
-      problem = m.room.copy(one.problem),
-      note = m.room.copy(one.note),
-      help = m.room.copy(one.help),
-      shown = m.room.copy(one.shown),
-      is_remark = Sourcing.is_remark(one.said),
-    ))
+    m.room.push(
+      &to.heard,
+      Expectations.Heard(
+        path = m.room.copy(one.path),
+        line = one.line,
+        code = m.room.copy(one.code),
+        trust = trust,
+        problem = m.room.copy(one.problem),
+        note = m.room.copy(one.note),
+        help = m.room.copy(one.help),
+        shown = m.room.copy(one.shown),
+        is_remark = Sourcing.is_remark(one.said),
+      ),
+    )
     if not Sourcing.is_remark(one.said) { sat(to.wrong += 1) }
     m.room.push_all(&to.messages, one.shown)
   }
@@ -335,11 +338,14 @@ positional fn put_edits(m: &Shell.Shell, path: [u8], told: [Sourcing.Told], to: 
     if one.path != path or one.edits == 0 { continue }
     for edit in Excerpts.mends(&m.room, one.said, one.all) {
       let text = one.words[edit.text.start..sat(edit.text.start + edit.text.length)] else ""
-      m.room.push(&to, Edit(
-        nth = nth,
-        trust = one.trust,
-        splice = Splices.Splice(start = edit.start, end = edit.end, text = m.room.copy(text)),
-      ))
+      m.room.push(
+        &to,
+        Edit(
+          nth = nth,
+          trust = one.trust,
+          splice = Splices.Splice(start = edit.start, end = edit.end, text = m.room.copy(text)),
+        ),
+      )
     }
     sat(nth += 1)
   }
@@ -381,13 +387,7 @@ export positional fn fixed(m: &Shell.Shell, path: [u8], text: [u8], told: [Sourc
 
 /// Puts the edits of all messages into the program at [path], of which [first] is the look at it, round after round,
 /// and says behind [to] what is wrong with what they leave. Returns that.
-export positional fn mend(
-  m: &Shell.Shell,
-  path: [u8],
-  first: &Look,
-  order: Order,
-  to: &Lists.List(u8),
-) -> [u8] {
+export positional fn mend(m: &Shell.Shell, path: [u8], first: &Look, order: Order, to: &Lists.List(u8)) -> [u8] {
   var now: [u8] = first.mended
   let how = stack(order)
   how.tests = false
@@ -484,9 +484,14 @@ positional fn judge(
     return
   }
   if by != .check and not found.went {
-    m.room.push_all(&to, m.room.joined([
-      "the check says what is wrong here, so nothing is left for `", Expectations.word_of(by), "` to say\n"
-    ]))
+    m.room.push_all(
+      &to,
+      m.room.joined([
+        "the check says what is wrong here, so nothing is left for `",
+        Expectations.word_of(by),
+        "` to say\n"
+      ]),
+    )
   }
   if Expectations.speaks(text) {
     put_differences(&m, sources, &found, &to)
@@ -589,14 +594,24 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
   let made = stack(Texts.Cursor(rest = m.read(copy) else ""))
   var number: u32 = 0
   while wanted.rest != "" or made.rest != "" bound greatest(u32) {
-    number = sat(number + 1)
+    number = (number + 1)
     let is_more = made.rest != ""
     let line = made.read_part('\n')
     if line == wanted.read_part('\n') and is_more { continue }
-    m.room.push_all(&to, m.room.joined([
-      "`", m.shown(after), "` says something else than the edits make, in ", copy, ":", m.room.decimal(number), "\n",
-      line, "\n"
-    ]))
+    m.room.push_all(
+      &to,
+      m.room.joined([
+        "`",
+        m.shown(after),
+        "` says something else than the edits make, in ",
+        copy,
+        ":",
+        m.room.decimal(number),
+        "\n",
+        line,
+        "\n"
+      ]),
+    )
     return
   }
 }
@@ -667,7 +682,7 @@ positional fn put_part(m: &Shell.Shell, to: &Lists.List(u8), line: [u8]) {
     while at < length(line) bound greatest(u32) {
       if Texts.starts_with(text = line[at..], front = gap) {
         m.room.push_all(&to, "{ }")
-        at = sat(at + length(gap))
+        at = (at + length(gap))
       } else {
         m.room.push(&to, line[at])
         at += 1
@@ -708,7 +723,10 @@ positional fn judge_block(
     }
     if part.count == 0 or reads(&m, part.used()) { continue }
     Expectations.put_place(&m, &to, m.shown(path), first)
-    m.room.push_all(&to, "this part of a program reads as none of module items, the members of a `state` or a `world`, and the statements of a function\n")
+    m.room.push_all(
+      &to,
+      "this part of a program reads as none of module items, the members of a `state` or a `world`, and the statements of a function\n",
+    )
   }
 }
 
@@ -787,7 +805,7 @@ positional fn spoken(m: &Shell.Shell, text: [u8], heard: [Expectations.Heard], b
     let end = Texts.end_of_part(rest, '\n')
     let line = rest[0..end]
     let is_last = end >= length(rest)
-    number = sat(number + 1)
+    number = (number + 1)
     var own = line
     var stays = true
     if let place = Expectations.says_at(line) {

@@ -35,10 +35,19 @@ export struct Worked {
 export struct Wanted { code: Core.Code type: u32 = 0 node: u32 = nowhere }
 
 /// What came of one that ran: its numbers in [Subject.answered], or nothing, and whether a mistake that was told is the
-/// reason.
-export struct Answer { is_there: bool = false follows: bool = false numbers: Spans.Span = Spans.Span() }
+/// reason, or a check of its own that did not hold. [why] says how the run ended, and [check] is the node of that
+/// check, or 0.
+export struct Answer {
+  is_there: bool = false
+  follows: bool = false
+  is_refused: bool = false
+  why: [u8] = ""
+  check: u32 = 0
+  numbers: Spans.Span = Spans.Span()
+}
 
-/// A function that the compiler writes for a type ([JsonCode]): what it does, the type, and its name once it is written.
+/// A function that the compiler writes for a type ([JsonCode]): what it does, the type, and its name once it is
+/// written.
 export struct Derived { does: u8 = 0 type: u32 = 0 made: [u8] = "" }
 
 /// A look-up of a name takes one step in a map, and of a type one row of the table of the process.
@@ -63,7 +72,9 @@ export struct Subject {
   answered: Lists.List(Edges.End)
   nth: u32                       /// and how often it asked in this reading.
   /// What a constant, a type or an input is made with and nobody knows, and how many mistakes there were before it.
-  unsure: Lists.List(u32)
+  unsure: Lists.List(Modules.Doubt)
+  refused: Lists.List(Modules.Doubt)  /// And of what a check did not hold when it ran.
+  lacks: bool                    /// Whether there was one of these.
   told: u32
   /// Whether what the code of a constant asks is proved. Who only calls the module needs no more than its heads.
   proves: bool
@@ -80,12 +91,12 @@ export struct Subject {
 }
 
 /// What the tree alone does not say of a node in a body: the type of what it gives, or of what a dot in front of it
-/// stands for, and of a call the function by its module and its name, and whether it can change its first parameter. The
-/// numbers are the same in every module.
+/// stands for, and of a call the function by its module and its name, and whether it can change its first parameter.
+/// The numbers are the same in every module.
 export struct Noted { type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false }
 
-/// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it
-/// again, and what knows no type leaves the one that was known.
+/// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it again, and what
+/// knows no type leaves the one that was known.
 export positional fn note(s: &Subject, node: u32, type: u32) {
   if type != 0 and type != s.desk.unknown { if let one = &s.notes[node] { one.type = type } }
 }
@@ -265,7 +276,7 @@ export positional fn meaning(s: &Subject, name: u32) -> Modules.Meaning {
 
 /// Has the names of the language stand for what it has by them.
 export positional fn speak(s: &Subject) {
-  for k in 1..length(Builtins.rows) { keep(&s, &s.language, s.run(Builtins.rows[k].text), sat(u32(k))) }
+  for k in 1..length(Builtins.rows) { keep(&s, &s.language, s.run(Builtins.rows[k].text), u32(k)) }
   for k in 0..256u32 {
     let kind = Kinds.nth(k) else { continue }
     keep(&s, &s.language, s.run(Kinds.name(of = kind)), k + 256)

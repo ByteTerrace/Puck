@@ -43,7 +43,7 @@ export struct Verdict {
   why: Why = .none
   does: Does = .nothing
   by: u32 = nowhere         /// The function that does that, by its symbol.
-  is_left_out: bool = false /// Whether the types alone say that its condition does not hold, so that nobody uses it.
+  is_left_out: bool = false  /// Whether the types alone say that its condition does not hold, so that nobody uses it.
   /// The steps of the line that are calls on its left side.
   calls: [u32] = []
 }

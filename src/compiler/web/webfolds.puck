@@ -1,8 +1,8 @@
-/// Makes the code of a function of WebAssembly smaller. [WebCode] puts every value into a local. One that is read
-/// where the stack is as high as when it was written can stay on the stack instead: what lies between took nothing from
-/// below it and left nothing above it. Then neither the write nor the read is needed, or, where it is read again later,
-/// the write leaves it there too. The locals that are left get new numbers, the ones that are named most often those
-/// that take one byte.
+/// Makes the code of a function of WebAssembly smaller. [WebCode] puts every value into a local. One that is read where
+/// the stack is as high as when it was written can stay on the stack instead: what lies between took nothing from below
+/// it and left nothing above it. Then neither the write nor the read is needed, or, where it is read again later, the
+/// write leaves it there too. The locals that are left get new numbers, the ones that are named most often those that
+/// take one byte.
 module WebFolds
 import Arenas
 import Lists
@@ -139,7 +139,7 @@ positional fn number_locals(
   var least: u32 = 1
   while least < greatest(u32) / 2 bound 32 {
     if count(for k in all.used() where (uses[k] else 0) >= least) <= short { break }
-    least = sat(least * 2)
+    least = (least * 2)
   }
   let runs = stack(Lists.List(u8))
   var next = takes
@@ -156,7 +156,7 @@ positional fn number_locals(
       if next == first { continue }
       room.push_leb(&runs, next - first)
       room.push(&runs, u8(type))
-      count = sat(count + 1)
+      count = (count + 1)
     }
   }
   room.push_leb(&to, count)

@@ -142,12 +142,17 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if before == "" {
       wrong.differs(&m, [Stores.world_of(one.text), " is new: `", one.text, "`"])
     } else {
-      wrong.differs(&m, [Stores.world_of(one.text), " ends in another state: `", before, "` before, now `", one.text, "`"])
+      wrong.differs(
+        &m,
+        [Stores.world_of(one.text), " ends in another state: `", before, "` before, now `", one.text, "`"],
+      )
     }
   }
   if whole and is_whole {
     for one in was.used() {
-      if Stores.found(now.used(), Stores.world_of(one.text)) == "" { wrong.differs(&m, [Stores.world_of(one.text), " is gone"]) }
+      if Stores.found(now.used(), Stores.world_of(one.text)) == "" {
+        wrong.differs(&m, [Stores.world_of(one.text), " is gone"])
+      }
     }
   }
   // The same worlds with what a page would run of them. Which of the two is right nobody knows, so none is kept.
@@ -324,7 +329,9 @@ positional fn play(
     }
     let rest = stack(Texts.Cursor(rest = told.used()))
     while length(rest.rest) > 0 bound greatest(u32) {
-      if let one = Stores.shortened(&m, rest.read_part('\n')) { wrong.kept.push(&to, Shell.Path(text = wrong.kept.copy(one))) }
+      if let one = Stores.shortened(&m, rest.read_part('\n')) {
+        wrong.kept.push(&to, Shell.Path(text = wrong.kept.copy(one)))
+      }
     }
     m.arena.reset(mark)
   }

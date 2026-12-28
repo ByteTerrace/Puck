@@ -445,7 +445,7 @@ positional fn named(m: &Shell.Shell, w: &Work, number: u64?) -> Named {
     if at == null { break }
     let p = &view_from_pointer(&[Consoling.Place], at, 1)[0]
     let is_meant = Consoling.reach(&m, &p) == "" and (number else p.node.process) == p.node.process
-    if is_meant { sat(count += 1) }
+    if is_meant { count += 1 }
     if p.node.speaks != 0 and (number else p.node.process) == p.node.process { speaks = p.node.speaks }
     if is_meant and count == 1 {
       there = at

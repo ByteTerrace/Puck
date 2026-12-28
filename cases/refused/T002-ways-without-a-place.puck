@@ -2,24 +2,24 @@
 // with that one if it fits, and nobody takes another type for its sake.
 module Ways
 fn alone(w: u32, a: u8) -> u32 {
-  let one = if w == 0 then a else 300  // says T002 placeholder "outside the range of `u8`"
+  let one = if w == 0 then a else 300  // says T002 "outside the range of `u8`"
   return one
 }
 fn alone_matched(w: u32, a: u8) -> u32 {
-  let one = match w { 0 { a } else { 300 } }  // says T002 placeholder "outside the range of `u8`"
+  let one = match w { 0 { a } else { 300 } }  // says T002 "outside the range of `u8`"
   return one
 }
 fn behind(w: u32, a: u8) -> u32 {
-  // says T002 placeholder "outside the range of `u8`"
+  // says R001 placeholder "This value may fall outside the range of `u8`"
   let one = if w == 0 then a else if w == 1 then a else if w == 2 then 1 else 300
   return one
 }
 fn behind_matched(w: u32, a: u8) -> u32 {
-  let one = match w { 0 { a } 1 { a } 2 { 1 } else { 300 } }  // says T002 placeholder "outside the range of `u8`"
+  let one = match w { 0 { a } 1 { a } 2 { 1 } else { 300 } }  // says T002 "outside the range of `u8`"
   return one
 }
 fn beside(w: u32, a: u8) -> u8 {
-  // says T002 placeholder "outside the range of `u8`"
+  // says T002 "outside the range of `u8`"
   return (match w { 0 { 1 } 1 { 300 } 2 { a } else { a } }) ^ a
 }
 // Another way has a type that holds it, wherever that stands.

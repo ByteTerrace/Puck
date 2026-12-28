@@ -101,13 +101,24 @@ positional fn test(c: &Writing.Writer, own: &Owner, node: u32) {
     return
   }
   var at = f.first
+  var can_try = false
   while at != nowhere bound Calling.most_versions {
     let one = c.s.m.functions.get(at) else { break }
+    if one.state == .broken or one.marks & .floats == .none { can_try = true }
     if one.marks & .floats == .none and one.state != .broken {
       made(&c, &own, node, sort, at, nowhere)
       if sort == .identity { claims(&c, &own, node, at) }
     }
     at = one.next
+  }
+  if not can_try {
+    c.s.tell(
+      if sort == .identity then .X011 else .X003,
+      node,
+      "No version of `{a}` can be tried\nnote: Tests draw no `float32`.\nhelp: Write an `example`.\nplaceholder: ",
+      c.s.text(f.name),
+      "",
+    )
   }
 }
 

@@ -183,19 +183,17 @@ positional fn clamped(c: &Writing.Writer, taken: [Writing.Taken], node: u32, wan
 }
 
 // Asks that the end [low] of a `clamp` is at most the end [high].
-positional fn ordered(
-  c: &Writing.Writer,
-  low: Writing.Found,
-  high: Writing.Found,
-  all: Writing.Found,
-  node: u32,
-) {
+positional fn ordered(c: &Writing.Writer, low: Writing.Found, high: Writing.Found, all: Writing.Found, node: u32) {
   let r = &c.s.m.exacts
   if let one = Operators.known(&c, low) {
     if let other = Operators.known(&c, high) {
       if r.compare(one, other) <= 0 { return }
       c.s.tell(
-        .R006, node, "The lower bound of `clamp` exceeds the upper bound\nhelp: Put the bounds in order.", "", ""
+        .R006,
+        node,
+        "The lower bound of `clamp` exceeds the upper bound\nhelp: Put the bounds in order.",
+        "",
+        "",
       )
       return
     }
@@ -300,7 +298,7 @@ positional fn bits_counted(
     let bits = Bounds.cyclic(kind.unsigned_of(), number).bits()
     let width = kind.width()
     let made = if op == .count_ones then u32(popcount(bits))
-        else if op == .leading_zeros then sat(u32(sat(u32(lzcnt(bits)) - sat(256u32 - width))))
+        else if op == .leading_zeros then u32(sat(u32(lzcnt(bits)) - (256u32 - width)))
         else min(u32(tzcnt(bits)), width)
     return Operators.value(&c, c.draft.number(type, made), type)
   }
@@ -320,13 +318,7 @@ positional fn needs_width(c: &Writing.Writer, node: u32, x: u32) -> Writing.Foun
 
 positional fn no_whole(c: &Writing.Writer, found: Writing.Found, x: u32) -> Writing.Found {
   if Operators.lanes_of(&c, found.type) > 1 {
-    c.s.tell(
-      .T001,
-      x,
-      "This function takes a single number\nhelp: Call it once per lane.\nplaceholder: 0",
-      "",
-      "",
-    )
+    c.s.tell(.T001, x, "This function takes a single number\nhelp: Call it once per lane.\nplaceholder: 0", "", "")
     return c.broken()
   }
   if Operators.is_number(&c, found, x) {
@@ -482,12 +474,7 @@ positional fn of_one_word(
   return all.used()
 }
 
-positional fn turned_by(
-  c: &Writing.Writer,
-  own: Builtins.BuiltIn,
-  taken: [Writing.Taken],
-  node: u32,
-) -> Writing.Found {
+positional fn turned_by(c: &Writing.Writer, own: Builtins.BuiltIn, taken: [Writing.Taken], node: u32) -> Writing.Found {
   let a = found_at(&c, taken, 0)
   let b = found_at(&c, taken, 1)
   let x = node_at(taken, 0, node)
@@ -533,12 +520,7 @@ positional fn swapped(c: &Writing.Writer, found: Writing.Found, x: u32) -> Writi
   return Operators.value(&c, c.draft.pure(Core.Step(op = .swap_bytes, type = type), stack([one.value])), type)
 }
 
-positional fn spread(
-  c: &Writing.Writer,
-  own: Builtins.BuiltIn,
-  taken: [Writing.Taken],
-  node: u32,
-) -> Writing.Found {
+positional fn spread(c: &Writing.Writer, own: Builtins.BuiltIn, taken: [Writing.Taken], node: u32) -> Writing.Found {
   let a = found_at(&c, taken, 0)
   let b = found_at(&c, taken, 1)
   let base = if a.is == .value then a.type else b.type
@@ -602,7 +584,8 @@ positional fn whole_root(c: &Writing.Writer, found: Writing.Found, x: u32) -> Wr
     if Bounds.only(end).within(Bounds.full(.u128)) {
       let root = isqrt(u128(clamp(end.near(), 0, greatest(u128))))
       return Operators.known_by(
-        c.s.m.exacts.of(Edges.of(i256(root))), if found.by != 0 then found.by else c.s.plain(.u64)
+        c.s.m.exacts.of(Edges.of(i256(root))),
+        if found.by != 0 then found.by else c.s.plain(.u64),
       )
     }
   }
@@ -626,13 +609,7 @@ positional fn whole_root(c: &Writing.Writer, found: Writing.Found, x: u32) -> Wr
   return Operators.value(&c, c.draft.pure(Core.Step(op = .whole_root, type = type), stack([one.value])), type)
 }
 
-positional fn square_root(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  node: u32,
-  x: u32,
-  want: u32,
-) -> Writing.Found {
+positional fn square_root(c: &Writing.Writer, found: Writing.Found, node: u32, x: u32, want: u32) -> Writing.Found {
   if found.is == .broken { return found }
   var own = found
   if own.is == .exact {
@@ -702,12 +679,7 @@ export positional fn carry_type(c: &Writing.Writer, word: u32, adds: bool) -> u3
   ))
 }
 
-positional fn carried(
-  c: &Writing.Writer,
-  own: Builtins.BuiltIn,
-  taken: [Writing.Taken],
-  node: u32,
-) -> Writing.Found {
+positional fn carried(c: &Writing.Writer, own: Builtins.BuiltIn, taken: [Writing.Taken], node: u32) -> Writing.Found {
   let word = c.s.plain(.u64)
   let one = Operators.number_in(&c, found_at(&c, taken, 0), word, node_at(taken, 0, node))
   let other = Operators.number_in(&c, found_at(&c, taken, 1), word, node_at(taken, 1, node))
@@ -771,8 +743,7 @@ positional fn ranked(c: &Writing.Writer, found: Writing.Found, node: u32, x: u32
     c.s.tell(
       .T011,
       x,
-      if is_long
-          then "The rank of `{a}` may exceed `u64`\nhelp: Compare the values directly.\nplaceholder: 0"
+      if is_long then "The rank of `{a}` may exceed `u64`\nhelp: Compare the values directly.\nplaceholder: 0"
           else "`{a}` has no defined order\nhelp: Apply `rank` to a member with a defined order.\nplaceholder: 0",
       Typing.told(&c.s, found.type),
       "",
@@ -815,12 +786,7 @@ positional fn looked_up(c: &Writing.Writer, taken: [Writing.Taken], node: u32) -
 }
 
 // What a processor answers, and the steps that not every one has.
-positional fn asked(
-  c: &Writing.Writer,
-  own: Builtins.BuiltIn,
-  taken: [Writing.Taken],
-  node: u32,
-) -> Writing.Found {
+positional fn asked(c: &Writing.Writer, own: Builtins.BuiltIn, taken: [Writing.Taken], node: u32) -> Writing.Found {
   let word = c.s.plain(.u32)
   let four = Operators.spread(&c, word, 4)
   let is_question = own.op == .processor or own.op == .enabled_state

@@ -34,7 +34,7 @@ export positional fn run(r: &Revisions.Revision) {
   var i: u32 = 0
   while i < n bound greatest(u32) {
     if not is_step(r.at(i)) {
-      sat(i += 1)
+      i += 1
       continue
     }
     w.first = i
@@ -47,7 +47,7 @@ export positional fn run(r: &Revisions.Revision) {
     if w.count > 1 { move(&w, &r) }
     // What went behind the chain can have one too.
     let late: u32 = count(for k in 0..w.count where w.goes[k] == .late)
-    sat(i += max(sat(w.count - late), 1))
+    i += max(sat(w.count - late), 1)
   }
 }
 

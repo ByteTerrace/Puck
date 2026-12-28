@@ -1,0 +1,51 @@
+/// An index that is a sum, asked by the `else` of its element in a loop: behind the question the sum lies in the row,
+/// so the place that the next turn begins at lies at most at its end. The same holds where the sum has a name of its
+/// own, where the element is only read, and where the number counts on by `+=`.
+module AnIndexAskedInALoop
+
+fn marks(to: &[u8; 64], more: u64 in 0..=64) -> [u8] {
+  var n: u64 = 0
+  for _ in 0..16 {
+    let m = n + more
+    to[m] = '|' else { return to[0..n] }
+    n = m + 1
+  }
+  return to[0..n]
+}
+
+fn reads(to: &[u8; 64], more: u64 in 0..=64) -> [u8] {
+  var n: u64 = 0
+  for _ in 0..16 {
+    let m = n + more
+    let c = to[m] else { return to[0..n] }
+    if c == '|' { return to[0..m] }
+    n = m + 1
+  }
+  return to[0..n]
+}
+
+fn counts_on(to: &[u8; 64], more: u64 in 0..=64) -> [u8] {
+  var n: u64 = 0
+  for _ in 0..16 {
+    n += more
+    to[n] = '|' else { return "" }
+    n += 1
+  }
+  return to[0..n]
+}
+
+example {
+  let row = stack([u8; 64])
+  length(marks(to = &row, more = 3)) == 64 and row[3] == '|' and row[63] == '|' and row[0] == 0
+}
+
+example {
+  let row = stack([u8; 64])
+  length(marks(to = &row, more = 64)) == 0 and length(counts_on(to = &row, more = 3)) == 64
+}
+
+example {
+  let row = stack([u8; 64])
+  row[11] = '|'
+  length(reads(to = &row, more = 5)) == 11 and length(reads(to = &row, more = 64)) == 0
+}

@@ -46,8 +46,19 @@ positional fn made(s: &Leaves.Work, ins: Lir.Ins, bytes: u8, uses: [Lir.Arg]) ->
   return s.make_vector(ins, bytes, uses)
 }
 
+// So many lanes the widest vector has: 64 bytes of one each.
+const most_lanes: u32 = 64
+
 // The number [value] in every lane of [width] bytes of a vector of [bytes].
 positional fn all_lanes(s: &Leaves.Work, value: Lir.Arg, width: u32, bytes: u8) -> Lir.Arg {
+  // A number that is known lies beside the code with all its lanes and takes one load, where a register takes three
+  // instructions to get into every lane. Equal ones are one constant.
+  if value.what == .number and width != 0 and bytes >= 16 {
+    let lanes = stack([u64; most_lanes])
+    let count = min(u32(bytes) / width, most_lanes)
+    for k in 0..count { lanes[k] = value.number }
+    return pooled(&s, lanes[0..count], width, bytes)
+  }
   let ins = Lir.Ins(op = .broadcast, size = bytes, number = i64(min(width, 8)))
   return made(&s, ins, bytes, [value])
 }
@@ -65,7 +76,7 @@ positional fn pooled(s: &Leaves.Work, lanes: [u64], width: u32, bytes: u8) -> Li
     if k > 0 { s.room.push_all(&name, ", ") }
     s.room.push_number(&name, lane)
     for d in 0..min(width, 8) {
-      let place = sat(k * width + d)
+      let place = (k * width + d)
       if place < length(data) { data[place] = u8((lane >> ((8 * d) & 63)) & 0xFF) }
     }
   }
@@ -248,7 +259,7 @@ positional fn by_lane_pair(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
   }
   let wide: Kinds.Kind = if from.is_signed() then .i64 else .u64
   for k in 0..u32(max(s.type_of(a).lanes, 1)) {
-    let pair = IselWide.Pair(low = s.leaf(a, sat(2 * k)), high = s.leaf(a, sat(sat(2 * k) + 1)))
+    let pair = IselWide.Pair(low = s.leaf(a, (2 * k)), high = s.leaf(a, ((2 * k) + 1)))
     let found = if op == .wrap then IselWords.converted(&s, .wrap, .u64, to, pair.low, IselRanges.Range())
         else IselWords.converted(&s, op, wide, to, IselWide.stopped_word(&s, from, pair), IselRanges.Range())
     s.room.push(&out, found)
@@ -381,7 +392,7 @@ export positional fn fold(s: &Leaves.Work) {
           continue
         }
       }
-      k = sat(k + 1)
+      k = (k + 1)
     }
     // A step by itself has an instruction of its own, but a `not`, which would need a vector of ones.
     if cut.taken_count == 1 and step.op != .complement { continue }

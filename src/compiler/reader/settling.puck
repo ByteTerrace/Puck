@@ -1,5 +1,5 @@
-/// What the place of an expression makes of what it gives: what waited for a type is made, what lies in memory is
-/// read, a number is stored as the place has it, and views and arrays show their elements.
+/// What the place of an expression makes of what it gives: what waited for a type is made, what lies in memory is read,
+/// a number is stored as the place has it, and views and arrays show their elements.
 module Settling
 import Calling
 import Constants
@@ -381,13 +381,7 @@ export positional fn is_packed(c: &Writing.Writer, type: u32, node: u32) -> bool
 /// What lies at the place [found]. What holds an array stays there.
 export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   if found.is == .made {
-    c.s.tell(
-      .T011,
-      node,
-      "This struct needs storage\nhelp: Assign it directly to its destination.",
-      "",
-      "",
-    )
+    c.s.tell(.T011, node, "This struct needs storage\nhelp: Assign it directly to its destination.", "", "")
     return c.broken()
   }
   if found.is != .place { return found }
@@ -509,13 +503,14 @@ export positional fn opened(c: &Writing.Writer, found: Writing.Found, node: u32)
   let of = c.s.row(found.type).is.of
   let _ = d.check(.given, stack([d.atom(found.value, 0)]), found.type, node, c.fails)
   let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, sat(u32(k) + 1))) }
+  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, (u32(k) + 1))) }
   let made = Operators.value(&c, d.make(of, all.used()), of)
   // What a snapshot showed as a `T?` is read in the stored types, and a number of it becomes a shader's here.
   return if c.shades and c.s.row(of).is.form == .plain then Shading.payload(&c, found.value, made, node) else made
 }
 
-/// Notes that an `else` stands behind [node], in the construct [at]. If nothing there can fail, it is told ([Establishing]).
+/// Notes that an `else` stands behind [node], in the construct [at]. If nothing there can fail, it is told
+/// ([Establishing]).
 export positional fn surely(c: &Writing.Writer, at: u32, node: u32) {
   let own = &c.draft.steps.used()[at] else { return }
   own.other = node
@@ -648,8 +643,8 @@ export positional fn begins_condition(c: &Writing.Writer) -> Writing.Sense {
   return sense
 }
 
-/// What the condition says that [node] gave as [given]: a truth value, or [nowhere]. [sense] is what
-/// [begins_condition] gave.
+/// What the condition says that [node] gave as [given]: a truth value, or [nowhere]. [sense] is what [begins_condition]
+/// gave.
 export positional fn condition(c: &Writing.Writer, sense: Writing.Sense, given: Writing.Found, node: u32) -> u32 {
   let found = value(&c, given, node)
   c.sense = sense
@@ -657,11 +652,7 @@ export positional fn condition(c: &Writing.Writer, sense: Writing.Sense, given: 
 }
 
 // The same of [given], whose value is there.
-export positional fn condition_of(
-  c: &Writing.Writer,
-  given: Writing.Found,
-  node: u32,
-) -> u32 {
+export positional fn condition_of(c: &Writing.Writer, given: Writing.Found, node: u32) -> u32 {
   let bool_type = c.s.plain(.bool)
   let found = load(&c, settled(&c, given, bool_type, node), node)
   if is_wrong(&c, found) { return nowhere }
@@ -766,7 +757,10 @@ export positional fn stored(
   }
   var own = load(&c, found, node)
   if own.is == .broken { return nowhere }
-  if own.is == .value and not c.is_constant and c.s.row(own.type).traits & .entries != .none {
+  // A constant takes an element of its own module. That of another one has functions that this one has no number of.
+  if own.is == .value
+      and c.s.row(own.type).traits & .entries != .none
+      and (not c.is_constant or Constants.is_lent(&c, own)) {
     Dispatching.no_value(&c, node)
     return nowhere
   }

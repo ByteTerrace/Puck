@@ -98,7 +98,11 @@ positional fn place(c: &Writing.Writer, told: &Told, of: u32) -> u32 depth Desks
       // The bits of an array that are used are of the layout, as the card holds them (`spec/layout.md` §4).
       let bits = if one.bits == 0 then 0 else wrap((place(&c, &told, one.bits) else 0) + 1)
       members[k] = Interfaces.Member(
-        name = c.s.text(one.name), type = type, was = former(&c, one.was), called = c.s.text(one.called), bits = bits
+        name = c.s.text(one.name),
+        type = type,
+        was = former(&c, one.was),
+        called = c.s.text(one.called),
+        bits = bits,
       )
     }
     made.members = members

@@ -54,7 +54,9 @@ export positional fn fits(low: i128, high: i128, kind: Kinds.Kind) -> bool {
 positional fn formed(low: i128, high: i128, kind: Kinds.Kind, wraps: bool) -> Range {
   let all = limits(kind)
   if wraps and not fits(low, high, kind) { return all }
-  return held(all, low, high)
+  // Each end by itself goes to the nearest number of the type. Where none of them is among those of the type, as
+  // with a difference that `sat` always stops at 0, that is the one end that the step stops at, and no number outside.
+  return Range(low = min(max(low, all.low), all.high), high = min(max(high, all.low), all.high))
 }
 
 /// What the value [v] lies between.
@@ -212,7 +214,7 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
       if b.low != b.high or b.low < 0 or b.low > 63 { return all }
       let by = u32(b.low) & 63
       if step.op == .shift_right { return formed(a.low >> by, a.high >> by, kind, false) }
-      return formed(sat(a.low * (1i128 << by)), sat(a.high * (1i128 << by)), kind, true)
+      return formed((a.low * (1i128 << by)), (a.high * (1i128 << by)), kind, true)
     }
     add { return formed(a.low + b.low, a.high + b.high, kind, wraps) }
     subtract { return formed(a.low - b.high, a.high - b.low, kind, wraps) }
@@ -244,8 +246,8 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
         let high = if a.high < 0 then a.high / max(b.high, 1) else a.high / b.low
         return held(all, low, high)
       }
-      let most: i128 = sat(b.high - 1)
-      return held(all, if a.low < 0 then max(a.low, sat(-most)) else 0, if a.high < 0 then 0 else min(a.high, most))
+      let most: i128 = (b.high - 1)
+      return held(all, if a.low < 0 then max(a.low, (-most)) else 0, if a.high < 0 then 0 else min(a.high, most))
     }
     bits_and {
       // The bits that one that is not below 0 leaves of the other.
@@ -277,12 +279,12 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
       var high = a.high
       if bits >= had {
         let by = (bits - had) & 63
-        low = sat(low * (1i128 << by))
-        high = sat(high * (1i128 << by))
+        low = (low * (1i128 << by))
+        high = (high * (1i128 << by))
       } else {
         let by = (had - bits) & 63
         low = low >> by
-        high = sat(high + (1i128 << by) - 1) >> by
+        high = (high + (1i128 << by) - 1) >> by
       }
       return formed(low, high, kind, step.op == .wrap)
     }

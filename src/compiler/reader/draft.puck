@@ -281,8 +281,8 @@ export positional fn check(d: &Draft, asks: Core.Check, operands: [u32], type: u
   return at
 }
 
-// Whether what stands in the region [of] is seen from the one that is written.
-positional fn sees(d: &Draft, of: u32) -> bool {
+/// Whether what stands in the region [of] is seen from the one that is written.
+export positional fn sees(d: &Draft, of: u32) -> bool {
   var at = d.region
   while true bound nowhere {
     if at == of { return true }
@@ -930,7 +930,7 @@ export positional fn close(d: &Draft, at: u32, types: [u32]) -> Spans.Span {
   // The ways count what they give in one unit, before anything reads it.
   for k in 0..length(types) { let _ = d.settle_unit(head, sat(u32(k)), types[k]) }
   // What it gives itself.
-  let gives = Spans.Span(at = d.operands.count, count = sat(u32(length(types))))
+  let gives = Spans.Span(at = d.operands.count, count = u32(length(types)))
   let first = d.lefts.get(head) else Left()
   let is_alone = head != nowhere and first.next == nowhere and not is_loop
   if is_alone {
@@ -1136,7 +1136,7 @@ export positional fn again(d: &Draft, at: u32) {
     if value != nowhere and not param.is_loose and d.leaves(value, param.type) {
       let _ = d.check(.fits, stack([value]), param.type, d.node, nowhere)
     }
-    let own = sat(params.at + sat(u32(given.count)))
+    let own = sat(params.at + u32(given.count))
     d.room.push(&given, d.in_unit(value, d.unit(own), d.type_of(own)))
   }
   let step = d.put(Core.Step(op = .again, to = at), given.used())
@@ -1175,7 +1175,7 @@ export positional fn begin_block(d: &Draft, at: u32, types: [u32], changed: [u32
   for k in 0..length(types) { let _ = d.carry(at, types[k], sat(u32(k)), 0) }
   for k in 0..length(changed) {
     let own = d.locals.get(changed[k]) else { continue }
-    let value = d.carry(at, own.type, sat(u32(k) + u32(min(length(types), 1 << 20))), own.name)
+    let value = d.carry(at, own.type, (u32(k) + u32(min(length(types), 1 << 20))), own.name)
     d.set(changed[k], value)
   }
   if let own = &d.regions.used()[d.region] { own.params = Spans.between(at = first, end = d.values.count) }

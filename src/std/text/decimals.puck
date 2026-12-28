@@ -52,7 +52,7 @@ export positional fn read(text: [u8], from: u64) -> Decimal {
   own.is_plain = next != '.' and next | 0x20 != 'e'
   var count = whole.end - first
   if next == '.' {
-    let behind = sat(whole.end + 1)
+    let behind = (whole.end + 1)
     let part = all_digits(text, behind, whole.digits)
     if part.end == behind { return Decimal() }
     own.digits = part.digits
