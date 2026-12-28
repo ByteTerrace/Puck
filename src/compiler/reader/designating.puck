@@ -105,6 +105,16 @@ export positional fn named(c: &Writing.Writer, what: Modules.Meaning, node: u32)
     }
     input {
       if not c.plays { return no_value(&c, node, what) }
+      if has_no_input(&c, what.at) {
+        c.s.tell(
+          .N009,
+          node,
+          "`migrate` cannot read the input `{a}`\nnote: No tick has begun, so nothing was put in.\nhelp: Read it in `tick`.\nplaceholder: 0",
+          c.s.word(node, 0),
+          "",
+        )
+        return c.broken()
+      }
       return input(&c, what.at)
     }
     function { return Writing.Found(is = .function, at = what.at, node = node) }
@@ -132,6 +142,13 @@ positional fn is_unread(c: &Writing.Writer, node: u32, type: u32) -> bool {
     at = parent
   }
   return true
+}
+
+// Whether the function that is read, a `migrate`, does not get the input [at]: the node calls it between two ticks and
+// hands it a `MigrateEnv` (`spec/abi.md`), where no inputs are. An argument that is a constant of the code is there.
+positional fn has_no_input(c: &Writing.Writer, at: u32) -> bool {
+  if (c.s.m.functions.get(c.function) else Modules.Function()).role != .migrate { return false }
+  return not (c.s.m.inputs.get(at) else Modules.Input()).is_number
 }
 
 /// Whether [node] is the word `state` where that is the whole state.

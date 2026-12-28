@@ -74,6 +74,9 @@ export struct Subject {
   filed: Lists.List([u8])        /// the constants that were written for those of this reading ([Filed]),
   named: Lists.List(u32)         /// and the types that have a name then, those of [derived_types] first.
   notes: &[Noted]                /// One for each node, for whoever asks what the names stand for, or none.
+  /// Whether the `migrate` that is read asks for a state before where there is none, so that no value comes of it and
+  /// there is nothing to tell.
+  lacks_before: bool
 }
 
 /// What the tree alone does not say of a node in a body: the type of what it gives, or of what a dot in front of it
@@ -331,6 +334,7 @@ export positional fn missed(s: &Subject, node: u32) {
     let m = &s.home_of(k)[0] else { continue }
     if m.is_broken { return }
   }
+  if s.lacks_before { return }
   // An input that names nothing is told once all bodies are read ([Feeding]), so what reads it is silent here.
   if any(for one in s.m.inputs.used() { one.type == 0 or not is_known(&s, one.type) }) { return }
   stop(&s, node, s.kept.joined(["no value came of `", first_line(s.tree.text_of(node)), "`, and no mistake was told"]))

@@ -22,9 +22,12 @@
 /// names, and ends in it. Nothing is stored in such a loop, and a turn that does not find it changes nothing but the
 /// counter. The blocks read elements behind the one that ends the loop, which the turns never reach; they lie in front
 /// of the end that the loop counts to, and what the checker proved of a row that the counter goes through holds for
-/// every turn up to that end, whatever lies in memory. For that the questions ask only about what the turn loads, never
-/// about its counter: no proof of an address can rest on such an answer. Up to four questions may stand one in the
-/// other (`x[i] == a and y[i] == b`). Only lanes without a sign are compared, and only for being the same or not.
+/// every turn up to that end, whatever lies in memory. So the row has to be proved: its element is at a number that the
+/// checker claims to lie within a length, or the row is a parameter that says how many elements lie behind it and the
+/// loop counts to just that many. A search behind a raw address, which ends where it finds its mark and has no end
+/// else, stays as it is. And the questions ask only about what the turn loads, never about its counter: no proof of an
+/// address can rest on such an answer. Up to four questions may stand one in the other (`x[i] == a and y[i] == b`).
+/// Only lanes without a sign are compared, and only for being the same or not.
 ///
 /// With AVX-512 the turns that the whole blocks leave are one more block under a mask of the lanes that still have a
 /// turn, so they need no loop of their own, and a lane that the mask leaves out neither reads nor writes. Without it
@@ -103,6 +106,8 @@ struct Plan {
   ahead: i64            // goes on while the first and [ahead] more is below the second and [behind] more.
   behind: i64
   falls: &[bool]        // By value: whether it counts with the second counter, or is an address by it.
+  sure: &[bool]         // By value: whether it is proved to lie in its row in every turn, as a number or as an address.
+  params: [Pir.Param]   // What is said of the parameters of the function.
   seeks: bool           // Whether the loop looks for the first turn in which something holds, and ends there,
   questions: Lists.List(Question)  // by these questions, each in a way of the one before it.
   limit: i64            // The turn that ends the program (`while .. bound`), counted from 0, or -1 for a loop without.
@@ -126,12 +131,13 @@ struct Plan {
 
 /// Widens the loops of [c] that it can, for registers of 64 bytes if [masks], else of 32. Returns whether a processor
 /// with the one gets other steps than one with the other: also for a loop that only masks can take.
-export positional fn run(c: &Edited.Code, masks: bool) -> bool {
+export positional fn run(c: &Edited.Code, masks: bool, params: [Pir.Param]) -> bool {
   let loops = stack(Lists.List(u32))
   for at in c.order(0) { if c.step(at).op == .loop { c.room.push(&loops, at) } }
   if loops.count == 0 { return false }
   let p = stack(Plan)
   p.masks = masks
+  p.params = params
   var differs = false
   for at in loops.used() {
     if c.room.short { break }
@@ -235,6 +241,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.second = nowhere
   p.second_place = nowhere
   p.falls = c.room.zeros(c.values.count)
+  p.sure = c.room.zeros(c.values.count)
   p.accesses.clear()
   p.sums.clear()
   p.apart.clear()
@@ -868,6 +875,18 @@ positional fn gives_role(p: &Plan, v: u32, role: Role, base: u32, plus: i64) -> 
   return true
 }
 
+// Whether the row at the parameter [base] has an element at every number that the loop counts to: the parameter says
+// that so many bytes as an element has lie behind it for each one of another parameter, and the loop counts from the
+// number [index] of its turn, with nothing added, up to that one.
+positional fn is_held(c: &Edited.Code, p: &Plan, base: u32, index: u32, bytes: i64) -> bool {
+  if p.until == nowhere or (p.plus[index] else 1) != 0 { return false }
+  let own = c.params(0)
+  let nth = Edited.place_in(own, base)
+  let said = p.params[nth] else { return false }
+  if nth == nowhere or said.times == nowhere or i64(said.holds) != bytes { return false }
+  return (own[said.times] else nowhere) == p.until
+}
+
 positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   let step = c.step(at)
   let op = step.op
@@ -877,9 +896,13 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   if r != nowhere and role_of(&p, r) == .asks { return true }
   if op == .prove {
     let role = role_of(&p, a)
+    // A claim that the number is at most what another one says is the checker's proof that it lies within a length.
+    let is_sure = (p.sure[a] else false) or step.operands.count == 2
+    if is_sure { p.sure[r] = true else { return false } }
     return role != .none and c.give_count(at) == 1 and gives_role(&p, r, role, p.base[a] else 0, p.plus[a] else 0)
   }
   if op == .convert and role_of(&p, a) == .counted {
+    if (p.sure[a] else false) { p.sure[r] = true else { return false } }
     return c.type(r).kind.bytes() >= c.type(a).kind.bytes() and gives_role(&p, r, .counted, 0, p.plus[a] else 0)
   }
   if op == .add and role_of(&p, a) == .counted {
@@ -898,16 +921,20 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   if op == .index {
     if step.shape != 0 or is_inside(&c, &p, a) or role_of(&p, b) != .counted or step.number <= 0 { return false }
     if step.number > 8 { return false }
+    if (p.sure[b] else false) or is_held(&c, &p, a, b, step.number) { p.sure[r] = true else { return false } }
     return gives_role(&p, r, .address, a, sat((p.plus[b] else 0) * step.number))
   }
   if op == .offset {
     if role_of(&p, a) != .address or step.extra.count != 0 { return false }
+    if (p.sure[a] else false) { p.sure[r] = true else { return false } }
     return gives_role(&p, r, .address, p.base[a] else 0, sat((p.plus[a] else 0) + step.number))
   }
   if op == .load or op == .store {
     let address = if op == .load then a else b
     let value = if op == .load then r else a
     if role_of(&p, address) != .address or step.extra.count != 0 or not fits_lane(&c, &p, value) { return false }
+    // The blocks of a search read behind the turn that ends it, so each row has to be proved up to the end.
+    if p.seeks and not (p.sure[address] else false) { return false }
     if op == .store and not is_operand(&c, &p, value) { return false }
     // Each turn has the element behind the one of the turn before it.
     let maker = stride_of(&c, address)
@@ -1516,7 +1543,7 @@ positional fn tries(source: [u8], masks: bool, b: u32, first: u64, until: u64) -
   let f = m.functions.get(0) else { return .unread }
   if not Pir.show(of = &m, function = f, to = &body) { return .unread }
   c.read(&body)
-  let _ = run(&c, masks)
+  let _ = run(&c, masks, body.params)
   if not any(for v in c.values.used() { v.type.lanes > 1 }) { return .refused }
   // The choosing of instructions takes one number for all lanes, and the rules of PIR want one for each.
   for at in c.order(0) {
@@ -1853,7 +1880,7 @@ property(nth: u32 in 0..8, masks: bool, behind: i64 in -80..=80, first: u64 in 0
 // A loop that looks through a row of the unsigned kind [wide] for the first element whose low [bits] bits are [key],
 // or are not if [other]. If [two], the element of a second row at the same place has to be so as well, and the question
 // whether more turns come stands in front of both; if [joined] too, it is asked again together with the second, and if
-// [chosen] the second asks no branch.
+// [chosen] the second asks no branch. If [proved], a claim says that the element lies in front of the end.
 positional fn seeking_of(
   room: &Supplies.Supply,
   wide: u32 in 0..4,
@@ -1863,6 +1890,7 @@ positional fn seeking_of(
   two: bool,
   joined: bool,
   chosen: bool,
+  proved: bool,
 ) -> [u8] {
   let kind = kinds[wide * 2]
   let bytes: [u8] = room.decimal(1u32 << wide)
@@ -1881,7 +1909,9 @@ positional fn seeking_of(
     "\n",
     "  %i.3, %at.3, %hit.3 = loop bound 4096 ends carry(%i: u64 = %first, %at: u64 = %zero, %hit: bool = %no)",
     " -> (u64, u64, bool) {\n",
-    "    %p = index %a, %i, ",
+    // The claim that the number lies below the end is what a checker says of an element of a view.
+    if proved then "    %pi = prove %i, 0, 4096 at most %until less 1\n" else "    %pi = add %i, %zero\n",
+    "    %p = index %a, %pi, ",
     bytes,
     "\n    %v = load ",
     kind,
@@ -1901,7 +1931,7 @@ positional fn seeking_of(
     // The second question asks no branch: steps choose by it.
     return room.joined([
       head, "    %n = add %i, %one\n    %m = lt %n, %until\n    %c = eq %x, %key\n",
-      "    %i.2, %at.2, %hit.2, %more = if %c -> (u64, u64, bool, bool) {\n", "      %q = index %b, %i, ", bytes,
+      "    %i.2, %at.2, %hit.2, %more = if %c -> (u64, u64, bool, bool) {\n", "      %q = index %b, %pi, ", bytes,
       "\n      %w = load ", kind, ", %q + 0\n      %y = and %w, %mask\n", "      %d = ", asks, " %y, %key\n",
       "      %i.4 = select %d, %zero, %n\n      %at.4 = select %d, %i, %at\n", "      %e = ", opposite,
       " %y, %key\n      %more.4 = and %m, %e\n      %hit.4 = or %hit, %d\n",
@@ -1913,7 +1943,7 @@ positional fn seeking_of(
     // Whether more turns come is asked together with the opposite of the second question, behind it.
     return room.joined([
       head, "    %n = add %i, %one\n    %m = lt %n, %until\n    %c = eq %x, %key\n",
-      "    %i.2, %at.2, %hit.2, %more = if %c -> (u64, u64, bool, bool) {\n", "      %q = index %b, %i, ", bytes,
+      "    %i.2, %at.2, %hit.2, %more = if %c -> (u64, u64, bool, bool) {\n", "      %q = index %b, %pi, ", bytes,
       "\n      %w = load ", kind, ", %q + 0\n      %y = and %w, %mask\n", "      %d = ", asks, " %y, %key\n",
       "      %i.4, %at.4 = if %d -> (u64, u64) {\n        yield %zero, %i\n      } else {\n",
       "        yield %n, %at\n      }\n      %e = ", opposite, " %y, %key\n      %more.4 = and %m, %e\n",
@@ -1923,7 +1953,7 @@ positional fn seeking_of(
   }
   return room.joined([
     head, "    %n = add %i, %one\n    %m = lt %n, %until\n    %c = eq %x, %key\n",
-    "    %i.2, %at.2, %hit.2, %more = if %c -> (u64, u64, bool, bool) {\n", "      %q = index %b, %i, ", bytes,
+    "    %i.2, %at.2, %hit.2, %more = if %c -> (u64, u64, bool, bool) {\n", "      %q = index %b, %pi, ", bytes,
     "\n      %w = load ", kind, ", %q + 0\n      %y = and %w, %mask\n", "      %d = ", asks, " %y, %key\n",
     "      %i.4, %at.4, %more.4 = if %d -> (u64, u64, bool) {\n        yield %zero, %i, %no\n      } else {\n",
     "        yield %n, %at, %m\n      }\n      %hit.4 = or %hit, %d\n      yield %i.4, %at.4, %hit.4, %more.4\n",
@@ -1948,6 +1978,17 @@ property(
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let count = min(turns, 250 >> wide)
-  let source = seeking_of(&room, wide, bits, key & ((1u32 << bits) - 1), other, form != 0, form == 2, form == 3)
+  let source = seeking_of(&room, wide, bits, key & ((1u32 << bits) - 1), other, form != 0, form == 2, form == 3, true)
   tries(source, masks, 1200, first, first + count) == .same
+}
+
+// A search of which nothing says how far its row goes, as one behind a raw address that ends at its mark: the blocks
+// would read behind the turn that ends it, which may be behind the memory. It stays as it is.
+property(wide: u32 in 0..4, form: u32 in 0..4, masks: bool, turns: u32 in 1..=250) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = seeking_of(&room, wide, 3, 5, false, form != 0, form == 2, form == 3, false)
+  tries(source, masks, 1200, 0, min(turns, 250 >> wide)) == .refused
 }
