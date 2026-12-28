@@ -20,9 +20,9 @@ import Texts
 // No program ends with this.
 const not_started: u32 = greatest(u32)
 
-/// Tries the blocks of [sources] with the program that [words] name, with what the passes make of them if [passes].
-/// Returns what does not hold, or nothing if all do.
-export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words: [u8], passes: bool) -> [u8] {
+/// Tries the blocks of [sources] with the program that [words] name, as the passes leave them, which is how a program
+/// ships. Returns what does not hold, or nothing if all do.
+export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words: [u8]) -> [u8] {
   if not any(for one in sources { one.is_asked }) { return "" }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return "out of memory\n" }
@@ -30,7 +30,7 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
   let order = Making.Order(
     target = .arm64,
     windows = false,
-    polishes = passes,
+    polishes = true,
     examples = true,
     crew = Commands.deep_crew(&m),
   )

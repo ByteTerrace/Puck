@@ -73,25 +73,36 @@ const frame_step: u64 = 64
 
 const not_tried: [u8] = "this block was not tried to its end: no machine code runs here, and the interpreter gave up"
 
+// What stands behind where a block failed that the interpreter ran to its end as it is written.
+const only_there: [u8] = ", but holds in the interpreter, so this is likely a fault of `puckc`."
+
 const lost: [u8] = "puckc bug finding what a test came to. Report a minimal program"
 
 // A cell of the interpreter has so many bytes.
 const cell_bytes: u32 = 64
 
-/// What the blocks are tried with beside the usual. [passes] has both the interpreter and the processor run what the
-/// passes make of them, as in a linked program. [upper] has them made for ISA 2, whose loops take other lanes, which
-/// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
-/// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
-/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [least] takes the processor
-/// for one of ISA 1 without SHA instructions in choosing which blocks run as machine code ([Shell.Shell]).
+/// What the blocks are tried with beside the usual, which is that the interpreter runs their steps as they are written
+/// and the processor what the passes make of these, as in a linked program. [passes] has the interpreter run that too.
+/// [written] has the processor run the steps as they are written. [upper] has them made for ISA 2, whose loops take
+/// other lanes, which only a processor that has it can run. [web] has the processor run what was made of their
+/// WebAssembly, and [scribbles] has it overwrite the memory below the stack behind each of their first instructions.
+/// [arm64] names the program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [least]
+/// takes the processor for one of ISA 1 without SHA instructions in choosing which blocks run as machine code
+/// ([Shell.Shell]).
 export struct Tries {
   passes: bool = false
+  written: bool = false
   upper: bool = false
   web: bool = false
   scribbles: bool = false
   arm64: [u8] = ""
   least: bool = false
   effort: Effort.Effort = Effort.Effort()  /// How hard the checks of what is made for the blocks look.
+}
+
+/// What `--passes` adds to [tries]: the machine code of the steps as they are written, which no program ships.
+export positional fn as_written(tries: Tries) -> Tries {
+  return Tries(written = true, upper = tries.upper, least = tries.least, effort = tries.effort)
 }
 
 // So many instructions of a block run one at a time. The system takes some µs to stop behind each.
@@ -287,6 +298,9 @@ export positional fn check_tried(
   by: &Pages.System,
   tries: Tries,
 ) -> bool {
+  // The passes are for code: without any the interpreter alone says what holds.
+  let has_code = Hosting.is_there(host) or tries.web
+  let polishes = tries.passes or (has_code and not tries.written)
   let order = Making.Order(
     target = if tries.upper then .x64_wide else .x64,
     windows = host.windows,
@@ -294,7 +308,7 @@ export positional fn check_tried(
     keeps_on = true,
     runs_here = true,
     crew = crew,
-    lines = tries.passes,
+    lines = polishes,
   )
   // Sources with worlds alone have no module that somebody asks for, and no block.
   if not any(for unit in h.program.units.used() where unit.is_asked) {
@@ -345,10 +359,12 @@ export positional fn check_tried(
     }
     told.arrows = Making.uphold(&h, &room, blocks.used(), crew)
     var goes_on = not room.short
-    if goes_on and tries.passes {
+    if goes_on and polishes {
       let again = stack(Told)
       goes_on = Making.polish(&h, functions_of(&room, all.count, true), crew)
-      if goes_on { run_all(&h, &room, all.used(), failed, left, lines, meets, views, &again, crew, &by) }
+      if goes_on and tries.passes {
+        run_all(&h, &room, all.used(), failed, left, lines, meets, views, &again, crew, &by)
+      }
       told.failed = sat(told.failed + again.failed)
     }
     // Where the cell of each block lies as WebAssembly.
@@ -1223,7 +1239,8 @@ positional fn run_coded(
         let plan = views.plans[k] else { break }
         tell_outside(&h, &room, one, plan, views.registers, got.outside, how, got.address, where_)
       } else {
-        tell(&h, &room, one, k, got.kept, how, 1, where_)
+        let gave_up = left[k] else false
+        tell(&h, &room, one, k, got.kept, how, 1, if gave_up then where_ else room.joined([where_, only_there]))
       }
     }
   }

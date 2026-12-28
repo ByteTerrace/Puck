@@ -502,9 +502,10 @@ all sources, worlds and cases that is so for seven blocks: four of
 the price model.
 Without anything kept it takes many times as long as `check`.
 
-Plain `check` tries the blocks with their code as it is written. `--passes` runs them once more as the passes leave them,
-with the copies in the place of calls that a linked program and an image have, in the interpreter and as machine code. It
-is for changes of the compiler, and before a merge.
+Plain `check` has the interpreter run the blocks as they are written, and the processor what the passes leave of them,
+with the copies in the place of calls that a linked program and an image have. So where only the machine code fails, a
+fault of `puckc` is likely, and the message says so. `--passes` adds the two other ways: the interpreter runs what the
+passes leave, and the processor the blocks as they are written. It is for changes of the compiler, and before a merge.
 
 That machine code is of ISA 1. With `--isa upper` it is of ISA 2, whose registers are twice as wide and whose loops take
 turns under a mask. It needs a processor that has it, and says so on another one.

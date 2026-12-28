@@ -157,7 +157,7 @@ export const opt_isa: Option = Option(
 const upper_only: Option = Option(
   word = opt_isa.word,
   value = "upper",
-  says = "Run the tests again as code of ISA 2, with --passes as the passes leave them for it. Needs a processor with ISA 2.",
+  says = "Run the tests again as code of ISA 2. Needs a processor with ISA 2.",
 )
 const baseline_only: Option = Option(
   word = opt_isa.word,
@@ -325,7 +325,7 @@ export const opt_unjudged: Option = Option(
 )
 export const opt_passes: Option = Option(
   word = "--passes",
-  says = "Run the tests again as the optimization passes leave them, with calls inlined as in a linked program.",
+  says = "Also interpret what the optimization passes make of the tests, and run the tests as native code without the passes.",
 )
 export const opt_scribble: Option = Option(
   word = "--scribble",
