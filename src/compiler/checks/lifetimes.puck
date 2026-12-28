@@ -2371,17 +2371,22 @@ positional fn spare_put_again(l: &Lifetimes, gone: &Lists.List(u32), nth: u32) {
   if let what = &gone.used()[nth * gone_words + 1] { what = SetPools.without(&l.sets, what, there) }
 }
 
+// Takes from the places of [gone] what was there before a run and is not behind the last one. With [is_sure] only where the
+// function writes over it between two runs or in one way alone.
+positional fn take_gone(l: &Lifetimes, gone: &Lists.List(u32), is_sure: bool) {
+  for nth in 0..gone.count / gone_words {
+    if is_sure and (gone.get(nth * gone_words + 2) else 0) == 0 { continue }
+    let k = gone.get(nth * gone_words) else 0
+    let had = entry(&l, &l.now, k)
+    let made = SetPools.without(&l.sets, had >> 1, gone.get(nth * gone_words + 1) else 0)
+    if made != had >> 1 { hold(&l, &l.now, k, made, had & 1 != 0) }
+  }
+}
+
 // Has the places of [behind] and [gone] hold what [while_it_runs] found to be there behind the call.
 positional fn put_behind(l: &Lifetimes, types: &Types.Table, behind: &Lists.List(u32), gone: &Lists.List(u32)) {
+  take_gone(&l, &gone, false)
   var nth: u32 = 0
-  while nth < gone.count bound greatest(u32) {
-    let k = gone.get(nth) else 0
-    let had = entry(&l, &l.now, k)
-    let made = SetPools.without(&l.sets, had >> 1, gone.get(sat(nth + 1)) else 0)
-    if made != had >> 1 { hold(&l, &l.now, k, made, had & 1 != 0) }
-    nth = sat(nth + gone_words)
-  }
-  nth = 0
   while nth < behind.count bound greatest(u32) {
     let value = behind.get(sat(nth + 1)) else 0
     put_at(&l, &types, behind.get(nth) else 0, value >> 1, value & 1 != 0)
@@ -6533,6 +6538,12 @@ positional fn blocks(
       hand(&l, &types, wrap(step.value + step.count - changed + k), was)
     }
   }
+  // What lies there behind the last run, and not behind one before that.
+  let at_last = stack(State)
+  at_last = l.now
+  take_gone(&l, &gone_there, true)
+  let holds_at_last = l.now.holds
+  l.now = at_last
   for k in 0..count {
     let what = Summaries.said(rows[k]).what
     if l.now.ran and what.rest & Summaries.own != 0 and Summaries.verb(what) == u32(Summaries.Verb.ends) {
@@ -6557,8 +6568,11 @@ positional fn blocks(
     if not is_behind_its_end { l.now.ended = ended_ahead }
     // What lay there at the call, what lies there behind the last run, and what lay there behind any run before.
     var there = empty
+    // And what of that is there when the function gives back what it does behind the last run.
+    var there_last = empty
     if when & Summaries.at_call != 0 {
       there = noted(&l, places + k)
+      there_last = there
       if l.now.ran { note_read(&l, there, since(&l, noted(&l, times + k)), empty) }
     }
     if when & Summaries.at_run != 0 {
@@ -6567,12 +6581,17 @@ positional fn blocks(
       let time = looked(&l)
       if l.now.ran { note_read(&l, its, since(&l, time), shared_now(&l)) }
       there = both(&l, there, its)
+      let holds = l.now.holds
+      l.now.holds = holds_at_last
+      there_last = both(&l, there_last, meant(&l, &types, &m, f, at, step, what, 0))
+      l.now.holds = holds
     }
     if when & Summaries.at_earlier != 0 {
       let its = held_there(&l, &types, &m, f, at, step, what, noted(&l, ways + k))
       let all = both(&l, noted(&l, held + k), its)
       if l.now.ran { note_read(&l, all, Summaries.at_any, empty) }
       there = both(&l, there, all)
+      there_last = both(&l, there_last, all)
     }
     l.now.ended = ended_by_now
     // What was over before is told where it was, unless a block ended it as well.
@@ -6588,7 +6607,7 @@ positional fn blocks(
     if not is_behind_its_end and what.rest & Summaries.outside == 0 {
       gone = SetPools.without(&l.sets, gone, only_over_at(&l, gone, over_at_last, over_by_runs))
     }
-    let by_end = if is_behind_its_end then ended_by(&l, &types, &facts, there, ends_behind) else empty
+    let by_end = if is_behind_its_end then ended_by(&l, &types, &facts, there_last, ends_behind) else empty
     if by_end == empty
         and SetPools.without(&l.sets, gone, before) == empty
         and not ends_again(&l, &types, &facts, gone) {
