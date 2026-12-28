@@ -106,15 +106,17 @@ fn walks(s: &Search, class: u32 in 0..most_symbols, depth: u32 in 0..=most_state
     return false
   }
   s.left -= 1
+  let bits = u32(s.width)
   if narrowed and not s.all {
-    for shift in 0..most_states { s.open[shift] = 0 }
+    for shift in 0..bits { s.open[shift] = 0 }
+    let free = ~s.used
     for state in 0..s.states {
       let to = s.columns[class][state]
       if s.shifts[state] != nothing or to == StateMachines.reject { continue }
       let there = s.shifts[to & last]
       if there == nothing { continue }
       let value: u64 = 1 << (there & last)
-      var rest = s.domains[depth][state] & ~s.used
+      var rest = s.domains[depth][state] & free
       for _ in 0..popcount(rest) {
         let at = tzcnt(rest) & last
         s.open[at] = s.open[at] | value
@@ -122,12 +124,11 @@ fn walks(s: &Search, class: u32 in 0..most_symbols, depth: u32 in 0..=most_state
       }
     }
   }
-  let bits = u32(s.width)
   let half = bits / 2
   let halves: u64 = greatest(u64) >> (bits(u64) - half)
   var reach: u64 = 1
   for k in 0..bits {
-    let shift: u32 = bits - 1 - k else { return false }
+    let shift: u32 = bits - 1 - k
     let windows = doubled(halves = reach) & s.allowed_now(class = class, shift = shift, narrowed = narrowed)
     reach = (windows | (windows >> half)) & halves
     if reach == 0 { return false }
@@ -150,10 +151,12 @@ fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound
   if depth >= most_states { return false }
   var best: u32 in 0..=most_states = most_states
   var fewest: u64 = most_states + 1
+  // Each trial placement is lifted again, so the shifts in use are the same at the start of every turn.
+  let free = ~s.used
   for state in 0..s.states {
     if s.shifts[state] != nothing { continue }
     var kept: u64 = 0
-    var rest = s.domains[depth][state] & ~s.used
+    var rest = s.domains[depth][state] & free
     for _ in 0..popcount(rest) {
       let at = u32(tzcnt(rest) & last)
       s.put(state = state, shift = at)
@@ -210,8 +213,7 @@ export fn find_shifts(
     for state in 0..states { into[state] = StateMachines.plain_shift(state = state, width = width) else nothing }
     return .found
   }
-  let held = stack([Search; 1])
-  let s = &held[0]
+  let s = stack(Search)
   s.states = states
   s.width = width
   s.all = all
