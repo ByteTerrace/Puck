@@ -1,11 +1,11 @@
-// An `else` answers for one divisor that has a value. Lanes and formulas are proved, and no message proposes the `else`.
+// An `else` answers for one divisor that has a value. Lanes and formulas are proved, and no message proposes the `else` as they stand.
 module Wrong
 fn half(v: u32x2, by: u32) -> u32x2 {
-  return v / by else (0, 0)  // says R002 placeholder "Cannot prove that divisor `by` is nonzero"
+  return v / by else (0, 0)  // says R002 placeholder "Check each lane for zero"
 }
 fn formula(a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
-  return a / (b * c) else 5  // says R002 placeholder "Cannot prove that divisor `(b * c)` is nonzero"
+  return a / (b * c) else 5  // says R002 placeholder "give the divisor a name"
 }
 fn zero(a: u32) -> u32 {
-  return a / 0 else 5  // says R002 placeholder "Divisor is zero"
+  return a / 0 else 5  // says R002 placeholder "The divisor is zero"
 }

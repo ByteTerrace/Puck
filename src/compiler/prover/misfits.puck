@@ -310,6 +310,12 @@ export positional fn wide(s: &Subjects.Subject, node: u32) {
 // The divisor [v], which stands at the node of [own], may be zero.
 export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   let node = own.node
+  let kind_of_node = s.kind(Typing.ungrouped(&s, node))
+  // The `else` of a quotient answers for a divisor that is stored, and one that is a formula is proved.
+  let is_formula = body.maker(v).op == .round
+      and kind_of_node != .Name
+      and kind_of_node != .Select
+      and kind_of_node != .Element
   let kind = Phrasing.kind_at(&s, &body, v)
   let is_zero = one.first == Bounds.exactly(0)
   s.tell(
@@ -326,6 +332,8 @@ export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.S
     0,
     if body.value(v).is == .constant then "\nhelp: Use a nonzero divisor."
         else if Phrasing.lanes_of(&s, own.type) > 1 then "\nhelp: Check each lane for zero before dividing."
+        else if is_formula
+        then "\nhelp: Check for zero before dividing, or give the divisor a name and handle that with `else`."
         else "\nhelp: Check for zero before dividing or handle it with `else`.",
   )
   if kind.is_fixed() {

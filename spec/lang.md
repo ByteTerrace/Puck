@@ -1490,7 +1490,8 @@ proof. In bindings, assignments, returns and arguments, and as the last value of
 a block or an arm, `a else b` supplies a lazy fallback, as in
 `f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
-lanes still need proof except inside `sum`.
+lanes still need proof except inside `sum`. So does a fixed-point divisor that is a formula, as in
+`x / (a - b) else 0`. A name for it, `let by = a - b`, stores it, and `x / by else 0` handles its zero.
 Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck) or an untyped binding,
 `a` must fit the type that it has without `else`: `x ^ (x + (if n > 3 then x else y) else y)` with `i8`
 operands takes `y` where the sum fits no `i8`. The type of `n` does not count, nor that of what a call takes.
