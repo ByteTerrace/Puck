@@ -276,6 +276,13 @@ export positional fn calls(c: &Writing.Writer, t: &Typed) -> Writing.Found {
   let values = stack(Lists.List(u32))
   if t.lead != nowhere { c.draft.room.push(&values, t.lead) }
   c.draft.room.push_all(&values, t.values)
+  if t.step.op == .call {
+    // The element that is called can be the caller itself.
+    let all = stack(Lists.List(Writing.Taken))
+    for value in values.used() { c.work.push(&all, Writing.Taken(value = value)) }
+    let f = c.s.m.functions.get(t.step.number) else Modules.Function()
+    Calling.falls(&c, f, t.step.number, all.used(), 0, t.step.node)
+  }
   if t.step.type != 0 { return Operators.value(&c, c.draft.work(t.step, values.used()), t.step.type) }
   let _ = c.draft.put(t.step, values.used())
   return Writing.Found(is = .nothing)

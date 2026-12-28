@@ -204,6 +204,14 @@ export positional fn counted(
   return d.pure(Core.Step(op = .bits_or, type = type), stack([now, one]))
 }
 
+// What the message of a turn names: the value that ends its block [body], since an edit of the block as a whole, as
+// `sat({ x * 3 })`, is no code. Without a block it is the query [node].
+positional fn value_of(c: &Writing.Writer, node: u32, body: u32) -> u32 {
+  if body == nowhere { return node }
+  let last = c.s.part(body, sat(c.s.count(body) - 1))
+  return if c.s.count(body) != 0 and c.s.kind(last) == .Value then c.s.first(last) else body
+}
+
 /// The answer after a turn that gives [found], of the type that the place takes if [due] is one. [now] is the answer
 /// before, and [there] says whether there was one.
 export positional fn gathered(
@@ -218,7 +226,7 @@ export positional fn gathered(
   result: u32,
 ) -> Writing.Found {
   let d = &c.draft
-  let at = if body == nowhere then node else body
+  let at = value_of(&c, node, body)
   if found.is == .nothing {
     c.s.tell(.T022, at, "This expression has no result\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
     return c.broken()
@@ -254,6 +262,10 @@ export positional fn gathered(
     return c.broken()
   }
   let type = Operators.bare(&c, own.type)
+  if way != .sum and kind == .unit64 and own.is_formula {
+    // What the loop goes on with has no written type, so it would stop at the ends of the type without a word.
+    let _ = d.check(.fits, stack([own.value]), type, at, nowhere)
+  }
   let one = if kind.is_fixed() then Operators.rounded(&c, own.value, type, at) else own.value
   // All partial sums are exact, so only the last one has to fit ([comes_to]).
   if way == .sum {

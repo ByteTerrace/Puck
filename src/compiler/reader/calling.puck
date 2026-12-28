@@ -1221,14 +1221,26 @@ export positional fn claims(
       step.other = of
     }
   }
-  if f.falls.count != 0 and f.marks & .imported == .none {
-    // The depth of the call, which is less than that of its caller if both are on one cycle.
-    let operands = stack(Lists.List(u32))
-    for term in (f.falls.view(c.s.m.terms.used()) else []) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
-    let at = d.check(.falls, operands.used(), given, node, nowhere)
-    if let step = &d.steps.used()[at] { step.other = of }
-  }
+  falls(&c, f, of, taken, given, node)
   counted(&c, f, of, node)
+}
+
+/// Asks that the depth of the call [node] of [f], the function [of], is less than that of its caller if both are on one
+/// cycle. [Cycles] counts on it that this stands in front of each call of a function whose depth is a formula.
+export positional fn falls(
+  c: &Writing.Writer,
+  f: Modules.Function,
+  of: u32,
+  taken: [Writing.Taken],
+  given: u32,
+  node: u32,
+) {
+  if f.falls.count == 0 or f.marks & .imported != .none { return }
+  let d = &c.draft
+  let operands = stack(Lists.List(u32))
+  for term in (f.falls.view(c.s.m.terms.used()) else []) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
+  let at = d.check(.falls, operands.used(), given, node, nowhere)
+  if let step = &d.steps.used()[at] { step.other = of }
 }
 
 /// Asks whether [f], the function [of], can be called once more, if its calls are counted.
