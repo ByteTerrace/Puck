@@ -572,9 +572,9 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     // The settings stand right behind the name of the command: behind a `--` of the line they would be operands.
     let typed = split(&m, line)
     let cut = first_position(for c in typed where c == '\0') else 0
-    let words = m.room.joined([
-      typed[0..cut + 1] else "", "--cache-read-only\0", held, typed[cut + 1..] else "", copy, "\0"
-    ])
+    let front = typed[0..cut + 1] else ""
+    let behind = typed[cut + 1..] else ""
+    let words = m.room.joined([front, "--cache-read-only\0", held, behind, copy, "\0"])
     let code: u32 = Os.run_program_into(
       path = address(m.room.joined([m.own_path(), "\0"])),
       arguments = words,

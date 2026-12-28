@@ -57,7 +57,12 @@ fn command(start: ptr) -> u32 {
   }
   let all = m.arguments() else { return 2 }
   let word = (all[0] else Shell.Path(text = CommandLine.verb_help)).text
-  return Usage.reading(&m, word, all[1..] else [], (typed) { ran(&m, word, &typed) })
+  let code: u32? = CommandLine.with_command(word, (command, shared) {
+    let typed = stack(CommandLines.Parsed)
+    if Usage.reads(&m, word, command, shared, all[1..] else [], &typed) then ran(&m, word, &typed)
+    else CommandLine.invalid
+  })
+  return code else Usage.tell(word)
 }
 
 // Does the command [word] with what its words say, which its declaration takes. Returns the exit code.

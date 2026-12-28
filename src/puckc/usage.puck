@@ -121,40 +121,22 @@ positional fn report(name: [u8], bad: CommandLines.Problem) -> bool {
   return false
 }
 
-// Reads [words] by the declaration of the command [name] and hands what they say to [does], or says what is wrong.
-positional fn read_by(
+/// Reads [rest] by the declaration [command] of the command [name] into [to], before any option takes effect. Where the
+/// words are refused it says what is wrong with them.
+export positional fn reads(
+  m: &Shell.Shell,
   name: [u8],
   command: CommandLines.Command,
   shared: [CommandLines.Option],
-  words: [[u8]],
-  does: fn(asked: &CommandLines.Parsed) -> u32,
-) -> u32 {
-  let asked = stack(CommandLines.Parsed)
-  let bad = CommandLine.read(command, shared, words, &asked)
-  if bad.fault != .sound {
-    let _ = report(name, bad)
-    return CommandLine.invalid
-  }
-  return does(asked = &asked)
-}
-
-/// Reads [rest] as the words behind the name of the command [name] and hands what they say to [does], whose result it
-/// returns. It says what is wrong with them and returns [CommandLine.invalid] instead, before any option takes effect.
-export positional fn reading(
-  m: &Shell.Shell,
-  name: [u8],
   rest: [Shell.Path],
-  does: fn(asked: &CommandLines.Parsed) -> u32,
-) -> u32 {
-  if not CommandLine.is_command(name) {
-    let _ = say(name)
-    return CommandLine.invalid
-  }
+  to: &CommandLines.Parsed,
+) -> bool {
   let words = stack(Lists.List([u8]))
   for one in rest { m.room.push(&words, one.text) }
-  return CommandLine.with_command(name, (command, shared) {
-    read_by(name, command, shared, words.used(), does)
-  }) else CommandLine.invalid
+  let bad = CommandLine.read(command, shared, words.used(), &to)
+  if bad.fault == .sound { return true }
+  let _ = report(name, bad)
+  return false
 }
 
 /// Prints the grammar after an invalid combination of words.

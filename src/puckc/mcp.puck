@@ -419,12 +419,15 @@ positional fn resolved(r: &Supplies.Supply, p: Parameter) -> Parameter {
   if p.takes != .option { return to }
   let _ = CommandLine.with_command(command_of(p.tool), (command, shared) {
     for o in command.options {
-      if o.name[2..] != p.name { continue }
+      // An option is named behind its two dashes.
+      let bare = o.name[2..] else { continue }
+      if bare != p.name { continue }
       to.takes = if o.kind == .toggle then .truth else if o.kind == .number then .number else .text
       to.says = r.copy(o.says)
       if o.kind == .choice { to.choices = r.copy(o.value) }
       for rule in command.rules {
-        if rule.option == o.name { to.says = r.joined([to.says, " Requires ", rule.other[2..], "."]) }
+        let needed = rule.other[2..] else rule.other
+        if rule.option == o.name { to.says = r.joined([to.says, " Requires ", needed, "."]) }
       }
     }
     0
