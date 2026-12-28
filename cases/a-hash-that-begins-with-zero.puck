@@ -1,0 +1,48 @@
+/// A hash whose first word is the constant 0: the product of it is 0, so the CRC takes a word that is a number, for
+/// which the processor has no form of the instruction. The claim that stands over the 128 bits of that 0 goes too.
+// puckc check --passes
+module AHashThatBeginsWithZero
+
+struct Zero { time: u64 = 0 next: u64 = 0 }
+
+struct Behind { time: u64 = 0 a: i64x2 }
+
+positional fn h(x: u64) -> u64 { return hash(Zero(next = x)) }
+
+positional fn whole(one: Zero) -> u64 { return hash(one) }
+
+positional fn cleared(one: Zero) -> u64 {
+  var key = one
+  key.time = 0
+  return hash(key)
+}
+
+positional fn behind(x: i64) -> u64 { return hash(Behind(a = i64x2(x, 3))) }
+
+positional fn behind_whole(one: Behind) -> u64 { return hash(one) }
+
+// The word that the CRC takes is written as 0 here.
+positional fn taken(x: u32) -> u32 { return crc32(x, 0) }
+
+example {
+  h(5) == h(5) and h(1) != h(2)
+  h(5) == whole(Zero(next = 5))
+}
+
+example {
+  cleared(Zero(time = 3, next = 9)) == cleared(Zero(time = 4, next = 9))
+  cleared(Zero(time = 3, next = 9)) == h(9)
+  cleared(Zero(time = 3, next = 9)) != cleared(Zero(time = 3, next = 10))
+}
+
+example {
+  behind(5) == behind(5) and behind(5) != behind(6)
+  behind(5) == behind_whole(Behind(a = i64x2(5, 3)))
+}
+
+// A CRC of a word of zeros leaves 0 as it is, and gives each other number one of its own.
+example { taken(0) == 0 and taken(1) != taken(2) }
+
+property(x: u64) { h(x) == whole(Zero(next = x)) }
+
+property(x: u32, y: u32) { (taken(x) == taken(y)) == (x == y) }
