@@ -69,6 +69,54 @@ fn full_first(from: &Memory.Source, seed: u64, n: u32) -> Told {
   return Told(sum = sum, turns = turns)
 }
 
+struct Held { all: &[u64] = [] count: u64 = 0 }
+
+// Asks first too, and tells whether it went, which the loop below asks at once.
+fn put(to: &Held, x: u64, from: &Memory.Source) -> bool {
+  if to.count == length(to.all) {
+    let more = room([u64; max(length(to.all) * 2, 2)], &from, to.all) else { return false }
+    to.all = more
+    to.all[to.count] = x else { return false }
+    to.count = wrap(to.count + 1)
+    return x != 5
+  }
+  to.all[to.count] = x else { return false }
+  to.count = wrap(to.count + 1)
+  return x != 6
+}
+
+fn asked_at_once(from: &Memory.Source, seed: u64, n: u32) -> Told {
+  let held = stack(Held)
+  var turns: u32 = 0
+  for i in 0..n {
+    if not put(to = &held, x = wrap(seed + i), from = &from) { break }
+    turns = i + 1
+  }
+  var sum: u64 = 0
+  for k in 0..min(turns, held.count) { sum = wrap(sum * 31 + (held.all[k] else 0)) }
+  return Told(sum = sum, turns = turns)
+}
+
+property(seed: u64 in 0..=8, n: u32 in 0..=most, bytes: u64 in 0..=2400) {
+  let buffer = stack([u8; 2400])
+  let arena = stack(Arenas.Arena)
+  arena.over(&buffer[0..bytes])
+  let told = asked_at_once(from = &arena.source, seed = seed, n = n)
+  // The first value that is refused, or [n].
+  var ends: u32 = n
+  for i in 0..n {
+    let was_full = i == 0 or i == 2 or i == 4 or i == 8 or i == 16 or i == 32 or i == 64
+    if seed + i == (if was_full then 5u64 else 6) {
+      ends = i
+      break
+    }
+  }
+  told.turns == ends or (told.turns < ends and bytes < 2400)
+  var sum: u64 = 0
+  for i in 0..told.turns { sum = wrap(sum * 31 + (seed + i)) }
+  told.sum == sum
+}
+
 property(seed: u64, n: u32 in 0..=most, bytes: u64 in 0..=1600) {
   let buffer = stack([u8; 1600])
   let arena = stack(Arenas.Arena)
