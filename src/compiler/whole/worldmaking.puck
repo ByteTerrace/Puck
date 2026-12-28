@@ -94,6 +94,8 @@ export struct Order {
   layouts: [[u8]] = []
   before_table: [u8] = []    /// The digest of the code table of that plan for this processor, or nothing,
   before_before: [u8] = []   /// and of the one that it names as the table before it.
+  /// Whether a state may lose what no longer fits, as a range that got narrower: a local run holds it and tells.
+  cuts: bool = false
   polishes: bool = false     /// Whether the steps go through the passes ([Polishing]).
   maps: bool = false         /// Whether [Maker.maps] gets where the code of each image comes from.
   keeps_steps: bool = false  /// Whether the steps of each module are kept as text in [Maker.steps].
@@ -688,6 +690,7 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   asked.pictures = digest_of_sources(&w, instances, true, said.used())
   asked.processor = row.processor
   asked.graphics = if not row.registers then Composing.graphics_web else Composing.graphics_vulkan
+  asked.cuts = order.cuts
   asked.before = order.before
   asked.before_table = order.before_table
   asked.before_before = order.before_before
