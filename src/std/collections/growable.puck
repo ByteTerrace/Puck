@@ -751,7 +751,7 @@ example {
   arena.over(stack([u8; 4096]))
   let set = stack(Sets.Set(u32))
   reserve_set(of = &set, least = 40, from = &arena.source)
-  set.count() == 0
+  set.is_empty() and set.capacity() >= 40
   let taken = arena.in_use()
   for i in 0..40u32 { add(to = &set, key = i, from = &arena.source) == true }
   reserve_set(of = &set, least = 8, from = &arena.source)

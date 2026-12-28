@@ -46,6 +46,15 @@ export fn used(of: &Set(K)) -> [K] where K in any { return of.keys.used() }
 /// Returns how many keys the set holds.
 export fn count(of: &Set(K)) -> u32 where K in any { return of.keys.count }
 
+/// Returns whether the set holds no key.
+export fn is_empty(of: &Set(K)) -> bool where K in any { return of.keys.count == 0 }
+
+/// Returns how many keys the set can hold in its present storage. The key list or the [Indexes.capacity] of the index
+/// can set the limit. [Growable] raises it as keys come.
+export fn capacity(of: &Set(K)) -> u32 where K in any {
+  return u32(min(length(of.keys.memory), u64(of.index.capacity())))
+}
+
 /// Returns the zero-based position of [key] in [used], or `none` if absent. Removal can change positions.
 export fn place_of(of: &Set(K), key: K) -> u32? where K in any {
   let keys = of.keys.used()
