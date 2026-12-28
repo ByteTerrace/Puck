@@ -22,8 +22,13 @@
 /// A set for `N` numbers takes `N / 64` words of 64 bits, rounded up. That is 8 bytes for up to 64 numbers and 64 bytes
 /// for 512. A larger set has summary words in addition, one bit per word of the set: 520 bytes in total for 4,096
 /// numbers. Bit `k` of the summary means that word `k` has had a member at some time. A walk skips the words that never
-/// had one: [each], [first], [next], [first_from], [is_empty] and [clear] do. A set bit promises no member, because the
-/// word can have become empty again.
+/// had one: [each], [first], [next], [first_from], [is_empty] and [clear] do. [first_from], and [first], [next] and
+/// [is_empty] with it, read the word that they start in without asking. A set bit promises no member, because the word
+/// can have become empty again.
+///
+/// The bit is set by a step of its own, behind the one that puts the member into its word. A walk finds every member
+/// whose addition returned before the walk began, unless it is removed meanwhile. While a call that adds a number still
+/// runs, a walk can pass over the number, although [contains] finds it already.
 ///
 /// The bit is never cleared. Suppose that a thread takes the last member out of a word and then clears the bit. Another
 /// thread can put a member there just before that, find the bit still set and leave it. The first thread then clears
@@ -198,7 +203,8 @@ workload(seed: u64) {
 }
 
 /// Removes all members, word by word. It is safe while other threads use the set. A number that they add meanwhile is
-/// removed if the call has yet to reach its word. The summary stays as it is.
+/// removed if the call has yet to reach its word. In a set with a summary the call can also pass over a word that gets
+/// its first member meanwhile. The summary stays as it is.
 export fn clear(of: &Set(N)) where N in 1..=most {
   var at: u32 in 0..=words_of(N) = used_word(of = &of, from = 0)
   for _ in 0..words_of(N) {
@@ -275,6 +281,8 @@ workload(seed: u64, after: u32 in 0..usual) {
 export fn first_from(of: &Set(N), from: u32) -> u32? where N in 1..=most where result < N {
   if from >= N { return none }
   var at: u32 in 0..=words_of(N) = from / word_bits
+  // The word of [from] is read whatever the summary says. It can hold the member of an addition that has yet to set the
+  // summary bit, and in a walk that goes from member to member it has a member more often than not.
   var some = word(of = &of, at = from / word_bits) & BitWords.from_bit(from)
   for _ in 0..words_of(N) {
     if some != 0 {
