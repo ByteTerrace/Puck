@@ -863,14 +863,19 @@ positional fn leaving(
     if was { continue }
     met[own] = true else { continue }
     all = sat(all + 1)
-    if gone[own] else false { goes = sat(goes + 1) }
+    let is_unread = gone[own] else false
+    if is_unread { goes = sat(goes + 1) }
   }
-  return u32x2(all, goes)
+  let counts: u32x2 = (all, goes)
+  return counts
 }
 
 positional fn drop_unread(c: &Edited.Code, d: &Desk, room: &Supplies.Supply) {
   let gone = unread(&c, &d, &room, nowhere, [])
-  for at in c.order(0) { if gone[at] else false { c.remove(at) } }
+  for at in c.order(0) {
+    let is_unread = gone[at] else false
+    if is_unread { c.remove(at) }
+  }
 }
 
 // Whether the function [from] is [to], or calls it.
