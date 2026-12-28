@@ -802,13 +802,44 @@ positional fn may(c: &Call, at: u64, bytes: u32, writes: bool) -> bool {
   return any(for one in given { within(at, bytes, one.at, one.bytes) and (one.writes or not writes) })
 }
 
-// Notes that [c] may not use the [bytes] at [at]. The first such access is the one that is told.
+// Whether [at] lies in the code of [c] or in a stretch that it was given.
+positional fn handed(c: &Call, at: u64) -> bool {
+  if within(at, 1, c.text, wrap(4 * c.count)) { return true }
+  let given = view_from_pointer([Stretch], c.given, min(c.given_count, most_stretches))
+  return any(for one in given { within(at, 1, one.at, one.bytes) })
+}
+
+// Notes that [c] may not use the [bytes] at [at]. The first such access is the one that is told. One that begins in the
+// code or in a given stretch is not of a stack that is used up, however near below the stack that lies.
 positional fn deny(c: &Call, at: u64, bytes: u32, writes: bool) {
   if c.cause != returned { return }
-  c.cause = if at < c.low and wrap(c.low - at) <= overflow_reach then overflow else memory
+  let spent = at < c.low and wrap(c.low - at) <= overflow_reach and not c.handed(at)
+  c.cause = if spent then overflow else memory
   c.address = at
   c.touched = bytes
   c.writes = writes
+}
+
+// The cause that a write of 4 bytes at [at] ends a call by, whose code and whose one stretch, which is only read, lie
+// just below its stack. The addresses are made up: nothing is read or written there.
+positional fn denied(at: u64) -> u32 {
+  let given = stack([Stretch(at = 1800, bytes = 8, writes = false)])
+  let c = stack(Call)
+  c.text = 1000
+  c.count = 4
+  c.low = 2000
+  c.top = 2256
+  c.given = address(given)
+  c.given_count = 1
+  c.deny(at, 4, true)
+  return c.cause
+}
+
+// What is in the code or in a stretch is that one's, and what is in neither is of a stack that is used up.
+example {
+  denied(1000) == memory
+  denied(1804) == memory
+  denied(1900) == overflow
 }
 
 // Reads [bytes] at [at] for the code, or notes that it may not and gives 0.
