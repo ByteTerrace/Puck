@@ -6,8 +6,8 @@
 /// A function that has to do with secrets is left as it is. Nothing here makes a jump or an address of a value, but
 /// pieces are wider than what the source says is secret, and the last check on bytes would have to follow them.
 ///
-/// Costs one walk over the steps of a function that stores anything or goes through such elements, and nothing for
-/// another one.
+/// Costs one walk over the steps of a function that stores anything, has a loop or goes through such elements, and
+/// nothing for another one.
 module Wider
 import Edited
 import Features
@@ -48,15 +48,16 @@ export positional fn run(
   t.differs = false
   if hides { return true }
   let stores = widens and any(for step in body.steps { step.op == .store })
+  // Other threads may look at what code of a node writes, one word after the other.
+  let turns = widens and f.effect != .node and any(for step in body.steps { step.op == .loop })
   let paces = Paces.may_run(&body)
-  if not stores and not paces { return true }
+  if not stores and not turns and not paces { return true }
   let c = &t.code
   Edited.renew(&c, &t.written)
   c.room.open(&c.arena.source)
   Edited.read(&c, &body)
   let widest: u32 in 32..=64 = if Features.has(features, .avx512) then 64 else 32
-  // Other threads may look at what code of a node writes, one word after the other.
-  if stores and f.effect != .node and Lanewise.run(&c, widest == 64) { t.differs = true }
+  if turns and Lanewise.run(&c, widest == 64) { t.differs = true }
   if paces { let _ = Paces.run(&c) }
   if stores and StructCopies.run(&c, f.effect == .node, widest) { t.differs = true }
   if Edited.is_short(&c) or not Edited.write(&c, 0, &t.written) { return false }

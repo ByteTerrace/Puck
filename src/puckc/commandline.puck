@@ -154,6 +154,11 @@ export const opt_isa: Option = Option(
   value = "baseline|upper",
   says = "Select the instruction set. Native baseline is Zen 2 and upper is Zen 4. Web upper uses wide arithmetic.",
 )
+const upper_only: Option = Option(
+  word = opt_isa.word,
+  value = "upper",
+  says = "Run the tests again as code of ISA 2, with --passes as the passes leave them for it. Needs a processor with ISA 2.",
+)
 const baseline_only: Option = Option(
   word = opt_isa.word,
   value = "baseline",
@@ -742,6 +747,7 @@ export const bindings: [Binding] = [
   (verb_check, opt_platform_web_check),
   (verb_check, opt_unjudged),
   (verb_check, opt_passes),
+  (verb_check, upper_only),
   (verb_check, opt_scribble),
   (verb_check, opt_arm64),
   (verb_check, opt_update_cases),
