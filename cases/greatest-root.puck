@@ -15,8 +15,7 @@ const most: unit64 = unit_from_raw(0x7FFFFFFFFFFFFFFF)
 example { root(w = most) == most and root(w = unit_from_raw(-0x7FFFFFFFFFFFFFFF)) == most }
 example { floored(u = unit_from_raw(2), w = most) == 1 }
 example {
-  root(w = unit_from_raw(0)) == 0
-      and root(w = unit_from_raw(1 << 50)) == sqrt(unit_from_raw(100 << 50))
+  root(w = unit_from_raw(0)) == 0 and root(w = unit_from_raw(1 << 50)) == sqrt(unit_from_raw(100 << 50))
 }
 
 // At 0.16 the number under the root is 2^128, the first that stops. Below that it is the root that stops, or none.

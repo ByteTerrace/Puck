@@ -4,8 +4,8 @@
 /// makes of a version does not hang on which of them it is.
 ///
 /// A version costs what its function costs. One of a function on a cycle that is merged into a loop (`spec/pir.md`
-/// §3.11) costs what the functions of the cycle cost: the merged function has them all, and each other version of one of
-/// them finds them to say where its values go.
+/// §3.11) costs what the functions of the cycle cost: the merged function has them all, and each other version of one
+/// of them finds them to say where its values go.
 raw module Workers
 import Claiming
 import Core

@@ -1037,12 +1037,7 @@ positional fn digest_of_sources(
     let unit = w.program.units.get(instances[n].module) else { return "" }
     let roots: [[u8]] = if of_passes then [] else roots_of(&w, &work, sat(u32(n)))
     let given = numbers[n] else ""
-    walk.begin(
-      module = t.run(unit.name),
-      numbers = given,
-      order = order_of(&w, &work, sat(u32(n))),
-      names = roots,
-    )
+    walk.begin(module = t.run(unit.name), numbers = given, order = order_of(&w, &work, sat(u32(n))), names = roots)
     if of_passes { walk.begin_all(.Pass) }
   }
   let made: &[u8] = w.room.zeros(Pens.digest_bytes)
@@ -1054,10 +1049,7 @@ positional fn digest_of_sources(
       if not walk.leaves_out(one.module, one.name) { continue }
       let line = w.room.joined(
         [
-          "puckc bug: the digest of the source leaves out `",
-          one.module,
-          ".",
-          one.name,
+          "puckc bug: the digest of the source leaves out `", one.module, ".", one.name,
           "`, which the world calls. Report with a minimal program"
         ],
       )

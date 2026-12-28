@@ -1,6 +1,6 @@
-/// What the passes do where their memory ends. None of them asks after each step whether there was some. So each has
-/// to come to its end all the same, and then either say that it had too little, or have made code that the verifier
-/// takes and that gives what the function gave.
+/// What the passes do where their memory ends. None of them asks after each step whether there was some. So each has to
+/// come to its end all the same, and then either say that it had too little, or have made code that the verifier takes
+/// and that gives what the function gave.
 ///
 /// The memory is refused in two ways. A source that grants so many requests and no more ([Ration]) stands under each
 /// pass that takes a source. A pass that opens arenas of its own is lent ever more bytes instead.
@@ -50,12 +50,7 @@ positional fn rationed(r: &Ration, inner: &Arenas.Arena, left: u32) -> Memory.So
 const probes: [u64; 6] = [3, 9, 9, 3, 5, 5]
 
 // Whether [now] gives for each of these what [was] gives, with the second address [behind] words behind the first.
-positional fn gives_alike(
-  was: &Pir.Module,
-  now: &Pir.Module,
-  behind: i32 in -8..=8,
-  from: &Arenas.Arena,
-) -> bool {
+positional fn gives_alike(was: &Pir.Module, now: &Pir.Module, behind: i32 in -8..=8, from: &Arenas.Arena) -> bool {
   let memory = stack([u8; RunTrials.trial_bytes])
   let other = stack([u8; RunTrials.trial_bytes])
   let right = stack(RunTrials.Ended)

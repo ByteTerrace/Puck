@@ -9,10 +9,10 @@
 /// function `'asks.N'one` calls the block with the frame at one address. With it a failed input is made smaller
 /// ([narrow]). A block that cannot be asked is refused, and nothing passes in silence.
 ///
-/// Where there are more inputs than are drawn, but not too many ([Coverage.every]), and made code can count through them
-/// ([Domains.Inputs.turns]), `'asks.N` has two functions behind it: one with the table, and one that makes each input
-/// from its place among all. Whoever runs machine code asks for the second by a 1 at [every_at] of the cell, where the
-/// drawn ones were quick ([is_quick]).
+/// Where there are more inputs than are drawn, but not too many ([Coverage.every]), and made code can count through
+/// them ([Domains.Inputs.turns]), `'asks.N` has two functions behind it: one with the table, and one that makes each
+/// input from its place among all. Whoever runs machine code asks for the second by a 1 at [every_at] of the cell,
+/// where the drawn ones were quick ([is_quick]).
 ///
 /// The cost is that of drawing each input once, and of the words of its frame.
 module Trying
@@ -776,13 +776,7 @@ positional fn put_property(
 
 // The function `'asks.N'every` counts through the [every] inputs of the block, each item of [i] a digit and the last
 // one the fastest, as [Exhausting.nth] has them. It stops at the first that does not hold and keeps its place.
-positional fn put_every(
-  room: &Supplies.Supply,
-  text: &Lists.List(u8),
-  i: &Domains.Inputs,
-  name: [u8],
-  every: u64,
-) {
+positional fn put_every(room: &Supplies.Supply, text: &Lists.List(u8), i: &Domains.Inputs, name: [u8], every: u64) {
   let count = i.items.count
   say(&room, &text, ["\nfn @", name, "'every (%start: ptr) -> (u32) effect node {\n"])
   say(&room, &text, ["  %frame = stack ", room.decimal(i.bytes), "\n"])

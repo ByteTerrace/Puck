@@ -334,10 +334,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     if is_last { break }
   }
   p.room.push_all(&to, "  return o\n}\ndiscrete fn far(o: u32) -> u32 {\n")
-  p.room.push_all(
-    &to,
-    "  return all(o = o)\n}\nexample { far(o = 0) == 0 }\n",
-  )
+  p.room.push_all(&to, "  return all(o = o)\n}\nexample { far(o = 0) == 0 }\n")
 }
 
 // Draws a view and puts it into the call. One in three lies near the first one, up to four elements away or right over it.

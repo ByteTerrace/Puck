@@ -92,8 +92,8 @@ export struct Subject {
 
 /// What the tree alone does not say of a node in a body: the type of what it gives, or of what a dot in front of it
 /// stands for, and of a call the function by its module and its name, and whether it can change its first parameter.
-/// The numbers are the same in every module. `several` says that readings of one node led to different modules, as in
-/// a body for several types.
+/// The numbers are the same in every module. `several` says that readings of one node led to different modules, as in a
+/// body for several types.
 export struct Noted { type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false several: bool = false }
 
 /// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it again, and what

@@ -26,8 +26,8 @@ export enum Keeps: u8 {
   block = 5        /// It stands in a block that another call runs.
 }
 
-/// Puts into [to], which has a place for each value of [b], whether that value leads into the frame of the function:
-/// it is room of a `stack`, or an address that was made of one or read from there.
+/// Puts into [to], which has a place for each value of [b], whether that value leads into the frame of the function: it
+/// is room of a `stack`, or an address that was made of one or read from there.
 export positional fn framed(types: &Types.Table, b: &Core.Body, to: &[bool]) {
   Views.fill(to = to, value = false)
   var is_new = true
@@ -77,14 +77,7 @@ positional fn mark(types: &Types.Table, b: &Core.Body, to: &[bool], v: u32, is_r
 
 /// What keeps the caller of the call that the step [at] of [b] makes. [due] is the result type that the called function
 /// declares and [given] that of the function of [b], 0 where there is none. [frame] is what [framed] said of [b].
-export positional fn keeps(
-  types: &Types.Table,
-  b: &Core.Body,
-  at: u32,
-  due: u32,
-  given: u32,
-  frame: [bool],
-) -> Keeps {
+export positional fn keeps(types: &Types.Table, b: &Core.Body, at: u32, due: u32, given: u32, frame: [bool]) -> Keeps {
   var region = region_of(&b, at)
   while region != 0 bound greatest(u32) {
     let one = b.regions[region] else { break }

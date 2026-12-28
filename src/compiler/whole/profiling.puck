@@ -224,13 +224,11 @@ positional fn is_kept_from_run(typed: &CommandLines.Parsed, name: [u8]) -> bool 
 
 positional fn read_options(m: &Shell.Shell, typed: &CommandLines.Parsed, o: &Options) {
   o.json = CommandLines.given(&typed, CommandLine.opt_json)
-  o.code = CommandLines.given(&typed, CommandLine.opt_code)
-      or CommandLines.given(&typed, CommandLine.opt_function)
+  o.code = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_function)
   if let function = CommandLines.value(&typed, CommandLine.opt_function) { o.function = function }
   o.has_seconds = CommandLines.given(&typed, CommandLine.opt_seconds)
   o.seconds = CommandLines.number(&typed, CommandLine.opt_seconds) else 0
-  o.has_end = CommandLines.given(&typed, CommandLine.opt_ticks)
-      or CommandLines.given(&typed, CommandLine.opt_frames)
+  o.has_end = CommandLines.given(&typed, CommandLine.opt_ticks) or CommandLines.given(&typed, CommandLine.opt_frames)
   o.has_pace = CommandLines.given(&typed, CommandLine.opt_headless)
   o.has_replay = CommandLines.given(&typed, CommandLine.opt_replay)
   o.has_given = length(typed.forwarded) != 0

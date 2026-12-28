@@ -143,7 +143,10 @@ export positional fn measured(c: &Lir.Code, step: Pir.Step, from: u32) {
   if bits <= 0 { return }
   for k in from..c.ins.count {
     let one = &c.ins.used()[k] else { break }
-    if one.op == .divide or one.op == .divide_long or one.op == .fixed_divide or one.op == .deposit
+    if one.op == .divide
+        or one.op == .divide_long
+        or one.op == .fixed_divide
+        or one.op == .deposit
         or one.op == .gather {
       one.told = u64(bits)
     }

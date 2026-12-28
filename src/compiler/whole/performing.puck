@@ -71,8 +71,8 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let code: u32? = CommandLine.with_command(CommandLine.verb_run, (command, shared) {
     let typed = stack(CommandLines.Parsed)
     if Usage.reads(&m, CommandLine.verb_run, command, shared, words, &typed)
-    then play_reading(&m, &typed, &told, false, null)
-    else CommandLine.invalid
+        then play_reading(&m, &typed, &told, false, null)
+        else CommandLine.invalid
   })
   return code else Usage.tell(CommandLine.verb_run)
 }
@@ -83,8 +83,8 @@ export positional fn play_watched(m: &Shell.Shell, words: [Shell.Path], told: &L
   let code: u32? = CommandLine.with_command(CommandLine.verb_run, (command, shared) {
     let typed = stack(CommandLines.Parsed)
     if Usage.reads(&m, CommandLine.verb_run, command, shared, words, &typed)
-    then play_reading(&m, &typed, &told, false, watcher)
-    else CommandLine.invalid
+        then play_reading(&m, &typed, &told, false, watcher)
+        else CommandLine.invalid
   })
   return code else Usage.tell(CommandLine.verb_run)
 }

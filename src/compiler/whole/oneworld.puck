@@ -395,12 +395,7 @@ const edits: [Edit] = [
     was = "const most = 9\n",
     now = "fn idle(x: u32) -> u32 { return wrap(x + 1) }\nconst most = 9\n",
   ),
-  Edit(
-    what = "a test",
-    leaves = .plan,
-    was = "return at % 3 }\n",
-    now = "return at % 3 }\nexample { near(4) == 1 }\n",
-  ),
+  Edit(what = "a test", leaves = .plan, was = "return at % 3 }\n", now = "return at % 3 }\nexample { near(4) == 1 }\n"),
   Edit(what = "a comment", leaves = .plan, was = "tick {", now = "// One tick.\ntick {"),
   Edit(
     what = "another order of the declarations",

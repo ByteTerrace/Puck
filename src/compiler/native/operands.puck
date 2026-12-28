@@ -310,7 +310,10 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
     let wants: u8 = if next.op == .select or next.op == .checksum then 8 else next.size
     if load.bytes != wants {
       // No comparison here is one of two bytes. A count of bits reads as many bytes as it works on.
-      if next.op != .compare or load.bytes == 2 or load.bytes > next.size or which != first_in_memory
+      if next.op != .compare
+          or load.bytes == 2
+          or load.bytes > next.size
+          or which != first_in_memory
           or not is_alike(&c, at, kept[0]) {
         continue
       }

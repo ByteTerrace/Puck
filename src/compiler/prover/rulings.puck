@@ -375,8 +375,7 @@ positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
 // type [wide], or [nowhere] if none does. A part of another type was turned into this one by whoever wrote it.
 positional fn cut_at(k: &Proof.Knowledge, v: u32, wide: u32) -> u32 {
   let seen = stack(Lists.List(u32))
-  return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type), &seen)
-      else k.body.value(v).of
+  return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type), &seen) else k.body.value(v).of
 }
 
 // [seen] has the values that loops carry which are asked already: every way from a number back to itself leads through

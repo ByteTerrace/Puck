@@ -427,10 +427,10 @@ export positional fn keep_shared(c: &Edited.Code, m: &Pir.Module, roots: [u32], 
   return true
 }
 
-/// Leaves out of [m] those of the functions [aside], by their symbols, that neither [roots] nor a function of [m] beside
-/// [aside] reaches, with the tables, cells and externals that only those name. All else stays, in its order, also what
-/// nothing reaches. [m] may share its rows with another module, as for [keep_shared]. Returns `false` if there is no
-/// memory, and then [m] is not to be used.
+/// Leaves out of [m] those of the functions [aside], by their symbols, that neither [roots] nor a function of [m]
+/// beside [aside] reaches, with the tables, cells and externals that only those name. All else stays, in its order,
+/// also what nothing reaches. [m] may share its rows with another module, as for [keep_shared]. Returns `false` if
+/// there is no memory, and then [m] is not to be used.
 export positional fn drop_aside(c: &Edited.Code, m: &Pir.Module, aside: [u32], roots: [u32]) -> bool {
   let room = &c.room
   let is_aside: &[bool] = room.zeros(m.symbols.count)

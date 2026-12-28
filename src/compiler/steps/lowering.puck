@@ -153,8 +153,8 @@ export positional fn wraps(w: &Weaving.Loom, asks: bool, is_inner: bool) {
   w.l.c.remove(w.l.first)
 }
 
-/// Writes the head of the merged function of a cycle and the beginning of its loop, after [Weaving.Looped] was given the
-/// slots of its functions. Its arms come one behind the other, each between [opens_arm] and [closes_arm], and
+/// Writes the head of the merged function of a cycle and the beginning of its loop, after [Weaving.Looped] was given
+/// the slots of its functions. Its arms come one behind the other, each between [opens_arm] and [closes_arm], and
 /// [closes_loop] ends it.
 export positional fn opens_loop(w: &Weaving.Loom) {
   // Its lists lay in the room of the code, which was renewed since they were written. An arm renews only what is known

@@ -114,8 +114,8 @@ const cell_bytes: u32 = 64
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
 /// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [reads] makes them as ARM64
-/// code for a host that runs that itself ([ReaderHosting]). [least] takes the processor
-/// for one of ISA 1 without SHA instructions in choosing which blocks run as machine code ([Shell.Shell]).
+/// code for a host that runs that itself ([ReaderHosting]). [least] takes the processor for one of ISA 1 without SHA
+/// instructions in choosing which blocks run as machine code ([Shell.Shell]).
 export struct Tries {
   passes: bool = false
   upper: bool = false
@@ -304,7 +304,11 @@ example {
   m.arena.over(stack([u8; 1 << 12]))
   m.room.open(&m.arena.source)
   unpaired_words(&m.room, 2, 2) == ""
-  unpaired_words(&m.room, 2, 0) == "The check of two runs with other secrets did not run for 2 of 2 blocks that take secrets"
+  unpaired_words(
+    &m.room,
+    2,
+    0,
+  ) == "The check of two runs with other secrets did not run for 2 of 2 blocks that take secrets"
 }
 
 /// How many blocks a unit has, and whether one of them asks a counter of the processor, so that it can come to

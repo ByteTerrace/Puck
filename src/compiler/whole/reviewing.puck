@@ -297,12 +297,7 @@ positional fn tried_again(
 
 // Runs all blocks once more as ARM64 code in the reader of `puckc` ([ReaderHosting]). Returns whether all hold, and
 // says why where none can run.
-positional fn read_again(
-  m: &Shell.Shell,
-  sources: [Assembling.Source],
-  asked: Asked,
-  told: &Examining.Told,
-) -> bool {
+positional fn read_again(m: &Shell.Shell, sources: [Assembling.Source], asked: Asked, told: &Examining.Told) -> bool {
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   if not ReaderHosting.open(&host) {
     tell("no block ran as ARM64 code: the reader needs machine code of this processor to run in\n", asked.json)

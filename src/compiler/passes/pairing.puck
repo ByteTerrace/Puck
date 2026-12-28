@@ -275,8 +275,12 @@ positional fn gave(m: &Pir.Module, memory: &[u8], x: u64, from: &Arenas.Arena) -
 positional fn sample(room: &Supplies.Supply, turns: u32, turn: [u8]) -> [u8] {
   return room.joined([
     "module m\n\nfn @main(%a: ptr, %x: u32) -> (u32) effect sim {\n  %zero = const u32 0\n",
-    "  %all = loop %i bound ", room.decimal(turns), " carry(%s: u32 = %x) -> (u32) {\n",
-    "    %p = index %a, %i, 4\n    %v = load u32, %p + 0\n", turn, "    next %t\n  }\n  return %all\n}\n"
+    "  %all = loop %i bound ",
+    room.decimal(turns),
+    " carry(%s: u32 = %x) -> (u32) {\n",
+    "    %p = index %a, %i, 4\n    %v = load u32, %p + 0\n",
+    turn,
+    "    next %t\n  }\n  return %all\n}\n"
   ])
 }
 

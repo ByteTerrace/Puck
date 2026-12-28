@@ -1582,12 +1582,7 @@ positional fn begins_alike(w: &Walker, a: Pools.Item, b: Pools.Item) -> bool {
 
 // Whether the loops or branches [a] and [b] make the same numbers of the same ones and do nothing else. For each node
 // of [a] that was found to have one in [b], [twins] has that one and 1.
-positional fn is_twin_of(
-  w: &Walker,
-  twins: &[u32],
-  a: u32,
-  b: u32,
-) -> bool depth 32 bound greatest(u32) {
+positional fn is_twin_of(w: &Walker, twins: &[u32], a: u32, b: u32) -> bool depth 32 bound greatest(u32) {
   let p = &w.p
   let x = p.items.get(a) else { return false }
   let y = p.items.get(b) else { return false }
@@ -1642,12 +1637,7 @@ positional fn is_twin_of(
 
 // Whether the node [b0] is the same number as [a0]: the very same, one that [twins] has for it, or made by the same
 // step of such. Only what is found to be the same is noted, so one that is not ends the whole comparison.
-positional fn is_same_node(
-  w: &Walker,
-  twins: &[u32],
-  a0: u32,
-  b0: u32,
-) -> bool depth 200 bound greatest(u32) {
+positional fn is_same_node(w: &Walker, twins: &[u32], a0: u32, b0: u32) -> bool depth 200 bound greatest(u32) {
   let p = &w.p
   let wanted = wrap(b0 + 1)
   if (twins[a0] else 0) == wanted { return true }

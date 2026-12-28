@@ -462,8 +462,8 @@ export positional fn handing(w: &Weaving.Loom, param: u32) -> Weaving.Handing {
   return first(for one in w.handings where one.param == param) else Weaving.Handing()
 }
 
-/// Whether the call [own] of [f] in the body [body] makes a block or names a function for one. Such a call is none of
-/// a cycle: it means another version of the function, which does not come back to it.
+/// Whether the call [own] of [f] in the body [body] makes a block or names a function for one. Such a call is none of a
+/// cycle: it means another version of the function, which does not come back to it.
 export positional fn makes_function(
   types: &Types.Table,
   params: [Modules.Param],

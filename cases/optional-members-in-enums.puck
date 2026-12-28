@@ -1,5 +1,5 @@
-/// What an enum holds lies in its words, also a struct with a member that may be none: whether that is there, and what it
-/// is, each at its own place.
+/// What an enum holds lies in its words, also a struct with a member that may be none: whether that is there, and what
+/// it is, each at its own place.
 module OptionalMembersInEnums
 
 struct Part { size: u16? }

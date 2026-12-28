@@ -1121,10 +1121,7 @@ positional fn write_widths(p: &Program, one: Widths, at: u32) {
   p.room.push_number(&to, one.from_at + one.from * one.most)
   p.room.push_all(&to, "], n = ")
   p.room.push_number(&to, one.most - min(one.less, one.most))
-  p.room.push_all(
-    &to,
-    ")\n  var made: u32 = 0\n  for x in row { made = wrap(made * 31 + x) }\n  return made\n}\n",
-  )
+  p.room.push_all(&to, ")\n  var made: u32 = 0\n  for x in row { made = wrap(made * 31 + x) }\n  return made\n}\n")
 }
 
 // What that returns: a byte after the other, so that no loop here is like the one that is tried.
@@ -1350,10 +1347,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.room.push_all(&p.sheet, p.own_ones.used())
   p.room.push_all(&p.sheet, p.body.used())
   draw_calls(&p)
-  p.room.push_all(
-    &p.sheet,
-    if p.is_far then "example { far(o = 0) == 0 }\n" else "example { all(o = 0) == 0 }\n",
-  )
+  p.room.push_all(&p.sheet, if p.is_far then "example { far(o = 0) == 0 }\n" else "example { all(o = 0) == 0 }\n")
   if is_raw { p.room.push_all(&p.sheet, ends_text) }
 }
 

@@ -28,7 +28,10 @@ example {
   let a: &[u64] = stack([1, 2, 3, 4])
   add(to = a, at = 1, x = greatest(u64))
   sets(to = a, at = 2, n = 63)
-  a[0] == 1 and a[1] == 1 and a[2] == 0x8000000000000003 and a[3] == 4
+  a[0] == 1
+      and a[1] == 1
+      and a[2] == 0x8000000000000003
+      and a[3] == 4
       and bits_at(a = a, k = 2) == 3
       and picked(a = a, k = 3, x = 1, y = 2) == 4
       and picked(a = a, k = 3, x = 2, y = 1) == 2

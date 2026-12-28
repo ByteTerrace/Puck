@@ -955,7 +955,7 @@ example {
     "    %s = if %b -> (u32) {\n      %o = const u32 11\n      yield %o\n    } else {\n",
     "      %d = eq %k, %c2\n      %t = if %d -> (u32) {\n        %p = const u32 12\n        yield %p\n",
     "      } else {\n        %q = const u32 13\n        yield %q\n      }\n      yield %t\n    }\n",
-    "    yield %s\n  }\n  return %r\n}\n"
+    "    yield %s\n  }\n  return %r\n}\n",
   ])
   hands_on(&room, &from, source, stack([10u128, 11, 12, 11, 13, 10, 12, 13]))
 }
@@ -978,7 +978,7 @@ example {
     "    %g = eq %k, %c1\n    %s = if %g -> (u32) {\n      %q = const u32 11\n      yield %q\n    } else {\n",
     "      %h = eq %k, %c2\n      %t = if %h -> (u32) {\n        %u = const u32 12\n        yield %u\n",
     "      } else {\n        %v = const u32 13\n        yield %v\n      }\n      yield %t\n    }\n",
-    "    yield %s\n  }\n  return %r\n}\n"
+    "    yield %s\n  }\n  return %r\n}\n",
   ])
   hands_on(&room, &from, source, stack([11u128, 12, 10, 13, 13, 13]))
 }

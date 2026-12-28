@@ -1,6 +1,6 @@
 // puckc check --passes
-/// A `match` in a loop, as a machine of states or an interpreter has it: each arm that goes back to the jump through the
-/// table has a copy of it. The results are worked out by hand.
+/// A `match` in a loop, as a machine of states or an interpreter has it: each arm that goes back to the jump through
+/// the table has a copy of it. The results are worked out by hand.
 module MatchesInALoopThatJumpOn
 
 // What the numbers of [code] make of 0, each in its own way, up to the first 7.

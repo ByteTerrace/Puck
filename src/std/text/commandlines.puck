@@ -28,9 +28,8 @@
 /// A word that begins with `-` and has more than that is an option, and the word behind an option that takes a value is
 /// that value, unless it begins with `--` or asks for help. An option whose value may be left out ([Option.optional])
 /// takes the word behind it only where that does not begin with `-` and lacks the ending of [Option.operand_ending].
-/// The value stands behind a space: `--out=a` is refused. All
-/// other words are operands. `--` ends the options: what stands behind it are operands, or, for a command that
-/// [Command.forwards], words for another program.
+/// The value stands behind a space: `--out=a` is refused. All other words are operands. `--` ends the options: what
+/// stands behind it are operands, or, for a command that [Command.forwards], words for another program.
 module CommandLines
 import Spellings
 import Texts
@@ -75,7 +74,8 @@ export struct Option {
   usual: u64? = none           /// The number that [number] gives without the option.
   multiple: bool = false       /// Whether it may stand more than once.
   optional: bool = false       /// Whether the value of a [Kind.text] may be left out. It is empty then.
-  operand_ending: [u8] = ""    /// The ending of the words that are operands and never the value of an [Option.optional].
+  /// The ending of the words that are operands and never the value of an [Option.optional].
+  operand_ending: [u8] = ""
   says: [u8] = ""              /// Its line of help.
 }
 

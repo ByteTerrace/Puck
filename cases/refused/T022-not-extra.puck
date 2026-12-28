@@ -8,6 +8,6 @@ fn half(n: u32) -> u32 { return n / 2 }
 fn first(of: [u8]) -> u8? { return of[0] else none }
 fn all(of: &[u8]) {
   new(of = &of)
-  half(n = 4) // says T022 suggestion
-  first(of = of) // says T022 "This call leaves its result unused"
+  half(n = 4)  // says T022 suggestion
+  first(of = of)  // says T022 "This call leaves its result unused"
 }

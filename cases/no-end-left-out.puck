@@ -27,10 +27,7 @@ discrete fn far(z: u128, way: u32) -> u32 {
 }
 
 example {
-  far(z = 0, way = 0) == 1
-      and far(z = 0, way = 1) == 1
-      and far(z = 0, way = 2) == 1
-      and far(z = 0, way = 3) == 1
+  far(z = 0, way = 0) == 1 and far(z = 0, way = 1) == 1 and far(z = 0, way = 2) == 1 and far(z = 0, way = 3) == 1
 }
 
 property(z: u128, s: i128, w: u64, b: u8, t: i8) {

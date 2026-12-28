@@ -75,7 +75,8 @@ export struct Member { takes: Spans.Span = Spans.Span() gives: Spans.Span = Span
 /// A branch of the loop that asks for the state, around which the loop goes on.
 export struct Arm { row: u32 = nowhere around: u32 = 0 kept: u32 = 0 }
 
-/// What is known of the cycle that is merged into the function that is written (`spec/pir.md` §3.11). `Workers` sets it.
+/// What is known of the cycle that is merged into the function that is written (`spec/pir.md` §3.11). `Workers` sets
+/// it.
 export struct Looped {
   is_on: bool                    /// Whether what is written is an arm of the loop.
   member: u32                    /// Which function of the cycle is written, or called by a wrapper.

@@ -377,13 +377,7 @@ export positional fn depth(c: &Writing.Writer, f: &Modules.Function, node: u32) 
 
 // Has the sum that the value [at] is be the formula of [f], written at [part] behind `bound` if [of_bound] and behind
 // `depth` otherwise. Returns the numbers that it can be, or `none` where that was told.
-positional fn formula(
-  c: &Writing.Writer,
-  f: &Modules.Function,
-  part: u32,
-  at: u32,
-  of_bound: bool,
-) -> Bounds.Range? {
+positional fn formula(c: &Writing.Writer, f: &Modules.Function, part: u32, at: u32, of_bound: bool) -> Bounds.Range? {
   let d = &c.draft
   let sum = stack(Linear.Sum)
   sum.clear(Edges.of(1))
@@ -395,7 +389,8 @@ positional fn formula(
       c.s.tell(
         .E017,
         part,
-        if of_bound then "The bound cannot use {a}\nhelp: Add or subtract integer parameters and constants.\nplaceholder: 64"
+        if of_bound
+            then "The bound cannot use {a}\nhelp: Add or subtract integer parameters and constants.\nplaceholder: 64"
             else "The depth cannot use {a}\nhelp: Add or subtract integer parameters and constants.\nplaceholder: 64",
         c.s.quoted(part, "this expression"),
         "",

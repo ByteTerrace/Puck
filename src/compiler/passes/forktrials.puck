@@ -30,10 +30,14 @@ enum Lie: u8 {
 struct Kind { name: [u8] wide: u32 in 8..=64 signed: bool }
 
 const kinds: [Kind] = [
-  Kind(name = "u8", wide = 8, signed = false), Kind(name = "i8", wide = 8, signed = true),
-  Kind(name = "u16", wide = 16, signed = false), Kind(name = "i16", wide = 16, signed = true),
-  Kind(name = "u32", wide = 32, signed = false), Kind(name = "i32", wide = 32, signed = true),
-  Kind(name = "u64", wide = 64, signed = false), Kind(name = "i64", wide = 64, signed = true)
+  Kind(name = "u8", wide = 8, signed = false),
+  Kind(name = "i8", wide = 8, signed = true),
+  Kind(name = "u16", wide = 16, signed = false),
+  Kind(name = "i16", wide = 16, signed = true),
+  Kind(name = "u32", wide = 32, signed = false),
+  Kind(name = "i32", wide = 32, signed = true),
+  Kind(name = "u64", wide = 64, signed = false),
+  Kind(name = "i64", wide = 64, signed = true)
 ]
 
 const most_arms: u32 = 24
@@ -243,13 +247,7 @@ positional fn probe(c: &Chain, nth: u32) -> i128 {
 }
 
 // Runs the first function of [m] with each probe, and puts what it gives into [to].
-positional fn probes(
-  c: &Chain,
-  m: &Pir.Module,
-  seed: u64,
-  from: &Arenas.Arena,
-  to: &[u128; most_probes],
-) -> bool {
+positional fn probes(c: &Chain, m: &Pir.Module, seed: u64, from: &Arenas.Arena, to: &[u128; most_probes]) -> bool {
   // The same numbers in both runs: the stream begins anew, since both its seed and its place in it say what comes.
   c.chance = SplitMix64.Stream(seed = seed)
   let memory = stack([u8; 16])

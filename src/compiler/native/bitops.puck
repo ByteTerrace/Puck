@@ -1,8 +1,8 @@
 /// Has x86-64 work on single bits by the one instruction that it has for that: `blsr`, `blsi`, `blsmsk`, `andn`, `bzhi`
 /// and `bextr` of BMI1 and BMI2, `bts`, `btr` and `btc`, and `test` and `bt` for a comparison of common bits with 0. A
 /// few other sequences of the same sort are here too: the carry of a comparison that is counted or rounds, the greater
-/// of a number and its opposite, and a shift's count that need not be cut.
-/// ISA 1 is x86-64-v3, which has all of them (`spec/abi.md` §1), so no feature is asked.
+/// of a number and its opposite, and a shift's count that need not be cut. ISA 1 is x86-64-v3, which has all of them
+/// (`spec/abi.md` §1), so no feature is asked.
 ///
 /// It reads the instructions after selection, where a step of the source is a few of them. What a step gave that one of
 /// these takes in must be read by that one alone and written once, stand near in front of it, and read what nothing
@@ -245,15 +245,24 @@ positional fn bits_of_and(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32
     let mask = other.number & all_of(i.size)
     // A field of a number: `bextr` takes the place of a shift and an `and` that holds its mask in 4 bytes or more.
     // Behind the shift `movzx` or `mov` takes a field of 1, 2 or 4 bytes.
-    if mask >= least_field and mask & wrap(mask + 1) == 0 and mask != 0xFF and mask != 0xFFFF
-        and mask != most_short_mask and mask != greatest(u64) {
+    if mask >= least_field
+        and mask & wrap(mask + 1) == 0
+        and mask != 0xFF
+        and mask != 0xFFFF
+        and mask != most_short_mask
+        and mask != greatest(u64) {
       if let k = only(&w, &c, n, x) {
         let down = at(&c, k)
         let of = use(&c, down, 0)
         let by = use(&c, down, 1)
         let count = u64(popcount(mask))
-        if down.op == .shift and down.member == 1 and down.size == i.size and of.what == .value and by.what == .number
-            and by.number < 64 and sat(by.number + count) <= 8 * u64(i.size) {
+        if down.op == .shift
+            and down.member == 1
+            and down.size == i.size
+            and of.what == .value
+            and by.what == .number
+            and by.number < 64
+            and sat(by.number + count) <= 8 * u64(i.size) {
           drop(&c, k)
           become(&c, &room, n, .field, of, Lir.number(by.number | (count << 8)))
           return
@@ -300,7 +309,10 @@ positional fn bits_of_or(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32)
       }
     }
     // One bit that no number in an instruction holds, as `movabs` and `or` otherwise take ten bytes and a register.
-    if i.size == 8 and other.what == .number and is_one_bit(other.number) and not Notes.is_small(other.number)
+    if i.size == 8
+        and other.what == .number
+        and is_one_bit(other.number)
+        and not Notes.is_small(other.number)
         and not is_copied(&c, x) {
       become(&c, &room, n, if i.member == 1 then .set else .flip, x, Lir.number(u64(tzcnt(other.number))))
       return

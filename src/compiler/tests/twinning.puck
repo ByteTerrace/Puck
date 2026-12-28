@@ -8,8 +8,8 @@
 ///     if found.what != .nothing { Twinning.write(&room, &to, code, found, name, begins) }
 ///
 /// This tries what the checks for secrets prove, of the steps (`Secrecy`) and of the bytes (`Lastcheck`): it sees only
-/// the two runs that it is given, and so it can show a fault of those checks, and never that there is none. It reads the
-/// instructions of x86-64.
+/// the two runs that it is given, and so it can show a fault of those checks, and never that there is none. It reads
+/// the instructions of x86-64.
 ///
 /// A `reveal` in the code is a call of a routine of its own (`Routines.reveal`). What it is given is public from there
 /// on, by the word of the author. Where the two runs reveal different numbers they may go on differently, so nothing

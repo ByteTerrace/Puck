@@ -26,7 +26,7 @@ fn whole(i: i32, u: u32) -> fixed64 {
 }
 
 fn kept(x: unit64, y: fixed64) -> fixed64 {
-  return clamp(x, y, 1) // says T001 "`unit64` and `fixed64`"
+  return clamp(x, y, 1)  // says T001 "`unit64` and `fixed64`"
 }
 
 fn converted(x: unit64, y: fixed64, c: bool) -> fixed64 { return if c then fixed64(x) else y }

@@ -129,15 +129,13 @@ struct Node { left: u32 = 0 right: u32 = 0 value: u64 = 0 }
 
 // The place 0 ends a way. The nodes 1 to 2000 hang one on the right of the other, each with its number as value and on
 // its left a leaf of the value 1, which is 2000 places behind it.
-const tree: [Node; 4001] = [
-  for i: u32 in 0..4001 {
+const tree: [Node; 4001] = [for i: u32 in 0..4001 {
     Node(
       left = if i >= 1 and i <= 2000 then i + 2000 else 0,
       right = if i >= 1 and i < 2000 then i + 1 else 0,
       value = if i <= 2000 then u64(i) else 1,
     )
-  }
-]
+  }]
 
 // The left side keeps its caller and the right side takes its place, so `depth` counts only the lefts: three calls are
 // open at most on a way of 2000 nodes.

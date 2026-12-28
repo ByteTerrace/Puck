@@ -708,15 +708,7 @@ positional fn finish(
   }
   // What the tables will say is held against the code, in every build: a wrong one shows only where something stops
   // inside the function, which no trial of the code does.
-  let found = Readback.read(
-    notes,
-    placed,
-    w.n.labels,
-    out.steps.used(),
-    out.changes.used(),
-    out.bytes,
-    &w.n.supply,
-  )
+  let found = Readback.read(notes, placed, w.n.labels, out.steps.used(), out.changes.used(), out.bytes, &w.n.supply)
   if found.fault != .none {
     out.fault = found.fault
     out.at = found.at

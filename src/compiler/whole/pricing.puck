@@ -258,13 +258,7 @@ positional fn block_name(h: &Making.Making, k: u32, test: Modules.Test) -> [u8] 
 /// Puts behind [to] a line for each `workload` of [module].[function] in the program of the files [paths], or one line
 /// if it has none: what a call of it costs. Says nothing where the program has no code of the function, as where it
 /// leaves a type open. Reads and builds the program once for each line.
-export positional fn said(
-  m: &Shell.Shell,
-  paths: [Shell.Path],
-  module: [u8],
-  function: [u8],
-  to: &Lists.List(u8),
-) {
+export positional fn said(m: &Shell.Shell, paths: [Shell.Path], module: [u8], function: [u8], to: &Lists.List(u8)) {
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths, &sources) { return }
   let plain = m.room.joined([module, ".", function])

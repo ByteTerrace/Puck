@@ -103,12 +103,7 @@ export positional fn verifies(m: &Pir.Module, from: &Arenas.Arena) -> bool {
 
 /// Runs the passes of [stages] over [m], with what [order] says for the walks. What lasts gets its memory from [from].
 /// Returns `false` if a pass gave up, and then [m] is not to be used.
-export positional fn passed(
-  m: &Pir.Module,
-  from: &Arenas.Arena,
-  order: Polishing.Order,
-  stages: Stages,
-) -> bool {
+export positional fn passed(m: &Pir.Module, from: &Arenas.Arena, order: Polishing.Order, stages: Stages) -> bool {
   let rows = stack(Supplies.Supply)
   rows.open(&from.source)
   if stages.walks {

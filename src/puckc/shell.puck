@@ -158,8 +158,8 @@ export positional fn hold(m: &Shell, number: [u8]) -> bool {
   return true
 }
 
-/// Has the command do with the cache what [word] says, behind `--cache-`: `report`, `verify`, which
-/// reports too, or `fault`, which does both. Another word says nothing, and none takes back what one before it said.
+/// Has the command do with the cache what [word] says, behind `--cache-`: `report`, `verify`, which reports too, or
+/// `fault`, which does both. Another word says nothing, and none takes back what one before it said.
 export positional fn use_cache(m: &Shell, word: [u8]) {
   m.injects_cache_fault = m.injects_cache_fault or word == "fault"
   m.verifies_cache = m.verifies_cache or m.injects_cache_fault or word == "verify"

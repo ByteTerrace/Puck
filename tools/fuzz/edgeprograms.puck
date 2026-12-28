@@ -822,10 +822,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   if p.is_far {
     write_head(&p, "discrete fn far")
     p.room.push_all(&p.sheet, ") -> u32 {\n")
-    p.room.push_all(
-      &p.sheet,
-      "  return all(x = x, y = y, z = z)\n}\n",
-    )
+    p.room.push_all(&p.sheet, "  return all(x = x, y = y, z = z)\n}\n")
   }
   p.room.push_all(&p.sheet, "\nexample {\n")
   for _ in 0..12 { draw_call(&p) }

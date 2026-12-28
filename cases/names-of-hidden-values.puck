@@ -1,4 +1,5 @@
-/// A function that calls itself is handed counts that no source names. Its own `calls` and `depth` stay apart from them.
+/// A function that calls itself is handed counts that no source names. Its own `calls` and `depth` stay apart from
+/// them.
 module HiddenNames
 
 fn walk(depth: u32, calls: u32) -> u32 depth 8 bound 64 {

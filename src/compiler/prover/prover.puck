@@ -67,8 +67,8 @@ export positional fn close(k: &Proof.Knowledge) {
 }
 
 /// Whether some step back since this was asked last did not find all as it was, which [Proof.Knowledge.is_checked]
-/// looks for: after a `go_back` or a trial of a loop what is known differed from what was known at the mark. A proof
-/// of such a walk can rest on a guess that was given up.
+/// looks for: after a `go_back` or a trial of a loop what is known differed from what was known at the mark. A proof of
+/// such a walk can rest on a guess that was given up.
 export positional fn took_difference(k: &Proof.Knowledge) -> bool {
   let differs = k.differs or k.r.differs or k.c.differs
   k.differs = false

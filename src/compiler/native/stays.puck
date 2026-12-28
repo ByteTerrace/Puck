@@ -304,8 +304,8 @@ export positional fn pick(s: &Stays, of: u64) -> u8 {
   return best
 }
 
-/// The registers among [of] that [lend] can take: among those that can be had, since a register that the function
-/// would have to save and does not holds what the caller left there.
+/// The registers among [of] that [lend] can take: among those that can be had, since a register that the function would
+/// have to save and does not holds what the caller left there.
 export positional fn can_lend(s: &Stays, of: u64) -> u64 {
   return if s.borrowed >= most_lent then 0 else of & s.usable & ~s.busy
 }

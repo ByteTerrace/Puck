@@ -2,4 +2,4 @@
 module Misspelt
 import Lists
 // says N010 suggestion "does not export type `Lisst`" "Did you mean `List`?"
-fn read(l: Lists.Lisst(u32)) {}
+fn read(l: Lists.Lisst(u32)) { }

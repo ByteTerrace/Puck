@@ -323,7 +323,9 @@ positional fn counted(c: &Edited.Code, at: u32, value: u32) -> Counted? {
       here = from
       continue
     }
-    if step.op == .convert and is_unsigned(&c, from) and is_unsigned(&c, here)
+    if step.op == .convert
+        and is_unsigned(&c, from)
+        and is_unsigned(&c, here)
         and c.type(here).kind.bytes() >= c.type(from).kind.bytes() {
       here = from
       continue
@@ -826,8 +828,8 @@ positional fn tries(source: [u8], b: u32, first: u64, until: u64) -> Trial {
   if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
   let kept = ran(&m, &other, given, &from)
   let is_alike = kept.how == right.how and kept.gave == right.gave and all(for k in 0..trial_bytes {
-    memory[k] == other[k]
-  })
+        memory[k] == other[k]
+      })
   return if is_alike then .same else .other
 }
 

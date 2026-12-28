@@ -7,8 +7,8 @@
 /// cycle. No other module can call back into this one, so a cycle never leaves its module.
 ///
 /// - A formula, a sum of parameters behind `depth` or `bound`, is less for each call than for its caller. The proof of
-///   the caller finds that out where the call stands ([Core.Check.falls]). What it does not find is noted in [Writing.Writer.loose], and
-///   counts only here, where both lie on one cycle.
+///   the caller finds that out where the call stands ([Core.Check.falls]). What it does not find is noted in
+///   [Writing.Writer.loose], and counts only here, where both lie on one cycle.
 /// - A depth that is a number, and a `bound`, are counted while the code runs ([Core.Check.calls]). [Versions] makes
 ///   the code for that by what is noted here in [Modules.Cycle].
 /// - A tail call ([Tailcalls]) on a cycle takes no stack, since the cycle is made into a loop. So a circle of calls

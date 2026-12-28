@@ -400,10 +400,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     if is_last { break }
   }
   p.room.push_all(&to, "  return o\n}\ndiscrete fn far(o: u32) -> u32 {\n")
-  p.room.push_all(
-    &to,
-    "  return all(o = o)\n}\nexample { far(o = 0) == 0 }\n",
-  )
+  p.room.push_all(&to, "  return all(o = o)\n}\nexample { far(o = 0) == 0 }\n")
 }
 
 positional fn draw_view(p: &Program, count: u32 in 0..=300, near: View) -> View {

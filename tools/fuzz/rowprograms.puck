@@ -1918,10 +1918,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.room.push_all(&p.sheet, "discrete fn far(q: u32, k: ")
   put_type(&p, &p.sheet)
   p.room.push_all(&p.sheet, ") -> u32 {\n")
-  p.room.push_all(
-    &p.sheet,
-    "  return all(q = q, k = k)\n}\n\nexample {\n",
-  )
+  p.room.push_all(&p.sheet, "  return all(q = q, k = k)\n}\n\nexample {\n")
   for _ in 0..3 {
     let q = p.drawn.below(1000)
     p.room.push_all(&p.sheet, "  far(q = ")

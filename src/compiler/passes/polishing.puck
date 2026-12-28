@@ -121,8 +121,8 @@ export positional fn run(
 /// take memory from: [walking] for a walk, [handing] for what a walk hands to the next one and [keeping] for what is
 /// kept, all of them zeros. [notes] has what the whole run needs beside them.
 ///
-/// A function whose walk had too little stays as it was, and [Polish.left] counts it. Returns `false` if something
-/// else had too little, and then [m] is not to be used.
+/// A function whose walk had too little stays as it was, and [Polish.left] counts it. Returns `false` if something else
+/// had too little, and then [m] is not to be used.
 export positional fn run_in(
   m: &Pir.Module,
   rows: &Supplies.Supply,

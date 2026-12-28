@@ -2,5 +2,5 @@ module Motion
 state { n: u256 = 0 }
 tick {
   n = greatest(u256)
-  for i in 0..2 { n += 1 } // says R001
+  for i in 0..2 { n += 1 }  // says R001
 }
