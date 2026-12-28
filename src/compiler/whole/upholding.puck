@@ -101,8 +101,8 @@ export struct Claim {
   is_unshown: bool = false      /// and whether one has a limit that no range says, so that no use can show it.
 }
 
-// The value [param] among those that the code of a line takes lies from [low] to [high], in the bits of its type.
-struct Bounded { param: u32 low: u64 high: u64 }
+/// The value [param] among those that the code of a line takes lies from [low] to [high], in the bits of its type.
+export struct Bounded { param: u32 low: u64 high: u64 }
 
 // ---- What there is to decide
 
