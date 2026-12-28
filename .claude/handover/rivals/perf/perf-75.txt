@@ -1,0 +1,4 @@
+find 1MiB puck find 1MiB 0.8008 0.8038 bb1d754c99ee4b87 steps 11 GHz 4.819 IPC 3.435 cycles 3.8739 instructions 13.3063 ipc 3.432..3.441
+list_sum 16KiB puck list_sum 16KiB 0.2105 0.2115 9899bc86f4c91a18 steps 11 GHz 4.823 IPC 4.936 cycles 1.0201 instructions 5.0355 ipc 4.928..4.939
+crc32 1MiB puck crc32 1MiB 0.1045 0.1047 7f887d0052b0286c steps 11 GHz 4.819 IPC 2.895 cycles 0.5046 instructions 1.4609 ipc 2.892..2.898
+big_product 4096bit puck big_product 4096bit 2271.1388 2277.3874 e1f9a456c93a659e steps 11 GHz 4.822 IPC 3.994 cycles 10982.0883 instructions 43857.3436 ipc 3.991..3.994

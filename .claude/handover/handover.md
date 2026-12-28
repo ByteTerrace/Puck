@@ -34,7 +34,11 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
 
 ## Puck, C++ and C#: `rivals/`
 - The raw output of the three runs, thread 4 at 4.84 GHz, of the programs of cecb1a389e. `order.txt` has the times at which each
-  began, and `clock.txt` the clock every 2 s. The table is in `tests/rivals/README.md` on `rivals-linux`.
+  began, and `clock.txt` the clock every 2 s. The table is in `tests/rivals/README.md` on `rivals-linux`. Puck was linked there by
+  landing 70, whose `link` left out the passes.
+- `landing-75/`: three runs of Puck alone, the same sources linked by 3efd4aa8eb, with the passes.
+- `perf/`: instructions and cycles of four rows. `perf.txt` has Puck of landing 70 and C++, `perf-75.txt` Puck of landing 75.
+  `perf-rivals.py` says how the start is left out. `clock-rows.txt` and `clock-rows-75.txt` have the rows with `--clock`, of 63a14f2bef.
 
 # Before that, at landing 56 (77ddf0e10c)
 
