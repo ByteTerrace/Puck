@@ -89,7 +89,8 @@ export positional fn ends_by(w: &Weaving.Loom, at: u32, own: Core.Step) {
   }
   let f = w.l.heads.functions[own.number] else { return }
   if not goes_on_with(&w, f) { return }
-  ends_unless(&w, has_call_of(&w, f, true, false), f.too_deep)
+  // A tail call opens no call, so it takes nothing from the depth.
+  if not Weaving.is_jump(&w, at) { ends_unless(&w, has_call_of(&w, f, true, false), f.too_deep) }
   ends_unless(&w, has_call_of(&w, f, false, true), f.too_many)
 }
 
@@ -160,7 +161,8 @@ export positional fn tested(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
     }
     calls {
       let f = l.heads.functions[own.number] else { return l.truth(true) }
-      let asked = if goes_on_with(&w, f) then has_call_of(&w, f, true, true) else nowhere
+      let deep = not Weaving.is_jump(&w, at)
+      let asked = if goes_on_with(&w, f) then has_call_of(&w, f, deep, true) else nowhere
       return if asked == nowhere then l.truth(true) else asked
     }
     turns { return has_turn(&w, own.number) }

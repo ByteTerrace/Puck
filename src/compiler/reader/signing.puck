@@ -184,6 +184,46 @@ positional fn read(c: &Writing.Writer, f: &Modules.Function) {
   if f.state == .broken { return }
   if f.role == .script and f.marks & .exported != .none { exported(&c, f) }
   if f.role == .plain and f.asker != 0 { Enquiring.check(&c.s, f) }
+  if f.marks & .discrete != .none { kept_apart(&c, &f) }
+}
+
+// Tells what a `discrete` function cannot be, since no call of it could be a call of one function: one that is handed a
+// block has its code made for each block, and four words in one vector have no registers that a call hands them in.
+positional fn kept_apart(c: &Writing.Writer, f: &Modules.Function) {
+  // The word stands two tokens in front of the name, with `fn` in between.
+  let name = c.s.tree.name_token(f.node) else { return }
+  let token = sat(name - 2)
+  let types = &c.s.desk.types[0] else { return }
+  var is_wide = false
+  for k in 0..=f.params.count {
+    let type = if k < f.params.count then c.s.param_of(f, k).type else f.gives
+    if type == 0 { continue }
+    if types.row(type).is.form == .behaviour {
+      c.s.tell_at(
+        .T045,
+        token,
+        "A `discrete` function cannot take a block\nnote: Its code is made for each block that it is handed.\nhelp: Remove `discrete`.",
+        "",
+        "",
+      )
+      f.state = .broken
+      return
+    }
+    for atom in types.atoms(type) {
+      let is = types.row(atom).is
+      is_wide = is_wide or (is.kind == .u64 and is.lanes == 4)
+    }
+  }
+  if is_wide {
+    c.s.tell_at(
+      .T034,
+      token,
+      "A `discrete` function cannot take or give a `u64x4`\nnote: No call hands four words over in one vector.\nhelp: Remove `discrete`.",
+      "",
+      "",
+    )
+    f.state = .broken
+  }
 }
 
 // The type that stands behind the parameters of [node], or [nowhere].

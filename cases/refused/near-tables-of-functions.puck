@@ -254,7 +254,7 @@ fn down(n: u32) -> u32 {  // says E004
 fn stop(n: u32) -> u32 { return n }
 const rules: [Rule; 2] = [Rule(of = down), Rule(of = stop)]
 module NotSmaller
-fn down(n: u32 in 0..=9) -> u32 depth n + 1 { return if n == 0 then 0 else rules[n % 2](n = n) }  // says E004
+fn down(n: u32 in 0..=9) -> u32 bound n + 1 { return if n == 0 then 0 else rules[n % 2](n = n) }  // says E004
 fn stop(n: u32 in 0..=9) -> u32 { return n }
 const rules: [fn(n: u32 in 0..=9) -> u32; 2] = [down, stop]
 module OneIsNoShader

@@ -98,6 +98,15 @@ example {
   count(for k in 0..100 where suggested(&s, k % 2 == 0) != (k % 2 == 0)) < 5
 }
 
+// A tail call of a cycle gets here as a turn of a loop (`spec/pir.md` §3.11), so thousands of them run. The bound is
+// also the depth where the compiler that builds this one has no tail calls.
+positional fn counted_down(n: u32, turns: u32) -> u32 bound 5001 {
+  if n == 0 { return turns }
+  return counted_down(n - 1, wrap(turns + 1))
+}
+
+example { counted_down(5000, 0) == 5000 }
+
 /// The least and the greatest of the numbers that a `prove` met, and how many they were.
 export struct Claim { least: i128 = 0 greatest: i128 = 0 times: u64 = 0 }
 

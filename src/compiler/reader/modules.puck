@@ -124,6 +124,8 @@ export flags Marks: u32 {
   unshaded = 32768    /// No shader can run it, which whoever imports it has to know.
   /// No test can run it: it needs the host, another program or some processor, or may never end.
   beyond = 65536
+  /// Its header says `discrete`: it is a function of its own, which a call from outside of it calls.
+  discrete = 131072
 }
 
 /// A function.
@@ -158,8 +160,11 @@ export struct Function {
   unsure: u64 = 0           /// and of those each for which that is so only since the values are not known.
   depth: u32 = 0            /// How many calls can be open at once by its header, the greatest number for a sum, or 0,
   most_calls: u32 = 0       /// and how many there can be in all, or 0.
-  falls: Spans.Span = Spans.Span()  /// The depth as a sum of its parameters, in [Module.terms], if it is one,
+  falls: Spans.Span = Spans.Span()  /// The formula of its depth or of its bound, in [Module.terms], if it states one,
   falls_by: i256 = 0        /// and the number beside them.
+  falls_in_bound: bool = false  /// Whether the formula stands behind `bound`, which limits no depth.
+  measure: u32 = 0          /// The greatest number that the formula can be.
+  is_endless: bool = false  /// Whether its header says `unbounded`.
   /// The number of the cycle of calls that it lies on, from 1 on among those of its module ([Cycles]), 0 for none, or
   /// the greatest number until somebody knows.
   cycle: u32 = greatest(u32)
@@ -180,7 +185,9 @@ export struct Function {
 }
 
 /// Whether the depth that [f] states is a number, by which its calls are counted while they run.
-export positional fn counts(f: Function) -> bool { return f.depth != 0 and f.falls.count == 0 }
+export positional fn counts(f: Function) -> bool {
+  return f.depth != 0 and (f.falls.count == 0 or f.falls_in_bound)
+}
 
 /// The field with the lower half of the number of the last tick, for the passes that show how long a script waits.
 export const clock_name: [u8] = "_clock"

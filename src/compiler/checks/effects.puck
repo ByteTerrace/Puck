@@ -19,6 +19,7 @@ import Modules
 import Pir
 import Said
 import Supplies
+import Tailcalls
 import Types
 
 const nowhere: u32 = Core.nowhere
@@ -251,11 +252,8 @@ positional fn walk_one(
       is_beyond = is_beyond or (e.beyond[number] else false)
       if why != .nothing { continue }
       why = e.lacks[number] else .nothing
-      if number == at {
-        why = .recursion
-      } else if why == .nothing and to.marks & .unshaded != .none {
-        why = .imported
-      }
+      // What calls itself is asked where its whole cycle was walked ([calls_within]).
+      if number != at and why == .nothing and to.marks & .unshaded != .none { why = .imported }
     }
     if why != .nothing and lack == .nothing {
       lack = why
@@ -268,6 +266,11 @@ positional fn walk_one(
       mark = node
     }
   }
+  if f.is_endless {
+    is_endless = true
+    is_beyond = true
+    effect = .node
+  }
   f.effect = effect
   if lack != .nothing { f.marks = f.marks | .unshaded }
   e.shades[at] = is_shaded else { return false }
@@ -275,6 +278,48 @@ positional fn walk_one(
   e.lacks[at] = lack else { return false }
   e.marks[at] = mark else { return false }
   e.beyond[at] = is_beyond else { return false }
+  return true
+}
+
+// Whether the functions of a cycle call each other, and whether such a call keeps its caller.
+struct Within { calls: bool = false keeps: bool = false }
+
+// Adds to [to] what the calls of the function [at] into its cycle [group] are. Returns `false` for want of memory.
+positional fn calls_within(
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  group: [u32],
+  from: &Memory.Source,
+  to: &Within,
+) -> bool {
+  let f = m.functions.get(at) else { return true }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return true }
+  let supply = stack(Supplies.Supply)
+  supply.open(&from)
+  let frame: &[bool] = supply.zeros(length(body.values))
+  if supply.short { return false }
+  var is_framed = false
+  for k in 0..length(body.steps) {
+    let step = body.step(wrap(k))
+    for nth in 0..Callorder.runs(&types, &m, step) {
+      let number = Callorder.run_by(&body, step, nth) else { continue }
+      if not any(for one in group { one == number }) { continue }
+      to.calls = true
+      // A function that is handed over is called by the one that gets it.
+      if step.op != .call or nth != 0 {
+        to.keeps = true
+        continue
+      }
+      if not is_framed {
+        Tailcalls.framed(&types, &body, frame)
+        is_framed = true
+      }
+      let due = (m.functions.get(number) else Modules.Function()).gives
+      if Tailcalls.keeps(&types, &body, wrap(u32(k)), due, f.gives, frame) != .nothing { to.keeps = true }
+    }
+  }
   return true
 }
 
@@ -324,14 +369,18 @@ export positional fn work(
       is_beyond = is_beyond or (e.beyond[k] else false)
       if lack == .nothing { lack = e.lacks[k] else .nothing }
     }
-    if length(group) < 2 { continue }
-    // Those that call each other are recursive, which no shader can be.
-    if lack == .nothing { lack = .recursion }
+    let within = stack(Within)
+    for k in group {
+      if Callorder.has_code(&m, k) and not calls_within(&types, &m, k, group, &from, &within) { return false }
+    }
+    if length(group) < 2 and not within.calls { continue }
+    // A shader takes a cycle whose calls are all tail calls, which becomes a loop, and no other.
+    if within.keeps and lack == .nothing { lack = .recursion }
     for k in group {
       if not Callorder.has_code(&m, k) { continue }
       if let f = &m.functions.used()[k] {
         f.effect = effect
-        f.marks = f.marks | .unshaded
+        if lack != .nothing { f.marks = f.marks | .unshaded }
       }
       e.shades[k] = is_shaded else { continue }
       e.endless[k] = is_endless else { continue }
@@ -396,6 +445,18 @@ positional fn simulation(
   let is_endless = e.endless[at] else false
   if is_endless {
     for part in f.node..max(f.node, tree.node(f.node).next) {
+      if tree.kind(part) == .Bound and tree.tokens.text(tree.node(part).first) == "unbounded" {
+        let clause = tree.span(part)
+        book.tell(
+          .E002,
+          clause.start,
+          clause.end,
+          "Calls in a simulation need a bound\nhelp: Set a limit on calls.\nplaceholder: bound 4096",
+          "",
+          "",
+        )
+        return
+      }
       if tree.kind(part) != .While or not is_unbounded(&tree, part) { continue }
       let span = tree.span(part)
       book.tell(
@@ -466,7 +527,7 @@ positional fn shader(e: &Effects, at: u32, f: Modules.Function, tree: &Grammar.T
   book.more(
     span.start,
     span.end,
-    if is_recursive then "\nhelp: Use a bounded loop instead of a recursive call.\nplaceholder: 0"
+    if is_recursive then "\nhelp: Make each call a tail call and state a `bound`, or use a loop.\nplaceholder: 0"
         else "\nhelp: Compute the value outside the shader.\nplaceholder: 0",
   )
 }

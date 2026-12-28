@@ -63,6 +63,8 @@ export positional fn declare(c: &Writing.Writer, at: u32) {
         depth = if first.falls.count == 0 then 0 else first.depth,
         falls = shifted(&c, first, if own.holds == .table then 1 else 0),
         falls_by = first.falls_by,
+        falls_in_bound = first.falls_in_bound,
+        measure = first.measure,
       ),
     )
     c.s.mean(Modules.Meaning(name = name, means = .function, at = row, is_exported = own.is_exported))
@@ -86,7 +88,8 @@ positional fn deepest(c: &Writing.Writer, calls: [u32]) -> Modules.Function {
     let is_same = length(a) == length(b) and all(for k in 0..min(length(a), length(b)) {
           a[k].of == b[k].of and a[k].atom == b[k].atom and a[k].lane == b[k].lane and a[k].times == b[k].times
         })
-    if not is_same { return Modules.Function() }
+    // A formula behind `bound` and one behind `depth` say different things of the stack.
+    if not is_same or one.falls_in_bound != first.falls_in_bound { return Modules.Function() }
     if one.falls_by > first.falls_by { first = one }
   }
   return first

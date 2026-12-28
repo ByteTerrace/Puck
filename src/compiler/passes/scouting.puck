@@ -55,7 +55,7 @@ export struct Callee {
   has_loops: bool = false
   has_calls: bool = false
   buffers: u64 = 0             /// The bytes of the buffers in its frame, and of those that went in with others.
-  stays: bool = false          /// Whether it never goes into another: a secret, a depth or a system hangs on it.
+  stays: bool = false          /// Whether it never goes into another: its header, a secret, a depth or a system.
   is_done: bool = false        /// Whether it has been worked on. What follows is known then, and all may be before.
   reads: bool = false          /// Whether it reads memory of others.
   /// Whether it writes there other than [touches] say, or does more than give numbers.

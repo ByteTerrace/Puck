@@ -30,6 +30,7 @@ import Guarding
 import Inspecting
 import Linked
 import Lists
+import Lowered
 import Merged
 import Merging
 import Modules
@@ -227,9 +228,13 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
     let at = Sourcing.place_of(&h.program, one.home, one.node, 0)
     let op = h.room.decimal(one.op)
-    let line = h.room.joined(
-      ["puckc bug compiling `", name, "`. Report with a minimal program. Operation ", op, " at ", at],
-    )
+    let line = if one.op == Lowered.unmerged_call
+        then h.room.joined(
+          ["puckc bug compiling `", name, "`: a tail call of its cycle was not made a turn of a loop, at ", at],
+        )
+        else h.room.joined(
+          ["puckc bug compiling `", name, "`. Report with a minimal program. Operation ", op, " at ", at],
+        )
     return refuse(&h, line)
   }
   // Who reads the blocks of many modules goes on, and holds back those that lead to such a check ([Examining]).

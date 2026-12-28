@@ -1,12 +1,12 @@
 // The depth of a call through a table is held to that of the caller, and a call that makes it less is right.
 module Falling
-fn down(n: u32 in 0..=9) -> u32 depth n + 1 { return if n == 0 then 0 else rules[n % 2](n = n - 1) }
+fn down(n: u32 in 0..=9) -> u32 depth n + 1 { return if n == 0 then 0 else wrap(rules[n % 2](n = n - 1) + 1) }
 fn stop(n: u32 in 0..=9) -> u32 { return n }
 const rules: [fn(n: u32 in 0..=9) -> u32; 2] = [down, stop]
 example {
   down(n = 0) == 0
-  down(n = 1) == 0
-  down(n = 6) == 4
+  down(n = 1) == 1
+  down(n = 6) == 6
 }
 
 // One that only calls through the table is on no cycle.

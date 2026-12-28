@@ -31,7 +31,10 @@ Write `module name` without braces, then push blocks, CPU items (§3.2)
 and functions. A push block has the form `push name size N { <off> <name>: <type> ... }`.
 A function starts with `fn @name(params) -> (results) effect <eff>`.
 Optional clauses follow in order, `stage` (with `local` for compute),
-`push`, `inbound`, `depth` with `calls`, and `takes`.
+`push`, `inbound`, `discrete`, `depth` with `calls`, and `takes`.
+
+A `discrete` function stays a function of its own: no pass puts its steps in the place of a call of it, so each call of
+it is a call on every back end. No pass rests it on what its calls hand over. A pass is free inside of it otherwise. A shader stage cannot be one (`PIR09`).
 
 Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
 A whole number of up to 64 bits may say what it is [at most](#functions-that-rest-on-what-they-say-of-their-parameters) (`PIR10`).
@@ -461,9 +464,33 @@ places that a source does not look at. LaneTrials holds it to that.
 `fn @f(…) -> (…) effect sim depth 200 counted calls 4097 { … }`:
 - `depth N counted`: runtime-tracked max open depth `N` across counted cycle members.
 - `depth N`: statically proved max open depth between counted calls.
-- `calls M`: max total cycle calls per external entry (drives [longest time](budget.md#2-the-plans-budget-section)).
+- `calls M`: max total cycle calls per external entry, tail calls included (drives [longest time](budget.md#2-the-plans-budget-section)).
 
 Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Depths](../src/compiler/depths.puck)); interpreter enforces them.
+
+**PIR has no tail call.** The [tail calls](lang.md#tail-calls) of a cycle arrive as turns of a loop, so no back end has
+any code for them. The core has no mark for them either: a `call` step is a tail call where
+[`Tailcalls.keeps`](../src/compiler/reader/tailcalls.puck) says `nothing` of it, in the body as it was read and in each
+version of it.
+
+A cycle is **merged** into one function with a loop when it has a tail call or is asked to be. The merging is made from
+the core, where the steps are made beside [Lowering](../src/compiler/steps/lowering.puck), and never on PIR. It takes
+any cycle, one without a tail call too:
+
+- The function's body is one loop. It carries a state number, which says what function of the cycle runs, and the
+  parameters, in slots that functions with parameters of the same type share. A tail call gives the state and the slots
+  their new values and takes the next turn. A parameter that every tail call passes on as it is stays a parameter of
+  the merged function and is not carried.
+- The merged function has a result slot for each result type of its functions. A function writes its own and leaves the
+  others zero.
+- A call that keeps its caller is a call of the merged function with the state number of the function that it means and
+  that function's arguments in their slots; the other slots are zero. The caller reads the slot of that function's
+  result.
+- Each function of the cycle that is called from outside it stays as a function that calls the merged one so.
+- A cycle of one function needs no state number.
+- `depth` counts the calls that stay calls. A tail call takes nothing from it and one from `calls`. A merged function
+  without a call of itself declares no `depth` and is no cycle here, and its loop has as its bound `calls`, or the
+  greatest value of a formula, or it is `unbounded` ([loops](#31-loops)).
 
 ### 3.12 One of many ways
 

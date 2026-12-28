@@ -6,16 +6,19 @@
 /// Once the code of all functions of a module is there it says which of them call each other, and so which lie on one
 /// cycle. No other module can call back into this one, so a cycle never leaves its module.
 ///
-/// - A depth that is a sum of parameters is less for each call than for its caller. The proof of the caller finds that
-///   out where the call stands ([Core.Check.falls]). What it does not find is noted in [Writing.Writer.loose], and
+/// - A formula, a sum of parameters behind `depth` or `bound`, is less for each call than for its caller. The proof of
+///   the caller finds that out where the call stands ([Core.Check.falls]). What it does not find is noted in [Writing.Writer.loose], and
 ///   counts only here, where both lie on one cycle.
 /// - A depth that is a number, and a `bound`, are counted while the code runs ([Core.Check.calls]). [Versions] makes
 ///   the code for that by what is noted here in [Modules.Cycle].
+/// - A tail call ([Tailcalls]) on a cycle takes no stack, since the cycle is made into a loop. So a circle of calls
+///   without a depth has tail calls alone.
 module Cycles
 import Writing
 import Core
 import Desks
 import Edges
+import Grammar
 import Graphs
 import Lists
 import Modules
@@ -24,6 +27,7 @@ import Opens
 import Proven
 import Shortfalls
 import Spans
+import Tailcalls
 import Views
 
 const nowhere: u32 = Core.nowhere
@@ -74,7 +78,7 @@ export positional fn number(c: &Writing.Writer) {
 // Puts all calls of the module into [calls], numbers the cycles of them, and returns how many there are.
 positional fn numbered(c: &Writing.Writer, calls: &Lists.List(Call)) -> u32 {
   for k in 0..c.s.m.functions.count { note(&c, k, &calls) }
-  let numbers = parts(&c, calls.used(), false)
+  let numbers = parts(&c, calls.used(), .nothing)
   var count: u32 = 0
   for k in 0..c.s.m.functions.count {
     let own = &c.s.m.functions.used()[k] else { break }
@@ -109,7 +113,7 @@ positional fn group(c: &Writing.Writer, calls: [Call], count: u32, found: &Found
   let is_grouped = found.members.join(edges = of_members.used(), count = (functions + 1), from = &c.work.from)
       and found.within.join(edges = of_calls.used(), count = (most + 1), from = &c.work.from)
       and found.inward.join(edges = inward.used(), count = functions, from = &c.work.from)
-  found.inner = parts(&c, kept.used(), true)
+  found.inner = parts(&c, kept.used(), .counted)
   let deep: &[u32] = c.work.zeros((functions + 1))
   let chooses: &[bool] = c.work.zeros((functions + 1))
   if not is_grouped or c.work.short {
@@ -304,14 +308,35 @@ positional fn handed_by(c: &Writing.Writer, body: Core.Body, own: Core.Step) -> 
   return Spans.Span(at = own.extra, count = count).view(body.handed) else []
 }
 
-// Gives each function that lies on a cycle of [calls] the number of it, from 1 on, and each other one 0. If it is
-// about those [uncounted], only the functions count that state no number: those with one number call each other
-// without a call between that is counted. The calls then stay each on one cycle.
-positional fn parts(c: &Writing.Writer, calls: [Call], uncounted: bool) -> [u32] {
+// Which functions [parts] leaves out, with all calls of and to them.
+enum Without {
+  nothing
+  counted     /// Those whose calls are counted against a depth that is a number.
+  stopped     /// Those that end a circle of calls by counting it, or say that it need not end.
+  deep        /// Those that state a depth.
+}
+
+// Whether [f] ends a circle of calls through it without a formula: it counts, or the circle need not end.
+positional fn stops(f: Modules.Function) -> bool {
+  return f.falls.count == 0 and (f.depth != 0 or f.most_calls != 0 or f.is_endless)
+}
+
+positional fn is_left_out(f: Modules.Function, without: Without) -> bool {
+  return match without {
+    nothing { false }
+    counted { Modules.counts(f) }
+    stopped { stops(f) }
+    deep { f.depth != 0 }
+  }
+}
+
+// Gives each function that lies on a cycle of [calls] the number of it, from 1 on, and each other one 0. Those with one
+// number call each other without a function between that is left out. The calls then stay each on one cycle.
+positional fn parts(c: &Writing.Writer, calls: [Call], without: Without) -> [u32] {
   let numbers: &[u32] = c.work.zeros(c.s.m.functions.count)
   let edges = stack(Lists.List(Graphs.Edge))
   for one in calls {
-    if uncounted and (Modules.counts(at(&c, one.from)) or Modules.counts(at(&c, one.to))) { continue }
+    if is_left_out(at(&c, one.from), without) or is_left_out(at(&c, one.to), without) { continue }
     c.work.push(&edges, Graphs.Edge(from = one.from, to = one.to))
   }
   let from = &c.work.from
@@ -324,15 +349,26 @@ positional fn parts(c: &Writing.Writer, calls: [Call], uncounted: bool) -> [u32]
 
 // ---- What a cycle states
 
+// What the calls of one cycle and the headers of its functions say together.
+struct Together {
+  tails: bool = false       // Some call of it is a tail call.
+  kept: bool = false        // Some call of it keeps its caller.
+  measure: u32 = 0          // The greatest number that a formula of a `bound` on it can be, or 0.
+  is_endless: bool = false  // Somebody says `unbounded`.
+}
+
 // Holds the functions of the cycle [cycle], which reach each other, to the numbers and depths that they state, and notes
 // what is counted of it.
 positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
   let own = stack(Modules.Cycle)
+  let said = stack(Together)
   let members = found.members.leads(cycle)
   for k in members {
     let f = at(&c, k)
     if Modules.counts(f) and own.depth == 0 { own.depth = f.depth }
     if own.total == 0 { own.total = f.most_calls }
+    if f.falls_in_bound { said.measure = max(said.measure, f.measure) }
+    if f.is_endless { said.is_endless = true }
   }
   let told = c.s.book.mistakes.count
   var counted: u32 = 0
@@ -349,10 +385,18 @@ positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
     if Modules.counts(f) { wrap(counted += 1) }
     if f.most_calls != 0 { wrap(bounded += 1) }
   }
+  // Which of the calls are tail calls, in the order of the calls of the cycle.
+  let why = stack(Lists.List(Tailcalls.Keeps))
+  if not judge(&c, cycle, &found, &why) { return }
+  for one in why.used() { if one == .nothing { said.tails = true } else { said.kept = true } }
   for nth in found.within.leads(cycle) {
     if c.s.book.mistakes.count != told { return }
-    held(&c, found.calls[nth] else Call(), found.inner)
+    held(&c, found.calls[nth] else Call())
   }
+  if c.s.book.mistakes.count != told or not headers(&c, cycle, &found, said) { return }
+  ends(&c, cycle, &found)
+  if c.s.book.mistakes.count != told { return }
+  keeps_none(&c, cycle, &found, why.used())
   if c.s.book.mistakes.count != told { return }
   if any(for k in members { deepest(&found, k) > most_open }) {
     c.s.tell(
@@ -365,7 +409,10 @@ positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
     return
   }
   own.most = in_all(&c, cycle, &found, Shares(counted = counted, bounded = bounded, members = all, own = own))
-  if bounded == 0 and own.most > greatest(u32) {
+  // Tail calls open nothing, so the depth says nothing of how long a chain of them is.
+  if said.tails and bounded == 0 and said.measure != 0 { own.most = max(own.most, u64(said.measure)) }
+  if said.is_endless { own.most = endless }
+  if bounded == 0 and not said.is_endless and own.most > greatest(u32) {
     endless_calls(&c, at(&c, first))
     return
   }
@@ -380,12 +427,107 @@ positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
   }
 }
 
-// Holds the call [one], which stays on its cycle, to what a call there may be. The functions that call each other
-// without one that is counted have the same of [numbers].
-positional fn held(c: &Writing.Writer, one: Call, numbers: [u32]) {
+// Puts into [to] what keeps the caller of each call of the cycle [cycle], in the order of its calls. Returns `false`
+// for want of memory.
+positional fn judge(c: &Writing.Writer, cycle: u32, found: &Found, to: &Lists.List(Tailcalls.Keeps)) -> bool {
   let body = stack(Core.Body)
-  let from = at(&c, one.from)
-  let to = at(&c, one.to)
+  var of = nowhere
+  var frame: &[bool] = []
+  for nth in found.within.leads(cycle) {
+    let one = found.calls[nth] else Call()
+    var why: Tailcalls.Keeps = .used
+    let types = &c.s.desk.types[0] else { return false }
+    if code_of(&c, one.from, &body) and not one.hands {
+      // The calls stand in the order of the callers, so each caller is looked through once.
+      if of != one.from {
+        of = one.from
+        frame = c.work.zeros(length(body.values))
+        if c.work.short { return false }
+        Tailcalls.framed(&types, &body, frame)
+      }
+      why = Tailcalls.keeps(&types, &body, one.step, at(&c, one.to).gives, at(&c, one.from).gives, frame)
+    }
+    c.work.push(&to, why)
+  }
+  return not c.work.short
+}
+
+// Holds the headers of the functions of the cycle [cycle] to what its calls are. Returns `false` where that was told.
+positional fn headers(c: &Writing.Writer, cycle: u32, found: &Found, said: Together) -> bool {
+  let told = c.s.book.mistakes.count
+  let members = found.members.leads(cycle)
+  let branches = any(for k in members { at(&c, k).falls_in_bound }) and most_made(&c, cycle, &found) > 1
+  for k in members {
+    let f = at(&c, k)
+    if c.s.book.mistakes.count != told { return false }
+    if not said.kept and c.s.child(f.node, .Depth) != nowhere and f.chooses == nowhere {
+      says_nothing(&c, f)
+    } else if said.kept and f.is_endless {
+      clause_says(
+        &c,
+        f,
+        .Bound,
+        "`unbounded` is only for a cycle whose calls are all tail calls\nhelp: State a `depth` and a `bound`.\nplaceholder: bound 4096",
+      )
+    } else if branches and f.falls_in_bound {
+      clause_says(
+        &c,
+        f,
+        .Bound,
+        "A `bound` formula cannot count a function that calls its cycle twice on one way\nhelp: Give `depth` the formula, or `bound` a number.\nplaceholder: bound 4096",
+      )
+    } else if said.tails and said.kept and Modules.counts(f) and f.falls.count == 0 and f.most_calls == 0 {
+      let start = insert_at(&c, f.node)
+      c.s.tell(
+        .E017,
+        f.node,
+        "The depth of `{a}` does not end its tail calls\nnote: A tail call opens no call.\nhelp: Add `bound`.",
+        name_of(&c, f),
+        "",
+      )
+      c.s.book.more(start, start, "\nplaceholder: bound 4096 ")
+    }
+  }
+  return c.s.book.mistakes.count == told
+}
+
+// The most calls of its cycle [cycle] that one way through one of its functions makes.
+positional fn most_made(c: &Writing.Writer, cycle: u32, found: &Found) -> u64 {
+  let members = found.members.leads(cycle)
+  for k in members { found.is_free[k] = true else { continue } }
+  var most: u64 = 0
+  for k in members { most = max(most, made(&c, k, found.is_free)) }
+  for k in members { found.is_free[k] = false else { continue } }
+  return most
+}
+
+// Tells at the clause [kind] of the header of [f] what [say] says.
+positional fn clause_says(c: &Writing.Writer, f: Modules.Function, kind: Grammar.SyntaxKind, say: [u8]) {
+  let clause = c.s.child(f.node, kind)
+  c.s.tell(.E017, if clause == nowhere then f.node else clause, say, "", "")
+}
+
+// Tells that the `depth` of [f] says nothing, with the `bound` that stands in its place.
+positional fn says_nothing(c: &Writing.Writer, f: Modules.Function) {
+  let clause = c.s.child(f.node, .Depth)
+  c.s.tell(
+    .E017,
+    clause,
+    "No call of this cycle stays open, so `depth` says nothing\nnote: A tail call takes the place of its caller.\nhelp: Write `bound` in its place.",
+    "",
+    "",
+  )
+  if c.s.child(f.node, .Bound) != nowhere {
+    Naming.instead(&c.s, clause, "\nplaceholder: ")
+  } else {
+    c.s.book.a = c.s.tree.text_of(c.s.first(clause))
+    Naming.instead(&c.s, clause, "\nplaceholder: bound {a}")
+  }
+}
+
+// Holds the call [one], which stays on its cycle, to what a call there may be.
+positional fn held(c: &Writing.Writer, one: Call) {
+  let body = stack(Core.Body)
   if not code_of(&c, one.from, &body) { return }
   let own = body.step(one.step)
   // A block that is made on the cycle would need another version on each turn.
@@ -397,28 +539,93 @@ positional fn held(c: &Writing.Writer, one: Call, numbers: [u32]) {
   // So would a call that gives its type inside another one.
   if any(for it in c.s.types_in(own.other) { Opens.is_open(&c.s.desk, it) and c.s.row(it).is.form != .open }) {
     grows(&c, own.node)
+  }
+}
+
+// Holds each circle of calls of the cycle [cycle] to an end: it passes a function that counts, or all of its functions
+// state formulas that each call makes smaller.
+positional fn ends(c: &Writing.Writer, cycle: u32, found: &Found) {
+  let kept = stack(Lists.List(Call))
+  for nth in found.within.leads(cycle) { c.work.push(&kept, found.calls[nth] else Call()) }
+  let numbers = parts(&c, kept.used(), .stopped)
+  let told = c.s.book.mistakes.count
+  for one in kept.used() {
+    if c.s.book.mistakes.count != told { return }
+    let part = numbers[one.from] else 0
+    if part == 0 or (numbers[one.to] else 0) != part { continue }
+    let from = at(&c, one.from)
+    // Who chooses among the functions of a constant has the greatest formula of them, and what is chosen no greater one.
+    let to = at(&c, one.to)
+    if from.falls.count == 0 or to.falls.count == 0 {
+      lacks(&c, from, false, only_tails(&c, cycle, &found))
+      return
+    }
+    if from.chooses != nowhere { continue }
+    var is_loose = false
+    var cuts: Proven.Cuts = .none
+    for it in c.loose.used() {
+      if it.function != one.from or it.step != one.step { continue }
+      is_loose = true
+      cuts = cuts | it.cuts
+    }
+    if one.hands or is_loose {
+      let before = c.s.book.mistakes.count
+      lacks(&c, from, true, false)
+      Shortfalls.says_cut_off(&c.s, before, cuts)
+    }
+  }
+}
+
+// Whether all calls of the cycle [cycle] are tail calls.
+positional fn only_tails(c: &Writing.Writer, cycle: u32, found: &Found) -> bool {
+  let why = stack(Lists.List(Tailcalls.Keeps))
+  return judge(&c, cycle, &found, &why) and all(for one in why.used() { one == .nothing })
+}
+
+// Refuses a call of the cycle [cycle] that keeps its caller, which [why] says of each, on a circle of calls of which no
+// function states a depth.
+positional fn keeps_none(c: &Writing.Writer, cycle: u32, found: &Found, why: [Tailcalls.Keeps]) {
+  let kept = stack(Lists.List(Call))
+  for nth in found.within.leads(cycle) { c.work.push(&kept, found.calls[nth] else Call()) }
+  let numbers = parts(&c, kept.used(), .deep)
+  for k in 0..length(why) {
+    let one = kept.get(sat(u32(k))) else { break }
+    let reason = why[k] else { break }
+    let part = numbers[one.from] else 0
+    if reason == .nothing or part == 0 or (numbers[one.to] else 0) != part { continue }
+    keeps_caller(&c, one, reason)
     return
   }
-  let part = numbers[one.from] else 0
-  if part == 0 or (numbers[one.to] else 0) != part { return }
-  if from.depth == 0 or to.depth == 0 {
-    lacks(&c, from, false)
-    return
+}
+
+// What is said of a call that keeps its caller for the [reason], or since it hands the function on.
+positional fn why_said(reason: Tailcalls.Keeps, hands: bool) -> [u8] {
+  if hands {
+    return "`{a}` hands `{b}` to a call, which keeps its caller\nnote: Without a `depth` every call is a tail call.\nhelp: Add `depth`."
   }
-  // Who chooses among the functions of a constant has the greatest depth of them, and what is chosen no greater one.
-  if from.chooses != nowhere { return }
-  var is_loose = false
-  var cuts: Proven.Cuts = .none
-  for it in c.loose.used() {
-    if it.function != one.from or it.step != one.step { continue }
-    is_loose = true
-    cuts = cuts | it.cuts
+  if reason == .converted {
+    return "`{a}` keeps its caller, since `{b}` gives another type\nnote: Without a `depth` every call is a tail call.\nhelp: Give both one result type, or add `depth`."
   }
-  if one.hands or is_loose {
-    let told = c.s.book.mistakes.count
-    lacks(&c, from, true)
-    Shortfalls.says_cut_off(&c.s, told, cuts)
+  if reason == .handled {
+    return "`{a}` keeps its caller, since an `else` takes what `{b}` gives back\nnote: Without a `depth` every call is a tail call.\nhelp: Give the failure on as it is, or add `depth`."
   }
+  if reason == .frame {
+    return "`{a}` keeps its caller, since `{b}` is given memory of this frame\nnote: Without a `depth` every call is a tail call.\nhelp: Pass memory that the caller gave, or add `depth`."
+  }
+  return "`{a}` keeps its caller, since it does more behind the call of `{b}`\nnote: Without a `depth` every call is a tail call.\nhelp: Give back what the call gives, or add `depth`."
+}
+
+// Tells that the call [one] keeps its caller, for the [reason].
+positional fn keeps_caller(c: &Writing.Writer, one: Call, reason: Tailcalls.Keeps) {
+  let body = stack(Core.Body)
+  if not code_of(&c, one.from, &body) { return }
+  let from = at(&c, one.from)
+  let say = why_said(reason, one.hands)
+  c.s.tell(.E021, body.step(one.step).node, say, name_of(&c, from), name_of(&c, at(&c, one.to)))
+  // A `depth` stands in front of a `bound`.
+  let bound_ = c.s.child(from.node, .Bound)
+  let start = if bound_ == nowhere then insert_at(&c, from.node) else c.s.tree.span(bound_).start
+  c.s.book.more(start, start, "\nplaceholder: depth 64 ")
 }
 
 // Whether the step [at] of [body] stands in a block that a call hands over.
@@ -498,7 +705,7 @@ positional fn opened(c: &Writing.Writer, count: u32, calls: [Call], found: &Foun
     var further: u64 = 0
     for to in graph.leads(v) { further = max(further, ways[to] else 0) }
     // A vertex behind the functions is the part with its number, any other the function, which counts 1.
-    let weight: u32 = if v < functions then 1u32 else (found.deep[sat(v - functions + 1)] else 0)
+    let weight: u32 = if v < functions then 1u32 else max(found.deep[sat(v - functions + 1)] else 0, 1)
     ways[v] = sat(further + weight) else { continue }
   }
   for k in 0..functions {
@@ -768,19 +975,20 @@ positional fn insert_at(c: &Writing.Writer, node: u32) -> u32 {
 /// not in the code.
 export positional fn direct(c: &Writing.Writer, of: u32) {
   let f = at(&c, of)
-  if of == c.function and f.depth == 0 { lacks(&c, f, false) }
+  if of == c.function and f.depth == 0 and f.most_calls == 0 and f.falls.count == 0 and not f.is_endless {
+    lacks(&c, f, false, false)
+  }
 }
 
-// Nothing says how deep calls through [f] go, or that they go less deep each time if it [decreases].
-positional fn lacks(c: &Writing.Writer, f: Modules.Function, decreases: bool) {
-  c.s.tell(
-    .E004,
-    f.node,
-    if decreases then "A recursive call in `{a}` may leave the depth unchanged\nhelp: Pass a smaller argument."
-        else "Calls through `{a}` can repeat without a limit\nhelp: Add `depth` to each call cycle.",
-    name_of(&c, f),
-    "",
-  )
+// Nothing says how the calls through [f] end, or that they end if each is to make its formula smaller
+// ([decreases]). Where they are all tail calls ([as_bound]) a `bound` says it, and otherwise a `depth`.
+positional fn lacks(c: &Writing.Writer, f: Modules.Function, decreases: bool, as_bound: bool) {
+  let say: [u8] = if decreases and f.falls_in_bound
+      then "A recursive call in `{a}` may leave the bound unchanged\nhelp: Pass a smaller argument."
+      else if decreases then "A recursive call in `{a}` may leave the depth unchanged\nhelp: Pass a smaller argument."
+      else if as_bound then "Calls through `{a}` can repeat without a limit\nhelp: Add `bound` to each call cycle."
+      else "Calls through `{a}` can repeat without a limit\nhelp: Add `depth` to each call cycle."
+  c.s.tell(.E004, f.node, say, name_of(&c, f), "")
   // Of a function for several types an edit gives a call back what it was given.
   if f.whole != nowhere {
     for part in f.node..max(f.node, c.s.tree.node(f.node).next) {
@@ -794,12 +1002,12 @@ positional fn lacks(c: &Writing.Writer, f: Modules.Function, decreases: bool) {
       }
     }
   }
-  let depth = c.s.child(f.node, .Depth)
-  if depth == nowhere {
+  let clause = c.s.child(f.node, if f.falls_in_bound then .Bound else .Depth)
+  if clause == nowhere {
     let at = insert_at(&c, f.node)
-    c.s.book.more(at, at, "\nplaceholder: depth 64 ")
+    c.s.book.more(at, at, if as_bound then "\nplaceholder: bound 4096 " else "\nplaceholder: depth 64 ")
   } else {
-    let value = c.s.tree.span(c.s.first(depth))
+    let value = c.s.tree.span(c.s.first(clause))
     c.s.book.more(value.start, value.end, "\nplaceholder: 64")
   }
 }

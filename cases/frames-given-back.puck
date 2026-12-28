@@ -5,27 +5,19 @@
 /// addresses, and does not make the code of a function that reads by one behind its frame.
 module FramesGivenBack
 
-fn fill(to: &[u32], by: u32) -> u32 depth 2 {
+discrete fn fill(to: &[u32], by: u32) -> u32 {
   for i in 0..length(to) { to[i] = wrap(by * 7 + wrap(u32(i))) }
-  if by & 0xFFFF == 0xFFFF { return fill(to = &to, by = by ^ 1) }
   return by & 1
 }
 
 struct Pair { a: [u32] b: [u32] which: u32 }
 struct Local { x: u32 y: u32 z: u32 }
 
-fn pick(p: &Pair) -> [u32] depth 2 {
-  if p.which > 0xFFFF {
-    p.which = p.which & 1
-    return pick(p = &p)
-  }
+discrete fn pick(p: &Pair) -> [u32] {
   return if p.which == 0 then p.a else p.b
 }
 
-fn set(l: &Local, by: u32) depth 2 {
-  l.y = wrap(l.x * by)
-  if by > 0xFFFF { set(l = &l, by = by & 0xFFFF) }
-}
+discrete fn set(l: &Local, by: u32) { l.y = wrap(l.x * by) }
 
 // One of two buffers.
 fn chosen(n: u32, big: bool) -> u32 {
