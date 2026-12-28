@@ -1,0 +1,219 @@
+/// What the trials of the passes share: a function in PIR text runs in the interpreter as it is written and behind the
+/// passes, and both runs have to give the same, leave the same in memory or end at the same fault.
+///
+/// The passes are those of a build that need no system and no processor, in its order: the walks of [Polishing], then
+/// [Pairing], then [Forks].
+module RunTrials
+import Arenas
+import Forks
+import Interpreter
+import Pairing
+import Pir
+import PirText
+import Polishing
+import Pourings
+import SplitMix64
+import Supplies
+import Texts
+import Verifier
+
+/// What came of a trial.
+export enum Came: u8 {
+  unread = 0    /// The trial itself is wrong: its source is no text of PIR.
+  invalid = 1   /// The verifier refuses the source.
+  silent = 2    /// The source does not run to an end or a fault, so there is nothing to compare.
+  unpassed = 3  /// A pass gave up: it left a function as it was, or had too little memory.
+  broken = 4    /// The verifier refuses what the passes made.
+  astray = 5    /// It ends otherwise than the source did.
+  other = 6     /// It gives something else, or leaves something else in memory.
+  same = 7      /// It gives what it gave, and leaves the same in memory.
+}
+
+/// Which passes run.
+export struct Stages { walks: bool = true pairs: bool = true forks: bool = true }
+
+/// The address of the first byte of the memory of a trial, and how many bytes it has.
+export const trial_base: u64 = 4096
+export const trial_bytes: u32 = 1024
+/// How many bytes each of the three rooms has that the walks are lent ([Polishing.run_in]).
+export const lent_bytes: u64 = 1 << 18
+
+/// How a run ended: what it gave, or at which fault.
+export struct Ended { how: Interpreter.Stop count: u32 gives: [u128; 4] fault: u64 }
+
+/// Runs the first function of [m] with the numbers [given], of which there are 8 at most.
+export positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64], from: &Arenas.Arena, made: &Ended) {
+  let r = stack(Interpreter.Run)
+  made.how = .unknown
+  made.count = 0
+  made.fault = 0
+  r.module = m
+  r.memory = memory
+  r.base = trial_base
+  r.left = 1 << 20
+  if not Interpreter.open(r = &r, from = &from.source) { return }
+  let count = u32(min(length(given), 8))
+  let own = r.arguments(count, &from.source) else { return }
+  for k in 0..count { own[k] = given[k] else { return } }
+  let begun = r.enter(0, &from.source)
+  if begun != .none {
+    made.how = begun
+    return
+  }
+  made.how = r.go(&from.source)
+  if made.how == .fault { made.fault = r.asked }
+  if made.how == .done {
+    let gives = r.handed()
+    made.count = u32(min(length(gives), 4))
+    for k in 0..min(length(gives), 4) { made.gives[k] = gives[k] }
+  }
+}
+
+/// Reads [source] into [m] and verifies it.
+export positional fn read(source: [u8], m: &Pir.Module, from: &Arenas.Arena) -> Came {
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return .unread }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .invalid }
+  return .same
+}
+
+// A step that stands in front of what gives its operand is no code. A pass that moves a step too far has to be told.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  read(reversed, &m, &from) != .same
+}
+
+const reversed: [u8] = """
+module m
+
+fn @main(%a: u32, %b: u32) -> (u32) effect pure {
+  %d = or %c, %b
+  %c = xor %b, %b
+  return %d
+}
+"""
+
+/// Whether the verifier takes [m].
+export positional fn verifies(m: &Pir.Module, from: &Arenas.Arena) -> bool {
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  return Verifier.verify(of = &m, told = &told, from = &from.source)
+}
+
+/// Runs the passes of [stages] over [m], with what [order] says for the walks. What lasts gets its memory from [from].
+/// Returns `false` if a pass gave up, and then [m] is not to be used.
+export positional fn passed(
+  m: &Pir.Module,
+  from: &Arenas.Arena,
+  order: Polishing.Order,
+  stages: Stages,
+) -> bool {
+  let rows = stack(Supplies.Supply)
+  rows.open(&from.source)
+  if stages.walks {
+    let notes = stack(Supplies.Supply)
+    notes.open(&from.source)
+    let did = stack(Polishing.Polish)
+    let walking = stack([u8; lent_bytes])
+    let handing = stack([u8; lent_bytes])
+    let keeping = stack([u8; lent_bytes])
+    if not Polishing.run_in(&m, &rows, &notes, &walking, &handing, &keeping, order, &did) or did.left != 0 {
+      return false
+    }
+  }
+  if stages.pairs {
+    let bench = stack(Pairing.Bench)
+    bench.code.arena.over(stack([u8; 1 << 17]))
+    for k in 0..m.functions.count {
+      let f = m.functions.get(k) else { break }
+      let body = stack(Pir.Body)
+      if not Pir.show(of = &m, function = f, to = &body) { return false }
+      bench.code.changed = false
+      if not Pairing.run(&bench, &body) { return false }
+      if bench.code.changed { Polishing.takes(&m, &rows, k, &body) }
+    }
+  }
+  if stages.forks {
+    for at in 0..m.functions.count {
+      let one = m.functions.get(at) else { break }
+      let finder = stack(Forks.Finder)
+      finder.room.open(&from.source)
+      let to = stack(Pourings.Rows)
+      let body = stack(Pir.Body)
+      if not Pir.show(of = &m, function = one, to = &body) { return false }
+      if Forks.run(&finder, &m, body, &to) {
+        body.steps = to.steps.used()
+        body.values = to.values.used()
+        body.regions = to.regions.used()
+        body.operands = to.operands.used()
+        body.numbers = to.numbers.used()
+        body.names = to.names.used()
+        Polishing.takes(&m, &rows, at, &body)
+      }
+      if finder.room.short { return false }
+    }
+  }
+  return not rows.short
+}
+
+// Fills [memory] with small numbers, and some that are an end of their type.
+positional fn fill(memory: &[u8], seed: u64) {
+  for k: u32 in 0..trial_bytes / 4 {
+    let drawn = SplitMix64.at(seed = seed, index = k)
+    let word: u32 = if drawn >> 61 == 0 then greatest(u32) else wrap(u32(drawn)) & 1023
+    store(u32, memory[4 * u64(k)..], word) else { break }
+  }
+}
+
+/// Compares how the runs [right] and [now] ended, and the memory that each left.
+export positional fn alike(right: &Ended, now: &Ended, memory: [u8], other: [u8]) -> Came {
+  if now.how != right.how { return .astray }
+  // What a fault leaves behind is taken back (`spec/plan.md` §5).
+  if now.how == .fault { return if now.fault == right.fault then .same else .other }
+  for k in 0..min(length(memory), length(other)) { if memory[k] != other[k] { return .other } }
+  if now.count != right.count or any(for k in 0..4 { now.gives[k] != right.gives[k] }) { return .other }
+  return .same
+}
+
+/// Holds the first function of [source] against what the passes of [stages] make of it, with the numbers [given] and a
+/// memory that [seed] says.
+export positional fn held(source: [u8], given: [u64], seed: u64, order: Polishing.Order, stages: Stages) -> Came {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let m = stack(Pir.Module)
+  let came = read(source, &m, &from)
+  if came != .same { return came }
+  let memory = stack([u8; trial_bytes])
+  let other = stack([u8; trial_bytes])
+  fill(&memory, seed)
+  fill(&other, seed)
+  let right = stack(Ended)
+  ran(&m, &memory, given, &from, &right)
+  if right.how != .done and right.how != .fault { return .silent }
+  if not passed(&m, &from, order, stages) { return .unpassed }
+  if not verifies(&m, &from) { return .broken }
+  let now = stack(Ended)
+  ran(&m, &other, given, &from, &now)
+  return alike(&right, &now, memory, other)
+}
+
+/// How many steps of the first function do [op] behind the passes of [stages], or `none` if there is no such code. For
+/// a loop it is the bound of the first one instead. A trial that only compares would not tell a pass that does nothing.
+export positional fn left_of(source: [u8], op: Pir.Op, order: Polishing.Order, stages: Stages) -> u32? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let m = stack(Pir.Module)
+  if read(source, &m, &from) != .same { return none }
+  if not passed(&m, &from, order, stages) or not verifies(&m, &from) { return none }
+  let f = m.functions.get(0) else { return none }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return none }
+  var count: u32 = 0
+  for step in body.steps {
+    if step.op != op { continue }
+    if op == .loop { return u32(clamp(step.number, 0, 1 << 20)) }
+    count = sat(count + 1)
+  }
+  return count
+}

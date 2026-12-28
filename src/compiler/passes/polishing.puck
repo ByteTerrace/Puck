@@ -111,8 +111,33 @@ export positional fn run(
   arena.count_as(u32(Purposes.Purpose.polishing))
   let notes = stack(Supplies.Supply)
   notes.open(&arena.source)
-  let is_done = works(&m, &notes, &rows, &by, order, &told)
+  let nothing: &[u8] = []
+  let is_done = works(&m, &notes, &rows, &by, order, &told, nothing, nothing, nothing)
   arena.close()
+  return is_done and not notes.short and not rows.short
+}
+
+/// Does what [run] does, on this one thread and in memory that the caller lends, for a trial, which has no system to
+/// take memory from: [walking] for a walk, [handing] for what a walk hands to the next one and [keeping] for what is
+/// kept, all of them zeros. [notes] has what the whole run needs beside them.
+///
+/// A function whose walk had too little stays as it was, and [Polish.left] counts it. Returns `false` if something
+/// else had too little, and then [m] is not to be used.
+export positional fn run_in(
+  m: &Pir.Module,
+  rows: &Supplies.Supply,
+  notes: &Supplies.Supply,
+  walking: &[u8],
+  handing: &[u8],
+  keeping: &[u8],
+  order: Order,
+  told: &Polish,
+) -> bool {
+  if length(walking) == 0 { return false }
+  var alone_here = order
+  alone_here.crew = Crews.Crew()
+  let none_ = stack(Pages.System)
+  let is_done = works(&m, &notes, &rows, &none_, alone_here, &told, walking, handing, keeping)
   return is_done and not notes.short and not rows.short
 }
 
@@ -123,6 +148,9 @@ positional fn works(
   by: &Pages.System,
   order: Order,
   told: &Polish,
+  walking: &[u8],
+  handing: &[u8],
+  keeping: &[u8],
 ) -> bool {
   let count = m.functions.count
   if count == 0 { return true }
@@ -163,6 +191,13 @@ positional fn works(
   for k in 0..length(hands) {
     let hand = &hands[k]
     hand.desk = address(d)
+    // The one hand of [run_in] has its memory already.
+    if length(walking) != 0 {
+      hand.work.over(walking)
+      hand.half.over(handing)
+      hand.kept.over(keeping)
+      hand.is_open = true
+    }
     notes.push(&all, u64(address(hand)))
   }
   Crews.try_run(order.crew, address(work), all.used())
@@ -374,9 +409,9 @@ export positional fn forgets_code(m: &Pir.Module) {
   m.names = Lists.List(memory = [])
 }
 
-// Reads the rules of the operators, and finds those of each operation: the ones whose left side begins with it, or with
-// the same question asked the other way round.
-positional fn rules(room: &Supplies.Supply, to: &[Pools.Table]) -> bool {
+/// Reads the rules of the operators into [to], and finds those of each operation: the ones whose left side begins with
+/// it, or with the same question asked the other way round. Returns `false` if [room] has too little.
+export positional fn rules(room: &Supplies.Supply, to: &[Pools.Table]) -> bool {
   let table = &to[0] else { return false }
   if Rules.read(text = OperatorRules.table, to = &table.terms, from = &room.from) != none { return false }
   room.push(&table.of, Spans.Span())
@@ -583,8 +618,8 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last
   return if w.took then .more else if w.hands then .handed else .done
 }
 
-// Has the function in the row [at] have the code [body], behind all that is there.
-positional fn takes(m: &Pir.Module, rows: &Supplies.Supply, at: u32, body: &Pir.Body) {
+/// Has the function in the row [at] of [m] have the code [body], behind all that is there.
+export positional fn takes(m: &Pir.Module, rows: &Supplies.Supply, at: u32, body: &Pir.Body) {
   let code = stack(Pir.begin(of = &m))
   rows.push_all(&m.steps, body.steps)
   rows.push_all(&m.values, body.values)

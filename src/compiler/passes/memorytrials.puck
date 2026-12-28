@@ -1,0 +1,678 @@
+/// Holds what the passes of a build make of loads and stores against the loads and stores as they are written. The
+/// function has three addresses, of which any two can be the same or overlap, and a buffer of its own. Both runs are in
+/// the interpreter: what they give, the memory behind them and the fault at which one ends have to be the same.
+///
+/// The shapes are written by hand, each aimed at one thing that a pass does with memory. The drawn functions mix these
+/// with branches, loops and calls.
+module MemoryTrials
+import Arenas
+import Lists
+import Pir
+import Polishing
+import RunTrials
+import SplitMix64
+import Supplies
+
+// Where the first address lies in the memory, and the one that the answers go to.
+const first_at: u64 = 256
+const answers_at: u64 = 512
+// How many words the second and the third address lie behind the first one. At 0 they are the same, at 16 and at 24
+// apart, and at the others two members of one row overlap or meet.
+const place_count: u32 = 9
+const places: [i32 in -8..=24; place_count] = [0, 1, -1, 2, -2, 4, -4, 16, 24]
+
+const front: [u8] = """
+module m
+
+table @wrong u8 [1, 0]
+
+fn @main(%a: ptr 64, %b: ptr 64, %c: ptr 64, %to: ptr 256, %x: u32, %y: u32) -> () effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %three = const u32 3
+  %five = const u32 5
+  %seven = const u32 7
+"""
+
+const behind: [u8] = """
+  return
+}
+
+fn @bump(%p: ptr) -> () effect sim {
+  %one = const u32 1
+  %v = load u32, %p + 0
+  %w = add.wrap %v, %one
+  store %w, %p + 0
+  store %v, %p + 4
+  return
+}
+"""
+
+// The walk knows what a store put at an address and gives that to a load. A wrong one gives %x although the store
+// through %b, which can be the same address, came between.
+const forwarded: [u8] = """
+  store %x, %a + 0
+  store %y, %b + 0
+  %m = load u32, %a + 0
+  store %m, %to + 0
+"""
+
+// The same from a load to a load: a wrong one gives %m for %n.
+const loaded_twice: [u8] = """
+  %m = load u32, %a + 0
+  store %x, %b + 0
+  %n = load u32, %a + 0
+  store %m, %to + 0
+  store %n, %to + 4
+"""
+
+// A store that is written over is left out if nothing can have read it. A wrong one leaves out the first store although
+// the load through %b reads it.
+const read_between: [u8] = """
+  store %x, %a + 0
+  %m = load u32, %b + 0
+  store %y, %a + 0
+  store %m, %to + 0
+"""
+
+// A store of what lies there is left out. A wrong one takes what %a had for what it has behind a store through %b.
+const put_back: [u8] = """
+  %m = load u32, %a + 0
+  store %x, %b + 0
+  store %m, %a + 0
+"""
+
+// Two bytes in the middle of a word end what is known of the word, through either address.
+const written_in_part: [u8] = """
+  %m = load u32, %a + 0
+  %h = wrap u16, %x
+  store %h, %b + 2
+  store %m, %a + 0
+  %n = load u32, %b + 0
+  store %n, %to + 0
+"""
+
+// A load that is wider than the stores in front of it must not be taken for one of them.
+const read_wider: [u8] = """
+  store %x, %a + 0
+  store %y, %a + 4
+  %w = load u64, %b + 0
+  store %w, %to + 0
+"""
+
+// A load goes in front of the loops that do not write its bytes. A wrong one takes it out of a loop that writes them
+// through the other address, and every turn then adds what the first one read.
+const loaded_in_turns: [u8] = """
+  %s = loop %i bound 20 carry(%t: u32 = %zero) -> (u32) {
+    %p = index %a, %i, 4
+    %m = load u32, %b + 0
+    %n = add.wrap %t, %m
+    store %n, %p + 0
+    next %n
+  }
+  store %s, %to + 0
+"""
+
+// A loop hands on what lies at a place that it reads first and writes nowhere else. The other load through %b finds
+// what the turns stored only if every store stays in its turn.
+const handed_on: [u8] = """
+  loop %i bound 20 {
+    %m = load u32, %a + 0
+    %n = add.wrap %m, %one
+    store %n, %a + 0
+    %o = load u32, %b + 0
+    %p = index %to, %i, 4
+    store %o, %p + 0
+    next
+  }
+"""
+
+// Here the loop writes a row through the other address, which meets the place that could be handed on.
+const hands_on_beside_a_row: [u8] = """
+  loop %i bound 20 {
+    %m = load u32, %a + 0
+    %q = index %b, %i, 4
+    store %m, %q + 0
+    %n = add.wrap %m, %one
+    store %n, %a + 0
+    next
+  }
+"""
+
+// A side of a branch writes through %b: behind it %x may not be at %a any more, and on the other side it still is.
+const written_one_way: [u8] = """
+  %t = lt %x, %y
+  store %x, %a + 0
+  if %t {
+    store %y, %b + 0
+    yield
+  }
+  %m = load u32, %a + 0
+  store %m, %to + 0
+"""
+
+// Two branches that ask the same are walked as one. A wrong one takes what a side read for what it reads behind the
+// store of that side.
+const asked_twice: [u8] = """
+  %t = lt %x, %y
+  %m = if %t -> (u32) {
+    %k = load u32, %a + 0
+    store %x, %b + 0
+    yield %k
+  } else {
+    yield %y
+  }
+  %n = if %t -> (u32) {
+    %l = load u32, %a + 0
+    %s = add.wrap %l, %m
+    yield %s
+  } else {
+    yield %m
+  }
+  store %n, %to + 0
+"""
+
+// Behind a check that ends the program the other side goes on as if there were no branch. What was stored in front of
+// it must still be there in the run that goes on, and the fault must be the same in the one that does not.
+const checked: [u8] = """
+  %m = load u32, %a + 0
+  store %x, %b + 0
+  %t = eq %x, %five
+  if %t {
+    %why = address @wrong
+    fault %why
+    yield
+  }
+  %n = load u32, %a + 0
+  store %m, %to + 0
+  store %n, %to + 4
+"""
+
+// A call can write what it can reach, so what was known at %a is gone behind one that gets %b.
+const called: [u8] = """
+  %m = load u32, %a + 0
+  call @bump(%b)
+  %n = load u32, %a + 0
+  store %m, %to + 0
+  store %n, %to + 4
+"""
+
+// The call writes some bytes behind what it gets. A walk that says which of them it touches must not miss those.
+const called_beside: [u8] = """
+  %q = offset %b + 8
+  store %x, %a + 0
+  store %y, %a + 8
+  call @bump(%q)
+  %m = load u32, %a + 0
+  %n = load u32, %a + 8
+  %o = load u32, %a + 12
+  store %m, %to + 0
+  store %n, %to + 4
+  store %o, %to + 8
+"""
+
+// A buffer of the function can be taken apart into its cells, and no other address leads to it.
+const own_cells: [u8] = """
+  %own = stack 16
+  store %x, %own + 0
+  %m = load u32, %a + 0
+  store %m, %own + 4
+  store %y, %b + 0
+  %n = load u32, %own + 4
+  %o = load u32, %own + 8
+  %p = load u32, %own + 0
+  store %n, %to + 0
+  store %o, %to + 4
+  store %p, %to + 8
+"""
+
+// A call gets the address of a buffer, which is then not the function's own.
+const own_given_away: [u8] = """
+  %own = stack 16
+  store %x, %own + 0
+  call @bump(%own)
+  %m = load u32, %own + 0
+  %n = load u32, %own + 4
+  store %m, %to + 0
+  store %n, %to + 4
+"""
+
+// A buffer is cleared only where somebody could tell. A wrong `Clearings` leaves bytes that a load by an index finds.
+const own_cleared: [u8] = """
+  %own = stack 32
+  store %x, %own + 0
+  store %y, %own + 8
+  %k = and %x, %seven
+  %p = index %own, %k, 4
+  %m = load u32, %p + 0
+  %n = load u32, %own + 12
+  store %m, %to + 0
+  store %n, %to + 4
+"""
+
+// A buffer that a loop makes is cleared in each turn: no turn finds what the last one left.
+const own_in_turns: [u8] = """
+  %s = loop %i bound 20 carry(%t: u32 = %zero) -> (u32) {
+    %own = stack 16
+    %q = load u32, %own + 4
+    store %x, %own + 4
+    %n = add.wrap %t, %q
+    next %n
+  }
+  store %s, %to + 0
+"""
+
+// A loop of few turns is written out. Each turn reads what the ones before wrote, if the rows meet.
+const written_out: [u8] = """
+  %s = loop %i bound 3 carry(%t: u32 = %zero) -> (u32) {
+    %p = index %a, %i, 4
+    %q = index %b, %i, 4
+    %m = load u32, %p + 0
+    %n = add.wrap %m, %t
+    store %n, %q + 0
+    next %n
+  }
+  store %s, %to + 0
+"""
+
+/// `Pairing` has two turns of this one in one. A turn still has to see what the one in front of it stored.
+export const paired: [u8] = """
+  %s = loop %i bound 16 carry(%t: u32 = %x) -> (u32) {
+    %p = index %a, %i, 4
+    %q = index %b, %i, 4
+    %m = load u32, %p + 0
+    %n = add.wrap %m, %t
+    store %n, %q + 0
+    next %n
+  }
+  store %s, %to + 0
+"""
+
+// The loop ends by a number that it reads, and writes through the other address, which may be that number.
+const asked_of_memory: [u8] = """
+  %s = loop bound 20 carry(%k: u32 = %zero) -> (u32) {
+    %m = load u32, %b + 0
+    %n = add.wrap %k, %one
+    store %n, %a + 0
+    %t = lt %n, %m
+    next %n while %t
+  }
+  store %s, %to + 0
+"""
+
+// A store that a branch in front of the next store to the same address can read, through %b.
+const read_on_one_way: [u8] = """
+  store %x, %a + 0
+  %t = lt %x, %y
+  if %t {
+    %m = load u32, %b + 0
+    store %m, %to + 0
+    yield
+  }
+  store %y, %a + 0
+"""
+
+// A store through the third address between a store and a load through the first two.
+const through_three: [u8] = """
+  store %x, %a + 0
+  store %y, %b + 4
+  store %five, %c + 0
+  %m = load u32, %a + 0
+  %n = load u32, %b + 4
+  store %m, %to + 0
+  store %n, %to + 4
+"""
+
+// Two loops that look alike and read the same: the second one finds what the first one and a store left.
+const read_again_in_turns: [u8] = """
+  %s = loop %i bound 20 carry(%t: u32 = %zero) -> (u32) {
+    %p = index %a, %i, 4
+    %m = load u32, %p + 0
+    %n = add.wrap %t, %m
+    next %n
+  }
+  store %x, %b + 0
+  %u = loop %j bound 20 carry(%v: u32 = %zero) -> (u32) {
+    %q = index %a, %j, 4
+    %k = load u32, %q + 0
+    %l = add.wrap %v, %k
+    next %l
+  }
+  store %s, %to + 0
+  store %u, %to + 4
+"""
+
+/// The shapes. A failing input names one by its place in this list.
+export const shapes: [[u8]] = [
+  forwarded, loaded_twice, read_between, put_back, written_in_part, read_wider, loaded_in_turns, handed_on,
+  hands_on_beside_a_row, written_one_way, asked_twice, checked, called, called_beside, own_cells, own_given_away,
+  own_cleared, own_in_turns, written_out, paired, asked_of_memory, read_on_one_way, through_three, read_again_in_turns
+]
+
+/// The function with the steps [body], in memory of [room].
+export positional fn source_of(room: &Supplies.Supply, body: [u8]) -> [u8] {
+  return room.joined([front, "\n", body, "\n", behind])
+}
+
+// Holds the function with the steps [body] against what the passes make of it, where the second address lies [one]
+// words behind the first and the third one [two].
+positional fn tried(
+  body: [u8],
+  one: i32 in -8..=24,
+  two: i32 in -8..=24,
+  x: u32,
+  y: u32,
+  calls: bool,
+) -> RunTrials.Came {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = source_of(&room, body)
+  if room.short { return .unread }
+  let a = RunTrials.trial_base + first_at
+  let b = RunTrials.trial_base + u64(256 + 4 * one)
+  let c = RunTrials.trial_base + u64(256 + 4 * two)
+  let given = stack([a, b, c, RunTrials.trial_base + answers_at, u64(x), u64(y)])
+  return RunTrials.held(
+    source,
+    given,
+    (u64(x) << 32) | u64(y),
+    Polishing.Order(calls = calls),
+    RunTrials.Stages(),
+  )
+}
+
+// Every shape with its addresses at every place, with each side of the questions, with and without the calls going in.
+property(nth: u32 in 0..length(shapes), place: u32 in 0..place_count) {
+  let one = places[place]
+  let two = places[(place + 3) % place_count]
+  tried(shapes[nth], one, two, 3, 9, true) == .same
+  tried(shapes[nth], one, two, 9, 3, false) == .same
+  // The one that ends at a fault.
+  tried(shapes[nth], one, two, 5, 5, true) == .same
+}
+
+// The same with any numbers, and places of which the third one does not follow from the second.
+property(nth: u32 in 0..length(shapes), one: i32 in -8..=8, two: i32 in -8..=8, x: u32, y: u32, calls: bool) {
+  tried(shapes[nth], one, two, x, y, calls) == .same
+}
+
+// The passes do something with these, so that the comparisons above compare two different codes. A store is forwarded,
+// a store that nothing can read goes, a buffer goes, and a loop takes two turns in one.
+example {
+  remains(forwarded_alone, .load) == 0
+  remains(written_over, .store) == 1
+  remains(buffer_alone, .stack) == 0
+  remains(paired, .loop) == 8
+}
+
+const forwarded_alone: [u8] = """
+  store %x, %a + 0
+  %m = load u32, %a + 0
+  store %m, %to + 0
+"""
+
+const written_over: [u8] = """
+  store %x, %to + 0
+  store %y, %to + 0
+"""
+
+const buffer_alone: [u8] = """
+  %own = stack 16
+  store %x, %own + 0
+  %m = load u32, %own + 0
+  store %m, %to + 0
+"""
+
+// What the passes leave of [op] in the function with the steps [body] ([RunTrials.left_of]).
+positional fn remains(body: [u8], op: Pir.Op) -> u32? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = source_of(&room, body)
+  return RunTrials.left_of(source, op, Polishing.Order(), RunTrials.Stages(forks = false))
+}
+
+// ---- Drawn functions
+
+// Values and addresses are known by their numbers: `%v7` and `%p3`.
+struct Drawn {
+  room: Supplies.Supply
+  text: Lists.List(u8)
+  chance: SplitMix64.Stream
+  names: u32
+  left: u32                    // How many more steps there may be.
+  loops: u32
+  values: Lists.List(u32)      // What can be read here.
+  where_: Lists.List(u32)      // The addresses.
+  reads: Lists.List(Read)
+}
+
+// The value that was read `at` so many bytes behind the address `place`.
+struct Read { value: u32 place: u32 at: u32 in 0..=12 }
+
+positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 in 0..below { return d.chance.next_below(below) }
+
+positional fn say(d: &Drawn, text: [u8]) { d.room.push_all(&d.text, text) }
+
+positional fn say_number(d: &Drawn, text: [u8], number: u32) {
+  say(&d, text)
+  d.room.push_number(&d.text, number)
+}
+
+positional fn some_value(d: &Drawn) -> u32 {
+  // The last ones more often.
+  let count = max(d.values.count, 1)
+  let back = if draw(&d, 2) == 0 then draw(&d, min(count, 4)) else draw(&d, count)
+  return d.values.get(i64(count) - 1 - back) else 0
+}
+
+positional fn some_place(d: &Drawn) -> u32 { return d.where_.get(draw(&d, max(d.where_.count, 1))) else 0 }
+
+positional fn fresh(d: &Drawn) -> u32 {
+  wrap(d.names += 1)
+  return d.names
+}
+
+positional fn how(d: &Drawn) -> [u8] { return if draw(&d, 4) == 0 then "loose " else "" }
+
+// A condition, as the value `%t` with the number that it gives.
+positional fn condition(d: &Drawn) -> u32 {
+  let made = fresh(&d)
+  say_number(&d, "  %t", made)
+  say_number(&d, " = lt %v", some_value(&d))
+  say_number(&d, ", %v", some_value(&d))
+  say(&d, "\n")
+  return made
+}
+
+positional fn write(d: &Drawn, value: u32, place: u32, at: u32) {
+  say(&d, "  store ")
+  say(&d, how(&d))
+  say_number(&d, "%v", value)
+  say_number(&d, ", %p", place)
+  say_number(&d, " + ", at)
+  say(&d, "\n")
+}
+
+positional fn read_at(d: &Drawn, place: u32, at: u32 in 0..=12) -> u32 {
+  let one = Read(value = fresh(&d), place = place, at = at)
+  say_number(&d, "  %v", one.value)
+  say(&d, " = load ")
+  say(&d, how(&d))
+  say_number(&d, "u32, %p", one.place)
+  say_number(&d, " + ", one.at)
+  say(&d, "\n")
+  d.room.push(&d.values, one.value)
+  d.room.push(&d.reads, one)
+  return one.value
+}
+
+positional fn sum(d: &Drawn, value: u32) -> u32 {
+  let made = fresh(&d)
+  say_number(&d, "  %v", made)
+  say_number(&d, " = add.wrap %v", value)
+  say_number(&d, ", %v", some_value(&d))
+  say(&d, "\n")
+  d.room.push(&d.values, made)
+  return made
+}
+
+// A member that changes on one way, and is written on both.
+positional fn choice(d: &Drawn) {
+  let place = some_place(&d)
+  let at = 4 * draw(&d, 4)
+  let value = read_at(&d, place, at)
+  let test = condition(&d)
+  let made = fresh(&d)
+  let other = some_value(&d)
+  let turned = draw(&d, 2) == 0
+  say_number(&d, "  %v", made)
+  say_number(&d, " = if %t", test)
+  say_number(&d, " -> (u32) {\n    yield %v", if turned then value else other)
+  say_number(&d, "\n  } else {\n    yield %v", if turned then other else value)
+  say(&d, "\n  }\n")
+  if draw(&d, 2) == 0 { write(&d, some_value(&d), some_place(&d), at) }
+  if draw(&d, 4) == 0 { let _ = read_at(&d, some_place(&d), at) }
+  write(&d, made, place, at)
+}
+
+positional fn region(d: &Drawn, deep: u32 in 0..=4) depth 5 bound 4096 {
+  let values = d.values.count
+  let addresses = d.where_.count
+  let reads = d.reads.count
+  for _ in 0..2 + draw(&d, 8) {
+    if d.left == 0 { break }
+    d.left = sat(d.left - 1)
+    let kind = draw(&d, 20)
+    if kind < 6 {
+      let _ = read_at(&d, some_place(&d), 4 * draw(&d, 4))
+    } else if kind == 6 {
+      choice(&d)
+    } else if kind == 7 {
+      // It counts there.
+      let place = some_place(&d)
+      let at = 4 * draw(&d, 4)
+      let value = read_at(&d, place, at)
+      write(&d, sum(&d, value), place, at)
+    } else if kind == 8 {
+      write(&d, some_value(&d), some_place(&d), 4 * draw(&d, 4))
+    } else if kind < 13 {
+      // What was read goes back.
+      let one = d.reads.get(draw(&d, max(d.reads.count, 1))) else { continue }
+      write(&d, one.value, one.place, one.at)
+    } else if kind == 13 {
+      let _ = sum(&d, some_value(&d))
+    } else if kind == 14 {
+      // Two bytes in the middle of a word.
+      let one = d.reads.get(draw(&d, max(d.reads.count, 1))) else { continue }
+      let made = fresh(&d)
+      say_number(&d, "  %h", made)
+      say_number(&d, " = const u16 ", draw(&d, 65536))
+      say_number(&d, "\n  store loose %h", made)
+      say_number(&d, ", %p", one.place)
+      say_number(&d, " + ", one.at + 2 * draw(&d, 2))
+      say(&d, "\n")
+    } else if kind == 15 {
+      let made = fresh(&d)
+      say_number(&d, "  %i", made)
+      say_number(&d, " = and %v", some_value(&d))
+      say_number(&d, ", %three\n  %p", made)
+      say_number(&d, " = index %p", draw(&d, 3))
+      say_number(&d, ", %i", made)
+      say(&d, ", 4\n")
+      d.room.push(&d.where_, made)
+    } else if kind == 16 {
+      say_number(&d, "  call @bump(%p", some_place(&d))
+      say(&d, ")\n")
+    } else if kind >= 17 and deep > 0 {
+      if kind >= 18 and d.loops < 2 {
+        d.loops = sat(d.loops + 1)
+        let made = fresh(&d)
+        let carried = fresh(&d)
+        say_number(&d, "  %v", made)
+        // Half of them are short enough to be written out, and the others stay loops.
+        let turns = if draw(&d, 2) == 0 then 1 + draw(&d, 4) else 17 + draw(&d, 3)
+        say_number(&d, " = loop bound ", turns)
+        say_number(&d, " carry(%v", carried)
+        say_number(&d, ": u32 = %v", some_value(&d))
+        say(&d, ") -> (u32) {\n")
+        d.room.push(&d.values, carried)
+        region(&d, deep - 1)
+        let ends = draw(&d, 2) == 0
+        let test = if ends then condition(&d) else 0
+        say_number(&d, "  next %v", some_value(&d))
+        if ends { say_number(&d, " while %t", test) }
+        say(&d, "\n  }\n")
+        d.values.truncate(sat(d.values.count - 1))
+        d.room.push(&d.values, made)
+        d.loops = sat(d.loops - 1)
+        continue
+      }
+      let test = condition(&d)
+      let gives = draw(&d, 2) == 0
+      let made = fresh(&d)
+      if gives { say_number(&d, "  %v", made) }
+      say_number(&d, if gives then " = if %t" else "  if %t", test)
+      say(&d, if gives then " -> (u32) {\n" else " {\n")
+      region(&d, deep - 1)
+      if gives { say_number(&d, "  yield %v", some_value(&d)) } else { say(&d, "  yield") }
+      if gives or draw(&d, 2) == 0 {
+        say(&d, "\n  } else {\n")
+        region(&d, deep - 1)
+        if gives { say_number(&d, "  yield %v", some_value(&d)) } else { say(&d, "  yield") }
+      }
+      say(&d, "\n  }\n")
+      if gives { d.room.push(&d.values, made) }
+    }
+  }
+  if deep == 4 { return }
+  d.values.truncate(values)
+  d.where_.truncate(addresses)
+  d.reads.truncate(reads)
+}
+
+// Draws the steps that [seed] says into [d].
+positional fn make(d: &Drawn, seed: u64) {
+  d.chance.seed = seed
+  d.names = 9
+  d.left = 50
+  // The parameters by the names that the drawn steps use, and a buffer of its own as the fourth address.
+  say(&d, "  %v0 = or %x, %zero\n  %v1 = or %y, %zero\n  %p0 = offset %a + 0\n  %p1 = offset %b + 0\n")
+  say(&d, "  %p2 = offset %c + 0\n  %p3 = stack 64\n")
+  for k in 0..2 { d.room.push(&d.values, k) }
+  // The buffer counts twice.
+  for k in stack([0u32, 1, 2, 3, 3]) { d.room.push(&d.where_, k) }
+  region(&d, 4)
+  // Whoever has the same memory in the end and the same values did the same.
+  for k in 0..min(d.values.count, 48) {
+    say_number(&d, "  store loose %v", d.values.get(k) else 0)
+    say_number(&d, ", %to + ", 4 * k)
+    say(&d, "\n")
+  }
+  for k in 0..4u32 {
+    say_number(&d, "  %w", k)
+    say_number(&d, " = load loose u32, %p3 + ", 4 * k)
+    say_number(&d, "\n  store loose %w", k)
+    say_number(&d, ", %to + ", 200 + 4 * k)
+    say(&d, "\n")
+  }
+}
+
+// Holds the function that [seed] says, with its second and third address at the places [place] and the one behind it.
+positional fn drawn(seed: u64, place: u32 in 0..place_count, x: u32, y: u32) -> RunTrials.Came {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 17]))
+  let d = stack(Drawn)
+  d.room.open(&from.source)
+  make(&d, seed)
+  if d.room.short { return .unread }
+  let one = places[place]
+  let two = places[(place + 3) % place_count]
+  return tried(d.text.used(), one, two, x, y, seed & 1 == 0)
+}
+
+// Each input is one function, so a failing one is enough to have it again.
+property(seed: u64, place: u32 in 0..place_count, x: u32 in 0..4, y: u32) { drawn(seed, place, x, y) == .same }
