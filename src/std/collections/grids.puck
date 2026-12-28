@@ -1539,7 +1539,15 @@ export fn expand_grid(
     return
   }
   to.union_with(of)
-  for direction in 0..directions { of.shift_grid(to = &to, direction = direction) }
+  // The directions share three masks, one for each way that a step can go along a row, so work them out once.
+  let arriving = stack([[u64; BitWords.words_for(count = R * C)]; 3])
+  for way in 0..length(arriving) { arrivals_words(to = arriving[way], rows = R, columns = C, right_by = i32(way) - 1) }
+  for direction in 0..directions {
+    let landings = &arriving[u32(column_steps[direction] + 1)]
+    let shift = Shift(distance = step_distance(direction = direction, columns = C), landings = landings)
+    // The landings are cells of the board, so no other set has to limit where a step ends.
+    let _ = add_shifted(to = to.words, cells = of.words, shift = shift, within = landings)
+  }
 }
 
 property(seed: u64, directions: u32 in 0..=most_directions) {
