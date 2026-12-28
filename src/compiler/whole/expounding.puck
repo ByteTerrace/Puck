@@ -31,7 +31,11 @@ export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let folder = m.room.joined([home, "/explain"])
   if asked == CommandLine.opt_check.word {
     if home == "" {
-      return Checkouts.refuse(first = "`explain --check` needs a checkout, whose programs it checks", second = "", third = "")
+      return Checkouts.refuse(
+        first = "`explain --check` needs a checkout, whose programs it checks",
+        second = "",
+        third = "",
+      )
     }
     return check(&m, all, folder)
   }
@@ -144,13 +148,13 @@ positional fn check(m: &Shell.Shell, all: [Codebook.Entry], folder: [u8]) -> u32
   var wrong: u32 = 0
   for one in files.used() {
     if any(for it in all { is_of(&m, folder, it, one.text) }) { continue }
-    wrong = sat(wrong + 1)
+    wrong = (wrong + 1)
     say_wrong(&m, one.text, "it belongs to no case of a code that the compiler has")
   }
   for one in all {
     let why = lacks(&m, one, folder)
     if why == "" { continue }
-    wrong = sat(wrong + 1)
+    wrong = (wrong + 1)
     say_wrong(&m, path_of(&m, folder, one, ""), why)
   }
   let paths = stack([Shell.Path; 1])

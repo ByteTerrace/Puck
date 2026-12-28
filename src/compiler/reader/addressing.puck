@@ -219,7 +219,8 @@ const cell_bytes: i64 = 64
 const most_moves: u32 = 16
 
 /// Tells `E020` at [node] if a cell begins at the address [at], or so many bytes before it, and [bytes] of [type] go
-/// past its end. Only an address of which this function shows that is known: one that it was given, or read, can be any.
+/// past its end. Only an address of which this function shows that is known: one that it was given, or read, can be
+/// any.
 export positional fn in_cell(c: &Writing.Writer, at: u32, bytes: i64, type: u32, node: u32) -> bool {
   let d = &c.draft
   var end = bytes

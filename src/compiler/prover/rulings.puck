@@ -14,6 +14,7 @@ import Proven
 import Integers
 import Intervals
 import Kinds
+import Lists
 import Meetings
 import Modules
 import Premises
@@ -93,6 +94,12 @@ export positional fn asked(k: &Proof.Knowledge, at: u32, own: Core.Step) {
       low_holds = not s.is_far and k.r.proves(&s)
     }
     var row = Proven.Shortfall(step = at, first = first, second = second, holds_low = low_holds)
+    if own.asks == .nonzero {
+      if let found = doubtful(&k, a) {
+        row.product = found.product
+        row.factor = found.factor
+      }
+    }
     if own.asks == .widens { row.cut = cut_at(&k, a, own.type) }
     // For the words alone: one side is a stored number, and the other can lie between two of its steps.
     if own.asks == .whole_steps { row.is_never = missed(&k, own, a, b) == .between }
@@ -154,6 +161,44 @@ positional fn stands_for_lanes(k: &Proof.Knowledge, atom: u32) -> bool {
   return atom < length(k.body.values) and Proof.row(&k, k.body.value(atom).type).is.lanes > 1
 }
 
+// A part of a number that may be 0: the factor [factor] of the step [product], or the number itself where no product is
+// around it.
+struct Doubt { product: u32 = nowhere factor: u32 in 0..=1 = 0 }
+
+// A part by which the number [v] may be 0, or `none` if it is not 0. A formula of fixed-point numbers is exact, so a
+// product in it is 0 only where a factor is, and a change of sign or of unit keeps that. No range says so of factors
+// that can lie on either side of 0, so each factor is asked by itself. What a type stores was rounded and is not taken
+// apart: a product of two numbers that are not 0 can round to 0.
+positional fn doubtful(k: &Proof.Knowledge, v: u32) -> Doubt? {
+  let open = stack(Lists.List(u32))
+  let under = stack(Lists.List(Doubt))
+  k.room.push(&open, v)
+  k.room.push(&under, Doubt())
+  var next: u32 = 0
+  // Each value stands in the list once, so it has no more of them than the function.
+  while next < open.count bound greatest(u32) {
+    let one = open.used()[next] else { break }
+    let around = under.used()[next] else { break }
+    wrap(next += 1)
+    if one != v { Results.reached(&k, one) }
+    let x = Proof.range_of(&k, one)
+    if x.excludes_zero() or Bounding.is_least(&k, one, 1) or Bounding.is_most(&k, one, -1) { continue }
+    let value = k.body.value(one)
+    if value.is != .result or not Proof.kind_of(&k, value.type).is_fixed() { return around }
+    let own = k.body.step(value.of)
+    if own.op != .multiply and own.op != .negate and own.op != .absolute and own.op != .scale { return around }
+    var factor: u32 in 0..=1 = 0
+    for part in k.body.reads(own) {
+      if not any(for had in open.used() { had == part }) {
+        k.room.push(&open, part)
+        k.room.push(&under, if own.op == .multiply then Doubt(product = value.of, factor = factor) else around)
+      }
+      factor = 1
+    }
+  }
+  return none
+}
+
 positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
   match own.asks {
     fits { return Bounding.fits_type(&k, a, own.type) }
@@ -164,8 +209,8 @@ positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bo
     same_count { return k.r.is_less(a, 0, b) and k.r.is_less(b, 0, a) }
     nibble { return Bounding.fits(&k, a, Bounds.between(0, 15)) }
     nonzero {
-      let x = Proof.range_of(&k, a)
-      return x.excludes_zero() or Bounding.is_least(&k, a, 1) or Bounding.is_most(&k, a, -1)
+      if let _ = doubtful(&k, a) { return false }
+      return true
     }
     divides {
       let x = Proof.range_of(&k, a)
@@ -411,6 +456,20 @@ positional fn kept_sum(k: &Proof.Knowledge, own: Core.Step, v: u32, s: &Relation
   return Whereabouts.fact_sum(&k, one, holder, own.type, &s)
 }
 
+// Has the range of [a] end [gap] below that of [b], which it was asked to lie below. What is learned of the two
+// together says the same of numbers, but of a sum only its own range keeps it, and that is what the guesses of a loop
+// read (`Premises.relates` does so for a comparison):
+//
+//     let m = n + more
+//     row.put(m, 0) else { return }   // `m` is 63 at the most behind this, whatever `n` and `more` are
+//     n = m + 1
+positional fn keeps_below(k: &Proof.Knowledge, a: u32, b: u32, gap: i256 in 0..=1) {
+  if b == nowhere or Proof.unit_of(&k, a) != Proof.unit_of(&k, b) { return }
+  let high = Proof.range_of(&k, b).high
+  if high.is_far() { return }
+  k.r.narrow(a, Bounds.up_to(high.more(-gap)))
+}
+
 // Knows what the check [own] says, which holds from here on.
 positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
   match own.asks {
@@ -428,11 +487,13 @@ positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
       if length(Bounding.type_ends(&k, own.type)) == 0 { k.r.narrow(a, Proof.limits(&k, own.type)) }
     }
     within {
+      keeps_below(&k, a, b, 1)
       k.r.learn_less(a, 1, b)
       k.r.narrow(a, Bounds.from(Edges.End()))
       Bounding.is_from(&k, a, 0)
     }
     ends_within {
+      keeps_below(&k, a, b, 0)
       k.r.learn_less(a, 0, b)
       Bounding.is_from(&k, a, 0)
     }

@@ -29,8 +29,8 @@ import Writing
 
 const nowhere: u32 = Writing.nowhere
 
-/// Writes the constant [node] behind the module, and notes it, or tells why that cannot be. The reading after this
-/// one finds it there.
+/// Writes the constant [node] behind the module, and notes it, or tells why that cannot be. The reading after this one
+/// finds it there.
 export positional fn constant(c: &Writing.Writer, node: u32) {
   // A second declaration of the name is told where it stands, which is in what the author wrote.
   if is_declared_again(&c, node) { return }
@@ -53,8 +53,7 @@ export positional fn is_one(c: &Writing.Writer, node: u32) -> bool {
 // What stands in front of each written one, by which it is told from a declaration that the author made twice.
 const written_mark: [u8] = "// Written from the constant of this name.\n"
 
-/// Whether the constant [node] of the module [module] has been written again behind it, so that it says nothing
-/// itself.
+/// Whether the constant [node] of the module [module] has been written again behind it, so that it says nothing itself.
 export positional fn is_written(c: &Writing.Writer, module: u32, node: u32) -> bool {
   if not is_one(&c, node) { return false }
   let name = c.s.tree.declared(node)
@@ -225,7 +224,7 @@ positional fn listed(
   var many: u32 = 0
   while not r.is_end(here) bound greatest(u32) {
     if many != 0 { w.put(&c, [", "]) }
-    many = sat(many + 1)
+    many = (many + 1)
     here = listed(&w, &c, &r, here, of, name) else { return r.stop(.deep, here) }
     if here == 0 { return 0 }
     here = r.next_element(here)
@@ -361,10 +360,7 @@ positional fn a_value(
     object { return a_struct(&w, &c, &r, at, type, 0, name, wants) }
     nothing, entries, map, any, crowd, own {
       let _ = r.stop(.kind, at)
-      return r.stop_in(
-        name,
-        c.s.kept.joined(["a value outside the range of `", Typing.told(&c.s, type), "`"]),
-      )
+      return r.stop_in(name, c.s.kept.joined(["a value outside the range of `", Typing.told(&c.s, type), "`"]))
     }
   }
 }
@@ -388,7 +384,7 @@ positional fn a_list(
   var many: u32 = 0
   while not r.is_end(here) bound greatest(u32) {
     if many != 0 { w.put(&c, [", "]) }
-    many = sat(many + 1)
+    many = (many + 1)
     if count != 0 and many > count { return r.outside(at, name, wants) }
     here = a_value(&w, &c, &r, here, of, name) else { return r.stop(.deep, here) }
     if here == 0 { return 0 }

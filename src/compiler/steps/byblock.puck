@@ -53,7 +53,7 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
   if from.short { return false }
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
-    rows[f.name] = sat(k + 1) else { continue }
+    rows[f.name] = (k + 1) else { continue }
   }
   for one in roots { stays[one] = true else { continue } }
   let shaded = stack(Lists.List(u32))
@@ -68,7 +68,7 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
   var next: u32 = 0
   while next < shaded.count bound greatest(u32) {
     let symbol = shaded.get(next) else { break }
-    next = sat(next + 1)
+    next = (next + 1)
     let row = rows[symbol] else { continue }
     if row == 0 { continue }
     let f = m.functions.get(row - 1) else { continue }

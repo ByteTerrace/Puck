@@ -164,7 +164,7 @@ positional fn fail(w: &Work, fault: Fault, step: u32) {
 
 // The first register of `open` that is tried, or the last one, or 0. All of `open` is of one kind.
 positional fn pick(open: u64, last: bool) -> u64 {
-  if open > Machine.generals { return 1 << (if last then sat(63 - lzcnt(open)) & 63 else tzcnt(open) & 63) }
+  if open > Machine.generals { return 1 << (if last then (63 - lzcnt(open)) & 63 else tzcnt(open) & 63) }
   var found: u64 = 0
   for r in tried {
     let own = 1u64 << (r & 15)
@@ -630,7 +630,7 @@ positional fn served(w: &Work, own: u64, v: u32, n: u64) -> u32 {
     if 2 * (j - n) > far or s.what.takes_slots() or s.what == .jump { break }
     if s.what == .label and (w.targets[s.label] else true) { break }
     if (w.taken[2 * j] else 0) & own != 0 { break }
-    if any(for u in s.used(&w.f) where u.value == v) { sat(count += 1) }
+    if any(for u in s.used(&w.f) where u.value == v) { count += 1 }
     if (w.taken[2 * j + 1] else 0) & own != 0 or any(for d in s.defined(&w.f) where d.value == v) { break }
   }
   return count
@@ -897,7 +897,7 @@ positional fn begin(w: &Work) -> bool {
   for o in w.f.operands {
     if o.slot == Machine.nothing { continue }
     if o.slot >= Machine.calls {
-      handed = max(handed, sat(o.slot - Machine.calls + 1))
+      handed = max(handed, (o.slot - Machine.calls + 1))
     } else {
       w.callers = max(w.callers, sat(u32(i64(o.slot) - Machine.callers + 1)))
     }

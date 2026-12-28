@@ -190,7 +190,7 @@ export positional fn on_value(c: &Writing.Writer, callee: u32, found: Writing.Fo
     let run = c.s.run(name)
     let parts = c.s.parts(found.type)
     if let nth = first_position(for one in parts where one.name == run and Waiting.is_script(&c, one.type)) {
-      return Route(means = .starts_member, at = sat(u32(nth)))
+      return Route(means = .starts_member, at = u32(nth))
     }
     let own = first(for one in parts where one.name == run { one.type }) else 0
     // A member of a constant that is a function.

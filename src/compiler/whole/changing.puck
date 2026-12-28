@@ -44,7 +44,7 @@ positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page {
 
 // Takes [text], a list in brackets, apart. Returns `false` if it is none.
 positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.List(Param)) -> bool {
-  if (text[0] else ' ') != '(' or (text[sat(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
+  if (text[0] else ' ') != '(' or (text[(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
   let list = w.names.now.table.room.joined([text[1..length(text) - 1]])
   let made = Files.read(source = list, asked = .none, by = &m.system)
   if u64(made) == 0 { return false }
@@ -59,7 +59,7 @@ positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.
     if not fits { break }
     let one = tokens.token(k)
     let kind = one.kind
-    if kind == .OpenParen or kind == .OpenBracket or kind == .OpenBrace { sat(depth += 1) }
+    if kind == .OpenParen or kind == .OpenBracket or kind == .OpenBrace { depth += 1 }
     if kind == .CloseParen or kind == .CloseBracket or kind == .CloseBrace {
       if depth == 0 { fits = false }
       sat(depth -= 1)

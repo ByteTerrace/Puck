@@ -240,7 +240,7 @@ positional fn follow(
     prior = wrap(b + 1)
   }
   while m.waiting != 0 bound greatest(u32) {
-    m.waiting = sat(m.waiting - 1)
+    m.waiting = (m.waiting - 1)
     let b = m.work[m.waiting] else { break }
     let end = g.from[u64(b) + 1] else { break }
     for k in g.from[b]..end {
@@ -303,7 +303,7 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
   for n in 0..c.loops.count {
     let one = c.loops.used()[n] else { break }
     if c.ins.count == 0 { break }
-    for i in one.head..=min(one.end, sat(c.ins.count - 1)) {
+    for i in one.head..=min(one.end, (c.ins.count - 1)) {
       let d = to.depth[i] else { break }
       to.depth[i] = sat(d + 1) else { break }
     }

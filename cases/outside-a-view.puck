@@ -16,7 +16,7 @@ fn sum_of(v: [u8]) -> u64 {
     var word = load(u64, address(v) + at)
     if left < 8 { word = word & ((1u64 << (8 * (left & 7))) - 1) }
     for k in 0..8u32 { all = wrap(all + ((word >> (8 * k)) & 255)) }
-    at = sat(at + 8)
+    at = at + 8
   }
   return all
 }

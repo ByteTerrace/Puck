@@ -101,7 +101,7 @@ export positional fn keep(s: &Store, key: [u8], bytes: [u8], given: u64) {
     if is_like and (was != bytes or s.injects) {
       s.is_wrong = true
       Shell.warn(if s.injects then "puckc: the changed byte of a cached result was found, as it has to be\n"
-        else "puckc: a cached result is not what its sources give. It was made again. Report a minimal program\n")
+          else "puckc: a cached result is not what its sources give. It was made again. Report a minimal program\n")
       s.injects = false
     }
   }

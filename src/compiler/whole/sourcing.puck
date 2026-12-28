@@ -300,16 +300,16 @@ export positional fn failed(p: &Program, k: u32, node: u32, line: u32, code: Sai
   let tree = &tree_of(unit)[0] else { return }
   let source = tree.tokens.source
   var at: u64 = tree.start(node)
-  var left: u32 = sat(max(line, 1) - 1)
+  var left: u32 = (max(line, 1) - 1)
   while left > 0 and at < length(source) bound greatest(u32) {
-    if source[at] == '\n' { left = sat(left - 1) }
-    at = sat(at + 1)
+    if source[at] == '\n' { left = (left - 1) }
+    at = (at + 1)
   }
   while at < length(source) and (source[at] == ' ' or source[at] == '\t') bound greatest(u32) {
-    at = sat(at + 1)
+    at = (at + 1)
   }
   var end = at
-  while end < length(source) and source[end] != '\n' bound greatest(u32) { end = sat(end + 1) }
+  while end < length(source) and source[end] != '\n' bound greatest(u32) { end = (end + 1) }
   tell(&p, unit.path, source, code, Grammar.Span(clamp(at), clamp(end)), text, note, "", Grammar.Span(0, 0))
   settle(&p)
 }
@@ -331,7 +331,7 @@ positional fn contains(stamps: [u8], one: [u8]) -> bool {
   var at: u64 = 0
   while at + length(one) <= length(stamps) bound greatest(u32) {
     if stamps[at..at + length(one)] == one { return true }
-    at = sat(at + length(one))
+    at = (at + length(one))
   }
   return false
 }
@@ -351,7 +351,7 @@ struct Names {
   modules: Maps.Map(u32, u32)
   interfaces: Maps.Map(u32, u32)
   reads_tests: bool
-  closures: Lists.List(Closure)  /// Of each module that the compiler relies on, once all that it names.
+  closures: Lists.List(Closure)  // Of each module that the compiler relies on, once all that it names.
 }
 
 struct Closure { from: u32 = 0 seen: [bool] = [] }
@@ -370,7 +370,7 @@ positional fn declarations(p: &Program, t: &Types.Table, tree: &Grammar.Tree, no
     if tree.kind(id) != .Import {
       if let token = tree.name_token(id) { entered(&p, &to, t.enter_run(tree.tokens.text(token)), id) }
     }
-    id = max(tree.node(id).next, sat(id + 1))
+    id = max(tree.node(id).next, (id + 1))
   }
 }
 
@@ -608,8 +608,8 @@ positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
   )
 }
 
-/// Tells a mistake of the program as a whole at the bytes [at] of the file [path] with the text [source], as
-/// [Said.tell] takes it. [item], if it is not empty, is what an edit can take away.
+// Tells a mistake of the program as a whole at the bytes [at] of the file [path] with the text [source], as
+// [Said.tell] takes it. [item], if it is not empty, is what an edit can take away.
 positional fn tell(
   p: &Program,
   path: [u8],
@@ -1346,7 +1346,7 @@ positional fn tell_left_out(p: &Program) {
     if not unit.is_asked or is_sound(&p, k) or any(for one in p.faulty.used() { one == unit.path }) { continue }
     p.room.push_all(&names, if many == 0 then "" else ", ")
     p.room.push_all(&names, unit.path)
-    many = sat(many + 1)
+    many = (many + 1)
   }
   if many == 0 { return }
   p.room.push_all(&p.messages, "puckc: nothing is tried of what names a module with a mistake, which leaves out ")

@@ -103,7 +103,7 @@ positional fn missed(count: u32, way: fn(nth: u32) -> bool) -> u32 {
   for k in 0..count {
     let held = way(nth = k)
     let is_right = t.foresees(false, 1, held)
-    if not is_right and 2 * u64(k) >= count { sat(missed += 1) }
+    if not is_right and 2 * u64(k) >= count { missed += 1 }
     t.push(held)
   }
   return missed

@@ -636,7 +636,7 @@ positional fn write_all(w: &Writer, g: &CardCode.Graph, o: &CardWords.Outside) {
   if any(for value in g.values.used() { value.constant and is_far(sort_of(value.type), value.bits) }) { say(&w, reals) }
   if o.members.count > 0 {
     var words: u32 = 0
-    for one in o.members.used() { words = max(words, sat(one.offset / 4 + one.type.lanes)) }
+    for one in o.members.used() { words = max(words, (one.offset / 4 + one.type.lanes)) }
     say(&w, "struct Push { ")
     for k in 0..words {
       say(&w, "w")

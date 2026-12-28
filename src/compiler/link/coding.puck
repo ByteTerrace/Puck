@@ -90,7 +90,7 @@ positional fn tell_fault(
       let letter: u8 = wrap(u8((missing >> (8 * k)) & 0xFF))
       if letter == 0 { break }
       letters[count] = letter else { break }
-      count = sat(count + 1)
+      count = (count + 1)
     }
     told.write("room puckc bug compiling `")
     told.write(name)

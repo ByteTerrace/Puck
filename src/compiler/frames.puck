@@ -302,7 +302,7 @@ positional fn mark_loops(w: &Ways, supply: &Supplies.Supply) {
         for one in 1..length(blocks) { blocks[one].in_loop = true }
         return
       }
-      sat(stamp += 1)
+      stamp += 1
       open.count = 0
       supply.push(&open, k)
       while open.count != 0 bound nowhere {
@@ -458,7 +458,7 @@ positional fn decide(w: &Ways, supply: &Supplies.Supply) {
       all = all | one.below
       sum = min(sum + one.cost, no_way)
       parts = sat(parts + one.parts)
-      if one.below & buffer != 0 { sat(buffers += 1) }
+      if one.below & buffer != 0 { buffers += 1 }
     }
     row.below = all
     if all == 0 { continue }

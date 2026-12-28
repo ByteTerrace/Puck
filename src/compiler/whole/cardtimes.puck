@@ -19,7 +19,8 @@ export struct Known { schema: [u8] names: [Shell.Path] budget: [u8] }
 // The times of a pass in one report, in hundredths of a microsecond.
 struct Time { report: u32 of: [u8] middle: u64 mean: u64 longest: u64 }
 
-/// Adds the plan [bytes], which has the passes [names] in their order ([Descriptions.passes]), to those that [say] knows.
+/// Adds the plan [bytes], which has the passes [names] in their order ([Descriptions.passes]), to those that [say]
+/// knows.
 export positional fn know(m: &Shell.Shell, names: [Shell.Path], bytes: [u8], to: &Lists.List(Known)) {
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)

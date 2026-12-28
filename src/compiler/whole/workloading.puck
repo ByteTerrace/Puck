@@ -66,7 +66,7 @@ positional fn draw(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dice, to: &Domai
 positional fn drawn(d: &Dice, one: Domains.Item) -> u256 {
   var n: u256 = 0
   for _ in 0..5 { n = (n << 32) | roll(&d) }
-  let far = if one.span == greatest(u256) then n else n % max(sat(one.span + 1), 1)
+  let far = if one.span == greatest(u256) then n else n % max((one.span + 1), 1)
   return wrap(one.low + far)
 }
 
@@ -163,7 +163,7 @@ positional fn reach(
   for leaf in i.leaves.used() {
     let bytes = leaf.type.kind.bytes()
     for lane in 0..u32(leaf.type.lanes) {
-      let value = if leaf.points then u128(sat(base + leaf.at))
+      let value = if leaf.points then u128((base + leaf.at))
           else Views.read_number(run.memory, sat(leaf.at + lane * bytes), bytes, 0u128)
       args[at] = value else { break }
       wrap(at += 1)
@@ -220,10 +220,10 @@ example {
   not addresses(&r, here, there, &found)
 }
 
-/// Runs the block [f] of [m], which takes what [i] says, until [most] inputs reach the call of [copy], and for no more than
-/// twice as many draws. They hang on [name] and on [seed], and are the same for the same two. With [places] each runs a
-/// second time with all buffers and tables lying further on, which says where the first one has addresses. Returns
-/// `false` if the system gives no memory.
+/// Runs the block [f] of [m], which takes what [i] says, until [most] inputs reach the call of [copy], and for no more
+/// than twice as many draws. They hang on [name] and on [seed], and are the same for the same two. With [places] each
+/// runs a second time with all buffers and tables lying further on, which says where the first one has addresses.
+/// Returns `false` if the system gives no memory.
 export positional fn gather(
   i: &Domains.Inputs,
   m: &Pir.Module,
@@ -270,7 +270,7 @@ export positional fn gather(
   let now = stack(Domains.Input)
   let limit = sat(2 * most)
   while to.stacks.count < most and to.drawn < limit bound nowhere {
-    sat(to.drawn += 1)
+    to.drawn += 1
     draw(&i, &r, &d, &now)
     let stop = reach(&i, &now, &run, f, &frame, 0, &r.from)
     let and_there = if places then reach(&i, &now, &far, f, &other, further, &r.from) else stop
@@ -324,8 +324,9 @@ export positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: 
   let there: &[u64] = r.zeros(from.functions.count)
   for k in 0..length(there) {
     let symbol = Pir.find(of = &m, name = from.functions.get(k) else "") else { continue }
-    let row = first(for n in 0..m.functions.count where (m.functions.get(n) else Pir.Function()).name == symbol { n })
-        else { continue }
+    let row = first(for n in 0..m.functions.count where (m.functions.get(n) else Pir.Function()).name == symbol {
+      n
+    }) else { continue }
     there[k] = Interpreter.functions_at + row
   }
   let frame: &[u8] = r.zeros(1 << 16)
@@ -342,15 +343,19 @@ export positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: 
     while next < from.pointed.count bound nowhere {
       let one = from.pointed.get(next) else { break }
       if one.of != k { break }
-      sat(next += 1)
+      next += 1
       let address = there[one.nth] else { continue }
-      if one.is_given { args[one.at] = address else { continue } } else { Views.write_number(&room, one.at, 8, address) }
+      if one.is_given {
+        args[one.at] = address else { continue }
+      } else {
+        Views.write_number(&room, one.at, 8, address)
+      }
     }
     run.left = most_steps
     var stop = run.enter(f, &r.from)
     if stop == .none { stop = run.go(&r.from) }
     if k < length(took) { took[k] = sat(most_steps - run.left) }
-    if stop != .done { sat(broken += 1) }
+    if stop != .done { broken += 1 }
     run.unwind(0)
   }
   return broken

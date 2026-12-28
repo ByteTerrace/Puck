@@ -143,7 +143,7 @@ positional fn statements(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree) {
     return
   }
   let end = tree.node(block).next
-  var at = sat(block + 1)
+  var at = (block + 1)
   while at < end bound greatest(u32) {
     if s.lines.count >= most_lines {
       let there = place_of(&tree, at)
@@ -152,7 +152,7 @@ positional fn statements(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree) {
     }
     let line = stack(Line(does = .read))
     if statement(&r, &s, &tree, at, &line) { r.push(&s.lines, line) }
-    at = max(tree.node(at).next, sat(at + 1))
+    at = max(tree.node(at).next, (at + 1))
   }
 }
 
@@ -317,7 +317,7 @@ positional fn at_tick(
   }
   let tick = whole(tree.text_of(first)) else 0
   if tick == 0 { return wrong(&s, &tree, first, .T001, "`at` takes the number of a tick, from 1 on", "", "") }
-  let is_known = wants(&r, &s, &tree, sat(second + 1), &to, false) else { return false }
+  let is_known = wants(&r, &s, &tree, (second + 1), &to, false) else { return false }
   if not is_known { return false }
   if to.does != .read and to.does != .ask and to.does != .capture {
     return wrong(
@@ -341,7 +341,7 @@ positional fn word_given(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree, a
   var has_count = false
   while at < end bound 64 {
     let name = argument_name(&tree, at)
-    let value = sat(at + 1)
+    let value = (at + 1)
     let text = tree.text_of(value)
     let number: u64? = whole(text)
     let takes_count = to.does == .wait or to.does == .step or to.does == .log
@@ -363,7 +363,7 @@ positional fn word_given(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree, a
     } else {
       return wrong(&s, &tree, at, .T018, "`{a}` does not take this\nhelp: {b}", to.name, form_of(to.does))
     }
-    at = max(tree.node(at).next, sat(at + 1))
+    at = max(tree.node(at).next, (at + 1))
   }
   if (to.does == .wait or to.does == .step) and not has_count {
     return wrong(&s, &tree, arguments, .T018, needs_count, to.name, "")

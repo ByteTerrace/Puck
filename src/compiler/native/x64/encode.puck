@@ -83,7 +83,7 @@ positional fn lay(s: &Leaves.Work, homes: &Allot.Homes, lends: bool, frame: &Sea
   if not frame.framed { return true }
   let all = Integers.align_up(x = sat(lowest + outgoing), to = 16) else greatest(u64)
   if all > 1 << 30 { return false }
-  frame.room = sat(u32(sat(all - pushed)))
+  frame.room = u32(sat(all - pushed))
   return true
 }
 
@@ -130,7 +130,7 @@ positional fn touch(w: &Seats.Work, bytes: u32) {
   let test = the_test
   if steps <= 8 {
     for p in 0..steps {
-      let m = Seats.Mem(base = Seats.rsp, disp = sat(i32(-(i64(p) + 1) * stride)))
+      let m = Seats.Mem(base = Seats.rsp, disp = i32(-(i64(p) + 1) * stride))
       Seats.into(&w, test, 4, m, Seats.rax)
     }
     return
@@ -157,13 +157,13 @@ positional fn enter(w: &Seats.Work, steps: &Lists.List(Unwinding.Step)) {
   for r: u8 in 0..16 {
     if (w.frame.saved >> r) & 1 == 0 { continue }
     w.n.supply.push(&steps, Unwinding.Step(register = r))
-    framing(&w, on_register("push", r), stands, sat(stands + 1))
-    stands = sat(stands + 1)
+    framing(&w, on_register("push", r), stands, (stands + 1))
+    stands = (stands + 1)
   }
   if w.frame.room != 0 {
     touch(&w, w.frame.room)
     w.n.supply.push(&steps, Unwinding.Step(does = .room, bytes = w.frame.room))
-    framing(&w, on_stack(5, w.frame.room), stands, sat(stands + 1))
+    framing(&w, on_stack(5, w.frame.room), stands, (stands + 1))
   }
 }
 
@@ -177,10 +177,10 @@ positional fn exit(w: &Seats.Work) {
 // Takes the frame down.
 positional fn undo(w: &Seats.Work) {
   // What stands: rbp and what it is, the registers, and the room.
-  var stands: u32 = sat(sat(2 + popcount(w.frame.saved)) + (if w.frame.room != 0 then 1 else 0))
+  var stands: u32 = ((2 + popcount(w.frame.saved)) + (if w.frame.room != 0 then 1 else 0))
   if w.frame.room != 0 {
-    framing(&w, on_stack(0, w.frame.room), stands, sat(stands - 1))
-    stands = sat(stands - 1)
+    framing(&w, on_stack(0, w.frame.room), stands, (stands - 1))
+    stands = (stands - 1)
   }
   for j: u8 in 0..16 {
     let r: u8 = 15 - j
@@ -504,10 +504,10 @@ positional fn write(w: &Seats.Work, s: &Leaves.Work, tables: &[Assembler.Table],
   let notes = w.n.body.used()
   // An instruction has 15 bytes at most, and the gap in front of a loop 63.
   var behind: u64 = 0
-  for one in tables { behind = sat(behind + sat(u64(Assembler.bytes_of(one)) + 4)) }
+  for one in tables { behind = (behind + (u64(Assembler.bytes_of(one)) + 4)) }
   to.placed = s.room.zeros(length(notes))
   to.labels = s.room.zeros(w.n.labels)
-  to.code = s.room.zeros(sat(64 * u64(length(notes)) + 64 + behind))
+  to.code = s.room.zeros((64 * u64(length(notes)) + 64 + behind))
   if s.room.short or w.n.supply.short { return false }
   to.made = Assembler.assemble(
     notes = notes,
@@ -611,7 +611,7 @@ positional fn finish(
     let bits: u64 = wrap(one.number)
     if one.what != .jump or one.row != Notes.table_way or bits & 0xFFFFFFFF != 0 { continue }
     let to = tables[one.disp] else { continue }
-    let jump = placed[sat(u64(k) - 1)] else { continue }
+    let jump = placed[(u64(k) - 1)] else { continue }
     let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
     w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
   }
@@ -630,7 +630,7 @@ positional fn finish(
     }
     // What stands behind the return runs with the whole frame.
     if whole != 0 and one.what == .instruction and one.row == ret {
-      if let next = placed[sat(u64(k) + 1)] {
+      if let next = placed[(u64(k) + 1)] {
         w.n.supply.push(&out.changes, Unwinding.Change(at = next.at, from = next.at, stands = whole))
       }
     }
@@ -737,7 +737,9 @@ positional fn attempt(
     }
     w.give_back()
     if not i.cold {
-      if is_held and (Carries.keeps(&s.code, i) or i.op == .label) and not leave_flags(&w, begins) { out.fault = .flags }
+      if is_held and (Carries.keeps(&s.code, i) or i.op == .label) and not leave_flags(&w, begins) {
+        out.fault = .flags
+      }
       is_held = holds_carry(&s.code, i, is_held)
     }
     if i.op == .label { w.stays.bind(&s.room, i.label) }

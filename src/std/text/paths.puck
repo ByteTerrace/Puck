@@ -82,7 +82,7 @@ export positional fn folder_by(path: [u8], rules: Rules) -> [u8] {
   let at = name_at(path = path, rules = rules)
   let root = front_end(path = path, rules = rules)
   if root == length(path) { return "" }
-  return path[0..if at > root then sat(at - 1) else at]
+  return path[0..if at > root then (at - 1) else at]
 }
 
 example {

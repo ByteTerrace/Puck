@@ -142,19 +142,19 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     let how = stack(["--record", "--paused", "--replay", name])
     let ends = held(&m, o, m.room.joined([folder, "/run"]), seed, how, &told, address(stack(times.watcher()))) else {
       times.close()
-      sat(unfinished += 1)
+      unfinished += 1
       Shell.say(m.room.joined([name, " did not come to its end\n"]))
       continue
     }
     if not count_heard(&m, told.used(), &heard) {
       times.close()
-      sat(unfinished += 1)
+      unfinished += 1
       Shell.say(m.room.joined([name, " came to its end, and its log names nothing that was recorded\n"]))
       continue
     }
     let unread = unread_in(&m, &times, told.used())
     if unread != "" {
-      sat(unfinished += 1)
+      unfinished += 1
       Shell.say(m.room.joined([
         name, " came to its end, and ", o.watch, " was not read after each tick: ", unread, "\n"
       ]))
@@ -189,7 +189,7 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
       return CommandLine.failed
     }
     if say_parted(&m, name, o.watch, &times, &without, ends, long) {
-      sat(found += 1)
+      found += 1
     } else {
       Shell.remove(name)
     }

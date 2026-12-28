@@ -1,5 +1,5 @@
-/// The checks of a function in its steps: what one that stays asks while the program runs, and what one that was
-/// proved leaves behind for those who come later, a `prove` where it stood.
+/// The checks of a function in its steps: what one that stays asks while the program runs, and what one that was proved
+/// leaves behind for those who come later, a `prove` where it stood.
 ///
 ///     let x = items[i]          %j = prove %i, 0, 4294967294 at most %n less 1
 ///
@@ -372,7 +372,7 @@ positional fn kept(w: &Weaving.Loom, at: u32, own: Core.Step, v: u32) -> u32 {
     let limits = types.limits(atoms[number] else 0)
     l.c.room.push(
       &all,
-      Counting.Counted(x = if lane == 0 then x else l.lane(x, sat(lane - 1)), range = limits, times = times),
+      Counting.Counted(x = if lane == 0 then x else l.lane(x, (lane - 1)), range = limits, times = times),
     )
   }
   return Counting.is_no_more(&l, all.used(), plus)

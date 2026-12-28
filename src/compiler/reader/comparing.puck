@@ -312,13 +312,7 @@ positional fn numbers(
 
 // One side of a comparison, beside the type [base] and the other side [other]: a constant beside a stored number is the
 // nearest one of its type.
-positional fn side_of(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  base: u32,
-  other: Writing.Found,
-  node: u32,
-) -> u32 {
+positional fn side_of(c: &Writing.Writer, found: Writing.Found, base: u32, other: Writing.Found, node: u32) -> u32 {
   let d = &c.draft
   let kind = Operators.kind_of(&c, base)
   let single = Operators.spread(&c, base, 1)
@@ -328,7 +322,7 @@ positional fn side_of(
     }
     return found.value
   }
-  if kind.is_float() { return Operators.constant(&c, found.exact, single) }
+  if kind.is_float() { return Operators.constant_in(&c, found.exact, single, node) }
   let r = &c.s.m.exacts
   if kind.is_fixed() {
     // What a formula makes is no stored number, whatever it counts.
@@ -374,9 +368,11 @@ positional fn asks_whole_steps(
   let d = &c.draft
   let own = Edges.power(Operators.kind_of(&c, base).fraction())
   // A unit finer than that of the type, or that of a constant which need not fall on the steps of the type at all.
-  let is_first = d.value(left).unit != 0 and d.unit(left) != own
+  let is_first = d.value(left).unit != 0
+      and d.unit(left) != own
       and (d.unit(left).rest(own) == Edges.End() or d.value(left).is == .constant)
-  let is_second = d.value(right).unit != 0 and d.unit(right) != own
+  let is_second = d.value(right).unit != 0
+      and d.unit(right) != own
       and (d.unit(right).rest(own) == Edges.End() or d.value(right).is == .constant)
   let _ = a.is == b.is
   if is_first or is_second { let _ = d.check(.whole_steps, stack([left, right]), base, node, nowhere) }
@@ -443,7 +439,7 @@ positional fn inside(c: &Writing.Writer, found: Writing.Found, of: u32, are_ther
   let types = d.atoms_of(of)
   for k in 0..length(types) {
     let type = types[k]
-    var atom = d.atom(found.value, sat(u32(k) + 1))
+    var atom = d.atom(found.value, (u32(k) + 1))
     if is_view and Operators.kind_of(&c, type).is_integer() {
       atom = d.pure(Core.Step(op = .select, type = type), stack([are_there, atom, d.number(type, 0)]))
     }
@@ -592,7 +588,7 @@ positional fn nested_bitwise(c: &Writing.Writer, type: u32) -> bool depth Writin
         // Behind an array whose length is left open no bytes lie between only if it ends where any member can begin.
         let own = c.s.row(one.type)
         if own.traits & .open != .none and own.align != row.align { return false }
-        bytes = sat(bytes + own.bytes)
+        bytes = (bytes + own.bytes)
       }
       return bytes == row.bytes
     }

@@ -242,7 +242,7 @@ positional fn list_limits(room: &Supplies.Supply, c: &Claim) {
   let limits = stack(Lists.List(BitProofs.Limit))
   for leaf in i.leaves.used() {
     if leaf.points { continue }
-    for lane in 0..u32(leaf.type.lanes) { room.push(&places, sat(leaf.at + sat(lane * leaf.type.kind.bytes()))) }
+    for lane in 0..u32(leaf.type.lanes) { room.push(&places, sat(leaf.at + (lane * leaf.type.kind.bytes()))) }
   }
   for one in i.items.used() {
     if one.many or one.partial { continue }
@@ -530,13 +530,13 @@ positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim, lent: 
     if leaf.points {
       to[at] = u128(sat(r.base + leaf.at)) else { return .unknown }
       work.push(&lent, Spans.Span(at = leaf.at, count = Framing.lent(&i, leaf, r.memory)))
-      at = sat(at + 1)
+      at = (at + 1)
       continue
     }
     let bytes = leaf.type.kind.bytes()
     for lane in 0..u32(leaf.type.lanes) {
-      to[at] = Views.read_number(r.memory, sat(leaf.at + sat(lane * bytes)), bytes, 0u128) else { return .unknown }
-      at = sat(at + 1)
+      to[at] = Views.read_number(r.memory, sat(leaf.at + (lane * bytes)), bytes, 0u128) else { return .unknown }
+      at = (at + 1)
     }
   }
   to[at] = u128(r.base) else { return .unknown }

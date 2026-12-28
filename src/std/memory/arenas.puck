@@ -305,14 +305,14 @@ property(seed: u64, first: u64 in 1..=1024, blocks: u32 in 0..=200, scale: u32 i
     if here + bytes > last {
       last = next_range(last = last, bytes = bytes)
       last % Pages.step == 0 and last >= head + bytes
-      all = sat(all + last)
+      all = (all + last)
       here = head
       ranges = min(ranges + 1, 1024)
     }
-    here = sat(here + bytes)
+    here = (here + bytes)
     used = min(used + bytes, Pages.most)
   }
-  all <= sat(first * Pages.step + 4 * used + ranges * 131072)
+  all <= (first * Pages.step + 4 * used + ranges * 131072)
 }
 
 example {
@@ -883,7 +883,7 @@ property(seed: u64, steps: u32 in 0..=60) {
       continue
     }
     let is_new = draw % 4 != 1 or blocks == 0
-    let k = if is_new then blocks else sat(blocks - 1)
+    let k = if is_new then blocks else (blocks - 1)
     if arena.used + 16 + size > arena.most {
       let more = &rooms[next..next + 512] else { break }
       arena.go_on(base = address(more), bytes = 512, ready = 512)

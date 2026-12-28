@@ -128,9 +128,11 @@ export positional fn finish(
       for at in c.order(0) {
         let step = c.step(at)
         if step.op != .call { continue }
-        if not any(
-          for one in straight { one.caller == f.name and one.callee == step.symbol and one.mark == step.mark }
-        ) { continue }
+        if not any(for one in straight {
+          one.caller == f.name and one.callee == step.symbol and one.mark == step.mark
+        }) {
+          continue
+        }
         let gives = (w.all[step.symbol] else Blocks.Own()).gives
         if gives != 0 and writes_there(&c, at, gives) { changes = true }
       }

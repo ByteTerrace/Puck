@@ -76,11 +76,11 @@ export positional fn draw(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dice, one
     }
   } else if how == 4 {
     let steps = next(&d, 2 * steps_aside)
-    let part = u256(if steps >= steps_aside then sat(steps - steps_aside) else sat(steps_aside - steps))
+    let part = u256(if steps >= steps_aside then (steps - steps_aside) else (steps_aside - steps))
     let size: u256 = wrap(part * u) / steps_per_unit
     n = if steps >= steps_aside then size else wrap(0u256 - size)
   } else {
-    let size = wide(&d) >> min(sat(256 - width) + next(&d, width), 255)
+    let size = wide(&d) >> min((256 - width) + next(&d, width), 255)
     n = if next(&d, 2) == 0 then size else wrap(0u256 - size)
   }
   let made = Domains.within(one, n)

@@ -81,21 +81,21 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       asked.tries.passes = true
     } else if word == CommandLine.opt_isa.word {
       asked.tries.upper = next == "upper"
-      at = sat(at + 1)
+      at = (at + 1)
     } else if word == CommandLine.opt_scribble.word {
       asked.tries.scribbles = true
     } else if word == CommandLine.opt_arm64.word {
       asked.tries.arm64 = next
-      at = sat(at + 1)
+      at = (at + 1)
     } else if word == CommandLine.opt_platform.word {
       asked.tries.web = next == "web"
-      at = sat(at + 1)
+      at = (at + 1)
     } else if word == CommandLine.opt_root.word {
       asked.root = next
-      at = sat(at + 1)
+      at = (at + 1)
     } else if word == CommandLine.opt_worker.word {
       asked.worker = next
-      at = sat(at + 1)
+      at = (at + 1)
     } else {
       return Usage.unknown(command = "check", option = word)
     }
@@ -313,7 +313,7 @@ positional fn keep_all(m: &Shell.Shell, v: &Verdicts.Book, h: &Making.Making, to
   // What was said of no source, as of memory that was not there, can be of any of them.
   let of_sources = count(for one in p.told.used() where not Sourcing.is_remark(one.said))
   // A check that is not proved in a module that is only named is told too, and holds for those whose blocks lead there.
-  let is_clear = told.is_whole and p.wrong == sat(u64(of_sources) + h.unproved.count)
+  let is_clear = told.is_whole and p.wrong == (u64(of_sources) + h.unproved.count)
   for at in 0..u32(min(length(v.sources), greatest(u32) - 1)) {
     let is_asked = Verdicts.how_of(&v, at) == .asked
     if not is_asked { continue }

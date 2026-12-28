@@ -41,8 +41,8 @@ const reach: u32 = 4
 // Whether a load can move down past [i]: it writes no memory and the code goes on behind it.
 positional fn lets_by(i: Lir.Ins) -> bool {
   return match i.op {
-    alu, multiply, negate, invert, shift, rotate, extend, set, select, address, count, compare, step, moves,
-    absolute, nothing {
+    alu, multiply, negate, invert, shift, rotate, extend, set, select, address, count, compare, step, moves, absolute,
+        nothing {
       true
     }
     load { i.order == 0 }
@@ -55,7 +55,7 @@ positional fn reader(c: &Lir.Code, n: u32, got: u32) -> u32 {
   let load = c.ins.used()[n] else { return 0 }
   let address = c.used(load)
   for k in 1..=reach {
-    let at: u32 = sat(n + k)
+    let at: u32 = (n + k)
     let i = c.ins.used()[at] else { return 0 }
     if i.cold != load.cold { return 0 }
     if any(for one in c.used(i) { one.what == .value and one.value == got }) { return at }
@@ -110,7 +110,9 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
     let other = if a.what == .value and a.value == got.value then b else a
     if load.bytes != next.size {
       // No comparison here is one of two bytes.
-      if load.bytes == 2 or load.bytes > next.size or which != first_in_memory or not is_alike(&c, at, other) { continue }
+      if load.bytes == 2 or load.bytes > next.size or which != first_in_memory or not is_alike(&c, at, other) {
+        continue
+      }
       next.size = load.bytes
     }
     let address = c.used(load)

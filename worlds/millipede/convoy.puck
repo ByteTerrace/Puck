@@ -241,12 +241,14 @@ export fn touch(w: &Wheel, seed: u32) {
     w.stand = b + (c - a) * off / 4
   }
   let u: fixed64 = (fixed64(best) - 3 + off) * between
-  w.slope = clamp(u / max(sqrt(2.25 - u * u), 0.4))
+  w.slope = clamp(u / max(sqrt(2.25 - u * u), flattest))
 }
 
 /// How high the frame is above the hubs at rest.
 export const clear: fixed64 = 1.1
 const longest_leg: fixed64 = 2.6       // farther down no arm goes
+const flattest: fixed64 = 0.4          // the rim of a wheel counts as no flatter, so that its slope stays a number
+const least_turn: fixed64 = 0.3        // two ways count as no more apart, so that what divides by it stays one
 
 /// One tick of a car on its springs. Between the frame and each hub is a spring with a damper, and between each hub and
 /// the ground its tyre. So a wheel goes over a boulder while the frame hardly moves, and all wheels hang down in a
@@ -395,7 +397,7 @@ export positional fn couple(train: &Train, c: u32 in 0..most) -> bool {
   let was_way = train.cars[c].way
   seat(&train, c)
   train.cars[c].skew = clamp(Vectors.cross(a = train.cars[c].way, b = was_way)
-      / max(Flat.dot(train.cars[c].way, was_way), 0.3))
+      / max(Flat.dot(train.cars[c].way, was_way), least_turn))
   train.cars[c].nudge = clamp(there - train.cars[c].at, -4, 4)
   train.order[min(train.count, longest - 1)] = c
   train.count = min(train.count + 1, longest)

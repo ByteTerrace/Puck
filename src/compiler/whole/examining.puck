@@ -393,7 +393,7 @@ positional fn lay_out(
         let table = m.tables.get(t) else { break }
         if symbol == 0 or table.name != symbol { continue }
         let from = u64(table.at)
-        room.push_all(&frames, m.data.used()[from..sat(from + 8 * u64(table.count))] else [])
+        room.push_all(&frames, m.data.used()[from..(from + 8 * u64(table.count))] else [])
       }
       plan.frames_end = frames.count
     }
@@ -930,13 +930,13 @@ positional fn guard_coded(
         if lent > b.place_bytes or u64(one.at) + lent > length(frame) { return }
         let place = place_of(b, nth)
         // What lies beside the view in its pages is zeros, whichever block and input was there before.
-        let beside = min(sat(lent / page + 1) * page, b.place_bytes)
+        let beside = min((lent / page + 1) * page, b.place_bytes)
         Bytes.fill(to = if side == 0 then place + (b.place_bytes - beside) else place, value = 0, count = beside)
         let goes = if side == 0 then place + (b.place_bytes - lent) else place
         Bytes.copy(to = goes, from = address(frame) + u64(one.at), count = lent)
         Views.write_number(&frame, Reaching.slot_at(b.plan.bytes, nth), 8, u64(goes))
         begins[nth] = u64(goes) else { return }
-        nth = sat(nth + 1)
+        nth = (nth + 1)
       }
       Hosting.clear(spot)
       if is_first {
@@ -959,7 +959,7 @@ positional fn guard_coded(
               let from = begins[seen] else 0
               Reaching.note_beyond(&to.outside.beyond, ended.address, k, from, Reaching.lent(one, frame))
             }
-            seen = sat(seen + 1)
+            seen = (seen + 1)
           }
         }
         if ended.way != .returned {
@@ -1092,7 +1092,7 @@ positional fn run_coded(
   shared.entries = address(entries)
   shared.entry_stacks = address(entry_stacks)
   shared.places = if tries.web then 0 else min(most_points, 64)
-  shared.place_bytes = sat(u64(most_lent) / page + 1) * page
+  shared.place_bytes = (u64(most_lent) / page + 1) * page
   // Each place and, in front of it and behind it, a page that is never committed.
   let span: u64 = sat(sat(u64(shared.places) * sat(shared.place_bytes + page)) + page)
   let reserved = Pages.whole(bytes = span) else { return }
@@ -1136,7 +1136,7 @@ positional fn run_coded(
       }
     }
     room.push(&cores, u64(address(one)))
-    laid = sat(laid + 1)
+    laid = (laid + 1)
   }
   laying.close()
   // Each core has its copy, and where the blocks lie in it is in [offsets].

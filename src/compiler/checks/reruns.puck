@@ -80,7 +80,7 @@ positional fn blocks_before(types: &Types.Table, m: &Modules.Module, f: Modules.
   let params = f.params.view(m.params.used()) else []
   for k in 0..length(params) {
     if k >= end { break }
-    if types.row(params[k].type).is.form == .behaviour { count = sat(count + 1) }
+    if types.row(params[k].type).is.form == .behaviour { count = (count + 1) }
   }
   return count
 }

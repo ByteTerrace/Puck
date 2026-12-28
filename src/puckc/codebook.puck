@@ -93,7 +93,7 @@ export positional fn say_program(p: &Excerpts.Page, text: [u8]) {
   var row: u64 = 0
   while length(r.rest) > 0 bound greatest(u32) {
     let line = r.read_part('\n')
-    sat(row += 1)
+    row += 1
     Columns.put_right(&p.room, &p.text, p.room.decimal(row), 5)
     p.write(" | ")
     if length(line) > longest {

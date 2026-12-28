@@ -84,7 +84,7 @@ export positional fn memory(base: u32, off: i64, bytes: u32) -> Spot {
 
 /// The register that a convention numbers [number].
 export positional fn register(number: u32) -> Spot {
-  if number >= vector_base { return vector(sat(number - vector_base), 8) }
+  if number >= vector_base { return vector((number - vector_base), 8) }
   return general(number)
 }
 
@@ -94,10 +94,10 @@ export positional fn home(w: &Work, number: u32) -> Spot {
   let held = w.homes[number] else { return Spot() }
   let bytes: u32 = if own.vector and own.bytes > 8 then 16 else 8
   if held.in_register {
-    if u32(held.register) >= vector_base { return vector(sat(u32(held.register) - vector_base), bytes) }
+    if u32(held.register) >= vector_base { return vector((u32(held.register) - vector_base), bytes) }
     return general(held.register)
   }
-  return memory(fp, sat(i64(w.frame.slots) + held.slot), bytes)
+  return memory(fp, (i64(w.frame.slots) + held.slot), bytes)
 }
 
 /// Where the operand [a] is.
@@ -106,7 +106,7 @@ export positional fn spot(w: &Work, a: Lir.Arg) -> Spot {
   if a.what == .number { return Spot(at = .number, number = a.number) }
   if a.what == .buffer {
     let from = w.frame.buffers[a.value] else 0
-    return Spot(at = .frame_address, off = sat(i64(from) + a.past), buffer = sat(a.value + 1))
+    return Spot(at = .frame_address, off = (i64(from) + a.past), buffer = sat(a.value + 1))
   }
   if a.what == .symbol { return Spot(at = .symbol, off = a.past, symbol = a.value) }
   if a.what == .contents { return Spot(at = .contents, symbol = a.value) }
@@ -197,7 +197,7 @@ export positional fn move_all(w: &Work, list: &Lists.List(Move)) {
       if overwrites(all[k].to, all[k].from) or all[k].to.at == .none {
         all[k].to = Spot()
       } else {
-        left = sat(left + 1)
+        left = (left + 1)
       }
     }
     // Each round either makes a move or takes one out of a circle, so there are twice as many as moves at most.

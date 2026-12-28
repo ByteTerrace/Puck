@@ -181,7 +181,7 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
     if from.named { read(&m, from.text, wrap(u32(k)), &open) }
   }
   for said in heard {
-        var is_met = false
+    var is_met = false
     for n in 0..open.count {
       let wanted = open.get(n) else { break }
       if wanted.met or wanted.line != said.line or wanted.code != said.code { continue }

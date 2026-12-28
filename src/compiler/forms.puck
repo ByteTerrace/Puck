@@ -1131,7 +1131,7 @@ positional fn operand(text: [u8]) -> u8 {
     return mark
         | (if c == 'f' then used + 3
             else if c <= 'c' then used + (sat(c - 'a') & 3)
-            else if c <= 'e' then defined + (sat(c - 'd') & 3)
+            else if c <= 'e' then defined + ((c - 'd') & 3)
             else if c <= 'v' then temp + (sat(c - 't') & 3)
             else vector_temp + (sat(c - 'x') & 3))
   }
@@ -1264,7 +1264,7 @@ const most: u32 = begins[every]
 const lines: [Line; most] = [for i in 0..most {
     var k: u32 in 0..every = 0
     for j in 0..every { if begins[j] <= i and counts[j] > 0 { k = j } }
-    line_of(k, sat(i - begins[k]))
+    line_of(k, (i - begins[k]))
   }]
 
 /// Line number [at] of the form [k], or `none` behind its last one.

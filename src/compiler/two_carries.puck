@@ -52,13 +52,13 @@ export positional fn run(r: &Revisions.Revision) {
     if is_step(r.at(i)) and find(&p, &r, i) {
       weave(&all, &p, &r, free)
       sat(free += 1)
-      sat(i += p.count)
+      i += p.count
       continue
     }
     Revisions.add(&all, &r, r.at(i))
-    sat(i += 1)
+    i += 1
   }
-  if sat(u64(free)) == values { return }
+  if u64(free) == values { return }
   r.operations = all
   r.shapes = shapes
 }
@@ -106,7 +106,7 @@ positional fn steps(r: &Revisions.Revision, i: u32, at: u32 in 0..most_long, to:
     if is_step(o) and r.use(o, 2).value == carry {
       if r.read(carry) != 1 { return Steps() }
       carry = r.define(o, 1)
-      made = Steps(count = sat(made.count + 1), last = k)
+      made = Steps(count = (made.count + 1), last = k)
       to[k] = true
     } else if not Flags.keeps(o) {
       return Steps()

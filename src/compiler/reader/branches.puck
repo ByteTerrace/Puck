@@ -1,10 +1,12 @@
-/// `if c { } else { }` and `if let y = x { } else { }`, in halves around what stands in them.
+/// `if c { } else { }` and `if let y = x { } else { }`, in halves around what stands in them, and which ways of an `if`
+/// the numbers of lanes of a function take.
 ///
 /// Each half costs one step.
 module Branches
 import Core
 import Desks
 import Draft
+import Exits
 import Families
 import Modules
 import Typing
@@ -31,21 +33,19 @@ export positional fn begins(c: &Writing.Writer, node: u32, asked: u32) -> Ways {
 // ---- What a version has settled
 
 /// Whether the condition [test] of an `if` holds in this version, where it asks nothing but how many lanes the version
-/// is for, as `N == 3`, and another version of the function answers the other way: the way that is not taken is then
-/// not read here. Else none, and both ways are read, so that each line is read by some version.
+/// is for, as `N == 3`: only the way that it takes is then read. Else none, and both ways are read.
 export positional fn settled(c: &Writing.Writer, test: u32) -> bool? {
   let f = c.s.m.functions.get(c.function) else { return none }
   if f.lanes == 0 or f.whole == nowhere { return none }
   let name = counted(&c, f.node)
   if name == "" { return none }
-  let here = answer(&c, test, name, f.lanes) else { return none }
-  var one = (c.s.m.functions.get(f.whole) else Modules.Function()).first
-  while one != nowhere bound nowhere {
-    let other = c.s.m.functions.get(one) else { break }
-    if let there = answer(&c, test, name, other.lanes) { if there != here { return here } }
-    one = other.next
-  }
-  return none
+  return answer(&c, test, name, f.lanes)
+}
+
+/// Whether the function that is read is a version of one over a number of lanes.
+export positional fn is_over_lanes(c: &Writing.Writer) -> bool {
+  let f = c.s.m.functions.get(c.function) else { return false }
+  return f.lanes != 0 and f.whole != nowhere
 }
 
 // The name that the function [node] has for how many lanes a version is for, or nothing.
@@ -99,6 +99,135 @@ positional fn answer(
   if sign == ">" { return a > b }
   if sign == ">=" { return a >= b }
   return none
+}
+
+// ---- What no number of lanes reaches
+
+// The bit of a reach for the reading in which an `if` that asks for the number of lanes goes either way, as any other
+// does. What that reading does not reach, no path reaches, whatever the number. Bit `n` stands for `n` lanes.
+const as_written: u32 = 1
+
+// The parser lets nothing stand deeper than 100 in each other, and each of those is a few nodes.
+const most_walked: u32 = 1600
+
+/// Tells, in the body [block] of the version [at] of a function over lanes, the first statement of each run that no
+/// number of lanes reaches that the `where` allows. A version reads only the ways that its own number takes, so what
+/// all of them leave is found here, in the text, and told by the first version alone.
+export positional fn tells_unreached(c: &Writing.Writer, at: u32, block: u32) {
+  let f = c.s.m.functions.get(at) else { return }
+  if f.lanes == 0 or f.whole == nowhere { return }
+  let name = counted(&c, f.node)
+  if name == "" { return }
+  var reach = as_written
+  var first = nowhere
+  var one = (c.s.m.functions.get(f.whole) else Modules.Function()).first
+  while one != nowhere bound nowhere {
+    let other = c.s.m.functions.get(one) else { break }
+    // A second declaration of the name, as a shader has, allows numbers of its own.
+    if other.node == f.node {
+      reach = reach | (1u32 << min(other.lanes, Families.most))
+      if first == nowhere and other.state != .broken { first = one }
+    }
+    one = other.next
+  }
+  if first != at { return }
+  let _ = through(&c, block, f.node, name, reach, false)
+}
+
+// What of [reach], which comes to [node], comes out behind it. Unless [is_quiet], where the last number of lanes is
+// lost is told, and nothing inside what was told.
+positional fn through(
+  c: &Writing.Writer,
+  node: u32,
+  of: u32,
+  name: [u8],
+  reach: u32,
+  is_quiet: bool,
+) -> u32 depth most_walked bound greatest(u32) {
+  let kind = c.s.kind(node)
+  if kind == .Block {
+    var here = reach
+    var quiet = is_quiet
+    var one = c.s.first(node)
+    while one != nowhere bound nowhere {
+      if not quiet and here & ~as_written == 0 {
+        unreached(&c, of, one, here)
+        quiet = true
+      }
+      here = through(&c, one, of, name, here, quiet)
+      one = c.s.after(node, one)
+    }
+    return here
+  }
+  if kind == .If or kind == .Conditional {
+    let test = c.s.first(node)
+    let _ = through(&c, test, of, name, reach, is_quiet)
+    var out: u32 = 0
+    for k: u32 in 0..2 {
+      let way = c.s.part(node, k + 1)
+      let into = going(&c, test, name, reach, k == 0)
+      if way == nowhere {
+        out = out | into
+        continue
+      }
+      var quiet = is_quiet
+      if not quiet and into & ~as_written == 0 {
+        // Of a block the first statement is named, and of an empty one the condition.
+        let is_block = c.s.kind(way) == .Block
+        let named = if not is_block then way else if c.s.first(way) != nowhere then c.s.first(way) else test
+        unreached(&c, of, named, into)
+        quiet = true
+      }
+      out = out | through(&c, way, of, name, into, quiet)
+    }
+    return out
+  }
+  if kind == .Match {
+    let test = c.s.first(node)
+    let _ = through(&c, test, of, name, reach, is_quiet)
+    var out: u32 = 0
+    var arm = c.s.after(node, test)
+    if arm == nowhere { return reach }
+    while arm != nowhere bound nowhere {
+      out = out | through(&c, c.s.part(arm, sat(c.s.count(arm) - 1)), of, name, reach, is_quiet)
+      arm = c.s.after(node, arm)
+    }
+    return out
+  }
+  var one = c.s.first(node)
+  while one != nowhere bound nowhere {
+    let _ = through(&c, one, of, name, reach, is_quiet)
+    one = c.s.after(node, one)
+  }
+  return if kind == .Return or kind == .Break or kind == .Continue then 0 else reach
+}
+
+// What of [reach] takes the way of an `if` on [test] that is taken where the condition is [holds].
+positional fn going(c: &Writing.Writer, test: u32, name: [u8], reach: u32, holds: bool) -> u32 {
+  var into = reach & as_written
+  for n: u32 in 1..=Families.most {
+    let bit = 1u32 << n
+    if reach & bit != 0 and (answer(&c, test, name, n) else holds) == holds { into = into | bit }
+  }
+  return into
+}
+
+// Tells that [node] of the function [of] is reached by [reach], which has no number of lanes.
+positional fn unreached(c: &Writing.Writer, of: u32, node: u32, reach: u32) {
+  if reach == 0 {
+    Exits.unreached(&c, node)
+    return
+  }
+  var part = c.s.first(of)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .Where and Families.is_range(&c.s, part) and Families.is_lanes(&c.s, of, part) {
+      let from = c.s.tree.span(c.s.first(part)).start
+      let until = c.s.tree.span(c.s.part(part, 1)).end
+      Exits.unreached_by_lanes(&c, node, c.s.tree.tokens.source[from..until] else "")
+      return
+    }
+    part = c.s.after(of, part)
+  }
 }
 
 /// Begins the way of an `if let y = x`, in which [x] is read and the names lie.

@@ -1,0 +1,47 @@
+// `sat` around a quotient of whole numbers stops at the greatest number where the least one of a type with a sign is
+// divided by -1, and is the quotient everywhere else. A divisor of 0 is for the `else`.
+// puckc check --passes
+module SatOfQuotients
+
+fn bytes(a: i8, b: i8) -> i8 { return sat(a / b) else 9 }
+fn shorts(a: i16, b: i16) -> i16 { return sat(a / b) else 9 }
+fn ints(a: i32, b: i32) -> i32 { return sat(a / b) else 9 }
+fn longs(a: i64, b: i64) -> i64 { return sat((a / b)) else 9 }
+
+fn stepped(a: i8, b: i8) -> i8 {
+  var x = a
+  sat(x /= b) else { return 9 }
+  return x
+}
+
+fn by_minus_one(a: i32) -> i32 { return sat(a / -1) }
+
+fn lanes(a: i32x4, b: i32x4 in ..=-1) -> i32x4 { return sat(a / b) }
+fn lanes_below(a: i16x4) -> i16x4 { return sat(a / -1) }
+
+example {
+  bytes(a = -128, b = -1) == 127
+  bytes(a = -128, b = 1) == -128
+  bytes(a = 127, b = -1) == -127
+  bytes(a = -128, b = 0) == 9
+  stepped(a = -128, b = -1) == 127
+  stepped(a = -128, b = 1) == -128
+  stepped(a = 127, b = -1) == -127
+  stepped(a = -128, b = 0) == 9
+  shorts(a = -32768, b = -1) == 32767
+  shorts(a = -32768, b = 1) == -32768
+  shorts(a = 32767, b = -1) == -32767
+  shorts(a = -32768, b = 0) == 9
+  ints(a = -2147483648, b = -1) == 2147483647
+  ints(a = -2147483648, b = 1) == -2147483648
+  ints(a = 2147483647, b = -1) == -2147483647
+  ints(a = -2147483648, b = 0) == 9
+  longs(a = -9223372036854775808, b = -1) == 9223372036854775807
+  longs(a = -9223372036854775808, b = 1) == -9223372036854775808
+  longs(a = 9223372036854775807, b = -1) == -9223372036854775807
+  longs(a = -9223372036854775808, b = 0) == 9
+  by_minus_one(a = -2147483648) == 2147483647
+  by_minus_one(a = 7) == -7
+  lanes(a = (-2147483648, 2147483647, -7, 9), b = (-1, -1, -2, -3)) == (2147483647, -2147483647, 3, -3)
+  lanes_below(a = (-32768, 32767, 5, 0)) == (32767, -32767, -5, 0)
+}

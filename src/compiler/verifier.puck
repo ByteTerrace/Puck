@@ -1678,7 +1678,7 @@ positional fn check_switch(c: &Check) {
   var at = step.region
   while at != step.other and at != 0 and count <= Pir.most_ways bound Pir.most_ways {
     at = c.region_of(at).beside
-    sat(count += 1)
+    count += 1
   }
   c.x = count
   c.y = Pir.most_ways

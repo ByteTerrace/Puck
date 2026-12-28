@@ -2,22 +2,22 @@
 module Uncovered
 struct Dog { barks: u32 = 0 age: u8 = 3 }
 state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
-// says A002 placeholder
+// says A002 no edit
 migrate { level = 3 }
 module OneWay
 struct Dog { barks: u32 = 0 age: u8 = 3 }
 state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
-// says A002 placeholder
+// says A002 no edit
 migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 if old.n > 3 { wide = 3 } }
 module Few
 struct Dog { barks: u32 = 0 age: u8 = 3 }
 state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
-// says A002 placeholder
+// says A002 no edit
 migrate { wide = 3 best = 0 }
 module Gone
 struct Dog { barks: u32 = 0 age: u8 = 3 }
 state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
-// says N001 placeholder
+// says N010 placeholder
 migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 wide = u32(old.depth) }
 module Kinds
 struct Dog { barks: u32 = 0 age: u8 = 3 }
@@ -91,7 +91,7 @@ migrate {
   n = 0
   wide = 1
   let first = pack.count
-  // says A002 placeholder
+  // says A002 no edit
   for i in 0..3 { level = old.level }
 }
 world Bay {

@@ -2,8 +2,8 @@
 ///
 /// A function has the same code as long as its own steps and what those name mean the same. Its key is taken after the
 /// passes put other functions into it, so these stand in its steps ([CachedSteps]). Of a function that it calls the key
-/// says what a caller may ask, and [Coding] gets a module that has no more of any other function ([Keys.seen]). So
-/// code cannot follow from something that the key leaves out.
+/// says what a caller may ask, and [Coding] gets a module that has no more of any other function ([Keys.seen]). So code
+/// cannot follow from something that the key leaves out.
 ///
 /// The key does not say what private functions and tables are called. Code that names one says which of the names of
 /// its function it is, counted as they come there.

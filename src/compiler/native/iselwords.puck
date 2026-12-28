@@ -54,7 +54,7 @@ positional fn low_end(kind: Kinds.Kind) -> u64 {
 
 positional fn high_end(kind: Kinds.Kind) -> u64 {
   let bits = 8 * min(kind.bytes(), 8)
-  let all = greatest(u64) >> (sat(64 - bits) & 63)
+  let all = greatest(u64) >> ((64 - bits) & 63)
   return if kind.is_signed() then all >> 1 else all
 }
 
@@ -164,8 +164,8 @@ positional fn by_powers(
 ) -> Lir.Arg {
   if up >= down {
     let by = (up - down) & 63
-    let low = sat(range.low * (1i128 << by))
-    let high = sat(range.high * (1i128 << by))
+    let low = (range.low * (1i128 << by))
+    let high = (range.high * (1i128 << by))
     if IselRanges.fits(low, high, kind) { return s.shifted(0, 8, x, Lir.number(by)) }
     return fixed_ends(&s, scaled(&s, x, by), kind)
   }
@@ -477,7 +477,7 @@ positional fn quotient(
   }
   if kind.is_integer() and b.what == .number {
     // The constant with its sign, whatever stands above the bytes of its kind.
-    let up: u32 = sat(64 - 8 * min(kind.bytes(), 8))
+    let up: u32 = (64 - 8 * min(kind.bytes(), 8))
     let raised_: i64 = wrap(b.number << (up & 63))
     let is_below = kind.is_signed() and raised_ < 0
     let d: u64 = if is_below then wrap(u64(raised_ >> (up & 63))) else b.number & high_end(kind)
@@ -594,7 +594,7 @@ export positional fn unary(
     let bits = kind.fraction()
     let x = s.whole(a, if kind == .fixed32 then .i32 else .i64)
     let low = s.shifted(0, 8, x, Lir.number(bits))
-    let high = s.shifted(1, 8, x, Lir.number(sat(64 - bits)))
+    let high = s.shifted(1, 8, x, Lir.number((64 - bits)))
     // It is not below 0 (`spec/pir.md`), and its root lies nearer to 0 than an end of its type.
     return nearest_root(&s, low, high, u128(IselRanges.far(range)) << bits)
   }
@@ -622,7 +622,7 @@ positional fn rounded_near(s: &Leaves.Work, a: Lir.Arg, bits: u32) -> Lir.Arg {
   if bits & 63 == 0 { return a }
   let by = Lir.number(bits & 63)
   let odd = s.alu(4, 8, s.shifted(2, 8, a, by), Lir.number(1))
-  let half = (1u64 << (sat(bits - 1) & 63)) - 1
+  let half = (1u64 << ((bits - 1) & 63)) - 1
   return s.shifted(2, 8, s.alu(0, 8, s.alu(0, 8, a, odd), Lir.number(half)), by)
 }
 

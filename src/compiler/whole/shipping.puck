@@ -70,7 +70,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
       asked.reveals = true
       continue
     }
-    at = sat(at + 1)
+    at = (at + 1)
     if word == CommandLine.opt_platform.word {
       asked.platform = next
     } else if word == CommandLine.opt_root.word {

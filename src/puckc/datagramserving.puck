@@ -282,7 +282,7 @@ positional fn carry(c: &HttpConnections.Connection, datagrams: u64) {
     if come & 1 == 0 { continue }
     let got = Os.receive(s = c.socket, to = &room[count..])
     if got == 0 or (got < 0 and not Os.unfinished()) { return }
-    if got > 0 { count = min(sat(count + u64(got)), most) }
+    if got > 0 { count = min((count + u64(got)), most) }
     var at: u64 = 0
     while true bound most {
       let rest = room[at..count] else { break }

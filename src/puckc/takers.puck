@@ -91,7 +91,7 @@ positional fn read_of(shown: [Blueprints.Copy], at: u64, bytes: u64) -> u64 {
   for one in shown {
     let from = max(u64(one.from), at)
     let to = min(u64(one.from) + one.bytes, sat(at + bytes))
-    sat(all += sat(to - from))
+    all += sat(to - from)
   }
   return all
 }
@@ -106,7 +106,7 @@ positional fn again_of(m: &Shell.Shell, shown: [Blueprints.Copy]) -> u64 {
   var end: u64 = 0
   for one in sorted {
     let to = u64(one.from) + one.bytes
-    sat(again += sat(min(end, to) - one.from))
+    again += sat(min(end, to) - one.from)
     end = max(end, to)
   }
   return again

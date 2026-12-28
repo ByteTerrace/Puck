@@ -77,15 +77,15 @@ export positional fn holding_of(c: &Writing.Writer, type: u32) -> Holding? {
   if is.home != c.s.m.name { return none }
   let called = c.s.text(is.name)
   var dot = length(called)
-  while dot > 0 and called[sat(dot - 1)] != '.' bound nowhere { dot -= 1 }
-  let holder = if dot == 0 then c.s.m.state else declared(&c, c.s.run(called[0..sat(dot - 1)]))
+  while dot > 0 and called[(dot - 1)] != '.' bound nowhere { dot -= 1 }
+  let holder = if dot == 0 then c.s.m.state else declared(&c, c.s.run(called[0..(dot - 1)]))
   let key = c.s.run(called[dot..])
   let own = first_position(for one in c.s.parts(holder) where one.name == key) else { return none }
   return Holding(type = holder, nth = own)
 }
 
-/// The place of the word [nth] of those that belong to the population at [at], or [Core.nowhere] if it has none
-/// here: those of another module are the business of that one.
+/// The place of the word [nth] of those that belong to the population at [at], or [Core.nowhere] if it has none here:
+/// those of another module are the business of that one.
 export positional fn word(c: &Writing.Writer, at: Writing.Found, nth: u32) -> u32 {
   if rows_of(&c, at.type) == 0 { return nowhere }
   let held = holding_of(&c, at.type) else { return nowhere }
@@ -123,7 +123,10 @@ export positional fn row_at(c: &Writing.Writer, slot: u32) -> u32 {
 export positional fn bit(c: &Writing.Writer, slot: u32) -> u32 {
   let d = &c.draft
   let word = c.s.plain(.u64)
-  let low = d.pure(Core.Step(op = .bits_and, type = c.s.plain(.u32)), stack([slot, d.number(c.s.plain(.u32), slots - 1)]))
+  let low = d.pure(
+    Core.Step(op = .bits_and, type = c.s.plain(.u32)),
+    stack([slot, d.number(c.s.plain(.u32), slots - 1)]),
+  )
   return d.pure(Core.Step(op = .shift_left, type = word), stack([d.number(word, 1), low]))
 }
 
@@ -286,8 +289,8 @@ positional fn home(c: &Writing.Writer, value: u32) -> Slot {
   return Slot(at = Writing.Found(), there = Writing.Found())
 }
 
-/// The place of the tick of the row that the member at the place [value] has, or [Core.nowhere] if that leads into
-/// no member that is known: a reference that the function was given does not.
+/// The place of the tick of the row that the member at the place [value] has, or [Core.nowhere] if that leads into no
+/// member that is known: a reference that the function was given does not.
 export positional fn row_to(c: &Writing.Writer, value: u32) -> u32 {
   if not c.has_rows { return nowhere }
   let one = home(&c, value)

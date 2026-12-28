@@ -149,7 +149,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.stamp = 0
   w.ids = 0
   w.still = 0
-  w.size = sat(u32(length(body.steps)))
+  w.size = u32(length(body.steps))
   w.taken = 0
   w.took = false
   w.hands = false
@@ -504,7 +504,7 @@ positional fn drops(w: &Walker, way: Scouting.Write) {
     let one = w.held.get(k) else { break }
     if reaches(&w, way, one.base, one.at, Scouting.bytes_of(one.type)) { continue }
     if kept != k { let _ = w.held.set(index = kept, item = one) }
-    kept = sat(kept + 1)
+    kept = (kept + 1)
   }
   w.held.truncate(kept)
 }
@@ -1081,13 +1081,13 @@ positional fn common(w: &Walker, yes: [Held]) {
   var at: u64 = 0
   for k in 0..w.held.count {
     var one = w.held.get(k) else { break }
-    while (yes[at] else one).id < one.id bound most_held { at = sat(at + 1) }
+    while (yes[at] else one).id < one.id bound most_held { at = (at + 1) }
     let other = yes[at] else { break }
     if other.id != one.id { continue }
     // One of the sides may have read it.
     one.item = nowhere
     let _ = w.held.set(index = kept, item = one)
-    kept = sat(kept + 1)
+    kept = (kept + 1)
   }
   w.held.truncate(kept)
 }
@@ -1100,7 +1100,7 @@ positional fn hides(w: &Walker) {
     if not w.p.is_seen(one.base) or not w.p.is_seen(one.value) { continue }
     one.item = nowhere
     let _ = w.held.set(index = kept, item = one)
-    kept = sat(kept + 1)
+    kept = (kept + 1)
   }
   w.held.truncate(kept)
 }
@@ -1116,7 +1116,7 @@ positional fn work_since(w: &Walker, start: u32) -> u32 {
         or one.op == .whole_root
         or one.type.kind.bytes() > 8
         or one.type.lanes > 4
-    all = sat(all + (if is_slow then 8 else 1))
+    all = (all + (if is_slow then 8 else 1))
   }
   return all
 }
@@ -1494,12 +1494,12 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       result,
       leaves(&w, params.get(nth + skip) else 0, reads.get(nth) else 0, next.get(nth) else 0, gives_[nth] else 0),
     )
-    nth = sat(nth + 1)
+    nth = (nth + 1)
   }
   for cell in cells.used() {
     let n = leaves(&w, params.get(nth + skip) else 0, reads.get(nth) else 0, next.get(nth) else 0, gives_[nth] else 0)
     set_cell(&w, cell, n)
-    nth = sat(nth + 1)
+    nth = (nth + 1)
   }
   // Behind the loop a place that it handed on holds what the last turn left there, and is a place like any other.
   var own_cells = nowhere
@@ -1518,7 +1518,7 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       let one = w.was.get(k) else { break }
       if one.cell >= own_cells and one.cell < past { continue }
       if left != k { let _ = w.was.set(index = left, item = one) }
-      left = sat(left + 1)
+      left = (left + 1)
     }
     w.was.truncate(left)
   }
@@ -1858,7 +1858,7 @@ positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   if one.calls <= 1 { return true }
   let is_leaf = not one.has_loops and not one.has_calls
   if is_leaf and one.size <= w.order.leaf and w.loops.count > 0 { return true }
-  let added = u64(one.size) * u64(sat(one.calls - 1))
+  let added = u64(one.size) * u64((one.calls - 1))
   return added <= (if is_leaf then w.order.copies else w.order.copies / 8)
 }
 

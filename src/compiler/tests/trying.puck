@@ -243,7 +243,7 @@ export positional fn plan(
 // How many of the registers of the inputs [i] are addresses.
 positional fn points_of(i: &Domains.Inputs) -> u32 {
   var all: u32 = 0
-  for leaf in i.leaves.used() { if leaf.points { all = sat(all + 1) } }
+  for leaf in i.leaves.used() { if leaf.points { all = (all + 1) } }
   return all
 }
 
@@ -366,7 +366,7 @@ positional fn draw_again(
     if room.short { break }
     if not make_at(&i, &room, drawing, u64(place), &now) { continue }
     if made == input { return true }
-    made = sat(made + 1)
+    made = (made + 1)
   }
   return false
 }
@@ -441,7 +441,7 @@ positional fn put_property(
   let why = listed(&drawn, &p, &v, one, &i)
   if drawn.short { return refuse(&p, &room, ["out of memory generating test inputs"]) }
   if why != "" { return refuse(&p, &room, ["cannot test `", sort, "` for `", about, "`: ", why]) }
-  if callee.takes != sat(i.leaves.count + 1) {
+  if callee.takes != (i.leaves.count + 1) {
     return refuse(&p, &room, ["puckc bug in `", sort, "` of `", about, "` inputs. Report with a minimal program"])
   }
   let is_identity = one.test.sort == .identity
@@ -467,7 +467,7 @@ positional fn put_property(
     if not is_made { continue }
     Framing.write(&i, &input, frame)
     entries = sat(entries + put_frame(&v, frame, words))
-    made = sat(made + 1)
+    made = (made + 1)
   }
   if made == 0 {
     // Nothing to try is not the same as holding.
@@ -579,7 +579,7 @@ positional fn put_one(
     if leaf.points {
       let slot: [u8] = room.decimal(Reaching.slot_at(i.bytes, nth))
       say(&room, &text, ["  %a.", n, " = load ptr, %frame + ", slot, "\n"])
-      nth = sat(nth + 1)
+      nth = (nth + 1)
     } else if leaf.type.kind == .bool {
       say(&room, &text, ["  %byte.", n, " = load u8, %frame + ", at, "\n"])
       say(&room, &text, ["  %nil.", n, " = const u8 0\n"])
@@ -604,7 +604,7 @@ positional fn put_slots(room: &Supplies.Supply, text: &Lists.List(u8), i: &Domai
     let n: [u8] = room.decimal(k)
     say(&room, &text, ["    %view.", n, " = offset %frame + ", room.decimal(leaf.at), "\n"])
     say(&room, &text, ["    store %view.", n, ", %frame + ", room.decimal(Reaching.slot_at(i.bytes, nth)), "\n"])
-    nth = sat(nth + 1)
+    nth = (nth + 1)
   }
 }
 
@@ -655,7 +655,7 @@ positional fn put_frame(v: &Versions.Versions, frame: [u8], words: u32) -> u64 {
   var count: u32 = 0
   for w in 0..words {
     let at: u32 = sat(Domains.data_at + sat(w * 8))
-    if Views.read_number(frame, at, 8, 0u64) != 0 { count = sat(count + 1) }
+    if Views.read_number(frame, at, 8, 0u64) != 0 { count = (count + 1) }
   }
   if words == 0 { return 0 }
   put_word(&v, max(count, 1))

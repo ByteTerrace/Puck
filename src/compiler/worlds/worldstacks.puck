@@ -55,7 +55,7 @@ positional fn bytes_of(m: &Pir.Module, f: Pir.Function, room: &Supplies.Supply) 
     let step = steps[k] else { break }
     for v in (step.operands.view(operands) else []) {
       let one = values[v] else { continue }
-      if one.step == nowhere or k != sat(u64(one.step) + 1) or (begins[k] else true) { far[v] = true else { continue } }
+      if one.step == nowhere or k != (u64(one.step) + 1) or (begins[k] else true) { far[v] = true else { continue } }
     }
   }
   for k in 0..length(values) {
@@ -65,7 +65,7 @@ positional fn bytes_of(m: &Pir.Module, f: Pir.Function, room: &Supplies.Supply) 
       let op = (steps[one.step] else Pir.Step()).op
       if op == .constant or op == .raw or op == .vector or op == .extract { continue }
     }
-    sat(all += max(one.type.kind.bytes() * u64(max(one.type.lanes, 1)), word))
+    all += max(one.type.kind.bytes() * u64(max(one.type.lanes, 1)), word)
   }
   for step in steps {
     if step.op == .stack { sat(all += u64(clamp(step.number, 0, 1 << 40)) + 15) }

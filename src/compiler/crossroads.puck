@@ -194,7 +194,7 @@ positional fn subject_of(c: &Edited.Code, w: &Work, at: u32) -> u32 {
   var is_one = true
   var parts: u32 = 0
   while open.count != 0 and is_one bound nowhere {
-    parts = sat(parts + 1)
+    parts = (parts + 1)
     let own = c.stand(open.pop() else nowhere)
     let made = c.maker(own)
     let step = c.step(made)
@@ -349,9 +349,9 @@ positional fn below(s: &Search, starts: [u64], number: i256, more: i256 in 0..=1
   let own: i256 in -edge..=edge = clamp(number)
   let past = own + more - i256(near(s.domain.low.near()))
   if past <= 0 { return 0 }
-  let wanted = u64(past) else { return sat(u32(length(starts))) }
+  let wanted = u64(past) else { return u32(length(starts)) }
   var low: u32 = 0
-  var high: u32 = sat(u32(length(starts)))
+  var high: u32 = u32(length(starts))
   while low < high bound 33 {
     let middle = low + (high - low) / 2
     if starts[middle] < wanted { low = middle + 1 } else { high = middle }
@@ -401,9 +401,9 @@ positional fn put_piece(c: &Edited.Code, pieces: &Lists.List(u32x2), within: Spa
 // answer. Each branch is gone through once: one side takes its stretches down to its arms, and what is free then is the
 // other side's. So a chain of n questions takes n steps, and not as many for each number.
 positional fn owners(c: &Edited.Code, w: &Work, s: &Search, starts: [u64]) -> [u32] {
-  let count = sat(u32(length(starts)))
+  let count = u32(length(starts))
   let owner: &[u32] = c.room.zeros(count)
-  let next: &[u32] = c.room.zeros(sat(count + 1))
+  let next: &[u32] = c.room.zeros((count + 1))
   for k in 0..length(next) { next[k] = wrap(u32(k)) }
   let pieces = stack(Lists.List(u32x2))
   let tasks = stack(Lists.List(Task))
@@ -452,9 +452,9 @@ positional fn owners(c: &Edited.Code, w: &Work, s: &Search, starts: [u64]) -> [u
         while at < piece.y bound nowhere {
           sat(w.gone += 1)
           let is_so = holds(&c, condition, number_at(&s, starts[at] else 0)) else { return [] }
-          let last = pieces.get(sat(i64(pieces.count) - 1)) else u32x2(0)
+          let last = pieces.get((i64(pieces.count) - 1)) else u32x2(0)
           if is_so and pieces.count > from and last.y == at {
-            let _ = pieces.set(index = sat(pieces.count - 1), item = (last.x, at + 1))
+            let _ = pieces.set(index = (pieces.count - 1), item = (last.x, at + 1))
           } else if is_so {
             c.room.push(&pieces, (at, at + 1))
           }
@@ -472,7 +472,7 @@ positional fn owners(c: &Edited.Code, w: &Work, s: &Search, starts: [u64]) -> [u
 
 // Adds a stretch to [to], or makes the last one longer if that leads to the same arm.
 positional fn put_stretch(c: &Edited.Code, to: &Lists.List(Stretch), one: Stretch) {
-  let last = to.get(sat(i64(to.count) - 1)) else Stretch()
+  let last = to.get((i64(to.count) - 1)) else Stretch()
   if to.count != 0 and last.arm == one.arm {
     let _ = to.set(index = to.count - 1, item = Stretch(low = last.low, high = one.high, arm = one.arm))
   } else {
@@ -662,7 +662,7 @@ positional fn is_asked(c: &Edited.Code, w: &Work, value: u32, alone: bool) -> bo
 // Lists who reads what, when somebody asks for the first time: counted first, and put in its place then.
 positional fn list_readers(c: &Edited.Code, w: &Work) {
   let order = c.order(0)
-  w.reads_at = c.room.zeros(sat(c.values.count + 2))
+  w.reads_at = c.room.zeros((c.values.count + 2))
   for at in order {
     for v in c.reads(at) {
       let own = u64(c.stand(v)) + 2
@@ -697,7 +697,7 @@ positional fn readers_of(c: &Edited.Code, w: &Work, value: u32) -> [u32] {
 // The numbers that a table for the stretches would have, or none.
 positional fn window(c: &Edited.Code, w: &Work) -> Window {
   let all = w.main.stretches.used()
-  let count = sat(u32(length(all)))
+  let count = u32(length(all))
   if count < 2 { return Window() }
   let first = all[0]
   let last = all[count - 1]
@@ -1018,16 +1018,16 @@ positional fn written(c: &Edited.Code, w: &Work, to: Window) -> bool {
   let root = s.root
   let gives = c.gives(root)
   let arms = s.arms.used()
-  let last = (s.stretches.get(sat(i64(s.stretches.count) - 1)) else Stretch()).arm
+  let last = (s.stretches.get((i64(s.stretches.count) - 1)) else Stretch()).arm
   // By arm its place among the regions, from 1, or 0 where no number leads to it.
   let nth_of: &[u32] = c.room.zeros(length(arms))
   var count: u32 = 0
   for one in s.stretches.used() {
     if one.arm == last or (nth_of[one.arm] else 1) != 0 { continue }
-    count = sat(count + 1)
+    count = (count + 1)
     set(&nth_of, one.arm, count)
   }
-  let regions_count: u32 = sat(count + 1)
+  let regions_count: u32 = (count + 1)
   set(&nth_of, last, regions_count)
   if regions_count < 2 or c.room.short { return false }
   let numbers = c.numbers.count

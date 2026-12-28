@@ -152,8 +152,8 @@ export struct Work {
   answers: Lists.List(u32)     // Those of the key that is under way.
   again: bool                  // Whether [together] makes a function again, for which the answers are those of then.
   order: Order                 /// What somebody asked for, or nothing.
-  /// By the symbols of the functions those that go into them beside what the limits say, and of those the
-  /// place in [Edited.Code.aside], from 1, of what others get of them, if [CachedSteps] has it nowhere.
+  /// By the symbols of the functions those that go into them beside what the limits say, and of those the place in
+  /// [Edited.Code.aside], from 1, of what others get of them, if [CachedSteps] has it nowhere.
   invited: &[[u32]]
   guests: &[u32]
   turn: Lists.List(u32)        /// The functions, each behind those that it calls, once [gather] is done.

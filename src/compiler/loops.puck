@@ -79,8 +79,7 @@ positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
 ///     %r = if %any { yield true } else { ..; yield %t }
 ///
 /// So a truth value that a turn sets and none takes back is looked for, in a loop that then does nothing but count and
-/// hands nothing else on. Turns that leave may stand beside each other in lanes. Returns whether there was
-/// one.
+/// hands nothing else on. Turns that leave may stand beside each other in lanes. Returns whether there was one.
 export positional fn leave(c: &Edited.Code) -> bool {
   let order = c.order(0)
   if not any(for at in order { c.step(at).op == .loop and any(for p in c.carried(at) { c.type(p).kind == .bool }) }) {

@@ -23,8 +23,8 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
-/// The store is one for all threads: whoever finds or puts in it while others read modules takes a turn. Without a
-/// gate nobody else is there.
+/// The store is one for all threads: whoever finds or puts in it while others read modules takes a turn. Without a gate
+/// nobody else is there.
 export struct Turn { crew: Crews.Crew = Crews.Crew() gate: &[Crews.Gate] = [] }
 
 export positional fn take(t: Turn) { if let gate = &t.gate[0] { Crews.hold(t.crew, &gate) } }
@@ -186,7 +186,7 @@ export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, of: [u
     if step.op != .loop { continue }
     let turns: u64 = Views.read_number(had, from, 8, 0u64)
     if let own = &c.s.m.core.steps.used()[nth] { own.other = wrap(u32(turns & 0xFFFFFFFF)) }
-    from = sat(from + 8)
+    from = (from + 8)
   }
   while u64(from) + 8 <= length(had) bound nowhere {
     let one: u64 = Views.read_number(had, from, 8, 0u64)
@@ -197,7 +197,7 @@ export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, of: [u
     if tag & 0x200 != 0 { cuts = cuts | .spent }
     if tag & 0x400 != 0 { cuts = cuts | .choices }
     c.s.kept.push(&c.loose, Writing.Loose(function = at, step = wrap(u32(one & 0xFFFFFFFF)), cuts = cuts))
-    from = sat(from + 8)
+    from = (from + 8)
   }
   return true
 }

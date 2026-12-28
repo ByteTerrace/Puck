@@ -92,8 +92,10 @@ positional fn is_unchanged(body: &Core.Body, a: u32, b: u32) -> bool {
     let step = body.step(k)
     let end = body.behind(k)
     if step.op == .loop and k < b and end > b { until = max(until, end) }
-    if Core.may_write(step.op) and not (step.op == .store and is_apart(&body, body.read(step, 0), place)) { return false }
-    k = sat(k + 1)
+    if Core.may_write(step.op) and not (step.op == .store and is_apart(&body, body.read(step, 0), place)) {
+      return false
+    }
+    k = (k + 1)
   }
   return true
 }
@@ -127,8 +129,8 @@ positional fn of_member(body: &Core.Body, one: Core.Step, other: u32) -> bool {
   return false
 }
 
-/// Whether the two values are one by the way they are made. A place that is read twice
-/// gives the same as long as nothing between the two can have changed it.
+/// Whether the two values are one by the way they are made. A place that is read twice gives the same as long as
+/// nothing between the two can have changed it.
 export positional fn is_same(body: &Core.Body, a: u32, b: u32) -> bool depth 12 bound greatest(u32) {
   if a == b { return true }
   let one = body.value(a)
@@ -170,7 +172,9 @@ positional fn is_least(
   if own.low >= its.high { return true }
   if left == 0 { return false }
   for one in of.known {
-    if one.less != base and is_same(&body, one.more, v) and is_least(&types, &of, one.less, base, left - 1) { return true }
+    if one.less != base and is_same(&body, one.more, v) and is_least(&types, &of, one.less, base, left - 1) {
+      return true
+    }
     if one.less == base and is_same(&body, one.more, v) { return true }
   }
   let step = body.maker(v)
@@ -183,12 +187,18 @@ positional fn is_least(
           or (is_from(&types, &of, first, 0, left) and is_least(&types, &of, second, base, left - 1))
     }
     multiply {
-      (is_from(&types, &of, second, 1, left) and is_from(&types, &of, first, 0, left) and is_least(&types, &of, first, base, left - 1))
-          or (is_from(&types, &of, first, 1, left) and is_from(&types, &of, second, 0, left) and is_least(&types, &of, second, base, left - 1))
+      (is_from(&types, &of, second, 1, left)
+          and is_from(&types, &of, first, 0, left)
+          and is_least(&types, &of, first, base, left - 1))
+          or (is_from(&types, &of, first, 1, left)
+              and is_from(&types, &of, second, 0, left)
+              and is_least(&types, &of, second, base, left - 1))
     }
     greatest { any(for k in 0..step.operands.count { is_least(&types, &of, body.read(step, k), base, left - 1) }) }
     least { all(for k in 0..step.operands.count { is_least(&types, &of, body.read(step, k), base, left - 1) }) }
-    select { is_least(&types, &of, second, base, left - 1) and is_least(&types, &of, body.read(step, 2), base, left - 1) }
+    select {
+      is_least(&types, &of, second, base, left - 1) and is_least(&types, &of, body.read(step, 2), base, left - 1)
+    }
     // The low bits of a number are that only where they hold all that it can be.
     wrap { first != v and unconverted(&types, &of, v) != v and is_least(&types, &of, first, base, left - 1) }
     // What is too large becomes the largest, which [base] must not be above.

@@ -709,7 +709,7 @@ export positional fn sort_paths(m: &Shell, paths: &[Path]) {
 
 /// [path] from the root on, without `.` and `..`, with `/` between its parts.
 export positional fn whole(m: &Shell, path: [u8]) -> [u8] {
-  let to: &[u8] = m.room.zeros(sat(sat(length(m.here) + length(path)) + 2))
+  let to: &[u8] = m.room.zeros(((length(m.here) + length(path)) + 2))
   return Paths.whole(path = path, here = m.here, to = &to) else ""
 }
 
