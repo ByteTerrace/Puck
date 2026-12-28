@@ -22,9 +22,10 @@
 /// | `.` | any character but the end of a line, `\n`; also that one behind `(?s)` |
 /// | `_` | any letter at all |
 /// | `[abc]` `[a-z]` `[^a]` `[a-z-[aeiou]]` | a character of a class, not of it, or of one class without another |
-/// | `\d` `\D` | a decimal digit of all of Unicode 15.0, or a character that is none |
+/// | `\d` `\D` | a decimal digit, `\p{Nd}`, or a character that is none |
 /// | `\s` `\S` | a character with the property `White_Space`, or one without |
-/// | `\w` `\W` | a letter or digit of ASCII or `_`, or none; only with [PatternSyntax.Allows.ascii_words] |
+/// | `\w` `\W` | a character of a word: a letter, a mark, a digit or a joiner of words, or none |
+/// | `\p{Greek}` `\P{L}` | a character of a general category, a property, a script or a block, or not of it |
 /// | `\n` `\r` `\t` `\f` `\v` `\a` `\e` `\xHH` `\uHHHH` | the character of that code |
 /// | `ab` | `a` and then `b` |
 /// | `a\|b` | `a` or `b` |
@@ -33,15 +34,19 @@
 /// | `(a)` `(?:a)` `(?<name>a)` | a group; there are no captures |
 /// | `a*` `a+` `a?` | `a` any number of times, once or more, at most once |
 /// | `a{3}` `a{2,}` `a{2,5}` | `a` so many times; a `{` that begins none of these is the letter |
-/// | `(?i)` `(?-i)` `(?i:a)` | case does not count, for a pattern whose letters are all ASCII |
+/// | `(?i)` `(?-i)` `(?i:a)` | case does not count, by simple case folding |
 /// | `^` `$` | the start and the end of a line |
 /// | `\A` `\z` `\Z` | the start and the end of the text, and the end of it but for a last `\n` |
-/// | `\b` `\B` | an edge of a word, or none; only with [PatternSyntax.Allows.ascii_words] |
+/// | `\b` `\B` | an edge of a word of `\w`, or none |
 /// | `(?=a)` `(?!a)` | `a` follows, or does not |
 /// | `(?<=a)` `(?<!a)` | `a` stands in front, or does not |
 ///
 /// Refused with a message, since RE# has them not or this library has not what they need: backreferences, lazy and
-/// possessive repetitions, atomic, conditional and balancing groups, `\G`, `\p{...}`, `(?x)` and `(?-m)`.
+/// possessive repetitions, atomic, conditional and balancing groups, `\G`, `(?x)` and `(?-m)`.
+///
+/// The classes and the case of letters are those of Unicode 18.0.0, by its standard for regular expressions (UTS #18):
+/// [PatternClasses] says what each is, and what is left out, as normalization and the segmentation of words. With
+/// [PatternSyntax.Allows.ascii] `\d`, `\s`, `\w`, `\b` and case are those of ASCII alone.
 ///
 /// Anchors and lookarounds that look at one letter, such as `^`, `$`, `\b`, `\z` or `(?!x)`, can stand anywhere outside
 /// of a complement and of a repeated part. One of more, such as `(?=ab)` or `\Z`, stands where nothing is matched on
@@ -1206,10 +1211,13 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
 const trial_room: u32 = 1 << 20
 
 // Whether all of [text] is in the language of [spelling], or is not, as [want] says.
-positional fn says(spelling: [u8], text: [u8], want: bool) -> bool {
+positional fn says(spelling: [u8], text: [u8], want: bool) -> bool { return says_as(.none, spelling, text, want) }
+
+// Does what [says] does for a pattern that allows [allows].
+positional fn says_as(allows: PatternSyntax.Allows, spelling: [u8], text: [u8], want: bool) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; trial_room]))
-  let p = stack(Pattern(allows = .ascii_words, state_limit = 256))
+  let p = stack(Pattern(allows = allows, state_limit = 256))
   if not p.read(spelling = spelling, from = &arena.source) { return false }
   let got = p.accepts(text) else { return false }
   return got == want
@@ -1219,7 +1227,7 @@ positional fn says(spelling: [u8], text: [u8], want: bool) -> bool {
 positional fn finds(spelling: [u8], text: [u8], want: [u64]) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; trial_room]))
-  let p = stack(Pattern(allows = .ascii_words, state_limit = 256))
+  let p = stack(Pattern(allows = .none, state_limit = 256))
   if not p.read(spelling = spelling, from = &arena.source) { return false }
   let words = stack([u64; 256])
   let s = stack(PatternTables.Search(text = text, room = words))
@@ -1249,7 +1257,7 @@ positional fn refused(spelling: [u8], fault: PatternSyntax.Fault, at: u32) -> bo
 positional fn refused_for(spelling: [u8], fault: PatternSyntax.Fault) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; trial_room]))
-  let p = stack(Pattern(allows = .ascii_words, state_limit = 64))
+  let p = stack(Pattern(allows = .none, state_limit = 64))
   return not p.read(spelling = spelling, from = &arena.source) and p.fault == fault
 }
 
@@ -1279,8 +1287,8 @@ example {
   says("\\s+", " \t\r\n", true)
   says("\\S", " ", false)
   says("\\w+", "a_9Z", true)
-  says("\\w", "é", false)
-  says("\\W", "é", true)
+  says("\\w", "é", true)
+  says("\\W", "é", false)
   says("\\x41\\u0042\\n", "AB\n", true)
   says("\\.\\*\\_\\&\\~\\(", ".*_&~(", true)
   says("(?:ab)*c", "ababc", true)
@@ -1318,7 +1326,7 @@ example {
   says("c...&...s", "cat", false)
 }
 
-// Case that does not count, for ASCII, with the Kelvin sign for a `k` as in .NET.
+// Case that does not count: the Kelvin sign folds to `k`.
 example {
   says("(?i)abc", "aBC", true)
   says("(?i)[a-c]", "B", true)
@@ -1329,6 +1337,39 @@ example {
   let kelvin: [u8] = [0xE2, 0x84, 0xAA]
   says("(?i)k", kelvin, true)
   says("k", kelvin, false)
+  says("(?i)é", "É", true)
+  says("(?i)σ+", "Σσς", true)
+  says("(?i)[^σ]", "Σ", false)
+  says("(?i)\\p{Lu}", "a", true)
+  says("(?i)\\P{Lu}", "a", false)
+}
+
+// The classes of Unicode by their names.
+example {
+  says("\\w+", "é_δ9", true)
+  says("\\p{L}+", "aδ中", true)
+  says("\\p{Letter}\\p{gc=Nd}", "a١", true)
+  says("\\p{Lu}", "a", false)
+  says("\\P{L}", "1", true)
+  says("\\p{Greek}+", "αβγ", true)
+  says("\\p{Script=Latin}", "α", false)
+  says("\\p{InBasicLatin}", "é", false)
+  says("[\\p{L}-[\\p{Lu}]]", "a", true)
+  says("[\\p{L}-[\\p{Lu}]]", "A", false)
+  says("[^\\p{L}\\d]", "-", true)
+}
+
+// With `ascii` the classes and the case of letters are those of ASCII, and `\p` stays that of Unicode.
+example {
+  says_as(.ascii, "\\d", "١", false)
+  says_as(.ascii, "\\w", "é", false)
+  says_as(.ascii, "\\W", "é", true)
+  says_as(.ascii, "\\s", "\u{A0}", false)
+  says_as(.ascii, "(?i)ab", "AB", true)
+  says_as(.ascii, "(?i)é", "É", false)
+  let kelvin: [u8] = [0xE2, 0x84, 0xAA]
+  says_as(.ascii, "(?i)k", kelvin, false)
+  says_as(.ascii, "\\p{L}", "é", true)
 }
 
 // A byte that is no UTF-8 is a letter that only `_` and a complement take.
@@ -1415,10 +1456,8 @@ example {
   refused("(?<a-b>x)", .group_kind, 0)
   refused("(?x)a", .option, 0)
   refused("~a", .complement, 0)
-  refused("\\w", .words, 0)
-  refused("a\\b", .words, 1)
-  refused("\\p{L}", .category, 0)
-  refused("(?i)é", .case_past_ascii, 4)
+  refused("\\p{Nothing}", .property_name, 0)
+  refused("\\pL", .property_name, 0)
   let bad: [u8] = [0x61, 0xFF]
   refused(bad, .utf8, 1)
 }
@@ -1839,7 +1878,7 @@ property(first_ops: [u8; 6], second_ops: [u8; 6], front: u32 in 0..7, middle: u3
     }
   }
   arena.reset(0)
-  let p = stack(Pattern(allows = .ascii_words, state_limit = 512))
+  let p = stack(Pattern(allows = .none, state_limit = 512))
   p.read(spelling = spelling, from = &arena.source)
   let is_whole_match = (wanted[0] >> n) & 1 != 0
   p.accepts(read) == is_whole_match
@@ -1903,7 +1942,7 @@ positional fn is_made_whole(seed: u64) -> bool {
   let spelling = whole.written() else { return false }
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; trial_room]))
-  let p = stack(Pattern(allows = .ascii_words, state_limit = 512))
+  let p = stack(Pattern(allows = .none, state_limit = 512))
   if not p.read(spelling = spelling, from = &arena.source) { return false }
   return p.make_whole()
 }

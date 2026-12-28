@@ -26,9 +26,10 @@ export const mask_words: u32 = most_letters / bits(u64)
 /// each run of characters.
 export const most_sets: u32 = 256
 
-/// How many ranges the sets of one pattern have together at most. The class of the digits has 64, so this holds it
-/// together with many classes of a pattern's own.
-export const most_ranges: u32 = 4096
+/// How many ranges the sets of one pattern have together at most. `\w` has 817 ranges in Unicode 18.0.0, `\W` 818 and
+/// `\p{L}` 694, so this holds some twenty classes of that size. Each takes eight bytes of the source, whether it is used
+/// or not.
+export const most_ranges: u32 = 16384
 
 /// The characters from [low] to [high], both among them.
 export positional struct Range { low: u32 high: u32 }
@@ -44,12 +45,14 @@ export struct Draft {
 /// Puts the characters from [low] to [high] into [to].
 export fn add(to: &Draft, low: u32, high: u32) {
   let n = to.count
-  // The ranges from `from` up to `past` touch the new one or lie over it.
+  // The ranges from `from` up to `past` touch the new one or lie over it. The first of them is the first that does
+  // not end more than one before it.
   var from: u32 = 0
-  while from < n bound greatest(u32) {
-    let one = range_at(to.ranges, from) else { break }
-    if sat(one.high + 1) >= low { break }
-    sat(from += 1)
+  var upto = n
+  while from < upto bound bits(u32) {
+    let middle = from + (upto - from) / 2
+    let one = range_at(to.ranges, middle) else { break }
+    if sat(one.high + 1) < low { from = sat(middle + 1) } else { upto = middle }
   }
   var past = from
   var start = low
@@ -94,6 +97,24 @@ positional fn put_range(to: &[Range], at: u64, value: Range) -> bool {
   return true
 }
 
+/// Returns whether [draft] holds the character [c].
+export fn contains(draft: Draft, c: u32) -> bool {
+  var low: u32 = 0
+  var high = draft.count
+  while low < high bound bits(u32) {
+    let middle = low + (high - low) / 2
+    let one = draft.ranges[middle] else { return false }
+    if c < one.low {
+      high = middle
+    } else if c > one.high {
+      low = sat(middle + 1)
+    } else {
+      return true
+    }
+  }
+  return false
+}
+
 /// Empties [draft] for the next set.
 export fn clear(draft: &Draft) {
   draft.count = 0
@@ -122,23 +143,6 @@ export fn negate(draft: &Draft, spare: &[Range]) {
     let one = spare[i] else { return }
     add(to = &draft, low = one.low, high = one.high)
   }
-}
-
-// The Kelvin sign, which RE# and .NET take for a `k` where case does not count.
-const kelvin = 0x212A
-
-/// Puts the characters from [low] to [high] into [to], and the other case of each letter of ASCII among them. With `k`
-/// comes the Kelvin sign, as in .NET; no other letter of ASCII has a partner outside of ASCII there.
-export fn add_any_case(to: &Draft, low: u32, high: u32) {
-  add(to = &to, low = low, high = high)
-  let apart: u32 = 'a' - 'A'
-  let upper_low = max(low, u32('A'))
-  let upper_high = min(high, u32('Z'))
-  if upper_low <= upper_high { add(to = &to, low = sat(upper_low + apart), high = sat(upper_high + apart)) }
-  let lower_low = max(low, u32('a'))
-  let lower_high = min(high, u32('z'))
-  if lower_low <= lower_high { add(to = &to, low = sat(lower_low - apart), high = sat(lower_high - apart)) }
-  if (low <= 'k' and high >= 'k') or (low <= 'K' and high >= 'K') { add(to = &to, low = kelvin, high = kelvin) }
 }
 
 /// Returns how many characters [draft] holds.

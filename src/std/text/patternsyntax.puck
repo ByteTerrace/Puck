@@ -1,7 +1,8 @@
 /// The text of a pattern, read into a tree.
 ///
 /// The syntax is that of RE#, which is the usual one with `&`, `~(...)` and `_`: see the head of [Patterns] for all of
-/// it. The reader takes a pattern or says what is wrong with it and where. What of the syntax of RE# or of .NET is not
+/// it. The classes and the case of letters are those of Unicode, as [PatternClasses] says. The reader takes a pattern or
+/// says what is wrong with it and where. What of the syntax of RE# or of .NET is not
 /// taken here is refused by name, so that nothing is read as something else.
 ///
 /// The tree stands in a list of nodes in which each node comes behind all of its children. So what works out something
@@ -11,6 +12,7 @@ import Arenas
 import Memory
 import PatternClasses
 import PatternLetters
+import Texts
 import Utf8
 
 // ---- Limits
@@ -27,10 +29,11 @@ export const most_repeat: u32 = 1000
 /// What a pattern may have beside its syntax.
 export flags Allows: u32 {
   none = 0
-  /// `\w`, `\W`, `\b` and `\B` stand for the words of ASCII, `[0-9A-Z_a-z]`. Without this they are refused, since RE#
-  /// takes the words of all of Unicode, whose table this library does not have.
-  ascii_words = 1
-  ignore_case = 2    /// Case does not count, as behind `(?i)`: for a pattern whose letters are all ASCII.
+  /// `\d`, `\s`, `\w`, `\b` and `\B` stand for the digits, blanks and words of ASCII, and case that does not count
+  /// joins the letters of ASCII only with one another: for a caller who hands what it matched to a parser of ASCII.
+  /// `\p{..}` stays that of Unicode. Without this each is that of Unicode, as [PatternClasses] says.
+  ascii = 1
+  ignore_case = 2    /// Case does not count, as behind `(?i)`: simple case folding, see [PatternClasses].
 }
 
 /// What is wrong with a pattern.
@@ -59,20 +62,18 @@ export enum Fault: u8 {
   group_kind = 21           /// A kind of group that is not taken, such as `(?>` or `(?(`.
   option = 22               /// An option other than `i`, `s`, `m` and `n`.
   complement = 23           /// A `~` has no `(` behind it. A `~` itself is written `\~`.
-  words = 24                /// `\w` or `\b` without [Allows.ascii_words].
-  category = 25             /// `\p` or `\P`: the tables of the categories are not here.
-  case_past_ascii = 26      /// Case does not count, and a letter past ASCII stands in the pattern.
-  many_sets = 27            /// The sets of characters are too many or too large.
-  many_letters = 28         /// The pattern tells more than [PatternLetters.most_letters] letters apart.
-  condition_within = 29     /// An anchor or lookaround stands where it cannot be. See [Patterns].
-  condition_complement = 30 /// One stands within `~(...)`.
-  condition_repeated = 31   /// One stands within a part that repeats.
-  condition_middle = 32     /// A lookbehind of more than one letter does not stand in front, or such a lookahead behind.
-  many_branches = 33        /// Anchors and lookarounds part the pattern into too many branches.
-  many_terms = 34           /// The pattern needs more terms than the machine has room for.
-  many_states = 35          /// It needs more states than the machine may have.
-  no_room = 36              /// The room of a search, or the list of a replacement, is too small.
-  after_subtraction = 37    /// Something stands behind a class that is taken away.
+  property_name = 24        /// `\p` or `\P` is not followed by a name in braces that [PatternClasses] knows.
+  many_sets = 25            /// The sets of characters are too many or too large.
+  many_letters = 26         /// The pattern tells more than [PatternLetters.most_letters] letters apart.
+  condition_within = 27     /// An anchor or lookaround stands where it cannot be. See [Patterns].
+  condition_complement = 28 /// One stands within `~(...)`.
+  condition_repeated = 29   /// One stands within a part that repeats.
+  condition_middle = 30     /// A lookbehind of more than one letter does not stand in front, or such a lookahead behind.
+  many_branches = 31        /// Anchors and lookarounds part the pattern into too many branches.
+  many_terms = 32           /// The pattern needs more terms than the machine has room for.
+  many_states = 33          /// It needs more states than the machine may have.
+  no_room = 34              /// The room of a search, or the list of a replacement, is too small.
+  after_subtraction = 35    /// Something stands behind a class that is taken away.
 }
 
 const said: [[u8]; Fault] = [
@@ -100,9 +101,7 @@ const said: [[u8]; Fault] = [
   group_kind = "This kind of group is not taken",
   option = "Only the options i, s, m and n are taken, and m cannot be taken away",
   complement = "A `(` has to follow `~`; write `\\~` for the letter",
-  words = "`\\w` and `\\b` would need the words of all of Unicode; allow .ascii_words or write the set",
-  category = "Unicode categories are not taken: their tables are not here",
-  case_past_ascii = "Case that does not count is known for ASCII alone",
+  property_name = "`\\p` and `\\P` take a known name in braces",
   many_sets = "The sets of characters are too many or too large",
   many_letters = "The pattern tells too many letters apart",
   condition_within = "An anchor or lookaround cannot stand in a lookaround here",
@@ -208,12 +207,11 @@ export struct Reader {
   last: Last = .nothing
   case_folds: bool = false
   dot_all: bool = false
-  past_ascii: u32? = none   // Where the first letter past ASCII stands.
-  folded: u32? = none       // Where case first did not count.
 }
 
-// How many ranges one set can have while it is put together.
-const most_in_set: u32 = 2048
+// How many ranges one set can have while it is put together. The classes of Unicode cut it into some 4,300 runs, so no
+// union of them has more than 2,200 ranges, and this holds one beside the ranges that a class names itself.
+const most_in_set: u32 = 4096
 
 // Notes that [fault] is wrong at [at]. The first fault stays.
 positional fn stop(r: &Reader, fault: Fault, at: u64) {
@@ -248,9 +246,6 @@ export fn read(r: &Reader, spelling: [u8], allows: Allows, from: &Memory.Source)
     stop(&r, .unclosed_group, top.at)
   }
   if r.fault == .none { r.tree.root = close(&r) }
-  if r.fault == .none and r.folded != none {
-    if let at = r.past_ascii { stop(&r, .case_past_ascii, at) }
-  }
   return r.fault == .none
 }
 
@@ -453,33 +448,25 @@ positional fn scalar(r: &Reader) -> u32 {
   return read.scalar
 }
 
-// The last character of ASCII.
-const last_ascii: u32 = 0x7F
-
-// Notes what matters for case that does not count.
-positional fn note(r: &Reader, high: u32, at: u64) {
-  if high > last_ascii and r.past_ascii == none { r.past_ascii = sat(u32(at)) }
-}
-
 // Puts the characters from [low] to [high], which the pattern names itself, into the set that is put together.
-positional fn named(r: &Reader, low: u32, high: u32, at: u64) {
-  note(&r, high, at)
-  if r.case_folds {
-    r.folded = sat(u32(at))
-    PatternLetters.add_any_case(to = &r.draft, low = low, high = high)
-  } else {
-    PatternLetters.add(to = &r.draft, low = low, high = high)
-  }
+positional fn named(r: &Reader, low: u32, high: u32) { PatternLetters.add(to = &r.draft, low = low, high = high) }
+
+// Joins to [to] the letters that differ from its own in case alone, if case does not count.
+positional fn fold(to: &PatternLetters.Draft, case_folds: bool, is_ascii: bool) {
+  if not case_folds { return }
+  if is_ascii { PatternClasses.close_ascii_cases(to = &to) } else { PatternClasses.close_cases(to = &to) }
 }
 
 positional fn literal(r: &Reader, letter: u32, at: u64) {
   PatternLetters.clear(draft = &r.draft)
-  named(&r, letter, letter, at)
+  named(&r, letter, letter)
   finish_set(&r, false, at)
 }
 
-// Keeps the set that is put together, or what it lacks, and returns its number.
+// Keeps the set that is put together, or what it lacks, and returns its number. The letters of a set are joined with
+// their other cases before anything is taken for what it lacks.
 positional fn keep_set(r: &Reader, is_negated: bool, at: u64) -> u32 {
+  fold(&r.draft, r.case_folds, r.allows & .ascii != .none)
   if is_negated { r.draft.negate(r.spare) }
   if r.draft.is_full {
     stop(&r, .many_sets, at)
@@ -577,12 +564,17 @@ positional fn counts(r: &Reader, at: u64) {
 // ---- Escapes
 
 // What an escape stands for.
-enum Escape: u8 { letter = 0 digit = 1 blank = 2 word = 3 other = 4 }
+enum Escape: u8 { letter = 0 digit = 1 blank = 2 word = 3 property = 4 other = 5 }
 
 // The letter of an escape that stands for none: a class, or one that the text ends within. No character has this number.
 const no_letter: u32 = greatest(u32)
 
-struct Escaped { kind: Escape letter: u32 = no_letter is_negated: bool = false }
+struct Escaped {
+  kind: Escape
+  letter: u32 = no_letter
+  name: [u8] = ""          // What stands in the braces of a `\p`.
+  is_negated: bool = false
+}
 
 positional fn is_alphanumeric(c: u8) -> bool {
   return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
@@ -606,6 +598,19 @@ positional fn hex(r: &Reader, digits: u32 in 1..=4, at: u64) -> u32 {
   return value
 }
 
+// Reads the braces and the name behind a `\p` or `\P` at [at].
+positional fn property(r: &Reader, at: u64, is_negated: bool) -> Escaped {
+  let rest = r.text[r.at..] else { return Escaped(kind = .other) }
+  let end = Texts.end_of_part(rest, '}')
+  if (rest[0] else 0) != '{' or end >= length(rest) {
+    stop(&r, .property_name, at)
+    return Escaped(kind = .other)
+  }
+  let name = rest[1..end] else { return Escaped(kind = .other) }
+  r.at = sat(sat(r.at + end) + 1)
+  return Escaped(kind = .property, name = name, is_negated = is_negated)
+}
+
 // Reads what stands behind the `\` at [at], as far as it means the same in a class and outside of one.
 positional fn escaped(r: &Reader, at: u64) -> Escaped {
   if r.at >= length(r.text) {
@@ -620,8 +625,8 @@ positional fn escaped(r: &Reader, at: u64) -> Escaped {
   if not is_alphanumeric(c) { return Escaped(kind = .letter, letter = c) }
   if c == 'd' or c == 'D' { return Escaped(kind = .digit, is_negated = c == 'D') }
   if c == 's' or c == 'S' { return Escaped(kind = .blank, is_negated = c == 'S') }
+  if c == 'p' or c == 'P' { return property(&r, at, c == 'P') }
   if c == 'w' or c == 'W' {
-    if r.allows & .ascii_words == .none { stop(&r, .words, at) }
     return Escaped(kind = .word, is_negated = c == 'W')
   }
   let letter: u32 = if c == 'n' then '\n'
@@ -647,15 +652,28 @@ positional fn add_all(to: &PatternLetters.Draft, from: PatternLetters.Draft) {
   if from.is_full { to.is_full = true }
 }
 
-positional fn add_class(r: &Reader, kind: Escape, is_negated: bool) {
-  let class: PatternClasses.Class = if kind == .digit then .digit else if kind == .blank then .blank else .word
-  if not is_negated {
-    PatternClasses.add(to = &r.draft, of = class)
+// Puts what the class of [e] holds into [to], or returns `false` for a name that is not known.
+positional fn put_class(to: &PatternLetters.Draft, e: Escaped, is_ascii: bool) -> bool {
+  if e.kind == .property { return PatternClasses.add_named(to = &to, name = e.name) }
+  let class: PatternClasses.Class = if e.kind == .digit then .digit else if e.kind == .blank then .blank else .word
+  if is_ascii { PatternClasses.add_ascii(to = &to, of = class) } else { PatternClasses.add(to = &to, of = class) }
+  return true
+}
+
+positional fn add_class(r: &Reader, e: Escaped, at: u64) {
+  let is_ascii = r.allows & .ascii != .none
+  if not e.is_negated {
+    if not put_class(&r.draft, e, is_ascii) { stop(&r, .property_name, at) }
     return
   }
-  // What a class lacks is worked out by itself, and then put beside what the set holds already.
+  // What a class lacks is worked out by itself, from the class with the other cases of its letters in, and then put
+  // beside what the set holds already.
   let others = stack(PatternLetters.Draft(ranges = r.aside))
-  PatternClasses.add(to = &others, of = class)
+  if not put_class(&others, e, is_ascii) {
+    stop(&r, .property_name, at)
+    return
+  }
+  fold(&others, r.case_folds, is_ascii)
   others.negate(r.spare)
   add_all(&r.draft, others)
 }
@@ -667,7 +685,7 @@ positional fn escape(r: &Reader, at: u64) {
     literal(&r, e.letter, at)
   } else if e.kind != .other {
     PatternLetters.clear(draft = &r.draft)
-    add_class(&r, e.kind, e.is_negated)
+    add_class(&r, e, at)
     finish_set(&r, false, at)
   } else {
     let c = e.letter
@@ -678,18 +696,12 @@ positional fn escape(r: &Reader, at: u64) {
     } else if c == 'Z' {
       anchor(&r, .last_line_end, newline_set(&r), at)
     } else if c == 'b' or c == 'B' {
-      if r.allows & .ascii_words == .none {
-        stop(&r, .words, at)
-        return
-      }
       PatternLetters.clear(draft = &r.draft)
-      PatternClasses.add(to = &r.draft, of = .word)
+      let _ = put_class(&r.draft, Escaped(kind = .word), r.allows & .ascii != .none)
       let words = keep_set(&r, false, at)
       anchor(&r, if c == 'b' then .word_edge else .no_word_edge, words, at)
     } else if c == 'G' {
       stop(&r, .previous_match, at)
-    } else if c == 'p' or c == 'P' {
-      stop(&r, .category, at)
     } else if c == 'k' or (c >= '0' and c <= '9') {
       stop(&r, .backreference, at)
     } else {
@@ -709,7 +721,7 @@ positional fn member(r: &Reader) -> Escaped {
   if e.kind != .other or r.fault != .none { return e }
   // In a class `\b` is the backspace.
   if e.letter == 'b' { return Escaped(kind = .letter, letter = 0x08) }
-  stop(&r, if e.letter == 'p' or e.letter == 'P' then .category else .escape, at)
+  stop(&r, .escape, at)
   return e
 }
 
@@ -743,7 +755,7 @@ positional fn members(r: &Reader, opened: u64) -> bool {
         and sat(r.at + 1) < length(r.text)
     if one.kind != .letter {
       if is_range { stop(&r, .range_of_class, at) }
-      add_class(&r, one.kind, one.is_negated)
+      add_class(&r, one, at)
     } else if is_range {
       r.at = sat(r.at + 1)
       let other = member(&r)
@@ -753,10 +765,10 @@ positional fn members(r: &Reader, opened: u64) -> bool {
       } else if other.letter < one.letter {
         stop(&r, .range_backward, at)
       } else {
-        named(&r, one.letter, other.letter, at)
+        named(&r, one.letter, other.letter)
       }
     } else {
-      named(&r, one.letter, one.letter, at)
+      named(&r, one.letter, one.letter)
     }
   }
   return false
@@ -773,7 +785,10 @@ positional fn class(r: &Reader, at: u64) {
     return
   }
   // What is left is what lies neither outside of the first set nor in the second: the complement of their union.
-  if not is_negated { r.draft.negate(r.spare) }
+  if not is_negated {
+    fold(&r.draft, r.case_folds, r.allows & .ascii != .none)
+    r.draft.negate(r.spare)
+  }
   let inner = r.at
   // Behind a `^` the second set is all but its members, so they are read by themselves, with the first set aside.
   let is_inner_negated = byte(&r, inner) == '^'
@@ -788,6 +803,7 @@ positional fn class(r: &Reader, at: u64) {
     return
   }
   if is_inner_negated {
+    fold(&r.draft, r.case_folds, r.allows & .ascii != .none)
     r.draft.negate(r.spare)
     add_all(&r.draft, outside)
   }
