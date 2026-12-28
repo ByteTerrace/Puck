@@ -345,8 +345,12 @@ fn insert_tail(items: &[T], done: u64, before: fn(a: T, b: T) -> bool) where T i
 // [items] are already whole runs of eight. The runs of eight go to whichever of [items] and [room] lets the last level
 // end in [items]. Each case names its two views, because a view that is chosen at run time may be either one to the
 // memory check, which then cannot judge the merges whole.
-fn merge_bottom_up(items: &[T], room: &[T], ready: u64, before: fn(a: T, b: T) -> bool) where T in any
-    where length(items) <= length(room) and ready <= length(items) {
+fn merge_bottom_up(
+  items: &[T],
+  room: &[T],
+  ready: u64,
+  before: fn(a: T, b: T) -> bool,
+) where T in any where length(items) <= length(room) and ready <= length(items) {
   let n = length(items)
   if n == 0 { return }
   let levels = bits(u64) - u64(lzcnt((n - 1) / first_run))
@@ -366,8 +370,12 @@ fn merge_bottom_up(items: &[T], room: &[T], ready: u64, before: fn(a: T, b: T) -
 // Merge the runs of eight in [first] level by level, [levels] times, from one of the two views into the other. The
 // result lies in [first] after an even count and in [second] after an odd one. Only the final run at each level can be
 // short.
-fn merge_levels(first: &[T], second: &[T], levels: u64 in 0..=bits(u64), before: fn(a: T, b: T) -> bool)
-    where T in any where length(second) == length(first) {
+fn merge_levels(
+  first: &[T],
+  second: &[T],
+  levels: u64 in 0..=bits(u64),
+  before: fn(a: T, b: T) -> bool,
+) where T in any where length(second) == length(first) {
   if levels == 0 { return }
   merge_first(from = first, to = second, before = before)
   var width = 2 * first_run
@@ -1212,8 +1220,11 @@ fn settled(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) ->
 
 // Where each key is less than the one before it, turn the row around and say `true`. No two keys are equal then, so
 // that keeps every tie. Any other row is left as it is, at its first pair that does not fall.
-fn turned_if_falling(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) -> bool
-    where T in any, I in any {
+fn turned_if_falling(
+  all: Pairs(T, I),
+  number: fn(it: T) -> u64,
+  carries: fn() -> bool,
+) -> bool where T in any, I in any {
   let start = all.keys[0] else { return false }
   var last = number(it = start)
   for i in 1..length(all.keys) {
@@ -1484,8 +1495,11 @@ fn by_one(
 }
 
 // Copy what a pass left in [from] into [to].
-fn bring_back(from: Pairs(T, I), to: Pairs(T, I), carries: fn() -> bool) where T in any, I in any
-    where length(from.keys) == length(to.keys) {
+fn bring_back(
+  from: Pairs(T, I),
+  to: Pairs(T, I),
+  carries: fn() -> bool,
+) where T in any, I in any where length(from.keys) == length(to.keys) {
   Views.copy_items(to = to.keys, from = from.keys)
   if carries() { Views.copy_items(to = to.ids, from = from.ids) }
 }
