@@ -12,6 +12,7 @@ import Filling
 import Invoking
 import Keyed
 import Lists
+import Lowered
 import Lowering
 import Modules
 import Output
@@ -631,7 +632,8 @@ positional fn writes(
   Lowering.writes(&t.w, region)
   if t.w.l.lacks != nowhere {
     let step = t.w.l.body.step(t.w.l.lacks)
-    lacking(&t, t.w.l.lacks, u32(rank(step.op)), step.node)
+    let op = if t.w.l.is_unmerged then Lowered.unmerged_call else u32(rank(step.op))
+    lacking(&t, t.w.l.lacks, op, step.node)
   }
   // The code of a constant runs before its proof, which tells of what it asks.
   if t.w.l.unproved != nowhere and one.function != nowhere {

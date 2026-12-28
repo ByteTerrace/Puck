@@ -11,6 +11,7 @@ import Modules
 import Pir
 import Spans
 import Surveying
+import Tailcalls
 import Types
 import Weaving
 
@@ -247,6 +248,20 @@ export positional fn handing(w: &Weaving.Loom, param: u32) -> Weaving.Handing {
   return first(for one in w.handings where one.param == param) else Weaving.Handing()
 }
 
+// A tail call on a cycle is a turn of a loop and no call (`spec/pir.md` §3.11). Nothing merges a cycle yet, so one that
+// comes here has no code: it would take stack without a word.
+positional fn guards(w: &Weaving.Loom, at: u32, own: Core.Step, f: Modules.Function) {
+  let l = &w.l
+  if f.marks & .imported != .none or f.cycle != l.f.cycle or f.cycle == 0 or f.cycle == greatest(u32) { return }
+  let types = &l.types[0] else { return }
+  let frame: &[bool] = l.c.room.zeros(length(l.body.values))
+  if l.c.room.short { return }
+  Tailcalls.framed(&types, &l.body, frame)
+  if Tailcalls.keeps(&types, &l.body, at, f.gives, l.f.gives, frame) != .nothing { return }
+  l.is_unmerged = true
+  l.lack(at)
+}
+
 export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
   let l = &w.l
   let operands = stack(Lists.List(u32))
@@ -282,6 +297,7 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
     l.lack(at)
     return
   }
+  guards(&w, at, own, f)
   var nth: u32 = 0
   var blocks: u32 = 0
   // The types that the call puts into what `f` leaves open can name what the function here leaves open.
