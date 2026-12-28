@@ -374,14 +374,44 @@ positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
 // The step that cut the number [v], or one that it is made of, to its type and would give another number in the wider
 // type [wide], or [nowhere] if none does. A part of another type was turned into this one by whoever wrote it.
 positional fn cut_at(k: &Proof.Knowledge, v: u32, wide: u32) -> u32 {
-  return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type)) else k.body.value(v).of
+  let seen = stack(Lists.List(u32))
+  return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type), &seen)
+      else k.body.value(v).of
 }
 
-positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.Kind) -> u32 depth 64 bound 4096 {
+// [seen] has the values that loops carry which are asked already: every way from a number back to itself leads through
+// one, and one that is asked a second time adds nothing.
+positional fn cut_in(
+  k: &Proof.Knowledge,
+  v: u32,
+  wide: Kinds.Kind,
+  kind: Kinds.Kind,
+  seen: &Lists.List(u32),
+) -> u32 depth 64 bound 4096 {
   let own = k.body.value(v)
   let has = Proof.kind_of(&k, own.type)
   // One of another width became as wide by a conversion, or was asked where it did.
-  if own.is != .result or own.is_said or not has.is_integer() or has.bytes() != kind.bytes() { return nowhere }
+  if own.is_said or not has.is_integer() or has.bytes() != kind.bytes() { return nowhere }
+  if own.is == .carried {
+    // What a loop carries is what it began with, or what a turn handed on. A turn that was not walked yet hands on
+    // nothing: it stands behind the question.
+    let around = k.body.step(own.of)
+    if around.op != .loop or any(for one in seen.used() { one == v }) { return nowhere }
+    k.room.push(&seen, v)
+    if not is_said_at(around, own.nth) {
+      let found = cut_in(&k, k.body.read(around, own.nth), wide, kind, &seen) else own.of
+      if found != nowhere { return found }
+    }
+    for at in own.of..Proof.behind(&k, own.of, around) {
+      let turn = k.body.step(at)
+      if turn.op != .again or turn.to != own.of or not (k.reached[at] else false) { continue }
+      if is_said_at(turn, own.nth) { continue }
+      let found = cut_in(&k, k.body.read(turn, own.nth), wide, kind, &seen) else own.of
+      if found != nowhere { return found }
+    }
+    return nowhere
+  }
+  if own.is != .result { return nowhere }
   let step = k.body.step(own.of)
   let full = Bounds.full(has)
   let a = k.body.read(step, 0)
@@ -402,11 +432,11 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     bits_and {
       // What one side has no bits for the other can lose.
       let b = k.body.read(step, 1)
-      if from.low.near() >= 0 and (is_said_at(step, 0) or (cut_in(&k, a, wide, kind) else own.of) == nowhere) {
+      if from.low.near() >= 0 and (is_said_at(step, 0) or (cut_in(&k, a, wide, kind, &seen) else own.of) == nowhere) {
         return nowhere
       }
       let other = k.made[b] else Bounds.any
-      if other.low.near() >= 0 and (is_said_at(step, 1) or (cut_in(&k, b, wide, kind) else own.of) == nowhere) {
+      if other.low.near() >= 0 and (is_said_at(step, 1) or (cut_in(&k, b, wide, kind, &seen) else own.of) == nowhere) {
         return nowhere
       }
     }
@@ -419,12 +449,12 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     bits_or, bits_xor, select { }
     // One by 1 stands in each way of a choice (`Draft.held_open`), and is the number that it takes.
     scale { }
-    branch, choose, attempt {
+    branch, choose, attempt, loop {
       for at in own.of..Proof.behind(&k, own.of, step) {
         let way = k.body.step(at)
         if way.op != .leave or way.to != own.of or not (k.reached[at] else false) { continue }
         if is_said_at(way, own.nth) { continue }
-        let found = cut_in(&k, k.body.read(way, own.nth), wide, kind) else own.of
+        let found = cut_in(&k, k.body.read(way, own.nth), wide, kind, &seen) else own.of
         if found != nowhere { return found }
       }
       return nowhere
@@ -433,7 +463,7 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
   }
   for nth in 0..step.operands.count {
     if is_said_at(step, nth) { continue }
-    let found = cut_in(&k, k.body.read(step, nth), wide, kind) else own.of
+    let found = cut_in(&k, k.body.read(step, nth), wide, kind, &seen) else own.of
     if found != nowhere { return found }
   }
   return nowhere

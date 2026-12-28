@@ -254,7 +254,7 @@ export positional fn meet(g: &Grounds, k: u32) {
 /// One more than the first place of which something was said that stands where the way to [k] is without its last [up]
 /// steps, or 0. [Abodes.Abode.next] is the one behind it.
 export positional fn met_above(g: &Grounds, k: u32, up: u32) -> u32 {
-  var at = abode(&g, k).shape
+  var at: u32 = abode(&g, k).shape
   for _ in 0..min(up, 8) { at = sat((g.shapes.get(at) else Shape()).parent - 1) }
   return (g.shapes.get(at) else Shape()).first
 }

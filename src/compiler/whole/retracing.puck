@@ -999,7 +999,7 @@ positional fn put_sites(h: &History, c: &Code) {
   h.trace.sites.clear()
   h.room.push(&h.trace.sites, site_of(&h, &c, r.now.function, r.now.at))
   // The last one is the call that runs.
-  var k = sat(r.frames.count - 1)
+  var k: u32 = sat(r.frames.count - 1)
   while k > 0 bound nowhere {
     k -= 1
     let frame = r.frames.get(k) else { break }

@@ -700,7 +700,7 @@ positional fn since(w: &Ways, from: u32) -> &[Gone] { return w.gone.used()[from.
 // Takes the ways from [from] on that end at the construct [at], and says what goes on behind it.
 positional fn comes(w: &Ways, at: u32, from: u32) -> Come {
   var made = Come()
-  var kept = from
+  var kept: u32 = from
   for k in from..max(from, w.gone.count) {
     let one = w.gone.get(k) else { break }
     if one.to != at {

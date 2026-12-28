@@ -979,7 +979,8 @@ exceeds 256 bits. For example, with `const m: u128 = greatest(u128)`,
 untyped binding. A name or a variable with a written type, and a member, says the width for whoever reads the value by
 it, and for nobody else: not for an untyped binding of the same value, nor for the same operation written without one.
 By a variable count, `<<` keeps the low bits of that width. Implicit widening requires proof that the result fits
-or agrees with the wider computation (`T050`). Widen an operand in
+or agrees with the wider computation (`T050`). A loop that changes a variable without a written type
+[hides no cut](../cases/refused/T050-loops.puck) from what widens it behind the loop. Widen an operand in
 `wrap(u64(a) * b) / c` or explicitly widen the result in `u64(wrap(a * b))`.
 
 For the high half of a product of two `u64` or two `u128` values, use
