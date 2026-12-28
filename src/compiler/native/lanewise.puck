@@ -940,7 +940,7 @@ positional fn held(c: &Edited.Code, p: &Plan, base: u32, index: u32, bytes: i64)
   }
   if n == nowhere { return none }
   let room = below(&c, p.until, n) else { return none }
-  // The last turn reads the element at one below the end and [ahead] more.
+  // The last turn reads the element at one below the end and so many more as the number lies ahead of the turn.
   if ahead > room { return none }
   return sat((room - ahead) * bytes)
 }
