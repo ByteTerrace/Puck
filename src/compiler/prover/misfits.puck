@@ -95,8 +95,7 @@ positional fn open_end(s: &Subjects.Subject, node: u32, end: [u8], is_least: boo
   s.tell(
     .R015,
     node,
-    if is_least
-        then "`{}` may be below `{a}`\nhelp: Check the lower bound first."
+    if is_least then "`{}` may be below `{a}`\nhelp: Check the lower bound first."
         else "`{}` may exceed `{a}`\nhelp: Check the upper bound first.",
     end,
     "",
@@ -141,11 +140,7 @@ export positional fn widened(s: &Subjects.Subject, own: Core.Step, wide: Kinds.K
   if is_reduced {
     // The wider place takes all of these two as they stand.
     b.d = s.tree.text_of(args)
-    b.more(
-      at.start,
-      at.end,
-      "\nhelp: Use `{d}` for the full result or `{c}({})` to compute in `{b}`.\nsuggestion: {d}",
-    )
+    b.more(at.start, at.end, "\nhelp: Use `{d}` for the full result or `{c}({})` to compute in `{b}`.\nsuggestion: {d}")
     return
   }
   // The first number in it says the width of the whole.
@@ -250,13 +245,7 @@ export positional fn too_long(s: &Subjects.Subject, node: u32, one: Widths.Refus
   b.number = one.bits
   let part = s.quoted(node, "this expression")
   if one.why == .together {
-    s.tell(
-      .R001,
-      node,
-      "No single integer type covers the operands of {a}\nhelp: Narrow their ranges first.",
-      part,
-      "",
-    )
+    s.tell(.R001, node, "No single integer type covers the operands of {a}\nhelp: Narrow their ranges first.", part, "")
     return
   }
   let most = s.kept.decimal(one.most)
@@ -272,26 +261,15 @@ export positional fn too_long(s: &Subjects.Subject, node: u32, one: Widths.Refus
     b.more(0, 0, "\nhelp: Give an intermediate result an explicit type.\nplaceholder: 0")
     return
   }
-  s.tell(
-    .R001,
-    node,
-    "The value of {a} may need {number} bits, but this operation allows only {b}",
-    part,
-    most,
-  )
+  s.tell(.R001, node, "The value of {a} may need {number} bits, but this operation allows only {b}", part, most)
   if own.op == .shift_right and maker.op == .multiply {
-    b.more(
-      0,
-      0,
-      "\nhelp: For the high half, use `mul_wide(a, b) >> 128` with matching types.\nplaceholder: 0",
-    )
+    b.more(0, 0, "\nhelp: For the high half, use `mul_wide(a, b) >> 128` with matching types.\nplaceholder: 0")
     return
   }
   b.more(
     0,
     0,
-    if one.most < 256
-        then "\nhelp: Convert an operand to `u256` first.\nplaceholder: 0"
+    if one.most < 256 then "\nhelp: Convert an operand to `u256` first.\nplaceholder: 0"
         else "\nhelp: Narrow the ranges of the operands.\nplaceholder: 0",
   )
 }
@@ -321,11 +299,15 @@ export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.S
   )
   let b = &s.book
   b.more(0, 0, "\nnote: The inferred range of the divisor is {b}.")
+  let factor = factor_text(&s, &body, one)
+  if factor != "" { b.c = factor }
   b.more(
     0,
     0,
     if body.value(v).is == .constant then "\nhelp: Use a nonzero divisor."
         else if Phrasing.lanes_of(&s, own.type) > 1 then "\nhelp: Check each lane for zero before dividing."
+        else if factor != ""
+        then "\nhelp: Prove that each factor is nonzero, here {c}, or handle the divisor with `else`."
         else "\nhelp: Check for zero before dividing or handle it with `else`.",
   )
   if kind.is_fixed() {
@@ -333,6 +315,14 @@ export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.S
   } else {
     Naming.instead(&s, node, "\nplaceholder: 1")
   }
+}
+
+// How the factor that may be 0 is written, or "" where the divisor is no product that is written as one.
+positional fn factor_text(s: &Subjects.Subject, body: &Core.Body, one: Proven.Shortfall) -> [u8] {
+  if one.product == greatest(u32) { return "" }
+  let at = body.step(one.product).node
+  if s.kind(at) != .Binary { return "" }
+  return s.quoted(s.part(at, one.factor), "")
 }
 
 export positional fn overflow(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) {
@@ -386,11 +376,7 @@ export positional fn shift(s: &Subjects.Subject, body: &Core.Body, own: Core.Ste
     Phrasing.shown(&s, Phrasing.kind_at(&s, &body, v), one.first),
   )
   if is_high {
-    b.more(
-      0,
-      0,
-      "\nhelp: For the high half, use `mul_wide(a, b) >> {number}` with matching types.",
-    )
+    b.more(0, 0, "\nhelp: For the high half, use `mul_wide(a, b) >> {number}` with matching types.")
   } else {
     Naming.instead(&s, node, "\nhelp: Use a nonnegative count below the bit width.\nplaceholder: 0")
   }
@@ -417,11 +403,7 @@ export positional fn limits(
     Phrasing.shown(&s, kind, to),
   )
   let b = &s.book
-  b.more(
-    0,
-    0,
-    "\nnote: The lower bound is {a} and the upper bound is {b}.\nhelp: Put the smaller bound first.",
-  )
+  b.more(0, 0, "\nnote: The lower bound is {a} and the upper bound is {b}.\nhelp: Put the smaller bound first.")
   if s.kind(node) != .Invoke { return }
   let args = s.part(node, 1)
   let first = s.part(args, 1)
@@ -459,20 +441,11 @@ export positional fn positive(s: &Subjects.Subject, body: &Core.Body, own: Core.
     s.book.b = Phrasing.shown(&s, kind, one.first)
     s.book.more(0, 0, "\nnote: The inferred range is {b}.")
   }
-  Naming.instead(
-    &s,
-    node,
-    "\nhelp: Check for negative values before calling `sqrt`.\nplaceholder: max({}, 0)",
-  )
+  Naming.instead(&s, node, "\nhelp: Check for negative values before calling `sqrt`.\nplaceholder: max({}, 0)")
 }
 
 // What a function gives back at the step [own] may break what it promises.
-export positional fn promised(
-  s: &Subjects.Subject,
-  f: Modules.Function,
-  own: Core.Step,
-  one: Proven.Shortfall,
-) {
+export positional fn promised(s: &Subjects.Subject, f: Modules.Function, own: Core.Step, one: Proven.Shortfall) {
   let claim = s.m.claims.get(one.claim) else { return }
   let node = own.node
   if claim.is_end {
@@ -514,19 +487,11 @@ positional fn past_end(
     s.kept.joined([Phrasing.text(&s, kind, low), "..=", end, if is_open then " - 1" else ""]),
   )
   if one.has_room {
-    b.more(
-      0,
-      0,
-      "\nnote: The inferred range is {c}.\nhelp: Check the range before returning the result.",
-    )
+    b.more(0, 0, "\nnote: The inferred range is {c}.\nhelp: Check the range before returning the result.")
     Phrasing.clamped(&s, node)
     return
   }
-  b.more(
-    0,
-    0,
-    "\nnote: The range is {c}, but `{b}` may be empty.\nhelp: Check for an empty range before returning.",
-  )
+  b.more(0, 0, "\nnote: The range is {c}, but `{b}` may be empty.\nhelp: Check for an empty range before returning.")
   if is_optional {
     Naming.instead(&s, node, "\nplaceholder: none")
   } else {

@@ -1077,8 +1077,12 @@ positional fn room_for(ratio: Ratio, all: Bounds.Range) -> Room? {
   if top.is_far() or bottom.high.is_far() or bottom.high.is_below(bottom.low) { return none }
   let is_odd = ratio.is_number and bottom.high.bits() & 1 != 0
   let more = if is_odd then bottom.high.quotient(Edges.of(2)) else Edges.End()
-  let kind = size_kind(top.plus(more).greater(bottom.high)) else { return none }
+  let sized_ = size_kind(top.plus(more).greater(bottom.high)) else { return none }
   if not bottom.high.is_below(Edges.power(127)) { return none }
+  // What is left is below the divisor, and twice that and 1 more is compared with it. Past 2^126 an `i128` has no room
+  // for that.
+  let is_past = sized_ == .i128 and Edges.power(126).is_below(bottom.high)
+  let kind: Kinds.Kind = if is_past then .u128 else sized_
   let highest = top.plus(more).quotient(bottom.low)
   if all.low.near() > 0 or all.high.near() < 0 { return none }
   if not all.within(Bounds.full(.i64)) and not highest.is_below(Bounds.full(.i64).high) { return none }
