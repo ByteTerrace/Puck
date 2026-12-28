@@ -596,9 +596,10 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
   // Also of a function that the processor and a card share: what a card asks has to be said here, and a `prove` costs a
   // processor nothing.
   let is_asked = (by.low.near() <= -1 and by.high.near() >= -1) or own.op == .remainder
-  // Its sign the prover knows, also where only one number beside another shows it ([Prover]).
+  // Its sign the prover knows, also where only one number beside another shows it ([Prover]). The fewer numbers can be
+  // divided, the shorter is a quotient by a constant.
   let held = l.range_here(a)
-  let near = if is_asked then proved(&l, x, held) else x
+  let near = if is_asked or not Bounds.full(type.kind).within(held) then proved(&l, x, held) else x
   return l.into(l.both(own.op.machine(), .proved, near, y), result)
 }
 

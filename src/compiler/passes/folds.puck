@@ -280,6 +280,17 @@ positional fn sees(p: &Pools.Pool, k: u32) {
   if one.kids.count == 0 or one.kids.count > most_parts or one.op == .prove or one.op.has_carry() { return }
   for nth in 0..most_parts { kids[nth] = if nth < one.kids.count then p.bare(p.kid(n, nth)) else nowhere }
   opens(&p, k, one.op, one.mode, kids[0], kids[1], kids[2])
+  if one.op != .divide and one.op != .remainder { return }
+  // What a claim says of the number that is divided holds for it here too.
+  let claim = p.node(p.kid(n, 0))
+  if claim.op != .prove or not claim.range.is_known or claim.type.kind.bytes() > 8 { return }
+  let first = (p.around.get(k) else Rewrites.Node()).a
+  if let row = &p.around.used()[first] {
+    if row.op == .constant { return }
+    row.low = claim.range.low
+    row.high = claim.range.high
+    row.nonzero = claim.range.low > 0 or claim.range.high < 0
+  }
 }
 
 // Has the node at [k] be the operation [op0] of three nodes. A rule reads one question where the pool has a comparison
@@ -1157,7 +1168,11 @@ positional fn smaller(p: &Pools.Pool, row: &Pools.Node, a: u32, b: u32, fits: Po
   if divides and y.low <= 0 { return nowhere }
   // A number of 64 bits is shifted by less than that.
   if (op == .shift_left or op == .shift_right) and (y.low < 0 or y.high > 63) { return nowhere }
-  let first = in_kind(&p, a, kind, false) else { return nowhere }
+  var first = in_kind(&p, a, kind, false) else { return nowhere }
+  // A quotient by a constant is the shorter, the fewer numbers it is for.
+  if divides and x.is_known and x != Pools.full(Pir.single(kind = kind)) {
+    first = claimed(&p, first, Evaluator.bits(kind, x.low), Evaluator.bits(kind, x.high), false)
+  }
   var second = in_kind(&p, b, kind, false) else { return nowhere }
   if needs_claim(op) and not p.is_constant(second) {
     second = claimed(&p, second, Evaluator.bits(kind, y.low), Evaluator.bits(kind, y.high), divides)

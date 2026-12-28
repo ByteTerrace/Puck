@@ -104,10 +104,13 @@ positional fn wide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     }
     let other = w.held(second)
     w.get(Seats.rdx, first)
-    let low = w.target(defs[0] else Lir.Arg())
     let high = w.target(defs[1] else Lir.Arg())
+    // One register for both words gets the high one (Intel SDM Vol. 2, MULX), which saves one for a low word that
+    // nobody reads.
+    let is_read = (defs[0] else Lir.Arg()).what == .value
+    let low = if is_read then w.target(defs[0] else Lir.Arg()) else high
     w.three(the_mulx, 8, high, low, other)
-    w.put(defs[0] else Lir.Arg(), low)
+    if is_read { w.put(defs[0] else Lir.Arg(), low) }
     w.put(defs[1] else Lir.Arg(), high)
     return
   }
