@@ -85,14 +85,7 @@ workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32, h
 /// Returns `true` for a newly appended [key], `false` for a duplicate or `none` if a new key cannot fit. Only a
 /// successful insertion changes the set.
 export fn add(to: &Set(K), key: K) -> bool? where K in any {
-  let keys = to.keys.used()
-  let at = to.keys.count
-  if at >= length(to.keys.memory) { return if to.contains(key) then false else none }
-  let index = &to.index
-  let place = index.find_or_insert(hash = (seed) { hash(key, seed) }, number = at, same = (n) {
-    is_key(keys = keys, at = n, key = key)
-  }) else { return none }
-  return place == at and to.keys.push(key)
+  return to.add_hashed(key = key, hash = (seed) { hash(key, seed) })
 }
 
 workload small(seed: u64, held: u32 in small_room / 2..small_room, pick: u32, hit: bool) {
@@ -105,6 +98,22 @@ workload large(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hi
   let set = stack(Set(u32))
   fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
   add(to = &set, key = if hit then pick % held else held)
+}
+
+/// Does [add] and takes the hash of [key] from [hash], for a caller that has it already, as [Growable.add] has. For
+/// each `seed`, [hash] must give `hash(key, seed)`, or the key is not found again.
+export fn add_hashed(to: &Set(K), key: K, hash: fn(seed: u64) -> u64) -> bool? where K in any {
+  let keys = to.keys.used()
+  let at = to.keys.count
+  if at >= length(to.keys.memory) {
+    let found = to.index.find(hash = hash, same = (n) { is_key(keys = keys, at = n, key = key) })
+    return if found != none then false else none
+  }
+  let index = &to.index
+  let place = index.find_or_insert(hash = hash, number = at, same = (n) {
+    is_key(keys = keys, at = n, key = key)
+  }) else { return none }
+  return place == at and to.keys.push(key)
 }
 
 // Remove the index record while [key] still occupies its old position.
