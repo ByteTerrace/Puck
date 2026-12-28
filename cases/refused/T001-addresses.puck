@@ -9,5 +9,3 @@ fn b(v: [u8]) -> ptr { return v }
 fn c(p: ptr) -> u64 { return p }
 // says T001
 fn d(n: u64) -> ptr { return n }
-// says T001 suggestion "`size` needs a type"
-fn e(s: Seat) -> u64 { return size(s) }

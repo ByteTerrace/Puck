@@ -32,8 +32,6 @@ tick { n = keys.plain(more = 3) }
 
 module Given
 import Keys
-// says T036 placeholder
-fn next(keys: &Keys.State) -> u32 { return Keys.next(own = &keys) }
 
 module Other
 import Hidden

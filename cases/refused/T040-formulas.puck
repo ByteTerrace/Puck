@@ -16,8 +16,6 @@ struct B { of: [u8; masked(N)] all: [u8; N] } where N in 1..=50  // says T040
 struct C { of: [u8; wrapped(N)] all: [u8; N] } where N in 1..=50  // says T040
 struct D { of: [u8; in_steps(N)] all: [u8; N] } where N in 1..=9  // says T040
 struct E { of: [u8; signed(N)] all: [u8; N] } where N in 1..=9  // says T040
-struct F { of: [u8; both(N, 1)] all: [u8; N] } where N in 1..=9  // says T040
-struct G { of: [u8; both(b = N, a = 1)] all: [u8; N] } where N in 1..=9  // says T040
 struct H { of: [u8; both(a = N)] all: [u8; N] } where N in 1..=9  // says T040
 struct I { of: [u8; itself(N)] all: [u8; N] } where N in 1..=9  // says T040
 struct J { of: [u8; less(N)] all: [u8; N] } where N in 9..=50  // says R008

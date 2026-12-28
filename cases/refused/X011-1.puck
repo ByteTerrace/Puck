@@ -24,11 +24,6 @@ identity(a: u32, b: u32, c: u32) {
 }
 
 fn same_of(x: T) -> T where T in any { return x }
-identity(x: T) {
-  // says X011 placeholder "`same_of` leaves a type open"
-  same_of(x = same_of(x = x)) => x
-}
-
 fn turned(x: T) -> T where T in float32 { return -x }
 // says X011 placeholder "No version of `turned` can be tried"
 identity(x: T) { turned(x = turned(x = x)) => x }

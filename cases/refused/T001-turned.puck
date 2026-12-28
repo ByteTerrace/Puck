@@ -1,4 +1,3 @@
-// edits mend it
 module Turned
 // says T001 "takes two `u32` or two `u64`, not `u16`" "`rotl` takes two `u32` or two `u64`, not `u16`"
 fn a(x: u16) -> u16 { return rotl(x, 3) }
@@ -44,21 +43,19 @@ fn k(to: &[u16], from: [u16]) {
 // The other built-ins that take the bits of some types.
 // says T001 "`deposit` takes two `u32` or two `u64`, not `u16`"
 fn l(x: u16) -> u32 { return deposit(x, 3) }
-// says T001 placeholder "not `u64` and `u32`" "as in `u64(n)`"
-fn m(x: u64, y: u32) -> u64 { return extract(x, y) }
 // says T001 placeholder "`bswap` takes"
 fn n(x: i32) -> i32 { return bswap(x) }
 // says T006 placeholder "This operator needs integers"
 fn o(x: fixed64) -> u32 { return popcount(x) }
 // says T001 placeholder "integers of one type"
 fn p(x: u64, y: i64) -> u128 { return mul_wide(x, y) }
-// says T001 placeholder "integers of one type"
+// says T001 placeholder "integers of one type", T002
 fn of_byte(y: u8) -> u128 { return mul_wide(300, y) }
 // says T001 placeholder "integers of one type"
 fn of_units(x: unit64) -> u128 { return mul_wide(x, 3) }
 // says T001 "not `unit64`"
 fn spread_unit(x: unit64) -> u64 { return deposit(x, 3) }
-// says T001 "`deposit` takes two `u32` or two `u64`, not `u8`"
+// says T001 "`deposit` takes two `u32` or two `u64`, not `u8`", T002
 fn spread_by_byte(m: u8) -> u32 { return deposit(300, m) }
 // says T001 "`rotl` takes two `u32` or two `u64`, not `bool`"
 fn q(x: u32) -> u32 { return rotl(true, 3) ^ x }

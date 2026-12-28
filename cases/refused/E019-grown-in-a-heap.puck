@@ -37,7 +37,7 @@ fn b5(d: &D) -> u32 {
   let _ = Growable.put(into = &map, key = 1, value = 1, from = &d.heap.source)
   let view = map.used()
   let _ = Growable.put(into = &map, key = 2, value = 1, from = &d.heap.source)
-  let one = view[0] else { return 0 } // says E019
+  let one = view[0] else { return 0 } // says E019, E019
   return one.value
 }
 fn b6(d: &D) -> u32 {

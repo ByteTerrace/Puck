@@ -19,7 +19,7 @@ struct Span { low: u32 = 5 high: u32 } where low <= high
 // says R021 placeholder
 fn f(n: u32) -> Span { return Span(high = n) }
 
-module Views
+module OfViews
 struct Rows { keys: [u32] count: u64 = 0 } where count <= length(keys)
 // says R021 placeholder
 fn f(r: &Rows, keys: [u32]) { r.keys = keys }

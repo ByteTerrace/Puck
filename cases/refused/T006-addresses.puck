@@ -1,4 +1,3 @@
-// edits mend it
 raw module Steps
 fn a(x: ptr, y: ptr) -> bool { return x < y }  // says T007 placeholder "Addresses have no order"
 fn b(x: ptr, y: ptr) -> ptr { return x + y }  // says T006 placeholder "An address moves by whole bytes"

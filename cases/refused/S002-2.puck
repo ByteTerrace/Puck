@@ -1,5 +1,5 @@
-// edits mend it
 module Lift
+// says N004
 input lever: Lever
 world Hall {
   rate 60

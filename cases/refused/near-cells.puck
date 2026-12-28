@@ -27,6 +27,7 @@ raw module Cells6
 cell box
 // says T018
 fn far() -> u64 { return atomic_add(address(box), 1u64) }
+// says X002
 example { far() == 0 }
 raw module Cells7
 cell box

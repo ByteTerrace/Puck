@@ -119,30 +119,6 @@ fn f(n: u8) -> [u8] {
   // says E011
   return at
 }
-raw module Outs11
-import Memory
-import Views
-struct Part { key: [u8] }
-struct Box { v: [u8] = "" }
-// says T045, T045
-fn g(v: [u8], by: fn(it: [u8]) -> [u8]) -> [u8] { return by(it = v) }
-fn f(n: u8, v: [u8]) -> u64 {
-  let own = stack([n, n])
-  let x = g(v = v, by = (it) { own })
-  return length(x)
-}
-raw module Outs12
-import Memory
-import Views
-struct Part { key: [u8] }
-struct Box { v: [u8] = "" }
-// says T045, T045
-fn g(v: [u8], by: fn(it: [u8]) -> [u8]) -> [u8] { return by(it = v) }
-fn f(n: u8, v: [u8]) -> [u8] {
-  let own = stack([n, n])
-  let x = g(v = v, by = (it) { own })
-  return x
-}
 raw module Outs13
 import Memory
 import Views

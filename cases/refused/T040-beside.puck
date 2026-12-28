@@ -37,5 +37,5 @@ struct Own { v: u32 }
 fn f(v: unsigned(Own)) -> bool { return true }
 
 module Converted
-// says N008 "`wide(u256)` is a value and cannot be called"
+// says N008 "`wide(u256)` is a value and cannot be called", N001, N008
 fn f(v: u256) -> u256 { return wide(u256)(v) }

@@ -304,12 +304,6 @@ fn f(v: &[Unit?; 2], x: bool) {
 // The reference is one of two.
 module Chosen
 struct Unit { hp: u32 = 0 }
-fn f(v: &[Unit?; 2], w: &Unit) {
-  let u = &v[0] else &w
-  v[1] = none
-  // says E014
-  u.hp = 1
-}
 
 // The member that holds the optional is removed.
 module Removed

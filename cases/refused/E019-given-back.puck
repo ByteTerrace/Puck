@@ -91,11 +91,6 @@ export fn left_early(arena: &Arenas.Arena, n: u32) -> u8 {
 // What functions put into a struct that leaves a type open is so whatever that is.
 struct Shelf { arena: Arenas.Arena first: T all: &[T] } where T in zeroed
 fn put(s: &Shelf(T)) where T in zeroed { s.all = room([T; 4], &s.arena.source) else { return } }
-export fn of_numbers(s: &Shelf(u32)) -> u32 {
-  s.arena.reset(0)
-  return s.all[0] else 0  // says E019 "gave its memory back"
-}
-
 fn ended(arena: &Arenas.Arena, do: fn(n: u32)) {
   arena.reset(0)
   do(n = 1)

@@ -77,5 +77,6 @@ export positional fn handed_on(first: &[u8]) -> u8 {
   let all = stack([Lone; 3])
   all[1].a.over(first)
   all[1].text = room([u8; 4], &all[1].a.source) else { return 0 }
+  // says E019
   return spend(&all[1])
 }

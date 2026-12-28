@@ -1,4 +1,3 @@
-// edits mend it
 module Desk
 struct Seat { name: [u8; 4] score: i64 }
 struct Pair { a: i32 b: i32 }

@@ -24,7 +24,7 @@ module Sorts8
 // says T040
 fn f(a: unit(T)xN) -> u32 where T in unsigned, N in 2..=4 { return 1 }
 module Sorts9
-// says T040
+// says T040, N001
 fn f(a: Mx3) -> u32 where T in unsigned { return 1 }
 module Sorts10
 // says N001

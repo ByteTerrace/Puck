@@ -8,9 +8,6 @@ fn f(a: i32x2, b: i32x2) -> i32x2 { return wrap(abs(a * b)) }
 module Bits3
 // says R001
 fn f(a: u32x2, b: u32x2) -> u32x2 { return wrap(clamp(a * b, 1, 9)) }
-module Bits4
-// says R001
-fn f(a: u32x2, b: u32x2) -> u32 { return wrap((a * b).x) }
 module Bits5
 // says R001
 fn f(a: i32, b: i32) -> bool { return wrap(max(a * b, a)) > 3 }

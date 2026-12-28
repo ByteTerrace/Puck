@@ -40,7 +40,7 @@ export positional fn in_a_row(d: &Desk) -> u8 {
   let mark = d.a.mark()
   fill_all(&d)
   d.a.reset(mark)
-  return max(d.text[0] else 0, d.row[1][0] else 0)  // says E019 "This view outlives the memory released by `d.a.reset(mark)`"
+  return max(d.text[0] else 0, d.row[1][0] else 0)  // says E019 "This view outlives the memory released by `d.a.reset(mark)`", E019
 }
 export positional fn in_a_list(d: &Desk) -> u8 {
   let mark = d.a.mark()

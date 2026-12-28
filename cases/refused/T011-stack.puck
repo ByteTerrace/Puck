@@ -1,4 +1,3 @@
-// edits mend it
 // What `stack(value)` holds has to say its type.
 module Bad
 struct Span { low: u32 = 0 high: u32 = 0 } where low <= high

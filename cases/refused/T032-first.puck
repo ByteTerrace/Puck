@@ -6,5 +6,6 @@ fn of_optionals(all: [u32]) -> u32 {
 }
 fn not_opened(all: [u32]) -> u32 {
   let x = first(for x in all where x > 3)  // says T032 "may be `none`"
+  // says T032
   return x
 }

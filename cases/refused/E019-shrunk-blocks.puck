@@ -21,6 +21,7 @@ fn a_view_of_anything(kept: &Arenas.Arena, at: u64) -> u8 {
   let _ = room([u64; 2], &kept.source, words) else { return 0 }
   let views = room([[u8]; 1], &kept.source) else { return 0 }
   words[2] = at  // says E019
+  // says E019
   words[3] = 1
   return views[0][0] else 0
 }

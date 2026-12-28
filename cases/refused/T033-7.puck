@@ -10,7 +10,7 @@ struct Pair { a: i32 b: i32 }
 fn twice(x: fixed64) -> fixed64 { return x * 2 }
 tick {
   let step = lever.dir.y * stride
-  // says R007 placeholder "The result of `round(twice(x = step))` may overflow `i32`"
+  // says R007 placeholder "The result of `round(twice(x = step))` may overflow `i32`", T033 fix
   let p = Pair(b = 1, a = i32(round(twice(x = step))))
   height = clamp(height + step, -1, 1)
 }

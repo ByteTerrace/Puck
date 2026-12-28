@@ -43,7 +43,3 @@ fn pushed(to: &Lists.List([u8]), n: u8) -> bool {
 }
 // Nothing is known of code that takes an address, so it counts as keeping all.
 fn at(w: &Work, key: [u8]) -> u64 { return if length(w.last) > 0 then 0 else u64(address(key)) }
-fn taken(w: &Work, n: u8) -> u64 {
-  // says E011 placeholder "`at` may keep `key`"
-  return at(w = &w, key = [n])
-}

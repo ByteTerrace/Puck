@@ -8,7 +8,7 @@ module Narrow
 const bad: i256 = greatest(u256)  // says T002
 
 module Trap
-const bad: u256 = 1u256 << greatest(u256)  // says R004
+const bad: u256 = 1u256 << greatest(u256)  // says R004, A004
 
 module Smaller
 const bad: u32 = u32(greatest(u256))  // says T002

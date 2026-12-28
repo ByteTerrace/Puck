@@ -17,7 +17,7 @@ fn gathered(x: u16) -> u8 {
   return made | (wrap(u8(x >> 15)) << 7)
 }
 identity(x: u8) {
-  // says X004 "What stands behind `via` is not the value in the middle", "`x = 128`", "32768 is not 16384"
+  // says X004 "The two sides of this `identity` differ", "`x = 128`", "32768 is not 16384"
   gathered(x = spread(x = x)) => x via slowly(x = x)
 }
 

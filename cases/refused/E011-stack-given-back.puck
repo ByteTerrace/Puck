@@ -1,0 +1,5 @@
+module Bad
+fn gone(a: u32) -> [u32] {
+  // says E011 placeholder
+  return stack([a, 2])
+}

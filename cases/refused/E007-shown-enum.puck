@@ -3,7 +3,7 @@ enum Light { off on }
 state { glow: Light = .off }
 pass lamps: compute(3) {
   kernel(i: element_index) -> u32 {
-    // says E007 suggestion
+    // says E007 suggestion, T026
     var current = shown(glow)
     return if current == .on then 1 else 0
   }

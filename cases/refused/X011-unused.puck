@@ -27,6 +27,7 @@ fn sum_to(n: u32 in 0..=9) -> u32 depth 10 bound 10 {
   if n == 0 { return 0 }
   return wrap((sum_to(n = n - 1) else 0) + n)
 }
+// says T032 suggestion
 fn sum_of(n: u32 in 0..=9) -> u32 { return sum_to(n = n) else 0 }
 identity(n: u32 in 0..=9) {
   // says X011 "never takes the place", "`sum_to` calls itself"

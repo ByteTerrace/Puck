@@ -7,5 +7,5 @@ fn b(n: u32) { var i: u32 = 0 while i < n bound n { i += 1 } }
 fn c(n: u64) { for i in 0..n bound 1 << 32 { } }
 // says R009 "This loop takes 10 turns"
 fn d() -> u32 { var k: u32 = 0 for i in 0..10 bound 5 { k += 1 } return k }
-// says R009 "This loop may exceed 4294967295 iterations"
+// says R009 "This loop may exceed 4294967295 iterations", R001
 fn e(n: u64) -> u64 { return sum(for i in 0..n { 1u8 }) }

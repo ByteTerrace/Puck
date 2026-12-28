@@ -1,4 +1,3 @@
-// edits mend it
 // What compares or hashes its elements takes no type with views: their addresses would be compared, and not what they show.
 module Wrong
 import Maps

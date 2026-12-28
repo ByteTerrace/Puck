@@ -1,0 +1,8 @@
+module Chosen
+struct Unit { hp: u32 = 0 }
+fn f(v: &[Unit?; 2], w: &Unit) {
+  // says T001 "This value must have type `&Unit?` but has type `&Unit`"
+  let u = &v[0] else &w
+  v[1] = none
+  u.hp = 1
+}
