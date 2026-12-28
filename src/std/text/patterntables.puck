@@ -13,7 +13,8 @@
 ///       }
 ///     }
 ///
-/// A table says its own format. One that is cut short, or of another format, is not read.
+/// A table says its own format. It can come from a file or over a wire, so it is checked before it is matched by
+/// ([is_table]): one that is cut short, of another format, or with a number that leads out of it is not read.
 ///
 /// The passes through a text are here once, for a table and for a `Patterns.Pattern`, which makes its states as they
 /// are asked for: the passes take what a machine does as blocks.
@@ -39,8 +40,7 @@ export enum Outcome {
   absent             /// There is none.
   found(Match)
   /// The search could not be done, and there may be a match. A search of a `Patterns.Pattern` says why in
-  /// `Patterns.Pattern.fault`. A search of a table fails if that is no whole table of this format or the room is too
-  /// small.
+  /// `Patterns.Pattern.fault`. A search of a table fails if [is_table] does not hold of it or the room is too small.
   failed
 }
 
@@ -654,6 +654,111 @@ positional fn read_layout(table: [u32]) -> Layout? {
   return l
 }
 
+// Whether each number of [table] that a lookup follows leads to a place that is there, and the runs stand in order.
+// The head of the table has been read into [l], which checks the states of the branches and where their columns lie.
+positional fn is_sound(table: [u32], l: Layout) -> bool {
+  // The letter of a byte of ASCII, and of a run, picks a step of a state.
+  for c: u32 in 0..ascii_letters { if word(table, table_ascii + u64(c)) >= l.letters { return false } }
+  // The run of a character is found by halving, which takes the first to begin at 0 and each to begin behind the one
+  // before it.
+  var before: u32 = 0
+  for r in 0..l.runs bound greatest(u32) {
+    let start = word(table, sat(l.starts_at + r))
+    if (if r == 0 then start != 0 else start <= before) { return false }
+    before = start
+    if word(table, sat(sat(l.starts_at + l.runs) + r)) >= l.letters { return false }
+  }
+  for i in 0..u64(l.states) * l.letters bound greatest(u32) {
+    if word(table, sat(l.next_at + i)) >= l.states { return false }
+  }
+  // A column has the state behind the take and one more, or 0 for none.
+  for b in 0..l.branches {
+    let branch = branch_at(table, b)
+    if not branch.has_ahead { continue }
+    for state in 0..l.states bound greatest(u32) {
+      if word(table, sat(u64(branch.joins) + state)) > l.states { return false }
+    }
+  }
+  return true
+}
+
+// The layout of [table] if all of it is a table that a match can be read by.
+positional fn checked(table: [u32]) -> Layout? {
+  let l = read_layout(table) else { return none }
+  if not is_sound(table, l) { return none }
+  return l
+}
+
+/// Returns whether [table] is a whole table of this format that a match can be read by: every number that a lookup
+/// follows leads to a place that is in the table, and the runs of characters stand in order. It takes one pass over the
+/// table, a step for each byte of ASCII, each run, each state and letter, and each state of each column. [accepts] and
+/// [longest] make this pass at each call, and [next] when a search begins to mark, once for all its matches.
+///
+/// It cannot tell a table from another one of the same shape: a number that is changed into another that leads to a
+/// place in the table gives other matches. Where that can happen, check the bytes as a whole, as by a digest.
+export fn is_table(table: [u32]) -> bool {
+  let l = checked(table) else { return false }
+  return l.states > 0
+}
+
+// A table of `a*` by hand: the letter `a` is 1 and all else 0, state 1 reads more of `a` and state 2 anything.
+example {
+  let of_ascii = stack([u8; 128])
+  of_ascii['a'] = 1
+  let branches = stack([Branch; 1])
+  branches[0] = Branch(
+    has_behind = false,
+    has_ahead = true,
+    ahead_local = true,
+    body = 1,
+    behind = 2,
+    ahead = 2,
+    ahead_back = 2,
+    finder = 2,
+  )
+  let joined = stack([u32; 48])
+  let starts: [u32] = [0, 'a', 'b']
+  let of_run: [u8] = [0, 1, 0]
+  let accepting_states: [bool] = [false, true, true]
+  let steps: [u32] = [1, 1, 1, 2, 3, 3]
+  let machine = Machine(
+    branches = branches,
+    starts = starts,
+    of_run = of_run,
+    of_ascii = of_ascii,
+    states = 3,
+    letters = 2,
+    whole = 1,
+    accepts = accepting_states,
+    next = steps,
+    joined = joined,
+  )
+  let l = layout_of(3, 3, 2, 1)
+  let table = stack([u32; 256])
+  write(into = table, of = machine) != none
+  is_table(table = table)
+  accepts(table = table, text = "aa") == true
+  // A step that leads to no state, a letter of ASCII and of a run that there are not, runs out of order, a first run
+  // that does not begin at 0 and a column that leads to no state.
+  let spoiled: [u64] = [
+    sat(l.next_at + 3),
+    sat(table_ascii + u64('a')),
+    sat(l.starts_at + 4),
+    sat(l.starts_at + 1),
+    l.starts_at,
+    l.columns_at,
+  ]
+  for at in spoiled {
+    write(into = table, of = machine) != none
+    put_cell(table, at, 200)
+    not is_table(table = table)
+    accepts(table = table, text = "aa") == none
+    longest(table = table, text = "aa", at = 0, room = []) == .failed
+    let s = stack(Search(text = "aa"))
+    next(table = table, s = &s) == .failed
+  }
+}
+
 /// A whole machine, as [write] takes it.
 export struct Machine {
   branches: [Branch]
@@ -768,10 +873,10 @@ positional fn run_letters_in(table: [u32], l: Layout) -> [u32] {
 }
 positional fn ascii_in(table: [u32]) -> [u32] { return table[table_ascii..table_records] else [] }
 
-/// Returns whether all of [text] is in the language of the pattern whose table [table] is, or `none` if that is no
-/// whole table of this format. It takes one step of the table for each letter, and no memory.
+/// Returns whether all of [text] is in the language of the pattern whose table [table] is, or `none` if [is_table] does
+/// not hold of it. It takes one step of the table for each letter, behind the pass of [is_table], and no memory.
 export fn accepts(table: [u32], text: [u8]) -> bool? {
-  let l = read_layout(table) else { return none }
+  let l = checked(table) else { return none }
   let starts = starts_in(table, l)
   let of_run = run_letters_in(table, l)
   let of_ascii = ascii_in(table)
@@ -785,8 +890,8 @@ export fn accepts(table: [u32], text: [u8]) -> bool? {
   return got
 }
 
-/// Returns how many words of room [next] takes for a text of so many [bytes], or `none` if [table] is no whole table of
-/// this format. See [room_of].
+/// Returns how many words of room [next] takes for a text of so many [bytes], or `none` if [table] does not begin with
+/// the head of a whole table of this format. It reads the head alone, and follows no number. See [room_of].
 export fn room_for(table: [u32], bytes: u64) -> u64? {
   let l = read_layout(table) else { return none }
   return room_of(bytes, l.branches, l.states)
@@ -794,10 +899,10 @@ export fn room_for(table: [u32], bytes: u64) -> u64? {
 
 /// Returns the longest match that begins at [from], by a table of [write], or `absent` if none does, also where [from]
 /// is within a letter. [room] is needed only for a lookahead of more than one letter, and then what [room_for] says is
-/// enough. It writes into [room], so give it not that of a [Search] that is under way. It is `failed` if [table] is no
-/// whole table of this format, or the room is too small.
+/// enough. It writes into [room], so give it not that of a [Search] that is under way. It is `failed` if [is_table] does
+/// not hold of [table], or the room is too small. Each call makes the pass of [is_table] first.
 export fn longest(table: [u32], text: [u8], from: u64, room: &[u64]) -> Outcome {
-  let l = read_layout(table) else { return .failed }
+  let l = checked(table) else { return .failed }
   let made = stack([Branch; most_branches])
   for b in 0..l.branches { made[b] = branch_at(table, b) }
   let starts = starts_in(table, l)
@@ -818,10 +923,14 @@ export fn longest(table: [u32], text: [u8], from: u64, room: &[u64]) -> Outcome 
 
 /// Returns the next match of [s], as `Patterns.next` does of a pattern: the one that begins first of those from
 /// [Search.at] on, and of these the longest. The matches do not lie over each other; an empty one can stand where the
-/// one before it ends. It is `failed` if [table] is no whole table of this format, or if the room of [s] has fewer
-/// words than [room_for] says.
+/// one before it ends. It is `failed` if [is_table] does not hold of [table], or if the room of [s] has fewer words than
+/// [room_for] says. A call that begins to mark makes the pass of [is_table]; those behind it read the head alone, so
+/// the table has to be the same from call to call.
 export fn next(table: [u32], s: &Search) -> Outcome {
-  let l = read_layout(table) else { return .failed }
+  // It begins to mark where [next_match] does.
+  let begins = s.at < (s.marked else greatest(u64))
+  let found: Layout? = if begins then checked(table) else read_layout(table)
+  let l = found else { return .failed }
   let made = stack([Branch; most_branches])
   for b in 0..l.branches { made[b] = branch_at(table, b) }
   let starts = starts_in(table, l)
