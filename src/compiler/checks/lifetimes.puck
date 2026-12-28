@@ -2384,10 +2384,12 @@ positional fn taken(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes
         or has(&l, l.leaving.over_run, first_made(&l, k))
         or base.turn != 0
         or has(&l, early, k)
-    let is_over = over_by(&l, &types, &facts, &l.leaving, k) != nowhere
-    let is_whole = l.at_runs.is_reached
-        and has(&l, l.at_runs.made, first_made(&l, k))
-        and over_by(&l, &types, &facts, &l.at_runs, k) == nowhere
+    let is_at_runs = l.at_runs.is_reached and has(&l, l.at_runs.made, first_made(&l, k))
+    let is_over_at_runs = is_at_runs and over_by(&l, &types, &facts, &l.at_runs, k) != nowhere
+    // What a turn of a loop took has another name behind that ([aged]). So what lay somewhere while a block ran, and does
+    // not at the end, was over if it was so then: the state at the end knows nothing of it.
+    let is_over = over_by(&l, &types, &facts, &l.leaving, k) != nowhere or (has(&l, early, k) and is_over_at_runs)
+    let is_whole = is_at_runs and not is_over_at_runs
     let over: u64 = (if is_over then Summaries.over else 0)
         | (if is_over and is_whole then Summaries.took else 0)
         | (if is_early then 0 else Summaries.fresh)
