@@ -106,7 +106,8 @@ struct Plan {
   ahead: i64            // goes on while the first and [ahead] more is below the second and [behind] more.
   behind: i64
   falls: &[bool]        // By value: whether it counts with the second counter, or is an address by it.
-  sure: &[bool]         // By value: whether it is proved to lie in its row in every turn, as a number or as an address.
+  sure: &[bool]         // By value: whether it is proved to lie in its row in every turn, as a number or as an address,
+  spare: &[i64]         // and of such an address how many bytes behind its element the row is known to have.
   params: [Pir.Param]   // What is said of the parameters of the function.
   seeks: bool           // Whether the loop looks for the first turn in which something holds, and ends there,
   questions: Lists.List(Question)  // by these questions, each in a way of the one before it.
@@ -242,6 +243,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.second_place = nowhere
   p.falls = c.room.zeros(c.values.count)
   p.sure = c.room.zeros(c.values.count)
+  p.spare = c.room.zeros(c.values.count)
   p.accesses.clear()
   p.sums.clear()
   p.apart.clear()
@@ -875,16 +877,72 @@ positional fn gives_role(p: &Plan, v: u32, role: Role, base: u32, plus: i64) -> 
   return true
 }
 
-// Whether the row at the parameter [base] has an element at every number that the loop counts to: the parameter says
-// that so many bytes as an element has lie behind it for each one of another parameter, and the loop counts from the
-// number [index] of its turn, with nothing added, up to that one.
-positional fn is_held(c: &Edited.Code, p: &Plan, base: u32, index: u32, bytes: i64) -> bool {
-  if p.until == nowhere or (p.plus[index] else 1) != 0 { return false }
+// By how many the number [value] lies below [n] at the least, where it is made of [n] by taking away: `n`, `n - 1`,
+// `max(n - 1, 0)`, also through a `wrap` to another sign. `none` where it is not seen to be so. A `max` with 0 only
+// raises what is below 0, and the blocks of a search run only where the loop counts past a whole block.
+positional fn below(c: &Edited.Code, value: u32, n: u32) -> i64? {
+  var v = value
+  var less: i64 = 0
+  for _ in 0..most_ways_down {
+    if v == n { return less }
+    let at = c.maker(v)
+    if at == nowhere { return none }
+    let step = c.step(at)
+    let x = c.read_at(at, 0)
+    if step.op == .wrap or step.op == .convert {
+      // Lengths are below 2^32 (`spec/pir.md` §1), so they are the same number with a sign and without.
+      if c.type(v).kind.bytes() < 8 or c.type(x).kind.bytes() < 8 { return none }
+      v = x
+      continue
+    }
+    let more = number_of(&c, c.read_at(at, 1)) else { return none }
+    if step.op == .greatest and more == 0 {
+      v = x
+      continue
+    }
+    if step.mode == .saturate or c.type(v).kind.bytes() != 8 { return none }
+    if step.op == .subtract and more <= most_step {
+      less = sat(less + i64(more))
+    } else if step.op == .add and more > greatest(u64) - most_step and more <= greatest(u64) {
+      // A number near the end of 64 bits is one that is taken away.
+      less = sat(less + i64((greatest(u64) - more) + 1))
+    } else {
+      return none
+    }
+    v = x
+  }
+  return none
+}
+
+// So many steps lead from the end of a loop back to the length that it is made of.
+const most_ways_down: u32 = 8
+
+// How many bytes behind the element at the number [index] of a turn the row at [base] still has in every turn that
+// the loop counts to, or `none` where nothing says how long the row is. The row says its length itself: it is a
+// parameter of the function, or an address with `holds`, of so many bytes as an element has for each one of a number,
+// and the loop counts to that number or to one that lies below it.
+positional fn held(c: &Edited.Code, p: &Plan, base: u32, index: u32, bytes: i64) -> i64? {
+  let ahead = p.plus[index] else { return none }
+  if p.until == nowhere or ahead < 0 { return none }
+  var n = nowhere
   let own = c.params(0)
   let nth = Edited.place_in(own, base)
-  let said = p.params[nth] else { return false }
-  if nth == nowhere or said.times == nowhere or i64(said.holds) != bytes { return false }
-  return (own[said.times] else nowhere) == p.until
+  if nth != nowhere {
+    let said = p.params[nth] else { return none }
+    if said.times == nowhere or i64(said.holds) != bytes { return none }
+    n = own[said.times] else nowhere
+  } else {
+    let made = c.maker(base)
+    if made == nowhere { return none }
+    let step = c.step(made)
+    if step.op != .offset or step.number != 0 or i64(step.holds) != bytes or step.operands.count != 2 { return none }
+    n = c.read_at(made, 1)
+  }
+  if n == nowhere { return none }
+  let room = below(&c, p.until, n) else { return none }
+  // The last turn reads the element at one below the end and so many more as the number lies ahead of the turn.
+  if ahead > room { return none }
+  return sat((room - ahead) * bytes)
 }
 
 positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
@@ -921,12 +979,21 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   if op == .index {
     if step.shape != 0 or is_inside(&c, &p, a) or role_of(&p, b) != .counted or step.number <= 0 { return false }
     if step.number > 8 { return false }
-    if (p.sure[b] else false) or is_held(&c, &p, a, b, step.number) { p.sure[r] = true else { return false } }
+    // By a claim the element itself lies in the row, and nothing behind it is known to.
+    if (p.sure[b] else false) {
+      p.sure[r] = true else { return false }
+    } else if let room = held(&c, &p, a, b, step.number) {
+      p.sure[r] = true else { return false }
+      p.spare[r] = room else { return false }
+    }
     return gives_role(&p, r, .address, a, sat((p.plus[b] else 0) * step.number))
   }
   if op == .offset {
     if role_of(&p, a) != .address or step.extra.count != 0 { return false }
-    if (p.sure[a] else false) { p.sure[r] = true else { return false } }
+    if (p.sure[a] else false) {
+      p.sure[r] = true else { return false }
+      p.spare[r] = sat((p.spare[a] else 0) - step.number) else { return false }
+    }
     return gives_role(&p, r, .address, p.base[a] else 0, sat((p.plus[a] else 0) + step.number))
   }
   if op == .load or op == .store {
@@ -935,6 +1002,8 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     if role_of(&p, address) != .address or step.extra.count != 0 or not fits_lane(&c, &p, value) { return false }
     // The blocks of a search read behind the turn that ends it, so each row has to be proved up to the end.
     if p.seeks and not (p.sure[address] else false) { return false }
+    // And so far behind the element as this reads, the row has to be known to go.
+    if p.seeks and (step.number < 0 or step.number > (p.spare[address] else 0)) { return false }
     if op == .store and not is_operand(&c, &p, value) { return false }
     // Each turn has the element behind the one of the turn before it.
     let maker = stride_of(&c, address)
