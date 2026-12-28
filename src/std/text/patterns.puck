@@ -1012,7 +1012,8 @@ positional fn note_key(branch: u32, state: u32, at: u64) -> u64 {
 // Returns whether [key] is noted, and notes it with [is_new]. `none` if there is no room for it.
 positional fn note(room: &[u64], notes: &Notes, key: u64, is_new: bool) -> bool? {
   if notes.slots == 0 { return if is_new then none else false }
-  var slot = hash(key, 0u64) % notes.slots
+  // Only the high half of a hash is mixed.
+  var slot = (hash(key, 0u64) >> 32) % notes.slots
   for i in 0..notes.slots bound greatest(u32) {
     let index = sat(notes.base + slot)
     let have = room[index] else { return none }
@@ -1326,7 +1327,7 @@ export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), ro
 positional fn names_capture(with: [u8]) -> bool {
   var i: u64 = 0
   while i < length(with) bound greatest(u32) {
-    let c = with[i] else { break }
+    let c = with[i]
     let next = with[sat(i + 1)] else 0
     if c == '$' and (next == '$' or next == '0') {
       i = sat(i + 2)
@@ -1343,7 +1344,7 @@ positional fn names_capture(with: [u8]) -> bool {
 positional fn put_replacement(into: &Lists.List(u8), with: [u8], found: [u8]) -> bool {
   var i: u64 = 0
   while i < length(with) bound greatest(u32) {
-    let c = with[i] else { break }
+    let c = with[i]
     let next = with[sat(i + 1)] else 0
     if c == '$' and next == '0' {
       if not into.push_all(found) { return false }
@@ -1358,22 +1359,32 @@ positional fn put_replacement(into: &Lists.List(u8), with: [u8], found: [u8]) ->
 
 // ---- A machine as a table
 
-// Where the parts of a table lie: how many runs, states and letters, the state of a whole text, the state that a match
-// begins in and whether there is one, the letter of each byte of ASCII, and then the runs, their letters, which states
-// accept and the states behind each state and letter.
-const table_runs = 0
-const table_states = 1
-const table_letters = 2
-const table_whole = 3
-const table_body = 4
-const table_has_body = 5
-const table_ascii = 6
-const table_head: u32 = table_ascii + 128
+// Where the parts of a table lie. The first words are the format, how many runs, states and letters there are, the state
+// of a whole text, the state that a match begins in and whether there is one, and the letter of each byte of ASCII.
+// Behind them come the runs, their letters, which states accept and the states behind each state and letter.
+const table_mark = 0
+const table_runs = 1
+const table_states = 2
+const table_letters = 3
+const table_whole = 4
+const table_body = 5
+const table_has_body = 6
+const table_ascii = 7
+const ascii_letters: u32 = 128
+const table_head: u32 = table_ascii + ascii_letters
+
+// What the first word of a table says: that it is one, and of this layout. Change it when the layout changes.
+const table_format: u32 = 0x52580001
 
 // Writes one number of a table.
 positional fn put_cell(into: &[u32], at: u64, value: u32) -> bool {
   into[at] = value else { return false }
   return true
+}
+
+// How many words a table of so many runs, states and letters takes.
+positional fn table_size(runs: u32, states: u32, letters: u32) -> u64 {
+  return sat(sat(sat(table_head + u64(runs) * 2) + states) + u64(states) * letters)
 }
 
 /// Writes the machine of a whole pattern into [into] as numbers, and returns how many words that took, or `none` if the
@@ -1384,16 +1395,17 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
   let runs = p.alphabet.runs
   let states = p.store.states
   let letters = p.store.letters
-  let cells = u64(states) * letters
-  let size = sat(sat(sat(table_head + u64(runs) * 2) + states) + cells)
+  let size = table_size(runs, states, letters)
   if size > length(into) { return none }
+  if not put_cell(into, table_mark, table_format) { return none }
   if not put_cell(into, table_runs, runs) { return none }
   if not put_cell(into, table_states, states) { return none }
   if not put_cell(into, table_letters, letters) { return none }
   if not put_cell(into, table_whole, p.whole) { return none }
-  // Only a pattern of one branch without conditions says where a match ends by one state.
+  // Only a pattern of one branch without conditions says where a match ends by one state, and so does one that has no
+  // branch and matches nothing.
   var body: u32 = 0
-  var has_body: u32 = 0
+  var has_body: u32 = if p.branch_count == 0 then 1 else 0
   if let only = p.branches[0] {
     if p.branch_count == 1 and not only.has_behind and not only.has_ahead {
       body = only.body
@@ -1402,7 +1414,7 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
   }
   if not put_cell(into, table_body, body) { return none }
   if not put_cell(into, table_has_body, has_body) { return none }
-  for c: u32 in 0..128 {
+  for c: u32 in 0..ascii_letters {
     if not put_cell(into, sat(table_ascii + c), p.alphabet.of_ascii[c] else 0) { return none }
   }
   for r in 0..runs {
@@ -1414,7 +1426,7 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
   for state in 0..states {
     if not put_cell(into, sat(accepts_at + state), if accepting(&p, state) then 1 else 0) { return none }
   }
-  for i in 0..cells bound greatest(u32) {
+  for i in 0..u64(states) * letters bound greatest(u32) {
     let next = p.store.next[i] else { return none }
     if next == 0 { return none }
     if not put_cell(into, sat(next_at + i), next - 1) { return none }
@@ -1422,10 +1434,22 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
   return size
 }
 
+// Whether [table] begins with a table of this format that is all there.
+positional fn is_table(table: [u32]) -> bool {
+  if (table[table_mark] else 0) != table_format { return false }
+  let runs = table[table_runs] else { return false }
+  let states = table[table_states] else { return false }
+  let letters = table[table_letters] else { return false }
+  if runs == 0 or states == 0 or states > PatternTerms.most_states { return false }
+  if letters == 0 or letters > PatternLetters.most_letters { return false }
+  if (table[table_whole] else states) >= states or (table[table_body] else states) >= states { return false }
+  return table_size(runs, states, letters) <= length(table)
+}
+
 // The letter that begins at [at] by the table, and how many bytes it takes.
 positional fn table_letter(table: [u32], text: [u8], at: u64) -> PatternLetters.Step {
   let byte = text[at] else { return PatternLetters.Step(letter = 0, width = 0) }
-  if byte < 0x80 {
+  if byte < ascii_letters {
     return PatternLetters.Step(letter = table[sat(table_ascii + u32(byte))] else 0, width = 1)
   }
   var c = PatternLetters.stray
@@ -1436,13 +1460,13 @@ positional fn table_letter(table: [u32], text: [u8], at: u64) -> PatternLetters.
     width = read.length
   }
   // The run that the character is in: the last one that does not begin behind it.
+  let runs = table[table_runs] else 0
   var low: u32 = 0
-  var high = table[table_runs] else 0
-  while sat(low + 1) < high bound 32 {
+  var high = runs
+  while low + 1 < high bound 32 {
     let middle = low + (high - low) / 2
     if (table[sat(table_head + u64(middle))] else greatest(u32)) <= c { low = middle } else { high = middle }
   }
-  let runs = table[table_runs] else 0
   let letter = table[sat(sat(table_head + u64(runs)) + low)] else 0
   return PatternLetters.Step(letter = letter, width = clamp(width, 1, 4))
 }
@@ -1460,10 +1484,11 @@ positional fn table_step(table: [u32], state: u32, letter: u32) -> u32 {
   return table[sat(next_at + u64(state) * letters + letter)] else 0
 }
 
-/// Returns whether all of [text] is in the language of the pattern whose [write_table] gave [table]. It takes one step of
-/// the table for each letter, and no memory.
-export fn table_accepts(table: [u32], text: [u8]) -> bool {
-  var state = table[table_whole] else { return false }
+/// Returns whether all of [text] is in the language of the pattern whose [write_table] gave [table], or `none` if [table]
+/// is no whole table of this build's format. It takes one step of the table for each letter, and no memory.
+export fn table_accepts(table: [u32], text: [u8]) -> bool? {
+  if not is_table(table) { return none }
+  var state = table[table_whole] else { return none }
   var at: u64 = 0
   while at < length(text) and state != 0 bound greatest(u32) {
     let step = table_letter(table, text, at)
@@ -1473,11 +1498,13 @@ export fn table_accepts(table: [u32], text: [u8]) -> bool {
   return table_accepting(table, state)
 }
 
-/// Returns where the longest match that begins at [at] ends, by a table of [write_table], or `none` if none begins
-/// there. A table of a pattern with anchors or lookarounds has no such answer, and gives `none` throughout.
-export fn table_longest(table: [u32], text: [u8], at: u64) -> u64? {
-  if (table[table_has_body] else 0) == 0 or at > length(text) { return none }
-  var state = table[table_body] else { return none }
+/// Returns the longest match that begins at [at], by a table of [write_table], as [longest] does of the pattern itself:
+/// `absent` if none begins there, also where [at] is within a letter. It is `failed` if [table] is no whole table of this
+/// build's format, or is one of a pattern with anchors or lookarounds, which has no such answer.
+export fn table_longest(table: [u32], text: [u8], at: u64) -> Outcome {
+  if not is_table(table) or (table[table_has_body] else 0) == 0 { return .failed }
+  if at > length(text) or PatternLetters.boundary(text = text, at = at) != at { return .absent }
+  var state = table[table_body] else { return .failed }
   var place = at
   var end: u64? = none
   while true bound greatest(u32) {
@@ -1487,7 +1514,8 @@ export fn table_longest(table: [u32], text: [u8], at: u64) -> u64? {
     state = table_step(table, state, step.letter)
     place = sat(place + max(step.width, 1u32))
   }
-  return end
+  let found = end else { return .absent }
+  return .found(Match(at = at, end = found))
 }
 
 // ---- Trials of the syntax and of what a match is
@@ -1830,10 +1858,15 @@ example {
   p.write_table(table) == none
   p.make_whole()
   p.write_table(table) != none
-  table_accepts(table = table, text = "123")
-  not table_accepts(table = table, text = "12a")
-  table_longest(table = table, text = "12a", at = 0) == 2
-  table_longest(table = table, text = "a", at = 0) == none
+  table_accepts(table = table, text = "123") == true
+  table_accepts(table = table, text = "12a") == false
+  table_longest(table = table, text = "12a", at = 0) == .found(Match(at = 0, end = 2))
+  table_longest(table = table, text = "a", at = 0) == .absent
+  // A table that is cut short, or whose first word says another format, is not read.
+  table_accepts(table = table[0..200], text = "123") == none
+  table_longest(table = table[0..200], text = "123", at = 0) == .failed
+  table[0] = 0
+  table_accepts(table = table, text = "123") == none
   p.longest(text = "a12", at = 1, room = words) == .found(Match(at = 1, end = 3))
   p.first(text = "a12b3", from = 0, room = words) == .found(Match(at = 1, end = 3))
   p.first(text = "abc", from = 0, room = words) == .absent
@@ -2086,7 +2119,17 @@ property(first_ops: [u8; 6], second_ops: [u8; 6], front: u32 in 0..7, middle: u3
     p.next(&s) == .absent
   }
   let table = stack([u32; 8192])
-  if p.write_table(table) != none { table_accepts(table = table, text = read) == is_whole_match }
+  p.write_table(table) != none
+  table_accepts(table = table, text = read) == is_whole_match
+  // Without anchors and lookarounds the table finds the longest match at each place too.
+  if front == 0 and middle == 0 and back == 0 {
+    for start in 0..=n {
+      var end: u32 = start
+      for e in 0..=n { if (wanted[start] >> e) & 1 != 0 { end = e } }
+      let want: Outcome = if wanted[start] == 0 then .absent else .found(Match(at = start, end = end))
+      table_longest(table = table, text = read, at = start) == want
+    }
+  }
 }
 
 // The laws of the operators, on random patterns and texts: each pair has one language.
