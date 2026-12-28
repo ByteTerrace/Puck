@@ -1,0 +1,15 @@
+// Missing: a function that gives an arena back behind its block has not done so while that runs. So the inner block may
+// read the view of the outer one, though behind the inner call that is over
+// (`cases/refused/E019-behind-the-inner-block.puck`).
+module LentWithinLent
+import Arenas
+fn lent(a: &Arenas.Arena, do: fn(v: [u32])) {
+  if let v = room([u32; 2], &a.source) { do(v = v) }
+  a.reset(0)
+}
+fn f(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  // says E019
+  lent(a = &a, do = (v) { lent(a = &a, do = (w) { sum = v[0] else 1 }) })
+  return sum
+}

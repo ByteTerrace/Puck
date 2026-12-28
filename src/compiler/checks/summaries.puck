@@ -215,9 +215,26 @@ export positional fn put_declared(
   }
 }
 
-/// The sentence that the code of a function was read, but for [gaps].
-export positional fn read_row(gaps: Gaps) -> Modules.Kept {
-  return row_of(Said(what = as_said(Entry(), .read), by = Entry(rest = u64(u8(gaps)))))
+// Of the second entry of [Verb.read]: that a block can run behind a run of one.
+const reruns: u64 = 0x100
+
+/// The sentence that the code of a function was read, but for [gaps], and whether a block of it can run behind a run of
+/// one.
+export positional fn read_row(gaps: Gaps, runs_again: bool) -> Modules.Kept {
+  let more = if runs_again then reruns else 0u64
+  return row_of(Said(what = as_said(Entry(), .read), by = Entry(rest = u64(u8(gaps)) | more)))
+}
+
+/// Whether a block of the function that says [all] can run behind a run of one, or nobody knows.
+export positional fn runs_again(all: [Modules.Kept]) -> bool {
+  var is_known = false
+  for one in all {
+    let row = said(one)
+    if verb(row.what) != u32(Verb.read) { continue }
+    if row.by.rest & (reruns | u64(u8(Gaps.turns)) | u64(u8(Gaps.places)) | u64(u8(Gaps.unread))) != 0 { return true }
+    is_known = true
+  }
+  return not is_known
 }
 
 /// Why the function that says [all] was not judged whole, or `.none`.

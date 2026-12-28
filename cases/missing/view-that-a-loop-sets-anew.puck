@@ -1,0 +1,27 @@
+// Missing: a variable of a loop leads to what it held in front of the loop and to all that a turn gives it, in each turn.
+// So what only the first turn finds in it counts as there in the later ones too.
+module SetAnewInALoop
+import Arenas
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn reads_and_renews(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a)
+  for _ in 0..n {
+    sum = was[0] else 0  // says E019
+    a.reset(0)
+    was = some(a = &a)
+  }
+  return sum
+}
+
+fn lends_the_first(a: &Arenas.Arena, n: u32, do: fn(x: [u32])) {
+  var v = some(a = &a)
+  for _ in 0..n {
+    do(x = v)
+    v = []
+  }
+}
+fn gives_back(a: &Arenas.Arena) {
+  lends_the_first(a = &a, n = 3, do = (x) { a.reset(0) })  // says E019
+}
