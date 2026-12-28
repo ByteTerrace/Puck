@@ -387,7 +387,9 @@ The walk over a function ([Rewriting](../src/compiler/passes/rewriting.puck)) ha
 lies at an address that a turn reads or writes before anything can end it, and that no other write of the loop reaches.
 One load stands in front of the loop, and no turn loads the place. Every store stays where it was, so a `fault` in the
 loop leaves in memory what the turns before it stored, and what reads the place by another address finds it.
-Limits asks for the `bound` of a `while` in front of the loop, where the count of its turns is known there.
+[Lanewise](../src/compiler/native/lanewise.puck) takes a `while` with a `bound` too, whose turns each ask whether they
+are one too many: it asks once in front of the loop whether the turns are within the bound, and has the loop as it was
+run where they are not, which ends the program in the turn that did so before.
 Drains splits a loop that takes one of something in each turn where nothing is left.
 Closings counts the turns of a loop whose two indexes close in on each other.
 Reeled has a loop that does one thing to several neighbours do it to one of them a turn.

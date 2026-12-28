@@ -87,7 +87,8 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
     return Measuring.measure(&m, rest)
   }
   if word == "ask" {
-    if any(for one in rest { one.text == CommandLine.opt_code.word }) { return CodeShowing.show(&m, rest) }
+    let shows = any(for one in rest { one.text == CommandLine.opt_code.word or one.text == CommandLine.opt_steps.word })
+    if shows { return CodeShowing.show(&m, rest) }
     return Asking.ask(&m, rest)
   }
   if word == "rename" { return Renaming.rename(&m, rest) }
