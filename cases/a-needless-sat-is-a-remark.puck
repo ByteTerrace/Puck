@@ -1,15 +1,15 @@
 /// A `sat` that can never act is told and stops nothing.
 module NeedlessSat
 
-fn unsigned_(a: u32, b: u32 in 1..) -> u32 { return sat(a / b) } // says T019 "never leaves its type"
+fn unsigned_(a: u32, b: u32 in 1..) -> u32 { return sat(a / b) }  // says T019 "never leaves its type"
 
-fn not_least(a: i32 in -100..=100, b: i32 in 1..) -> i32 { return sat(a / b) } // says T019 "never leaves its type"
+fn not_least(a: i32 in -100..=100, b: i32 in 1..) -> i32 { return sat(a / b) }  // says T019 "never leaves its type"
 
-fn small(a: u8 in ..=9) -> u8 { return sat(a + a) } // says T019 "never leaves its type"
+fn small(a: u8 in ..=9) -> u8 { return sat(a + a) }  // says T019 "never leaves its type"
 
 fn halved(x: u32) -> u32 {
   var a = x
-  sat(a /= 2) // says T019 "never leaves its type"
+  sat(a /= 2)  // says T019 "never leaves its type"
   return a
 }
 

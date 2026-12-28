@@ -1241,16 +1241,10 @@ positional fn parts_of(
 // The parts of the `max` or the `min` [step]. Which of the two it takes is asked as it asks that itself, in the one
 // unit that both count. Of a stored number beside a constant the question is that of the stored number against the
 // first step that is not below the constant, or the last one that is not above it.
-positional fn between(
-  c: &Writing.Writer,
-  step: Core.Step,
-  type: u32,
-  level: u32,
-  pairs: &Lists.List(u32),
-) -> Parted? {
+positional fn between(c: &Writing.Writer, step: Core.Step, type: u32, level: u32, pairs: &Lists.List(u32)) -> Parted? {
   let d = &c.draft
   let p = d.operands.get(step.operands.at) else { return none }
-  let q = d.operands.get(sat(step.operands.at + 1)) else { return none }
+  let q = d.operands.get(i64(step.operands.at) + 1) else { return none }
   let is_most = step.op == .greatest
   let cond = takes_first(&c, is_most, p, q, type) else { return none }
   let first = pairs.count
@@ -1268,14 +1262,7 @@ positional fn between(
 // The stored number of the side [side], which [at] is, held to the constant on the other side, [beside], or `none`
 // where the side has no stored number or the other one is no constant. It is the number of the side wherever that is
 // taken and no constant of it is chosen, and it is seldom 0.
-positional fn bounded(
-  c: &Writing.Writer,
-  op: Core.Op,
-  side: Parted,
-  at: u32,
-  beside: u32,
-  type: u32,
-) -> Parted? {
+positional fn bounded(c: &Writing.Writer, op: Core.Op, side: Parted, at: u32, beside: u32, type: u32) -> Parted? {
   if side.stored == nowhere { return none }
   let d = &c.draft
   let unit = Edges.power(kind_of(&c, type).fraction())
@@ -1328,13 +1315,7 @@ positional fn takes_first(c: &Writing.Writer, is_most: bool, p: u32, q: u32, typ
 }
 
 // The parts of the `if` that gives [v]: what its two ways give, under its condition.
-positional fn either_way(
-  c: &Writing.Writer,
-  v: u32,
-  type: u32,
-  level: u32,
-  pairs: &Lists.List(u32),
-) -> Parted? {
+positional fn either_way(c: &Writing.Writer, v: u32, type: u32, level: u32, pairs: &Lists.List(u32)) -> Parted? {
   let d = &c.draft
   let own = d.value(v)
   let step = d.step(own.of)
@@ -1362,7 +1343,7 @@ positional fn given_in(c: &Writing.Writer, region: u32, at: u32, nth: u32) -> u3
   if row.end <= row.first { return none }
   let last = d.steps.get(sat(row.end - 1)) else { return none }
   if last.op != .leave or last.to != at { return none }
-  let given = d.operands.get(sat(last.operands.at + nth)) else { return none }
+  let given = d.operands.get(i64(last.operands.at) + nth) else { return none }
   return given
 }
 
@@ -1384,8 +1365,7 @@ positional fn chosen_under(c: &Writing.Writer, pairs: &Lists.List(u32), from: u3
   var k = from
   while k < to bound greatest(u32) {
     let flag = pairs.get(k) else { break }
-    let both = if flag == yes then cond
-        else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([flag, cond]))
+    let both = if flag == yes then cond else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([flag, cond]))
     let _ = pairs.set(index = k, item = both)
     k = sat(k + 2)
   }
@@ -1425,7 +1405,7 @@ positional fn brought(c: &Writing.Writer, v: u32, level: u32) -> u32? depth 17 b
   }
   let all = stack(Lists.List(u32))
   for k in 0..step.operands.count {
-    let one = d.operands.get(sat(step.operands.at + k)) else { return none }
+    let one = d.operands.get(i64(step.operands.at) + k) else { return none }
     let it = brought(&c, one, sat(level + 1)) else { return none }
     d.room.push(&all, it)
   }

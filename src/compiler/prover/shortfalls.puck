@@ -422,13 +422,7 @@ positional fn is_between_steps(text: [u8]) -> bool {
 // Tells each `else` of the source to which no check leads: what stands in front of it is always there. One that leaves,
 // behind a statement, stays as long as something in front of it was asked, also if that is proved: so what the source
 // promises can change without it.
-positional fn needless(
-  s: &Subjects.Subject,
-  body: &Core.Body,
-  facts: &Proven.Facts,
-  is_quiet: bool,
-  is_test: bool,
-) {
+positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, is_quiet: bool, is_test: bool) {
   let steps = body.steps
   let runs: &[bool] = s.work.zeros(length(steps))
   let fails: &[bool] = s.work.zeros(length(steps))

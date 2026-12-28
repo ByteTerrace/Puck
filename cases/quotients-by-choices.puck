@@ -20,7 +20,12 @@ positional fn is_near(n: i256 in -(1 << 120)..=1 << 120, d: i256 in -(1 << 127).
 positional fn wide(a: fixed64) -> i256 in -most..=most { return raw(a) }
 
 // Whether [q] is x / (part / many), where [part] and [many] say the divisor exactly in steps of the type.
-positional fn is_quotient(x: fixed64, part: i256 in -(1 << 90)..=1 << 90, many: i64 in 1..=1000000, q: fixed64) -> bool {
+positional fn is_quotient(
+  x: fixed64,
+  part: i256 in -(1 << 90)..=1 << 90,
+  many: i64 in 1..=1000000,
+  q: fixed64,
+) -> bool {
   return is_near(wide(x) * 65536 * many, part, q)
 }
 
@@ -65,8 +70,7 @@ positional fn chosen(x: fixed64, a: fixed64, p: bool) -> bool {
   let other = x / (if p then 0.7 else 0.3)
   let twice = x / (if p then (if a > 0 then a else 0.1) else 0.3)
   let small = if a > 0 then wide(a) * 10 else 65536
-  return (if not p then is_quotient(x, 3 * 65536, 10, q)
-          else if a == 0 then q == 5 else is_quotient(x, wide(a), 1, q))
+  return (if not p then is_quotient(x, 3 * 65536, 10, q) else if a == 0 then q == 5 else is_quotient(x, wide(a), 1, q))
       and is_quotient(x, if p then 7 * 65536 else 3 * 65536, 10, other)
       and is_quotient(x, if p then small else 3 * 65536, 10, twice)
 }
