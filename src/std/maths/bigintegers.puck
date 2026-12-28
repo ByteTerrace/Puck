@@ -7,8 +7,9 @@
 /// significant words. Resetting [Pool.used] to an earlier mark frees all later allocations together. Use [keep] to save
 /// one result across a reset.
 ///
-/// Insufficient workspace or an oversized result gives zero and sets [Pool.full]. The flag stays set, so check it once
-/// at the end before using any result. Division by zero also gives zero but does not set the flag.
+/// Insufficient workspace or an oversized result gives zero, or `none` from [read_decimal], and sets [Pool.full]. The
+/// flag stays set, so check it once at the end before using any result. Division by zero also gives zero but does not
+/// set the flag.
 module BigIntegers
 import BigWords
 import Integers
@@ -42,6 +43,20 @@ export struct Pool {
 /// words and every operation gives it as `Integer()`, so `a == Integer()` asks whether `a` is zero. Compare other
 /// values with [compare] because equal numbers can have different offsets.
 export struct Integer { at: u32 = 0 size: i32 = 0 }
+
+/// Frees every number of [pool] and clears [Pool.full], for work that starts over.
+export fn reset(pool: &Pool) {
+  pool.used = 0
+  pool.full = false
+}
+
+example {
+  let pool = stack(Pool(words = stack([u64; 1])))
+  pool.value(pool.number(1)) == 1
+  pool.number(2) == Integer() and pool.full
+  pool.reset()
+  pool.used == 0 and not pool.full and pool.value(pool.number(3)) == 3
+}
 
 // Return the unsigned magnitude of [a].
 positional fn magnitude(pool: &Pool, a: Integer) -> [u64] {
@@ -120,6 +135,22 @@ property(low: u64, high: u64, is_negative: bool) {
 
 /// Returns the negation of [a] without allocating or copying its words. Zero stays zero.
 export fn negated(a: Integer) -> Integer { return Integer(at = a.at, size = wrap(-a.size)) }
+
+/// Returns whether [a] is zero.
+export fn is_zero(a: Integer) -> bool { return a.size == 0 }
+
+/// Returns whether [a] is below zero.
+export fn is_negative(a: Integer) -> bool { return a.size < 0 }
+
+/// Returns −1, 0 or 1 according as [a] is below zero, zero or above it.
+export fn sign(a: Integer) -> i32 in -1..=1 { return if a.size < 0 then -1 else if a.size > 0 then 1 else 0 }
+
+example {
+  let pool = stack(Pool(words = stack([u64; tried])))
+  let below = pool.number(-5)
+  below.is_negative() and below.sign() == -1 and not below.is_zero() and below.absolute().sign() == 1
+  Integer().is_zero() and not Integer().is_negative() and Integer().sign() == 0
+}
 
 /// Returns the magnitude of [a] as a number, without allocating or copying its words.
 export fn absolute(a: Integer) -> Integer { return if a.size < 0 then a.negated() else a }
@@ -233,19 +264,74 @@ workload words_16(seed: u64, other: u64) {
   pool.divide(pool.drawn(priced, seed), pool.drawn(priced / 2, other))
 }
 
-// Unsigned remainder of the magnitudes for Euclid's algorithm. The caller ensures [b] is nonzero.
-positional fn remainder(pool: &Pool, a: Integer, b: Integer) -> Integer {
-  if a.size == 0 { return Integer() }
+/// Returns what [divide] leaves, `a - divide(a, b) * b`. It is zero or has the sign of [b], and is smaller in magnitude
+/// than [b], so −7 by 2 leaves 1. A zero divisor returns zero without setting [Pool.full], as [divide] does. A dividend
+/// with fewer words than a divisor of its own sign is returned as it is. With the other sign the two are added, which
+/// takes the space of [add]. Otherwise allow twice the word count of [a] as workspace.
+export positional fn remainder(pool: &Pool, a: Integer, b: Integer) -> Integer {
+  if a.size == 0 or b.size == 0 { return Integer() }
   let x = pool.magnitude(a)
+  let y = pool.magnitude(b)
+  let alike = (a.size < 0) == (b.size < 0)
+  // Fewer words make a smaller magnitude: the quotient is 0 for like signs and −1 for unlike ones.
+  if length(x) < length(y) { return if alike then a else pool.add(a, b) }
   let count = length(x)
   // Put the remainder first so [taken] can release the quotient.
   let room = pool.next(2 * count)
   let rest = &room[0..count] else { return Integer() }
   let quotient = &room[count..] else { return Integer() }
-  if not BigWords.divide(n = x, d = pool.magnitude(b), quotient = &quotient, remainder = &rest) {
-    return pool.refused()
+  if not BigWords.divide(n = x, d = y, quotient = &quotient, remainder = &rest) { return pool.refused() }
+  // The floored quotient is one farther from zero, which leaves the rest of the divisor. [rest] holds it, since the
+  // divisor has no more words than the dividend.
+  if not alike and BigWords.significant(a = rest) != 0 {
+    let _ = BigWords.subtract(a = y, b = rest, out = &rest)
   }
-  return pool.taken(rest, false)
+  return pool.taken(rest, b.size < 0)
+}
+
+// The quotient is rounded down for either sign of each operand, by a divisor of one word or of several.
+property(a: [u64; 4], b: [u64; 3], a_below: bool, b_below: bool, an: u32 in 1..=4, bn: u32 in 1..=3) {
+  let pool = stack(Pool(words = stack([u64; tried])))
+  let x = pool.of(words = a[0..an], is_negative = a_below)
+  let y = pool.of(words = b[0..bn], is_negative = b_below)
+  let quotient = pool.divide(x, y)
+  let rest = pool.remainder(x, y)
+  if y == Integer() { return quotient == Integer() and rest == Integer() }
+  pool.compare(pool.add(pool.multiply(quotient, y), rest), x) == 0
+  // The remainder lies between zero and the divisor, and can be zero but not the divisor.
+  if y.is_negative() {
+    pool.compare(rest, y) == 1 and rest.sign() <= 0
+  } else {
+    rest.sign() >= 0 and pool.compare(rest, y) == -1
+  }
+  not pool.full
+}
+
+example {
+  let pool = stack(Pool(words = stack([u64; tried])))
+  pool.value(pool.remainder(pool.number(7), pool.number(2))) == 1
+  pool.value(pool.remainder(pool.number(-7), pool.number(2))) == 1
+  pool.value(pool.remainder(pool.number(7), pool.number(-2))) == -1
+  pool.value(pool.remainder(pool.number(-7), pool.number(-2))) == -1
+  pool.remainder(pool.number(7), Integer()) == Integer()
+  // A dividend of one word and a divisor of two.
+  let wide = pool.power_of_two(word_bits)
+  pool.value(pool.remainder(pool.number(5), wide)) == 5
+  pool.compare(pool.remainder(pool.number(-1), wide), pool.subtract(wide, pool.number(1))) == 0
+  not pool.full
+}
+
+workload short(seed: u64, other: u64) {
+  let pool = stack(Pool(words = stack([u64; scratch])))
+  pool.remainder(pool.drawn(1, seed), pool.drawn(1, other))
+}
+workload by_one_word(seed: u64, other: u64) {
+  let pool = stack(Pool(words = stack([u64; scratch])))
+  pool.remainder(pool.drawn(priced, seed), pool.drawn(1, other))
+}
+workload words_16(seed: u64, other: u64) {
+  let pool = stack(Pool(words = stack([u64; scratch])))
+  pool.remainder(pool.drawn(priced, seed), pool.drawn(priced / 2, other))
 }
 
 /// Returns the greatest common divisor of [a] and [b], which is never negative, whatever their signs. A zero operand
@@ -255,6 +341,8 @@ export fn common_divisor(pool: &Pool, a: Integer, b: Integer) -> Integer {
   let mark = pool.used
   var x = a.absolute()
   var y = b.absolute()
+  // At the first step [rest] can be [x] itself, where it has fewer words than [y]. It lies below [mark] then, where
+  // [keep] leaves it.
   // Euclid's algorithm needs at most two steps per bit of the initial divisor. A remainder at most half the
   // divisor halves the bound in one step. Otherwise the next remainder is their difference, less than half
   // the divisor. Compact the two live values after each step so only those values, a quotient and a remainder
@@ -290,9 +378,199 @@ export fn power_of_two(pool: &Pool, bits: u32) -> Integer {
   return pool.taken(room, false)
 }
 
+/// Returns [a] times 2^[by]. A zero operand or shift needs no allocation. Otherwise allow a word for each 64 bits of
+/// the result, or part of them. A result of more than 16,384 bits gives zero and sets [Pool.full].
+export positional fn shift_left(pool: &Pool, a: Integer, by: u32) -> Integer {
+  if a.size == 0 or by == 0 { return a }
+  let x = pool.magnitude(a)
+  let held = BigWords.bits(a = x) else { return pool.refused() }
+  let made: u64 = held + u64(by)
+  if made > most_bits { return pool.refused() }
+  let count = (made + word_bits - 1) / word_bits
+  let room = pool.next(count)
+  if length(room) != count { return Integer() }
+  if not BigWords.shift_left(a = x, by = u64(by), out = &room) { return pool.refused() }
+  return pool.taken(room, a.size < 0)
+}
+
+example {
+  let pool = stack(Pool)
+  pool.words = stack([u64; BigWords.most_words + 2])
+  let one = pool.number(1)
+  pool.bits(pool.shift_left(one, most_bits - 1)) == most_bits and not pool.full
+  pool.shift_left(one, most_bits) == Integer() and pool.full
+  pool.full = false
+  pool.shift_left(one, greatest(u32)) == Integer() and pool.full
+}
+
+workload(seed: u64, by: u32 in 0..128) {
+  let pool = stack(Pool(words = stack([u64; scratch])))
+  pool.shift_left(pool.drawn(priced / 2, seed), by)
+}
+
+// Whether `x`, which is not zero, has a set bit below bit [by].
+positional fn is_set_below(x: [u64], by: u32) -> bool {
+  let low = first_position(for word in x where word != 0) else { return false }
+  return u64(low) * word_bits + tzcnt(x[low]) < by
+}
+
+/// Returns [a] divided by 2^[by] and rounded toward negative infinity, as [divide] rounds, so −3 shifted by 1 gives −2.
+/// A zero operand or shift needs no allocation, and a shift past all bits of a number above zero gives zero. Past all
+/// bits of a number below zero the result is −1, in one word. Otherwise allow `(bits(a) - by) / 64 + 1` words.
+export positional fn shift_right(pool: &Pool, a: Integer, by: u32) -> Integer {
+  if a.size == 0 or by == 0 { return a }
+  let x = pool.magnitude(a)
+  let held = BigWords.bits(a = x) else { return pool.refused() }
+  if by >= held { return if a.size < 0 then pool.number(-1) else Integer() }
+  // Rounding down a number below zero raises the magnitude by one where a set bit is dropped. That can carry into a
+  // word that the quotient does not reach, which this count has.
+  let count = (held - by) / word_bits + 1
+  let room = pool.next(count)
+  if length(room) != count { return Integer() }
+  if not BigWords.shift_right(a = x, by = u64(by), out = &room) { return pool.refused() }
+  if a.size < 0 and is_set_below(x, by) { let _ = BigWords.multiply_add(a = room, by = 1, plus = 1, out = &room) }
+  return pool.taken(room, a.size < 0)
+}
+
+// A shift is a product with a power of two, or a quotient by one.
+property(a: [u64; 3], below: bool, by: u32 in 0..=200) {
+  let pool = stack(Pool(words = stack([u64; tried])))
+  let x = pool.of(words = a, is_negative = below)
+  let power = pool.power_of_two(by)
+  pool.compare(pool.shift_left(x, by), pool.multiply(x, power)) == 0
+  pool.compare(pool.shift_right(x, by), pool.divide(x, power)) == 0
+  not pool.full
+}
+
+example {
+  let pool = stack(Pool(words = stack([u64; tried])))
+  pool.value(pool.shift_right(pool.number(-1), 1)) == -1
+  pool.value(pool.shift_right(pool.number(-3), 1)) == -2
+  pool.value(pool.shift_right(pool.number(-4), 1)) == -2
+  pool.value(pool.shift_right(pool.number(3), 1)) == 1
+  pool.shift_right(pool.number(3), greatest(u32)) == Integer()
+  pool.value(pool.shift_right(pool.number(-3), greatest(u32))) == -1
+  // The rounding carries into a word of its own.
+  let ones = pool.of(words = [greatest(u64), greatest(u64)], is_negative = true)
+  pool.compare(pool.shift_right(ones, word_bits), pool.power_of_two(word_bits).negated()) == 0
+  not pool.full
+}
+
+workload(seed: u64, by: u32 in 0..128) {
+  let pool = stack(Pool(words = stack([u64; scratch])))
+  pool.shift_right(pool.drawn(priced, seed), by)
+}
+
 /// Returns the bit length of the magnitude of [a], or zero for zero. For example, −8 needs four bits.
 export fn bits(pool: &Pool, a: Integer) -> u32 {
   return BigWords.bits(a = pool.magnitude(a)) else 0
+}
+
+/// Returns the number that [text] writes in ASCII decimal digits, with a `-` in front for one below zero. Zeros in front
+/// are taken, and `-0` is zero. Returns `none` for any other text, among them an empty one and one with a `+`, and
+/// leaves the pool as it was. Also returns `none`, and sets [Pool.full], for a number of more than
+/// [BigWords.most_words] words, or where the pool lacks a word for each 19 digits, or part of them, behind the zeros in
+/// front.
+export fn read_decimal(pool: &Pool, text: [u8]) -> Integer? {
+  let is_below = (text[0] else 0) == '-'
+  let digits = text[(if is_below then 1 else 0)..] else text[0..0]
+  if length(digits) == 0 or any(for c in digits where c < '0' or c > '9') { return none }
+  let first = first_position(for c in digits where c != '0') else { return Integer() }
+  let shown = digits[first..]
+  // A word holds any [BigWords.digits] digits.
+  let count = min((length(shown) + BigWords.digits - 1) / BigWords.digits, BigWords.most_words)
+  let room = pool.next(count)
+  if length(room) != count { return none }
+  if not BigWords.read_decimal(text = shown, out = &room) {
+    pool.full = true
+    return none
+  }
+  return pool.taken(room, is_below)
+}
+
+example {
+  let pool = stack(Pool(words = stack([u64; tried])))
+  (pool.read_decimal("-000") else pool.number(1)) == Integer()
+  pool.value(pool.read_decimal("007") else Integer()) == 7
+  pool.value(pool.read_decimal("-9223372036854775808") else Integer()) == least(i64)
+  let wide = pool.read_decimal("340282366920938463463374607431768211456") else { return false }
+  pool.compare(wide, pool.power_of_two(128)) == 0
+  let used = pool.used
+  pool.read_decimal("") == none and pool.read_decimal("-") == none and pool.read_decimal("+1") == none
+  pool.read_decimal("12a") == none and pool.read_decimal("1-2") == none and pool.read_decimal("--1") == none
+  pool.read_decimal(" 1") == none
+  pool.used == used and not pool.full
+  let few = stack(Pool(words = stack([u64; 1])))
+  few.read_decimal("340282366920938463463374607431768211456") == none and few.full
+  few.used == 0
+}
+
+example {
+  // Zeros in front count for nothing, however many. A number past the most words is refused.
+  let pool = stack(Pool)
+  pool.words = stack([u64; BigWords.most_words + 1])
+  let text = stack([u8; 6000])
+  for i in 0..length(text) { text[i] = '0' }
+  text[length(text) - 1] = '1'
+  pool.value(pool.read_decimal(text) else Integer()) == 1 and not pool.full
+  for i in 0..length(text) { text[i] = '9' }
+  pool.read_decimal(text) == none and pool.full
+}
+
+workload short(seed: u64) {
+  let pool = stack(Pool(words = stack([u64; scratch])))
+  let text = stack([u8; BigWords.digits])
+  for i in 0..BigWords.digits { text[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
+  pool.read_decimal(text)
+}
+workload words_16(seed: u64) {
+  let pool = stack(Pool(words = stack([u64; scratch])))
+  let text = stack([u8; priced * BigWords.digits])
+  for i in 0..priced * BigWords.digits { text[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
+  pool.read_decimal(text)
+}
+
+/// Writes [a] in ASCII decimal digits at the start of [out], with a `-` in front below zero, and returns the byte count.
+/// Zero is `0`, and there are no zeros in front. Allow 4,934 bytes for the longest number. Returns `none` if [out] is
+/// too short, and then what it holds means nothing. Bytes past the returned count can be overwritten. A long number
+/// takes up to 20 KiB of stack, as [BigWords] says.
+export fn write_decimal(pool: &Pool, a: Integer, out: &[u8]) -> u64? {
+  let front: u64 = if a.size < 0 then 1 else 0
+  if front == 1 { out[0] = '-' else { return none } }
+  let rest = &out[front..] else { return none }
+  let count = BigWords.write_decimal(a = pool.magnitude(a), out = &rest) else { return none }
+  return sat(count + front)
+}
+
+property(a: [u64; 4], below: bool) {
+  let pool = stack(Pool(words = stack([u64; tried])))
+  let x = pool.of(words = a, is_negative = below)
+  let text = stack([u8; 100])
+  let count = pool.write_decimal(a = x, out = text) else { return false }
+  if count == 0 { return false }
+  let shown = text[0..count] else { return false }
+  let back = pool.read_decimal(shown) else { return false }
+  pool.compare(back, x) == 0
+  pool.write_decimal(a = x, out = stack([u8; 100])[0..count - 1]) == none
+}
+
+example {
+  let pool = stack(Pool(words = stack([u64; tried])))
+  let text = stack([u8; 24])
+  pool.write_decimal(a = Integer(), out = text) == 1 and text[0] == '0'
+  let low = pool.number(least(i64))
+  pool.write_decimal(a = low, out = text) == 20 and text[0..20] == "-9223372036854775808"
+  pool.write_decimal(a = low, out = text[0..19]) == none
+  pool.write_decimal(a = low, out = text[0..0]) == none
+}
+
+workload short(seed: u64) {
+  let pool = stack(Pool(words = stack([u64; scratch])))
+  pool.write_decimal(a = pool.drawn(1, seed), out = stack([u8; priced * (BigWords.digits + 1) + 1]))
+}
+workload words_16(seed: u64) {
+  let pool = stack(Pool(words = stack([u64; scratch])))
+  pool.write_decimal(a = pool.drawn(priced, seed), out = stack([u8; priced * (BigWords.digits + 1) + 1]))
 }
 
 /// Returns [a] as an `i64`, or `none` if it does not fit.
@@ -492,23 +770,6 @@ example {
   pool.used == 0 and (pool.words[BigWords.most_words] else 1) == 0
   pool.full = false
   pool.power_of_two(greatest(u32)) == Integer() and pool.full
-}
-
-// Division rounds down for either sign of each operand, by a divisor of one word or of several.
-property(a: [u64; 4], b: [u64; 3], a_below: bool, b_below: bool, one_word: bool) {
-  let pool = stack(Pool(words = stack([u64; tried])))
-  let x = pool.of(words = a, is_negative = a_below)
-  let y = pool.of(words = b[0..if one_word then 1 else 3], is_negative = b_below)
-  if y == Integer() { return true }
-  let quotient = pool.divide(x, y)
-  let rest = pool.subtract(x, pool.multiply(quotient, y))
-  // The remainder lies between zero and the divisor, and can be zero but not the divisor.
-  if y.size < 0 {
-    pool.compare(rest, y) == 1 and pool.compare(rest, Integer()) <= 0
-  } else {
-    pool.compare(rest, Integer()) >= 0 and pool.compare(rest, y) == -1
-  }
-  not pool.full
 }
 
 example {

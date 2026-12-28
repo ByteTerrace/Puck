@@ -49,8 +49,7 @@ export positional fn of(
   r.is_far = false
   // Nearly every formula names each of its parts once, and the ranges say all of it then.
   if not (reads_twice(&r, &known, types, &room, v) else false) { return none }
-  r.desk.pool.used = 0
-  r.desk.pool.full = false
+  r.desk.pool.reset()
   let last = part(&r, &known, types, &room, v) else { return none }
   if r.is_far or last == nowhere or r.desk.pool.full { return none }
   let own = r.nodes[last] else { return none }

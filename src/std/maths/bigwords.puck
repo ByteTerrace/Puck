@@ -29,8 +29,8 @@ export const word_bits: u64 = 64
 /// largest integer produced by the formula checker took 11 words.
 export const most_words: u64 = 256
 
-// The greatest power of ten that fits in a word, 10^19, and how many zeros it has.
-const digits: u64 = {
+/// How many decimal digits a word always holds, 19: 10^19 is the greatest power of ten below 2^64.
+export const digits: u64 = {
   var count: u64 = 0
   var power: u128 = 10
   while power <= greatest(u64) bound word_bits {
@@ -39,6 +39,7 @@ const digits: u64 = {
   }
   count
 }
+// The greatest power of ten that fits in a word.
 const tens: u64 = {
   var power: u64 = 1
   for _ in 0..digits { power = power * 10 }

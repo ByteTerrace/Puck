@@ -6,7 +6,6 @@
 /// They have no type. Where one goes it is the nearest number of the type there, or has to be one of them. A type whose
 /// numbers count steps says how many of these are 1.
 module Exacts
-import BigWords
 import Edges
 import BigIntegers
 
@@ -64,7 +63,6 @@ export positional fn over(r: &Room, top: BigIntegers.Integer, bottom: BigInteger
 
 /// The number with these [digits], of which one can be a point, or `none` for any other text.
 export positional fn decimal(r: &Room, digits: [u8]) -> Number? {
-  let words = stack([u64; 64])
   let plain = stack([u8; 1200])
   var count: u32 in 0..=1200 = 0
   var places: u32 = 0
@@ -80,8 +78,9 @@ export positional fn decimal(r: &Room, digits: [u8]) -> Number? {
     count = min(count, 1199) + 1
     if is_behind { wrap(places += 1) }
   }
-  if not BigWords.read_decimal(text = plain[0..count], out = words) { return none }
-  let top = r.pool.of(words = words, is_negative = false)
+  // A number that a source writes has no sign.
+  if plain[0] == '-' { return none }
+  let top = r.pool.read_decimal(plain[0..count]) else { return none }
   if places == 0 { return Number(top = top, bottom = r.pool.number(1)) }
   var bottom = r.pool.number(1)
   let ten = r.pool.number(10)
@@ -180,6 +179,7 @@ example {
   let r = stack(Room(pool = BigIntegers.Pool(words = stack([u64; 512]))))
   let third = over(&r, r.pool.number(1), r.pool.number(3))
   r.compare(r.multiply(third, r.whole(3)), r.whole(1)) == 0
+  r.decimal("-1") == none and r.decimal("") == none and r.decimal(".") == none
   let some = r.decimal("0.21") else { return false }
   let more = r.multiply(some, r.whole(10))
   r.compare(more, r.decimal("2.10") else r.whole(0)) == 0
