@@ -31,8 +31,9 @@
 /// ## The tables
 ///
 /// One byte for each code point, in two stages: the code point's block of 256 names one of the blocks that differ, so a
-/// lookup is two loads. Some 166 blocks differ, and 4,352 bytes for the first stage and 256 for each block are 47 KB of
-/// the [table_bytes] that are reserved. Blocks of 256 make this smallest: with 128 the first stage would need two bytes
+/// lookup is two loads, with a shift and an addition between them and no question about the number that the first one
+/// gives. Some 166 blocks differ, and 4,352 bytes for the first stage and 256 for each block are 47 KB of the
+/// [table_bytes] that are reserved. Blocks of 256 make this smallest: with 128 the first stage would need two bytes
 /// for each entry. The byte has the general category in its low five bits and three properties that are no category
 /// above them. So a class of these is a mask ([digit], [space], [word]), and `\p{L}` is five of its bits.
 module PatternClasses
@@ -428,8 +429,9 @@ const property_spans: [u64; most_property_spans] = {
 
 const block_size: u32 = 256
 const block_count: u32 = code_points / block_size
-// The table is made in three constants, so that none takes more steps than one may: what each block is, the bytes of the
-// blocks that a span covers in part, and then the two stages.
+// The table is made in constants one after the other, so that none takes more steps than one may: what each block is,
+// the bytes of the blocks that a span covers in part, the two stages one behind the other, and then each stage alone,
+// which is what a lookup reads. The number of a block has its range where it is stored, so no lookup asks about it.
 
 // Room for the blocks that differ, some 166 in Unicode 18.0.0. An entry of the first stage is a byte.
 const most_distinct: u32 = 192
@@ -439,14 +441,18 @@ const most_mixed: u32 = 192
 /// How many bytes the table has: the first stage and the room of the second.
 export const table_bytes: u32 = block_count + most_distinct * block_size
 
-// Where the place of a block that a span covers in part stands in what [survey] says of it, above its bits.
-const place_shift = 8
+// What the spans say of one block: the bits of those that cover all of it, and for a block that a span covers in part,
+// its place among those and one more.
+struct Surveyed {
+  bits: u8 = 0
+  place: u8 in 0..=most_mixed = 0
+}
 
-// Writes for each block of [to] the bits of the spans of [first] and [second] that cover all of it, and above them, for
-// a block that a span covers in part, its place among those and one more. Spans of one code point have bits of their own
-// each, so they are put together by `|`. Returns how many blocks are covered in part, or `none` if there is no room.
-positional fn survey(to: &[u32], first: [u64], second: [u64]) -> u32? {
-  var mixed: u32 = 0
+// Writes for each block of [to] what the spans of [first] and [second] say of it. Spans of one code point have bits of
+// their own each, so they are put together by `|`. Returns how many blocks are covered in part, or `none` if there is no
+// room.
+positional fn survey(to: &[Surveyed], first: [u64], second: [u64]) -> u32? {
+  var mixed: u32 in 0..=most_mixed = 0
   for list in 0..2 {
     let spans = if list == 0 then first else second
     for span in spans {
@@ -455,16 +461,17 @@ positional fn survey(to: &[u32], first: [u64], second: [u64]) -> u32? {
       let high = u32((span >> code_bits) & code_mask)
       let bits = u8((span >> (2 * code_bits)) & 0xFF)
       for b in (low + block_size - 1) / block_size..(high + 1) / block_size {
-        to[b] = to[b] | u32(bits) else { return none }
+        let had = to[b] else { return none }
+        to[b] = Surveyed(bits = had.bits | bits, place = had.place) else { return none }
       }
       for end in 0..2 {
         let b = (if end == 0 then low else high) / block_size
         if low <= b * block_size and high >= b * block_size + block_size - 1 { continue }
         let had = to[b] else { return none }
-        if had >> place_shift != 0 { continue }
+        if had.place != 0 { continue }
         if mixed >= most_mixed { return none }
-        mixed = sat(mixed + 1)
-        to[b] = had | (mixed << place_shift) else { return none }
+        mixed = mixed + 1
+        to[b] = Surveyed(bits = had.bits, place = u8(mixed)) else { return none }
       }
     }
   }
@@ -473,14 +480,13 @@ positional fn survey(to: &[u32], first: [u64], second: [u64]) -> u32? {
 
 // Writes into [to] the bytes of the blocks that are covered in part, one behind the other in the order of their places,
 // from what [survey] said of the blocks in [surveyed] and the spans of [first] and [second].
-positional fn fill_mixed(to: &[u8], surveyed: [u32], first: [u64], second: [u64]) -> bool {
+positional fn fill_mixed(to: &[u8], surveyed: [Surveyed], first: [u64], second: [u64]) -> bool {
   for b in 0..block_count {
     let one = surveyed[b] else { return false }
-    let place: u32 = min(one >> place_shift, most_mixed)
+    let place = u32(one.place)
     if place == 0 { continue }
-    let own = u8(one & 0xFF)
     let from = (place - 1) * block_size
-    for c in 0..block_size { to[from + c] = own else { return false } }
+    for c in 0..block_size { to[from + c] = one.bits else { return false } }
   }
   for list in 0..2 {
     let spans = if list == 0 then first else second
@@ -492,7 +498,7 @@ positional fn fill_mixed(to: &[u8], surveyed: [u32], first: [u64], second: [u64]
       for end in 0..2 {
         let b = (if end == 0 then low else high) / block_size
         let one = surveyed[b] else { return false }
-        let place: u32 = min(one >> place_shift, most_mixed)
+        let place = u32(one.place)
         if place == 0 { continue }
         let from = (place - 1) * block_size
         for c in max(low, b * block_size)..=min(high, b * block_size + block_size - 1) {
@@ -514,7 +520,7 @@ positional fn mark_of(block: [u8]) -> u64 {
 
 // Makes the table in [to] from what [survey] said of the blocks and the bytes [mixed] of those covered in part: the
 // first stage, then the blocks that differ. Returns how many differ, or `none` if there is no room for them.
-positional fn pack(to: &[u8], surveyed: [u32], mixed: [u8]) -> u32? {
+positional fn pack(to: &[u8], surveyed: [Surveyed], mixed: [u8]) -> u32? {
   // For a byte the block that is all of it, and one more.
   let uniform = stack([u16; 256])
   // A number that each block that differs gives, so that a block is compared byte by byte only with those of its own.
@@ -522,8 +528,8 @@ positional fn pack(to: &[u8], surveyed: [u32], mixed: [u8]) -> u32? {
   var distinct: u32 = 0
   for b in 0..block_count {
     let one = surveyed[b] else { return none }
-    let place: u32 = min(one >> place_shift, most_mixed)
-    let own = u8(one & 0xFF)
+    let place = u32(one.place)
+    let own = one.bits
     var found: u32? = none
     var mark: u64 = 0
     if place == 0 {
@@ -568,8 +574,8 @@ positional fn pack(to: &[u8], surveyed: [u32], mixed: [u8]) -> u32? {
   return distinct
 }
 
-const surveyed_blocks: [u32; block_count] = {
-  let made = stack([u32; block_count])
+const surveyed_blocks: [Surveyed; block_count] = {
+  let made = stack([Surveyed; block_count])
   let _ = survey(made, category_spans, property_spans)
   made
 }
@@ -580,9 +586,27 @@ const mixed_bytes: [u8; most_mixed * block_size] = {
   made
 }
 
-const table: [u8; table_bytes] = {
+// The two stages as [pack] writes them.
+const packed: [u8; table_bytes] = {
   let made = stack([u8; table_bytes])
   let _ = pack(made, surveyed_blocks, mixed_bytes)
+  made
+}
+
+// The first stage: the number of the block that each block of code points has.
+const block_of: [u8 in 0..most_distinct; block_count] = {
+  let made = stack([u8 in 0..most_distinct; block_count])
+  for b in 0..block_count {
+    let number = u32(packed[b])
+    if number < most_distinct { made[b] = u8(number) }
+  }
+  made
+}
+
+// The second stage: the blocks that differ, and room behind them.
+const block_entries: [u8; most_distinct * block_size] = {
+  let made = stack([u8; most_distinct * block_size])
+  for at in 0..most_distinct * block_size { made[at] = packed[block_count + at] }
   made
 }
 
@@ -590,9 +614,7 @@ const table: [u8; table_bytes] = {
 /// A number past the last code point reads as `Cn` with none.
 export fn entry_of(c: u32) -> u8 {
   if c >= code_points { return 0 }
-  // The first stage names a block that is stored, and there is room for no more than [most_distinct].
-  let block: u32 = min(u32(table[c / block_size]), most_distinct - 1)
-  return table[block_count + block * block_size + c % block_size]
+  return block_entries[u32(block_of[c / block_size]) * block_size + c % block_size]
 }
 
 /// Returns the number of the general category of the code point [c], its place in the list `Cn`, `Lu`, `Ll`, `Lt`, `Lm`,
@@ -617,13 +639,13 @@ export fn add_set(to: &PatternLetters.Draft, mask: u64) {
   let holds = stack([Holds; most_distinct])
   for d in 0..most_distinct {
     var many: u32 = 0
-    for c in 0..block_size { if is_in(table[block_count + d * block_size + c], mask) { many += 1 } }
+    for c in 0..block_size { if is_in(block_entries[d * block_size + c], mask) { many += 1 } }
     holds[d] = if many == 0 then .none_of else if many == block_size then .all_of else .some_of
   }
   // Where the run of code points of the set that goes on began.
   var start: u32? = none
   for b in 0..block_count {
-    let block: u32 = min(u32(table[b]), most_distinct - 1)
+    let block = u32(block_of[b])
     let how = holds[block]
     let first = b * block_size
     if how == .all_of {
@@ -635,7 +657,7 @@ export fn add_set(to: &PatternLetters.Draft, mask: u64) {
       }
     } else {
       for c in 0..block_size {
-        if is_in(table[block_count + block * block_size + c], mask) {
+        if is_in(block_entries[block * block_size + c], mask) {
           if start == none { start = first + c }
         } else if let low = start {
           PatternLetters.add(to = &to, low = low, high = sat(first + c - 1))
@@ -967,7 +989,7 @@ example {
     folding = sat(folding + given)
   }
   folding == 1533
-  let blocks = stack([u32; block_count])
+  let blocks = stack([Surveyed; block_count])
   let covered = survey(blocks, category_spans, property_spans) else { return false }
   covered > 100 and covered <= most_mixed
   let bytes = stack([u8; most_mixed * block_size])

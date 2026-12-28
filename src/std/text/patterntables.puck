@@ -571,14 +571,14 @@ struct Layout {
   runs: u32
   states: u32
   letters: u32
-  branches: u32
+  branches: u32 in 0..=most_branches
   starts_at: u64
   accepts_at: u64
   next_at: u64
   columns_at: u64
 }
 
-positional fn layout_of(runs: u32, states: u32, letters: u32, branches: u32) -> Layout {
+positional fn layout_of(runs: u32, states: u32, letters: u32, branches: u32 in 0..=most_branches) -> Layout {
   let starts_at = table_records + u64(branches) * record_words
   let accepts_at = starts_at + u64(runs) * 2
   let next_at = accepts_at + states
@@ -778,12 +778,11 @@ export fn room_for(table: [u32], bytes: u64) -> u64? {
 export fn longest(table: [u32], text: [u8], from: u64, room: &[u64]) -> Outcome {
   let l = read_layout(table) else { return .failed }
   let made = stack([Branch; most_branches])
-  let count = min(l.branches, most_branches)
-  for b in 0..count { made[b] = branch_at(table, b) }
+  for b in 0..l.branches { made[b] = branch_at(table, b) }
   let starts = starts_in(table, l)
   let of_run = run_letters_in(table, l)
   let of_ascii = ascii_in(table)
-  let got = longest_match(made[0..count], text, from, room,
+  let got = longest_match(made[0..l.branches], text, from, room,
       (place) { forward(starts, of_run, of_ascii, text, place) },
       (to) { backward(starts, of_run, of_ascii, text, to) },
       (state, letter) { step_of(table, l, state, letter) },
@@ -798,13 +797,12 @@ export fn longest(table: [u32], text: [u8], from: u64, room: &[u64]) -> Outcome 
 export fn next(table: [u32], s: &Search) -> Outcome {
   let l = read_layout(table) else { return .failed }
   let made = stack([Branch; most_branches])
-  let count = min(l.branches, most_branches)
-  for b in 0..count { made[b] = branch_at(table, b) }
+  for b in 0..l.branches { made[b] = branch_at(table, b) }
   let starts = starts_in(table, l)
   let of_run = run_letters_in(table, l)
   let of_ascii = ascii_in(table)
   let text = s.text
-  let got = next_match(made[0..count], &s, l.states,
+  let got = next_match(made[0..l.branches], &s, l.states,
       (from) { forward(starts, of_run, of_ascii, text, from) },
       (to) { backward(starts, of_run, of_ascii, text, to) },
       (state, letter) { step_of(table, l, state, letter) },
