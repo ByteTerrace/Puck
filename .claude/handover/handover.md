@@ -27,6 +27,11 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
 - `worlds/ranges1024-9fd2a7c8c4.json` and `worlds/ranges1024-loops-9fd2a7c8c4.txt`: `ranges` 1024 for 64 on landing 100. No world is slower beyond
   its spread, and cells takes 0.50 of the time flat out and 0.77 on the clock. The second file also has wilds with the calling thread held to
   one core, which changes nothing.
+- `worlds/back-4d1d70047d.json`: landing 107 against 100, and ambertide on one core against 93. cells on all cores takes 0.571, and no world is slower
+  beyond its spread. ambertide on one core is 1.032 of 93. millipede has two speeds 10 % apart, and a run gets one or the other.
+- `worlds/suite-4d1d70047d.json`: tests/rivals by landings 94 and 104 whole, both ISAs, with C++ and C# beside the big integers and the sorts; `list_*`
+  by 94, 104 and 107, and `sort_u64_*` by 104 and 107. The table made of it is on `rivals-linux`. A row can move by 11 % with where its code lies:
+  `list_append` 16KiB did, with the same instructions.
 - `worlds/back-9fd2a7c8c4.json`: landings 93, 99 and 100. With 100 cells is as fast as with 93 again.
 - `worlds/loops-ed921d6909.txt`: each loop that 94 splits and that a run reached, whole and split, with ticks flat out and on the clock.
   `worlds/loops.py` and `worlds/looptimes.py` time them by breakpoints on the call of `split`. The estimate is 1.3 to 6 times what a loop
