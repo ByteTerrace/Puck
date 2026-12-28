@@ -27,8 +27,9 @@ export struct Output {
 }
 
 const first_bytes: u64 = 1 << 24
-// The addresses that a long list gets at least. One that outgrows them moves to a longer range.
-const long_list_bytes: u64 = 1 << 26
+// The addresses that a long list gets at least. One that outgrows them moves to a longer range, and the pages of the
+// shorter one stay committed behind it, so this is twice what the steps of the compiler take, its longest list.
+const long_list_bytes: u64 = 1 << 28
 
 /// Begins a program without functions, whose modules are [others]. Returns `false` if the system gives no memory.
 export positional fn open(
