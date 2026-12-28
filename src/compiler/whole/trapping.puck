@@ -124,10 +124,11 @@ export const answers: u32 = 2 + 4 * asked_leaves + 2
 const asked_leaves: u32 = 5
 
 /// All of the processor and the system that a block can hang on, for who keeps what came of one: whether code runs here
-/// at all, and what the processor answers to code that asks which it is.
-export positional fn words(host: &Hosting.Host, to: &[u32; answers]) {
+/// at all, what the processor answers to code that asks which it is, and whether it is taken for the [least] one
+/// (`PUCK_PROCESSOR`).
+export positional fn words(host: &Hosting.Host, least: bool, to: &[u32; answers]) {
   to[0] = if Hosting.is_there(host) then 1 else 0
-  to[1] = if host.windows then 1 else 0
+  to[1] = (if host.windows then 1 else 0) | (if least then 2 else 0)
   if not Cpu.is_there() { return }
   let first = cpuid(leaf = 0, subleaf = 0)
   var one = cpuid(leaf = 1, subleaf = 0)

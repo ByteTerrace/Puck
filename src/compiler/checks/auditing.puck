@@ -23,6 +23,7 @@ import Lifetimes
 import Lists
 import Memory
 import Modules
+import Reruns
 import Revealed
 import Said
 import Secrecies
@@ -112,7 +113,7 @@ positional fn publish(
 ) -> bool {
   let f = m.functions.get(at) else { return false }
   let all = stack(Lists.List(Modules.Kept))
-  room.push(&all, Summaries.read_row(l.gaps))
+  room.push(&all, Summaries.read_row(l.gaps, l.runs_again, l.leaving.has_run))
   for one in reveals { room.push(&all, Summaries.row_of(Revealed.sentence(one))) }
   Summaries.put_said(&types, &m, f, l.said.used(), &all, &room)
   return says(&m, at, all.used(), &keep, &room)
@@ -171,6 +172,7 @@ export positional fn summaries(
   room.open(&from)
   let effects = stack(Effects.Effects)
   if not effects.work(&types, &m, &order, &tree, &from) { return false }
+  Reruns.work(&types, &m, &order)
   for k in 0..m.functions.count {
     open_rows(&types, &m, k, &keep, &room)
     // The reader noted each `rank` as if it ran in any case. The walks below say under what it does.

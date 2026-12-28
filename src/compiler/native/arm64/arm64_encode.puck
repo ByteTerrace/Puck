@@ -7,8 +7,8 @@
 /// and the buffers. The stack pointer is a multiple of 16 always and nothing lies below it: a call that hands over more
 /// than the registers take moves it down for as long as the call lasts.
 ///
-/// No jump and no address here goes by the data of an instruction but those of a division, which takes no secret
-/// (`spec/secrets.md` §2): what chooses is a `csel`, and what repeats turns as often for every number.
+/// No jump and no address here goes by the data of an instruction but those of a division and a root, which take no
+/// secret (`spec/secrets.md` §2): what chooses is a `csel`, and what repeats turns as often for every number.
 module ArmEncode
 import Allot
 import ArmHashes
@@ -774,10 +774,102 @@ positional fn fixed_divide(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   fixed_out(&w, &s, i, [0])
 }
 
-positional fn roots(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+// Two words by one, as one divides by a digit on paper.
+positional fn divide_long(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  fixed_in(&w, &s, i, [0, 1, 2])
+  if i.member == 0 {
+    w.m.rrr(udiv, true, 9, 1, 2)
+    w.m.i(msub, "fdnma", [1, 1, 9, 2, 1])
+  }
+  w.m.divide_words()
+  fixed_out(&w, &s, i, [0, 9, 1])
+}
+
+// The bits of 2^64 as an `f64`.
+const two_to_64: u64 = 0x43F0000000000000
+
+// Has the register [near] be the root of the number of two words in floating point.
+positional fn root_near(w: &ArmPlaces.Work, near: u32, low: u32, high: u32) {
+  let other = ArmPlaces.second_vector
+  w.m.by_name("ucvtf Fd,Rn", "fzdn", [1, 1, near, high])
+  w.m.set_number(x17, two_to_64)
+  w.m.by_name("fmov Dd,Xn", "dn", [other, x17])
+  w.m.i(float_row(.multiply), "zdnm", [1, near, near, other])
+  w.m.by_name("ucvtf Fd,Rn", "fzdn", [1, 1, other, low])
+  w.m.i(float_row(.add), "zdnm", [1, near, near, other])
+  w.m.by_name("fsqrt Fd,Fn", "zdn", [1, near, near])
+}
+
+// The same of the number of one word in [low].
+positional fn root_of_word(w: &ArmPlaces.Work, near: u32, low: u32) {
+  w.m.by_name("ucvtf Fd,Rn", "fzdn", [1, 1, near, low])
+  w.m.by_name("fsqrt Fd,Fn", "zdn", [1, near, near])
+}
+
+// Has [r] be the whole number nearest to the root of a number of at most `Quotients.near_root_bits`, which [near] is near
+// to. [low] has the low word of the number.
+positional fn nearest_to(w: &ArmPlaces.Work, r: u32, near: u32, low: u32) {
+  // One up where x * x + x is less than the number. The two are so near each other that their low words say it.
+  w.m.by_name("fcvtzs Rd,Fn", "fzdn", [1, 1, x13, near])
+  w.m.i(madd, "fdnma", [1, x16, x13, x13, x13])
+  w.m.rrr(sub_r, true, x16, x16, low)
+  w.m.by_name("add Rd,Rn,Rm,Yh", "fdnmhs", [1, r, x13, x16, 1, 63])
+}
+
+// The root of any number of two words, to the nearest, in x13: one of less than 64 bits, as most are, takes one in
+// floating point.
+positional fn root_of_any(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, near: u32) {
+  let long = w.m.n.new_label()
+  let done = w.m.n.new_label()
+  let low = w.read(arg(&s, i, 0), x14)
+  let high = w.read(arg(&s, i, 1), x15)
+  w.m.by_name("orr Rd,Rn,Rm,Yh", "fdnmhs", [1, x16, high, low, 1, 63])
+  w.m.compare_number(true, x16, 0)
+  w.m.jump_if(Arm64Moves.ne, long)
+  root_of_word(&w, near, low)
+  nearest_to(&w, x13, near, low)
+  w.m.jump(done)
+  w.m.n.bind(long)
   fixed_in(&w, &s, i, [9, 10])
-  w.m.root_of_pair(9, 10, i.member == 1)
-  fixed_out(&w, &s, i, [13])
+  w.m.root_of_pair(9, 10, true)
+  // From here on it is the most of an `i64` or more.
+  let upper = w.read(arg(&s, i, 1), x15)
+  w.m.set_number(x14, wrap(u64(Quotients.past_word_root >> 64)))
+  w.m.set_number(x16, most)
+  w.m.compare(true, upper, x14)
+  w.m.choose(true, x13, x16, x13, Arm64Moves.hs)
+  w.m.n.bind(done)
+}
+
+// A root by the way that [Lir.Root] names.
+positional fn roots(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let near = ArmPlaces.first_vector
+  let way = Lir.Root(i.member) else { return }
+  if way == .nearest {
+    root_of_any(&w, &s, i, near)
+    w.close(d, x13)
+    return
+  }
+  let low = w.read(arg(&s, i, 0), x14)
+  if way == .middle_nearest and i.number > 64 {
+    root_near(&w, near, low, w.read(arg(&s, i, 1), x15))
+  } else {
+    root_of_word(&w, near, low)
+  }
+  let r = w.open(d, x13)
+  if way == .middle_nearest {
+    nearest_to(&w, r, near, low)
+  } else if way == .down {
+    // The one to the nearest whole number is it or one more, which it is where its square is more than the number. The two
+    // are less than 2^63 from each other.
+    w.m.by_name("fcvtns Rd,Fn", "fzdn", [1, 1, x13, near])
+    w.m.i(msub, "fdnma", [1, x16, x13, x13, low])
+    w.m.by_name("add Rd,Rn,Rm,Yh", "fdnmhs", [1, r, x13, x16, 2, 63])
+  } else {
+    w.m.by_name(if way == .short_nearest then "fcvtns Rd,Fn" else "fcvtzs Rd,Fn", "fzdn", [1, 1, r, near])
+  }
+  w.close(d, r)
 }
 
 // Two words shifted as one by a count below 128. Each word is shifted by the count modulo 64. The bits that go across
@@ -1144,6 +1236,7 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     }
     fixed_multiply { fixed_multiply(&w, &s, i) }
     fixed_divide { fixed_divide(&w, &s, i) }
+    divide_long { divide_long(&w, &s, i) }
     root { roots(&w, &s, i) }
     shift_pair { shift_pair(&w, &s, i) }
     zero_bytes { zero_bytes(&w, &s, i) }
@@ -1204,7 +1297,7 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     sha { ArmHashes.instruction(&w, &s, i) }
     // Only x86-64 has these.
     deposit, gather, vector_table, vector_pack, vector_order, vector_beside, mask_compare, mask_choose, mask_load,
-        mask_store {
+        mask_store, raise, clear, count_down {
       w.refused = true
     }
   }

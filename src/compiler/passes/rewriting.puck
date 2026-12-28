@@ -93,6 +93,10 @@ export struct Joined {
   two: [Held] = []             /// and of its second one.
 }
 
+/// A place in memory that a loop hands on from turn to turn, as it does with the cell [cell]: what was stored there
+/// last, which is what lies there.
+export struct Carried { base: u32 = nowhere at: i64 = 0 type: Pir.Type = Pir.Type() cell: u32 = 0 }
+
 /// A buffer that is still one.
 export struct Kept { is_private: bool = false is_read: bool = false }
 
@@ -113,11 +117,15 @@ export struct Walker {
   buffers: Lists.List(Kept)
   loops: Lists.List(Ways)
   loop_writes: Lists.List(Scouting.Write)
+  carried: Lists.List(Carried)  // The places that the loops around hand on, the innermost last.
   joined: Joined
   is_node: bool
   size: u32                    /// How many steps were read, those of functions that went in too,
   taken: u64                   /// and how many bytes of buffers came with these.
   took: bool                   /// Whether a call went in, so that another walk may find more.
+  /// Whether a loop came to hand a place on. It is a number that goes round from the next walk on, of which that one
+  /// can tell more: how far it counts, and that it is never 0.
+  hands: bool
   fails: bool                  /// Whether it met what it does not know. Then the function stays as it was.
 }
 
@@ -135,6 +143,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.stamps = Lists.List(memory = [])
   w.buffers = Lists.List(memory = [])
   w.loops = Lists.List(memory = [])
+  w.carried = Lists.List(memory = [])
   w.loop_writes = Lists.List(memory = [])
   w.joined = Joined()
   w.stamp = 0
@@ -143,6 +152,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.size = sat(u32(length(body.steps)))
   w.taken = 0
   w.took = false
+  w.hands = false
   w.fails = false
   w.is_node = f.effect == .node
   let frames: &[Frame] = p.room.zeros(1)
@@ -318,7 +328,9 @@ positional fn called(w: &Walker, step: Pir.Step, reads: [u32]) {
   if not one.is_done { return }
   for touch in one.touches {
     let place = Folds.place(&p, reads[touch.param] else 0)
-    drops(&w, Scouting.Write(base = place.base, at = wrap(place.at + touch.at), bytes = touch.bytes))
+    let way = Scouting.Write(base = place.base, at = wrap(place.at + touch.at), bytes = touch.bytes)
+    drops(&w, way)
+    reads_again(&w, way)
   }
 }
 
@@ -470,7 +482,20 @@ positional fn reaches(w: &Walker, way: Scouting.Write, base: u32, at: i64, bytes
 }
 
 // Forgets what others can have written: all but private buffers and tables.
-positional fn forgets(w: &Walker) { drops(&w, Scouting.Write()) }
+positional fn forgets(w: &Walker) {
+  drops(&w, Scouting.Write())
+  reads_again(&w, Scouting.Write())
+}
+
+// Has what the loops around hand on be read again where the write [way] can have changed it. A store that is walked
+// says what it puts there; this is for a call that writes there, or a step of which nothing is known.
+positional fn reads_again(w: &Walker, way: Scouting.Write) {
+  for k in 0..w.carried.count {
+    let kept = w.carried.get(k) else { break }
+    if not reaches(&w, way, kept.base, kept.at, Scouting.bytes_of(kept.type)) { continue }
+    set_cell(&w, kept.cell, loads(&w, Pir.Step(op = .load), kept.type, kept.base, kept.at, w.p.here))
+  }
+}
 
 // Forgets what the write [way] can have changed.
 positional fn drops(w: &Walker, way: Scouting.Write) {
@@ -523,6 +548,10 @@ positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, addres
   let by: i64 = wrap(place.at + step.number)
   let base = p.node(place.base)
   if base.op == .address and base.root == .table { if let made = tabled(&w, base.symbol, by, type) { return made } }
+  // A place that a loop around hands on is read from what the turns hand on.
+  if let kept = carried_at(&w, place.base, by) {
+    if kept.type == type { return p.stand(w.cells.get(kept.cell) else 0) }
+  }
   for k in 0..w.held.count {
     let one = &w.held.used()[k] else { break }
     if one.base == place.base and one.at == by and one.type == type { return p.stand(one.value) }
@@ -586,6 +615,23 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   }
   p.acts()
   hold(&w, place.base, by, type, plain, made)
+  if let kept = carried_at(&w, place.base, by) {
+    // What is stored is handed on. Bytes of another kind are read again as what the turns hand on.
+    let now = if kept.type == type then plain
+        else loads(&w, Pir.Step(op = .load, mark = step.mark), kept.type, place.base, by, p.here)
+    set_cell(&w, kept.cell, now)
+  }
+}
+
+// The innermost place that the loops around hand on at these bytes, if there is one.
+positional fn carried_at(w: &Walker, base: u32, at: i64) -> Carried? {
+  var k = w.carried.count
+  while k > 0 bound most_held {
+    k -= 1
+    let one = w.carried.get(k) else { break }
+    if one.base == base and one.at == at { return one }
+  }
+  return none
 }
 
 positional fn buffer(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], v: u32) -> u32 {
@@ -899,7 +945,14 @@ positional fn there(w: &Walker, which: u32, r: u32, n: u32, is_open: bool, from:
     is_other = true
   }
   if not is_other { return n }
-  if one.op == .prove { return kids[0] else n }
+  if one.op == .prove {
+    // The claim is made again of what its number is in this side. A division rests on it in writing, and of a number
+    // whose range nothing tells it cannot be written anew where it is read.
+    let ends = one.extra.view(p.numbers.used()) else []
+    let low = ends[0] else 0
+    let high = ends[1] else 0
+    return Folds.claim(&p, kids[0] else n, low, high, one.traits & .nonzero != .none, kids[1] else nowhere, one.number)
+  }
   let like = stack(Pools.Node)
   like = Pools.Node()
   like.op = one.op
@@ -1143,7 +1196,7 @@ positional fn meet(
     let a = sides.get(k) else { break }
     let b = others.get(k) else { break }
     let n = p.given(p.type(a), p.here, own)
-    let range = Pools.joins(p.node(a).range, p.node(b).range)
+    let range = Pools.joins(p.each(a), p.each(b))
     p.limit(n, range)
     if let node = &p.nodes.used()[n] {
       if p.is_constant(a) and p.is_constant(b) {
@@ -1283,9 +1336,14 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
 
   // What it writes is not known any more, in the loop and behind it.
   let ways = ways_of(&w, &g, step.region, region)
+  // A place that a turn reads first thing and that the loop writes nowhere else holds what the last turn stored there.
+  // So the turns hand it on, and none loads it. The stores stay: who reads the place by another address finds it.
+  let carried = stack(Lists.List(Held))
+  if not ways.is_any { carries(&w, &g, step.region, region, ways, &carried) }
   if ways.is_any {
     w.held.clear()
   }
+  let around = w.carried.count
   for way in (Spans.view(span = ways.writes, items = w.loop_writes.used()) else []) { drops(&w, way) }
   // The cells that a turn changes are carried.
   let cells = stack(Lists.List(u32))
@@ -1300,6 +1358,25 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     if own.step >= region.first { continue }
     let which = wrap(g.first_cell + one.cell)
     if is_new(&w, which) { p.room.push(&cells, which) }
+  }
+  // So is a place that a loop around hands on, where this one stores to it,
+  for k in 0..around {
+    let kept = w.carried.get(k) else { break }
+    let stores = any(for way in (Spans.view(span = ways.writes, items = w.loop_writes.used()) else []) {
+      way.base == kept.base and way.at == kept.at
+    })
+    if stores and is_new(&w, kept.cell) { p.room.push(&cells, kept.cell) }
+  }
+  // and each place that this one hands on itself: it is a cell from here to the end of the loop, which begins as what
+  // lies there in front of it.
+  if carried.count != 0 { w.hands = true }
+  for one in carried.used() {
+    let cell = w.cells.count
+    p.room.push(&w.cells, one.value)
+    p.room.push(&w.types, one.type)
+    p.room.push(&w.stamps, 0)
+    p.room.push(&w.carried, Carried(base = one.base, at = one.at, type = one.type, cell = cell))
+    p.room.push(&cells, cell)
   }
   let mark = p.noted()
   let first = w.was.count
@@ -1329,6 +1406,12 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     p.room.push(&params, n)
     p.room.push(&reads, start)
     if let by = counts(&w, &g, step.region, v, next, until) { limits(&w, &g, step.region, n, start, by) }
+    // One that the loop hands on only where it is not 0 is not 0 in any turn, if it is not at the beginning.
+    let all = Pools.full(p.type(n))
+    if asks and all.is_known and all.low == 0 and hands_on_some(&w, &g, step.region, v, next, until) {
+      let from = p.seen(p.stand(start))
+      if from.is_known and from.low > 0 { p.limit(n, Pools.Range(is_known = true, low = 1, high = all.high)) }
+    }
   }
   // What the prover says of what goes round stands at the beginning of the turn.
   for k in region.first..region.end {
@@ -1418,6 +1501,169 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     set_cell(&w, cell, n)
     nth = sat(nth + 1)
   }
+  // Behind the loop a place that it handed on holds what the last turn left there, and is a place like any other.
+  var own_cells = nowhere
+  for k in around..w.carried.count {
+    let kept = w.carried.get(k) else { break }
+    own_cells = min(own_cells, kept.cell)
+    hold(&w, kept.base, kept.at, kept.type, p.stand(w.cells.get(kept.cell) else 0), nowhere)
+  }
+  // It was a cell only while its loop was walked. What is noted of its changes goes, or a branch or a loop around this
+  // one would hand it on as it does with the cells of a buffer, and what it began as stands where the loop does, which
+  // may be one way of that branch alone.
+  if own_cells != nowhere {
+    let past = sat(own_cells + sat(w.carried.count - around))
+    var left: u32 = 0
+    for k in 0..w.was.count {
+      let one = w.was.get(k) else { break }
+      if one.cell >= own_cells and one.cell < past { continue }
+      if left != k { let _ = w.was.set(index = left, item = one) }
+      left = sat(left + 1)
+    }
+    w.was.truncate(left)
+  }
+  w.carried.truncate(around)
+}
+
+// So many places a loop carries. Each holds a register over the whole loop, and a turn begins with one or two loads of
+// what it counts with.
+const most_carried: u32 = 4
+
+// Whether [step] of the loop [r] ends the program in a turn that is not the first, and does nothing else: it asks
+// whether the index of the loop is a number that is not 0, and faults if so.
+positional fn is_limit(w: &Walker, g: &Frame, r: u32, region: Pir.Region, step: Pir.Step) -> bool {
+  if step.op != .branch or step.other != 0 or step.results.count != 0 { return false }
+  let owner = g.body.steps[region.owner] else { return false }
+  if owner.traits & .indexed == .none { return false }
+  let asks = maker(&g, Pir.reads(of = &g.body, step = step)[0] else nowhere)
+  let sides = Pir.reads(of = &g.body, step = asks)
+  if asks.op != .equal or (sides[0] else nowhere) != region.params.at { return false }
+  let turn = outside(&g, sides[1] else nowhere, r)
+  if turn == nowhere or (w.p.value(turn) else 0) <= 0 { return false }
+  let side = g.body.regions[step.region] else { return false }
+  if side.end - side.first != 2 { return false }
+  return (g.body.steps[side.first] else Pir.Step()).op == .fault
+}
+
+// So many terms of the question of a loop are looked at.
+const most_terms: u32 = 8
+
+// Whether the question [until] of the loop [r] says that what it hands on as [param], which is [next], is not 0: then
+// [param] is not 0 in any turn if it is not in the first. The question is one term or several joined by `and`. A
+// branch that gives [next] goes the way that a term says, a term says of what stands there that it is not 0, and
+// [param] itself is not 0 if it was not.
+positional fn hands_on_some(w: &Walker, g: &Frame, r: u32, param: u32, next: u32, until: u32) -> bool {
+  let terms = stack(Lists.List(memory = stack([u32; most_terms]), count = 0))
+  let _ = terms.push(until)
+  var k: u32 = 0
+  // Each turn takes a term apart or goes on to the next one.
+  while k < terms.count bound 2 * most_terms {
+    let term = terms.get(k) else { break }
+    let made = maker(&g, term)
+    let sides = Pir.reads(of = &g.body, step = made)
+    if made.op == .bits_and and terms.count + 1 < most_terms {
+      let _ = terms.set(index = k, item = sides[0] else term)
+      let _ = terms.push(sides[1] else term)
+      continue
+    }
+    k += 1
+  }
+  var v = next
+  for _ in 0..4 {
+    let value = g.body.values[v] else { return false }
+    let made = g.body.steps[value.step] else { return false }
+    if value.step == nowhere or made.op != .branch or made.other == 0 { break }
+    let asks = Pir.reads(of = &g.body, step = made)[0] else { return false }
+    var side: u32 = 0
+    for term in terms.used() {
+      if term == asks { side = made.region } else if is_opposite(&g, term, asks) { side = made.other }
+    }
+    let way = g.body.regions[side] else { return false }
+    if side == 0 or way.end <= way.first { return false }
+    let gives = Pir.reads(of = &g.body, step = g.body.steps[way.end - 1] else Pir.Step())
+    v = gives[v - made.results.at] else { return false }
+  }
+  if v == param { return true }
+  let type = (g.body.values[v] else Pir.Value()).type
+  if type.lanes != 1 or not type.kind.is_integer() or type.kind.is_signed() { return false }
+  for term in terms.used() {
+    let made = maker(&g, term)
+    let sides = Pir.reads(of = &g.body, step = made)
+    let a = sides[0] else nowhere
+    let b = sides[1] else nowhere
+    // `v != 0`, `v > 0` and `0 < v`, of a number without a sign.
+    let other = if a == v and (made.op == .unequal or made.op == .greater) then b
+        else if b == v and (made.op == .unequal or made.op == .less) then a
+        else nowhere
+    let zero = outside(&g, other, r)
+    if zero != nowhere and w.p.value(zero) == 0 { return true }
+  }
+  return false
+}
+
+// Whether the truth value [one] of the input is `not` [two]: the opposite question of the same two, or its complement.
+positional fn is_opposite(g: &Frame, one: u32, two: u32) -> bool {
+  let first = maker(&g, one)
+  let second = maker(&g, two)
+  let a = Pir.reads(of = &g.body, step = first)
+  let b = Pir.reads(of = &g.body, step = second)
+  if first.op == .complement and (a[0] else nowhere) == two { return true }
+  if second.op == .complement and (b[0] else nowhere) == one { return true }
+  let is_other = (first.op == .equal and second.op == .unequal) or (first.op == .unequal and second.op == .equal)
+  if not is_other or length(a) != 2 or length(b) != 2 { return false }
+  return (a[0] == b[0] and a[1] == b[1]) or (a[0] == b[1] and a[1] == b[0])
+}
+
+// Finds the places that the loop [r] carries from turn to turn and puts them behind [to], each with what lies there in
+// front of the loop. A turn reads or writes such a place before anything can end it, so the first turn does, which
+// always runs (`spec/pir.md` §3.1), and a load in front of the loop reads nothing that the loop would not. Some turn
+// stores there, and no other write of the loop reaches these bytes, so nothing but the turns themselves changes them.
+positional fn carries(w: &Walker, g: &Frame, r: u32, region: Pir.Region, ways: Ways, to: &Lists.List(Held)) {
+  let p = &w.p
+  let writes = Spans.view(span = ways.writes, items = w.loop_writes.used()) else []
+  var at = region.first
+  while at < region.end and to.count < most_carried bound greatest(u32) {
+    let step = g.body.steps[at] else { return }
+    let here = at
+    at = wrap(at + 1)
+    let op = step.op
+    // The question whether the turn is one too many (`while .. bound`) is no in the first turn.
+    if is_limit(&w, &g, r, region, step) {
+      at = (g.body.regions[step.region] else Pir.Region()).end
+      continue
+    }
+    // A step that only gives a number goes on to the next. Behind any other the turn may be over, and the program too.
+    let goes_on = Scouting.is_number(op) and step.region == 0 and op != .fault and op != .next and op != .leave
+    if not goes_on and op != .load and op != .store { return }
+    if goes_on or step.extra.count != 0 or (g.scout.cell_of[here] else 0) != 0 { continue }
+    let reads = Pir.reads(of = &g.body, step = step)
+    let address = reads[if op == .load then 0 else 1] else { continue }
+    let from = g.scout.origins[address] else { continue }
+    let base = outside(&g, from.base, r)
+    if not from.is_fixed or base == nowhere { continue }
+    let value = if op == .load then step.results.at else (reads[0] else nowhere)
+    let type = (g.body.values[value] else Pir.Value()).type
+    let bytes = Scouting.bytes_of(type)
+    let place = Folds.place(&p, base)
+    let by: i64 = wrap(place.at + from.at + step.number)
+    if bytes == 0 or any(for had in to.used() { had.base == place.base and had.at == by }) { continue }
+    // A loop around hands it on already, and this one goes along with that.
+    if carried_at(&w, place.base, by) != none { continue }
+    var is_stored = false
+    var is_alone = true
+    for way in writes {
+      if way.base == place.base and way.at == by and way.bytes == bytes {
+        is_stored = true
+      } else if reaches(&w, way, place.base, by, bytes) {
+        is_alone = false
+      }
+    }
+    if not is_stored or not is_alone { continue }
+    var start = nowhere
+    for had in w.held.used() { if had.base == place.base and had.at == by and had.type == type { start = had.value } }
+    if start == nowhere { start = loads(&w, Pir.Step(op = .load, mark = step.mark), type, place.base, by, p.here) }
+    p.room.push(&to, Held(base = place.base, at = by, type = type, value = p.stand(start)))
+  }
 }
 
 // Whether all numbers of the loop [r] are known, which begins with [starts]: it reads constants and tables alone.
@@ -1449,7 +1695,7 @@ positional fn leaves(w: &Walker, param: u32, start: u32, next: u32, given: u32) 
   }
   // What every turn gives anew and hangs on none.
   if p.is_seen(to) { return to }
-  p.limit(given, p.node(next).range)
+  p.limit(given, p.each(next))
   return given
 }
 

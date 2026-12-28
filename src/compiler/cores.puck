@@ -437,7 +437,7 @@ const rows: [Row] = [
     (0, quotients, 0, 2),
     (0, quotients, 0, 2)
   ),
-  (0, 0xF9, 0xF9, .always, carry_out, (1, alu), (1, alu)),
+  (0, 0xF8, 0xF9, .always, carry_out, (1, alu), (1, alu)),
   (0, 0xFF, 0xFF, .lowers, rm_in | rm_out | flags_out, (1, alu), (1, alu)),
   (0, 0xFF, 0xFF, .leads, rm_in, (0, ends), (0, branches)),
   (0, 0xFF, 0xFF, .always, rm_in, (0, ends, 1, 2), (0, branches, 1, 2)),

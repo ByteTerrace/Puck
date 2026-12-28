@@ -1,0 +1,78 @@
+/// A quotient of `unit64` is one of its numbers, held to its ends, however far the numbers of a product that is divided
+/// would go: more than 128 bits take that as well as fewer.
+module Quotients
+
+fn twice(u: unit64, w: unit64) -> unit64 { return sat((u * 2) / w) else 1 }
+fn thrice(u: unit64, w: unit64) -> unit64 { return sat((u * 3) / w) else 1 }
+fn four(u: unit64, w: unit64) -> unit64 { return sat((u * 4) / w) else 1 }
+fn many(u: unit64, w: unit64) -> unit64 { return sat((u * 1000) / w) else 1 }
+fn less(u: unit64, w: unit64) -> unit64 { return sat((u * -4) / w) else 1 }
+fn on(a: fixed64, u: unit64, w: unit64) -> fixed64 { return a * sat((u * 4) / w) else 1 }
+fn lanes(v: unit64x2, w: unit64 in 0.25..=1) -> unit64x2 { return sat((v * 4) / w) }
+
+example {
+  twice(u = 0.125, w = 0.5) == 0.5
+  thrice(u = 0.125, w = 0.5) == 0.75
+  four(u = 0, w = 1) == 0
+  four(u = 0.125, w = 1) == 0.5
+  four(u = 0.125, w = -0.5) == -1
+  four(u = -0.125, w = -0.5) == 1
+  four(u = 1, w = 0) == 1
+  many(u = 0.001, w = 1) == sat((0.001unit64 * 1000) / 1unit64)
+  less(u = 0.125, w = 0.5) == -1
+  on(a = 100, u = 0.125, w = 0.5) == 100
+  lanes(v = (0.125, -0.125), w = 0.5) == (1, -1)
+}
+
+// The ends.
+example {
+  raw(twice(u = 1, w = 0.5)) == greatest(i64)
+  raw(thrice(u = 1, w = 0.5)) == greatest(i64)
+  raw(four(u = 1, w = 0.5)) == greatest(i64)
+  raw(four(u = -1, w = 0.5)) == least(i64)
+  raw(many(u = 1, w = 0.0001)) == greatest(i64)
+  raw(less(u = 1, w = 0.0001)) == least(i64)
+}
+
+// A product of three.
+fn row(u: unit64, w: unit64, n: i32) -> unit64 { return sat(((w * n) * w) / u) else 1 }
+
+example {
+  row(u = 1, w = 0.5, n = 3) == 0.75
+  row(u = -0.5, w = 0.25, n = 8) == -1
+  row(u = 0, w = 0.5, n = 3) == 1
+  raw(row(u = 0.5, w = 1, n = 100000)) == greatest(i64)
+}
+
+// Sums of products.
+fn sums(x: unit64, y: unit64, z: unit64, w: unit64) -> unit64 { return sat((x * y + z * z) / w) else 1 }
+
+example {
+  sums(x = 0.5, y = 0.5, z = 0.5, w = 1) == 0.5
+  sums(x = -0.5, y = 0.5, z = 0.25, w = 0.25) == -0.75
+  sums(x = 1, y = 1, z = 1, w = 0) == 1
+  raw(sums(x = 1, y = 1, z = 1, w = 0.5)) == greatest(i64)
+}
+
+// Against the same worked out in 256 bits.
+fn exact(u: unit64, w: unit64, by: i32) -> i64 {
+  let n = i256(raw(u)) * by * (1i256 << 62) * (if raw(w) < 0 then -1 else 1)
+  let d = max(abs(i256(raw(w))), 1)
+  let q = n / d
+  let r = abs(n - q * d) * 2
+  let is_up = r > d or (r == d and q & 1 != 0)
+  let near = if not is_up then q else if n < 0 then q - 1 else q + 1
+  return i64(clamp(near, i256(least(i64)), i256(greatest(i64))))
+}
+
+property(a: i64, b: i64, by: u32 in 0..=62) {
+  let w = unit_from_raw(b >> by)
+  if raw(w) != 0 {
+    raw(four(u = unit_from_raw(a >> (by / 2)), w = w)) == exact(u = unit_from_raw(a >> (by / 2)), w = w, by = 4)
+    raw(many(u = unit_from_raw(a >> by), w = unit_from_raw(b))) == exact(
+          u = unit_from_raw(a >> by),
+          w = unit_from_raw(b),
+          by = 1000,
+        )
+  }
+}

@@ -70,7 +70,10 @@ export positional fn takes_params(w: &Weaving.Loom) {
       w.l.c.room.push(&params, made)
       w.l.c.room.push(&own, made)
     }
-    if v != nowhere { Weaving.takes(&w.l, v, type, own.used()) }
+    if v != nowhere {
+      Weaving.takes(&w.l, v, type, own.used())
+      if not w.is_bare { Weaving.says_fixed(&w, v) }
+    }
   }
   takes_handed(&w, &params)
   if w.counts.depth != 0 {

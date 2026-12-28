@@ -1,0 +1,49 @@
+/// What a variant of an enum holds is any number while the enum is another variant, also where a member of the struct
+/// around it was assigned and a loop then assigns the whole struct.
+module HeldInStructs
+enum E { w0 w1(u8) w2(u16) }
+struct S { e: E n: u32 }
+struct Deep { s: S last: u32? }
+
+fn takes(b: bool, turns: u32) -> bool {
+  let t: S = if b then S(e = .w0, n = 1) else S(e = .w2(300), n = 2)
+  var s: S = S(e = .w0, n = 0)
+  s.e = .w1(9)
+  for _ in 0..turns { s = t }
+  return s.e == .w2(300)
+}
+// The first one of a loop that turns once is known to be gone,
+fn once(b: bool) -> bool {
+  let t: S = if b then S(e = .w0, n = 1) else S(e = .w2(300), n = 2)
+  var s: S = S(e = .w0, n = 0)
+  s.e = .w1(9)
+  for i: u32 in 0..1 { s = t }
+  return s.e == .w2(300)
+}
+// and a branch in the loop can choose.
+fn chosen(turns: u32) -> u32 {
+  let t: Deep = Deep(s = S(e = .w2(300), n = 2), last = none)
+  let u: Deep = Deep(s = S(e = .w1(7), n = 3), last = 5)
+  var s: Deep = Deep(s = S(e = .w0, n = 0), last = none)
+  s.s.e = .w1(9)
+  s.last = 4
+  for k in 0..turns { if k % 2 == 0 { s = t } else { s = u } }
+  let held: u32 = match s.s.e {
+    w0 { 0 }
+    w1(n) { n }
+    w2(n) { n }
+  }
+  return held + (s.last else 1000)
+}
+
+example {
+  not takes(b = false, turns = 0)
+  takes(b = false, turns = 1)
+  takes(b = false, turns = 3)
+  not takes(b = true, turns = 1)
+  once(b = false)
+  not once(b = true)
+  chosen(turns = 0) == 13
+  chosen(turns = 1) == 1300
+  chosen(turns = 2) == 12
+}

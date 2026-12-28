@@ -149,10 +149,10 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   let earlier = before(&m, first.path)
   let has_plans = length(earlier) != 0 or any(for one in sources { one.is_asked and has_plan(one.text) })
   var can_go = true
+  let ran = stack(Lists.List(Worldmaking.Ran))
   if has_plans {
     Assembling.add_all(&m, &w, sources)
     if let last = earlier[sat(length(earlier) - 1)] {
-      let ran = stack(Lists.List(Worldmaking.Ran))
       let text = m.read(last.text) else ""
       let files = stack([Worldmaking.Added(path = m.shown(last.text), text = text, is_asked = true)])
       if not Worldmaking.ran_before(&w, files, Commands.deep_crew(&m), &ran) {
@@ -170,18 +170,30 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     let crew = Commands.deep_crew(&m)
     if order.tests {
       let _ = Trapping.open(&host)
-      let _ = Examining.check_tried(&h, crew, &stack(Examining.Told), host, &m.system, order.tries)
+      // `--platform web` adds its trials to the native ones and takes the place of none: a block can fail in only one.
+      var usual = order.tries
+      usual.web = false
+      tried(&m, &h, crew, host, usual)
     } else {
       let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew))
     }
-    put_all(&m, &h.program, &to)
+    put_all(&m, &h.program, 0, &to)
+    if order.tests and order.tries.web {
+      let web = stack(Making.Making)
+      if not Making.open(&web, &m.system) { return no_memory() }
+      for one in sources { Examining.add(&m, &web, one.path, one.text, one.is_asked) }
+      for one in ran.used() { Sourcing.runs(&web.program, one.name, one.state) }
+      tried(&m, &web, crew, host, order.tries)
+      put_all(&m, &web.program, to.heard.count, &to)
+      Making.close(&web)
+    }
     // A program has all of its modules or none, so one with a mistake has nothing to run.
     if order.tests and order.tries.arm64 != "" and h.program.wrong == 0 {
       m.room.push_all(&to.stops, Emulating.wrong(&m, sources, order.tries.arm64, order.tries.passes))
     }
     if w.homes.count != 0 {
       let _ = Worldmaking.declarations(&w, crew)
-      put_all(&m, &w.program, &to)
+      put_all(&m, &w.program, 0, &to)
     }
   }
   to.went = to.wrong == 0 and to.stops.count == 0 and order.by != .check
@@ -193,7 +205,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     if not Making.open(&again, &m.system) { return no_memory() }
     for one in sources { Examining.add(&m, &again, one.path, one.text, one.is_asked) }
     Measuring.refuses(&m, &again)
-    put_all(&m, &again.program, &to)
+    put_all(&m, &again.program, 0, &to)
     put_edits(&m, first.path, again.program.told.used(), &edits)
     Making.close(&again)
   }
@@ -201,6 +213,16 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   to.mended = with(&m, first.text, edits.used(), .placeholder)
   Making.close(&h)
   return not m.lacks() or no_memory()
+}
+
+// Runs all blocks of the program that [h] has read, as [tries] asks, and says what had no run.
+positional fn tried(m: &Shell.Shell, h: &Making.Making, crew: Crews.Crew, host: Hosting.Host, tries: Examining.Tries) {
+  let told = stack(Examining.Told)
+  let _ = Examining.check_tried(&h, crew, &told, host, &m.system, tries)
+  let untried = Examining.untried_words(&m.room, told.untried)
+  if untried != "" { Shell.warn(m.room.joined([untried, ".\n"])) }
+  let unended = Examining.unended_words(&m.room, told.unended)
+  if unended != "" { Shell.warn(m.room.joined([unended, ".\n"])) }
 }
 
 fn no_memory() -> bool {
@@ -216,14 +238,18 @@ positional fn has_plan(text: [u8]) -> bool {
   return Texts.find(text = text, part = "\nworld ") != none or Texts.find(text = text, part = "\nnode ") != none
 }
 
-// Puts what the reading [p] tells behind [to], but for what is there.
-positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, to: &Look) {
+// Puts what the reading [p] tells behind [to], but for what is there, and for what one of the first [said] messages of
+// [to] says already in other words: the same code of the same line.
+positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, said: u32, to: &Look) {
   Sourcing.settle(&p)
   var mistakes: u32 = 0
   for one in p.told.used() {
     if not Sourcing.is_remark(one.said) { sat(mistakes += 1) }
-    let is_there = any(for had in to.heard.used() {
-      had.path == one.path and had.line == one.line and had.shown == one.shown
+    let heard = to.heard.used()
+    let is_there = any(for k in 0..length(heard) {
+      heard[k].path == one.path
+          and heard[k].line == one.line
+          and (heard[k].shown == one.shown or (k < u64(said) and heard[k].code == one.code))
     })
     if is_there { continue }
     let trust = if one.edits == 0 then "no edit" else word_of(one.trust)
@@ -288,7 +314,7 @@ positional fn compose(
     ))
     Assembling.resume(&m, name.name, &asked, folder, &how)
     let is_made = Worldmaking.compose(&w, name.name, how)
-    put_all(&m, &w.program, &to)
+    put_all(&m, &w.program, 0, &to)
     put_edits(&m, first.path, w.program.told.used(), &edits)
     if not is_made and to.wrong == 0 and to.stops.count == 0 {
       m.room.push_all(&to.stops, w.program.messages.used())
@@ -537,7 +563,9 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     let end: u64 = Texts.find(text = one, part = fails) else length(one)
     let wanted = Texts.trimmed(one[end + length(fails)..] else "")
     let line = with_folder(&m, one[0..end] else one, own)
-    let words = m.room.joined([split(&m, line), copy, "\0--cache-read-only\0", m.held()])
+    let has_cores = Texts.find(text = line, part = "--cores ") != none
+    let held = if has_cores then m.held_places() else m.held()
+    let words = m.room.joined([split(&m, line), copy, "\0--cache-read-only\0", held])
     let code: u32 = Os.run_program_into(
       path = address(m.room.joined([m.own_path(), "\0"])),
       arguments = words,

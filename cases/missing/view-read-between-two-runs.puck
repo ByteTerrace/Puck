@@ -1,0 +1,20 @@
+// Missing: a caller knows what a function reads behind a run and what it puts somewhere, but not which of them comes
+// first. So what the function puts there for its second run counts as there behind the first one, which ended it.
+module ViewReadBetweenTwoRuns
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn reads_between(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  do()
+  let x = d.taken[0] else 1
+  d.taken = some(a = &a)
+  do()
+  return x
+}
+fn of_another(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &b)
+  return reads_between(a = &a, d = &d, do = () { a.reset(0) })  // says E019
+}

@@ -1,0 +1,26 @@
+// No two turns have one index, but to see that takes more tries than are made, which the refusal says.
+module ManyLoops
+random sea
+state { n: u32 = 0 }
+tick {
+  for a in 0..4u32 {
+    for b in 0..4u32 {
+      for c in 0..4u32 {
+        for d in 0..4u32 {
+          for e in 0..4u32 {
+            for f in 0..4u32 {
+              for g in 0..4u32 {
+                for h in 0..4u32 {
+                  let low = 1000000 * a + 1000001 * b + 1000007 * c + 1000049 * d
+                  let high = 1000343 * e + 1002401 * f + 1016807 * g + 1117649 * h
+                  // says R019 placeholder "cut off after 16384 turns"
+                  n = random_at(sea, low + high)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

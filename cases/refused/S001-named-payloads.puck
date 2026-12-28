@@ -1,0 +1,8 @@
+/// A payload of a variant is one type. Several values written as parameters are told once, and nothing behind that.
+module NamedPayloads
+
+// says S001 no edit "A payload is one type and has no name", "as in `two(Name)`"
+enum Pair { neither two(a: u32, b: u32) }
+
+// says S001 no edit "A payload is one type and has no name", "as in `three(Name)`"
+enum Triple { nothing three(a: u32 in 1..=3, b: [u8; 4], c: bool = true) }

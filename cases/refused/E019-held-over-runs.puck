@@ -1,0 +1,99 @@
+// A function looks up a view behind one run of its block and reads it behind the next one, which gave back what the first
+// one took. That the block put something else in its place makes that other memory no better.
+module HeldOverRuns
+import Arenas
+
+struct Desk { taken: [u32] n: u32 }
+struct Shelf { desks: &[Desk] n: u32 }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn renew(d: &Desk, a: &Arenas.Arena) {
+  a.reset(0)
+  d.taken = some(a = &a)
+}
+
+fn held(d: &Desk, do: fn()) -> u32 {
+  do()
+  let v = d.taken
+  do()
+  return v[0] else 0
+}
+fn the_room_itself(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return held(d = &d, do = () { a.reset(0) d.taken = room([u32; 2], &a.source) else [] })  // says E019
+}
+fn by_a_call(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return held(d = &d, do = () { renew(d = &d, a = &a) })  // says E019
+}
+
+fn from_the_turn_before(d: &Desk, n: u32, do: fn()) -> u32 {
+  var v: [u32] = []
+  var sum: u32 = 0
+  for _ in 0..n {
+    do()
+    sum = sum ^ (v[0] else 0)
+    v = d.taken
+  }
+  return sum
+}
+fn in_turns(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return from_the_turn_before(d = &d, n = 3, do = () { renew(d = &d, a = &a) })  // says E019
+}
+
+// One function hands the block on, and one runs it in a block of its own.
+fn hands_on(d: &Desk, do: fn()) -> u32 { return held(d = &d, do = do) }
+fn runs_it(d: &Desk, do: fn()) -> u32 { return held(d = &d, do = () { do() }) }
+fn handed_on(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return hands_on(d = &d, do = () { renew(d = &d, a = &a) })  // says E019
+}
+fn in_a_block(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return runs_it(d = &d, do = () { renew(d = &d, a = &a) })  // says E019
+}
+
+// It lies in a struct of the function between the runs.
+fn put_away(d: &Desk, do: fn()) -> u32 {
+  let own = stack(Desk)
+  do()
+  own.taken = d.taken
+  do()
+  return own.taken[0] else 0
+}
+fn away(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return put_away(d = &d, do = () { renew(d = &d, a = &a) })  // says E019
+}
+
+// The function holds the row, and the block puts another one in its place.
+fn first_desk(s: &Shelf, do: fn()) -> u32 {
+  let desks = s.desks
+  do()
+  let one = desks[0] else { return 0 }
+  return one.taken[0] else 0
+}
+fn by_the_row_before(a: &Arenas.Arena, b: &Arenas.Arena, s: &Shelf) -> u32 {
+  s.desks = room([Desk; 1], &b.source) else { return 0 }
+  return first_desk(s = &s, do = () {  // says E019
+    if let one = &s.desks[0] { one.taken = some(a = &a) }
+    a.reset(0)
+    s.desks = []
+  })
+}
+
+// What a call took before the block was run is over too where a call in the block takes some for the same place.
+fn before(d: &Desk, do: fn()) -> u32 {
+  let v = d.taken
+  do()
+  return v[0] else 0
+}
+fn from_before(a: &Arenas.Arena, d: &Desk) -> u32 {
+  renew(d = &d, a = &a)
+  return before(d = &d, do = () { renew(d = &d, a = &a) })  // says E019
+}
+
+// Looked up behind the last run, but this one gave back what it had put there.
+fn behind(d: &Desk, do: fn()) -> u32 {
+  do()
+  let v = d.taken
+  return v[0] else 0
+}
+fn left_there(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return behind(d = &d, do = () { renew(d = &d, a = &a) a.reset(0) })  // says E019
+}

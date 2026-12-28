@@ -1,0 +1,22 @@
+/// `if let y = x then a else b` asks for a member of a population, which can be gone, as an `if let` with blocks does.
+module Herd
+struct Sheep { at: i32 = 0 }
+state { flock: [Sheep; ..=8] leader: flock.Id here: i32 = 0 }
+
+fn goal(s: &State) -> i32 { return if let t = s.flock[s.leader] then t.at else s.here }
+fn shown_by(s: &State) -> i32 {
+  let to = if let t = &s.flock[s.leader] then t.at else 40
+  return to
+}
+
+tick { here = if let t = flock[leader] then sat(t.at + here) else -1 }
+
+example {
+  let s = stack(State)
+  s.here = 7
+  goal(s = &s) == 7 and shown_by(s = &s) == 40
+  s.leader = s.flock.add(Sheep(at = 12)) else { return }
+  goal(s = &s) == 12 and shown_by(s = &s) == 12
+  s.flock.remove(s.leader)
+  goal(s = &s) == 7 and shown_by(s = &s) == 40
+}

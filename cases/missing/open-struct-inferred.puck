@@ -1,0 +1,9 @@
+// Missing: a struct with an array and a type left open is not built from arguments that say the type: the place has to
+// say it, as in `let s = stack(S(u32))`.
+module Open
+struct S { row: [T; 2] } where T in any
+fn f(row: &[u32; 2]) -> u32 {
+  // says T049 no edit
+  let s = stack(S(row = row))
+  return s.row[1]
+}

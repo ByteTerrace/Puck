@@ -1,13 +1,15 @@
-/// Whether bits can be such that all of some clauses hold. A clause is a list of bits of which at least one has to be
-/// set. [solve] gives such bits, or a proof that there are none, or neither within its steps. It counts those and asks
-/// no clock, so it gives the same answer on every machine.
+/// Solves Boolean satisfiability problems expressed as clauses. Each clause requires at least one of its literals (a
+/// variable or its negation) to be true. [solve] returns a satisfying assignment, a proof that none exists, or
+/// [Answer.unknown]. The budget counts steps rather than time, so the same clauses, budget and storage give the same
+/// answer on every machine. The outcome can depend on clause order, budget and available storage.
 ///
-/// It learns a clause from each conflict (Marques-Silva and Sakallah, GRASP, 1996), looks at two bits of each clause
-/// (Moskewicz and others, Chaff, 2001), and decides on the bit that was in a conflict last (Biere and Fröhlich, 2015).
+/// The search learns a clause from each conflict (Marques-Silva and Sakallah, GRASP, 1996), watches two literals per
+/// nontrivial clause (Moskewicz and others, Chaff, 2001) and prioritizes variables from recent conflicts (Biere and
+/// Fröhlich, 2015).
 ///
-/// The proof is the clauses that it learned, each with those from which it follows, in the order in which they say so:
-/// LRAT (Cruz-Filipe and others, 2017). [holds] reads one without any search. It shares nothing with [solve] but the
-/// clauses that were asked, and is all that has to be right for a proof to count.
+/// Each learned clause comes with ordered hints identifying the clauses that imply it, following LRAT (Cruz-Filipe and
+/// others, 2017). Given the original clauses, only the proof checker [holds] needs to be trusted. It checks the hints
+/// without searching or relying on the internal state of [solve].
 module Solver
 import Arenas
 import Lists
@@ -15,18 +17,25 @@ import Spans
 import SplitMix64
 import Supplies
 
-/// Clauses, each a span of [bits]. A bit is twice its number, and one more for its opposite. Number 0 is not used.
+/// A set of clauses over variables numbered from 1. Encode variable k as `2*k` and its negation as `2*k + 1`. For
+/// example, literals 2 and 5 in one clause mean “variable 1 or the negation of variable 2”. Use consecutive variable
+/// numbers to save space. [solve] allocates slots even for unused numbers below the largest one.
 export struct Clauses {
+  /// Supply for clauses, search and proof checking. Open it before adding clauses.
   room: Supplies.Supply
+  /// Clause spans in insertion order, indexed from zero.
   all: Lists.List(Spans.Span)
+  /// Encoded literals referenced by the clause spans.
   bits: Lists.List(u32)
-  /// One more than the greatest number of a bit.
+  /// Number of variable slots, including unused slot zero. For each variable k, [add] sets this to the larger of the
+  /// current count and k + 1.
   count: u32
-  /// How many steps the last [solve] took.
+  /// Work counted by the most recent [solve], which can exceed its budget.
   steps: u64
 }
 
-/// Puts a clause of the bits [of] behind the others.
+/// Appends a clause by copying the literals in [of]. An empty clause makes the problem unsatisfiable. Check
+/// [Supplies.Supply.short] after adding clauses.
 export positional fn add(c: &Clauses, of: [u32]) {
   let at = c.bits.count
   c.room.push_all(&c.bits, of)
@@ -38,21 +47,27 @@ positional fn clause(c: &Clauses, nth: u32) -> [u32] {
   return (c.all.get(nth) else Spans.Span()).view(c.bits.used()) else []
 }
 
-/// What came of a question.
+/// Outcome of a satisfiability search.
 export enum Answer: u8 {
-  unknown = 0  /// The steps or the memory did not reach.
-  never = 1    /// No bits meet all clauses, and there is a proof.
-  found = 2    /// There are such bits.
+  unknown = 0  /// The step budget or available memory ran out.
+  never = 1    /// No assignment satisfies every clause. Check the proof with [holds].
+  found = 2    /// The returned assignment satisfies every clause.
 }
 
-// ---- The check of a proof
+// ---- Proof checking
 
-/// Whether [proof] shows that no bits meet all of [c]. For each clause that it adds it has how many bits that has and
-/// these, and how many clauses it follows from and their numbers. Each of these has one bit left that can be set, and
-/// the last has none. The clause that it adds last is empty.
+/// Checks whether [proof] establishes that no assignment satisfies [c]. Each record gives a literal count, those
+/// literals, a hint count and those clause indices. Number clauses from zero in input order, followed by previously
+/// proved clauses.
+///
+/// Assume the new clause is false. Each hint before the last must leave exactly one distinct literal whose negation is
+/// unset. Set that literal to true. It may already be true. The last hint must leave none, proving a contradiction. The
+/// final record must prove the empty clause. For example, if clauses 0 and 1 contain just literal 2 and literal 3
+/// respectively, the record `0, 2, 0, 1` proves the empty clause. The first hint forces variable 1 true and the second
+/// contradicts it. Checking uses [Clauses.room]. A failed check can also indicate insufficient memory.
 export positional fn holds(c: &Clauses, proof: [u32]) -> bool {
   let first = c.all.count
-  // Where the bits of each clause that was added lie in the proof.
+  // Store spans into the proof so later hints can refer to learned clauses without copying them.
   let added = stack(Lists.List(Spans.Span))
   let set: &[bool] = c.room.zeros(2 * u64(c.count))
   let undo = stack(Lists.List(u32))
@@ -102,29 +117,29 @@ export positional fn holds(c: &Clauses, proof: [u32]) -> bool {
 // ---- The search
 
 const nowhere: u32 = Supplies.nowhere
-// How many conflicts come before the first fresh start, in units of the sequence of Luby and others, 1993.
+// Scale the Luby restart sequence (Luby and others, 1993) by this many conflicts.
 const unit: u64 = 128
 
 struct Search {
-  first: u32              // How many clauses were asked.
-  links: Lists.List(u32)  // For each of the two watched bits of a clause the next place that watches it, from 1.
-  heads: &[u32]           // The first such place for each bit.
-  set: &[bool]            // Whether a bit is set, for it and for its opposite.
-  level: &[u32]           // How many decisions stood when a bit was set, by its number,
-  reason: &[u32]          // the clause that set it, from 1,
-  place: &[u32]           // and its place in [trail].
+  first: u32              // Original clause count, excluding learned clauses.
+  links: Lists.List(u32)  // Next watch for the same literal, indexed by clause and side. Links are one-based.
+  heads: &[u32]           // Head of each literal's watch list.
+  set: &[bool]            // Separate entries for a literal and its negation. Both clear means unassigned.
+  level: &[u32]           // Decision level of each variable's assignment.
+  reason: &[u32]          // One-based reason clause, or zero for a decision.
+  place: &[u32]           // Assignment position in [trail].
   trail: Lists.List(u32)
-  begins: Lists.List(u32)  // Where each decision stands in it.
-  looked: u32             // How many of them were followed.
-  before: &[u32]          // The bits in the order of their last conflict, by their numbers.
+  begins: Lists.List(u32)  // Trail position of each decision.
+  looked: u32             // Length of the propagated prefix of the trail.
+  before: &[u32]          // Predecessor by variable number in conflict order.
   after: &[u32]
   last: u32
-  next: u32               // No bit behind this one is open.
+  next: u32               // No variable after this cursor is unassigned. Search backward from here.
   stamp: &[u32]
   clock: u32
-  likes: &[bool]          // Which way a bit was set last.
+  likes: &[bool]          // Last truth value assigned to each variable.
   met: &[bool]
-  used: Lists.List(u64)   // What a conflict was made of: the place in the trail and the clause.
+  used: Lists.List(u64)   // Proof hints packed with trail positions so sorting restores propagation order.
   learned: Lists.List(u32)
   steps: u64
 }
@@ -137,9 +152,19 @@ positional fn level_of(s: &Search, bit: u32) -> u32 { return s.level[bit >> 1] e
 positional fn reason_of(s: &Search, bit: u32) -> u32 { return s.reason[bit >> 1] else 0 }
 positional fn place_of(s: &Search, bit: u32) -> u32 { return s.place[bit >> 1] else 0 }
 
-/// Looks for bits that meet all of [c], in at most [most] steps: the bits of clauses that it looks at. The bits of
-/// [found] are those then, by their numbers, and [proof] says for [holds] why there are none. [Clauses.steps] says how
-/// many it took.
+/// Searches for an assignment satisfying every clause of [c] with a budget of [most] steps. Each watch visit costs one
+/// step, as does each literal scanned for a replacement watch, during conflict resolution or when testing whether to
+/// shorten a clause. Choosing a decision costs one step per assigned variable skipped. The search checks the budget
+/// only between iterations, so [most] does not cap [Clauses.steps]: an iteration that starts below it runs whole, and
+/// an answer it reaches is returned. With the two clauses `[2]` and `[4]` and a [most] of 1, the answer is
+/// [Answer.found] after 2 steps. The initial scan for empty clauses and conflicting single literals runs even with a
+/// zero budget. Allow space for variable tables sized by [Clauses.count], two links per clause, the assignment trail,
+/// learned clauses and the proof.
+///
+/// The call clears [found]. On [Answer.found], read it by variable number starting at 1. Pass an empty [proof] list
+/// because the search appends records. Only [Answer.never] gives a complete proof for [holds]. On [Answer.unknown],
+/// discard partial output. The search can reorder literals within clauses and leaves learned literals in storage after
+/// removing their clause spans.
 export positional fn solve(c: &Clauses, most: u64, found: &Lists.List(bool), proof: &Lists.List(u32)) -> Answer {
   let s = stack(Search)
   let first = c.all.count
@@ -161,7 +186,7 @@ export positional fn solve(c: &Clauses, most: u64, found: &Lists.List(bool), pro
   c.steps = s.steps
   found.clear()
   if answer == .found { for k in 0..c.count { c.room.push(&found, is_set(&s, wrap(2 * k))) } }
-  // What it learned is in the proof.
+  // Restore the original clause count. Learned clauses are available in the proof.
   c.all.truncate(first)
   return if c.room.short then .unknown else answer
 }
@@ -216,7 +241,7 @@ positional fn search(c: &Clauses, s: &Search, most: u64, proof: &Lists.List(u32)
   return .unknown
 }
 
-// The sequence 1 1 2 1 1 2 4 and so on, from 1.
+// The Luby sequence starts with 1, 1, 2, 1, 1, 2, 4 at index 1.
 positional fn luby(nth: u64) -> u64 {
   var at = max(nth, 1)
   for _ in 0..64 {
@@ -228,7 +253,7 @@ positional fn luby(nth: u64) -> u64 {
   return 1
 }
 
-// Puts the bit with the number [k] last in the order.
+// Append variable [k] at the high-priority end of the decision order.
 positional fn push_last(s: &Search, k: u32) {
   put(&s.after, s.last, k)
   put(&s.before, k, s.last)
@@ -248,7 +273,8 @@ positional fn move_last(s: &Search, k: u32) {
   push_last(&s, k)
 }
 
-// Watches the first two bits of the clause [k].
+// Reserve two slots per clause so a watch index encodes both clause and side. Watch the first two literals
+// of each clause that has at least two. Propagation swaps replacements into these positions.
 positional fn watch(c: &Clauses, s: &Search, k: u32) {
   let bits = clause(&c, k)
   for side in 0..2u32 {
@@ -259,13 +285,13 @@ positional fn watch(c: &Clauses, s: &Search, k: u32) {
   }
 }
 
-// Sets [bit], which the clause [reason] says, from 1, or nobody.
+// Assign [bit] with a one-based [reason] clause, or zero for a decision.
 positional fn assign(c: &Clauses, s: &Search, bit: u32, reason: u32, proof: &Lists.List(u32)) {
   var why = reason
   let level = s.begins.count
   if level == 0 and reason != 0 {
     let from = clause(&c, reason - 1)
-    // What holds whatever is decided becomes a clause of its own, so that a proof can name it.
+    // At level zero the implication is unconditional. Record it as a unit clause so later proofs can cite it.
     if length(from) > 1 {
       c.room.push_all(&proof, [1, bit, u32(length(from))])
       for other in from { if other != bit { c.room.push(&proof, wrap(reason_of(&s, other) - 1)) } }
@@ -288,7 +314,7 @@ positional fn keep(c: &Clauses, s: &Search, bits: [u32]) -> u32 in 0..nowhere {
   return k
 }
 
-// The proof ends: the clause [wrong] has no bit left, whatever is decided.
+// The level-zero conflict in [wrong] proves the empty clause.
 positional fn finish(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)) {
   let from = clause(&c, wrong)
   c.room.push_all(&proof, [0, sat(u32(length(from)) + 1)])
@@ -296,7 +322,8 @@ positional fn finish(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32
   c.room.push(&proof, wrong)
 }
 
-// Sets all bits that follow from those that are set. Returns a clause of which no bit is left, or [nowhere].
+// Propagate forced literals until a clause conflicts or the trail is exhausted. Finish relinking the current
+// watch list even after a conflict so backtracking can reuse it. Return [nowhere] if there is no conflict.
 positional fn follow(c: &Clauses, s: &Search, proof: &Lists.List(u32)) -> u32 {
   while s.looked < s.trail.count bound nowhere {
     let out = (s.trail.get(s.looked) else 0) ^ 1
@@ -337,7 +364,7 @@ positional fn follow(c: &Clauses, s: &Search, proof: &Lists.List(u32)) -> u32 {
   return nowhere
 }
 
-// Takes back all decisions but the first [level].
+// Undo decisions after [level] and the assignments they implied.
 positional fn back(s: &Search, level: u32) {
   let to = s.begins.get(level) else { return }
   while s.trail.count > to bound nowhere {
@@ -350,10 +377,12 @@ positional fn back(s: &Search, level: u32) {
   s.looked = s.trail.count
 }
 
-// Notes that a clause is used which set a bit, or for one that holds whatever is decided the clause that says so.
+// Records the reason clause and trail position for an implication, including unconditional ones.
+// The conflicting clause has position [nowhere].
 positional fn note(c: &Clauses, s: &Search, place: u32, k: u32) { c.room.push(&s.used, (u64(place) << bits(u32)) | k) }
 
-// Learns from the clause [wrong] what was decided wrongly, takes that back and sets the opposite.
+// Resolve backward from [wrong] until one literal remains at the current level. Backtracking then makes
+// the learned clause force that literal.
 positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)) {
   let level = s.begins.count
   s.used.clear()
@@ -394,7 +423,9 @@ positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)
   }
   let _ = s.learned.set(index = 0, item = bit ^ 1)
   shorten(&c, &s, &touched)
-  // The two bits that are watched are the last to become open again.
+  // For a learned clause with other literals, backtrack to their highest level. This leaves just the
+  // asserting literal open. Watch it and a literal at that level. After assignment both watches are at
+  // the same level, so further backtracking frees them together and the watches stay valid.
   var second: u32 = 0
   let bits = s.learned.used()
   for j in 1..length(bits) {
@@ -408,7 +439,7 @@ positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)
     bits[second] = one else { return }
   }
   prove(&c, &s, bits, &proof)
-  // Bits keep the order that they had among themselves, so that this does not depend on that of the clauses.
+  // Preserve the relative order of touched variables so clause traversal order does not decide priority.
   let order: &[u64] = c.room.zeros(touched.count)
   for j in 0..length(order) {
     let k = touched.get(j) else 0
@@ -423,7 +454,8 @@ positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)
   assign(&c, &s, bit ^ 1, k + 1, &proof)
 }
 
-// Leaves out the bits that follow from others of the clause.
+// A learned literal is redundant if it has a reason clause and every other variable in that clause
+// is marked or assigned at level zero.
 positional fn shorten(c: &Clauses, s: &Search, touched: &Lists.List(u32)) {
   var count: u32 = 1
   let bits = s.learned.used()
@@ -457,7 +489,8 @@ positional fn shorten(c: &Clauses, s: &Search, touched: &Lists.List(u32)) {
   s.learned.truncate(count)
 }
 
-// Puts [bits] and the clauses they follow from into [proof], in the order in which their bits were set.
+// Write [bits] to [proof] with reason clauses sorted by assignment order. The conflict has position [nowhere]
+// so its hint comes last, after every assignment needed to show the contradiction.
 positional fn prove(c: &Clauses, s: &Search, bits: [u32], proof: &Lists.List(u32)) {
   let used = s.used.used()
   c.room.sort(used)
@@ -476,7 +509,7 @@ positional fn open(a: &Asked, room: &[u8]) {
   a.c.room.open(&a.arena.source)
 }
 
-// Adds [count] clauses of three bits among eight.
+// Draw [count] clauses of three literals over eight variables.
 positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
   for k in 0..count {
     let draw = SplitMix64.at(seed = seed, index = k)
@@ -485,8 +518,7 @@ positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
   c.count = 9
 }
 
-// Drawn clauses beside a trial of all 256 choices. A proof holds, and does not with one clause less asked or without
-// its end. What comes of memory that runs short is tried where somebody asks.
+// Compare random clauses with all 256 assignments. Check the proof and reject a truncated proof.
 property(seed: u64, count: u32 in 0..=60) {
   let a = stack(Asked)
   open(&a, &stack([u8; 400000]))
@@ -504,14 +536,25 @@ property(seed: u64, count: u32 in 0..=60) {
   }
 }
 
-// Whether the bits whose numbers [choice] has meet all clauses.
+// Evaluate all clauses with bit k of [choice] as the truth value of variable k.
 positional fn meets(c: &Clauses, choice: u32) -> bool {
   return all(for k in 0..c.all.count {
     any(for bit in clause(&c, k) { ((choice >> ((bit >> 1) & 31)) & 1 == 1) == (bit & 1 == 0) })
   })
 }
 
-// No bits meet a clause without any, and the clause itself is the proof, wherever it stands.
+// The budget is checked before an iteration and not within it. The one that chooses no decision passes both assigned
+// variables, and its answer stands.
+example {
+  let a = stack(Asked)
+  open(&a, &stack([u8; 100000]))
+  add(&a.c, [2])
+  add(&a.c, [4])
+  solve(&a.c, 0, &a.found, &a.proof) == .unknown and a.c.steps == 0
+  solve(&a.c, 1, &a.found, &a.proof) == .found and a.c.steps == 2
+}
+
+// An empty input clause proves a contradiction wherever it occurs.
 example {
   let a = stack(Asked)
   open(&a, &stack([u8; 100000]))
@@ -524,7 +567,8 @@ example {
   not holds(&a.c, a.proof.used())
 }
 
-// Five things do not fit into four places. That takes many conflicts, and too few steps give no answer.
+// The pigeonhole principle rules out placing five objects in four slots without sharing. Resolving the conflicts takes
+// more than the first budget allows.
 example {
   let a = stack(Asked)
   open(&a, &stack([u8; 1000000]))

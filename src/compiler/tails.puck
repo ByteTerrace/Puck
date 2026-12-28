@@ -76,11 +76,7 @@ export positional fn run(n: &Notes.Notes, first: u32, again: bool) -> bool {
     if own.what == .jump and own.row == Notes.jump_always {
       let to = places[own.label] else 0
       if to != 0 { add(&n, &w, End(at = i, to = to - 1, jumps = true)) }
-    } else if own.what == .bind
-        and i > first
-        and before.what != .bind
-        and before.what != .align
-        and Notes.goes_on(before) {
+    } else if own.what == .bind and i > first and before.what != .bind and Notes.goes_on(before) {
       let to = places[own.label] else 0
       if to != 0 { add(&n, &w, End(at = i, to = to - 1)) }
     }
@@ -147,7 +143,7 @@ positional fn common(
     let i = a - count - 1
     let j = b - count - 1
     let one = notes[i] else { break }
-    if one.what == .bind or one.what == .align or not Notes.goes_on(one) or one != (notes[j] else Assembler.Note()) {
+    if one.what == .bind or not Notes.goes_on(one) or one != (notes[j] else Assembler.Note()) {
       break
     }
     if one.what == .jump and (exact or one.row == Notes.table_way) { break }
@@ -188,7 +184,7 @@ positional fn has(before: [Assembler.Note], asked: Assembler.Note) -> bool {
   var written: u32 = 0
   for back in 1..=min(most_behind, length(before)) {
     let n = before[length(before) - back]
-    if n.what == .bind or n.what == .align { return false }
+    if n.what == .bind { return false }
     if n.what == .jump or n.what == .sign { continue }
     let is_zero = n.what == .instruction
         and n.row == 0

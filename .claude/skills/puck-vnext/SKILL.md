@@ -25,6 +25,8 @@ See [syntax](../../../spec/syntax.md), [porting traps](references/habits.md)
 and the [library guide](../../../src/std/README.md).
 The [worked module](references/module.md) shows how to specify a result
 independently of the code and test when an operation must fail.
+Use [comments](../comments/SKILL.md) whenever you write or change Puck code. It shows how comments are written
+and kept true.
 
 ## Tests
 
@@ -34,6 +36,7 @@ After changing links, headings or file names, run `puckc check --links`.
 
 - Before a merge, add `--platform web --passes` to the check. `--passes` runs the tests as a linked program has them.
 - For compiler changes, add `--scribble` too. Then run `puckc seed` to rebuild the [seed](../../../bootstrap/seed/README.md).
+- After a change of what lanes do, check once more with `--passes --isa upper` on a processor that has ISA 2.
 - After changing diagnostics or their examples, run `puckc explain --check`.
 - After changing [what a save reuses](../../../src/puckc/README.md#what-a-save-does-again),
   play a world with `puckc run --cache-verify` and save edits of it: each is held against what was kept.

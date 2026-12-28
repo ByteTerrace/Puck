@@ -1,12 +1,14 @@
-/// Signed integers of up to [BigIntegers.most_words] words, allocated one after the other from one [Pool]. A result is
-/// a value, so a formula reads as it does with small numbers:
+/// Signed integers with up to [BigIntegers.most_words] 64-bit words of magnitude in a shared [Pool]. Pass the same pool
+/// to every operation on these values. With enough space, results range from −(2^16384 − 1) to 2^16384 − 1.
 ///
 ///     let area = pool.multiply(pool.subtract(right, left), height)
 ///
-/// Each result takes as many of the next words of the pool as it needs, and never changes. No number is freed alone:
-/// setting [Pool.used] back to an earlier value frees all numbers made since, and [keep] saves one of them. A result
-/// that finds no room, or takes more than that many words, is 0 and sets [Pool.full]. That stays set, so one check at
-/// the end of a calculation tells whether its results are valid.
+/// Results are immutable. Operations can reuse an operand or reserve space for a worst-case result and keep only the
+/// significant words. Resetting [Pool.used] to an earlier mark frees all later allocations together. Use [keep] to save
+/// one result across a reset.
+///
+/// Insufficient workspace or an oversized result gives zero and sets [Pool.full]. The flag stays set, so check it once
+/// at the end before using any result. Division by zero also gives zero but does not set the flag.
 module Wholes
 import BigIntegers
 import Integers
@@ -14,30 +16,31 @@ import Views
 
 const word_bits: u32 = BigIntegers.word_bits
 
-// The words of a pool in most tests, more than any of them needs.
+// Most tests use this many words, leaving spare capacity.
 const tried = 64
 
-/// Holds the words of numbers.
+/// Storage for a sequence of immutable integers. Start with a writable buffer, `used = 0` and `full = false`.
 export struct Pool {
-  /// Freed words keep what was last written there.
+  /// Backing storage. Releasing words leaves their contents intact.
   words: &[u64]
   /// The number of words in use.
   used: u32
-  /// Whether a number found no room. Nothing here clears it.
+  /// Set on allocation failure or an oversized result. Rewinding the pool does not clear it.
   full: bool
 }
 
-/// A number. Its words lie in its pool from [at] on, the lowest first and the highest not zero. The magnitude of [size]
-/// is their count, 0 for the number 0, and the sign of [size] is that of the number.
+/// A signed integer stored in a pool. The magnitude starts at word [at], least significant word first, with no high
+/// zero words. The sign of [size] gives the sign of the value and its absolute value counts the words. Zero uses no
+/// words. Compare values with [compare] because equal numbers can have different offsets.
 export struct Whole { at: u32 = 0 size: i32 = 0 }
 
-// Returns the words of [a], which have no sign.
+// Return the unsigned magnitude of [a].
 positional fn magnitude(pool: &Pool, a: Whole) -> [u64] {
   return pool.words[a.at..a.at + abs(a.size)] else pool.words[0..0]
 }
 
-// Returns the next [count] free words, or none of them and sets [Pool.full] if fewer are left. They hold what was last
-// written there.
+// Borrow the next [count] words without advancing the pool. They can contain stale data. On failure,
+// set [Pool.full] and return an empty view.
 positional fn next(pool: &Pool, count: u64) -> &[u64] {
   let room = &pool.words[pool.used..pool.used + count] else {
     pool.full = true
@@ -46,14 +49,14 @@ positional fn next(pool: &Pool, count: u64) -> &[u64] {
   return room
 }
 
-// Returns the 0 that stands for a number without room, and sets [Pool.full].
+// Record the failure in [Pool.full] and return zero.
 positional fn refused(pool: &Pool) -> Whole {
   pool.full = true
   return Whole()
 }
 
-// Returns the number whose words are in [room], which begins at the first free word. Takes the words up to the highest
-// that is not zero and leaves the rest free.
+// Commit only the significant prefix of [room], which starts at the first free word. The unused suffix
+// is immediately available for the next operation.
 positional fn taken(pool: &Pool, room: [u64], negative: bool) -> Whole {
   let count = BigIntegers.significant(a = room) else { return pool.refused() }
   let made = Whole(at = pool.used, size = if negative then -i32(count) else i32(count))
@@ -61,7 +64,7 @@ positional fn taken(pool: &Pool, room: [u64], negative: bool) -> Whole {
   return made
 }
 
-/// Returns the number [value].
+/// Returns [value] exactly as a [Whole], including the minimum `i64`. Zero needs no storage. Other values use one word.
 export fn number(pool: &Pool, value: i64) -> Whole {
   if value == 0 { return Whole() }
   let room = pool.next(1)
@@ -69,7 +72,8 @@ export fn number(pool: &Pool, value: i64) -> Whole {
   return pool.taken(room, value < 0)
 }
 
-/// Returns the number whose magnitude is [words], the lowest first, below zero if it [is_negative].
+/// Returns a [Whole] with the magnitude copied from [words], least significant word first, negated if [is_negative].
+/// High zero words take no pool space. Even with zero padding, the input may not exceed [BigIntegers.most_words].
 ///
 ///     let wide = pool.of(words = [0, 1], is_negative = false)     // 2^64
 export fn of(pool: &Pool, words: [u64], is_negative: bool) -> Whole {
@@ -80,8 +84,8 @@ export fn of(pool: &Pool, words: [u64], is_negative: bool) -> Whole {
   return pool.taken(room, is_negative)
 }
 
-/// Returns the words of the magnitude of [a], the lowest first and the highest not zero. They stay as long as the
-/// number does.
+/// Returns a view of the magnitude of [a], least significant word first, without high zero words. Zero gives an empty
+/// view. The view expires when the number is freed or moved.
 export fn words(pool: &Pool, a: Whole) -> [u64] { return pool.magnitude(a) }
 
 property(low: u64, high: u64, is_negative: bool) {
@@ -95,42 +99,43 @@ property(low: u64, high: u64, is_negative: bool) {
   few.full == (high != 0)
 }
 
-/// Returns [a] with the other sign.
+/// Returns the negation of [a] without allocating or copying its words. Zero stays zero.
 export fn negated(a: Whole) -> Whole { return Whole(at = a.at, size = wrap(-a.size)) }
 
-/// Returns whether [a] is less than [b] (-1), equal to it (0) or greater (1).
+/// Returns −1, 0 or 1 according as [a] is less than, equal to or greater than [b].
 export positional fn compare(pool: &Pool, a: Whole, b: Whole) -> i32 in -1..=1 {
   if a.size != b.size { return if a.size < b.size then -1 else 1 }
   let order = BigIntegers.compare(a = pool.magnitude(a), b = pool.magnitude(b)) else 0
   return if a.size < 0 then -order else order
 }
 
-/// Returns the smaller of [a] and [b].
+/// Returns the smaller operand, choosing [a] on a tie.
 export positional fn smaller(pool: &Pool, a: Whole, b: Whole) -> Whole {
   return if pool.compare(a, b) <= 0 then a else b
 }
 
-/// Returns the larger of [a] and [b].
+/// Returns the larger operand, choosing [a] on a tie.
 export positional fn larger(pool: &Pool, a: Whole, b: Whole) -> Whole {
   return if pool.compare(a, b) >= 0 then a else b
 }
 
-/// Returns `a + b`.
+/// Returns `a + b`. A zero operand needs no allocation. Otherwise allow as many free words as the longer magnitude,
+/// plus one for like signs, up to [BigIntegers.most_words].
 export positional fn add(pool: &Pool, a: Whole, b: Whole) -> Whole {
   if a.size == 0 { return b }
   if b.size == 0 { return a }
   let x = pool.magnitude(a)
   let y = pool.magnitude(b)
   let alike = (a.size < 0) == (b.size < 0)
-  // Only a sum of equal signs can have a carry, which takes one word more.
+  // Only like signs require space for a carry beyond the longer magnitude.
   let count = max(length(x), length(y)) + (if alike then 1 else 0)
   let room = pool.next(min(count, BigIntegers.most_words))
   if alike {
     if not BigIntegers.add(a = x, b = y, out = &room) { return pool.refused() }
     return pool.taken(room, a.size < 0)
   }
-  // The smaller magnitude is subtracted from the larger one, whose sign the result has. If the first try fails, the
-  // second one writes every word of the room again.
+  // Subtract the smaller magnitude from the larger and keep the larger operand's sign. On underflow, reversing the
+  // operands overwrites every word of the failed subtraction.
   if BigIntegers.subtract(a = x, b = y, out = &room) { return pool.taken(room, a.size < 0) }
   let _ = BigIntegers.subtract(a = y, b = x, out = &room)
   return pool.taken(room, b.size < 0)
@@ -139,7 +144,8 @@ export positional fn add(pool: &Pool, a: Whole, b: Whole) -> Whole {
 /// Returns `a - b`.
 export positional fn subtract(pool: &Pool, a: Whole, b: Whole) -> Whole { return pool.add(a, b.negated()) }
 
-/// Returns `a * b`.
+/// Returns `a * b`. For nonzero operands, allow the sum of their word counts in free space, capped at
+/// [BigIntegers.most_words]. An oversized product gives zero and sets [Pool.full].
 export positional fn multiply(pool: &Pool, a: Whole, b: Whole) -> Whole {
   if a.size == 0 or b.size == 0 { return Whole() }
   let x = pool.magnitude(a)
@@ -149,31 +155,35 @@ export positional fn multiply(pool: &Pool, a: Whole, b: Whole) -> Whole {
   return pool.taken(room, (a.size < 0) != (b.size < 0))
 }
 
-/// Returns `a / b`, rounded down, or 0 where [b] is 0.
+/// Returns `a / b` rounded toward negative infinity, so −7 divided by 2 gives −4. A zero divisor returns zero without
+/// setting [Pool.full]. Check [b]'s [Whole.size] first if a zero divisor is an error. For nonzero operands, allow twice
+/// the word count of [a] as workspace.
 export positional fn divide(pool: &Pool, a: Whole, b: Whole) -> Whole {
   if a.size == 0 or b.size == 0 { return Whole() }
   let x = pool.magnitude(a)
   let y = pool.magnitude(b)
   let negative = (a.size < 0) != (b.size < 0)
   let count = length(x)
-  // The quotient, and then the remainder.
+  // Put the quotient first so [taken] can release the remainder.
   let room = pool.next(2 * count)
   let quotient = &room[0..count] else { return Whole() }
   let rest = &room[count..] else { return Whole() }
   if not BigIntegers.divide(n = x, d = y, quotient = &quotient, remainder = &rest) { return pool.refused() }
-  // Rounds down. The sum fits: if there is a remainder, |b| is at least 2 and |quotient| at most half of |a|.
+  // For a negative inexact quotient, increase the magnitude to round down. A nonzero remainder implies an absolute
+  // divisor of at least two, so the truncated magnitude is at most half the dividend's magnitude and the increment
+  // fits.
   if negative and BigIntegers.significant(a = rest) != 0 {
     let _ = BigIntegers.multiply_add(a = quotient, by = 1, plus = 1, out = &quotient)
   }
   return pool.taken(quotient, negative)
 }
 
-// Returns what a division of [a] by [b], which is not 0, leaves of the magnitude of [a].
+// Unsigned remainder of the magnitudes for Euclid's algorithm. The caller ensures [b] is nonzero.
 positional fn remainder(pool: &Pool, a: Whole, b: Whole) -> Whole {
   if a.size == 0 { return Whole() }
   let x = pool.magnitude(a)
   let count = length(x)
-  // The remainder lies first, so that [taken] frees the quotient behind it.
+  // Put the remainder first so [taken] can release the quotient.
   let room = pool.next(2 * count)
   let rest = &room[0..count] else { return Whole() }
   let quotient = &room[count..] else { return Whole() }
@@ -183,14 +193,17 @@ positional fn remainder(pool: &Pool, a: Whole, b: Whole) -> Whole {
   return pool.taken(rest, false)
 }
 
-/// Returns the greatest common divisor of [a] and [b]. If one of them is 0, that is the other. Neither may be negative.
-/// Of the room for the work, only that of the result stays taken.
+/// Returns the greatest common divisor of nonnegative [a] and [b]. A zero operand gives the other operand, so two zeros
+/// give zero. For two nonzero inputs, four times the larger word count is sufficient free space. Only the result may
+/// still occupy that space on return.
 export fn common_divisor(pool: &Pool, a: Whole, b: Whole) -> Whole {
   let mark = pool.used
   var x = a
   var y = b
-  // Euclid's algorithm. Two steps at least halve a number, which gives the bound. Each step frees the number that it no
-  // longer needs, so that the room for the work does not grow with the number of steps.
+  // Euclid's algorithm needs at most two steps per bit of the initial divisor. A remainder at most half the
+  // divisor halves the bound in one step. Otherwise the next remainder is their difference, less than half
+  // the divisor. Compact the two live values after each step so only those values, a quotient and a remainder
+  // need space.
   while y.size != 0 and not pool.full bound 2 * word_bits * BigIntegers.most_words {
     let rest = pool.remainder(x, y)
     x = pool.keep(mark = mark, a = y)
@@ -203,7 +216,7 @@ export fn common_divisor(pool: &Pool, a: Whole, b: Whole) -> Whole {
   return x
 }
 
-/// Returns 2 to the power of [bits].
+/// Returns 2 raised to [bits], using `bits / 64 + 1` words. Exponents of 16,384 or more exceed the size limit.
 export fn power_of_two(pool: &Pool, bits: u32) -> Whole {
   let room = pool.next(u64(bits / word_bits) + 1)
   let _ = BigIntegers.set(out = &room, value = 0)
@@ -211,7 +224,7 @@ export fn power_of_two(pool: &Pool, bits: u32) -> Whole {
   return pool.taken(room, false)
 }
 
-/// Returns the bit length of [a] without its sign.
+/// Returns the bit length of the magnitude of [a], or zero for zero. For example, −8 needs four bits.
 export fn bits(pool: &Pool, a: Whole) -> u32 {
   return BigIntegers.bits(a = pool.magnitude(a)) else 0
 }
@@ -225,19 +238,19 @@ export fn value(pool: &Pool, a: Whole) -> i64? {
   return value
 }
 
-/// Frees all numbers made since [Pool.used] was [mark], except [a], and returns where [a] lies from then on. If [a] is
-/// older, it stays where it is.
+/// Rewinds the pool to a saved [Pool.used] value [mark] while retaining [a]. Use the returned handle because [a] may
+/// have moved. Earlier numbers stay in place. All other numbers allocated since [mark] are invalid.
 export fn keep(pool: &Pool, mark: u32, a: Whole) -> Whole {
   pool.used = mark
   if a.at < mark { return a }
   let from = pool.magnitude(a)
   let to = &pool.words[mark..mark + length(from)] else { return pool.refused() }
-  // The two places can overlap. The new one begins no later than the old one.
+  // The ranges may overlap, but the destination starts at or before the source.
   Views.copy_items(to = to, from = from)
   return pool.taken(to, a.size < 0)
 }
 
-// Returns the value of [a], which has to fit in 255 bits without its sign.
+// Convert [a] to `i256` for comparison. Its magnitude must fit in 255 bits.
 positional fn worth(pool: &Pool, a: Whole) -> i256 {
   var all: i256 = 0
   let words = pool.magnitude(a)
@@ -255,7 +268,7 @@ property(a: i64, b: i64, c: i64) {
   pool.worth(pool.add(pool.multiply(x, y), z)) == product
   pool.compare(x, y) == (if a < b then -1 else if a == b then 0 else 1)
   pool.value(x) == a
-  // The quotient rounds down, so the remainder has the sign of the divisor and a smaller magnitude.
+  // With floor division the remainder is smaller in magnitude than the divisor and, unless zero, has its sign.
   let mark = pool.used
   let quotient = pool.divide(pool.subtract(x, y), z)
   let kept = pool.keep(mark = mark, a = quotient)
@@ -266,7 +279,7 @@ property(a: i64, b: i64, c: i64) {
 }
 
 property(a: i64 in 0.., b: i64 in 0.., c: i64 in 0..) {
-  // A common factor of two numbers is a factor of their greatest common divisor, here with products of two words.
+  // Check `gcd(ac, bc) = c × gcd(a, b)` with products up to two words wide.
   let pool = stack(Pool)
   pool.words = stack([u64; tried])
   let z = pool.number(c)
@@ -276,7 +289,7 @@ property(a: i64 in 0.., b: i64 in 0.., c: i64 in 0..) {
 }
 
 example {
-  // A result without room is 0 and sets [Pool.full].
+  // The first square fills the pool. Squaring again returns zero and sets [Pool.full].
   let pool = stack(Pool)
   pool.words = stack([u64; 3])
   let much = pool.number(least(i64))
@@ -291,14 +304,14 @@ example {
   let pool = stack(Pool)
   pool.words = stack([u64; tried])
   let power = pool.power_of_two(130)
-  // A negative number has the same words, even when it starts after another number in the pool.
+  // Negation preserves the magnitude even at a nonzero pool offset.
   let other = pool.power_of_two(65)
   pool.magnitude(other.negated()) == stack([0u64, 2])
   pool.magnitude(power) == stack([0u64, 0, 4])
   pool.bits(power) == 131
   pool.value(power) == none
   pool.value(pool.divide(power.negated(), pool.power_of_two(100))) == -1 << 30
-  // The power is older than the mark, so it stays, and all numbers made since are freed.
+  // The first three words hold 2^130. Rewinding to that mark frees every later allocation.
   pool.keep(mark = 3, a = power) == power
   pool.used == 3
   pool.value(pool.common_divisor(a = power, b = pool.number(48))) == 16
@@ -306,7 +319,7 @@ example {
 }
 
 example {
-  // Freed words still hold the old number, and none of its bits get into a new one.
+  // Rewinding leaves stale bits in storage. The low word of 2^64 must still be zero.
   let pool = stack(Pool)
   pool.words = stack([u64; 8])
   let _ = pool.number(least(i64))
@@ -317,7 +330,7 @@ example {
 }
 
 example {
-  // A sum of opposite signs has no carry and needs no word for it, and 0 needs no words at all.
+  // Opposite signs need no carry word, leaving just enough space for the sum. Zero needs no storage.
   let pool = stack(Pool)
   pool.words = stack([u64; 3])
   pool.value(pool.add(pool.number(5), pool.number(-3))) == 2
@@ -326,7 +339,7 @@ example {
 }
 
 example {
-  // The greatest common divisor of two Fibonacci numbers takes the most steps, and the room for one step is enough.
+  // Consecutive Fibonacci numbers are a worst case for Euclid's algorithm. All steps reuse the same workspace.
   let pool = stack(Pool)
   pool.words = stack([u64; 6])
   let divisor = pool.common_divisor(a = pool.number(7540113804746346429), b = pool.number(4660046610375530309))
@@ -336,7 +349,7 @@ example {
 }
 
 example {
-  // Without room for the work, the result is 0 and takes no words.
+  // Insufficient workspace returns zero and leaves the pool's used length unchanged.
   let pool = stack(Pool)
   pool.words = stack([u64; 3])
   pool.common_divisor(a = pool.number(12), b = pool.number(18)) == Whole()
@@ -345,7 +358,8 @@ example {
 }
 
 example {
-  // Products, sums and quotients of [BigIntegers.most_words] words fit, and one bit more does not.
+  // Exercise multiplication, addition and division at [BigIntegers.most_words]. Results one bit wider fail without
+  // consuming space.
   let pool = stack(Pool)
   pool.words = stack([u64; 8 * BigIntegers.most_words])
   let most_bits: u32 = BigIntegers.most_words * word_bits

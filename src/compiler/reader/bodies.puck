@@ -71,9 +71,10 @@ positional fn statements(c: &Writing.Writer, node: u32, last: u32) {
   var one = c.s.first(node)
   while one != nowhere and one != last bound nowhere {
     if c.draft.is_dead {
-      Exits.unreached(&c, one)
+      if not c.by_version { Exits.unreached(&c, one) }
       return
     }
+    c.by_version = false
     statement(&c, one)
     one = c.s.after(node, one)
   }
@@ -424,6 +425,15 @@ positional fn branch(c: &Writing.Writer, node: u32) {
     branch_there(&c, node, test)
     return
   }
+  if let holds = Branches.settled(&c, test) {
+    // Only the way that this version comes to is read, as it stands, with no branch.
+    let _ = condition(&c, test)
+    let taken = c.s.part(node, if holds then 1 else 2)
+    arm_part(&c, taken)
+    // What stands behind a way that leaves is read by the versions that do not take it, unless both ways leave.
+    if c.draft.is_dead { c.by_version = not returns(&c, c.s.part(node, if holds then 2 else 1)) }
+    return
+  }
   let ways = Branches.begins(&c, node, condition(&c, test))
   for k: u32 in 0..2 {
     Branches.enters(&c, ways)
@@ -431,6 +441,12 @@ positional fn branch(c: &Writing.Writer, node: u32) {
     Branches.leaves(&c, ways)
   }
   Branches.ends(&c, ways)
+}
+
+// Whether the way [part] of an `if` is a block whose last statement is a `return`.
+positional fn returns(c: &Writing.Writer, part: u32) -> bool {
+  if part == nowhere or c.s.kind(part) != .Block or c.s.count(part) == 0 { return false }
+  return c.s.kind(c.s.part(part, sat(c.s.count(part) - 1))) == .Return
 }
 
 // A way of an `if`: a block, the `if` behind an `else`, or nothing.
@@ -1618,7 +1634,10 @@ positional fn members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_sa
   for nth in state.order {
     let one = state.taken[nth] else { break }
     if one.node == nowhere { continue }
-    let given = expression(&c, one.node, Constructing.wants_member(&c, &state, nth))
+    var given = expression(&c, one.node, Constructing.wants_member(&c, &state, nth))
+    // A list that waits is read with what the member takes, as for an array that is assigned.
+    let wants = Constructing.wants_member_elements(&c, &state, nth, given)
+    if wants != 0 { given = expression(&c, given.node, wants) }
     Constructing.member_given(&c, &state, nth, given)
   }
   return Constructing.members(&c, &state)
@@ -1752,9 +1771,31 @@ positional fn unasked(c: &Writing.Writer, found: Writing.Found, node: u32) -> Wr
 }
 
 positional fn choice(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
-  let test = condition(&c, c.s.first(node))
+  let head = c.s.first(node)
+  if let holds = Branches.settled(&c, head) {
+    let _ = condition(&c, head)
+    return expression(&c, c.s.part(node, if holds then 1 else 2), want)
+  }
   let state = stack(Choosing.Chosen())
-  Choosing.begins_choice(&c, &state, node, want, test)
+  // `if let y = x then a else b`: the name is known in the first way alone, which begins before `x` is read.
+  let tested = if c.s.kind(head) == .Let then c.s.part(head, sat(c.s.count(head) - 1)) else nowhere
+  if tested == nowhere {
+    Choosing.begins_choice(&c, &state, node, want, condition(&c, head))
+  } else {
+    let local = if c.s.kind(tested) == .Name then c.draft.find(c.s.name(tested, 0)) else nowhere
+    let own = c.draft.locals.get(local) else Draft.Local()
+    if local != nowhere and own.stands == .block {
+      Choosing.begins_given(&c, &state, node, want, own)
+      var there = own
+      there.can_miss = false
+      there.is_gone = false
+      let _ = Designating.declare(&c, there, sat(c.s.tree.node(head).first + 1))
+    } else {
+      Choosing.begins_tried(&c, &state, node, want, tested)
+      binds_test(&c, head, tested)
+      Choosing.binds_tried(&c, &state)
+    }
+  }
   for k: u32 in 0..=1 {
     let part = c.s.part(node, k + 1)
     var given = expression(&c, part, Choosing.wants_way(&c, &state, k))

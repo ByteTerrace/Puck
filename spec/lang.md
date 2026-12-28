@@ -73,6 +73,9 @@ in perspective. Integers come from the first vertex. A fragment returns
 to push depth farther away. Both stages see `screen_size: float32x2` in pixels.
 
 `shown` reads snapshots of local state or an [owner's exported state](#8-worlds), accepting members and proved indices.
+`.count` of a population there, as in `shown(flock.count)`, counts the members that the snapshot has. It is a whole
+number, so `shown` gives that of the later tick. Today each read goes over the whole capacity: a loop in each element
+or pixel that asks, of one word of the snapshot for each 32 slots.
 For `let w = shown(walls[n])`, each member is read where used: fixed-point lanes become `float32`, booleans stay `bool`, and integers/flag sets through 32 bits become `i32` or `u32` by signedness.
 Constants and table elements follow the same rules without `shown` for shader types. Shader tables hold at most 256 elements.
 `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before conversion.
@@ -223,7 +226,7 @@ them](../cases/least-of-several.puck), and what is above a `max` is above each.
 Where a condition cannot hold by what is known of its numbers, nothing gets
 behind it. No range, index, count or divisor [has to be proved
 there](../cases/where-nothing-gets.puck), and what a way that nothing takes
-would give does not count behind it. Types are checked as anywhere. Such a condition
+would give does not count behind it. Types are checked as anywhere, but for [a count of lanes](#functions-for-several-types). Such a condition
 is no mistake, since a type or a constant can decide it. The variant of an enum
 is no number: each arm of a `match` over one is checked.
 
@@ -453,7 +456,8 @@ Only the function that gives memory back says so. Its callers, and theirs, learn
 
 ### Functions for several types
 
-A `where` clause picks a type group checked at the definition:
+A `where` clause picks a type group checked at the definition. A fact about the parameters stands behind that
+with a `where` of its own, as in `where T in any where count <= length(memory)`:
 
 ```puck
 fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
@@ -497,6 +501,11 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 {
 
 Arguments and expected result determine `N` (arguments must agree); inside, `N` is a bare integer.
 A struct can take just a lane parameter, as in `Box(3)`.
+An `if` whose condition only compares `N` with numbers, by comparisons that `and`, `or` and `not` may join, is settled for
+each number of lanes, and [only the way that it takes is read](../cases/lane-count-branch.puck) for that number:
+`if N == 3 { return v.z }` stands for two lanes too. Where the way that is taken leaves, what stands behind the `if` is
+not read either, unless the other way ends with `return` as well. Where all numbers of lanes answer alike, both ways are
+read, so that each line is checked for one of them.
 `N` counts lanes where a type is written with it, as `TxN`, or in a function whose `where` allows no more than `1..=4`
 and leaves nothing else open. Otherwise it is [a number that a type takes](#a-number-that-a-type-takes).
 Shader overloads may have their own lanes (`fn unit(v: float32xN) -> float32xN? where N in 2..=4`).
@@ -527,7 +536,7 @@ Blocks can run repeatedly or never, in any order. Check limits inside.
 If a block writes a captured variable, the call must stand alone (`T036`).
 Afterwards the checker uses the variable's declared range.
 In `begin`, `tick` or a `script`, a call that passes both `&state` and a block
-is also refused (`T036`), [even if the block never uses state](../cases/missing/state-and-block.puck).
+is also refused (`T036`) if the block uses the state. One that uses none [passes](../cases/state-beside-a-block.puck).
 Read structs with arrays in place and pass indices for views.
 
 Each final path supplies a value. Blocks exclude `return`, `break` and
@@ -868,6 +877,18 @@ return match shape {
 }
 ```
 
+### An `if let` as a value
+
+`if let y = x then a else b` gives `a`, where `y` is what `x` holds, and `b` where it holds nothing or something in it
+[fails](#failure). It stands [wherever `if c then a else b` can](../cases/if-let-as-a-value.puck), also behind an `else`,
+and only the way that is taken is worked out. `y` is known in `a` alone. Where neither the place nor `a` says a type, that
+of `b` counts.
+
+```puck
+let goal = if let t = flock[id] then t.at else here
+let size = if let w = width then w else if let h = height then h else 1
+```
+
 ### Queries
 
 `count`, `sum`, `any`, `all`, `min`, `max`, `first`, `first_position` and `positions` take a loop (range, array, view, or population) with optional `where` and block:
@@ -951,7 +972,9 @@ For the high half of a product of two `u64` or two `u128` values, use
 
 `for i in a..b` counts up in the endpoint type, defaulting to `u32`
 or `i32` for negative endpoints. `for d in depths` reads array, view or
-constant table elements in order, including rows with text and tuples.
+constant table elements in order, including rows with text and tuples. A view is
+taken once, where the loop begins, with its address and its length: what the body, or a call in it, then puts
+[into the place](../cases/views-that-a-loop-replaces.puck) where the view was changes nothing for the turns that follow.
 Use an index to write, obtain the position or visit structs with arrays (`T048`).
 
 Counted loops need `bound N` if they could exceed 2³² − 1 iterations.
@@ -1049,6 +1072,9 @@ by length and contents, as on its own. Ordered vector comparisons need
 Constant tables accept nested lists, fixed-length byte strings and
 comprehensions. In a typed constant a block yields the last expression
 on each path. Untyped constants refuse blocks (`T022`).
+For an array the block ends with a view of as many elements, such as that of a `stack` array which it, or a function that
+it hands the array to, [has filled in any order](../cases/constants-filled-by-a-function.puck). Such a block gives at
+most 65,536 numbers, those of arrays within arrays counted one by one (`T016`).
 
 ```puck
 const squares: [u32; 4] = [for i in 0..4 {
@@ -1114,7 +1140,14 @@ Use one form per source (`T042`). Only `begin`, `tick` and scripts draw
 (`E005`). A rename with `from` keeps the oldest name and thus the stream.
 Within a block the checker rejects possible index collisions (`R019`).
 It tracks linear combinations of constants and loop counters, treating
-block parameters as counters and ignoring conditions. Indices `4 * i + k`
+block parameters as counters and ignoring conditions. A block that its callee can [run twice with the same
+values](../cases/refused/R019-a-block-run-twice.puck) draws each of its indexes twice: by two calls with one value, or in
+turns of a loop that do not change it. A call that hands the block on runs it as its callee does, with the constants
+and parameters that the callee gives it. A value that the callee works out is not known there, and where two runs or
+two turns hang on one, they [count as the same](../cases/refused/R019-a-block-handed-on-twice.puck). A way that leaves,
+two ways of one choice, and ways of
+`if`s whose conditions cannot both hold (a truth value and its `not`, or a comparison of numbers and its opposite)
+[run it once](../cases/draws-in-blocks-that-run-once.puck). Indices `4 * i + k`
 with `k in 0..4` share a Philox block, as do four aligned sequential draws. In examples and properties,
 `begin` uses tick 1 and successive ticks start at 1.
 
@@ -1292,6 +1325,21 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   Changing duration keeps the deadline. See [script migration](layout.md#7-zeroing-and-what-migrations-derive)
   for incompatible edits and explicit stops such as `migrate { knock.stop() }`.
 
+### A state to try things on
+
+`stack(State)` in the code of a module makes a state of its own on the stack, so that a search can
+[try a move and throw it away](../cases/stack-state-in-tick.puck). It begins as its fields say, and `begin` does not run.
+`tried = own` makes it what `own` is, with its populations, their IDs and what its scripts were doing, and from then on
+the two are apart.
+
+It is moved on by calling the functions of the module with `&tried`. `tick` and `begin` are what tests alone call. It is
+never the world's: no tick runs its scripts, so starting or stopping one there only changes what it says. No pass shows
+it, it is not hashed or saved, and it is gone when the function returns. What it holds reaches the world only by what
+code assigns from it. An ID that `add` gave there names no member that the world can count on.
+
+It counts against the [stack that a world has](budget.md) (`BUD07`). Only the module's own state can be made so
+(`T026`).
+
 ### Ports
 
 Worlds mutate only their own state. `export` exposes an instance's state field or function; `port` binds it to another world's input.
@@ -1348,6 +1396,7 @@ interface Tides {
 ```
 
 An implementation has these functions in this order, with the same ranges, and exports nothing else.
+It exports no function that only a card can run, such as one with a shader built-in (`E010`).
 Neither side exports types or constants; signatures exclude structs and enums. Functions default to node effect; `pure` impls may use scratch. Floating-point ops require a float type in the signature.
 
 ## 10. Exports, enums and flag sets
@@ -1470,6 +1519,7 @@ let rest: u32 = count - (match op { 0 { by + 1 } else { v[by] } }) else 0
 Only that last value is covered. Statements before it must hold or have an `else` of their own.
 An `else` behind what cannot fail is refused (`T032`), but not in a
 function for several types or lane counts, where [another of them](../cases/else-for-some-types.puck) can need it.
+An `else` whose question can never hold is told too (`T052`), since what stands behind the question is never reached.
 
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function
@@ -1515,7 +1565,24 @@ Memory that a function took counts from the call on: it ends with a reset to a
 mark from before the call, and not with one to a mark from behind it. What a
 block takes for a function that then goes back to a mark of its own ends in that
 call, and what the function was handed is over for it once a block gave that
-back. A view
+back. So is what the function took itself, if a block gives back the arena that it
+is from and the function then reads it, hands it on or leaves it in a member
+([`E019`](../cases/refused/E019-taken-ahead.puck)): it has to read it
+[ahead of the block](../cases/taken-ahead.puck) or take it anew. A block that gives
+a view hands it on, so that may not be over either, and the function has it until
+a later run or its own reset gives that back. A block finds in a member what lies
+there while it runs, and not what the function writes there
+[behind it](../cases/renewed-behind-a-block.puck)
+([`E019`](../cases/refused/E019-renewed-behind-a-block.puck)). So what a function
+gives back only behind the last run is there [while one runs](../cases/lent-within-lent.puck),
+and over [behind the call](../cases/refused/E019-behind-the-inner-block.puck). A block that runs again takes other memory than in the run before, also at
+the same place in the code. So a view that the block left in a variable, or that
+the function looked up behind one run, is over once a later run gave that back,
+whatever lies in its place by then
+([`E019`](../cases/refused/E019-held-over-runs.puck)). A function that looks a
+member up [behind the last run](../cases/held-over-runs.puck) reads what that
+left there, and not what lay there at the call. Where no run came, all is as it
+[was before](../cases/blocks-that-run-again.puck). A view
 that is copied onto itself, or elsewhere and back, stays the same view. An
 element `all[k]` is known to be put back only by the reference that changed
 it: `let one = &all[k]`, then `one.text = new` and `one.text = was`
@@ -1554,6 +1621,8 @@ mark from before it ends nothing of what the call puts there. `ends of` ends
 the views where they lie in `of`. If `of` has no source of its own, as a list,
 that is the memory they show, for whoever shows it. Beside a source of its own
 it can be memory of others, so a view that the caller holds beside that stays.
+What a function looks up behind a block and then puts elsewhere counts for its
+caller as what lay there at the call.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than four views deep, or reach a limit on
 loops or calls. In what a function is handed, its callers tell places apart up to
@@ -1596,6 +1665,7 @@ long enough.
 
 `puckc format` uses two-space indents and a soft limit of 120 columns.
 Formatting an already formatted file leaves it unchanged.
+A `///` behind a line goes on in the lines below it that begin with `///` in its column, and they stay in that column.
 
 ## Documentation
 
@@ -1659,6 +1729,12 @@ block without any `check` says after how many inputs it stopped.
 Machine trials run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
+
+The interpreter runs the instructions of SHA and AES on every processor. A block that meets one which the processor
+of the check lacks is not run as machine code there, and `check` says how many blocks were not and for want of what.
+Where the interpreter gives up such a block, nothing tries it to its end. That is no failure of the program: `check`
+says in a sentence of its own how many blocks were not tried to their end, and for want of what.
+Such a file is checked again each time.
 
 A block may reach only what it is given. The interpreter stops where it leaves a view. Machine code runs
 each input with a view or an array twice: these end where pages end that nothing lies behind, and then begin

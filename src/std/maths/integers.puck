@@ -1,26 +1,28 @@
-/// Integer division with each way of rounding, high halves of products, multiples, divisors, and modular inverses.
+/// Integer division with explicit rounding, high halves of products, multiples, divisors and modular inverses. For
+/// division by a positive number, choose [floor_divide] and [floor_modulo] together when you need a nonnegative
+/// remainder, even for a negative dividend.
 module Integers
 
 // ---- division
 
-/// Returns `a / b` rounded up.
+/// Returns `a / b` rounded up for nonnegative [a] and positive [b], even when `a + b - 1` would overflow.
 export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer {
-  // Not `(a + b - 1) / b`, whose sum can overflow.
+  // Adding `b - 1` before division can overflow even when the quotient fits.
   if a == 0 { return 0 }
   return (a - 1) / b + 1
 }
 
 identity(a: T in 0.., b: T in 1..) { ceil_divide(a = a, b = b) == a / b + (if a % b == 0 then 0 else 1) }
 
-// By 1 nothing changes, and nothing is divided into nothing.
 identity(a: T in 0.., b: T in 1..) {
   ceil_divide(a = a, b = 1) => a
   ceil_divide(a = 0, b = b) => 0
 }
 
-/// Returns `a / b` rounded down, also for negative [a], where `/` rounds toward zero.
+/// Returns `a / b` rounded toward negative infinity for positive [b]. For example, −7 divided by 2 gives −4, where `/`
+/// truncates toward zero to give −3.
 export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
-  // A division of 256 bits is a loop, and most callers have a power of two.
+  // For power-of-two divisors, a shift avoids the 256-bit division loop.
   if bits(T) > 128 and b & (b - 1) == 0 { return a >> tzcnt(b) }
   let q = a / b
   return if a % b < 0 then q - 1 else q
@@ -28,8 +30,8 @@ export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
 
 example { floor_divide(a = -7i32, b = 2) == -4 }
 
-// By 1 nothing changes, nothing is divided into nothing, and a power of two shifts. A division of 256 bits is a loop of
-// which the compiler has no proof, so what holds there is only tried.
+// The compiler cannot prove the 256-bit division loop, so the zero-dividend and power-of-two cases use
+// tests instead of rewrites at that width.
 identity(a: T, b: T in 1..) {
   floor_divide(a = a, b = 1) => a
   floor_divide(a = 0, b = b) => 0 when bits(T) <= 128
@@ -38,14 +40,15 @@ identity(a: T, b: T in 1..) {
   floor_divide(a = a, b = b) == a >> tzcnt(b) when bits(T) > 128 and b & (b - 1) == 0
 }
 
-// What is not below 0 rounds as `/` does.
+// For nonnegative dividends, truncation already rounds down.
 identity(a: T in 0.., b: T in 1..) {
   floor_divide(a = a, b = b) => a / b when bits(T) <= 128
   floor_divide(a = a, b = b) == a / b when bits(T) > 128
 }
 
-/// Returns `a / b` rounded to the nearest integer, ties to even, for a [b] that is a power of two: [a] without its low
-/// bits. For another [b] the result is meaningless. Unlike [nearest_divide] it also takes numbers without a sign.
+/// Divides signed or unsigned [a] by a power of two [b], rounding to nearest with ties to even. Pass the divisor
+/// itself, so `nearest_shift(a = 7, b = 2)` gives 4. Other divisors give meaningless results without a diagnostic. For
+/// arbitrary positive divisors of signed integers use [nearest_divide].
 export fn nearest_shift(a: T, b: T in 1..) -> T where T in integer {
   let q = a >> tzcnt(b)
   let r = a & (b - 1)
@@ -59,7 +62,7 @@ property(a: T in 0.., by: u32 in 0..bits(T) - 1) {
   nearest_shift(a = a, b = b) == a / b + (if is_up then 1 else 0)
 }
 
-/// Returns `a / b` rounded to the nearest integer, ties to even.
+/// Returns `a / b` for positive [b], rounded to the nearest integer with ties to even. Both 5/2 and 3/2 give 2.
 export fn nearest_divide(a: T, b: T in 1..) -> T where T in signed {
   // As in [floor_divide].
   if bits(T) > 128 and b & (b - 1) == 0 { return nearest_shift(a = a, b = b) }
@@ -91,7 +94,7 @@ identity(a: T, b: T in 1..) {
   nearest_divide(a = a, b = b) == nearest_shift(a = a, b = b) when bits(T) > 128 and b & (b - 1) == 0
 }
 
-/// Returns the remainder of [floor_divide], which is never negative, also for negative [a].
+/// Returns the remainder in `0..b` when [floor_divide] divides [a] by [b]. For example, −1 modulo 24 gives 23.
 export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in integer {
   let r = a % b
   if r >= 0 { return r }
@@ -109,7 +112,8 @@ property(a: T, b: T in 1..) {
 
 example { floor_modulo(a = -1i32, b = 24) == 23 }
 
-// By 1 nothing is left, and what is left is left again. By a power of two it is the low bits, also for a negative [a].
+// Modulo one gives zero. Reducing twice changes nothing. When the divisor is a power of two, the low bits
+// give the remainder even for negative dividends.
 identity(a: T, b: T in 1..) {
   floor_modulo(a = a, b = 1) => 0
   floor_modulo(a = floor_modulo(a = a, b = b), b = b) => floor_modulo(a = a, b = b) when bits(T) <= 128
@@ -127,29 +131,40 @@ identity(a: T in 0.., b: T in 1..) {
 // 7 hours, 6 minutes and 47 seconds.
 workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = (7 * 60 + 6) * 60 + 47) }
 
-/// What divides by a constant with a product: `(x * factor) >> (bits + shift)`.
+/// A multiplier and shift for division by a constant. Compute `(x * factor) >> (bits + shift)` using the full product,
+/// where `bits` is the width passed to [inverse_of].
 export struct Inverse { factor: u128 shift: u32 in 0..128 }
 
-/// Returns the [Inverse] with the least shift that is `x / by` for each `x` of at most [most]. Of `-x` it is one less
-/// than `-x / by` rounded toward zero, and if [most] is `2^n - 1`, of `-2^n` too. Or it returns `none` if every such
-/// factor has more than [bits] bits. That is so of a [by] that is a power of two and of all numbers without a sign:
-/// these only need a shift. If [by] is even and has no inverse, `x / 2` by `by / 2` can have one.
+/// Finds a multiplier for division by [by] over `0..=most`, or `none` if no candidate passes the error test. The
+/// product and shift give `x / by` rounded down for nonnegative x in range. Tries shifts from zero through `bits - 1`
+/// and returns the first [Inverse] whose factor fits in [bits] bits and whose excess `factor * by - 2^(bits + shift)`
+/// times [most] is less than `2^(bits + shift)`. That test is sufficient and not necessary, so the [Inverse] need not
+/// have the least shift that divides the range: for [by] 6, [most] 8 and 4 bits it is factor 11 and shift 2, though
+/// factor 3 and shift 0 divide `0..=8` as well. For a negative dividend of magnitude up to [most], add one after the
+/// arithmetic shift to truncate toward zero. This also covers −2^n when [most] is 2^n − 1.
 ///
-/// Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994. The factors for the next shift
-/// come from the last without a division, as Warren has it (Hacker's Delight, 10-1).
+/// For the full unsigned range, a power-of-two divisor needs only a shift and gives `none`. If another even divisor
+/// gives `none`, try halving the divisor, the unsigned dividend and [most], rounding down.
+///
+/// For example, division by 7 over the full `u32` range needs a 33-bit multiplier with this method. To divide by 14,
+/// first shift the dividend right by one. The remaining division by 7 has a maximum dividend of 2^31 − 1, so the 32-bit
+/// factor `0x92492493` suffices. Shift the full product right by 32 + 2 = 34 bits.
+///
+/// Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994. The recurrence computes the next
+/// factor without another division (Warren, Hacker's Delight, 10-1).
 export positional fn inverse_of(
   by: T in 2..1 << (bits(T) / 2),
   most: T in 0..1 << (bits(T) / 2),
   bits: u32 in 1..=bits(T) / 2,
 ) -> Inverse? where T in unsigned {
-  // The factor is a little too large: times [by] it is `over` more than 2^(bits + shift), and never the same.
+  // The factor strictly exceeds the scaled reciprocal. Multiplying by [by] gives `2^(bits + shift) + over`.
   let first: T = 1 << bits
   var factor: T = first / by + 1
   var over = wrap(factor * by - first)
   for shift in 0..bits {
     if factor >> bits != 0 { return none }
     if over * most < first << shift { return Inverse(factor = wrap(u128(factor)), shift = shift) }
-    // Twice as many need twice the factor, or one less.
+    // Doubling the scale doubles the excess. Subtract one from the factor only if the excess stays positive.
     let less = sat(by - over)
     let is_less = over > less
     factor = wrap(factor * 2 - (if is_less then 1 else 0))
@@ -161,9 +176,15 @@ export positional fn inverse_of(
 example {
   inverse_of(u128(10), greatest(u32), 32) == Inverse(factor = 0xCCCCCCCD, shift = 3)
   inverse_of(u128(3), greatest(i32), 32) == Inverse(factor = 0x55555556, shift = 0)
-  // 7 needs 33 bits for all numbers, and 14 for their halves.
+  // For division by 7, halving the maximum dividend reduces the required factor from 33 bits to 32.
   inverse_of(u128(7), greatest(u32), 32) == none
   inverse_of(u128(7), greatest(u32) >> 1, 32) == Inverse(factor = 0x92492493, shift = 2)
+}
+
+// The error test takes every dividend for the worst one up to `most`, so it can pass over a shift that would do.
+example {
+  for x in 0..=8u64 { (x * 3) >> 4 == x / 6 }
+  inverse_of(u128(6), u128(8), 4) == Inverse(factor = 11, shift = 2)
 }
 
 property(x: u64, by: u64 in 2.., most: u64, bits: u32 in 1..=64) {
@@ -172,7 +193,7 @@ property(x: u64, by: u64 in 2.., most: u64, bits: u32 in 1..=64) {
   (u256(one) * how.factor) >> (bits + how.shift) == one / by
 }
 
-// Numbers with a sign always have one, and so do the halves of all others.
+// A signed 32-bit dividend, or the upper 31 bits of an unsigned one, always admits a 32-bit factor here.
 property(x: i32, by: u32 in 2..=1 << 31) {
   let how = inverse_of(u128(by), greatest(i32), 32) else Inverse(factor = 0, shift = 0)
   let near = (i256(x) * how.factor) >> (32 + how.shift)
@@ -190,7 +211,7 @@ property(a: u64, b: u64) { high_product(a = a, b = b) <= min(a, b) }
 
 example { high_product(a = 1 << 63, b = 6) == 3 }
 
-/// The upper 256 bits of the product of [x] and [y], which has 512.
+/// Returns the upper 256 bits of the exact 512-bit product of [x] and [y].
 export positional fn high_product_u256(x: u256, y: u256) -> u256 {
   let a: u128 = wrap(u128(x >> bits(u128)))
   let b: u128 = wrap(u128(x))
@@ -208,7 +229,7 @@ example { high_product_u256(1 << 255, 2) == 1 }
 example { high_product_u256(greatest(u128), greatest(u128)) == 0 }
 property(x: u256, y: u256, n: u32 in 0..256) {
   high_product_u256(x, y) == high_product_u256(y, x)
-  // A power of two moves the bits up by so many.
+  // Multiplication by `2^n` shifts the top [n] bits into the high half.
   high_product_u256(x, u256(1) << n) == (if n == 0 then 0 else x >> (256 - n))
 }
 
@@ -217,14 +238,15 @@ property(x: u256, y: u256, n: u32 in 0..256) {
 /// Returns the largest multiple of [to] that is at most [x].
 export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
 
-// The compiler has no proof for `u256`, so what holds there is only tried.
+// The compiler cannot prove the 256-bit remainder loop, so the `u256` identity is tested without becoming a rewrite
+// rule.
 identity(x: T, to: T in 1..) {
   align_down(x = x, to = to) => x when bits(T) <= 128 and x % to == 0
   align_down(x = align_down(x = x, to = to), to = to) => align_down(x = x, to = to) when bits(T) <= 128
   align_down(x = align_down(x = x, to = to), to = to) == align_down(x = x, to = to) when bits(T) > 128
 }
 
-// Every caller passes a power of two: an alignment, a cache line, or a page.
+// Every caller passes a power of two (an alignment, a cache line or a page), so this workload uses a cache line.
 workload(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
 
 /// Returns the smallest multiple of [to] that is at least [x], or `none` if it exceeds `T`.
@@ -267,7 +289,7 @@ export fn gcd(a: T, b: T) -> T where T in unsigned {
   var y = odd(x = b)
   for _ in 0..bits(T) {
     if x == y { break }
-    // Steps of 256 bits take longer than this question, and only 1 divides 1.
+    // Testing for 1 is cheaper than another 256-bit step, and 1 has no other positive divisor.
     if bits(T) > 128 and (x == 1 or y == 1) {
       x = 1
       break
@@ -286,7 +308,7 @@ identity(a: T, b: T) {
   gcd(a = a, b = 0) => a
   gcd(a = a, b = a) => a
   gcd(a = a, b = b) == gcd(a = b, b = a)
-  // Euclid's step keeps the greatest common divisor and reduces b, down to 0.
+  // Each Euclidean step preserves the greatest common divisor and reduces the second argument until it reaches zero.
   gcd(a = a, b = b) == gcd(a = b, b = a % b) when b != 0
 }
 
@@ -320,9 +342,10 @@ example {
   lcm(a = 0u8, b = 0) == 0
 }
 
-/// Returns the inverse of an odd [n] modulo 2 to the power of `bits(T)`: `wrap` of their product is 1. An even [n] has
-/// no inverse, and the result is meaningless. `wrap` of a multiple of [n] times the inverse is that multiple divided by
-/// [n], without a division.
+/// Returns the multiplicative inverse of odd [n] modulo `2^bits(T)`, so the wrapped product is 1. For an exact multiple
+/// of [n], multiplying by the inverse with `wrap` gives the quotient without division. For example, `wrap(15 *
+/// inverse_mod_power_of_two(n = 5u64))` gives 3. Even inputs have no inverse and produce a meaningless result without a
+/// diagnostic.
 export fn inverse_mod_power_of_two(n: T) -> T where T in unsigned {
   // The low 5 bits of the start are correct (Montgomery). Each step squares the error, which doubles the number of
   // correct bits, up to `5 * bits(T) / 4` after the last (Hurchalla, 2022).

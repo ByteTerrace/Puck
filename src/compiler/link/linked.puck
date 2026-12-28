@@ -30,7 +30,7 @@ export struct Goal {
   platform: Pir.Convention = .win64
   executable: bool = false      /// Whether it is a program, which calls the functions of the system by itself.
   returns: bool = false         /// Whether a program returns to who started it, as an application of UEFI does.
-  wider: bool = false           /// Whether loops and copies of structs are widened ([Wider]), which is off until tried.
+  wider: bool = false           /// Whether loops and copies of structs are widened ([Wider]), as where the passes ran.
 }
 
 // ---- The code of one function, by names

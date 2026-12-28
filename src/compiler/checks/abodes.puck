@@ -78,6 +78,7 @@ export struct Abode {
   is_met: bool = false   /// Whether something was.
   /// Of a `room` whether something but the places that a call put it in may lead to it: a value, or a copy.
   is_seen: bool = false
+  is_lent: bool = false  /// Of a `room` whether the function that is called took it and hands it to its block.
 }
 
 /// Of [Abode.nth]: that it is there still where one way before this ended it and another one did not.

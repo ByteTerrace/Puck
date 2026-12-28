@@ -577,6 +577,14 @@ positional fn is_unset(l: &Lowered, v: u32) -> bool {
   return value.is == .unset or (value.is == .atom and l.body.value(value.of).is == .unset)
 }
 
+/// Whether something stands for the value [v] here. A block takes what its steps read and nothing else, so of a formula
+/// that is made around it the operands are not there. Who works from these asks first.
+export positional fn is_here(l: &Lowered, v: u32) -> bool {
+  if v == nowhere { return false }
+  if l.body.value(v).is == .constant or l.is_unset(v) { return true }
+  return (l.now[v] else nowhere) != nowhere or length(l.run_of(v)) > 0
+}
+
 /// The value [v], one number, in the type that it has ([class]).
 export positional fn one(l: &Lowered, v: u32) -> u32 {
   let value = l.body.value(v)
@@ -907,6 +915,26 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
     return found
   }
   return found
+}
+
+/// Whether each value of the type [type] has the atom [nth]. The bits of what one variant of an enum holds, or a value
+/// that may be missing, are something else in another one.
+export positional fn is_always(l: &Lowered, type: u32, nth: u32) -> bool {
+  let types = &l.types[0] else { return false }
+  var of = type
+  var left = nth
+  for _ in 0..=2 * Types.most_deep {
+    let is = types.row(of).is
+    if is.form != .record { return is.form == .plain }
+    let parts = types.parts(is.parts)
+    let firsts = types.firsts(of)
+    var which: u64 = 0
+    for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+    let part = parts[which] else { return false }
+    left = sat(left - (firsts[which] else 0))
+    of = part.type
+  }
+  return false
 }
 
 // Goes [bytes] on: in memory, and in the words of an enum by as many bits.

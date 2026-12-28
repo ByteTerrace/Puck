@@ -1084,8 +1084,8 @@ positional fn seventh(to: &[u8]) { for i in 0..length(to) { to[i] = u8((i * 7) &
 // The first eight bytes of the SHA-256 of [bytes], as people write it.
 positional fn sum(bytes: [u8]) -> u64 {
   let out = stack([u8; Sha256.digest_bytes])
-  // [Sha256.hash] can come to instructions that not every processor has, and then all that calls it is tried in the
-  // interpreter alone where they are missing.
+  // [Sha256.hash] asks the processor which way to take. The sum is worked out by the software, so that a block that
+  // calls this tries AES and runs the same way of SHA-256 on every processor.
   Sha256.hash_software(data = bytes, out = out)
   return bswap(load(u64, out))
 }

@@ -225,7 +225,12 @@ positional fn runs(w: &Weaving.Loom, from: u32, end: u32) depth Weaving.most_dee
         Plain.faults(&w, at, own)
         break
       }
-      else { if not w.l.widths.is_idle(own) { Plain.plain(&w, at, own) } }
+      else {
+        if not w.l.widths.is_idle(own) {
+          Plain.plain(&w, at, own)
+          for nth in 0..own.count { Weaving.says_fixed(&w, sat(own.value + nth)) }
+        }
+      }
     }
     at = Weaving.behind(&w, at)
   }
@@ -615,15 +620,21 @@ positional fn attempts(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weaving.
 
 // Goes on with the rest of the region if the check [own] at [at] holds, and else to the attempt that it is for.
 positional fn splits(w: &Weaving.Loom, at: u32, own: Core.Step, end: u32) depth Weaving.most_deep bound greatest(u32) {
-  let cond = Asked.tested(&w, at, own)
-  let around = w.l.region
   let kept = w.l.undone.count
+  let cond = Asked.tested(&w, at, own)
+  // Of a number that is asked whether it fits, the test can leave the word that has it if it does. That is another number
+  // on the way where it does not, and behind both.
+  let asked = w.l.body.read(own, 0)
+  let word = w.l.now[asked] else nowhere
+  w.l.ends(kept)
+  let around = w.l.region
   let threads = w.threads
   // What is asked of a number nearly always holds. Whether something is there is a question like any other.
   let answers: Pir.Answers = if own.asks == .given then .learnt else .mostly
   let row = w.l.put(Pir.Step(op = .branch, answers = answers), stack([cond]))
   Weaving.enters(&w, row, false, kept)
-  if Asked.has_none(&w, own) { Weaving.dead(&w) } else { runs(&w, sat(at + 1), end) }
+  if word != (w.l.now[asked] else nowhere) { w.l.set(asked, word) }
+  runs(&w, sat(at + 1), end)
   Weaving.enters(&w, row, true, kept)
   w.threads = threads
   let to = stack(Lists.List(u32))

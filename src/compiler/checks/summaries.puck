@@ -23,8 +23,10 @@ export enum Verb: u32 {
   ends = 3      /// The memory that was taken from the first is given back, from the mark on that a parameter says.
   reads = 4     /// What lay there at the call is read,
   late = 5      /// also behind something that was given back,
-  after = 6     /// or behind a block that was run.
+  after = 6     /// or behind a block that was run. The second says when what is read there was looked up ([at_call]).
   moves = 7     /// The block that the first shows is no longer there, if the source at the second frees it.
+  owns = 14     /// Memory that the function took from there is read behind a block that ran since.
+  later = 15    /// The first is written behind the last run of a block, and while one runs the second lies there.
   gives = 8     /// A block is handed the second, as its parameter and the members from that which the first says.
   splits = 11   /// What is put depends on what the function gives, so that there are sentences for either ([only]).
   takes = 10    /// The memory that the first is was taken from the second, and is [over] when the function returns.
@@ -42,6 +44,7 @@ export flags Gaps: u8 {
   deep = 4         /// A caller cannot name what lies as deep as something that is read, put or given back, or in
   /// so late a parameter.
   unread = 8       /// It calls a function of a module that has mistakes, whose summaries nobody worked out.
+  work = 16        /// It takes so much work that it was left before its end ([Lifetimes]).
 }
 
 /// The last parameter that an entry can name, in its lowest four bits. Who speaks of one behind it is not judged whole.
@@ -60,11 +63,37 @@ export const outside: u64 = 0x100  /// Memory that nobody knows.
 export const sure: u64 = 0x200
 export const result: u64 = 0x400   /// What the function gives, in place of a parameter.
 export const own: u64 = 0x800      /// Of what ends: only what a block took.
+/// Of the second entry of [Verb.later]: that lies there only while one run of several comes, so it is of use if it is
+/// over.
+export const if_over: u64 = 0x400
+/// Of that entry too: the function puts it there itself behind the last run.
+export const since_run: u64 = 0x80
+/// And that it is not what lay there at the call, but what a run left, which the function put there for the next one,
+/// or with [since_run] behind the last one.
+export const left_by_run: u64 = 0x200
+/// Of what ends: only behind the last run of a block.
+export const behind_runs: u64 = 0x40
 /// Of what ends: only where the function gives `true` or something, or where it does not. Without both it always does.
 export const where_gives: u64 = 0x200
 export const where_fails: u64 = 0x400
 
 export const still: u64 = 0x800    /// Of what is put: only where the call did not end it.
+/// Of the second entry of [Verb.after], when what is read was looked up, and in [inner] of the first of what the
+/// function gives, when that was: at the call, or before a block ran,
+export const at_call: u64 = 1
+/// behind the last run of a block before it is read, so that it is what that left there,
+export const at_run: u64 = 2
+/// or behind an earlier run. A sentence can say several of them,
+export const at_earlier: u64 = 4
+/// and says all where nobody knows it.
+export const at_any: u64 = at_call | at_run | at_earlier
+/// Alone in the second entry of [Verb.after]: what a block left there is read behind something that the function gave
+/// back since. [Verb.late] says that of what lay there at the call.
+export const behind_end: u64 = 8
+/// Of the second entry of [Verb.gives]: not that is handed, but memory that the function took from there,
+export const took: u64 = 0x200
+/// and that since the last run of a block. So it is of the second of [Verb.takes] too.
+export const fresh: u64 = 0x400
 /// In place of the number of steps that it has in common with what was ended then: it is so only where no block moved.
 export const moved_alone: u32 = 0xF
 /// Of the second entry of what is put: that this is so only where the parameter of [Verb.sides] holds, or where it does
@@ -72,8 +101,11 @@ export const moved_alone: u32 = 0xF
 export const side: u64 = 0x600
 /// In place of the parameter with [outside]: what a block gives that the function was handed,
 export const given: u64 = 0xF
-/// or memory that the function took, by the number [inner].
+/// or memory that the function took, by the number [inner],
 export const site: u64 = 0xE
+
+/// or of what a block is handed, a buffer of the function, which is gone when that returns.
+export const buffer: u64 = 0xD
 
 /// The greatest number of such memory, which is the highest bits of a hash of what a caller can know of it.
 export const site_bits: u32 = 30
@@ -112,8 +144,16 @@ export positional fn on_holds(on: u64) -> bool { return on & 1 != 0 }
 /// Which side [Entry.rest] of the second is said for where that parameter holds, or where it does not.
 export positional fn side_of(holds: bool) -> u64 { return if holds then 0x200 else 0x400 }
 
+/// Whether [by], the second entry of [Verb.gives], is a buffer of the function.
+export positional fn is_buffer(by: Entry) -> bool { return by.rest & (outside | 0xF) == outside | buffer }
+
 /// Whether the sentence [of] says that nothing is put.
 export positional fn is_empty(of: Said) -> bool { return of.by.rest & ~side == 0 and of.by.outer == 0 }
+
+/// Whether [of] says what the function puts somewhere itself behind a run.
+export positional fn is_own_put(of: Said) -> bool {
+  return verb(of.what) == u32(Verb.later) and of.by.rest & outside == 0 and of.by.rest & (since_run | left_by_run) != 0
+}
 
 /// Whether [of] says only that what lies at a place stays there.
 export positional fn is_kept(of: Said) -> bool {
@@ -200,9 +240,44 @@ export positional fn put_declared(
   }
 }
 
-/// The sentence that the code of a function was read, but for [gaps].
-export positional fn read_row(gaps: Gaps) -> Modules.Kept {
-  return row_of(Said(what = as_said(Entry(), .read), by = Entry(rest = u64(u8(gaps)))))
+// Of the second entry of [Verb.read]: that a block can run behind a run of one.
+const reruns: u64 = 0x100
+// And that one ran wherever the function returns.
+const always: u64 = 0x200
+
+/// The sentence that the code of a function was read, but for [gaps], whether a block of it can run behind a run of
+/// one, and whether one ran wherever the function returns.
+export positional fn read_row(gaps: Gaps, runs_again: bool, runs_always: bool) -> Modules.Kept {
+  let more = (if runs_again then reruns else 0u64) | (if runs_always then always else 0u64)
+  return row_of(Said(what = as_said(Entry(), .read), by = Entry(rest = u64(u8(gaps)) | more)))
+}
+
+/// Whether a block of the function that says [all] can run behind a run of one, or nobody knows.
+export positional fn runs_again(all: [Modules.Kept]) -> bool {
+  var is_known = false
+  for one in all {
+    let row = said(one)
+    if verb(row.what) != u32(Verb.read) { continue }
+    if row.by.rest
+        & (reruns | u64(u8(Gaps.turns)) | u64(u8(Gaps.places)) | u64(u8(Gaps.unread)) | u64(u8(Gaps.work))) != 0 {
+      return true
+    }
+    is_known = true
+  }
+  return not is_known
+}
+
+/// Whether a block ran wherever the function that says [all] returns. Where a part of its code was not read nobody
+/// knows that.
+export positional fn runs_always(all: [Modules.Kept]) -> bool {
+  var is_known = false
+  for one in all {
+    let row = said(one)
+    if verb(row.what) != u32(Verb.read) { continue }
+    if row.by.rest & (always | u64(greatest(u8))) != always { return false }
+    is_known = true
+  }
+  return is_known
 }
 
 /// Why the function that says [all] was not judged whole, or `.none`.
@@ -218,6 +293,19 @@ export positional fn is_stopped(others: &[Modules.Shown], f: Modules.Function) -
   let nth = home(others, f) else { return false }
   let there = &others[nth].module[0] else { return true }
   return there.is_broken or there.stops != 0
+}
+
+/// Whether what [all] says of ends that come only behind the last run of a block can be put off until then: none of
+/// them hangs on what the function gives, and none of the others comes behind them.
+export positional fn puts_off(all: [Modules.Kept]) -> bool {
+  var is_any = false
+  for one in all {
+    let of = said(one).what
+    if verb(of) != u32(Verb.ends) { continue }
+    if of.rest & (where_gives | where_fails) != 0 or (is_any and of.rest & behind_runs == 0) { return false }
+    if of.rest & behind_runs != 0 { is_any = true }
+  }
+  return is_any
 }
 
 /// Whether anybody read the code of what [all] says.

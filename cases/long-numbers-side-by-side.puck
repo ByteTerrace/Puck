@@ -1,0 +1,28 @@
+/// `and`, `or` and `xor` of numbers of 256 bits that lie in rows: the four words of each are read, joined and written
+/// as one, and give what word after word gives.
+// puckc check --passes
+module LongNumbersSideBySide
+
+fn xored(to: &[u256], from: [u256]) {
+  for i in 0..min(length(to), length(from)) { to[i] = to[i] ^ from[i] }
+}
+
+fn masked(to: &[u256], from: [u256], keep: u256) {
+  for i in 0..min(length(to), length(from)) { to[i] = (to[i] & keep) | from[i] }
+}
+
+// The same of one number, word after word.
+fn word_of(x: u256, nth: u32 in 0..4) -> u64 { return wrap(u64(x >> (nth * 64))) }
+
+property(a: u256, b: u256, c: u256, d: u256) {
+  let to = stack([a, b, a])
+  xored(to = &to, from = stack([c, d]))
+  to[0] == a ^ c and to[1] == b ^ d and to[2] == a
+}
+
+property(a: u256, b: u256, keep: u256, nth: u32 in 0..4) {
+  let to = stack([a, a])
+  masked(to = &to, from = stack([b, b]), keep = keep)
+  word_of(x = to[1], nth = nth) == (word_of(x = a, nth = nth) & word_of(x = keep, nth = nth))
+          | word_of(x = b, nth = nth)
+}

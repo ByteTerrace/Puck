@@ -1,0 +1,75 @@
+// A function hands what one run of its block gave to a later run, which gave that memory back.
+module GivenAndHandedToTheNext
+import Arenas
+
+struct Pair { first: [u32] second: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn twice(do: fn(x: [u32]) -> [u32]) {
+  let v = do(x = [])
+  let _ = do(x = v)
+}
+fn given_back_ahead(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  twice(do = (x) {
+    a.reset(0)
+    sum = x[0] else 0  // says E019
+    some(a = &a)
+  })
+  return sum
+}
+
+fn turns(n: u32, do: fn(x: [u32]) -> [u32]) {
+  var v: [u32] = []
+  for _ in 0..n { v = do(x = v) }
+}
+fn in_turns(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  turns(n = 4, do = (x) {
+    a.reset(0)
+    sum = x[0] else 0  // says E019
+    some(a = &a)
+  })
+  return sum
+}
+
+fn twice_of_two(do: fn(x: [u32]) -> Pair) {
+  let v = do(x = [])
+  let _ = do(x = v.first)
+}
+fn one_member(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  twice_of_two(do = (x) {
+    a.reset(0)
+    sum = x[0] else 0  // says E019
+    Pair(first = some(a = &a), second = some(a = &b))
+  })
+  return sum
+}
+
+// To another block.
+fn from_one_to_the_other(one: fn() -> [u32], other: fn(x: [u32])) {
+  let v = one()
+  other(x = v)
+}
+fn read_by_the_other(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  from_one_to_the_other(one = () { some(a = &a) }, other = (x) {
+    a.reset(0)
+    sum = x[0] else 0  // says E019
+  })
+  return sum
+}
+
+// Through a function that hands its block on.
+fn hands_on(do: fn(x: [u32]) -> [u32]) { twice(do = do) }
+fn behind_two(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  hands_on(do = (x) {
+    a.reset(0)
+    sum = x[0] else 0  // says E019
+    some(a = &a)
+  })
+  return sum
+}

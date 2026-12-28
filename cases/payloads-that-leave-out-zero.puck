@@ -1,0 +1,532 @@
+/// What holds nothing has zeros in the place of what it would hold, and a payload or a member with a range need not
+/// have 0 among its numbers. Such a zero says nothing of the way that gave it: `none` is there to be told, and `else`
+/// is taken.
+module Leaving
+enum Inner: u8 { low = 3 high = 5 }
+enum Deep { off on(u32 in 4..=7) }
+struct Pair { a: u32 b: u32 in 3..=8 }
+struct Around { deep: Deep more: u32 }
+
+enum Free { empty held(u32) }
+
+fn number_free(e: Free) -> u32 {
+  match e {
+    empty { return 1 }
+    held(p) { return p % 100 + 10 }
+  }
+}
+
+fn by_if_free(more: u32, p: u32) -> u32 {
+  let maybe: Free? = if more > 0 then .held(p) else none
+  let had: Free = maybe else .empty
+  return number_free(e = had)
+}
+
+fn by_match_free(more: u32, p: u32) -> u32 {
+  let maybe: Free? = match more {
+    0 { none }
+    1 { .held(p) }
+    else { .empty }
+  }
+  let had = maybe else { return 9 }
+  return number_free(e = had)
+}
+
+fn given_free(more: u32, p: u32) -> Free? { return if more > 0 then .held(p) else none }
+
+fn by_call_free(more: u32, p: u32) -> u32 { return number_free(e = given_free(more = more, p = p) else .empty) }
+
+fn by_loop_free(times: u32 in 0..=5, p: u32) -> u32 {
+  var maybe: Free? = none
+  for _ in 0..times { maybe = .held(p) }
+  var had: Free = .empty
+  if let m = maybe { had = m }
+  return number_free(e = had)
+}
+
+fn plain_free(more: u32, p: u32) -> u32 {
+  var had: Free = if more > 0 then .held(p) else .empty
+  let first = number_free(e = had)
+  for _ in 0..min(more, 3) { had = if had == .empty then .held(p) else .empty }
+  return first % 200 * 100 + number_free(e = had) % 100
+}
+
+example {
+  by_if_free(more = 0, p = 5) == 1
+  by_if_free(more = 1, p = 5) == 15
+  by_match_free(more = 0, p = 5) == 9
+  by_match_free(more = 1, p = 5) == 15
+  by_match_free(more = 2, p = 5) == 1
+  by_call_free(more = 0, p = 5) == 1
+  by_call_free(more = 1, p = 5) == 15
+  by_loop_free(times = 0, p = 5) == 1
+  by_loop_free(times = 2, p = 5) == 15
+  plain_free(more = 0, p = 5) == 101
+  plain_free(more = 1, p = 5) == 1501
+  plain_free(more = 2, p = 5) == 1515
+}
+
+enum Zero { empty held(u64 in 0..=9) }
+
+fn number_zero(e: Zero) -> u32 {
+  match e {
+    empty { return 1 }
+    held(p) { return u32(p) + 10 }
+  }
+}
+
+fn by_if_zero(more: u32, p: u64 in 0..=9) -> u32 {
+  let maybe: Zero? = if more > 0 then .held(p) else none
+  let had: Zero = maybe else .empty
+  return number_zero(e = had)
+}
+
+fn by_match_zero(more: u32, p: u64 in 0..=9) -> u32 {
+  let maybe: Zero? = match more {
+    0 { none }
+    1 { .held(p) }
+    else { .empty }
+  }
+  let had = maybe else { return 9 }
+  return number_zero(e = had)
+}
+
+fn given_zero(more: u32, p: u64 in 0..=9) -> Zero? { return if more > 0 then .held(p) else none }
+
+fn by_call_zero(more: u32, p: u64 in 0..=9) -> u32 {
+  return number_zero(e = given_zero(more = more, p = p) else .empty)
+}
+
+fn by_loop_zero(times: u32 in 0..=5, p: u64 in 0..=9) -> u32 {
+  var maybe: Zero? = none
+  for _ in 0..times { maybe = .held(p) }
+  var had: Zero = .empty
+  if let m = maybe { had = m }
+  return number_zero(e = had)
+}
+
+fn plain_zero(more: u32, p: u64 in 0..=9) -> u32 {
+  var had: Zero = if more > 0 then .held(p) else .empty
+  let first = number_zero(e = had)
+  for _ in 0..min(more, 3) { had = if had == .empty then .held(p) else .empty }
+  return first % 200 * 100 + number_zero(e = had) % 100
+}
+
+example {
+  by_if_zero(more = 0, p = 5) == 1
+  by_if_zero(more = 1, p = 5) == 15
+  by_match_zero(more = 0, p = 5) == 9
+  by_match_zero(more = 1, p = 5) == 15
+  by_match_zero(more = 2, p = 5) == 1
+  by_call_zero(more = 0, p = 5) == 1
+  by_call_zero(more = 1, p = 5) == 15
+  by_loop_zero(times = 0, p = 5) == 1
+  by_loop_zero(times = 2, p = 5) == 15
+  plain_zero(more = 0, p = 5) == 101
+  plain_zero(more = 1, p = 5) == 1501
+  plain_zero(more = 2, p = 5) == 1515
+}
+
+enum One { empty held(u64 in 1..=9) }
+
+fn number_one(e: One) -> u32 {
+  match e {
+    empty { return 1 }
+    held(p) { return u32(p) + 10 }
+  }
+}
+
+fn by_if_one(more: u32, p: u64 in 1..=9) -> u32 {
+  let maybe: One? = if more > 0 then .held(p) else none
+  let had: One = maybe else .empty
+  return number_one(e = had)
+}
+
+fn by_match_one(more: u32, p: u64 in 1..=9) -> u32 {
+  let maybe: One? = match more {
+    0 { none }
+    1 { .held(p) }
+    else { .empty }
+  }
+  let had = maybe else { return 9 }
+  return number_one(e = had)
+}
+
+fn given_one(more: u32, p: u64 in 1..=9) -> One? { return if more > 0 then .held(p) else none }
+
+fn by_call_one(more: u32, p: u64 in 1..=9) -> u32 { return number_one(e = given_one(more = more, p = p) else .empty) }
+
+fn by_loop_one(times: u32 in 0..=5, p: u64 in 1..=9) -> u32 {
+  var maybe: One? = none
+  for _ in 0..times { maybe = .held(p) }
+  var had: One = .empty
+  if let m = maybe { had = m }
+  return number_one(e = had)
+}
+
+fn plain_one(more: u32, p: u64 in 1..=9) -> u32 {
+  var had: One = if more > 0 then .held(p) else .empty
+  let first = number_one(e = had)
+  for _ in 0..min(more, 3) { had = if had == .empty then .held(p) else .empty }
+  return first % 200 * 100 + number_one(e = had) % 100
+}
+
+example {
+  by_if_one(more = 0, p = 5) == 1
+  by_if_one(more = 1, p = 5) == 15
+  by_match_one(more = 0, p = 5) == 9
+  by_match_one(more = 1, p = 5) == 15
+  by_match_one(more = 2, p = 5) == 1
+  by_call_one(more = 0, p = 5) == 1
+  by_call_one(more = 1, p = 5) == 15
+  by_loop_one(times = 0, p = 5) == 1
+  by_loop_one(times = 2, p = 5) == 15
+  plain_one(more = 0, p = 5) == 101
+  plain_one(more = 1, p = 5) == 1501
+  plain_one(more = 2, p = 5) == 1515
+}
+
+enum Two { empty held(u32 in 2..=9) }
+
+fn number_two(e: Two) -> u32 {
+  match e {
+    empty { return 1 }
+    held(p) { return p + 10 }
+  }
+}
+
+fn by_if_two(more: u32, p: u32 in 2..=9) -> u32 {
+  let maybe: Two? = if more > 0 then .held(p) else none
+  let had: Two = maybe else .empty
+  return number_two(e = had)
+}
+
+fn by_match_two(more: u32, p: u32 in 2..=9) -> u32 {
+  let maybe: Two? = match more {
+    0 { none }
+    1 { .held(p) }
+    else { .empty }
+  }
+  let had = maybe else { return 9 }
+  return number_two(e = had)
+}
+
+fn given_two(more: u32, p: u32 in 2..=9) -> Two? { return if more > 0 then .held(p) else none }
+
+fn by_call_two(more: u32, p: u32 in 2..=9) -> u32 { return number_two(e = given_two(more = more, p = p) else .empty) }
+
+fn by_loop_two(times: u32 in 0..=5, p: u32 in 2..=9) -> u32 {
+  var maybe: Two? = none
+  for _ in 0..times { maybe = .held(p) }
+  var had: Two = .empty
+  if let m = maybe { had = m }
+  return number_two(e = had)
+}
+
+fn plain_two(more: u32, p: u32 in 2..=9) -> u32 {
+  var had: Two = if more > 0 then .held(p) else .empty
+  let first = number_two(e = had)
+  for _ in 0..min(more, 3) { had = if had == .empty then .held(p) else .empty }
+  return first % 200 * 100 + number_two(e = had) % 100
+}
+
+example {
+  by_if_two(more = 0, p = 5) == 1
+  by_if_two(more = 1, p = 5) == 15
+  by_match_two(more = 0, p = 5) == 9
+  by_match_two(more = 1, p = 5) == 15
+  by_match_two(more = 2, p = 5) == 1
+  by_call_two(more = 0, p = 5) == 1
+  by_call_two(more = 1, p = 5) == 15
+  by_loop_two(times = 0, p = 5) == 1
+  by_loop_two(times = 2, p = 5) == 15
+  plain_two(more = 0, p = 5) == 101
+  plain_two(more = 1, p = 5) == 1501
+  plain_two(more = 2, p = 5) == 1515
+}
+
+enum Under { empty held(i32 in -9..=-2) }
+
+fn number_under(e: Under) -> u32 {
+  match e {
+    empty { return 1 }
+    held(p) { return u32(p + 20) }
+  }
+}
+
+fn by_if_under(more: u32, p: i32 in -9..=-2) -> u32 {
+  let maybe: Under? = if more > 0 then .held(p) else none
+  let had: Under = maybe else .empty
+  return number_under(e = had)
+}
+
+fn by_match_under(more: u32, p: i32 in -9..=-2) -> u32 {
+  let maybe: Under? = match more {
+    0 { none }
+    1 { .held(p) }
+    else { .empty }
+  }
+  let had = maybe else { return 9 }
+  return number_under(e = had)
+}
+
+fn given_under(more: u32, p: i32 in -9..=-2) -> Under? { return if more > 0 then .held(p) else none }
+
+fn by_call_under(more: u32, p: i32 in -9..=-2) -> u32 {
+  return number_under(e = given_under(more = more, p = p) else .empty)
+}
+
+fn by_loop_under(times: u32 in 0..=5, p: i32 in -9..=-2) -> u32 {
+  var maybe: Under? = none
+  for _ in 0..times { maybe = .held(p) }
+  var had: Under = .empty
+  if let m = maybe { had = m }
+  return number_under(e = had)
+}
+
+fn plain_under(more: u32, p: i32 in -9..=-2) -> u32 {
+  var had: Under = if more > 0 then .held(p) else .empty
+  let first = number_under(e = had)
+  for _ in 0..min(more, 3) { had = if had == .empty then .held(p) else .empty }
+  return first % 200 * 100 + number_under(e = had) % 100
+}
+
+example {
+  by_if_under(more = 0, p = -5) == 1
+  by_if_under(more = 1, p = -5) == 15
+  by_match_under(more = 0, p = -5) == 9
+  by_match_under(more = 1, p = -5) == 15
+  by_match_under(more = 2, p = -5) == 1
+  by_call_under(more = 0, p = -5) == 1
+  by_call_under(more = 1, p = -5) == 15
+  by_loop_under(times = 0, p = -5) == 1
+  by_loop_under(times = 2, p = -5) == 15
+  plain_under(more = 0, p = -5) == 101
+  plain_under(more = 1, p = -5) == 1501
+  plain_under(more = 2, p = -5) == 1515
+}
+
+enum Truth { empty held(bool) }
+
+fn number_truth(e: Truth) -> u32 {
+  match e {
+    empty { return 1 }
+    held(p) { return if p then 15 else 14 }
+  }
+}
+
+fn by_if_truth(more: u32, p: bool) -> u32 {
+  let maybe: Truth? = if more > 0 then .held(p) else none
+  let had: Truth = maybe else .empty
+  return number_truth(e = had)
+}
+
+fn by_match_truth(more: u32, p: bool) -> u32 {
+  let maybe: Truth? = match more {
+    0 { none }
+    1 { .held(p) }
+    else { .empty }
+  }
+  let had = maybe else { return 9 }
+  return number_truth(e = had)
+}
+
+fn given_truth(more: u32, p: bool) -> Truth? { return if more > 0 then .held(p) else none }
+
+fn by_call_truth(more: u32, p: bool) -> u32 { return number_truth(e = given_truth(more = more, p = p) else .empty) }
+
+fn by_loop_truth(times: u32 in 0..=5, p: bool) -> u32 {
+  var maybe: Truth? = none
+  for _ in 0..times { maybe = .held(p) }
+  var had: Truth = .empty
+  if let m = maybe { had = m }
+  return number_truth(e = had)
+}
+
+fn plain_truth(more: u32, p: bool) -> u32 {
+  var had: Truth = if more > 0 then .held(p) else .empty
+  let first = number_truth(e = had)
+  for _ in 0..min(more, 3) { had = if had == .empty then .held(p) else .empty }
+  return first % 200 * 100 + number_truth(e = had) % 100
+}
+
+example {
+  by_if_truth(more = 0, p = true) == 1
+  by_if_truth(more = 1, p = true) == 15
+  by_match_truth(more = 0, p = true) == 9
+  by_match_truth(more = 1, p = true) == 15
+  by_match_truth(more = 2, p = true) == 1
+  by_call_truth(more = 0, p = true) == 1
+  by_call_truth(more = 1, p = true) == 15
+  by_loop_truth(times = 0, p = true) == 1
+  by_loop_truth(times = 2, p = true) == 15
+  plain_truth(more = 0, p = true) == 101
+  plain_truth(more = 1, p = true) == 1501
+  plain_truth(more = 2, p = true) == 1515
+}
+
+enum Named { empty held(Inner) }
+
+fn number_named(e: Named) -> u32 {
+  match e {
+    empty { return 1 }
+    held(p) { return u32(p) + 10 }
+  }
+}
+
+fn by_if_named(more: u32, p: Inner) -> u32 {
+  let maybe: Named? = if more > 0 then .held(p) else none
+  let had: Named = maybe else .empty
+  return number_named(e = had)
+}
+
+fn by_match_named(more: u32, p: Inner) -> u32 {
+  let maybe: Named? = match more {
+    0 { none }
+    1 { .held(p) }
+    else { .empty }
+  }
+  let had = maybe else { return 9 }
+  return number_named(e = had)
+}
+
+fn given_named(more: u32, p: Inner) -> Named? { return if more > 0 then .held(p) else none }
+
+fn by_call_named(more: u32, p: Inner) -> u32 { return number_named(e = given_named(more = more, p = p) else .empty) }
+
+fn by_loop_named(times: u32 in 0..=5, p: Inner) -> u32 {
+  var maybe: Named? = none
+  for _ in 0..times { maybe = .held(p) }
+  var had: Named = .empty
+  if let m = maybe { had = m }
+  return number_named(e = had)
+}
+
+fn plain_named(more: u32, p: Inner) -> u32 {
+  var had: Named = if more > 0 then .held(p) else .empty
+  let first = number_named(e = had)
+  for _ in 0..min(more, 3) { had = if had == .empty then .held(p) else .empty }
+  return first % 200 * 100 + number_named(e = had) % 100
+}
+
+example {
+  by_if_named(more = 0, p = .high) == 1
+  by_if_named(more = 1, p = .high) == 15
+  by_match_named(more = 0, p = .high) == 9
+  by_match_named(more = 1, p = .high) == 15
+  by_match_named(more = 2, p = .high) == 1
+  by_call_named(more = 0, p = .high) == 1
+  by_call_named(more = 1, p = .high) == 15
+  by_loop_named(times = 0, p = .high) == 1
+  by_loop_named(times = 2, p = .high) == 15
+  plain_named(more = 0, p = .high) == 101
+  plain_named(more = 1, p = .high) == 1501
+  plain_named(more = 2, p = .high) == 1515
+}
+
+enum Nested { empty held(Deep) }
+
+fn number_nested(e: Nested) -> u32 {
+  match e {
+    empty { return 1 }
+    held(p) { return match p { off { 2 } on(n) { n + 10 } } }
+  }
+}
+
+fn by_if_nested(more: u32, p: Deep) -> u32 {
+  let maybe: Nested? = if more > 0 then .held(p) else none
+  let had: Nested = maybe else .empty
+  return number_nested(e = had)
+}
+
+fn by_match_nested(more: u32, p: Deep) -> u32 {
+  let maybe: Nested? = match more {
+    0 { none }
+    1 { .held(p) }
+    else { .empty }
+  }
+  let had = maybe else { return 9 }
+  return number_nested(e = had)
+}
+
+fn given_nested(more: u32, p: Deep) -> Nested? { return if more > 0 then .held(p) else none }
+
+fn by_call_nested(more: u32, p: Deep) -> u32 { return number_nested(e = given_nested(more = more, p = p) else .empty) }
+
+fn by_loop_nested(times: u32 in 0..=5, p: Deep) -> u32 {
+  var maybe: Nested? = none
+  for _ in 0..times { maybe = .held(p) }
+  var had: Nested = .empty
+  if let m = maybe { had = m }
+  return number_nested(e = had)
+}
+
+fn plain_nested(more: u32, p: Deep) -> u32 {
+  var had: Nested = if more > 0 then .held(p) else .empty
+  let first = number_nested(e = had)
+  for _ in 0..min(more, 3) { had = if had == .empty then .held(p) else .empty }
+  return first % 200 * 100 + number_nested(e = had) % 100
+}
+
+example {
+  by_if_nested(more = 0, p = .on(5)) == 1
+  by_if_nested(more = 1, p = .on(5)) == 15
+  by_match_nested(more = 0, p = .on(5)) == 9
+  by_match_nested(more = 1, p = .on(5)) == 15
+  by_match_nested(more = 2, p = .on(5)) == 1
+  by_call_nested(more = 0, p = .on(5)) == 1
+  by_call_nested(more = 1, p = .on(5)) == 15
+  by_loop_nested(times = 0, p = .on(5)) == 1
+  by_loop_nested(times = 2, p = .on(5)) == 15
+  plain_nested(more = 0, p = .on(5)) == 101
+  plain_nested(more = 1, p = .on(5)) == 1501
+  plain_nested(more = 2, p = .on(5)) == 1515
+}
+
+// A struct that may be missing, with a member that has a range, and an enum in a struct.
+fn pair(more: u32, b: u32 in 3..=8) -> u32 {
+  let maybe: Pair? = if more > 0 then Pair(a = 1, b = b) else none
+  let had = maybe else Pair(a = 7, b = 4)
+  return had.a * 10 + had.b
+}
+
+fn named(more: u32, c: Inner) -> u32 {
+  let maybe: Inner? = if more > 0 then c else none
+  return u32(maybe else .low)
+}
+
+fn around(more: u32, n: u32 in 4..=7) -> u32 {
+  let maybe: Around? = if more > 0 then Around(deep = .on(n), more = more) else none
+  let had = maybe else Around(deep = .off, more = 6)
+  return match had.deep { off { had.more } on(k) { k * 10 + had.more % 10 } }
+}
+
+example {
+  pair(more = 0, b = 5) == 74
+  pair(more = 1, b = 5) == 15
+  named(more = 0, c = .high) == 3
+  named(more = 1, c = .high) == 5
+  around(more = 0, n = 5) == 6
+  around(more = 1, n = 5) == 51
+}
+
+// What the payload is beside another number holds only where there is one: it says nothing of `a` behind the choice.
+fn beside(a: u64) -> u32 {
+  let maybe: Two? = if a >= 2 then .held(u32(min(a, 9))) else none
+  let had: Two = maybe else .empty
+  if a >= 2 { return number_two(e = had) }
+  return 77
+}
+
+// No way gives something here.
+fn never(a: u32 in 0..=5, p: u32 in 2..=9) -> u32 {
+  let maybe: Two? = if a > 5 then .held(p) else none
+  return number_two(e = maybe else .empty)
+}
+
+example {
+  beside(a = 0) == 77
+  beside(a = 1) == 77
+  beside(a = 5) == 15
+  never(a = 0, p = 5) == 1
+}

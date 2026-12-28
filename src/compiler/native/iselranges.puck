@@ -1,7 +1,7 @@
 /// Between which numbers each value of a function lies, by what its constants, its `prove` steps and what is said of
 /// its parameters tell, carried through sums, products, choices and conversions. PIR has no way to say that a
 /// fixed-point sum fits, which saturates whatever its step claims (`spec/pir.md`), so the selection asks here and
-/// leaves out what cannot happen. A division by a constant asks too: the fewer numbers it is for, the shorter it is
+/// leaves out what cannot happen. A division and a root ask too: the fewer numbers they are for, the shorter they are
 /// (`Quotients`). A number counts in steps of its type, and the bounds of a vector hold for all its lanes.
 module IselRanges
 import Kinds
@@ -70,6 +70,13 @@ positional fn set(s: &Leaves.Work, v: u32, range: Range) {
   s.highs[v] = range.high else { return }
 }
 
+/// How many bits the number [n] has.
+export positional fn bits_of(n: u128) -> u32 in 0..=128 {
+  let high: u64 = wrap(n >> 64)
+  let low: u64 = wrap(n)
+  return if high != 0 then 128 - u32(lzcnt(high)) else 64 - u32(lzcnt(low))
+}
+
 // The number with the bits [bits] in a number of [kind].
 positional fn signed(kind: Kinds.Kind, bits: u128) -> i128 {
   let size: u32 = 8 * min(max(kind.bytes(), 1), 8)
@@ -80,12 +87,49 @@ positional fn signed(kind: Kinds.Kind, bits: u128) -> i128 {
   return i128(raised >> up)
 }
 
+/// Between which numbers a value of 128 bits lies that is not below 0.
+export struct Size { least: u128 = 0 most: u128 = greatest(u128) }
+
+// How many steps [size_of] looks through, one behind the other.
+const most_steps = 4
+
+/// The size of the value [v], a number of two words, or `none` for one that may be below 0. What is known of it a
+/// `prove` says, or the number of one word that it was.
+export positional fn size_of(s: &Leaves.Work, v: u32) -> Size? {
+  var at = v
+  for _ in 0..most_steps {
+    let kind = s.type_of(at).kind
+    let step = s.body.steps[(s.body.values[at] else Pir.Value()).step] else { break }
+    let from = s.body.reads(step)[0] else 0
+    let had = s.type_of(from).kind
+    if step.op == .constant or step.op == .prove {
+      var made = Size(least = greatest(u128), most = 0)
+      for bits in (step.extra.view(s.body.numbers) else []) {
+        made = Size(least = min(made.least, bits), most = max(made.most, bits))
+      }
+      // The ends of what lies on both sides of 0 stand here with their signs.
+      if made.least > made.most or (kind == .i128 and made.most >> 127 != 0) { break }
+      return made
+    }
+    if (step.op != .convert and step.op != .wrap) or not had.is_integer() { break }
+    if had.bytes() <= 8 {
+      let is = of(&s, from)
+      if is.low < 0 { break }
+      return Size(least = u128(is.low), most = u128(max(is.high, is.low)))
+    }
+    // An `i128` that is not below 0 is the same number without a sign, but not the other way round.
+    if had != .i128 { break }
+    at = from
+  }
+  return if s.type_of(v).kind == .u128 then Size() else none
+}
+
 /// Works out the ranges of all values, where the function has a fixed-point number or divides. Else nothing asks.
 export positional fn work_out(s: &Leaves.Work) {
   s.lows = []
   s.highs = []
   if not any(for one in s.body.values { one.type.kind.sort() == .fixed })
-      and not any(for one in s.body.steps { one.op == .divide or one.op == .remainder }) {
+      and not any(for one in s.body.steps { one.op == .divide or one.op == .remainder or one.op == .whole_root }) {
     return
   }
   s.lows = s.room.zeros(length(s.body.values))
@@ -105,6 +149,19 @@ export positional fn work_out(s: &Leaves.Work) {
     if step.results.count != 1 { continue }
     set(&s, step.results.at, made_by(&s, step))
   }
+}
+
+/// How far a number of [range] can be from 0.
+export positional fn far(range: Range) -> u64 {
+  return u64(clamp(max(0 - range.low, range.high), 0, top))
+}
+
+/// How far it is from 0 at least.
+export positional fn near(range: Range) -> u64 { return u64(clamp(max(range.low, 0 - range.high), 0, top)) }
+
+/// The most that a number of [a] times 2^[bits] over one of [b], which is not 0, can be away from 0, rounded down.
+export positional fn quotient_most(a: Range, b: Range, bits: u32 in 0..=62) -> u128 in 0..1 << 126 {
+  return (u128(far(a)) << bits) / max(near(b), 1)
 }
 
 positional fn joined(a: Range, b: Range) -> Range { return Range(low = min(a.low, b.low), high = max(a.high, b.high)) }
@@ -169,12 +226,18 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
       let four: i128 = sat(a.high * b.high)
       // Downward and upward, which holds whichever way the step rounds.
       let step_ = (1i128 << (bits & 63)) - 1
-      let low = min(min(one, two), min(three, four)) >> (bits & 63)
+      // A number and itself have the same sign.
+      let is_square = length(reads) == 2 and reads[0] == reads[1]
+      let low = if is_square then 0 else min(min(one, two), min(three, four)) >> (bits & 63)
       let high = sat(max(max(one, two), max(three, four)) + step_) >> (bits & 63)
       return formed(low, high, kind, wraps)
     }
     divide, remainder {
-      // A quotient of fixed-point numbers counts in other steps than what is divided.
+      if kind.sort() == .fixed and s.type_of(reads[0] else 0).kind == kind {
+        // It counts in other steps than what is divided, and is rounded to one more at most.
+        let most = quotient_most(a, b, kind.fraction()) + 1
+        return held(all, if a.low >= 0 and b.low >= 0 then 0 else 0 - i128(most), i128(most))
+      }
       if not kind.is_integer() or b.low <= 0 { return all }
       if step.op == .divide {
         let low = if a.low < 0 then a.low / b.low else a.low / max(b.high, 1)
@@ -190,6 +253,15 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
       return held(all, 0, if a.low < 0 then b.high else if b.low < 0 then a.high else min(a.high, b.high))
     }
     count_ones, leading_zeros, trailing_zeros { return held(all, 0, 128) }
+    root, whole_root {
+      let from = reads[0] else 0
+      let had = s.type_of(from).kind
+      if had.sort() == .floating { return all }
+      let bits: u32 = if had.sort() == .fixed then had.fraction() else 0
+      let most = if had.bytes() > 8 then (size_of(&s, from) else Size()).most else u128(clamp(a.high, 0, top)) << bits
+      // The root of a number of 2 * k bits has k at most, and is rounded to 2^k if it is near that.
+      return held(all, 0, 1i128 << min((bits_of(most) + 1) / 2, 64))
+    }
     negate { return formed(0 - a.high, 0 - a.low, kind, false) }
     absolute {
       let most: i128 = max(0 - a.low, a.high)

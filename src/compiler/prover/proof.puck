@@ -207,6 +207,8 @@ export struct Knowledge {
   /// Whether the walk got to the end. One that stopped before asked nothing of what comes behind.
   is_whole: bool
   is_cut: bool              /// Whether some construct stood too deep for it, so that what is in that was not walked.
+  is_cut_off: bool          /// Whether conditions stood too deep in each other to be followed to the end (`Premises`).
+  is_passed: bool           /// Whether more choices were known than are asked again (`Premises`).
   is_void: bool             /// Whether nothing that a call hands over is as the function asks.
   /// Whether each trial looks whether it left all as it found it ([Relations.Relations.is_checked]).
   is_checked: bool
@@ -227,11 +229,12 @@ export positional fn limits(k: &Knowledge, type: u32) -> Bounds.Range {
   return if is_number(&k, type) then types.limits(type) else Bounds.any
 }
 
-// Whether a value of [type] is one number whose size a proof can ask about.
+// Whether a value of [type] is one number whose size a proof can ask about. An enum with payloads is not: which variant
+// it is has an atom of its own, and two of one variant can hold different things.
 export positional fn is_number(k: &Knowledge, type: u32) -> bool {
   let is = k.row(type).is
   return (is.form == .plain and is.kind != .ptr and not is.kind.is_float())
-      or is.form == .choice
+      or (is.form == .choice and k.row(type).traits & .holds == .none)
       or is.form == .measure
       or (is.form == .open and is.marks & .number != .none)
 }
@@ -242,12 +245,17 @@ export positional fn renew(k: &Knowledge, at: u32, range: Bounds.Range) {
   k.c.places(at, nowhere)
 }
 
-// The atom [nth] of the value [v], or [nowhere] where nobody asked for it.
+// The atom [nth] of the value [v], or [nowhere] where nobody asked for it, or where nothing is held: the zero that a
+// `none` or another variant has in the place of what it does not hold is no number of its type, so nothing is learned
+// of it. A way that gives one would else be a way that nothing takes.
 export positional fn atom_of(k: &Knowledge, v: u32, nth: u32) -> u32 {
   let own = k.body.value(v)
   if own.is == .result {
     let step = k.body.step(own.of)
-    if step.op == .make { return k.body.read(step, nth) }
+    if step.op == .make {
+      let atom = k.body.read(step, nth)
+      return if is_filler(&k, atom) then nowhere else atom
+    }
     if step.op == .variant { return nowhere }
   }
   var at = own.first
@@ -258,6 +266,13 @@ export positional fn atom_of(k: &Knowledge, v: u32, nth: u32) -> u32 {
   }
   // One that is a number is its own atom.
   return if nth == 0 and is_number(&k, own.type) then v else nowhere
+}
+
+// Whether the value [v] is a constant that its type does not have.
+positional fn is_filler(k: &Knowledge, v: u32) -> bool {
+  let own = k.body.value(v)
+  if own.is != .constant or own.unit != 0 or not is_number(&k, own.type) { return false }
+  return not Bounds.only(k.body.numbers[own.of] else Edges.End()).within(limits(&k, own.type))
 }
 
 /// Between which numbers the value [v] lies here, also by what it is made of.

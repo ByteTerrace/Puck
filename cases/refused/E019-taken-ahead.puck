@@ -1,0 +1,138 @@
+// A function takes memory from an arena, runs a block that gives the arena back, and goes on with what it took.
+module TakenAhead
+import Arenas
+
+struct Desk { arena: Arenas.Arena taken: [u32] n: u32 }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn put(d: &Desk, a: &Arenas.Arena) { d.taken = some(a = &a) }
+
+fn kept(a: &Arenas.Arena, do: fn()) -> u32 {
+  let v = room([u32; 2], &a.source) else []
+  do()
+  return v[0] else 0
+}
+fn all_of_it(a: &Arenas.Arena) -> u32 {
+  return kept(a = &a, do = () { a.reset(0) })  // says E019 "`kept` reads through `a`"
+}
+fn to_a_mark(a: &Arenas.Arena) -> u32 {
+  let m = a.mark()
+  return kept(a = &a, do = () { a.reset(m) })  // says E019
+}
+fn in_a_struct(d: &Desk) -> u32 {
+  return kept(a = &d.arena, do = () { d.arena.reset(0) })  // says E019
+}
+
+// Between two runs, by a call, and handed on.
+fn over_the_second(a: &Arenas.Arena, do: fn()) -> u32 {
+  do()
+  let v = some(a = &a)
+  do()
+  return v[0] else 0
+}
+fn hands_on(a: &Arenas.Arena, do: fn()) -> u32 { return over_the_second(a = &a, do = do) }
+fn runs_it(a: &Arenas.Arena, do: fn()) -> u32 { return over_the_second(a = &a, do = () { do() }) }
+fn between(a: &Arenas.Arena) -> u32 {
+  return over_the_second(a = &a, do = () { a.reset(0) })  // says E019
+}
+fn handed_on(a: &Arenas.Arena) -> u32 {
+  return hands_on(a = &a, do = () { a.reset(0) })  // says E019
+}
+fn in_a_block(a: &Arenas.Arena) -> u32 {
+  return runs_it(a = &a, do = () { a.reset(0) })  // says E019
+}
+
+// The view lies in a member of what the caller has.
+fn in_a_member(d: &Desk, a: &Arenas.Arena, do: fn()) -> u32 {
+  put(d = &d, a = &a)
+  do()
+  return d.taken[0] else 0
+}
+fn by_a_member(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return in_a_member(d = &d, a = &a, do = () { a.reset(0) })  // says E019
+}
+fn put_anew_and_ended(a: &Arenas.Arena, d: &Desk) -> u32 {
+  return in_a_member(d = &d, a = &a, do = () {  // says E019
+    put(d = &d, a = &a)
+    a.reset(0)
+  })
+}
+fn put_there_behind(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  let v = some(a = &a)
+  do()
+  d.taken = v
+}
+fn left_in_it(a: &Arenas.Arena, d: &Desk) {
+  put_there_behind(d = &d, a = &a, do = () { a.reset(0) })  // says E019
+}
+
+// The function hands what it took to the block, which gives that back and reads it, or in the next run.
+fn lends(a: &Arenas.Arena, do: fn(x: [u32])) {
+  let v = some(a = &a)
+  do(x = v)
+}
+fn lends_twice(a: &Arenas.Arena, do: fn(x: [u32])) {
+  let v = some(a = &a)
+  for _ in 0..2 { do(x = v) }
+}
+fn read_in_the_block(a: &Arenas.Arena) -> u32 {
+  var n: u32 = 0
+  lends(a = &a, do = (x) {
+    a.reset(0)
+    n = x[0] else 0  // says E019
+  })
+  return n
+}
+fn read_in_the_next(a: &Arenas.Arena) -> u32 {
+  var n: u32 = 0
+  lends_twice(a = &a, do = (x) {  // says E019
+    n = x[0] else 0  // says E019
+    a.reset(0)
+  })
+  return n
+}
+
+// A block gives a view to the function, which reads it behind the next run or behind its own reset, or hands it back.
+fn given(do: fn() -> [u32]) -> u32 {
+  let v = do()
+  let _ = do()
+  return v[0] else 0
+}
+fn given_and_ended(a: &Arenas.Arena, do: fn() -> [u32]) -> u32 {
+  let v = do()
+  a.reset(0)
+  return v[0] else 0
+}
+fn hands_back(d: &Desk, do: fn()) -> [u32] {
+  do()
+  let v = d.taken
+  do()
+  return v
+}
+fn behind_the_next(a: &Arenas.Arena) -> u32 {
+  return given(do = () {  // says E019
+    a.reset(0)
+    some(a = &a)
+  })
+}
+fn behind_a_reset(a: &Arenas.Arena) -> u32 {
+  return given_and_ended(a = &a, do = () { some(a = &a) })  // says E019
+}
+fn handed_back(a: &Arenas.Arena, d: &Desk) -> u32 {
+  let v = hands_back(d = &d, do = () {
+    a.reset(0)
+    put(d = &d, a = &a)
+  })
+  return v[0] else 0  // says E019
+}
+fn once(do: fn() -> [u32]) -> u32 {
+  let v = do()
+  return v[0] else 0
+}
+fn over_as_it_is_given(a: &Arenas.Arena) -> u32 {
+  return once(do = () {
+    let v = some(a = &a)
+    a.reset(0)
+    v  // says E019
+  })
+}

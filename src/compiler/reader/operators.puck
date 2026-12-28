@@ -896,9 +896,10 @@ positional fn whole(
     // An `else` answers for one divisor that has a value: lanes are proved, and so is what is zero as it is written.
     let is_answered = lanes_of(&c, type) == 1 and (d.constant(second) else Edges.of(1)) != Edges.End()
     let _ = d.check(.nonzero, stack([second]), type, y, if is_answered then c.fails else nowhere)
-    // A comparison and an `else` take the exact quotient, so that the one past the type is a number like any other, and
-    // the `else` answers where what is made of it does not fit its place. Lanes and cards have no exact numbers.
-    let is_exact = c.sense.compares or (c.fails != nowhere and lanes_of(&c, type) == 1 and not c.shades)
+    // Whoever takes the quotient of two single numbers takes the exact one, so that the one past the type is a number
+    // like any other, and what is made of it is asked where it goes. Of lanes only a comparison does. Cards have no
+    // exact numbers.
+    let is_exact = c.sense.compares or (lanes_of(&c, type) == 1 and not c.shades)
     if kind_of(&c, type).is_signed() and op == .divide and not is_exact {
       let _ = d.check(.divides, stack([first, second]), type, node, c.fails)
     }
