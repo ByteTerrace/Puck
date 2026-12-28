@@ -922,7 +922,7 @@ export fn accepts(p: &Pattern, text: [u8]) -> bool? {
 // room for.
 positional fn states_of(p: &Pattern) -> u32 {
   if p.is_whole { return p.store.states }
-  return u32(length(p.store.term_of)) else PatternTerms.most_states
+  return u32(length(p.store.term_of))
 }
 
 /// Returns how many words of room a search of a text of [length] bytes takes, for [PatternTables.Search], [first] and
@@ -1854,7 +1854,7 @@ positional fn through(ends: [u32], kid: u32, from: u32) -> u32 {
 positional fn reckon(spelling: [u8], text: [u8], ends: &[u32], from: &Memory.Source) -> u32? {
   let reader = stack(PatternSyntax.Reader(text = spelling))
   if not reader.read(spelling = spelling, allows = .none, from = &from) { return none }
-  let n = u32(length(text)) else { return none }
+  let n = u32(length(text))
   if n > most_read or reader.tree.count > most_reckoned { return none }
   var all_places: u32 = 0
   for j in 0..=n { all_places = all_places | (1u32 << j) }

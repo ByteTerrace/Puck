@@ -306,16 +306,21 @@ positional fn put_cell(into: &[u32], at: u64, value: u32) -> bool {
   return true
 }
 
+// Reads a branch where the caller knows more of the index than it has to.
+positional fn branch_in(list: [Branch], number: u32) -> Branch? { return list[number] else none }
+
 /// Writes [of] into [into] as a table, and returns how many words that took, or `none` if they do not fit or the
 /// machine is not whole. `Patterns.write_table` calls this.
 export fn write(into: &[u32], of: Machine) -> u64? {
-  let branches = u32(length(of.branches)) else { return none }
-  let runs = u32(length(of.starts)) else { return none }
+  let list = of.branches
+  let starts = of.starts
+  let branches = u32(length(list))
+  let runs = u32(length(starts))
   if branches > most_branches { return none }
   let l = layout_of(runs, of.states, of.letters, branches)
   var total = l.columns_at
-  for b in 0..branches {
-    let branch = of.branches[b] else { return none }
+  for b: u32 in 0..branches {
+    let branch = branch_in(list, b) else { return none }
     if branch.has_ahead { total = sat(total + of.states) }
   }
   if total > length(into) { return none }
@@ -329,8 +334,8 @@ export fn write(into: &[u32], of: Machine) -> u64? {
     if not put_cell(into, sat(table_ascii + c), of.of_ascii[c] else 0) { return none }
   }
   var column = l.columns_at
-  for b in 0..branches {
-    let branch = of.branches[b] else { return none }
+  for b: u32 in 0..branches {
+    let branch = branch_in(list, b) else { return none }
     let at = record(b)
     let flags = (if branch.has_behind then flag_behind else 0) | (if branch.has_ahead then flag_ahead else 0)
         | (if branch.ahead_local then flag_ahead_local else 0)
@@ -350,7 +355,7 @@ export fn write(into: &[u32], of: Machine) -> u64? {
     column = sat(column + of.states)
   }
   for r in 0..runs {
-    if not put_cell(into, sat(l.starts_at + r), of.starts[r] else 0) { return none }
+    if not put_cell(into, sat(l.starts_at + r), word(starts, r)) { return none }
     if not put_cell(into, sat(sat(l.starts_at + runs) + r), of.of_run[r] else 0) { return none }
   }
   for state in 0..of.states bound greatest(u32) {
