@@ -177,33 +177,76 @@ export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   return []
 }
 
-/// Stably sorts [items] or marks [of] short and leaves them unchanged if scratch space is unavailable. Uses [less] or
-/// the default order as in [Sorts.sort]. Each call requests space for as many elements again. Use an arena or another
-/// source you can reset as a whole because the scratch block is neither released nor returned to the caller.
+/// Stably sorts [items] by [less] or the default order, as in [Sorts.sort]. On a shortage of scratch space it marks
+/// [of] short and leaves [items] unchanged. Fewer than two elements take no space.
+///
+/// The scratch space holds as many elements again and goes back to the source before the call returns. A heap frees it.
+/// An arena has it back at once, but for the padding that aligned it, unless [less] took memory from that arena, which
+/// leaves the scratch block there until a reset.
 export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool = none) where T in zeroed {
+  if length(items) <= 1 { return }
+  let scratch: &[T] = of.zeros(length(items))
+  if length(scratch) != length(items) { return }
   if let rule = less {
-    Sorts.sort(items = items, room = of.zeros(length(items)), less = rule) else { of.mark_short() }
+    Sorts.sort(items = items, room = scratch, less = rule)
   } else {
-    Sorts.sort(items = items, room = of.zeros(length(items))) else { of.mark_short() }
+    Sorts.sort(items = items, room = scratch)
   }
+  // Taken above and shown to nobody else, so no view of it is left.
+  Growable.free_room(block = scratch, from = &of.from)
 }
 
+// A shortage leaves the elements where they were.
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 32]))
+  arena.over(stack([u8; 16]))
   let r = stack(Supply)
   r.open(&arena.source)
   let values = stack([u32; 8])
   values[7] = 1
   r.sort(items = values, less = (a, b) { a > b })
-  not r.short and values[0] == 1
-  r.sort(items = values, less = (a, b) { a < b })
-  r.short and values[0] == 1
-  arena.reset(0)
+  r.short and values[0] == 0 and values[7] == 1 and arena.in_use() == 0
   r.open(&arena.source)
-  values[3] = 9
   r.sort(items = values)
-  not r.short and values[0] == 0 and values[7] == 9
+  r.short and values[0] == 0 and values[7] == 1
+}
+
+// Sorts again and again leave the end of the arena where it was, also with the elements in that arena. Fewer than two
+// elements take nothing, not even the padding.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let r = stack(Supply)
+  r.open(&arena.source)
+  let values: &[u32] = r.zeros(8)
+  if length(values) != 8 { return false }
+  for i in 0..8 { values[i] = 8 - i }
+  for _ in 0..4 {
+    r.sort(items = values, less = (a, b) { a > b })
+    values[0] == 8 and values[7] == 1
+    r.sort(items = values)
+    values[0] == 1 and values[7] == 8
+  }
+  not r.short and arena.in_use() == 32
+  let odd: &[u8] = r.zeros(1)
+  r.sort(items = odd)
+  r.sort(items = values[0..1])
+  r.sort(items = values[0..0])
+  not r.short and arena.in_use() == 33
+}
+
+// A source that does not keep what it moves sorts and gives its scratch back alike.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let source = stack(arena.source)
+  source.keeps = false
+  let r = stack(Supply)
+  r.open(&source)
+  let values = stack([u32; 8])
+  for i in 0..8 { values[i] = 8 - i }
+  r.sort(items = values)
+  values[0] == 1 and values[7] == 8 and not r.short and arena.in_use() == 0
 }
 
 /// Returns a writable copy of [items] in supply storage, or an empty view on failure. Copying an element that contains
