@@ -24,6 +24,9 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
 - `worlds/wake8-9fd2a7c8c4.json` and `worlds/wake8-loops-9fd2a7c8c4.txt`: `worth_waking` 8 for 4 on landing 100. It does not land: flat out wilds
   takes 1.05 and meadow 1.19 of the time, and on the clock nothing gains. For runs on the clock with a count of ticks, `turn` in
   `src/node/scheduler.puck` has to wait although `ticks` is not 0 (`if node.stepped != 0 { return 0 }`), which is not on any branch.
+- `worlds/ranges1024-9fd2a7c8c4.json` and `worlds/ranges1024-loops-9fd2a7c8c4.txt`: `ranges` 1024 for 64 on landing 100. No world is slower beyond
+  its spread, and cells takes 0.50 of the time flat out and 0.77 on the clock. The second file also has wilds with the calling thread held to
+  one core, which changes nothing.
 - `worlds/back-9fd2a7c8c4.json`: landings 93, 99 and 100. With 100 cells is as fast as with 93 again.
 - `worlds/loops-ed921d6909.txt`: each loop that 94 splits and that a run reached, whole and split, with ticks flat out and on the clock.
   `worlds/loops.py` and `worlds/looptimes.py` time them by breakpoints on the call of `split`. The estimate is 1.3 to 6 times what a loop

@@ -4,7 +4,7 @@ C=L.C; R=L.R
 N={('wilds',211):'Rivers.go 1',('wilds',289):'Rivers.go 2',('wilds',88):'Wilds.judge',('wilds',658):'Wilds.tick',('wilds',199):'Wilds.make',('wilds',606):'Primes.divisor',
 ('ambertide',211):'Rivers.go 1',('ambertide',289):'Rivers.go 2',('ambertide',771):'Tides.go_on',('ambertide',438):'Minds.exposed',('ambertide',37):'Courts (one of three)',('ambertide',230):'Tides.begin_coast',
 ('millipede',297):'Millipede.tick',('millipede',235):'Waves.flow',
-('nightshift',417):'Moths.tick',('nightshift',866):'SpatialGrid.rebuild',('nightshift',414):'Watch.nursery',('nightshift',370):'Watch.tick'}
+('cells',127):'Cells.counts',('cells',1024):'Cells.evolve',('nightshift',417):'Moths.tick',('nightshift',866):'SpatialGrid.rebuild',('nightshift',414):'Watch.nursery',('nightshift',370):'Watch.tick'}
 def child(p):
     for d in os.listdir('/proc'):
         if d.isdigit():
@@ -26,7 +26,7 @@ def scan(pid):
     for x in out:
         nx=min([y for y in srt if y>x['steps']]+[x['steps']+1024]); nx=min(nx,x['steps']+1024); m.seek(x['steps']); t=m.read(nx-x['steps']); e=[k.start() for k in re.finditer(rb'\xc3(?=\xcc|$)',t) if (x['steps']+k.start()+1)%16==0 or t[k.start()+1:k.start()+2]==b'\xcc']; x['size']=(e[0]+1) if e else len(t.rstrip(b'\xcc\x00'))
     return out
-def record(w,flat,one,secs,want,comp=R+'l94/bootstrap/seed/puckc',tree=R+'l94'):
+def record(w,flat,one,secs,want,comp=R+'l94/bootstrap/seed/puckc',tree=R+'l94',pin=False):
     out='t'
     c=L.cmd('l94',w,200000000,out); c[2]=comp
     if not flat:
@@ -35,6 +35,12 @@ def record(w,flat,one,secs,want,comp=R+'l94/bootstrap/seed/puckc',tree=R+'l94'):
     res={}
     try:
         time.sleep(2.5); pid=child(p); S=scan(pid)
+        if pin:
+            x=next(y for y in S if any(ww==w and abs(z-y['size'])<=1 and n in want for (ww,z),n in N.items()))
+            subprocess.run(['perf','record','-q','-c','1','-e','mem:0x%x:x:u'%x['call'],'-p',str(pid),'-o',C+'w.data','--','sleep','1'],capture_output=True)
+            tids=set(re.findall(r'^\s*(\d+)\s*$',subprocess.run(['perf','script','-i',C+'w.data','-F','tid'],capture_output=True,text=True).stdout,re.M))
+            if len(tids)!=1: raise SystemExit('callers '+str(tids))
+            subprocess.run(['taskset','-p','-c','4',tids.pop()],check=True,capture_output=True)
         for x in S:
             name=next((n for (ww,z),n in N.items() if ww==w and abs(z-x['size'])<=1),'size %d'%x['size'])
             if want and name not in want: continue
