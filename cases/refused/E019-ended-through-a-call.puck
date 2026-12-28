@@ -3,7 +3,7 @@
 module EndedThroughACall
 import Arenas
 
-struct Desk { a: Arenas.Arena text: [u8] }
+export struct Desk { a: Arenas.Arena text: [u8] }
 
 positional fn first(d: &Desk) -> u8 { return d.text[0] else 0 }
 positional fn give(d: &Desk) ends d { }
