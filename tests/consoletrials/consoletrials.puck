@@ -468,6 +468,14 @@ const edits: [Edit] = [
     new = "40",
     shown = "Office.marked",
     name = "an edit comes in for a world that stopped",
+  ),
+  Edit(
+    folder = "ledge",
+    file = "ledge.puck",
+    was = "100",
+    new = "40",
+    shown = "Ledge.at",
+    name = "an edit comes in that a number and an array no longer fit",
   )
 ]
 

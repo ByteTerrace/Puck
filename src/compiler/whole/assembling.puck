@@ -361,6 +361,8 @@ export positional fn made(
     through = asked.through,
     // What plays is made as fast as it can be.
     polishes = asked.is_store,
+    // Who ships a world has to say what becomes of a state that no longer fits.
+    cuts = asked.is_store,
   ))
   resume(&m, one.name, &asked, folder, &order)
   let is_made = Worldmaking.compose(&w, one.name, order)
