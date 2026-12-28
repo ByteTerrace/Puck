@@ -70,6 +70,18 @@ export fn place_of(of: &Set(K), key: K) -> u32? where K in any {
 /// Returns whether the set holds [key].
 export fn contains(of: &Set(K), key: K) -> bool where K in any { return of.place_of(key) != none }
 
+workload small(seed: u64, held: u32 in small_room / 2..=small_room, pick: u32, hit: bool) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; small_room]), slots = stack([u64; small_slots]), seed = seed, held = held)
+  contains(of = &set, key = if hit then pick % held else held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32, hit: bool) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  contains(of = &set, key = if hit then pick % held else held)
+}
+
 /// Returns `true` for a newly appended [key], `false` for a duplicate or `none` if a new key cannot fit. Only a
 /// successful insertion changes the set.
 export fn add(to: &Set(K), key: K) -> bool? where K in any {
@@ -81,6 +93,18 @@ export fn add(to: &Set(K), key: K) -> bool? where K in any {
     is_key(keys = keys, at = n, key = key)
   }) else { return none }
   return place == at and to.keys.push(key)
+}
+
+workload small(seed: u64, held: u32 in small_room / 2..small_room, pick: u32, hit: bool) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; small_room]), slots = stack([u64; small_slots]), seed = seed, held = held)
+  add(to = &set, key = if hit then pick % held else held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hit: bool) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  add(to = &set, key = if hit then pick % held else held)
 }
 
 // Remove the index record while [key] still occupies its old position.
@@ -101,6 +125,18 @@ export fn remove(from: &Set(K), key: K) -> bool where K in any {
   return from.keys.remove(at) != none
 }
 
+workload small(seed: u64, held: u32 in small_room / 2..=small_room, pick: u32) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; small_room]), slots = stack([u64; small_slots]), seed = seed, held = held)
+  remove(from = &set, key = pick % held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  remove(from = &set, key = pick % held)
+}
+
 /// Removes [key] by moving the last key into its place, returning `false` if absent. Order can change. At most one key
 /// moves, though collisions can still lengthen the search.
 export fn swap_remove(from: &Set(K), key: K) -> bool where K in any {
@@ -113,6 +149,18 @@ export fn swap_remove(from: &Set(K), key: K) -> bool where K in any {
     let _ = from.index.renumber(hash = (seed) { hash_at(keys = keys, at = at, seed = seed) }, from = last, to = at)
   }
   return true
+}
+
+workload small(seed: u64, held: u32 in small_room / 2..=small_room, pick: u32) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; small_room]), slots = stack([u64; small_slots]), seed = seed, held = held)
+  swap_remove(from = &set, key = pick % held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  swap_remove(from = &set, key = pick % held)
 }
 
 /// Removes matching keys and returns the number removed. Calls [predicate] once per key in order and preserves the
@@ -186,6 +234,20 @@ property(picked: u32x2, kind: u32 in 0..4, held: u32 in 0..=24, seed: u64) {
       not set.contains(i)
     }
   }
+}
+
+// About one key in 64 goes, which keeps the index up.
+workload sparse(seed: u64, held: u32 in large_room / 2..=large_room, rest: u32 in 0..64) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  remove_where(from = &set, predicate = (it) { it % 64 == rest })
+}
+
+// Three in four go, which builds the index anew.
+workload dense(seed: u64, held: u32 in large_room / 2..=large_room, rest: u32 in 0..4) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  remove_where(from = &set, predicate = (it) { it % 4 != rest })
 }
 
 // ---- Two sets
@@ -398,4 +460,20 @@ fn holds_picked(of: &Set(u32), picked: u32, start: u32 in 0..tried_keys, is_down
     }
   }
   return of.count() == place and of.index.count == place
+}
+
+// ---- Workload inputs
+
+// One table in a few lines and one that fills many, each drawn between half full and full.
+const small_room: u32 = 12
+const large_room: u32 = 768
+const small_slots = Indexes.slots_for(count = small_room)
+const large_slots = Indexes.slots_for(count = large_room)
+
+// Gives [of] its storage and the keys from 0 up to [held].
+fn fill(of: &Set(u32), keys: &[u32], slots: &[u64], seed: u64, held: u32) {
+  of.keys = Lists.List(memory = keys)
+  of.index.slots = slots
+  of.index.seed = seed
+  for i in 0..held { let _ = of.add(i) }
 }
