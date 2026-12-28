@@ -1,0 +1,69 @@
+// Without a state before nobody knows what `old` holds, so what comes from it is right wherever it stands.
+module Whole
+state { n: u32 = 0 m: u32 = 0 }
+fn change(own: &State) { own.n = 1 }
+migrate { change(own = &state) }
+
+module Going
+state { n: u32 = 0 }
+script go() {
+  wait 3
+  n = 1
+}
+migrate { go() }
+
+module Arrays
+struct Box { sums: [u32; 4] n: u32 = 0 }
+state { n: u32 = 0 k: u32 = 0 list: [u32; 4] box: Box }
+migrate {
+  n = list[0]
+  k = box.n
+  box = Box()
+  box.n = 3
+  box.sums[0] = box.n
+}
+
+module Olden
+enum Mood: u8 { calm = 0 wild = 1 }
+struct Dog { barks: u32 = 0 mood: Mood = .calm }
+state {
+  n: u32 = 0
+  k: u32 = 0
+  wide: u64 = 0
+  level: fixed64 = 0
+  way: u32x2 = (0, 0)
+  is_late: bool = false
+  mood: Mood = .calm
+  maybe: u32?
+  list: [u32; 4]
+  pack: [Dog; ..=8]
+  total: u32 in 0..=9 = 0
+}
+fn doubled(x: u32) -> u32 { return min(x, 1000) * 2 }
+fn sum(of: &[u32]) -> u32 {
+  var all: u32 = 0
+  for x in of { sat(all += x) }
+  return all
+}
+migrate {
+  let was = old.n
+  let more: u32 = old.more else 3
+  n = if was > 3 and not old.is_open then wrap(old.a + old.b * 2) else more
+  k = doubled(x = old.k)
+  wide = u64(old.litres) * 1000
+  level = old.level * 0.5 + fixed64(old.depth)
+  way = (old.way.x, old.way.y + 1)
+  is_late = not old.is_early
+  mood = match old.mood { calm { .calm } wild { .wild } }
+  maybe = old.maybe
+  total = min(old.total, 9)
+  for i in 0..length(list) { list[i] = old.list[i] }
+  for (id, dog) in old.pack {
+    if dog.barks == 0 { continue }
+    let _ = pack.add(Dog(barks = dog.barks, mood = dog.mood))
+  }
+  if let one = old.best { list[0] = one }
+  var left = old.count
+  while left > 0 bound 8 { left -= 1 }
+  list[1] = sum(of = old.list)
+}

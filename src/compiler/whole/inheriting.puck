@@ -1,5 +1,6 @@
 /// What a `migrate` owes the state that it takes over (`A002`): each field that is no array gets one value, at one
-/// stroke and outside loops, and each field that no state before gives has one here.
+/// stroke and outside loops, and each field that no state before gives has one here. Without a state before nobody
+/// knows which fields that are, and only the rest is told.
 ///
 ///     let _ = Inheriting.all(&s, before)      // [before] is the layout of the state of the worlds that run
 ///
@@ -32,6 +33,13 @@ export positional fn all(s: &Subjects.Subject, before: [u8]) -> bool {
 }
 
 positional fn one(s: &Subjects.Subject, node: u32, before: [u8]) -> bool {
+  let fields = s.parts(s.m.state)
+  let given: &[bool] = s.work.zeros(length(fields))
+  let w = Walk(fields = fields, looped = false)
+  let block = s.child(node, .Block)
+  if block == 0 or block == greatest(u32) { return true }
+  walk(&s, w, block, given)
+  if length(before) == 0 { return true }
   let after = stack(Lists.List(u8))
   if not Planfaces.layout(&s, &after) { return true }
   let derived = stack(Derivation.Derived)
@@ -41,13 +49,9 @@ positional fn one(s: &Subjects.Subject, node: u32, before: [u8]) -> bool {
     cuts = false,
     to = &derived,
     from = &s.work.from,
-  ) { return false }
-  let fields = s.parts(s.m.state)
-  let given: &[bool] = s.work.zeros(length(fields))
-  let w = Walk(fields = fields, looped = false)
-  let block = s.child(node, .Block)
-  if block == 0 or block == greatest(u32) { return true }
-  walk(&s, w, block, given)
+  ) {
+    return false
+  }
 
   // What is left open and gets nothing. An array needs no more than to be named.
   let r = stack(Readers.Reader)
