@@ -1,0 +1,55 @@
+// A tick makes a state of its own, copies the state into it, tries a move there and throws it away: nothing of that
+// reaches the world's state, its population or its scripts.
+module Board
+struct Piece { at: u32 = 0 }
+struct Car { floor: u32 = 0 }
+state {
+  cells: [u8; 4] = 0
+  pieces: [Piece; ..=4]
+  cars: [Car; 1]
+  turns: u32 = 0
+  moved: u32 = 0
+  best: u32 = 9
+  fresh: u32 = 9
+  low: u32 = 0
+  high: u32 = 1
+} where low <= high
+script ride(one: &Car) {
+  wait 1
+  one.floor = 7
+}
+begin { turns = 5 }
+fn move(own: &State, to: u32 in 0..4) {
+  own.cells[to] = 1
+  wrap(own.turns += 1)
+  own.pieces.add(Piece(at = to))
+  own.cars[0].ride()
+}
+fn score(own: &State) -> u32 {
+  var total: u32 = 0
+  for piece in own.pieces { total = wrap(total + piece.at + 1) }
+  return total
+}
+fn search(own: &State) {
+  let tried = stack(State)
+  own.fresh = tried.turns
+  var top: u32 = 0
+  for to in 0..4 {
+    tried = own
+    move(own = &tried, to = to)
+    let made = score(own = &tried)
+    if made > top {
+      top = made
+      own.best = to
+    }
+  }
+  own.moved = tried.turns
+}
+tick { search(own = &state) }
+example {
+  let own = stack(State)
+  for i in 0..3 { tick(own = &own) }
+  own.best == 3 and own.fresh == 0 and own.moved == 6
+  own.turns == 5 and own.pieces.count == 0 and own.cells[3] == 0
+  not own.cars[0].ride.running and own.cars[0].floor == 0
+}

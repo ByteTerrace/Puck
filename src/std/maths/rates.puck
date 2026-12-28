@@ -1,32 +1,38 @@
-/// Accumulators that divide a change per second among the ticks of a constant tick rate without drift. Each tick takes
-/// a whole number of raw steps, truncated toward zero, and carries the signed remainder into the next tick. Start each
-/// accumulator at zero.
+/// Accumulators that distribute a change per second over ticks at a constant positive tick rate without drift. Start at
+/// zero and pass each result to the next tick. Each axis adds the previous signed remainder to the raw change per
+/// second, divides by the tick rate toward zero and carries the new remainder forward. At two ticks per second, one raw
+/// step per second gives zero steps on the first tick and one on the second. A step is 2^-16 for `fixed64` or 2^-62
+/// turns for `unit64`.
+///
+/// A remainder of 1 represents one raw step divided by the tick rate. If the tick rate changes, resetting the
+/// accumulator discards less than one raw step. Reusing a nonzero remainder changes its value and can even saturate the
+/// step at one tick per second.
 module Rates
 
-/// An accumulator for one number.
+/// An accumulator for a scalar change in units per second.
 export struct Rate {
-  /// The change of this tick.
+  /// Change to apply this tick.
   step: fixed64 = 0
   /// The remainder for the next tick, smaller in magnitude than the tick rate.
   remainder: i64 in -greatest(u32)..=greatest(u32) = 0
 }
-/// An accumulator for a 2D vector.
+/// An accumulator for 2D velocity in units per second, with a separate remainder for each axis.
 export struct Rate2 {
-  /// The change of this tick.
+  /// Displacement to apply this tick.
   step: fixed64x2 = (0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x2 in -greatest(u32)..=greatest(u32) = (0, 0)
 }
-/// An accumulator for a 3D vector.
+/// An accumulator for 3D velocity in units per second, with a separate remainder for each axis.
 export struct Rate3 {
-  /// The change of this tick.
+  /// Displacement to apply this tick.
   step: fixed64x3 = (0, 0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x3 in -greatest(u32)..=greatest(u32) = (0, 0, 0)
 }
-/// An accumulator for an angle in turns.
+/// An accumulator for angular velocity in turns per second. It carries the fractional step between ticks.
 export struct AngularRate {
-  /// The rotation of this tick in turns.
+  /// Rotation to apply this tick, in turns.
   step: unit64 = 0
   /// The remainder for the next tick, smaller in magnitude than the tick rate.
   rest: i64 in -greatest(u32)..=greatest(u32) = 0
@@ -49,7 +55,7 @@ export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
 }
 
 property(per_second: fixed64, hz: u32 in 1..) {
-  // The step and the remainder together lose nothing.
+  // The first step times the tick rate plus the remainder recovers the exact raw input.
   let a = step(rate = Rate(), per_second = per_second, hz = hz)
   raw(a.step) * hz + a.remainder == raw(per_second)
 }
@@ -99,7 +105,7 @@ export fn step_angle(rate: AngularRate, per_second: unit64, hz: u32 in 1..) -> A
 }
 
 example {
-  // One turn per day at 60 ticks per second: the day stands for the second, so its ticks are the tick rate.
+  // For one turn per day at 60 ticks per second, use a day as the time unit and pass the number of ticks per day.
   let a = AngularRate().step_angle(per_second = 1, hz = 24 * 60 * 60 * 60)
   raw(a.step) == 889599926394 and a.rest == 891904
 }

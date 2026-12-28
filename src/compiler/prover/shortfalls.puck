@@ -285,7 +285,7 @@ positional fn needless(
     let is_never = is_first and what == .open and not facts.is_reached(sat(u32(at) + 1))
     if is_never { nevers[own.to] = sat(u32(at)) else { continue } }
     let around = body.step(own.to)
-    let is_value = around.flags & .choice != .none or s.kind(around.node) == .If
+    let is_value = around.flags & .choice != .none or binds(&s, around.node)
     // What may be none by its type has to be opened, also where it is known to be there.
     if is_value and own.asks != .given and (what == .proved or what == .unreached) { continue }
     runs[own.to] = true else { continue }
@@ -308,7 +308,7 @@ positional fn needless(
     let own = steps[at]
     let is_there = own.op == .attempt and own.other != 0 and facts.is_reached(sat(u32(at)))
     if not is_there or (runs[at] else false) { continue }
-    if s.kind(own.node) == .If {
+    if binds(&s, own.node) {
       s.tell(.T032, own.other, "This value is always present\nhelp: Replace `if let` with `let`.", "", "")
       // The old checker still wants the test where this one needs none.
       Said.soften(&s.book)
@@ -326,9 +326,14 @@ positional fn needless(
   for at in 0..length(steps) {
     let own = steps[at]
     let never = nevers[at] else { continue }
-    if never == Core.nowhere or own.op != .attempt or own.other == 0 or s.kind(own.node) == .If { continue }
+    if never == Core.nowhere or own.op != .attempt or own.other == 0 or binds(&s, own.node) { continue }
     always_taken(&s, &body, &facts, sat(u32(at)), own, body.step(never))
   }
+}
+
+// Whether the attempt of [node] is an `if let`, as a statement or as a value.
+positional fn binds(s: &Subjects.Subject, node: u32) -> bool {
+  return s.kind(node) == .If or s.kind(node) == .Conditional
 }
 
 // Tells at the `else` of the attempt [own] at [at] that what is [asked] in front of it never holds.

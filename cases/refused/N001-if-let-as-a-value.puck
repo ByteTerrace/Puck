@@ -1,0 +1,9 @@
+/// The name of an `if let` is known in the way behind `then` alone.
+module Main
+struct Sheep { at: i32 = 0 }
+// says N001 "Unknown name `t`"
+fn gone(at: Sheep?) -> i32 { return if let t = at then 1 else t.at }
+// says T001 "This value must have type `i32` but has type `[u8]`"
+fn differs(at: Sheep?) -> i32 { return if let t = at then "a" else 3 }
+// says T032 "This value is always present"
+fn always(at: Sheep) -> i32 { return if let t = at then t.at else 3 }

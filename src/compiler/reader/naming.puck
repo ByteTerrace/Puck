@@ -610,7 +610,8 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
     let text = c.s.tree.text_of(from)
     let is_there = c.s.kind(from) == .Element
         or (c.s.m.is_raw and c.s.kind(from) == .Invoke and c.s.row(own.type).is.form == .record)
-    if c.s.kind(c.s.tree.parent(own.node)) == .If {
+    let around = c.s.kind(c.s.tree.parent(own.node))
+    if around == .If or around == .Conditional {
       c.s.tell(
         .N011,
         root,

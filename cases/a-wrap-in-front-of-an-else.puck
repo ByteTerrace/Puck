@@ -1,0 +1,28 @@
+/// A `wrap` in front of an `else` works in the width of the place, as it does without the `else`: a number below 0 that
+/// goes into a wider type without a sign has the bits that the wider type gives it. It took the width of its operand,
+/// so the number did not fit and the `else` was taken, in silence.
+module AWrapInFrontOfAnElse
+
+fn bare(a: i32) -> u64 { return wrap(a) }
+
+fn asked(a: i32) -> u64 { return wrap(a) else 65 }
+
+fn small(a: i8) -> u16 { return wrap(a) else 65 }
+
+fn long(a: i64) -> u128 { return wrap(a) else 65 }
+
+fn signed(a: i32) -> i64 { return wrap(a) else 65 }
+
+fn sum(a: i32, b: i32) -> u64 { return wrap(a + b) else 65 }
+
+example { bare(a = -1) == greatest(u64) }
+example { asked(a = -1) == greatest(u64) }
+example { asked(a = 7) == 7 }
+example { asked(a = least(i32)) == greatest(u64) - greatest(i32) }
+example { small(a = -1) == greatest(u16) }
+example { long(a = -2) == greatest(u128) - 1 }
+example { signed(a = -1) == -1 }
+example { sum(a = greatest(i32), b = 1) == 2147483648 }
+example { sum(a = -1, b = -1) == greatest(u64) - 1 }
+
+property(a: i32) { asked(a = a) == bare(a = a) }

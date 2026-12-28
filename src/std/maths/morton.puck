@@ -1,6 +1,9 @@
 /// Morton (Z-order) encoding for 2D and 3D grid cells. Keys interleave coordinate bits from low to high in x, y, z
-/// order. An aligned square or cube of side 2^n cells (whose lower coordinates are multiples of 2^n) occupies one
-/// contiguous range of keys.
+/// order. Each coordinate is biased so its minimum maps to zero. A square or cube of side 2^n cells occupies a
+/// contiguous range of keys when its lower corner's biased coordinates are multiples of 2^n.
+///
+/// To visit a nonempty box in order, start with its encoded lower corner, then call [next_in_box2] or [next_in_box3]
+/// with the last key visited. For example, the rectangle with corner keys 0 and 10 contains keys 0, 2, 8 and 10.
 module Morton
 import Bits
 
@@ -8,7 +11,7 @@ import Bits
 const sign: u32 = 1 << (bits(u32) - 1)
 fn pair(x: i32) -> u64 { return Bits.spread2(x = wrap(u32(x)) ^ sign) }
 
-/// Returns the 64-bit 2D Morton key for grid [cell].
+/// Returns the 64-bit Morton key for [cell] over the full `i32` range. The origin maps to `0xC000000000000000`.
 export fn encode2(cell: i32x2) -> u64 { return pair(x = cell.x) | (pair(x = cell.y) << 1) }
 
 example {
@@ -17,8 +20,8 @@ example {
   encode2(cell = (1, 0)) < encode2(cell = (0, 1))
 }
 
-// Reads the coordinate whose [digits] digits to the base [base] stand lowest in [key]. The highest says that it is not
-// negative.
+// Read the low bit of each of [digits] digits of [key] in [base] (4 or 8). Subtract the bias to undo the sign-bit
+// flip, so a set top bit gives a nonnegative coordinate.
 positional fn axis_of(key: u64, base: u32 in 4..=8, digits: u32 in axis_bits..=bits(u32)) -> i32 {
   var rest = key
   var number: i64 = 0
@@ -72,7 +75,7 @@ identity(key: u64 in 0..=last) {
 fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(raw(a) ^ raw(b)) }
 
 /// Returns `true` if 2D point [a] precedes [b] in Z-order, comparing full `fixed64` positions directly without encoding
-/// keys.
+/// keys. The comparison includes all 16 fractional bits. If the highest differing bit ties, y takes priority.
 export fn is_less2(a: fixed64x2, b: fixed64x2) -> bool {
   // The axis whose coordinates differ at the highest bit decides; on a tie, the higher-interleaved axis wins.
   let x = apart(a = a.x, b = b.x)
@@ -85,7 +88,7 @@ identity(a: i32x2, b: i32x2) { is_less2(a = a, b = b) == (encode2(cell = a) < en
 example { is_less2(a = (0.5, 0), b = (0, 0.5)) }
 
 /// Returns `true` if 3D point [a] precedes [b] in Z-order, comparing full `fixed64` positions directly without encoding
-/// keys.
+/// keys. The comparison includes all 16 fractional bits. Ties at the highest differing bit favor z, then y.
 export fn is_less3(a: fixed64x3, b: fixed64x3) -> bool {
   let x = apart(a = a.x, b = b.x)
   let y = apart(a = a.y, b = b.y)
@@ -116,7 +119,7 @@ export fn level3(a: u64 in 0..=last, b: u64 in 0..=last) -> u32 in 0..=axis_bits
   return (bits(u64) + 2 - lzcnt(a ^ b)) / 3
 }
 
-// Cubes of side 2^k hold the keys that agree past their lowest 3 * k bits.
+// Keys in the same aligned cube of side 2^k agree above their lowest 3k bits. Check that k is minimal.
 property(a: u64 in 0..=last, x: u64 in 0..=last, n: u64 in 0..bits(u64)) {
   let b = a ^ (x >> n)
   let k = level3(a = a, b = b)
@@ -155,7 +158,8 @@ fn turn(key: u64, ones: u64 in 1..) -> u64 {
 }
 
 /// Returns the smallest 2D Morton key strictly greater than [key] inside the axis-aligned rectangle from [low] to
-/// [high], or `none` if none exists (or the rectangle is empty).
+/// [high], or `none` if no such key exists. Pass the encoded inclusive corners. If any lower coordinate exceeds its
+/// upper bound, the rectangle is empty. The search skips gaps without scanning intervening keys.
 export fn next_in_box2(key: u64, low: u64, high: u64) -> u64? {
   let x = Bits.alternating_mask(block_log2 = 0)
   let y = ~x
@@ -168,7 +172,8 @@ export fn next_in_box2(key: u64, low: u64, high: u64) -> u64? {
   return max(next & x, low & x) | max(next & y, low & y)
 }
 
-// No cell inside [low, high] has a key strictly between key and found. As drawn, a and b may bound nothing.
+// Check that a sampled cell in the rectangle cannot fall strictly between the starting key and its successor. Unsorted
+// corners can give an empty rectangle.
 property(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8, drawn: bool) {
   let low = if drawn then a else min(a, b)
   let high = if drawn then b else max(a, b)
@@ -186,7 +191,8 @@ property(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x
 example { next_in_box2(key = 1, low = 0, high = 10) == 2 }
 
 /// Returns the smallest 3D Morton key strictly greater than [key] inside the axis-aligned box from [low] to [high], or
-/// `none` if none exists (or the box is empty).
+/// `none` if no such key exists. Pass the encoded inclusive corners. If any lower coordinate exceeds its upper bound,
+/// the box is empty. The search skips gaps without scanning intervening keys.
 export fn next_in_box3(key: u64 in 0..=last, low: u64 in 0..=last, high: u64 in 0..=last) -> u64? {
   let x = Bits.every_third_mask(block_log2 = 0) & last
   let y = x << 1
@@ -201,7 +207,7 @@ export fn next_in_box3(key: u64 in 0..=last, low: u64 in 0..=last, high: u64 in 
   return max(next & x, low & x) | max(next & y, low & y) | max(next & z, low & z)
 }
 
-// As for [next_in_box2], with one axis more.
+// Check the same successor and empty-box conditions as [next_in_box2] in three dimensions.
 property(from: i32x3 in -4..4, a: i32x3 in -4..4, b: i32x3 in -4..4, other: i32x3 in -4..4, drawn: bool) {
   let low = if drawn then a else min(a, b)
   let high = if drawn then b else max(a, b)

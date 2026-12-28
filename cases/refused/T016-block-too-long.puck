@@ -1,0 +1,7 @@
+// A block hands out the numbers of its array one by one, and there is an end to how many.
+module Long
+// says T016 no edit "A block gives at most 65536 numbers"
+const t: [u32; 65537] = {
+  let a = stack([u32; 65537])
+  a
+}
