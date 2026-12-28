@@ -23,6 +23,7 @@ import Arenas
 import Edited
 import Interpreter
 import Keeps
+import Lanewise
 import Lists
 import Pir
 import PirText
@@ -303,8 +304,9 @@ positional fn left_of(source: [u8], lifts: bool) -> u32x3 {
   return (loops, asks, around)
 }
 
-// Holds [source] against what the pass makes of it.
-positional fn tries(source: [u8], lifts: bool, first: u64, until: u64) -> bool {
+// Holds [source] against what the pass makes of it, and where it [widens] against what `Lanewise` then makes of that,
+// for a processor with masks if [masks]. Each of the two loops has to have its blocks and a loop for the rest then.
+positional fn tries(source: [u8], lifts: bool, widens: bool, masks: bool, first: u64, until: u64) -> bool {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 19]))
   let room = stack(Supplies.Supply)
@@ -313,6 +315,17 @@ positional fn tries(source: [u8], lifts: bool, first: u64, until: u64) -> bool {
   let c = stack(Edited.Code)
   c.arena.over(stack([u8; 1 << 18]))
   if not made_of(&c, &m, source, lifts, &from) { return false }
+  if widens {
+    let _ = Lanewise.run(&c, masks, [])
+    if count(for at in c.order(0) where c.step(at).op == .loop) != 4 { return false }
+    // The choosing of instructions takes one number for all lanes, and the rules of PIR want one for each.
+    for at in c.order(0) {
+      if c.step(at).op != .vector or c.step(at).operands.count != 1 { continue }
+      let lanes = stack(Lists.List(u32))
+      for _ in 0..u32(c.type(c.result(at)).lanes) { c.room.push(&lanes, c.read_at(at, 0)) }
+      c.set_reads(at, lanes.used())
+    }
+  }
   let written = stack(Edited.Written)
   if not c.write(0, &written) or c.is_short() { return false }
   let memory = stack([u8; trial_bytes])
@@ -452,14 +465,126 @@ fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
 }
 """
 
+// The same where the question hangs on memory, which a turn writes.
+const by_memory: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %k = wrap u32, %first
+  %n = wrap u32, %until
+  %i.3, %s.3 = loop bound 4096 ends carry(%i: u32 = %zero, %s: u32 = %k) -> (u32, u32) {
+    %f = load u32, %b + 0
+    %t = lt %f, %k
+    %s.2 = if %t -> (u32) {
+      %d = add.wrap %s, %i
+      yield %d
+    } else {
+      %e = xor %s, %i
+      store %e, %b + 0
+      yield %e
+    }
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2, %s.2 while %more
+  }
+  return %s.3
+}
+"""
+
+// The sum of `%until` numbers, each of them doubled where `%first` is 0: none for a length of 0.
+const doubled: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %none = const u64 0
+  %one = const u64 1
+  %zero = const u32 0
+  %by = const u32 1
+  %t = eq %first, %none
+  %some = lt %none, %until
+  %r = if %some -> (u32) {
+    %i.3, %s.3 = loop bound 4096 ends carry(%i: u64 = %none, %s: u32 = %zero) -> (u64, u32) {
+      %p = index %a, %i, 4
+      %v = load u32, %p + 0
+      %d = shl.wrap %v, %by
+      %e = select %t, %d, %v
+      %s.2 = add.wrap %s, %e
+      %i.2 = add %i, %one
+      %more = lt %i.2, %until
+      next %i.2, %s.2 while %more
+    }
+    yield %s.3
+  } else {
+    yield %zero
+  }
+  return %r
+}
+"""
+
+// A branch and a choice by one question in each turn, with a load in each way of the branch, and a row written.
+const picked: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u64) effect sim {
+  %none = const u64 0
+  %one = const u64 1
+  %near = const u8 1
+  %far = const u8 2
+  %to = offset %b + 1024
+  %t = eq %first, %none
+  %some = lt %none, %until
+  if %some {
+    %i.3 = loop bound 4096 ends carry(%i: u64 = %none) -> (u64) {
+      %p = index %a, %i, 1
+      %v = load u8, %p + 0
+      %q = index %b, %i, 1
+      %x = if %t -> (u8) {
+        %w = load u8, %q + 0
+        %g = max %v, %w
+        yield %g
+      } else {
+        %y = load u8, %q + 0
+        %l = min %v, %y
+        yield %l
+      }
+      %k = select %t, %near, %far
+      %z = add.wrap %x, %k
+      %o = index %to, %i, 1
+      store %z, %o + 0
+      %i.2 = add %i, %one
+      %more = lt %i.2, %until
+      next %i.2 while %more
+    }
+    yield
+  }
+  return %until
+}
+"""
+
 example {
   left_of(either, false) == (2, 0, 1)
   left_of(by_the_turn, false) == (1, 1, 0)
+  left_of(by_memory, false) == (1, 1, 0)
+  left_of(doubled, false) == (2, 0, 1)
+  left_of(picked, false) == (2, 0, 1)
   left_of(grid, true) == (2, 0, 1)
   left_of(counted_rows, true) == (2, 1, 0)
 }
 
 property(first: u64 in 0..6, until: u64 in 0..40) {
-  for source in stack([either, by_the_turn]) { tries(source, false, first, until) }
-  for source in stack([grid, counted_rows]) { tries(source, true, first, until) }
+  for source in stack([either, by_the_turn, by_memory]) { tries(source, false, false, false, first, until) }
+  for source in stack([grid, counted_rows]) { tries(source, true, false, false, first, until) }
+}
+
+// The loop as it was does the turns that the blocks of each copy leave, and reads its own values, not the other copy's:
+// for lengths around one block of 8 and of 32 lanes, and both answers.
+property(first: u64 in 0..=1, masks: bool) {
+  for until in stack([0u64, 1, 7, 8, 9, 31, 32, 33, 64, 65]) {
+    for source in stack([doubled, picked]) {
+      tries(source, false, false, false, first, until)
+      tries(source, false, true, masks, first, until)
+    }
+  }
 }
