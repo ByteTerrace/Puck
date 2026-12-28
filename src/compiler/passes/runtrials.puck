@@ -77,6 +77,24 @@ export positional fn read(source: [u8], m: &Pir.Module, from: &Arenas.Arena) -> 
   return .same
 }
 
+// A step that stands in front of what gives its operand is no code. A pass that moves a step too far has to be told.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  read(reversed, &m, &from) != .same
+}
+
+const reversed: [u8] = """
+module m
+
+fn @main(%a: u32, %b: u32) -> (u32) effect pure {
+  %d = or %c, %b
+  %c = xor %b, %b
+  return %d
+}
+"""
+
 /// Whether the verifier takes [m].
 export positional fn verifies(m: &Pir.Module, from: &Arenas.Arena) -> bool {
   let told = stack(Texts.Writer(to = stack([u8; 256])))
