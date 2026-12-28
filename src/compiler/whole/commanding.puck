@@ -94,14 +94,14 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path], asked: &Comm
     return Measuring.measure(&m, rest)
   }
   if word == "ask" {
-    let shows = any(for one in rest { one.text == CommandLine.opt_code.name or one.text == CommandLine.opt_steps.name })
-    if shows { return CodeShowing.show(&m, rest) }
-    return Asking.ask(&m, rest)
+    let shows = CommandLines.given(&asked, CommandLine.opt_code) or CommandLines.given(&asked, CommandLine.opt_steps)
+    if shows { return CodeShowing.show(&m, &asked) }
+    return Asking.ask(&m, &asked)
   }
-  if word == "rename" { return Renaming.rename(&m, rest) }
-  if word == "change" { return Changing.change(&m, rest) }
-  if word == "move" { return Moving.move(&m, rest) }
-  if word == "edit" { return Editing.edit(&m, rest) }
+  if word == "rename" { return Renaming.rename(&m, &asked) }
+  if word == "change" { return Changing.change(&m, &asked) }
+  if word == "move" { return Moving.move(&m, &asked) }
+  if word == "edit" { return Editing.edit(&m, &asked) }
   if word == "format" { return Formats.format(&m, &asked) }
   if word == "plant" { return Planting.plant(&m, &asked) }
   if word == "mcp" { return McpServing.serve(&m, &asked) }

@@ -16,6 +16,7 @@
 /// finds wrong afterwards is said, and the files are written all the same, as [Changing] does: the next edit mends it,
 /// and nobody has to send the whole text again.
 raw module Editing
+import CommandLines
 import Alterations
 import Arenas
 import Checkouts
@@ -71,22 +72,10 @@ struct Work {
 }
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn edit(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let rest = stack(Lists.List(Shell.Path))
-  var file: [u8] = ""
-  var at: u64 = 0
-  while at < length(words) bound CommandLines.most_words {
-    let one = words[at]
-    at += 1
-    if one.text != CommandLine.opt_edits.name {
-      m.room.push(&rest, one)
-      continue
-    }
-    file = (words[at] else Shell.Path()).text
-    at += 1
-  }
+export positional fn edit(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let file = CommandLines.value(&typed, CommandLine.opt_edits) else ""
   let scope = stack(NameBook.Scope)
-  if not NameBook.read_scope(&m, "edit", rest.used(), &scope) { return CommandLine.invalid }
+  NameBook.read_scope(&m, &typed, 0, &scope)
   let e = stack(Work)
   e.path = if file == "" then "edits" else m.shown(file)
   var text: [u8] = ""

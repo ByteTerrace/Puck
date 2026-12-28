@@ -1,6 +1,7 @@
 /// `puckc rename`: gives declarations, parameters and variables another name in code and in the links of comments.
 /// Nothing is written if anything but names would change, which the reader says of the new texts ([Refactors.is_same]).
 raw module Renaming
+import CommandLines
 import CommandLine
 import Alterations
 import Carrying
@@ -14,7 +15,6 @@ import Refactors
 import Shell
 import Symbols
 import Texts
-import Usage
 
 const nowhere: u32 = Grammar.nowhere
 
@@ -25,12 +25,11 @@ struct Wish { name: Symbols.Name now: [u8] = "" was: [u8] = "" start: u32 = nowh
 struct Asked { name: [u8] = "" now: [u8] = "" }
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn rename(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let asked = (words[0] else Shell.Path()).text
-  let now = (words[1] else Shell.Path()).text
-  if asked == "" or now == "" { return Usage.tell("rename") }
+export positional fn rename(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let asked = CommandLines.operand(&typed, 0) else ""
+  let now = CommandLines.operand(&typed, 1) else ""
   let scope = stack(NameBook.Scope)
-  if not NameBook.read_scope(&m, "rename", words[2..] else [], &scope) { return CommandLine.invalid }
+  NameBook.read_scope(&m, &typed, 2, &scope)
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
   let code = renamed(&w, &m, asked, now)

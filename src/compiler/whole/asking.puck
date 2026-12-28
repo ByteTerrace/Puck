@@ -3,6 +3,7 @@
 /// come from [NameBook], so only the files are looked into that have the word, and what a function does and a constant
 /// is worth from a reading of the module that has it, which proves nothing.
 raw module Asking
+import CommandLines
 import Alterations
 import Checkouts
 import CommandLine
@@ -26,7 +27,6 @@ import Spans
 import Spellings
 import Symbols
 import Texts
-import Usage
 import Views
 
 const nowhere: u32 = Grammar.nowhere
@@ -49,26 +49,11 @@ struct Answer {
 }
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let rest = stack(Lists.List(Shell.Path))
-  var asked: [u8] = ""
-  var is_root = false
-  var is_source = false
-  for one in words {
-    if one.text == CommandLine.opt_source.name and not is_root {
-      is_source = true
-      continue
-    }
-    if asked == "" and not is_root and (one.text[0..2] else "") != "--" {
-      asked = one.text
-      continue
-    }
-    is_root = one.text == CommandLine.opt_root.name
-    m.room.push(&rest, one)
-  }
-  if asked == "" { return Usage.tell("ask") }
+export positional fn ask(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let asked = CommandLines.operand(&typed, 0) else ""
+  let is_source = CommandLines.given(&typed, CommandLine.opt_source)
   let scope = stack(NameBook.Scope)
-  if not NameBook.read_scope(&m, "ask", rest.used(), &scope) { return CommandLine.invalid }
+  NameBook.read_scope(&m, &typed, 1, &scope)
   let a = stack(Answer)
   if not a.book.open(&m, &scope) or not a.text.open(&m.system) { return 1 }
   a.lines = a.book.now.table.room.zeros(a.book.now.table.sources.count)
