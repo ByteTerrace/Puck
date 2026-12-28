@@ -6403,6 +6403,8 @@ positional fn blocks(
       let block = l.body.regions[one] else { break }
       let from = wrap(block.params.count - changed)
       let was = sum_of(&l, block.params.at, block.params.count)
+      // What it is handed lies where any run may have left it, and not only the last one that was walked.
+      l.now = entry_state
       for k in 0..block.params.count {
         let param = wrap(block.params.at + k)
         if k >= from {
@@ -6419,7 +6421,6 @@ positional fn blocks(
         }
       }
       if sum_of(&l, block.params.at, block.params.count) != was { l.changed = true }
-      l.now = entry_state
       let begun = SetPools.without(&l.sets, both(&l, fresh, lent), taken_back_by_block)
       for k in 0..size(&l, begun) { revive(&l, member(&l, begun, k)) }
       l.now.dead = both(&l, l.now.dead, taken_back_by_block)
@@ -7165,8 +7166,8 @@ positional fn over_now(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sha
   return made
 }
 
-// Has each of the [count] values from [first] on that came only by ways where its memory was there lead to that still.
-// [passed] is what was over on a way that handed it on.
+// Has each of the [count] values from [first] on that came only by ways where its memory was there lead to that still, and
+// one that came by a way where it was over to what is over. [passed] is what was over on a way that handed it on.
 positional fn spare_passed(
   l: &Lifetimes,
   types: &Types.Table,
@@ -7183,8 +7184,12 @@ positional fn spare_passed(
       var made = set
       for n in 0..size(&l, set) {
         let one = member(&l, set, n)
-        if has(&l, passed, one) or not may_be_over(&l, &types, &facts, &l.now, one) { continue }
-        made = SetPools.swapped(&l.sets, made, one, spared_now(&l, one, l.now.spent))
+        let is_over = may_be_over(&l, &types, &facts, &l.now, one)
+        if has(&l, passed, one) == is_over { continue }
+        // What was over on the way that handed it on is there still by another way, so here it is the one that is over.
+        let its = abode(&l, one)
+        let to = if is_over then spared_now(&l, one, l.now.spent) else within(&l, first_made(&l, its.base), its.path)
+        made = SetPools.swapped(&l.sets, made, one, to)
       }
       if made != set { l.reach[v] = made else { break } }
       v = next
