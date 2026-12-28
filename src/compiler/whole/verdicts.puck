@@ -467,7 +467,7 @@ export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source
   let _ = p.long_text(own)
   let _ = p.list(items = processor, each = (one) { p.word(one) })
   // What a source was found to be hangs on how hard it was looked at.
-  for one in Effort.marks(effort) { let _ = p.word(one) }
+  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
   v.front = CacheDigests.digest(&m.room, p.text.used())
 }
 

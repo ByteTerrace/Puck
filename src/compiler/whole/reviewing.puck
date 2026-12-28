@@ -263,12 +263,12 @@ positional fn tried_again(
     h.program.effort = all.effort
     for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
     let tries = Examining.Tries(
-      effort = all.effort,
       passes = all.passes,
       upper = all.upper,
       web = web,
       scribbles = all.scribbles,
       least = all.least,
+      effort = all.effort,
     )
     let found = stack(Examining.Told)
     let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)

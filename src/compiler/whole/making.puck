@@ -342,7 +342,7 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   }
   let who = h.who
   // What is said of functions that were not judged whole hangs on it.
-  for one in Effort.marks(h.program.effort) { h.room.push_number(&all, u64(one)) }
+  for at in 0..Effort.marked { h.room.push_number(&all, u64(Effort.mark(h.program.effort, at))) }
   for part in stack([who.product, who.company, who.description, who.file, who.version, who.text]) {
     h.room.push_number(&all, length(part))
     h.room.push(&all, ' ')

@@ -1,6 +1,6 @@
 /// How hard the compiler looks: the limits that trade its time and memory for what it finds. A command hands them down
 /// with what it asks for, and without a word of anybody they are these. None of them changes the code that is made: they
-/// change what is found, and so what can be refused. So all that keeps a verdict has [marks] in its key.
+/// change what is found, and so what can be refused. So all that keeps a verdict has [mark] in its key.
 module Effort
 
 export struct Effort {
@@ -16,10 +16,15 @@ export struct Effort {
   memory_walks: u32 in 1.. = 24
 }
 
-/// The numbers of [e] that a verdict or what a command says of one can hang on, for a key.
-export positional fn marks(e: Effort) -> [u32; 2] { return [e.memory_work, e.memory_walks] }
+/// How many numbers of an [Effort] a verdict, or what a command says of one, can hang on.
+export const marked: u32 = 2
+
+/// The number [at] of those of [e] that a verdict or what a command says of one can hang on, for a key.
+export positional fn mark(e: Effort, at: u32 in 0..marked) -> u32 {
+  return if at == 0 then e.memory_work else e.memory_walks
+}
 
 example {
-  marks(Effort())[0] != marks(Effort(memory_work = 40000))[0]
-  marks(Effort())[1] != marks(Effort(memory_walks = 48))[1]
+  mark(Effort(), 0) != mark(Effort(memory_work = 40000), 0)
+  mark(Effort(), 1) != mark(Effort(memory_walks = 48), 1)
 }
