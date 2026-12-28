@@ -4212,7 +4212,8 @@ positional fn end_all(
 }
 
 // What the callee of the call [step] at [at] gives and looked up behind a block that it ran: what lies there now, and what
-// lay there behind an earlier run, which stands on the desk from [held] on with the views on the way from [ways] on.
+// lay there behind an earlier run, which stands on the desk from [held] on with the views on the way from [ways] on. Of a
+// function that gives something else for either answer to a parameter it is what goes with the one that is handed over.
 positional fn gives_behind(
   l: &Lifetimes,
   types: &Types.Table,
@@ -4226,9 +4227,10 @@ positional fn gives_behind(
 ) {
   if step.count == 0 or not Summaries.leads(&types, value_of(&l, step.value).type) { return }
   let type = value_of(&l, step.value).type
+  let side = side_at(&l, &types, &m, f, step, all)
   for k in 0..u32(min(length(all), greatest(u32))) {
     let one = Summaries.said(all[k])
-    if not is_given(one, false) { continue }
+    if not is_given(one, false) or one.by.rest & Summaries.side != side { continue }
     let is_held = Summaries.inner(one.what) & Summaries.at_earlier != 0
     look(&l, if is_held then empty else any_time, empty)
     var its = if is_held and ways != nowhere then held_there(&l, &types, &m, f, at, step, one.by, noted(&l, ways + k))
