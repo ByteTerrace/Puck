@@ -380,9 +380,79 @@ property(seed: u32x2, capacity: u32 in 0..=8) {
       let index = i64(i) - 1
       (list.get(index) else nothing) == (if index >= 0 and index < count then want[index] else nothing)
     }
+    // Some of these would name an element if they were cut to 32 bits.
+    let far: [i64] = [least(i64), greatest(i64), i64(1) << 32, -(i64(1) << 32)]
+    for away in far { list.get(away) == none }
     for i in 0..12 {
       let place = i64(i) - 2
       if place < 0 or place >= (if free then n else count) { all[i] == before[i] }
     }
   }
+}
+
+// Both ends of [insert] and one past each. The last slot lies past the capacity and no call may write it.
+example {
+  let all = stack([u32; 4])
+  for i in 0..4 { all[i] = 100 + i }
+  let list = stack(List(memory = all[0..3]))
+  not list.insert(index = 1, item = 7) and not list.insert(index = -1, item = 7) and list.count == 0
+  list.insert(index = 0, item = 8) and list.insert(index = 1, item = 9)
+  list.count == 2 and all[0] == 8 and all[1] == 9 and all[2] == 102
+  not list.insert(index = 3, item = 7) and not list.insert(index = -1, item = 7)
+  let far: [i64] = [least(i64), greatest(i64), i64(1) << 32, -(i64(1) << 32)]
+  for away in far { not list.insert(index = away, item = 7) }
+  list.count == 2 and all[0] == 8 and all[1] == 9 and all[2] == 102
+  list.insert(index = 0, item = 6)
+  not list.insert(index = 0, item = 7) and not list.insert(index = 3, item = 7)
+  list.count == 3 and all[0] == 6 and all[1] == 8 and all[2] == 9 and all[3] == 103
+}
+
+// A 24-byte element whose members do not start at zero, and one that holds an optional.
+struct Big { a: u64 = 1 b: u64 = 2 c: u64 = 3 }
+struct Maybe { target: u32? = none }
+
+fn peek(of: List(Big), index: i64) -> Big? { return of.get(index) }
+
+fn peek_last(of: List(Big)) -> Big? { return of.last() }
+
+// Wide elements and optionals through every operation, also read where the list cannot be written.
+example {
+  let list = stack(List(memory = stack([Big; 4])))
+  peek(of = list, index = 0) == none and peek_last(of = list) == none
+  let more = stack([Big; 2])
+  more[0] = Big(a = 40, b = 50, c = 60)
+  more[1] = Big(a = 70, b = 80, c = 90)
+  list.push(Big(a = 10, b = 20, c = 30)) and list.push_all(more[0..2])
+  list.insert(index = 1, item = Big())
+  not list.insert(index = 0, item = Big(a = 5, b = 5, c = 5)) and not list.push(Big(a = 5, b = 5, c = 5))
+  list.count == 4 and list.get(0) == Big(a = 10, b = 20, c = 30) and list.get(1) == Big()
+  list.get(2) == Big(a = 40, b = 50, c = 60) and list.last() == Big(a = 70, b = 80, c = 90)
+  peek(of = list, index = 3) == Big(a = 70, b = 80, c = 90) and peek_last(of = list) == Big(a = 70, b = 80, c = 90)
+  peek(of = list, index = -1) == none and peek(of = list, index = 4) == none
+  list.set(index = 1, item = Big(a = 100, b = 101, c = 102))
+  list.remove(0) == Big(a = 10, b = 20, c = 30)
+  list.swap_remove(0) == Big(a = 100, b = 101, c = 102)
+  list.count == 2 and list.get(0) == Big(a = 70, b = 80, c = 90) and list.get(1) == Big(a = 40, b = 50, c = 60)
+  list.remove_where((it) { it.a == 70 }) == 1
+  list.count == 1 and list.pop() == Big(a = 40, b = 50, c = 60)
+  list.pop() == none and list.last() == none and list.get(0) == none
+  list.push_all(more[0..2])
+  // Neither count may be cut to 32 bits, where the second would be zero.
+  list.truncate(greatest(u64))
+  list.truncate(u64(1) << 32)
+  list.count == 2 and list.last() == Big(a = 70, b = 80, c = 90)
+  list.truncate(1)
+  list.count == 1 and list.last() == Big(a = 40, b = 50, c = 60)
+  list.clear()
+  list.count == 0 and list.get(0) == none and list.last() == none
+
+  let opt = stack(List(memory = stack([Maybe; 3])))
+  opt.push(Maybe(target = 7)) and opt.insert(index = 0, item = Maybe())
+  opt.push(Maybe(target = 9))
+  opt.get(0) == Maybe() and opt.get(1) == Maybe(target = 7) and opt.last() == Maybe(target = 9)
+  opt.swap_remove(0) == Maybe()
+  opt.remove(1) == Maybe(target = 7)
+  opt.count == 1 and opt.get(0) == Maybe(target = 9)
+  opt.set(index = 0, item = Maybe())
+  opt.pop() == Maybe() and opt.pop() == none
 }
