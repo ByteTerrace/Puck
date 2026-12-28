@@ -647,15 +647,21 @@ positional fn note(c: &Writing.Writer, from: Core.Step, member: u32, node: u32, 
   c.s.work.push(&read, Modules.Snapped(input = input, member = member, type = type))
 }
 
-// Whether [a] lies in front of [b]. The state has no input, and one more than none is 0.
-positional fn earlier(a: Modules.Snapped, b: Modules.Snapped) -> bool {
-  let x = wrap(a.input + 1)
-  let y = wrap(b.input + 1)
+// Whether [a] lies in front of [b]: by the places of their inputs, and then by the members.
+positional fn earlier(c: &Writing.Writer, a: Modules.Snapped, b: Modules.Snapped) -> bool {
+  let x = rank(&c, a.input)
+  let y = rank(&c, b.input)
   return x < y or (x == y and a.member < b.member)
 }
 
+// The state has no input and comes first.
+positional fn rank(c: &Writing.Writer, input: u32) -> u32 {
+  let own = c.s.m.inputs.get(input) else { return 0 }
+  return wrap(own.place + 1)
+}
+
 positional fn lay_out(c: &Writing.Writer, read: &Lists.List(Modules.Snapped)) {
-  c.s.work.sort(items = read.used(), less = (a, b) { earlier(a, b) })
+  c.s.work.sort(items = read.used(), less = (a, b) { earlier(&c, a, b) })
   var offset: u64 = 0
   for one in read.used() {
     let row = c.s.row(one.type)

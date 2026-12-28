@@ -1170,6 +1170,22 @@ const moved: [Pair] = [
     "module Game\nstate { a: u32 = 0 }\ntick {\na = two(a)\na = one(a)\n}\nfn one(n: u32) -> u32 { return n + 1 }\nfn two(n: u32) -> u32 { return n + 2 }\n",
     false
   ),
+  // Two inputs changed places, which says nothing, and then their defaults and their types, which does.
+  (
+    "module Game\ninput a: u32 = 1\ninput b: u32 = 2\nstate { s: u32 = 0 }\ntick { s = a + 2 * b }\n",
+    "module Game\ninput b: u32 = 2\ninput a: u32 = 1\nstate { s: u32 = 0 }\ntick { s = a + 2 * b }\n",
+    true
+  ),
+  (
+    "module Game\ninput a: u32 = 1\ninput b: u32 = 2\nstate { s: u32 = 0 }\ntick { s = a + 2 * b }\n",
+    "module Game\ninput a: u32 = 2\ninput b: u32 = 1\nstate { s: u32 = 0 }\ntick { s = a + 2 * b }\n",
+    false
+  ),
+  (
+    "module Game\ninput a: u32\ninput b: u16\nstate { s: u32 = 0 }\ntick { s = a + u32(b) }\n",
+    "module Game\ninput a: u16\ninput b: u32\nstate { s: u32 = 0 }\ntick { s = a + u32(b) }\n",
+    false
+  ),
   // Of two modules of one name the first one is the program's, and only it counts.
   (
     "module Game\ntick { Lib.go() }\nmodule Lib\nfn go() { up(1) }\nmodule Lib\nfn go() { up(3) }\n",
