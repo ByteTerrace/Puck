@@ -1,0 +1,222 @@
+/// Decides which loops of the code of a world run on several cores ([Shares]): each long one is split on trial, the
+/// passes make good code of its turns, and an estimate says what these take.
+///
+/// The estimate counts the steps of that code, each with what it usually takes on Zen 2, and both sides of a branch as
+/// if each came half the time. A loop has as many turns as its bound says, and one that [Lanewise] widens as many
+/// blocks. It is always that of the code for all processors, so both images of a module have the same functions. Held
+/// against what a model of each instruction said of 21 loops of the worlds, it was between half and twice that.
+///
+/// Costs what [Polishing] takes for the module, and for the loops that are tried with what these call.
+module Grains
+import Arenas
+import Crews
+import Edited
+import Lanewise
+import Lists
+import Merged
+import Pages
+import Pir
+import Polishing
+import Shares
+import Supplies
+
+const first_bytes: u64 = 1 << 24
+// The turns of a loop inside a turn if nothing says how many, and from when on a bound says nothing.
+const unsaid: u64 = 100
+const most_said: i64 = 1 << 20
+
+// Times are in hundredths of a cycle, of which the fast clock of a Steam Deck takes so many picoseconds. A step counts
+// with its share of the units that can do it, since most of what a turn does waits for nothing else.
+const cycle: u64 = 100
+const picoseconds: u64 = 286
+const plain: u64 = 25
+const each_load: u64 = 40
+const each_store: u64 = 70
+const each_product: u64 = 100
+// Of numbers of two words, and of fixed-point ones, which are rounded.
+const wide_product: u64 = 400
+const each_quotient: u64 = 1500
+const wide_quotient: u64 = 4000
+// A quotient by a constant is a product and two sums, and a wide one several of each.
+const known_quotient: u64 = 300
+const wide_known_quotient: u64 = 1200
+const each_root: u64 = 2000
+// A jump, with its part of a wrong guess.
+const each_branch: u64 = 150
+// What a loop does beside its turn, and the least that a turn takes: no processor jumps back twice in a cycle.
+const each_turn: u64 = 50
+const least_turn: u64 = cycle
+const each_call: u64 = 600
+
+/// Splits the loops of [m] that are worth it. [m] leaves nothing open, and its functions are not put into each other
+/// yet: what each function touches is known of itself, and the function of a range then goes through the passes like
+/// any other. The passes make its code plainer first, so that a truth value that a loop gathers by a branch is one
+/// step, and what no turn changes stands in front of the loop. [roots] are the symbols of the functions that somebody
+/// calls from outside.
+///
+/// The lists of [m] get memory from [rows]. Returns `false` if there is no memory: which loops are split may not hang
+/// on how much there was, so [m] is not to be used then. [crew] lends the threads.
+export positional fn split(
+  m: &Pir.Module,
+  roots: [u32],
+  rows: &Supplies.Supply,
+  by: &Pages.System,
+  crew: Crews.Crew,
+) -> bool {
+  if not any(for one in m.steps.used() { one.op == .loop }) { return true }
+  let c = stack(Edited.Code)
+  if not c.arena.open(by = &by, first = first_bytes) { return false }
+  c.room.open(&c.arena.source)
+  // What is tried and what the passes make of it is gone behind this.
+  let aside = stack(Arenas.Arena)
+  if not aside.open(by = &by, first = first_bytes) {
+    c.arena.close()
+    return false
+  }
+  let is_done = splits(&c, &aside, &m, roots, &rows, &by, crew)
+  aside.close()
+  c.arena.close()
+  return is_done
+}
+
+positional fn splits(
+  c: &Edited.Code,
+  aside: &Arenas.Arena,
+  m: &Pir.Module,
+  roots: [u32],
+  rows: &Supplies.Supply,
+  by: &Pages.System,
+  crew: Crews.Crew,
+) -> bool {
+  let room = stack(Supplies.Supply)
+  room.open(&aside.source)
+  let may = Shares.may_split(&c, &m, Polishing.secretive(&m, &room))
+  if c.room.short or room.short { return false }
+  if not may { return true }
+  Edited.own_rows(&rows, &m)
+  let did = stack(Polishing.Polish)
+  if not Polishing.run(&m, &rows, &by, Polishing.Order(calls = false, roots = roots, crew = crew), &did) {
+    return false
+  }
+  let hides = Polishing.secretive(&m, &room)
+  let trials = stack(Lists.List(Shares.Trial))
+  if not tries(&c, &m, &room, &by, crew, hides, &trials) or room.short { return false }
+  let kept = stack(Lists.List(Shares.Trial))
+  for one in trials.used() { if one.time >= Shares.least { room.push(&kept, one) } }
+  if kept.count == 0 { return not room.short }
+  c.rows.open(&rows.from)
+  Shares.run(&c, &stack(Edited.Written), &m, &kept, false, hides, &stack(Shares.Seen))
+  return not c.is_short() and not room.short
+}
+
+// Splits each long loop of a copy of [m], and puts what its turns take into [trials]. Returns `false` if there is no
+// memory.
+positional fn tries(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  by: &Pages.System,
+  crew: Crews.Crew,
+  hides: [bool],
+  trials: &Lists.List(Shares.Trial),
+) -> bool {
+  let tried = stack(Pir.Module)
+  tried = m
+  Edited.own_rows(&room, &tried)
+  c.rows.open(&room.from)
+  let found = stack(Lists.List(Shares.Trial))
+  Shares.run(&c, &stack(Edited.Written), &tried, &found, true, hides, &stack(Shares.Seen))
+  if c.is_short() { return false }
+  if found.count == 0 { return true }
+  // What stands in [Edited.Code.room] goes with the next function.
+  room.push_all(&trials, found.used())
+  let names = stack(Lists.List(u32))
+  for one in trials.used() { room.push(&names, one.name) }
+  Merged.keep(&c, &tried, names.used(), false)
+  let did = stack(Polishing.Polish)
+  if not Polishing.run(&tried, &room, &by, Polishing.Order(roots = names.used(), crew = crew), &did) { return false }
+  let times = priced(&c, &tried, &room)
+  let all = trials.used()
+  for k in 0..length(all) { all[k].time = times[all[k].name] else 0 }
+  return not c.is_short()
+}
+
+// By the symbols of [m] the picoseconds of a call of each function, for the most turns of its loops.
+positional fn priced(c: &Edited.Code, m: &Pir.Module, room: &Supplies.Supply) -> [u64] {
+  let times: &[u64] = room.zeros(m.symbols.count)
+  let order = room.copy(Shares.in_order(&c, &m, room.copy(Merged.by_symbol(&c.room, &m))))
+  let written = stack(Edited.Written)
+  let body = stack(Pir.Body)
+  for k in order {
+    let f = m.functions.get(k) else { break }
+    if not Pir.show(of = &m, function = f, to = &body) { break }
+    Edited.renew(&c, &written)
+    c.read(&body)
+    // One that calls itself counts for all of the calls that its limits allow.
+    times[f.name] = sat(time_of(&c, times) * max(f.calls, 1)) else { break }
+  }
+  for k in 0..length(times) { times[k] = sat(times[k] * picoseconds) / cycle }
+  return times
+}
+
+// The time of the function in [c], where [times] says that of those that it calls.
+positional fn time_of(c: &Edited.Code, times: [u64]) -> u64 {
+  let at_once: &[u32] = c.room.zeros(c.steps.count)
+  for at in c.order(0) {
+    if c.step(at).op == .loop { at_once[at] = Lanewise.turns_at_once(&c, at) else { break } }
+  }
+  let all: &[u64] = c.room.zeros(c.regions.count)
+  for at in c.order(0) {
+    let step = c.step(at)
+    let own: u64 = if step.op == .loop then in_turns(step, at_once[at] else 1, all[step.region] else 0)
+        else if step.op == .branch
+        then branched(all[step.region] else 0, if step.other == 0 then 0 else (all[step.other] else 0))
+        else if step.op == .call or step.op == .split then sat(each_call + (times[step.symbol] else 0))
+        else takes(&c, at)
+    let region = c.place(at).region
+    let before = all[region] else 0
+    all[region] = sat(before + own) else { break }
+  }
+  return all[0] else 0
+}
+
+// What all turns of the loop [step] take, [at_once] of them together, of which each has steps for [body].
+positional fn in_turns(step: Pir.Step, at_once: u32, body: u64) -> u64 {
+  let turns: u64 = if step.number <= 0 or step.number > most_said then unsaid else step.number
+  let lanes = max(at_once, 1)
+  return sat(max(sat(body + each_turn), least_turn) * ((turns + (lanes - 1)) / lanes))
+}
+
+// What a branch takes whose sides take [one] and [other], as if it went to each as often.
+positional fn branched(one: u64, other: u64) -> u64 { return sat(each_branch + one / 2 + other / 2) }
+
+// What a step takes that is no loop, branch or call: one that finds its place in another instruction takes nothing.
+positional fn takes(c: &Edited.Code, at: u32) -> u64 {
+  let step = c.step(at)
+  let op = step.op
+  let type = c.type(if op == .store then c.read_at(at, 0) else c.result(at))
+  let bytes: u32 = type.kind.bytes() * max(u32(type.lanes), 1)
+  let is_wide = type.kind.is_fixed() or type.kind.bytes() > 8
+  // A vector takes one register of 32 bytes for each, and a wide number two of 8.
+  let parts: u64 = if type.lanes > 1 then (bytes + 31) / 32 else if type.kind.bytes() > 8 then 2 else 1
+  return match op {
+    constant, prove, offset, index, raw, vector, extract, amount, address, yield, leave { 0 }
+    convert, wrap { plain / 2 }
+    load, lookup { each_load * parts }
+    store { each_store * parts }
+    multiply { if is_wide then wide_product else each_product * parts }
+    multiply_wide { each_product * 2 }
+    divide, remainder { quotient(c.step(c.maker(c.read_at(at, 1))).op == .constant, is_wide) * max(u64(type.lanes), 1) }
+    root, whole_root, direction { each_root * max(u64(type.lanes), 1) }
+    stack { cycle + clamp(step.number, 0, greatest(u32)) / 32 * each_store }
+    hash_values { each_product * u64(step.operands.count) }
+    clamp { plain * 2 * parts }
+    next { 0 }
+    else { plain * parts }
+  }
+}
+
+positional fn quotient(by_constant: bool, is_wide: bool) -> u64 in 0..=wide_quotient {
+  if by_constant { return if is_wide then wide_known_quotient else known_quotient }
+  return if is_wide then wide_quotient else each_quotient
+}

@@ -372,7 +372,9 @@ stage writes in a stack buffer and copy after the loop so later iterations
 cannot commit. This case excludes carried counters.
 
 Splitting requires a bound of at
-most 2²⁰ and an estimate of at least 15 µs on Zen 2 at that bound. Each range
+most 2²⁰ and an estimate of at least 15 µs on Zen 2 at that bound. The
+[estimate](../src/compiler/passes/grains.puck) counts the steps that the passes leave of a turn, so it is
+the same on every machine, and so is what is split. Each range
 targets 5 µs and at least 1/64 of the iterations, so the number of ranges tells
 the team what the loop takes. A loop of fewer than 4 wakes no helper: those that
 still look out take ranges, and without any the caller runs the loop as if it was

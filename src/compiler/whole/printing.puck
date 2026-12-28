@@ -51,6 +51,9 @@ export struct Press {
   /// Whether the code only runs in this process and goes nowhere, as the loops of [Measuring] that hand secrets over as
   /// if they were none. Then nobody holds it to what is declared of them. Set it before [link_up].
   stays_here: bool = false
+  /// Whether the code is only looked at. Then no image is made of it, so it may ask for what no program has: whoever
+  /// runs the loops of a world on several cores. Set it before [link_up].
+  is_shown: bool = false
   /// Functions that have code beside those that the first one reaches. Set it before [link_up].
   roots: [[u8]] = []
 }
@@ -112,6 +115,7 @@ export positional fn link_up(
   if not Placing.link(&l, &m, first.used(), p.is_wide, &p.linked, &cache, &told, &by) { return false }
   // Nothing of the program goes out before its bytes hold what was declared.
   if not p.stays_here and not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
+  if p.is_shown { return true }
   return Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told)
 }
 

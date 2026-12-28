@@ -4,6 +4,9 @@
 /// A function that leaves a type or a number open has no code of its own. There is a copy of it for each with which
 /// somebody in the program calls it: a block of any sort, or the `tick`, the `begin` or an export of a world's module.
 /// Each is shown with what it was made for. `Integers.align_up'f83` names one of them.
+///
+/// With a world among the files it is the code of the image of that, so a long loop is handed out to several cores
+/// ([Grains]), and the function of its turns is shown behind: `Rivers.go'steps1`.
 raw module CodeShowing
 import Assembling
 import Binaries
@@ -83,13 +86,30 @@ export positional fn show(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     also = plain,
     tells = true,
   ))
-  let code = shown(&m, &h, order, asked, plain, upper)
+  // With a world among the files the code is that of its image, whose long loops several cores share.
+  let worlds = stack(Lists.List(Assembling.Named))
+  if not Assembling.worlds_of(&m, sources.used(), &worlds) {
+    return Checkouts.refuse(first = "out of memory", second = "", third = "")
+  }
+  let code = shown(&m, &h, order, asked, plain, upper, any(for one in worlds.used() { not one.is_node }))
   Making.close(&h)
   return code
 }
 
-positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, asked: [u8], plain: [u8], upper: bool) -> u32 {
+positional fn shown(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  order: Making.Order,
+  asked: [u8],
+  plain: [u8],
+  upper: bool,
+  shares: bool,
+) -> u32 {
   if not Making.steps(&h, order) {
+    Shell.say(h.program.messages.used())
+    return CommandLine.failed
+  }
+  if shares and not Making.share(&h, order.crew) {
     Shell.say(h.program.messages.used())
     return CommandLine.failed
   }
