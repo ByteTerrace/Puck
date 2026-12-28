@@ -12,6 +12,15 @@ state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
 // says A002 no edit
 migrate { for i in 0..3 { n = i } }
 
+module Given
+export state { k: u32 = 3 }
+
+module Input
+input given: Given
+state { n: u32 = 0 }
+// says N009 placeholder
+migrate { n = given.k }
+
 module LocalBad
 struct Dog { barks: u32 = 0 }
 state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }

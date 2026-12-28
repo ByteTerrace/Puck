@@ -67,3 +67,9 @@ migrate {
   while left > 0 bound 8 { left -= 1 }
   list[1] = sum(of = old.list)
 }
+
+// An argument that is a constant of the code is there also between two ticks.
+module Numbered
+input most: u32
+state { n: u32 = 0 }
+migrate { n = most }
