@@ -1755,9 +1755,27 @@ positional fn unasked(c: &Writing.Writer, found: Writing.Found, node: u32) -> Wr
 }
 
 positional fn choice(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
-  let test = condition(&c, c.s.first(node))
+  let head = c.s.first(node)
   let state = stack(Choosing.Chosen())
-  Choosing.begins_choice(&c, &state, node, want, test)
+  // `if let y = x then a else b`: the name is known in the first way alone, which begins before `x` is read.
+  let tested = if c.s.kind(head) == .Let then c.s.part(head, sat(c.s.count(head) - 1)) else nowhere
+  if tested == nowhere {
+    Choosing.begins_choice(&c, &state, node, want, condition(&c, head))
+  } else {
+    let local = if c.s.kind(tested) == .Name then c.draft.find(c.s.name(tested, 0)) else nowhere
+    let own = c.draft.locals.get(local) else Draft.Local()
+    if local != nowhere and own.stands == .block {
+      Choosing.begins_given(&c, &state, node, want, own)
+      var there = own
+      there.can_miss = false
+      there.is_gone = false
+      let _ = Designating.declare(&c, there, sat(c.s.tree.node(head).first + 1))
+    } else {
+      Choosing.begins_tried(&c, &state, node, want, tested)
+      binds_test(&c, head, tested)
+      Choosing.binds_tried(&c, &state)
+    }
+  }
   for k: u32 in 0..=1 {
     let part = c.s.part(node, k + 1)
     var given = expression(&c, part, Choosing.wants_way(&c, &state, k))
