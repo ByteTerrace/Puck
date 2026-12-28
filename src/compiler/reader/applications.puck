@@ -203,17 +203,19 @@ export positional fn stored_as(c: &Writing.Writer, call: &Call, nth: u32, value:
 export positional fn chooses(c: &Writing.Writer, call: &Call) -> Writing.Found? {
   let at = call.at
   let taken = call.taken
-  let f = named(&c, &call)
   // Numbers alone do not say which version it is where the place around does.
   if call.is_right and call.want == 0 and not call.decides and Calling.hangs(&c, at, taken) {
     return Writing.Found(is = .waiting, node = call.node, written = c.draft.writes)
   }
-  if f.first != nowhere {
+  if named(&c, &call).first != nowhere {
     let of = if call.is_right then Calling.version(&c, call.node, at, taken, call.want) else nowhere
     if of == nowhere { return c.broken() }
     call.at = of
-    return if call.is_right then none else c.broken()
+    if not call.is_right { return c.broken() }
   }
+  // A version can leave numbers and types open beside the type that it is for, which the arguments say as for any
+  // function.
+  let f = named(&c, &call)
   let opens = c.s.types_in(f.opens)
   if length(opens) == 0 { return if call.is_right then none else c.broken() }
   let t = stack(Opens.Taking)
@@ -237,7 +239,7 @@ export positional fn chooses(c: &Writing.Writer, call: &Call) -> Writing.Found? 
   }
   if call.is_right { read_blocks(&c, f, taken, &t) }
   if call.want != 0 { t.reads(&c.s.desk, f.gives, call.want, 1) }
-  if call.is_right and not Calling.decided(&c, call.node, at, &t, taken) { call.is_right = false }
+  if call.is_right and not Calling.decided(&c, call.node, call.at, &t, taken) { call.is_right = false }
   if not call.is_right { return c.broken() }
   call.given = c.s.list_of(t.given)
   return none
