@@ -95,6 +95,13 @@ export positional fn run(c: &Edited.Code, masks: bool) -> bool {
   return differs
 }
 
+/// How many turns of the loop [at] a processor without masks runs at once by [run], or 1 where the loop stays as it is.
+/// It can move steps of the loop in front of it, as [run] does.
+export positional fn turns_at_once(c: &Edited.Code, at: u32) -> u32 {
+  let p = stack(Plan)
+  return if takes(&c, &p, at) and not p.needs_masks then p.lanes else 1
+}
+
 // ---- What the loop is
 
 // Whether [v] is defined in the body of the loop.

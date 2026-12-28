@@ -446,6 +446,23 @@ positional fn finds(m: &Pir.Module, notes: &Supplies.Supply, callees: &[Scouting
   }
 }
 
+/// By the symbols of [m] whether a function has to do with a secret: it takes, gives or holds one, or calls one that
+/// does. Whoever takes a part of a function out into another one leaves these alone, since nothing is declared of the
+/// part.
+export positional fn secretive(m: &Pir.Module, notes: &Supplies.Supply) -> [bool] {
+  let all: &[bool] = notes.zeros(m.symbols.count)
+  let callees: &[Scouting.Callee] = notes.zeros(m.symbols.count)
+  finds(&m, &notes, callees, all)
+  // One round finds those that hold one, and the next those that call them.
+  for _ in 0..2 {
+    let had = notes.copy(all)
+    for f in m.functions.used() {
+      if holds_secrets(f.steps.view(m.steps.used()) else [], had) { Pools.note(&all, f.name, true) }
+    }
+  }
+  return all
+}
+
 // Puts the rows of all functions into [to], each behind those that it calls. One that is met while it is open calls
 // itself, and stays a call.
 positional fn orders(m: &Pir.Module, room: &Supplies.Supply, callees: [Scouting.Callee], to: &Lists.List(u32)) {

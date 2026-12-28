@@ -1,0 +1,72 @@
+/// A function sets a member in each turn of a loop and runs its block, which reads what is whole: what the function set
+/// and gives back only behind the block, or what the block set itself. The other side is
+/// `cases/refused/E019-read-and-cleared-in-a-block.puck`.
+module ReadInABlockInTurns
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+// The memory lives as long as the turns.
+fn set_in_turns(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) {
+  for k in 0..n {
+    d.taken = some(a = &a, n = k)
+    do()
+  }
+  d.taken = []
+}
+fn only_read(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  set_in_turns(a = &a, d = &d, n = n, do = () { sum = wrap(sum * 10 + (d.taken[0] else 0)) })
+  return sum
+}
+// It is given back behind the block, which clears the member.
+fn given_back_behind(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) {
+  for k in 0..n {
+    d.taken = some(a = &a, n = k)
+    do()
+    a.reset(0)
+  }
+  d.taken = []
+}
+fn read_and_cleared(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  given_back_behind(a = &a, d = &d, n = n, do = () {
+    sum = wrap(sum * 10 + (d.taken[0] else 0))
+    d.taken = []
+  })
+  return sum
+}
+// It is given back ahead of the block, which sets the member anew from the same arena before it reads it.
+fn given_back_ahead(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) {
+  for k in 0..n {
+    d.taken = some(a = &a, n = k)
+    a.reset(0)
+    do()
+  }
+  d.taken = []
+}
+fn set_anew(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  given_back_ahead(a = &a, d = &d, n = n, do = () {
+    d.taken = some(a = &a, n = 8)
+    sum = wrap(sum * 10 + (d.taken[0] else 0))
+  })
+  return sum
+}
+
+example {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  only_read(a = &a, n = 4) == 123
+  read_and_cleared(a = &a, n = 4) == 123
+  set_anew(a = &a, n = 3) == 888
+}
