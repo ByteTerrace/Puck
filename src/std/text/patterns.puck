@@ -92,7 +92,8 @@
 ///   of at most [PatternSyntax.most_repeat], [PatternLetters.most_letters] letters, [PatternLetters.most_sets] sets and
 ///   [most_branches] branches.
 /// - Its machine has at most [Pattern.state_limit] states, 1,024 unless it says another number. A call that needs one
-///   more fails and says so, and never answers wrongly. `a{1000}` needs 1,000 states, and some patterns need a number
+///   more fails and says so, and never answers wrongly. `a{1000}` needs 1,000 states to be read forward and as many
+///   again backward, and some patterns need a number
 ///   that doubles with each letter of theirs, such as `_*a_{20}`.
 ///
 /// ## Whole ahead, or as it goes
