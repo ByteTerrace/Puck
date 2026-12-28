@@ -288,11 +288,6 @@ export positional fn wide(s: &Subjects.Subject, node: u32) {
 // The divisor [v], which stands at the node of [own], may be zero.
 export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   let node = own.node
-  let kind_of_node = s.kind(Typing.ungrouped(&s, node))
-      // The `else` of a quotient answers for a divisor that is stored, and one that is a formula is proved.
-      and kind_of_node != .Name
-      and kind_of_node != .Select
-      and kind_of_node != .Element
   let kind = Phrasing.kind_at(&s, &body, v)
   let is_zero = one.first == Bounds.exactly(0)
   s.tell(
