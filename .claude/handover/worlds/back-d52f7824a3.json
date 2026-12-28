@@ -1,0 +1,3751 @@
+{
+ "what": "landing 117 against 115, worlds of landing 100; upper is ISA 2, baseline ISA 1",
+ "upper": {
+  "pinball l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 66319,
+     "ins": 16541836408.0,
+     "ghz": 4.677649870653922,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 67322,
+     "ins": 16541858495.0,
+     "ghz": 4.670702788695857,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 66347,
+     "ins": 16541895506.0,
+     "ghz": 4.660515908570974,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 66431,
+     "ins": 16541883762.0,
+     "ghz": 4.666699776217377,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 66295,
+     "ins": 16541894768.0,
+     "ghz": 4.6648282021397405,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 66155,
+     "ins": 16541113758.0,
+     "ghz": 4.654579295606257,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 66197,
+     "ins": 16541150564.0,
+     "ghz": 4.68342207861172,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 66177,
+     "ins": 16541160275.0,
+     "ghz": 4.673215697465217,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 67122,
+     "ins": 16541172042.0,
+     "ghz": 4.661492626207005,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 66134,
+     "ins": 16541160119.0,
+     "ghz": 4.671703975795159,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "pinball l100 all 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 66935,
+     "ins": 16536455015.0,
+     "ghz": 4.600354382996007,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 67259,
+     "ins": 16536477201.0,
+     "ghz": 4.571485233374243,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 67625,
+     "ins": 16536497438.0,
+     "ghz": 4.574197950475391,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 66998,
+     "ins": 16536497701.0,
+     "ghz": 4.581705803033952,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 67975,
+     "ins": 16536523742.0,
+     "ghz": 4.538082947300613,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 66052,
+     "ins": 16535711378.0,
+     "ghz": 4.603454901960784,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 66217,
+     "ins": 16535723986.0,
+     "ghz": 4.566101231601373,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 67349,
+     "ins": 16535751574.0,
+     "ghz": 4.550424920866346,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 67222,
+     "ins": 16535789171.0,
+     "ghz": 4.623149793776505,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 66036,
+     "ins": 16535781428.0,
+     "ghz": 4.577239128527135,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "cells l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 39515,
+     "ins": 7232936020.0,
+     "ghz": 4.5990041114949145,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 39409,
+     "ins": 7232940577.0,
+     "ghz": 4.594774184865332,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 39584,
+     "ins": 7232966826.0,
+     "ghz": 4.589802571091558,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 39588,
+     "ins": 7232958929.0,
+     "ghz": 4.594672857667087,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 39638,
+     "ins": 7232965235.0,
+     "ghz": 4.592422644122845,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 38754,
+     "ins": 7230188146.0,
+     "ghz": 4.57754400486618,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 38969,
+     "ins": 7230204447.0,
+     "ghz": 4.585558982897417,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 39366,
+     "ins": 7230217172.0,
+     "ghz": 4.586326397555279,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 39695,
+     "ins": 7230227502.0,
+     "ghz": 4.58412225026188,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 39599,
+     "ins": 7230326539.0,
+     "ghz": 4.6167938394773085,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "cells l100 all 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 18764,
+     "ins": 8015837880.0,
+     "ghz": 3.685117242788604,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 9001 ns each. The caller waited 703 ns of them for the last range, at most 65813. 172 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 18578,
+     "ins": 8006910035.0,
+     "ghz": 3.687869405346557,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 8953 ns each. The caller waited 705 ns of them for the last range, at most 55935. 26 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 19490,
+     "ins": 8052074935.0,
+     "ghz": 3.6867488167201836,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 9021 ns each. The caller waited 692 ns of them for the last range, at most 66615. 264 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 19236,
+     "ins": 8042753235.0,
+     "ghz": 3.693035105816122,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 8966 ns each. The caller waited 703 ns of them for the last range, at most 62327. 47 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 23131,
+     "ins": 8307976340.0,
+     "ghz": 3.698337221488395,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 8990 ns each. The caller waited 548 ns of them for the last range, at most 34545. 56 helpers were woken"
+     ]
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 22762,
+     "ins": 8286423862.0,
+     "ghz": 3.6936654196078433,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 8960 ns each. The caller waited 512 ns of them for the last range, at most 15489. 31 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 22828,
+     "ins": 8292430477.0,
+     "ghz": 3.707979892112639,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 8984 ns each. The caller waited 523 ns of them for the last range, at most 33253. 15 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 19059,
+     "ins": 8030520893.0,
+     "ghz": 3.6818731210154003,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 8953 ns each. The caller waited 667 ns of them for the last range, at most 35777. 30 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 19295,
+     "ins": 8043610859.0,
+     "ghz": 3.6970837514872184,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 8938 ns each. The caller waited 679 ns of them for the last range, at most 32912. 83 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 19284,
+     "ins": 8042500732.0,
+     "ghz": 3.689702776190559,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": [
+      "14400 long loops on several cores took 8939 ns each. The caller waited 677 ns of them for the last range, at most 61185. 34 helpers were woken"
+     ]
+    }
+   ]
+  },
+  "court l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 40915,
+     "ins": 9612998728.0,
+     "ghz": 4.594567405953448,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40911,
+     "ins": 9613028747.0,
+     "ghz": 4.583966100754036,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40892,
+     "ins": 9613033853.0,
+     "ghz": 4.587108644376523,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41006,
+     "ins": 9613026368.0,
+     "ghz": 4.616927855438118,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41039,
+     "ins": 9613046083.0,
+     "ghz": 4.5969321214363905,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 41036,
+     "ins": 9610093115.0,
+     "ghz": 4.591086556342364,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40885,
+     "ins": 9610071677.0,
+     "ghz": 4.592533302942267,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40863,
+     "ins": 9610087032.0,
+     "ghz": 4.600433423172243,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40961,
+     "ins": 9610102655.0,
+     "ghz": 4.5914172880049335,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40965,
+     "ins": 9610116082.0,
+     "ghz": 4.587131045635868,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "court l100 all 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 40961,
+     "ins": 9607576045.0,
+     "ghz": 4.462126643640187,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41225,
+     "ins": 9607587060.0,
+     "ghz": 4.471553922583937,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40754,
+     "ins": 9607593805.0,
+     "ghz": 4.501351024388769,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40839,
+     "ins": 9607605806.0,
+     "ghz": 4.489516344471922,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41110,
+     "ins": 9607614415.0,
+     "ghz": 4.475442034874132,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 40844,
+     "ins": 9604638746.0,
+     "ghz": 4.4422404379975555,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41051,
+     "ins": 9604664364.0,
+     "ghz": 4.456063661251234,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40696,
+     "ins": 9604655744.0,
+     "ghz": 4.477378757762107,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40830,
+     "ins": 9604668711.0,
+     "ghz": 4.437178670859664,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40796,
+     "ins": 9604682523.0,
+     "ghz": 4.454202777528627,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "gloves l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 994,
+     "ins": 455087654.0,
+     "ghz": 2.7523579481865283,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1025,
+     "ins": 455103172.0,
+     "ghz": 2.7329344190871367,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 995,
+     "ins": 455089571.0,
+     "ghz": 2.74361222199127,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1000,
+     "ins": 455091352.0,
+     "ghz": 2.7737335922737767,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 976,
+     "ins": 455091860.0,
+     "ghz": 2.7343203523316064,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 1006,
+     "ins": 454641278.0,
+     "ghz": 2.792264552708946,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 974,
+     "ins": 454623589.0,
+     "ghz": 2.8986371409921667,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1049,
+     "ins": 455104148.0,
+     "ghz": 2.804311118103629,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 999,
+     "ins": 454656624.0,
+     "ghz": 2.808428064651553,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 998,
+     "ins": 454623572.0,
+     "ghz": 2.8656176219901983,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "gloves l100 all 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 1033,
+     "ins": 449614023.0,
+     "ghz": 2.3390647364646826,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1011,
+     "ins": 449611309.0,
+     "ghz": 2.385767330016584,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1048,
+     "ins": 449611898.0,
+     "ghz": 2.3691872499090576,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1139,
+     "ins": 449607656.0,
+     "ghz": 2.4272750278499817,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 986,
+     "ins": 449608415.0,
+     "ghz": 2.3600718857974177,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 1023,
+     "ins": 449148492.0,
+     "ghz": 2.4793461260232244,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1007,
+     "ins": 449155052.0,
+     "ghz": 2.30779,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1083,
+     "ins": 449149848.0,
+     "ghz": 2.2216990016920475,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 999,
+     "ins": 449143933.0,
+     "ghz": 2.4025246323529412,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 978,
+     "ins": 449157554.0,
+     "ghz": 2.396384223034735,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "moon l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 2580,
+     "ins": 896377154.0,
+     "ghz": 3.308351979861206,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2633,
+     "ins": 896384228.0,
+     "ghz": 3.285321672746926,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2609,
+     "ins": 896378430.0,
+     "ghz": 3.2464901138647018,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2604,
+     "ins": 896388781.0,
+     "ghz": 3.2890196861047225,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2604,
+     "ins": 896378286.0,
+     "ghz": 3.342510136344856,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 2602,
+     "ins": 893835885.0,
+     "ghz": 3.211305792682927,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2573,
+     "ins": 893840592.0,
+     "ghz": 3.3509217894012386,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2603,
+     "ins": 893828747.0,
+     "ghz": 3.273944441446303,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2610,
+     "ins": 893829613.0,
+     "ghz": 3.258554164427727,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2584,
+     "ins": 893841722.0,
+     "ghz": 3.2999753508652407,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "moon l100 all 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 2581,
+     "ins": 890912302.0,
+     "ghz": 3.0629524141426945,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2564,
+     "ins": 890955628.0,
+     "ghz": 2.842182943733114,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2630,
+     "ins": 890914241.0,
+     "ghz": 2.9082433724730663,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2840,
+     "ins": 890923062.0,
+     "ghz": 2.974458824255897,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2616,
+     "ins": 890919999.0,
+     "ghz": 3.0609601616774027,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 2593,
+     "ins": 888403238.0,
+     "ghz": 2.83799473125884,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2567,
+     "ins": 888382103.0,
+     "ghz": 3.0080497624406104,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2586,
+     "ins": 888371054.0,
+     "ghz": 3.0044062710385244,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2626,
+     "ins": 888371270.0,
+     "ghz": 2.8945970044691385,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2599,
+     "ins": 888371607.0,
+     "ghz": 2.9492105030674844,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "nightshift l100 one 36000": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 13721,
+     "ins": 9064633119.0,
+     "ghz": 4.542713863590736,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 13823,
+     "ins": 9064623123.0,
+     "ghz": 4.56307943350202,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 13865,
+     "ins": 9064647552.0,
+     "ghz": 4.555636060078993,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 13882,
+     "ins": 9064655825.0,
+     "ghz": 4.557837462640607,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 13721,
+     "ins": 9064697855.0,
+     "ghz": 4.547350755998685,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 14044,
+     "ins": 9062011201.0,
+     "ghz": 4.5642218722534125,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 13765,
+     "ins": 9062009000.0,
+     "ghz": 4.569152444045899,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 13816,
+     "ins": 9062039890.0,
+     "ghz": 4.559950414786786,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 13717,
+     "ins": 9062025023.0,
+     "ghz": 4.56101375327699,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 13732,
+     "ins": 9062042248.0,
+     "ghz": 4.551686489894375,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "nightshift l100 all 36000": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 13840,
+     "ins": 9066622514.0,
+     "ghz": 4.356592711390276,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 50236 ns each. The caller waited 403 ns of them for the last range, at most 1343. 260 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 13692,
+     "ins": 9066483201.0,
+     "ghz": 4.372568568090265,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 51645 ns each. The caller waited 452 ns of them for the last range, at most 1253. 260 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 13695,
+     "ins": 9066484648.0,
+     "ghz": 4.416270042750832,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 51974 ns each. The caller waited 461 ns of them for the last range, at most 972. 260 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 13643,
+     "ins": 9066575732.0,
+     "ghz": 4.401954035069188,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 51050 ns each. The caller waited 426 ns of them for the last range, at most 891. 260 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 13824,
+     "ins": 9066860145.0,
+     "ghz": 4.402649122045261,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 46845 ns each. The caller waited 410 ns of them for the last range, at most 1232. 260 helpers were woken"
+     ]
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 13768,
+     "ins": 9063917645.0,
+     "ghz": 4.396224608142273,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 51627 ns each. The caller waited 500 ns of them for the last range, at most 4078. 260 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 13705,
+     "ins": 9063865088.0,
+     "ghz": 4.440198509497089,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 52808 ns each. The caller waited 841 ns of them for the last range, at most 18985. 260 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 13642,
+     "ins": 9063832532.0,
+     "ghz": 4.38167943310896,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 51173 ns each. The caller waited 493 ns of them for the last range, at most 3687. 260 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 13802,
+     "ins": 9063895525.0,
+     "ghz": 4.408659986046917,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 51557 ns each. The caller waited 360 ns of them for the last range, at most 882. 260 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 13707,
+     "ins": 9064019491.0,
+     "ghz": 4.387924592172513,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": [
+      "52 long loops on several cores took 49536 ns each. The caller waited 595 ns of them for the last range, at most 4539. 260 helpers were woken"
+     ]
+    }
+   ]
+  },
+  "wilds l100 one 7200": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 143725,
+     "ins": 19102386722.0,
+     "ghz": 4.662464058823007,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 144448,
+     "ins": 19102411379.0,
+     "ghz": 4.668240570821717,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 144114,
+     "ins": 19102394764.0,
+     "ghz": 4.673349928054999,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 143611,
+     "ins": 19102420330.0,
+     "ghz": 4.671423069592633,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 143631,
+     "ins": 19102461059.0,
+     "ghz": 4.660045163755264,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 144429,
+     "ins": 19098615483.0,
+     "ghz": 4.672935262896738,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 143911,
+     "ins": 19098643740.0,
+     "ghz": 4.660332689545092,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 144356,
+     "ins": 19098654133.0,
+     "ghz": 4.673209940950118,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 144349,
+     "ins": 19098683595.0,
+     "ghz": 4.664890878351465,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 143916,
+     "ins": 19098696142.0,
+     "ghz": 4.661600038139164,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "wilds l100 all 7200": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 93656,
+     "ins": 20577402731.0,
+     "ghz": 3.658268216575595,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 16767 ns each. The caller waited 729 ns of them for the last range, at most 51046. 18192 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 92576,
+     "ins": 20550327242.0,
+     "ghz": 3.6814455346068673,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 16926 ns each. The caller waited 791 ns of them for the last range, at most 104897. 16220 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 90392,
+     "ins": 20626531703.0,
+     "ghz": 3.6775101333385414,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 16065 ns each. The caller waited 725 ns of them for the last range, at most 77336. 12614 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 92146,
+     "ins": 20514228966.0,
+     "ghz": 3.6874312855204305,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 16974 ns each. The caller waited 767 ns of them for the last range, at most 45215. 17147 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 89976,
+     "ins": 20637553988.0,
+     "ghz": 3.6885739381705798,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 16027 ns each. The caller waited 783 ns of them for the last range, at most 66595. 13837 helpers were woken"
+     ]
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 91546,
+     "ins": 20601437766.0,
+     "ghz": 3.691638656222685,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 16349 ns each. The caller waited 755 ns of them for the last range, at most 49663. 15248 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 89693,
+     "ins": 20628773720.0,
+     "ghz": 3.686331658412312,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 15933 ns each. The caller waited 759 ns of them for the last range, at most 109195. 13213 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 90220,
+     "ins": 20631126076.0,
+     "ghz": 3.68524504886239,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 16032 ns each. The caller waited 743 ns of them for the last range, at most 33563. 13706 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 90894,
+     "ins": 20555625226.0,
+     "ghz": 3.6821499701458587,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 16492 ns each. The caller waited 789 ns of them for the last range, at most 45696. 15303 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 93636,
+     "ins": 20429108559.0,
+     "ghz": 3.7003468573717804,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": [
+      "14401 long loops on several cores took 17433 ns each. The caller waited 789 ns of them for the last range, at most 65032. 19494 helpers were woken"
+     ]
+    }
+   ]
+  },
+  "ambertide l100 one 4800": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 214388,
+     "ins": 21039006819.0,
+     "ghz": 4.608984728394086,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 213967,
+     "ins": 21039015936.0,
+     "ghz": 4.602537418854916,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 214305,
+     "ins": 21039034670.0,
+     "ghz": 4.610522084977502,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 214264,
+     "ins": 21039084371.0,
+     "ghz": 4.592994082947564,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 213175,
+     "ins": 21039073511.0,
+     "ghz": 4.605377972530132,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 214622,
+     "ins": 21028627308.0,
+     "ghz": 4.599599586601153,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 213527,
+     "ins": 21028681455.0,
+     "ghz": 4.6039398356021195,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 213893,
+     "ins": 21028692007.0,
+     "ghz": 4.600663548160262,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 213531,
+     "ins": 21028684194.0,
+     "ghz": 4.602821319403221,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 214429,
+     "ins": 21028711634.0,
+     "ghz": 4.606286312234156,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "ambertide l100 all 4800": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 134168,
+     "ins": 22054086045.0,
+     "ghz": 3.6734578708580568,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 19599 ns each. The caller waited 698 ns of them for the last range, at most 52970. 24675 helpers were woken",
+      "1 short loops on several cores took 17814 ns each. The caller waited 1202 ns of them for the last range, at most 1202. 0 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 137487,
+     "ins": 22041087488.0,
+     "ghz": 3.6858516094142937,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 20074 ns each. The caller waited 757 ns of them for the last range, at most 290777. 24353 helpers were woken",
+      "1 short loops found no helper that looked out, and one core ran them"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 137256,
+     "ins": 22042474266.0,
+     "ghz": 3.685825628288614,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 20123 ns each. The caller waited 708 ns of them for the last range, at most 39194. 25137 helpers were woken",
+      "1 short loops on several cores took 13415 ns each. The caller waited 841 ns of them for the last range, at most 841. 0 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 133717,
+     "ins": 22066613570.0,
+     "ghz": 3.678677641873132,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 19441 ns each. The caller waited 693 ns of them for the last range, at most 58991. 24198 helpers were woken",
+      "1 short loops found no helper that looked out, and one core ran them"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 134654,
+     "ins": 22053626469.0,
+     "ghz": 3.6741232664458563,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 19591 ns each. The caller waited 704 ns of them for the last range, at most 75763. 24169 helpers were woken",
+      "1 short loops on several cores took 15900 ns each. The caller waited 2655 ns of them for the last range, at most 2655. 0 helpers were woken"
+     ]
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 137416,
+     "ins": 22046298231.0,
+     "ghz": 3.6890038855188965,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 19958 ns each. The caller waited 684 ns of them for the last range, at most 74980. 24813 helpers were woken",
+      "1 short loops on several cores took 5391 ns each. The caller waited 491 ns of them for the last range, at most 491. 0 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 134644,
+     "ins": 22022096923.0,
+     "ghz": 3.702497940667043,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 19842 ns each. The caller waited 727 ns of them for the last range, at most 49974. 24365 helpers were woken",
+      "1 short loops on several cores took 16230 ns each. The caller waited 50 ns of them for the last range, at most 50. 0 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 136659,
+     "ins": 22037858611.0,
+     "ghz": 3.690659447291823,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 19951 ns each. The caller waited 702 ns of them for the last range, at most 41258. 24235 helpers were woken",
+      "1 short loops on several cores took 31810 ns each. The caller waited 70 ns of them for the last range, at most 70. 0 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 137456,
+     "ins": 22023961570.0,
+     "ghz": 3.704834662854752,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 20165 ns each. The caller waited 718 ns of them for the last range, at most 65644. 24200 helpers were woken",
+      "1 short loops on several cores took 4298 ns each. The caller waited 321 ns of them for the last range, at most 321. 0 helpers were woken"
+     ]
+    },
+    {
+     "code": 0,
+     "instant": 136283,
+     "ins": 22012885654.0,
+     "ghz": 3.733239941357219,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": [
+      "10990 long loops on several cores took 20035 ns each. The caller waited 659 ns of them for the last range, at most 54001. 24779 helpers were woken",
+      "1 short loops on several cores took 15529 ns each. The caller waited 50 ns of them for the last range, at most 50. 0 helpers were woken"
+     ]
+    }
+   ]
+  }
+ },
+ "baseline": {
+  "pinball l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 75838,
+     "ins": 20864201109.0,
+     "ghz": 4.671655518052483,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 75897,
+     "ins": 20864209861.0,
+     "ghz": 4.678629749859963,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 75856,
+     "ins": 20864189662.0,
+     "ghz": 4.68571188671964,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 75735,
+     "ins": 20864237684.0,
+     "ghz": 4.6784387827398435,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 75564,
+     "ins": 20864225670.0,
+     "ghz": 4.67634018272863,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 75652,
+     "ins": 20862914431.0,
+     "ghz": 4.678715055141893,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 75450,
+     "ins": 20862917142.0,
+     "ghz": 4.675357558538431,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 76072,
+     "ins": 20862936353.0,
+     "ghz": 4.67797502510325,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 75731,
+     "ins": 20862943864.0,
+     "ghz": 4.682246526058947,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 75913,
+     "ins": 20862990086.0,
+     "ghz": 4.678563651556115,
+     "hold": [
+      [
+       "pinball",
+       "14400",
+       "2bccb0f55772402f84845f9357ce532c"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "cells l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 40653,
+     "ins": 8003945544.0,
+     "ghz": 4.600062019290604,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40930,
+     "ins": 8003919735.0,
+     "ghz": 4.588683421519475,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40777,
+     "ins": 8003921907.0,
+     "ghz": 4.584693909924396,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40790,
+     "ins": 8003939187.0,
+     "ghz": 4.587692487347356,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40858,
+     "ins": 8003949101.0,
+     "ghz": 4.602303585756106,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 40600,
+     "ins": 8001196079.0,
+     "ghz": 4.5932723621998255,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40611,
+     "ins": 8001216578.0,
+     "ghz": 4.5888469364287605,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40792,
+     "ins": 8001196526.0,
+     "ghz": 4.588111312553175,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40574,
+     "ins": 8001201531.0,
+     "ghz": 4.6022519339600585,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 40682,
+     "ins": 8001207012.0,
+     "ghz": 4.587889080424133,
+     "hold": [
+      [
+       "cells",
+       "14400",
+       "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "court l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 41909,
+     "ins": 9901974764.0,
+     "ghz": 4.570859357621667,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41889,
+     "ins": 9901960799.0,
+     "ghz": 4.60226770326248,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41990,
+     "ins": 9901968493.0,
+     "ghz": 4.598973739857018,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 42007,
+     "ins": 9902001161.0,
+     "ghz": 4.592043573181565,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41887,
+     "ins": 9901976774.0,
+     "ghz": 4.591562716597235,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 41862,
+     "ins": 9898848983.0,
+     "ghz": 4.600676721256938,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41851,
+     "ins": 9898869103.0,
+     "ghz": 4.593500652370885,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41893,
+     "ins": 9898875746.0,
+     "ghz": 4.596812992643393,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41850,
+     "ins": 9898888293.0,
+     "ghz": 4.593676063894094,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 41877,
+     "ins": 9898926302.0,
+     "ghz": 4.602690481377265,
+     "hold": [
+      [
+       "court",
+       "14400",
+       "dbea923885937beba2d9153af48b784d"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "gloves l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 1130,
+     "ins": 460880070.0,
+     "ghz": 2.6547468106378727,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 990,
+     "ins": 460874720.0,
+     "ghz": 2.7773177513558616,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1014,
+     "ins": 460884283.0,
+     "ghz": 2.7603529826014914,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1015,
+     "ins": 460888443.0,
+     "ghz": 2.79715550209205,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 994,
+     "ins": 460868831.0,
+     "ghz": 2.714726351351351,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 1050,
+     "ins": 460422341.0,
+     "ghz": 2.8123986287138996,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1051,
+     "ins": 460411142.0,
+     "ghz": 2.725622898903776,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1041,
+     "ins": 460416467.0,
+     "ghz": 2.773965848628583,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 991,
+     "ins": 460423703.0,
+     "ghz": 2.913299870214147,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 1044,
+     "ins": 460416599.0,
+     "ghz": 2.734749706537138,
+     "hold": [
+      [
+       "gloves",
+       "14400",
+       "2f87bb3c1b4dead52765ad3af7807359"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "moon l100 one 14400": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 2850,
+     "ins": 954814058.0,
+     "ghz": 3.340927645095018,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2882,
+     "ins": 954761791.0,
+     "ghz": 3.420314942226891,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2883,
+     "ins": 954732231.0,
+     "ghz": 3.380134665282823,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2844,
+     "ins": 954735785.0,
+     "ghz": 3.43123780150257,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2836,
+     "ins": 954733781.0,
+     "ghz": 3.436424125181566,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 2877,
+     "ins": 952178478.0,
+     "ghz": 3.3904136865342163,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2866,
+     "ins": 952204686.0,
+     "ghz": 3.3539518275418274,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2878,
+     "ins": 952178507.0,
+     "ghz": 3.3537164843649467,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2913,
+     "ins": 952176527.0,
+     "ghz": 3.359668387925498,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 2882,
+     "ins": 952189931.0,
+     "ghz": 3.4633908182057356,
+     "hold": [
+      [
+       "moon",
+       "3600",
+       "6f372aa88ebfb52a80fba050ab2ee21c"
+      ],
+      [
+       "twin",
+       "14400",
+       "d25f292ee679b5b09d02f93deae64507"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "nightshift l100 one 36000": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 14505,
+     "ins": 9578396008.0,
+     "ghz": 4.5638428489473775,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 14362,
+     "ins": 9578355270.0,
+     "ghz": 4.568288618600158,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 14416,
+     "ins": 9578403308.0,
+     "ghz": 4.562749869812145,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 14416,
+     "ins": 9578366884.0,
+     "ghz": 4.563784865176792,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 14429,
+     "ins": 9578416168.0,
+     "ghz": 4.568463443247779,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 14431,
+     "ins": 9575754845.0,
+     "ghz": 4.5585433788520895,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 14361,
+     "ins": 9575763343.0,
+     "ghz": 4.573711486474611,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 14490,
+     "ins": 9575733867.0,
+     "ghz": 4.571138772275157,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 14419,
+     "ins": 9575769172.0,
+     "ghz": 4.558744470074268,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 14373,
+     "ins": 9575772588.0,
+     "ghz": 4.550020350950783,
+     "hold": [
+      [
+       "nightshift",
+       "36000",
+       "27ee41689bea86ec1555da1b8d3ed4dd"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "wilds l100 one 7200": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 155345,
+     "ins": 21692834897.0,
+     "ghz": 4.676247027295285,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 154716,
+     "ins": 21692851816.0,
+     "ghz": 4.67548623474724,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 155214,
+     "ins": 21692872333.0,
+     "ghz": 4.672174021473002,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 154663,
+     "ins": 21692867071.0,
+     "ghz": 4.679423486674757,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 154951,
+     "ins": 21692897813.0,
+     "ghz": 4.676668329270112,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 153926,
+     "ins": 21689071756.0,
+     "ghz": 4.677579668004774,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 154573,
+     "ins": 21689062996.0,
+     "ghz": 4.672033684324163,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 155034,
+     "ins": 21689096680.0,
+     "ghz": 4.675058545093003,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 154877,
+     "ins": 21689110185.0,
+     "ghz": 4.6697636274022525,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 154274,
+     "ins": 21689104099.0,
+     "ghz": 4.662639000132829,
+     "hold": [
+      [
+       "wilds",
+       "7200",
+       "aa9a833cc441fcc2bc550b179f3585ba"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  },
+  "ambertide l100 one 4800": {
+   "l115": [
+    {
+     "code": 0,
+     "instant": 222064,
+     "ins": 22486441370.0,
+     "ghz": 4.601933574720212,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 222523,
+     "ins": 22486467598.0,
+     "ghz": 4.609465034820382,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 222981,
+     "ins": 22486502088.0,
+     "ghz": 4.613617878732229,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 221755,
+     "ins": 22486502924.0,
+     "ghz": 4.61221455460764,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 222814,
+     "ins": 22486539642.0,
+     "ghz": 4.6147503430636805,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    }
+   ],
+   "l117": [
+    {
+     "code": 0,
+     "instant": 221765,
+     "ins": 22476123236.0,
+     "ghz": 4.614350965040338,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 224840,
+     "ins": 22476197178.0,
+     "ghz": 4.611265012448384,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 221662,
+     "ins": 22476160109.0,
+     "ghz": 4.597954398818,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 221952,
+     "ins": 22476177182.0,
+     "ghz": 4.615608845610587,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    },
+    {
+     "code": 0,
+     "instant": 223242,
+     "ins": 22476185588.0,
+     "ghz": 4.610854248675391,
+     "hold": [
+      [
+       "ambertide",
+       "4800",
+       "9e0be23a88de1a97d7e5b2c5e578d50d"
+      ]
+     ],
+     "loops": []
+    }
+   ]
+  }
+ }
+}

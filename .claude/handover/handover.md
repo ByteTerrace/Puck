@@ -30,6 +30,10 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
 - `worlds/back-350ad83873.json`: landing 115 against 114 and 107, six worlds. As code of ISA 2 wilds on one core is 0.949 of 114, as code of ISA 1
   pinball, wilds and ambertide are 0.953 to 0.958. No world is slower beyond its spread.
 - `worlds/suite-350ad83873.json`: tests/rivals by landings 107, 113, 114 and 115 for both ISAs. The table made of it is on `rivals-linux`.
+- `worlds/suite-d52f7824a3.json`, `worlds/back-d52f7824a3.json`: landing 117 against 115, the suite and eight worlds for both ISAs, by `worlds/back.py`. map_miss of 512 takes
+  0.93 to 0.96 of the time and map_find of 32768 0.87 to 0.96; list_append of 16KiB takes 1.08 to 1.11, with the loop of `Bytes.copy` without its pad. No world moves beyond its spread.
+- `worlds/loopheads.py`: the heads of short loops, told from other labels that a jump goes back to by following the jumps. A return or a `ud1` between
+  a head and its jump back does not say that there is no loop: a stop in a loop is jumped over.
 - `worlds/place.py`: which functions of two linked programs differ in their code, their pads and their place in a line, and which short loops cross
   one. The loop of `run_pop` has 14 bytes: at the 13 offsets where it crosses a line of 64 a turn takes two cycles, at all others about one.
 - `worlds/back-4d1d70047d.json`: landing 107 against 100, and ambertide on one core against 93. cells on all cores takes 0.571, and no world is slower
