@@ -37,11 +37,27 @@ export positional fn write(i: &Domains.Inputs, from: &Domains.Input, frame: &[u8
 
 /// How many bytes the function may reach at the address that [leaf] is, where [write] put the input into [frame].
 export positional fn lent(i: &Domains.Inputs, leaf: Domains.Leaf, frame: [u8]) -> u32 {
-  let one = i.items.get(leaf.item) else { return leaf.bytes }
-  // What has no numbers has no item of its own.
-  if not one.many or one.at != leaf.at { return leaf.bytes }
-  let count: u64 = Views.read_number(frame, one.length_at, 8, 0u64)
-  return wrap(u32(min(sat(count * one.stride), leaf.bytes)))
+  // A view is an item of its own, wherever it lies in the parameter, and [leaf] names the first item of that.
+  for one in i.items.used() {
+    if not one.many or one.at != leaf.at { continue }
+    let count: u64 = Views.read_number(frame, one.length_at, 8, 0u64)
+    return wrap(u32(min(sat(count * one.stride), leaf.bytes)))
+  }
+  // What is no view has all of its bytes.
+  return leaf.bytes
+}
+
+// A number in front of a view, as in a struct: the leaf of the view names the item of the number.
+example {
+  let i = stack(Domains.Inputs)
+  i.items = Lists.List(memory = stack([Domains.Item; 2]))
+  i.items.push(Domains.Item(kind = .u32, at = 32))
+      and i.items.push(Domains.Item(many = true, at = 64, length_at = 8, stride = 4))
+  let frame = stack([u8; 16])
+  frame[8] = 3
+  lent(&i, Domains.Leaf(at = 64, points = true, bytes = 32), frame) == 12
+  // Behind an address that is no view lies all that the leaf says.
+  lent(&i, Domains.Leaf(at = 96, points = true, bytes = 32), frame) == 32
 }
 
 positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
