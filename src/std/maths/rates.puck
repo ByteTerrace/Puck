@@ -9,21 +9,21 @@
 /// step at one tick per second.
 module Rates
 
-/// Accumulates a scalar change in units per second as a step for this tick and a remainder for the next.
+/// An accumulator for a scalar change in units per second.
 export struct Rate {
   /// Change to apply this tick.
   step: fixed64 = 0
   /// The remainder for the next tick, smaller in magnitude than the tick rate.
   remainder: i64 in -greatest(u32)..=greatest(u32) = 0
 }
-/// Accumulates a 2D velocity in units per second as a displacement for this tick and a remainder per axis for the next.
+/// An accumulator for 2D velocity in units per second, with a separate remainder for each axis.
 export struct Rate2 {
   /// Displacement to apply this tick.
   step: fixed64x2 = (0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x2 in -greatest(u32)..=greatest(u32) = (0, 0)
 }
-/// Accumulates a 3D velocity in units per second as a displacement for this tick and a remainder per axis for the next.
+/// An accumulator for 3D velocity in units per second, with a separate remainder for each axis.
 export struct Rate3 {
   /// Displacement to apply this tick.
   step: fixed64x3 = (0, 0, 0)

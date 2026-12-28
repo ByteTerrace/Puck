@@ -14,7 +14,6 @@ export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer
 
 identity(a: T in 0.., b: T in 1..) { ceil_divide(a = a, b = b) == a / b + (if a % b == 0 then 0 else 1) }
 
-// Division by one preserves the dividend. Zero divided by a positive number gives zero.
 identity(a: T in 0.., b: T in 1..) {
   ceil_divide(a = a, b = 1) => a
   ceil_divide(a = 0, b = b) => 0
@@ -31,8 +30,8 @@ export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
 
 example { floor_divide(a = -7i32, b = 2) == -4 }
 
-// Division by one preserves the dividend. A zero dividend gives zero, and a power-of-two divisor reduces to a
-// shift. The compiler cannot prove the 256-bit division loop, so those cases use tests instead of rewrites.
+// The compiler cannot prove the 256-bit division loop, so the zero-dividend and power-of-two cases use
+// tests instead of rewrites at that width.
 identity(a: T, b: T in 1..) {
   floor_divide(a = a, b = 1) => a
   floor_divide(a = 0, b = b) => 0 when bits(T) <= 128

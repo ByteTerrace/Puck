@@ -219,7 +219,7 @@ property(seed: u64, n: u32 in 2..=8, by: i64 in 1..=1000, from: i64 in -1000000.
 
 /// Returns the size of the significant prefix of [chances] using the Benjamini–Hochberg procedure. The caller must
 /// supply p-values in ascending order. For n tests, take the largest one-based rank k with `p <= share * k / n`. Return
-/// zero if none qualifies. The scan runs backward and takes at most n comparisons. Negative inputs count as zero.
+/// zero if none qualifies. The search checks at most n ranks. Negative inputs count as zero.
 ///
 /// For independent tests, [share] bounds the expected fraction of false discoveries among rejected hypotheses
 /// (Benjamini and Hochberg, Controlling the False Discovery Rate, 1995). The bound also holds under positive regression
@@ -253,7 +253,7 @@ example {
 // 2^240 and the denominator below 2^218. The checker uses the [Totals] ranges to prove that both fit in 256 bits.
 // Compare the exact ratio with the squared [bars] before rounding the reported magnitude down.
 
-/// Maximum sample size for [Totals] (2^24).
+/// Maximum sample size for [Totals].
 export const most_counted: u64 = 1 << 24
 /// Largest observation accepted by [add] (2^48 − 1).
 export const most_value: u64 = (1 << 48) - 1

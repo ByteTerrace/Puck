@@ -9,7 +9,7 @@
 /// Estimation of a Location Parameter, 1964). Above the Huber cutoff, the weight is the cutoff divided by the absolute
 /// relative error, rounded down in steps of 2^-32.
 ///
-/// A negative cost can mean that the baseline already charges too much for that part.
+/// If the baseline overestimates a part's cost, the fit can compensate with a negative cost for that part.
 ///
 /// If two nonzero columns are proportional, the totals cannot distinguish their costs. For example, if the second
 /// quantity is always twice the first, the rows determine only the first cost plus twice the second. The initial
@@ -22,7 +22,7 @@ import Sorts
 import SplitMix64
 import Supplies
 
-/// Maximum number of parts per row (six).
+/// Maximum number of parts per row.
 export const most_parts: u32 = 6
 
 /// Estimated unit costs, uncertainty and diagnostics for a set of rows.
@@ -274,7 +274,7 @@ positional fn solve(s: &Sums, n: u32 in 0..=most_parts, right: [i256], to: &[i25
 
 // ---- Trials
 
-// Each trial uses this many rows of four parts.
+// Number of rows per trial.
 const rows_drawn = 200
 
 struct Asked {

@@ -4,7 +4,7 @@
 ///     let shown = Uuids.write(id, &text)                        // f81d4fae-7dec-41d0-8765-00a0c91e6bf6
 ///     let same = Uuids.read(shown) else { return false }
 ///
-/// For version 4 UUIDs, choose a source of random bits to suit the application.
+/// You supply the random bits for version 4 UUIDs. This module generates none of its own.
 ///
 /// - For unpredictable identifiers or independent generation across machines, use system randomness such as
 ///   `Surroundings.random`. Request the whole batch in one call and discard it on failure. `Jobs.new_uuid` uses system
@@ -42,9 +42,9 @@ export const empty: Uuid = Uuid()
 /// Last version 4 UUID in RFC byte order, `ffffffff-ffff-4fff-bfff-ffffffffffff`.
 export const last: Uuid = Uuid(front = ~version_mask, back = ~variant_mask)
 
-/// Size of a binary UUID in bytes (16).
+/// Size of a binary UUID in bytes.
 export const size_of_bytes: u32 = 16
-/// Length of a hyphenated UUID in ASCII bytes (36).
+/// Length of a hyphenated UUID in ASCII bytes.
 export const size_of_text: u32 = 36
 
 // Maximum batch size in the properties below.
@@ -53,7 +53,7 @@ const most_tried: u32 = 20
 // Bytes per 64-bit half of a UUID.
 const half: u32 = size_of_bytes / 2
 
-/// Tests whether [of] is [empty]. To check a batch, use `any(for it in row { it.is_empty() })`.
+/// Tests whether [of] is [empty]. `any(for it in row { it.is_empty() })` detects an empty UUID in a batch.
 export positional fn is_empty(of: Uuid) -> bool { return of.front | of.back == 0 }
 
 identity(of: Uuid) { is_empty(of) == (of == empty) }

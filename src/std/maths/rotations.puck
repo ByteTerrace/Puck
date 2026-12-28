@@ -32,7 +32,7 @@ example {
 
 /// Returns a right-handed shader rotation of [turns] turns about [axis], or `none` for zero squared axis length.
 export fn from_axis_angle(axis: float32x3, turns: float32) -> float32x4? {
-  // The shader overload omits the extra normalization step because its correction is smaller than `float32` rounding.
+  // The correction from another normalization step is smaller than the rounding error in `float32`.
   let d = Vectors.unit(v = axis) else { return none }
   let sc = Angles.sincos_half(turns = turns)
   return (d * sc.x, sc.y)
@@ -83,7 +83,7 @@ example {
 
 /// Composes shader rotations [a] then [b], returning identity if the product's squared length is zero.
 export fn compose(a: float32x4, b: float32x4) -> float32x4 {
-  // The shader overload normalizes directly because `float32` lacks the range proof needed for a single Newton step.
+  // A single Newton step requires a range proof we lack for `float32`, so normalize directly.
   let q = (
     Vectors.dot(a = b, b = (a.w, a.z, -a.y, a.x)),
     Vectors.dot(a = b, b = (-a.z, a.w, a.x, a.y)),
@@ -124,8 +124,8 @@ example {
 
 /// Rotates [v] by unit quaternion [q], for shaders.
 export fn rotate_vector(q: float32x4, v: float32x3) -> float32x3 {
-  // The shader overload keeps the intermediate vector. Expanding the expression for a single rounding adds operations
-  // without improving `float32` accuracy.
+  // Keeping the intermediate vector saves operations. Expanding for a single rounding would not improve
+  // `float32` accuracy.
   let axis = (q.x, q.y, q.z)
   return v + 2 * Vectors.cross3(a = axis, b = Vectors.cross3(a = axis, b = v) + v * q.w)
 }
@@ -181,8 +181,8 @@ property(a: fixed64x3, b: fixed64x3) {
 
 /// Returns the shortest shader rotation from [a] toward [b], or `none` if either squared length is zero.
 export fn from_to(a: float32x3, b: float32x3) -> float32x4? {
-  // This shader overload has its own implementation for code size. The measured shader code for the fixed-point
-  // algorithm is over 50% larger.
+  // We use a separate implementation to keep shaders small. The fixed-point algorithm produced over 50% more
+  // shader code in measurements.
   let u = Vectors.unit(v = a) else { return none }
   let v = Vectors.unit(v = b) else { return none }
   let sum = u + v

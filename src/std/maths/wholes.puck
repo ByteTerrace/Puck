@@ -1,8 +1,6 @@
 /// Signed integers with up to [BigIntegers.most_words] 64-bit words of magnitude in a shared [Pool]. Pass the same pool
 /// to every operation on these values. With enough space, results range from −(2^16384 − 1) to 2^16384 − 1.
 ///
-/// Arithmetic returns values you can use directly in a larger formula, just as with small integers.
-///
 ///     let area = pool.multiply(pool.subtract(right, left), height)
 ///
 /// Results are immutable. Operations can reuse an operand or reserve space for a worst-case result and keep only the

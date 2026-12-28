@@ -24,7 +24,7 @@ export const yes: u32 = 1
 export enum Is: u8 {
   constant = 0  /// The first gate, which is 0.
   input = 1     /// An independent input supplied by the caller.
-  both = 2      /// Whether both of two bits are set.
+  both = 2      /// Logical AND, true when both inputs are set.
   differ = 3    /// Exclusive OR, true when exactly one input is set.
 }
 
@@ -52,7 +52,7 @@ export struct Circuit {
   place: u32
 }
 
-/// Initializes a fresh circuit with a budget of [most] gates, including the initial zero gate. Use at least one gate.
+/// Initializes a fresh circuit with a budget of [most] gates. [most] must be at least one to include the zero gate.
 /// This appends the initial gate without clearing existing state. The budget is checked before looking up an existing
 /// gate, so even a request that could reuse a gate can set [Circuit.is_full].
 export positional fn begin(c: &Circuit, most: u32) {
@@ -118,10 +118,10 @@ export positional fn both(c: &Circuit, x: u32, y: u32) -> u32 {
 
 positional fn rest(of: Gate, one: u32) -> u32 { return if of.a == one then of.b else of.a }
 
-/// Returns the inclusive OR of [x] and [y], true even when both are set.
+/// The inclusive OR of [x] and [y] is true when at least one input is set.
 export positional fn either(c: &Circuit, x: u32, y: u32) -> u32 { return both(&c, x ^ 1, y ^ 1) ^ 1 }
 
-/// Returns the exclusive OR of [x] and [y], true when they differ.
+/// The exclusive OR of [x] and [y] is true when exactly one input is set.
 export positional fn differ(c: &Circuit, x: u32, y: u32) -> u32 {
   let turned = (x ^ y) & 1
   let a = (min(x, y) >> 1) << 1
@@ -298,7 +298,7 @@ export positional fn less(c: &Circuit, a: Spans.Span, b: Spans.Span, signed: boo
   return is
 }
 
-/// Returns the circuit bit for equality of [a] and [b] after zero-extending the shorter word.
+/// Tests [a] and [b] for equality after zero-extending the shorter word. The result is a circuit bit.
 export positional fn same(c: &Circuit, a: Spans.Span, b: Spans.Span) -> u32 {
   let count = max(a.count, b.count)
   for k in 0..count { if at(&c, a, k) == at(&c, b, k) ^ 1 { return no } }
@@ -312,7 +312,7 @@ export positional fn same(c: &Circuit, a: Spans.Span, b: Spans.Span) -> u32 {
   return is
 }
 
-/// Returns the circuit bit indicating whether any bit of [a] is set. An empty word gives [no].
+/// Combines the bits of [a] with inclusive OR, giving [no] for an empty word.
 export positional fn any_of(c: &Circuit, a: Spans.Span) -> u32 {
   for k in 0..a.count { if at(&c, a, k) == yes { return yes } }
   var is = no

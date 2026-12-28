@@ -10,8 +10,8 @@
 /// writes. Keep outputs disjoint from inputs unless the operation explicitly permits reuse. Where reuse is allowed,
 /// pass the same view. A partially overlapping output can overwrite words that have yet to be read.
 ///
-/// Arithmetic operations that return a Boolean write the low words and return `false` on overflow. For example, using
-/// [subtract] for `0 - 1` into one word gives `greatest(u64)` and returns `false`. This is the two's complement
+/// Arithmetic operations that return a Boolean write the low words and return `false` on overflow. Calling [subtract]
+/// for `0 - 1` with a one-word output gives `greatest(u64)` and returns `false`. This is the two's complement
 /// representation of −1. [divide] and [divide_word] instead reject short buffers without writing. See [read_decimal]
 /// and [write_decimal] for text conversion failures. Successful operations fill the entire output word view with the
 /// result, including high zero words. Use [significant] to find the length without that padding.
@@ -22,7 +22,7 @@ import Primes
 import SplitMix64
 import Texts
 
-/// Number of bits per word (64).
+/// Number of bits per word.
 export const word_bits: u64 = 64
 
 /// Maximum length of a word view, 256 words or 16,384 bits. In a survey of the compiler, library, worlds and cases, the
@@ -63,7 +63,7 @@ const typical_most = 3
 const sums: [u8; typical] = [for k in 0..typical { if k < 21 then 1 else if k < 31 then 2 else typical_most }]
 const dividends: [u8; typical] = [for k in 0..typical { if k < 16 then 1 else if k < 31 then 2 else typical_most }]
 
-// The short workloads model the common case of a one-word literal in a larger buffer.
+// Buffer size for workloads that model a one-word literal in a larger buffer.
 const literal_words = 10
 
 // Maximum operand length for workloads modeling the sizes used in games.
@@ -214,6 +214,7 @@ positional fn is_clear(of: [u64], from: u64) -> bool {
 
 // Adds a multiple of [block] words and returns the final carry. Reading each block before writing permits
 // [to] to alias either operand. The last carry in each block feeds the first addition in the next.
+// That stays in the processor's flag from turn to turn.
 positional fn add_blocks(to: &[u64], a: [u64], b: [u64]) -> bool where length(a) == length(to)
     and length(b) == length(to) {
   var carry = false
@@ -744,8 +745,8 @@ positional fn join(out: &[u64], middle: [u64], h: u64 in 0..=most_words, takes: 
 }
 
 // Karatsuba and Ofman (1962) replace four half-size products with three. For x = x1 B + x0 and y = y1 B + y0,
-// the middle coefficient is `x0 y0 + x1 y1 - (x0 - x1) (y0 - y1)`. Reserve [room] for the product of
-// differences and its recursive workspace. Use schoolbook multiplication for small or unbalanced inputs.
+// the middle coefficient is `x0 y0 + x1 y1 - (x0 - x1) (y0 - y1)`. [room] holds the product of differences
+// and the workspace for recursive calls. Small or unbalanced inputs use schoolbook multiplication.
 positional fn multiply_halves(x: [u64], y: [u64], out: &[u64], room: &[u64], left: u32 in 0..=most_halvings) depth left
     + 1 where length(out) == length(x) + length(y) and length(x) <= length(y) and length(y) <= most_words {
   let rows = length(x)
@@ -766,9 +767,8 @@ positional fn multiply_halves(x: [u64], y: [u64], out: &[u64], room: &[u64], lef
 }
 
 /// Writes `a * b` to [out], which must be disjoint from [a] and [b]. Overflow leaves the low words and returns `false`.
-/// For a nonzero product, let n be the sum of the significant word counts of [a] and [b]. The product needs either n or
-/// n − 1 words in [out], subject to [most_words]. For example, multiplying `[2]` by `[3]` into a one-word buffer writes
-/// `[6]` and returns `true`.
+/// For a nonzero product, the word count equals the sum of the significant word counts of [a] and [b] or one less.
+/// [out] can hold at most [most_words] words. Multiplying `[2]` by `[3]` into one word writes `[6]` and returns `true`.
 export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = significant(a = a) else { return false }
@@ -1021,8 +1021,8 @@ positional fn guessed(n2: u64, n1: u64, n0: u64, d1: u64, d0: u64, v: u64) -> u6
 /// `false` without writing. The multiword case uses Knuth's Algorithm D (TAOCP, volume 2, section 4.3.1).
 ///
 /// Let N and D be the significant word counts of [n] and [d]. Allow `max(0, N - D + 1)` words for [quotient] and N for
-/// [remainder], which doubles as scratch space. For example, a five-word dividend and two-word divisor require four
-/// quotient words and five remainder words. For a single-word divisor, [divide_word] can avoid the remainder buffer.
+/// [remainder], which doubles as scratch space. A five-word dividend and two-word divisor require four quotient words
+/// and five remainder words. For a single-word divisor, [divide_word] can avoid the remainder buffer.
 export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> bool {
   let qn = length(quotient)
   let rn = length(remainder)
@@ -1207,14 +1207,10 @@ workload words_64(seed: u64, by: u64 in 1..word_bits, n: u64 in 64..=64) {
 // the lower fraction. Only the upper half of the significant words plus a guard word is needed to emit
 // the upper digits.
 //
-// Why the bias preserves the digits
-//
 // Let B = 2^64, T = 10^19 and r = T/B < 0.543. Measure error in units of the last decimal place of the current output.
 // Taking integer parts gives the right digits for any excess from zero up to, but excluding, one unit. Rounding the
 // reciprocal up adds less than r^m units since the input is below B^m. Adding 2^62 to the lowest fractional word raises
 // the result by r^m/4, at least 44/B even at m = 64. Together they add less than 0.11 for m >= 4.
-//
-// Error from skipped products and truncation
 //
 // With k groups left, the low step in k + 1 words is T^k/B^(k+1) = r^k/B units. For a batch starting at word i below
 // the cutoff j in [add_upper], the skipped part of y is below B^(j−i). The batch of x is below B^(i+4) including its
@@ -1899,7 +1895,7 @@ positional fn is_untouched(of: [u64]) -> bool {
 }
 
 example {
-  // An extra word beyond [most_words] must cause rejection before any output changes.
+  // Numbers of [most_words] words work in every function. One word more is refused, and nothing is written.
   let words = stack([u64; most_words + 1])
   let room = stack([u64; most_words + 1])
   let more = stack([u64; most_words + 1])

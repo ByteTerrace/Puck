@@ -421,8 +421,9 @@ positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)
   }
   let _ = s.learned.set(index = 0, item = bit ^ 1)
   shorten(&c, &s, &touched)
-  // Watch the asserting literal and a literal at the highest remaining level, so the clause becomes unit
-  // at the backtrack level.
+  // For a learned clause with other literals, backtrack to their highest level. This leaves just the
+  // asserting literal open. Watch it and a literal at that level. After assignment both watches are at
+  // the same level, so further backtracking frees them together and the watches stay valid.
   var second: u32 = 0
   let bits = s.learned.used()
   for j in 1..length(bits) {
