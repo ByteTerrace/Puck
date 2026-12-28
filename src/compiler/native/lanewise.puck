@@ -64,7 +64,8 @@ struct Plan {
   before: u32           // The step before which goes what every block shares.
   width: u32 in 0..=8   // The bytes of a lane, 0 until a load or store says it.
   lanes: u32 in 1..=64 = 1
-  masks: bool           // Whether the processor has AVX-512.
+  masks: bool           // Whether the processor has AVX-512,
+  needs_masks: bool     // and whether the loop can only be taken where it does.
   role: &[u8]           // By value.
   base: &[u32]
   plus: &[i64]
@@ -76,23 +77,22 @@ struct Plan {
   apart: Lists.List(Pair)
 }
 
-/// Widens the loops of [c] that it can, for registers of 64 bytes if [masks], else of 32. Returns whether it widened
-/// one.
+/// Widens the loops of [c] that it can, for registers of 64 bytes if [masks], else of 32. Returns whether a processor
+/// with the one gets other steps than one with the other: also for a loop that only masks can take.
 export positional fn run(c: &Edited.Code, masks: bool) -> bool {
   let loops = stack(Lists.List(u32))
   for at in c.order(0) { if c.step(at).op == .loop { c.room.push(&loops, at) } }
   if loops.count == 0 { return false }
   let p = stack(Plan)
   p.masks = masks
-  var has_widened = false
+  var differs = false
   for at in loops.used() {
     if c.room.short { break }
-    if takes(&c, &p, at) {
-      widen(&c, &p)
-      has_widened = true
-    }
+    if not takes(&c, &p, at) { continue }
+    differs = true
+    if masks or not p.needs_masks { widen(&c, &p) }
   }
-  return has_widened
+  return differs
 }
 
 // ---- What the loop is
@@ -157,6 +157,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.made = c.room.zeros(c.values.count)
   p.splat = c.room.zeros(c.values.count)
   p.width = 0
+  p.needs_masks = false
   p.wraps = false
   p.accesses.clear()
   p.sums.clear()
@@ -173,7 +174,8 @@ positional fn counts(c: &Edited.Code, p: &Plan) -> bool {
   let last = c.ends(p.body).last
   if c.step(last).traits & .optional != .optional {
     // As many turns as the bound says, which the index counts. Only blocks under a mask take such a loop.
-    if not p.masks or c.step(at).traits & .indexed != .indexed { return false }
+    if c.step(at).traits & .indexed != .indexed { return false }
+    p.needs_masks = true
     p.counter = c.params(p.body)[0] else nowhere
     p.until = nowhere
     p.place = nowhere
@@ -206,7 +208,7 @@ positional fn counts(c: &Edited.Code, p: &Plan) -> bool {
   let is_indexed = c.step(at).traits & .indexed == .indexed
   if p.place == nowhere and not (is_indexed and (c.params(p.body)[0] else nowhere) == p.counter) { return false }
   // Without masks the loop goes on where the blocks ended, which only a carried counter can say.
-  if not p.masks and (p.place == nowhere or is_indexed) { return false }
+  if p.place == nowhere or is_indexed { p.needs_masks = true }
   p.role[p.counter] = u8(rank(Role.counted)) else { return false }
   p.role[cond] = u8(rank(Role.asks)) else { return false }
   return true
@@ -323,7 +325,8 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     return fits_lane(&c, &p, r) and gives_role(&p, r, .lane, 0, 0)
   }
   if Pir.is_comparison(op) {
-    if not p.masks or not is_operand(&c, &p, a) or not is_operand(&c, &p, b) { return false }
+    if not is_operand(&c, &p, a) or not is_operand(&c, &p, b) { return false }
+    p.needs_masks = true
     return gives_role(&p, r, .mask, 0, 0)
   }
   if r == nowhere or c.give_count(at) != 1 or not fits_lane(&c, &p, r) { return false }
