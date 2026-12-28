@@ -540,7 +540,9 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     let end: u64 = Texts.find(text = one, part = fails) else length(one)
     let wanted = Texts.trimmed(one[end + length(fails)..] else "")
     let line = with_folder(&m, one[0..end] else one, own)
-    let words = m.room.joined([split(&m, line), copy, "\0--cache-read-only\0", m.held()])
+    let has_cores = Texts.find(text = line, part = "--cores ") != none
+    let held = if has_cores then m.held_places() else m.held()
+    let words = m.room.joined([split(&m, line), copy, "\0--cache-read-only\0", held])
     let code: u32 = Os.run_program_into(
       path = address(m.room.joined([m.own_path(), "\0"])),
       arguments = words,
