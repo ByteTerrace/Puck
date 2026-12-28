@@ -865,7 +865,13 @@ fn run_some(given: ptr) -> u32 {
     ended.steps = all.steps
     for n in 0..length(report) { report[n] = 0 }
     ended.stack = sat((stacks[k] else 0) + u64(report_bytes))
+    // Each input of the block may take as long as a call. Where a module of WebAssembly counts them is not known here.
+    let at = cells[k] else 0
+    let own = Hosting.cells(spot)[at..sat(at + u64(cell_bytes))] else []
+    let turn = Trying.turn(own)
+    ended.turn = if all.is_web or length(turn) == 0 then null else address(turn)
     Hosting.run(host, spot, offsets[k] else 0, report, &ended)
+    ended.turn = null
     to.is_cut = ended.is_cut
     if all.is_web {
       // What the block kept of its input lies where the page would have it, so only whether it held is known.
@@ -875,7 +881,6 @@ fn run_some(given: ptr) -> u32 {
       continue
     }
     let memory = Hosting.cells(spot)
-    let at = cells[k] else 0
     let bytes = memory[at..sat(at + u64(cell_bytes))] else {
       atomic_exchange(u32, address(all.is_short), 1)
       break

@@ -43,6 +43,9 @@ export struct Ended {
   is_cut: bool
   records: ptr
   recorded: u64
+  /// Where the code counts its turns, 8 bytes that lie as long as the [Spot] does, or null. A call that goes on
+  /// counting goes on: the time that a call may take is then that of a turn.
+  turn: ptr
 }
 
 /// What the program around the compiler does for it.

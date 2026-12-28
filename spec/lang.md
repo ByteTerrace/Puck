@@ -1753,6 +1753,8 @@ made, the block fails (`X004`), except where all that there are were tried.
 Steps of the interpreter say what is quick, so coverage does not
 hang on the speed of the machine. Where these run out, the machine code goes on alone, and for a
 block without any `check` says after how many inputs it stopped.
+An input, or an `example`, that takes the machine code more than 10 seconds is taken not to end, and the block fails.
+WebAssembly has that time for all inputs of a block together.
 Machine trials run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
