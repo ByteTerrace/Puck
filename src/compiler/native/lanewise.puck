@@ -60,6 +60,7 @@ struct Plan {
   counter: u32          // The parameter or carried value that counts the turns,
   place: u32            // its place among what is carried, or [nowhere] for the index of the loop,
   until: u32            // and what it goes up to, or [nowhere] for a loop that turns as often as its bound says.
+  wraps: bool           // Whether it may go on from the end of its type to 0.
   before: u32           // The step before which goes what every block shares.
   width: u32 in 0..=8   // The bytes of a lane, 0 until a load or store says it.
   lanes: u32 in 1..=64 = 1
@@ -156,6 +157,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.made = c.room.zeros(c.values.count)
   p.splat = c.room.zeros(c.values.count)
   p.width = 0
+  p.wraps = false
   p.accesses.clear()
   p.sums.clear()
   p.apart.clear()
@@ -191,6 +193,7 @@ positional fn counts(c: &Edited.Code, p: &Plan) -> bool {
   if adds == nowhere or c.step(adds).op != .add { return false }
   if (number_of(&c, c.read_at(adds, 1)) else 0) != 1 { return false }
   p.counter = c.read_at(adds, 0)
+  p.wraps = c.step(adds).mode == .wrap
   let type = c.type(p.counter)
   if type.lanes != 1 or type.kind.sort() != .unsigned or (type.kind.bytes() != 4 and type.kind.bytes() != 8) {
     return false
@@ -291,6 +294,8 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   if op == .add and role_of(&p, a) == .counted {
     let more = number_of(&c, b) else { return false }
     if more > most_step { return false }
+    // Addresses count in 64 bits, where a number that was cut in fewer would go on.
+    if step.mode != .proved and (step.mode != .wrap or c.type(r).kind.bytes() < 8) { return false }
     return gives_role(&p, r, .counted, 0, sat((p.plus[a] else 0) + i64(more)))
   }
   if op == .index {
@@ -577,6 +582,8 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     let span = two(&c, &p, .subtract, until, start, long, nowhere)
     let one = word(&c, &p, 1)
     turns = put(&c, &p, Pir.Step(op = .select), [is_ahead, span, one], long, nowhere)
+    // From a number that is not below the last one a counter gets there by way of 0, which no block does.
+    if p.wraps { may = is_ahead }
   }
   let lanes = word(&c, &p, u64(p.lanes))
   var full = turns
@@ -950,5 +957,39 @@ property(
   let bytes: i64 = i64(turns) << (nth / 2)
   let b: u32 = wrap(u32(trial_row + past + (if is_front then -bytes else bytes)))
   let came = tried(how, nth, .less, masks, b, ahead, 0, turns)
+  came == .same or came == .refused
+}
+
+// A counter that begins below 0 goes on there by way of the end of its type, or ends at once.
+property(
+  how: u32 in 0..20,
+  nth: u32 in 0..8,
+  is_less: bool,
+  masks: bool,
+  before: u32 in 1..=60,
+  behind: u32 in 1..=60,
+) {
+  let goes: Goes = if is_less then .less_and_wraps else .unequal_and_wraps
+  let came = tried(how, nth, goes, masks, 1200, 0, wrap(0 - u64(before)), before + behind)
+  came == .same or came == .refused
+}
+
+// So does the number of an element that has fewer bits than an address.
+const behind_the_end: [u8] = """
+    %far = const u32 64
+    %j = add.wrap %i, %far
+    %p = index %a, %j, 4
+    %v = load u32, %p + 0
+    %s.2 = add.wrap %s, %v
+
+"""
+
+property(masks: bool, before: u32 in 1..=64) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = loop_of(&room, "u32", "u32", .less, 1, behind_the_end)
+  let came = tries(source, masks, 1200, wrap(0 - before), greatest(u32))
   came == .same or came == .refused
 }
