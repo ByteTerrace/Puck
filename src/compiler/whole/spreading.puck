@@ -1,5 +1,5 @@
-/// Reads the bodies that need nothing of each other, on as many cores as a crew lends: each core has a writer of its own,
-/// with a copy of the rows that a body appends to, and nobody writes the module meanwhile. What each body made is
+/// Reads the bodies that need nothing of each other, on as many cores as a crew lends: each core has a writer of its
+/// own, with a copy of the rows that a body appends to, and nobody writes the module meanwhile. What each body made is
 /// joined in the order of the source ([Made]).
 ///
 /// A core copies the declarations once, and then each body costs what it writes. What a core worked with is given back
@@ -110,8 +110,14 @@ fn read_some(given: ptr) -> u32 {
 /// Whether the core [hand], which writes with [c], had no memory for something that it asked for. What it holds since
 /// is not to be trusted.
 export positional fn has_run_short(hand: &Hand, c: &Writing.Writer) -> bool {
-  return hand.kept.lacks or hand.work.lacks or c.s.kept.short or c.s.code.short or c.s.work.short or c.work.short
-      or c.s.desk.room.short or c.s.book.supply.short
+  return hand.kept.lacks
+      or hand.work.lacks
+      or c.s.kept.short
+      or c.s.code.short
+      or c.s.work.short
+      or c.work.short
+      or c.s.desk.room.short
+      or c.s.book.supply.short
 }
 
 /// Gives [c] what the writer [main] of the module has, with lists of its own where a body appends and no code.

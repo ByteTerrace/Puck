@@ -1,5 +1,6 @@
-/// Runs code of the modules while one of them is read: the code that makes a constant, with all that it calls. Each gets the steps of a processor with all that it calls ([Versions]), and the interpreter takes them. What has
-/// code once keeps it for the next run.
+/// Runs code of the modules while one of them is read: the code that makes a constant, with all that it calls. Each
+/// gets the steps of a processor with all that it calls ([Versions]), and the interpreter takes them. What has code
+/// once keeps it for the next run.
 ///
 ///     let row = machine.code(&body, type) else { return none }
 ///     if not machine.readies() { return none }

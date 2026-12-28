@@ -111,7 +111,9 @@ fn command(start: ptr) -> u32 {
     // Nothing is written where all was there already.
     let fresh = BuildCaches.write(&h.cache, &m.room)
     // The program is made all the same.
-    if fresh != "" and not m.write(kept, fresh, false) { Shell.say("what was kept for the next build is not written\n") }
+    if fresh != "" and not m.write(kept, fresh, false) {
+      Shell.say("what was kept for the next build is not written\n")
+    }
   }
   // A program that the cache gave back has no map but the one that lies there.
   if word == "link" and h.pressed { map(&m, &h, out) }

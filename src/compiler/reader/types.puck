@@ -653,7 +653,9 @@ positional fn know(t: &Table, row: &Row) {
       }
       // Whoever says nothing of one means `none`.
       // By a size that is not known lie the bytes of what may be none of an open type.
-      startable | .begins | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
+      startable
+          | .begins
+          | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
           | when(of.has(.open), .packs)
     }
     record { t.know_record(&row) }
