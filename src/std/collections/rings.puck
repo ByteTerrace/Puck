@@ -98,18 +98,22 @@ example {
   around(at = 0, capacity = 1, width = 1) == 0 and around(at = 1, capacity = 1, width = 1) == 0
 }
 
-// The rest of a transfer starts at slot zero. A [count] of slots has 32 bits, as [Ring.count] has. To the ranges of the
-// compiler the length of `rest`, a difference, can be below zero, so beside an unbounded `u64` it takes 128 bits.
-fn first_part(memory: &[T], from: u64, count: u32) -> &[T] where T in any where from <= 2 * length(memory)
+// The part of a transfer that lies before the end of storage. The rest starts at slot zero. A [start] at the end gives
+// an empty part, so a position that has reached the end is wrapped by [around] first.
+//
+// A [count] of slots has 32 bits, as [Ring.count] has. To the ranges of the compiler the length of `rest`, a difference,
+// can be below zero, so beside an unbounded `u64` it takes 128 bits.
+fn first_part(memory: &[T], start: u64, count: u32) -> &[T] where T in any where start <= length(memory)
     and length(result) <= count {
-  let rest = &memory[around(at = from, capacity = length(memory), width = 0)..]
+  let rest = &memory[start..]
   return &rest[0..min(count, length(rest))]
 }
 
 // Split [count] slots at the physical boundary. The starting position [from] may itself have wrapped.
 fn places(memory: &[T], from: u64, count: u32) -> Parts(T) where T in any where from <= 2 * length(memory)
     and count <= length(memory) {
-  let first = first_part(memory = memory, from = from, count = count)
+  let start = around(at = from, capacity = length(memory), width = 0)
+  let first = first_part(memory = memory, start = start, count = count)
   return Parts(first = first, second = &memory[0..count - length(first)])
 }
 
@@ -278,7 +282,8 @@ export fn push_all(to: &Ring(T), items: [T]) -> bool where T in any {
   let own = to
   let held = u64(own.count) + length(items)
   if held > length(own.memory) { return false }
-  let first = first_part(memory = own.memory, from = u64(own.head) + own.count, count = length(items))
+  let start = around(at = u64(own.head) + own.count, capacity = length(own.memory), width = 0)
+  let first = first_part(memory = own.memory, start = start, count = length(items))
   to = Ring(memory = own.memory, head = own.head, count = held)
   Views.copy_items(to = first, from = items[0..length(first)])
   Views.copy_items(to = own.memory, from = items[length(first)..])
@@ -318,9 +323,10 @@ export fn pop_into(from: &Ring(T), to: &[T]) -> u32 where T in any where result 
   let memory = own.memory
   let n = min(own.count, length(to))
   if n == 0 { return 0 }
-  let first = first_part(memory = memory, from = own.head, count = n)
+  let start = around(at = own.head, capacity = length(memory), width = 1)
+  let first = first_part(memory = memory, start = start, count = n)
   let ahead = length(first)
-  let head = next_head(head = own.head, count = n, capacity = length(memory))
+  let head = around(at = start + n, capacity = length(memory), width = 1)
   from = Ring(memory = memory, head = head, count = own.count - n)
   Views.copy_items(to = to, from = first)
   Views.copy_items(to = &to[ahead..], from = memory[0..n - ahead])
