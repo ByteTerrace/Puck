@@ -64,3 +64,9 @@ fn written_out(p: u32, q: u32) -> u64 {
   let v: u32 = p << 3  // says T050 suggestion
   return u64(q) * (p << 3) + v
 }
+
+fn set_without_a_type(p: u32, q: u32) -> u64 {
+  var k = p
+  k = p << 3  // says T050 suggestion
+  return u64(q) * k
+}
