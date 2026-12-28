@@ -410,8 +410,6 @@ positional fn place_of(m: &Shell.Shell, one: Retracing.Site) -> [u8] {
   return m.room.joined([Paths.name_of(one.path), ":", m.room.decimal(one.line)])
 }
 
-positional fn is_seed(text: [u8]) -> bool { return CommandLine.is_seed(text) }
-
 positional fn find(m: &Shell.Shell, h: &Retracing.History, field: [u8], to: &Located.Found) -> bool {
   return Located.find(&m.room, &h.map, field, &to) or refuse(&m, [to.wrong])
 }
@@ -1148,10 +1146,6 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
         return CommandLine.invalid
       }
     } else if word == CommandLine.opt_seed.name {
-      if not is_seed(next) {
-        let _ = refuse(&m, ["--seed requires 1 to 32 hexadecimal digits (0-9, a-f)"])
-        return CommandLine.invalid
-      }
       o.seed = next
     } else if word == CommandLine.opt_compare_seed.name
         or word == CommandLine.opt_compare_path.name

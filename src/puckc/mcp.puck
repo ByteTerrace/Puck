@@ -565,7 +565,8 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
     }
     let seed = text_given(&r, m, "seed")
     if seed != "" and not CommandLine.is_seed(seed) {
-      return "a seed has 1 to 32 hexadecimal digits for `seed`"
+      let bad = CommandLines.Problem(fault = .not_hex, word = "seed", low = 1, high = CommandLine.most_seed_digits)
+      return format_problem(&r, bad)
     }
   }
   if tool == .rename or tool == .ask or tool == .check or tool == .edit or tool == .puckc {

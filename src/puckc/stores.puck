@@ -1025,11 +1025,6 @@ export positional fn read_options(
     if word == CommandLine.opt_out.name and next != "" {
       to.out = next
     } else if word == CommandLine.opt_seed.name and next != "" {
-      // Before `--fresh` takes the saves away.
-      if not read_seed(next, &stack([u8; 16])) {
-        let _ = Checkouts.refuse(first = "a seed needs 1 to 32 hexadecimal digits, got `", second = next, third = "`")
-        return false
-      }
       to.seed = next
     } else if word == CommandLine.opt_replay.name and next != "" {
       to.replay = next
