@@ -1,0 +1,45 @@
+/// A divisor that is brought to steps 2 to the power of 128 times as fine or finer has zeros in its two low words. The
+/// short way of a long division claimed that its low half is not 0, and the compiler stopped once a pass saw the zeros.
+/// Such a divisor divides by its high half.
+// puckc check --passes
+module ADivisorOfManyWords
+
+// The divisor is `a` in steps 2 to the power of 170 times as fine.
+fn part(a: fixed64, u: unit64) -> fixed64 { return (a * u * u * u) / a else 7 }
+fn over(c: fixed64, a: fixed64, u: unit64) -> fixed64 { return (c * u * u * u) / a else 7 }
+
+// Nine of `b` make the steps of the divisor 2 to the power of 128 times as fine, and no more.
+fn ninth(c: fixed64 in -4..=4, a: fixed64 in -4..=4, b: fixed64 in -2..=2) -> fixed64 {
+  return (c * b * b * b * b * b * b * b * b * b) / a else 7
+}
+
+// A divisor that is a constant of such a length, of which the floor asks what is left too.
+fn floored(u: unit64) -> i64 { return floor(u * u * u * 0.3) }
+
+example { part(a = 2, u = 1) == 1 }
+example { part(a = 2, u = 0.5) == 0.125 }
+example { part(a = -3, u = -1) == -1 }
+example { part(a = 5, u = 1.5) == 3.375 }
+example { part(a = 0, u = 1) == 7 }
+
+// A third is 21845.33 steps, two thirds are 43690.67, and a half step goes to the even one.
+example { over(c = 1, a = 3, u = 1) == 0.3333282470703125 }
+example { over(c = 2, a = 3, u = 1) == 0.6666717529296875 }
+example { over(c = 1, a = -3, u = 1) == -0.3333282470703125 }
+example { over(c = 1, a = 3, u = -1) == -0.3333282470703125 }
+example { over(c = 0.0000457763671875, a = 2, u = 1) == 0.000030517578125 }
+example { over(c = 0.0000762939453125, a = 2, u = 1) == 0.000030517578125 }
+example { over(c = -0.0000457763671875, a = 2, u = 1) == -0.000030517578125 }
+
+example { ninth(c = 3, a = 2, b = 1) == 1.5 }
+example { ninth(c = 1, a = 1, b = 1.5) == 38.443359375 }
+example { ninth(c = 1, a = 3, b = -1) == -0.3333282470703125 }
+// A 1536th is 42.67 steps.
+example { ninth(c = 1, a = 3, b = 0.5) == 0.0006561279296875 }
+example { ninth(c = 1, a = 0, b = 1) == 7 }
+
+example { floored(u = 1.5) == 1 }
+example { floored(u = 1) == 0 }
+example { floored(u = 0) == 0 }
+example { floored(u = -1) == -1 }
+example { floored(u = -1.5) == -2 }
