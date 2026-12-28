@@ -918,7 +918,7 @@ positional fn begins_again(w: &Weaving.Loom, at: u32, begins: [u32]) depth Weavi
     // What comes behind only says where the way goes, so the question leads there at once.
     let there = stack(Lists.List(u32))
     w.l.c.room.push_all(&there, others.used())
-    Weaving.binds(&w, one, there.used())
+    Weaving.binds_early(&w, one, there.used())
     others.clear()
     var next = Weaving.behind(&w, one)
     while w.l.body.step(next).op != .leave and w.l.body.step(next).op != .answer bound 8 { next = sat(next + 1) }
