@@ -66,10 +66,14 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    tick 1.44, 1.44, 1.36, user cycles 1.26, 1.26, 1.18, instructions 1.32, 1.32, 1.24. The lanes, 76 to 77: wilds 0.62 of the
    time, ambertide 0.65. All end states agree. `worlds/cores-ccbc769728.json`, on all cores: wilds 3.17 times the old one,
    ambertide 1.96; pinned 2.25 and 1.49.
+   Landing 80 (dc8197ce), 2026-12-27: `worlds/rows-40b953c9f3.json` has old, 77 and 80 in turn. Geometric means to the old one
+   for 77 and 80: an instant 1.23 and 1.17, own tick 1.37 and 1.29, user cycles 1.18 and 1.12, instructions 1.24 and 1.21.
+   moonbreaker takes 0.75 of the time at 77, undermoon 0.81, court 0.88, pinball 0.89. No world is slower beyond its spread.
    Puck beside C# (JIT), 2026-12-27, programs of cecb1a389e: the table is in tests/rivals/README.md on `rivals-deck`, the six
    outputs, the two of `--quick` and the clock of each run are in `rivals/`, by `rivals/rivals.py`. No C++ and no Native AOT:
    the Deck has neither clang nor gcc. The worktree is .worktrees/rivals-deck. `puck-*` was linked without the passes, and
-   `puck75-*` is the same sources by the seed of landing 75 (bfaa3ada), with them, by `rivals/rivals75.py`.
+   `puck75-*` and `puck80-*` are the same sources by the seeds of landings 75 (bfaa3ada) and 80 (dc8197ce), with them, by
+   `rivals/rivals_puck.py`. At 80 list_pop of 16KiB and 1MiB is slower than at 75, 1.46 and 1.75 times.
 4. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
 5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
 6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
