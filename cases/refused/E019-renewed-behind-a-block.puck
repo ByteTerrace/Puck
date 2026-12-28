@@ -108,3 +108,17 @@ fn found_by_the_first(a: &Arenas.Arena, d: &Desk) -> u32 {
   between_two(d = &d, a = &a, do = () { got = d.taken[0] else 0 })  // says E019
   return got
 }
+
+// It lay there before the call and was over by then. The function sets the member only behind the first run.
+fn first_and_then(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  do()
+  put(d = &d, a = &a)
+  do()
+}
+fn over_before_the_call(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var got: u32 = 0
+  put(d = &d, a = &a)
+  a.reset(0)
+  first_and_then(d = &d, a = &a, do = () { got = d.taken[0] else 0 })  // says E019
+  return got
+}
