@@ -546,16 +546,16 @@ positional fn work(
   }
   b.has_cost = true
   if not b.cost.open(linked = &b.linked, m = &m, core = Cores.low, by = &by) { return .no_memory }
-  var x = Weight()
-  var y = Weight()
+  let x = stack(Weight())
+  let y = stack(Weight())
   let first = b.weight_of(one, 0, &x)
   if first != .priced { return first }
   let second = b.weight_of(other, 0, &y)
   if second != .priced { return second }
   // Where neither has a limit, the same number of turns for both tells them apart.
   if x.usual == greatest(u64) and y.usual == greatest(u64) {
-    var near = Weight()
-    var far = Weight()
+    let near = stack(Weight())
+    let far = stack(Weight())
     let again = b.weight_of(one, Costs.few, &near)
     if again != .priced { return again }
     let last = b.weight_of(other, Costs.few, &far)

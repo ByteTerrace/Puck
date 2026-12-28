@@ -422,7 +422,7 @@ fn work_on(given: ptr) -> u32 {
   var is_whole = is_open
   while is_whole bound most_claims {
     let one = &claims[atomic_add(u32, address(s.next), 1)] else { break }
-    is_whole = settle(&own, &m, rows, &one) and price(&own, by, &m, &one)
+    is_whole = settle(&own, &m, rows, &one) and price(&own, &by, &m, &one)
   }
   if not is_whole { atomic_exchange(u32, address(s.is_short), 1) }
   return 0
@@ -539,10 +539,12 @@ positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim) -> Cam
 }
 
 // What the register [lane] of [leaf] gets from the frame of [r].
-positional fn register(r: &Interpreter.Run, leaf: Domains.Leaf, lane: u32) -> u128? {
-  if leaf.points { return u128(sat(r.base + leaf.at)) }
+positional fn register(r: &Interpreter.Run, leaf: Domains.Leaf, lane: u32 in 0..256) -> u128? {
+  if leaf.points { return u128(r.base) + leaf.at }
   let bytes = leaf.type.kind.bytes()
-  return Views.read_number(r.memory, sat(leaf.at + (lane * bytes)), bytes, 0u128)
+  // A frame is a view of bytes, so where it is read can be past a `u32`, and then nothing is there.
+  let at = u64(leaf.at) + lane * bytes
+  return Views.read_number(r.memory[at..] else [], 0, bytes, 0u128)
 }
 
 // ---- What a line costs
@@ -733,7 +735,8 @@ positional fn tell_price(
 // Both prices of the version [c] of a line.
 positional fn dearer(room: &Supplies.Supply, p: &Sourcing.Program, c: &Claim) -> [u8] {
   let text = stack(Lists.List(u8))
-  add_version(&room, &p, &c, &text)
+  // It puts nothing where the function has no versions, which the words below go by.
+  let _ = add_version(&room, &p, &c, &text)
   return room.joined([
     if text.count == 0 then "The left side usually takes "
         else room.joined(["For ", text.used(), " the left side usually takes "]),
