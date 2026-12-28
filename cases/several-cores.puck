@@ -20,6 +20,7 @@ export state {
   smooth: [u32; n]
   copies: [u32; n]
   marks: [u32; reached]
+  downs: [u32; reached]
   counts: [u32; 16]
   held: Found = Found()
   found: Found = Found()
@@ -151,6 +152,17 @@ fn fills(own: &State) {
 // another number in each turn, so the turns are not free of each other, and each place ends with what its own turn put.
 fn overlaps(own: &State) { for i in 0..n { for k in 0..width { own.marks[i + k] = i } } }
 
+// The same where the loop of the turn counts down, which stands as a sum that wraps.
+fn overlaps_down(own: &State) {
+  for i in 0..n {
+    var j: u32 = 8
+    while j > 0 bound 256 {
+      j -= 1
+      own.downs[i + 2 + j] = i
+    }
+  }
+}
+
 // The turns behind the one that leaves would have been added up, and would have written.
 fn keeps(own: &State, wanted: u32) {
   for i in 0..n {
@@ -181,6 +193,8 @@ tick {
   state.keeps(wanted = wanted)
   state.overlaps()
   for i in 0..n { if marks[i] != i { wrap(wrong += 1) } }
+  state.overlaps_down()
+  for i in 2..n { if downs[i] != i - 2 { wrap(wrong += 1) } }
 }
 
 example {
