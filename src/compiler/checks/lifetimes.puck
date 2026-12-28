@@ -5950,6 +5950,8 @@ positional fn blocks(
   // Where one of its blocks ran for sure, what lies there is what the last run left.
   let is_run = Summaries.runs_always(rows) and has_every_block(&l, &types, &m, step, f)
   behind_all.is_reached = not is_run
+  let ahead = stack(State)
+  ahead = l.now
   var before = empty
   for k in 0..count {
     if Summaries.verb(Summaries.said(rows[k]).what) != u32(Summaries.Verb.after) { continue }
@@ -6142,10 +6144,19 @@ positional fn blocks(
   gives_behind(&l, &types, &m, at, step, f, rows, held, ways)
   for n in 0..size(&l, late) { revive(&l, member(&l, late, n)) }
   if is_run {
-    // What it put there in one way alone can have come behind the last run, which left something else there.
+    // What it put there in one way alone can have come behind the last run, which left something else there. On such a way
+    // nothing of that is over which a run gave back.
+    let ran = stack(State)
+    ran = l.now
+    l.now.dead = ahead.dead
+    l.now.asked = ahead.asked
+    l.now.spent = ahead.spent
+    l.now.shown = ahead.shown
     for nth in 0..has_put.count / 2 {
       put_at(&l, &types, has_put.get(nth * 2) else 0, has_put.get(nth * 2 + 1) else 0, false)
     }
+    let _ = join(&l, &types, &facts, &ran, &l.now)
+    l.now = ran
   }
   put_behind(&l, &types, &behind, &gone_there)
   // What the blocks give lies where the function puts it.
