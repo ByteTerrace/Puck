@@ -286,7 +286,7 @@ fn nested_break(v: [u8; 8], from: u32) -> u64 {
     // says R011
     sum = wrap(sum + v[at])
     var k: u32 = 5
-    while k > 0 bound 3 else { break } {
+    while k > 2 bound 3 else { break } {
       k -= 1
       at = if k == 2 then from else k
     }
@@ -312,7 +312,7 @@ fn nested_limit(v: [u8; 8], from: u32 in 0..=3) -> u64 {
     // says R011
     sum = wrap(sum + v[at])
     var k: u32 = 0
-    while k < 90 bound 40 else { at = 1 break } { k += 1 at = k / 5 }
+    while k < 40 bound 40 else { at = 1 break } { k += 1 at = k / 5 }
   }
   return sum
 }
