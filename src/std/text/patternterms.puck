@@ -10,10 +10,10 @@
 /// and two complements cancel. Each term is stored once, so two terms in one form are one number.
 ///
 /// The derivative of a language by a letter is what may still follow once that letter has been read (Brzozowski, 1964).
-/// The derivative of a term is worked out from those of its parts, also for complement and intersection (Owens, Reppy and
-/// Turon, 2009). A state of the machine is a term, and reading a letter goes to its derivative. A word is in the
-/// language if the state behind it holds the empty word. Since the form of the terms takes the order and the doubles out
-/// of unions, only finitely many of them can be reached.
+/// The derivative of a term is worked out from those of its parts, also for complement and intersection (Owens, Reppy
+/// and Turon, 2009). A state of the machine is a term, and reading a letter goes to its derivative. A word is in the
+/// language if the state behind it holds the empty word. Since the form of the terms takes the order and the doubles
+/// out of unions, only finitely many of them can be reached.
 module PatternTerms
 import Memory
 
@@ -84,8 +84,13 @@ export struct Store {
 
 /// Takes room for [terms] terms and [states] states over [letters] letters from [from], and makes the first terms.
 /// Returns `false` if the source has none.
-export positional fn open(s: &Store, letters: u32 in 1..=256, terms: u32 in 16.., states: u32 in 2..=most_states,
-    from: &Memory.Source) -> bool {
+export positional fn open(
+  s: &Store,
+  letters: u32 in 1..=256,
+  terms: u32 in 16..,
+  states: u32 in 2..=most_states,
+  from: &Memory.Source,
+) -> bool {
   var slots: u32 = 16
   while slots < sat(terms * 2) bound 28 { slots = sat(slots * 2) }
   // Unions and intersections have four parts for each term between them; one that does not fit sets [Store.full].
@@ -198,12 +203,9 @@ positional fn intern(s: &Store, kind: Kind, a: u32, b: u32, c: u32, count: u32) 
     if entry == 0 { break }
     let t = entry - 1
     let have = term(&s, t)
-    let is_same = have.kind == kind and (if is_list
-        then have.b == count and all(for i in 0..count {
-          (s.parts[sat(have.a + i)] else 0) == (s.parts[sat(at + i)] else 1)
-        })
-        else if kind == .letters then all(for w in 0..words { word(&s, t, w) == s.mask[w] })
-        else have.a == a and have.b == b and have.c == c)
+    let is_same = have.kind == kind and (if is_list then have.b == count and all(for i in 0..count {
+                  (s.parts[sat(have.a + i)] else 0) == (s.parts[sat(at + i)] else 1)
+                }) else if kind == .letters then all(for w in 0..words { word(&s, t, w) == s.mask[w] }) else have.a == a and have.b == b and have.c == c)
     if is_same { return t }
     slot = sat(slot + 1) % slots
   }
@@ -224,8 +226,7 @@ positional fn intern(s: &Store, kind: Kind, a: u32, b: u32, c: u32, count: u32) 
   } else if is_list {
     first = at
     second = count
-    nullable = if kind == .either
-        then any(for i in 0..count { is_nullable(&s, s.parts[sat(at + i)] else 0) })
+    nullable = if kind == .either then any(for i in 0..count { is_nullable(&s, s.parts[sat(at + i)] else 0) })
         else all(for i in 0..count { is_nullable(&s, s.parts[sat(at + i)] else 0) })
     s.part_count = sat(at + count)
   }
@@ -552,8 +553,8 @@ positional fn narrows(s: &Store, t: u32, other: u32) -> bool {
   if has_part(&s, one, other) { return true }
   let two = term(&s, other)
   return two.kind == .both and two.b < one.b and all(for k in 0..two.b {
-    has_part(&s, one, s.parts[sat(two.a + k)] else nothing)
-  })
+        has_part(&s, one, s.parts[sat(two.a + k)] else nothing)
+      })
 }
 
 // Whether [t] is a part of the union or intersection [of].
@@ -657,9 +658,9 @@ export positional fn either(s: &Store, count: u32) -> u32 {
   found = merge_counts(&s, found)
   // The empty word adds nothing beside a part that holds it.
   if is_gathered(&s, found, empty_word) and any(for i in 0..found {
-    let t = s.gathered[i] else nothing
-    t != empty_word and is_nullable(&s, t)
-  }) {
+        let t = s.gathered[i] else nothing
+        t != empty_word and is_nullable(&s, t)
+      }) {
     for i in 0..found {
       if (s.gathered[i] else nothing) == empty_word {
         found = drop_part(&s, found, i)
@@ -736,9 +737,9 @@ export positional fn both(s: &Store, count: u32) -> u32 {
   while i < found and found > 1 bound greatest(u32) {
     let star = s.gathered[i] else nothing
     if is_letter_star(&s, star) and any(for k in 0..found {
-      let other = s.gathered[k] else nothing
-      other != star and letters_within(&s, other, star)
-    }) {
+          let other = s.gathered[k] else nothing
+          other != star and letters_within(&s, other, star)
+        }) {
       found = drop_part(&s, found, i)
     } else {
       i = sat(i + 1)
@@ -948,8 +949,9 @@ export positional fn state_of(s: &Store, t: u32) -> u32? {
     s.full = .states
     return none
   }
-  s.terms[t] = Term(kind = one.kind, a = one.a, b = one.b, c = one.c, nullable = one.nullable, state = number)
-  else { return none }
+  s.terms[t] = Term(kind = one.kind, a = one.a, b = one.b, c = one.c, nullable = one.nullable, state = number) else {
+    return none
+  }
   s.states = sat(number + 1)
   return number
 }
