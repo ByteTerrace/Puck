@@ -470,15 +470,27 @@ fn shift_count(of: &Shape) -> u32 { return sat(of.directions * of.shifts_each) }
 fn add_shifted_down(cells: &[u64], shift: Shift, within: [u64]) -> u64 {
   let by = u64(shift.distance & (word - 1))
   let rest = word - 1 - by
+  // At least one for an offset below zero.
   let lost = u64(max(-(shift.distance >> word_log2), 0))
+  if lost == 0 { return 0 }
+  // A destination word takes its low bits from the word `lost` words up and the carried bits from the one below that.
+  // Both views start at the destination, so one index serves all.
+  let from = cells[lost..] else { return 0 }
+  let below = cells[lost - 1..] else { return 0 }
+  let landings = shift.landings
+  let paired = min(min(length(cells), length(from)), min(length(below), min(length(landings), length(within))))
   var added: u64 = 0
-  for k in 0..length(cells) {
-    let i = length(cells) - 1 - k
-    let here = cells[wrap(i + lost)] else 0
-    let before = if lost > 0 then (cells[wrap(i + lost - 1)] else 0) else 0
-    let landings = shift.landings[i] else 0
-    let allowed = within[i] else 0
-    let more = ((here << by) | (before >> 1 >> rest)) & landings & allowed & ~cells[i]
+  // One more destination word lies past the sources and gets only the carried bits. It is the highest, so it goes
+  // first.
+  let top = length(from)
+  if top < length(cells) and top < length(below) and top < length(landings) and top < length(within) {
+    let more = (below[top] >> 1 >> rest) & landings[top] & within[top] & ~cells[top]
+    cells[top] = cells[top] | more
+    added = more
+  }
+  for k in 0..paired {
+    let i = paired - 1 - k
+    let more = ((from[i] << by) | (below[i] >> 1 >> rest)) & landings[i] & within[i] & ~cells[i]
     cells[i] = cells[i] | more
     added = added | more
   }
