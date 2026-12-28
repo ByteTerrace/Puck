@@ -1159,9 +1159,9 @@ example {
 
 // ---- Boards whose sides are known while compiling
 
-/// The most rows, and the most columns, of a [Grid]. A board of 128 by 128 cells takes 2 KiB, [trace_grid] keeps twice
-/// that on the stack, and each pass of [flood_grid] goes over all of it. For a larger board lay out a [Shape], whose
-/// memory the caller provides and whose [flood_far] looks only at what changes.
+/// The most rows, and the most columns, of a [Grid]. A board of 128 by 128 cells takes 2 KiB, [trace_grid] and
+/// [flood_grid] keep three times that on the stack, and each pass of [flood_grid] goes over all of the board. For a
+/// larger board lay out a [Shape], whose memory the caller provides and whose [flood_far] looks only at what changes.
 export const most_side: u32 = 128
 
 /// A set of the cells of a board of `R` rows and `C` columns, which starts empty. Cell `row * C + column` is bit
@@ -1281,6 +1281,12 @@ fn arrivals_of(of: Grid(R, C), right_by: i32 in -1..=1) -> u128 where R in 1..=m
   let barred: u128 = if right_by > 0 then row_starts
       else (if right_by < 0 then wrap(row_starts << (C - 1)) else 0)
   return (greatest(u128) >> spare) & ~barred
+}
+
+// Every word of [arrivals] for a set of the board, so that the loops over the words that follow need not work one out
+// again, which takes a remainder for each word.
+fn arrivals_words(to: &[u64], rows: u64 in 1..=most_side, columns: u64 in 1..=most_side, right_by: i32 in -1..=1) {
+  for i in 0..length(to) { to[i] = arrivals(rows = rows, columns = columns, right_by = right_by, at = i) }
 }
 
 /// Replaces the set with the cells of the board that are not in it.
@@ -1460,12 +1466,10 @@ export fn shift_grid(of: Grid(R, C), to: &Grid(R, C), direction: u32) where R in
     add_number(to = to.words, cells = one_step(cells = cells, of = of, direction = direction))
     return
   }
-  let right_by = column_steps[direction]
-  let distance = step_distance(direction = direction, columns = C)
-  for i in 0..length(to.words) {
-    let found = moved_word(cells = of.words, at = i, distance = distance)
-    to.words[i] = to.words[i] | (found & arrivals(rows = R, columns = C, right_by = right_by, at = i))
-  }
+  let arriving = stack([u64; BitWords.words_for(count = R * C)])
+  arrivals_words(to = arriving, rows = R, columns = C, right_by = column_steps[direction])
+  let shift = Shift(distance = step_distance(direction = direction, columns = C), landings = &arriving)
+  let _ = add_shifted(to = to.words, cells = of.words, shift = shift, within = arriving)
 }
 
 // The sizes lie in one word, two words and more, with rows that do and do not divide 64 and one longer than a word.
@@ -1720,19 +1724,18 @@ export fn trace_grid(
   }
   let reached = stack([u64; BitWords.words_for(count = R * C)])
   let open = stack([u64; BitWords.words_for(count = R * C)])
+  let arriving = stack([u64; BitWords.words_for(count = R * C)])
+  arrivals_words(to = arriving, rows = R, columns = C, right_by = right_by)
   for i in 0..length(reached) { reached[i] = word_at(cells = of.words, at = i) }
-  for i in 0..length(open) {
-    open[i] = ~word_at(cells = taken.words, at = i) & arrivals(rows = R, columns = C, right_by = right_by, at = i)
-  }
+  for i in 0..min(length(open), length(arriving)) { open[i] = ~word_at(cells = taken.words, at = i) & arriving[i] }
   for stage in 0..most_stages {
     let steps = 1u64 << stage
     if run <= steps { break }
     widen(reached = reached, open = open, jump = distance * i32(steps))
   }
-  for i in 0..length(to.words) {
-    let found = moved_word(cells = reached, at = i, distance = distance)
-    to.words[i] = to.words[i] | (found & arrivals(rows = R, columns = C, right_by = right_by, at = i))
-  }
+  // One last step takes each ray to its first blocker, or to the edge.
+  let shift = Shift(distance = distance, landings = &arriving)
+  let _ = add_shifted(to = to.words, cells = reached, shift = shift, within = arriving)
 }
 
 property(seed: u64, direction: u32 in 0..=most_directions) {
@@ -1979,21 +1982,20 @@ export fn flood_grid(
     add_number(to = cells.words, cells = reached)
     return
   }
+  // Where a step can end, for each way that it can go along a row, in the order of `right_by + 1`.
+  let arriving = stack([[u64; BitWords.words_for(count = R * C)]; 3])
+  for way in 0..length(arriving) { arrivals_words(to = arriving[way], rows = R, columns = C, right_by = i32(way) - 1) }
   // Each nonfinal pass adds at least one cell, so the cell limit plus a final check suffices.
   for _ in 0..=most_side * most_side {
     var added: u64 = 0
     for direction in 0..directions {
-      let right_by = column_steps[direction]
-      let distance = step_distance(direction = direction, columns = C)
-      let words = length(cells.words)
-      for k in 0..words {
-        // Visit words in the direction of travel, so that what a pass adds goes on in the same pass.
-        let i = if distance > 0 then k else words - 1 - k
-        let found = moved_word(cells = cells.words, at = i, distance = distance)
-        let here = arrivals(rows = R, columns = C, right_by = right_by, at = i)
-        let more = found & here & word_at(cells = through.words, at = i) & ~cells.words[i]
-        cells.words[i] = cells.words[i] | more
-        added = added | more
+      // A direction is a shift of a [Shape], and goes over the words as [flood] does.
+      let landings = &arriving[u32(column_steps[direction] + 1)]
+      let shift = Shift(distance = step_distance(direction = direction, columns = C), landings = landings)
+      if shift.distance < 0 {
+        added = added | add_shifted_down(cells = cells.words, shift = shift, within = through.words)
+      } else {
+        added = added | add_shifted(to = cells.words, cells = cells.words, shift = shift, within = through.words)
       }
     }
     if added == 0 { return }
