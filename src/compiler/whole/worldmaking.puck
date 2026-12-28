@@ -672,8 +672,8 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   w.rooted.clear()
   w.called.clear()
   for n in 0..length(instances) {
-    for name in roots_of(&w, &work, sat(u32(n))) {
-      w.room.push(&w.rooted, Rooted(unit = instances[n].module, name = name))
+    for root in roots_of(&w, &work, sat(u32(n))) {
+      w.room.push(&w.rooted, Rooted(unit = instances[n].module, name = root))
     }
   }
   let sheets = stack(Lists.List(Composing.Sheet))
@@ -702,7 +702,7 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
     if length(own) == 0 { continue }
     let module = instances[n].module
     let key = key_of(&w, module, own)
-    given[n] = said_of(&w, own) else { return false }
+    given[n] = numbers_said(&w, own) else { return false }
     var at = first_position(for it in keys.used() where it == key) else length(keys.used())
     if at == length(keys.used()) {
       w.room.push(&keys, key)
@@ -868,12 +868,12 @@ positional fn key_of(w: &Maker, k: u32, own: [Change]) -> [u8] {
   let t = &Sourcing.table(&w.program)[0] else { return "" }
   let unit = w.program.units.get(k) else { return "" }
   w.room.push_all(&key, t.run(unit.name))
-  w.room.push_all(&key, said_of(&w, own))
+  w.room.push_all(&key, numbers_said(&w, own))
   return key.used()
 }
 
 // The numbers [own] with their names, and nothing of the module that has them.
-positional fn said_of(w: &Maker, own: [Change]) -> [u8] {
+positional fn numbers_said(w: &Maker, own: [Change]) -> [u8] {
   let said = stack(Lists.List(u8))
   for one in own {
     w.room.push(&said, 0)
