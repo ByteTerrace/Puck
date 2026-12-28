@@ -5400,8 +5400,14 @@ positional fn is_around(l: &Lifetimes, a: u32, b: u32) -> bool {
   return one.base == other.base and Abodes.along(one.path, other.path) == .sure
 }
 
-// The memory that the views in the struct of [type] at [path] in the memory [base] show in [s]. With [is_unsure] not what
-// such a member showed at the call.
+// Whether the memory [k] is what one of the structs at the places [among] showed at the call.
+positional fn was_shown_by(l: &Lifetimes, among: u32, k: u32) -> bool {
+  let one = base_of(&l, k)
+  return one.kind == .found and any(for n in 0..size(&l, among) { is_around(&l, member(&l, among, n), one.root) })
+}
+
+// The memory that the views in the struct of [type] at [path] in the memory [base] show in [s], without what one of the
+// structs at [among] showed at the call.
 positional fn shown_in(
   l: &Lifetimes,
   types: &Types.Table,
@@ -5410,7 +5416,7 @@ positional fn shown_in(
   path: u128,
   type: u32,
   left: u32,
-  is_unsure: bool,
+  among: u32,
 ) -> u32 depth 5 bound greatest(u32) {
   if left == 0 or types.row(type).is.form != .record { return empty }
   var made = empty
@@ -5420,17 +5426,16 @@ positional fn shown_in(
     if Givers.is_source(&types, its) { continue }
     let way = Abodes.joined(path, Abodes.pushed(0, min(nth + 1, Abodes.last_member)))
     if types.row(its).is.form == .record {
-      made = both(&l, made, shown_in(&l, &types, &s, base, way, its, left - 1, is_unsure))
+      made = both(&l, made, shown_in(&l, &types, &s, base, way, its, left - 1, among))
       continue
     }
     if types.row(its).traits & .holds_view == .none { continue }
     let member_at = within(&l, base, way)
-    let was = found_at(&l, &types, member_at)
     let shown = lies_in(&l, &types, &s, member_at, true)
     for n in 0..size(&l, shown) {
       let k = member(&l, shown, n)
       let one = base_of(&l, k)
-      if k == outer or one.is_sum or (is_unsure and k == was) { continue }
+      if k == outer or one.is_sum or was_shown_by(&l, among, k) { continue }
       if one.kind == .room or one.kind == .found or one.kind == .place { made = SetPools.with(&l.sets, made, k) }
     }
   }
@@ -5438,22 +5443,23 @@ positional fn shown_in(
 }
 
 // What [shown_in] finds in [s] for the place [k], where that is a struct with a source of its own.
-positional fn views_at(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, is_unsure: bool) -> u32 {
+positional fn views_at(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, among: u32) -> u32 {
   if k == outer { return empty }
   let place = abode(&l, k)
   let type = Abodes.type_at(&types, base_of(&l, k).type, place.path)
   if type == 0 or not Givers.has_source(&types, type) or Givers.is_source(&types, type) { return empty }
-  return shown_in(&l, &types, &s, place.base, place.path, type, most_nested, is_unsure)
+  return shown_in(&l, &types, &s, place.base, place.path, type, most_nested, among)
 }
 
 // Ends what each view in the structs at the places [of] shows, by the step [by]. Whatever may have been ended has ended
 // for a read behind it, so of one of several structs, or of one in a row by a number that is not known, what the function
-// put into a view of each is over. What such a member showed at the call is left: the struct may be one of the others.
+// put into a view of each is over. What any of them showed at the call is left: the struct may be another one, and a
+// function that writes through the choice can have put into one what another of them showed.
 positional fn end_views(l: &Lifetimes, types: &Types.Table, of: u32, by: u32) {
-  let is_unsure = not is_single(of) or not is_one(&l, first_of(&l, of))
+  let among = if is_single(of) and is_one(&l, first_of(&l, of)) then empty else of
   for n in 0..size(&l, of) {
     let k = member(&l, of, n)
-    let shown = views_at(&l, &types, &l.now, k, is_unsure)
+    let shown = views_at(&l, &types, &l.now, k, among)
     finish(&l, shown, by)
     if k != outer and not any(for had in l.viewed.used() { had == k }) { l.room.push(&l.viewed, k) }
   }
@@ -5464,7 +5470,7 @@ positional fn end_views(l: &Lifetimes, types: &Types.Table, of: u32, by: u32) {
 // was ended where it returns.
 positional fn say_viewed(l: &Lifetimes, types: &Types.Table) {
   for k in l.viewed.used() {
-    let shown = views_at(&l, &types, &l.leaving, k, false)
+    let shown = views_at(&l, &types, &l.leaving, k, empty)
     if SetPools.common(&l.sets, bases_of(&l, shown), l.leaving.dead) == empty { continue }
     if let place = entry_of(&l, k) { say(&l, .ends, place, Summaries.Entry()) }
   }
