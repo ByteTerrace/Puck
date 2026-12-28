@@ -46,6 +46,9 @@ export struct Verdict {
   is_left_out: bool = false  /// Whether the types alone say that its condition does not hold, so that nobody uses it.
   /// The steps of the line that are calls on its left side.
   calls: [u32] = []
+  /// The values of the line that have to be the same, those of its left side and those of its right one, pair by pair.
+  lefts: [u32] = []
+  rights: [u32] = []
 }
 
 /// What was found of the functions of a module.
@@ -204,7 +207,9 @@ positional fn settle(k: &Known, room: &Supplies.Supply, body: &Pir.Body, pairs: 
       }
     }
   }
-  return Verdict(calls = own.used())
+  let rights = stack(Lists.List(u32))
+  for one in pairs { room.push(&rights, one.right) }
+  return Verdict(calls = own.used(), lefts = lefts.used(), rights = rights.used())
 }
 
 // Puts what the regions of [step] read and do not make behind [reads], and the functions that they call behind [calls].
