@@ -841,11 +841,13 @@ positional fn jump_when(
 positional fn way(w: &Work, m: &Pir.Module, number: u32, holds: bool, to: u32, at: End) depth deepest bound most_calls {
   let own = w.s.body.regions[number] else { return }
   let last = w.yield_of(number) else { return }
+  let divisions = w.s.divisions.count
   var k = own.first
   while k < last bound greatest(u32) {
     w.instruction(&m, k, at)
     k = w.s.body.after(k)
   }
+  w.s.divisions.truncate(divisions)
   let step = w.s.body.steps[last] else { return }
   w.jump_when(&m, w.s.body.reads(step)[0] else 0, holds, to, at)
 }
@@ -1149,11 +1151,14 @@ positional fn hand_on(w: &Work, step: Pir.Step, at: End) {
 
 positional fn region(w: &Work, m: &Pir.Module, number: u32, at: End) depth deepest bound most_calls {
   let own = w.s.body.regions[number] else { return }
+  let divisions = w.s.divisions.count
   var k = own.first
   while k < own.end bound greatest(u32) {
     w.instruction(&m, k, at)
     k = w.s.body.after(k)
   }
+  // Behind it nobody knows whether these ran.
+  w.s.divisions.truncate(divisions)
 }
 
 // ---- Steps

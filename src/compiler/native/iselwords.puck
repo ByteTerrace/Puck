@@ -284,6 +284,23 @@ export positional fn over_constant(
   }
 }
 
+// The same quotient, or the one that was made of these two numbers before.
+positional fn quotient_over(
+  s: &Leaves.Work,
+  kind: Kinds.Kind,
+  x: Lir.Arg,
+  c: u64 in 1..,
+  high: u64,
+  below: u64,
+) -> Lir.Arg {
+  let a = Leaves.Words(low = x)
+  let b = Leaves.Words(low = Lir.number(c))
+  if let had = s.divided(kind, a, b) { return had.quotient.low }
+  let made = over_constant(&s, kind, x, c, high, below)
+  s.room.push(&s.divisions, Leaves.Division(kind = kind, a = a, b = b, quotient = Leaves.Words(low = made)))
+  return made
+}
+
 // What dividing [x] by the constant [c] as [over_constant] does leaves, with the sign of [x].
 positional fn left_by_constant(
   s: &Leaves.Work,
@@ -315,7 +332,7 @@ positional fn left_by_constant(
     let rest = s.alu(5, size, x, Lir.number(c))
     return s.select(Lir.Ins(size = size, cond = .below), x, Lir.number(c), x, rest)
   }
-  let q = over_constant(&s, kind, x, c, high, below)
+  let q = quotient_over(&s, kind, x, c, high, below)
   return s.alu(5, size, x, s.make(Lir.Ins(op = .multiply, size = size), [q, Lir.number(c)]))
 }
 
@@ -470,12 +487,19 @@ positional fn quotient(
       let high: u64 = clamp(min(reach.first.high, all.high), 0, greatest(u64))
       let below: u64 = clamp(0 - max(reach.first.low, all.low), 0, lowest)
       if op == .remainder { return left_by_constant(&s, kind, a, c, high, below) }
-      let q = over_constant(&s, kind, a, c, high, below)
+      let q = quotient_over(&s, kind, a, c, high, below)
       return if is_below then s.make(Lir.Ins(op = .negate, size = Leaves.size_of(kind)), [q]) else q
     }
   }
+  let x = Leaves.Words(low = a)
+  let y = Leaves.Words(low = b)
+  if let had = s.divided(kind, x, y) { return if op == .divide then had.quotient.low else had.rest.low }
   let first = s.code.word(&s.room)
   let rest = s.code.word(&s.room)
+  s.room.push(
+    &s.divisions,
+    Leaves.Division(kind = kind, a = x, b = y, quotient = Leaves.Words(low = first), rest = Leaves.Words(low = rest)),
+  )
   // Numbers of less than 4 bytes are divided in 4, where no quotient of theirs is too large.
   let ins = Lir.Ins(op = .divide, size = Leaves.size_of(kind), signed = kind.is_signed())
   s.put(ins, [first, rest], [a, b])

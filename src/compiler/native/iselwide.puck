@@ -222,8 +222,11 @@ positional fn by_number(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, d: u
 /// What is known of the two operands of a step on 128 bits: how far each is from 0, or `none` if it may be below that.
 export struct Sizes { first: IselRanges.Size? = none second: IselRanges.Size? = none }
 
-// The same quotient or rest of two numbers without a sign, where the divisor [by] is one word. [a] is one of [size].
-positional fn by_word(s: &Leaves.Work, op: Pir.Op, a: Pair, by: Lir.Arg, size: IselRanges.Size, least: u128) -> Pair {
+// The quotient of two numbers without a sign and what it leaves.
+struct Parts { quotient: Pair rest: Pair }
+
+// The same of two numbers of which the divisor [by] is one word, and no less than [least]. [a] is one of [size].
+positional fn by_word(s: &Leaves.Work, a: Pair, by: Lir.Arg, size: IselRanges.Size, least: u128) -> Parts {
   let low = s.code.word(&s.room)
   let rest = s.code.word(&s.room)
   var high = Lir.number(0)
@@ -235,7 +238,20 @@ positional fn by_word(s: &Leaves.Work, op: Pir.Op, a: Pair, by: Lir.Arg, size: I
     let ins = Lir.Ins(op = .divide_long, member = if fits then 1 else 0)
     s.put(ins, [low, if fits then Lir.Arg() else high, rest], [a.low, a.high, by])
   }
-  return if op == .divide then Pair(low = low, high = high) else Pair(low = rest, high = Lir.number(0))
+  return Parts(quotient = Pair(low = low, high = high), rest = Pair(low = rest, high = Lir.number(0)))
+}
+
+// The same of any two, [a] of [from] and [b] of [to].
+positional fn parts_of(s: &Leaves.Work, a: Pair, b: Pair, from: IselRanges.Size, to: IselRanges.Size) -> Parts {
+  if to.most <= greatest(u64) { return by_word(&s, a, b.low, from, max(to.least, 1)) }
+  let made = stack([
+    s.code.word(&s.room),
+    s.code.word(&s.room),
+    s.code.word(&s.room),
+    s.code.word(&s.room)
+  ])
+  s.routine("wide divide", [a.low, a.high, b.low, b.high], made)
+  return Parts(quotient = Pair(low = made[0], high = made[1]), rest = Pair(low = made[2], high = made[3]))
 }
 
 positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pair, sizes: Sizes) -> Pair {
@@ -248,36 +264,32 @@ positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pa
     }
   }
   let is_second = signed and sizes.second == none
-  var a = x
-  var b = y
-  var first = Lir.number(0)
-  var second = Lir.number(0)
-  if is_first {
-    first = s.shifted(2, 8, x.high, Lir.number(63))
-    a = size(&s, x, first)
+  let first = if is_first then s.shifted(2, 8, x.high, Lir.number(63)) else Lir.number(0)
+  let second = if is_second then s.shifted(2, 8, y.high, Lir.number(63)) else Lir.number(0)
+  // The sizes are divided, once for both.
+  let kind: Kinds.Kind = if signed then .i128 else .u128
+  var found = Leaves.Division(
+    kind = kind,
+    a = Leaves.Words(low = x.low, high = x.high),
+    b = Leaves.Words(low = y.low, high = y.high),
+  )
+  if let had = s.divided(kind, found.a, found.b) {
+    found = had
+  } else {
+    let a = if is_first then size(&s, x, first) else x
+    let b = if is_second then size(&s, y, second) else y
+    let made = parts_of(&s, a, b, sizes.first else IselRanges.Size(), sizes.second else IselRanges.Size())
+    found.quotient = Leaves.Words(low = made.quotient.low, high = made.quotient.high)
+    found.rest = Leaves.Words(low = made.rest.low, high = made.rest.high)
+    s.room.push(&s.divisions, found)
   }
-  if is_second {
-    second = s.shifted(2, 8, y.high, Lir.number(63))
-    b = size(&s, y, second)
-  }
-  let from = sizes.first else IselRanges.Size()
-  let to = sizes.second else IselRanges.Size()
-  if to.most <= greatest(u64) {
-    let found = by_word(&s, op, a, b.low, from, max(to.least, 1))
-    return if is_first then size(&s, found, first) else found
-  }
-  let made = stack([
-    s.code.word(&s.room),
-    s.code.word(&s.room),
-    s.code.word(&s.room),
-    s.code.word(&s.room)
-  ])
-  s.routine("wide divide", [a.low, a.high, b.low, b.high], made)
-  let found = if op == .divide then Pair(low = made[0], high = made[1]) else Pair(low = made[2], high = made[3])
-  if not is_first and not is_second { return found }
+  let whole = Pair(low = found.quotient.low, high = found.quotient.high)
+  let rest = Pair(low = found.rest.low, high = found.rest.high)
   // A quotient is below 0 where one of the two is, and a rest where the first one is.
-  if op != .divide { return if is_first then size(&s, found, first) else found }
-  return size(&s, found, if not is_second then first else if is_first then s.alu(6, 8, first, second) else second)
+  if op != .divide { return if is_first then size(&s, rest, first) else rest }
+  if not is_first and not is_second { return whole }
+  let sign = if not is_second then first else if is_first then s.alu(6, 8, first, second) else second
+  return size(&s, whole, sign)
 }
 
 // Whether [x] is less than [y].
