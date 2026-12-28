@@ -1007,7 +1007,27 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
 }
 
 // From so many runs on a table goes to the way with one jump through memory, where halving asks three times and more.
-const runs_for_table: u32 = 6
+//
+// A question is a comparison with its jump. A jump through a table is five instructions, and one more jump ends the way
+// behind it. The clock of a Ryzen 7 7800X3D (Zen 4, 2026-12-26) for a loop around a `match` and around a chain of `==`,
+// in cycles a turn with comparisons in the order of the arms and with a table, for places that are drawn, that come
+// round every eight turns, and for one place alone:
+//
+//     places   `match`: drawn   round       alone       chain: drawn   round       alone
+//     4        15.6  19.2       2.5  3.3    3.0  3.0    18.1  19.2     3.1  3.3    3.6  3.0
+//     5        14.1  20.6       2.0  3.0    2.8  3.0    20.2  20.3     1.5  3.0    3.6  3.0
+//     6        26.5  22.1       4.2  4.4    3.3  4.1    21.4  21.9     5.6  4.4    5.6  4.1
+//     8        26.0  23.6       3.9  5.0    4.1  3.3    23.2  23.6     8.5  5.0    6.1  3.3
+//     10       29.2  24.6       2.8  3.1    3.1  3.1    24.3  24.5     4.7  3.1    7.1  3.1
+//     12       34.8  25.2       4.8  4.9    4.1  3.1    25.6  25.1     9.6  4.9    9.1  3.1
+//
+// So five places are a search, eight are a table, and between them it is even. A search of few places is learned where
+// a jump through a table is not quite: `Views.copy` goes seven ways by the length, and in a program that copies 64
+// lengths below 33 over and over a call took 6.7 cycles with its comparisons, all of them foreseen, and 12.0 with a
+// table, and 23.3 and 20.2 where each length was drawn anew, on the same processor. A decoder of a byte by its fields
+// has five arms for eleven runs and took 28.2 cycles with a table, and 35.2 without. Nothing of this was clocked on
+// Zen 2, and halving asks fewer questions than the order of the arms does.
+const runs_for_table: u32 = 8
 
 // Numbers that lead to one way: those from the start of a run up to that of the next.
 struct Run { start: u32 = 0 goes: u32 = 0 }
