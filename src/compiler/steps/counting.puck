@@ -197,7 +197,7 @@ positional fn factored(l: &Lowered.Lowered, v: u32) -> Factored {
       break
     }
     // One number that stands for each lane is no vector.
-    if next == nowhere or not is_number(&l, next) or l.class(next).lanes != l.class(v).lanes { break }
+    if not l.is_here(next) or not is_number(&l, next) or l.class(next).lanes != l.class(v).lanes { break }
     if times_.near() <= 0 or times_.is_far() or not stands_whole(&l, next) { break }
     found = Factored(of = next, by = found.by.times(times_))
   }
@@ -891,7 +891,8 @@ positional fn saturated(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   if (maker.op == .add or maker.op == .subtract or maker.op == .multiply) and is_whole {
     let x = l.body.read(maker, 0)
     let y = l.body.read(maker, 1)
-    if l.range(x).within(Bounds.full(type.kind)) and l.range(y).within(Bounds.full(type.kind)) {
+    let are_here = l.is_here(x) and l.is_here(y)
+    if are_here and l.range(x).within(Bounds.full(type.kind)) and l.range(y).within(Bounds.full(type.kind)) {
       let p = widened(&l, l.as_type(x, broad(&l, x, type)), type)
       return l.both(maker.op.machine(), .saturate, p, l.as_type(y, broad(&l, y, type)))
     }
@@ -926,7 +927,8 @@ positional fn rounded(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
     let x = l.body.read(maker, 0)
     let y = l.body.read(maker, 1)
     let is_one = maker.op == .add or maker.op == .subtract or maker.op == .multiply
-    if is_one and l.class(x) == type and l.class(y) == type and l.unit(x) == l.unit(y) {
+    let are_here = l.is_here(x) and l.is_here(y)
+    if is_one and are_here and l.class(x) == type and l.class(y) == type and l.unit(x) == l.unit(y) {
       return l.both(maker.op.machine(), .proved, l.as_type(x, type), l.as_type(y, type))
     }
   }

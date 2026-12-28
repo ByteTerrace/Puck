@@ -395,7 +395,9 @@ positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 
   if op != .nothing and is_word and all == Bounds.full(type.kind) {
     let x = l.body.read(maker, 0)
     let y = l.body.read(maker, 1)
-    if l.range(x).within(all) and l.range(y).within(all) and l.unit(x) == Edges.of(1) and l.unit(y) == Edges.of(1) {
+    let are_here = l.is_here(x) and l.is_here(y)
+    let are_whole = l.unit(x) == Edges.of(1) and l.unit(y) == Edges.of(1)
+    if are_here and are_whole and l.range(x).within(all) and l.range(y).within(all) {
       // The word is what goes on, and the processor says whether it is past an end.
       let made = l.fresh(type)
       let over = l.fresh(truth)
