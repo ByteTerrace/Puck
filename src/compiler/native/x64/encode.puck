@@ -529,6 +529,10 @@ positional fn finish(
   out: &Emitted.Code,
 ) {
   w.n.gather()
+  // [ThreadedJumps] asks of each table whether its jump stands once, and leaves alone a table of which nothing is said.
+  // No code asks for one jump.
+  let said: &[Operations.Table] = w.n.supply.zeros(s.code.tables)
+  w.n.tables = said
   tidy(&w, &homes, first)
   let tables = tables_of(&s)
   let done = stack(Written)
@@ -562,7 +566,13 @@ positional fn finish(
   for k in 0..w.n.marks.count {
     let mark = w.n.marks.used()[k] else { break }
     let at = (placed[mark.note] else end).at
-    w.n.supply.push(&out.told, Emitted.Told(at = at, mark = mark.mark, number = mark.number))
+    let item = stack(Emitted.Told(at = at, mark = mark.mark, number = mark.number))
+    // Of a copy the notes say the label of the place that it stands for, and who reads the bytes wants where that is.
+    if mark.mark == .again {
+      let bound_ = done.labels[mark.number] else { continue }
+      item.number = (placed[bound_] else end).at
+    }
+    w.n.supply.push(&out.told, item)
   }
   for o in w.n.outside.used() {
     let p = placed[o.note] else { continue }
