@@ -115,7 +115,7 @@ fn least(allowed: [u64; most_states], bits: u32 in bits(u32)..=bits(u64)) -> u64
   var word: u64 = 0
   var upper: u64 = 0
   for k in 0..bits {
-    let bit: u32 = bits - 1 - k else { break }
+    let bit: u32 = bits - 1 - k
     var window = wrap(upper << 1) & last
     if (allowed[bit] >> window) & 1 == 0 or (completes[bit] >> (window & low)) & 1 == 0 {
       window = window | 1
@@ -236,7 +236,7 @@ property(moves: u64, wide: bool, count: u32 in 1..=most_wide) {
 /// select the next shift. Use [state_of] to decode the result.
 export fn run(words: [T; most_symbols], running: T, bytes: [u8]) -> T where T in u32, u64 {
   var state = running
-  for i in 0..length(bytes) bound greatest(u32) { state = words[bytes[i]] >> (state & (bits(T) - 1)) }
+  for i in 0..length(bytes) { state = words[bytes[i]] >> (state & (bits(T) - 1)) }
   return state
 }
 
@@ -252,7 +252,7 @@ export fn run_four(words: [u32; most_symbols], a: [u8], b: [u8], c: [u8], d: [u8
   var q = running.y
   var r = running.z
   var s = running.w
-  for i in 0..n bound greatest(u32) {
+  for i in 0..n {
     p = words[a[i]] >> (p & low)
     q = words[b[i]] >> (q & low)
     r = words[c[i]] >> (r & low)
