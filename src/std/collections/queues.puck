@@ -85,11 +85,14 @@ export fn push(to: &Queue(T, N), item: T) -> bool where T in any, N in 1..=most 
 /// Appends [items] in order, returning `false` without changes unless all fit. Copies each element once. If the source
 /// overlaps the destination, each read sees earlier writes, as with successive pushes.
 export fn push_all(to: &Queue(T, N), items: [T]) -> bool where T in any, N in 1..=most {
-  let past = to.count + length(items)
+  let start = to.count
+  let past = start + length(items)
   if past > N { return false }
-  let free = &to.items[to.count..past]
-  for i in 0..length(items) { free[i] = items[i] }
+  // The count first, so that nothing has to outlive the loop. It is no element, so a source in this queue reads the
+  // same.
   to.count = past
+  let free = &to.items[start..past]
+  for i in 0..length(items) { free[i] = items[i] }
   return true
 }
 
