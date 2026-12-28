@@ -1,6 +1,6 @@
 /// Holds the finished notes of an x86-64 function against what it says of its frame. It follows the frame on all ways
 /// through them, by what each note that makes or undoes a step says ([Assembler.stepped]), and has the tables of both
-/// systems read at each instruction that some way leads to ([Unwound]). [Encode] made [Unwinding.Change]s from the
+/// systems read at each instruction that some way leads to ([Unwound]). `Encode` made [Unwinding.Change]s from the
 /// order of the code alone, so the two are found apart and have to agree. On the same way it asks of each instruction
 /// that makes none of the frame whether it writes a register of the caller that no step in front of it saved.
 ///
@@ -12,7 +12,6 @@ import Assembler
 import Chips
 import Emitted
 import Instructions
-import Lists
 import Notes
 import Supplies
 import Unwinding
