@@ -1960,8 +1960,8 @@ const ones_in_both: [u8] = """
     %v = load u64, %p + 0
     %q = index %b, %i, 8
     %w = load u64, %q + 0
-    %x = and %v, %w
-    %t = popcount %x
+    %both = and %v, %w
+    %t = popcount %both
     %s.2 = add.wrap %s, %t
 
 """
