@@ -282,7 +282,12 @@ positional fn make_states(p: &Pattern, from: &Memory.Source) -> bool {
   let limit = p.state_limit
   // Only a finder of a branch with a condition on what follows takes its body up.
   p.joined = []
-  if any(for i in 0..p.branch_count { if let branch = p.branches[i] { branch.has_ahead } else { false } }) {
+  var has_ahead = false
+  for i in 0..p.branch_count {
+    let branch = p.branches[i] else { return false }
+    has_ahead = has_ahead or branch.has_ahead
+  }
+  if has_ahead {
     let joined = room([u32; u64(limit) * PatternTables.most_branches], &from) else {
       stop(&p, .no_memory, none)
       return false
@@ -1186,6 +1191,10 @@ example {
   let table = stack([u32; 4096])
   p.write_table(table) != none
   PatternTables.accepts(table = table, text = "abc") == true
+  // At the limit of states that a pattern has unless it says another, 1 MiB holds it, as the head says.
+  arena.reset(0)
+  let q = stack(Pattern())
+  q.read(spelling = "\\d+(?=px)", from = &arena.source)
 }
 
 // A pattern that nothing matches has no branch, also where the one read before it had some.
