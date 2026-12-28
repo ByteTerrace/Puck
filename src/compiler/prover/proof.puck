@@ -207,6 +207,7 @@ export struct Knowledge {
   /// Whether the walk got to the end. One that stopped before asked nothing of what comes behind.
   is_whole: bool
   is_cut: bool              /// Whether some construct stood too deep for it, so that what is in that was not walked.
+  is_cut_off: bool          /// Whether conditions stood too deep in each other to be followed to the end (`Premises`).
   is_void: bool             /// Whether nothing that a call hands over is as the function asks.
   /// Whether each trial looks whether it left all as it found it ([Relations.Relations.is_checked]).
   is_checked: bool
