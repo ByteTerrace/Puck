@@ -165,12 +165,20 @@ export fn drop_latest(of: &History(T, N)) -> bool extra where T in any, N in 1..
 
 /// Takes back the newest entries as long as they are of the tick [tick] or a later one, and returns how many.
 export fn drop_from(of: &History(T, N), tick: u32) -> u32 in 0..=N extra where T in any, N in 1..=most {
+  // The count and the next place are written once, behind the loop.
+  let held = u32(of.count)
+  var next: u32 in 0..N = of.next
   var dropped: u32 = 0
-  for _ in 0..N {
-    let newest = of.tick_of(0) else { return dropped }
-    if newest < tick { return dropped }
-    if of.drop_latest() { sat(dropped += 1) }
+  for _ in 0..held {
+    let at = if next == 0 then N - 1 else next - 1
+    if of.ticks[at] < tick { break }
+    of.ticks[at] = 0
+    of.entries[at] = of.empty
+    next = at
+    dropped += 1
   }
+  of.next = next
+  of.count = held - dropped
   return dropped
 }
 
