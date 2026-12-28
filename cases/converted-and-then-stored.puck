@@ -708,3 +708,34 @@ example {
   beside(p = 1, q = 2, w = 3) == 1 and beside(p = -1, q = -2, w = 3) == 3 and beside(p = 3, q = 2, w = 3) == 2
   beside(p = greatest(i64), q = 1, w = 3) == 0
 }
+
+// A sum of few numbers in a long type, and a question of the `u32` by a number that no `i32` has.
+fn few(p: i64 in 0..=1, r: i64 in 0..=2, d: &[i64; 1]) -> i64 {
+  let a: i64 = p - r
+  let c: u32 = u32(p - r) else 0
+  d[0] = p - r
+  return d[0]
+}
+fn few_long(p: i128 in 0..=1, r: i128 in 0..=2, d: &[i128; 1]) -> i128 {
+  let a: i128 = p - r
+  let c: u32 = u32(p - r) else 0
+  d[0] = p - r
+  return d[0]
+}
+fn is_past(p: u32 in 0..=9, q: u32 in 0..=2147483647) -> bool {
+  let b: u32 = p + q
+  let a: i32 = i32(p + q) else 5
+  return b > 2147483647
+}
+
+example {
+  let d = stack([i64; 1])
+  let long = stack([i128; 1])
+  for p in 0..=1 {
+    for r in 0..=2 {
+      few(p = i64(p), r = i64(r), d = d) == p - r
+      few_long(p = i128(p), r = i128(r), d = long) == p - r
+    }
+  }
+  is_past(p = 1, q = 2147483647) and not is_past(p = 0, q = 2147483647)
+}
