@@ -386,7 +386,8 @@ positional fn counted(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) ->
 positional fn rounding(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) -> bool {
   let i = at(&c, n)
   let half = use(&c, i, 1)
-  if i.size != 8 or half.what != .number or half.number == 0 or half.number & wrap(half.number + 1) != 0 { return false }
+  if i.size != 8 or half.what != .number { return false }
+  if half.number == 0 or half.number & wrap(half.number + 1) != 0 { return false }
   let places = u64(popcount(half.number)) + 1
   if places >= 64 { return false }
   let sum = only(&w, &c, n, use(&c, i, 0)) else { return false }

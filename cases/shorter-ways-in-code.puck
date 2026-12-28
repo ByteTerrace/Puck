@@ -4,8 +4,8 @@
 // puckc check --passes
 module ShorterWays
 
-fn within(x: u64, y: u64, r: i64 in -16..=1024) -> bool { return root(u128(x) * x + u128(y) * y) < r }
-fn beyond(x: u64, y: u64, r: i64 in -16..=1024) -> bool { return r <= root(u128(x) * x + u128(y) * y) }
+fn within(x: fixed64, y: fixed64, r: fixed64) -> bool { return sqrt(x * x + y * y) < r }
+fn beyond(x: fixed64, y: fixed64, r: fixed64) -> bool { return r <= sqrt(x * x + y * y) }
 fn counted(a: u64, b: u64, n: u64) -> u64 { return wrap(n + u64(a < b)) }
 fn counted_beyond(a: u64, b: u64, n: u64) -> u64 { return wrap(n + u64(a >= b)) }
 fn taken(a: u64, b: u64, n: u64) -> u64 { return wrap(n - u64(a > b)) }
