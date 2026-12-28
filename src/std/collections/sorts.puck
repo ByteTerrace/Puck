@@ -1119,8 +1119,13 @@ fn by_radix(
       let own = stack([u64 in 0..64; most_digits])
       let count = digits_of(bits = bits, to = &own)
       let least = min(count, enough)
-      by_digits(all = all, spare = spare, firsts = own, count = least, number = number, carries = carries)
-      set_apart(all = all, spare = spare, high = high, shared = member & high, number = number, carries = carries)
+      // set_apart moves every pair to the other side, so an odd digit is not copied back first.
+      if by_digits_aside(all = all, spare = spare, firsts = own, count = least, number = number, carries = carries) {
+        set_apart(from = spare, to = all, high = high, shared = member & high, number = number, carries = carries)
+      } else {
+        set_apart(from = all, to = spare, high = high, shared = member & high, number = number, carries = carries)
+        bring_back(from = spare, to = all, carries = carries)
+      }
       if settled(all = all, number = number, carries = carries) { return }
     }
   }
@@ -1160,38 +1165,65 @@ fn member_of_most(keys: [T], high: u64, number: fn(it: T) -> u64) -> u64? where 
   return member
 }
 
-// Stably partition into three groups according to whether the bits in [high] are below, equal to or above [shared].
+// Stably partition [from] into [to] in three groups, according to whether the bits in [high] are below, equal to or
+// above [shared].
 fn set_apart(
-  all: Pairs(T, I),
-  spare: Pairs(T, I),
+  from: Pairs(T, I),
+  to: Pairs(T, I),
   high: u64,
   shared: u64,
   number: fn(it: T) -> u64,
   carries: fn() -> bool,
-) where T in any, I in any where length(spare.keys) == length(all.keys) {
-  let n = length(all.keys)
+) where T in any, I in any where length(to.keys) == length(from.keys) {
+  let n = length(from.keys)
   var middle: u64 = 0
   var more: u64 = 0
   for i in 0..n {
-    let key = number(it = all.keys[i]) & high
+    let key = number(it = from.keys[i]) & high
     middle += (if key < shared then 1 else 0)
     more += (if key <= shared then 1 else 0)
   }
   var less: u64 = 0
   for i in 0..n {
-    let own = all.keys[i]
+    let own = from.keys[i]
     let key = number(it = own) & high
     let is_less = key < shared
     let is_same = key == shared
     let at = if is_less then less else if is_same then middle else more
-    spare.keys[at] = own else { return }
-    if carries() { spare.ids[at] = all.ids[i] else { return } }
+    to.keys[at] = own else { return }
+    if carries() { to.ids[at] = from.ids[i] else { return } }
     wrap(less += (if is_less then 1 else 0))
     wrap(middle += (if is_same then 1 else 0))
     wrap(more += (if is_less or is_same then 0 else 1))
   }
-  Views.copy_items(to = all.keys, from = spare.keys)
-  if carries() { Views.copy_items(to = all.ids, from = spare.ids) }
+}
+
+// Nine keys in ten share their high bits, and the rest lie below or above them. Within the large group the keys differ
+// in one digit, or in two if it is [wide].
+fn grouped(i: u32, wide: bool) -> u64 {
+  if i % 20 == 0 { return u64(i) << 16 }
+  if i % 20 == 10 { return (1 << 41) | u64(i) }
+  let low = if wide then i % 150 * 40503 % 65536 else i % 101 * 37 % 101
+  return (1 << 40) | u64(low)
+}
+
+example {
+  // The large group is sorted by one digit, which leaves an odd count for [set_apart] to take from `spare`, and then
+  // by two.
+  let keys = stack([u64; 200])
+  let ids = stack([u32; 200])
+  let room = stack([u64; 200])
+  let room_ids = stack([u32; 200])
+  for wide in 0..2 {
+    for i in 0..200 {
+      keys[i] = grouped(i = i, wide = wide == 1)
+      ids[i] = i
+    }
+    sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+    for i in 0..200 { ids[i] < 200 and keys[i] == grouped(i = ids[i], wide = wide == 1) }
+    for i in 1..200 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
+    ids[0] == 0 and ids[1] == 20 and ids[9] == 180 and ids[190] == 10 and ids[199] == 190
+  }
 }
 
 // [firsts] lists [count] digits highest first. Sort [all] by processing them lowest first so stable passes preserve
@@ -1204,15 +1236,29 @@ fn by_digits(
   number: fn(it: T) -> u64,
   carries: fn() -> bool,
 ) where T in any, I in any where length(spare.keys) == length(all.keys) {
+  if by_digits_aside(all = all, spare = spare, firsts = firsts, count = count, number = number, carries = carries) {
+    bring_back(from = spare, to = all, carries = carries)
+  }
+}
+
+// Do what [by_digits] does, but say `true` and leave the sorted pairs in [spare] after an odd [count].
+fn by_digits_aside(
+  all: Pairs(T, I),
+  spare: Pairs(T, I),
+  firsts: [u64 in 0..bits(u64); most_digits],
+  count: u64 in 0..=most_digits,
+  number: fn(it: T) -> u64,
+  carries: fn() -> bool,
+) -> bool where T in any, I in any where length(spare.keys) == length(all.keys) {
   var left: u64 in 0..=most_digits = count
   for _ in 0..most_digits / 2 {
     if left < 2 { break }
     by_two(all = all, spare = spare, first = firsts[left - 1], next = firsts[left - 2], number = number, carries = carries)
     left -= 2
   }
-  if left == 0 { return }
+  if left == 0 { return false }
   by_one(from = all, to = spare, first = firsts[0], number = number, carries = carries)
-  bring_back(from = spare, to = all, carries = carries)
+  return true
 }
 
 // Sort by the digit at [first] and then by the one at [next], through [spare] and back into [all]. Count both digits in
