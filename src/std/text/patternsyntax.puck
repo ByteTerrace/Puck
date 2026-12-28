@@ -71,6 +71,7 @@ export enum Fault: u8 {
   many_branches = 33        /// Anchors and lookarounds part the pattern into too many branches.
   many_terms = 34           /// The pattern needs more terms than the machine has room for.
   many_states = 35          /// It needs more states than the machine may have.
+  no_room = 36              /// The room of a search, or the list of a replacement, is too small.
 }
 
 const said: [[u8]; Fault] = [
@@ -110,6 +111,7 @@ const said: [[u8]; Fault] = [
   many_branches = "Anchors and lookarounds part the pattern into more than 16 branches",
   many_terms = "The pattern needs more terms than there is room for",
   many_states = "The pattern needs more states than the limit allows",
+  no_room = "The room for the search or its result is too small",
 ]
 
 /// Returns what [fault] says in words, without a place.

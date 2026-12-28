@@ -1,4 +1,5 @@
 module Patterns
+import Lists
 import Memory
 import PatternLetters
 import PatternSyntax
@@ -503,7 +504,10 @@ positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source
             }
           }
           so_far.count = made.count
-          for i in 0..made.count { so_far.items[i] = made.items[i] else Way() else { return false } }
+          for i in 0..made.count {
+            let way = made.items[i] else { return false }
+            so_far.items[i] = way else { return false }
+          }
         }
       }
       alt {
@@ -763,4 +767,573 @@ export fn accepts(p: &Pattern, text: [u8]) -> bool? {
     at = sat(at + max(step.width, 1u32))
   }
   return accepting(&p, state)
+}
+
+// ---- Room for a search
+
+// How many bytes of a text a failed run is noted apart by. A run that comes to a note of another one ends at most that
+// many bytes further on, and so this bounds what is read twice.
+const stride: u32 = 32
+
+// How many notes a search keeps room for beside one for each [stride] bytes.
+const spare_notes: u32 = 64
+
+// How many words the bits of the places of a text of [length] bytes have: one before each byte and one behind the last.
+positional fn words_of_places(length: u64) -> u64 { return sat(length / bits(u64) + 1) }
+
+/// Returns how many words of room a search of a text of [length] bytes can ask for: two bits for each byte and branch,
+/// and notes of the runs that went further than their match (see [Search]). A pattern without anchors and lookarounds
+/// has one branch. The search for one literal asks for none, and so do [first] and [longest] of a pattern without
+/// anchors and lookarounds.
+export fn room_for(p: &Pattern, length: u64) -> u64 {
+  let sets = sat(sat(words_of_places(length) * 2) * max(p.branch_count, 1u32))
+  return sat(sat(sets + length / stride) + spare_notes)
+}
+
+positional fn bit(room: [u64], base: u64, at: u64) -> bool {
+  let word = room[sat(base + at / bits(u64))] else { return false }
+  return (word >> (at % bits(u64))) & 1 != 0
+}
+
+positional fn put_bit(room: &[u64], base: u64, at: u64, on: bool) {
+  let index = sat(base + at / bits(u64))
+  let word = room[index] else { return }
+  let mask = 1u64 << (at % bits(u64))
+  room[index] = (if on then word | mask else word & ~mask) else { return }
+}
+
+// ---- The passes through a text
+
+// Sets a bit at each place in front of which the condition of [branch] holds.
+positional fn pass_behind(p: &Pattern, branch: Branch, text: [u8], room: &[u64], base: u64) -> bool {
+  var state = branch.behind
+  var at: u64 = 0
+  while true bound greatest(u32) {
+    put_bit(room, base, at, accepting(&p, state))
+    if at >= length(text) { break }
+    let step = PatternLetters.forward(alphabet = &p.alphabet, text = text, at = at)
+    state = go(&p, state, step.letter) else { return false }
+    at = sat(at + max(step.width, 1u32))
+  }
+  return true
+}
+
+// Goes from the end of [text] down to [from] and sets a bit in [starts] at each place where a match of the branch
+// [number] begins, and in [ends] at each where its condition on what follows holds. For a branch with a condition on
+// what stands in front, [starts] holds the bits of that one, and keeps those where a match begins too.
+positional fn pass_back(p: &Pattern, number: u32, text: [u8], from: u64, room: &[u64], starts: u64, ends: u64) -> bool {
+  let branch = p.branches[number] else { return false }
+  var finder = branch.finder
+  var ahead = branch.ahead_back
+  var at: u64 = length(text)
+  while true bound greatest(u32) {
+    if branch.has_ahead {
+      let holds = accepting(&p, ahead)
+      put_bit(room, ends, at, holds)
+      if holds { finder = take_up(&p, finder, number) else { return false } }
+    }
+    let begins = accepting(&p, finder) and (not branch.has_behind or bit(room, starts, at))
+    put_bit(room, starts, at, begins)
+    if at <= from { break }
+    let step = PatternLetters.backward(alphabet = &p.alphabet, text = text, at = at)
+    finder = go(&p, finder, step.letter) else { return false }
+    if branch.has_ahead { ahead = go(&p, ahead, step.letter) else { return false } }
+    at = sat(at - max(step.width, 1u32))
+  }
+  return true
+}
+
+// Whether the condition of [branch] on what stands in front of a match holds at [at].
+positional fn holds_behind(p: &Pattern, branch: Branch, text: [u8], at: u64) -> bool? {
+  if not branch.has_behind { return true }
+  var state = branch.behind
+  var place: u64 = 0
+  while place < at and state != 0 bound greatest(u32) {
+    let step = PatternLetters.forward(alphabet = &p.alphabet, text = text, at = place)
+    state = go(&p, state, step.letter) else { return none }
+    place = sat(place + max(step.width, 1u32))
+  }
+  return accepting(&p, state)
+}
+
+// A run forward from the start of a match: where the last match ended and in which state, and where the run stopped.
+struct Run { end: u64? state: u32 stopped: u64 }
+
+// Whether the condition of [branch] on what follows a match holds at [at]: by the bits of [ends], or, for a local
+// condition and no bits, by the letter that follows.
+positional fn holds_ahead(p: &Pattern, branch: Branch, text: [u8], at: u64, room: &[u64], ends: u64?) -> bool? {
+  if not branch.has_ahead { return true }
+  if let base = ends { return bit(room, base, at) }
+  if at >= length(text) { return accepting(&p, branch.ahead) }
+  let step = PatternLetters.forward(alphabet = &p.alphabet, text = text, at = at)
+  let after = go(&p, branch.ahead, step.letter) else { return none }
+  return accepting(&p, after)
+}
+
+// ---- Notes of runs that found nothing more
+
+// A search notes states from which no match ends any more, at one place in each [stride] bytes. Without this a pattern
+// such as `a|a*b` would read the rest of a text of `a` again from each place (Reps, "Maximal-munch tokenization in linear
+// time", 1998). The notes are a hash set in the room of the caller.
+struct Notes { base: u64 slots: u64 count: u64 = 0 }
+
+// The key of a note, which is never 0.
+positional fn note_key(branch: u32, state: u32, at: u64) -> u64 {
+  return sat(sat(sat(at * (most_branches * u64(PatternTerms.most_states))) + u64(branch) * PatternTerms.most_states)
+      + state + 1)
+}
+
+// Returns whether [key] is noted, and notes it with [is_new]. `none` if there is no room for it.
+positional fn note(room: &[u64], notes: &Notes, key: u64, is_new: bool) -> bool? {
+  if notes.slots == 0 { return if is_new then none else false }
+  var slot = hash(key, 0u64) % notes.slots
+  for i in 0..notes.slots bound greatest(u32) {
+    let index = sat(notes.base + slot)
+    let have = room[index] else { return none }
+    if have == key { return true }
+    if have == 0 {
+      if not is_new { return false }
+      // One place always stays free, so that each search of the set ends.
+      if sat(notes.count + 1) >= notes.slots { return none }
+      room[index] = key else { return none }
+      sat(notes.count += 1)
+      return false
+    }
+    slot = sat(slot + 1) % notes.slots
+  }
+  return none
+}
+
+// Whether a step from [before] to [at] came into another [stride] bytes.
+positional fn is_noted_place(before: u64, at: u64) -> bool { return before / stride != at / stride }
+
+// Reads forward from [from] in the branch [number] as far as a match can still end, and returns the longest one. With
+// [notes] it stops where another run found nothing, and notes what it finds itself.
+positional fn run(p: &Pattern, number: u32, text: [u8], from: u64, room: &[u64], ends: u64?, notes: &Notes) -> Run? {
+  let branch = p.branches[number] else { return none }
+  var state = branch.body
+  var at = from
+  var end: u64? = none
+  var end_state: u32 = 0
+  while true bound greatest(u32) {
+    if accepting(&p, state) {
+      let holds = holds_ahead(&p, branch, text, at, room, ends) else { return none }
+      if holds {
+        end = at
+        end_state = state
+      }
+    }
+    if state == 0 or at >= length(text) { break }
+    let step = PatternLetters.forward(alphabet = &p.alphabet, text = text, at = at)
+    state = go(&p, state, step.letter) else { return none }
+    let next = sat(at + max(step.width, 1u32))
+    let is_noted = is_noted_place(at, next)
+    at = next
+    if is_noted and notes.count > 0 {
+      let found = note(room, &notes, note_key(number, state, at), false) else { return none }
+      if found { break }
+    }
+  }
+  if let last = end {
+    // A run that went far behind its match leaves notes there.
+    if notes.slots > 0 and sat(at - last) > stride {
+      var again = end_state
+      var place = last
+      while place < at bound greatest(u32) {
+        let step = PatternLetters.forward(alphabet = &p.alphabet, text = text, at = place)
+        again = go(&p, again, step.letter) else { return none }
+        let next = sat(place + max(step.width, 1u32))
+        if is_noted_place(place, next) {
+          let _ = note(room, &notes, note_key(number, again, next), true) else {
+            stop(&p, .no_room, 0)
+            return none
+          }
+        }
+        place = next
+      }
+    }
+  }
+  return Run(end = end, state = end_state, stopped = at)
+}
+
+// ---- All matches
+
+/// A search for all matches of a text, one behind the other. It is made on the stack and asked with [next]:
+///
+///     let s = stack(Patterns.Search(text = text, room = &words))
+///     while true bound greatest(u32) {
+///       match p.next(&s) {
+///         found(m) { use(text[m.at..m.end]) }
+///         absent { break }
+///         failed { return none }
+///       }
+///     }
+///
+/// The first call of [next] goes through the text from its end and marks where matches begin, and each call then reads
+/// forward from the first mark. So the search of all matches takes time in step with the length of the text. The marks
+/// lie in [room], of which [room_for] words are always enough for that. A run can read on behind its match while a longer
+/// one could still end: what such runs learn is noted in the rest of [room], and where that is full, the search fails.
+export struct Search {
+  text: [u8]
+  room: &[u64] = []
+  at: u64 = 0             /// Matches from this place on are asked for.
+  is_ready: bool = false  // Whether the marks are made.
+  words: u64 = 0          // How many words the marks of one kind of one branch take.
+  notes: Notes
+}
+
+// Where the marks of a branch lie in the room.
+positional fn starts_of(s: &Search, branch: u32) -> u64 { return sat(sat(s.words * 2) * branch) }
+positional fn ends_of(s: &Search, branch: u32) -> u64 { return sat(starts_of(&s, branch) + s.words) }
+
+// Makes the marks of a search from [Search.at] on.
+positional fn mark(p: &Pattern, s: &Search) -> bool {
+  s.at = PatternLetters.boundary(text = s.text, at = s.at)
+  s.words = words_of_places(length(s.text))
+  let sets = sat(sat(s.words * 2) * p.branch_count)
+  if sets > length(s.room) {
+    stop(&p, .no_room, 0)
+    return false
+  }
+  for i in 0..length(s.room) { s.room[i] = 0 }
+  s.notes = Notes(base = sets, slots = sat(length(s.room) - sets))
+  for b in 0..p.branch_count {
+    let branch = p.branches[b] else { return false }
+    let starts = starts_of(&s, b)
+    if branch.has_behind {
+      if not pass_behind(&p, branch, s.text, s.room, starts) { return false }
+    }
+    if not pass_back(&p, b, s.text, s.at, s.room, starts, ends_of(&s, b)) { return false }
+  }
+  s.is_ready = true
+  return true
+}
+
+// The first place from [from] on where a match begins, by the marks.
+positional fn first_mark(p: &Pattern, s: &Search, from: u64) -> u64? {
+  if from > length(s.text) { return none }
+  let first = from / bits(u64)
+  for w in first..s.words bound greatest(u32) {
+    var marks: u64 = 0
+    for b in 0..p.branch_count { marks = marks | (s.room[sat(starts_of(&s, b) + w)] else 0) }
+    if w == first { marks = marks & (greatest(u64) << (from % bits(u64))) }
+    if marks != 0 { return sat(sat(w * bits(u64)) + tzcnt(marks)) }
+  }
+  return none
+}
+
+// The next match of a pattern that is one literal.
+positional fn next_literal(p: &Pattern, s: &Search) -> Outcome {
+  let literal = p.prefix[0..p.prefix_length] else { return .failed }
+  let rest = s.text[s.at..] else { return .absent }
+  let at = Texts.find(text = rest, part = literal) else {
+    s.at = sat(length(s.text) + 1)
+    return .absent
+  }
+  let start = sat(s.at + at)
+  s.at = sat(start + length(literal))
+  return .found(Match(at = start, end = s.at))
+}
+
+/// Returns the next match of [s]: the one that begins first of those from [Search.at] on, and of these the longest. The
+/// matches do not lie over each other; an empty one can stand where the one before it ends.
+export fn next(p: &Pattern, s: &Search) -> Outcome {
+  if not ready(&p) { return .failed }
+  if p.is_literal { return next_literal(&p, &s) }
+  if s.at > length(s.text) { return .absent }
+  if not s.is_ready {
+    // No match begins in front of the first place of the literal that each begins with.
+    if p.prefix_length > 0 {
+      let literal = p.prefix[0..p.prefix_length] else { return .failed }
+      let rest = s.text[s.at..] else { return .absent }
+      let at = Texts.find(text = rest, part = literal) else {
+        s.at = sat(length(s.text) + 1)
+        return .absent
+      }
+      s.at = sat(s.at + at)
+    }
+    if not mark(&p, &s) { return .failed }
+  }
+  let start = first_mark(&p, &s, s.at) else {
+    s.at = sat(length(s.text) + 1)
+    return .absent
+  }
+  var end: u64? = none
+  for b in 0..p.branch_count {
+    if not bit(s.room, starts_of(&s, b), start) { continue }
+    let branch = p.branches[b] else { return .failed }
+    let ends: u64? = if branch.has_ahead then ends_of(&s, b) else none
+    let ran = run(&p, b, s.text, start, s.room, ends, &s.notes) else { return .failed }
+    if let reached = ran.end { end = max(end else reached, reached) }
+  }
+  // Each mark is the start of a match.
+  let stop_at = end else { return .failed }
+  // Behind an empty match the next one begins further on.
+  s.at = if stop_at == start then sat(start + 1) else stop_at
+  return .found(Match(at = start, end = stop_at))
+}
+
+/// Returns how many matches [text] has, as [next] gives them, or `none` if the search failed. [room] is that of a
+/// [Search].
+export fn count(p: &Pattern, text: [u8], room: &[u64]) -> u64? {
+  let s = stack(Search(text = text, room = &room))
+  var found: u64 = 0
+  while true bound greatest(u32) {
+    match p.next(&s) {
+      found(_) { sat(found += 1) }
+      absent { return found }
+      failed { return none }
+    }
+  }
+}
+
+/// Returns the longest match that begins at [at], or `absent` if none does, also where [at] is within a letter. [room]
+/// is needed only for a lookahead of more than one letter, and then [room_for] words are enough.
+export fn longest(p: &Pattern, text: [u8], at: u64, room: &[u64]) -> Outcome {
+  if not ready(&p) { return .failed }
+  if at > length(text) or PatternLetters.boundary(text = text, at = at) != at { return .absent }
+  let words = words_of_places(length(text))
+  let notes = stack(Notes(base = 0, slots = 0))
+  var end: u64? = none
+  for b in 0..p.branch_count {
+    let branch = p.branches[b] else { return .failed }
+    let holds = holds_behind(&p, branch, text, at) else { return .failed }
+    if not holds { continue }
+    var ends: u64? = none
+    if branch.has_ahead and not branch.ahead_local {
+      // Only a pass from the end of the text can tell where such a condition holds.
+      if sat(words * 2) > length(room) {
+        stop(&p, .no_room, 0)
+        return .failed
+      }
+      var ahead = branch.ahead_back
+      var place = length(text)
+      while true bound greatest(u32) {
+        put_bit(room, words, place, accepting(&p, ahead))
+        if place <= at { break }
+        let step = PatternLetters.backward(alphabet = &p.alphabet, text = text, at = place)
+        ahead = go(&p, ahead, step.letter) else { return .failed }
+        place = sat(place - max(step.width, 1u32))
+      }
+      ends = words
+    }
+    let ran = run(&p, b, text, at, room, ends, &notes) else { return .failed }
+    if let reached = ran.end { end = max(end else reached, reached) }
+  }
+  let found = end else { return .absent }
+  return .found(Match(at = at, end = found))
+}
+
+/// Returns the first match from [from] on: the one that begins first, and of these the longest. A pattern without
+/// anchors and lookarounds asks for no [room]; for any other it is that of a [Search].
+export fn first(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> Outcome {
+  if not ready(&p) { return .failed }
+  let only = p.branches[0] else { return .absent }
+  if p.is_literal or p.branch_count != 1 or only.has_behind or only.has_ahead {
+    let s = stack(Search(text = text, room = &room, at = from))
+    return p.next(&s)
+  }
+  if from > length(text) { return .absent }
+  var low = PatternLetters.boundary(text = text, at = from)
+  if p.prefix_length > 0 {
+    let literal = p.prefix[0..p.prefix_length] else { return .failed }
+    let rest = text[low..] else { return .absent }
+    let found = Texts.find(text = rest, part = literal) else { return .absent }
+    low = sat(low + found)
+  }
+  // One pass from the end keeps the lowest place where a match begins, and nothing else.
+  var state = only.finder
+  var at = length(text)
+  var start: u64? = none
+  while true bound greatest(u32) {
+    if accepting(&p, state) { start = at }
+    if at <= low { break }
+    let step = PatternLetters.backward(alphabet = &p.alphabet, text = text, at = at)
+    state = go(&p, state, step.letter) else { return .failed }
+    at = sat(at - max(step.width, 1u32))
+  }
+  let begin_at = start else { return .absent }
+  return p.longest(text = text, at = begin_at, room = room)
+}
+
+// ---- Replacing
+
+/// Puts [text] behind what [into] holds, with each match replaced by [with]. In [with], `$0` stands for the match and
+/// `$$` for a `$`; any other `$` in front of a letter or digit would name a capture, of which there are none, and fails.
+/// Returns `false` if the search failed or [into] is full, and then [into] holds a part of the result. [room] is that of
+/// a [Search].
+export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), room: &[u64]) -> bool {
+  if not ready(&p) { return false }
+  for i in 0..length(with) {
+    if with[i] != '$' { continue }
+    let next = with[sat(i + 1)] else 0
+    if (next >= '1' and next <= '9') or next == '{' or next == '&' {
+      stop(&p, .backreference, 0)
+      return false
+    }
+  }
+  let s = stack(Search(text = text, room = &room))
+  var done: u64 = 0
+  while true bound greatest(u32) {
+    match p.next(&s) {
+      found(m) {
+        if not into.push_all(text[done..m.at] else "") or not put_replacement(&into, with, text[m.at..m.end] else "") {
+          stop(&p, .no_room, 0)
+          return false
+        }
+        done = m.end
+      }
+      absent { break }
+      failed { return false }
+    }
+  }
+  if not into.push_all(text[done..] else "") {
+    stop(&p, .no_room, 0)
+    return false
+  }
+  return true
+}
+
+positional fn put_replacement(into: &Lists.List(u8), with: [u8], found: [u8]) -> bool {
+  var i: u64 = 0
+  while i < length(with) bound greatest(u32) {
+    let c = with[i] else { break }
+    let next = with[sat(i + 1)] else 0
+    if c == '$' and next == '0' {
+      if not into.push_all(found) { return false }
+      i = sat(i + 2)
+    } else {
+      if not into.push(c) { return false }
+      i = sat(i + (if c == '$' and next == '$' then 2u64 else 1u64))
+    }
+  }
+  return true
+}
+
+// ---- A machine as a table
+
+// Where the parts of a table lie: how many runs, states and letters, the state of a whole text, the state that a match
+// begins in and whether there is one, the letter of each byte of ASCII, and then the runs, their letters, which states
+// accept and the states behind each state and letter.
+const table_runs = 0
+const table_states = 1
+const table_letters = 2
+const table_whole = 3
+const table_body = 4
+const table_has_body = 5
+const table_ascii = 6
+const table_head: u32 = table_ascii + 128
+
+/// Writes the machine of a whole pattern into [into] as numbers, and returns how many words that took, or `none` if the
+/// pattern is not whole (see [make_whole]) or they do not fit. A table holds no views, so it can lie in state or in a
+/// constant, and [table_accepts] reads it anywhere, also in a tick.
+export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
+  if not p.is_whole or not ready(&p) { return none }
+  let runs = p.alphabet.runs
+  let states = p.store.states
+  let letters = p.store.letters
+  let cells = u64(states) * letters
+  let size = sat(sat(sat(table_head + u64(runs) * 2) + states) + cells)
+  if size > length(into) { return none }
+  into[table_runs] = runs else { return none }
+  into[table_states] = states else { return none }
+  into[table_letters] = letters else { return none }
+  into[table_whole] = p.whole else { return none }
+  // Only a pattern of one branch without conditions says where a match ends by one state.
+  var body: u32 = 0
+  var has_body: u32 = 0
+  if let only = p.branches[0] {
+    if p.branch_count == 1 and not only.has_behind and not only.has_ahead {
+      body = only.body
+      has_body = 1
+    }
+  }
+  into[table_body] = body else { return none }
+  into[table_has_body] = has_body else { return none }
+  for c in 0..128 { into[sat(table_ascii + c)] = p.alphabet.of_ascii[c] else { return none } }
+  for r in 0..runs {
+    into[sat(table_head + u64(r))] = p.alphabet.starts[r] else { return none }
+    into[sat(sat(table_head + u64(runs)) + r)] = p.alphabet.of_run[r] else { return none }
+  }
+  let accepts_at = sat(table_head + u64(runs) * 2)
+  let next_at = sat(accepts_at + states)
+  for state in 0..states {
+    into[sat(accepts_at + state)] = (if accepting(&p, state) then 1 else 0) else { return none }
+  }
+  for i in 0..cells bound greatest(u32) {
+    let next = p.store.next[i] else { return none }
+    if next == 0 { return none }
+    into[sat(next_at + i)] = next - 1 else { return none }
+  }
+  return size
+}
+
+// The letter that begins at [at] by the table, and how many bytes it takes.
+positional fn table_letter(table: [u32], text: [u8], at: u64) -> PatternLetters.Step {
+  let byte = text[at] else { return PatternLetters.Step(letter = 0, width = 0) }
+  if byte < 0x80 {
+    return PatternLetters.Step(letter = table[sat(table_ascii + u32(byte))] else 0, width = 1)
+  }
+  var c = PatternLetters.stray
+  var width: u32 = 1
+  if let rest = text[at..] {
+    let read = Utf8.decode(bytes = rest, at = 0)
+    if read.valid {
+      c = read.scalar
+      width = read.length
+    }
+  }
+  // The run that the character is in: the last one that does not begin behind it.
+  var low: u32 = 0
+  var high = table[table_runs] else 0
+  while sat(low + 1) < high bound 32 {
+    let middle = low + (high - low) / 2
+    if (table[sat(table_head + u64(middle))] else greatest(u32)) <= c { low = middle } else { high = middle }
+  }
+  let runs = table[table_runs] else 0
+  let letter = table[sat(sat(table_head + u64(runs)) + low)] else 0
+  return PatternLetters.Step(letter = letter, width = clamp(width, 1, 4))
+}
+
+positional fn table_accepting(table: [u32], state: u32) -> bool {
+  let runs = table[table_runs] else 0
+  return (table[sat(sat(table_head + u64(runs) * 2) + state)] else 0) != 0
+}
+
+positional fn table_step(table: [u32], state: u32, letter: u32) -> u32 {
+  let runs = table[table_runs] else 0
+  let states = table[table_states] else 0
+  let letters = table[table_letters] else 0
+  let next_at = sat(sat(table_head + u64(runs) * 2) + states)
+  return table[sat(next_at + u64(state) * letters + letter)] else 0
+}
+
+/// Returns whether all of [text] is in the language of the pattern whose [write_table] gave [table]. It takes one step of
+/// the table for each letter, and no memory.
+export fn table_accepts(table: [u32], text: [u8]) -> bool {
+  var state = table[table_whole] else { return false }
+  var at: u64 = 0
+  while at < length(text) and state != 0 bound greatest(u32) {
+    let step = table_letter(table, text, at)
+    state = table_step(table, state, step.letter)
+    at = sat(at + max(step.width, 1u32))
+  }
+  return table_accepting(table, state)
+}
+
+/// Returns where the longest match that begins at [at] ends, by a table of [write_table], or `none` if none begins
+/// there. A table of a pattern with anchors or lookarounds has no such answer, and gives `none` throughout.
+export fn table_longest(table: [u32], text: [u8], at: u64) -> u64? {
+  if (table[table_has_body] else 0) == 0 or at > length(text) { return none }
+  var state = table[table_body] else { return none }
+  var place = at
+  var end: u64? = none
+  while true bound greatest(u32) {
+    if table_accepting(table, state) { end = place }
+    if state == 0 or place >= length(text) { break }
+    let step = table_letter(table, text, place)
+    state = table_step(table, state, step.letter)
+    place = sat(place + max(step.width, 1u32))
+  }
+  return end
 }
