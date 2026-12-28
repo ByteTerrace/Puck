@@ -80,13 +80,25 @@ export fn states_of(table: [u8], symbols: u32 in 1..=most_symbols) -> u32 in 0..
 /// Table information computed once by [known_of] for repeated calls to [pack_known].
 export struct Known {
   states: u32 in 0..=most_states  /// Row count from [states_of], zero for an empty or invalid table.
-  rejects: bool                   /// Whether any entry equals [reject].
+  rejects: bool                   /// Whether any entry equals [reject], `false` for an invalid table.
 }
 
-/// Returns the validated state count for [symbols] columns and whether [table] contains [reject]. Check the count
-/// before packing.
+/// Returns the validated state count for [symbols] columns and whether [table] contains [reject], or zero and `false`
+/// for an empty or invalid table. Check the count before packing.
 export fn known_of(table: [u8], symbols: u32 in 1..=most_symbols) -> Known {
-  return Known(states = states_of(table = table, symbols = symbols), rejects = any(for to in table { to == reject }))
+  let states = states_of(table = table, symbols = symbols)
+  let rejects = states != 0 and any(for to in table { to == reject })
+  return Known(states = states, rejects = rejects)
+}
+
+example {
+  let looped = known_of(table = [1, 0], symbols = 1)
+  looped.states == 2 and not looped.rejects
+  let ended = known_of(table = [1, reject], symbols = 1)
+  ended.states == 2 and ended.rejects
+  // State 2 does not exist in two rows, so the [reject] beside it says nothing.
+  let broken = known_of(table = [2, reject], symbols = 1)
+  broken.states == 0 and not broken.rejects
 }
 
 /// Returns the bit offset of [state] in a nonoverlapping layout, or `none` if its field would exceed [width]. These
@@ -141,8 +153,10 @@ export fn pack_symbol(
   return pack_known(of = of, table = table, symbols = symbols, shifts = shifts, width = width, symbol = symbol)
 }
 
-/// Packs one symbol as [pack_symbol] does, reusing [of] to avoid scanning the entire table for each symbol. Pass the
-/// result of [known_of] for the same unchanged [table] and [symbols]. Returns `none` if the symbol cannot be packed.
+/// Packs one symbol as [pack_symbol] does, or returns `none` if it cannot be packed, reusing [of] to avoid scanning the
+/// entire table for each symbol. Pass the result of [known_of] for the same unchanged [table] and [symbols]. A table of
+/// another size than [of] records gives `none`, as does an entry of this symbol that [of] rules out. A change to another
+/// symbol's entries is not seen.
 export fn pack_known(
   of: Known,
   table: [u8],
@@ -153,7 +167,7 @@ export fn pack_known(
 ) -> u64? {
   let bits = u32(width)
   let states = of.states
-  if states == 0 or length(shifts) != states or symbol >= symbols { return none }
+  if states == 0 or length(shifts) != states or symbol >= symbols or length(table) != states * symbols { return none }
   var used: u64 = 0
   for shift in shifts {
     if shift >= bits or (used >> shift) & 1 != 0 { return none }
@@ -165,9 +179,27 @@ export fn pack_known(
   for shift in 0..most_states { allowed[shift] = empty }
   for state in 0..states {
     let to = table[state * symbols + symbol] else { return none }
+    // A target that names no state is a rejection only if it says so and [of] knows of rejections. Packing any other one
+    // as a rejection would give a different machine, or one that rejection does not hold in.
+    if to >= states and (to != reject or not of.rejects) { return none }
     allowed[shifts[state] & last] = if to < states then 1 << (shifts[to] & last) else ~used
   }
   return least(allowed = allowed, bits = bits)
+}
+
+example {
+  let table = stack([u8; 2])
+  table[0] = 1
+  let kept = known_of(table = table, symbols = 1)
+  let shifts: [u8] = [0, 5]
+  pack_known(of = kept, table = table, symbols = 1, shifts = shifts, width = .narrow, symbol = 0) == 5
+  // The table changed under `kept`: state 1 now names no state, then rejects, which `kept` knows nothing of.
+  table[1] = 9
+  pack_known(of = kept, table = table, symbols = 1, shifts = shifts, width = .narrow, symbol = 0) == none
+  table[1] = reject
+  pack_known(of = kept, table = table, symbols = 1, shifts = shifts, width = .narrow, symbol = 0) == none
+  // A table of three rows is not the one of two that `kept` was read from.
+  pack_known(of = kept, table = [1, 0, 0], symbols = 1, shifts = shifts, width = .narrow, symbol = 0) == none
 }
 
 /// Tests whether every symbol in [table] can be packed at [shifts] in words of [width]. Invalid tables or offsets
