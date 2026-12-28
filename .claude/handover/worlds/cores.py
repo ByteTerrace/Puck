@@ -1,10 +1,11 @@
 # Two worlds by the old compiler and by others in turn, on all cores and pinned to thread 2: python3 cores.py <out folder> <turns> <name=puckc>...
 # WORLDS='cells=36000 court=36000' runs these with so many ticks instead, OLD=0 leaves the old compiler out, and FROM=<checkout> takes the worlds of another one.
+# A compiler given as puckc@checkout takes the worlds of that checkout; end states are compared within one checkout.
 # Run it at the root of the main checkout. It wants the detached worktree .worktrees/cmp-ae5c (ae5c37cc75), whose
 # bootstrap/seed/puckc-tools is the old compiler and whose worlds both compile. It writes cores.json into the out folder.
 import glob,json,os,re,statistics as st,subprocess,sys,time
 W=os.path.abspath(os.environ.get('FROM','.worktrees/cmp-ae5c')); C=os.path.abspath(sys.argv[1])+'/'; T=int(sys.argv[2])
-P=({} if os.environ.get('OLD')=='0' else {'old':W+'/bootstrap/seed/puckc-tools'})|{a.split('=')[0]:os.path.abspath(a.split('=')[1]) for a in sys.argv[3:]}; CORE=2; HZ=os.sysconf('SC_CLK_TCK'); STEP=0.2 # seconds between two looks
+P=({} if os.environ.get('OLD')=='0' else {'old':W+'/bootstrap/seed/puckc-tools'})|{a.split('=')[0]:os.path.abspath(a.split('=')[1]) for a in sys.argv[3:]}; FROM={b:os.path.abspath(p.split('@')[1]) if '@' in p else W for b,p in P.items()}; P={b:p.split('@')[0] for b,p in P.items()}; CORE=2; HZ=os.sysconf('SC_CLK_TCK'); STEP=0.2 # seconds between two looks
 TICKS={'wilds':36000,'ambertide':18000}
 if 'WORLDS' in os.environ: TICKS={a.split('=')[0]:int(a.split('=')[1]) for a in os.environ['WORLDS'].split()}
 WAYS=os.environ.get('WAYS','unpinned pinned').split() # WAYS=pinned runs on thread 2 alone
@@ -38,7 +39,7 @@ def run(w,by,way):
     if way=='pinned': e['PUCK_CORES']='1'; pin=['taskset','-c',str(CORE)]
     b=busy(); a=time.time(); seen={}; clock=[]
     log=open(C+'log.txt','w+')
-    q=subprocess.Popen(['perf','stat','-x,','-e','cycles:u,task-clock','-o',C+'stat.txt',*pin,P[by],'run','worlds/'+w,'--fresh','--ticks',str(TICKS[w]),'--seed','7','--out',C+by+'-'+way],stdout=log,stderr=subprocess.STDOUT,cwd=W,env=e)
+    q=subprocess.Popen(['perf','stat','-x,','-e','cycles:u,task-clock','-o',C+'stat.txt',*pin,P[by],'run','worlds/'+w,'--fresh','--ticks',str(TICKS[w]),'--seed','7','--out',C+by+'-'+way],stdout=log,stderr=subprocess.STDOUT,cwd=FROM[by],env=e)
     while q.poll() is None:
         look(q.pid,seen); f=sorted(int(read(p)) for p in glob.glob('/sys/devices/system/cpu/cpu[0-7]/cpufreq/scaling_cur_freq')) if way=='unpinned' else [int(read('/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq'%CORE))]
         clock.append((time.time(),f[-1]/1e6)); time.sleep(STEP)
@@ -64,7 +65,8 @@ for w in TICKS:
         for way in WAYS:
             for by in P:
                 time.sleep(3); d.setdefault(by+'-'+way,[]).append(run(w,by,way)); R[w]=d; json.dump(R,open(C+'cores.json','w'))
-    h=d[next(iter(P))+'-'+WAYS[-1]][0]['hold']; print(w,TICKS[w],'agree' if h and all(x['hold']==h for k in d if k!='n' for x in d[k]) else 'DIFFER',h)
+    for f in dict.fromkeys(FROM.values()):
+        z=[x['hold'] for b in P if FROM[b]==f for way in WAYS for x in d[b+'-'+way]]; print(w,TICKS[w],os.path.basename(f),'agree' if z[0] and all(x==z[0] for x in z) else 'DIFFER',z[0])
     for k in d:
         if k=='n': continue
         v=d[k]; f=lambda n:[x[n] for x in v]
