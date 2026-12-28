@@ -206,7 +206,7 @@ positional fn hear(m: &Shell.Shell, w: &Work, text: [u8]) {
     worlds { tell(&m, one, list(&m, &w), false) }
     start { start(&m, &w, one) }
     stop { stop(&m, &w, one) }
-    rename, ask, check, puckc { do_command(&m, &w, one, tool) }
+    rename, ask, check, edit, puckc { do_command(&m, &w, one, tool) }
   }
 }
 
@@ -246,7 +246,8 @@ positional fn do_command(m: &Shell.Shell, w: &Work, of: Mcp.Message, tool: Mcp.T
     return
   }
   w.calls[at].run = place
-  let wrong = McpCommands.begin(&w.commands, place, &m, tool, words, folder, w.folder, &w.lines.box)
+  let edits = if tool == .edit then Mcp.text_given(&m.room, of, Mcp.edits_name) else ""
+  let wrong = McpCommands.begin(&w.commands, place, &m, tool, words, edits, folder, w.folder, &w.lines.box)
   if wrong == "" { return }
   w.calls[at] = Call()
   refuse(&m, of, wrong)

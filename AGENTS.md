@@ -77,6 +77,7 @@ Say what you verified and what you did not. Record known faults and untested sys
 Fix faults in follow-up commits. A fault in what has landed is mended forward: nothing is reverted to get back to how it was.
 Wrong results come first, then what passes in silence, then right programs that are refused, then wrong words.
 Tools are commands of `puckc`. Do not write shell scripts for what it can do, and mend it where it is slow or wrong.
+Change declarations with [`puckc edit`](src/puckc/README.md#editing-by-name), not with a script that searches the text.
 Only the designated machine rebuilds the seed. Push branches from other machines without changing the seed.
 
 Cite the standard, contract or existing rule that decides a question. Ask the owner about costs,

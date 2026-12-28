@@ -1,5 +1,5 @@
-/// What `rename`, `change` and `move` share: they read the programs, find what the names stand for that they are about,
-/// collect edits, read or check the files as they will be, and write them.
+/// What `rename`, `change`, `move` and `edit` share: they read the programs, find what the names stand for that they
+/// are about, collect edits, read or check the files as they will be, and write them.
 raw module Refactors
 import Alterations
 import Carrying
@@ -39,7 +39,8 @@ export struct Work {
   places: Indexes.Index            // The edits by what they are.
   look: Lists.List(Shell.Path)     /// What the author should look at, a line each.
   next: &[Symbols.Source]          /// The new text of each source that has one, with its tree.
-  errors: u32                      /// How many mistakes [recheck] said.
+  errors: u32                      /// How many mistakes [recheck] said, or [check_new] put down.
+  known: u32                       /// How many [check_new] left out, since they were there before.
 }
 
 /// Reads the programs that [scope] names. Returns `false` once it said why not.
@@ -449,6 +450,13 @@ positional fn edited(w: &Work) -> [u32] {
   return all.used()
 }
 
+// By source whether it is edited.
+positional fn edited_marks(w: &Work, m: &Shell.Shell) -> &[bool] {
+  let marks: &[bool] = m.room.zeros(w.names.now.table.sources.count)
+  for k in 0..length(marks) { marks[k] = is_edited(&w, wrap(u32(k))) }
+  return marks
+}
+
 // The page [page] of the edition [e] as [Carrying] compares it, in the program [program].
 positional fn side(e: &NameBook.Edition, program: u32, page: u32) -> Carrying.Side {
   let own = e.table.pages.get(page) else Symbols.Page()
@@ -497,7 +505,9 @@ export positional fn is_same(w: &Work, m: &Shell.Shell, all: [Carrying.Renamed],
       }
     }
   }
-  if worlds_hold(&w, &m, true) { return true }
+  let said = stack(Lists.List(u8))
+  if worlds_hold(&w, &m, &said) { return true }
+  Shell.say(said.used())
   say("Refused (no files written): ", what, "")
   return false
 }
@@ -583,44 +593,53 @@ export positional fn is_moved(
   return true
 }
 
-// Whether each edited file with a world or a node is as right as it was. Says what is wrong if not.
-positional fn worlds_hold(w: &Work, m: &Shell.Shell, compares: bool) -> bool {
-  let t = &w.names.now.table
-  for program in 0..t.programs.count {
-    let some = stack(Lists.List(u32))
-    let files = (t.programs.get(program) else Symbols.Program()).files
-    for at in files {
-      let pages = (t.sources.get(at) else Symbols.Source()).pages
-      let has_plan = any(for k in pages.at..pages.end() { page(&w, k).kind == .World or page(&w, k).kind == .Node })
-      if has_plan and is_edited(&w, at) { m.room.push(&some, at) }
-    }
-    if some.count == 0 { continue }
-    let said = stack(Lists.List(u8))
-    let before = stack(Lists.List(u8))
-    let wrong = plans(&w, &m, &w.after, files, some.used(), &said)
-    if wrong == 0 or (compares and plans(&w, &m, &w.names.now, files, some.used(), &before) >= wrong) { continue }
-    Shell.say(said.used())
-    sat(w.errors += wrong)
+// Whether the edited files with a world or a node are as right as they were. Puts what is wrong behind [said] if not.
+positional fn worlds_hold(w: &Work, m: &Shell.Shell, said: &Lists.List(u8)) -> bool {
+  let asked = edited_marks(&w, &m)
+  for program in 0..w.names.now.table.programs.count {
+    let now = stack(Lists.List(Mistake))
+    let was = stack(Lists.List(Mistake))
+    look_at_worlds(&w, &m, &w.after, program, asked, &now)
+    if now.count == 0 { continue }
+    // A name can be another one in both, so they are not held against each other.
+    look_at_worlds(&w, &m, &w.names.now, program, asked, &was)
+    if was.count >= now.count { continue }
+    for one in now.used() { m.room.push_all(&said, one.shown) }
     return false
   }
   return true
 }
 
-// How many mistakes the worlds and nodes in the files [asked] of the program with [files] have in [e], whose words go
-// behind [said].
-positional fn plans(
+// A mistake that a check found: what it is about, in words that stay as they are where lines move, and how it is shown.
+struct Mistake { what: [u8] = "" shown: [u8] = "" }
+
+// Puts the mistakes that the worlds and nodes have in the files [asked] of the program [program] of [e] behind [to], each
+// once.
+positional fn look_at_worlds(
   w: &Work,
   m: &Shell.Shell,
   e: &NameBook.Edition,
-  files: [u32],
-  asked: [u32],
-  said: &Lists.List(u8),
-) -> u32 {
+  program: u32,
+  asked: [bool],
+  to: &Lists.List(Mistake),
+) {
+  let files = (e.table.programs.get(program) else Symbols.Program()).files
+  let some = stack(Lists.List(u32))
+  for at in files {
+    let pages = (e.table.sources.get(at) else Symbols.Source()).pages
+    let has_plan = any(for k in pages.at..pages.end() { page(&w, k).kind == .World or page(&w, k).kind == .Node })
+    if has_plan and (asked[at] else false) { m.room.push(&some, at) }
+  }
+  if some.count == 0 { return }
   let maker = stack(Worldmaking.Maker)
-  if not Worldmaking.open(&maker, &m.system) { return 1 }
+  if not Worldmaking.open(&maker, &m.system) {
+    let said = "The system gives no memory to look at the worlds.\n"
+    put_mistake(&m, Mistake(what = said, shown = said), &to)
+    return
+  }
   for at in files {
     let one = e.table.sources.get(at) else { continue }
-    Worldmaking.add(&maker, one.path, one.text, any(for had in asked { had == at }))
+    Worldmaking.add(&maker, one.path, one.text, any(for had in some.used() { had == at }))
     let folder = Paths.folder_of(m.whole(one.path))
     let facts = e.facts[at] else { continue }
     for name in facts.beside {
@@ -632,69 +651,138 @@ positional fn plans(
     }
   }
   let _ = Worldmaking.declarations(&maker, Commands.deep_crew(&m))
-  m.room.push_all(&said, maker.program.messages.used())
-  let wrong = maker.program.wrong
+  if maker.program.wrong != 0 { put_told(&m, &maker.program, &to) }
   Worldmaking.close(&maker)
-  return wrong
 }
 
-/// Checks the edited sources as they will be, in each program that has them, with their blocks of tests, and says what
-/// is wrong. Returns `false` if anything is, and [Work.errors] has how much.
-export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
-  let t = &w.names.now.table
-  w.errors = 1
-  if not w.names.edited(&m, w.next, &w.after) { return no_memory() }
-  w.errors = 0
+// Puts the mistakes that were told of [p] behind [to].
+positional fn put_told(m: &Shell.Shell, p: &Sourcing.Program, to: &Lists.List(Mistake)) {
+  var is_said = false
+  for one in p.told.used() {
+    if Sourcing.is_remark(one.said) { continue }
+    put_mistake(&m, mistake_of(&m, one), &to)
+    is_said = true
+  }
+  if is_said { return }
+  // What is wrong with no place of a source.
+  let text = m.room.copy(p.messages.used())
+  put_mistake(&m, Mistake(what = text, shown = text), &to)
+}
+
+// That a source was checked in a program where it needs these sources.
+struct Done { source: u32 = 0 needs: [bool] = [] }
+
+// Checks the sources that [asked] has in each program of [e] that has them, with their blocks of tests, and puts what is
+// wrong behind [to], each mistake once. Returns `false` if the system gives no memory.
+positional fn look_over(
+  w: &Work,
+  m: &Shell.Shell,
+  e: &NameBook.Edition,
+  asked: [bool],
+  to: &Lists.List(Mistake),
+) -> bool {
+  let t = &e.table
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   let _ = Trapping.open(&host)
-  // What a program checked is as it was in another one with the same files.
-  let done = stack(Lists.List([bool]))
+  // A source that needs the same ones in two programs is the same in both.
+  let done = stack(Lists.List(Done))
   for program in 0..t.programs.count {
-    let files = (t.programs.get(program) else Symbols.Program()).files
-    let first = stack(Lists.List(u32))
-    let asked: &[bool] = m.room.zeros(t.sources.count)
-    for at in files {
-      if not is_edited(&w, at) { continue }
-      asked[at] = true else { break }
-      m.room.push(&first, at)
-    }
-    if first.count == 0 { continue }
+    let is_asked: &[bool] = m.room.zeros(t.sources.count)
     let marks: &[bool] = m.room.zeros(t.sources.count)
-    w.after.mark_needed(program, first.used(), marks)
-    w.after.mark_linked(program, first.used(), marks)
-    if any(for had in done.used() { had == marks }) { continue }
-    m.room.push(&done, marks)
-    let h = stack(Making.Making)
-    if not Making.open(&h, &m.system) {
-      w.errors = 1
-      return no_memory()
+    var is_any = false
+    for at in (t.programs.get(program) else Symbols.Program()).files {
+      let is_one = asked[at] else false
+      if not is_one { continue }
+      let needs: &[bool] = m.room.zeros(t.sources.count)
+      e.mark_needed(program, stack([at]), needs)
+      e.mark_linked(program, stack([at]), needs)
+      if any(for had in done.used() { had.source == at and had.needs == needs }) { continue }
+      m.room.push(&done, Done(source = at, needs = needs))
+      is_asked[at] = true else { break }
+      for k in 0..length(needs) { if needs[k] { marks[k] = true else { break } } }
+      is_any = true
     }
+    if not is_any { continue }
+    let h = stack(Making.Making)
+    if not Making.open(&h, &m.system) { return false }
     let units = stack(Lists.List(u32))
-    NameBook.add_all(&m, &w.after, program, marks, asked, &h.program, &units)
+    NameBook.add_all(&m, &e, program, marks, is_asked, &h.program, &units)
     let told = stack(Examining.Told)
-    let is_right = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
-    if not is_right {
-      var is_said = false
-      for one in h.program.told.used() {
-        if Sourcing.is_remark(one.said) { continue }
-        Shell.say(one.shown)
-        is_said = true
-      }
-      // What is wrong with no place of a source.
-      if not is_said { Shell.say(h.program.messages.used()) }
-      sat(w.errors += max(h.program.wrong, 1))
+    if not Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system) {
+      put_told(&m, &h.program, &to)
     }
     told.units = []
     for k in 0..h.program.units.count { if let unit = &h.program.units.used()[k] { unit.file = 0 } }
     Making.close(&h)
   }
-  return worlds_hold(&w, &m, false) and w.errors == 0
+  // The plan of a world says again what is wrong with a module of it, in the same words.
+  for program in 0..t.programs.count { look_at_worlds(&w, &m, &e, program, asked, &to) }
+  return not m.room.short
 }
 
-/// Writes the new texts, all of them or none. [renamed] says what has other names now or lies elsewhere, so that what
-/// is known of the names in all other files goes with it. Returns `false` once it said what is in the way: a file
-/// outside of where the command may write, or one that somebody wrote since it was read.
+positional fn put_mistake(m: &Shell.Shell, one: Mistake, to: &Lists.List(Mistake)) {
+  if not any(for had in to.used() { had.shown == one.shown }) { m.room.push(&to, one) }
+}
+
+// Two mistakes are alike if they say the same of lines with the same text in one file.
+positional fn mistake_of(m: &Shell.Shell, one: Sourcing.Told) -> Mistake {
+  let rest = one.source[Texts.line_start(one.source, one.said.start)..]
+  let line = rest[0..Texts.end_of_part(rest, '\n')]
+  return Mistake(
+    what = m.room.joined([one.path, "\n", one.code, "\n", one.problem, "\n", Texts.trimmed(line)]),
+    shown = m.room.copy(one.shown),
+  )
+}
+
+/// Checks the edited sources as they will be, in each program that has them, with their blocks of tests, and says what
+/// is wrong. Returns `false` if anything is, and [Work.errors] has how much.
+export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
+  w.errors = 1
+  if not w.names.edited(&m, w.next, &w.after) { return no_memory() }
+  let asked = edited_marks(&w, &m)
+  let found = stack(Lists.List(Mistake))
+  if not look_over(&w, &m, &w.after, asked, &found) { return no_memory() }
+  w.errors = found.count
+  for one in found.used() { Shell.say(one.shown) }
+  return w.errors == 0
+}
+
+/// Checks the sources that [asked] has as they will be, as [recheck] does, and puts what is wrong and was not before
+/// behind [said]. [Work.errors] has how much that is, and [Work.known] how much was wrong already. Returns `false` once
+/// it said that the system gives no memory.
+export positional fn check_new(w: &Work, m: &Shell.Shell, asked: [bool], said: &Lists.List(u8)) -> bool {
+  if not w.names.edited(&m, w.next, &w.after) { return no_memory() }
+  let now = stack(Lists.List(Mistake))
+  let was = stack(Lists.List(Mistake))
+  if not look_over(&w, &m, &w.after, asked, &now) { return no_memory() }
+  // Only who finds something asks whether it was there.
+  if now.count != 0 and not look_over(&w, &m, &w.names.now, asked, &was) { return no_memory() }
+  let had: &[bool] = m.room.zeros(was.count)
+  w.errors = 0
+  w.known = 0
+  for one in now.used() {
+    if let k = first(for k in 0..length(had) where not had[k] and (was.get(k) else Mistake()).what == one.what) {
+      had[k] = true else { break }
+      sat(w.known += 1)
+      continue
+    }
+    sat(w.errors += 1)
+    m.room.push_all(&said, one.shown)
+  }
+  return true
+}
+
+/// Does [write], and has what is known of the names in all other files go along: [renamed] says what has other names
+/// now or lies elsewhere, and all else is declared as it was.
 export positional fn save(w: &Work, m: &Shell.Shell, renamed: [Carrying.Renamed]) -> bool {
+  if not write(&w, &m) { return false }
+  w.names.carry(&m, &w.after, w.next, renamed)
+  return true
+}
+
+/// Writes the new texts, all of them or none. Returns `false` once it said what is in the way: a file outside of where
+/// the command may write, or one that somebody wrote since it was read.
+export positional fn write(w: &Work, m: &Shell.Shell) -> bool {
   let all = stack(Lists.List(Overwriting.Rewrite))
   var is_inside = true
   for k in 0..w.names.now.table.sources.count {
@@ -710,10 +798,7 @@ export positional fn save(w: &Work, m: &Shell.Shell, renamed: [Carrying.Renamed]
   }
   if not is_inside { return false }
   let came = Overwriting.write(&m, &all.used())
-  if came.wrong == "" {
-    w.names.carry(&m, &w.after, w.next, renamed)
-    return true
-  }
+  if came.wrong == "" { return true }
   if came.is_other {
     say("No files changed: somebody wrote `", came.wrong, "` meanwhile. Say it again.")
   } else {

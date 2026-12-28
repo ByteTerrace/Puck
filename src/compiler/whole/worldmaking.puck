@@ -342,6 +342,17 @@ positional fn unread(w: &Maker, name: [u8]) -> [u8] {
 /// or code. Returns `false`, with what is wrong in the messages of [Maker.program], if something does not hold.
 export positional fn declarations(w: &Maker, crew: Crews.Crew) -> bool {
   let by = &system(&w)[0]
+  // The modules of a world need not be asked for, and no other module has to name them.
+  for own in 0..w.homes.count {
+    let said = w.declaring.get(own) else { break }
+    let home = w.homes.get(own) else { break }
+    if not said.is_asked { continue }
+    let plan = stack(home)
+    let tree = &plan.tree
+    for k in tree.node(home.at).first..tree.node(home.at).end {
+      if (tree.tokens.kinds[k] else .End) == .Name { Sourcing.reads(&w.program, tree.tokens.text(k)) }
+    }
+  }
   if not Sourcing.read(&w.program, false, crew, &by) { return false }
   let known = known_modules(&w)
   for own in 0..w.homes.count {

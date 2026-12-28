@@ -1,0 +1,5 @@
+/// Stands in the world of `cases/edited-beside-a-world.puck` beside a module that does not name it.
+module Shade
+input over: Lamp  // says N004
+export state { dark: u32 = 0 }
+tick { dark = over.light }

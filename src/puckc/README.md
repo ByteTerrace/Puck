@@ -406,7 +406,8 @@ for code:
 | Tool | Arguments | |
 |---|---|---|
 | `rename` | `folder`, `name`, `to`, `root`, `paths`, `wait_ms` | [Renames](#renaming) in all files or none. |
-| `ask` | `folder`, `name`, `root`, `paths`, `code`, `called`, `isa`, `wait_ms` | Tells what a name is, what uses it and what it costs. |
+| `edit` | `folder`, `edits`, `root`, `paths`, `wait_ms` | [Replaces, adds and removes](#editing-by-name) declarations by name, in all files or none, and checks them. |
+| `ask` | `folder`, `name`, `root`, `paths`, `source`, `code`, `called`, `isa`, `wait_ms` | Tells what a name is, what uses it and what it costs. With `source`, shows its text and the code that `edit` takes. |
 | `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `invited`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
 | `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
 
@@ -416,8 +417,8 @@ checkout. `--in <dir>` and `--within <dir>` do both on a command line. With `roo
 modules are looked up. `wait` with `cancel` ends a command that writes no sources. Longer answers than 40,000 bytes name
 the file with the rest.
 
-`rename`, `change`, `move` and `ask` are done by a process that stays as long as the session, one for
-each of up to four folders. It keeps the programs that it has read, so only what changed is looked at again.
+Each command is a process of its own. What it reads of the programs it keeps in the
+[cache](#what-a-save-does-again), so the next one looks again only at what changed.
 
 And these are for worlds:
 
@@ -544,7 +545,7 @@ node and the host. A key is the digest of all that a result follows from: what w
 So a save makes the plans anew of all worlds whose sources it changed, and takes the rest. The pack lies in `<out>/cache`,
 or in the [folder that several trees share](#several-agents-on-one-machine), with the digest of the compiler that wrote
 it, and nobody else reads it. `check`, `ask`,
-`rename`, `change` and `move` keep something too, and every other command makes all that it needs anew.
+`rename`, `change`, `move` and `edit` keep something too, and every other command makes all that it needs anew.
 
 ### What a check does again
 
@@ -682,6 +683,48 @@ saves go by it.
 
 A file that somebody else wrote since it was read stops all three. They write all files or none. Review references
 outside `.puck` files separately.
+
+## Editing by name
+
+`edit` changes declarations by their names, so nobody has to read or search a file for it. `ask` with `--source` shows
+one declaration with its comment and its tests, below the line that an edit of it begins with:
+
+    $ puckc ask Shop.price --source
+    src/shop.puck:4
+    === replace Shop.price 4f0c21ab
+    /// What so many of them cost.
+    export fn price(n: u32) -> u32 { return n / 2 }
+
+`edit` reads such lines from standard input or from the file of `--edits`, each with its text below:
+
+    puckc edit <<'end'
+    === replace Shop.price 4f0c21ab
+    export fn price(n: u32) -> u32 { return n / 3 }
+    === add after Shop.price
+    /// What they cost with the way.
+    export fn sent(n: u32) -> u32 { return price(n = n) + 1 }
+    === remove Till.old_price 91d2e07c
+    end
+
+| Line | |
+|---|---|
+| `=== replace Module.name <code>` | The text stands for the declaration. The comment and the tests that it leaves out stay. |
+| `=== replace Module.name <code> whole` | The text stands for the comment and the tests too. |
+| `=== remove Module.name <code>` | Takes the declaration with its comment and its tests away. |
+| `=== add to Module` | Puts the text at the end of the module. |
+| `=== add after Module.name`, `=== add before Module.name` | Puts it beside a declaration. |
+
+The code is short for the text that `ask` showed. A declaration that somebody changed since has another one, so its edit
+is refused, and the answer has the text and the code of now. What `edit` writes gets its new code in the answer, for the
+next edit. A world or a node goes by its own name, and a block such as `tick` as `Shop.tick`.
+
+One edit that cannot be made stops all: the answer names each of them, and no file changes. Otherwise the files are
+formatted, a module that lists its imports gets those that the new text needs and loses those that only the
+old one did, and all are written at once. Then the answer has the lines that differ and the mistakes that are new. Files
+with new mistakes are written too, as `change` does, and the command ends with 1.
+
+What was edited is checked with its tests, and so is each file that names a declaration whose head changed or that is
+gone. Where only the body of a function is another one, the files that use it are not checked, and the answer says so.
 
 ## Native code
 

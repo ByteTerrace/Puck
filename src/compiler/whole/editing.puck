@@ -1,0 +1,842 @@
+/// `puckc edit`: gives declarations another text, takes them away or puts new ones beside them, by their names. All
+/// edits of a command are made or none. The edits come as text ([read_edits]):
+///
+///     === replace Shop.price 4f0c21ab
+///     fn price(n: u32) -> u32 { return n / 3 }
+///     === remove Shop.unused 91d2e07c
+///     === add after Shop.price
+///     /// What all of it costs.
+///     export fn worth(n: u32) -> u32 { return price(n = n) }
+///
+/// Behind the name of what changes stands its code, which `puckc ask Shop.price --source` shows with the text
+/// ([Passages]). If somebody changed the declaration since, it has another code, and nothing is written. So whoever
+/// edits reads the one declaration and not the file, and still writes over nothing that he did not see.
+///
+/// Nothing is written either if a name stands for nothing or for several, or if a text cannot be read. What the checker
+/// finds wrong afterwards is said, and the files are written all the same, as [Changing] does: the next edit mends it,
+/// and nobody has to send the whole text again.
+raw module Editing
+import Alterations
+import Arenas
+import Checkouts
+import CommandLine
+import Files
+import Grammar
+import KeptFiles
+import LineDiffs
+import Lists
+import Mentions
+import NameBook
+import Os
+import Pages
+import Passages
+import Refactors
+import Shell
+import Sourcing
+import Supplies
+import Symbols
+import Texts
+import Views
+
+const nowhere: u32 = Grammar.nowhere
+
+// What an edit does: the last three put a text at the end of a module, behind a declaration or before it.
+enum Verb: u8 { replace = 0 remove = 1 to = 2 after = 3 before = 4 }
+
+struct Edit {
+  verb: Verb = .replace
+  name: [u8] = ""
+  code: [u8] = ""            // Which text of the declaration is meant, or nothing if nobody said.
+  is_whole: bool = false     // Whether the text stands for the comment and the tests too.
+  text: [u8] = ""            // What stands below the line of the edit,
+  line: u32 = 0              // which is this one, from 1.
+  at: Passages.Found = Passages.Found()
+  is_found: bool = false
+  own: Passages.Passage = Passages.Passage()
+  file: u64 = 0              // The address of the [Files.File] of the text, as a page of its own
+  page: u32 = nowhere        // whose items stand in this node,
+  from: u32 = 0              // and the bytes of the text there.
+  end: u32 = 0
+  keeps_comment: bool = false
+  keeps_tests: bool = false
+  reaches: bool = false      // Whether who uses the declaration can be wrong now.
+  is_body: bool = false      // Whether others can use it, and only the body of the function is another one.
+}
+
+struct Work {
+  own: Refactors.Work
+  edits: Lists.List(Edit)
+  path: [u8]                 // What messages call the text of the edits.
+  wrong: u32                 // How many edits cannot be made.
+}
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn edit(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let rest = stack(Lists.List(Shell.Path))
+  var file: [u8] = ""
+  var at: u64 = 0
+  while at < length(words) bound CommandLine.most_words {
+    let one = words[at]
+    at += 1
+    if one.text != CommandLine.opt_edits.word {
+      m.room.push(&rest, one)
+      continue
+    }
+    file = (words[at] else Shell.Path()).text
+    at += 1
+  }
+  let scope = stack(NameBook.Scope)
+  if not NameBook.read_scope(&m, "edit", rest.used(), &scope) { return CommandLine.invalid }
+  let e = stack(Work)
+  e.path = if file == "" then "edits" else m.shown(file)
+  var text: [u8] = ""
+  if file == "" {
+    text = from_input(&m)
+  } else {
+    text = m.read(file) else { return Checkouts.cannot(&m, "read", file) }
+  }
+  let wrong = read_edits(&m.room, text, &e.edits)
+  if wrong != "" {
+    Refactors.say(wrong, " No files changed.", "")
+    return CommandLine.invalid
+  }
+  if not e.own.open(&m, &scope) { return CommandLine.failed }
+  m.lap("reading the programs")
+  let code = edited(&e, &m)
+  e.own.close(&m)
+  return code
+}
+
+// All that standard input has.
+positional fn from_input(m: &Shell.Shell) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let some = stack([u8; 65536])
+  while true unbounded {
+    let got = Os.read(file = Os.input(), to = some) else { break }
+    if got == 0 { break }
+    m.room.push_all(&all, some[0..got] else some)
+  }
+  return all.used()
+}
+
+// ---- The text of the edits
+
+const forms: [u8] = "An edit begins with a line such as `=== replace Shop.price 4f0c21ab`, `=== remove Shop.price 4f0c21ab` or `=== add after Shop.price`, and has its text below. `puckc help edit` has all forms."
+
+// The words of [line], in a list of at most as many as an edit can have and one more.
+positional fn words_in(line: [u8], to: &[[u8]; most_words]) -> u32 {
+  let rest = stack(Texts.Cursor(rest = Texts.trimmed(line)))
+  var count: u32 = 0
+  while rest.rest != "" bound Views.most {
+    let word = rest.read_part(' ')
+    if word == "" { continue }
+    to[count] = word else { break }
+    count += 1
+  }
+  return count
+}
+
+// `add before Shop.price` with a code is the longest, and one more word is one too many.
+const most_words: u32 = 5
+
+// Reads the edits that [text] has and puts them behind [to]. Returns what is wrong with their form, or nothing.
+positional fn read_edits(room: &Supplies.Supply, text: [u8], to: &Lists.List(Edit)) -> [u8] {
+  let lines = stack(Texts.Cursor(rest = text))
+  var number: u32 = 0
+  let body = stack(Lists.List(u8))
+  var is_open = false
+  while true bound Views.most {
+    let is_end = lines.rest == ""
+    let line = lines.read_part('\n')
+    number += 1
+    let is_head = Texts.starts_with(text = line, front = Passages.mark)
+    if is_open and (is_end or is_head) {
+      if let last = &to.used()[i64(to.count) - 1] { last.text = room.copy(body.used()) }
+      body.count = 0
+    }
+    if is_end { break }
+    if not is_head {
+      // An author on Windows can send lines that end as they do there. Sources have none of these.
+      let own = if Texts.ends_with(text = line, end = "\r") then line[0..sat(length(line) - 1)] else line
+      if is_open {
+        room.push_all(&body, own)
+        room.push(&body, '\n')
+      } else if Texts.trimmed(own) != "" {
+        return room.joined(["Line ", room.decimal(number), " of the edits stands before any edit. ", forms])
+      }
+      continue
+    }
+    let one = stack(Edit(line = number))
+    if not read_head(line[length(Passages.mark)..] else "", &one) {
+      return room.joined([
+        "Line ",
+        room.decimal(number),
+        " of the edits, `",
+        Texts.trimmed(line),
+        "`, says no edit. ",
+        forms
+      ])
+    }
+    room.push(&to, one)
+    is_open = true
+  }
+  return if to.count == 0 then room.joined(["There is no edit. ", forms]) else ""
+}
+
+positional fn read_head(line: [u8], to: &Edit) -> bool {
+  let words = stack([[u8]; most_words])
+  let count = words_in(line, &words)
+  if words[0] == "add" {
+    if count < 3 or count > 4 { return false }
+    if words[1] == "to" {
+      to.verb = .to
+    } else if words[1] == "after" {
+      to.verb = .after
+    } else if words[1] == "before" {
+      to.verb = .before
+    } else {
+      return false
+    }
+    to.name = words[2]
+    to.code = words[3]
+    return to.verb != .to or to.code == ""
+  }
+  to.name = words[1]
+  to.code = words[2]
+  if words[0] == "remove" {
+    to.verb = .remove
+    return count == 2 or count == 3
+  }
+  to.is_whole = words[3] == "whole"
+  return words[0] == "replace" and (count == 2 or count == 3 or (count == 4 and to.is_whole))
+}
+
+// ---- Which declarations are meant
+
+positional fn page(e: &Work, at: u32) -> Symbols.Page {
+  return e.own.names.now.table.pages.get(at) else Symbols.Page()
+}
+
+positional fn is_plan(kind: Grammar.SyntaxKind) -> bool { return kind == .World or kind == .Node }
+
+// Notes that [one] cannot be made, and says why.
+positional fn refuse(e: &Work, one: &Edit, why: [u8]) {
+  let room = &e.own.names.now.table.room
+  Shell.say(room.joined([e.path, ":", room.decimal(one.line), ": ", why, "\n"]))
+  sat(e.wrong += 1)
+}
+
+// Finds the declaration that [one] names, or the module to which it adds.
+positional fn look_up(e: &Work, one: &Edit, marks: [bool]) {
+  let t = &e.own.names.now.table
+  let room = &t.room
+  let all = stack(Lists.List(Passages.Found))
+  if one.verb == .to {
+    for k in 0..t.pages.count {
+      if page(&e, k).name != one.name or page(&e, k).kind != .Module { continue }
+      room.push(&all, Passages.Found(page = k, item = page(&e, k).node))
+    }
+  } else {
+    Passages.find(&t, one.name, marks, &all)
+  }
+  if all.count == 0 {
+    let near = Passages.meant(&t, one.name)
+    let hint = if near == "" or one.verb == .to then "" else room.joined([". Did you mean `", near, "`?"])
+    let what = if one.verb == .to then "No module is called `" else "Nothing is called `"
+    refuse(&e, &one, room.joined([what, one.name, "`", hint]))
+    return
+  }
+  let found = stack(Lists.List(Passages.Found))
+  for had in all.used() {
+    let code = Passages.code(&room, Passages.text_of(&t, had))
+    if one.verb == .to or Texts.is_same_word(a = code, b = one.code) { room.push(&found, had) }
+  }
+  // To put something beside a declaration nobody has to know its text.
+  if one.code == "" and one.verb != .replace and one.verb != .remove { found = all }
+  if found.count == 1 {
+    one.at = found.get(0) else { return }
+    one.is_found = true
+    return
+  }
+  if found.count > 1 {
+    let to = stack(Lists.List(u8))
+    for had in found.used() { room.push_all(&to, room.joined(["\n  ", Passages.place_of(&t, had)])) }
+    let hint = if one.verb == .to then ". Give the paths of one program:"
+        else ". Give its code, or the paths of one program:"
+    refuse(&e, &one, room.joined(["`", one.name, "` is there more than once", hint, to.used()]))
+    return
+  }
+  let why = if one.code == "" then "` needs its code, so that nothing is written over that you did not see"
+      else "` has another code: somebody changed it since, or the code is of something else"
+  let to = stack(Lists.List(u8))
+  for had in all.used() { Passages.show(&t, had, &to) }
+  refuse(&e, &one, room.joined(["`", one.name, why, ". It is now:\n", Texts.trimmed(to.used())]))
+}
+
+// ---- The new texts
+
+// Reads the text of [one] as what stands at its place: the items of a module, of a `foreign` block or of an interface, or
+// a world or a node. Its lines have the numbers that they have among the edits.
+positional fn read_text(e: &Work, m: &Shell.Shell, one: &Edit) {
+  let t = &e.own.names.now.table
+  let own = page(&e, one.at.page)
+  let tree = &t.tree(own.source)[0].tree
+  let is_beside = one.verb != .replace
+  if Texts.trimmed(one.text) == "" {
+    refuse(
+      &e,
+      &one,
+      if is_beside then "There is no text to add" else "There is no text. To take a declaration away, use `=== remove`",
+    )
+    return
+  }
+  var front: [u8] = ""
+  var back: [u8] = ""
+  if own.kind == .Interface {
+    front = "interface Edited {"
+    back = "}\n"
+  } else if own.kind == .Module {
+    front = "module Edited"
+    if one.verb != .to and tree.kind(one.at.item) == .ForeignFunction {
+      let whole = tree.text_of(tree.parent(one.at.item))
+      front = t.room.joined([front, " ", whole[0..Texts.end_of_part(whole, '{')], "{"])
+      back = "}\n"
+    }
+  }
+  let source = stack(Lists.List(u8))
+  for _ in 1..max(one.line, 1) { t.room.push(&source, '\n') }
+  t.room.push_all(&source, front)
+  t.room.push(&source, '\n')
+  one.from = source.count
+  t.room.push_all(&source, one.text)
+  one.end = source.count
+  t.room.push_all(&source, back)
+  one.file = u64(Files.read(source = source.used(), asked = .tree, by = &m.system))
+  if one.file == 0 {
+    refuse(&e, &one, "The system gives no memory to read the text")
+    return
+  }
+  t.owns(one.file)
+  let file = &KeptFiles.tree_at(one.file)[0]
+  if length(file.mistakes) != 0 {
+    say_mistakes(&e, &m, source.used())
+    refuse(&e, &one, "The text cannot be read")
+    return
+  }
+  let now = &file.tree
+  one.page = first_page(&now)
+  if is_plan(own.kind) {
+    let is_it = one.page != nowhere and now.kind(one.page) == own.kind and now.own_name(one.page, 1) == own.name
+    if not is_it or now.node(one.page).next < now.node(0).next {
+      refuse(&e, &one, t.room.joined(["The text has to be `", own.name, "` and nothing else"]))
+    }
+    return
+  }
+  if one.page == nowhere or now.node(one.page).next < now.node(0).next {
+    refuse(&e, &one, "The text begins another module. It has to be declarations of one")
+    return
+  }
+  if now.child(one.page, .Import) != nowhere {
+    refuse(&e, &one, "Leave the `import` out: what the text names is imported where the module lists its imports")
+    return
+  }
+  if one.verb == .replace {
+    let name = tree.titled(one.at.item)
+    if item_in(&now, one.page, name) != nowhere { return }
+    let other = tree_title(&now, one.page)
+    let hint = if other == "" then "" else t.room.joined([", but `", other, "`. For another name use `puckc rename`"])
+    refuse(&e, &one, t.room.joined(["The text does not declare `", name, "`", hint]))
+    return
+  }
+  var item = Symbols.next_item(&now, one.page, nowhere)
+  while item != nowhere bound nowhere {
+    let name = if Passages.is_named(&now, item) then now.titled(item) else ""
+    if name != "" and item_in(&tree, own.node, name) != nowhere and not is_taken_away(&e, own.name, name) {
+      refuse(&e, &one, t.room.joined(["`", own.name, ".", name, "` is there already. Use `=== replace`"]))
+      return
+    }
+    item = Symbols.next_item(&now, one.page, item)
+  }
+}
+
+// Whether one of the edits removes the declaration [name] of the module [own], so that a text can have it anew.
+positional fn is_taken_away(e: &Work, own: [u8], name: [u8]) -> bool {
+  return any(for one in e.edits.used() {
+    one.verb == .remove
+        and Passages.last_in(one.name) == name
+        and (Passages.module_in(one.name) == "" or Passages.module_in(one.name) == own)
+  })
+}
+
+// The first module, interface, world or node of [tree], or [nowhere].
+positional fn first_page(tree: &Grammar.Tree) -> u32 {
+  for kind in stack([Grammar.SyntaxKind.Module, .Interface, .World, .Node]) {
+    let at = tree.child(0, kind)
+    if at != nowhere { return at }
+  }
+  return nowhere
+}
+
+// The item of [page] that is called [name], or [nowhere].
+positional fn item_in(tree: &Grammar.Tree, page: u32, name: [u8]) -> u32 {
+  var item = Symbols.next_item(&tree, page, nowhere)
+  while item != nowhere bound nowhere {
+    if Passages.is_named(&tree, item) and tree.titled(item) == name { return item }
+    item = Symbols.next_item(&tree, page, item)
+  }
+  return nowhere
+}
+
+// What the first declaration of [page] is called, or nothing.
+positional fn tree_title(tree: &Grammar.Tree, page: u32) -> [u8] {
+  var item = Symbols.next_item(&tree, page, nowhere)
+  while item != nowhere bound nowhere {
+    if Passages.is_named(&tree, item) { return tree.titled(item) }
+    item = Symbols.next_item(&tree, page, item)
+  }
+  return ""
+}
+
+positional fn say_mistakes(e: &Work, m: &Shell.Shell, text: [u8]) {
+  let p = stack(Sourcing.Program)
+  let by = &Pages.System(address(m.system))
+  if not Sourcing.open(&p, &by) { return }
+  Sourcing.add(&p, e.path, text, true, &by)
+  Sourcing.settle(&p)
+  Shell.say(p.messages.used())
+  Sourcing.close(&p)
+}
+
+// The text of [one] with the parts of the declaration before that it leaves out.
+positional fn whole_text(e: &Work, one: &Edit) -> [u8] {
+  let t = &e.own.names.now.table
+  let now = &KeptFiles.tree_at(one.file)[0].tree
+  let source = now.tokens.source
+  let had = page(&e, one.at.page)
+  if one.verb != .replace or is_plan(had.kind) or one.is_whole { return Passages.part(source, one.from, one.end) }
+  let before = t.text_of(one.at.page)
+  let was = one.own
+  let own = Passages.of(&now, item_in(&now, one.page, t.tree(had.source)[0].tree.titled(one.at.item)))
+  // A comment above and one behind the last line say one thing together.
+  let is_silent = own.start == own.own and own.tests == own.last
+  one.keeps_comment = is_silent and (was.start < was.own or was.last < was.tests)
+  one.keeps_tests = own.end == own.tests and was.tests < was.end
+  return t.room.joined([
+    Passages.part(source, one.from, own.own),
+    if one.keeps_comment then Passages.part(before, was.start, was.own) else "",
+    Passages.part(source, own.own, own.last),
+    if one.keeps_comment then Passages.part(before, was.last, was.tests)
+        else Passages.part(source, own.last, own.tests),
+    if one.keeps_tests then Passages.part(before, was.tests, was.end) else "",
+    Passages.part(source, own.tests, one.end)
+  ])
+}
+
+// Whether the functions [x] of [a] and [y] of [b] differ in their bodies alone, or in comments.
+positional fn is_same_head(a: &Grammar.Tree, x: u32, b: &Grammar.Tree, y: u32) -> bool {
+  if a.kind(x) != .Function or b.kind(y) != .Function { return false }
+  let first = a.node(x).first
+  let other = b.node(y).first
+  let count = sat(a.node(a.child(x, .Block)).first - first)
+  if count != sat(b.node(b.child(y, .Block)).first - other) { return false }
+  return all(for k in 0..count { a.tokens.text(sat(first + k)) == b.tokens.text(sat(other + k)) })
+}
+
+// Puts what [one] does to its source among the edits.
+positional fn put(e: &Work, one: &Edit) {
+  let t = &e.own.names.now.table
+  let had = page(&e, one.at.page)
+  let tree = &t.tree(had.source)[0].tree
+  let is_seen = had.kind == .Interface or is_plan(had.kind) or tree.is_exported(one.at.item)
+  if one.verb == .remove {
+    one.reaches = is_seen
+    e.own.put(one.at.page, one.own.start, one.own.end, "")
+    return
+  }
+  let text = Texts.trimmed(whole_text(&e, &one))
+  if one.verb == .replace {
+    let now = &KeptFiles.tree_at(one.file)[0].tree
+    let is_same = not is_plan(had.kind)
+        and is_same_head(&tree, one.at.item, &now, item_in(&now, one.page, tree.titled(one.at.item)))
+    one.reaches = is_seen and not is_same
+    one.is_body = is_seen and is_same
+    e.own.put(one.at.page, one.own.start, one.own.end, text)
+    return
+  }
+  // What several edits add at one place comes in the order in which they stand, so it is one text.
+  let at = place_of(&e, one)
+  let made = stack(Lists.List(u8))
+  for other in e.edits.used() {
+    if not is_added(other.verb) or other.at.page != one.at.page or place_of(&e, other) != at { continue }
+    if other.line < one.line { return }
+    let next = stack(other)
+    if other.verb != .before { t.room.push_all(&made, "\n\n") }
+    t.room.push_all(&made, Texts.trimmed(whole_text(&e, &next)))
+    if other.verb == .before { t.room.push_all(&made, "\n\n") }
+  }
+  e.own.put(one.at.page, at, at, made.used())
+}
+
+positional fn is_added(verb: Verb) -> bool { return verb != .replace and verb != .remove }
+
+// The byte at which [one] adds its text.
+positional fn place_of(e: &Work, one: Edit) -> u32 {
+  if one.verb == .to {
+    let had = page(&e, one.at.page)
+    return e.own.names.now.table.tree(had.source)[0].tree.span(had.node).end
+  }
+  return if one.verb == .before then one.own.start else one.own.end
+}
+
+// ---- Imports
+
+// Whether the code of the module [page] names something as [name] with a dot behind it.
+positional fn says(tree: &Grammar.Tree, page: u32, name: [u8]) -> bool {
+  let whole = tree.node(page)
+  var at = Mentions.next(&tree.tokens, whole.first, whole.end)
+  while at != nowhere bound nowhere {
+    if tree.tokens.text(at) == name { return true }
+    at = Mentions.next(&tree.tokens, wrap(at + 1), whole.end)
+  }
+  return false
+}
+
+// Whether an input of the module [page] hears the state of the module [name], which imports that too.
+positional fn hears(tree: &Grammar.Tree, page: u32, name: [u8]) -> bool {
+  var item = Symbols.next_item(&tree, page, nowhere)
+  while item != nowhere bound nowhere {
+    let type = if tree.kind(item) == .Input then tree.child(item, .NamedType) else nowhere
+    if type != nowhere and tree.text_of(type) == name { return true }
+    item = Symbols.next_item(&tree, page, item)
+  }
+  return false
+}
+
+// Has each edited module that lists its imports import what only its new text names, and no longer what only the one
+// before named. Returns `false` if the system gives no memory.
+positional fn settle_imports(e: &Work, m: &Shell.Shell) -> bool {
+  let t = &e.own.names.now.table
+  let known = stack(Mentions.Known)
+  for one in t.pages.used() { if not is_plan(one.kind) { known.add(one.name, &t.room) } }
+  for source in 0..t.sources.count {
+    if not e.own.is_edited(source) { continue }
+    let file = u64(Files.read(source = Alterations.applied(&t, &e.own.edits, source), asked = .tree, by = &m.system))
+    if file == 0 { return false }
+    t.owns(file)
+    let now = &KeptFiles.tree_at(file)[0].tree
+    let was = &t.tree(source)[0].tree
+    let pages = (t.sources.get(source) else Symbols.Source()).pages
+    var node: u32 = 1
+    for at in pages.at..pages.end() {
+      let own = page(&e, at)
+      let here = node
+      node = now.node(node).next
+      if own.kind != .Module or now.kind(here) != .Module { continue }
+      let named = stack(Lists.List(u32))
+      Mentions.list(&now, here, &known, &named, &t.room)
+      for token in named.used() {
+        let name = now.tokens.text(token)
+        if not says(&was, own.node, name) and not hears(&now, here, name) { e.own.import_into(at, name) }
+      }
+      var item = Symbols.next_item(&was, own.node, nowhere)
+      while item != nowhere bound nowhere {
+        let name = if was.kind(item) == .Import then was.own_name(item, 1) else ""
+        let is_idle = says(&was, own.node, name) and not says(&now, here, name)
+        if name != "" and (is_idle or hears(&now, here, name)) {
+          let span = was.span(item)
+          e.own.put(at, span.start, sat(span.end + 1), "")
+        }
+        item = Symbols.next_item(&was, own.node, item)
+      }
+    }
+  }
+  return not t.room.short
+}
+
+// ---- Who has to be checked
+
+// By source whether it is checked: what is edited, and who names a declaration that others see otherwise now. It is
+// empty once this said that the system gives no memory.
+positional fn asked(e: &Work, m: &Shell.Shell) -> &[bool] {
+  let t = &e.own.names.now.table
+  let marks: &[bool] = m.room.zeros(t.sources.count)
+  for k in 0..length(marks) { marks[k] = e.own.is_edited(wrap(u32(k))) }
+  let words = stack(Lists.List([u8]))
+  for one in e.edits.used() {
+    if not one.reaches or is_plan(page(&e, one.at.page).kind) { continue }
+    let name = t.tree(page(&e, one.at.page).source)[0].tree.titled(one.at.item)
+    m.room.push(&words, name)
+    if name == "state" { m.room.push(&words, "State") }
+  }
+  if words.count != 0 and not e.own.names.gather(&m, words.used()) { return [] }
+  for one in e.edits.used() {
+    if not one.reaches { continue }
+    let own = page(&e, one.at.page)
+    if not is_plan(own.kind) {
+      let name = t.tree(own.source)[0].tree.titled(one.at.item)
+      let n = stack(Symbols.Name(page = one.at.page, item = one.at.item, of = name))
+      for r in t.incoming(one.at.page) {
+        let use = stack(r)
+        if r.use != .links and Symbols.means(&n, &use) { marks[page(&e, r.from).source] = true else { continue } }
+      }
+    }
+    if own.kind == .Interface {
+      for other in t.pages.used() { if other.implements == own.name { marks[other.source] = true else { continue } } }
+    }
+    mark_plans(&e, &m, own, marks)
+  }
+  return marks
+}
+
+// Marks the worlds and nodes that have the module [own], or if that is one itself all that stand beside it.
+positional fn mark_plans(e: &Work, m: &Shell.Shell, own: Symbols.Page, marks: &[bool]) {
+  let t = &e.own.names.now.table
+  for program in t.programs.used() {
+    if not any(for at in program.files { at == own.source }) { continue }
+    let near: &[bool] = m.room.zeros(t.sources.count)
+    for at in program.files {
+      let facts = e.own.names.now.facts[at] else { continue }
+      if not any(for one in facts.pages { one.is_plan }) { continue }
+      let has_name = any(for name in facts.names { name == own.name or name == own.implements })
+      if is_plan(own.kind) or has_name { near[at] = true else { continue } }
+    }
+    NameBook.parse(&m, &e.own.names.now, near)
+    for one in t.pages.used() {
+      let is_near = near[one.source] else false
+      if not is_near or not is_plan(one.kind) { continue }
+      // Another module of the file can have the name.
+      let tree = &t.tree(one.source)[0].tree
+      let own_words = tree.node(one.node)
+      let has_it = any(for k in own_words.first..own_words.end {
+        let word = tree.tokens.text(k)
+        word == own.name or (own.implements != "" and word == own.implements)
+      })
+      if is_plan(own.kind) or has_it { marks[one.source] = true else { continue } }
+    }
+  }
+}
+
+// ---- All of it
+
+positional fn edited(e: &Work, m: &Shell.Shell) -> u32 {
+  let t = &e.own.names.now.table
+  let words = stack(Lists.List([u8]))
+  for one in e.edits.used() { if one.verb != .to { t.room.push(&words, Passages.last_in(one.name)) } }
+  let marks = e.own.names.having(&m, words.used())
+  for k in 0..e.edits.count {
+    let one = &e.edits.used()[k] else { break }
+    look_up(&e, &one, marks)
+    if not one.is_found { continue }
+    let own = page(&e, one.at.page)
+    if one.verb != .to { one.own = Passages.of(&t.tree(own.source)[0].tree, one.at.item) }
+    if is_plan(own.kind) and is_added(one.verb) {
+      refuse(&e, &one, "A text can be added to a module, and not beside a world or a node")
+      continue
+    }
+    let earlier: [Edit] = e.edits.used()[0..k] else []
+    let is_again = not is_added(one.verb) and any(for other in earlier {
+          other.is_found and not is_added(other.verb) and other.at.page == one.at.page and other.at.item == one.at.item
+        })
+    if is_again {
+      refuse(&e, &one, t.room.joined(["Another edit changes `", one.name, "` too. Make one of them"]))
+      continue
+    }
+    if one.verb != .remove { read_text(&e, &m, &one) }
+  }
+  if e.wrong != 0 {
+    let some: [u8] = if e.wrong == 1 then " edit" else " edits"
+    Refactors.say("No files changed: ", t.room.joined([t.room.decimal(e.wrong), some]), " cannot be made")
+    return CommandLine.failed
+  }
+  for k in 0..e.edits.count { if let one = &e.edits.used()[k] { put(&e, &one) } }
+  if not settle_imports(&e, &m) {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  let checked = asked(&e, &m)
+  if length(checked) == 0 { return CommandLine.failed }
+  let _ = e.own.finish(&m) else { return CommandLine.failed }
+  if is_as_before(&e) {
+    Refactors.say("The declarations have these texts already; no files changed", "", "")
+    return CommandLine.success
+  }
+  let said = stack(Lists.List(u8))
+  m.lap("making the texts")
+  if not e.own.check_new(&m, checked, &said) { return CommandLine.failed }
+  m.lap("checking them")
+  if not e.own.write(&m) { return CommandLine.failed }
+  tell(&e, &m, checked, said.used())
+  return if e.own.errors == 0 then CommandLine.success else CommandLine.failed
+}
+
+positional fn is_as_before(e: &Work) -> bool {
+  let t = &e.own.names.now.table
+  return all(for k in 0..t.sources.count {
+    not e.own.is_edited(k)
+        or (e.own.next[k] else Symbols.Source()).text == (t.sources.get(k) else Symbols.Source()).text
+  })
+}
+
+// ---- What came of it
+
+// Says what each edit did with the code that the declaration has now, the lines that differ, and what is wrong.
+positional fn tell(e: &Work, m: &Shell.Shell, checked: [bool], wrong: [u8]) {
+  let t = &e.own.names.now.table
+  let to = stack(Lists.List(u8))
+  let bodies = stack(Lists.List(u8))
+  for k in 0..e.edits.count {
+    let one = &e.edits.used()[k] else { break }
+    let own = page(&e, one.at.page)
+    if one.verb == .remove {
+      m.room.push_all(&to, m.room.joined(["removed ", Passages.name_of(&t, one.at), "\n"]))
+      continue
+    }
+    put_codes(&e, &m, &one, &to)
+    if not one.is_body { continue }
+    if bodies.count != 0 { m.room.push_all(&bodies, ", ") }
+    m.room.push_all(&bodies, m.room.joined(["`", own.name, ".", t.tree(own.source)[0].tree.titled(one.at.item), "`"]))
+  }
+  var files: u32 = 0
+  for k in 0..t.sources.count {
+    if not e.own.is_edited(k) { continue }
+    let was = t.sources.get(k) else { continue }
+    let now = (e.own.next[k] else Symbols.Source()).text
+    let changes = stack(Lists.List(LineDiffs.Change))
+    LineDiffs.find(&m.room, was.text, now, &changes)
+    m.room.push_all(&to, m.room.joined([was.path, "\n"]))
+    LineDiffs.put(&m.room, was.text, now, changes.used(), &to)
+    files += 1
+  }
+  m.room.push_all(&to, wrong)
+  let sources = count(for one in checked where one)
+  let before = if e.own.known == 0 then ""
+      else m.room.joined([" ", m.room.decimal(e.own.known), " more had been there before."])
+  m.room.push_all(
+    &to,
+    m.room.joined([
+      "Wrote ",
+      m.room.decimal(files),
+      if files == 1 then " file" else " files",
+      " and checked ",
+      m.room.decimal(sources),
+      " with their tests: ",
+      if e.own.errors == 0 then "nothing new is wrong"
+          else m.room.joined([
+            m.room.decimal(e.own.errors),
+            " new ",
+            if e.own.errors == 1 then "mistake" else "mistakes"
+          ]),
+      ".",
+      before,
+      "\n"
+    ]),
+  )
+  if bodies.count != 0 {
+    m.room.push_all(
+      &to,
+      m.room.joined([
+        "Who uses ",
+        bodies.used(),
+        " was not checked, since only the body is new: `puckc check` does that.\n"
+      ]),
+    )
+  }
+  Shell.say(to.used())
+}
+
+// Says of each declaration in the text of [one] the code that it has in the file that was written.
+positional fn put_codes(e: &Work, m: &Shell.Shell, one: &Edit, to: &Lists.List(u8)) {
+  let t = &e.own.names.now.table
+  let after = &e.own.after.table
+  let own = page(&e, one.at.page)
+  if is_plan(own.kind) {
+    put_code(
+      &m,
+      "replaced ",
+      &after,
+      Passages.Found(page = one.at.page, item = page_node(&after, one.at.page)),
+      "",
+      &to,
+    )
+    return
+  }
+  let main = if one.verb == .replace then t.tree(own.source)[0].tree.titled(one.at.item) else ""
+  let keeps: [u8] = if one.keeps_comment and one.keeps_tests then ", with the comment and the tests that it had"
+      else if one.keeps_comment then ", with the comment that it had"
+      else if one.keeps_tests then ", with the tests that it had"
+      else ""
+  let now = &KeptFiles.tree_at(one.file)[0].tree
+  let tree = &after.tree(own.source)[0].tree
+  var item = Symbols.next_item(&tree, page_node(&after, one.at.page), nowhere)
+  while item != nowhere bound nowhere {
+    let name = if Passages.is_named(&tree, item) then tree.titled(item) else ""
+    if name != "" and item_in(&now, one.page, name) != nowhere {
+      let is_main = name == main
+      put_code(
+        &m,
+        if is_main then "replaced " else "added ",
+        &after,
+        Passages.Found(page = one.at.page, item = item),
+        if is_main then keeps else "",
+        &to,
+      )
+    }
+    item = Symbols.next_item(&tree, page_node(&after, one.at.page), item)
+  }
+}
+
+positional fn page_node(t: &Symbols.Table, at: u32) -> u32 { return (t.pages.get(at) else Symbols.Page()).node }
+
+positional fn put_code(
+  m: &Shell.Shell,
+  what: [u8],
+  t: &Symbols.Table,
+  one: Passages.Found,
+  end: [u8],
+  to: &Lists.List(u8),
+) {
+  let code = Passages.code(&m.room, Passages.text_of(&t, one))
+  m.room.push_all(&to, m.room.joined([what, Passages.name_of(&t, one), " ", code, end, "\n"]))
+}
+
+// ---- Trials
+
+struct Bench { arena: Arenas.Arena room: Supplies.Supply }
+
+// What is wrong with the form of [text].
+positional fn wrong_with(b: &Bench, text: [u8]) -> [u8] {
+  let edits = stack(Lists.List(Edit))
+  return read_edits(&b.room, text, &edits)
+}
+
+example {
+  let b = stack(Bench)
+  b.arena.over(stack([u8; 1 << 16]))
+  b.room.open(&b.arena.source)
+  let edits = stack(Lists.List(Edit))
+  read_edits(
+    &b.room,
+    "\n=== replace Shop.price 4F0C21ab whole\r\nfn price() {\r\n}\r\n=== remove Shop.old 00000000\n\n=== add to Shop\nfn f() { }",
+    &edits,
+  ) == ""
+  edits.count == 3
+  let first = edits.get(0) else { return false }
+  first.verb == .replace and first.name == "Shop.price" and first.code == "4F0C21ab" and first.is_whole
+  first.line == 2 and first.text == "fn price() {\n}\n"
+  let last = edits.get(2) else { return false }
+  last.verb == .to and last.name == "Shop" and last.line == 7 and last.text == "fn f() { }\n"
+}
+
+example {
+  let b = stack(Bench)
+  b.arena.over(stack([u8; 1 << 16]))
+  b.room.open(&b.arena.source)
+  Texts.starts_with(text = wrong_with(&b, " \n"), front = "There is no edit.")
+  Texts.starts_with(text = wrong_with(&b, "\nfn f() { }\n"), front = "Line 2 of the edits stands before any edit.")
+  Texts.starts_with(text = wrong_with(&b, "=== put Shop.price\n"), front = "Line 1 of the edits, `=== put Shop.price`")
+  Texts.starts_with(text = wrong_with(&b, "=== add Shop.price\n"), front = "Line 1")
+  Texts.starts_with(text = wrong_with(&b, "=== add to Shop 4f0c21ab\n"), front = "Line 1")
+  Texts.starts_with(text = wrong_with(&b, "=== remove Shop.price 4f0c21ab whole\n"), front = "Line 1")
+  // Who leaves the code out gets it with the refusal, so that is no fault of the form.
+  wrong_with(&b, "=== replace Shop.price\n") == ""
+  wrong_with(&b, "=== add before Shop.price 4f0c21ab\n") == ""
+}

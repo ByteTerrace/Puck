@@ -404,6 +404,14 @@ export positional fn needs(p: &Program, name: [u8]) {
   }
 }
 
+/// Has each module of the name [name] that was added be read, though nobody asks what is wrong with it.
+export positional fn reads(p: &Program, name: [u8]) {
+  let t = &table(&p)[0] else { return }
+  for k in 0..p.units.count {
+    if let unit = &p.units.used()[k] { if t.run(unit.name) == name { unit.is_along = true } }
+  }
+}
+
 /// Reads all modules that were added and are asked, each behind those that it names, with their tests if [tests], and
 /// then holds each to the checks. Bodies are read on the cores of [crew]. Returns `false` if the system gives no
 /// memory, which leaves a message.

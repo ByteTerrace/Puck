@@ -1,0 +1,23 @@
+=== add to Shop
+// This one could be made.
+const more: u32 = 1
+=== remove Shop.prise 00000000
+=== replace Shop.price
+fn price(n: u32) -> u32 { return n / 3 }
+=== add to Shops
+const more: u32 = 1
+=== add to Shop
+fn open(n: u32 -> u32 { return n }
+=== add before Shop.price
+fn price() { }
+
+=== replace Shop.most eae4c014
+const least: u32 = 9
+=== remove Shop.most eae4c014
+=== add to Shop
+import Lists
+const some: u32 = 1
+=== add to Shop
+const some: u32 = 1
+module Other
+=== add after Shop.most

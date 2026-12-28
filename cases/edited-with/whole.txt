@@ -1,0 +1,19 @@
+=== replace Shop.price 6a7fc79a whole
+export fn price(n: u32 in 0..=100) -> u32 { return n * 2 }
+=== replace Shop.sent ac535619
+/// What [n] of them cost with the way, which costs 1.
+export fn sent(n: u32 in 0..=100) -> u32 { return wrap(price(n = n) + 1) }
+
+example { sent(n = 3) == 7 }
+=== replace Shop.tick cf32155f
+tick { sold = first }
+=== replace shop d955d6e1
+world shop {
+  rate 30
+  Shop()
+  budget { cpu 64 KiB, gpu 0 }
+}
+=== remove Shop.most 10243646
+=== add to Shop
+// One stands elsewhere if one edit takes it away and another one adds it.
+const most: u32 = 8
