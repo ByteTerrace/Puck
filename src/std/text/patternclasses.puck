@@ -945,8 +945,13 @@ positional fn gather_listed(to: &[u64], text: [u8], part: u32) -> u32? {
 
 // The name that stands at [from] of [text]: up to a comment or the end of the line, without the blanks behind it.
 positional fn name_at(text: [u8], from: u64) -> [u8] {
-  let comment = place_in(text, from, length(text), '#')
-  let end = place_in(text, from, comment, '\n')
+  // One walk that stops at either: a search for a `#` alone would go on to the end of a file that has none behind.
+  var end = from
+  while end < length(text) bound greatest(u32) {
+    let c = text[end]
+    if c == '#' or c == '\n' { break }
+    end = sat(end + 1)
+  }
   return text[from..before_blanks(text, from, end)] else ""
 }
 
@@ -955,77 +960,77 @@ example {
   name_at("0041..005A ; Latin # L& [26]\n", 13) == "Latin"
 }
 
-// Room in the table for the ranges, the names and the bytes of the names: Unicode 18.0.0 has 999 ranges of scripts and
-// 353 of blocks, 530 names and 6,722 bytes of them. A file that has more fails the trial that counts them.
-const most_listed: u32 = 1536
-const most_names: u32 = 640
-const most_name_bytes: u32 = 8192
-// Room for the lines of one file while they are put in order: `Scripts.txt` has 2,321.
-const most_lines: u32 = 4096
-
-// The places of the numbers that say how full the table is.
-const count_ranges = 0
-const count_script_ranges = 1   // How many of the ranges are those of scripts. The others are those of blocks.
-const count_names = 2
-const count_script_names = 3    // How many of the names are those of scripts.
-const count_kinds = 4
-
-// The table is made in four parts, which [build_listing] fills: the ranges, where each name begins among the bytes of
-// the names and where the last one ends, those bytes, and the numbers above.
+// Room in the tables for the ranges, the names and the bytes of the names: Unicode 18.0.0 has 999 ranges of 177 scripts
+// with 1,504 bytes of names, and 353 blocks with 5,218. A file that has more fails the trial that counts them.
+const most_script_ranges: u32 = 1280
+const most_script_names: u32 = 256
+const most_script_bytes: u32 = 2048
+const most_block_ranges: u32 = 512
+const most_block_names: u32 = 512
+const most_block_bytes: u32 = 8192
+// Room for the lines of each file while they are put in order: 2,321 of scripts and 353 of blocks.
+const most_script_lines: u32 = 4096
+const most_block_lines: u32 = 512
 
 // Whether the name of the number [n] is [name], byte by byte.
-positional fn is_listed(begins: [u32], letters: [u8], n: u32, name: [u8]) -> bool {
+positional fn is_listed(begins: [u32], spelled: [u8], n: u32, name: [u8]) -> bool {
   let begin = begins[n] else { return false }
   let end = begins[sat(n + 1)] else { return false }
   if u64(end) != sat(u64(begin) + length(name)) { return false }
-  for i in 0..length(name) { if (letters[sat(u64(begin) + i)] else 0) != name[i] { return false } }
+  for i in 0..length(name) { if (spelled[sat(u64(begin) + i)] else 0) != name[i] { return false } }
   return true
 }
 
-// The number of the name [name] among those from [first] on, which is put behind them if it is not there, or `none` if
-// there is no room for it.
-positional fn number_of_name(begins: &[u32], letters: &[u8], counts: &[u32], first: u32, name: [u8]) -> u32? {
-  let names = counts[count_names] else { return none }
-  for n in first..names { if is_listed(begins, letters, n, name) { return n } }
-  let begin = begins[names] else { return none }
-  for i in 0..length(name) { letters[sat(u64(begin) + i)] = name[i] else { return none } }
-  begins[sat(names + 1)] = sat(u32(sat(u64(begin) + length(name)))) else { return none }
-  counts[count_names] = sat(names + 1) else { return none }
-  return names
+// The number of [name] among the first [names] names, or `none` if it is not one of them.
+positional fn number_among(begins: [u32], spelled: [u8], names: u32, name: [u8]) -> u32? {
+  for n in 0..names { if is_listed(begins, spelled, n, name) { return n } }
+  return none
 }
 
-// Puts the ranges of one file [text], whose lines [lines] holds as [gather_listed] gave them, behind those of the
-// table. Ranges of one name that touch become one. Returns `false` if there is no room.
-positional fn add_file(
-  ranges: &[u64],
-  begins: &[u32],
-  letters: &[u8],
-  counts: &[u32],
-  lines: &[u64],
-  text: [u8],
-) -> bool {
-  order(lines)
-  let first_name = counts[count_names] else { return false }
-  let first_range = counts[count_ranges] else { return false }
+// Gives each line of [lines] the number of its name, in place of where the name stands in [text]. The names go into
+// [spelled] in the order in which the file first says them, and where each begins into [begins], with where the last one
+// ends behind them. The lines stand as the file has them, where those of one name follow each other, so a name is mostly
+// that of the line before. Returns `false` if there is no room.
+positional fn number_lines(lines: &[u64], text: [u8], begins: &[u32], spelled: &[u8]) -> bool {
+  var names: u32 = 0
   var number: u32 = 0
-  for one in lines {
+  for i in 0..length(lines) {
+    let one = lines[i]
     let name = name_at(text, one & number_mask)
-    let at = counts[count_ranges] else { return false }
-    // Ranges that follow each other mostly have one name, so that one is asked first.
-    if at == first_range or not is_listed(begins, letters, number, name) {
-      number = number_of_name(begins, letters, counts, first_name, name) else { return false }
+    if names == 0 or not is_listed(begins, spelled, number, name) {
+      if let known = number_among(begins, spelled, names, name) {
+        number = known
+      } else {
+        let begin = begins[names] else { return false }
+        for k in 0..length(name) { spelled[sat(u64(begin) + k)] = name[k] else { return false } }
+        begins[sat(names + 1)] = sat(u32(sat(u64(begin) + length(name)))) else { return false }
+        number = names
+        names = sat(names + 1)
+      }
     }
+    lines[i] = (one & ~number_mask) | u64(number)
+  }
+  return true
+}
+
+// Puts the ranges of [lines], which have the numbers of their names, into [to] in the order of their code points, those
+// of one name that touch as one. It puts [lines] in that order. Returns `false` if there is no room.
+positional fn join_ranges(to: &[u64], lines: &[u64]) -> bool {
+  order(lines)
+  var count: u32 = 0
+  for one in lines {
+    let number = one & number_mask
     let low = low_of(one)
     let high = high_of(one)
-    if at > first_range {
-      let before = ranges[sat(at - 1)] else { return false }
-      if before & number_mask == u64(number) and sat(high_of(before) + 1) == low {
-        ranges[sat(at - 1)] = listed_of(low_of(before), high, u64(number)) else { return false }
+    if count > 0 {
+      let before = to[sat(count - 1)] else { return false }
+      if before & number_mask == number and sat(high_of(before) + 1) == low {
+        to[sat(count - 1)] = listed_of(low_of(before), high, number) else { return false }
         continue
       }
     }
-    ranges[at] = listed_of(low, high, u64(number)) else { return false }
-    counts[count_ranges] = sat(at + 1) else { return false }
+    to[count] = one else { return false }
+    count = sat(count + 1)
   }
   return true
 }
@@ -1056,53 +1061,94 @@ const block_part_0: [u64; most_part] = {
   made
 }
 
-// Makes the table from the parts of the two files, in room that is all zeros. Returns `false` if there is no room.
-positional fn build_listing(ranges: &[u64], begins: &[u32], letters: &[u8], counts: &[u32]) -> bool {
-  let lines = stack([u64; most_lines])
+// The tables are made in several constants, since one value may take 4,194,304 steps to work out and `Scripts.txt` has
+// 196 KB. The parts above read the file, a stretch of it each. The names are numbered in one constant for each table
+// that needs them, which reads nothing but the names, and the ranges are put in order in another, which reads nothing of
+// the file. `Blocks.txt` has 12 KB, and its tables are made apart from those of the scripts.
+
+// Numbers the lines of the scripts, which [to] gets, and puts their names into [begins] and [spelled].
+positional fn number_scripts(to: &[u64], begins: &[u32], spelled: &[u8]) -> bool {
   var count: u32 = 0
-  count = append(lines, count, script_part_0)
-  count = append(lines, count, script_part_1)
-  count = append(lines, count, script_part_2)
-  count = append(lines, count, script_part_3)
-  let scripts = &lines[0..count] else { return false }
-  if not add_file(ranges, begins, letters, counts, scripts, script_file) { return false }
-  let script_ranges = counts[count_ranges] else { return false }
-  let script_names = counts[count_names] else { return false }
-  counts[count_script_ranges] = script_ranges else { return false }
-  counts[count_script_names] = script_names else { return false }
-  count = append(lines, 0, block_part_0)
-  let blocks = &lines[0..count] else { return false }
-  return add_file(ranges, begins, letters, counts, blocks, block_file)
+  count = append(to, count, script_part_0)
+  count = append(to, count, script_part_1)
+  count = append(to, count, script_part_2)
+  count = append(to, count, script_part_3)
+  let lines = &to[0..count] else { return false }
+  return number_lines(lines, script_file, begins, spelled)
 }
 
-// A constant is one table, so the table is made once for each of its parts, and each keeps its own.
-const listed_ranges: [u64; most_listed] = {
-  let made = stack([u64; most_listed])
-  let _ = build_listing(made, stack([u32; most_names + 1]), stack([u8; most_name_bytes]), stack([u32; count_kinds]))
+// Puts the ranges of the scripts into [to].
+positional fn range_scripts(to: &[u64]) -> bool {
+  let held = stack([u64; most_script_lines])
+  let count = append(held, 0, script_numbered)
+  let lines = &held[0..count] else { return false }
+  return join_ranges(to, lines)
+}
+
+// Does for the blocks what [number_scripts] does.
+positional fn number_blocks(to: &[u64], begins: &[u32], spelled: &[u8]) -> bool {
+  let count = append(to, 0, block_part_0)
+  let lines = &to[0..count] else { return false }
+  return number_lines(lines, block_file, begins, spelled)
+}
+
+// Puts the ranges of the blocks into [to].
+positional fn range_blocks(to: &[u64]) -> bool {
+  let held = stack([u64; most_block_lines])
+  if not number_blocks(held, stack([u32; most_block_names + 1]), stack([u8; most_block_bytes])) { return false }
+  let count = used_ranges(held)
+  let lines = &held[0..count] else { return false }
+  return join_ranges(to, lines)
+}
+
+// How many ranges a table of them holds: the room behind them is zeros, and no range is 0.
+positional fn used_ranges(ranges: [u64]) -> u32 { return count(for one in ranges where one != 0) }
+
+// How many names a table of their beginnings holds: the first begins at 0, and where each one ends is above it.
+positional fn used_names(begins: [u32]) -> u32 { return count(for one in begins where one != 0) }
+
+const script_numbered: [u64; most_script_lines] = {
+  let made = stack([u64; most_script_lines])
+  let _ = number_scripts(made, stack([u32; most_script_names + 1]), stack([u8; most_script_bytes]))
   made
 }
-const listed_begins: [u32; most_names + 1] = {
-  let made = stack([u32; most_names + 1])
-  let _ = build_listing(stack([u64; most_listed]), made, stack([u8; most_name_bytes]), stack([u32; count_kinds]))
+const script_begins: [u32; most_script_names + 1] = {
+  let made = stack([u32; most_script_names + 1])
+  let _ = number_scripts(stack([u64; most_script_lines]), made, stack([u8; most_script_bytes]))
   made
 }
-const listed_letters: [u8; most_name_bytes] = {
-  let made = stack([u8; most_name_bytes])
-  let _ = build_listing(stack([u64; most_listed]), stack([u32; most_names + 1]), made, stack([u32; count_kinds]))
+const script_spelled: [u8; most_script_bytes] = {
+  let made = stack([u8; most_script_bytes])
+  let _ = number_scripts(stack([u64; most_script_lines]), stack([u32; most_script_names + 1]), made)
   made
 }
-const listed_counts: [u32; count_kinds] = {
-  let made = stack([u32; count_kinds])
-  let _ = build_listing(stack([u64; most_listed]), stack([u32; most_names + 1]), stack([u8; most_name_bytes]), made)
+const script_ranges: [u64; most_script_ranges] = {
+  let made = stack([u64; most_script_ranges])
+  let _ = range_scripts(made)
+  made
+}
+const block_begins: [u32; most_block_names + 1] = {
+  let made = stack([u32; most_block_names + 1])
+  let _ = number_blocks(stack([u64; most_block_lines]), made, stack([u8; most_block_bytes]))
+  made
+}
+const block_spelled: [u8; most_block_bytes] = {
+  let made = stack([u8; most_block_bytes])
+  let _ = number_blocks(stack([u64; most_block_lines]), stack([u32; most_block_names + 1]), made)
+  made
+}
+const block_ranges: [u64; most_block_ranges] = {
+  let made = stack([u64; most_block_ranges])
+  let _ = range_blocks(made)
   made
 }
 
-// Puts into [to] the code points that none of the ranges from [first] up to before [end] of the table holds. Those are
-// the ranges of one file, in the order of their code points.
-positional fn add_gaps(to: &PatternLetters.Draft, first: u32, end: u32) {
+// Puts into [to] the code points that none of the first [count] of [ranges] holds, which stand in the order of their
+// code points.
+positional fn add_gaps(to: &PatternLetters.Draft, ranges: [u64], count: u32) {
   var next: u32 = 0
-  for i in first..end {
-    let range = listed_ranges[i] else { break }
+  for i in 0..count {
+    let range = ranges[i] else { break }
     let low = low_of(range)
     if low > next { PatternLetters.add(to = &to, low = next, high = sat(low - 1)) }
     next = sat(high_of(range) + 1)
@@ -1110,31 +1156,40 @@ positional fn add_gaps(to: &PatternLetters.Draft, first: u32, end: u32) {
   if next < code_points { PatternLetters.add(to = &to, low = next, high = code_points - 1) }
 }
 
-// Puts the code points of the script [name], or with [is_block] of the block of that name, into [to], or returns
-// `false` if no script or block is called so. `Unknown` is the script, and `No_Block` the block, of what no line of the
-// file names.
-positional fn add_listed(to: &PatternLetters.Draft, name: [u8], is_block: bool) -> bool {
-  let script_names = listed_counts[count_script_names]
-  let script_ranges = listed_counts[count_script_ranges]
-  let first_name: u32 = if is_block then script_names else 0
-  let end_name = if is_block then listed_counts[count_names] else script_names
-  let first_range: u32 = if is_block then script_ranges else 0
-  let end_range = if is_block then listed_counts[count_ranges] else script_ranges
-  if is_name(name, if is_block then "No_Block" else "Unknown") {
-    add_gaps(&to, first_range, end_range)
+// Puts into [to] the code points that [ranges] give the name [name], one of those that [begins] and [spelled] hold, or
+// with the name [unnamed] those that they give none. Returns `false` if [name] is neither.
+positional fn add_of(
+  to: &PatternLetters.Draft,
+  name: [u8],
+  unnamed: [u8],
+  ranges: [u64],
+  begins: [u32],
+  spelled: [u8],
+) -> bool {
+  let count = used_ranges(ranges)
+  if is_name(name, unnamed) {
+    add_gaps(&to, ranges, count)
     return true
   }
-  for n in first_name..end_name {
-    let begin = listed_begins[n] else { return false }
-    let end = listed_begins[sat(n + 1)] else { return false }
-    if not is_name(name, listed_letters[begin..end] else "") { continue }
-    for i in first_range..end_range {
-      let range = listed_ranges[i] else { break }
+  for n in 0..used_names(begins) {
+    let begin = begins[n] else { return false }
+    let end = begins[sat(n + 1)] else { return false }
+    if not is_name(name, spelled[begin..end] else "") { continue }
+    for i in 0..count {
+      let range = ranges[i] else { break }
       if range & number_mask == u64(n) { PatternLetters.add(to = &to, low = low_of(range), high = high_of(range)) }
     }
     return true
   }
   return false
+}
+
+// Puts the code points of the script [name], or with [is_block] of the block of that name, into [to], or returns
+// `false` if no script or block is called so. `Unknown` is the script, and `No_Block` the block, of what no line of the
+// file names.
+positional fn add_listed(to: &PatternLetters.Draft, name: [u8], is_block: bool) -> bool {
+  if is_block { return add_of(&to, name, "No_Block", block_ranges, block_begins, block_spelled) }
+  return add_of(&to, name, "Unknown", script_ranges, script_begins, script_spelled)
 }
 
 // ---- Classes by name
@@ -1367,14 +1422,10 @@ example {
   }
   scripted == 2321
   gather_listed(spans, block_file, 0) == 353
-  listed_counts[count_script_ranges] == 999 and listed_counts[count_ranges] == 1352
-  listed_counts[count_script_names] == 177 and listed_counts[count_names] == 530
-  build_listing(
-    stack([u64; most_listed]),
-    stack([u32; most_names + 1]),
-    stack([u8; most_name_bytes]),
-    stack([u32; count_kinds]),
-  )
+  used_ranges(script_ranges) == 999 and used_names(script_begins) == 177
+  used_ranges(block_ranges) == 353 and used_names(block_begins) == 353
+  range_scripts(stack([u64; most_script_ranges]))
+  range_blocks(stack([u64; most_block_ranges]))
   let blocks = stack([Surveyed; block_count])
   let covered = survey(blocks, category_spans, property_spans) else { return false }
   covered > 100 and covered <= most_mixed
