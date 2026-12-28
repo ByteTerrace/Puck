@@ -1367,22 +1367,31 @@ export positional fn complain(p: &Program, at: [u8], what: [u8]) {
 }
 
 /// Gives back what of the front of the program nobody asks once all its steps are made: the bodies of all modules
-/// ([Reading.bare]), what the threads that read them worked in, and without [keeps_trees] the files with their texts,
-/// tokens and trees.
+/// ([Reading.bare]), what the threads that read them worked in, and without [keeps_sources] the files with their texts,
+/// tokens and trees, and all of each module but what [Reading.heads_only] keeps.
 ///
-/// What stays is what the back asks on the way to a program: the table of types, what each module shows
-/// ([Program.shown]), the name, path and secrets of each unit ([Program.units]) and the messages. A unit without its
-/// file has no tree: [place_of], [failed] and [tree_of] must not be asked of it, and no message of [Program.told] can
-/// be shown again.
-export positional fn bare(p: &Program, keeps_trees: bool) {
+/// What stays is what the back asks on the way to a program: the table of types, those rows of each module
+/// ([Program.shown]), the name, path and secrets of each unit ([Program.units]) and the messages. Without its sources a
+/// unit has no tree: [place_of], [failed] and [tree_of] must not be asked of it, and no message of [Program.told] can be
+/// shown again.
+export positional fn bare(p: &Program, keeps_sources: bool) {
   for k in 0..p.units.count {
-    if let to = &read_of(&p, k)[0] { Reading.bare(&to) }
+    if let to = &read_of(&p, k)[0] {
+      Reading.bare(&to)
+      if not keeps_sources { Reading.heads_only(&to, &p.room) }
+    }
+    if keeps_sources { continue }
+    // These showed what the module kept.
+    if let unit = &p.units.used()[k] {
+      unit.stamp = ""
+      unit.whole = ""
+    }
   }
   for n in 0..length(p.readers) {
     let one = &p.readers[n] else { break }
     if one.is_open { one.work.close() }
   }
-  if not keeps_trees { drop_files(&p) }
+  if not keeps_sources { drop_files(&p) }
 }
 
 // Closes the files of the units, which have none behind this.

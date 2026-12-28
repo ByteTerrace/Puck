@@ -28,6 +28,7 @@ import Grammar
 import Lists
 import Machines
 import Made
+import Maps
 import Modules
 import Ordering
 import Pages
@@ -422,6 +423,57 @@ positional fn no_code() -> Core.Rows {
 export positional fn bare(to: &Read) {
   to.writer.s.m.core = no_code()
   to.code.close()
+}
+
+/// Keeps of the module of [to] what the way from its steps to a program reads, in memory of [room], and gives back the
+/// rest of it, which is nearly all: behind [bare] and [settle], where no more is read, checked or tried of it.
+///
+/// What stays is what the module is, and these rows. The check for secrets in the code asks its functions and their
+/// parameters what they take and give ([Inspecting]), and so does the writer of WebAssembly of what others call. The
+/// functions that lifetimes did not judge whole are found by what each of them keeps ([Auditing.halves]). Which modules
+/// it names says which messages go behind the others. All else is empty behind this: what its names stand for, its
+/// types, constants, claims, scripts and tests, and the words of its messages. Without memory for the copy all stays.
+export positional fn heads_only(to: &Read, room: &Supplies.Supply) {
+  let m = &to.writer.s.m
+  let functions = stack(Lists.List(Modules.Function))
+  let _ = room.put_all(&functions, m.functions.used())
+  let params = stack(Lists.List(Modules.Param))
+  let _ = room.put_all(&params, m.params.used())
+  let kept = stack(Lists.List(Modules.Kept))
+  let _ = room.put_all(&kept, m.kept.used())
+  let sees = stack(Lists.List(Modules.Seen))
+  let _ = room.put_all(&sees, m.sees.used())
+  if room.short { return }
+  m.functions = functions
+  m.params = params
+  m.kept = kept
+  m.sees = sees
+  let named = stack(Maps.Map(u32, u32))
+  m.named = named
+  m.meanings = Lists.List(memory = [])
+  m.declared = Lists.List(memory = [])
+  m.constants = Lists.List(memory = [])
+  m.cycles = Lists.List(memory = [])
+  m.claims = Lists.List(memory = [])
+  m.terms = Lists.List(memory = [])
+  m.ends = Lists.List(memory = [])
+  m.inputs = Lists.List(memory = [])
+  m.randoms = Lists.List(memory = [])
+  m.scripts = Lists.List(memory = [])
+  m.passes = Lists.List(memory = [])
+  m.shown = Lists.List(memory = [])
+  m.cells = Lists.List(memory = [])
+  m.tests = Lists.List(memory = [])
+  m.asked = Lists.List(memory = [])
+  m.numbers = Lists.List(memory = [])
+  m.bytes = Lists.List(memory = [])
+  m.exacts.pool = Wholes.Pool(words = [], used = 0, full = false)
+  to.stamp = ""
+  to.whole = ""
+  let lies = stack(Summaries.Shapes)
+  to.lies = lies
+  to.seen_lies = 0
+  to.kept.close()
 }
 
 /// What the module of [to] learned of where views lie, beside what it was given. It goes with [close].
