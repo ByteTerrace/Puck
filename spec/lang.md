@@ -527,7 +527,7 @@ Blocks can run repeatedly or never, in any order. Check limits inside.
 If a block writes a captured variable, the call must stand alone (`T036`).
 Afterwards the checker uses the variable's declared range.
 In `begin`, `tick` or a `script`, a call that passes both `&state` and a block
-is also refused (`T036`), [even if the block never uses state](../cases/missing/state-and-block.puck).
+is also refused (`T036`) if the block uses the state. One that uses none [passes](../cases/state-beside-a-block.puck).
 Read structs with arrays in place and pass indices for views.
 
 Each final path supplies a value. Blocks exclude `return`, `break` and
