@@ -12,7 +12,6 @@ import InputLines
 import JsonRooms
 import Letters
 import Os
-import Queues
 import Shell
 import Supplies
 import Texts
@@ -63,7 +62,9 @@ struct Work {
   m: Shell.Shell
   place: Consoling.Place
   session: [u8; Consoles.id_bytes]
-  asked: Queues.Queue(Asked, asked_most)  // Those whose answers are not out yet.
+  all: [Asked; asked_most]
+  first: u32
+  count: u32 in 0..=asked_most
   told: Arenas.Arena         // The answers in [Asked.text].
   room: Supplies.Supply
 }
@@ -90,7 +91,7 @@ positional fn work(c: &Channel, w: &Work) {
   while true unbounded {
     let is_over = atomic_add(u32, address(c.is_over), 0) != 0
     // Whoever writes faster than the node takes operations waits here, and the lines in the box.
-    if w.asked.count < asked_most {
+    if w.count < asked_most {
       let letter = Letters.take(&c.lines.box)
       if letter != 0 {
         let one = &Letters.read(letter)[0]
@@ -113,7 +114,7 @@ positional fn work(c: &Channel, w: &Work) {
         continue
       }
     }
-    if w.asked.count != 0 {
+    if w.count != 0 {
       let mark = w.m.arena.mark()
       tell_next(&c, &w)
       w.m.arena.reset(mark)
@@ -149,13 +150,16 @@ positional fn refuse(c: &Channel, w: &Work, why: [u8]) {
 }
 
 positional fn put(w: &Work, id: [u8; Consoles.id_bytes], text: [u8], is_told: bool) {
-  // A line is taken from the box only while there is room for it here, so none is lost.
-  let _ = w.asked.push(Asked(id = id, is_told = is_told, text = w.room.copy(text)))
+  let one = &w.all[(w.first + w.count) % asked_most]
+  one.id = id
+  one.is_told = is_told
+  one.text = w.room.copy(text)
+  w.count = min(w.count + 1, asked_most)
 }
 
 // Tells what the first line came to, or waits a moment for that, or for another line.
 positional fn tell_next(c: &Channel, w: &Work) {
-  let one = w.asked.get(0) else { return }
+  let one = &w.all[w.first % asked_most]
   if one.is_told {
     let _ = Os.out(text = one.text)
   } else {
@@ -163,9 +167,10 @@ positional fn tell_next(c: &Channel, w: &Work) {
     if answer.status == .pending { return }
     let _ = Os.out(text = said(&c, &w.m, answer))
   }
-  // It was read above.
-  let _ = w.asked.pop()
-  if w.asked.count == 0 { w.told.reset(0) }
+  one.text = ""
+  w.first = (w.first + 1) % asked_most
+  w.count = sat(w.count - 1)
+  if w.count == 0 { w.told.reset(0) }
 }
 
 positional fn said(c: &Channel, m: &Shell.Shell, answer: Consoling.Answer) -> [u8] {
