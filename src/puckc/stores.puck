@@ -832,6 +832,12 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   if o.beside { add(&m, &p, "--split-screen") }
   if o.record { add(&m, &p, "--record") }
   if o.twice { add(&m, &p, "--verify-replay") }
+  if m.tells_memory { add(&m, &p, CommandLine.opt_memory.name) }
+  if m.guards { add(&m, &p, CommandLine.opt_guard.name) }
+  if m.hashes != "" {
+    add(&m, &p, CommandLine.opt_hashes.name)
+    add(&m, &p, m.hashes)
+  }
   if o.console { add(&m, &p, "--console") }
   if o.paused { add(&m, &p, "--paused") }
   if o.no_gamepads and not Os.set_variable(name = "PUCK_DEVICES", value = "none") {

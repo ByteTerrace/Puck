@@ -25,7 +25,6 @@ export const usual_port: u32 = 8080
 export const usual_share: u32 = 5
 export const usual_layouts: u32 = 8
 export const usual_budget: u32 = 2
-export const cache_modes: [[u8]] = ["report", "verify", "fault"]
 /// Keep child statuses in diagnostics. They do not describe the command line of puckc.
 export positional fn result_of(code: u32) -> u32 {
   return if code == success then success else if code == invalid then invalid else failed
@@ -60,12 +59,12 @@ export const opt_cores: CommandLines.Option = CommandLines.Option(
   kind = .number,
   low = 1,
   high = 64,
-  says = "Use this many threads, up to the hardware limit. Defaults to one per core (PUCK_CORES).",
+  says = "Use this many threads, up to the hardware limit. Defaults to one per core.",
 )
 export const opt_cache_at: CommandLines.Option = CommandLines.Option(
   name = "--cache-at",
   value = "<dir>", kind = .text,
-  says = "Share cached builds here. Defaults to PUCK_CACHE_AT or cache beside the output.",
+  says = "Share cached builds here. Defaults to cache beside the output.",
 )
 export const opt_in: CommandLines.Option = CommandLines.Option(
   name = "--in",
@@ -478,9 +477,31 @@ export const opt_fit: CommandLines.Option = CommandLines.Option(
   says = "Tell what one of each cause costs, by tables with named columns, and how far that may be off.",
 )
 
+export const opt_memory: CommandLines.Option = CommandLines.Option(
+  name = "--memory",
+  says = "Tell who holds memory after each phase, and how much was reserved at the highest.",
+)
+export const opt_guard: CommandLines.Option = CommandLines.Option(
+  name = "--guard",
+  says = "Never hand out the addresses of a closed arena again, so that a use of it ends the command. It works on one thread.",
+)
+export const opt_hashes: CommandLines.Option = CommandLines.Option(
+  name = "--hashes",
+  value = "<number>",
+  kind = .number,
+  says = "Hash the tables of the command with this number. What a command makes does not hang on it.",
+)
+export const opt_processor: CommandLines.Option = CommandLines.Option(
+  name = "--processor",
+  value = "least",
+  kind = .choice,
+  says = "Have check take the processor for one of ISA 1 without SHA instructions.",
+)
+
 /// Options accepted before or after the operands of every command.
 export const common: [CommandLines.Option] = [
-  opt_cores, opt_cache_at, opt_in, opt_within, opt_cache_report, opt_cache_verify, opt_cache_fault, opt_cache_read_only
+  opt_cores, opt_cache_at, opt_in, opt_within, opt_cache_report, opt_cache_verify, opt_cache_fault, opt_cache_read_only,
+  opt_memory, opt_guard, opt_hashes, opt_processor
 ]
 
 export const verb_help: [u8] = "help"

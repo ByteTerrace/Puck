@@ -89,12 +89,7 @@ fn shared() {
   }
   Shell.say(" alone or immediately before or after the command.\nOptions for every command\n")
   print_options("")
-  Shell.say("PUCK_CACHE selects ")
-  for k in 0..length(CommandLine.cache_modes) {
-    if k > 0 { Shell.say(if k + 1 == length(CommandLine.cache_modes) then " or " else ", ") }
-    Shell.say(CommandLine.cache_modes[k])
-  }
-  Shell.say(". Use a separate output directory to protect existing saves.\n")
+  Shell.say("Use a separate output directory to protect existing saves.\n")
   Shell.say("Exit ")
   Shell.say_number(CommandLine.success)
   Shell.say(" on success, ")

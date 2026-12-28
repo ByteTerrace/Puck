@@ -18,7 +18,6 @@ import Pages
 import Startup
 import Supplies
 import SystemErrors
-import Texts
 import Threads
 
 const first_arena = 1 << 26      // bytes of [Program.arena] at its start
@@ -34,21 +33,13 @@ export struct Program {
 
 /// Opens [p] for the process that began with [start]. It returns `false` if the system gives no memory, which [end]
 /// then says.
-///
-/// `PUCK_GUARD=1` has each arena be found out that is used after its end ([Arenas.guard]). `PUCK_HASHES` gives the
-/// number that tables hash with, which is chance without it ([Pages.System]).
 export positional fn open(p: &Program, start: ptr, why: &SystemErrors.Failure) -> bool {
   p.environment = Environment.Environment(start = start)
   Startup.open_memory(start = start, to = &p.system)
   let chance = stack([u8; 8])
   // Without chance a stranger can choose keys that make a table slow, and all goes on.
   if Startup.random(to = chance) == 0 { p.system.secret = load(u64, chance) }
-  let word = stack([u8; 32])
-  let hashes = Startup.variable(start = start, name = "PUCK_HASHES", to = word)
-  if hashes.code == 0 { p.system.secret = Texts.parse_u64(text = word[0..hashes.value] else "") else p.system.secret }
-  let guard = Startup.variable(start = start, name = "PUCK_GUARD", to = word)
-  let is_guarded = guard.code != 0 or guard.value != 1 or word[0] != '1' or Arenas.guard(by = &p.system)
-  if is_guarded and p.arena.open(by = &p.system, first = first_arena) {
+  if p.arena.open(by = &p.system, first = first_arena) {
     p.room.open(&p.arena.source)
     return true
   }

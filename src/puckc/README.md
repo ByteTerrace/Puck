@@ -83,12 +83,12 @@ Keep the assembler, decoder and listing on the same [instruction table](../compi
 
 ## Memory that is given back
 
-`PUCK_MEMORY=1` tells what the memory of a command holds after each phase.
+`--memory` tells what the memory of a command holds after each phase.
 
 The checker refuses a view that is used after its memory was [given back](../../spec/lang.md#functions-that-give-memory-back),
 where it can trace it. A read that it cannot trace, such as one through an address, is often silent, since another
 arena gets the same addresses. After a change that gives memory back earlier, run the commands that it
-serves with `PUCK_GUARD=1`. Then [arenas](../std/memory/arenas.puck) never hand out the addresses of a closed arena
+serves with `--guard`. Then [arenas](../std/memory/arenas.puck) never hand out the addresses of a closed arena
 again, and what lies above a reset mark cannot be read until it is taken again. A stale read or write ends the command
 with a fault at its instruction. The ranges that a [reserve](../std/memory/reserves.puck) gives its long lists are
 arenas too, and so is the room that a pass over a program empties for each function, so both are covered. Two cases
@@ -104,8 +104,8 @@ first range for what is usual and not for the most there can be.
 A process reserves at most 1 TiB at once, all its ranges together and [on every machine](../std/memory/pages.puck). A
 command that asks for more is refused like one without memory. It says what held the addresses, and fails in any case.
 
-`PUCK_MEMORY=1` tells at the end of each command how much was reserved at the highest, and each phase says who
-reserves it. With `PUCK_GUARD=1` the addresses that closed arenas have used count too, since nobody gets them again.
+`--memory` tells at the end of each command how much was reserved at the highest, and each phase says who
+reserves it. With `--guard` the addresses that closed arenas have used count too, since nobody gets them again.
 Arenas begin with 1 MiB at most there.
 
 A command over many programs reads one after the other and lets each go before the next. Keep what a later step reads
@@ -131,7 +131,7 @@ Worktree root to put managed worktrees in the same folder. Antigravity keeps its
 app data directory with no setting to change that root, so create a worktree with `puckc worktree` and open it in
 Local mode.
 
-Give all of them one build cache, outside the worktrees: `PUCK_CACHE_AT=<dir>`, or `--cache-at <dir>` for one command. A build then takes what another tree made of the same sources, and after an
+Give all of them one build cache, outside the worktrees: `--cache-at <dir>` with each command. A build then takes what another tree made of the same sources, and after an
 edit checks and makes only what differs. Commands have to run from the root of their worktree, since the paths of the
 sources as they are named from there are part of what is compared. Any number of commands can use the folder at once.
 `seed` takes nothing from there.
@@ -143,7 +143,7 @@ with `=>` side by side. `check` also tries their blocks that way. Each thread mo
 takes memory for the modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four
 and 710 MB on eight, and a check of the library with an empty cache 110, 230 and 380 MB. A check of the compiler with
 all its blocks takes 0.7, 1.1 and 1.5 GB, and with `--platform web` 1.1, 1.9 and 2.6 GB. So give each of several agents its
-share of the cores with `PUCK_CORES=4`, or `--cores 4` for one command. `check --each` keeps all its cores at work all
+share of the cores with `--cores 4` with each command. `check --each` keeps all its cores at work all
 the time: it has a process for each, and over the cases of this checkout one of them held 120 MB at most. The ticks of
 `run` take every core that they get. What comes out is the same with any number.
 
@@ -567,7 +567,7 @@ A file with something wrong is never cached, and one whose blocks read the count
 [instruction that it lacks](../../spec/lang.md#documentation), is checked each time, as are cases. `--cache-report` names the files that have to be checked. `--cache-verify` checks all of them, and ends with 1 where the
 cache says something else.
 
-With `PUCK_PROCESSOR=least`, `check` takes the processor for one of ISA 1 without SHA instructions, and with AES, where
+With `--processor least`, `check` takes the processor for one of ISA 1 without SHA instructions, and with AES, where
 it chooses which blocks run as machine code. A block that meets an SHA instruction in the interpreter is left there and
 counted, and one that the interpreter gives up is counted as not tried to its end. One that asks the processor first
 runs as machine code, where the processor answers as it is. What such a check finds is cached apart from what one
@@ -596,11 +596,11 @@ the processor or its system lacks something, it says what on stderr and ends wit
 the code that `check` tries for that target.
 
 Whatever a check or a run begins to read has to become part of a key, or a save takes code that is wrong and no test of
-the source finds it. `--cache-report`, or `PUCK_CACHE=report` for every command, says how many files `check` has to look
-into and which, and how long each part of `run` took. `--cache-verify`, or `PUCK_CACHE=verify`, takes nothing: `check`
+the source finds it. `--cache-report` says how many files `check` has to look
+into and which, and how long each part of `run` took. `--cache-verify` takes nothing: `check`
 checks every file and `run` makes every plan and program again, and either holds that against what was kept. It ends with
 1 where that is something else: then a key leaves something out. So a `run` with it that follows edits asks this of each
-save. `--cache-fault`, or `PUCK_CACHE=fault`, shows that the comparison works: it changes one byte of the first result
+save. `--cache-fault` shows that the comparison works: it changes one byte of the first result
 that is compared, so the command has to say so and to end with 1, and it says too if there was none to change. What comes
 out never hangs on how many threads there are: `puckc seed` makes the compiler once on several cores and once on one.
 
@@ -619,7 +619,7 @@ everywhere. It also saves into worlds that `puckc run` plays, since no build and
 outlives its edits. It starts itself with copies of `slice` and `harbor` under `out/saves`: two edits, a mistake that has
 to be refused, and its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
 A run that dies or hangs is told with its exit code and what it said last. With
-`PUCK_GUARD=1` a read of what an earlier edit gave back ends it at once.
+`--guard` a read of what an earlier edit gave back ends it at once.
 
 Whether every world has a plan for each system is asked first. Each world is made and played in processes of its own, so
 that what it took of the system is given back before the next one: on Linux all of them in one process meet the limit
