@@ -259,7 +259,7 @@ and [`Rewriting`](../src/compiler/passes/rewriting.puck) leaves out those that f
 Signal between threads by a word of its own, never by a member of a struct that is assigned whole or by a number of 256 bits.
 `gap 3` behind the address says that no member has the next three bytes. A copy may take them along where the read and the
 write both say so, and a write may put zeros there.
-Exception: `Packed.widen` coalesces four adjacent `u32`/`u64` loads/stores used solely as `u32x4`/`u64x4` lanes into one unordered vector access.
+Exception: [Sidewise](../src/compiler/native/sidewise.puck) joins four loads of `u32` or `u64` that lie side by side and only fill the lanes of one `u32x4` or `u64x4` into one load, and four stores of the lanes of one such vector into one store. The lanes of that access have no order among them.
 
 ### 3.5 Integers of 128 bits, and longer ones
 

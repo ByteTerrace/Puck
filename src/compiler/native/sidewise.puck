@@ -11,6 +11,15 @@
 /// of the first store, and between the first of the old reads and that place nothing writes memory. So rows that
 /// overlap give what they gave.
 ///
+/// A vector of four words that a source writes is taken the same way. Where it is made of four words that lie side by
+/// side, one read gives it, and where its four lanes are written word behind word, one write does:
+///
+///     let x: u64x4 = (a[0], a[1], a[2], a[3])        // one load, where each word was loaded and put into its lane
+///     to[0] = x.x  to[1] = x.y  to[2] = x.z  to[3] = x.w        // one store
+///
+/// The lanes lie as the words do, the first lowest. The read stands where the vector was made, with nothing that writes
+/// memory behind the first of the old reads.
+///
 /// What other threads may look at goes one word after the other: in code of a node only steps that are loose
 /// ([Pir.Traits]) are joined, as [StructCopies] has it.
 ///
@@ -56,7 +65,11 @@ export positional fn run(c: &Edited.Code, ordered: bool) -> bool {
     while at != nowhere and not c.room.short bound nowhere {
       let next = c.place(at).after
       let g = stack(Group)
-      if not (taken[at] else true) and gathers(&c, at, ordered, uses, taken, &g) {
+      if (taken[at] else true) {
+        at = next
+        continue
+      }
+      if gathers(&c, at, ordered, uses, taken, &g) {
         place(&c, &g)
         for k in 0..words {
           for step in stack([g.stores[k], g.makers[k], g.first[k], g.second[k]]) {
@@ -64,6 +77,8 @@ export positional fn run(c: &Edited.Code, ordered: bool) -> bool {
             taken[step] = true else { return false }
           }
         }
+      } else if not reads_as_one(&c, at, ordered, uses, taken, &gone) {
+        let _ = writes_as_one(&c, at, ordered, uses, taken, &gone)
       }
       at = next
     }
@@ -150,6 +165,127 @@ positional fn reads_ahead(c: &Edited.Code, at: u32, g: &Group) -> bool {
     here = c.place(here).before
   }
   return left == 0
+}
+
+// ---- A vector of four words
+
+// Whether a register holds four words of [type], which lie in memory one behind the other.
+positional fn is_four(type: Pir.Type) -> bool {
+  return type.lanes == words and (type.kind == .u64 or type.kind == .u32)
+}
+
+// Whether the step [at] reads or writes one word of [type] that this may join.
+positional fn is_lane(c: &Edited.Code, at: u32, op: Pir.Op, type: Pir.Type, ordered: bool) -> bool {
+  let step = c.step(at)
+  if step.op != op or step.extra.count != 0 { return false }
+  if ordered and step.traits & .loose == .none { return false }
+  let value = if op == .load then c.result(at) else c.read_at(at, 0)
+  return c.type(value) == Pir.single(kind = type.kind)
+}
+
+// Whether [at] reads or writes the lane [lane] of the vector of [type] that [first] begins.
+positional fn is_lane_of(c: &Edited.Code, first: u32, at: u32, lane: u32, type: Pir.Type) -> bool {
+  let bytes: i64 = type.kind.bytes()
+  return address_of(&c, at) == address_of(&c, first) and c.step(at).number == c.step(first).number + bytes * lane
+}
+
+// Has the vector that the step [at] makes of four words that lie side by side be read as one. Notes in [gone] what it
+// stands for.
+positional fn reads_as_one(
+  c: &Edited.Code,
+  at: u32,
+  ordered: bool,
+  uses: [u32],
+  taken: &[bool],
+  gone: &Lists.List(u32),
+) -> bool {
+  let step = c.step(at)
+  let made = c.result(at)
+  let type = c.type(made)
+  if step.op != .vector or step.operands.count != words or c.give_count(at) != 1 or not is_four(type) { return false }
+  let reads = stack([u32; 4])
+  var loose = Pir.Traits.loose
+  for lane in 0..words {
+    let read = c.maker(c.read_at(at, lane))
+    if read == nowhere or (taken[read] else true) or c.place(read).region != c.place(at).region { return false }
+    if not is_lane(&c, read, .load, type, ordered) or (uses[c.result(read)] else 0) != 1 { return false }
+    reads[lane] = read
+    if not is_lane_of(&c, reads[0], read, lane, type) { return false }
+    loose = loose & c.step(read).traits
+  }
+  // Between the first of the old reads and the new one nothing writes memory.
+  var left: u32 = words
+  var here = c.place(at).before
+  for _ in 0..most_back {
+    if left == 0 or here == nowhere { break }
+    let op = c.step(here).op
+    if op == .load {
+      if any(for read in reads { read == here }) { left -= 1 }
+    } else if not Edited.is_expression(op) {
+      return false
+    }
+    here = c.place(here).before
+  }
+  if left != 0 { return false }
+  wrap(c.copies += 1)
+  c.set_gives(at, [c.fresh(type, nowhere, added_name, c.copies)])
+  let row = Pir.Step(op = .load, traits = loose, mark = step.mark, number = c.step(reads[0]).number)
+  let _ = c.add(row, [address_of(&c, reads[0])], [made], at)
+  c.room.push(&gone, at)
+  taken[at] = true else { return false }
+  for read in reads {
+    c.room.push(&gone, read)
+    taken[read] = true else { return false }
+  }
+  return true
+}
+
+// Has the four lanes of one vector that are written word behind word, the first by the store [at], be written as one.
+// Notes in [gone] what it stands for.
+positional fn writes_as_one(
+  c: &Edited.Code,
+  at: u32,
+  ordered: bool,
+  uses: [u32],
+  taken: &[bool],
+  gone: &Lists.List(u32),
+) -> bool {
+  if c.step(at).op != .store { return false }
+  let from = c.maker(c.read_at(at, 0))
+  if from == nowhere or c.step(from).op != .extract { return false }
+  let vector = c.read_at(from, 0)
+  let type = c.type(vector)
+  if not is_four(type) { return false }
+  let stores = stack([u32; 4])
+  let lanes = stack([u32; 4])
+  var loose = Pir.Traits.loose
+  var here = at
+  for lane in 0..words {
+    // Between two stores only numbers are worked out.
+    while here != nowhere and here != at and c.step(here).op != .store bound nowhere {
+      if not Edited.is_expression(c.step(here).op) { return false }
+      here = c.place(here).after
+    }
+    if here == nowhere or (taken[here] else true) or not is_lane(&c, here, .store, type, ordered) { return false }
+    if not is_lane_of(&c, at, here, lane, type) { return false }
+    let value = c.read_at(here, 0)
+    let taker = c.maker(value)
+    if taker == nowhere or c.step(taker).op != .extract or c.read_at(taker, 0) != vector { return false }
+    if c.step(taker).number != lane or (uses[value] else 0) != 1 { return false }
+    stores[lane] = here
+    lanes[lane] = taker
+    loose = loose & c.step(here).traits
+    here = c.place(here).after
+  }
+  let write = Pir.Step(op = .store, traits = loose, mark = c.step(at).mark, number = c.step(at).number)
+  let _ = c.add(write, [vector, address_of(&c, at)], c.no_values(), at)
+  for k in 0..words {
+    for step in stack([stores[k], lanes[k]]) {
+      c.room.push(&gone, step)
+      taken[step] = true else { return false }
+    }
+  }
+  return true
 }
 
 // Puts the reads of both rows, the operator and the write of [g] in front of its first store.
@@ -302,4 +438,50 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   tries(group_of(&room, 2, 4, 0, true), false, trial_row + 64) == .refused
+}
+
+// A vector of the four words at `%a` and one of those at `%b`, joined by `xor` and written lane by lane [to] bytes
+// behind `%a`. The words have 8 bytes if [is_long] and else 4, the steps are loose if [is_loose], and with [turned] the
+// lanes are written in the other order than they lie.
+positional fn lanes_of(room: &Supplies.Supply, is_long: bool, to: u32 in 0..=72, is_loose: bool, turned: bool) -> [u8] {
+  let kind: [u8] = if is_long then "u64" else "u32"
+  let bytes: u32 = if is_long then 8 else 4
+  let loose: [u8] = if is_loose then "loose " else ""
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, "module m\n\nfn @main(%a: ptr, %b: ptr) -> () effect sim {\n")
+  for row in stack(["a", "b"]) {
+    for k: u32 in 0..4 {
+      let word = room.decimal(k)
+      room.push_all(
+        &text,
+        room.joined(["  %", row, word, " = load ", loose, kind, ", %", row, " + ", room.decimal(k * bytes), "\n"]),
+      )
+    }
+  }
+  for row in stack(["a", "b"]) {
+    room.push_all(
+      &text,
+      room.joined(["  %v", row, " = vec ", kind, "x4, %", row, "0, %", row, "1, %", row, "2, %", row, "3\n"]),
+    )
+  }
+  room.push_all(&text, "  %r = xor %va, %vb\n")
+  for k: u32 in 0..4 {
+    let word = room.decimal(k)
+    let lane = room.decimal(if turned then 3 - k else k)
+    room.push_all(&text, room.joined(["  %r", word, " = extract %r, ", lane, "\n"]))
+    room.push_all(&text, room.joined(["  store ", loose, "%r", word, ", %a + ", room.decimal(to + k * bytes), "\n"]))
+  }
+  room.push_all(&text, "  return\n}\n")
+  return text.used()
+}
+
+// A vector of four words that is read word by word and written lane by lane, with a second row anywhere around the
+// first and a write anywhere behind it. Where other threads may look, only loose steps are joined.
+property(is_long: bool, behind: i64 in -40..=40, to: u32 in 0..=72, is_loose: bool, ordered: bool, turned: bool) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let came = tries(lanes_of(&room, is_long, to, is_loose, turned), ordered, wrap(u32(trial_row + behind)))
+  came == (if ordered and not is_loose then Trial.refused else .same)
 }

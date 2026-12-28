@@ -53,7 +53,9 @@ export positional fn run(
   // Other threads may look at what code of a node writes, one word after the other.
   let turns = widens and f.effect != .node and any(for step in body.steps { step.op == .loop })
   let paces = Paces.may_run(&body)
-  if not stores and not turns and not paces { return true }
+  // A vector that a source makes of four words can be one read, where nothing is stored too.
+  let vectors = widens and any(for step in body.steps { step.op == .vector })
+  if not stores and not turns and not paces and not vectors { return true }
   let c = &t.code
   Edited.renew(&c, &t.written)
   c.room.open(&c.arena.source)
@@ -62,7 +64,7 @@ export positional fn run(
   if turns and Lanewise.run(&c, widest == 64) { t.differs = true }
   if paces { let _ = Paces.run(&c) }
   // Both processors get the same of it: a number of 256 bits fills a register of 32 bytes.
-  if stores { let _ = Sidewise.run(&c, f.effect == .node) }
+  if stores or vectors { let _ = Sidewise.run(&c, f.effect == .node) }
   if stores and StructCopies.run(&c, f.effect == .node, widest) { t.differs = true }
   if Edited.is_short(&c) or not Edited.write(&c, 0, &t.written) { return false }
   body.steps = t.written.steps.used()
