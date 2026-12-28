@@ -17,6 +17,15 @@ const most: u64 = 0x7FFFFFFFFFFFFFFF
 const the_adcx: Instructions.Named = Seats.named("adcx")
 const the_add: Instructions.Named = Seats.named("add")
 const the_adox: Instructions.Named = Seats.named("adox")
+const the_andn: Instructions.Named = Seats.named("andn")
+const the_bextr: Instructions.Named = Seats.named("bextr")
+const the_blsi: Instructions.Named = Seats.named("blsi")
+const the_blsmsk: Instructions.Named = Seats.named("blsmsk")
+const the_blsr: Instructions.Named = Seats.named("blsr")
+const the_btc: Instructions.Named = Seats.named("btc")
+const the_btr: Instructions.Named = Seats.named("btr")
+const the_bts: Instructions.Named = Seats.named("bts")
+const the_bzhi: Instructions.Named = Seats.named("bzhi")
 const the_bswap: Instructions.Named = Seats.named("bswap")
 const the_bt: Instructions.Named = Seats.named("bt")
 const the_clc: Instructions.Named = Seats.named("clc")
@@ -305,11 +314,77 @@ positional fn extend(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.put(d, to)
 }
 
+// The flags of `u0 & u1`, or those that have bit u1 of u0 in the carry. `bt` with a register takes the bit's number
+// modulo the size, and of a word in memory would read any word there, so both work on registers.
+positional fn tested(w: &Seats.Work, i: Lir.Ins, a: Lir.Arg, b: Lir.Arg) {
+  let register = w.held(a)
+  let number: i64 = wrap(b.number)
+  if i.tests == 2 {
+    if b.what == .number {
+      w.with(the_bt, i.size, register, number)
+    } else {
+      w.pair(the_bt, i.size, register, w.held(b))
+    }
+    return
+  }
+  // A mask that 4 bytes hold asks the same of the lower half of 8, where 8 would give it the sign of its bit 31.
+  if b.what == .number and b.number <= 0xFFFFFFFF {
+    w.with(the_test, 4, register, number)
+    return
+  }
+  w.pair(the_test, i.size, register, w.held(b))
+}
+
+// The instruction of [Lir.Bit] that [i] says.
+positional fn single(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let a = uses[0] else { return }
+  let b = uses[1] else { return }
+  if i.member >= u8(Lir.Bit.set) {
+    // These change the register that they read.
+    let to = begun(&w, d, a, [b])
+    let row = if i.member == u8(Lir.Bit.set) then the_bts
+        else if i.member == u8(Lir.Bit.clear) then the_btr
+        else the_btc
+    if b.what == .number {
+      let number: i64 = wrap(b.number)
+      w.with(row, i.size, to, number)
+    } else {
+      w.pair(row, i.size, to, w.held(b))
+    }
+    w.put(d, to)
+    return
+  }
+  let from = w.held(a)
+  if i.member <= u8(Lir.Bit.up_to_lowest) {
+    let to = w.target_over(d, a)
+    let row = if i.member == u8(Lir.Bit.clear_lowest) then the_blsr
+        else if i.member == u8(Lir.Bit.lowest) then the_blsi
+        else the_blsmsk
+    w.pair(row, i.size, to, from)
+    w.put(d, to)
+    return
+  }
+  let other = w.held(b)
+  let to = w.target_over(d, a)
+  if i.member == u8(Lir.Bit.without) {
+    w.three(the_andn, i.size, to, from, other)
+  } else {
+    w.three(if i.member == u8(Lir.Bit.low) then the_bzhi else the_bextr, i.size, to, from, other)
+  }
+  w.put(d, to)
+}
+
 // The flags of the two first operands.
 positional fn flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let a = uses[0] else { return }
   let b = uses[1] else { return }
+  if i.tests != 0 {
+    tested(&w, i, a, b)
+    return
+  }
   let at = w.spot(a)
   if Notes.is_slot(at) and not is_near(&w, a) {
     // It takes no register where it lies.
@@ -584,6 +659,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.put(d, to)
     }
     shift { shift(&w, &c, i) }
+    bits { single(&w, &c, i) }
     rotate { rotate(&w, &c, i) }
     extend { extend(&w, &c, i) }
     step {

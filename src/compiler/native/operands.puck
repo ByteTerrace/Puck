@@ -7,6 +7,7 @@
 ///
 /// Costs two walks over the instructions.
 module Operands
+import BitOps
 import Lir
 import Lists
 import Supplies
@@ -24,6 +25,8 @@ positional fn commutes(i: Lir.Ins) -> bool {
 // Which operand of [i] is the value [v], so that it can be read from memory: a place of [Lir.Ins.takes], or 0.
 positional fn takes(c: &Lir.Code, i: Lir.Ins, v: u32) -> u8 {
   if i.op != .alu and i.op != .multiply and i.op != .compare { return 0 }
+  // `test` and `bt` read their operands from registers.
+  if i.tests != 0 { return 0 }
   let uses = c.used(i)
   let a = uses[0] else { return 0 }
   let b = uses[1] else { return 0 }
@@ -80,8 +83,10 @@ positional fn is_alike(c: &Lir.Code, at: u32, other: Lir.Arg) -> bool {
   return asks.op == .jcc and (asks.cond == .equal or asks.cond == .unequal) and next.op != .jcc
 }
 
-/// Takes the loads of [c] into the instructions that read them.
+/// Takes the loads of [c] into the instructions that read them. The instructions on single bits are chosen first
+/// ([BitOps]), since they read registers.
 export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
+  BitOps.take(&c, &room)
   let reads: &[u32] = room.zeros(c.regs.count)
   if room.short { return }
   for n in 0..c.ins.count {

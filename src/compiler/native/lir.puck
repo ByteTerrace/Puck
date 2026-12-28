@@ -112,6 +112,21 @@ export enum Op: u8 {
   raise = 72           /// Has the carry flag, d, be the lowest bit of u0.
   clear = 73           /// d = 0, and no carry is in any flag.
   count_down = 74      /// d = u0 - 1, and the flags say whether that is 0. The carry flag stays.
+  /// d = u0 and u1 by the [Bit] that [Ins.member] says, by one instruction of x86-64 ([BitOps]).
+  bits = 75
+}
+
+/// What an [Op.bits] does.
+export enum Bit: u8 {
+  clear_lowest = 0     /// u0 without its lowest set bit,
+  lowest = 1           /// that bit alone,
+  up_to_lowest = 2     /// all bits up to it,
+  without = 3          /// u1 without the bits of u0,
+  low = 4              /// the lowest u1 bits of u0,
+  field = 5            /// the bits of u0 from the low byte of the number u1 on, as many as its next byte says,
+  set = 6              /// u0 with the bit u1 set,
+  clear = 7            /// cleared,
+  flip = 8             /// or turned over.
 }
 
 /// By which way an [Op.root] is found, rounded down or to the nearest whole number. No secret has one (`SEC03`), so a
@@ -154,6 +169,9 @@ export struct Ins {
   clobbers: u64 = 0        /// A bit for each register that it writes beside what `Chips` knows of its op.
   order: u8 = 0            /// What other threads see of its access: 0 nothing, 1 acquire, 2 release.
   takes: u8 = 0            /// Which operand of an arithmetic instruction lies in memory ([Operands]), or 0.
+  /// What a comparison, a truth value and a choice ask of u0 and u1: 0 u0 - u1, 1 u0 & u1, 2 bit u1 of u0, which the
+  /// carry flag has ([BitOps]).
+  tests: u8 = 0
   call: u32 = 0
   statement: u32 = 0       /// Where in the source it comes from, or 0.
 }
@@ -298,7 +316,7 @@ positional fn only_gives(i: Ins) -> bool {
         overflows, wide, carryless, checksum, deposit, gather, fixed_multiply, root, shift_pair, float, float_set,
         to_float, float_bits, float_root, vector, vector_unary, vector_immediate, vector_choose, broadcast, lane_get,
         lanes_build, top_bits, sha, bytes_pack, lane_scatter, to_vector, from_vector, vector_table, vector_pack,
-        vector_order, vector_beside, mask_compare, mask_choose { return true }
+        vector_order, vector_beside, mask_compare, mask_choose, bits { return true }
     label, jump, jcc, compare, moves, params, leave, call, store, divide, divide_long, float_compare, fixed_divide,
         zero_bytes, atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store, raise, clear,
         count_down { return false }
