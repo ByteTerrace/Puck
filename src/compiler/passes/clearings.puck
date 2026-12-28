@@ -24,7 +24,9 @@ const nowhere: u32 = Pir.nowhere
 const most_bytes: u32 = 4096
 // How many bytes one instruction clears. Zeros that are left stand alone where that takes no more instructions.
 const bytes_at_once: u32 = 32
-// The most regions from one outwards, and the most that [follow] goes into one another.
+// The most regions from one outwards, and the most that [follow] goes into one another, a call on the stack for each.
+// Past that many [follow] clears every buffer as before, which is right and only takes longer to run, so a program
+// loses nothing that would need saying.
 const most_outwards: u32 = 65536
 const most_followed: u32 = 250
 
