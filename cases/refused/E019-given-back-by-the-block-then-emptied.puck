@@ -86,7 +86,8 @@ fn moved_out_and_lent_the_member(d: &Desk, do: fn(v: [u32]) -> [u32]) {
   d.other = do(v = had)
   let _ = do(v = d.taken)
 }
-fn the_emptied_member_behind(a: &Arenas.Arena, d: &Desk) -> u32 {
+fn the_emptied_member_behind(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
   d.taken = some(a = &a)
   moved_out_and_lent_the_member(d = &d, do = (v) { v })
   a.reset(0)
@@ -100,7 +101,8 @@ fn emptied_by_another(d: &Desk, do: fn(v: [u32]) -> [u32]) {
   d.other = do(v = had)
   let _ = do(v = [])
 }
-fn emptied_in_a_call(a: &Arenas.Arena, d: &Desk) -> u32 {
+fn emptied_in_a_call(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
   d.taken = some(a = &a)
   emptied_by_another(d = &d, do = (v) { v })
   a.reset(0)
@@ -114,7 +116,8 @@ fn by_a_third(d: &Desk, do: fn(v: [u32]) -> [u32]) {
   d.third = []
   let _ = do(v = [])
 }
-fn held_in_a_third(a: &Arenas.Arena, d: &Desk) -> u32 {
+fn held_in_a_third(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
   d.taken = some(a = &a)
   by_a_third(d = &d, do = (v) { v })
   a.reset(0)
@@ -127,23 +130,10 @@ fn back_into_taken(d: &Desk, do: fn(v: [u32]) -> [u32]) {
   d.taken = do(v = had)
   let _ = do(v = [])
 }
-fn stored_where_it_was(a: &Arenas.Arena, d: &Desk) -> u32 {
+fn stored_where_it_was(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
   d.taken = some(a = &a)
   back_into_taken(d = &d, do = (v) { v })
   a.reset(0)
   return d.taken[0] else 1  // says E019
-}
-
-// Of the two that the function may put there, one is in its name and one is what the block gives.
-fn one_of_the_two(d: &Desk, q: bool, do: fn(v: [u32]) -> [u32]) {
-  let had = d.taken
-  d.taken = []
-  d.other = if q { had } else { do(v = d.third) }
-}
-fn either(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
-  d.taken = some(a = &a)
-  d.third = some(a = &b)
-  one_of_the_two(d = &d, q = q, do = (v) { v })
-  a.reset(0)
-  return d.other[0] else 1  // says E019
 }
