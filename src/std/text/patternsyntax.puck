@@ -36,7 +36,7 @@ export flags Allows: u32 {
   ignore_case = 2    /// Case does not count, as behind `(?i)`: simple case folding, see [PatternClasses].
 }
 
-/// What is wrong with a pattern.
+/// What is wrong with a pattern, or with a call that matches by one.
 export enum Fault: u8 {
   none = 0
   long = 1                  /// The text has more than [most_spelling] bytes.
@@ -74,6 +74,8 @@ export enum Fault: u8 {
   many_states = 33          /// It needs more states than the machine may have.
   no_room = 34              /// The room of a search, or the list of a replacement, is too small.
   after_subtraction = 35    /// Something stands behind a class that is taken away.
+  not_read = 36             /// A call needs a pattern that was read, and none was.
+  not_whole = 37            /// A table is asked of a pattern whose states are not all made.
 }
 
 const said: [[u8]; Fault] = [
@@ -113,6 +115,8 @@ const said: [[u8]; Fault] = [
   many_states = "The pattern needs more states than the limit allows",
   no_room = "The room for the search or its result is too small",
   after_subtraction = "A class that is taken away has to stand last",
+  not_read = "No pattern has been read",
+  not_whole = "A table takes a pattern whose states are all made",
 ]
 
 /// Returns what [fault] says in words, without a place. Of a limit that was passed it says no number: see [limit_of].

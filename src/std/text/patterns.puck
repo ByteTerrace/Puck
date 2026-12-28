@@ -165,7 +165,8 @@ export struct Pattern {
   state_limit: u32 in 2..=PatternTerms.most_states = 1024
   /// What went wrong in the last call that failed.
   fault: PatternSyntax.Fault = .none
-  fault_at: u32 = 0         /// For a fault of [read], the byte of the pattern that it is about.
+  /// The byte of the pattern that a fault of [read] is about, or `none` for a fault that has no place in the pattern.
+  fault_at: u32? = none
   is_read: bool = false
   is_whole: bool = false    /// Whether all states are made, see [make_whole].
   store: PatternTerms.Store
@@ -181,14 +182,14 @@ export struct Pattern {
   is_literal: bool = false  // and whether that is all that matches.
 }
 
-/// Returns what [Pattern.fault] says in words, written into [into]. A fault of [read] begins with the byte of the
-/// pattern that it is about, and one that is about a limit ends with what the most is.
+/// Returns what [Pattern.fault] says in words, written into [into]. A fault that is about a place in the pattern begins
+/// with that byte ([Pattern.fault_at]), and one that is about a limit ends with what the most is.
 export fn message(p: &Pattern, into: &[u8]) -> [u8] {
   if p.fault == .none { return "" }
   let w = stack(Texts.Writer(to = &into))
-  if not p.is_read {
+  if let at = p.fault_at {
     w.write("byte ")
-    w.write_number(p.fault_at)
+    w.write_number(at)
     w.write(": ")
   }
   w.write(PatternSyntax.words_of(fault = p.fault))
@@ -204,7 +205,7 @@ export fn message(p: &Pattern, into: &[u8]) -> [u8] {
   return w.shortened()
 }
 
-positional fn stop(p: &Pattern, fault: PatternSyntax.Fault, at: u32) {
+positional fn stop(p: &Pattern, fault: PatternSyntax.Fault, at: u32?) {
   if p.fault == .none {
     p.fault = fault
     p.fault_at = at
@@ -213,7 +214,7 @@ positional fn stop(p: &Pattern, fault: PatternSyntax.Fault, at: u32) {
 
 // Notes what the store has run out of.
 positional fn stop_full(p: &Pattern) {
-  stop(&p, if p.store.full == .states then .many_states else .many_terms, 0)
+  stop(&p, if p.store.full == .states then .many_states else .many_terms, none)
 }
 
 // ---- Reading a pattern
@@ -225,23 +226,24 @@ export fn read(p: &Pattern, spelling: [u8], from: &Memory.Source) -> bool {
   p.is_read = false
   p.is_whole = false
   p.fault = .none
-  p.fault_at = 0
+  p.fault_at = none
   p.branch_count = 0
   p.prefix_length = 0
   p.is_literal = false
   let reader = stack(PatternSyntax.Reader(text = spelling))
   if not reader.read(spelling = spelling, allows = p.allows, from = &from) {
-    stop(&p, reader.fault, reader.fault_at)
+    let place: u32? = if reader.fault == .no_memory then none else reader.fault_at
+    stop(&p, reader.fault, place)
     return false
   }
   match PatternLetters.cut(alphabet = &p.alphabet, pool = &reader.pool, from = &from) {
     done { }
     no_memory {
-      stop(&p, .no_memory, 0)
+      stop(&p, .no_memory, none)
       return false
     }
     too_many {
-      stop(&p, .many_letters, 0)
+      stop(&p, .many_letters, none)
       return false
     }
   }
@@ -249,11 +251,11 @@ export fn read(p: &Pattern, spelling: [u8], from: &Memory.Source) -> bool {
   let terms = max(sat(limit * 4 + sat(reader.tree.count * 8)), 16u32)
   let letters = clamp(p.alphabet.letters, 1, PatternLetters.most_letters)
   if not PatternTerms.open(&p.store, letters, sat(terms + 256), limit, &from) {
-    stop(&p, .no_memory, 0)
+    stop(&p, .no_memory, none)
     return false
   }
   let branches = room([PatternTables.Branch; PatternTables.most_branches], &from) else {
-    stop(&p, .no_memory, 0)
+    stop(&p, .no_memory, none)
     return false
   }
   p.branches = branches
@@ -269,15 +271,15 @@ export fn read(p: &Pattern, spelling: [u8], from: &Memory.Source) -> bool {
 positional fn make_states(p: &Pattern, from: &Memory.Source) -> bool {
   let limit = p.state_limit
   let joined = room([u32; u64(limit) * PatternTables.most_branches], &from) else {
-    stop(&p, .no_memory, 0)
+    stop(&p, .no_memory, none)
     return false
   }
   let queue = room([u32; limit], &from) else {
-    stop(&p, .no_memory, 0)
+    stop(&p, .no_memory, none)
     return false
   }
   let seen = room([bool; limit], &from) else {
-    stop(&p, .no_memory, 0)
+    stop(&p, .no_memory, none)
     return false
   }
   p.joined = joined
@@ -619,15 +621,15 @@ positional fn most_ways(tree: &PatternSyntax.Tree, from: &Memory.Source) -> u64?
 // Works out the ways of each node of [tree], children first, and makes branches of those of the root.
 positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source) -> bool {
   let values = room([Value; tree.count], &from) else {
-    stop(&p, .no_memory, 0)
+    stop(&p, .no_memory, none)
     return false
   }
   let ways_most = most_ways(&tree, &from) else {
-    stop(&p, .no_memory, 0)
+    stop(&p, .no_memory, none)
     return false
   }
   let pool = room([Way; ways_most], &from) else {
-    stop(&p, .no_memory, 0)
+    stop(&p, .no_memory, none)
     return false
   }
   var used: u32 = 0
@@ -871,11 +873,15 @@ positional fn take_up(p: &Pattern, state: u32, branch: u32) -> u32? {
 
 positional fn accepting(p: &Pattern, state: u32) -> bool { return PatternTerms.accepting(&p.store, state) }
 
-// Each call that matches begins without a fault. A pattern that has not been read keeps the one of [read].
+// Each call that matches begins without a fault. A pattern that has not been read keeps the one of a [read] that
+// failed, and else gets the fault that says it was not read.
 positional fn ready(p: &Pattern) -> bool {
-  if not p.is_read { return false }
+  if not p.is_read {
+    if p.fault == .none { p.fault = .not_read }
+    return false
+  }
   p.fault = .none
-  p.fault_at = 0
+  p.fault_at = none
   return true
 }
 
@@ -965,7 +971,7 @@ example {
   ahead.read(spelling = "c(?=a{10}|b{10})", from = &arena.source)
   not ahead.make_whole()
   let words = stack([u64; 64])
-  ahead.first(text = "caaaaaaaaaa", from = 0, room = words) != .failed
+  ahead.first(text = "caaaaaaaaaa", from = 0, room = words) == .found(PatternTables.Match(at = 0, end = 1))
 }
 
 // ---- The machine as the passes take it
@@ -1072,7 +1078,7 @@ export fn next(p: &Pattern, s: &PatternTables.Search) -> PatternTables.Outcome {
     (state) { accepting(&p, state) },
   )
   // A search that fails without a fault of the machine had too little room.
-  if got == .failed { stop(&p, .no_room, 0) }
+  if got == .failed { stop(&p, .no_room, none) }
   return got
 }
 
@@ -1108,7 +1114,7 @@ export fn longest(p: &Pattern, text: [u8], at: u64, room: &[u64]) -> PatternTabl
     (state) { accepting(&p, state) },
   )
   // A search that fails without a fault of the machine had too little room.
-  if got == .failed { stop(&p, .no_room, 0) }
+  if got == .failed { stop(&p, .no_room, none) }
   return got
 }
 
@@ -1160,7 +1166,7 @@ export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), ro
     match p.next(&s) {
       found(m) {
         if not into.push_all(text[done..m.at] else "") or not put_replacement(&into, with, text[m.at..m.end] else "") {
-          stop(&p, .no_room, 0)
+          stop(&p, .no_room, none)
           return false
         }
         done = m.end
@@ -1170,7 +1176,7 @@ export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), ro
     }
   }
   if not into.push_all(text[done..] else "") {
-    stop(&p, .no_room, 0)
+    stop(&p, .no_room, none)
     return false
   }
   return true
@@ -1211,7 +1217,7 @@ positional fn may_replace(p: &Pattern, with: [u8]) -> bool {
       continue
     }
     if c == '$' and (Texts.is_letter(c = next) or Texts.is_digit(c = next) or next == '{' or next == '&') {
-      stop(&p, .backreference, 0)
+      stop(&p, .backreference, none)
       return false
     }
     i += 1
@@ -1254,14 +1260,19 @@ positional fn write_replacement(into: &Texts.Writer, with: [u8], found: [u8]) {
 // ---- A machine as a table
 
 /// Writes the machine of a whole pattern into [into] as a table, and returns how many words that took, or `none` if the
-/// pattern is not whole (see [make_whole]) or they do not fit. A table holds no views, so it can lie in state or in a
-/// constant, and [PatternTables] matches by it anywhere, also in a tick.
+/// pattern was not read, is not whole (see [make_whole]) or they do not fit, and then [Pattern.fault] says which. A
+/// table holds no views, so it can lie in state or in a constant, and [PatternTables] matches by it anywhere, also in a
+/// tick.
 export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
-  if not p.is_whole or not ready(&p) { return none }
+  if not ready(&p) { return none }
+  if not p.is_whole {
+    stop(&p, .not_whole, none)
+    return none
+  }
   let seen = p.seen
   for state in 0..p.store.states { seen[state] = accepting(&p, state) else { return none } }
   let branches = p.branches[0..p.branch_count] else { return none }
-  return PatternTables.write(
+  let written = PatternTables.write(
     into = &into,
     of = PatternTables.Machine(
       branches = branches,
@@ -1276,6 +1287,9 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
       joined = p.joined,
     ),
   )
+  // The machine is whole, so only the room can be at fault.
+  if written == none { stop(&p, .no_room, none) }
+  return written
 }
 
 // ---- Trials of the syntax and of what a match is
@@ -1639,6 +1653,41 @@ example {
 }
 
 // ---- Trials of replacing and of the table
+
+// Every call on a pattern that was never read says so, and after a `read` that failed it keeps that fault.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern())
+  p.accepts("a") == none
+  p.fault == .not_read
+  p.message(stack([u8; 128])) == "No pattern has been read"
+  let words = stack([u64; 16])
+  let s = stack(PatternTables.Search(text = "a", room = words))
+  p.next(&s) == .failed
+  p.first(text = "a", from = 0, room = words) == .failed
+  p.longest(text = "a", at = 0, room = words) == .failed
+  p.count(text = "a", room = words) == none
+  not p.make_whole()
+  p.fault == .not_read
+  let out = stack(Lists.List(memory = stack([u8; 8])))
+  not p.replace(text = "a", with = "b", into = &out, room = words)
+  let line = stack(Texts.Writer(to = stack([u8; 8])))
+  not p.write_replaced(text = "a", with = "b", into = &line, room = words)
+  p.fault == .not_read
+  let table = stack([u32; 8])
+  p.write_table(table) == none
+  p.fault == .not_read
+  not p.read(spelling = "(a", from = &arena.source)
+  p.accepts("a") == none
+  p.fault == .unclosed_group
+  p.read(spelling = "a", from = &arena.source)
+  p.write_table(table) == none
+  p.fault == .not_whole
+  p.make_whole()
+  p.write_table(table) == none
+  p.fault == .no_room
+}
 
 example {
   let arena = stack(Arenas.Arena)
