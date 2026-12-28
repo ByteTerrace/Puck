@@ -63,6 +63,8 @@ const most_again: u32 = 8
 
 // The addresses that the arenas of a program begin with.
 const first_bytes: u64 = 1 << 24
+// The bytes in front of a [Reading.Read] in the arena that it was read into, where the arena itself lies.
+const read_at: u64 = 4096
 
 /// A module among the files, and what was read of it.
 export struct Unit {
@@ -897,13 +899,13 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
   // A module that asks for functions to be written is read again with them behind it, until it asks for none. What
   // the reading before told goes with it.
   while true bound most_readings {
-    let place = Arenas.root(by = &by, first = 1 << 20, bytes = 4096 + size(Reading.Read))
+    let place = Arenas.root(by = &by, first = 1 << 20, bytes = read_at + size(Reading.Read))
     if u64(place) == 0 {
       without_memory(&p, &wave, unit.path)
       return false
     }
     view_from_pointer(&[Arenas.Arena], place, 1)[0].count_as(u32(Purposes.Purpose.checked))
-    let to = &view_from_pointer(&[Reading.Read], place + 4096, 1)[0]
+    let to = &view_from_pointer(&[Reading.Read], place + read_at, 1)[0]
     let own = &tree_of(unit)[0]
     let book = stack(Said.Book)
     book.source = own.tokens.source
@@ -943,12 +945,12 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
       let is_written = written(&p, k, &to)
       Crews.let_go(wave.crew, &wave.gate)
       // Nobody else sees this module before it is done, so no other one shows what is closed here.
-      Reading.close(&to)
+      drop_read(u64(place) + read_at)
       if let slot = &p.shown.used()[k] { slot.module = [] }
       if not is_written { return false }
       continue
     }
-    unit.read = u64(place + 4096)
+    unit.read = u64(place + read_at)
     unit.stamp = to.stamp
     unit.whole = to.whole
     unit.told = reader.room.copy(Reading.learned(&to))
@@ -1015,7 +1017,7 @@ positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
 positional fn forget(p: &Program) {
   for k in 0..p.units.count {
     let unit = &p.units.used()[k] else { break }
-    if unit.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
+    drop_read(unit.read)
     unit.read = 0
     unit.state = 0
     unit.job = 0
@@ -1368,7 +1370,7 @@ export positional fn complain(p: &Program, at: [u8], what: [u8]) {
 
 /// Gives back what of the front of the program nobody asks once all its steps are made: the bodies of all modules
 /// ([Reading.bare]), what the threads that read them worked in, and without [keeps_sources] the files with their texts,
-/// tokens and trees, and all of each module but what [Reading.heads_only] keeps.
+/// tokens and trees, all of each module but what [Reading.heads_only] keeps, and what else the threads kept.
 ///
 /// What stays is what the back asks on the way to a program: the table of types, those rows of each module
 /// ([Program.shown]), the name, path and secrets of each unit ([Program.units]) and the messages. Without its sources a
@@ -1378,20 +1380,48 @@ export positional fn bare(p: &Program, keeps_sources: bool) {
   for k in 0..p.units.count {
     if let to = &read_of(&p, k)[0] {
       Reading.bare(&to)
-      if not keeps_sources { Reading.heads_only(&to, &p.room) }
+      if not keeps_sources and Reading.heads_only(&to, &p.room) { moves_module(&p, k) }
     }
     if keeps_sources { continue }
-    // These showed what the module kept.
+    // These showed what was kept of the module and by its thread.
     if let unit = &p.units.used()[k] {
       unit.stamp = ""
       unit.whole = ""
+      unit.told = []
     }
   }
   for n in 0..length(p.readers) {
     let one = &p.readers[n] else { break }
-    if one.is_open { one.work.close() }
+    if not one.is_open { continue }
+    one.work.close()
+    // What it learned of views is in [Program.lies] too, and the rest was for reading modules and their tests.
+    if not keeps_sources { one.kept.close() }
   }
   if not keeps_sources { drop_files(&p) }
+}
+
+// Moves the module of the unit [k], of which only some rows are left, into memory of the program, and gives back what it
+// was read into. Without memory for it all stays.
+positional fn moves_module(p: &Program, k: u32) {
+  let unit = p.units.get(k) else { return }
+  if unit.read == 0 { return }
+  let words: &[u64] = p.room.zeros(size(Modules.Module) / 8 + 1)
+  if length(words) == 0 { return }
+  let made = view_from_pointer(&[Modules.Module], address(words), 1)
+  let to = &view_from_pointer(&[Reading.Read], ptr(unit.read), 1)[0]
+  let there = &made[0]
+  there = to.writer.s.m
+  if let shown = &p.shown.used()[k] { shown.module = made }
+  drop_read(unit.read)
+  if let own = &p.units.used()[k] { own.read = 0 }
+}
+
+// Gives back all of the reading at [at], and the arena that it lies in. Nothing for 0.
+positional fn drop_read(at: u64) {
+  if at == 0 { return }
+  let to = &view_from_pointer(&[Reading.Read], ptr(at), 1)[0]
+  Reading.close(&to)
+  view_from_pointer(&[Arenas.Arena], ptr(wrap(at - read_at)), 1)[0].close()
 }
 
 // Closes the files of the units, which have none behind this.
@@ -1421,7 +1451,7 @@ export positional fn close(p: &Program) {
   }
   for k in 0..p.units.count {
     let one = p.units.get(k) else { continue }
-    if one.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
+    drop_read(one.read)
   }
   drop_files(&p)
   p.kept.close()

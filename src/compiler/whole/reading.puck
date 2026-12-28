@@ -432,8 +432,9 @@ export positional fn bare(to: &Read) {
 /// parameters what they take and give ([Inspecting]), and so does the writer of WebAssembly of what others call. The
 /// functions that lifetimes did not judge whole are found by what each of them keeps ([Auditing.halves]). Which modules
 /// it names says which messages go behind the others. All else is empty behind this: what its names stand for, its
-/// types, constants, claims, scripts and tests, and the words of its messages. Without memory for the copy all stays.
-export positional fn heads_only(to: &Read, room: &Supplies.Supply) {
+/// types, constants, claims, scripts and tests, and the words of its messages. Without memory for the copy all stays,
+/// and it returns `false`.
+export positional fn heads_only(to: &Read, room: &Supplies.Supply) -> bool {
   let m = &to.writer.s.m
   let functions = stack(Lists.List(Modules.Function))
   let _ = room.put_all(&functions, m.functions.used())
@@ -443,7 +444,7 @@ export positional fn heads_only(to: &Read, room: &Supplies.Supply) {
   let _ = room.put_all(&kept, m.kept.used())
   let sees = stack(Lists.List(Modules.Seen))
   let _ = room.put_all(&sees, m.sees.used())
-  if room.short { return }
+  if room.short { return false }
   m.functions = functions
   m.params = params
   m.kept = kept
@@ -474,6 +475,7 @@ export positional fn heads_only(to: &Read, room: &Supplies.Supply) {
   to.lies = lies
   to.seen_lies = 0
   to.kept.close()
+  return true
 }
 
 /// What the module of [to] learned of where views lie, beside what it was given. It goes with [close].
