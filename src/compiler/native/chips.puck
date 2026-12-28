@@ -258,7 +258,8 @@ export const by_themselves: [Own] = [
   Own(op = .shift_pair, registers = 5 | r10_and_r11),
   Own(op = .fixed_divide, registers = 7 | r10_and_r11),
   Own(op = .divide_long, registers = 5 | r10_and_r11),
-  Own(op = .root, from = u8(Lir.Root.down), to = u8(Lir.Root.nearest), registers = 7 | r10_and_r11),
+  Own(op = .root, from = u8(Lir.Root.down), to = u8(Lir.Root.down), registers = r10_and_r11),
+  Own(op = .root, from = u8(Lir.Root.nearest), to = u8(Lir.Root.nearest), registers = 7 | r10_and_r11),
   Own(op = .root, from = u8(Lir.Root.middle_nearest), registers = r10_and_r11),
   Own(op = .table, registers = r10_and_r11),
   Own(op = .stamp, registers = 7),
@@ -271,7 +272,7 @@ export const by_themselves: [Own] = [
   Own(chip = .arm64, op = .fixed_multiply, registers = long_sequences),
   Own(chip = .arm64, op = .fixed_divide, registers = long_sequences),
   Own(chip = .arm64, op = .divide_long, registers = long_sequences),
-  Own(chip = .arm64, op = .root, from = u8(Lir.Root.down), to = u8(Lir.Root.nearest), registers = long_sequences),
+  Own(chip = .arm64, op = .root, from = u8(Lir.Root.nearest), to = u8(Lir.Root.nearest), registers = long_sequences),
   Own(chip = .arm64, op = .shift_pair, registers = long_sequences),
   Own(chip = .arm64, op = .carryless, registers = long_sequences),
   Own(

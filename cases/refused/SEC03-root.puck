@@ -1,0 +1,4 @@
+// A root goes one of two ways by how long its number is, which would tell of a secret.
+module Rooted
+fn side(key: secret u64) -> secret u64 { return isqrt(key) }  // says SEC03
+fn long_side(key: secret u128) -> secret u64 { return isqrt(key) }  // says SEC03
