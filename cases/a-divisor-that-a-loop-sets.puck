@@ -1,0 +1,38 @@
+/// A divisor of 128 bits that one loop sets and the next divides by, and the same with a branch in the place of the
+/// second loop: where two branches on one question are joined, the claim that it is not 0 goes with the division.
+// puckc check --passes
+module ADivisorThatALoopSets
+
+fn set_then_divided(p: u128, q0: u128 in 1..=9, n: u32) -> u64 {
+  var q: u128 in 1..=9 = q0
+  var h: u64 = 1
+  for _ in 0..n { q = max(p % 9, 1) }
+  for _ in 0..n { h = wrap(h + wrap(u64(p % q))) }
+  return wrap(h + wrap(u64(q)))
+}
+
+fn set_then_asked(p: u128, q0: u128 in 1..=9, n: u32) -> u64 {
+  var q: u128 in 1..=9 = q0
+  var h: u64 = 1
+  for _ in 0..n { q = max(p % 9, 1) }
+  if n != 0 { h = wrap(u64(p % q)) }
+  return wrap(h + wrap(u64(q)))
+}
+
+example { set_then_divided(p = 8, q0 = 3, n = 2) == 9 }
+example { set_then_divided(p = 8, q0 = 3, n = 0) == 4 }
+example { set_then_asked(p = 8, q0 = 3, n = 2) == 8 }
+example { set_then_asked(p = 8, q0 = 3, n = 0) == 4 }
+
+property(p: u128, q0: u128 in 1..=9, n: u32 in 0..=5) {
+  let q: u128 = if n == 0 then q0 else max(p % 9, 1)
+  var h: u64 = 1
+  for _ in 0..n { h = wrap(h + wrap(u64(p % q))) }
+  set_then_divided(p = p, q0 = q0, n = n) == wrap(h + wrap(u64(q)))
+}
+
+property(p: u128, q0: u128 in 1..=9, n: u32 in 0..=5) {
+  let q: u128 = if n == 0 then q0 else max(p % 9, 1)
+  let h: u64 = if n == 0 then 1 else wrap(u64(p % q))
+  set_then_asked(p = p, q0 = q0, n = n) == wrap(h + wrap(u64(q)))
+}

@@ -941,7 +941,14 @@ positional fn there(w: &Walker, which: u32, r: u32, n: u32, is_open: bool, from:
     is_other = true
   }
   if not is_other { return n }
-  if one.op == .prove { return kids[0] else n }
+  if one.op == .prove {
+    // The claim is made again of what its number is in this side. A division rests on it in writing, and of a number
+    // whose range nothing tells it cannot be written anew where it is read.
+    let ends = one.extra.view(p.numbers.used()) else []
+    let low = ends[0] else 0
+    let high = ends[1] else 0
+    return Folds.claim(&p, kids[0] else n, low, high, one.traits & .nonzero != .none, kids[1] else nowhere, one.number)
+  }
   let like = stack(Pools.Node)
   like = Pools.Node()
   like.op = one.op
