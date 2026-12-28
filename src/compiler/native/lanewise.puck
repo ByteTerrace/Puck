@@ -11,7 +11,7 @@
 /// elements below the one of its first turn and puts the lanes in the order of the turns. Such a loop gets no masks, on
 /// either processor: a mask says which turns are left, and those would be the lanes that lie last in memory.
 ///
-/// So is a loop with two counters that close in on each other, as one that turns a row round has: `i += 1  j -= 1`, as
+/// So is a loop with two counters that close in on each other, as one that turns a row round has: `i += 1 j -= 1`, as
 /// long as the first and some more is below the second. How many turns that is, half of what lies between them, is
 /// reckoned in front of the loop. The rows by the first counter go up and those by the second go down, and where both
 /// are one row, its two stretches have to be apart as two rows are, which is asked in front.
