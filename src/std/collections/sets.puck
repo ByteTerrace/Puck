@@ -23,6 +23,7 @@ import Lists
 const tried: u32 = 8
 const tried_most: u32 = 6
 const tried_keys: u32 = 10
+const example_slots = Indexes.slots_for(count = tried_most)
 
 /// A dense key list with a hash index for membership tests. Copies share storage. Pass the set by reference to modify
 /// it.
@@ -200,6 +201,42 @@ export fn difference_with(from: &Set(K), other: &Set(K)) -> u32 where K in any {
 export fn clear(of: &Set(K)) where K in any {
   of.keys.clear()
   of.index.clear()
+}
+
+// Fixed storage from empty to full and back. A full set still tells a key that it holds from one that does not fit.
+example {
+  let set = stack(Set(u32))
+  set.is_empty() and set.count() == 0 and set.capacity() == 0 and length(set.used()) == 0
+  set.add(1) == none
+  set.keys = Lists.List(memory = stack([u32; tried_most]))
+  set.index.slots = stack([u64; example_slots])
+  set.is_empty() and set.capacity() == tried_most
+  for key in 0..tried_most { set.add(key) == true }
+  not set.is_empty() and set.count() == tried_most
+  set.add(0) == false
+  set.add(tried_most) == none
+  not set.contains(tried_most) and set.count() == tried_most
+
+  // In order, each key behind the one that goes moves one place forward.
+  set.remove(1) and not set.remove(1)
+  set.place_of(0) == 0 and set.place_of(2) == 1 and set.place_of(5) == 4
+  // By a swap, only the last key moves, into the gap.
+  set.swap_remove(0) and not set.swap_remove(0)
+  set.place_of(5) == 0 and set.place_of(2) == 1 and set.place_of(4) == 3
+  set.add(1) == true and set.place_of(1) == 4
+
+  set.clear()
+  set.is_empty() and set.capacity() == tried_most and set.index.count == 0 and not set.contains(2)
+}
+
+// The slots can set the limit too.
+example {
+  let set = stack(Set(u32))
+  set.keys = Lists.List(memory = stack([u32; tried]))
+  set.index.slots = stack([u64; 4])
+  set.capacity() == 3
+  for key in 0..3u32 { set.add(key) == true }
+  set.add(0) == false and set.add(3) == none and set.count() == 3
 }
 
 // Compare against a linear search over ten possible keys. Either the list limit [capacity] or the six-key limit of
