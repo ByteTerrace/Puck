@@ -10,7 +10,7 @@
 /// upper of two, and nothing where there is only one. Where nothing moves nothing is remembered.
 module Rivers
 import Lattices
-import Pasts
+import UndoLogs
 
 /// The grid is so many cells wide and high.
 export const across = 128
@@ -114,7 +114,12 @@ export positional fn on(a: Cell, b: Cell) -> Pair {
   return all
 }
 
-positional fn half_back(is_soil: bool, a: Cell, b: Cell, lane: &Pasts.Lane(N)) -> Pair where N in 1..=Pasts.most_words {
+positional fn half_back(
+  is_soil: bool,
+  a: Cell,
+  b: Cell,
+  lane: &UndoLogs.Lane(N),
+) -> Pair where N in 1..=UndoLogs.most_words {
   let h = half(is_soil, a, b)
   let end = if is_soil then a.ground else a.water
   // The less there is between two numbers the less is between what goes from them, so this closes in on one that fits.
@@ -125,12 +130,12 @@ positional fn half_back(is_soil: bool, a: Cell, b: Cell, lane: &Pasts.Lane(N)) -
     x = clamp(wrap(i32(x + off)), h.low, max(h.low, h.high))
   }
   if x > h.low and to(h, wrap(x - 1)) == end { x = wrap(x - 1) }
-  if x < h.high and to(h, wrap(x + 1)) == end and Pasts.pop(&lane, 1) != 0 { x = wrap(x + 1) }
+  if x < h.high and to(h, wrap(x + 1)) == end and UndoLogs.pop(&lane, 1) != 0 { x = wrap(x + 1) }
   return put(h, x)
 }
 
 /// The pair before the phase that led to it. It takes the bits of that out of [lane].
-export positional fn back(a: Cell, b: Cell, lane: &Pasts.Lane(N)) -> Pair where N in 1..=Pasts.most_words {
+export positional fn back(a: Cell, b: Cell, lane: &UndoLogs.Lane(N)) -> Pair where N in 1..=UndoLogs.most_words {
   let dry = half_back(true, a, b, &lane)
   return half_back(false, dry.a, dry.b, &lane)
 }
@@ -155,7 +160,7 @@ export positional fn drawn(word: u32, more: u32) -> Cell {
 // A pair comes back from anywhere, a hundred pairs for each input. Neither loses anything, and no surface rises above
 // both.
 property(seed: u32) {
-  let lane = stack(Pasts.Lane(512))
+  let lane = stack(UndoLogs.Lane(512))
   let first = stack([Pair; 100])
   let after = stack([Pair; 100])
   var is_right = true
@@ -164,7 +169,7 @@ property(seed: u32) {
     let a = drawn(word, Lattices.hash2(seed = seed, x = i, y = 1))
     let b = drawn(Lattices.hash2(seed = seed, x = i, y = 2), Lattices.hash2(seed = seed, x = i, y = 3))
     let to = on(a, b)
-    if to.count != 0 { Pasts.push(&lane, to.bits, max(1, to.count)) }
+    if to.count != 0 { UndoLogs.push(&lane, to.bits, max(1, to.count)) }
     first[i] = Pair(a = a, b = b)
     after[i] = to
     if to.a.ground + to.b.ground != a.ground + b.ground or to.a.water + to.b.water != a.water + b.water {
@@ -195,13 +200,13 @@ positional fn from(phase: u32 in 0..phases) -> i32 in 0..=1 { return i32(phase >
 export fn go(
   ground: &[[i32 in -highest..=highest; across]; across],
   water: &[[i32 in 0..=deepest; across]; across],
-  past: &Pasts.Past(N),
+  past: &UndoLogs.UndoLog(N),
   was_ground: [[i32 in -highest..=highest; across]; across],
   was_water: [[i32 in 0..=deepest; across]; across],
   phase: u32 in 0..phases,
   is_back: bool,
   takes_soil: bool,
-) where N in 1..=Pasts.most_words {
+) where N in 1..=UndoLogs.most_words {
   if not is_down(phase) {
     for y in 0..across {
       turn_row(
@@ -271,7 +276,12 @@ fn all_soils(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32;
 }
 
 // One phase of [n] pairs, there. The bits of each pair are those that [on] says.
-fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.Lane(N)) where N in 1..=Pasts.most_words {
+fn all_on(
+  p: &Pairs,
+  n: u32 in 0..=most_pairs,
+  takes_soil: bool,
+  lane: &UndoLogs.Lane(N),
+) where N in 1..=UndoLogs.most_words {
   let less = stack([i32; most_pairs])
   let goes = stack([i32; most_pairs])
   let more = stack([i32; most_pairs])
@@ -292,7 +302,7 @@ fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.La
     p.wb[i] = wrap(p.wb[i] + goes[i])
   }
   if not takes_soil {
-    for i in 0..n { if marks[i] != 0 { Pasts.push(&lane, marks[i] & 1, 1) } }
+    for i in 0..n { if marks[i] != 0 { UndoLogs.push(&lane, marks[i] & 1, 1) } }
     return
   }
   all_soils(p = p, n = n, by = -1, goes = &less)
@@ -311,8 +321,10 @@ fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.La
   }
   // All of the water and then all of the soil: on the way back a pair needs its soil before its water can be known, and
   // a row goes by halves.
-  for i in 0..n { if marks[i] & (water_upper | water_lower) != 0 { Pasts.push(&lane, marks[i] & 1, 1) } }
-  for i in 0..n { if marks[i] & (soil_upper | soil_lower) != 0 { Pasts.push(&lane, (marks[i] / soil_upper) & 1, 1) } }
+  for i in 0..n { if marks[i] & (water_upper | water_lower) != 0 { UndoLogs.push(&lane, marks[i] & 1, 1) } }
+  for i in 0..n {
+    if marks[i] & (soil_upper | soil_lower) != 0 { UndoLogs.push(&lane, (marks[i] / soil_upper) & 1, 1) }
+  }
 }
 // What [all_half_back] notes of a pair: whether one less comes to the same as what it found, and whether one more does.
 const less_fits: u32 = 1
@@ -325,8 +337,8 @@ fn all_half_back(
   n: u32 in 0..=most_pairs,
   low: i32 in -highest..=0,
   high: i32 in 0..=deepest,
-  lane: &Pasts.Lane(N),
-) where N in 1..=Pasts.most_words {
+  lane: &UndoLogs.Lane(N),
+) where N in 1..=UndoLogs.most_words {
   let ends = stack([i32; most_pairs])
   let wholes = stack([i32; most_pairs])
   let goes = stack([i32; most_pairs])
@@ -366,7 +378,7 @@ fn all_half_back(
   for k in 0..n {
     let i = n - 1 - k
     if marks[i] == 0 { continue }
-    let is_more = Pasts.pop(&lane, 1) != 0
+    let is_more = UndoLogs.pop(&lane, 1) != 0
     let by: i32 = if marks[i] & less_fits != 0 then (if is_more then 0 else -1) else if is_more then 1 else 0
     a[i] = wrap(a[i] + by)
     b[i] = wrap(b[i] - by)
@@ -376,8 +388,8 @@ fn all_back(
   p: &Pairs,
   n: u32 in 0..=most_pairs,
   takes_soil: bool,
-  lane: &Pasts.Lane(N),
-) where N in 1..=Pasts.most_words {
+  lane: &UndoLogs.Lane(N),
+) where N in 1..=UndoLogs.most_words {
   if takes_soil {
     all_half_back(p = &p, is_soil = true, n = n, low = -highest, high = highest, lane = &lane)
   }
@@ -387,13 +399,13 @@ fn all_back(
 fn turn_row(
   ground: &[i32 in -highest..=highest; across],
   water: &[i32 in 0..=deepest; across],
-  lane: &Pasts.Lane(N),
+  lane: &UndoLogs.Lane(N),
   was_ground: [i32 in -highest..=highest; across],
   was_water: [i32 in 0..=deepest; across],
   from: i32 in 0..=1,
   is_back: bool,
   takes_soil: bool,
-) where N in 1..=Pasts.most_words {
+) where N in 1..=UndoLogs.most_words {
   let p = stack(Pairs)
   for k in 0..across / 2 {
     let x = i32(k) * 2 + from
@@ -421,14 +433,14 @@ fn turn_down(
   is_first: bool,
   ground: &[i32 in -highest..=highest; across],
   water: &[i32 in 0..=deepest; across],
-  lane: &Pasts.Lane(N),
+  lane: &UndoLogs.Lane(N),
   was_ground: [i32 in -highest..=highest; across],
   was_water: [i32 in 0..=deepest; across],
   ground_below: [i32 in -highest..=highest; across],
   water_below: [i32 in 0..=deepest; across],
   is_back: bool,
   takes_soil: bool,
-) where N in 1..=Pasts.most_words {
+) where N in 1..=UndoLogs.most_words {
   if not is_first { return }
   let p = stack(Pairs)
   for x in 0..across {
@@ -452,8 +464,8 @@ fn turn_down(
 property(seed: u32) {
   let p = stack(Pairs)
   let ours = stack([Pair; most_pairs])
-  let lane = stack(Pasts.Lane(512))
-  let plain = stack(Pasts.Lane(512))
+  let lane = stack(UndoLogs.Lane(512))
+  let plain = stack(UndoLogs.Lane(512))
   for i in 0..most_pairs {
     let word = Lattices.hash2(seed = seed, x = i, y = 0)
     let a = drawn(word, Lattices.hash2(seed = seed, x = i, y = 1))
@@ -470,7 +482,7 @@ property(seed: u32) {
       let b = Cell(ground = clamp(p.gb[i]), water = clamp(p.wb[i]))
       let wet = half_on(false, a, b)
       let half = if is_soil then half_on(true, wet.a, wet.b) else wet
-      if half.count != 0 { Pasts.push(&plain, half.bits, 1) }
+      if half.count != 0 { UndoLogs.push(&plain, half.bits, 1) }
     }
   }
   let before = stack(Pairs)
@@ -553,7 +565,7 @@ struct Grids {
   was_water: [[i32 in 0..=deepest; across]; across]
   first_ground: [[i32 in -highest..=highest; across]; across]
   first_water: [[i32 in 0..=deepest; across]; across]
-  past: Pasts.Past(512)
+  past: UndoLogs.UndoLog(512)
 }
 fn step(s: &Grids, phase: u32 in 0..phases, is_back: bool, takes_soil: bool) {
   s.was_ground = s.ground
@@ -586,7 +598,7 @@ property(seed: u32, rough: u32 in 0..=16, wet: u32 in 0..=16, y: i32 in 0..acros
   var is_same = true
   for phase in 0..phases {
     s.step(phase = phase, is_back = false, takes_soil = true)
-    s.past.close()
+    s.past.end_step()
     if let _ = differs(
       y = y,
       phase = phase,
@@ -608,9 +620,9 @@ property(seed: u32, rough: u32 in 0..=16, wet: u32 in 0..=16, y: i32 in 0..acros
   ) != none
   s.water[y][5] = clamp(s.water[y][5] - 1)
   for k in 0..phases {
-    s.past.open()
+    s.past.begin_undo()
     s.step(phase = phases - 1 - k, is_back = true, takes_soil = true)
-    if not s.past.closed_back() { is_same = false }
+    if not s.past.end_undo() { is_same = false }
   }
   is_same and s.past.kept == 0
   for v in 0..across { if s.ground[v] != s.first_ground[v] or s.water[v] != s.first_water[v] { is_same = false } }

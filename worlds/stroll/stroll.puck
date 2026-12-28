@@ -311,7 +311,7 @@ tick {
   wish.seal = seal(me, now)
   wish.tiny = small
   wish.covered = is_covered
-  past.add(tick = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
+  past.add(step = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
   state.walk_line()
   state.walk_again()
   state.models()
@@ -583,7 +583,7 @@ property(wishes: [Wish], at: u32 in 0..8) {
     wish.door = wish.door % 4
     own.ticks = wrap(own.ticks + 1)
     own.me = walked(from = own.me, wish = wish)
-    own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
+    own.past.add(step = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
     own.walk_line()
     own.walk_again()
   }
@@ -800,7 +800,7 @@ positional fn place(own: &State, lamp: u32 in 0..lamps) {
   own.near = lamp
   wish.seal = seal(own.me, wrap(u32(own.burning[0])))
   own.past.drop_latest()
-  own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
+  own.past.add(step = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
 }
 
 example {
@@ -1367,7 +1367,7 @@ pass travellers: graphics(screen, blend = over) {
           float32(latest(past.entries[step].walker.pace.position.x)),
           float32(latest(past.entries[step].walker.pace.position.y))
         )
-    let when = if live then wrap(u32(latest(ticks))) else latest(past.ticks[step])
+    let when = if live then wrap(u32(latest(ticks))) else latest(past.steps[step])
     let stride = sin_turns(float32(when % 27) / 27) * min(1, length_of(of = pace) * 35)
     let tiny = if live then latest(small) else latest(past.entries[step].wish.tiny)
     let covered = if live then latest(is_covered) else latest(past.entries[step].wish.covered)

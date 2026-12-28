@@ -241,7 +241,7 @@ export fn is_held(held: [[u64; words]; 2], mark: u32 in 0..marks) -> bool {
   return BitWords.contains(of = held[0], number = mark) or BitWords.contains(of = held[1], number = mark)
 }
 
-fn write(own: &State, one: Crossing) { own.log.add(tick = sat(u32(own.book.tick)), entry = one) }
+fn write(own: &State, one: Crossing) { own.log.add(step = sat(u32(own.book.tick)), entry = one) }
 
 /// Takes a sheep that comes from another pasture, or says why not. From `taken` on it belongs to this one.
 export fn enter(own: &State, door: asker in 0..doors, sheep: Sheep) -> Word {
