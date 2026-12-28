@@ -453,7 +453,8 @@ Only the function that gives memory back says so. Its callers, and theirs, learn
 
 ### Functions for several types
 
-A `where` clause picks a type group checked at the definition:
+A `where` clause picks a type group checked at the definition. A fact about the parameters stands behind that
+with a `where` of its own, as in `where T in any where count <= length(memory)`:
 
 ```puck
 fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
