@@ -42,8 +42,10 @@ export struct Draft {
   is_full: bool = false   /// Whether a range did not fit. Then the set lacks it.
 }
 
-/// Puts the characters from [low] to [high] into [to].
+/// Puts the characters from [low] to [high] into [to]. A range that ends before it begins holds no character, as
+/// `low..=high` holds none, so it adds nothing.
 export fn add(to: &Draft, low: u32, high: u32) {
+  if low > high { return }
   let n = to.count
   // The ranges from `from` up to `past` touch the new one or lie over it. The first of them is the first that does
   // not end more than one before it.
@@ -87,6 +89,18 @@ export fn add(to: &Draft, low: u32, high: u32) {
     to.count = sat(n - gone)
   }
   if not put_range(to.ranges, from, Range(start, end)) { to.is_full = true }
+}
+
+// A range that ends before it begins leaves a set as it was, also between ranges that it would have joined.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &draft, low = 9, high = 3)
+  draft.count == 0 and size_of(draft = draft) == 0
+  add(to = &draft, low = 1, high = 2)
+  add(to = &draft, low = 8, high = 9)
+  add(to = &draft, low = 7, high = 3)
+  draft.count == 2 and size_of(draft = draft) == 4
+  contains(draft = draft, c = 8) and not contains(draft = draft, c = 5) and not draft.is_full
 }
 
 // Reads and stores where the caller knows more of the index than it has to.
