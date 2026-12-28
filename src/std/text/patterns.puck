@@ -1123,11 +1123,10 @@ export fn longest(p: &Pattern, text: [u8], at: u64, room: &[u64]) -> PatternTabl
 /// other it is that of a [PatternTables.Search].
 export fn first(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> PatternTables.Outcome {
   if not ready(&p) { return .failed }
+  // A literal, and a pattern of no branch or of several, is searched for as all matches are.
+  if p.is_literal or p.branch_count != 1 { return first_of_all(&p, text, from, room) }
   let only = p.branches[0] else { return .absent }
-  if p.is_literal or p.branch_count != 1 or only.has_behind or only.has_ahead {
-    let s = stack(PatternTables.Search(text = text, room = &room, at = from))
-    return p.next(&s)
-  }
+  if only.has_behind or only.has_ahead { return first_of_all(&p, text, from, room) }
   if from > length(text) { return .absent }
   var low = PatternTables.boundary(text, from)
   if p.prefix_length > 0 {
@@ -1149,6 +1148,24 @@ export fn first(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> PatternTabl
   }
   let begin_at = start else { return .absent }
   return p.longest(text = text, at = begin_at, room = room)
+}
+
+// The first match of a search for all of them.
+positional fn first_of_all(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> PatternTables.Outcome {
+  let s = stack(PatternTables.Search(text = text, room = &room, at = from))
+  return p.next(&s)
+}
+
+// A pattern that nothing matches has no branch, also where the one read before it had some.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 64))
+  p.read(spelling = "a+", from = &arena.source)
+  p.read(spelling = "a&b", from = &arena.source)
+  p.branch_count == 0
+  let words = stack([u64; 16])
+  p.first(text = "ab", from = 0, room = words) == .absent
 }
 
 // ---- Replacing
