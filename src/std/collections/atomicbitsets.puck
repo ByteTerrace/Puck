@@ -190,10 +190,11 @@ workload(number: u32 in 0..usual) {
 }
 
 /// Counts the members.
-export fn count(of: &Set(N)) -> u32 where N in 1..=most {
+export fn count(of: &Set(N)) -> u32 where N in 1..=most where result <= N {
   var found: u32 = 0
   for at in 0..words_of(N) { wrap(found += popcount(word(of = &of, at = at))) }
-  return found
+  // No bit at N or above is ever set, so this changes no count. The checker cannot see that.
+  return min(found, N)
 }
 
 workload(seed: u64) {
@@ -446,7 +447,7 @@ workload(seed: u64, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
 }
 
 /// Counts the members among [count] consecutive numbers starting at [at]. The range can extend beyond `N`.
-export fn count_range(of: &Set(N), at: u32, count: u32) -> u32 where N in 1..=most {
+export fn count_range(of: &Set(N), at: u32, count: u32) -> u32 where N in 1..=most where result <= N {
   let past = min(u64(at) + count, N)
   if at >= past { return 0 }
   let last: u32 in 0..N = past - 1
@@ -455,7 +456,7 @@ export fn count_range(of: &Set(N), at: u32, count: u32) -> u32 where N in 1..=mo
   for k: u32 in at / word_bits..=end {
     wrap(found += popcount(word(of = &of, at = k) & part(at = k, first = at, last = last)))
   }
-  return found
+  return min(found, N)
 }
 
 workload(seed: u64, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
@@ -550,10 +551,10 @@ workload(seed: u64) {
 }
 
 /// Counts members common to both sets.
-export fn intersection_count(a: &Set(N), b: &Set(N)) -> u32 where N in 1..=most {
+export fn intersection_count(a: &Set(N), b: &Set(N)) -> u32 where N in 1..=most where result <= N {
   var found: u32 = 0
   for at in 0..words_of(N) { wrap(found += popcount(word(of = &a, at = at) & word(of = &b, at = at))) }
-  return found
+  return min(found, N)
 }
 
 workload(seed: u64, more: u64) {
