@@ -273,7 +273,7 @@ workload long(seed: u32, used: u32 in 1000..=1024) {
 }
 
 /// Keeps the first [count] elements, or all if fewer, in constant time.
-export fn truncate(of: &List(T), count: u32) where T in any { of.count = min(of.count, count) }
+export fn truncate(of: &List(T), count: u64) where T in any { of.count = u32(min(of.count, count)) }
 
 /// Removes all elements in constant time and retains the capacity.
 export fn clear(of: &List(T)) where T in any { of.count = 0 }
