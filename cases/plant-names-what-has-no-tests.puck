@@ -1,0 +1,4 @@
+/// `puckc plant` has nothing to hold a mistake against here, and says of which file.
+// puckc plant fails "plant-names-what-has-no-tests.puck has no `property` and no `example`"
+module PlantNamesWhatHasNoTests
+export fn turned(n: u32) -> u32 { return n ^ 1 }

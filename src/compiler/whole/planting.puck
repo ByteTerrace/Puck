@@ -146,7 +146,8 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     sat(modules += 1)
     let tally = told.units[k] else Examining.Tally()
     if tally.examples == 0 and tally.properties == 0 and tally.identities == 0 {
-      m.room.push(&quiet, Shell.Path(text = unit.path))
+      // It is told when the memory of the modules is given back.
+      m.room.push(&quiet, Shell.Path(text = m.room.copy(unit.path)))
       continue
     }
     let types = &Sourcing.table(&first.program)[0] else { break }
