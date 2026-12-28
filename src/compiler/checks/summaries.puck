@@ -44,6 +44,7 @@ export flags Gaps: u8 {
   deep = 4         /// A caller cannot name what lies as deep as something that is read, put or given back, or in
   /// so late a parameter.
   unread = 8       /// It calls a function of a module that has mistakes, whose summaries nobody worked out.
+  work = 16        /// It takes so much work that it was left before its end ([Lifetimes]).
 }
 
 /// The last parameter that an entry can name, in its lowest four bits. Who speaks of one behind it is not judged whole.
@@ -236,7 +237,10 @@ export positional fn runs_again(all: [Modules.Kept]) -> bool {
   for one in all {
     let row = said(one)
     if verb(row.what) != u32(Verb.read) { continue }
-    if row.by.rest & (reruns | u64(u8(Gaps.turns)) | u64(u8(Gaps.places)) | u64(u8(Gaps.unread))) != 0 { return true }
+    if row.by.rest
+        & (reruns | u64(u8(Gaps.turns)) | u64(u8(Gaps.places)) | u64(u8(Gaps.unread)) | u64(u8(Gaps.work))) != 0 {
+      return true
+    }
     is_known = true
   }
   return not is_known
