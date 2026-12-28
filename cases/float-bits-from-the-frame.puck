@@ -16,7 +16,7 @@ fn dirt(n: u64, d: u32 in 0..=4) -> u64 depth d + 1 {
 fn of(x: T) -> u64 where T in any { return hash(x) }
 
 // The hash begins with the choice that `one` is, which waits in the frame until the call is over.
-fn held(v: float32, n: u64, d: u32 in 0..=4) -> u64 depth d + 1 {
+fn held(v: float32, n: u64, d: u32 in 0..=4) -> u64 bound d + 1 {
   let one = if v == 0.0 then 0.0 else v
   let a = dirt(n = n, d = 2)
   let h = of(x = v)

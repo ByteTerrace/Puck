@@ -6,7 +6,7 @@ module HandedWords
 struct Seven { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 f: u64 = 0 g: u64 = 0 }
 
 // Each member moves one place on, n times, and the last comes first with one more.
-fn turn7(s: Seven, n: u32 in 0..=3) -> Seven depth 4 {
+fn turn7(s: Seven, n: u32 in 0..=3) -> Seven bound 4 {
   if n == 0 { return s }
   return turn7(s = Seven(a = wrap(s.g + 1), b = s.a, c = s.b, d = s.c, e = s.d, f = s.e, g = s.f), n = n - 1)
 }
@@ -93,7 +93,7 @@ example {
 struct Eight { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 f: u64 = 0 g: u64 = 0 h: u64 = 0 }
 
 // Each member moves one place on, n times, and the last comes first with one more.
-fn turn8(s: Eight, n: u32 in 0..=3) -> Eight depth 4 {
+fn turn8(s: Eight, n: u32 in 0..=3) -> Eight bound 4 {
   if n == 0 { return s }
   return turn8(s = Eight(a = wrap(s.h + 1), b = s.a, c = s.b, d = s.c, e = s.d, f = s.e, g = s.f, h = s.g), n = n - 1)
 }
@@ -194,7 +194,7 @@ example {
 struct Nine { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 f: u64 = 0 g: u64 = 0 h: u64 = 0 i: u64 = 0 }
 
 // Each member moves one place on, n times, and the last comes first with one more.
-fn turn9(s: Nine, n: u32 in 0..=3) -> Nine depth 4 {
+fn turn9(s: Nine, n: u32 in 0..=3) -> Nine bound 4 {
   if n == 0 { return s }
   return turn9(
     s = Nine(a = wrap(s.i + 1), b = s.a, c = s.b, d = s.c, e = s.d, f = s.e, g = s.f, h = s.g, i = s.h),

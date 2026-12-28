@@ -22,7 +22,7 @@ fn run(
   b: [u64; most],
   n: u32 in 0..=most,
   deep: u32 in 0..2,
-) depth deep + 1 {
+) bound deep + 1 {
   if deep > 0 {
     run(how = how, to = &to, a = a, b = b, n = n, deep = deep - 1)
     return
@@ -151,7 +151,7 @@ property(how: u32 in 0..forms, n: u32 in 0..=most, seed: u64) {
 }
 
 // The first element lies 64 bytes less than 1 GiB behind the address of the row, which leads to nothing.
-fn from_afar(to: &[u64; most], a: [u32], n: u32 in 0..=most, deep: u32 in 0..2) depth deep + 1 {
+fn from_afar(to: &[u64; most], a: [u32], n: u32 in 0..=most, deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     from_afar(to = &to, a = a, n = n, deep = deep - 1)
     return

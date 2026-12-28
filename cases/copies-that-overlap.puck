@@ -19,7 +19,7 @@ fn mixed(a: S, c: S) -> u64 {
 }
 
 // It calls itself and so stays a call, which hands the structs on by their addresses.
-fn far(a: S, c: S, deep: u32 in 0..2) -> u64 depth deep + 1 {
+fn far(a: S, c: S, deep: u32 in 0..2) -> u64 bound deep + 1 {
   if deep > 0 { return far(a = a, c = c, deep = deep - 1) }
   return mixed(a = a, c = c)
 }

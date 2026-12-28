@@ -1,7 +1,7 @@
 // Blocks that a function takes and hands on in another order, or twice: each call runs the block that it was given,
 // and not the one that the first call had.
 module Swap
-fn turn(n: u32 in 0..=5, f: fn(x: u32 in 0..=5), g: fn(x: u32 in 0..=5)) depth n + 1 {
+fn turn(n: u32 in 0..=5, f: fn(x: u32 in 0..=5), g: fn(x: u32 in 0..=5)) bound n + 1 {
   f(x = n)
   if n == 0 { return }
   turn(n = n - 1, f = g, g = f)
@@ -15,7 +15,7 @@ export fn go() -> u32 {
 example { go() == 531420 }
 
 module Same
-fn both(n: u32 in 0..=5, f: fn(x: u32 in 0..=5), g: fn(x: u32 in 0..=5)) depth n + 1 {
+fn both(n: u32 in 0..=5, f: fn(x: u32 in 0..=5), g: fn(x: u32 in 0..=5)) bound n + 1 {
   f(x = n)
   g(x = n)
   if n == 0 { return }
@@ -30,12 +30,12 @@ export fn go() -> u32 {
 example { go() == 105 }
 
 module Ping
-fn ping(n: u32 in 0..=6, f: fn(x: u32 in 0..=6), g: fn(x: u32 in 0..=6)) depth n + 1 {
+fn ping(n: u32 in 0..=6, f: fn(x: u32 in 0..=6), g: fn(x: u32 in 0..=6)) bound n + 1 {
   f(x = n)
   if n == 0 { return }
   pong(n = n - 1, h = g, k = f)
 }
-fn pong(n: u32 in 0..=6, h: fn(x: u32 in 0..=6), k: fn(x: u32 in 0..=6)) depth n + 1 {
+fn pong(n: u32 in 0..=6, h: fn(x: u32 in 0..=6), k: fn(x: u32 in 0..=6)) bound n + 1 {
   h(x = n)
   if n == 0 { return }
   ping(n = n - 1, f = h, g = k)

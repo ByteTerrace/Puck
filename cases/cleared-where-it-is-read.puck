@@ -6,13 +6,13 @@ module ClearedWhereItIsRead
 struct Mixed { small: u8 long: u64 half: u16 }
 
 // These call themselves, so they stay functions of their own.
-fn sum(of: [u32], deep: u32 in 0..=2) -> u32 depth deep + 1 {
+fn sum(of: [u32], deep: u32 in 0..=2) -> u32 bound deep + 1 {
   if deep > 0 { return sum(of = of, deep = deep - 1) }
   var all: u32 = 0
   for one in of { all = wrap(all + one) }
   return all
 }
-fn spoil(to: &[u32], deep: u32 in 0..=2) depth deep + 1 {
+fn spoil(to: &[u32], deep: u32 in 0..=2) bound deep + 1 {
   if deep > 0 {
     spoil(to = to, deep = deep - 1)
     return
@@ -57,7 +57,7 @@ fn anew(n: u32 in 0..=9) -> u32 {
   }
   return all
 }
-fn is_mixed(a: &Mixed, b: &Mixed, deep: u32 in 0..=2) -> bool depth deep + 1 {
+fn is_mixed(a: &Mixed, b: &Mixed, deep: u32 in 0..=2) -> bool bound deep + 1 {
   if deep > 0 { return is_mixed(a = &a, b = &b, deep = deep - 1) }
   return a.small == b.small and a.long == b.long and a.half == b.half
 }

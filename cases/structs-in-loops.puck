@@ -7,7 +7,7 @@ struct Many {
 }
 
 // It calls itself, so that it stays a call.
-positional fn next(one: Many, k: u64, left: u32) -> Many depth 3 bound 8 {
+positional fn next(one: Many, k: u64, left: u32) -> Many bound 8 {
   if left != 0 { return next(one, wrap(k + 1), left / 8) }
   return Many(
     a = wrap(one.b + k),
@@ -23,13 +23,13 @@ positional fn next(one: Many, k: u64, left: u32) -> Many depth 3 bound 8 {
   )
 }
 
-positional fn some(k: u64, left: u32) -> Many? depth 3 bound 8 {
+positional fn some(k: u64, left: u32) -> Many? bound 8 {
   if left != 0 { return some(k, left / 8) }
   if k % 3 == 0 { return none }
   return Many(a = k, c = 7, j = ~k)
 }
 
-positional fn is_same(x: Many, y: Many, left: u32) -> bool depth 3 bound 8 {
+positional fn is_same(x: Many, y: Many, left: u32) -> bool bound 8 {
   if left != 0 { return is_same(x, y, left / 8) }
   return x == y
 }

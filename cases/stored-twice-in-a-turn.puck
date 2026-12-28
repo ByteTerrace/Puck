@@ -7,7 +7,7 @@ const most: u32 = 40
 struct Pair { x: u32 y: u32 }
 
 // It calls itself once, so that it is not taken into the caller, where it is plain that the rows lie apart.
-fn stores_twice(to: &[Pair], a: [Pair], deep: u32 in 0..2) depth deep + 1 {
+fn stores_twice(to: &[Pair], a: [Pair], deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     stores_twice(to = &to, a = a, deep = deep - 1)
     return

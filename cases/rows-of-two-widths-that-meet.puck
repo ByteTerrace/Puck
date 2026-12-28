@@ -21,7 +21,7 @@ fn widened_across(to: &[u8; part], from: [u8; part], n: u32 in 0..=most) {
   for i in 0..n { store(u32, to[4 * (n - 1 - i)..], u32(from[i])) }
 }
 
-fn in_lanes(how: u32 in 0..forms, to: &[u8; part], from: [u8; part], n: u32 in 0..=most, deep: u32 in 0..2) depth deep
+fn in_lanes(how: u32 in 0..forms, to: &[u8; part], from: [u8; part], n: u32 in 0..=most, deep: u32 in 0..2) bound deep
     + 1 {
   if deep > 0 {
     in_lanes(how = how, to = to, from = from, n = n, deep = deep - 1)
@@ -43,7 +43,7 @@ fn once(
   k: u32 in 0..most,
   j: u32 in 0..most,
   deep: u32 in 0..2,
-) depth deep + 1 {
+) bound deep + 1 {
   if deep > 0 {
     once(how = how, to = to, from = from, k = k, j = j, deep = deep - 1)
   } else if how < 2 {

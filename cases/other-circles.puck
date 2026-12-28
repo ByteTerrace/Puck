@@ -280,7 +280,7 @@ property(a: Short, b: Short, c: Short, times: u32 in 0..7) {
 module CirclesBehindACall
 
 // It calls itself, so that it stays a call.
-positional fn slow(n: u64, left: u32) -> u64 depth 3 bound 8 {
+positional fn slow(n: u64, left: u32) -> u64 bound 8 {
   if left != 0 { return slow(wrap(n * 3 + 1), left / 8) }
   return n
 }

@@ -31,7 +31,7 @@ fn is_made(s: S3, from: u64 in 0..1000) -> bool {
 }
 
 // It calls itself, so that it stays a call.
-fn raised(s: S3, left: u32) -> S3 depth 3 bound 8 {
+fn raised(s: S3, left: u32) -> S3 bound 8 {
   if left != 0 { return raised(s = s, left = left / 8) }
   return made(from = min(s.m0, 899) + 100)
 }

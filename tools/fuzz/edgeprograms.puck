@@ -821,7 +821,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   )
   if p.is_far {
     write_head(&p, "fn far")
-    p.room.push_all(&p.sheet, ", deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
+    p.room.push_all(&p.sheet, ", deep: u32 in 0..2) -> u32 bound deep + 1 {\n")
     p.room.push_all(
       &p.sheet,
       "  if deep > 0 { return far(x = x, y = y, z = z, deep = deep - 1) }\n  return all(x = x, y = y, z = z)\n}\n",

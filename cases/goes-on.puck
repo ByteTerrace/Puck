@@ -36,7 +36,7 @@ fn moved(limits: u64) -> u32 {
 }
 
 // A function that calls itself stays a call, so that nothing is known of what it is given.
-fn far(p: u64, k: u64, deep: u32 in 0..2) -> u32 depth deep + 1 {
+fn far(p: u64, k: u64, deep: u32 in 0..2) -> u32 bound deep + 1 {
   if deep > 0 { return far(p = p, k = k, deep = deep - 1) }
   return asked_behind(p = p, k = k) * 1000 + moved(limits = p) else 0
 }

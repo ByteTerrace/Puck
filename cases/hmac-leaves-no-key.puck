@@ -31,7 +31,7 @@ positional fn seen(at: ptr, other: u64) -> u32 {
 }
 
 // Has the whole of what is looked at hold something else. It calls itself, and so stays a call.
-fn painted(deep: u32 in 0..2) depth deep + 1 {
+fn painted(deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     painted(deep = deep - 1)
     return
@@ -45,7 +45,7 @@ fn painted(deep: u32 in 0..2) depth deep + 1 {
 // block, that block under the inner pad with the data behind it, and the digest of those. So each is there to be seen
 // where nobody erases it. With [erases] the same buffers hold what zeros come to, which takes away what the call
 // before left.
-fn left(erases: bool, deep: u32 in 0..2) depth deep + 1 {
+fn left(erases: bool, deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     left(erases = erases, deep = deep - 1)
     return
@@ -66,7 +66,7 @@ fn left(erases: bool, deep: u32 in 0..2) depth deep + 1 {
 
 // A MAC under the first [count] bytes of the key: by the one call, in steps, and in steps that end with
 // [Hmac.wipe] before a MAC is made.
-fn made(count: u64 in 0..=128, way: u32 in 0..3, deep: u32 in 0..2) -> u8 depth deep + 1 {
+fn made(count: u64 in 0..=128, way: u32 in 0..3, deep: u32 in 0..2) -> u8 bound deep + 1 {
   if deep > 0 { return made(count = count, way = way, deep = deep - 1) }
   let to = stack([secret u8; Hmac.mac_bytes])
   let h = stack(Hmac.Hasher)
@@ -88,13 +88,13 @@ fn made(count: u64 in 0..=128, way: u32 in 0..3, deep: u32 in 0..2) -> u8 depth 
 const word: u64 = 0x0FEDCBA987654321
 
 // Reads the word at [at]. It calls itself, and so stays a call, and the word has to be written for it.
-fn told(at: ptr, deep: u32 in 0..2) -> u64 depth deep + 1 {
+fn told(at: ptr, deep: u32 in 0..2) -> u64 bound deep + 1 {
   if deep > 0 { return told(at = at, deep = deep - 1) }
   return load(u64, at)
 }
 
 // Writes [value] into a buffer of its own that a call reads, so that the store is made without `keep_stores`.
-fn marked(value: u64, deep: u32 in 0..2) -> u64 depth deep + 1 {
+fn marked(value: u64, deep: u32 in 0..2) -> u64 bound deep + 1 {
   if deep > 0 { return marked(value = value, deep = deep - 1) }
   let own = stack(16)
   store(u64, own, value)

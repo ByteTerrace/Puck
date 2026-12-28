@@ -1,5 +1,5 @@
 module C2
-fn each(n: u32 in 0..=5, f: fn(x: u32 in 0..=5)) depth n + 1 {
+fn each(n: u32 in 0..=5, f: fn(x: u32 in 0..=5)) bound n + 1 {
   f(x = n)
   if n == 0 { return }
   each(n = n - 1, f = f)

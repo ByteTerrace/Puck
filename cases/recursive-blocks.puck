@@ -1,11 +1,11 @@
 module Visits
 
-fn first(n: u32 in 0..=5, f: fn(x: u32)) depth n + 1 {
+fn first(n: u32 in 0..=5, f: fn(x: u32)) bound n + 1 {
   f(x = n)
   if n != 0 { second(n = n - 1, g = f) }
 }
 
-fn second(n: u32 in 0..=5, g: fn(x: u32)) depth n + 1 {
+fn second(n: u32 in 0..=5, g: fn(x: u32)) bound n + 1 {
   g(x = n)
   if n != 0 { first(n = n - 1, f = g) }
 }
@@ -23,7 +23,7 @@ property(n: u32 in 0..=5, start: u32) {
 }
 example { digits(n = 3, start = 9) == 93210 }
 
-fn repeat(value: T, n: u32 in 0..=5, visit: fn(x: T)) depth n + 1 where T in any {
+fn repeat(value: T, n: u32 in 0..=5, visit: fn(x: T)) bound n + 1 where T in any {
   visit(x = value)
   if n != 0 { repeat(value = value, n = n - 1, visit = visit) }
 }

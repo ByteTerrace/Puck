@@ -1963,7 +1963,7 @@ positional fn is_of_nobody(l: &Lifetimes, set: u32) -> bool {
 
 // Adds that sentence, unless it was said or there is no room for it. They stand in the order in which things are done:
 // what is read behind an end is read behind all that are said before. So one that comes again goes behind the last end.
-positional fn say(l: &Lifetimes, verb: Summaries.Verb, what: Summaries.Entry, of_what: Summaries.Entry) depth 2 {
+positional fn say(l: &Lifetimes, verb: Summaries.Verb, what: Summaries.Entry, of_what: Summaries.Entry) bound 2 {
   let by = Summaries.but(of_what, of_what.rest | (if verb == .puts then l.side else 0))
   let one = Summaries.Said(what = Summaries.as_said(what, verb), by = by)
   if verb == .gives and l.lends_at != nowhere {

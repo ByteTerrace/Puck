@@ -15,7 +15,7 @@ positional fn seen(at: ptr, turned: u64) -> u32 {
 }
 
 // Has the whole of what is looked at hold something else. It calls itself, and so stays a call.
-fn painted(deep: u32 in 0..2) depth deep + 1 {
+fn painted(deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     painted(deep = deep - 1)
     return
@@ -25,7 +25,7 @@ fn painted(deep: u32 in 0..2) depth deep + 1 {
   keep_stores(all)
 }
 
-fn written(turned: u64, deep: u32 in 0..2) depth deep + 1 {
+fn written(turned: u64, deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     written(turned = turned, deep = deep - 1)
     return
@@ -40,7 +40,7 @@ fn written(turned: u64, deep: u32 in 0..2) depth deep + 1 {
 }
 
 // The same, and then one word is written over, which nobody reads either.
-fn written_over(turned: u64, deep: u32 in 0..2) depth deep + 1 {
+fn written_over(turned: u64, deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     written_over(turned = turned, deep = deep - 1)
     return
@@ -58,7 +58,7 @@ fn written_over(turned: u64, deep: u32 in 0..2) depth deep + 1 {
 }
 
 // A buffer that something secret went through, and what is left of that behind `erase`.
-fn erased(turned: u64, deep: u32 in 0..2) depth deep + 1 {
+fn erased(turned: u64, deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     erased(turned = turned, deep = deep - 1)
     return
@@ -76,13 +76,13 @@ fn erased(turned: u64, deep: u32 in 0..2) depth deep + 1 {
 const word: u64 = 0x1234567890ABCDEF
 
 // Reads the word at [at]. It calls itself, and so stays a call, and the word has to be written for it.
-fn told(at: ptr, deep: u32 in 0..2) -> u64 depth deep + 1 {
+fn told(at: ptr, deep: u32 in 0..2) -> u64 bound deep + 1 {
   if deep > 0 { return told(at = at, deep = deep - 1) }
   return load(u64, at)
 }
 
 // Writes [value] into a buffer of its own that a call reads, so that the store is made without `keep_stores`.
-fn marked(value: u64, deep: u32 in 0..2) -> u64 depth deep + 1 {
+fn marked(value: u64, deep: u32 in 0..2) -> u64 bound deep + 1 {
   if deep > 0 { return marked(value = value, deep = deep - 1) }
   let own = stack(16)
   store(u64, own, value)

@@ -10,7 +10,7 @@ fn in_steps(count: u32 in 0..=9) -> u32 {
 }
 fn signed(count: i32 in 1..=9) -> u32 { return u32(count) }
 fn both(a: u32 in 0..=9, b: u32 in 0..=9) -> u32 { return a + b }
-fn itself(count: u32) -> u32 depth 9 { return itself(count = count) else 0 }
+fn itself(count: u32) -> u32 bound 9 { return itself(count = count) else 0 }
 struct A { of: [u8; half(N)] all: [u8; N] } where N in 1..=50  // says T040 "`half(N)` must be a nonnegative integer constant"
 struct B { of: [u8; masked(N)] all: [u8; N] } where N in 1..=50  // says T040
 struct C { of: [u8; wrapped(N)] all: [u8; N] } where N in 1..=50  // says T040

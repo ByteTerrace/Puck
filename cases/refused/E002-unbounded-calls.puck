@@ -1,5 +1,12 @@
+// A function that says `unbounded` is node code, which no simulation can call.
 module Endless
 
-fn spin(n: u32) unbounded {  // says E002 "Calls in a simulation need a bound"
+state { n: u32 = 0 }
+
+fn spin(n: u32) unbounded {
   spin(n = n)
+}
+
+tick {
+  spin(n = n)  // says E002 "cannot call `spin`"
 }

@@ -237,7 +237,7 @@ property(how: u32 in 0..6, n: u32 in 0..=most, m: u32 in 0..=most, x: u128, seed
 // after the other, and a load behind the store of the same place, of one field, or of a row that nothing writes.
 //
 // It calls itself once, so that it is not taken into the caller, where it is plain that the rows lie apart.
-fn in_order(how: u32 in 0..6, to: &[Pair], kept: &[Pair], a: [Pair], deep: u32 in 0..2) depth deep + 1 {
+fn in_order(how: u32 in 0..6, to: &[Pair], kept: &[Pair], a: [Pair], deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     in_order(how = how, to = &to, kept = &kept, a = a, deep = deep - 1)
     return

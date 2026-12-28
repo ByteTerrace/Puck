@@ -17,7 +17,7 @@ fn drawn(seed: u64, i: u32, k: u32) -> u64 {
   return hash(wrap(i * 8 + k), seed) >> (hash(wrap(i * 8 + k), ~seed) % 64)
 }
 
-fn by_two(how: u32 in 0..pairs, to: &[Two(T)], from: [Two(T)], deep: u32 in 0..2) depth deep
+fn by_two(how: u32 in 0..pairs, to: &[Two(T)], from: [Two(T)], deep: u32 in 0..2) bound deep
     + 1 where T in u8, u16, u32, u64 {
   if deep > 0 {
     by_two(how = how, to = &to, from = from, deep = deep - 1)
@@ -79,7 +79,7 @@ fn one_two(how: u32 in 0..pairs, x: Two(T)) -> Two(T) where T in u8, u16, u32, u
     18 { Two(a = (x.a & 3) | ((x.a & 3) << 4), b = (x.b & 3) | ((x.b & 5) << 4)) }
   }
 }
-fn by_four(how: u32 in 0..fours, to: &[Four(T)], from: [Four(T)], deep: u32 in 0..2) depth deep
+fn by_four(how: u32 in 0..fours, to: &[Four(T)], from: [Four(T)], deep: u32 in 0..2) bound deep
     + 1 where T in u8, u16, u32, u64 {
   if deep > 0 {
     by_four(how = how, to = &to, from = from, deep = deep - 1)
@@ -190,7 +190,7 @@ property(how: u32 in 0..fours, n: u32 in 0..=most, at: u32 in 0..=5, over: u32 i
 const low_mask: u128 = 0xFFFF000000000000F0F0123456789ABC
 const high_mask: u256 = 0x11110000000000002222000000000000000000000000000044440000000000AA
 
-fn long(how: u32 in 0..3, to: &[u128], wide: &[u256], deep: u32 in 0..2) depth deep + 1 {
+fn long(how: u32 in 0..3, to: &[u128], wide: &[u256], deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     long(how = how, to = &to, wide = &wide, deep = deep - 1)
     return
@@ -221,7 +221,7 @@ property(how: u32 in 0..3, n: u32 in 0..=20, seed: u64) {
 // ---- Fields of which not the same is known
 
 struct Pair { low: u32 in 0..10 = 0 far: u32 in 0..1000 = 0 }
-fn raise(all: &[Pair], deep: u32 in 0..2) depth deep + 1 {
+fn raise(all: &[Pair], deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     raise(all = &all, deep = deep - 1)
     return
@@ -243,7 +243,7 @@ property(n: u32 in 0..=most, seed: u64) {
 
 // The half of a sum that 16 bits hold for the one field and not for the other.
 struct Halves { low: u16 in 0..10 = 0 far: u16 = 0 }
-fn halve(all: &[Halves], deep: u32 in 0..2) depth deep + 1 {
+fn halve(all: &[Halves], deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     halve(all = &all, deep = deep - 1)
     return
@@ -318,7 +318,7 @@ property(how: u32 in 0..7, n: u32 in 0..=most, from: u32 in 0..4, seed: u64) {
 
 // To a row that lies apart, so that a last block may do turns again, and of a count that is known, of which some turns
 // go another way first.
-fn beside(to: &[u32], from: [u32], deep: u32 in 0..2) depth deep + 1 {
+fn beside(to: &[u32], from: [u32], deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     beside(to = &to, from = from, deep = deep - 1)
     return
