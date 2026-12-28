@@ -7,7 +7,7 @@
 ///
 ///     let found = stack(PatternTables.Search(text = line, room = words))
 ///     while true bound most_matches {
-///       match PatternTables.next(table, &found) {
+///       match PatternTables.next(table = table, s = &found) {
 ///         found(m) { ... }
 ///         absent { break }
 ///         failed { return }
