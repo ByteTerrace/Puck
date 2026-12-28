@@ -479,6 +479,37 @@ positional fn tidy(w: &Seats.Work, homes: &Allot.Homes, first: u32) {
   let _ = ThreadedJumps.run(&n, first)
 }
 
+// Has all tables of [tables] say each distance in 4 bytes, and the loads of [notes] that read them read so many. One
+// table that is too far would be enough to change its own alone, and code of more than 64 KiB is rare enough not to.
+positional fn lengthen(notes: &[Assembler.Note], tables: &[Assembler.Table]) {
+  for k in 0..length(tables) { tables[k].is_long = true }
+  for k in 0..length(notes) {
+    let one = notes[k]
+    if one.what != .instruction or one.label != u32(Notes.Reads.distances) { continue }
+    notes[k].row = Notes.mov
+    notes[k].size = 4
+    notes[k].scale = 4
+  }
+}
+
+// movzx eax, word ptr [rcx + 2*rax] becomes mov eax, dword ptr [rcx + 4*rax].
+example {
+  let notes = stack([
+    Assembler.Note(
+      label = u32(Notes.Reads.distances),
+      row = Notes.reading(2, false),
+      size = 2,
+      b = Assembler.memory,
+      count = 2,
+      base = 1,
+      scale = 2,
+    )
+  ])
+  let tables = stack([Assembler.Table(ways = [], arms = 3)])
+  lengthen(notes, tables)
+  tables[0].is_long and notes[0].row == Notes.mov and notes[0].size == 4 and notes[0].scale == 4
+}
+
 // The tables behind the code, by their numbers.
 positional fn tables_of(s: &Leaves.Work) -> &[Assembler.Table] {
   let tables: &[Assembler.Table] = s.room.zeros(s.code.tables)
@@ -488,7 +519,7 @@ positional fn tables_of(s: &Leaves.Work) -> &[Assembler.Table] {
     let count: u32 = wrap(u32(i.number))
     let ways: &[u32] = s.room.zeros(count)
     for j in 0..length(ways) { ways[j] = wrap(u32(j)) }
-    tables[i.label] = Assembler.Table(ways = ways, arms = count, is_long = true) else { break }
+    tables[i.label] = Assembler.Table(ways = ways, arms = count) else { break }
   }
   return tables
 }
@@ -531,13 +562,26 @@ positional fn finish(
   out: &Emitted.Code,
 ) {
   w.n.gather()
+  // [ThreadedJumps] asks of each table whether its jump stands once, and leaves alone a table of which nothing is said.
+  // No code asks for one jump.
+  let said: &[Operations.Table] = w.n.supply.zeros(s.code.tables)
+  w.n.tables = said
   tidy(&w, &homes, first)
   let tables = tables_of(&s)
   let done = stack(Written)
   var fits = write(&w, &s, tables, &done)
+  // Two bytes say each distance, unless a way lies further back than they reach.
+  if fits and done.made.is_far {
+    lengthen(w.n.body.used(), tables)
+    fits = write(&w, &s, tables, &done)
+  }
   // Now it is known which jumps are no shorter than the end that they go to.
   if fits and done.made.wrong == 0 and Jumps.copy_ends(&w.n, first, done.placed) {
     fits = write(&w, &s, tables, &done)
+    if fits and done.made.is_far {
+      lengthen(w.n.body.used(), tables)
+      fits = write(&w, &s, tables, &done)
+    }
   }
   if not fits {
     out.fault = .room

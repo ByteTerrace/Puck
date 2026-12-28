@@ -1,0 +1,42 @@
+// puckc check --passes
+/// A jump through a table whose ways lie near, so two bytes say each distance. The results are written out by hand.
+module TablesOfNearWays
+
+fn pick(k: u32, x: u32) -> u32 {
+  match k {
+    100 { return wrap(x + 1) }
+    101 { return wrap(x * 3) }
+    102 { return x >> 2 }
+    103 { return x / 5 }
+    105 { return x ^ 0x55 }
+    106 { return ~x }
+    107 { return x % 7 }
+    108 { return wrap(x - 9) }
+    109 { return x & 0xF0 }
+    111 { return x | 3 }
+    113 { return x / 11 }
+    else { return 7 }
+  }
+}
+
+// The least and the greatest arm, every arm between them, the numbers in the gaps and on both sides, and far off.
+example {
+  pick(k = 100, x = 1000) == 1001
+  pick(k = 101, x = 1000) == 3000
+  pick(k = 102, x = 1000) == 250
+  pick(k = 103, x = 1000) == 200
+  pick(k = 105, x = 1000) == 957
+  pick(k = 106, x = 1000) == 4294966295
+  pick(k = 107, x = 1000) == 6
+  pick(k = 108, x = 1000) == 991
+  pick(k = 109, x = 1000) == 224
+  pick(k = 111, x = 1000) == 1003
+  pick(k = 113, x = 1000) == 90
+  pick(k = 0, x = 1000) == 7
+  pick(k = 99, x = 1000) == 7
+  pick(k = 104, x = 1000) == 7
+  pick(k = 110, x = 1000) == 7
+  pick(k = 112, x = 1000) == 7
+  pick(k = 114, x = 1000) == 7
+  pick(k = greatest(u32), x = 1000) == 7
+}

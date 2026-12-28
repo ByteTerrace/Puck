@@ -477,24 +477,18 @@ number past the list runs the last region. So it needs no proof, and there is no
 regions: no place in the code is ever a value. A list has up to 65,519 numbers: with the last region that is as many as
 V8 and SpiderMonkey take in a `br_table`. `gpu` code has no `switch` (`PIR08`).
 
-Only [Crossroads](../src/compiler/crossroads.puck) makes one, behind all other passes over a function. The checker writes
+Only [Forks](../src/compiler/passes/forks.puck) makes one, behind all other passes over a function. The checker writes
 an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
 others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
-The pass reads off the branches which numbers lead to which arm. Between two constants that some branch compares with all
-answers are the same, so it hands such stretches down from branch to branch, each of which it goes through once. All
-branches of a search ask for one value, and the first that asks for another one ends it. Where that value is the element of
-a constant table, or what a search in front gives that has a constant at each end, as for arms out of order, and that
-nobody else reads, the list is that of the number behind it, composed entry by entry. A function in which a search comes to no table is made
-once more without the attempt, so its code is what it would be without this pass. The interpreter runs the branches, so
-each trial of machine code or of WebAssembly holds the switch against them, and `check --passes` has it run the switch of
-each target too.
+The pass reads off the branches which numbers lead to which arm, and hands stretches of numbers down from branch to
+branch. All branches of a search ask for one value, and the first that asks for another one ends it. Where that value is
+the element of a constant table, or what a search in front gives that has a constant at each end and that nobody else
+reads, the list is that of the number behind it, composed entry by entry. The interpreter runs the branches, so each
+trial of machine code or of WebAssembly holds the switch against them.
 
-**An unchecked jump rests on instructions alone.** A comparison stands in front of the table unless the instructions that
-are written for the number make it certain that it is in the list: the load of a `u8`, a move that cuts to 8, 16 or 32
-bits, a mask, or a shift by a constant. A `prove` does not, and no step does by itself. A `wrap` to `u8` is no instruction
-where a claim says that the number fits, and the register then has all that came. So it is
-[Selection](../src/compiler/selection.puck) that decides, by the operations and not by the steps. What a type promises can
-come from outside of the function:
+**A jump through a table has a comparison in front of it.** So a number outside of what its type says runs one of the
+arms, the last one of the list, and never leaves the function. What a type promises can come from outside of the
+function:
 
 | Where a tag or a ranged number comes from | What is checked there |
 |---|---|
@@ -506,7 +500,6 @@ come from outside of the function:
 | a parameter with a range or a relation | each call, by the verifier (`PIR14`) |
 | callers in foreign code or in another image | nothing |
 
-So a number outside of what its type says runs one of the arms, the last one of the list, and never leaves the function.
 What the head of a function says of a parameter so trims the table and spares no comparison, though each call is asked
 for it.
 
@@ -514,14 +507,13 @@ A call by the number of a function is the same step with a `call` in each region
 how deep it goes is known as of any call, short functions go into the caller, and `callptr` stays what only `node` code
 has.
 
-On x86-64 a `switch` is five instructions: the address of the table, the load of a distance, its subtraction
-and the jump, behind a comparison if the number is not known to be in the list. The table lies behind
-the code of its function ([executables](executables.md#1-the-image)) and has two bytes for each number, or four in a function
-of more than 64 KiB. The distances lead back from the table, so nobody who loads the code changes them. Eight-byte
-addresses would save the subtraction, for four times the first cache and a list of places that a loader has to mend.
-Bytes in front that say which distance it is would halve a large table for one load more, which cost more on both
-targets ([Crossroads](../src/compiler/crossroads.puck)); `puckc measure --ways bytes` makes them.
-WebAssembly has `br_table` ([modules](web.md#4-modules)).
+On x86-64 a `switch` is the comparison and five instructions: the address of the table, the load of a distance, its
+subtraction and the jump. The table lies behind the code of its function
+([executables](executables.md#1-the-image)) and has two bytes for each number, or four where a way lies further back
+than two say. The distances lead back from the table, so nobody who loads the code changes them. Eight-byte addresses
+would save the subtraction, for four times the first cache and a list of places that a loader has to mend. Where the
+list has few runs of equal ways, the processor halves them by comparisons in place of the table
+([the choice](../src/compiler/native/isel.puck)). WebAssembly has `br_table` ([modules](web.md#4-modules)).
 
 In a loop each arm that goes back to such a jump has one for itself, with all that runs before it, in place of a `jmp`
 ([ThreadedJumps](../src/compiler/threadedjumps.puck)). All of them read one table. Nothing of it is seen here: it is done

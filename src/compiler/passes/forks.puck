@@ -9,16 +9,25 @@
 /// an arm are a set of stretches, which is cut in two at each branch on the way. A branch joins the one around it if
 /// the side that it stands in has nothing else: then that side is gone, and the arms hand on what it handed on.
 ///
+/// Where the number that a fork asks for is an element of a constant table at `k`, or what a fork in front of it gives,
+/// which has a constant in each arm and is read by these questions alone, the two are one: the list is that of `k`,
+/// with the way of the constant that stands there. So there is one jump and no second one, and a table of classes in
+/// front of a `match`, as a decoder has one, costs no load.
+///
 /// The cost is a loop over the steps, and a copy of the functions in which a fork was found.
 module Forks
+import Arenas
 import Evaluator
 import Kinds
 import Lists
 import Pir
+import PirText
 import Pools
 import Pourings
 import Spans
 import Supplies
+import Texts
+import Verifier
 
 const nowhere: u32 = Pir.nowhere
 
@@ -37,6 +46,12 @@ const in_front: i128 = 8
 const edge: i128 = 1 << 66
 // How many truth values one question may be made of, one in the other. One that is deeper is an arm.
 const most_parts: u32 = 64
+// A table of bytes with up to so many numbers is composed with the jump, and a longer one is loaded and asked. The
+// clocks of a Steam Deck (Zen 2) and of a Ryzen 7 7800X3D (Zen 4) found one load less in front of the jump worth more
+// than half the bytes of the list, for 4,096 numbers that lead to 32 arms, beside 64 KiB and 256 KiB of other memory:
+// 37.7 and 41.6 cycles a turn, and 25.5 and 28.0 where some arms are more frequent. That loop needs little else in the
+// first cache. In one that fills it the 4 KiB more could cost more than the load.
+const largest: u32 = 4096
 
 /// The numbers from [low] to [high].
 export struct Stretch { low: i128 in -edge..=edge = 0 high: i128 in -edge..=edge = 0 }
@@ -61,6 +76,10 @@ export struct Task { step: u32 = 0 set: Spans.Span = Spans.Span() gives: Spans.S
 /// Numbers and the arm that they lead to.
 export struct Owned { low: i128 in -edge..=edge = 0 high: i128 in -edge..=edge = 0 arm: u32 = 0 }
 
+// What the number that a fork asks for is taken from: for the number [low] of [index] and those behind it the value
+// that [Finder.given] has at that place, and [past] for every number behind them.
+struct Source { index: u32 = nowhere low: i128 in -edge..=edge = 0 past: i128 = 0 }
+
 /// What was found in a function.
 export struct Finder {
   room: Supplies.Supply
@@ -73,6 +92,7 @@ export struct Finder {
   arms: Lists.List(Arm)
   outs: Lists.List(u32)
   list: Lists.List(u32)
+  given: Lists.List(i128)      /// The constants that a fork is composed with ([compose]).
   pieces: Lists.List(Stretch)
   tasks: Lists.List(Task)
   sorted: Lists.List(Owned)
@@ -80,9 +100,9 @@ export struct Finder {
   now: &[u32]                  /// Of each value the one that it is in the copy.
 }
 
-/// Writes the function whose code is [body] into [to], with a `switch` for each fork. Returns `false` if there is none,
-/// or no memory in [f.room], which is open. Then [to] has nothing.
-export positional fn run(f: &Finder, body: Pir.Body, to: &Pourings.Rows) -> bool {
+/// Writes the function of [m] whose code is [body] into [to], with a `switch` for each fork. Returns `false` if there
+/// is none, or no memory in [f.room], which is open. Then [to] has nothing.
+export positional fn run(f: &Finder, m: &Pir.Module, body: Pir.Body, to: &Pourings.Rows) -> bool {
   f.b = body
   let steps = length(body.steps)
   // Three branches are the least, so most functions end here.
@@ -98,6 +118,7 @@ export positional fn run(f: &Finder, body: Pir.Body, to: &Pourings.Rows) -> bool
   f.arms = Lists.List(memory = [])
   f.outs = Lists.List(memory = [])
   f.list = Lists.List(memory = [])
+  f.given = Lists.List(memory = [])
   f.pieces = Lists.List(memory = [])
   f.tasks = Lists.List(memory = [])
   f.sorted = Lists.List(memory = [])
@@ -105,7 +126,7 @@ export positional fn run(f: &Finder, body: Pir.Body, to: &Pourings.Rows) -> bool
   // A step stands in front of those within it, so the outer branches come first.
   for at in 0..steps {
     if body.steps[at].op != .branch or (f.joined[at] else true) { continue }
-    begins(&f, wrap(u32(at)))
+    begins(&f, &m, wrap(u32(at)))
   }
   if f.forks.count == 0 or f.room.short { return false }
   f.now = f.room.zeros(length(body.values))
@@ -299,7 +320,9 @@ positional fn drops(f: &Finder, v: u32) depth most_parts bound greatest(u32) {
   Pools.note(&f.times, v, times - 1)
   let at = f.maker(v)
   let one = f.step_at(at)
+  // An element of a constant table is a load that does nothing else.
   let is_number = one.op == .constant
+      or one.op == .lookup
       or one.op == .prove
       or one.op == .convert
       or one.op.is_comparison()
@@ -377,7 +400,7 @@ positional fn handed(f: &Finder, at: u32, r: u32, given: Spans.Span) -> Spans.Sp
 }
 
 // Looks whether a fork begins with the branch [root].
-positional fn begins(f: &Finder, root: u32) {
+positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
   let first = f.step_at(root)
   if first.answers == .mostly { return }
   let index = f.asked_in(f.read(root, 0))
@@ -425,8 +448,9 @@ positional fn begins(f: &Finder, root: u32) {
   }
   if asked >= least_questions and not f.room.short {
     if let fork = listed(&f, arms, all) {
-      var row = fork
+      let row = stack(fork)
       row.index = index
+      compose(&f, &m, &row)
       f.room.push(&f.forks, row)
       Pools.note(&f.fork_of, root, f.forks.count)
       return
@@ -486,6 +510,168 @@ positional fn listed(f: &Finder, first: u32, all: Stretch) -> Fork? {
     list = Spans.between(at = at, end = f.list.count),
     arms = Spans.between(at = first, end = f.arms.count),
   )
+}
+
+// ---- Two in a row
+
+// The way of the fork [of] for the number [value] of what it asks for.
+positional fn way_of(f: &Finder, of: &Fork, value: i128) -> u32 {
+  let own: i128 in -edge..=edge = clamp(value)
+  let place = own - of.low
+  let last = sat(of.arms.count - 1)
+  if place < 0 or place >= of.list.count { return last }
+  return f.list.get(i64(of.list.at) + i64(place)) else last
+}
+
+// The elements of the constant table that the step [at] reads, in [Finder.given], and the number that it reads them by.
+positional fn elements(f: &Finder, m: &Pir.Module, at: u32) -> Source? {
+  let step = f.step_at(at)
+  let index = f.read(at, 0)
+  if not is_whole(f.type_of(index)) { return none }
+  let table = first(for one in m.tables.used() where one.name == step.symbol { one }) else { return none }
+  let bytes = table.type.kind.bytes()
+  if table.type.lanes != 1 or bytes == 0 or bytes > 8 or table.count == 0 or table.count > largest { return none }
+  var past: i128 = 0
+  for k in 0..table.count {
+    var bits: u128 = 0
+    for j in 0..bytes {
+      let byte = m.data.get(i64(table.at) + i64(k) * i64(bytes) + i64(j)) else { return none }
+      bits = bits | (u128(byte) << (8 * j))
+    }
+    let own: i128 = Evaluator.number(table.type.kind, bits) else { return none }
+    f.room.push(&f.given, own)
+    past = own
+  }
+  return Source(index = index, past = past)
+}
+
+// Whether the region [r] does nothing but give numbers.
+positional fn only_numbers(f: &Finder, r: u32) -> bool {
+  let region = f.b.regions[r] else { return false }
+  var at = region.first
+  while at < region.end bound greatest(u32) {
+    let op = f.step_at(at).op
+    let is_number = op == .constant or op == .prove or op == .convert or op == .yield
+    if not is_number and not (f.is_out[at] else false) { return false }
+    at = Pir.after(of = &f.b, at = at)
+  }
+  return true
+}
+
+// The constant that the arm [way] of the fork [of] hands on, if it is one.
+positional fn constant_of(f: &Finder, of: &Fork, way: u32) -> i128? {
+  let arm = f.arms.get(i64(of.arms.at) + way) else { return none }
+  let value = f.outs.get(i64(arm.gives.at)) else { return none }
+  return f.number(f.core(value))
+}
+
+// What the fork that begins with the step [at] gives for each number of its list, in [Finder.given], if it has one
+// result, which is [value], and each arm of it does nothing but give a constant.
+positional fn constants(f: &Finder, at: u32, value: u32) -> Source? {
+  let nth = f.fork_of[at] else 0
+  if nth == 0 { return none }
+  let before = stack(f.forks.get(nth - 1) else Fork())
+  let root = f.step_at(at)
+  if root.results.count != 1 or root.results.at != value { return none }
+  for k in 0..before.arms.count {
+    let arm = f.arms.get(i64(before.arms.at) + k) else { return none }
+    if arm.gives.count != 1 or (arm.region != 0 and not only_numbers(&f, arm.region)) { return none }
+  }
+  for k in 0..before.list.count {
+    let way = f.list.get(i64(before.list.at) + k) else { return none }
+    let own = constant_of(&f, &before, way) else { return none }
+    f.room.push(&f.given, own)
+  }
+  let past = constant_of(&f, &before, sat(before.arms.count - 1)) else { return none }
+  return Source(index = before.index, low = before.low, past = past)
+}
+
+// Where the number that [of] asks for is a constant for each of the numbers of another one, an element of a constant
+// table ([elements]) or what a fork in front of it gives ([constants]), has [of] go by that other number. Then one jump
+// goes where there were two, or a load and a jump. A table stays for who else reads it. A fork in front goes only where
+// nobody else reads what it gives: otherwise its own jump stays, and the other one would tell the same apart twice.
+//
+// The arms of [of] are the last ones of [Finder.arms]. Those that no number comes to any more are left out.
+positional fn compose(f: &Finder, m: &Pir.Module, of: &Fork) {
+  let subject = f.core(of.index)
+  let at = f.maker(subject)
+  let is_table = f.step_at(at).op == .lookup
+  f.given.clear()
+  let source = (if is_table then elements(&f, &m, at) else constants(&f, at, subject)) else { return }
+  let had = of.arms.count
+  let first = of.arms.at
+  // By arm the way that it is now and one more, or 0 for one that no number comes to.
+  let now: &[u32] = f.room.zeros(had)
+  let size = f.given.count
+  let ways: &[u32] = f.room.zeros(size)
+  if f.room.short { return }
+  let past = way_of(&f, &of, source.past)
+  var count: u32 = 0
+  for k in 0..size {
+    let value = f.given.get(k) else { return }
+    let way = way_of(&f, &of, value)
+    if way != past and (now[way] else 1) == 0 {
+      count = sat(count + 1)
+      Pools.note(&now, way, count)
+    }
+  }
+  // All numbers go one way.
+  if count == 0 { return }
+  count = sat(count + 1)
+  Pools.note(&now, past, count)
+  let last: u32 = sat(count - 1)
+  var found = size
+  var end: u32 = 0
+  var runs: u32 = 0
+  var before = last
+  for k in 0..size {
+    let value = f.given.get(k) else { return }
+    let way: u32 = sat((now[way_of(&f, &of, value)] else 1) - 1)
+    Pools.note(&ways, k, way)
+    if way != before { runs = sat(runs + 1) }
+    before = way
+    if way != last {
+      if found == size { found = k }
+      end = sat(k + 1)
+    }
+  }
+  // Numbers in front of the first one that is asked for stay, which saves a subtraction.
+  let lead = if source.low == 0 and found <= in_front then 0 else found
+  if end <= lead { return }
+  let length_ = sat(end - lead)
+  // A table is dense in its numbers whatever they lead to. Another list is held to what any list is held to.
+  if length_ > Pir.most_ways or (not is_table and length_ > max(always_fits, sparsest * sat(runs + 1))) { return }
+  let kept: &[Arm] = f.room.zeros(count)
+  if f.room.short { return }
+  for k in 0..had {
+    let nth = now[k] else 0
+    if nth == 0 { continue }
+    let place: u32 = sat(nth - 1)
+    let arm = f.arms.get(i64(first) + k) else { return }
+    kept[place] = arm else { return }
+  }
+  // The fork reads the other number, and no longer this one. That is counted first, so that what both rest on stays.
+  Pools.note(&f.times, source.index, sat((f.times[source.index] else 0) + 1))
+  let mark = f.undone.count
+  leaves_out(&f, of.index)
+  if not is_table {
+    if (f.times[subject] else 1) != 0 {
+      returns(&f, mark)
+      Pools.note(&f.times, source.index, sat((f.times[source.index] else 1) - 1))
+      return
+    }
+    // The fork in front is not written.
+    Pools.note(&f.fork_of, at, 0)
+    Pools.note(&f.is_out, at, true)
+  }
+  f.arms.truncate(first)
+  for one in kept { f.room.push(&f.arms, one) }
+  let list = f.list.count
+  for k in lead..end { f.room.push(&f.list, ways[k] else last) }
+  of.index = source.index
+  of.low = clamp(source.low + lead)
+  of.list = Spans.between(at = list, end = f.list.count)
+  of.arms = Spans.between(at = first, end = f.arms.count)
 }
 
 // ---- The copy
@@ -638,4 +824,105 @@ positional fn fork(
     if let ended = &to.regions.used()[mine] { ended.end = to.steps.count }
   }
   return true
+}
+
+// ---- Trials
+
+// The constant that the one `switch` of [to] hands on for the number [k] of its operand, if that is a parameter and no
+// element of a table is loaded any more.
+positional fn handed_on(to: &Pourings.Rows, k: u32) -> u128? {
+  var found = nowhere
+  for at in 0..to.steps.count {
+    let one = to.steps.get(at) else { return none }
+    if one.op == .lookup { return none }
+    if one.op != .switch { continue }
+    if found != nowhere { return none }
+    found = at
+  }
+  let switch_ = to.steps.get(found) else { return none }
+  let by = to.operands.get(switch_.operands.at) else { return none }
+  if (to.values.get(by) else Pir.Value()).step != nowhere { return none }
+  var count: u32 = 0
+  var region = switch_.region
+  while region != 0 bound Pir.most_ways {
+    count = sat(count + 1)
+    region = (to.regions.get(region) else Pir.Region()).beside
+  }
+  var way: u32 = sat(count - 1)
+  if k < switch_.extra.count {
+    let listed_ = to.numbers.get(sat(switch_.extra.at + k)) else { return none }
+    way = u32(listed_ & 0xFFFF)
+  }
+  region = switch_.region
+  for _ in 0..way { region = (to.regions.get(region) else Pir.Region()).beside }
+  let arm = to.regions.get(region) else { return none }
+  let ended = to.steps.get(sat(arm.end - 1)) else { return none }
+  let value = to.operands.get(ended.operands.at) else { return none }
+  let maker_ = to.values.get(value) else { return none }
+  let constant = to.steps.get(maker_.step) else { return none }
+  if constant.op != .constant { return none }
+  return to.numbers.get(constant.extra.at)
+}
+
+// Whether the function of [source] has one `switch` by its parameter alone, which hands on [wanted] for the numbers
+// from 0 on.
+positional fn hands_on(room: &Supplies.Supply, from: &Arenas.Arena, source: [u8], wanted: [u128]) -> bool {
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return false }
+  let one = m.functions.get(0) else { return false }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = one, to = &body) { return false }
+  let f = stack(Finder)
+  f.room.open(&from.source)
+  let to = stack(Pourings.Rows)
+  if not run(&f, &m, body, &to) { return false }
+  for k in 0..length(wanted) {
+    let given = handed_on(&to, wrap(u32(k))) else { return false }
+    if given != wanted[k] { return false }
+  }
+  return not room.short
+}
+
+// A table of classes in front of the questions: one jump by the number of the element, and no load.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = room.joined([
+    "module m\ntable @kinds u8 [0, 1, 2, 1, 3, 0, 2, 3]\n",
+    "fn @f(%x: u32 in 0 to 7) -> (u32) effect pure {\n  %k = lookup u8, @kinds, %x\n",
+    "  %c0 = const u8 0\n  %c1 = const u8 1\n  %c2 = const u8 2\n  %a = eq %k, %c0\n",
+    "  %r = if %a -> (u32) {\n    %n = const u32 10\n    yield %n\n  } else {\n    %b = eq %k, %c1\n",
+    "    %s = if %b -> (u32) {\n      %o = const u32 11\n      yield %o\n    } else {\n",
+    "      %d = eq %k, %c2\n      %t = if %d -> (u32) {\n        %p = const u32 12\n        yield %p\n",
+    "      } else {\n        %q = const u32 13\n        yield %q\n      }\n      yield %t\n    }\n",
+    "    yield %s\n  }\n  return %r\n}\n"
+  ])
+  hands_on(&room, &from, source, stack([10u128, 11, 12, 11, 13, 10, 12, 13]))
+}
+
+// Questions whose arms give constants in front of questions about these: one jump by the first number.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = room.joined([
+    "module m\nfn @f(%x: u32) -> (u32) effect pure {\n",
+    "  %z = const u32 0\n  %one = const u32 1\n  %two = const u32 2\n",
+    "  %c0 = const u8 0\n  %c1 = const u8 1\n  %c2 = const u8 2\n  %c3 = const u8 3\n",
+    "  %a = eq %x, %z\n  %k = if %a -> (u8) {\n    yield %c1\n  } else {\n    %b = eq %x, %one\n",
+    "    %l = if %b -> (u8) {\n      yield %c2\n    } else {\n      %d = eq %x, %two\n",
+    "      %n = if %d -> (u8) {\n        yield %c0\n      } else {\n        yield %c3\n      }\n",
+    "      yield %n\n    }\n    yield %l\n  }\n",
+    "  %e = eq %k, %c0\n  %r = if %e -> (u32) {\n    %p = const u32 10\n    yield %p\n  } else {\n",
+    "    %g = eq %k, %c1\n    %s = if %g -> (u32) {\n      %q = const u32 11\n      yield %q\n    } else {\n",
+    "      %h = eq %k, %c2\n      %t = if %h -> (u32) {\n        %u = const u32 12\n        yield %u\n",
+    "      } else {\n        %v = const u32 13\n        yield %v\n      }\n      yield %t\n    }\n",
+    "    yield %s\n  }\n  return %r\n}\n"
+  ])
+  hands_on(&room, &from, source, stack([11u128, 12, 10, 13, 13, 13]))
 }
