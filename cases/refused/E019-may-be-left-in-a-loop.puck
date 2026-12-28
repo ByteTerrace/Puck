@@ -1,0 +1,149 @@
+// Beside `cases/set-anew-in-a-loop.puck`: a turn, or a run of a block, may leave the view as it was, or keeps an older one.
+module MayBeLeftInALoop
+import Arenas
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn set_in_one_way(a: &Arenas.Arena, c: bool, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  for i in 0..n {
+    sum = was[0] else 0  // says E019
+    a.reset(0)
+    if c { was = some(a = &a, n = i) }
+  }
+  return sum
+}
+fn left_by_continue(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  for i in 0..n {
+    sum = was[0] else 0  // says E019
+    a.reset(0)
+    if i == 3 { continue }
+    was = some(a = &a, n = i)
+  }
+  return sum
+}
+fn kept_from_the_front(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  let late = was
+  for i in 0..n {
+    sum = late[0] else 0  // says E019
+    a.reset(0)
+    was = some(a = &a, n = i)
+  }
+  return sum + (was[0] else 0) else 0
+}
+fn one_turn_older(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  var late = was
+  for i in 0..n {
+    sum = late[0] else 0  // says E019
+    late = was
+    a.reset(0)
+    was = some(a = &a, n = i)
+  }
+  return sum
+}
+fn read_behind_the_loop(a: &Arenas.Arena, n: u32) -> u32 {
+  var was = some(a = &a, n = 1)
+  for i in 0..n {
+    if i == 5 { continue }
+    a.reset(0)
+    if i == 6 { was = some(a = &a, n = i) }
+    if i == 7 { break }
+  }
+  return was[0] else 0  // says E019
+}
+fn two_turns_older(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var x = some(a = &a, n = 1)
+  var y = some(a = &a, n = 2)
+  var z = some(a = &a, n = 2)
+  for i in 0..n {
+    sum = z[0] else 0  // says E019
+    z = y
+    y = x
+    a.reset(0)
+    x = some(a = &a, n = i)
+  }
+  return sum
+}
+fn runs(do: fn()) { do() do() }
+fn set_in_one_run(a: &Arenas.Arena, c: bool) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  runs(do = () {
+    sum = was[0] else 0  // says E019
+    a.reset(0)
+    if c { was = some(a = &a, n = 7) }
+  })
+  return sum
+}
+fn one_run_older(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  var late = was
+  runs(do = () {
+    sum = late[0] else 0  // says E019
+    late = was
+    a.reset(0)
+    was = some(a = &a, n = 7)
+  })
+  return sum
+}
+fn given_back_behind(a: &Arenas.Arena, n: u32) -> u32 {
+  var was = some(a = &a, n = 1)
+  for i in 0..n {
+    a.reset(0)
+    was = some(a = &a, n = i)
+  }
+  a.reset(0)
+  return was[0] else 0  // says E019
+}
+fn two_blocks(first: fn(), second: fn()) { first() second() first() }
+fn read_by_the_other_block(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  two_blocks(
+    first = () { a.reset(0) },
+    second = () { sum = sat(sum + (was[0] else 0)) },  // says E019
+  )
+  return sum
+}
+fn kept_over_the_runs(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  let kept = was
+  runs(do = () {
+    sum = kept[0] else 0  // says E019
+    a.reset(0)
+    was = some(a = &a, n = 7)
+  })
+  return sum
+}
+fn left_by_a_run(a: &Arenas.Arena, c: bool) -> u32 {
+  var was = some(a = &a, n = 1)
+  runs(do = () {
+    a.reset(0)
+    if c { was = some(a = &a, n = 7) }
+  })
+  return was[0] else 0  // says E019
+}
+
+// A member, by a function that the loop is in.
+struct Desk { taken: [u32] }
+fn turns(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  var sum: u32 = 0
+  for i in 0..n {
+    sum = d.taken[0] else 0  // says E019
+    a.reset(0)
+    if i > 2 { d.taken = some(a = &a, n = i) }
+  }
+  return sum
+}

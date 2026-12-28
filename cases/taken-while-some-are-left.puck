@@ -1,0 +1,54 @@
+/// Loops that take one of something in each turn while one is left: the turns that find some ask nothing, and the rest
+/// go on as before. They give what turn after turn gives, however many turns and things there are.
+// puckc check --passes
+module TakenWhileSomeAreLeft
+import Lists
+
+fn taken(list: &Lists.List(u32), n: u32) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n { sum = wrap(sum + (list.pop() else 0)) }
+  return sum
+}
+
+// A turn that finds none does something too: it counts.
+fn missed(list: &Lists.List(u64), n: u32) -> u64 {
+  var sum: u64 = 0
+  for _ in 0..n { sum = wrap(sum * 3 + (list.pop() else 7)) }
+  return sum
+}
+
+struct Stock { left: u32 seen: u32 }
+
+// What is left lies in a struct, and a turn that takes one writes a second number beside it.
+fn used(s: &Stock, n: u32) -> u32 {
+  var got: u32 = 0
+  for i in 0..n {
+    if s.left == 0 { continue }
+    s.left -= 1
+    s.seen = i
+    got += 1
+  }
+  return got
+}
+
+property(have: u32 in 0..=40, n: u32 in 0..=60) {
+  let list = stack(Lists.List(memory = stack([u32; 40]), count = 0))
+  var all: u32 = 0
+  for i in 0..have { let _ = list.push(i * 5 + 1) }
+  for i in 0..min(n, have) { all = wrap(all + (have - 1 - i) * 5 + 1) }
+  taken(list = &list, n = n) == all and list.count == have - min(n, have)
+}
+
+property(have: u32 in 0..=20, n: u32 in 0..=30, seed: u64) {
+  let list = stack(Lists.List(memory = stack([u64; 20]), count = 0))
+  var all: u64 = 0
+  for i in 0..have { let _ = list.push(wrap(seed + i)) }
+  for i in 0..n { all = wrap(all * 3 + (if i < have then wrap(seed + (have - 1 - i)) else 7)) }
+  missed(list = &list, n = n) == all and list.count == have - min(n, have)
+}
+
+property(left: u32 in 0..=50, n: u32 in 0..=70) {
+  let s = stack(Stock(left = left, seen = 99))
+  let turns = min(left, n)
+  used(s = &s, n = n) == turns and s.left == left - turns and s.seen == (if turns == 0 then 99 else turns - 1)
+}

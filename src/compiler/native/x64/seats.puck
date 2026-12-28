@@ -52,7 +52,6 @@ export struct Work {
   frame: Frame
   hides: bool
   features: Features.Features
-  direct: [bool]             /// By value whether it is a carry that the flag holds until the next instruction takes it.
   differs: bool              /// Whether a target with other features gets other code.
   stays: Stays.Stays         /// What the registers hold beside.
   generals: u64              /// The general registers that values can have, by bit,

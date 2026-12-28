@@ -1,0 +1,13 @@
+// edits mend it
+module Main
+// An `else` where the place says the type is for 0 alone as well: it would not be taken, and the end of the type would
+// go on.
+// says R007 placeholder "`u / w` may fall outside `unit64`"
+fn answered(u: unit64, w: unit64) -> unit64 { return (u / w) else 0.25 }
+fn named(u: unit64, w: unit64) -> unit64 {
+  // says R007 placeholder "`(u * 3) / w` may fall outside `unit64`"
+  let own: unit64 = ((u * 3) / w) else 0.25
+  return own
+}
+// says R007 placeholder "`sqrt(u * 9)` may fall outside `unit64`"
+fn rooted(u: unit64) -> unit64 { return sqrt(u * 9) else 0.25 }

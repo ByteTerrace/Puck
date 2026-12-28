@@ -74,7 +74,7 @@ of less than half.
 Land finished work promptly on `vnext`. Check branches that are ready together in one run.
 What links lands. Nothing waits for a landing, and a known fault does not hold it up.
 Say what you verified and what you did not. Record known faults and untested systems in the landing message.
-Fix faults in follow-up commits.
+Fix faults in follow-up commits. A fault in what has landed is mended forward: nothing is reverted to get back to how it was.
 Wrong results come first, then what passes in silence, then right programs that are refused, then wrong words.
 Tools are commands of `puckc`. Do not write shell scripts for what it can do, and mend it where it is slow or wrong.
 Only the designated machine rebuilds the seed. Push branches from other machines without changing the seed.

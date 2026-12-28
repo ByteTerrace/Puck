@@ -100,7 +100,7 @@ export positional fn by_a_counter(all: &[Desk]) -> u8 {
     fill(&all[k], 1)
     all[k].a.reset(0)
     all[k].text = ""
-    n = max(n, all[k].text[0] else 0)
+    n = max(n, all[k].text[0] else 0)  // says T052 "is never an index there"
     k += 1
     all[k].a.reset(0)
     // says E019 no edit

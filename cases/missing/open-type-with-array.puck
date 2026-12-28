@@ -2,5 +2,5 @@
 module Open
 struct Row { cells: [u8; 4] }
 fn is_same(a: T, b: T) -> bool where T in any { return a == b }
-// says T011 placeholder
+// says T011 no edit, T011 no edit
 fn f(r: Row) -> bool { return is_same(a = r, b = r) }

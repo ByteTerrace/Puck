@@ -694,7 +694,9 @@ positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node:
     let is = c.s.row(whole).is
     if not can_hold(&c, is.of, c.s.first(type)) { return false }
     let all = stack(Lists.List(Edges.End))
-    if c.s.kind(inner) == .List {
+    if c.s.kind(inner) == .Block {
+      if not computed(&c, inner, whole, &all) { return false }
+    } else if c.s.kind(inner) == .List {
       if not (listed(&c, inner, whole, &all) else false) { return false }
     } else if not (element(&c, node, whole, &all) else false) {
       return false
@@ -720,6 +722,78 @@ positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node:
     return false
   }
   return by_variants(&c, &own, of, by, inner) else false
+}
+
+// Puts the numbers behind [to] that the block [node] gives for the array [type]: it ends with a view of as many
+// elements, as of an array that it filled. No array is a value, so the numbers are handed out as the members of a
+// struct, which lie in the same order.
+positional fn computed(c: &Writing.Writer, node: u32, type: u32, to: &Lists.List(Edges.End)) -> bool {
+  let is = c.s.row(type).is
+  var cells: u64 = is.count
+  var of = is.of
+  while c.s.row(of).is.form == .array bound Desks.most_nested {
+    cells = sat(cells * c.s.row(of).is.count)
+    of = c.s.row(of).is.of
+  }
+  // A struct is a number for each of its members.
+  cells = sat(cells * max(length(c.draft.atoms_of(of)), 1))
+  if cells > Types.most_atoms {
+    c.s.tell(
+      .T016,
+      node,
+      "A block gives at most {a} numbers\nhelp: Write the table as a comprehension, as in `[for i in 0..n { .. }]`.",
+      c.s.kept.decimal(Types.most_atoms),
+      "",
+    )
+    return false
+  }
+  fresh(&c)
+  let from = c.draft.steps.count
+  c.draft.rests()
+  let view = c.s.typed(Types.Type(form = .view, marks = .sized, of = is.of, count = is.count, by = is.by))
+  c.gives = view
+  c.is_expression = false
+  let made = Bodies.block_value(&c, node, view)
+  if made == nowhere { return false }
+  let parts = stack(Lists.List(Types.Part))
+  let atoms = stack(Lists.List(u32))
+  let step = Core.Step(op = .element, type = c.draft.place_type(is.of, false))
+  for k in 0..is.count {
+    let number = c.draft.number(c.s.plain(.u64), k)
+    cells_at(&c, c.draft.pure(step, stack([c.draft.atom(made, 0), number])), is.of, &parts, &atoms)
+  }
+  let types = &c.s.desk.types[0] else { return false }
+  let record = c.s.typed(Types.Type(
+    form = .record,
+    marks = .positional,
+    name = c.s.run(""),
+    home = c.s.run(""),
+    parts = types.enter_parts(parts.used()),
+  ))
+  return numbers(&c, c.draft.make_fresh(record, atoms.used()), from, node, &to)
+}
+
+// Loads what lies at [place], of the type [type], or each element of the array there. Its type goes behind [parts] and
+// its atoms behind [atoms].
+positional fn cells_at(
+  c: &Writing.Writer,
+  place: u32,
+  type: u32,
+  parts: &Lists.List(Types.Part),
+  atoms: &Lists.List(u32),
+) depth Desks.most_nested bound greatest(u32) {
+  let d = &c.draft
+  let row = c.s.row(type)
+  if row.is.form == .array {
+    let step = Core.Step(op = .element, type = d.place_type(row.is.of, false))
+    for k in 0..row.is.count {
+      cells_at(&c, d.pure(step, stack([place, d.number(c.s.plain(.u64), k)])), row.is.of, &parts, &atoms)
+    }
+    return
+  }
+  let value = d.work(Core.Step(op = .load, type = type), stack([place]))
+  c.s.work.push(&parts, Types.Part(type = type))
+  for m in 0..length(d.atoms_of(type)) { c.s.work.push(&atoms, d.atom(value, sat(u32(m)))) }
 }
 
 positional fn by_variants(

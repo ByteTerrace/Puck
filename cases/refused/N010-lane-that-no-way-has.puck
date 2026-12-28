@@ -1,0 +1,7 @@
+// A condition that every number of lanes answers alike is read both ways, so a lane that none of them has is told.
+module Lanes
+fn last(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  // says N010 placeholder
+  if N == 4 { return v.w }
+  return v.y
+}

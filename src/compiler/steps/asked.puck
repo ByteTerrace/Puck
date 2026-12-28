@@ -181,13 +181,6 @@ export positional fn tested(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
   }
 }
 
-/// Whether no number passes the check [own], which the code just asked: a divisor that is always zero has an `else`
-/// like any other. Nothing gets behind it, and a division there has no divisor of which a step could say that it is not
-/// zero.
-export positional fn has_none(w: &Weaving.Loom, own: Core.Step) -> bool {
-  return own.asks == .nonzero and w.l.range_here(w.l.body.read(own, 0)).without(Edges.End()).is_empty()
-}
-
 // Whether both numbers fall on whole steps of the type of the check [own].
 positional fn whole_steps(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   let kind = l.plain(own.type).kind
@@ -221,6 +214,18 @@ positional fn has_range(l: &Lowered.Lowered, v: u32) -> bool {
   return type.kind.is_integer() and type.kind.bytes() <= 16 and l.words_in(v) == 0
 }
 
+// Whether the word [x], which stands for the number [v] in the code, is that number here, where it lies in [near]. Where
+// all who read it take its low bits alone, those are what stands, and they are another number if [near] goes past their
+// type: -6 as the `u64` that a `wrap` makes of it. A check that was proved reads nothing, so it can stand behind such a
+// one, and what it proved holds of the number and not of the bits.
+positional fn is_whole(l: &Lowered.Lowered, v: u32, x: u32, near: Bounds.Range) -> bool {
+  let kind = l.c.type(x).kind
+  if near.within(Bounds.full(kind)) { return true }
+  let value = l.body.value(v)
+  let has_all = (value.unit == 0 and not value.is_loose) or l.widths.low(v) == .none
+  return has_all and kind == l.class(v).kind
+}
+
 // Whether it is one number of at most 64 bits, of which a `prove` can say that it is at most another.
 positional fn is_counted(l: &Lowered.Lowered, v: u32) -> bool {
   if not has_range(&l, v) { return false }
@@ -233,8 +238,10 @@ positional fn is_counted(l: &Lowered.Lowered, v: u32) -> bool {
 positional fn rests(l: &Lowered.Lowered, v: u32, all: Bounds.Range, is_some: bool) {
   if not has_range(&l, v) or l.body.value(v).is == .constant { return }
   let x = l.one(v)
+  let here = l.range_here(v).meet(all)
+  if not is_whole(&l, v, x, here) { return }
   let full = Bounds.full(l.c.type(x).kind)
-  var near = l.range_here(v).meet(all).meet(full)
+  var near = here.meet(full)
   if is_some { near = near.without(Edges.End()) }
   if near.is_empty() or (full.within(near) and not is_some) { return }
   let made = Counting.claimed(&l, x, near, is_some or near.excludes_zero())
@@ -255,7 +262,9 @@ positional fn below(l: &Lowered.Lowered, a: u32, b: u32, less: i64, all: Bounds.
   let x = l.one(a)
   let y = l.one(b)
   let type = l.c.type(x)
-  let near = l.range_here(a).meet(ends).meet(Bounds.full(type.kind))
+  let here = l.range_here(a).meet(ends)
+  if not is_whole(&l, a, x, here) or not is_whole(&l, b, y, l.range_here(b)) { return }
+  let near = here.meet(Bounds.full(type.kind))
   if near.is_empty() { return }
   let numbers = stack([Bounds.bits(type.kind, near.low.near()), Bounds.bits(type.kind, near.high.near())])
   let extra = l.c.room.put_all(&l.c.numbers, numbers)
@@ -386,7 +395,9 @@ positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 
   if op != .nothing and is_word and all == Bounds.full(type.kind) {
     let x = l.body.read(maker, 0)
     let y = l.body.read(maker, 1)
-    if l.range(x).within(all) and l.range(y).within(all) and l.unit(x) == Edges.of(1) and l.unit(y) == Edges.of(1) {
+    let are_here = l.is_here(x) and l.is_here(y)
+    let are_whole = l.unit(x) == Edges.of(1) and l.unit(y) == Edges.of(1)
+    if are_here and are_whole and l.range(x).within(all) and l.range(y).within(all) {
       // The word is what goes on, and the processor says whether it is past an end.
       let made = l.fresh(type)
       let over = l.fresh(truth)
@@ -395,7 +406,8 @@ positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 
       l.c.room.push(&reads, l.as_type(y, type))
       if op != .multiply_carry { l.c.room.push(&reads, l.truth(false)) }
       let _ = l.c.append(Pir.Step(op = op), reads.used(), stack([made, over]), l.region)
-      l.set(v, made)
+      // Who reads the number asks for one of its own type ([Lowered.one]).
+      l.set(v, if l.words_in(v) > 0 then made else l.into(made, l.class(v)))
       return l.of_one(.complement, over, truth)
     }
   }

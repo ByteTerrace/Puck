@@ -1,0 +1,41 @@
+/// A loop whose end is a length that was reckoned with a sign and whose counter has none: both were widened to be
+/// compared, and fit 64 bits, so the turn compares one register and the copy goes in lanes.
+// puckc check --passes
+module EndsComparedIn64Bits
+import Lists
+
+// What stands behind the zeros in front, copied out.
+positional fn shown(text: [u8], out: &[u8]) -> u64? {
+  let zeros = first_position(for c in text where c != '0') else { return none }
+  let rest = text[zeros..]
+  let n = length(rest)
+  if n > length(out) { return none }
+  for i in 0..n { out[i] = rest[i] }
+  return n
+}
+
+example {
+  let out = stack([u8; 8])
+  shown("0042", &out) == 2 and out[0] == '4' and out[1] == '2' and out[2] == 0
+}
+example {
+  let out = stack([u8; 2])
+  shown("000", &out) == none and shown("0123", &out) == none
+}
+
+// Any number of zeros in front of any number of digits, into a row that may be too short.
+property(zeros: u64 in 0..=70, digits: u64 in 0..=120, room: u64 in 0..=130) {
+  let text = stack(Lists.List(memory = stack([u8; 200]), count = 0))
+  for _ in 0..zeros { let _ = text.push('0') }
+  for k in 0..digits { let _ = text.push(u8('1' + k % 9)) }
+  let out = stack([u8; 130])
+  let got: u64? = shown(text.used(), &out[0..room])
+  let due: u64? = if digits == 0 or digits > room then none else digits
+  var alike = true
+  for k in 0..130u64 {
+    let is: u8 = out[k]
+    let was: u8 = if got != none and k < digits then u8('1' + k % 9) else 0
+    if is != was { alike = false }
+  }
+  got == due and alike
+}

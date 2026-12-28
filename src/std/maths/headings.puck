@@ -1,10 +1,11 @@
-/// Unit directions and rotations in the plane, as (cosine, sine) of an angle from positive x toward positive y.
+/// Unit directions and rotations in the plane, as (cosine, sine) of an angle from positive x toward positive y. The
+/// identity is `(1, 0)`. Fixed-point results agree bit for bit across machines. Shader rounding can vary.
 module Headings
 import Angles
 import Vectors
 
-// How far two results may be apart that would be equal without rounding: twice the most that a search over six million pairs
-// found.
+// The tests allow eight raw steps between mathematically equal results, twice the largest discrepancy
+// found in a search over six million pairs.
 const tolerance: unit64 = unit_from_raw(8)
 
 /// Returns the unit heading [turns] turns from positive x toward positive y.
@@ -24,7 +25,9 @@ property(turns: unit64) {
   all(abs(compose(a = h, b = inverse(h = h)) - (1, 0)) <= tolerance)
 }
 
-/// Composes rotations [a] and [b]. Their order makes no difference.
+/// Returns the heading whose angle is the sum of the angles of [a] and [b]. Complex multiplication is commutative, so
+/// the arguments can be swapped. Repeated composition can accumulate rounding error because the result is not
+/// renormalized.
 export fn compose(a: Tx2, b: Tx2) -> Tx2 where T in unit64, float32 {
   return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x)
 }
@@ -39,7 +42,7 @@ export fn rotate_vector(h: unit(T)x2, v: Tx2) -> Tx2 where T in fixed64, float32
   return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y)
 }
 
-// Two halves of an odd number of steps are that number again only if nothing is rounded before the sum.
+// For an odd raw value, rounding the two halves separately loses the low bit. The sum must recover [x] exactly.
 identity(x: T) { rotate_vector(h = (0.5, 0.5), v = (x, x)) == (0, x) }
 
 property(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {

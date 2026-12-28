@@ -1,0 +1,83 @@
+/// A function runs its block wherever it returns, so what lies in a member behind the call is what the block left
+/// there, and not what lay there before. The other side is `cases/refused/E019-left-behind-by-a-block-that-runs.puck`.
+module LeftByABlockThatRuns
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+
+// The function gives the memory back behind the block.
+fn runs(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn emptied(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a, n = 3)
+  runs(a = &a, do = () { d.taken = [] })
+  return d.taken[0] else 1
+}
+fn set_from_another(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a, n = 3)
+  runs(a = &a, do = () { d.taken = some(a = &b, n = 4) })
+  return d.taken[0] else 1
+}
+
+// Or ahead of it.
+fn frees_ahead(a: &Arenas.Arena, do: fn()) {
+  a.reset(0)
+  do()
+}
+fn taken_anew(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a, n = 3)
+  frees_ahead(a = &a, do = () { d.taken = some(a = &a, n = 5) })
+  return d.taken[0] else 1
+}
+
+// The block of each turn empties the member before the function gives anything back.
+fn renews(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  a.reset(0)
+  if p { d.taken = room([u32; 2], &a.source) else [] }
+}
+fn cleared_in_each_turn(a: &Arenas.Arena, d: &Desk, n: u32, p: bool) -> u32 {
+  d.taken = []
+  var sum: u32 = 0
+  for _ in 0..n {
+    renews(a = &a, d = &d, p = p, do = () { d.taken = [] })
+    sum = wrap(sum + (d.taken[0] else 1))
+  }
+  return sum
+}
+
+// It runs in either way, and in a block of its own.
+fn either_way(a: &Arenas.Arena, p: bool, do: fn()) {
+  if p { do() } else { frees_ahead(a = &a, do = () { do() }) }
+  a.reset(0)
+}
+fn in_either_way(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a, n = 3)
+  either_way(a = &a, p = p, do = () { d.taken = [] })
+  return d.taken[0] else 1
+}
+
+example {
+  let memory = stack([u8; 256])
+  let more = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(memory)
+  b.over(more)
+  let d = stack(Desk)
+  emptied(a = &a, d = &d) == 1
+  set_from_another(a = &a, b = &b, d = &d) == 4
+  taken_anew(a = &a, d = &d) == 5
+  cleared_in_each_turn(a = &a, d = &d, n = 3, p = true) == 0
+  cleared_in_each_turn(a = &a, d = &d, n = 3, p = false) == 3
+  in_either_way(a = &a, d = &d, p = true) == 1
+  in_either_way(a = &a, d = &d, p = false) == 1
+}

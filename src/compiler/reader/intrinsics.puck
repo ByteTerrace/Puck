@@ -141,10 +141,17 @@ export positional fn sign_type(c: &Writing.Writer, sign: u8) -> u32 {
       else 0
 }
 
-/// `stack(State)`: a state that begins as its fields say, and then as the `begin` of its module does.
+/// `stack(State)`: a state that begins as its fields say, and in a test then as the `begin` of its module does. Code of
+/// a module makes one of its own state alone, to try things on: nothing runs or saves it.
 export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Writing.Found {
-  if not c.is_test {
-    c.s.tell(.T026, node, "Only tests can create state\nhelp: Use a struct for local data.\nplaceholder: 0", "", "")
+  if not c.is_test and (c.is_constant or type != c.s.m.state) {
+    c.s.tell(
+      .T026,
+      node,
+      "Only tests can create this state\nhelp: Use a struct for local data.\nplaceholder: 0",
+      "",
+      "",
+    )
     return c.broken()
   }
   let d = &c.draft
@@ -153,6 +160,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   Keeping.begun(&c, at)
   var made = Settling.place(&c, at, type, true)
   made.is_made = true
+  if not c.is_test { return made }
   var begin: u32 = nowhere
   var inputs: u64 = 0
   if type == c.s.m.state {
@@ -534,15 +542,17 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
 
 // Whether the `wrap` [node], one way of a choice, works in the width of its operand [found] and not in that of the
 // place [want]. No way takes the width of a wider place. A way of an `if` takes that of no place: what it gives has to
-// fit where the choice goes.
+// fit where the choice goes. What stands in front of an `else` is no way of a choice: it is the value itself, and
+// works in the width of the place as it does without the `else`.
 positional fn is_own_width(c: &Writing.Writer, node: u32, found: Writing.Found, want: u32) -> bool {
   if c.way_placed != node or found.is != .value { return false }
   let from = Operators.kind_of(&c, found.type)
   let to = Operators.kind_of(&c, want)
   if not from.is_integer() or not to.is_integer() { return false }
-  if from.bytes() < to.bytes() { return true }
   var above = c.s.tree.parent(node)
   while above != 0 and c.s.kind(above) == .Group bound nowhere { above = c.s.tree.parent(above) }
+  if c.s.kind(above) == .Instead { return false }
+  if from.bytes() < to.bytes() { return true }
   return c.s.kind(above) == .Conditional and not Bounds.full(from).within(Bounds.full(to))
 }
 

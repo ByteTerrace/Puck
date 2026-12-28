@@ -1,0 +1,23 @@
+// Before `else`, `max`, `min` and `if` are exact past 128 bits, as the product alone is.
+module Wide
+fn most(a: i64, b: i64, c: i64) -> i64 {
+  let t: i64 = max(a * b * a, c) else { return 0 }
+  return t
+}
+fn least_of(a: i64, b: i64, c: i64) -> i64 {
+  let t: i64 = min(a * b * a, c) else { return 0 }
+  return t
+}
+fn either(a: i64, b: i64, c: i64, up: bool) -> i64 {
+  let t: i64 = if up then a * b * a else c else { return 0 }
+  return t
+}
+example {
+  most(a = 3, b = 4, c = 5) == 36
+  most(a = greatest(i64), b = greatest(i64), c = 5) == 0
+  most(a = least(i64), b = least(i64), c = 7) == 7
+  least_of(a = greatest(i64), b = greatest(i64), c = 5) == 5
+  least_of(a = least(i64), b = least(i64), c = 5) == 0
+  either(a = greatest(i64), b = greatest(i64), c = 5, up = true) == 0
+  either(a = greatest(i64), b = greatest(i64), c = 5, up = false) == 5
+}

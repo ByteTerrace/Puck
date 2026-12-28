@@ -21,6 +21,8 @@ import Lists
 import Modules
 import Naming
 import Opens
+import Proven
+import Shortfalls
 import Spans
 import Views
 
@@ -404,8 +406,18 @@ positional fn held(c: &Writing.Writer, one: Call, numbers: [u32]) {
   }
   // Who chooses among the functions of a constant has the greatest depth of them, and what is chosen no greater one.
   if from.chooses != nowhere { return }
-  let is_loose = any(for it in c.loose.used() { it.function == one.from and it.step == one.step })
-  if one.hands or is_loose { lacks(&c, from, true) }
+  var is_loose = false
+  var cuts: Proven.Cuts = .none
+  for it in c.loose.used() {
+    if it.function != one.from or it.step != one.step { continue }
+    is_loose = true
+    cuts = cuts | it.cuts
+  }
+  if one.hands or is_loose {
+    let told = c.s.book.mistakes.count
+    lacks(&c, from, true)
+    Shortfalls.says_cut_off(&c.s, told, cuts)
+  }
 }
 
 // Whether the step [at] of [body] stands in a block that a call hands over.

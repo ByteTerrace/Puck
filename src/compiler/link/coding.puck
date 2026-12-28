@@ -108,6 +108,16 @@ positional fn tell_fault(
       ". Report with the smallest failing program",
     )
   }
+  if made == .flags {
+    told.write("room puckc bug: `")
+    told.write(name)
+    return begins(
+      &told,
+      "` loses the carry of a sum on ",
+      target,
+      ". Report with the smallest failing program",
+    )
+  }
   if chosen == .shader {
     return begins(&told, "PIR08 A CPU cannot run the shader operation in `", name, "`")
   }

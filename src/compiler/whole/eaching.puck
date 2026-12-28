@@ -26,13 +26,13 @@ const most_workers: u32 = 64
 /// programs finds it in what each of them says.
 export const unjudged: [u8] = " not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold"
 
-// Whether [said], which is what the check of one program says, has that in it.
-positional fn has_unjudged(said: [u8]) -> bool {
+// Whether [said], which is what the check of one program says, has [what] in it.
+positional fn says(said: [u8], what: [u8]) -> bool {
   var rest = said
   while length(rest) > 0 bound greatest(u32) {
     let end = Texts.end_of_part(rest, '\n')
     let line = rest[0..end]
-    for k in 0..length(line) { if Texts.starts_with(text = line[k..], front = unjudged) { return true } }
+    for k in 0..length(line) { if Texts.starts_with(text = line[k..], front = what) { return true } }
     rest = rest[end + 1..] else ""
   }
   return false
@@ -102,6 +102,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   m.sort_paths(&own.used())
   var wrong: u32 = 0
   var halves: u32 = 0
+  var untried: u32 = 0
+  var unended: u32 = 0
   if own.count != 0 {
     let folder = m.room.joined([root, "/", m.room.decimal(Os.now_ns())])
     // It is there already for a run that began in the same nanosecond, and else the system said why.
@@ -117,6 +119,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       within,
       m.held_cache(),
       if tries.passes then "--passes\0" else "",
+      if tries.upper then "--isa\0upper\0" else "",
       if tries.scribbles then "--scribble\0" else "",
       if tries.web then "--platform\0web\0" else "",
       if tries.arm64 != "" then m.room.joined(["--arm64\0", tries.arm64, "\0"]) else "",
@@ -146,7 +149,9 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       let one = jobs[k]
       let log = one.log[0..sat(length(one.log) - 1)]
       var said = m.read(log) else ""
-      if has_unjudged(said) { wrap(halves += 1) }
+      if says(said, unjudged) { wrap(halves += 1) }
+      if says(said, Examining.untried_here) { wrap(untried += 1) }
+      if says(said, Examining.unended_here) { wrap(unended += 1) }
       if one.ran and one.code == 0 { continue }
       wrap(wrong += 1)
       if json {
@@ -187,6 +192,25 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   if halves != 0 {
     let many: [u8] = m.room.decimal(halves)
     let what = m.room.joined([many, " of them have functions that were", unjudged, ". `puckc check <file> --unjudged` lists them.\n"])
+    if json { Shell.warn(what) } else { Shell.say(what) }
+  }
+  // What a program says that holds is not shown, so this says that some of them left blocks to the interpreter.
+  if untried != 0 {
+    let many: [u8] = m.room.decimal(untried)
+    let what = m.room.joined([
+      many,
+      " of them have blocks that were not tried as machine code, for want of instructions that this processor lacks. ",
+      "`puckc check <file>` says how many and which.\n",
+    ])
+    if json { Shell.warn(what) } else { Shell.say(what) }
+  }
+  if unended != 0 {
+    let many: [u8] = m.room.decimal(unended)
+    let what = m.room.joined([
+      many,
+      " of them have blocks that were not tried to their end, for want of instructions that this processor lacks. ",
+      "`puckc check <file>` says how many and which.\n",
+    ])
     if json { Shell.warn(what) } else { Shell.say(what) }
   }
   return if wrong == 0 then 0 else 1

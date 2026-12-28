@@ -1,0 +1,202 @@
+/// `x / y` and `x % y` of the same two numbers, in both orders, for each width and both signs, by numbers that nobody
+/// knows and by constants. A processor gives both at once, so the second is what is left of the first where that ran on
+/// each way to it: not behind a side of a branch, a part of a condition or a turn of a loop that may not have run, and
+/// not after one of the two numbers has changed. What must come out is told by a product in twice the bits.
+module AQuotientBesideARest
+
+// Whether x is q * y + r, with r nearer to 0 than y and with the sign of x.
+positional fn is_so(x: i256, y: i256, q: i256, r: i256) -> bool {
+  let far: i256 = 1 << 127
+  if x < -far or x >= 2 * far or y < -far or y >= 2 * far or q < -far or q >= 2 * far or r < -far or r >= 2 * far {
+    return false
+  }
+  // The product is at most 2^256 off, which is nothing, so it wraps to itself where it is right.
+  let whole: i256 = wrap(q * y + r)
+  return whole == x and abs(r) < abs(y) and (r == 0 or (r < 0) == (x < 0)) and abs(q) <= abs(x)
+}
+
+positional fn of_u64(x: u64, y: u64) -> bool {
+  if y == 0 { return true }
+  let q = x / y
+  let r = x % y
+  let turned = y % max(x, 1)
+  let other = y / max(x, 1)
+  return is_so(x, y, q, r) and is_so(y, max(x, 1), other, turned)
+}
+
+positional fn of_u32(x: u32, y: u32) -> bool {
+  if y == 0 { return true }
+  let r = x % y
+  let q = x / y
+  return is_so(x, y, q, r)
+      and is_so(x, 60, x / 60, x % 60)
+      and is_so(x, 7, x / 7, x % 7)
+      and is_so(x, 64, x / 64, x % 64)
+}
+
+positional fn of_u16(x: u16, y: u16, a: u8, b: u8) -> bool {
+  let d = max(y, 1)
+  let e = max(b, 1)
+  return is_so(x, d, x / d, x % d)
+      and is_so(a, e, a / e, a % e)
+      and is_so(x, 1000, x / 1000, x % 1000)
+      and is_so(a, 10, a % 10 * 0 + a / 10, a % 10)
+}
+
+positional fn of_i64(x: i64, y: i64) -> bool {
+  if y == 0 or x == least(i64) { return true }
+  let q = x / y
+  let r = x % y
+  let by = x % -7
+  let over = x / -7
+  return is_so(x, y, q, r)
+      and is_so(x, -7, over, by)
+      and is_so(x, 7, x / 7, x % 7)
+      and is_so(x, 1000003, x / 1000003, x % 1000003)
+}
+
+positional fn of_i32(x: i32, y: i32, a: i16, b: i8) -> bool {
+  if y == 0 or x == least(i32) { return true }
+  let d: i8 = if b == 0 then 3 else b
+  let c = max(a, -32767)
+  return is_so(x, y, x / y, x % y)
+      and is_so(c, d, c / d, c % d)
+      and is_so(x, -60, x / -60, x % -60)
+      and is_so(a, 60, a / 60, a % 60)
+}
+
+positional fn of_u128(x: u128, y: u128, z: u64) -> bool {
+  let d = max(y, 1)
+  let e = max(z, 1)
+  return is_so(x, d, x / d, x % d)
+      and is_so(x, e, x % e * 0 + x / e, x % e)
+      and is_so(x, 1000000007, x / 1000000007, x % 1000000007)
+}
+
+positional fn of_i128(x: i128, y: i128, z: i64) -> bool {
+  if y == 0 or z == 0 or x == least(i128) { return true }
+  return is_so(x, y, x / y, x % y) and is_so(x, z, x / z, x % z) and is_so(z, y, i128(z) / y, i128(z) % y)
+}
+
+// ---- Where the first of the two may not have run
+
+positional fn on_a_side(x: u64, y: u64, goes: bool) -> bool {
+  if y == 0 { return true }
+  var before: u64 = 0
+  if goes { before = x / y }
+  let r = x % y
+  let q = x / y
+  return is_so(x, y, q, r) and before == (if goes then q else 0)
+}
+
+positional fn on_both_sides(x: u64, y: u64, goes: bool) -> bool {
+  if y == 0 { return true }
+  let made = if goes then (x / y) ^ 1 else (x % y) ^ 2
+  let q = x / y
+  let r = x % y
+  return is_so(x, y, q, r) and made == (if goes then q ^ 1 else r ^ 2)
+}
+
+positional fn in_a_condition(x: u64, y: u64, z: u64) -> bool {
+  if y == 0 { return true }
+  let asks = z > 9 and x / y > 5
+  let other = z > 9 or x % y > 5
+  let r = x % y
+  let q = x / y
+  return is_so(x, y, q, r) and asks == (z > 9 and q > 5) and other == (z > 9 or r > 5)
+}
+
+// The same as the question of a branch, each part of which jumps by itself.
+positional fn in_a_question(x: u64, y: u64, z: u64) -> bool {
+  if y == 0 { return true }
+  var ways: u32 = 0
+  if z > 9 and x / y > 5 { ways += 1 }
+  if z > 9 or x % y > 5 { ways += 2 }
+  if (if z > 4 then x / y > z else x % y < z) { ways += 4 }
+  let r = x % y
+  let q = x / y
+  let first = if z > 9 and q > 5 then 1 else 0
+  let second = if z > 9 or r > 5 then 2 else 0
+  let third = if (z > 4 and q > z) or (z <= 4 and r < z) then 4 else 0
+  return is_so(x, y, q, r) and ways == first + second + third
+}
+
+// The numbers change from turn to turn, as those of the greatest common divisor and of digits do.
+positional fn in_turns(x: u64, y: u64) -> bool {
+  var a = x
+  var b = y
+  while b != 0 bound 100 {
+    let q = a / b
+    let r = a % b
+    if not is_so(a, b, q, r) { return false }
+    a = b
+    b = r
+  }
+  var rest = x
+  var up: u128 = 1
+  var made: u128 = 0
+  for _ in 0..20 {
+    let digit = rest % 10
+    let next = rest / 10
+    if not is_so(rest, 10, next, digit) { return false }
+    made = wrap(made + up * digit)
+    up = wrap(up * 10)
+    rest = next
+  }
+  // None of 20 digits is left, and they are the number again.
+  return rest == 0 and made == x
+}
+
+// One of the two numbers is another one in between.
+positional fn between(x0: u64, y0: u64) -> bool {
+  var x = x0
+  var y = max(y0, 1)
+  let q = x / y
+  x = x ^ 5
+  let r = x % y
+  let own = x / y
+  y = y | 2
+  return is_so(x0, max(y0, 1), q, x0 % max(y0, 1)) and is_so(x, max(y0, 1), own, r) and is_so(x, y, x / y, x % y)
+}
+
+positional fn holds(x: u128, y: u128, goes: bool) -> bool {
+  let a: u64 = wrap(x)
+  let b: u64 = wrap(y)
+  return of_u128(x, y, b)
+      and of_i128(wrap(x), wrap(y), wrap(a))
+      and of_u64(a, b)
+      and of_i64(wrap(a), wrap(b))
+      and of_u32(wrap(a), wrap(b))
+      and of_i32(wrap(a), wrap(b), wrap(x), wrap(y))
+      and of_u16(wrap(a), wrap(b), wrap(a), wrap(b))
+      and on_a_side(a, b, goes)
+      and on_both_sides(a, b, goes)
+      and in_a_condition(a, b, a % 20)
+      and in_a_question(a, b, b % 20)
+      and in_a_question(b, a, b % 7)
+      and in_turns(a, b)
+      and between(a, b)
+}
+
+property(x: u128, y: u128, goes: bool) { holds(x, y, goes) }
+property(x: u128, y: u128, a: u32 in 0..=127, b: u32 in 0..=127, goes: bool) { holds(x >> a, y >> b, goes) }
+
+const places: [u128] = [
+  0, 1, 2, 7, 9, 10, 59, 60, 61, 127, 128, 255, 256, 32767, 32768, 65535, 65536, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF,
+  0x100000000, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF, 0x10000000000000000,
+  0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF, 0x80000000000000000000000000000000, 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+]
+
+example {
+  all(for x in places {
+    all(for y in places { holds(x, y, true) and holds(x, y, false) and holds(x, wrap(0 - y), true) })
+  })
+}
+
+// A secret is divided by a constant alone, whose products take the same time for each number.
+positional fn shares(key: secret u64) -> bool {
+  let q = key / 60
+  let r = key % 60
+  return is_so(reveal(key), 60, reveal(q), reveal(r))
+}
+property(key: secret u64) { shares(key) }

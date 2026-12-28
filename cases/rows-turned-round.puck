@@ -1,0 +1,76 @@
+/// A row that is turned round in place, by one index that goes up and one that goes down until they meet: many pairs at
+/// once, and what pair after pair gives, for rows of every length.
+// puckc check --passes
+module RowsTurnedRound
+
+fn turned(v: &[u8]) {
+  var i: u64 = 0
+  var j: u64 = length(v)
+  while i + 1 < j bound 1 << 20 {
+    j -= 1
+    let a = v[i]
+    let b = v[j]
+    v[i] = b
+    v[j] = a
+    i += 1
+  }
+}
+
+fn turned_words(v: &[u64]) {
+  var i: u64 = 0
+  var j: u64 = length(v)
+  while i + 1 < j bound 1 << 20 {
+    j -= 1
+    let a = v[i]
+    let b = v[j]
+    v[i] = b
+    v[j] = a
+    i += 1
+  }
+}
+
+// Each takes what the other had, and both more: the two ends are worked on, not only moved.
+fn folded(v: &[u32]) {
+  var i: u64 = 0
+  var j: u64 = length(v)
+  while i + 1 < j bound 1 << 20 {
+    j -= 1
+    let a = v[i]
+    let b = v[j]
+    v[i] = wrap(a + b)
+    v[j] = a ^ b
+    i += 1
+  }
+}
+
+property(n: u32 in 0..=150, seed: u8) {
+  let row = stack([u8; 150])
+  for i in 0..150 { row[i] = wrap(seed + wrap(u8(i * 7))) }
+  turned(v = &row[0..n])
+  all(for i in 0..150 {
+    row[i] == (if i < n then wrap(seed + wrap(u8((n - 1 - i) * 7))) else wrap(seed + wrap(u8(i * 7))))
+  })
+}
+
+property(n: u32 in 0..=70, seed: u64) {
+  let row = stack([u64; 70])
+  for i in 0..70 { row[i] = wrap(seed * (i + 3)) }
+  turned_words(v = &row[0..n])
+  all(for i in 0..70 { row[i] == (if i < n then wrap(seed * (n - 1 - i + 3)) else wrap(seed * (i + 3))) })
+}
+
+property(n: u32 in 0..=90, seed: u32) {
+  let row = stack([u32; 90])
+  for i in 0..90 { row[i] = wrap(seed * (i + 5)) }
+  folded(v = &row[0..n])
+  all(for i in 0..90 {
+    let own = wrap(seed * (i + 5))
+    // The middle of an odd row and what lies behind the row stay.
+    if i >= n or 2 * i + 1 == n {
+      row[i] == own
+    } else {
+      let other = wrap(seed * (n - 1 - i + 5))
+      row[i] == (if 2 * i < n then wrap(own + other) else own ^ other)
+    }
+  })
+}

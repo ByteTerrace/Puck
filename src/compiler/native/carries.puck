@@ -1,0 +1,778 @@
+/// Has a sum of many words hand its carry on in the flag of the processor, where nothing between two of its steps
+/// changes that. [Lir.What.flag] stands for such a carry, so it takes no register, no `setb` writes it out and no `bt`
+/// reads it back.
+///
+/// - Within one stretch of code: from a step to the next one, or to the choices behind it. What stands between them
+///   leaves the flags alone or is written in a form that does.
+/// - From turn to turn of a loop that is one such stretch:
+///
+///       carry = 0                                          clear the flag, left = n
+///       for k in 0..n {                                    turn:
+///         to[k], carry = a[k] + b[k] + carry                 `adc`, and the place goes up by `lea`
+///       }                                                    `dec left`, which leaves the carry; `jne turn`
+///
+///   The number of turns that are left is counted down in place of the comparison, which would write the flag. What is
+///   a multiple of the number of the turn goes up by as much each time, as a shift would write the flag too.
+/// - Two long sums at once ([weave]), one in the carry flag by `adcx` and one in the overflow flag by `adox` (Intel,
+///   New Instructions Supporting Large Integer Arithmetic, 2012).
+///
+/// That is for x86-64. It runs once no other pass moves instructions, and `Encode` holds against the bytes that what
+/// [keeps] lets by does leave the flags alone.
+module Carries
+import Arenas
+import Features
+import Lir
+import Lists
+import Notes
+import Supplies
+
+/// The sum whose carry a [Lir.What.flag] is, in its [Lir.Arg.value]: the only one at hand, by `adc` or `sbb`,
+export const alone: u32 = 0
+/// or one of two at once, in the carry flag,
+export const first: u32 = 1
+/// or in the overflow flag.
+export const second: u32 = 2
+
+// The members of the family of add that [Lir.Op.overflows] has here, and in [Lir.Op.alu].
+const with_add: u8 = 0
+const with_subtract: u8 = 5
+
+// From how many steps in each of two sums on they go together: with six words and more each has twelve in registers
+// otherwise, more than there are. Below that `add` and `adc` need no register that is 0, and no `xor` in front.
+const least_steps: u32 = 6
+
+// How many instructions two sums that go together have at most.
+const most_long: u32 = 128
+
+// How far in front of a loop is looked for what its counter begins with and whether it has a turn at all.
+const most_back: u32 = 16
+
+// An instruction that goes in front of another one, and the next one there and 1.
+struct Added { ins: Lir.Ins next: u32 = 0 }
+
+struct Work {
+  reads: &[u32]          // By value how many operands read it,
+  writes: &[u32]         // and how many write it.
+  added: Lists.List(Added)
+  before: &[u32]         // By instruction the first of [added] in front of it and 1, or 0.
+}
+
+/// Whether the bytes of [i] leave all flags alone.
+export positional fn keeps(c: &Lir.Code, i: Lir.Ins) -> bool {
+  let by = c.used(i)[1] else Lir.Arg()
+  return match i.op {
+    nothing, moves, step, load, store, address, extend, invert { true }
+    // By a number `rorx` has no flags, and by a register the shifts of BMI2.
+    rotate { by.what == .number }
+    shift { by.what != .number }
+    wide { not i.signed }
+    else { false }
+  }
+}
+
+positional fn flag(of: u32) -> Lir.Arg { return Lir.Arg(what = .flag, value = of) }
+
+positional fn at(c: &Lir.Code, n: u32) -> Lir.Ins { return c.ins.used()[n] else Lir.Ins(op = .leave) }
+
+// The operand [k] that [i] uses, or that it defines.
+positional fn use(c: &Lir.Code, i: Lir.Ins, k: u32) -> Lir.Arg { return c.used(i)[k] else Lir.Arg() }
+positional fn definition(c: &Lir.Code, i: Lir.Ins, k: u32) -> Lir.Arg { return c.defined(i)[k] else Lir.Arg() }
+
+positional fn set_use(c: &Lir.Code, i: Lir.Ins, k: u32, to: Lir.Arg) {
+  c.args.used()[u64(i.first) + i.defines + k] = to else { return }
+}
+
+positional fn set_definition(c: &Lir.Code, i: Lir.Ins, k: u32, to: Lir.Arg) {
+  c.args.used()[u64(i.first) + k] = to else { return }
+}
+
+positional fn is_value(a: Lir.Arg, v: u32) -> bool { return a.what == .value and a.value == v }
+
+positional fn read_by(c: &Lir.Code, i: Lir.Ins, v: u32) -> bool { return any(for a in c.used(i) { is_value(a, v) }) }
+positional fn made_by(c: &Lir.Code, i: Lir.Ins, v: u32) -> bool { return any(for a in c.defined(i) { is_value(a, v) }) }
+
+// How often the instructions from [from] up to and with [to] read the value [v].
+positional fn reads_in(c: &Lir.Code, from: u32, to: u32, v: u32) -> u32 {
+  var made: u32 = 0
+  for n in from..sat(to + 1) { for a in c.used(at(&c, n)) { if is_value(a, v) { made = sat(made + 1) } } }
+  return made
+}
+
+positional fn is_made_in(c: &Lir.Code, from: u32, to: u32, a: Lir.Arg) -> bool {
+  return a.what == .value and any(for n in from..sat(to + 1) { made_by(&c, at(&c, n), a.value) })
+}
+
+// Puts an instruction in front of the one at [n], behind those that went there before.
+positional fn add(
+  w: &Work,
+  c: &Lir.Code,
+  room: &Supplies.Supply,
+  n: u32,
+  ins: Lir.Ins,
+  defs: [Lir.Arg],
+  uses: [Lir.Arg],
+) {
+  var made = ins
+  made.first = c.args.count
+  made.defines = wrap(u32(length(defs)))
+  made.uses = wrap(u32(length(uses)))
+  made.statement = at(&c, n).statement
+  room.push_all(&c.args, defs)
+  room.push_all(&c.args, uses)
+  let there = room.put(&w.added, Added(ins = made))
+  var last = w.before[n] else { return }
+  if last == 0 {
+    w.before[n] = sat(there + 1) else { return }
+    return
+  }
+  while last != 0 bound greatest(u32) {
+    let one = &w.added.used()[last - 1] else { return }
+    if one.next == 0 {
+      one.next = sat(there + 1)
+      return
+    }
+    last = one.next
+  }
+}
+
+// ---- Within one stretch
+
+// Whether [i] is a sum or a difference whose carry the flag of the processor is: a product has none, and that of
+// numbers with a sign is another flag.
+positional fn is_step(i: Lir.Ins) -> bool { return i.op == .overflows and i.member != 7 and not i.signed }
+
+// Whether [i] can be written in a form that leaves the flags alone: as a `lea`.
+positional fn can_keep(c: &Lir.Code, i: Lir.Ins) -> bool {
+  let a = use(&c, i, 0)
+  let b = use(&c, i, 1)
+  if a.what != .value or i.takes != 0 { return false }
+  if i.op == .shift { return i.member == 0 and i.size == 8 and b.what == .number and b.number == 1 }
+  if i.op != .alu or (i.member != with_add and i.member != with_subtract) { return false }
+  if b.what == .number { return by_number(i, b) != none }
+  return i.member == with_add and i.size == 8 and b.what == .value
+}
+
+// What the sum or the difference [i] with the number [b] adds, if a `lea` can hold it.
+positional fn by_number(i: Lir.Ins, b: Lir.Arg) -> i64? {
+  let whole: i64 = wrap(b.number)
+  let low: i32 = wrap(whole)
+  let plain = if i.size == 4 then i64(low) else whole
+  let by = if i.member == with_add then plain else sat(-plain)
+  return if by > least(i32) and by < greatest(i32) then by else none
+}
+
+// Writes the instruction at [n] in that form.
+positional fn keep(c: &Lir.Code, n: u32) {
+  var i = at(&c, n)
+  let b = use(&c, i, 1)
+  if i.op == .shift {
+    set_use(&c, i, 1, use(&c, i, 0))
+    i.op = .address
+  } else if b.what == .number {
+    i.number = by_number(i, b) else { return }
+    i.op = .step
+    i.uses = 1
+  } else {
+    i.op = .address
+  }
+  i.member = 0
+  i.scale = 1
+  i.disp = 0
+  c.ins.used()[n] = i else { return }
+}
+
+// Has the carry of the step at [n] stay in the flag, if all that read it can take it from there: the next step, or
+// choices that follow one another and ask it and nothing else.
+positional fn hands_on(w: &Work, c: &Lir.Code, n: u32) {
+  let own = at(&c, n)
+  let over = definition(&c, own, 1)
+  if over.what != .value or (w.writes[over.value] else 0) != 1 { return }
+  let asked = w.reads[over.value] else { return }
+  var found: u32 = 0
+  var last = n
+  for k in sat(n + 1)..c.ins.count {
+    let next = at(&c, k)
+    if next.cold != own.cold { return }
+    if next.op == .nothing { continue }
+    if next.op == .overflows and found == 0 {
+      if next.member == 7 or asked != 1 or not is_value(use(&c, next, 2), over.value) { return }
+      set_use(&c, next, 2, flag(alone))
+      last = k
+      break
+    }
+    if next.op == .select and (next.cond == .equal or next.cond == .unequal) {
+      let b = use(&c, next, 1)
+      if not is_value(use(&c, next, 0), over.value) or b.what != .number or b.number != 0 { return }
+      if is_value(use(&c, next, 2), over.value) or is_value(use(&c, next, 3), over.value) { return }
+      found = sat(found + 1)
+      if found < asked { continue }
+      last = k
+      break
+    }
+    if found != 0 or not (keeps(&c, next) or can_keep(&c, next)) or read_by(&c, next, over.value) { return }
+  }
+  if last == n { return }
+  for k in sat(n + 1)..last {
+    if not keeps(&c, at(&c, k)) and can_keep(&c, at(&c, k)) { keep(&c, k) }
+    if at(&c, k).op == .select { set_use(&c, at(&c, k), 0, flag(alone)) }
+  }
+  if found != 0 { set_use(&c, at(&c, last), 0, flag(alone)) }
+  set_definition(&c, own, 1, flag(alone))
+}
+
+// ---- From turn to turn
+
+// What there is to know of a loop whose carry can stay in the flag.
+struct Turns {
+  head: u32 = 0
+  end: u32 = 0
+  carry: u32 = 0             // The value that carries it from turn to turn,
+  counter: u32 = 0           // and the one that counts them.
+  counted: u32 = 0           // The instruction that adds 1 to that,
+  next: u32 = 0              // the value that this gives,
+  asked: u32 = 0             // and the comparison of it with
+  many: Lir.Arg = Lir.Arg()          // the number of turns, where the counter begins with
+  from: Lir.Arg = Lir.Arg()          // this,
+  is_entered: bool = false       // and is known to be below the other.
+  start: Lir.Arg = Lir.Arg()         // What the carry begins with.
+  first: u32 = 0             // The first step of the sum
+  last: u32 = 0              // and the last.
+}
+
+// Whether the loop [one] is one long sum that ends with a comparison of its counter. [t] says what is where.
+positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
+  let head = at(&c, one.head)
+  let back = at(&c, one.end)
+  t = Turns(head = one.head, end = one.end)
+  if head.op != .label or back.op != .jcc or back.label != head.label or head.cold { return false }
+  if back.cond != .below and back.cond != .unequal { return false }
+  var carry = Lir.Arg()
+  for n in sat(one.head + 1)..one.end {
+    let i = at(&c, n)
+    if i.cold { return false }
+    if i.op == .overflows {
+      let had = use(&c, i, 2)
+      if not is_step(i) or t.asked != 0 or had.what != .value { return false }
+      if t.first == 0 {
+        t.first = n
+        t.carry = had.value
+      } else if not is_value(had, carry.value) {
+        return false
+      }
+      t.last = n
+      carry = definition(&c, i, 1)
+      if carry.what != .value { return false }
+      if (w.reads[carry.value] else 0) != 1 or (w.writes[carry.value] else 0) != 1 { return false }
+    } else if i.op == .compare {
+      if t.asked != 0 or i.takes != 0 or i.size < 4 { return false }
+      t.asked = n
+    } else if not (keeps(&c, i) or can_keep(&c, i) or is_multiple(&c, i)) {
+      return false
+    }
+  }
+  if t.first == 0 or t.asked == 0 or reads_in(&c, one.head, one.end, t.carry) != 1 { return false }
+  // Behind the last step its carry goes to where the first one takes it, and the counter to where it was.
+  let compared = at(&c, t.asked)
+  let next = use(&c, compared, 0)
+  t.many = use(&c, compared, 1)
+  if next.what != .value or (w.writes[next.value] else 0) != 1 { return false }
+  if t.many.what != .number and t.many.what != .value { return false }
+  if is_made_in(&c, one.head, one.end, t.many) { return false }
+  t.next = next.value
+  var is_carried = false
+  var is_counted = false
+  for n in sat(one.head + 1)..one.end {
+    let i = at(&c, n)
+    if made_by(&c, i, next.value) {
+      let a = use(&c, i, 0)
+      if not can_keep(&c, i) or i.size != compared.size or a.what != .value { return false }
+      let b = use(&c, i, 1)
+      if b.what != .number or (by_number(i, b) else 0) != 1 { return false }
+      t.counted = n
+      t.counter = a.value
+    }
+    if made_by(&c, i, t.carry) {
+      if i.op != .moves or is_carried or n < t.last { return false }
+      for k in 0..i.defines {
+        if is_value(definition(&c, i, k), t.carry) and is_value(use(&c, i, k), carry.value) { is_carried = true }
+      }
+      if not is_carried { return false }
+    }
+  }
+  if t.counted == 0 or not is_carried { return false }
+  for n in sat(one.head + 1)..one.end {
+    let i = at(&c, n)
+    if not made_by(&c, i, t.counter) { continue }
+    if i.op != .moves or is_counted or n < t.counted { return false }
+    for k in 0..i.defines {
+      if is_value(definition(&c, i, k), t.counter) and is_value(use(&c, i, k), t.next) { is_counted = true }
+    }
+    if not is_counted { return false }
+  }
+  if not is_counted { return false }
+  // Nobody else goes to its head.
+  var ways: u32 = 0
+  for i in c.ins.used() { if (i.op == .jump or i.op == .jcc) and i.label == head.label { ways = sat(ways + 1) } }
+  if ways != 1 or any(for l in c.ways.used() { l == head.label }) { return false }
+  return is_begun(&w, &c, &t)
+}
+
+// A product of the counter and a number, which can go up by that number in each turn.
+positional fn is_multiple(c: &Lir.Code, i: Lir.Ins) -> bool { return factor(&c, i) != none }
+
+positional fn factor(c: &Lir.Code, i: Lir.Ins) -> i64 in 0..=1073741824? {
+  let b = use(&c, i, 1)
+  if i.size != 8 or i.takes != 0 or b.what != .number or use(&c, i, 0).what != .value { return none }
+  if i.op == .shift and i.member == 0 and b.number < 31 { return 1i64 << b.number }
+  if i.op == .multiply and b.number < 1 << 30 { return wrap(b.number) }
+  return none
+}
+
+// Whether each multiple in the loop is one of the counter, which nothing but the turn itself reads.
+positional fn are_of_counter(w: &Work, c: &Lir.Code, t: &Turns) -> bool {
+  for n in sat(t.head + 1)..t.end {
+    let i = at(&c, n)
+    if keeps(&c, i) or can_keep(&c, i) or not is_multiple(&c, i) { continue }
+    let made = definition(&c, i, 0)
+    if not is_value(use(&c, i, 0), t.counter) or at(&c, t.counted).size != 8 { return false }
+    if made.what != .value or (w.writes[made.value] else 0) != 1 { return false }
+    if reads_in(&c, n, t.end, made.value) != (w.reads[made.value] else 0) { return false }
+  }
+  return true
+}
+
+// What the counter and the carry begin with, and whether the loop is known to have a turn.
+positional fn is_begun(w: &Work, c: &Lir.Code, t: &Turns) -> bool {
+  if not are_of_counter(&w, &c, &t) { return false }
+  let counter = t.counter
+  let carry = t.carry
+  t.start = Lir.Arg(what = .value, value = carry)
+  var is_settled = false
+  for back in 1..=most_back {
+    if t.head < back { return false }
+    let n = t.head - back
+    let i = at(&c, n)
+    if i.cold { return false }
+    if i.op == .label or i.op == .jump or i.op == .table or i.op == .leave or i.op == .call { break }
+    if t.from.what == .none {
+      if i.op == .moves {
+        for k in 0..i.defines {
+          let to = definition(&c, i, k)
+          let had = use(&c, i, k)
+          if is_value(to, counter) { t.from = had }
+          if is_value(to, carry) and not is_settled {
+            is_settled = true
+            if had.what == .number { t.start = had }
+          }
+        }
+      } else if made_by(&c, i, counter) or made_by(&c, i, carry) {
+        return false
+      }
+      if t.from.what == .none { continue }
+      if t.from.what != .number and t.from.what != .value { return false }
+      // What it begins with is there in front of the loop still.
+      if is_made_in(&c, n, t.head, t.from) { return false }
+      if back_cond(&c, t) == .unequal { return true }
+    }
+    if t.from.what == .number and t.many.what == .number {
+      t.is_entered = t.from.number < t.many.number
+      return true
+    }
+    if i.op == .jcc {
+      t.is_entered = says_below(&w, &c, &t, i.cond, at(&c, sat(n - 1)))
+      return true
+    }
+  }
+  return t.from.what != .none
+}
+
+positional fn back_cond(c: &Lir.Code, t: Turns) -> Notes.Condition { return at(&c, t.end).cond }
+
+// Whether behind a jump that goes elsewhere where [compared] is [cond] the counter begins below the number of turns.
+positional fn says_below(w: &Work, c: &Lir.Code, t: &Turns, cond: Notes.Condition, compared: Lir.Ins) -> bool {
+  if compared.op != .compare or compared.takes != 0 or compared.size != at(&c, t.asked).size { return false }
+  // One that is made once is the same at both places.
+  for a in stack([t.from, t.many]) { if a.what == .value and (w.writes[a.value] else 0) != 1 { return false } }
+  let a = use(&c, compared, 0)
+  let b = use(&c, compared, 1)
+  let is_none = Lir.same(a, t.many) and b.what == .number and b.number == 0 and cond == .equal
+  if is_none and t.from.what == .number and t.from.number == 0 { return true }
+  return (Lir.same(a, t.from) and Lir.same(b, t.many) and cond == .above_or_equal)
+      or (Lir.same(a, t.many) and Lir.same(b, t.from) and cond == .below_or_equal)
+}
+
+// Has the sum of the loop [t] keep its carry in the flag from turn to turn.
+positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
+  let size = at(&c, t.asked).size
+  let left = c.word(&room)
+  let outside = sat((w.reads[t.counter] else 0) - reads_in(&c, t.head, t.end, t.counter))
+  // In front of it: how many turns are left. One runs in any case.
+  if back_cond(&c, t) == .unequal or t.is_entered {
+    if t.from.what == .number and t.from.number == 0 {
+      add(&w, &c, &room, t.head, Lir.Ins(op = .moves), [left], [t.many])
+    } else {
+      add(&w, &c, &room, t.head, Lir.Ins(op = .alu, size = size, member = with_subtract), [left], [t.many, t.from])
+    }
+  } else {
+    let all = c.word(&room)
+    add(&w, &c, &room, t.head, Lir.Ins(op = .alu, size = size, member = with_subtract), [all], [t.many, t.from])
+    let choice = Lir.Ins(op = .select, size = size, cond = .below)
+    add(&w, &c, &room, t.head, choice, [left], [t.from, t.many, all, Lir.number(1)])
+  }
+  for n in sat(t.head + 1)..t.end {
+    let i = at(&c, n)
+    if keeps(&c, i) or i.op == .overflows or i.op == .compare { continue }
+    if can_keep(&c, i) {
+      keep(&c, n)
+      continue
+    }
+    let by = factor(&c, i) else { continue }
+    let made = definition(&c, i, 0)
+    if t.from.what == .number {
+      let begins = Lir.number(wrap(t.from.number * u64(by)))
+      add(&w, &c, &room, t.head, Lir.Ins(op = .moves), [made], [begins])
+    } else {
+      add(&w, &c, &room, t.head, Lir.Ins(op = i.op, size = 8, member = i.member), [made], [t.from, use(&c, i, 1)])
+    }
+    add(&w, &c, &room, t.end, Lir.Ins(op = .step, number = by), [made], [made])
+    c.ins.used()[n] = Lir.Ins(statement = i.statement) else { return }
+  }
+  add(&w, &c, &room, t.head, Lir.Ins(op = .raise), [flag(alone)], [t.start])
+  // The steps.
+  for n in t.first..sat(t.last + 1) {
+    let i = at(&c, n)
+    if i.op != .overflows { continue }
+    set_use(&c, i, 2, flag(alone))
+    set_definition(&c, i, 1, flag(alone))
+  }
+  // The end of a turn. A counter that nobody else reads has nothing to count.
+  let compared = at(&c, t.asked)
+  let is_read = reads_in(&c, t.head, t.end, t.counter) != 1
+      or (w.reads[t.next] else 0) != 2
+      or outside != 0
+  c.ins.used()[t.asked] = Lir.Ins(statement = compared.statement) else { return }
+  add(&w, &c, &room, t.end, Lir.Ins(op = .count_down, size = size), [left], [left])
+  for n in sat(t.head + 1)..t.end {
+    let i = at(&c, n)
+    if i.op != .moves { continue }
+    for k in 0..i.defines {
+      let to = definition(&c, i, k)
+      if is_value(to, t.carry) or (not is_read and is_value(to, t.counter)) {
+        set_definition(&c, i, k, Lir.Arg())
+        set_use(&c, i, k, Lir.Arg())
+      }
+    }
+  }
+  if not is_read { c.ins.used()[t.counted] = Lir.Ins(statement = at(&c, t.counted).statement) else { return } }
+  var back = at(&c, t.end)
+  back.cond = .unequal
+  c.ins.used()[t.end] = back else { return }
+  // Behind it the carry is a value again, if somebody reads it: 0 and the flag, which takes no `setb`.
+  if (w.reads[t.carry] else 0) > 1 {
+    let none_ = Lir.number(0)
+    let to = Lir.Arg(what = .value, value = t.carry)
+    add(&w, &c, &room, sat(t.end + 1), Lir.Ins(op = .overflows), [to, Lir.Arg()], [none_, none_, flag(alone)])
+  }
+}
+
+// ---- Two at once
+
+struct Pair {
+  first: u32                   // The instruction that begins the first sum,
+  count: u32 in 0..=most_long  // and how many there are up to the last step of the second.
+  one: [bool; 128]             // Which ones are steps of the first sum,
+  two: [bool; 128]             // and which ones of the second.
+}
+
+struct Steps { count: u32 = 0 last: u32 in 0..most_long = 0 }
+
+// Notes in [to] the steps of the sum that begins at [from] in the window from the instruction [n] on, whose carries are
+// in the flag already, but for the last, which nobody reads.
+positional fn steps(c: &Lir.Code, n: u32, from: u32 in 0..most_long, to: &[bool; 128]) -> Steps {
+  for k in 0..most_long { to[k] = false }
+  var made = Steps()
+  for k in from..most_long {
+    let i = at(&c, sat(n + k))
+    if i.cold != at(&c, n).cold { return Steps() }
+    if i.op != .overflows {
+      if not keeps(&c, i) { return Steps() }
+      continue
+    }
+    let had = use(&c, i, 2)
+    let begins = had.what == .number and had.number == 0
+    if not is_step(i) or i.member != with_add or i.size != 8 { return Steps() }
+    if begins != (made.count == 0) or (not begins and had.what != .flag) { return Steps() }
+    made = Steps(count = sat(made.count + 1), last = k)
+    to[k] = true
+    let over = definition(&c, i, 1)
+    if over.what == .none { return made }
+    if over.what != .flag { return Steps() }
+  }
+  return Steps()
+}
+
+// Finds two sums from the instruction [n] on. Returns `false` if there are none that can go together.
+positional fn find(p: &Pair, c: &Lir.Code, n: u32) -> bool {
+  p.first = n
+  p.count = 0
+  let one = steps(&c, n, 0, &p.one)
+  if one.count < least_steps { return false }
+  var next: u32 in 0..=most_long = one.last + 1
+  while next < most_long bound most_long {
+    let i = at(&c, sat(n + next))
+    if i.op == .overflows { break }
+    if not keeps(&c, i) { return false }
+    next += 1
+  }
+  if next >= most_long { return false }
+  let two = steps(&c, n, next, &p.two)
+  if two.count < least_steps { return false }
+  p.count = two.last + 1
+  return true
+}
+
+// Finds two sums from the step at [n] on of which the second begins before the first is done, as where each word is
+// stored once both have added to it. Their carries are values still. Returns `false` if something else needs the flags.
+positional fn find_woven(p: &Pair, w: &Work, c: &Lir.Code, n: u32) -> bool {
+  p.first = n
+  p.count = 0
+  for k in 0..most_long {
+    p.one[k] = false
+    p.two[k] = false
+  }
+  // The carry of each so far, which is none in front of its first step and behind its last one.
+  let carries = stack([Lir.Arg; 2])
+  var begun: u32 in 0..=2 = 0
+  for k in 0..most_long {
+    let i = at(&c, sat(n + k))
+    if i.cold != at(&c, n).cold { return false }
+    if i.op != .overflows {
+      if not (keeps(&c, i) or can_keep(&c, i)) { return false }
+      for one in carries { if one.what == .value and read_by(&c, i, one.value) { return false } }
+      continue
+    }
+    if not is_step(i) or i.member != with_add or i.size != 8 { return false }
+    let had = use(&c, i, 2)
+    var of: u32 in 0..2 = 0
+    if had.what == .value {
+      if Lir.same(had, carries[1]) { of = 1 } else if not Lir.same(had, carries[0]) { return false }
+    } else {
+      // The second one has to begin while the first one goes on.
+      if had.what != .number or had.number != 0 or begun == 2 { return false }
+      if begun == 1 {
+        if carries[0].what != .value { return false }
+        of = 1
+      }
+      begun += 1
+    }
+    if of == 0 { p.one[k] = true } else { p.two[k] = true }
+    let over = definition(&c, i, 1)
+    let is_shared = (w.reads[over.value] else 0) != 1 or (w.writes[over.value] else 0) != 1
+    if over.what == .value and is_shared { return false }
+    carries[of] = over
+    if begun == 2 and carries[0].what == .none and carries[1].what == .none {
+      p.count = k + 1
+      return true
+    }
+  }
+  return false
+}
+
+// Has these two take one flag each, where they stand.
+positional fn part(w: &Work, p: &Pair, c: &Lir.Code, room: &Supplies.Supply) {
+  let free = c.word(&room)
+  add(&w, &c, &room, p.first, Lir.Ins(op = .clear), [free], [])
+  for k in 0..p.count {
+    let n: u32 = sat(p.first + k)
+    if p.one[k] or p.two[k] {
+      goes_by(&c, at(&c, n), free, if p.one[k] then first else second)
+    } else if not keeps(&c, at(&c, n)) {
+      keep(&c, n)
+    }
+  }
+}
+
+// Whether the instruction [k] of the window can go in front of all that are not [done]: these make nothing that it
+// reads, and neither read nor make what it makes.
+positional fn is_ready(p: &Pair, c: &Lir.Code, k: u32 in 0..most_long, done: [bool; 128]) -> bool {
+  let own = at(&c, sat(p.first + k))
+  for x in 0..k {
+    if done[x] { continue }
+    let i = at(&c, sat(p.first + x))
+    for a in c.used(own) { if a.what == .value and made_by(&c, i, a.value) { return false } }
+    for a in c.defined(own) {
+      if a.what == .value and (made_by(&c, i, a.value) or read_by(&c, i, a.value)) { return false }
+    }
+  }
+  return true
+}
+
+// Has two sums go at once, the steps of the second between those of the first, each as soon as it has what it adds. One
+// behind the other they hold all words of the second until the first is done.
+positional fn weave(w: &Work, p: &Pair, c: &Lir.Code, room: &Supplies.Supply) {
+  let free = c.word(&room)
+  add(&w, &c, &room, p.first, Lir.Ins(op = .clear), [free], [])
+  let had: &[Lir.Ins] = room.copy(c.ins.used()[p.first..u64(p.first) + p.count] else [])
+  if room.short { return }
+  let done = stack([bool; 128])
+  let order = stack(Lists.List(u32))
+  var next: u32 in 0..=most_long = 0
+  for k in 0..p.count {
+    if p.two[k] { continue }
+    if p.one[k] { goes_by(&c, at(&c, sat(p.first + k)), free, first) }
+    room.push(&order, k)
+    done[k] = true
+    while next < p.count bound most_long {
+      if not p.two[next] {
+        next += 1
+        continue
+      }
+      if not is_ready(&p, &c, next, done) { break }
+      goes_by(&c, at(&c, sat(p.first + next)), free, second)
+      room.push(&order, next)
+      done[next] = true
+      next += 1
+    }
+  }
+  for k in 0..order.count {
+    let from = order.used()[k] else { return }
+    c.ins.used()[u64(p.first) + k] = had[from] else { return }
+  }
+}
+
+// Has the step [i] take its carry from the flag [of] and give it there, and [free] in place of a 0, since neither
+// instruction takes a number.
+positional fn goes_by(c: &Lir.Code, i: Lir.Ins, free: Lir.Arg, of: u32) {
+  for k in 0..2u32 {
+    let a = use(&c, i, k)
+    if a.what == .number and a.number == 0 { set_use(&c, i, k, free) }
+  }
+  set_use(&c, i, 2, flag(of))
+  if definition(&c, i, 1).what != .none { set_definition(&c, i, 1, flag(of)) }
+}
+
+// ---- The list
+
+// Puts the new instructions in.
+positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
+  let had: &[Lir.Ins] = room.copy(c.ins.used())
+  let now: &[u32] = room.zeros(length(had))
+  if room.short { return }
+  c.ins.clear()
+  for n in 0..length(had) {
+    var next = w.before[n] else 0
+    while next != 0 bound greatest(u32) {
+      let one = w.added.used()[next - 1] else { break }
+      room.push(&c.ins, one.ins)
+      next = one.next
+    }
+    now[n] = c.ins.count else { break }
+    room.push(&c.ins, had[n])
+  }
+  for k in 0..c.loops.count {
+    let one = &c.loops.used()[k] else { break }
+    one.head = now[one.head] else one.head
+    one.end = now[one.end] else one.end
+  }
+}
+
+/// Has the carries of [c] stay in the flag where they can, on a processor with [features]. Two long sums, one behind the
+/// other, go at once on one of the baseline: the upper level does them as they stand, faster by 3 % in the price model.
+export positional fn take(c: &Lir.Code, room: &Supplies.Supply, features: Features.Features) {
+  if not any(for i in c.ins.used() { i.op == .overflows }) { return }
+  let w = stack(Work)
+  w.reads = room.zeros(c.regs.count)
+  w.writes = room.zeros(c.regs.count)
+  w.before = room.zeros(c.ins.count)
+  if room.short { return }
+  for i in c.ins.used() {
+    for a in c.used(i) { if a.what == .value { counts(&w.reads, a.value) } }
+    for a in c.defined(i) { if a.what == .value { counts(&w.writes, a.value) } }
+  }
+  let count = c.ins.count
+  let t = stack(Turns)
+  for k in 0..c.loops.count {
+    let one = c.loops.used()[k] else { break }
+    if one.end > one.head and one.end < sat(count - 1) and is_sum(&w, &c, one, &t) { roll(&w, &c, &room, &t) }
+    if room.short { return }
+  }
+  let has_two = Features.has(features, .adx)
+  let p = stack(Pair)
+  if has_two {
+    for n in 0..count { if is_step(at(&c, n)) and find_woven(&p, &w, &c, n) { part(&w, &p, &c, &room) } }
+  }
+  for n in 0..count { if is_step(at(&c, n)) { hands_on(&w, &c, n) } }
+  if has_two and not Features.has(features, .avx512) {
+    var n: u32 = 0
+    while n < count bound greatest(u32) {
+      if is_step(at(&c, n)) and find(&p, &c, n) {
+        weave(&w, &p, &c, &room)
+        n = sat(n + p.count)
+      } else {
+        n = sat(n + 1)
+      }
+    }
+  }
+  if w.added.count != 0 and not room.short { rebuilt(&w, &c, &room) }
+}
+
+positional fn counts(of: &[u32], v: u32) {
+  let had = of[v] else { return }
+  of[v] = sat(had + 1)
+}
+
+// How many instructions of [c] are of the sort [op].
+fn many(c: &Lir.Code, op: Lir.Op) -> u64 { return count(for i in c.ins.used() where i.op == op) }
+
+// `for k in 0..n { to[k], carry = a[k] + b[k] + carry }`, two words in each turn: one `adc` a word, a counter that goes down
+// in place of the comparison, places that go up without a shift, and no carry in a register from turn to turn.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Lir.Code)
+  c.loop = Lir.none_such
+  let from = c.word(&room)
+  let n = c.word(&room)
+  let k = c.word(&room)
+  let carry = c.word(&room)
+  let place = c.word(&room)
+  let x = c.word(&room)
+  let low = c.word(&room)
+  let high = c.word(&room)
+  let one = c.word(&room)
+  let two = c.word(&room)
+  let next = c.word(&room)
+  let out = c.label()
+  let head = c.label()
+  let _ = c.add(&room, Lir.Ins(op = .params), [from, n], [])
+  c.compare(&room, 8, n, Lir.number(0))
+  c.jump_if(&room, .equal, out)
+  let _ = c.add(&room, Lir.Ins(op = .moves), [k, carry], [Lir.number(0), Lir.number(0)])
+  let loop_ = c.open_loop(&room)
+  c.bind(&room, head)
+  let _ = c.add(&room, Lir.Ins(op = .shift), [place], [k, Lir.number(4)])
+  let _ = c.add(&room, Lir.Ins(op = .load), [x], [from, place])
+  let _ = c.add(&room, Lir.Ins(op = .overflows), [low, one], [x, x, carry])
+  let _ = c.add(&room, Lir.Ins(op = .store), [], [from, place, low])
+  let _ = c.add(&room, Lir.Ins(op = .overflows), [high, two], [x, n, one])
+  let _ = c.add(&room, Lir.Ins(op = .store, disp = 8), [], [from, place, high])
+  let _ = c.add(&room, Lir.Ins(op = .alu), [next], [k, Lir.number(1)])
+  c.compare(&room, 8, next, n)
+  let _ = c.add(&room, Lir.Ins(op = .moves), [k, carry], [next, two])
+  c.jump_if(&room, .below, head)
+  c.close_loop(loop_)
+  c.bind(&room, out)
+  let _ = c.add(&room, Lir.Ins(op = .leave), [], [carry])
+  take(&c, &room, Features.isa1)
+  many(c = &c, op = .raise) == 1 and many(c = &c, op = .count_down) == 1
+  many(c = &c, op = .shift) == 0 and many(c = &c, op = .alu) == 0
+  // The one in front of the loop is left, and behind it the carry is a value again.
+  many(c = &c, op = .compare) == 1 and many(c = &c, op = .overflows) == 3
+  let turn = c.loops.used()[0] else Lir.Loop()
+  at(&c, turn.head).op == .label and at(&c, turn.end).cond == .unequal
+  for i in (c.ins.used()[turn.head..turn.end] else []) {
+    if i.op == .overflows { use(&c, i, 2).what == .flag and definition(&c, i, 1).what == .flag }
+  }
+}

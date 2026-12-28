@@ -1,0 +1,16 @@
+// A pass counts the members of a snapshot, as it reads all else.
+module Watch
+input pond: Pond
+struct Dot { x: u32 = 0 }
+state { dots: [Dot; ..=3] }
+pass own: compute(1) {
+  // says E005 suggestion "Shaders cannot read `dots.count` directly"
+  kernel(i: element_index) -> u32 { dots.count }
+}
+pass theirs: compute(1) {
+  // says E005 suggestion "Shaders cannot read `pond.flock.count` directly"
+  kernel(i: element_index) -> u32 { pond.flock.count }
+}
+module Pond
+export struct Sheep { at: i32 = 0 }
+export state { flock: [Sheep; ..=8] }

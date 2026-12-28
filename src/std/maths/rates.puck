@@ -1,32 +1,46 @@
-/// Accumulators that divide a change per second among the ticks of a constant tick rate without drift. Each tick takes
-/// a whole number of raw steps, truncated toward zero, and carries the signed remainder into the next tick. Start each
-/// accumulator at zero.
+/// Accumulators that turn a change per second into a change for each tick, at a whole number of ticks per second, `hz`,
+/// without drift. Start at zero, as with `Rate()`, and pass each result to the next tick. Each axis adds the signed
+/// remainder that it carries to the raw change per second, divides by `hz` toward zero and carries the new remainder. A
+/// raw step is 2^-16 for `fixed64` and 2^-62 turns for `unit64`. At two ticks per second, one raw step per second gives
+/// no step on the first tick and one on the second.
+///
+/// While `hz` stays the same, the steps given so far differ from the exact sum of `per_second / hz` over those ticks by
+/// less than one raw step, above or below it, even when `per_second` changes or turns back, and no step saturates. They
+/// add up exactly when the remainder is zero, which is when the raw values of `per_second` so far add up to a multiple
+/// of `hz`. So `hz` ticks at one rate give exactly that rate.
+///
+/// A remainder counts raw steps divided by the `hz` of the tick that made it. When `hz` changes, start again from zero,
+/// which discards less than one raw step. A remainder carried over is divided by the new `hz` instead. A higher `hz`
+/// makes less of it, by less than one raw step. A lower one makes more: a remainder of 59 from 60 ticks per second
+/// stands for 59/60 of a raw step, and a tick at one per second gives 59 raw steps for it. At one tick per second, the
+/// carried remainder can also take a step past an end of its type. The step then saturates and the new remainder is
+/// zero, so what lies beyond the end, less than 2^32 raw steps, is lost.
 module Rates
 
-/// An accumulator for one number.
+/// An accumulator for a scalar change in units per second.
 export struct Rate {
-  /// The change of this tick.
+  /// Change to apply this tick.
   step: fixed64 = 0
   /// The remainder for the next tick, smaller in magnitude than the tick rate.
   remainder: i64 in -greatest(u32)..=greatest(u32) = 0
 }
-/// An accumulator for a 2D vector.
+/// An accumulator for 2D velocity in units per second, with a separate remainder for each axis.
 export struct Rate2 {
-  /// The change of this tick.
+  /// Displacement to apply this tick.
   step: fixed64x2 = (0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x2 in -greatest(u32)..=greatest(u32) = (0, 0)
 }
-/// An accumulator for a 3D vector.
+/// An accumulator for 3D velocity in units per second, with a separate remainder for each axis.
 export struct Rate3 {
-  /// The change of this tick.
+  /// Displacement to apply this tick.
   step: fixed64x3 = (0, 0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x3 in -greatest(u32)..=greatest(u32) = (0, 0, 0)
 }
-/// An accumulator for an angle in turns.
+/// An accumulator for angular velocity in turns per second. It carries the fractional step between ticks.
 export struct AngularRate {
-  /// The rotation of this tick in turns.
+  /// Rotation to apply this tick, in turns.
   step: unit64 = 0
   /// The remainder for the next tick, smaller in magnitude than the tick rate.
   rest: i64 in -greatest(u32)..=greatest(u32) = 0
@@ -35,21 +49,21 @@ export struct AngularRate {
 struct Share { whole: i64 rest: i64 in -greatest(u32)..=greatest(u32) }
 
 // Even a remainder of 1 can carry the sum past the ends of `i64`. The quotient saturates only if [hz] is 1 and [rest]
-// was carried at a higher tick rate.
+// is not zero, as one carried from a higher tick rate can be.
 fn share(units: i64, hz: u32 in 1.., rest: i64 in -greatest(u32)..=greatest(u32)) -> Share {
   let total = units + i128(rest)
   return Share(whole = clamp(total / hz), rest = total % hz)
 }
 
-/// Advances [rate] by one tick at [hz] ticks per second for a change of [per_second]. Keep the result and add its
-/// [Rate.step] to the tracked value.
+/// Gives one tick's change of a number that changes by [per_second] each second, at [hz] ticks per second. Add
+/// [Rate.step] of the result to the number, and pass the result to the next tick.
 export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
   let s = share(units = raw(per_second), hz = hz, rest = rate.remainder)
   return Rate(step = from_raw(s.whole), remainder = s.rest)
 }
 
 property(per_second: fixed64, hz: u32 in 1..) {
-  // The step and the remainder together lose nothing.
+  // The first step times the tick rate plus the remainder recovers the exact raw input.
   let a = step(rate = Rate(), per_second = per_second, hz = hz)
   raw(a.step) * hz + a.remainder == raw(per_second)
 }
@@ -63,8 +77,9 @@ example {
   step(rate = a, per_second = from_raw(1), hz = 2) == Rate(step = from_raw(1), remainder = 0)
 }
 
-/// Advances [rate] by one tick at [hz] ticks per second for velocity [per_second]. Keep the result and add its
-/// [Rate2.step] to the tracked vector.
+/// Gives one tick's displacement in the plane at the velocity [per_second], at [hz] ticks per second. Each axis has its
+/// own remainder and gets what [step] would give it. Add [Rate2.step] of the result to the position, and pass the
+/// result to the next tick.
 export fn step2(rate: Rate2, per_second: fixed64x2, hz: u32 in 1..) -> Rate2 {
   let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
   let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
@@ -75,8 +90,9 @@ example {
   Rate2().step2(per_second = (1, -1), hz = 60) == Rate2(step = (from_raw(1092), from_raw(-1092)), rest = (16, -16))
 }
 
-/// Advances [rate] by one tick at [hz] ticks per second for velocity [per_second]. Keep the result and add its
-/// [Rate3.step] to the tracked vector.
+/// Gives one tick's displacement in space at the velocity [per_second], at [hz] ticks per second. Each axis has its own
+/// remainder and gets what [step] would give it. Add [Rate3.step] of the result to the position, and pass the result to
+/// the next tick.
 export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32 in 1..) -> Rate3 {
   let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
   let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
@@ -91,15 +107,17 @@ example {
       )
 }
 
-/// Advances [rate] by one tick at [hz] ticks per second for [per_second] turns per second. Keep the result and add its
-/// [AngularRate.step] with `wrap`.
+/// Gives one tick's rotation at [per_second] turns per second, at [hz] ticks per second. The rate is at least −2 and
+/// below 2 turns per second, and its sign gives the direction. From zero and at one `hz`, a step is at most `2 / hz`
+/// turns either way, rounded up to a raw step. Add [AngularRate.step] of the result to the angle with `wrap`, which
+/// changes the sum only by whole turns, and pass the result to the next tick.
 export fn step_angle(rate: AngularRate, per_second: unit64, hz: u32 in 1..) -> AngularRate {
   let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
   return AngularRate(step = unit_from_raw(s.whole), rest = s.rest)
 }
 
 example {
-  // One turn per day at 60 ticks per second: the day stands for the second, so its ticks are the tick rate.
+  // For one turn per day at 60 ticks per second, use a day as the time unit and pass the number of ticks per day.
   let a = AngularRate().step_angle(per_second = 1, hz = 24 * 60 * 60 * 60)
   raw(a.step) == 889599926394 and a.rest == 891904
 }
