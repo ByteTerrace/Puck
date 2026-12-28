@@ -1,0 +1,133 @@
+/// A value of several parts keeps all of them, whatever name it comes by and wherever it goes: out of a block, out of a
+/// block in a block, through an `if` or a `match`, and into a call, a member, a variant or an optional.
+module Several
+enum E { w0 w1(u32) }
+enum N { n0 n1(E) n2(u128) }
+struct S { m: E n: u32 o: N }
+struct V { e: E b: [u8] d: E? }
+enum Held { empty(u8) full(S) }
+
+fn of_e(e: E) -> u64 {
+  match e {
+    w0 { return 5 }
+    w1(v) { return v }
+  }
+}
+
+fn of_optional(e: E?) -> u64 { if let k = e { return of_e(e = k) } else { return 6 } }
+
+fn of_n(n: N) -> u64 {
+  match n {
+    n0 { return 7 }
+    n1(e) { return of_e(e = e) }
+    n2(v) { return wrap(u64(v >> 64) + u64(v & 255)) }
+  }
+}
+
+fn of_s(s: S) -> u64 { return wrap(of_e(e = s.m) * 1000000 + u64(s.n) * 1000 + of_n(n = s.o)) }
+
+fn of_held(h: Held) -> u64 {
+  match h {
+    empty(v) { return v }
+    full(s) { return of_s(s = s) }
+  }
+}
+
+fn of_v(v: V) -> u64 { return wrap(of_e(e = v.e) * 1000 + length(v.b) * 100 + of_optional(e = v.d)) }
+
+fn number(f: fn() -> u64) -> u64 { return f() }
+fn enumed(f: fn() -> N) -> N { return f() }
+fn optional(f: fn() -> E?) -> E? { return f() }
+fn with(s: S, f: fn(s: S) -> S) -> S { return f(s = s) }
+
+// ---- Where it comes from
+
+fn of_a_parameter(n: N) -> u64 { return number(f = () { number(f = () { of_n(n = n) }) }) }
+
+fn of_a_member(s: S) -> u64 {
+  return number(f = () { wrap(of_n(n = s.o) * 100 + number(f = () { of_e(e = s.m) })) })
+}
+
+fn of_a_local(s: S, k: u32) -> u64 {
+  let c = if k == 0 then s.o else N.n1(s.m)
+  return number(f = () { of_n(n = c) })
+}
+
+fn of_an_opened(e: E?) -> u64 {
+  if let k = e { return number(f = () { number(f = () { of_e(e = k) }) }) } else { return 8 }
+}
+
+fn of_a_matched(h: Held) -> u64 {
+  match h {
+    empty(v) { return v }
+    full(s) { return number(f = () { wrap(of_s(s = s) + of_n(n = s.o)) }) }
+  }
+}
+
+fn of_its_own(s: S) -> S {
+  return with(s = s, f = (own) { with(s = own, f = (inner) { S(m = own.m, n = 9, o = inner.o) }) })
+}
+
+fn of_a_loop(s: S, n: u32 in 0..=8) -> u64 {
+  var c = s.o
+  for k in 0..n { c = if k % 2 == 0 then N.n1(s.m) else s.o }
+  return number(f = () { of_n(n = c) })
+}
+
+fn with_a_view(v: V) -> u64 { return number(f = () { number(f = () { of_v(v = v) }) }) }
+
+example {
+  let s = S(m = .w1(3), n = 4, o = .n2((5 << 64) + 6))
+  of_a_parameter(n = .n1(.w1(3))) == 3 and of_a_parameter(n = s.o) == 11 and of_a_parameter(n = .n0) == 7
+  of_a_member(s = s) == 1103
+  of_a_local(s = s, k = 0) == 11 and of_a_local(s = s, k = 1) == 3
+  of_an_opened(e = .w1(3)) == 3 and of_an_opened(e = .w0) == 5 and of_an_opened(e = none) == 8
+  of_a_matched(h = .full(s)) == 3004022
+  of_s(s = of_its_own(s = s)) == 3009011
+  of_a_loop(s = s, n = 0) == 11 and of_a_loop(s = s, n = 1) == 3 and of_a_loop(s = s, n = 2) == 11
+  with_a_view(v = V(e = .w1(3), b = "ab", d = .w1(4))) == 3204
+}
+
+// ---- Where it goes
+
+fn by_if(s: S, k: u32) -> N { return enumed(f = () { if k == 0 { s.o } else { .n1(s.m) } }) }
+
+fn by_match(s: S, k: u32) -> N {
+  return enumed(f = () {
+    match k {
+      0 { s.o }
+      1 { .n1(s.m) }
+      else { enumed(f = () { if k == 2 { s.o } else { .n0 } }) }
+    }
+  })
+}
+
+fn into_an_optional(s: S, k: u32) -> E? {
+  return optional(f = () { if k == 0 { none } else { optional(f = () { if k == 1 { s.m } else { .w1(k) } }) } })
+}
+
+fn into_a_struct(s: S) -> u64 { return number(f = () { of_s(s = S(m = s.m, n = 1, o = .n1(s.m))) }) }
+
+fn into_a_variant(s: S) -> u64 { return number(f = () { of_held(h = .full(s)) }) }
+
+fn by_return(s: S, k: u32) -> N {
+  if k == 0 { return s.o }
+  match k {
+    1 { return .n1(s.m) }
+    else { return .n0 }
+  }
+}
+
+example {
+  let s = S(m = .w1(3), n = 4, o = .n2((5 << 64) + 6))
+  of_n(n = by_if(s = s, k = 0)) == 11 and of_n(n = by_if(s = s, k = 1)) == 3
+  of_n(n = by_match(s = s, k = 0)) == 11 and of_n(n = by_match(s = s, k = 1)) == 3
+  of_n(n = by_match(s = s, k = 2)) == 11 and of_n(n = by_match(s = s, k = 3)) == 7
+  of_optional(e = into_an_optional(s = s, k = 0)) == 6 and of_optional(e = into_an_optional(s = s, k = 1)) == 3
+  of_optional(e = into_an_optional(s = s, k = 9)) == 9
+  into_a_struct(s = s) == 3001003
+  into_a_variant(s = s) == 3004011
+  of_n(n = by_return(s = s, k = 0)) == 11
+      and of_n(n = by_return(s = s, k = 1)) == 3
+      and of_n(n = by_return(s = s, k = 2)) == 7
+}

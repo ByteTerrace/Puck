@@ -247,6 +247,7 @@ export positional fn param_value(w: &Loom, nth: u32) -> u32 {
 
 // Has the value [v] of the type [type] be the values [own] that were handed over.
 export positional fn takes(l: &Lowered.Lowered, v: u32, type: u32, own: [u32]) {
+  owes_leaves(&l, own, type)
   let is = l.row(type).is
   if is.form != .maybe {
     if l.type_at(v) != 0 { l.sets(v, own[0] else nowhere) } else { l.set_run(v, own) }
@@ -266,8 +267,21 @@ export positional fn takes(l: &Lowered.Lowered, v: u32, type: u32, own: [u32]) {
   l.set_run(v, to.used())
 }
 
+// Holds the values [own] against those that one of [type] is where it is handed over.
+positional fn owes_leaves(l: &Lowered.Lowered, own: [u32], type: u32) {
+  let types = stack(Lists.List(Pir.Type))
+  Claiming.leaves(&l, type, &types)
+  l.owes(own, types.used())
+}
+
 // Puts behind [to] the values that the value [v] is as one of [type] that is handed over.
 export positional fn gives(l: &Lowered.Lowered, v: u32, type: u32, to: &Lists.List(u32)) {
+  let begins = to.count
+  gives_leaves(&l, v, type, &to)
+  owes_leaves(&l, to.used()[begins..] else [], type)
+}
+
+positional fn gives_leaves(l: &Lowered.Lowered, v: u32, type: u32, to: &Lists.List(u32)) {
   if type == 0 { return }
   let is = l.row(type).is
   let own = l.plain(type)
@@ -392,7 +406,10 @@ export positional fn close(w: &Loom) -> Closed {
   let slots = stack(Lists.List(Pir.Type))
   for at in own.exits..max(own.exits, w.exits.count) {
     let one = w.exits.get(at) else { break }
-    if one.to != nowhere { goal(&w, goals, &slots, one.to, one.values) }
+    if one.to != nowhere {
+      goal(&w, goals, &slots, one.to, one.values)
+      meets(&w, goals, slots.used(), one.to, one.values)
+    }
   }
   let count = sat(w.goals.count - goals)
   let is_several = count > 1
@@ -491,6 +508,15 @@ positional fn goal(w: &Loom, from: u32, slots: &Lists.List(Pir.Type), to: u32, v
   w.l.c.room.push(&w.goals, Goal(to = to, at = span))
 }
 
+// Holds the values of a way that leads to the goal [to] against the places [slots] that the first such way gave it: all
+// ways to one goal hand on the same number of values of the same types.
+positional fn meets(w: &Loom, from: u32, slots: [Pir.Type], to: u32, values: Spans.Span) {
+  let there = (w.goals.get(goal_of(&w, from, to)) else Goal()).at
+  let types = stack(Lists.List(Pir.Type))
+  for place in (there.view(w.values.used()) else []) { w.l.c.room.push(&types, slots[place] else Pir.Type()) }
+  w.l.owes(values.view(w.values.used()) else [], types.used())
+}
+
 positional fn goal_of(w: &Loom, from: u32, to: u32) -> u32 {
   for k in from..w.goals.count { if (w.goals.get(k) else Goal()).to == to { return k } }
   return w.goals.count
@@ -533,6 +559,14 @@ export positional fn enters(w: &Loom, row: u32, is_second: bool, kept: u32) {
 
 // Puts behind [to] what stands for the value [v] of core where a way hands it on as [as_].
 export positional fn hands(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
+  let begins = to.count
+  hands_all(&w, v, as_, &to)
+  let types = stack(Lists.List(Pir.Type))
+  held_as(&w, as_, &types)
+  w.l.owes(to.used()[begins..] else [], types.used())
+}
+
+positional fn hands_all(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
   if not is_marked(&w, as_) and not is_whole(&w, as_) and w.l.body.value(as_).first == nowhere { return }
   if v == nowhere { return }
   let type = w.l.body.value(as_).type
@@ -563,28 +597,34 @@ export positional fn hands(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
     if is_marked(&w, atom) {
       let there = w.l.atom(v, one.nth)
       let maker = w.l.body.maker(v)
-      // A place, or a number of 256 bits, that only another variant would hold is a zero as for any other atom.
-      if there == nowhere and maker.op == .variant and one.nth == 0 {
+      if there != nowhere {
+        hands_atom(&w, there, atom, &to)
+      } else if maker.op == .variant and one.nth == 0 {
         w.l.c.room.push(&to, w.l.tag_of(maker, w.l.class(atom)))
       } else {
-        hands_atom(&w, there, atom, &to)
+        // What only another variant would hold is a zero, as all of a value that nothing has set. Any other atom that
+        // somebody reads of what the ways give is one of each of them.
+        if maker.op != .variant and w.l.body.value(v).is != .unset { w.l.lack(w.l.at) }
+        zeros_atom(&w, atom, &to)
       }
     }
     atom = one.next
   }
 }
 
-// The same for an atom, which is a number or a place.
-positional fn hands_atom(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
+// Puts zeros behind [to] for the atom [as_].
+positional fn zeros_atom(w: &Loom, as_: u32, to: &Lists.List(u32)) {
   let class = w.l.class(as_)
-  if v == nowhere {
-    if class.kind.bytes() == 32 {
-      for _ in 0..w.l.words_in(as_) * max(class.lanes, 1) { w.l.c.room.push(&to, w.l.zero(Pir.single(kind = .u64))) }
-    } else {
-      w.l.c.room.push(&to, w.l.zero(class))
-    }
+  if class.kind.bytes() != 32 {
+    w.l.c.room.push(&to, w.l.zero(class))
     return
   }
+  for _ in 0..w.l.words_in(as_) * max(class.lanes, 1) { w.l.c.room.push(&to, w.l.zero(Pir.single(kind = .u64))) }
+}
+
+// Puts behind [to] what stands for the atom [v] where a way hands it on as the atom [as_], a number or a place.
+positional fn hands_atom(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
+  let class = w.l.class(as_)
   if w.l.type_at(as_) != 0 {
     w.l.c.room.push(&to, w.l.one(v))
   } else if class.kind.bytes() == 32 {
@@ -637,7 +677,11 @@ export positional fn holds(w: &Loom, v: u32, values: [u32], from: u32) -> u32 {
   let types = stack(Lists.List(Pir.Type))
   held_as(&w, v, &types)
   let end = sat(from + types.count)
-  let own = values[from..end] else { return end }
+  let own = values[from..end] else {
+    w.l.lack(w.l.at)
+    return end
+  }
+  w.l.owes(own, types.used())
   if w.l.type_at(v) != 0 {
     w.l.sets(v, own[0] else nowhere)
     return end
@@ -675,11 +719,11 @@ export positional fn binds(w: &Loom, at: u32, values: [u32]) {
   let own = w.l.body.step(at)
   let next = binds_all(&w, Spans.Span(at = own.value, count = own.count), values)
   if own.op == .loop { for nth in 0..own.count { says(&w, sat(own.value + nth)) } }
-  if next >= length(values) { return }
   let all = stack(Lists.List(u32))
   w.l.c.room.push_all(&all, brought_by(&w, at))
   var from = next
   for v in all.used() { from = holds(&w, v, values, from) }
+  if from != length(values) { w.l.lack(at) }
 }
 
 // Has the values of the core from [which] on be [values], and returns how many of these they are.
@@ -726,11 +770,17 @@ export positional fn close_loop(w: &Loom, at: u32, row: u32, begins: [u32], para
   // only where both are one value.
   for n in own.exits..max(own.exits, w.exits.count) {
     let one = w.exits.get(n) else { break }
-    if one.other != nowhere { beside(&w, own, goals, &slots, one) }
+    if one.other != nowhere {
+      beside(&w, own, goals, &slots, one)
+      meets(&w, goals, slots.used(), one.other, one.others)
+    }
   }
   for n in own.exits..max(own.exits, w.exits.count) {
     let one = w.exits.get(n) else { break }
-    if one.to != nowhere { goal(&w, goals, &slots, one.to, one.values) }
+    if one.to != nowhere {
+      goal(&w, goals, &slots, one.to, one.values)
+      meets(&w, goals, slots.used(), one.to, one.values)
+    }
   }
   // Another turn is no goal of what comes behind.
   let count = sat(w.goals.count - goals)
