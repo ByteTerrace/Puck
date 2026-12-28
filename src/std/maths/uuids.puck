@@ -21,7 +21,7 @@ module Uuids
 import SplitMix64
 import Texts
 
-/// A UUID of any version. The `front` and `back` fields store the first and last eight RFC bytes respectively, each
+/// A UUID of any version. The [front] and [back] fields store the first and last eight RFC bytes respectively, each
 /// least significant byte first and XORed with the corresponding half of [empty]. This makes zero-filled storage
 /// represent [empty]. Use [put_bytes] for the external representation.
 export struct Uuid { front: u64 = 0 back: u64 = 0 }

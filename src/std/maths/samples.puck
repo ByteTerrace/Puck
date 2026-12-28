@@ -25,7 +25,7 @@ export fn middle(sorted: [i64]) -> i64 {
   return sat(sat(low / 2 + high / 2) + (low % 2 + high % 2) / 2)
 }
 
-/// An inclusive interval from `low` to `high`, in the units of the sample.
+/// An inclusive interval from [low] to [high], in the units of the sample.
 export struct Interval { low: i64 = 0 high: i64 = 0 }
 
 /// Estimates a 95% bootstrap interval for the median of [sorted] in ascending order (Efron, 1979, Bootstrap Methods:
@@ -309,8 +309,8 @@ export struct Difference {
 /// Computes Welch's t from [a] and [b] without requiring equal sample sizes or variances. Returns an all-zero result,
 /// including the reported mean, if either count is below two or both samples are constant at the same value. Different
 /// constants give [most_told] hundredths and exceed all three thresholds. For samples `(1, 2, 3)` and `(4, 5, 6)`, t is
-/// about −3.674, reported as 367 hundredths with `is_less` set. The sign of t is the sign of the first mean minus the
-/// second. For a two-sided p-value with equal sample sizes and equal population variances, see [chance].
+/// about −3.674, reported as 367 hundredths with [Difference.is_less] set. The sign of t is the sign of the first mean
+/// minus the second. For a two-sided p-value with equal sample sizes and equal population variances, see [chance].
 export fn difference(a: Totals, b: Totals) -> Difference {
   if a.count < 2 or b.count < 2 { return Difference() }
   let na: u256 = a.count

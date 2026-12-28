@@ -34,8 +34,8 @@ export struct Clauses {
   steps: u64
 }
 
-/// Appends a clause by copying the literals in [of]. An empty clause makes the problem unsatisfiable. Check the
-/// supply's `short` flag after adding clauses.
+/// Appends a clause by copying the literals in [of]. An empty clause makes the problem unsatisfiable. Check
+/// [Supplies.Supply.short] after adding clauses.
 export positional fn add(c: &Clauses, of: [u32]) {
   let at = c.bits.count
   c.room.push_all(&c.bits, of)

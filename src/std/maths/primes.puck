@@ -183,7 +183,7 @@ example {
 
 workload(n: u64 in 2..=0xFFFFFFFF) { previous_prime(n = n) }
 
-// [ranks] limits the indices accepted by [nth]. The prime at the last index bounds its search.
+// Chosen limit on the indices accepted by [nth]. The prime at the last index bounds its search.
 const ranks: u32 = 1024
 const last_prime: u32 = 8161
 

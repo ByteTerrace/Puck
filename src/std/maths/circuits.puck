@@ -5,7 +5,7 @@
 /// bit for specific inputs.
 ///
 /// Open [Circuit.room] and call [begin] on a fresh circuit. Use bits and words only with the circuit that created them.
-/// Discard results if [Circuit.is_full] or the supply's `short` flag is set. Use equal widths for binary arithmetic and
+/// Discard results if [Circuit.is_full] or [Supplies.Supply.short] is set. Use equal widths for binary arithmetic and
 /// comparisons unless the operation specifies how it handles unequal widths.
 module Circuits
 import Arenas
@@ -28,10 +28,10 @@ export enum Is: u8 {
   differ = 3    /// Exclusive OR, true when exactly one input is set.
 }
 
-/// A gate with operation `is` and operands `a` and `b` for binary operations. Gate n has bit identifier `2*n` and its
-/// negation has `2*n + 1`. The `place` field records the bit position at creation (default zero) for traversals.
-/// Reusing the gate preserves its original position. For an input, `a` stores the gate number so each new input remains
-/// distinct even when several inputs have the same `place`.
+/// A gate with operation [is] and operands [a] and [b] for binary operations. Gate n has bit identifier `2*n` and its
+/// negation has `2*n + 1`. The [place] field records the bit position at creation (default zero) for traversals.
+/// Reusing the gate preserves its original position. For an input, [a] stores the gate number so each new input remains
+/// distinct even when several inputs have the same [place].
 export struct Gate { is: Is = .constant a: u32 = 0 b: u32 = 0 place: u32 = 0 }
 
 /// A collection of gates and symbolic words. Each word is a span of [bits], least significant bit first.
@@ -399,7 +399,7 @@ export positional fn product(c: &Circuit, a: Spans.Span, b: Spans.Span, count: u
   return all
 }
 
-/// Unsigned `quotient` and remainder `left`, each as wide as the dividend.
+/// Unsigned [quotient] and remainder [left], each as wide as the dividend.
 export struct Parts { quotient: Spans.Span left: Spans.Span }
 
 /// Divides unsigned [a] by nonzero [b], returning the quotient and remainder. For example, 201 divided by 13 gives 15
