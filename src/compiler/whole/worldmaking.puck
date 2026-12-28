@@ -293,8 +293,10 @@ positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
       one.bytes = unread(&w, one.name)
       continue
     }
+    let s = &read.writer.s
+    if s.m.implements != 0 { one.implements = s.text(s.m.implements) }
     let bytes = stack(Lists.List(u8))
-    if not read.writer.s.m.is_broken and Planfaces.write(&read.writer.s, &bytes) { one.bytes = bytes.used() }
+    if not s.m.is_broken and Planfaces.write(&s, &bytes) { one.bytes = bytes.used() }
   }
   return known
 }

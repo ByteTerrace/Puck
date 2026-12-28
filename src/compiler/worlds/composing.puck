@@ -349,7 +349,6 @@ positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
 // Tells that the declared interface [binding], which the module [by] imports, has no instance.
 positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
   let known = w.world.known
-  // An implementer can have the very bytes of what it implements, and says its name in them.
   var name: [u8] = ""
   for i in 0..length(known) {
     w.world.open(i)
@@ -363,7 +362,7 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
   let could = stack(Lists.List([u8]))
   for i in 0..length(known) {
     let one = &known[i]
-    if one.name != name and one.face.module == name { w.supply.push(&could, one.name) }
+    if name != "" and one.implements == name { w.supply.push(&could, one.name) }
   }
   let first = could.used()[0] else {
     w.halt(.order, w.supply.joined(["`", by, "` needs interface `", name, "`"]))
