@@ -57,6 +57,9 @@ const report_bytes: u32 = 4096
 // that goes on longer is left to its machine code, which is some hundred times as fast.
 const most_steps: u64 = 10000000
 
+// What a block says that the interpreter gave up on, and that has no machine code here.
+const never_ended: [u8] = " was not tried to its end: the interpreter gives up after ten million steps, and there is no machine code of it here"
+
 // The pages that the system gives and keeps from others, and the bytes that a frame of a view begins on a multiple of.
 const page: u64 = 4096
 const frame_step: u64 = 64
@@ -190,7 +193,9 @@ export positional fn check_tried(
     let failed: &[bool] = room.zeros(all.count)
     // Whether the interpreter gave a block up, which then only machine code can say something of.
     let left: &[bool] = room.zeros(all.count)
-    run_all(&h, &room, all.used(), failed, left, views, &told, crew, &by)
+    // Where the interpreter stopped a block that it gave up.
+    let lines: &[u32] = room.zeros(all.count)
+    run_all(&h, &room, all.used(), failed, left, lines, views, &told, crew, &by)
     // What is wrong with a block that failed is told already.
     let blocks = stack(Lists.List(u64))
     for k in 0..length(failed) {
@@ -203,14 +208,14 @@ export positional fn check_tried(
     if goes_on and tries.passes {
       let again = stack(Told)
       goes_on = Making.polish(&h, functions_of(&room, all.count, true), crew)
-      if goes_on { run_all(&h, &room, all.used(), failed, left, views, &again, crew, &by) }
+      if goes_on { run_all(&h, &room, all.used(), failed, left, lines, views, &again, crew, &by) }
       told.failed = sat(told.failed + again.failed)
     }
     if goes_on and tries.web { goes_on = Making.through_web(&h, functions_of(&room, all.count, false)) }
     if not goes_on {
       // It said why.
     } else if Hosting.is_there(host) {
-      run_coded(&h, &room, order, host, all.used(), failed, views, &told, crew, &by, tries)
+      run_coded(&h, &room, order, host, all.used(), failed, left, lines, views, &told, crew, &by, tries)
     } else {
       for k in 0..length(left) {
         if not left[k] { continue }
@@ -348,6 +353,7 @@ struct Outside {
 struct Outcome {
   stop: Interpreter.Stop = .done
   kept: Trying.Kept = Trying.Kept()
+  line: u32 = 0        // Where it stopped, if it did not come to its end,
   outside: Outside = Outside()
 }
 
@@ -418,8 +424,11 @@ fn try_some(given: ptr) -> u32 {
     } else {
       out.stop = .none
     }
-    // What stopped in the middle left calls open.
-    if out.stop != .done { Interpreter.unwind(&r, 0) }
+    // What stopped in the middle left calls open. The report lies in the first buffer of the block.
+    if out.stop != .done {
+      out.line = Views.read_number(r.bytes(Interpreter.buffers_at, 4) else [], 0, 4, 0u32)
+      Interpreter.unwind(&r, 0)
+    }
     let plan = plans[k] else { continue }
     if out.stop != .done or out.kept.what != 0 or plan.points == 0 { continue }
     let one = Pir.find(of = &m, name = room.joined([asking(&room, k), "'one"])) else 0
@@ -489,6 +498,7 @@ positional fn run_all(
   all: [Trying.Block],
   failed: &[bool],
   left: &[bool],
+  lines: &[u32],
   views: Handed,
   told: &Told,
   crew: Crews.Crew,
@@ -560,6 +570,8 @@ positional fn run_all(
     // What the interpreter gives up on has not failed.
     if out.stop == .tired {
       left[k] = true else { break }
+      // What the passes made of a block no longer says where it is, so the line of the first run stays.
+      if out.line != 0 { lines[k] = out.line else { break } }
       continue
     }
     failed[k] = true else { break }
@@ -577,7 +589,7 @@ positional fn run_all(
       let plan = views.plans[k] else { break }
       tell_outside(&h, &room, one, plan, views.registers, out.outside, how, 0, "")
     } else {
-      tell(&h, &room, one, k, out.kept, how, "")
+      tell(&h, &room, one, k, out.kept, how, 1, "")
     }
   }
 }
@@ -590,6 +602,7 @@ struct Ran {
   is_cut: bool = false
   text: u64 = 0        // The address of the words of a fault, in the memory of the core that ran it,
   count: u32 = 0       // and how many bytes they have.
+  is_tired: bool = false       // Whether the interpreter gave it up and it has no machine code here.
   outside: Outside = Outside()
   address: u64 = 0     // Where the memory lies that the run for [outside] could not use.
 }
@@ -801,6 +814,8 @@ positional fn run_coded(
   host: Hosting.Host,
   all: [Trying.Block],
   failed: [bool],
+  left: [bool],
+  lines: [u32],
   views: Handed,
   told: &Told,
   crew: Crews.Crew,
@@ -838,6 +853,12 @@ positional fn run_coded(
     if number == 0 {
       Sourcing.complain(&h.program, "puckc", lost)
       return
+    }
+    // A block for whose calls no thread has a stack has no machine code here.
+    if sat(entry.stack + u64(report_bytes)) > Trapping.most_needed {
+      let gave_up = left[k] else false
+      if gave_up { if let one = &results[k] { one.is_tired = true } }
+      continue
     }
     let plan = views.plans[k] else { break }
     // WebAssembly has no pages that nothing lies in.
@@ -931,6 +952,11 @@ positional fn run_coded(
       let got = results[k] else { break }
       let one = all[k] else { break }
       if got.is_cut { told.cut = sat(told.cut + 1) }
+      if got.is_tired {
+        told.failed = sat(told.failed + 1)
+        tell(&h, &room, one, k, Trying.Kept(), never_ended, max(lines[k] else 1, 1), "")
+        continue
+      }
       let is_outside = got.outside.is_there
       if not got.is_run or (got.way == .returned and got.kept.what == 0 and not is_outside) { continue }
       told.failed = sat(told.failed + 1)
@@ -944,7 +970,7 @@ positional fn run_coded(
         let plan = views.plans[k] else { break }
         tell_outside(&h, &room, one, plan, views.registers, got.outside, how, got.address, where_)
       } else {
-        tell(&h, &room, one, k, got.kept, how, where_)
+        tell(&h, &room, one, k, got.kept, how, 1, where_)
       }
     }
   }
@@ -1094,7 +1120,7 @@ positional fn parameter_name(h: &Making.Making, one: Trying.Block, nth: u32) -> 
 }
 
 // Says which block did not hold, the one at [nth], and for which input. [how] says how it did not come to its end, or
-// nothing, and [where_] by what it was run, or nothing for the interpreter.
+// nothing, and then [stopped] the line at which, and [where_] by what it was run, or nothing for the interpreter.
 positional fn tell(
   h: &Making.Making,
   room: &Supplies.Supply,
@@ -1102,6 +1128,7 @@ positional fn tell(
   nth: u32,
   kept: Trying.Kept,
   how: [u8],
+  stopped: u32,
   where_: [u8],
 ) {
   let note = stack(Lists.List(u8))
@@ -1112,6 +1139,7 @@ positional fn tell(
   }
   var line: u32 = 1
   if how != "" {
+    line = stopped
     room.push_all(&note, "The block")
     room.push_all(&note, how)
   } else if one.test.sort != .example and kept.input == Trying.no_input {

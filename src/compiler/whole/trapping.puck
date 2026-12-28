@@ -30,6 +30,8 @@ const behind_stack: u64 = 65536
 // What an instruction that runs alone takes of the stack beside: the system tells of each there.
 const step_stack: u64 = 65536
 const space_bytes: u64 = most_stack + 2 * behind_stack
+/// The most that a call can take of a stack of its own.
+export const most_needed: u64 = most_stack - 2 * page
 // The stack that the handlers of the calling thread have.
 const handler_stack: u64 = 65536
 /// How many threads can call at a time: a seat is also the place of its calls among those of [Faults].
@@ -169,7 +171,7 @@ fn enter(seat: u32) {
 // Has the calls have a stack of [needed] bytes, all zeros, and a page more. Nobody can reach what lies behind it or
 // below it. Where the system gives none the calls run on the stack of the thread.
 positional fn lay_stack(s: &State, needed: u64) {
-  if Os.system == "web" or needed == 0 or needed > most_stack - 2 * page { return }
+  if Os.system == "web" or needed == 0 or needed > most_needed { return }
   if s.space == null { s.space = Os.reserve_space(bytes = space_bytes) }
   if s.space == null { return }
   let high = s.space + (space_bytes - behind_stack)
