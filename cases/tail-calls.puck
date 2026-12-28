@@ -1,0 +1,118 @@
+// A tail call on a cycle takes the place of its caller. Each of these makes far more calls than any stack could hold.
+module TailCalls
+
+fn fib_from(n: u32 in 0..=90, a: u64, b: u64) -> u64 bound n + 1 {
+  if n == 0 { return a }
+  return fib_from(n = n - 1, a = b, b = wrap(a + b))
+}
+
+fn summed(n: u32 in 0..=100000000, sum: u64) -> u64 bound n + 1 {
+  if n == 0 { return sum }
+  let next = summed(n = n - 1, sum = wrap(sum + 1))
+  return next
+}
+
+fn counted(n: u32, sum: u64) -> u64 bound 100000001 {
+  if n == 0 { return sum }
+  return counted(n = n - 1, sum = wrap(sum + 1))
+}
+
+fn held(n: u32, sum: u64) -> u64 bound 1000 {
+  return held(n = wrap(n + 1), sum = wrap(sum + 1)) else { sum }
+}
+
+fn even(n: u32 in 0..=100000000) -> bool bound n + 1 {
+  return n == 0 or odd(n = n - 1, turns = 1)
+}
+
+fn odd(n: u32 in 0..=100000000, turns: u64) -> bool bound n + 1 {
+  return n != 0 and turns != 0 and even(n = n - 1)
+}
+
+enum Way { up down }
+
+fn walked(n: u32 in 0..=100000000, way: Way, sum: u64) -> u64 bound n + 1 {
+  if n == 0 { return sum }
+  return match way {
+    up { walked(n = n - 1, way = .down, sum = wrap(sum + 2)) }
+    down { walked(n = n - 1, way = .up, sum = wrap(sum + 1)) }
+  }
+}
+
+fn short(n: u32 in 0..=100000000) -> u64 bound n + 1 {
+  if n == 0 { return 1 }
+  return long(n = n - 1, a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8)
+}
+
+fn long(n: u32 in 0..=100000000, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 bound n + 1 {
+  if n == 0 { return wrap(a + b + c + d + e + f + g + h) }
+  return short(n = n - 1)
+}
+
+struct Eight { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 f: u64 = 0 g: u64 = 0 h: u64 = 0 }
+
+fn turned(of: Eight, n: u32 in 0..=100000000) -> Eight bound n + 1 {
+  if n == 0 { return of }
+  let next = Eight(a = of.h, b = of.a, c = of.b, d = of.c, e = of.d, f = of.e, g = of.f, h = of.g)
+  return turned(of = next, n = n - 1)
+}
+
+struct Tally { n: u64 = 0 }
+
+fn drain(t: &Tally, left: u32 in 0..=100000000) bound left + 1 {
+  if left == 0 { return }
+  wrap(t.n += 1)
+  drain(t = &t, left = left - 1)
+}
+
+fn settled(x: T, n: u32 in 0..=100000000) -> T bound n + 1 where T in u32, u64 {
+  if n == 0 { return x }
+  return settled(x = x, n = n - 1)
+}
+
+fn blurred(key: secret u32, n: u32 in 0..=100000000) -> secret u32 bound n + 1 {
+  if n == 0 { return key }
+  return blurred(key = wrap(key + 1), n = n - 1)
+}
+
+const turns: [fn(n: u32 in 0..=100000000) -> u32; 2] = [ping, pong]
+
+fn ping(n: u32 in 0..=100000000) -> u32 bound n + 1 {
+  if n == 0 { return 1 }
+  return turns[(n - 1) % 2](n = n - 1)
+}
+
+fn pong(n: u32 in 0..=100000000) -> u32 bound n + 1 {
+  if n == 0 { return 2 }
+  return turns[(n - 1) % 2](n = n - 1)
+}
+
+// The call in the argument keeps its caller, and `depth` counts it alone.
+fn lean(n: u32, sum: u64) -> u64 depth 8 bound 100000100 {
+  if n == 0 { return sum }
+  if n % 10000000 == 0 { return lean(n = n - 1, sum = wrap(sum + lean(n = 0, sum = 1))) }
+  return lean(n = n - 1, sum = wrap(sum + 1))
+}
+
+fn drained() -> u64 {
+  let t = stack(Tally)
+  drain(t = &t, left = 100000000)
+  return t.n
+}
+
+example {
+  fib_from(n = 90, a = 0, b = 1) == 2880067194370816120
+  summed(n = 100000000, sum = 0) == 100000000
+  counted(n = 100000000, sum = 0) == 100000000
+  held(n = 0, sum = 0) == 999
+  even(n = 100000000)
+  walked(n = 100000000, way = .up, sum = 0) == 150000000
+  short(n = 100000000) == 1
+  short(n = 99999999) == 36
+  turned(of = Eight(a = 1, h = 8), n = 100000000).a == 1
+  drained() == 100000000
+  settled(x = 7u64, n = 100000000) == 7
+  reveal(blurred(key = 5, n = 100000000)) == 100000005
+  ping(n = 100000000) == 1
+  lean(n = 100000000, sum = 0) == 100000000
+}

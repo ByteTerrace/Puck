@@ -1,0 +1,26 @@
+module Kept
+
+fn found(n: u32 in 0..=9) -> u32? bound n + 1 {
+  if n == 0 { return none }
+  let at = found(n = n - 1) else { return none }  // says E021
+  return at
+}
+
+fn walked(of: [u8], n: u32 in 0..=9) -> u64 bound n + 1 {
+  if n == 0 { return length(of) }
+  let room = stack([u8; 4])
+  return walked(of = room, n = n - 1)  // says E021 "is given memory of this frame"
+}
+
+struct Tally { n: u64 = 0 }
+
+fn marked(seen: &Tally, n: u32 in 0..=9) -> u64 bound n + 1 {
+  if n == 0 { return seen.n }
+  let here = stack(Tally)
+  return marked(seen = &here, n = n - 1)  // says E021 "is given memory of this frame"
+}
+
+fn counted(n: u32 in 0..=9) -> u32 bound 100 {
+  if n == 0 { return 0 }
+  return sat(counted(n = n - 1))  // says E021
+}

@@ -1,0 +1,11 @@
+// Node code says `unbounded` of a cycle of tail calls, as of a `while`.
+raw module TailCallsNode
+
+fn served(left: u32, sum: u64) -> u64 unbounded {
+  if left == 0 { return sum }
+  return served(left = left - 1, sum = wrap(sum + 1))
+}
+
+example {
+  served(left = 100000000, sum = 0) == 100000000
+}

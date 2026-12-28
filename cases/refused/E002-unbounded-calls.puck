@@ -1,0 +1,5 @@
+module Endless
+
+fn spin(n: u32) unbounded {  // says E002 "Calls in a simulation need a bound"
+  spin(n = n)
+}

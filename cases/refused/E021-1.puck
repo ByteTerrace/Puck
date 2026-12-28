@@ -1,0 +1,17 @@
+module Kept
+
+fn added(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 0 }
+  return wrap(1 + added(n = n - 1))  // says E021 "does more behind the call of `added`"
+}
+
+fn wide(n: u32 in 0..=9) -> u64 bound n + 1 {
+  if n == 0 { return 0 }
+  return narrow(n = n - 1)  // says E021 "since `narrow` gives another type"
+}
+
+fn narrow(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 0 }
+  let made = wide(n = n - 1)
+  return if made == 0 then 1 else 2
+}
