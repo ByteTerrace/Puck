@@ -137,22 +137,22 @@ struct Way {
 }
 
 // The ways that are being put together for one node.
-struct Ways { items: &[Way] count: u32 }
+struct Ways { items: &[Way] count: u32 = 0 }
 
 // Where the ways of a node lie.
 struct Value { at: u32 count: u32 }
 
-// A way as the machine runs it. The states are those of its terms.
-struct Branch {
+/// One way to match as the machine runs it, a part of a [Pattern]. The states are those of its terms.
+export struct Branch {
   has_behind: bool
   has_ahead: bool
   ahead_local: bool
-  body: u32         // Read forward from the start of a match.
-  behind: u32       // Read forward from the start of the text.
-  ahead: u32        // Read forward from the end of a match, for a local condition.
-  ahead_back: u32   // Read backward from the end of the text.
-  finder: u32       // Read backward, and accepting where a match can begin.
-  joins: u32        // The reversed body, which the finder takes up where a match can end.
+  body: u32             // Read forward from the start of a match.
+  behind: u32           // Read forward from the start of the text.
+  ahead: u32            // Read forward from the end of a match, for a local condition.
+  ahead_back: u32 = 0   // Read backward from the end of the text.
+  finder: u32 = 0       // Read backward, and accepting where a match can begin.
+  joins: u32 = 0        // The reversed body, which the finder takes up where a match can end.
 }
 
 /// A pattern that has been read, with all that matching it takes. It is made on the stack and then read:
@@ -188,7 +188,7 @@ export struct Pattern {
 export struct Match { at: u64 end: u64 }
 
 /// What a search for a match ends with.
-export enum Outcome: u8 {
+export enum Outcome {
   absent             /// There is none.
   found(Match)
   failed             /// The search could not be done, and [Pattern.fault] says why. There may be a match.
@@ -479,7 +479,7 @@ positional fn compose(p: &Pattern, x: Way, y: Way, to: &Ways, at: u32) {
   }
 }
 
-// Whether [t] is one letter or the empty word, so that a lookaround of it is local.
+// Whether [t] is one letter of a set, so that a lookaround of it is local.
 positional fn is_one_letter(p: &Pattern, t: u32) -> bool {
   return PatternTerms.term(&p.store, t).kind == .letters
 }
@@ -580,13 +580,18 @@ positional fn put_value(to: &[Value], at: u64, value: Value) -> bool {
   return true
 }
 
+// The ways of all nodes are kept in one row: so many for each node of the tree, and so many more. A node without
+// conditions has one way at most. A pattern that needs more than the row holds is refused as one of too many branches.
+const ways_per_node: u32 = 4
+const spare_ways: u32 = 64
+
 // Works out the ways of each node of [tree], children first, and makes branches of those of the root.
 positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source) -> bool {
   let values = room([Value; tree.count], &from) else {
     stop(&p, .no_memory, 0)
     return false
   }
-  let pool = room([Way; sat(sat(tree.count * 4) + 64)], &from) else {
+  let pool = room([Way; sat(sat(tree.count * ways_per_node) + spare_ways)], &from) else {
     stop(&p, .no_memory, 0)
     return false
   }
@@ -749,7 +754,8 @@ positional fn literal_front(p: &Pattern, from: &Memory.Source) {
   p.prefix = prefix
   var length_of: u32 = 0
   var term = p.store.term_of[branch.body] else { return }
-  while term != PatternTerms.empty_word and term != PatternTerms.nothing bound most_prefix {
+  // Each turn that goes on adds a byte or more.
+  while length_of < most_prefix and term != PatternTerms.empty_word and term != PatternTerms.nothing bound most_prefix {
     let one = PatternTerms.term(&p.store, term)
     let head = if one.kind == .chain then one.a else term
     if PatternTerms.term(&p.store, head).kind != .letters { break }
@@ -837,7 +843,8 @@ export fn make_whole(p: &Pattern) -> bool {
   for b in 0..p.branch_count {
     let branch = p.branches[b] else { return false }
     if not branch.has_ahead { continue }
-    for i in 0..length(p.seen) { p.seen[i] = false }
+    let seen = p.seen
+    for i in 0..length(seen) { seen[i] = false }
     var head: u32 = 0
     var tail: u32 = 1
     p.queue[0] = branch.finder else { return false }
@@ -990,10 +997,11 @@ positional fn holds_ahead(p: &Pattern, branch: Branch, text: [u8], at: u64, room
 
 // ---- Notes of runs that found nothing more
 
+/// The notes of a [Search], a part of it.
 // A search notes states from which no match ends any more, at one place in each [stride] bytes. Without this a pattern
 // such as `a|a*b` would read the rest of a text of `a` again from each place (Reps, "Maximal-munch tokenization in linear
 // time", 1998). The notes are a hash set in the room of the caller.
-struct Notes { base: u64 slots: u64 count: u64 = 0 }
+export struct Notes { base: u64 slots: u64 count: u64 = 0 }
 
 // The key of a note, which is never 0.
 positional fn note_key(branch: u32, state: u32, at: u64) -> u64 {
@@ -1113,7 +1121,8 @@ positional fn mark(p: &Pattern, s: &Search) -> bool {
     stop(&p, .no_room, 0)
     return false
   }
-  for i in 0..length(s.room) { s.room[i] = 0 }
+  let marks = s.room
+  for i in 0..length(marks) { marks[i] = 0 }
   s.notes = Notes(base = sets, slots = sat(length(s.room) - sets))
   for b in 0..p.branch_count {
     let branch = p.branches[b] else { return false }
@@ -1281,18 +1290,14 @@ export fn first(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> Outcome {
 // ---- Replacing
 
 /// Puts [text] behind what [into] holds, with each match replaced by [with]. In [with], `$0` stands for the match and
-/// `$$` for a `$`; any other `$` in front of a letter or digit would name a capture, of which there are none, and fails.
-/// Returns `false` if the search failed or [into] is full, and then [into] holds a part of the result. [room] is that of
-/// a [Search].
+/// `$$` for a `$`. Any other `$` in front of a letter or digit of ASCII, `{` or `&` would name a capture, of which there
+/// are none, and fails before anything is written. Every other `$` stands for itself. Returns `false` if that, the search
+/// or [into] failed, and then [into] may hold a part of the result. [room] is that of a [Search].
 export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), room: &[u64]) -> bool {
   if not ready(&p) { return false }
-  for i in 0..length(with) {
-    if with[i] != '$' { continue }
-    let next = with[sat(i + 1)] else 0
-    if (next >= '1' and next <= '9') or next == '{' or next == '&' {
-      stop(&p, .backreference, 0)
-      return false
-    }
+  if names_capture(with) {
+    stop(&p, .backreference, 0)
+    return false
   }
   let s = stack(Search(text = text, room = &room))
   var done: u64 = 0
@@ -1314,6 +1319,25 @@ export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), ro
     return false
   }
   return true
+}
+
+// Whether a `$` of [with] would stand for a capture. It reads the pairs as [put_replacement] does, so that the `1` of
+// `$$1` is a letter.
+positional fn names_capture(with: [u8]) -> bool {
+  var i: u64 = 0
+  while i < length(with) bound greatest(u32) {
+    let c = with[i] else { break }
+    let next = with[sat(i + 1)] else 0
+    if c == '$' and (next == '$' or next == '0') {
+      i = sat(i + 2)
+      continue
+    }
+    if c == '$' and (Texts.is_letter(c = next) or Texts.is_digit(c = next) or next == '{' or next == '&') {
+      return true
+    }
+    i = sat(i + 1)
+  }
+  return false
 }
 
 positional fn put_replacement(into: &Lists.List(u8), with: [u8], found: [u8]) -> bool {
