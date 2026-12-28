@@ -30,6 +30,7 @@ export enum Fault: u8 {
   flags = 7            /// An instruction would change the flags while one has the carry of a sum ([Carries]).
   stands = 8           /// On some way the frame does not stand as the instruction at [Code.at] needs it.
   tables = 9           /// The tables of the systems would tell of another frame than stands at [Code.at].
+  unsaved = 10         /// The instruction at [Code.at] writes a register of the caller that was not saved.
 }
 
 /// The code of one function.

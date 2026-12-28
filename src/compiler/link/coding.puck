@@ -88,9 +88,13 @@ positional fn put_instruction(told: &Texts.Writer, letters: u128) {
 // Says which instruction of the function [name] does not agree with the frame of it, as [out] has it.
 positional fn tell_frame(told: &Texts.Writer, name: [u8], which: Targets.Which, out: &Emitted.Code) -> bool {
   told.write("room puckc bug: ")
-  told.write(if out.fault == .tables then "the unwind tables of `" else "the frame of `")
+  told.write(if out.fault == .tables then "the unwind tables of `"
+      else if out.fault == .stands then "the frame of `"
+      else "`")
   told.write(name)
-  told.write(if out.fault == .tables then "` name another frame than stands" else "` does not stand on some way as needed")
+  told.write(if out.fault == .tables then "` name another frame than stands"
+      else if out.fault == .stands then "` does not stand on some way as needed"
+      else "` writes a register of its caller that it did not save")
   told.write(" at byte ")
   told.write_number(out.at)
   told.write(" (`")
@@ -242,7 +246,9 @@ export positional fn function(
   let out = stack(Emitted.Code)
   // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
   Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
-  if out.fault == .stands or out.fault == .tables { return tell_frame(&told, name, which, &out) }
+  if out.fault == .stands or out.fault == .tables or out.fault == .unsaved {
+    return tell_frame(&told, name, which, &out)
+  }
   if w.s.fault != .none or out.fault != .none {
     return tell_fault(&told, name, which, w.s.fault, out.fault, out.missing)
   }
