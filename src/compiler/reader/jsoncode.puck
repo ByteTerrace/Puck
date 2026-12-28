@@ -1083,19 +1083,9 @@ positional fn in_order(w: &Work, c: &Writing.Writer, all: [Types.Part]) -> [u32]
   let order: &[u32] = c.s.kept.zeros(length(all))
   for k in 0..length(order) { order[k] = wrap(u32(k)) }
   if w.does != .write_canonical { return order }
-  for k in 1..max(length(order), 1) {
-    var at = k
-    while at > 0 bound Views.most {
-      let one = order[at] else { break }
-      let before = order[at - 1] else { break }
-      if not Json.is_name_before(called(&c, all[one] else Types.Part()), called(&c, all[before] else Types.Part())) {
-        break
-      }
-      order[at] = before else { break }
-      order[at - 1] = one else { break }
-      at -= 1
-    }
-  }
+  c.s.kept.sort(items = order, less = (a, b) {
+    Json.is_name_before(called(&c, all[a] else Types.Part()), called(&c, all[b] else Types.Part()))
+  })
   return order
 }
 
