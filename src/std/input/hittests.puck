@@ -154,7 +154,9 @@ export fn on_surface(
     Vectors.dot(a = there, b = s.right) / wide / 2 + 0.5,
     0.5 - Vectors.dot(a = there, b = s.up) / high / 2
   )
-  let shape = sqrt(wide) / max(sqrt(high), 0.0001)
+  // A stored number, so that the quotient is a division of one word.
+  let least: fixed64 = 0.0001
+  let shape = sqrt(wide) / max(sqrt(high), least)
   return on_face(picture = picture, face = face, shape = shape, layout = layout, fit = fit, bend = bend)
 }
 
