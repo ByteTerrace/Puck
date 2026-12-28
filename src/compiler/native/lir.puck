@@ -45,6 +45,7 @@ export enum Op: u8 {
   absolute = 22
   saturate = 23        /// d = u0 (add or sub by [Ins.member]) u1, stopped at the ends of 64 bits of [Ins.signed].
   overflows = 24       /// d0 = u0 (op by [Ins.member]) u1 with the carry u2, d1 = whether that left the type.
+                       /// Either carry can be a [What.flag]: then it is there and in no register.
   divide = 25          /// d0 = the quotient of u0 by u1, d1 = the rest; either may be left out.
   wide = 26            /// d0, d1 = the low and the high word of u0 * u1, by [Ins.signed].
   carryless = 27       /// The same without carries.
@@ -107,6 +108,10 @@ export enum Op: u8 {
   /// places of the others are not touched.
   mask_load = 67
   mask_store = 68      /// Writes the lanes of u2 whose bits u3 has to such places.
+  /// The three below are of x86-64 alone, for the carries that stay in its flags ([Carries]).
+  raise = 72           /// Has the carry flag, d, be the lowest bit of u0.
+  clear = 73           /// d = 0, and no carry is in any flag.
+  count_down = 74      /// d = u0 - 1, and the flags say whether that is 0. The carry flag stays.
 }
 
 /// By which way an [Op.root] is found, rounded down or to the nearest whole number. No secret has one (`SEC03`), so a way
@@ -161,6 +166,9 @@ export enum What: u8 {
   buffer = 3           /// The address of buffer [Arg.value], [Arg.past] bytes in.
   symbol = 4           /// The address of symbol [Arg.value], [Arg.past] bytes in.
   contents = 5         /// The 8 bytes at symbol [Arg.value].
+  /// The carry of a sum, which a flag of the processor has. Of which one of two that go at once says [Arg.value]
+  /// ([Carries]).
+  flag = 6
 }
 
 /// An operand.
@@ -212,6 +220,11 @@ export struct Code {
 export positional fn reg(c: &Code, room: &Supplies.Supply, vector: bool, bytes: u8) -> Arg {
   let number = room.put(&c.regs, Reg(vector = vector, bytes = bytes))
   return Arg(what = .value, value = number)
+}
+
+/// Whether two operands are the same.
+export positional fn same(a: Arg, b: Arg) -> bool {
+  return a.what == b.what and a.value == b.value and a.past == b.past and a.number == b.number
 }
 
 /// A new general register.
@@ -287,7 +300,8 @@ positional fn only_gives(i: Ins) -> bool {
         lanes_build, top_bits, sha, bytes_pack, lane_scatter, to_vector, from_vector, vector_table, vector_pack,
         vector_order, vector_beside, mask_compare, mask_choose { return true }
     label, jump, jcc, compare, moves, params, leave, call, store, divide, divide_long, float_compare, fixed_divide,
-        zero_bytes, atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store { return false }
+        zero_bytes, atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store,
+        raise, clear, count_down { return false }
   }
 }
 

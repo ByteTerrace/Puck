@@ -587,7 +587,7 @@ const wide_block: u64 = 6
 // Counterpart of [Window] for [wide_block] rows.
 positional struct WideWindow { done: u64 w0: u64 w1: u64 w2: u64 w3: u64 w4: u64 w5: u64 }
 
-// Six-row version of [moved]. On Zen 2, the compiler's `TwoCarries` pass interleaves the two carry chains so each
+// Six-row version of [moved]. On Zen 2, the compiler's `Carries` pass interleaves the two carry chains so each
 // product half feeds its addition immediately. Separate carry and overflow flags keep the chains independent, so two
 // registers suffice for the twelve halves. On Zen 4, the cost model favors keeping the chains consecutive.
 positional fn moved_six(w: WideWindow, x: [u64; 6], by: u64, plus: u64) -> WideWindow {

@@ -7,8 +7,9 @@
 ///     for i in 0..4 { a[i] = random_at(sea, 2 * i) + random_at(sea, 2 * i + 1) }    // each index once
 ///
 /// An index is known here if it is a sum of numbers and of multiples of the counters of the loops around it. A value
-/// that a block is handed counts as such a counter, unless the callee can run the block twice with the same ([Reruns]). Nothing is said of another index, and none of the conditions around
-/// a draw counts. What is proved is proved for all turns.
+/// that a block is handed counts as such a counter, unless the callee can run the block twice with the same ([Reruns]).
+/// Nothing is said of another index, and none of the conditions around a draw counts. What is proved is proved for all
+/// turns.
 ///
 /// The walk only asks `check apart` of core, which no range can answer: the question is about two draws and all turns.
 /// It costs a pass over the steps and, for the draws with an index, each held against those before it.
@@ -25,6 +26,7 @@ import Lists
 import Proven
 import Reruns
 import Subjects
+import Texts
 
 const nowhere: u32 = Core.nowhere
 
@@ -34,10 +36,10 @@ const most_parts: u32 = 8
 // The loops around two draws.
 const most_unknowns: u32 = 2 * most_parts
 
-// How many turns of the loops with the longest steps are tried for one equation. What needs more is told.
+// How many turns of the loops with the longest steps are tried for one equation. What needs more is told. A choice.
 const most_tried: u32 = 1 << 14
 
-// How deep a sum is followed.
+// How deep a sum is followed, and how many of its parts are looked at in all. Both are choices.
 const most_deep: u32 = 48
 const most_parted: u32 = 4096
 // The most bits that a factor which is written as a shift moves up by.
@@ -69,6 +71,7 @@ positional struct Turns {
 struct Line {
   is_known: bool = false
   repeats: bool = false    // Whether two turns have the same index since a loop has no part in it.
+  is_unsure: bool = false  // And whether [repeats] is so only since some values are not known.
   constant: i128 in -farthest..=farthest = 0
   parts: [Turns; most_parts]
   count: u32 in 0..=most_parts = 0
@@ -110,12 +113,23 @@ export positional fn tells(s: &Subjects.Subject, body: &Core.Body, facts: &Prove
     let own = draws.get(k) else { break }
     lay(&s, &body, &facts, own, &line)
     if not line.is_known { continue }
-    if line.repeats or comes_again(&line) != .no { repeated(&s, own.node, nowhere) }
+    let again: Answer = if line.repeats then .yes else comes_again(&line)
+    if again != .no {
+      let told = s.book.mistakes.count
+      repeated(&s, own.node, nowhere)
+      if line.is_unsure { says_unsure(&s, told) }
+      if again == .open { says_cut_off(&s, told) }
+    }
     for before in 0..k {
       let one = draws.get(before) else { break }
       if one.source != own.source or one.node == own.node { continue }
       lay(&s, &body, &facts, one, &other)
-      if other.is_known and meets(&other, &line) != .no { repeated(&s, own.node, one.node) }
+      if not other.is_known { continue }
+      let met = meets(&other, &line)
+      if met == .no { continue }
+      let told = s.book.mistakes.count
+      repeated(&s, own.node, one.node)
+      if met == .open { says_cut_off(&s, told) }
     }
   }
 }
@@ -137,6 +151,30 @@ positional fn repeated(s: &Subjects.Subject, node: u32, other: u32) {
     let first = s.tree.span(other)
     s.book.more(first.start, first.end, "\nplace: other draw here")
   }
+}
+
+// Notes at each refusal from the mistake [from] on that it rests on values that are not known.
+positional fn says_unsure(s: &Subjects.Subject, from: u32) {
+  let mistakes = s.book.mistakes.used()
+  for nth in u64(from)..length(mistakes) {
+    s.book.adds_note(
+      nth,
+      "Which values the functions that the block is handed to run it with is not known here, so they count as the same",
+    )
+  }
+}
+
+// Notes at each refusal from the mistake [from] on that no two turns with one index were found, only that the search
+// for them did not get to its end.
+positional fn says_cut_off(s: &Subjects.Subject, from: u32) {
+  let digits = stack([u8; Texts.longest_number])
+  let note = s.kept.joined([
+    "The search for two turns with one index was cut off after ",
+    Texts.decimal(most_tried, digits),
+    " turns were tried, so there may be none"
+  ])
+  let mistakes = s.book.mistakes.used()
+  for nth in u64(from)..length(mistakes) { s.book.adds_note(nth, note) }
 }
 
 // ---- What an index is made of
@@ -230,6 +268,7 @@ positional fn part(to: &Sum, value: u32, by: i256) -> bool {
 positional fn lay(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, own: Drew, to: &Line) {
   to.is_known = false
   to.repeats = false
+  to.is_unsure = false
   to.count = 0
   let sum = stack(Sum)
   sum.constant = 0
@@ -263,7 +302,10 @@ positional fn lay(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, 
     // One whose caller runs it twice with the same values draws its indexes twice.
     if around.op == .call {
       if let types = &s.desk.types[0] {
-        if Reruns.runs_again(&types, &s.m, &body, around, sat(u32(nth))) { to.repeats = true }
+        if Reruns.runs_again(&types, &s.m, &body, around, sat(u32(nth))) {
+          to.repeats = true
+          if Reruns.cannot_tell(&types, &s.m, &body, around, sat(u32(nth))) { to.is_unsure = true }
+        }
       }
     }
     let gives: u32 = if around.type == 0 then around.count else sat(around.count - 1)

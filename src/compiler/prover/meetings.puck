@@ -25,7 +25,8 @@ import Whereabouts
 const nowhere: u32 = Core.nowhere
 
 // How many facts a way notes, how many of the things that a state says, a bit of a word for each, and how many sums of
-// what a way hands on. What goes past these is not known behind the construct, which says less and nothing wrong.
+// what a way hands on. What goes past these is not known behind the construct, which says less and nothing wrong. The
+// first and the last are choices, and the second is the bits of its word.
 const most_kept: u32 = 96
 const most_still: u32 = bits(u64)
 const most_sums: u32 = 16

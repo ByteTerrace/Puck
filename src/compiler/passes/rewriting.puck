@@ -1283,6 +1283,10 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
 
   // What it writes is not known any more, in the loop and behind it.
   let ways = ways_of(&w, &g, step.region, region)
+  // A place that a turn reads first thing and that the loop writes nowhere else holds what the last turn stored there.
+  // So the turns hand it on, and none loads it. The stores stay: who reads the place by another address finds it.
+  let carried = stack(Lists.List(Held))
+  if not ways.is_any { carries(&w, &g, step.region, region, ways, &carried) }
   if ways.is_any {
     w.held.clear()
   }
@@ -1351,7 +1355,23 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     p.room.push(&reads, start)
     set_cell(&w, cell, n)
   }
+  for one in carried.used() {
+    let n = p.given(one.type, made, nowhere)
+    p.room.push(&params, n)
+    p.room.push(&reads, one.value)
+    hold(&w, one.base, one.at, one.type, n, nowhere)
+  }
   let all = through(&w, &g, step.region)
+  // What lies in a carried place at the end of a turn. A turn that lost sight of it loads it there.
+  let lying = stack(Lists.List(u32))
+  for one in carried.used() {
+    var end = nowhere
+    for had in w.held.used() {
+      if had.base == one.base and had.at == one.at and had.type == one.type { end = had.value }
+    }
+    if end == nowhere { end = loads(&w, Pir.Step(op = .load), one.type, one.base, one.at, made) }
+    p.room.push(&lying, p.stand(end))
+  }
   // Behind the loop only what no turn changed is known of that from in front of it.
   let last = stack(Lists.List(Was))
   undoes(&w, first, &last)
@@ -1375,6 +1395,7 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       p.stand(first(for one in last.used() where one.cell == cell { one.value }) else (w.cells.get(cell) else 0)),
     )
   }
+  for n in lying.used() { p.room.push(&next, n) }
   let row = stack(Pools.Item)
   row = Pools.Item(step = step)
   row.step.traits = step.traits | (if w.is_node and not g.is_node then .quiet else .none)
@@ -1417,6 +1438,61 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     let n = leaves(&w, params.get(nth + skip) else 0, reads.get(nth) else 0, next.get(nth) else 0, gives_[nth] else 0)
     set_cell(&w, cell, n)
     nth = sat(nth + 1)
+  }
+  // Behind the loop a carried place holds what the last turn left there.
+  for one in carried.used() {
+    let n = leaves(&w, params.get(nth + skip) else 0, reads.get(nth) else 0, next.get(nth) else 0, gives_[nth] else 0)
+    hold(&w, one.base, one.at, one.type, n, nowhere)
+    nth = sat(nth + 1)
+  }
+}
+
+// So many places a loop carries. Each holds a register over the whole loop, and a turn begins with one or two loads of
+// what it counts with.
+const most_carried: u32 = 4
+
+// Finds the places that the loop [r] carries from turn to turn and puts them behind [to], each with what lies there in
+// front of the loop. A turn reads or writes such a place before anything can end it, so the first turn does, which
+// always runs (`spec/pir.md` §3.1), and a load in front of the loop reads nothing that the loop would not. Some turn
+// stores there, and no other write of the loop reaches these bytes, so nothing but the turns themselves changes them.
+positional fn carries(w: &Walker, g: &Frame, r: u32, region: Pir.Region, ways: Ways, to: &Lists.List(Held)) {
+  let p = &w.p
+  let writes = Spans.view(span = ways.writes, items = w.loop_writes.used()) else []
+  var at = region.first
+  while at < region.end and to.count < most_carried bound greatest(u32) {
+    let step = g.body.steps[at] else { return }
+    let here = at
+    at = wrap(at + 1)
+    let op = step.op
+    // A step that only gives a number goes on to the next. Behind any other the turn may be over, and the program too.
+    let goes_on = Scouting.is_number(op) and step.region == 0 and op != .fault and op != .next and op != .leave
+    if not goes_on and op != .load and op != .store { return }
+    if goes_on or step.extra.count != 0 or (g.scout.cell_of[here] else 0) != 0 { continue }
+    let reads = Pir.reads(of = &g.body, step = step)
+    let address = reads[if op == .load then 0 else 1] else { continue }
+    let from = g.scout.origins[address] else { continue }
+    let base = outside(&g, from.base, r)
+    if not from.is_fixed or base == nowhere { continue }
+    let value = if op == .load then step.results.at else (reads[0] else nowhere)
+    let type = (g.body.values[value] else Pir.Value()).type
+    let bytes = Scouting.bytes_of(type)
+    let place = Folds.place(&p, base)
+    let by: i64 = wrap(place.at + from.at + step.number)
+    if bytes == 0 or any(for had in to.used() { had.base == place.base and had.at == by }) { continue }
+    var is_stored = false
+    var is_alone = true
+    for way in writes {
+      if way.base == place.base and way.at == by and way.bytes == bytes {
+        is_stored = true
+      } else if reaches(&w, way, place.base, by, bytes) {
+        is_alone = false
+      }
+    }
+    if not is_stored or not is_alone { continue }
+    var start = nowhere
+    for had in w.held.used() { if had.base == place.base and had.at == by and had.type == type { start = had.value } }
+    if start == nowhere { start = loads(&w, Pir.Step(op = .load, mark = step.mark), type, place.base, by, p.here) }
+    p.room.push(&to, Held(base = place.base, at = by, type = type, value = p.stand(start)))
   }
 }
 
