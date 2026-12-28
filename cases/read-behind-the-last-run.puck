@@ -1,0 +1,43 @@
+/// A function writes over a member between two runs and reads it behind the last one, where it has given back what lay
+/// there at the call. No run puts that there again, so what it reads is what it wrote. The other side is
+/// `cases/refused/E019-read-behind-the-last-run.puck`.
+module ReadBehindTheLastRun
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn empties_between(a: &Arenas.Arena, d: &Desk, q: bool, do: fn() -> [u32]) -> u32 {
+  if q { return 0 }
+  let _ = do()
+  d.taken = []
+  let _ = do()
+  a.reset(0)
+  return d.taken[0] else 1
+}
+fn behind_an_early_return(a: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  d.taken = some(a = &a)
+  return empties_between(a = &a, d = &d, q = q, do = () { d.taken })
+}
+
+fn always_empties(a: &Arenas.Arena, d: &Desk, do: fn() -> [u32]) -> u32 {
+  let _ = do()
+  d.taken = []
+  let _ = do()
+  a.reset(0)
+  return d.taken[0] else 1
+}
+fn on_every_way(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  return always_empties(a = &a, d = &d, do = () { d.taken })
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  let d = stack(Desk)
+  behind_an_early_return(a = &a, d = &d, q = false) == 1
+  behind_an_early_return(a = &a, d = &d, q = true) == 0
+  on_every_way(a = &a, d = &d) == 1
+}

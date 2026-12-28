@@ -432,7 +432,7 @@ greatest one by one.
 Ordinary `u64x4` code also admits saturating sums and differences.
 The x86 selector implements them lane by lane.
 
-On ISA 2 Lanewise takes 64 bytes and masks. These vectors support the operations of the table without a gap: `mul.wrap`
+On ISA 2 Lanewise takes 64 bytes, and does the turns that whole blocks leave in one more block under a mask. These vectors support the operations of the table without a gap: `mul.wrap`
 for lanes of 2, 4 and 8 bytes, `add.sat sub.sat` for 1 and 2, shifts from 2 on, and `min max` for all.
 Lanes with a sign, `i64x8` too, support the last three and comparisons, and `wrap` makes them here too. Bitwise operations and `not` also take masks.
 

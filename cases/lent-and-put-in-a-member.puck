@@ -1,0 +1,69 @@
+/// A block puts what it was handed into a member. That is right for a view that the caller has itself or that lies in
+/// an arena of the caller, and for one of a buffer of the function if it is gone when the block ends. The other side is
+/// `cases/refused/E011-lent-and-put-in-a-member.puck`.
+module LentAndPutInAMember
+import Arenas
+
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+
+fn hands_over(w: [u32], do: fn(v: [u32])) { do(v = w) }
+fn view_of_the_caller() -> u32 {
+  let d = stack(Desk)
+  let mine = stack([u32; 2])
+  mine[0] = 5
+  hands_over(w = mine, do = (v) { d.taken = v })
+  return d.taken[0] else 1
+}
+
+fn takes(a: &Arenas.Arena, do: fn(v: [u32])) {
+  if let made = room([u32; 2], &a.source) {
+    made[0] = 6
+    do(v = made)
+  }
+}
+fn view_into_an_arena(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  takes(a = &a, do = (v) { d.taken = v })
+  return d.taken[0] else 1
+}
+
+fn lend(n: u32, do: fn(v: [u32])) {
+  let v = stack([n, n])
+  do(v = v)
+}
+fn emptied_again() -> u32 {
+  let d = stack(Desk)
+  var sum: u32 = 0
+  lend(n = 7, do = (v) {
+    d.taken = v
+    sum = d.taken[1] else 0
+    d.taken = []
+  })
+  return sum
+}
+fn in_the_block_alone() -> u32 {
+  var sum: u32 = 0
+  lend(n = 8, do = (v) {
+    let d = stack(Desk)
+    d.taken = v
+    sum = d.taken[1] else 0
+  })
+  return sum
+}
+
+fn hands_nothing(do: fn(v: [u32])) { do(v = []) }
+fn nothing_there() -> u32 {
+  let d = stack(Desk)
+  hands_nothing(do = (v) { d.taken = v })
+  return d.taken[0] else 1
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  view_of_the_caller() == 5
+  view_into_an_arena(a = &a) == 6
+  emptied_again() == 7
+  in_the_block_alone() == 8
+  nothing_there() == 1
+}

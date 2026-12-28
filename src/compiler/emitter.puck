@@ -1142,7 +1142,6 @@ positional fn reload(k: &Walk, after: bool) {
 positional fn put_label(k: &Walk) {
   let n = &k.w.notes
   let o = k.w.o
-  if o.traits & .loops != .none { n.add(Assembler.Note(what = .align)) }
   if o.traits & .seldom != .none { n.mark(.seldom, 0) }
   // Where nothing goes any more, the registers and the flags stay what they were.
   if o.turns != 0 or (k.targets[o.number] else true) {

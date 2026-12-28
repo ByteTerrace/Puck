@@ -1,0 +1,114 @@
+/// A function puts a view somewhere that it had before its block ran. That is there still if no run gave back its
+/// memory, and where a run comes behind it, what the block leaves there counts. The other side is
+/// `cases/refused/E019-put-back-behind-a-block.puck`.
+module PutBackBehindABlock
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let made = room([u32; 2], &a.source) else { return [] }
+  made[0] = n
+  return made
+}
+
+fn restores(d: &Desk, do: fn()) {
+  let was = d.taken
+  do()
+  d.taken = was
+}
+fn nothing_ended(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  restores(d = &d, do = () { d.taken = [] })
+  return d.taken[0] else 1
+}
+fn another_arena_ended(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  restores(d = &d, do = () {
+    d.taken = []
+    b.reset(0)
+  })
+  let _ = some(a = &b, n = 9)
+  return d.taken[0] else 1
+}
+
+// The block runs behind it.
+fn puts_ahead(d: &Desk, v: [u32], do: fn()) {
+  do()
+  d.taken = v
+  do()
+}
+fn put_ahead(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  puts_ahead(d = &d, v = d.taken, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  let _ = some(a = &a, n = 9)
+  return d.taken[0] else 1
+}
+
+fn hands_on(d: &Desk, v: [u32], do: fn()) { puts_ahead(d = &d, v = v, do = do) }
+fn handed_on(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  hands_on(d = &d, v = d.taken, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  let _ = some(a = &a, n = 9)
+  return d.taken[0] else 1
+}
+
+// No block runs where it is put back.
+fn runs_or_restores(d: &Desk, p: bool, do: fn()) {
+  let was = d.taken
+  if p {
+    do()
+    return
+  }
+  d.taken = was
+}
+fn one_or_the_other(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  runs_or_restores(d = &d, p = p, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  if p { let _ = some(a = &a, n = 9) }
+  return d.taken[0] else 1
+}
+
+// It takes the memory behind the run.
+fn takes(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  if p { d.taken = some(a = &a, n = 5) }
+}
+fn taken_behind_it(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  takes(a = &a, d = &d, p = p, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  return d.taken[0] else 1
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  b.over(stack([u8; 256]))
+  nothing_ended(a = &a) == 3
+  another_arena_ended(a = &a, b = &b) == 3
+  put_ahead(a = &a) == 1
+  handed_on(a = &a) == 1
+  one_or_the_other(a = &a, p = false) == 3
+  one_or_the_other(a = &a, p = true) == 1
+  taken_behind_it(a = &a, p = true) == 5
+  taken_behind_it(a = &a, p = false) == 1
+}

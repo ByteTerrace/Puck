@@ -1,0 +1,60 @@
+// Beside `cases/read-behind-the-last-run.puck`: the block puts there again what lay there, or the function reads it ahead
+// of writing over it.
+module ReadBehindTheLastRun
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn empties_between(a: &Arenas.Arena, d: &Desk, q: bool, do: fn()) -> u32 {
+  if q { return 0 }
+  do()
+  d.taken = []
+  do()
+  a.reset(0)
+  return d.taken[0] else 1
+}
+fn put_there_again(a: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  d.taken = some(a = &a)
+  d.other = []
+  return empties_between(a = &a, d = &d, q = q, do = () {  // says E019
+    if length(d.taken) != 0 { d.other = d.taken }
+    d.taken = d.other
+  })
+}
+fn taken_anew(a: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  return empties_between(a = &a, d = &d, q = q, do = () { d.taken = some(a = &a) })  // says E019
+}
+
+fn reads_ahead(a: &Arenas.Arena, d: &Desk, q: bool, do: fn()) -> u32 {
+  if q { return 0 }
+  do()
+  let had = d.taken
+  d.taken = []
+  do()
+  a.reset(0)
+  return had[0] else 1
+}
+fn looked_up_ahead(a: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  d.taken = some(a = &a)
+  return reads_ahead(a = &a, d = &d, q = q, do = () { d.other = [] })  // says E019
+}
+
+fn ends_on_one_way(a: &Arenas.Arena, d: &Desk, q: bool, do: fn()) -> u32 {
+  do()
+  if q {
+    a.reset(0)
+    let first = d.taken[0] else 1
+    d.taken = []
+    return first
+  }
+  d.taken = []
+  do()
+  a.reset(0)
+  return 1
+}
+fn read_between(a: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  d.taken = some(a = &a)
+  return ends_on_one_way(a = &a, d = &d, q = q, do = () { d.other = [] })  // says E019
+}
