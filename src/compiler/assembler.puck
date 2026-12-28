@@ -115,6 +115,7 @@ export struct Finished {
 const mov: u16 = first_of("mov")
 const movabs: u16 = first_of("movabs")
 const ret: u16 = first_of("ret")
+const stop: u16 = first_of("ud1")
 const jmp: u16 = first_of("jmp")
 const test: u16 = first_of("test")
 const cmp: u16 = first_of("cmp")
@@ -485,13 +486,17 @@ const idle: [i64] = [0x90, 0x9066, 0x1F0F, 0x401F0F, 0x441F0F, 0x441F0F66, 0x801
 const line: u32 = 64
 
 // How many bytes the loop takes that begins at the label of the note [i]: from there to the end of the last jump back
-// to it. 0 if no jump comes back, or if that is more than a line.
+// to it. 0 if no jump comes back, if that is more than a line, or if the function ends in between: then the jump comes
+// back from a part that was put behind the function, and what lies at the label is walked once each time and is no
+// loop. A gap there was walked on every probe of a map that did not match.
 positional fn loop_bytes(notes: [Note], placed: &[Placed], i: u32) -> u32 {
   let own = placed[i] else { return 0 }
   let last = own.field
   if last <= i { return 0 }
   var all: u32 = 0
   for k in u64(i) + 1..min(u64(last) + 1, length(notes), length(placed)) {
+    let n = notes[k]
+    if n.what == .instruction and (n.row == ret or n.row == stop or n.row == jmp) { return 0 }
     sat(all += placed[k].size)
     if all > line { return 0 }
   }
@@ -764,12 +769,14 @@ example {
 }
 
 // A loop of three additions and a jump, 20 bytes, behind up to twelve additions of 6 bytes: it begins where they end
-// if it lies in one line of 64 bytes there, and else at the next line. The jump goes back to where it begins.
-property(before: u32 in 0..=12) {
+// if it lies in one line of 64 bytes there, and else at the next line. The jump goes back to where it begins. With a
+// return in the place of the last addition the jump comes back from behind the end, and nothing is moved.
+property(before: u32 in 0..=12, leaves: bool) {
   let notes = stack([Note; 17])
   for i in 0..before { notes[i] = Note(number = 1000, a = 1, count = 1, numbered = true) }
   notes[before] = Note(number = 1, what = .bind)
   for i in before + 1..before + 4 { notes[i] = Note(number = 1000, a = 1, count = 1, numbered = true) }
+  if leaves { notes[before + 3] = Note(row = ret) }
   notes[before + 4] = Note(what = .jump, row = first_of("j$c"), member = 5)
   let placed = stack([Placed; 17])
   let to = stack([u8; 160])
@@ -782,12 +789,14 @@ property(before: u32 in 0..=12) {
     tables = [],
   )
   let ends = 6 * before
-  let crosses = ends % 64 + 20 > 64
+  // A return is one byte where an addition is six.
+  let bytes: u32 = if leaves then 15 else 20
+  let crosses = not leaves and ends % 64 + bytes > 64
   let begins: u32 = if crosses then (ends / 64 + 1) * 64 else ends
-  made.wrong == 0 and made.line == 64 and made.length == begins + 20
+  made.wrong == 0 and made.line == (if leaves then 16u32 else 64) and made.length == begins + bytes
   placed[before].at == begins and placed[before].size == begins - ends
-  // The displacement of the jump of two bytes, which ends the loop.
-  to[begins + 19] == 0xEC
+  // The displacement of the jump of two bytes, which goes back to the label.
+  to[begins + bytes - 1] == (if leaves then 0xF1u8 else 0xEC)
 }
 
 // xor ecx, ecx in front of the label that a loop goes back to: add ecx, -1; jne.
