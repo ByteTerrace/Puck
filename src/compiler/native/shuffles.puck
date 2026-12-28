@@ -30,10 +30,9 @@ struct Work {
 positional fn writer_of(w: &Work, key: u64) -> u32 {
   if key == 0 { return 0 }
   let pairs = w.pairs
-  let found = w.table.find(
-    hash = (seed) { hash(key, seed) },
-    same = (n) { (pairs[n] else Pair()).to == key },
-  ) else { return 0 }
+  let found = w.table.find(hash = (seed) { hash(key, seed) }, same = (n) { (pairs[n] else Pair()).to == key }) else {
+    return 0
+  }
   return wrap(found + 1)
 }
 
