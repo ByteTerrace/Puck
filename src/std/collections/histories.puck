@@ -96,10 +96,13 @@ export fn back_of(of: History(T, N), tick: u32) -> u32? where T in any, N in 1..
     let behind = of.tick_of(guess - 1) else { return none }
     if behind > tick { return guess }
   }
-  // All before `from` are past the tick, and none from `to` on is.
-  var from: u32 in 0..=most = 0
+  // All before `from` are past the tick, and none from `to` on is. The newest is past it, as seen above. Each step at
+  // least halves the at most `N - 1` places between the two, so as many steps as `N - 1` has bits close them.
+  let halvings = bits(u32) - lzcnt(N - 1)
+  var from: u32 in 0..=most = 1
   var to: u32 in 0..=most = of.count
-  while from < to bound 13 {
+  for _ in 0..halvings {
+    if from >= to { break }
     let middle = (from + to) / 2
     let there = of.tick_of(middle) else { return none }
     if there <= tick { to = middle } else { from = middle + 1 }
