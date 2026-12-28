@@ -328,8 +328,8 @@ positional fn idle_stops(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.
       .T019,
       node,
       if not is_statement and (inner == .Binary or inner == .Unary)
-          then "This never leaves its type\nhelp: Leave out `sat`.\nplaceholder: ({a})"
-          else "This never leaves its type\nhelp: Leave out `sat`.\nplaceholder: {a}",
+          then "This never leaves its type\nhelp: Leave out `sat`.\nfix: ({a})"
+          else "This never leaves its type\nhelp: Leave out `sat`.\nfix: {a}",
       s.tree.text_of(argument),
       "",
     )
