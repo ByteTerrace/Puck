@@ -314,7 +314,7 @@ export positional fn parse(
   }
   to.command = command
   to.shared = shared
-  to.words = words[0..end] else words
+  to.words = words[0..min(end, length(words))]
   to.forwarded = if end < length(words) then words[end + 1..] else []
   to.operands = operands
   if operands < command.least { return fails(&why, .missing_operand, command.name, "") }
