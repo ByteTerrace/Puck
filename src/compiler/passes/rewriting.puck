@@ -7,20 +7,27 @@
 ///   had no branch, and one of two values without any work is a choice,
 /// - **a load**: it is what was last known to lie there, or it goes in front of the loops that do not write there,
 /// - **a buffer** that `Scouting` found to be taken apart: its cells are values that branches and loops hand on,
-/// - **a loop** of few turns: they are written out.
+/// - **a loop** of few turns: they are written out, and one of numbers alone that does what one in front of it did
+///   gives what that gave.
 ///
 /// The code that comes of it is written by `Pourings`. A second walk over that finds what the first one opened, as a
 /// buffer that only a function had which is not called any more.
 ///
 /// The cost is a visit for each step, and for each load or store a look at up to [most_held] places.
 module Rewriting
+import Arenas
 import Evaluator
 import Folds
 import Lists
 import Pir
+import PirText
 import Pools
+import Pourings
 import Scouting
 import Spans
+import Supplies
+import Texts
+import Verifier
 
 const nowhere: u32 = Pir.nowhere
 const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1)
@@ -42,6 +49,9 @@ const least_share: u32 = 5
 const most_buffers: u64 = 4096
 // How many values a function may have when more calls go in.
 const most_nodes: u32 = 60000
+// How many loops of numbers alone are held against those that come behind them. A function with more shares none of
+// the later ones, which only costs their time.
+const most_shared: u32 = 32
 
 /// What a walk may do.
 export struct Order {
@@ -118,6 +128,7 @@ export struct Walker {
   loops: Lists.List(Ways)
   loop_writes: Lists.List(Scouting.Write)
   carried: Lists.List(Carried)  // The places that the loops around hand on, the innermost last.
+  plain_loops: Lists.List(u32)  // The items of the loops of numbers alone, which a later one may do again.
   joined: Joined
   is_node: bool
   size: u32                    /// How many steps were read, those of functions that went in too,
@@ -144,6 +155,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.buffers = Lists.List(memory = [])
   w.loops = Lists.List(memory = [])
   w.carried = Lists.List(memory = [])
+  w.plain_loops = Lists.List(memory = [])
   w.loop_writes = Lists.List(memory = [])
   w.joined = Joined()
   w.stamp = 0
@@ -1523,7 +1535,194 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     w.was.truncate(left)
   }
   w.carried.truncate(around)
+  does_again(&w, own)
 }
+
+// ---- Loops that do the same
+
+// Has what the loop [own], which was just written, gives be what an earlier one gave that did the same with the same,
+// of numbers alone: nobody reads the later one then, so it is not written. A division of numbers of several words is a
+// loop that gives the quotient and what is left, so whoever asks for both `a / b` and `a % b` had two of these, at a
+// turn for each bit. The loop that stays can be read from the later one: it stands in this region or one around it.
+//
+// Only loops of numbers. One that loads or stores, calls, or can end the program is not compared: between two of these
+// the memory may have changed, and nobody here asks whether it did. A loop without a bound is left as it is too.
+positional fn does_again(w: &Walker, own: u32) {
+  let p = &w.p
+  let made = p.items.get(own) else { return }
+  if not made.gives_only or w.fails { return }
+  for k in 0..w.plain_loops.count {
+    let one = w.plain_loops.get(k) else { break }
+    let had = p.items.get(one) else { continue }
+    // One in a side that was left can not be read here. What is walked only when both begin alike costs little.
+    if not p.region(had.region).is_open or not begins_alike(&w, had, made) { continue }
+    let twins: &[u32] = p.room.zeros(p.nodes.count)
+    let is_twin = is_twin_of(&w, twins, one, own) else false
+    if not is_twin { continue }
+    for i in 0..made.gives.count {
+      let from = p.listed(made.gives)[i] else { continue }
+      let to = p.listed(had.gives)[i] else { continue }
+      if let node = &p.nodes.used()[from] { node.alias = to }
+    }
+    return
+  }
+  if w.plain_loops.count < most_shared { p.room.push(&w.plain_loops, own) }
+}
+
+// Whether the loops [a] and [b] turn as often and begin with the very same numbers.
+positional fn begins_alike(w: &Walker, a: Pools.Item, b: Pools.Item) -> bool {
+  let p = &w.p
+  if a.step.op != .loop or a.step.number != b.step.number or a.step.traits != b.step.traits { return false }
+  if a.reads.count != b.reads.count or a.gives.count != b.gives.count { return false }
+  let x = p.listed(a.reads)
+  let y = p.listed(b.reads)
+  return all(for k in 0..length(x) { p.stand(x[k]) == p.stand(y[k] else nowhere) })
+}
+
+// Whether the loops or branches [a] and [b] make the same numbers of the same ones and do nothing else. For each node
+// of [a] that was found to have one in [b], [twins] has that one and 1.
+positional fn is_twin_of(
+  w: &Walker,
+  twins: &[u32],
+  a: u32,
+  b: u32,
+) -> bool depth 32 bound greatest(u32) {
+  let p = &w.p
+  let x = p.items.get(a) else { return false }
+  let y = p.items.get(b) else { return false }
+  let op = x.step.op
+  if (op != .loop and op != .branch) or y.step.op != op { return false }
+  if x.step.traits != y.step.traits or x.step.number != y.step.number { return false }
+  if x.reads.count != y.reads.count or x.gives.count != y.gives.count { return false }
+  if (x.side == nowhere) != (y.side == nowhere) or (x.other == nowhere) != (y.other == nowhere) { return false }
+  let reads = p.listed(x.reads)
+  let others = p.listed(y.reads)
+  for k in 0..length(reads) {
+    let is_same = is_same_node(&w, twins, reads[k], others[k] else nowhere) else false
+    if not is_same { return false }
+  }
+  for side in 0..2 {
+    let one = if side == 0 then x.side else x.other
+    let two = if side == 0 then y.side else y.other
+    if one == nowhere { continue }
+    let first = p.region(one)
+    let second = p.region(two)
+    let params = p.listed(first.params)
+    let their = p.listed(second.params)
+    if length(params) != length(their) { return false }
+    for k in 0..length(params) { Pools.note(&twins, params[k], wrap((their[k] else nowhere) + 1)) }
+    var at = first.first
+    var to = second.first
+    while at != nowhere and to != nowhere bound greatest(u32) {
+      let is_same = is_twin_of(&w, twins, at, to) else false
+      if not is_same { return false }
+      at = (p.items.get(at) else Pools.Item()).next
+      to = (p.items.get(to) else Pools.Item()).next
+    }
+    if at != to { return false }
+    let ends = p.listed(first.ends)
+    let theirs = p.listed(second.ends)
+    if length(ends) != length(theirs) or (first.until == nowhere) != (second.until == nowhere) { return false }
+    for k in 0..length(ends) {
+      let is_same = is_same_node(&w, twins, ends[k], theirs[k] else nowhere) else false
+      if not is_same { return false }
+    }
+    if first.until != nowhere {
+      let is_same = is_same_node(&w, twins, first.until, second.until) else false
+      if not is_same { return false }
+    }
+  }
+  // What the one gives is from here on what the other one gives.
+  let gives = p.listed(x.gives)
+  let theirs = p.listed(y.gives)
+  for k in 0..length(gives) { Pools.note(&twins, gives[k], wrap((theirs[k] else nowhere) + 1)) }
+  return true
+}
+
+// Whether the node [b0] is the same number as [a0]: the very same, one that [twins] has for it, or made by the same
+// step of such. Only what is found to be the same is noted, so one that is not ends the whole comparison.
+positional fn is_same_node(
+  w: &Walker,
+  twins: &[u32],
+  a0: u32,
+  b0: u32,
+) -> bool depth 200 bound greatest(u32) {
+  let p = &w.p
+  let wanted = wrap(b0 + 1)
+  if (twins[a0] else 0) == wanted { return true }
+  let a = p.stand(a0)
+  let b = p.stand(b0)
+  if a == b or (twins[a] else 0) == wrap(b + 1) { return true }
+  let x = p.node(a)
+  let y = p.node(b)
+  // A node without operands that is no constant is given by an item or a region: it is the same only where that was
+  // noted.
+  if x.op == .nothing and x.kids.count == 0 { return false }
+  if x.op != y.op or x.mode != y.mode or x.traits != y.traits or x.type != y.type { return false }
+  if x.number != y.number or x.symbol != y.symbol or x.shape != y.shape or x.holds != y.holds { return false }
+  if x.kids.count != y.kids.count { return false }
+  let numbers = x.extra.view(p.numbers.used()) else []
+  if numbers != (y.extra.view(p.numbers.used()) else []) { return false }
+  for k in 0..x.kids.count {
+    let is_same = is_same_node(&w, twins, p.kid(a, k), p.kid(b, k)) else false
+    if not is_same { return false }
+  }
+  Pools.note(&twins, a, wrap(b + 1))
+  return true
+}
+
+// Three loops, of which the second does what the first did, and the third turns once less.
+const thrice: [u8] = """
+module m
+
+fn @main(%x: u32, %n: u32) -> (u32, u32, u32) effect pure {
+  %a, %b = loop %i bound 100 carry(%s: u32 = %x, %t: u32 = %n) -> (u32, u32) {
+    %s2 = add.wrap %s, %t
+    %t2 = xor %t, %s
+    next %s2, %t2
+  }
+  %c, %d = loop %j bound 100 carry(%u: u32 = %x, %v: u32 = %n) -> (u32, u32) {
+    %u2 = add.wrap %u, %v
+    %v2 = xor %v, %u
+    next %u2, %v2
+  }
+  %e, %f = loop %k bound 99 carry(%g: u32 = %x, %h: u32 = %n) -> (u32, u32) {
+    %g2 = add.wrap %g, %h
+    %h2 = xor %h, %g
+    next %g2, %h2
+  }
+  return %a, %d, %e
+}
+"""
+
+// How many loops the walk leaves of the first function of [source].
+positional fn loops_left(source: [u8]) -> u32? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let modules = stack([Pir.Module; 1])
+  let tables = stack([Pools.Table; 1])
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let m = &modules[0] else { return none }
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return none }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
+  let callees: &[Scouting.Callee] = stack([Scouting.Callee; 16])
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return none }
+  if not Pir.show(of = &m, function = f, to = &body) { return none }
+  let w = stack(Walker)
+  w.p.room.open(&from.source)
+  w.p.table = tables
+  w.callees = callees
+  walk(&w, modules, f, body)
+  if w.fails or w.p.room.short { return none }
+  let to = stack(Pourings.Rows)
+  if not Pourings.pour(&w.p, &body, &to) { return none }
+  var loops: u32 = 0
+  for step in to.steps.used() { if step.op == .loop { loops = sat(loops + 1) } }
+  return loops
+}
+
+example { loops_left(thrice) == 2 }
 
 // So many places a loop carries. Each holds a register over the whole loop, and a turn begins with one or two loads of
 // what it counts with.
