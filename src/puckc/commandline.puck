@@ -364,7 +364,7 @@ export const opt_product: CommandLines.Option = CommandLines.Option(name = "--pr
 export const opt_company: CommandLines.Option = CommandLines.Option(name = "--company", value = "<name>", kind = .text, says = "Set the Windows company name.")
 export const opt_version: CommandLines.Option = CommandLines.Option(
   name = "--version",
-  value = "<a.b.c.d>", kind = .version,
+  value = "<a.b.c.d>", kind = .text,
   says = "Set the four numeric parts of the Windows version.",
 )
 export const opt_version_text: CommandLines.Option = CommandLines.Option(
@@ -993,6 +993,23 @@ export positional fn nearest_verb(word: [u8]) -> [u8] {
   return near
 }
 
+/// Returns whether [word] is a version of Windows: four numbers from 0 to 65535 with dots between them.
+export positional fn is_version(word: [u8]) -> bool {
+  let parts = stack(Texts.Cursor(rest = word))
+  for i in 0..4 {
+    var part = parts.rest
+    if i < 3 { part = parts.read_until('.') else { return false } }
+    let number = Texts.parse_u64(text = part) else { return false }
+    if number > 65535 { return false }
+  }
+  return true
+}
+
+example {
+  is_version("1.2.3.65535")
+  not is_version("1.2.3") and not is_version("1.2.3.65536") and not is_version("1.2.3.4.5")
+}
+
 positional fn has(words: [[u8]], o: CommandLines.Option) -> bool {
   return any(for word in words { word == o.name })
 }
@@ -1164,8 +1181,23 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64, first_word: [u8]) -> 
   return CommandLines.Problem()
 }
 
-// What `puckc` asks of the order of its words: programs stand on both sides of each `--and`, and the names of a
-// refactoring stand before its options.
+// The inputs that `--data` and `--text` give are one table, so no name is in both. Returns the first that is, or
+// nothing.
+positional fn named_twice(parsed: &CommandLines.Parsed) -> [u8] {
+  let one = stack(CommandLines.Pair)
+  let other = stack(CommandLines.Pair)
+  for i in 0..CommandLines.times_given(&parsed, opt_data) {
+    if not CommandLines.nth_pair(&parsed, opt_data, i, &one) { break }
+    for k in 0..CommandLines.times_given(&parsed, opt_text) {
+      if not CommandLines.nth_pair(&parsed, opt_text, k, &other) { break }
+      if other.name == one.name { return one.name }
+    }
+  }
+  return ""
+}
+
+// What `puckc` asks of the order of its words: programs stand on both sides of each `--and`, the names of a
+// refactoring stand before its options, and the paths of a profile before those of the command's own.
 positional fn placed(v: Verb, parsed: &CommandLines.Parsed) -> CommandLines.Problem {
   let skip: u64 = if v.name == verb_ask then 1
       else if v.name == verb_rename or v.name == verb_change or v.name == verb_move then 2
@@ -1174,8 +1206,10 @@ positional fn placed(v: Verb, parsed: &CommandLines.Parsed) -> CommandLines.Prob
   let one = stack(CommandLines.Item)
   var n: u64 = 0
   var group: u64 = 0
+  var has_own = false
   while CommandLines.item(&parsed, &at, &one) bound greatest(u32) {
     if one.is_operand {
+      if v.name == verb_profile and has_own { return refused("put paths first", one.value) }
       sat(n += 1)
       continue
     }
@@ -1184,6 +1218,7 @@ positional fn placed(v: Verb, parsed: &CommandLines.Parsed) -> CommandLines.Prob
       group = n
     }
     if not any(for other in common { other.name == one.name }) {
+      has_own = true
       if (v.name == verb_rename or v.name == verb_change or v.name == verb_move) and n < v.least_count {
         return refused("supply names before", one.name)
       }
@@ -1202,7 +1237,7 @@ export positional fn inspect(v: Verb, words: [[u8]]) -> CommandLines.Problem {
   let shared_count = shared_options(&shared)
   let rule_count = rules_of(v.name, &rules)
   let forwards = v.name == verb_profile
-  // No other command understands the end of options yet: what stands behind it would be read as options again.
+  // The commands read the words themselves and take what stands behind a `--` for options again.
   if not forwards and any(for word in words { word == "--" }) {
     return CommandLines.Problem(fault = .unknown_option, word = "--")
   }
@@ -1212,13 +1247,24 @@ export positional fn inspect(v: Verb, words: [[u8]]) -> CommandLines.Problem {
     options = own[0..own_count],
     rules = rules[0..rule_count],
     forwards = forwards,
-    operands_first = forwards,
   ))
   let parsed = stack(CommandLines.Parsed)
   let why = stack(CommandLines.Problem)
-  if not CommandLines.parse(command, shared[0..shared_count], words, &parsed, &why) {
-    if why.fault == .late_operand { return refused("put paths first", why.word) }
-    return why
+  match CommandLines.parse(command, shared[0..shared_count], words, &parsed, &why) {
+    read { }
+    // Who asks for help where `puckc` takes it was sent there by [normalize]. Anywhere else it is no option.
+    help { return CommandLines.Problem(fault = .unknown_option, word = why.word) }
+    refused { return why }
+  }
+  let twice = named_twice(&parsed)
+  if twice != "" { return CommandLines.Problem(fault = .duplicate_name, word = twice, of = opt_text.name) }
+  if CommandLines.given(&parsed, opt_version) and not is_version(CommandLines.value(&parsed, opt_version) else "") {
+    return CommandLines.Problem(
+      fault = .refused,
+      word = opt_version.name,
+      other = opt_version.value,
+      reason = "expected four numbers 0..=65535 with dots for",
+    )
   }
   let wrong = placed(v, &parsed)
   if wrong.fault != .sound { return wrong }
@@ -1295,7 +1341,6 @@ positional fn tries(v: Verb, o: CommandLines.Option) -> bool {
     number { "2" }
     choice { parts.read_part('|') }
     hex { "abc" }
-    version { "1.0.0.0" }
     pair, assignment { "a=b" }
   }
   let takes = CommandLines.arity(o)
@@ -1310,8 +1355,28 @@ positional fn tries(v: Verb, o: CommandLines.Option) -> bool {
   return inspect(v, all[0..4]).fault != .sound
 }
 
+// Whether the options, rules and notes of the command [v] are right in themselves ([CommandLines.sound]).
+positional fn declares(v: Verb) -> bool {
+  let own = stack([CommandLines.Option; most_own])
+  let shared = stack([CommandLines.Option; most_shared])
+  let rules = stack([CommandLines.Rule; most_rules])
+  let notes = stack([CommandLines.Note; most_notes])
+  let own_count = own_options(v.name, &own)
+  let shared_count = shared_options(&shared)
+  let rule_count = rules_of(v.name, &rules)
+  let note_count = notes_of(v.name, &notes)
+  let command = stack(CommandLines.Command(
+    name = v.name,
+    options = own[0..own_count],
+    rules = rules[0..rule_count],
+    notes = notes[0..note_count],
+  ))
+  return CommandLines.sound(command, shared[0..shared_count], &stack(CommandLines.Problem))
+}
+
 example {
   for v in verbs {
+    declares(v)
     count(for other in verbs where v.name == other.name) == 1
     not any(for c in v.name { c == '-' })
     inspect(v, ["--not-an-option"]).fault != .sound
