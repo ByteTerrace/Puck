@@ -198,6 +198,7 @@ example {
 }
 
 struct Big { a: u64 = 1 b: u64 = 2 c: u64 = 3 }
+struct Aim { target: u32? = none shots: u32 = 3 }
 struct Maybe { target: u32? = none }
 
 fn peek(of: Queue(Order, 5)) -> Order? { return of.get(0) }
@@ -264,15 +265,13 @@ example {
   q.remove(1) == Big(a = 20) and q.count == 2 and q.get(1) == Big(a = 30) and q.items[2] == Big()
   q.push_all(q.used()) and q.count == 4
   q.items[2] == Big(a = 10) and q.items[3] == Big(a = 30)
-  not q.push_all(q.used()[0..1]) and q.count == 4 and q.last() == Big(a = 30)
+  not q.push_all(q.items[0..1]) and q.count == 4 and q.last() == Big(a = 30)
   q.drop_first(3)
   q.count == 1 and q.get(0) == Big(a = 30)
   q.items[1] == Big() and q.items[2] == Big() and q.items[3] == Big()
   // The source reaches into the destination, so the first element comes again and again.
   q.push_all(q.items[0..3]) and q.count == 4 and all(for item in q.items { item == Big(a = 30) })
 }
-
-struct Aim { target: u32? = none shots: u32 = 3 }
 
 // One slot, with an element that holds an optional beside a member whose default is not zero.
 example {
