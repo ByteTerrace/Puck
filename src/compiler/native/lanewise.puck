@@ -20,10 +20,16 @@
 ///
 /// Costs one walk over the steps of a function, and one over each loop that stands in no other's way.
 module Lanewise
+import Arenas
 import Edited
+import Interpreter
 import Lists
 import OwnBuffers
 import Pir
+import PirText
+import Supplies
+import Texts
+import Verifier
 
 const nowhere: u32 = Pir.nowhere
 // The most that one sum adds to a number that counts, for it to be known as counting still.
@@ -412,8 +418,14 @@ positional fn word(c: &Edited.Code, p: &Plan, value: u64) -> u32 {
   return number(&c, &p, Pir.single(kind = .u64), u128(value), nowhere)
 }
 
+// How a block does [op], for a step that has [mode]: a sum that is known to fit need not fit in what a lane gathers.
+positional fn mode_of(op: Pir.Op, mode: Pir.Mode) -> Pir.Mode {
+  if op != .add and op != .subtract and op != .multiply { return mode }
+  return if mode == .saturate then .saturate else .wrap
+}
+
 positional fn two(c: &Edited.Code, p: &Plan, op: Pir.Op, x: u32, y: u32, type: Pir.Type, region: u32) -> u32 {
-  return put(&c, &p, Pir.Step(op = op, mode = .wrap), [x, y], type, region)
+  return put(&c, &p, Pir.Step(op = op, mode = mode_of(op, .proved)), [x, y], type, region)
 }
 
 // [x] as a number of [type], which holds it.
@@ -512,7 +524,7 @@ positional fn block(c: &Edited.Code, p: &Plan, turn: u32, mask: u32, acc: [u32],
       stands(&p, r, put(&c, &p, Pir.Step(op = op), [x, y], truth, region))
     } else if role == .lane {
       let type = Pir.vector(kind = c.type(r).kind, lanes = lanes)
-      var row = Pir.Step(op = op, mode = if step.mode == .saturate then .saturate else .wrap)
+      var row = Pir.Step(op = op, mode = mode_of(op, step.mode))
       var made = nowhere
       if op == .select {
         let yes = lanes_for(&c, &p, b)
@@ -522,7 +534,6 @@ positional fn block(c: &Edited.Code, p: &Plan, turn: u32, mask: u32, acc: [u32],
         made = put(&c, &p, row, [lanes_for(&c, &p, a)], type, region)
       } else if op == .shift_left or op == .shift_right {
         // The count stays one number, which the instruction has in itself.
-        row.mode = step.mode
         made = put(&c, &p, row, [lanes_for(&c, &p, a), b], type, region)
       } else {
         made = put(&c, &p, row, [lanes_for(&c, &p, a), lanes_for(&c, &p, b)], type, region)
@@ -556,6 +567,8 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     start = as_type(&c, &p, starts.get(p.place) else nowhere, long, nowhere)
   }
   var turns = nowhere
+  // Whether the blocks may run, or [nowhere] for always.
+  var may = nowhere
   if p.until == nowhere {
     turns = word(&c, &p, wrap(u64(loop_.number)))
   } else {
@@ -572,9 +585,11 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     full = two(&c, &p, .bits_and, turns, down, long, nowhere)
   }
 
-  // Whether the blocks may run.
-  var may = number(&c, &p, truth, 1, nowhere)
-  if not p.masks { may = two(&c, &p, .at_least, turns, lanes, truth, nowhere) }
+  if not p.masks {
+    let is_long = two(&c, &p, .at_least, turns, lanes, truth, nowhere)
+    may = if may == nowhere then is_long else two(&c, &p, .bits_and, may, is_long, truth, nowhere)
+  }
+  if may == nowhere { may = number(&c, &p, truth, 1, nowhere) }
   if p.apart.count != 0 {
     let size = word(&c, &p, u64(p.width))
     let bytes = two(&c, &p, .multiply, turns, size, long, nowhere)
@@ -696,4 +711,244 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
   does(&c, &p, Pir.Step(op = .yield), again.used(), finished)
   c.take(at, c.place(at).after, rest)
   does(&c, &p, Pir.Step(op = .yield), results.used(), rest)
+}
+
+// ---- Trials
+
+// What the pass does to a loop.
+enum Trial: u8 {
+  refused = 0   // It stays as it is.
+  same = 1      // It gives what it gave, and leaves the same in memory.
+  other = 2     // It does not.
+  astray = 3    // It ends otherwise than with a result.
+  broken = 4    // The verifier refuses what the pass made.
+  unread = 5    // The trial itself is wrong: its source is no right code, has no result, or takes more room.
+}
+
+const trial_bytes: u32 = 2048
+const trial_base: u64 = 4096
+// So many bytes into the memory the first row begins. The second one begins that many behind the middle or around the
+// first.
+const trial_row: u32 = 512
+
+// What a loop gave: what it gathered, and how far it counted.
+struct Gave { all: u128 counted: u128 }
+
+// Runs the first function of [m] with the numbers [given]. Returns what it gives, or `none` where it stops for another
+// reason.
+positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Gave? {
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = memory
+  r.base = trial_base
+  r.left = 1 << 20
+  if not Interpreter.open(r = &r, from = &from.source) { return none }
+  let own = r.arguments(4, &from.source) else { return none }
+  for k in 0..4 { own[k] = given[k] else { return none } }
+  if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return none }
+  let gives = r.handed()
+  if length(gives) != 2 { return none }
+  return Gave(all = gives[0], counted = gives[1])
+}
+
+// Holds the loop of [source] against what the pass makes of it. The second row begins [b] bytes into the memory.
+positional fn tries(source: [u8], masks: bool, b: u32, first: u64, until: u64) -> Trial {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return .unread }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .unread }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return .unread }
+  if not Pir.show(of = &m, function = f, to = &body) { return .unread }
+  c.read(&body)
+  let _ = run(&c, masks)
+  if not any(for v in c.values.used() { v.type.lanes > 1 }) { return .refused }
+  // The choosing of instructions takes one number for all lanes, and the rules of PIR want one for each.
+  for at in c.order(0) {
+    if c.step(at).op != .vector or c.step(at).operands.count != 1 { continue }
+    let all = stack(Lists.List(u32))
+    for _ in 0..u32(c.type(c.result(at)).lanes) { c.room.push(&all, c.read_at(at, 0)) }
+    c.set_reads(at, all.used())
+  }
+  let written = stack(Edited.Written)
+  if not c.write(0, &written) or c.is_short() { return .unread }
+
+  let memory = stack([u8; trial_bytes])
+  let other = stack([u8; trial_bytes])
+  for k: u32 in 0..trial_bytes {
+    // Some numbers are an end of their type.
+    let drawn = wrap(k * 2654435761) >> 21
+    memory[k] = if drawn & 0x700 == 0 then 0 else if drawn & 0x700 == 0x100 then 255 else wrap(u8(drawn))
+    other[k] = memory[k]
+  }
+  let given = stack([trial_base + trial_row, trial_base + b, first, until])
+  let right = ran(&m, &memory, given, &from) else { return .unread }
+  let now = stack(Pir.begin(of = &m))
+  written.put_into(&m, &c, &room)
+  Pir.finish(of = &m, function = &now)
+  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  if room.short { return .unread }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
+  let wide = ran(&m, &other, given, &from) else { return .astray }
+  return if wide == right and all(for k in 0..trial_bytes { memory[k] == other[k] }) then .same else .other
+}
+
+// How a loop goes on: from the third argument by one up to the fourth, as long as its number is less than that, or
+// another one.
+enum Goes: u8 {
+  less = 0
+  unequal = 1
+  less_and_wraps = 2
+  unequal_and_wraps = 3
+  fixed = 4          // From 0 on, as often as its bound says, by its index.
+}
+
+// A loop over rows of [kind] whose [turn] gives `%s.2` for the sum `%s`, counted by a number of [counter]. It turns
+// [turns] times if the bound says so.
+positional fn loop_of(room: &Supplies.Supply, kind: [u8], counter: [u8], goes: Goes, turns: u32, turn: [u8]) -> [u8] {
+  let is_bound = goes == .fixed
+  let wraps = goes == .less_and_wraps or goes == .unequal_and_wraps
+  let asks: [u8] = if goes == .less or goes == .less_and_wraps then "lt" else "ne"
+  let head: [u8] = if is_bound then room.joined(["  %s.3 = loop %i bound ", room.decimal(turns), " carry("])
+      else room.joined(["  %i.3, %s.3 = loop bound 4096 ends carry(%i: ", counter, " = %x, "])
+  let tail: [u8] = if is_bound then "    next %s.2\n  }\n"
+      else room.joined([
+        "    %i.2 = add", if wraps then ".wrap" else "", " %i, %one\n    %more = ", asks,
+        " %i.2, %y\n    next %i.2, %s.2 while %more\n  }\n"
+      ])
+  return room.joined([
+    "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (", kind, ", ", counter, ") effect sim {\n",
+    "  %zero = const u64 0\n",
+    if counter == "u64" then "  %x = or %first, %zero\n  %y = or %until, %zero\n"
+        else "  %x = wrap u32, %first\n  %y = wrap u32, %until\n", "  %begins = load ", kind,
+    ", %a + 1024\n  %one = const ", counter, " 1\n  %five = const ", counter, " 5\n", "  %few = const ", kind, " 3\n",
+    head, "%s: ", kind, " = %begins) -> (", if is_bound then "" else counter, if is_bound then "" else ", ", kind,
+    ") {\n", turn, tail, "  return %s.3, ", if is_bound then "%y" else "%i.3", "\n}\n"
+  ])
+}
+
+const kinds: [[u8]] = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"]
+
+// What a turn makes of `%v`, an element of the first row, and `%w`, one of the second.
+const turns_with: [[u8]] = [
+  // What is gathered.
+  "add.wrap %s, %v",
+  "and %s, %v",
+  "or %s, %v",
+  "xor %s, %v",
+  "min %s, %v",
+  "max %w, %s",
+  // What is written.
+  "add.wrap %v, %w",
+  "sub.wrap %v, %w",
+  "add.sat %v, %w",
+  "sub.sat %v, %w",
+  "mul.wrap %v, %w",
+  "and %v, %w",
+  "or %v, %w",
+  "xor %v, %w",
+  "min %v, %w",
+  "max %v, %w",
+  "not %v",
+  "shl.wrap %v, %few",
+  "shr %v, %few",
+  "select %c, %w, %few",
+]
+const gathering: u32 = 6
+
+// A saturating sum of more than two bytes, a product of one and a shift of one with its sign have no instruction, and a
+// choice needs a mask.
+positional fn has_way(how: u32 in 0..20, nth: u32 in 0..8, masks: bool) -> bool {
+  let bytes = 1u32 << (nth / 2)
+  return if how == 8 or how == 9 then bytes <= 2
+      else if how == 10 then bytes >= 2
+      else if how == 18 then nth != 1
+      else if how == 19 then masks
+      else true
+}
+
+// The element of the second row lies [ahead] elements behind that of the turn.
+positional fn turn_of(room: &Supplies.Supply, how: u32 in 0..20, nth: u32 in 0..8, ahead: u32 in 0..4) -> [u8] {
+  let kind = kinds[nth]
+  let bytes: [u8] = room.decimal(1u32 << (nth / 2))
+  let reads = room.joined([
+    "    %p = index %a, %i, ",
+    bytes,
+    "\n    %v = load ",
+    kind,
+    ", %p + 0\n    %q = index %b, %i, ",
+    bytes,
+    "\n    %w = load ",
+    kind,
+    ", %q + ",
+    room.decimal(ahead << (nth / 2)),
+    "\n",
+    if how == 19 then "    %c = lt %v, %w\n" else ""
+  ])
+  let does = turns_with[how]
+  if how < gathering { return room.joined([reads, "    %s.2 = ", does, "\n"]) }
+  return room.joined([reads, "    %t = ", does, "\n    store %t, %p + 0\n    %s.2 = xor %s, %w\n"])
+}
+
+positional fn tried(
+  how: u32 in 0..20,
+  nth: u32 in 0..8,
+  goes: Goes,
+  masks: bool,
+  b: u32,
+  ahead: u32 in 0..4,
+  first: u64,
+  turns: u32,
+) -> Trial {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = loop_of(&room, kinds[nth], "u64", goes, max(turns, 1), turn_of(&room, how, nth, ahead))
+  return tries(source, masks, b, if goes == .fixed then 0 else first, wrap(first + turns))
+}
+
+// Each turn over each kind, with rows that lie apart.
+property(how: u32 in 0..20, nth: u32 in 0..8, goes: Goes, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=140) {
+  // A counter that has to meet a number begins below it.
+  let least: u32 = if goes == .unequal or goes == .unequal_and_wraps then 1 else 0
+  let is_taken = has_way(how, nth, masks) and (masks or goes != .fixed)
+  let came = tried(how, nth, goes, masks, 1200, 0, first, max(min(turns, 560 >> (nth / 2)), least))
+  came == (if is_taken then Trial.same else .refused)
+}
+
+// The second row begins anywhere around the first, so that what a turn writes is read by another one.
+property(
+  how: u32 in 0..20,
+  nth: u32 in 0..8,
+  masks: bool,
+  behind: i64 in -80..=80,
+  ahead: u32 in 0..4,
+  turns: u32 in 1..=64,
+) {
+  let came = tried(how, nth, .less, masks, wrap(u32(trial_row + behind)), ahead, 0, turns)
+  came == .same or came == .refused
+}
+
+// Or it ends where the first one begins, or begins where that ends, a few bytes more or less.
+property(
+  how: u32 in 0..20,
+  nth: u32 in 0..8,
+  masks: bool,
+  past: i64 in -24..=24,
+  is_front: bool,
+  ahead: u32 in 0..4,
+  turns: u32 in 1..=60,
+) {
+  let bytes: i64 = i64(turns) << (nth / 2)
+  let b: u32 = wrap(u32(trial_row + past + (if is_front then -bytes else bytes)))
+  let came = tried(how, nth, .less, masks, b, ahead, 0, turns)
+  came == .same or came == .refused
 }
