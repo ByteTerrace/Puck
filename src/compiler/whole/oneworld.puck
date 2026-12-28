@@ -98,7 +98,7 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
       let mark = m.arena.mark()
       let words: [[u8]] = ["compose", world.text, "--platform", system.word, "--out", folder]
       let said = m.room.joined([out, "/composed.txt"])
-      let code = Apart.run_program(&m, m.own_path(), words, said)
+      let code = Apart.run_puckc(&m, words, said)
       if code != 0 { Shell.say(m.read(said) else "") }
       ended = max(ended, code)
       m.arena.reset(mark)
@@ -162,12 +162,7 @@ positional fn same_refusals(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], o
       let said = m.room.joined([out, "/refused.txt"])
       let path = m.room.joined([home, "/explain/", code, ".puck"])
       let folder = m.room.joined([out, "/refused"])
-      let ended = Apart.run_program(
-        &m,
-        m.own_path(),
-        ["compose", path, "--platform", system.word, "--out", folder],
-        said,
-      )
+      let ended = Apart.run_puckc(&m, ["compose", path, "--platform", system.word, "--out", folder], said)
       let is_told = Texts.find(text = m.read(said) else "", part = m.room.joined([": error ", code, ": "])) != none
       if ended == 1 and is_told { continue }
       is_good = wrong.add(&m, ["explain/", code, ".puck is not refused for ", system.word, " as `", code, "`\n"])
@@ -539,7 +534,7 @@ positional fn made_with(m: &Shell.Shell, out: [u8], name: [u8], files: [Text], e
     if not m.write(path, bytes, false) { return Made() }
   }
   let words: [[u8]] = ["compose", folder, "--out", plans]
-  let ended = Apart.run_program(&m, m.own_path(), words, m.room.joined([out, "/said.txt"]))
+  let ended = Apart.run_puckc(&m, words, m.room.joined([out, "/said.txt"]))
   if ended != 0 or not is_changed { return Made() }
   return Made(plan = m.read(m.room.joined([plans, "/w/", name])) else "", rules = rules_in(&m, plans, name))
 }

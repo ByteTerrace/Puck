@@ -164,25 +164,37 @@ export positional fn use_cache(m: &Shell, word: [u8]) {
   m.reports_cache = m.reports_cache or m.verifies_cache or word == "report"
 }
 
-/// The arguments with which another `puckc` has the same cores as this one, writes where this one may and does the same
-/// with the same cache, each with a NUL behind it.
-export positional fn held(m: &Shell) -> [u8] {
-  let cores = if m.most == 0 then "" else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
-  return m.room.joined([cores, m.held_places()])
+/// The arguments with which another `puckc` has the same cores as this one, writes where this one may, is told and
+/// guards as this one is and does the same with the same cache, each with a NUL behind it. A command that starts
+/// `puckc` hands it these, or [held_places] where its own words say how many cores it has.
+export positional fn held(m: &Shell) -> [u8] { return m.held_besides("") }
+
+/// The same without what [line], the words of a command as one text, says itself: an option stands once.
+export positional fn held_besides(m: &Shell, line: [u8]) -> [u8] {
+  let cores = if m.most == 0 or is_said(line, CommandLine.opt_cores.name) then ""
+      else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
+  let within = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
+  return m.room.joined([cores, within, m.settings_besides(line), m.held_cache()])
 }
 
-/// Those of them that say where it writes, for one whose own arguments say how many cores it has.
+/// Those of them that are not the cores.
 export positional fn held_places(m: &Shell) -> [u8] {
   let within = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
   return m.room.joined([within, m.held_settings(), m.held_cache()])
 }
 
 /// Those of them that say how it works and tells of itself: `--memory`, `--guard`, `--hashes` and `--processor`.
-export positional fn held_settings(m: &Shell) -> [u8] {
-  let memory: [u8] = if m.tells_memory then "--memory\0" else ""
-  let guard: [u8] = if m.guards then "--guard\0" else ""
-  let hashes = if m.hashes == "" then "" else m.room.joined(["--hashes\0", m.hashes, "\0"])
-  let processor: [u8] = if m.lessens then "--processor\0least\0" else ""
+export positional fn held_settings(m: &Shell) -> [u8] { return m.settings_besides("") }
+
+positional fn is_said(line: [u8], name: [u8]) -> bool { return Texts.find(text = line, part = name) != none }
+
+positional fn settings_besides(m: &Shell, line: [u8]) -> [u8] {
+  let memory: [u8] = if m.tells_memory and not is_said(line, CommandLine.opt_memory.name) then "--memory\0" else ""
+  let guard: [u8] = if m.guards and not is_said(line, CommandLine.opt_guard.name) then "--guard\0" else ""
+  let hashes = if m.hashes == "" or is_said(line, CommandLine.opt_hashes.name) then ""
+      else m.room.joined(["--hashes\0", m.hashes, "\0"])
+  let is_least = m.lessens and not is_said(line, CommandLine.opt_processor.name)
+  let processor: [u8] = if is_least then "--processor\0least\0" else ""
   return m.room.joined([memory, guard, hashes, processor])
 }
 

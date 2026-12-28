@@ -245,7 +245,8 @@ positional fn said(m: &Shell.Shell, words: [u8]) -> [u8] {
   let log = m.room.joined([Checkouts.home(&m), "/out/watched/said.txt"])
   Shell.remove(log)
   let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
-  let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = words, to = file)
+  let arguments = m.room.joined([words, m.held()])
+  let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = arguments, to = file)
   if file != 0 { Os.close(file = file) }
   return m.read(log) else ""
 }

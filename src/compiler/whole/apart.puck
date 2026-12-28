@@ -27,6 +27,16 @@ export positional fn run_program(m: &Shell.Shell, program: [u8], words: [[u8]], 
   return code
 }
 
+/// Runs this `puckc` again with [words] and with what this one was told ([Shell.held]), as [run_program] does. Every
+/// command that is a child of another one is started with those, or it works by other settings than its parent.
+export positional fn run_puckc(m: &Shell.Shell, words: [[u8]], said: [u8]) -> u32 {
+  let all = stack(Lists.List([u8]))
+  m.room.push_all(&all, words)
+  let held = stack(Texts.Cursor(rest = m.held()))
+  while held.rest != "" bound 64 { m.room.push(&all, held.read_part('\0')) }
+  return run_program(&m, m.own_path(), all.used(), said)
+}
+
 /// Does `puckc run` with [words], says what it says, and puts what it tells of each world at its end behind [told].
 /// Returns its exit code.
 export positional fn play(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
@@ -34,10 +44,8 @@ export positional fn play(m: &Shell.Shell, words: [Shell.Path], told: &Lists.Lis
   m.room.push(&all, "run")
   for one in words { m.room.push(&all, one.text) }
   m.room.push(&all, "--json")
-  let held = stack(Texts.Cursor(rest = m.held()))
-  while held.rest != "" bound 64 { m.room.push(&all, held.read_part('\0')) }
   let said = m.room.joined([out_of(words), "/said.txt"])
-  let code = run_program(&m, m.own_path(), all.used(), said)
+  let code = run_puckc(&m, all.used(), said)
   let lines = stack(Texts.Cursor(rest = m.read(said) else ""))
   var has_ended = false
   while lines.rest != "" bound greatest(u32) {

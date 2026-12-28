@@ -128,7 +128,8 @@ positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {
 positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8], alone: bool) -> u32 {
   let program = m.room.joined([by, "/puckc", Shell.suffix, "\0"])
   let cores = if alone then "1" else m.room.decimal(Commands.cores(&m))
-  let arguments = m.room.joined(["seed\0--make\0", to, "\0--cores\0", cores, "\0"])
+  // The compiler in [by] is made of these sources, so it knows every option that this one was told.
+  let arguments = m.room.joined(["seed\0--make\0", to, "\0--cores\0", cores, "\0", m.held_places()])
   let code = Os.run_program(path = address(program), arguments = arguments) else {
     return Checkouts.refuse(first = "cannot start the compiler in `", second = by, third = "`")
   }
