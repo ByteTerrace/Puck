@@ -13,6 +13,11 @@
 ///       }
 ///     }
 ///
+/// A table answers whether a whole text is in the language ([accepts]), what the longest match at a place is ([longest])
+/// and what the matches of a text are ([next]). The first match from a place on is [next] of a [Search] whose
+/// [Search.at] is that place, and the number of matches is the number of turns of the loop above. It replaces nothing: a
+/// world that writes a text with its matches changed puts the parts together itself.
+///
 /// A table says its own format. It can come from a file or over a wire, so it is checked before it is matched by
 /// ([is_table]): one that is cut short, of another format, or with a number that leads out of it is not read.
 ///
@@ -438,20 +443,20 @@ export positional fn whole_match(
   return can_end(state = state)
 }
 
-/// Returns the longest match of one of [branches] that begins at [from], or `absent` if none does, also where [from] is
+/// Returns the longest match of one of [branches] that begins at [at], or `absent` if none does, also where [at] is
 /// within a letter. It is `failed` if the machine cannot go on, or if a lookahead of more than one letter needs [room]
 /// that is too small. `Patterns.longest` and [longest] call this.
 export positional fn longest_match(
   branches: [Branch],
   text: [u8],
-  from: u64,
+  at: u64,
   room: &[u64],
   step_on: fn(from: u64) -> Step,
   step_back: fn(to: u64) -> Step,
   advance: fn(state: u32, letter: u32) -> u32?,
   can_end: fn(state: u32) -> bool,
 ) -> Outcome {
-  if from > length(text) or boundary(text, from) != from { return .absent }
+  if at > length(text) or boundary(text, at) != at { return .absent }
   let words = words_of_places(length(text))
   var end: u64? = none
   let count = u32(length(branches))
@@ -460,7 +465,7 @@ export positional fn longest_match(
     if branch.has_behind {
       var state = branch.behind
       var place: u64 = 0
-      while place < from and state != no_state bound greatest(u32) {
+      while place < at and state != no_state bound greatest(u32) {
         let step = step_on(from = place)
         state = advance(state = state, letter = step.letter) else { return .failed }
         place = sat(place + max(step.width, 1u32))
@@ -475,18 +480,18 @@ export positional fn longest_match(
       var place = length(text)
       while true bound greatest(u32) {
         put_bit(room, words, place, can_end(state = ahead))
-        if place <= from { break }
+        if place <= at { break }
         let step = step_back(to = place)
         ahead = advance(state = ahead, letter = step.letter) else { return .failed }
         place = sat(place - max(step.width, 1u32))
       }
       settled = words
     }
-    let ran = run(b, branch, text, from, room, settled, Notes(), step_on, advance, can_end) else { return .failed }
+    let ran = run(b, branch, text, at, room, settled, Notes(), step_on, advance, can_end) else { return .failed }
     if let reached = ran.end { end = max(end else reached, reached) }
   }
   let found = end else { return .absent }
-  return .found(Match(at = from, end = found))
+  return .found(Match(at = at, end = found))
 }
 
 /// Returns the next match of [s] by the machine of [branches], which has at most [states] states: the one that begins
@@ -897,11 +902,11 @@ export fn room_for(table: [u32], bytes: u64) -> u64? {
   return room_of(bytes, l.branches, l.states)
 }
 
-/// Returns the longest match that begins at [from], by a table of [write], or `absent` if none does, also where [from]
+/// Returns the longest match that begins at the place [at], by a table of [write], or `absent` if none does, also where [at]
 /// is within a letter. [room] is needed only for a lookahead of more than one letter, and then what [room_for] says is
 /// enough. It writes into [room], so give it not that of a [Search] that is under way. It is `failed` if [is_table] does
 /// not hold of [table], or the room is too small. Each call makes the pass of [is_table] first.
-export fn longest(table: [u32], text: [u8], from: u64, room: &[u64]) -> Outcome {
+export fn longest(table: [u32], text: [u8], at: u64, room: &[u64]) -> Outcome {
   let l = checked(table) else { return .failed }
   let made = stack([Branch; most_branches])
   for b in 0..l.branches { made[b] = branch_at(table, b) }
@@ -911,7 +916,7 @@ export fn longest(table: [u32], text: [u8], from: u64, room: &[u64]) -> Outcome 
   let got = longest_match(
     made[0..l.branches],
     text,
-    from,
+    at,
     room,
     (place) { forward(starts, of_run, of_ascii, text, place) },
     (to) { backward(starts, of_run, of_ascii, text, to) },

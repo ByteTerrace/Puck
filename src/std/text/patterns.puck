@@ -81,7 +81,7 @@
 /// ## How it is made
 ///
 /// The sets of characters that a pattern names cut the characters into a few classes, its letters. The pattern becomes
-/// a term, and reading a letter takes a term to its derivative, what may still follow (PatternTerms). Each term that is
+/// a term, and reading a letter takes a term to its derivative, what may still follow ([PatternTerms]). Each term that is
 /// reached is a state, and the states and the steps between them are a machine. Anchors and lookarounds become
 /// languages that the text in front of a match, and the text behind it, have to be in.
 ///
@@ -90,7 +90,7 @@
 /// longest match, and the next one is asked for at the first mark behind it. Where each match begins with a certain
 /// literal, [Texts.find] looks for that first, and a pattern that is one literal is nothing but that search.
 ///
-/// The terms, the derivatives and the machine (PatternTerms) read letters that are small numbers and know nothing of
+/// The terms, the derivatives and the machine ([PatternTerms]) read letters that are small numbers and know nothing of
 /// text. So a front for sequences of other values, such as whole numbers, cards or the cells of a board, can stand on
 /// the same core.
 ///
@@ -1018,21 +1018,21 @@ positional fn states_of(p: &Pattern) -> u32 {
   return u32(length(p.store.term_of))
 }
 
-/// Returns how many words of room a search of a text of [length] bytes takes, for [PatternTables.Search], [first] and
+/// Returns how many words of room a search of a text of so many [bytes] takes, for [PatternTables.Search], [first] and
 /// [longest]. A search that is given so many never fails for want of room, whatever the text is. For each branch it is:
 ///
-/// - `2 * (length / 64 + 1)` words of marks, a bit for each place of the text where a match begins and one for each
+/// - `2 * (bytes / 64 + 1)` words of marks, a bit for each place of the text where a match begins and one for each
 ///   where a condition on what follows holds;
-/// - `((length / 32 + 1) * states + 63) / 64` words of notes, a bit for each 32 bytes of the text and each state: a run
+/// - `((bytes / 32 + 1) * states + 63) / 64` words of notes, a bit for each 32 bytes of the text and each state: a run
 ///   that reads on behind its match notes in which state it came by, so that no later one reads on from there again.
 ///
 /// `states` is how many the pattern has if it is whole, and else [Pattern.state_limit], which it can have by the time
 /// the text is read. So [make_whole] makes a search ask for much less room. A pattern without anchors and lookarounds
 /// has one branch. The search for one literal takes no room, and neither do [first] and [longest] of a pattern without
 /// anchors and lookarounds, but they take what a [PatternTables.Search] does.
-export fn room_for(p: &Pattern, length: u64) -> u64 {
+export fn room_for(p: &Pattern, bytes: u64) -> u64 {
   if p.is_literal { return 0 }
-  return PatternTables.room_of(length, p.branch_count, states_of(&p))
+  return PatternTables.room_of(bytes, p.branch_count, states_of(&p))
 }
 
 // ---- All matches
@@ -1760,18 +1760,18 @@ example {
   p.write_table(table) != none
   PatternTables.accepts(table = table, text = "123") == true
   PatternTables.accepts(table = table, text = "12a") == false
-  PatternTables.longest(table = table, text = "12a", from = 0, room = []) == .found(PatternTables.Match(
+  PatternTables.longest(table = table, text = "12a", at = 0, room = []) == .found(PatternTables.Match(
         at = 0,
         end = 2,
       ))
-  PatternTables.longest(table = table, text = "a", from = 0, room = []) == .absent
+  PatternTables.longest(table = table, text = "a", at = 0, room = []) == .absent
   let found = stack(PatternTables.Search(text = "a12b3", room = words))
   PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
   PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
   PatternTables.next(table = table, s = &found) == .absent
   // A table that is cut short, or whose first word says another format, is not read.
   PatternTables.accepts(table = table[0..200], text = "123") == none
-  PatternTables.longest(table = table[0..200], text = "123", from = 0, room = []) == .failed
+  PatternTables.longest(table = table[0..200], text = "123", at = 0, room = []) == .failed
   table[0] = 0
   PatternTables.accepts(table = table, text = "123") == none
   p.longest(text = "a12", at = 1, room = words) == .found(PatternTables.Match(at = 1, end = 3))
@@ -1791,12 +1791,12 @@ example {
   for i in 0..2000 { text[i] = 'a' }
   let words = stack([u64; 256])
   // 2 * 16 words of marks and 32 places of 64 states.
-  p.room_for(length = 1000) == 64
+  p.room_for(bytes = 1000) == 64
   p.count(text = text[0..1000], room = words[0..64]) == 1000
   p.count(text = text[0..1000], room = words[0..63]) == none
   p.fault == .no_room
   p.read(spelling = "a|(aaa)*b", from = &arena.source)
-  p.room_for(length = 2000) == 127
+  p.room_for(bytes = 2000) == 127
   p.count(text = text, room = words[0..127]) == 2000
 }
 
@@ -2115,7 +2115,7 @@ property(
     for e in 0..=n { if (reached >> e) & 1 != 0 { end = e } }
     let want: PatternTables.Outcome = if reached == 0 then .absent
         else .found(PatternTables.Match(at = start, end = end))
-    PatternTables.longest(table = table, text = read, from = start, room = aside) == want
+    PatternTables.longest(table = table, text = read, at = start, room = aside) == want
     if start < from or reached == 0 { continue }
     PatternTables.next(table = table, s = &t) == want
     from = if end == start then start + 1 else end
