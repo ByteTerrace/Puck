@@ -1190,10 +1190,10 @@ example {
   p.read(spelling = "^abc", from = &arena.source)
   length(p.joined) == 0
   p.make_whole()
-  let table = stack([u32; 4096])
-  p.write_table(table) != none
-  let sound = PatternTables.checked(words = table) else { return false }
-  PatternTables.accepts(table = sound, text = "abc")
+  let written = stack([u32; 4096])
+  p.write_table(written) != none
+  let table = PatternTables.checked(words = written) else { return false }
+  PatternTables.accepts(words = written, table = table, text = "abc") == true
   // At the limit of states that a pattern has unless it says another, 1 MiB holds it, as the head says.
   arena.reset(0)
   let q = stack(Pattern())
@@ -1335,8 +1335,8 @@ positional fn write_replacement(into: &Texts.Writer, with: [u8], found: [u8]) {
 
 /// Writes the machine of a whole pattern into [into] as a table, and returns how many words that took, or `none` if the
 /// pattern was not read, is not whole (see [make_whole]) or they do not fit, and then [Pattern.fault] says which. A
-/// table holds no views, so it can lie in state or in a constant. [PatternTables.checked] makes of it what
-/// [PatternTables] matches by, anywhere, also in a tick.
+/// table holds no views, so it can lie in state or in a constant. [PatternTables] matches by it anywhere, also in a
+/// tick, with what [PatternTables.checked] or [PatternTables.sealed] found in it.
 export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
   if not ready(&p) { return none }
   if not p.is_whole {
@@ -1807,23 +1807,24 @@ example {
   let line = stack(Texts.Writer(to = stack([u8; 64])))
   p.write_replaced(text = "a1b22c", with = "[$0]$$", into = &line, room = words)
   line.written() == "a[1]$b[22]$c"
-  let table = stack([u32; 1024])
-  p.write_table(table) == none
+  let written = stack([u32; 1024])
+  p.write_table(written) == none
   p.make_whole()
-  p.write_table(table) != none
-  let sound = PatternTables.checked(words = table) else { return false }
-  PatternTables.accepts(table = sound, text = "123")
-  not PatternTables.accepts(table = sound, text = "12a")
-  PatternTables.longest(table = sound, text = "12a", at = 0, room = []) == .found(PatternTables.Match(at = 0, end = 2))
-  PatternTables.longest(table = sound, text = "a", at = 0, room = []) == .absent
+  p.write_table(written) != none
+  let table = PatternTables.checked(words = written) else { return false }
+  PatternTables.accepts(words = written, table = table, text = "123") == true
+  PatternTables.accepts(words = written, table = table, text = "12a") == false
+  PatternTables.longest(words = written, table = table, text = "12a", at = 0, room = [])
+      == .found(PatternTables.Match(at = 0, end = 2))
+  PatternTables.longest(words = written, table = table, text = "a", at = 0, room = []) == .absent
   let found = stack(PatternTables.Search(text = "a12b3", room = words))
-  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
-  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
-  PatternTables.next(table = sound, s = &found) == .absent
+  PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
+  PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+  PatternTables.next(words = written, table = table, s = &found) == .absent
   // A table that is cut short, or whose first word says another format, is not read.
-  PatternTables.damage_of(words = table[0..200]) == .head
-  table[0] = 0
-  PatternTables.checked(words = table) == none
+  PatternTables.damage_of(words = written[0..200]) == .head
+  written[0] = 0
+  PatternTables.checked(words = written) == none
   p.longest(text = "a12", at = 1, room = words) == .found(PatternTables.Match(at = 1, end = 3))
   p.first(text = "a12b3", from = 0, room = words) == .found(PatternTables.Match(at = 1, end = 3))
   p.first(text = "abc", from = 0, room = words) == .absent
@@ -1886,18 +1887,18 @@ example {
   let p = stack(Pattern(state_limit = 64))
   p.read(spelling = "(?<=a)b+|c(?=dd)", from = &arena.source)
   p.make_whole()
-  let table = stack([u32; 4096])
-  p.write_table(table) != none
-  let sound = PatternTables.checked(words = table) else { return false }
+  let written = stack([u32; 4096])
+  p.write_table(written) != none
+  let table = PatternTables.checked(words = written) else { return false }
   let words = stack([u64; 64])
   let found = stack(PatternTables.Search(text = "abbxcddab", room = words))
-  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
-  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
-  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 8, end = 9))
-  PatternTables.next(table = sound, s = &found) == .absent
+  PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
+  PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+  PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 8, end = 9))
+  PatternTables.next(words = written, table = table, s = &found) == .absent
   // Set back, it gives them again.
   found.at = 4
-  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+  PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
 }
 
 // A table is checked once, where it is loaded, and then matched by as often as there is a text: no match goes over
@@ -1908,17 +1909,17 @@ example {
   let p = stack(Pattern(state_limit = 64))
   p.read(spelling = "\\d+", from = &arena.source)
   p.make_whole()
-  let words = stack([u32; 1024])
-  p.write_table(words) != none
-  let table = PatternTables.checked(words = words) else { return false }
+  let written = stack([u32; 1024])
+  p.write_table(written) != none
+  let table = PatternTables.checked(words = written) else { return false }
   let marks = stack([u64; 64])
   var found: u32 = 0
   for i in 0..100 {
     let s = stack(PatternTables.Search(text = "a1b22c", room = marks))
-    PatternTables.next(table = table, s = &s) == .found(PatternTables.Match(at = 1, end = 2))
-    PatternTables.next(table = table, s = &s) == .found(PatternTables.Match(at = 3, end = 5))
-    PatternTables.next(table = table, s = &s) == .absent
-    if PatternTables.accepts(table = table, text = "123") { found += 1 }
+    PatternTables.next(words = written, table = table, s = &s) == .found(PatternTables.Match(at = 1, end = 2))
+    PatternTables.next(words = written, table = table, s = &s) == .found(PatternTables.Match(at = 3, end = 5))
+    PatternTables.next(words = written, table = table, s = &s) == .absent
+    if PatternTables.accepts(words = written, table = table, text = "123") == true { found += 1 }
   }
   found == 100
 }
@@ -2178,10 +2179,10 @@ property(
     p.next(&s) == .absent
   }
   // And the table: whole texts, the longest match at each place, and all matches.
-  let table = stack([u32; 32768])
-  p.write_table(table) != none
-  let sound = PatternTables.checked(words = table) else { return false }
-  PatternTables.accepts(table = sound, text = read) == is_whole_match
+  let written = stack([u32; 32768])
+  p.write_table(written) != none
+  let table = PatternTables.checked(words = written) else { return false }
+  PatternTables.accepts(words = written, table = table, text = read) == is_whole_match
   let t = stack(PatternTables.Search(text = read, room = words))
   var from: u32 = 0
   for start in 0..=n {
@@ -2190,12 +2191,12 @@ property(
     for e in 0..=n { if (reached >> e) & 1 != 0 { end = e } }
     let want: PatternTables.Outcome = if reached == 0 then .absent
         else .found(PatternTables.Match(at = start, end = end))
-    PatternTables.longest(table = sound, text = read, at = start, room = aside) == want
+    PatternTables.longest(words = written, table = table, text = read, at = start, room = aside) == want
     if start < from or reached == 0 { continue }
-    PatternTables.next(table = sound, s = &t) == want
+    PatternTables.next(words = written, table = table, s = &t) == want
     from = if end == start then start + 1 else end
   }
-  PatternTables.next(table = sound, s = &t) == .absent
+  PatternTables.next(words = written, table = table, s = &t) == .absent
 }
 
 // Whether the pattern that the draw [seed] gives, drawn as for the property above, is made whole within the limits of
