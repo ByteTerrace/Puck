@@ -1366,10 +1366,38 @@ export positional fn complain(p: &Program, at: [u8], what: [u8]) {
   p.wrong = sat(p.wrong + 1)
 }
 
-/// Gives back the bodies of all modules, for who has made all steps that it asks for ([Reading.bare]).
-export positional fn bare(p: &Program) {
+/// Gives back what of the front of the program nobody asks once all its steps are made: the bodies of all modules
+/// ([Reading.bare]), what the threads that read them worked in, and without [keeps_trees] the files with their texts,
+/// tokens and trees.
+///
+/// What stays is what the back asks on the way to a program: the table of types, what each module shows
+/// ([Program.shown]), the name, path and secrets of each unit ([Program.units]) and the messages. A unit without its
+/// file has no tree: [place_of], [failed] and [tree_of] must not be asked of it, and no message of [Program.told] can be
+/// shown again.
+export positional fn bare(p: &Program, keeps_trees: bool) {
   for k in 0..p.units.count {
     if let to = &read_of(&p, k)[0] { Reading.bare(&to) }
+  }
+  for n in 0..length(p.readers) {
+    let one = &p.readers[n] else { break }
+    if one.is_open { one.work.close() }
+  }
+  if not keeps_trees { drop_files(&p) }
+}
+
+// Closes the files of the units, which have none behind this.
+positional fn drop_files(p: &Program) {
+  // Modules of one file share it, and they stand one behind the other.
+  var last: u64 = 0
+  for k in 0..p.units.count {
+    let unit = &p.units.used()[k] else { break }
+    let at = unit.file
+    if at != last and at != 0 {
+      let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
+      file.arena.close()
+    }
+    last = at
+    unit.file = 0
   }
 }
 
@@ -1386,14 +1414,6 @@ export positional fn close(p: &Program) {
     let one = p.units.get(k) else { continue }
     if one.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
   }
-  // Modules of one file share it, and they stand one behind the other.
-  var last: u64 = 0
-  for one in p.units.used() {
-    if one.file != last and one.file != 0 {
-      let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
-      file.arena.close()
-    }
-    last = one.file
-  }
+  drop_files(&p)
   p.kept.close()
 }

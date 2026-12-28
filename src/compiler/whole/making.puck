@@ -99,7 +99,11 @@ export struct Making {
   who: Resources.Identity
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
-  texts: Lists.List(u8)            // All files that were added, each behind its names and how it was added.
+  // All files that were added, each behind its names and how it was added, in memory of [noted], which goes once
+  // [make] has its key from them.
+  texts: Lists.List(u8)
+  noted: Arenas.Arena
+  notes: Supplies.Supply
   /// The names that functions of modules that are only named have in [steps] where a check in them is not proved. Each
   /// is told.
   unproved: Lists.List([u8])
@@ -118,6 +122,9 @@ export positional fn open(h: &Making, by: &Pages.System) -> bool {
   if not h.kept.open(by = &by, first = first_bytes) { return false }
   h.kept.count_as(u32(Purposes.Purpose.making))
   h.room.open(&h.kept.source)
+  if not h.noted.open(by = &by, first = first_bytes) { return false }
+  h.noted.count_as(u32(Purposes.Purpose.sources))
+  h.notes.open(&h.noted.source)
   return Sourcing.open(&h.program, &by)
 }
 
@@ -141,11 +148,11 @@ export positional fn add_read(h: &Making, path: [u8], text: [u8], at: u64, is_as
 
 // Puts a file behind [Making.texts] with all of it that a result can hang on. Each part has its length in front.
 positional fn note(h: &Making, path: [u8], name: [u8], how: u8, text: [u8]) {
-  h.room.push(&h.texts, how)
+  h.notes.push(&h.texts, how)
   for part in stack([path, name, text]) {
-    h.room.push_number(&h.texts, length(part))
-    h.room.push(&h.texts, ' ')
-    h.room.push_all(&h.texts, part)
+    h.notes.push_number(&h.texts, length(part))
+    h.notes.push(&h.texts, ' ')
+    h.notes.push_all(&h.texts, part)
   }
 }
 
@@ -268,6 +275,9 @@ positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.
 /// [Making.program], where there is nothing.
 export positional fn make(h: &Making, order: Order) -> bool {
   let key = whole_key(&h, order)
+  // Nobody reads the files as they were added any more.
+  h.texts = Lists.List(memory = [])
+  h.noted.close()
   if length(key) != 0 and recalls(&h, key) { return true }
   if not made(&h, order) { return false }
   if length(key) != 0 { keeps(&h, key) }
@@ -278,6 +288,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
 // what this build of the compiler wrote. A `migrate` reads a state that no file here holds.
 positional fn whole_key(h: &Making, order: Order) -> [u8] {
   if not h.cache.is_open or h.cache.verifies or h.program.befores.count != 0 { return "" }
+  // A file that was noted only in part would give the key of another one.
+  if h.notes.short { return "" }
   let all = stack(Lists.List(u8))
   let digest = stack([u8; 32])
   Sha256.hash(data = h.texts.used(), out = &digest)
@@ -340,6 +352,9 @@ positional fn made(h: &Making, order: Order) -> bool {
       return said(&h, "puckc bug reading generated tests. Report with the smallest failing program. ", &told)
     }
   }
+  // All steps are made: a program that runs no examples asks no body again, and none of its sources unless its steps
+  // say where they come from. So the front goes before the back takes memory of its own.
+  if not order.examples and not deepens(order) { Sourcing.bare(&h.program, order.tells) }
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.room)
   let calls = if deepens(order) then Deepening.first else begins(order)
@@ -369,8 +384,6 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.who = h.who
-  // All steps are made: a program that runs no examples asks no body again.
-  if not order.examples and not deepens(order) { Sourcing.bare(&h.program) }
   if not by_block(&h, calls, &by, &told) { return said(&h, "", &told) }
   if order.polishes and not branched(&h, &told) { return false }
   let file = h.press.made(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {
@@ -503,7 +516,7 @@ export positional fn entry_at(h: &Making, name: [u8]) -> Entry? {
 /// `ShaderMath`. They stand in [Making.steps]. What [Making.cache] has of them from the same sources is not made again.
 export positional fn library(h: &Making, crew: Crews.Crew) -> bool {
   let key = stack(Lists.List(u8))
-  if h.cache.is_open {
+  if h.cache.is_open and not h.notes.short {
     let digest = stack([u8; 32])
     Sha256.hash(data = h.texts.used(), out = &digest)
     h.room.push_all(&key, "library:")
@@ -515,7 +528,7 @@ export positional fn library(h: &Making, crew: Crews.Crew) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   let asked = stack(Asked)
   if not prepare(&h, Order(is_library = true, crew = crew), &asked, &told) { return false }
-  if h.cache.is_open {
+  if key.count != 0 {
     let text = stack(Lists.List(u8))
     if PirText.write(to = &text, of = &h.steps, from = &h.room.from) { h.cache.put(key.used(), text.used()) }
   }
@@ -848,5 +861,6 @@ export positional fn close(h: &Making) {
   if h.is_again { h.again.arena.close() }
   if h.begun { h.versions.close() }
   Sourcing.close(&h.program)
+  h.noted.close()
   h.kept.close()
 }
