@@ -1,0 +1,69 @@
+// As `E019-stored-behind-an-early-return.puck`, where the runs stand in a block of the function's own, which another
+// function runs for sure.
+module StoredInAnInnerBlock
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn once(do: fn()) { do() }
+
+fn both_within(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  var v: [u32] = []
+  once(do = () {
+    d.taken = do()
+    v = do()
+  })
+  a.reset(0)
+  return v
+}
+fn runs_within(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  let r = both_within(a = &a, d = &d, p = p, do = () { d.taken })
+  return r[0] else 1  // says E019
+}
+
+fn store_within(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  once(do = () { d.taken = do() })
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn stores_within(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  let r = store_within(a = &a, d = &d, p = p, do = () { d.taken })
+  return r[0] else 1  // says E019
+}
+
+fn end_within(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  var v: [u32] = []
+  once(do = () {
+    d.taken = do()
+    v = do()
+    a.reset(0)
+  })
+  return v
+}
+fn ends_within(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  let r = end_within(a = &a, d = &d, p = p, do = () { d.taken })
+  return r[0] else 1  // says E019
+}
+
+fn read_behind(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> u32 {
+  if p { return 0 }
+  var v: [u32] = []
+  once(do = () {
+    d.taken = do()
+    v = do()
+  })
+  a.reset(0)
+  return v[0] else 1
+}
+fn reads_behind(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  return read_behind(a = &a, d = &d, p = p, do = () { d.taken })  // says E019
+}
