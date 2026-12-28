@@ -1432,9 +1432,9 @@ positional fn brought(c: &Writing.Writer, v: u32, level: u32) -> u32? depth 17 b
   let step = d.step(own.of)
   if step.count != 1 or step.type != own.type or not is_repeatable(step.op) { return none }
   if step.op == .load {
-    // A way that writes can have what is read here be another number afterwards.
-    let region = d.regions.get(own.region) else { return none }
-    for at in region.first..max(region.first, region.end) {
+    // Whatever writes behind the load can have what is read here be another number afterwards: a way of the choice, and
+    // as well a later part of the divisor, which is worked out before the quotient is.
+    for at in own.of..max(own.of, d.steps.count) {
       if Core.may_write((d.steps.get(at) else Core.Step()).op) { return none }
     }
   }
