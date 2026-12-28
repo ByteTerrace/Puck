@@ -178,7 +178,7 @@ positional fn given_to(
     c.is_discarded = false
     // There is nothing to drop where a call gives nothing.
     if is_dropped and found.is == .nothing { Operators.mismatch(&c, found, 0, part) }
-    if is_dropped or type == 0 { return found }
+    if type == 0 or (is_dropped and found.is == .nothing) { return found }
     return as_stored(&c, found, type, part)
   }
   let t = Lettings.tries(&c, node)
