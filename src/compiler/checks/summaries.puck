@@ -66,8 +66,11 @@ export const own: u64 = 0x800      /// Of what ends: only what a block took.
 /// Of the second entry of [Verb.later]: that lies there only while one run of several comes, so it is of use if it is
 /// over.
 export const if_over: u64 = 0x400
-/// Of that entry too: it lay there at the call, and the function puts it there itself behind the last run.
+/// Of that entry too: the function puts it there itself behind the last run.
 export const since_run: u64 = 0x80
+/// And that it is not what lay there at the call, but what a run left, which the function put there for the next one,
+/// or with [since_run] behind the last one.
+export const left_by_run: u64 = 0x200
 /// Of what ends: only behind the last run of a block.
 export const behind_runs: u64 = 0x40
 /// Of what ends: only where the function gives `true` or something, or where it does not. Without both it always does.
@@ -141,9 +144,9 @@ export positional fn side_of(holds: bool) -> u64 { return if holds then 0x200 el
 /// Whether the sentence [of] says that nothing is put.
 export positional fn is_empty(of: Said) -> bool { return of.by.rest & ~side == 0 and of.by.outer == 0 }
 
-/// Whether [of], a sentence of [Verb.later], says what the function puts there behind a run.
-export positional fn is_since_run(of: Said) -> bool {
-  return of.by.rest & since_run != 0 and of.by.rest & outside == 0
+/// Whether [of] says what the function puts somewhere itself behind a run.
+export positional fn is_own_put(of: Said) -> bool {
+  return verb(of.what) == u32(Verb.later) and of.by.rest & outside == 0 and of.by.rest & (since_run | left_by_run) != 0
 }
 
 /// Whether [of] says only that what lies at a place stays there.
