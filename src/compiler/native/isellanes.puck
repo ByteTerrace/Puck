@@ -46,8 +46,19 @@ positional fn made(s: &Leaves.Work, ins: Lir.Ins, bytes: u8, uses: [Lir.Arg]) ->
   return s.make_vector(ins, bytes, uses)
 }
 
+// So many lanes the widest vector has: 64 bytes of one each.
+const most_lanes: u32 = 64
+
 // The number [value] in every lane of [width] bytes of a vector of [bytes].
 positional fn all_lanes(s: &Leaves.Work, value: Lir.Arg, width: u32, bytes: u8) -> Lir.Arg {
+  // A number that is known lies beside the code with all its lanes and takes one load, where a register takes three
+  // instructions to get into every lane. Equal ones are one constant.
+  if value.what == .number and width != 0 and bytes >= 16 {
+    let lanes = stack([u64; most_lanes])
+    let count = min(u32(bytes) / width, most_lanes)
+    for k in 0..count { lanes[k] = value.number }
+    return pooled(&s, lanes[0..count], width, bytes)
+  }
   let ins = Lir.Ins(op = .broadcast, size = bytes, number = i64(min(width, 8)))
   return made(&s, ins, bytes, [value])
 }
