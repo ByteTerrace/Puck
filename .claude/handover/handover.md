@@ -48,6 +48,9 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    `wilds` on the sources of ae5c37cc75, old cc5df420 against new 610142ed: 122.8 us a tick against 474.4. 91% of the
    cycles between them are loops over lists that the old compiler ran eight numbers at a time (Abreast, which went in
    f15366f288) and the new one runs one by one: all_flows, all_soils, all_on, and four sums in Wilds.tick.
+   At landing 66 (c5670a43), on the sources of 76a7cf6b62, thread 2, own tick: cells old 61.17 us, landing 64 66.81, 66
+   65.95; shoal 106.5, 111, 111 ns. `arrange` is at 2.0 us as the old one, `walk` has 50.0 against 47.6. No `% 3` and no
+   `/ 65536` in `walk` multiplies any more.
 4. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
 5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
 6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
