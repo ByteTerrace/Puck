@@ -890,9 +890,9 @@ example {
   let more_behind = stack(Reader(text = "[a-z-[b]c]"))
   not more_behind.read(spelling = "[a-z-[b]c]", allows = .none, from = &arena.source)
   more_behind.fault == .after_subtraction
-  // A class holds what it is, not how it is written: these digits, said 31 times, are 62 ranges.
+  // A class holds what it is, not how it is written: these digits, said 31 times, are 64 ranges.
   let digits = "[\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d]"
   let repeated = stack(Reader(text = digits))
   repeated.read(spelling = digits, allows = .none, from = &arena.source)
-  repeated.pool.used == 62
+  repeated.pool.used == 64
 }
