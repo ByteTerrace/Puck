@@ -135,11 +135,11 @@ const tree: [Node; 4001] = [
 
 // The left side keeps its caller and the right side takes its place, so `depth` counts only the lefts: three calls are
 // open at most on a way of 2000 nodes.
-fn total(of: [Node], at: u32, sum: u64) -> u64 depth 4 bound 10000 {
+fn total(at: u32, sum: u64) -> u64 depth 4 bound 10000 {
   if at == 0 { return sum }
-  let n = of[at] else { return sum }
-  let left = total(of = of, at = n.left, sum = 0)
-  return total(of = of, at = n.right, sum = wrap(sum + n.value + left))
+  let n = tree[at] else { return sum }
+  let left = total(at = n.left, sum = 0)
+  return total(at = n.right, sum = wrap(sum + n.value + left))
 }
 
 example {
@@ -159,7 +159,7 @@ example {
   ping(n = 1000) == 1 and pong(n = 0) == 2
   lean(n = 1000, sum = 0) == 1000
   // 2000 numbers, and 1 for each leaf.
-  total(of = tree, at = 1, sum = 0) == 2003000
+  total(at = 1, sum = 0) == 2003000
 }
 
 example { summed(n = 100000000, sum = 0) == 100000000 }

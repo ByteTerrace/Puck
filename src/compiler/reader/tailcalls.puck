@@ -95,8 +95,14 @@ export positional fn keeps(
   if types.row(due).same != types.row(given).same { return .converted }
   let own = b.step(at)
   if any(for v in b.reads(own) { frame[v] else false }) { return .frame }
-  return onward(&b, at, if due != 0 and own.count > 0 then own.value else nowhere)
+  let way = onward(&b, at, if due != 0 and own.count > 0 then own.value else nowhere)
+  // A rounding on the way gives the number itself only in numbers of the kind that it came from.
+  if way.rounded != 0 and types.row(way.rounded).is.kind != types.row(given).is.kind { return .used }
+  return way.keeps
 }
+
+// What [onward] finds: what keeps the caller, and the type to which the result was rounded on its way, 0 for none.
+struct Walked { keeps: Keeps = .used rounded: u32 = 0 }
 
 // The innermost region that has the step [at]. A region that stands in another one has a higher number.
 positional fn region_of(b: &Core.Body, at: u32) -> u32 {
@@ -110,16 +116,24 @@ positional fn region_of(b: &Core.Body, at: u32) -> u32 {
 
 // Follows the way behind the call at [at], whose result is the value [result], or [nowhere] for a call without one:
 // only proofs, steps that do nothing but give a value, and ways out that hand the result on may stand on it.
-positional fn onward(b: &Core.Body, at: u32, result: u32) -> Keeps {
+//
+// A way out of an `if` or a `match` hands on the call's own number through a `scale` (`Draft.held_open`), which counts
+// it in the unit that all ways have. Where another way gives a formula, that unit is finer than the number's own, and
+// what comes behind the construct rounds it back: the number is the same, so the call is still a tail call.
+positional fn onward(b: &Core.Body, at: u32, result: u32) -> Walked {
   var held = result
+  // The unit in which the number was counted at first, and the one in which [held] counts it now.
+  var own = nowhere
+  var unit = nowhere
+  var rounded: u32 = 0
   var region = region_of(&b, at)
   var next = Core.behind(&b, at)
   while region < length(b.regions) bound greatest(u32) {
-    let around = b.regions[region] else { return .used }
+    let around = b.regions[region] else { return Walked() }
     if next >= around.end {
-      if region == 0 { return if held == nowhere then .nothing else .used }
+      if region == 0 { return Walked(keeps = if held == nowhere then .nothing else .used) }
       // Behind the last step of a region comes what stands behind its step, but for a loop, which turns again.
-      if b.step(around.owner).op == .loop { return .used }
+      if b.step(around.owner).op == .loop { return Walked() }
       region = around.parent
       next = Core.behind(&b, around.owner)
       continue
@@ -128,11 +142,12 @@ positional fn onward(b: &Core.Body, at: u32, result: u32) -> Keeps {
     if step.op == .leave {
       let gives = b.reads(step)
       if step.to == nowhere {
-        if held == nowhere { return if length(gives) == 0 then .nothing else .used }
-        return if length(gives) == 1 and b.read(step, 0) == held then .nothing else .used
+        if held == nowhere { return Walked(keeps = if length(gives) == 0 then .nothing else .used) }
+        let is_same = length(gives) == 1 and b.read(step, 0) == held and unit == own
+        return Walked(keeps = if is_same then .nothing else .used, rounded = rounded)
       }
       if held != nowhere {
-        let nth = first_position(for v in gives where v == held) else { return .used }
+        let nth = first_position(for v in gives where v == held) else { return Walked() }
         // Where one way alone leads out of a construct, that has no value of its own and the result goes on as it is.
         let target = b.step(step.to)
         if nth < target.count { held = sat(target.value + nth) }
@@ -141,27 +156,40 @@ positional fn onward(b: &Core.Body, at: u32, result: u32) -> Keeps {
       next = Core.behind(&b, step.to)
       continue
     }
-    // What a way out of a construct hands on is held open by a `scale` by as much as it is divided by
-    // (`Draft.held_open`), which is the number itself. One that changes the unit does something with it.
-    if step.op == .scale and step.number == step.other and held != nowhere and b.read(step, 0) == held {
+    let takes_held = held != nowhere and step.count == 1 and b.read(step, 0) == held
+    // A `scale` is exact, so it keeps the number. A `round` of it gives it back.
+    if takes_held and step.op == .scale {
+      if own == nowhere {
+        own = step.other
+        unit = step.other
+      }
+      unit = step.number
+      held = step.value
+      wrap(next += 1)
+      continue
+    }
+    if takes_held and step.op == .round {
+      if rounded != 0 and rounded != step.type { return Walked() }
+      rounded = step.type
+      unit = own
       held = step.value
       wrap(next += 1)
       continue
     }
     if step.op == .check {
-      if step.to != nowhere { return .handled }
-      if Core.may_end(step) { return .used }
+      if step.to != nowhere { return Walked(keeps = .handled) }
+      if Core.may_end(step) { return Walked() }
     } else if not (step.op == .nothing or step.op == .assume or step.op == .trust or Core.is_quiet(step.op)) {
-      return .used
+      return Walked()
     }
     wrap(next += 1)
   }
-  return .used
+  return Walked()
 }
 
 // What the walk says of a body whose first step is the call, which gives the value 0.
 positional fn says(steps: [Core.Step], operands: [u32]) -> Keeps {
-  let regions = stack([Core.Region(end = 3)])
+  let regions = stack([Core.Region(end = u32(min(length(steps), greatest(u32))))])
   let body = stack(Core.Body(
     steps = steps,
     values = [],
@@ -171,7 +199,7 @@ positional fn says(steps: [Core.Step], operands: [u32]) -> Keeps {
     ways = [],
     handed = [],
   ))
-  return onward(&body, 0, 0)
+  return onward(&body, 0, 0).keeps
 }
 
 example {
@@ -185,10 +213,14 @@ example {
   says(stack([call, cut, other]), stack([0u32, 1])) == .used
   says(stack([call, asked, back]), stack([0u32])) == .handled
   says(stack([call, Core.Step(op = .store), back]), stack([0u32])) == .used
-  // A number that a way out of an `if` or a `match` hands on is the call's own, and one in another unit is not.
+  // A number that a way out of an `if` or a `match` hands on is the call's own, also in a finer unit and rounded back.
+  // Left in another unit it is not.
   let one = Spans.Span(at = 0, count = 1)
   let same = Core.Step(op = .scale, operands = one, value = 1, count = 1, number = 3, other = 3)
   let turned = Core.Step(op = .scale, operands = one, value = 1, count = 1, number = 3, other = 4)
   says(stack([call, same, other]), stack([0u32, 1])) == .nothing
   says(stack([call, turned, other]), stack([0u32, 1])) == .used
+  let rounds = Core.Step(op = .round, operands = Spans.Span(at = 1, count = 1), value = 2, count = 1)
+  let last = Core.Step(op = .leave, operands = Spans.Span(at = 2, count = 1))
+  says(stack([call, turned, rounds, last]), stack([0u32, 1, 2])) == .nothing
 }
