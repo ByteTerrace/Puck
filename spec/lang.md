@@ -1515,7 +1515,14 @@ Memory that a function took counts from the call on: it ends with a reset to a
 mark from before the call, and not with one to a mark from behind it. What a
 block takes for a function that then goes back to a mark of its own ends in that
 call, and what the function was handed is over for it once a block gave that
-back. A view
+back. A block that runs again takes other memory than in the run before, also at
+the same place in the code. So a view that the block left in a variable, or that
+the function looked up behind one run, is over once a later run gave that back,
+whatever lies in its place by then
+([`E019`](../cases/refused/E019-held-over-runs.puck)). A function that looks a
+member up [behind the last run](../cases/held-over-runs.puck) reads what that
+left there, and not what lay there at the call. Where no run came, all is as it
+[was before](../cases/blocks-that-run-again.puck). A view
 that is copied onto itself, or elsewhere and back, stays the same view. An
 element `all[k]` is known to be put back only by the reference that changed
 it: `let one = &all[k]`, then `one.text = new` and `one.text = was`
@@ -1554,6 +1561,8 @@ mark from before it ends nothing of what the call puts there. `ends of` ends
 the views where they lie in `of`. If `of` has no source of its own, as a list,
 that is the memory they show, for whoever shows it. Beside a source of its own
 it can be memory of others, so a view that the caller holds beside that stays.
+What a function looks up behind a block and then gives, or puts elsewhere,
+counts for its caller as what lay there at the call.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than four views deep, or reach a limit on
 loops or calls. In what a function is handed, its callers tell places apart up to
