@@ -1139,7 +1139,7 @@ positional fn run_coded(
     laid = (laid + 1)
   }
   laying.close()
-  // Each core has its copy, and where the blocks lie in it is in [offsets].
+  // Each core has its copy, and where the blocks lie in it is in `offsets`.
   Making.forgets_linked(&h)
   if laid == many { Crews.try_run(crew, address(run_some), cores.used()) }
   if shared.is_short != 0 or (laid == many and shared.next < count) {
