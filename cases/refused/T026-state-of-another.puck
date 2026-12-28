@@ -1,0 +1,11 @@
+// Code of a module makes a state of its own alone.
+module Watch
+input pond: Pond
+state { n: u32 = 0 }
+tick {
+  // says T026 placeholder "Only tests can create this state"
+  let other = stack(Pond.State)
+  n = other.fish
+}
+module Pond
+export state { fish: u32 = 0 }

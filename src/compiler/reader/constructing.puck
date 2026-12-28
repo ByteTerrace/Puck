@@ -379,7 +379,8 @@ export positional fn fill(
       )
       return
     }
-    let _ = d.put(Core.Step(op = .copy, type = to.type), stack([to.value, found.value]))
+    // Keeping asks and tells nothing for what says nothing of its fields.
+    Keeping.copied(&c, to.value, found.value, to.type, node)
     return
   }
   let has = c.s.row(if found.is == .made or found.is == .place then found.type else c.s.desk.unknown)
