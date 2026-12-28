@@ -1,8 +1,8 @@
 /// 128-bit universally unique identifiers (UUIDs) as defined by RFC 9562 (2024), also called GUIDs on Windows.
 ///
 ///     let id = Uuids.version_4(random) else { return false }    // 16 random bytes
-///     Uuids.write(id, &text)                                    // f81d4fae-7dec-41d0-8765-00a0c91e6bf6
-///     let same = Uuids.read(text) else { return false }
+///     let shown = Uuids.write(id, &text)                        // f81d4fae-7dec-41d0-8765-00a0c91e6bf6
+///     let same = Uuids.read(shown) else { return false }
 ///
 /// Version 4 uses random bits supplied by the caller. Identical inputs produce identical UUIDs on every machine.
 ///
@@ -12,8 +12,9 @@
 /// - For reproducible simulation, use a world's `random` source or a [SplitMix64.Stream]. Anyone who knows the seed can
 ///   reproduce the sequence.
 ///
-/// A default UUID is [empty], `00000000-0000-4000-8000-000000000000`. It passes [is_version_4] but the generators
-/// reserve it to mean “no identifier”. The all-zero UUID is a different value.
+/// A default UUID is [empty], `00000000-0000-4000-8000-000000000000`. It passes [is_version_4] so callers expecting
+/// version 4 accept it, while the generators reserve it to mean “no identifier”. The all-zero UUID is a different
+/// value.
 ///
 /// UUIDs support `==`, `hash`, maps and sets directly. Callers supply all buffers.
 module Uuids
@@ -52,7 +53,7 @@ const most_tried: u32 = 20
 // Half of the bytes.
 const half: u32 = size_of_bytes / 2
 
-/// Tests for [empty]. To check a batch, use `any(for it in row { it.is_empty() })`.
+/// Tests whether [of] is [empty]. To check a batch, use `any(for it in row { it.is_empty() })`.
 export positional fn is_empty(of: Uuid) -> bool { return of.front | of.back == 0 }
 
 identity(of: Uuid) { is_empty(of) == (of == empty) }
@@ -183,8 +184,8 @@ positional fn put_all(to: &[Uuid], random: [u8]) -> bool {
   return not any(for it in to { it.is_empty() })
 }
 
-/// Fills [to] using [version_4] on consecutive groups of 16 bytes and returns `true`. Extra bytes are ignored. If
-/// [random] is too short or any group would give `none`, returns `false` and sets every entry to [empty].
+/// Fills [to] using [version_4] on consecutive 16-byte groups of [random], returning `false` if [random] is too short
+/// or any group would give `none`. Extra bytes are ignored. On `false`, every entry of [to] is set to [empty].
 export positional fn version_4_all(to: &[Uuid], random: [u8]) -> bool {
   let is_whole = put_all(&to, random)
   if not is_whole { for i in 0..length(to) { to[i] = empty } }
@@ -226,7 +227,7 @@ workload long(seed: u64) {
 /// Returns the four version bits of [of] as a number from 0 to 15 without checking the variant.
 export positional fn version(of: Uuid) -> u32 in 0..16 { return ((of.front ^ front_of_empty) >> version_place) & 0xF }
 
-/// Tests for version 4 and the RFC variant. This includes [empty] and every UUID produced by [version_4].
+/// Tests whether [of] is version 4 with the RFC variant. This includes [empty] and every UUID produced by [version_4].
 export positional fn is_version_4(of: Uuid) -> bool {
   return of.front & version_mask == 0 and of.back & variant_mask == 0
 }

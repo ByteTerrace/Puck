@@ -108,7 +108,7 @@ const part_bits: u32 = 2 * unit_bits
 ///
 /// Unequal lengths, fewer than two or more than 2^20 observations per sample, or equal means give 1. Different constant
 /// samples give 0. The result uses steps of 2^-62. The calculation caps an intermediate series sum at 4, which can
-/// substantially overestimate the p-value for large samples.
+/// substantially overestimate the p-value once each sample has 14 or more observations.
 export fn chance(a: [i64], b: [i64]) -> unit64 in 0..=1 {
   let n = length(a)
   if n < 2 or n != length(b) or n > longest_row { return 1 }
@@ -243,7 +243,7 @@ export struct Totals {
   squares: u128 in 0..=most_squares = 0
 }
 
-/// Adds [x] to [to] and returns `true`. At [most_counted] observations, returns `false` without changing [to].
+/// Adds [x] to [to], returning `false` without changing [to] if it already has [most_counted] observations.
 export fn add(to: &Totals, x: u64 in 0..=most_value) -> bool extra {
   if to.count >= most_counted { return false }
   to.count = to.count + 1

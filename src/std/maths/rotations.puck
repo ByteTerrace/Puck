@@ -31,7 +31,7 @@ example {
 
 /// Returns a right-handed shader rotation of [turns] turns about [axis], or `none` for zero squared axis length.
 export fn from_axis_angle(axis: float32x3, turns: float32) -> float32x4? {
-  // The extra correction used for fixed point is smaller than `float32` rounding error.
+  // Separate overload: an extra normalization step is smaller than `float32` rounding.
   let d = Vectors.unit(v = axis) else { return none }
   let sc = Angles.sincos_half(turns = turns)
   return (d * sc.x, sc.y)

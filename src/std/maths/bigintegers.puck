@@ -585,9 +585,9 @@ const wide_block: u64 = 6
 // What [Window] is for [wide_block] rows.
 positional struct WideWindow { done: u64 w0: u64 w1: u64 w2: u64 w3: u64 w4: u64 w5: u64 }
 
-// Six-row version of [moved]. Interleaving the two carry chains on Zen 2 lets each product half feed its
-// addition immediately. Separate carry and overflow flags keep the chains independent, so two registers
-// suffice for the twelve halves. The Zen 4 cost model favors consecutive chains.
+// Six-row version of [moved]. On Zen 2, the compiler's `TwoCarries` pass interleaves the two carry chains so each
+// product half feeds its addition immediately. Separate carry and overflow flags keep the chains independent, so two
+// registers suffice for the twelve halves. On Zen 4, the cost model favors keeping the chains consecutive.
 positional fn moved_six(w: WideWindow, x: [u64; 6], by: u64, plus: u64) -> WideWindow {
   let p0 = mul_wide(by, x[0])
   let a0 = add_carry(a = w.w0, b = wrap(p0), carry = false)
@@ -1208,10 +1208,10 @@ workload words_64(seed: u64, by: u64 in 1..word_bits, n: u64 in 64..=64) {
 // the upper digits.
 //
 // Since 10^(19 m) < 2^(64 m), the lowest of the `m + 1` fractional words lies below the final decimal place.
-// Discarding low products biases the fraction downward. The initial upward adjustment of a quarter unit in
-// the m-th word contributes at least `2^(-0.9 m) / 4` in units of the last decimal place. The coarse loss
-// estimate `m² / 2^64` in those units does not by itself establish sufficient margin at m = 64. The split
-// steps retain extra low words before truncation and adjust the upper half separately.
+// Discarding low products biases the fraction downward. The initial upward adjustment of `2^(-64 m) / 4` (`2^62` in
+// the lowest fractional word) contributes at least `2^(-0.9 m) / 4` in units of the last decimal place. The coarse
+// loss estimate `m² / 2^64` in those units does not by itself establish sufficient margin at m = 64. The split steps
+// retain extra low words before truncation and adjust the upper half separately.
 
 // [write_groups] handles fractions of 4 to 64 groups of [digits] digits. Both [write_groups] and
 // [read_groups] handle up to eight groups directly. The largest fraction splits into halves of 32 groups.
