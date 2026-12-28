@@ -100,7 +100,7 @@ workload large(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hi
   add(to = &set, key = if hit then pick % held else held)
 }
 
-/// Does [add] and takes the hash of [key] from [hash], for a caller that has it already, as [Growable.add] has. For
+/// Does [add] and takes the hash of [key] from [hash], for a caller that has it already, as `Growable.add` has. For
 /// each `seed`, [hash] must give `hash(key, seed)`, or the key is not found again.
 export fn add_hashed(to: &Set(K), key: K, hash: fn(seed: u64) -> u64) -> bool? where K in any {
   let keys = to.keys.used()

@@ -284,7 +284,7 @@ workload(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hit: boo
 }
 
 /// Does [find_or_put] and takes the hash of [key] from [hash], for a caller that has it already, as
-/// [Growable.find_or_put] has. For each `seed`, [hash] must give `hash(key, seed)`, or the key is not found again.
+/// `Growable.find_or_put` has. For each `seed`, [hash] must give `hash(key, seed)`, or the key is not found again.
 export fn find_or_put_hashed(
   into: &Map(K, V),
   key: K,
