@@ -78,9 +78,9 @@ example {
   Transform(position = (5, 5, 5), rotation = half).direction_to_parent((1, 0, 0)) == (-1, 0, 0)
 }
 
-/// Applies child frame [a] then parent frame [b], expressing [a] in the coordinates of [b]'s parent. Transforming a
-/// point with the result can differ from applying the frames separately because both paths round differently and
-/// intermediate values can saturate.
+/// Returns the frame that applies child frame [a] followed by parent frame [b], expressing [a] in the coordinates of
+/// [b]'s parent. Transforming a point with the result can differ from applying the frames separately because both paths
+/// round differently and intermediate values can saturate.
 export fn compose(a: Transform, b: Transform) -> Transform {
   return Transform(
     position = b.point_to_parent(a.position),
@@ -156,7 +156,7 @@ property(
   // Swapping endpoints and replacing t by 1 − t gives the same frame within tolerance.
   let there = a.mix(b = b, t = t)
   Vectors.distance(a = there.point_to_parent(v), b = b.mix(b = a, t = 1 - t).point_to_parent(v)) < 0.001
-  // The rotation to the midpoint spans at most a quarter turn. Applying it twice gives the full rotation.
+  // The rotation from a to the midpoint spans at most a quarter turn. Applying it twice rotates from a to b.
   let half = Rotations.compose(a = Rotations.inverse(q = one), b = a.mix(b = b, t = 0.5).rotation)
   let turned = Rotations.rotate_vector(q = half, v = Rotations.rotate_vector(q = half, v = from - at))
   Vectors.distance(a = turned, b = end - to) < 0.001

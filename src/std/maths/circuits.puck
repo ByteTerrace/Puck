@@ -1,7 +1,8 @@
 /// Builds Boolean circuits for arithmetic on unknown bits. A bit identifies a gate or its negation. Identical gates
 /// share an identifier, so permuting bits and undoing the permutation can recover the same identifiers without a proof.
-/// Use [Solver] for questions that remain after simplification. A test such as [same] returns a bit identifier. Only
-/// [no] and [yes] are constants. Use [follow] and [is_set] to evaluate a symbolic result for specific inputs.
+/// Use [Solver] for questions that remain after simplification. A comparison such as [same] returns a bit identifier.
+/// Only [no] and [yes] give an immediate answer. For any other identifier, use [follow] and [is_set] to evaluate the
+/// bit for specific inputs.
 ///
 /// Open [Circuit.room] and call [begin] on a fresh circuit. Use bits and words only with the circuit that created them.
 /// Discard results if [Circuit.is_full] or the supply's `short` flag is set. Use equal widths for binary arithmetic and
@@ -35,7 +36,7 @@ export struct Gate { is: Is = .constant a: u32 = 0 b: u32 = 0 place: u32 = 0 }
 
 /// A collection of gates and symbolic words. Each word is a span of [bits], least significant bit first.
 export struct Circuit {
-  /// Storage supply for the circuit.
+  /// Supplies memory for gates, the lookup table and word bits. Open it before calling [begin].
   room: Supplies.Supply
   /// Gates in creation order, starting with constant zero.
   gates: Lists.List(Gate)
@@ -274,7 +275,7 @@ export positional fn difference(c: &Circuit, a: Spans.Span, b: Spans.Span) -> Sp
   return sum(&c, a, opposite(&c, b), yes)
 }
 
-/// Tests whether [a] is less than [b] as unsigned integers, or as two's complement integers if [signed].
+/// Returns the circuit bit for `a < b`, treating [a] and [b] as unsigned unless [signed] selects two's complement.
 export positional fn less(c: &Circuit, a: Spans.Span, b: Spans.Span, signed: bool) -> u32 {
   // A known mismatch makes all lower bits irrelevant, even when higher bits are still symbolic.
   var from: u32 = 0
@@ -297,7 +298,7 @@ export positional fn less(c: &Circuit, a: Spans.Span, b: Spans.Span, signed: boo
   return is
 }
 
-/// Tests equality after zero-extending the shorter word to the width of the longer.
+/// Returns the circuit bit for equality of [a] and [b] after zero-extending the shorter word.
 export positional fn same(c: &Circuit, a: Spans.Span, b: Spans.Span) -> u32 {
   let count = max(a.count, b.count)
   for k in 0..count { if at(&c, a, k) == at(&c, b, k) ^ 1 { return no } }
@@ -311,7 +312,7 @@ export positional fn same(c: &Circuit, a: Spans.Span, b: Spans.Span) -> u32 {
   return is
 }
 
-/// Tests whether any bit of [a] is set. An empty word gives [no].
+/// Returns the circuit bit indicating whether any bit of [a] is set. An empty word gives [no].
 export positional fn any_of(c: &Circuit, a: Spans.Span) -> u32 {
   for k in 0..a.count { if at(&c, a, k) == yes { return yes } }
   var is = no

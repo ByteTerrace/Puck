@@ -162,7 +162,8 @@ example {
   mix(a = (-2, 1), b = (2, 5), t = 0.25) == (-1, 2)
 }
 
-// The limit of one million per axis keeps the [rebound] formula within 192 bits. It needs about 181 at this limit.
+// One million per axis is a round limit that keeps [rebound] within 192 bits. The formula needs about 181
+// bits at this limit.
 const fastest = 1000000
 
 /// Returns the velocity of a body after it hits a surface. [v] is its velocity before, [surface] that of the surface,
@@ -179,7 +180,8 @@ export fn rebound(
   bounce: fixed64 in 0..=1,
 ) -> fixed64xN where N in 2..=3 {
   let before = v - surface
-  // Repeat the dot product in the test and the reflection formula. Binding it with `let` rounds it before either use.
+  // Repeat the dot product in the test and the reflection formula. Binding it with `let` would round it before
+  // either use.
   if sum(normal * before) >= 0 { return v }
   let after = before - normal * ((1 + bounce) * sum(normal * before))
   if sum(after * after) <= sum(before * before) { return after + surface }

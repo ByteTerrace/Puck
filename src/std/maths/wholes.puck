@@ -1,6 +1,7 @@
 /// Signed integers with up to [BigIntegers.most_words] 64-bit words of magnitude in a shared [Pool]. Pass the same pool
-/// to every operation on these values. With enough space, results range from −(2^16384 − 1) to 2^16384 − 1. For
-/// example,
+/// to every operation on these values. With enough space, results range from −(2^16384 − 1) to 2^16384 − 1.
+///
+/// Arithmetic returns values you can use directly in a larger formula, just as with small integers.
 ///
 ///     let area = pool.multiply(pool.subtract(right, left), height)
 ///
@@ -65,7 +66,7 @@ positional fn taken(pool: &Pool, room: [u64], negative: bool) -> Whole {
   return made
 }
 
-/// Stores [value] exactly, including the minimum `i64`. Zero needs no storage and other values use one word.
+/// Returns [value] exactly as a [Whole], including the minimum `i64`. Zero needs no storage. Other values use one word.
 export fn number(pool: &Pool, value: i64) -> Whole {
   if value == 0 { return Whole() }
   let room = pool.next(1)
@@ -73,8 +74,8 @@ export fn number(pool: &Pool, value: i64) -> Whole {
   return pool.taken(room, value < 0)
 }
 
-/// Copies a magnitude from [words], least significant word first, and negates it if [is_negative]. High zero words take
-/// no pool space. Even with zero padding, the input may not exceed [BigIntegers.most_words].
+/// Returns a [Whole] with the magnitude copied from [words], least significant word first, negated if [is_negative].
+/// High zero words take no pool space. Even with zero padding, the input may not exceed [BigIntegers.most_words].
 ///
 ///     let wide = pool.of(words = [0, 1], is_negative = false)     // 2^64
 export fn of(pool: &Pool, words: [u64], is_negative: bool) -> Whole {
@@ -142,7 +143,7 @@ export positional fn add(pool: &Pool, a: Whole, b: Whole) -> Whole {
   return pool.taken(room, b.size < 0)
 }
 
-/// Returns `a - b` using [add] with the sign of [b] reversed.
+/// Returns `a - b`.
 export positional fn subtract(pool: &Pool, a: Whole, b: Whole) -> Whole { return pool.add(a, b.negated()) }
 
 /// Returns `a * b`. For nonzero operands, allow the sum of their word counts in free space, capped at
@@ -201,9 +202,10 @@ export fn common_divisor(pool: &Pool, a: Whole, b: Whole) -> Whole {
   let mark = pool.used
   var x = a
   var y = b
-  // Euclid's algorithm needs at most two steps per bit of the initial divisor. If the remainder exceeds half the
-  // divisor, the next remainder is their difference, less than half. This gives the loop bound. Compact the two live
-  // values after each step so only those values, a quotient and a remainder need space.
+  // Euclid's algorithm needs at most two steps per bit of the initial divisor. A remainder at most half the
+  // divisor halves the bound in one step. Otherwise the next remainder is their difference, less than half
+  // the divisor. Compact the two live values after each step so only those values, a quotient and a remainder
+  // need space.
   while y.size != 0 and not pool.full bound 2 * word_bits * BigIntegers.most_words {
     let rest = pool.remainder(x, y)
     x = pool.keep(mark = mark, a = y)

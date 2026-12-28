@@ -1,5 +1,5 @@
 /// Unit directions and rotations in the plane, as (cosine, sine) of an angle from positive x toward positive y. The
-/// identity is `(1, 0)`. Fixed-point results are reproducible across machines. Shader rounding can vary.
+/// identity is `(1, 0)`. Fixed-point results agree bit for bit across machines. Shader rounding can vary.
 module Headings
 import Angles
 import Vectors
@@ -25,9 +25,9 @@ property(turns: unit64) {
   all(abs(compose(a = h, b = inverse(h = h)) - (1, 0)) <= tolerance)
 }
 
-/// Returns the heading whose angle is the sum of the angles of [a] and [b]. Complex multiplication combines the two
-/// unit headings in either order. Repeated composition can accumulate rounding error because the result is not
-/// renormalized.
+/// Returns the heading whose angle is the sum of the angles of [a] and [b]. The order of the unit headings does not
+/// matter because complex multiplication is commutative. Repeated composition can accumulate rounding error because the
+/// result is not renormalized.
 export fn compose(a: Tx2, b: Tx2) -> Tx2 where T in unit64, float32 {
   return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x)
 }

@@ -61,8 +61,8 @@ export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
 identity(x: u32) { gather2(x = spread2(x = x)) => x via spaced(x, 2) }
 identity(x: u64) { spread2(x = gather2(x = x)) => x & evens }
 
-// For `deposit` and `extract`, mask position i corresponds to packed position n when bit i is set. Count the set bits
-// below i to find n.
+// For a set bit at position i in the mask, let n be the number of set bits below i. Then `deposit` moves
+// bit n to position i, and `extract` moves bit i to position n.
 property(x: u64, mask: u64) {
   let spread = deposit(x, mask)
   let packed = extract(x, mask)
@@ -93,13 +93,13 @@ export fn has_lower_top_bit(a: u64, b: u64) -> bool {
 
 identity(a: u64, b: u64) { has_lower_top_bit(a = a, b = b) == (lzcnt(b) < lzcnt(a)) }
 
-// Multiplication without carries by an all-ones word XORs all left shifts of the marks. Each mark therefore
-// toggles every output bit at or above its position.
-/// Returns a mask of the spans between successive pairs of set bits in [marks], starting at bit 0. Each span includes
-/// its lower bit and excludes its upper bit. A last bit without a partner fills through bit 63. For example, `0x12`
+/// Returns a mask that switches on at the first set bit of [marks], off at the second, and so on from bit 0 up. Each
+/// span includes its lower bit and excludes its upper bit. An unpaired bit fills through bit 63. For example, `0x12`
 /// marks bits 1 and 4, so the result is `0x0E` (bits 1 through 3).
 export fn prefix_xor(marks: u64) -> u64 { return wrap(clmul(marks, ones)) }
 
+// Multiplication without carries by an all-ones word XORs all left shifts of the marks. Each mark toggles
+// every output bit at or above its position, so adjacent bits differ at the marks.
 property(marks: u64) {
   let spans = prefix_xor(marks = marks)
   spans ^ (spans << 1) == marks

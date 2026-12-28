@@ -375,7 +375,8 @@ positional fn back(s: &Search, level: u32) {
   s.looked = s.trail.count
 }
 
-// Record the reason clause and trail position for an implication, including unconditional ones.
+// Records the reason clause and trail position for an implication, including unconditional ones.
+// The conflicting clause has position [nowhere].
 positional fn note(c: &Clauses, s: &Search, place: u32, k: u32) { c.room.push(&s.used, (u64(place) << bits(u32)) | k) }
 
 // Resolve backward from [wrong] until one literal remains at the current level. Backtracking then makes
@@ -450,8 +451,8 @@ positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)
   assign(&c, &s, bit ^ 1, k + 1, &proof)
 }
 
-// Drop a learned literal when its variable's assignment follows from the other marked variables and level-zero
-// assignments. Every other variable in its reason clause must be marked or assigned at level zero.
+// A learned literal is redundant if it has a reason clause and every other variable in that clause
+// is marked or assigned at level zero.
 positional fn shorten(c: &Clauses, s: &Search, touched: &Lists.List(u32)) {
   var count: u32 = 1
   let bits = s.learned.used()
@@ -515,7 +516,6 @@ positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
 }
 
 // Compare random clauses with all 256 assignments. Check the proof and reject a truncated proof.
-// Each example below removes input clauses and checks that its proof no longer holds.
 property(seed: u64, count: u32 in 0..=60) {
   let a = stack(Asked)
   open(&a, &stack([u8; 400000]))

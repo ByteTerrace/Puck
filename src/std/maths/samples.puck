@@ -178,14 +178,15 @@ example {
   chance(a = stack([7i64, 8]), b = stack([9i64, 9, 9])) == 1
 }
 
-// The means differ by 1 and both samples have deviations of ±4, so the between-sample fraction is 1/(4 × 16 + 1) =
-// 1/65. The reference probabilities were computed with 60 digits of precision.
+// The tolerance for these longer samples is 2^20 raw steps, or 2^-42 in probability.
 positional fn is_about(found: unit64, wanted: i64) -> bool {
   let far = i128(raw(found)) - wanted
   return far > -(1 << 20) and far < 1 << 20
 }
 
 example {
+  // The means differ by 1 and both samples have deviations of ±4, so the between-sample fraction is
+  // 1/(4 × 16 + 1) = 1/65. The reference probabilities were computed with 60 digits of precision.
   let a = stack([i64; 1024])
   let b = stack([i64; 1024])
   for k in 0..1024u32 {
@@ -218,9 +219,11 @@ property(seed: u64, n: u32 in 2..=8, by: i64 in 1..=1000, from: i64 in -1000000.
 
 /// Returns the size of the significant prefix of [chances] using the Benjamini–Hochberg procedure. The caller must
 /// supply p-values in ascending order. For n tests, take the largest one-based rank k with `p <= share * k / n`. Return
-/// zero if none qualifies. The scan runs backward and takes at most n comparisons. Negative inputs count as zero. Under
-/// independence or suitable positive dependence, [share] controls the expected fraction of false discoveries among
-/// rejected hypotheses (Benjamini and Hochberg, Controlling the False Discovery Rate, 1995).
+/// zero if none qualifies. The scan runs backward and takes at most n comparisons. Negative inputs count as zero.
+///
+/// For independent tests, [share] bounds the expected fraction of false discoveries among rejected hypotheses
+/// (Benjamini and Hochberg, Controlling the False Discovery Rate, 1995). The bound also holds under positive regression
+/// dependence on the subset of true null hypotheses (Benjamini and Yekutieli, 2001).
 export fn certain(chances: [unit64], share: unit64 in 0..=1) -> u64 in 0..=length(chances) {
   let n = length(chances)
   for back in 0..n {

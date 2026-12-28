@@ -123,7 +123,8 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x != y => true when high(x) < low(y)
   x == 0 => false when nonzero(x)
   x != 0 => true when nonzero(x)
-  // Move constant offsets across comparisons. Here `x < b` with constant b is already `x <= b - 1`.
+  // Compare the operands directly when their difference is compared with zero. Move constant offsets to
+  // the other side of a comparison. Here `x < b` with constant b is already `x <= b - 1`.
   x - y == 0 => x == y when once
   x - y != 0 => x != y when once
   x + a == b => x == b - a when once

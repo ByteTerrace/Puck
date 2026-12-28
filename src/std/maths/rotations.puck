@@ -54,9 +54,9 @@ fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
   ))
 }
 
-/// Applies unit rotation [a] then [b] using the Hamilton product `b * a` and one step of normalization. Each product
-/// component rounds once to a multiple of 2^-62 and wraps modulo 4. If any wrapped component falls outside
-/// `-1.125..=1.125`, the result is the identity `(0, 0, 0, 1)`. Input lengths are unchecked.
+/// Returns the quaternion that applies unit rotation [a] followed by [b]. It uses the Hamilton product `b * a` and one
+/// step of normalization. Each product component rounds once to a multiple of 2^-62 and wraps modulo 4. If any wrapped
+/// component falls outside `-1.125..=1.125`, the result is the identity `(0, 0, 0, 1)`. Input lengths are unchecked.
 export fn compose(a: unit64x4, b: unit64x4) -> unit64x4 {
   // One Newton step for the reciprocal length reduces a small length error to roughly its square.
   let q: unit64x4 in -widest..=widest = hamilton(a = a, b = b) else { return (0, 0, 0, 1) }

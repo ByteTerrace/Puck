@@ -5,7 +5,8 @@ import Integers
 // ---- small trial divisors
 
 // The odd primes below 61. Using Granlund-Montgomery multiplicative inverses (1994), d divides n iff
-// `wrap(n * inv(d)) <= floor((2^64 - 1) / d)`, avoiding division. The table size is a tuning choice.
+// `wrap(n * inv(d)) <= floor((2^64 - 1) / d)`, avoiding division. A larger table raises the cutoff
+// [first_left] at the cost of more trial divisors.
 const many: u32 = 16
 const small: [u64; many] = [for i in 0..many { odd_prime(index = i) }]
 const inverses: [u64; many] = [for i in 0..many { Integers.inverse_mod_power_of_two(n = small[i]) }]
@@ -182,7 +183,7 @@ example {
 
 workload(n: u64 in 2..=0xFFFFFFFF) { previous_prime(n = n) }
 
-// The chosen size of the [nth] range and the prime at its last index.
+// [ranks] limits the indices accepted by [nth]. The prime at the last index bounds its search.
 const ranks: u32 = 1024
 const last_prime: u32 = 8161
 
@@ -210,8 +211,9 @@ example {
 // The bits of a root in steps of 2^-64. It is below 128, so 7 bits before the point suffice.
 const root_bits = bits(u64) + 7
 
-/// Returns the first 64 fractional bits of the square root of [nth] at [rank], or the cube root if [cube] is true. The
-/// result discards the integer part and rounds down in steps of 2^-64. SHA-2 uses these bits for constants.
+/// Returns the first 64 fractional bits of the square root of the prime at zero-based [rank], or of its cube root if
+/// [cube] is true. Ranks follow [nth]. The result discards the integer part and rounds down in steps of 2^-64. SHA-2
+/// uses these bits for constants.
 export fn root_fraction(rank: u32 in 0..ranks, cube: bool) -> u64 {
   let prime = nth(index = rank)
   // The root is found from its highest bit down. No root of a prime is a whole number of steps.

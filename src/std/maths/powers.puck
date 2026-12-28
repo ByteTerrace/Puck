@@ -24,7 +24,7 @@ export const one_log: i64 = 1 << log_bits
 // The factors that [exp2] multiplies are below 1, so they can use all 64 bits for the fraction: 1.0 would be 2^64.
 const factor_bits = bits(u64)
 
-// Chosen upper limit on the exponent accepted by [pow].
+// At the exponent limit for [pow], the exact value of 0.5^64 is 2^-64, a quarter of a `unit64` step.
 const most_power = 64
 // The logarithm of 2^-64, a quarter of a step of a `unit64`. [exp2] rounds it and everything below it to 0.
 const lowest: i64 = -(unit_bits + 2) * one_log
@@ -137,11 +137,11 @@ example {
   abs(raw(exp2(y = log2(x = x))) - raw(x)) <= (raw(x) >> (log_bits - 1)) + 1
 }
 
-/// Returns [x] in `0..=1` raised to [p] in `0..=64`. The exponent has steps of 2^-16. The error allowance is `(p + 2) *
-/// 2^-56` relative plus one `unit64` step (2^-62) absolute. An exponent of zero gives 1, including `0^0`. An exponent
-/// of one returns [x]. Zero raised to any positive power gives zero. For other positive inputs, the product of [p] and
-/// `log2(x = x)` rounds to the nearest logarithm step, ties to even, before exponentiation. For example, raising 0.5 to
-/// 63 gives exactly half a `unit64` step mathematically and returns zero.
+/// Returns [x] in `0..=1` raised to [p] in `0..=64`. The exponent has steps of 2^-16. The absolute error is at most
+/// `(p + 2) * 2^-56` times the exact result plus one `unit64` step (2^-62). An exponent of zero gives 1, including
+/// `0^0`. An exponent of one returns [x]. Zero raised to any positive power gives zero. For other positive inputs, the
+/// product of [p] and `log2(x = x)` rounds to the nearest logarithm step, ties to even, before exponentiation. For
+/// example, raising 0.5 to 63 gives exactly half a `unit64` step mathematically and returns zero.
 export fn pow(x: unit64 in 0..=1, p: fixed64 in 0..=most_power) -> unit64 in 0..=1 {
   if p == 0 { return 1 }
   let share: unit64 in least..=1 = x else { return 0 }
@@ -160,7 +160,8 @@ property(
   p: fixed64 in 0..=most_power / 2,
   q: fixed64 in 0..=most_power / 2,
 ) {
-  // For n = 2^b, raise both ends of the [slack] interval around x^(a/n) to the nth power. They must bracket x^a.
+  // For n = 2^b, center the [slack] interval on the computed result of [pow] for exponent a/n. Clamp the
+  // lower end to zero. Raising both ends to the nth power must bracket x^a.
   let n = 1u32 << b
   let ratio = from_raw(i64((a * one_raw) >> b))
   let r = u64(raw(pow(x = x, p = ratio)))

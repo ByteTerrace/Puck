@@ -6,9 +6,10 @@
 ///
 /// The fit minimizes errors relative to each total, giving a 10-cycle call as much initial weight as a 1,000-cycle call
 /// with the same percentage error. Reweighting limits the influence of large errors using Huber's method (Robust
-/// Estimation of a Location Parameter, 1964). A negative cost can mean that the baseline already charges too much for
-/// that part. Above the Huber cutoff, the weight is the cutoff divided by the absolute relative error, rounded down in
-/// steps of 2^-32.
+/// Estimation of a Location Parameter, 1964). Above the Huber cutoff, the weight is the cutoff divided by the absolute
+/// relative error, rounded down in steps of 2^-32.
+///
+/// A negative cost can mean that the baseline already charges too much for that part.
 ///
 /// If two nonzero columns are proportional, the totals cannot distinguish their costs. For example, if the second
 /// quantity is always twice the first, the rows determine only the first cost plus twice the second. The initial
@@ -35,7 +36,7 @@ export struct Fit {
   /// suggests a column is nearly determined by earlier columns. Check for absent parts separately because a column of
   /// zeros need not lower this score.
   apart: unit64 in 0..=1
-  /// Upper median absolute relative error, capped at 1. A value of 0.05 means about 5%.
+  /// Upper median absolute relative error, capped at 1.
   middle: unit64 in 0..=1
   /// Number of rows with positive totals used in the fit, or zero if the fit could not start.
   rows: u32
@@ -241,8 +242,9 @@ positional fn root_of(x: u256) -> i256 {
   return i256(isqrt(u128(min(x >> ((2 * down) & (bits(u256) - 1)), greatest(u128))))) << (down & (bits(u256) - 1))
 }
 
-// Solve for [right] by Gaussian elimination in column order and back substitution. The smallest pivot
-// (capped at one) measures how much independent information remains in a column after accounting for earlier columns.
+// Solves the system with right-hand side [right] by Gaussian elimination in column order and back substitution.
+// Writes the solution to [to] and returns the smallest pivot, capped at one. It measures how much independent
+// information remains in a column after accounting for earlier columns. Returns zero if [to] is too short.
 positional fn solve(s: &Sums, n: u32 in 0..=most_parts, right: [i256], to: &[i256]) -> i256 {
   let m = stack([i256; most_parts * most_parts])
   for k in 0..length(m) { m[k] = s.all[k] }

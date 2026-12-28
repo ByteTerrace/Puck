@@ -4,7 +4,7 @@
 ///     let shown = Uuids.write(id, &text)                        // f81d4fae-7dec-41d0-8765-00a0c91e6bf6
 ///     let same = Uuids.read(shown) else { return false }
 ///
-/// Version 4 uses random bits supplied by the caller.
+/// For version 4 UUIDs, choose a source of random bits to suit the application.
 ///
 /// - For unpredictable identifiers or independent generation across machines, use system randomness such as
 ///   `Surroundings.random`. Request the whole batch in one call and discard it on failure. `Jobs.new_uuid` uses system
@@ -172,8 +172,8 @@ positional fn draw(to: &[u8], seed: u64) {
   for i in 0..length(to) / half { store(u64, to[half * i..], SplitMix64.at(seed = seed, index = i)) }
 }
 
-// Build version 4 UUIDs from successive 16-byte blocks. Report short input or a reserved UUID to [version_4_all], which
-// clears the output on failure.
+// Builds version 4 UUIDs from successive 16-byte blocks. Returns `false` on short input or a reserved UUID,
+// leaving [version_4_all] to clear [to].
 positional fn put_all(to: &[Uuid], random: [u8]) -> bool {
   let all = random[0..size_of_bytes * length(to)] else { return false }
   // Keep the mask loop easy to vectorize by checking for empty UUIDs in a separate pass.
@@ -360,7 +360,8 @@ positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
   let letters = seven | small
   let is_digit = wrap(seven + ones * (top - '0')) & ~wrap(seven + ones * ((top - 1) - '9'))
   let is_letter = wrap(letters + ones * (top - 'a')) & ~wrap(letters + ones * ((top - 1) - 'f'))
-  // Digit and hyphen errors can set the same bit. OR preserves both checks as we combine the lanes into one scalar.
+  // Digit and hyphen errors can set the same bit. OR preserves both checks. Combine the lanes in the vector
+  // register before extracting a single scalar.
   let bad = ((((is_digit | is_letter) & ~all) & tops) ^ tops) | wrong
   let two_bad = bad | (bad.z, bad.w, bad.x, bad.y)
   let any_bad = two_bad | (two_bad.y, two_bad.x, two_bad.w, two_bad.z)
