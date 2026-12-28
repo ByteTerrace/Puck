@@ -8,6 +8,7 @@
 /// brings its greatest number to ten digits, and a cost is said for so many of its cause that it has some digits
 /// itself.
 module Fitting
+import CommandLines
 import Arenas
 import Checkouts
 import Columns
@@ -20,7 +21,6 @@ import Names
 import Shell
 import Supplies
 import Texts
-import Usage
 import Views
 
 // The columns of a question: what is to be explained, and behind it the causes.
@@ -59,35 +59,16 @@ struct Work {
 }
 
 /// Does `measure --fit` with the words behind `measure`. Returns the exit code.
-export positional fn fit(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn fit(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let w = stack(Work)
   let files = stack(Lists.List([u8]))
+  for k in 0..typed.operands { m.room.push(&files, m.room.copy(CommandLines.operand(&typed, k) else "")) }
+  // The declaration asks `--of` and `--by` of every `--fit`.
+  let whole = CommandLines.value(&typed, CommandLine.opt_of) else ""
+  if let name = CommandLines.value(&typed, CommandLine.opt_name) { w.name = name }
   let causes = stack(Lists.List([u8]))
-  var whole: [u8] = ""
-  var at: u64 = 0
-  while at < length(words) bound 4096 {
-    let one = words[at].text
-    at += 1
-    if one == CommandLine.opt_fit.name { continue }
-    if one == CommandLine.opt_of.name or one == CommandLine.opt_by.name or one == CommandLine.opt_name.name {
-      let next = (words[at] else Shell.Path()).text
-      at += 1
-      if next == "" { return Usage.unknown(command = "measure", option = one) }
-      if one == CommandLine.opt_of.name {
-        whole = next
-      } else if one == CommandLine.opt_name.name {
-        w.name = next
-      } else {
-        let r = stack(Texts.Cursor(rest = next))
-        while r.rest != "" bound Views.most { m.room.push(&causes, r.read_part(',')) }
-      }
-    } else if (one[0..2] else "") == "--" {
-      return Usage.unknown(command = "measure", option = one)
-    } else {
-      m.room.push(&files, one)
-    }
-  }
-  if files.count == 0 or whole == "" or causes.count == 0 { return Usage.tell("measure") }
+  let r = stack(Texts.Cursor(rest = CommandLines.value(&typed, CommandLine.opt_by) else ""))
+  while r.rest != "" bound Views.most { m.room.push(&causes, r.read_part(',')) }
   let wrong = w.ask(&m.room, whole, causes.used())
   if wrong != "" { return Checkouts.refuse(first = wrong, second = "", third = "") }
   for path in files.used() {
