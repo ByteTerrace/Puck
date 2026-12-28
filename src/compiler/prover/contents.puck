@@ -21,15 +21,14 @@
 module Contents
 import BitWords
 import Core
+import Growable
+import Indexes
 import Lists
 import Relations
 import Supplies
 import Types
-import Views
 
 const nowhere: u32 = Core.nowhere
-
-const head_count: u64 = 256
 
 /// What a spot is.
 export enum Sort {
@@ -78,8 +77,7 @@ export struct Contents {
   types: &[Types.Table]
   is_raw: bool              /// Whether other threads can write, so that only room of its own is known.
   spots: Lists.List(Spot)
-  next: Lists.List(u32)     // The spot before it with the same hash.
-  heads: &[u32]
+  index: Indexes.Index      // The spots by what they are.
   of_value: Lists.List(u32)  /// The spot that each value is, as a place, or [Core.nowhere] where none was found.
   log: Lists.List(Was)
   lent: Lists.List(bool)    /// Of each spot whether somebody else was given its address.
@@ -105,8 +103,6 @@ export positional fn begin(c: &Contents, types: &[Types.Table], room: Supplies.S
   c.types = types
   c.room = room
   c.is_raw = is_raw
-  c.heads = c.room.zeros(head_count)
-  Views.fill(to = c.heads, value = nowhere)
   for _ in 0..u32(min(count, greatest(u32))) { c.room.push(&c.of_value, nowhere) }
 }
 
@@ -129,7 +125,7 @@ export positional fn mark(c: &Contents) -> Mark {
 
 // What all rows say. [go_back] finds each as it was at the mark. These rows are none of them, and why that is right:
 //
-// - [Contents.spots], with the lists by which they are found, are names of places. That one has a name says nothing.
+// - [Contents.spots], with the index by which they are found, are names of places. That one has a name says nothing.
 // - [Contents.lent] only grows. Room that one way lent is lent behind it too, and of what is lent less is known.
 // - [Contents.states] only counts, so that no two states have one number.
 positional fn digest(c: &Contents) -> u64 {
@@ -186,19 +182,23 @@ positional fn changes(c: &Contents) {
 
 /// The number of the spot [it].
 export positional fn spot(c: &Contents, it: Spot) -> u32 {
-  let first = (rank(it.is) << 32) | it.of
-  let second = (u64(it.nth) << 32) | it.index
-  let row = hash(it.plus, hash(second, hash(first))) % head_count
-  var at = c.heads[row] else nowhere
-  while at != nowhere bound greatest(u32) {
-    if (c.spots.get(at) else Spot()) == it { return at }
-    at = c.next.get(at) else nowhere
+  let next: u32 in 0..=Indexes.most = c.spots.count else { return nowhere }
+  let spots = c.spots.used()
+  let own = hash(it)
+  let found = Growable.find_or_insert(
+    into = &c.index,
+    hash = (_) { own },
+    number = next,
+    same = (n) { (spots[n] else Spot()) == it },
+    from = &c.room.from,
+  ) else {
+    c.room.mark_short()
+    return nowhere
   }
+  if found != next { return found }
   let made = c.room.put(&c.spots, it)
-  c.room.push(&c.next, c.heads[row] else nowhere)
   c.room.push(&c.lent, false)
   c.room.push(&c.last, nowhere)
-  if let head = &c.heads[row..][0..1] { head[0] = made }
   return made
 }
 
