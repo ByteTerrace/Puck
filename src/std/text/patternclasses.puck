@@ -828,18 +828,68 @@ export fn next_case(c: u32) -> u32? {
   return none
 }
 
+// A set of so few ranges and letters is closed by looking up each of its letters, which takes some twelve steps each,
+// and a larger one by going once over the folding, which takes some 3,000.
+const most_few_ranges: u32 = 16
+const most_few_letters: u32 = 128
+
 /// Puts beside each letter of [to] the letters that differ from it in case alone.
 export fn close_cases(to: &PatternLetters.Draft) {
+  if to.count <= most_few_ranges and PatternLetters.size_of(draft = to) <= most_few_letters {
+    // The ranges as they are now, since the set grows below them.
+    let own = stack([PatternLetters.Range; most_few_ranges])
+    let count = to.count
+    for i in 0..count { own[i] = to.ranges[i] else { return } }
+    for i in 0..count {
+      let one = own[i] else { return }
+      for c in one.low..=one.high bound most_few_letters { add_alike(&to, c) }
+    }
+    return
+  }
   for i in 0..most_folds {
     let entry = folds[i]
     if entry == 0 { break }
     let code = u32((entry >> code_bits) & code_mask)
-    if not PatternLetters.contains(draft = to, c = code) { continue }
-    var other = u32(entry & code_mask)
-    while other != code bound most_alike {
-      PatternLetters.add(to = &to, low = other, high = other)
-      other = next_case(c = other) else code
+    if PatternLetters.contains(draft = to, c = code) { add_alike(&to, code) }
+  }
+}
+
+// Puts beside the code point [c] in [to] the letters that differ from it in case alone.
+positional fn add_alike(to: &PatternLetters.Draft, c: u32) {
+  var other = next_case(c = c) else c
+  var turns: u32 = 0
+  while other != c and turns < most_alike bound most_alike {
+    PatternLetters.add(to = &to, low = other, high = other)
+    other = next_case(c = other) else c
+    turns = sat(turns + 1)
+  }
+}
+
+// A few letters, and a set that holds them among more than are looked up one by one, give the same other cases.
+example {
+  let few = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 64])))
+  PatternLetters.add(to = &few, low = 'k', high = 'k')
+  close_cases(to = &few)
+  PatternLetters.size_of(draft = few) == 3
+  PatternLetters.contains(draft = few, c = 'K') and PatternLetters.contains(draft = few, c = 0x212A)
+  let many = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  PatternLetters.add(to = &many, low = 0x41, high = 0x240)
+  close_cases(to = &many)
+  let parts = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  for at: u32 in 0..8 {
+    let part = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 128])))
+    PatternLetters.add(to = &part, low = 0x41 + at * 64, high = 0x80 + at * 64)
+    close_cases(to = &part)
+    for i in 0..part.count {
+      let one = part.ranges[i] else { return false }
+      PatternLetters.add(to = &parts, low = one.low, high = one.high)
     }
+  }
+  parts.count == many.count and not many.is_full
+  PatternLetters.size_of(draft = parts) == PatternLetters.size_of(draft = many)
+  for i in 0..many.count {
+    let one = many.ranges[i] else { return false }
+    PatternLetters.contains(draft = parts, c = one.low) and PatternLetters.contains(draft = parts, c = one.high)
   }
 }
 
