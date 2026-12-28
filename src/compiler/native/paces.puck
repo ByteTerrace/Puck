@@ -1,0 +1,165 @@
+/// Has an address go on by itself from turn to turn where each turn of a loop asks for the next of some elements whose
+/// size no address can multiply by (strength reduction, Allen, Cocke and Kennedy, Reduction of Operator Strength,
+/// 1981):
+///
+///     loop t { p = index base, t, 12 .. next t + 1 }
+///     q0 = index base, start, 12; loop t, q { p = q .. next t + 1, offset q, 12 }
+///
+/// It takes only an element that every turn reads, and only where nothing else in the loop needs its base. So the new
+/// address has the register of that one, and each turn adds once where it multiplied and added. A loop that needs more
+/// registers than there are stays as it is: there the base lies in the frame, where reading it once a turn costs less
+/// than what would have to go there for an address that is written in each turn.
+///
+/// Costs one walk over the steps of a function, and one more over each loop that has such an element.
+module Paces
+import Edited
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+// The factors that an address has of its own go up to this, and are powers of two.
+const most_scale = 8
+// The most that an address goes on by in one turn.
+const most_pace: i64 = 1 << 20
+
+// The most values that a loop may hold over all of a turn: of the 14 general registers of x86-64 beside those of the
+// frame, four are left for what a turn works out.
+const most_held: u32 = 10
+
+/// Whether [body] has a loop with an element of such a size, so that [run] may find something to do.
+export positional fn may_run(body: &Pir.Body) -> bool {
+  return any(for step in body.steps { step.op == .loop }) and any(for step in body.steps { is_far(step) })
+}
+
+// Whether [step] is the address of an element whose size takes more than the factor of an address.
+positional fn is_far(step: Pir.Step) -> bool {
+  let each = step.number
+  return step.op == .index and each > 0 and each <= most_pace and (each > most_scale or each & (each - 1) != 0)
+}
+
+/// Does it for all loops of [c]. Returns whether it changed one.
+export positional fn run(c: &Edited.Code) -> bool {
+  var has_changed = false
+  let loops = stack(Lists.List(u32))
+  for at in c.order(0) { if c.step(at).op == .loop { c.room.push(&loops, at) } }
+  for at in loops.used() {
+    let last = c.ends(c.step(at).region).last
+    if c.step(last).op != .next { continue }
+    let slots = stack(Lists.List(Edited.Slot))
+    c.slots(at, &slots)
+    // What it carries more is behind these, and none of that counts.
+    let count = slots.count
+    for k in 0..count {
+      let one = slots.get(k) else { break }
+      let by = pace_of(&c, one) else { continue }
+      if steps_on(&c, at, one, by, &slots) { has_changed = true }
+    }
+    if slots.count > count { c.set_slots(at, slots.used()) }
+  }
+  return has_changed
+}
+
+// Whether the registers hold all that the loop [at] carries and all that it reads from in front of it, but for numbers.
+positional fn has_room(c: &Edited.Code, at: u32) -> bool {
+  let body = c.step(at).region
+  var held = c.step(at).operands.count
+  c.begin()
+  for one in c.order(body) {
+    for v in c.reads(one) {
+      if c.is_marked(v) { continue }
+      c.mark(v)
+      let maker = c.maker(v)
+      let is_free = maker != nowhere and (c.step(maker).op == .constant or c.step(maker).op == .stack)
+      if is_free or not is_before(&c, at, v) { continue }
+      held = sat(held + 1)
+      if held > most_held { return false }
+    }
+  }
+  return held <= most_held
+}
+
+// How much the whole number in [one] grows by in each turn, if that never passes the end of its type.
+positional fn pace_of(c: &Edited.Code, one: Edited.Slot) -> i64? {
+  if not c.is_word(one.param) { return none }
+  let maker = c.maker(one.next)
+  if maker == nowhere { return none }
+  let step = c.step(maker)
+  if step.op != .add or step.mode != .proved or c.read_at(maker, 0) != one.param { return none }
+  let by = c.maker(c.read_at(maker, 1))
+  if by == nowhere or c.step(by).op != .constant { return none }
+  let bits = c.numbers.get(c.step(by).extra.at) else { return none }
+  return if bits > 0 and bits <= u128(most_pace) then i64(bits) else none
+}
+
+// The value that [value] is a claim or a wider form of.
+positional fn bare(c: &Edited.Code, value: u32) -> u32 {
+  var now = value
+  for _ in 0..8 {
+    let maker = c.maker(now)
+    if maker == nowhere { break }
+    let op = c.step(maker).op
+    if op != .prove and (op != .convert or not c.is_word(now)) { break }
+    now = c.read_at(maker, 0)
+  }
+  return now
+}
+
+// Whether the value [value] is there in front of the loop [at].
+positional fn is_before(c: &Edited.Code, at: u32, value: u32) -> bool {
+  let maker = c.maker(value)
+  let own = if maker == nowhere then (c.values.get(value) else Pir.Value()).region else c.place(maker).region
+  let inner = c.step(at).region
+  var region = own
+  while region != inner bound nowhere {
+    if region == 0 or region == nowhere { return true }
+    region = c.place((c.regions.get(region) else Pir.Region()).owner).region
+  }
+  return false
+}
+
+// Has the elements that the number in [slot], which grows by [by], names in the loop [at] stand at addresses that the
+// loop carries, which go behind [slots].
+positional fn steps_on(c: &Edited.Code, at: u32, slot: Edited.Slot, by: i64, slots: &Lists.List(Edited.Slot)) -> bool {
+  let body = c.step(at).region
+  let order = c.order(body)
+  let found = stack(Lists.List(u32))
+  for one in order {
+    let step = c.step(one)
+    if is_far(step) and step.shape == 0 and bare(&c, c.read_at(one, 1)) == slot.param { c.room.push(&found, one) }
+  }
+  if found.count == 0 or not has_room(&c, at) { return false }
+  var has_changed = false
+  for one in found.used() {
+    let step = c.step(one)
+    let base = c.read_at(one, 0)
+    let pace = sat(step.number * by)
+    // A turn that does not come here would go on by the pace for nothing.
+    if step.op != .index or c.place(one).region != body or pace > most_pace or not is_before(&c, at, base) { continue }
+    // A buffer of the frame stands at an address that takes no register.
+    let maker = c.maker(base)
+    if maker != nowhere and c.step(maker).op == .stack { continue }
+    let is_alone = all(for other in order {
+      let same = is_far(c.step(other))
+          and c.step(other).number == step.number
+          and c.read_at(other, 0) == base
+          and bare(&c, c.read_at(other, 1)) == slot.param
+      same or not any(for v in c.reads(other) { v == base })
+    })
+    if not is_alone { continue }
+    let type = c.type(c.result(one))
+    let start = c.fresh(type, base, ".at", 0)
+    let param = c.fresh(type, base, ".here", 0)
+    let next = c.fresh(type, base, ".next", 0)
+    let give = c.fresh(type, base, ".past", 0)
+    let _ = c.add(Pir.Step(op = .index, number = step.number), stack([base, slot.start]), stack([start]), at)
+    let _ = c.add(Pir.Step(op = .offset, number = pace), stack([param]), stack([next]), c.ends(body).last)
+    c.room.push(&slots, Edited.Slot(start = start, param = param, next = next, give = give))
+    for other in found.used() {
+      if c.step(other).number != step.number or c.read_at(other, 0) != base { continue }
+      // The same address under its own name, which whatever reads it goes on to read.
+      c.become(other, Pir.Step(op = .offset, number = 0), stack([param]))
+    }
+    has_changed = true
+  }
+  return has_changed
+}

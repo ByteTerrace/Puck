@@ -190,13 +190,10 @@ export positional fn function(
     return tell_fault(&told, name, which, .room, .none, 0)
   }
   w.s.hides = Leaves.has_secrets(&m, names, f, &w.s.body)
-  var differs = false
-  if goal.wider {
-    if not Wider.run(&b.wider, Targets.row(which).features, f, w.s.hides, &w.s.body) {
-      return tell_fault(&told, name, which, .room, .none, 0)
-    }
-    differs = b.wider.differs
+  if not Wider.run(&b.wider, Targets.row(which).features, f, w.s.hides, goal.wider, &w.s.body) {
+    return tell_fault(&told, name, which, .room, .none, 0)
   }
+  let differs = b.wider.differs
   let out = stack(Emitted.Code)
   // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
   Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
