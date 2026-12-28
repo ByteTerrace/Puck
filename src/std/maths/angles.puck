@@ -97,8 +97,8 @@ const sixth: u64 = (1 << sixth_bits) / (2 * 3 * 4 * 5 * 6)
 const seventh: u64 = (1 << seventh_bits) / (2 * 3 * 4 * 5 * 6 * 7)
 
 // For each tabulated slope, start with the angle for the nearest slope among 0, 1/2 and 1. Apply Gregory's series only
-// to the difference in angle. Its tangent t has magnitude at most 1/4, so each successive power gains at least four
-// bits of precision.
+// to the difference in angle. Its tangent t has magnitude at most 1/4, so each term gains at least four bits of
+// precision.
 const slope: [i64; steps + 1] = [for j in 0..=steps {
     let k: i128 = j
     let low = k <= steps / 4

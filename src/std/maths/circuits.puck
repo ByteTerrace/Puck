@@ -118,10 +118,10 @@ export positional fn both(c: &Circuit, x: u32, y: u32) -> u32 {
 
 positional fn rest(of: Gate, one: u32) -> u32 { return if of.a == one then of.b else of.a }
 
-/// The inclusive OR of [x] and [y] is true when at least one input is set.
+/// Returns the inclusive OR of [x] and [y].
 export positional fn either(c: &Circuit, x: u32, y: u32) -> u32 { return both(&c, x ^ 1, y ^ 1) ^ 1 }
 
-/// The exclusive OR of [x] and [y] is true when exactly one input is set.
+/// Returns the exclusive OR of [x] and [y].
 export positional fn differ(c: &Circuit, x: u32, y: u32) -> u32 {
   let turned = (x ^ y) & 1
   let a = (min(x, y) >> 1) << 1
