@@ -26,6 +26,7 @@ import Lists
 import Proven
 import Reruns
 import Subjects
+import Texts
 
 const nowhere: u32 = Core.nowhere
 
@@ -35,10 +36,10 @@ const most_parts: u32 = 8
 // The loops around two draws.
 const most_unknowns: u32 = 2 * most_parts
 
-// How many turns of the loops with the longest steps are tried for one equation. What needs more is told.
+// How many turns of the loops with the longest steps are tried for one equation. What needs more is told. A choice.
 const most_tried: u32 = 1 << 14
 
-// How deep a sum is followed.
+// How deep a sum is followed, and how many of its parts are looked at in all. Both are choices.
 const most_deep: u32 = 48
 const most_parted: u32 = 4096
 // The most bits that a factor which is written as a shift moves up by.
@@ -112,16 +113,23 @@ export positional fn tells(s: &Subjects.Subject, body: &Core.Body, facts: &Prove
     let own = draws.get(k) else { break }
     lay(&s, &body, &facts, own, &line)
     if not line.is_known { continue }
-    if line.repeats or comes_again(&line) != .no {
+    let again: Answer = if line.repeats then .yes else comes_again(&line)
+    if again != .no {
       let told = s.book.mistakes.count
       repeated(&s, own.node, nowhere)
       if line.is_unsure { says_unsure(&s, told) }
+      if again == .open { says_cut_off(&s, told) }
     }
     for before in 0..k {
       let one = draws.get(before) else { break }
       if one.source != own.source or one.node == own.node { continue }
       lay(&s, &body, &facts, one, &other)
-      if other.is_known and meets(&other, &line) != .no { repeated(&s, own.node, one.node) }
+      if not other.is_known { continue }
+      let met = meets(&other, &line)
+      if met == .no { continue }
+      let told = s.book.mistakes.count
+      repeated(&s, own.node, one.node)
+      if met == .open { says_cut_off(&s, told) }
     }
   }
 }
@@ -154,6 +162,19 @@ positional fn says_unsure(s: &Subjects.Subject, from: u32) {
       "Which values the functions that the block is handed to run it with is not known here, so they count as the same",
     )
   }
+}
+
+// Notes at each refusal from the mistake [from] on that no two turns with one index were found, only that the search
+// for them did not get to its end.
+positional fn says_cut_off(s: &Subjects.Subject, from: u32) {
+  let digits = stack([u8; Texts.longest_number])
+  let note = s.kept.joined([
+    "The search for two turns with one index was cut off after ",
+    Texts.decimal(most_tried, digits),
+    " turns were tried, so there may be none"
+  ])
+  let mistakes = s.book.mistakes.used()
+  for nth in u64(from)..length(mistakes) { s.book.adds_note(nth, note) }
 }
 
 // ---- What an index is made of

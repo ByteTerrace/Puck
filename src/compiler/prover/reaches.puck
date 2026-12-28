@@ -14,7 +14,7 @@ import Wholes
 
 const nowhere: u32 = Core.nowhere
 
-// The most parts that a formula is looked at with.
+// The most parts that a formula is looked at with, and how many are looked at in all. Both are choices.
 const most_parts: u32 = 48
 const most_looked: u32 = 4096
 

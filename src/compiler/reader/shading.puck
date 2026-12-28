@@ -16,6 +16,8 @@ import Modules
 import Naming
 import Operators
 import Pir
+import Proven
+import Shortfalls
 import Types
 import Typing
 import Writing
@@ -474,12 +476,18 @@ positional fn uneven(c: &Writing.Writer) {
     if f.marks & .imported != .none or not Core.show(&c.s.m.core, f.code, &body) { continue }
     for step in body.steps {
       if step.op == .call { c.work.push(&way, step.number) }
-      if (step.op != .divide and step.op != .remainder) or step.sort != 1 { continue }
+      if (step.op != .divide and step.op != .remainder) or step.sort & 1 == 0 { continue }
       let what = if step.op == .remainder
           then "integer remainder with possibly negative operands"
           else "signed division with a divisor range containing `-1` and `0`"
+      let told = c.s.book.mistakes.count
       c.s.tell(.E003, step.node, "A shader cannot use {a}", what, "")
       Naming.instead(&c.s, step.node, "\nhelp: Compute the value outside the shader.\nplaceholder: 0")
+      var cuts: Proven.Cuts = .none
+      if step.sort & 2 != 0 { cuts = cuts | .joined }
+      if step.sort & 4 != 0 { cuts = cuts | .spent }
+      if step.sort & 8 != 0 { cuts = cuts | .choices }
+      Shortfalls.says_cut_off(&c.s, told, cuts)
     }
   }
 }

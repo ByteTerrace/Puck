@@ -15,7 +15,7 @@ import Proof
 import Relations
 
 const nowhere: u32 = Core.nowhere
-// How many types of a number can stand in one another, and how many are looked at in all.
+// How many types of a number can stand in one another, and how many are looked at in all. Both are choices.
 const most_deep: u32 = 32
 const most_looked: u32 = 4096
 
