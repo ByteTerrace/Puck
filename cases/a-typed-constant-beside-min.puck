@@ -1,0 +1,55 @@
+/// A constant of another type beside a `min` or a `max` asks nothing of what those took where numbers are exact: in a
+/// place, a comparison, an index, the end of a slice and before an `else`. Only what comes out has to fit, so `a + a`
+/// goes past `u16` here. A `let` without a type is
+/// [another matter](refused/R001-typed-constant-beside-min.puck).
+module ATypedConstantBesideMin
+
+const cap: u16 = 100
+
+fn returned(a: u16, b: u32) -> u64 { return min(cap, max(b, a + a)) }
+
+fn summed(a: u16, b: u32) -> u64 { return cap + max(b, a + a) }
+
+fn doubled(a: u16, b: u32) -> u64 { return 2 * (min(cap, max(b, a + a)) + 1) }
+
+fn low_or(a: u16, b: u32) -> u32 { return min(cap, max(b, a + a)) + b else 47 }
+
+fn summed_or(a: u16, b: u32) -> u32 { return cap + max(b, a + a) else 47 }
+
+fn bound_or(a: u16, b: u32) -> u32 {
+  let v = min(cap, max(b, a + a)) + b else 47
+  return v
+}
+
+fn compared(a: u16, b: u32) -> u32 {
+  if min(cap, max(b, a + a)) == 100 { return 1 }
+  return 0
+}
+
+fn indexed(a: u16, b: u32) -> u8 {
+  let marks = stack([u8; 128])
+  marks[min(cap, max(b, a + a))] = 7
+  return marks[100]
+}
+
+fn sliced(a: u16, b: u32) -> u64 {
+  let marks = stack([u8; 128])
+  return length(marks[0..min(cap, max(b, a + a))])
+}
+
+example {
+  returned(a = 40000, b = 3) == 100
+  returned(a = 2, b = 3) == 4
+  summed(a = 40000, b = 3) == 80100
+  summed(a = 40000, b = 0xFFFFFFFF) == 4294967395
+  doubled(a = 40000, b = 3) == 202
+  low_or(a = 40000, b = 3) == 103
+  low_or(a = 40000, b = 0xFFFFFFFF) == 47
+  summed_or(a = 40000, b = 3) == 80100
+  summed_or(a = 40000, b = 0xFFFFFFFF) == 47
+  bound_or(a = 40000, b = 3) == 103
+  compared(a = 40000, b = 3) == 1
+  indexed(a = 40000, b = 3) == 7
+  indexed(a = 2, b = 3) == 0
+  sliced(a = 40000, b = 3) == 100
+}
