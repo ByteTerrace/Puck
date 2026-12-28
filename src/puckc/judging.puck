@@ -59,7 +59,7 @@ enum Verdict: u8 {
 struct Reading { question: u32 side: u32 run: u32 number: i64 }
 
 struct Question {
-  number: u32 = 0      // Its place in the order in which they came.
+  name: [u8] = ""      // What it is called.
   is_whole: bool = false  // Whether every run has a number for both sides.
   first: i64 = 0       // The means, as `raw` gives them.
   second: i64 = 0
@@ -205,10 +205,11 @@ positional fn judged(w: &Work, room: &Supplies.Supply, runs: u32, share: unit64 
   }
   let all: &[Question] = room.zeros(count)
   for k in 0..length(all) {
+    // [all] has a place for each name, or none at all.
+    all[k].name = w.names.text(wrap(u32(k))) else { break }
     let from = 2 * u64(runs) * k
     let a = numbers[from..from + runs] else { break }
     let b = numbers[from + runs..from + 2 * u64(runs)] else { break }
-    all[k].number = wrap(u32(k))
     all[k].chance = 1
     if any(for x in a { x == nothing }) or any(for x in b { x == nothing }) { continue }
     all[k].is_whole = true
@@ -289,7 +290,7 @@ positional fn say(p: &Excerpts.Page, w: &Work, all: [Question], runs: u32, share
       for head in stack([side_names[0], side_names[1], "", "chance"]) { cell(&p, head, 11) }
       p.write("\n")
     }
-    Columns.put(&p.room, &p.text, w.names.text(one.number), 88)
+    Columns.put(&p.room, &p.text, one.name, 88)
     cell(&p, cycles_text(&p, one.first), 11)
     cell(&p, cycles_text(&p, one.second), 11)
     cell(&p, apart_text(&p, one), 11)
@@ -328,7 +329,7 @@ positional fn say_json(p: &Excerpts.Page, w: &Work, all: [Question]) {
   for one in all {
     if not one.is_whole { continue }
     let made = Told(
-      name = w.names.text(one.number),
+      name = one.name,
       first = from_raw(one.first),
       second = from_raw(one.second),
       chance = one.chance,
@@ -401,10 +402,10 @@ example {
   let all = w.judged(&room, 3, 0.05)
   length(all) == 4 and w.is_rows and w.runs[0] == 3 and w.runs[1] == 3 and not room.short
   // The least chance is first, and what a run lacks is last.
-  w.names.text(all[0].number) == "less" and all[0].verdict == .small
-  w.names.text(all[1].number) == "far" and all[1].verdict == .first and all[1].chance < 0.0001
-  w.names.text(all[2].number) == "near" and all[2].verdict == .open and all[2].chance > 0.2
-  w.names.text(all[3].number) == "gone" and not all[3].is_whole and all[3].verdict == .open
+  all[0].name == "less" and all[0].verdict == .small
+  all[1].name == "far" and all[1].verdict == .first and all[1].chance < 0.0001
+  all[2].name == "near" and all[2].verdict == .open and all[2].chance > 0.2
+  all[3].name == "gone" and not all[3].is_whole and all[3].verdict == .open
   all[1].first == raw(fixed64(100.5)) and all[1].second > raw(fixed64(121)) and all[1].second < raw(fixed64(121.1))
 }
 
@@ -428,7 +429,7 @@ example {
   w.is_rows and w.names.texts.count == 2 and w.readings.count == 8
   let all = w.judged(&room, 2, 0.05)
   length(all) == 2 and all[0].first == raw(fixed64(10.5)) and all[0].chance == 1 and all[1].first == raw(fixed64(16))
-  w.names.text(all[1].number) == "A.b usual, waiting"
+  all[1].name == "A.b usual, waiting"
   let bad = stack(Json.Reader(text = "{\"name\":7}"))
   not w.take(&room, &bad, 0)
 }

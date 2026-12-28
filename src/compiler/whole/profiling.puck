@@ -740,7 +740,7 @@ positional fn called(w: &Work, i: u32) -> Called {
 }
 
 // How often something was met, by its number among the names of [Tally].
-struct Count { number: u32 = 0 count: u64 = 0 }
+struct Count { number: u32 = 0 name: [u8] = "" count: u64 = 0 }
 
 struct Tally { names: Interners.Interner counts: Lists.List(u64) }
 
@@ -756,7 +756,11 @@ positional fn add(t: &Tally, room: &Supplies.Supply, name: [u8], count: u64) {
 // All that was met, the most first.
 positional fn ranked(t: &Tally, room: &Supplies.Supply) -> [Count] {
   let all: &[Count] = room.zeros(t.counts.count)
-  for k in 0..length(all) { all[k] = Count(number = u32(k), count = t.counts.get(k) else 0) }
+  for k in 0..length(all) {
+    // [add] counts only under a number that [Tally.names] gave, so each count has its name.
+    let name = t.names.text(u32(k)) else { break }
+    all[k] = Count(number = u32(k), name = name, count = t.counts.get(k) else 0)
+  }
   room.sort(items = &all, less = (a, b) { if a.count != b.count { a.count > b.count } else { a.number < b.number } })
   return all
 }
@@ -872,15 +876,15 @@ positional fn tell(w: &Work) {
   let ranks = functions.ranked(&m.room)
   for group in groups.ranked(&m.room) {
     if group.count * 200 < total { continue }
-    let front = m.room.joined([groups.names.text(group.number), "\n"])
+    let front = m.room.joined([group.name, "\n"])
     p.write("\nFunctions of: ")
-    p.write(groups.names.text(group.number))
+    p.write(group.name)
     p.write(" (")
     p.write_number(group.count)
     p.write(" samples)\n")
     var told: u32 = 0
     for one in ranks {
-      let name = functions.names.text(one.number)
+      let name = one.name
       if not Texts.starts_with(text = name, front = front) { continue }
       if told >= most_functions or one.count * 500 < group.count { break }
       told += 1
@@ -895,7 +899,7 @@ positional fn tell(w: &Work) {
   for one in lines.ranked(&m.room) {
     if told >= most_lines or one.count * 500 < total { break }
     told += 1
-    let rest = stack(Texts.Cursor(rest = lines.names.text(one.number)))
+    let rest = stack(Texts.Cursor(rest = one.name))
     share(&p, one.count, total, 9)
     p.write("  ")
     p.write(rest.read_part('\n'))
@@ -915,13 +919,13 @@ struct ToldLine { line: [u8] function: [u8] samples: u64 }
 
 positional fn say_json(p: &Excerpts.Page, functions: &Tally, lines: &Tally, room: &Supplies.Supply) {
   for one in functions.ranked(&room) {
-    let rest = stack(Texts.Cursor(rest = functions.names.text(one.number)))
+    let rest = stack(Texts.Cursor(rest = one.name))
     let made = ToldFunction(threads = rest.read_part('\n'), function = rest.rest, samples = one.count)
     p.write(JsonRooms.text_of(value = made, indent = 0, more = &room) else "")
     p.write("\n")
   }
   for one in lines.ranked(&room) {
-    let rest = stack(Texts.Cursor(rest = lines.names.text(one.number)))
+    let rest = stack(Texts.Cursor(rest = one.name))
     let made = ToldLine(
       line = JsonRooms.as_text(rest.read_part('\n'), &room),
       function = rest.rest,

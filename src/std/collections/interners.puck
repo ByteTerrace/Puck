@@ -107,6 +107,6 @@ export positional fn find(n: &Interner, text: [u8]) -> u32? {
   return n.index.find_text(text = text, same = (k) { same_text(texts = texts, at = k, text = text) })
 }
 
-/// Returns the stored byte view for [number], or an empty string for an unknown number. An interned empty string gives
-/// the same result.
-export positional fn text(n: &Interner, number: u32) -> [u8] { return n.texts.get(number) else "" }
+/// Returns the stored byte view for [number], or `none` for a number that the table has not given. An interned empty
+/// string is a text like any other.
+export positional fn text(n: &Interner, number: u32) -> [u8]? { return n.texts.get(number) }

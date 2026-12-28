@@ -130,7 +130,9 @@ export positional fn add(w: &Walk, one: Module) {
 
 positional fn number(w: &Walk, text: [u8]) -> u32 { return w.read.number(text, &w.room) }
 
-positional fn text_of(w: &Walk, name: u32) -> [u8] { return w.read.names.text(name) }
+// The text of the name with the number [name]. Only [Grammar.nowhere] has none, which [number] gives once memory is
+// out. The supply says so then and [finish] returns `false`, so what is written from here on counts for nothing.
+positional fn text_of(w: &Walk, name: u32) -> [u8] { return w.read.names.text(name) else "" }
 
 positional fn module_at(w: &Walk, module: u32) -> Module { return w.modules.get(module) else Module() }
 
