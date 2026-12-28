@@ -2097,13 +2097,15 @@ positional fn say_later(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
   return took
 }
 
-// How many numbers [while_it_runs] says of each place in its [gone].
+// How many numbers [while_it_runs] gives for each place where something was over before a run: the place, what was
+// over there, and whether the function writes over it.
 const gone_words: u32 = 3
 
 // Has the places that the callee of the call [step] at [at] writes behind its last run of a block hold what lies there
-// while one runs: what the desk has from [meanwhile] on, or the callee put there. What lies there behind the call goes to [behind],
-// each place and what [State.holds] has for it, and to [gone] each place with what was over there before a run, which is
-// not there behind the call, and with 1 where the function writes over it between two runs or in one way alone.
+// while one runs: what the desk has from [meanwhile] on, or the callee put there. What lies there behind the call goes
+// to [behind], each place and what [State.holds] has for it, and to [gone] each place with what was over there before
+// a run, which is not there behind the call, and with 1 where the function writes over it between two runs or in one
+// way alone.
 positional fn while_it_runs(
   l: &Lifetimes,
   types: &Types.Table,
@@ -6210,8 +6212,8 @@ positional fn blocks(
     if not is_again or (not is_new and not l.changed) { break }
     if nth == most_walks - 1 { l.gaps = l.gaps | .turns }
   }
-  // The function wrote over what [gone_there] has, ahead of the last run or behind it. What a run puts there that does not
-  // find it there any more lies there behind the call.
+  // The function wrote over what was over in those places, ahead of the last run or behind it. What a run puts there
+  // that does not find it there any more lies there behind the call.
   if is_put_again(&l, &gone_there, &behind_all) {
     // What the blocks gave is what all runs did, and not this one alone.
     let kept = stack(Lists.List(u32))
