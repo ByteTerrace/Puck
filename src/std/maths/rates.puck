@@ -1,32 +1,34 @@
-/// Accumulators that divide a change per second among the ticks of a constant tick rate without drift. Each tick takes
-/// a whole number of raw steps, truncated toward zero, and carries the signed remainder into the next tick. Start each
-/// accumulator at zero.
+/// Accumulators that distribute a change per second over ticks at a constant positive tick rate without drift. Start at
+/// zero and pass each result to the next tick. Each axis adds the previous signed remainder to the raw change per
+/// second, divides by the tick rate toward zero and carries the new remainder forward. At two ticks per second, one raw
+/// step per second gives zero steps on the first tick and one on the second. A step is 2^-16 for `fixed64` or 2^-62
+/// turns for `unit64`. Results agree bit for bit across machines.
 module Rates
 
 /// An accumulator for one number.
 export struct Rate {
-  /// The change of this tick.
+  /// Change to apply this tick.
   step: fixed64 = 0
   /// The remainder for the next tick, smaller in magnitude than the tick rate.
   remainder: i64 in -greatest(u32)..=greatest(u32) = 0
 }
 /// An accumulator for a 2D vector.
 export struct Rate2 {
-  /// The change of this tick.
+  /// Displacement to apply this tick.
   step: fixed64x2 = (0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x2 in -greatest(u32)..=greatest(u32) = (0, 0)
 }
 /// An accumulator for a 3D vector.
 export struct Rate3 {
-  /// The change of this tick.
+  /// Displacement to apply this tick.
   step: fixed64x3 = (0, 0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x3 in -greatest(u32)..=greatest(u32) = (0, 0, 0)
 }
 /// An accumulator for an angle in turns.
 export struct AngularRate {
-  /// The rotation of this tick in turns.
+  /// Rotation to apply this tick, in turns.
   step: unit64 = 0
   /// The remainder for the next tick, smaller in magnitude than the tick rate.
   rest: i64 in -greatest(u32)..=greatest(u32) = 0

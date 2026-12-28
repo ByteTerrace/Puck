@@ -1,11 +1,13 @@
-/// Right-handed unit quaternions (x, y, z, w) with real part w. Use [from_axis_angle], [from_to], [inverse], and
-/// [compose] to keep unit length. For (r, 0, 0) rotated about (2, 3, 5) at 131,072 equally spaced angles, the largest
-/// measured position error was under 13.2 micrometers at each of 600 m, 10 km, and 6,400 km.
+/// Right-handed rotations as unit quaternions `(x, y, z, w)` with real part `w`. A quaternion and its negative
+/// represent the same rotation. Fixed-point results agree across machines. Shader rounding can vary. Use
+/// [from_axis_angle], [from_to], [inverse], and [compose] to keep unit length. For (r, 0, 0) rotated about (2, 3, 5) at
+/// 131,072 equally spaced angles, the largest measured position error was under 13.2 micrometers at each of 600 m, 10
+/// km, and 6,400 km.
 module Rotations
 import Angles
 import Vectors
 
-// How far from 1 the squared length of a rotation may lie.
+// Squared-length tolerance for the composition and direction tests.
 const tolerance: unit64 = 0.000000000000001
 
 // The range of a lane for which [compose] is proved. A product of two rotations leaves -1..=1 only by the rounding of
@@ -29,7 +31,7 @@ example {
 
 /// Returns a right-handed shader rotation of [turns] turns about [axis], or `none` for zero squared axis length.
 export fn from_axis_angle(axis: float32x3, turns: float32) -> float32x4? {
-  // Separate overload: an extra normalization step is smaller than `float32` rounding.
+  // The extra correction used for fixed point is smaller than `float32` rounding error.
   let d = Vectors.unit(v = axis) else { return none }
   let sc = Angles.sincos_half(turns = turns)
   return (d * sc.x, sc.y)
@@ -51,10 +53,11 @@ fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
   ))
 }
 
-/// Composes unit rotations [a] then [b]. Returns identity if any component of the wrapped Hamilton product falls
-/// outside `-1.125..=1.125`. Does not check input lengths.
+/// Applies unit rotation [a] then [b] using the Hamilton product `b * a` and one step of normalization. Each product
+/// component rounds once to a multiple of 2^-62 and wraps modulo 4. If any wrapped component falls outside
+/// `-1.125..=1.125`, the result is the identity `(0, 0, 0, 1)`. Input lengths are unchecked.
 export fn compose(a: unit64x4, b: unit64x4) -> unit64x4 {
-  // One Newton step restores unit length.
+  // One Newton step for the reciprocal length reduces a small length error to roughly its square.
   let q: unit64x4 in -widest..=widest = hamilton(a = a, b = b) else { return (0, 0, 0, 1) }
   return q * (1.5 - sum(q * q) * 0.5)
 }
@@ -89,8 +92,8 @@ export fn compose(a: float32x4, b: float32x4) -> float32x4 {
   return Vectors.unit(v = q) else (0, 0, 0, 1)
 }
 
-/// Rotates [v] by unit quaternion [q], rounding once per output coordinate. Returns [v] unchanged if any component of
-/// [q] is outside `-1..=1`.
+/// Rotates [v] by unit quaternion [q], rounding once per coordinate to the nearest `fixed64` step (ties to even) and
+/// saturating at the type limits. Returns [v] unchanged if any component of [q] is outside `-1..=1`.
 export fn rotate_vector(q: unit64x4, v: fixed64x3) -> fixed64x3 {
   let r: unit64x4 in -1..=1 = q else { return v }
   // v + 2 * cross(u, cross(u, v) + w * v) with u = (x, y, z). Naming the inner vector would round it.
@@ -128,7 +131,7 @@ export fn rotate_vector(q: float32x4, v: float32x3) -> float32x3 {
 // At a half turn any perpendicular axis works. This is the cross product of [u] with x or y, whichever is less aligned
 // with it. That one is at least 45 degrees from [u], so the product is not zero.
 fn opposite(u: unit64x3) -> unit64x4 {
-  // No lane of a direction is above 1, so nothing stops at 2.
+  // Every component of a unit direction has magnitude at most 1, so `abs` cannot saturate.
   let a: unit64x3 = abs(u)
   let axis: unit64x3 = if a.x <= a.y then (0, u.z, -u.y) else (-u.z, 0, u.x)
   return normalized(q = (axis, 0))
@@ -141,14 +144,16 @@ fn opposite(u: float32x3) -> float32x4 {
   return (axis, 0)
 }
 
-/// Returns the shortest rotation from direction [a] to direction [b], or `none` if either vector is zero.
+/// Returns the shortest rotation from direction [a] to direction [b], or `none` if either vector is zero. For opposite
+/// directions, the half-turn axis is the normalized cross product of the unit direction of [a] with the x axis if
+/// `abs(x) <= abs(y)`, or with the y axis otherwise.
 export fn from_to(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   let u = Vectors.unit(v = a) else { return none }
   let v = Vectors.unit(v = b) else { return none }
   let dot = Vectors.dot(a = u, b = v)
   if dot >= 0 { return normalized(q = (Vectors.cross3(a = u, b = v), 1 + dot)) }
-  // Near a half turn `1 + dot` loses its precision. The bisector still yields an axis, and half the projection of the
-  // sum onto it is the cosine of the half angle. The sum of the two is shorter than 1.5, so nothing here stops at 2.
+  // Near a half turn, `1 + dot` loses precision. The sum still gives the angle bisector. Half its projection
+  // onto that bisector is the cosine of the half angle. The sum has length below 1.5, so it cannot saturate.
   let both: unit64x3 = u + v
   let mid = Vectors.unit(v = both) else { return opposite(u = u) }
   let axis = Vectors.unit(v = Vectors.cross3(a = u, b = mid)) else { return opposite(u = u) }
@@ -158,8 +163,8 @@ export fn from_to(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   return normalized(q = (axis * s, c))
 }
 
-// It takes the way of a to that of b by at most half a turn, about an axis at right angles to both, and a to its
-// opposite by just that.
+// The rotation takes a to the direction of b through at most half a turn about an axis perpendicular to both.
+// Opposite directions require exactly half a turn.
 property(a: fixed64x3, b: fixed64x3) {
   let u = Vectors.unit(v = a) else { return Vectors.magnitude(v = a) == 0 }
   let v = Vectors.unit(v = b) else { return Vectors.magnitude(v = b) == 0 }
@@ -174,7 +179,7 @@ property(a: fixed64x3, b: fixed64x3) {
 
 /// Returns the shortest shader rotation from [a] toward [b], or `none` if either squared length is zero.
 export fn from_to(a: float32x3, b: float32x3) -> float32x4? {
-  // A body of its own: the one above takes more than half as much code again in a shader.
+  // Using the fixed-point algorithm in a shader took over 50% more code.
   let u = Vectors.unit(v = a) else { return none }
   let v = Vectors.unit(v = b) else { return none }
   let sum = u + v

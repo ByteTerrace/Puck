@@ -1,6 +1,7 @@
 /// Base-2 logarithms and powers of `unit64` values in `0..=1`, for supports of superellipsoids and other smooth solids.
 /// Logarithms are `i64` values in steps of 2^-56, so inputs in `2^-62..=1` have logarithms in `-62..=0`. All arithmetic
-/// is on integers: [log2] finds its bits by repeated squaring, and [exp2] multiplies stored roots of 0.5.
+/// uses integers, giving bit-for-bit agreement across machines. [log2] uses repeated squaring and [exp2] multiplies
+/// stored roots of 0.5.
 module Powers
 import Bits
 import Integers
@@ -15,10 +16,9 @@ const one_raw: i128 = raw(fixed64(1))
 
 example { unit_bits == 62 and raw(unit64(1)) == one_unit and one_raw == 1 << 16 }
 
-// The bits of a logarithm behind the point, a choice. At most 57 leave room for -64 in an `i64`. One less than that lets
-// two logarithms be added there.
+// At most 57 fractional bits leave room for −64 in an `i64`. Using 56 lets us add two such logarithms.
 const log_bits = 56
-/// 1.0 as a logarithm, in steps of 2^-56.
+/// Scale factor 2^56 for logarithms. For example, the logarithm of 0.5 is `-one_log`.
 export const one_log: i64 = 1 << log_bits
 
 // The factors that [exp2] multiplies are below 1, so they can use all 64 bits for the fraction: 1.0 would be 2^64.
@@ -53,7 +53,8 @@ property(j: u32 in 1..=log_bits) {
 // The factor for each bit of the fraction of a logarithm. Bit i has the value 2^(i - 56).
 const factors: [u64; log_bits] = [for i in 0..log_bits { root_of_half(j = log_bits - i) }]
 
-/// Returns the base-2 logarithm of [x] in steps of 2^-56 (within 1 step; exact for powers of two).
+/// Returns the base-2 logarithm of [x] in `2^-62..=1`, scaled by [one_log]. The error is at most one logarithm step
+/// (2^-56) and zero for powers of two. Except at 1, the calculation uses 57 squarings.
 export fn log2(x: unit64 in least..=1) -> i64 in -unit_bits * one_log..=0 {
   let raw_x = u64(raw(x))
   // Write x as m * 2^-shift with m in 1..2, whose highest set bit is bit 62. Only 1 has the shift 0. Its logarithm is
@@ -91,8 +92,9 @@ example {
   log2(x = 0.75) == -29906603633551736
 }
 
-/// Returns 2 raised to [y] (in steps of 2^-56, `y <= 0`) as a `unit64` within relative error 2^-56 plus half a step.
-/// Exact for whole powers down to 2^-62; returns `0` for `y <= -63 * 2^56`.
+/// Returns 2 raised to `y / one_log` for nonpositive [y]. The absolute error is at most 2^-56 times the exact result
+/// plus half a `unit64` step (2^-63). Whole powers down to 2^-62 are exact. Exponents at or below −63 give zero.
+/// Otherwise the final rounding breaks ties upward. Each set fractional bit costs one multiplication.
 export fn exp2(y: i64 in ..=0) -> unit64 in 0..=1 {
   let depth = u64(-i128(y))
   let halvings = depth >> log_bits
@@ -134,8 +136,9 @@ example {
   abs(raw(exp2(y = log2(x = x))) - raw(x)) <= (raw(x) >> (log_bits - 1)) + 1
 }
 
-/// Returns [x] raised to [p], within relative error `(p + 2) * 2^-56` plus 1 step (2^-62). Returns `1` when `p == 0`,
-/// and [x] when `p == 1`.
+/// Returns [x] in `0..=1` raised to [p] in `0..=64`. The exponent has steps of 2^-16. The error allowance is `(p + 2) *
+/// 2^-56` relative plus one `unit64` step (2^-62) absolute. An exponent of zero gives 1, including `0^0`. An exponent
+/// of one returns [x]. Zero raised to any positive power gives zero.
 export fn pow(x: unit64 in 0..=1, p: fixed64 in 0..=most_power) -> unit64 in 0..=1 {
   if p == 0 { return 1 }
   let share: unit64 in least..=1 = x else { return 0 }

@@ -1,4 +1,6 @@
-/// Rigid 3D coordinate frames, each with its place and rotation in a parent frame.
+/// Rigid 3D coordinate frames with a position and rotation relative to a parent frame. Fixed-point results agree across
+/// machines. Positions use steps of 2^-16 and directions use steps of 2^-62. Rotation and translation can each
+/// saturate. Rounding or saturation can prevent an exact round trip.
 module Transforms
 import Rotations
 import Vectors
@@ -74,8 +76,7 @@ example {
   Transform(position = (5, 5, 5), rotation = half).direction_to_parent((1, 0, 0)) == (-1, 0, 0)
 }
 
-/// Composes child frame [a] inside parent frame [b], returning [a] expressed in [b]'s parent frame (applying [a], then
-/// [b]).
+/// Applies child frame [a] then parent frame [b], expressing [a] in the coordinates of [b]'s parent.
 export fn compose(a: Transform, b: Transform) -> Transform {
   return Transform(
     position = b.point_to_parent(a.position),
@@ -116,9 +117,10 @@ export fn inverse(p: Transform) -> Transform {
   return Transform(position = p.point_to_local((0, 0, 0)), rotation = Rotations.inverse(q = p.rotation))
 }
 
-/// Interpolates from [a] to [b] by the fraction [t]. The origin moves in a straight line, and the frame turns the
-/// shorter way about one axis. Over a quarter turn it stays within one degree of a turn at constant speed. At a half
-/// turn the sign of the quaternion of [b] selects the direction.
+/// Interpolates from [a] to [b] by [t] in `0..=1`, moving the origin along a straight line. The rotation follows the
+/// shorter arc about one axis. At a half turn, the sign of [b]'s quaternion selects the direction. Linear interpolation
+/// followed by normalization varies the angular speed, but for a quarter turn the angle stays within one degree of
+/// constant-speed interpolation. If the blend has zero length, the result is [a].
 export fn mix(a: Transform, b: Transform, t: unit64 in 0..=1) -> Transform {
   let end: unit64x4 = if sum(a.rotation * b.rotation) < 0 then -b.rotation else b.rotation
   // Unit quaternions whose dot product is not negative have a mix of length at least sqrt(1/2), so it is never zero.

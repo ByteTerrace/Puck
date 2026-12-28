@@ -1,15 +1,19 @@
-/// Unsigned integers of up to [most_words] words, as views of 64-bit words with the lowest first. The caller gives the
-/// memory for each result: a `stack` buffer in a tick, any view in node code. Nothing here allocates or calls the OS.
-/// Long numbers take room of their own on the stack: less than 20 KiB for the digits of [most_words] words, and less
-/// than 4 KiB for a product.
+/// Unsigned integers stored as views of up to [most_words] 64-bit words, least significant word first. Word i
+/// contributes its value times 2^(64i). For example, `[3, 1]` represents 2^64 + 3. Results agree bit for bit across
+/// machines. Use [Wholes] for signed values.
+///
+/// Supply a `stack` buffer in a tick or a writable view in node code. These operations use no heap allocation or OS
+/// calls. Large inputs require additional stack workspace, under 20 KiB for decimal conversion of [most_words] words
+/// and under 4 KiB for multiplication.
 ///
 /// Zero words at the top of a view do not change its number: `[5]` and `[5, 0, 0]` are both 5, and an empty view is 0.
-/// A view of more than [most_words] words is refused, and nothing is written. A result must not share words with the
-/// operands, unless its function allows it.
+/// The [most_words] limit applies to the full length of each word view, including padding. Oversized views fail without
+/// writes. Keep outputs disjoint from inputs unless the operation explicitly permits reuse.
 ///
-/// A result that does not fit in its view gives `false`. The view then holds the lowest words of the result, as in
-/// arithmetic that wraps. Only [divide] and [divide_word] refuse a short view without writing. There are no negative
-/// numbers, but [subtract] from zero gives the two's complement in as many words as the result has.
+/// Arithmetic operations that return a Boolean write the low words and return `false` on overflow. For example, using
+/// [subtract] for `0 - 1` into one word gives `greatest(u64)` and returns `false`. This is the two's complement
+/// representation of −1. [divide] and [divide_word] instead reject short buffers without writing. See [read_decimal]
+/// and [write_decimal] for text conversion failures.
 module BigIntegers
 import AsciiWords
 import Multipliers
@@ -17,11 +21,11 @@ import Primes
 import SplitMix64
 import Texts
 
-/// The bits of a word.
+/// Number of bits per word (64).
 export const word_bits: u64 = 64
 
-/// The most words that a view may have, which are 16,384 bits. The longest number that the checker of formulas made
-/// over the compiler, the library, all worlds and all cases had 11 words, and a literal has room for 10.
+/// Maximum length of a word view, 256 words or 16,384 bits. In a survey of the compiler, library, worlds and cases, the
+/// largest integer produced by the formula checker took 11 words.
 export const most_words: u64 = 256
 
 // The greatest power of ten that fits in a word, 10^19, and how many zeros it has.
@@ -42,10 +46,11 @@ const tens: u64 = {
 
 example { digits == 19 and tens == 10000000000000000000 }
 
-// How many words each turn of the loops over words takes.
+// Words per iteration of the unrolled loops.
 const block: u64 = 4
 
-// The groups of [digits] digits in the longest text that is read, and how often [read_groups] splits it at most.
+// At [digits] digits per group, [read_groups] needs at most 270 groups for 5,120 digits. Splitting off
+// groups in batches of 32, then 16 and 8, reaches a leaf within [most_parts] levels.
 const most_groups: u64 = most_words * (digits + 1) / digits + 1
 const most_parts: u32 = 12
 
@@ -57,11 +62,10 @@ const typical_most = 3
 const sums: [u8; typical] = [for k in 0..typical { if k < 21 then 1 else if k < 31 then 2 else typical_most }]
 const dividends: [u8; typical] = [for k in 0..typical { if k < 16 then 1 else if k < 31 then 2 else typical_most }]
 
-// The room that a literal has in the compiler. Most literals of a source have one word.
+// Model single-word literals in a ten-word buffer, the size used in the compiler workload sample.
 const literal_words = 10
 
-// The words that a `workload` gives to a long number, and the most of them. The sizes in it are those of numbers in
-// games.
+// Maximum operand length for workloads modeling the sizes used in games.
 const priced = 64
 
 positional fn words(to: &[u64; priced], n: u64 in 0..=priced, seed: u64) -> [u64] {
@@ -77,8 +81,9 @@ positional fn texts(to: &[u8; priced_digits], n: u64 in 0..=priced_digits, seed:
   return to[0..n]
 }
 
-// The greatest prime of 64 bits. The remainder of a number by it takes one line and none of the functions here, so it
-// can test them: a wrong result has the right remainder in only about one of 2^64 cases.
+// Reduction modulo the largest 64-bit prime gives an independent check using only native arithmetic.
+// For uniformly distributed error residues the chance of missing an error is about 2^-64. A multiple of
+// the prime always escapes this check.
 const prime: u64 = Primes.greatest_prime
 
 // A view that a test draws has at most [drawn] words, so a view of [ample] words holds every result.
@@ -95,7 +100,7 @@ const text_words = text_digits / digits + 1
 // Returns the word of [of] at [at], or 0 above its end.
 positional fn word(of: [u64], at: u64) -> u64 { return of[at] else 0 }
 
-// Returns how many of the first [n] words of [a] are left without the zero words at their top.
+// Count significant words in the first [n] words of [a].
 fn top(a: [u64], n: u64 in 0..=most_words) -> u64 in 0..=most_words where n <= length(a) and result <= n {
   for k in 0..n { if a[n - 1 - k] != 0 { return n - k } }
   return 0
@@ -113,7 +118,8 @@ positional fn shifted_left(high: u64, low: u64, by: u64 in 0..word_bits) -> u64 
   return wrap(high << by) | ((low >> 1) >> (word_bits - 1 - by))
 }
 
-/// Returns how many words [a] has without the zero words at its top, or `none` if it is longer than [most_words].
+/// Returns the length of [a] after trimming high zero words, or `none` if the original view exceeds [most_words]. For
+/// example, `[0, 1, 0]` has two significant words and an all-zero view has none.
 export fn significant(a: [u64]) -> u64 in 0..=most_words? where result <= length(a) {
   let n = length(a)
   if n > most_words { return none }
@@ -158,7 +164,7 @@ export fn compare(a: [u64], b: [u64]) -> i32 in -1..=1? {
   let bn = length(b)
   if an > most_words or bn > most_words { return none }
   let both = min(an, bn)
-  // Of the words that only one has, any that is not 0 decides.
+  // Any nonzero word beyond the shorter view decides the comparison before we scan their common width.
   if an != bn {
     if not is_clear(a, both) { return 1 }
     if not is_clear(b, both) { return -1 }
@@ -189,7 +195,8 @@ workload words_64(seed: u64, n: u64 in 64..=64) {
   compare(a = words(stack([u64; priced]), n, seed), b = words(stack([u64; priced]), n, seed))
 }
 
-/// Writes [value] to [out]. Returns `false` if it does not fit, which is so only if [out] is empty and [value] not 0.
+/// Writes [value] to the low word of [out] and clears all higher words. Returns `false` for an oversized view or for an
+/// empty view with a nonzero value.
 export fn set(out: &[u64], value: u64) -> bool {
   let n = length(out)
   if n > most_words { return false }
@@ -203,8 +210,8 @@ positional fn is_clear(of: [u64], from: u64) -> bool {
   return true
 }
 
-// Writes `a + b` to [to], which may be one of them, for as many words as a multiple of [block], and returns the carry.
-// That stays in the processor's flag from turn to turn.
+// Add a multiple of [block] words and return the final carry. Reading each block before writing permits
+// [to] to alias either operand. The unrolled chain lets the processor keep the carry in a flag.
 positional fn add_blocks(to: &[u64], a: [u64], b: [u64]) -> bool where length(a) == length(to)
     and length(b) == length(to) {
   var carry = false
@@ -246,13 +253,14 @@ positional fn subtract_blocks(to: &[u64], a: [u64], b: [u64]) -> bool where leng
   return borrow
 }
 
-/// Writes `a + b` to [out], which may be [a] or [b] itself. Returns `false` if the sum does not fit.
+/// Writes `a + b` to [out], which may be [a] or [b] itself. On overflow, writes the low words and returns `false`. For
+/// example, adding one to `[greatest(u64)]` needs two words for `[0, 1]`.
 export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = length(a)
   let bn = length(b)
   if an > most_words or bn > most_words or n > most_words { return false }
-  // Two of three calls have one word each ([sums]).
+  // About two thirds of the modeled calls have one word per operand ([sums]).
   if an == 1 and bn == 1 and n > 1 {
     let s = add_carry(a = a[0], b = b[0], carry = false)
     out[0] = s.sum
@@ -260,7 +268,7 @@ export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
     for i in 2..n { out[i] = 0 }
     return true
   }
-  // The words that all three views have.
+  // Process full blocks only where both operands and the destination overlap in index range.
   let both = min(an, bn, n)
   let whole = both / block * block
   var carry = whole > 0 and add_blocks(&out[0..whole], a[0..whole], b[0..whole])
@@ -269,7 +277,7 @@ export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
     out[i] = s.sum
     carry = s.carry
   }
-  // The words that only the longer operand has.
+  // Only the longer operand can contribute further words, but the carry can still propagate.
   let longer = if an < bn then b else a
   let more = length(longer)
   for i in both..min(more, n) {
@@ -316,8 +324,8 @@ workload words_64(seed: u64, n: u64 in 64..=64) {
   )
 }
 
-/// Writes `a - b` to [out], which may be [a] or [b] itself. Returns `false` if [b] is greater than [a] or the
-/// difference does not fit.
+/// Writes `a - b` to [out], which may be [a] or [b] itself. Returns `false` if the result is negative or too large,
+/// keeping the low words in either case. Negative differences use two's complement.
 export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = length(a)
@@ -399,8 +407,8 @@ fn products(of: [u64], by: u64, plus: u64) -> Products where length(of) >= block
   return Products(s0.sum, s1.sum, s2.sum, s3.sum, add_carry(a = upper(p3), b = 0, carry = s3.carry).sum)
 }
 
-// Writes `of * by + plus` to the lowest words of [to], which may be [of] itself, and returns the word above them. A
-// turn reads its words before it writes them.
+// Write `of * by + plus` over the first `min(length(of), length(to))` words and return the carry from
+// those words. Reading each block before writing allows [to] to be [of] itself.
 positional fn multiply_row(to: &[u64], of: [u64], by: u64, plus: u64) -> u64 {
   let n = min(length(of), length(to))
   let x = of[0..n]
@@ -423,9 +431,9 @@ positional fn multiply_row(to: &[u64], of: [u64], by: u64, plus: u64) -> u64 {
   return over
 }
 
-// Adds `of * by` to the lowest words of [to] and returns the word above them. A turn adds the low halves of its
-// products in one chain of carries and the high halves in a second one, so that each carry can stay in the processor's
-// flag. The word from the turn before enters only the second chain, so a turn waits for that one alone.
+// Add the product of [by] and the low words of [of] to [to], returning the carry word. Separate carry chains
+// for the low and high halves let each carry stay in a processor flag. Only the second chain depends on the
+// previous block's carry word.
 positional fn add_row(to: &[u64], of: [u64], by: u64) -> u64 {
   let n = min(length(of), length(to))
   let x = of[0..n]
@@ -461,9 +469,9 @@ positional fn add_row(to: &[u64], of: [u64], by: u64) -> u64 {
   return over
 }
 
-// Subtracts `of * by` from the lowest words of [to] and returns what is still to be subtracted from the word above
-// them. That is at most [by]. If the word above the products is that much, all words below it are 0 and nothing is
-// borrowed, so the last sum of a turn fits.
+// Subtract the product of [of] and [by] from the low words of [to]. The amount still to subtract from the
+// next word is at most [by]. If the product including the incoming carry has high word [by], every lower
+// word must be zero, so no further borrow can overflow the final sum.
 positional fn subtract_row(to: &[u64], of: [u64], by: u64) -> u64 {
   let n = min(length(of), length(to))
   let x = of[0..n]
@@ -509,7 +517,7 @@ positional fn multiply_two(x0: u64, x1: u64, y0: u64, y1: u64) -> Four {
   return Four(lowest, b1.sum, b2.sum, b3.sum)
 }
 
-// The lowest word of a sum that is done, and the [block] words above it, to which more is added.
+// One completed low word and [block] partial sums for the next iteration.
 positional struct Window { done: u64 w0: u64 w1: u64 w2: u64 w3: u64 }
 
 // Adds `x * by + plus` to the four upper words of [w], and gives them one word further up. That cannot overflow: with B
@@ -533,9 +541,9 @@ positional fn moved(w: Window, x: [u64; 4], by: u64, plus: u64) -> Window {
   return Window(b0.sum, b1.sum, b2.sum, b3.sum, b4.sum)
 }
 
-// Writes `of * x` to [to], plus what [kept] says of the words that stand there, and returns the four words above them.
-// Four rows of products at once: a word of the sum is loaded and stored once for four products, where [add_row] does it
-// for each.
+// Write `of * x` plus the contribution of [kept] from the previous contents of [to]. Return the four high
+// words. Processing four rows together loads and stores each partial sum once per four products, whereas
+// [add_row] needs a load and store per product.
 positional fn strip(
   to: &[u64],
   of: [u64],
@@ -577,9 +585,9 @@ const wide_block: u64 = 6
 // What [Window] is for [wide_block] rows.
 positional struct WideWindow { done: u64 w0: u64 w1: u64 w2: u64 w3: u64 w4: u64 w5: u64 }
 
-// Does what [moved] does with six rows. Each half of a product goes in right behind the instruction that makes it, with
-// the carry of the low ones in one flag of the processor and that of the high ones in another. So the twelve halves need
-// two registers.
+// Six-row version of [moved]. Interleaving the two carry chains on Zen 2 lets each product half feed its
+// addition immediately. Separate carry and overflow flags keep the chains independent, so two registers
+// suffice for the twelve halves. The Zen 4 cost model favors consecutive chains.
 positional fn moved_six(w: WideWindow, x: [u64; 6], by: u64, plus: u64) -> WideWindow {
   let p0 = mul_wide(by, x[0])
   let a0 = add_carry(a = w.w0, b = wrap(p0), carry = false)
@@ -638,7 +646,7 @@ positional fn strip_six(
   over[5] = w.w5
 }
 
-// Writes `x * y` to [out], each word of the one times each of the other.
+// Schoolbook multiplication with one partial product per pair of words.
 positional fn multiply_plainly(x: [u64], y: [u64], out: &[u64]) where length(out) == length(x) + length(y) {
   let rows = length(x)
   let long = length(y)
@@ -651,7 +659,8 @@ positional fn multiply_plainly(x: [u64], y: [u64], out: &[u64]) where length(out
     for i in 1..rows { out[i + long] = add_row(&out[i..i + long], y, x[i]) }
     return
   }
-  // Six rows at a time, then four, and then one. Eight or nine are twice four, and not six and then one by one.
+  // Use six rows, then four, then single rows. For eight or nine remaining rows, two groups of four
+  // leave fewer single rows than a group of six.
   var done: u64 = block
   if rows >= wide_block and rows / 2 != block {
     strip_six(&out[0..long], y, x[0..wide_block], &out[long..long + wide_block], (word) { 0 })
@@ -674,15 +683,14 @@ positional fn multiply_plainly(x: [u64], y: [u64], out: &[u64]) where length(out
   for i in done..rows { out[i + long] = add_row(&out[i..i + long], y, x[i]) }
 }
 
-// From how many words of the shorter operand on [multiply_halves] takes less time than [multiply_plainly]. The price
-// model for Zen 2 has 1,667 cycles against 1,769 for 32 words, and 1,457 against 1,388 for 28.
+// Karatsuba crossover by length of the shorter operand. The Zen 2 model estimates 1,667 cycles for
+// [multiply_halves] versus 1,769 for [multiply_plainly] at 32 words, but 1,457 versus 1,388 at 28.
 const least_halved: u64 = 32
 
-// How often a product is halved at most. Views of [most_words] words never get there.
+// Recursion limit. Even [most_words] words reach 16 after four halvings, below [least_halved].
 const most_halvings: u32 = 5
 
-// The words of the lower half of a number of [long] words. That is a multiple of [block], and the upper half has at
-// most as many.
+// Round half of [long] up to a multiple of [block] so the lower half can hold either half's magnitude.
 positional fn half_of(long: u64 in 0..=most_words) -> u64 in 0..=most_words / 2 where long <= 2 * result {
   return (long + 2 * block - 1) / (2 * block) * block
 }
@@ -705,7 +713,7 @@ positional fn write_distance(to: &[u64], a: [u64], b: [u64]) -> bool {
   return is_less
 }
 
-// Adds [by], or subtracts 1 if [by] has only ones, from the word at [from] of [to] on.
+// Propagate an adjustment from word [from] upward. An all-ones [by] represents a borrow of one.
 positional fn nudge(to: &[u64], from: u64, by: u64) {
   let is_less = by == greatest(u64)
   var more = by
@@ -717,9 +725,9 @@ positional fn nudge(to: &[u64], from: u64, by: u64) {
   }
 }
 
-// [out] has the product of the lower halves in its lowest `2 * h` words and that of the upper ones above them. Adds the
-// sum of both `h` words further up, and [middle] to that or, if it [takes], subtracts it there. With the four parts L0,
-// L1, H0 and H1 of [out], L1 + H0 is in both halves of that sum, and is worked out once.
+// The low and high products occupy [out] in four chunks L0, L1, H0, H1 of up to h words each. Add both
+// products shifted by h words, then add [middle] at that offset or subtract it if [takes] is true.
+// Both central chunks need L1 + H0, so compute it once and propagate its carry to both positions.
 positional fn join(out: &[u64], middle: [u64], h: u64 in 0..=most_words, takes: bool) where length(middle) == 2 * h
     and 3 * h <= length(out)
     and length(out) <= 4 * h {
@@ -734,9 +742,9 @@ positional fn join(out: &[u64], middle: [u64], h: u64 in 0..=most_words, takes: 
   nudge(&out, 3 * h, wrap(both + high + (if not more then 0 else if takes then greatest(u64) else 1)))
 }
 
-// Writes `x * y` to [out] with three products of halves in place of four (Karatsuba and Ofman, 1962), or plainly where
-// that takes less time. With x = x1 B + x0 and y = y1 B + y0, what goes to the middle is
-// `x0 y0 + x1 y1 - (x0 - x1) (y0 - y1)`. [room] is for that last product and those within it.
+// Karatsuba and Ofman (1962) replace four half-size products with three. For x = x1 B + x0 and y = y1 B + y0,
+// the middle coefficient is `x0 y0 + x1 y1 - (x0 - x1) (y0 - y1)`. Reserve [room] for the product of
+// differences and its recursive workspace. Use schoolbook multiplication for small or unbalanced inputs.
 positional fn multiply_halves(x: [u64], y: [u64], out: &[u64], room: &[u64], left: u32 in 0..=most_halvings) depth left
     + 1 where length(out) == length(x) + length(y) and length(x) <= length(y) and length(y) <= most_words {
   let rows = length(x)
@@ -756,7 +764,10 @@ positional fn multiply_halves(x: [u64], y: [u64], out: &[u64], room: &[u64], lef
   join(&out, middle, h, is_less == other)
 }
 
-/// Writes `a * b` to [out], which must share no words with [a] or [b]. Returns `false` if the product does not fit.
+/// Writes `a * b` to [out], which must be disjoint from [a] and [b]. Overflow leaves the low words and returns `false`.
+/// The sum of the significant word counts suffices for the full product if it fits within [most_words]. Schoolbook
+/// multiplication handles short rows. Large balanced products can use Karatsuba multiplication when the full workspace
+/// fits.
 export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = significant(a = a) else { return false }
@@ -823,7 +834,7 @@ export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
   return rows == 0 or (dropped == 0 and rows + long - 1 <= n)
 }
 
-// A literal of one word, in the room that every literal has.
+// Model a one-word value in the full [literal_words] buffer.
 workload short(seed: u64) { multiply(a = [seed], b = [seed >> 1], out = stack([u64; literal_words])) }
 
 workload words_4(seed: u64, n: u64 in 4..=4) {
@@ -848,12 +859,13 @@ workload words_64(seed: u64, n: u64 in 64..=64) {
   )
 }
 
-/// Writes `a * by + plus` to [out], which may be [a] itself. Returns `false` if the result does not fit.
+/// Writes `a * by + plus` to [out] in linear time. The output can overwrite [a]. On overflow the low words are written
+/// and the result is `false`. To append a decimal digit, use 10 for [by] and the digit's numeric value for [plus].
 export fn multiply_add(a: [u64], by: u64, plus: u64, out: &[u64]) -> bool {
   let n = length(out)
   let an = length(a)
   if an > most_words or n > most_words { return false }
-  // A number of one word in a longer view, as a literal has it while its digits are read.
+  // A one-word value in a padded view is common while reading literal digits.
   if an > 0 and n > 1 and is_clear(a, 1) {
     let part = mul_wide(by, a[0]) + plus
     out[0] = wrap(part)
@@ -870,7 +882,7 @@ export fn multiply_add(a: [u64], by: u64, plus: u64, out: &[u64]) -> bool {
   return over == 0 and (by == 0 or is_clear(a, n))
 }
 
-// A literal of one word, in the room that every literal has.
+// Model a one-word value in the full [literal_words] buffer.
 workload short(seed: u64) {
   let a = stack([u64; literal_words])
   a[0] = seed
@@ -904,8 +916,9 @@ positional fn divided(high: u64, low: u64, d: u64, v: u64) -> Part {
   return Part(q1, r1)
 }
 
-/// Writes `a / by` to [quotient], which may be [a] itself, and returns the remainder. Returns `none` and writes nothing
-/// if [quotient] is shorter than [a] without the zero words at its top.
+/// Divides [a] by positive [by], writing the quotient rounded down to [quotient] and returning the remainder. The
+/// quotient can overwrite [a]. Allow one word per significant word of [a], even if the quotient is smaller. A short
+/// quotient or an oversized word view gives `none` without writing.
 export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) -> u64? {
   let n = length(quotient)
   let an = significant(a = a) else { return none }
@@ -1003,13 +1016,13 @@ positional fn guessed(n2: u64, n1: u64, n0: u64, d1: u64, d0: u64, v: u64) -> u6
   return if r2 >= d then wrap(q1 + 1) else q1
 }
 
-/// Writes `n / d` to [quotient] and `n % d` to [remainder], which must share no words with each other or with [n] or
-/// [d] (Knuth, TAOCP vol. 2, section 4.3.1, algorithm D). Returns `false` and writes nothing if [d] is 0 or a view is
-/// too short.
+/// Divides [n] by [d], writing the quotient rounded down and a remainder strictly less than [d]. The outputs must be
+/// disjoint from one another and from both inputs. A zero divisor, insufficient space or an oversized word view gives
+/// `false` without writing. The multiword case uses Knuth's Algorithm D (TAOCP, volume 2, section 4.3.1).
 ///
-/// The sizes count without zero words at the top. If [n] is at least as long as [d], [quotient] takes one word more
-/// than the difference of their lengths, and otherwise none. [remainder] also holds the work and takes as many words as
-/// [n].
+/// Let N and D be the significant word counts of [n] and [d]. Allow `max(0, N - D + 1)` words for [quotient] and N for
+/// [remainder], which doubles as scratch space. For example, a five-word dividend and two-word divisor require four
+/// quotient words and five remainder words. For a single-word divisor, [divide_word] can avoid the remainder buffer.
 export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> bool {
   let qn = length(quotient)
   let rn = length(remainder)
@@ -1100,7 +1113,8 @@ workload words_64(seed: u64, n: u64 in 64..=64) {
   )
 }
 
-/// Writes [a] times 2 to the power of [by] to [out]. Returns `false` if the result does not fit.
+/// Shifts [a] left by [by] bits into a separate [out] buffer. Overflow returns `false` and leaves the low words.
+/// Shifting a nonzero value by the output width or more therefore writes zeros and returns `false`.
 export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
   let n = length(out)
   let size = bits(a = a) else { return false }
@@ -1127,7 +1141,7 @@ export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
   return size == 0 or by <= n * word_bits - size
 }
 
-// A literal of one word, in the room that every literal has.
+// Model a one-word value in the full [literal_words] buffer.
 workload short(seed: u64) {
   let a = stack([u64; literal_words])
   a[0] = seed
@@ -1144,7 +1158,8 @@ workload words_64(seed: u64, by: u64 in 1..word_bits, n: u64 in 64..=64) {
   shift_left(a = words(stack([u64; priced]), n, seed), by = by, out = stack([u64; priced + 1])[0..n + 1])
 }
 
-/// Writes [a] divided by 2 to the power of [by], rounded down, to [out]. Returns `false` if the result does not fit.
+/// Shifts [a] right by [by] bits into a separate [out] buffer, dividing by `2^by` and rounding down. Returns `false` on
+/// overflow of the remaining value, leaving the low words. A shift of at least the bit length gives zero.
 export fn shift_right(a: [u64], by: u64, out: &[u64]) -> bool {
   let n = length(out)
   let size = bits(a = a) else { return false }
@@ -1184,19 +1199,22 @@ workload words_64(seed: u64, by: u64 in 1..word_bits, n: u64 in 64..=64) {
 
 // ---- Decimal digits
 
-// A number becomes text from its first digit on, by products alone. As a fraction of 10^(19 m), rounded so that it is a
-// little too great, it gives [digits] digits as the whole part of its product with [tens], and what is left gives the
-// next ones. A long one is split first: the product with 10^(19 h), for h the half of m, has the upper half of the
-// digits as its whole part and the lower half as its fraction, and the upper half of the digits needs no more than the
-// upper half of the words.
+// For m groups of 19 decimal digits, scale the number by 10^(-19 m) with a small upward bias. After the
+// integer part, multiplying the fraction by [tens] yields the next 19 digits as the integer part and leaves
+// a new fraction. This emits the most significant digits first without repeated division.
 //
-// The fraction of m times 19 digits has `m + 1` words, of which the lowest lies below the last digit: 10^(19 m) is less
-// than 2^(64 m). All that is left out at its lower end, by fewer than m^2 parts of 2^64 of what the last digit counts,
-// makes it smaller. So it may be too great by nearly the whole of that, and begins too great by at least a quarter of
-// 2^(-0.9 m) of it, which is far more than what is left out for each m here.
+// For a long fraction, split at h = m/2 groups. Multiplying by 10^(19 h) separates the upper digits from
+// the lower fraction. Only the upper half of the significant words plus a guard word is needed to emit
+// the upper digits.
+//
+// Since 10^(19 m) < 2^(64 m), the lowest of the `m + 1` fractional words lies below the final decimal place.
+// Discarding low products biases the fraction downward. The initial upward adjustment of a quarter unit in
+// the m-th word contributes at least `2^(-0.9 m) / 4` in units of the last decimal place. The coarse loss
+// estimate `m² / 2^64` in those units does not by itself establish sufficient margin at m = 64. The split
+// steps retain extra low words before truncation and adjust the upper half separately.
 
-// How many groups of [digits] digits [write_groups] takes, the longest number that it does not split, and the longest
-// one that [read_groups] does not.
+// [write_groups] handles fractions of 4 to 64 groups of [digits] digits. Both [write_groups] and
+// [read_groups] handle up to eight groups directly. The largest fraction splits into halves of 32 groups.
 const shortest_fraction: u64 = 4
 const leaf: u64 = 8
 const longest_fraction: u64 = 64
@@ -1267,8 +1285,8 @@ positional fn inverse_of(m: u64) -> [u64] {
       else inverse_64[..]
 }
 
-// Adds the words of `x * y` from the one at [from] on to [to], as many as that has. What is less than the fourth word
-// of these can be left out of the sum in part.
+// Accumulate `x * y` into [to] starting at product word [from]. Skipping low partial products can omit
+// carries, so callers that skip terms reserve [block] guard words before the required result.
 positional fn add_upper(to: &[u64], x: [u64], y: [u64], from: u64) {
   let n = length(to)
   var i: u64 = 0
@@ -1297,7 +1315,7 @@ positional fn add_upper(to: &[u64], x: [u64], y: [u64], from: u64) {
 // A number of eight digits is less than this.
 const eight_digits: u64 = 100000000
 
-// The digits of a group in front of its two times eight.
+// Three leading digits precede two groups of eight.
 const group_head = digits - 2 * size(u64)
 
 // Writes a group of [digits] digits, with zeros in front.
@@ -1315,7 +1333,7 @@ positional fn write_groups(f: &[u64], m: u64 in 1..=longest_fraction, to: &[u8],
     + 1 where length(f) == m + 1 and length(to) == digits * m {
   let h = m / 2
   if m <= leaf or left == 0 {
-    // Each turn needs a word less, since the last digit counts as much more.
+    // After each group, the remaining output needs 19 fewer digits, so drop one low word of precision.
     for k in 0..m {
       let own = &f[k..]
       write_group(&to[k * digits..k * digits + digits], multiply_row(&own, own, tens, 0))
@@ -1326,8 +1344,8 @@ positional fn write_groups(f: &[u64], m: u64 in 1..=longest_fraction, to: &[u8],
   let t = stack([u64; h + 1 + block])
   add_upper(&t, power_of(h), f, h - zeros_of(h) - block else 0)
   let upper_half = &f[h..2 * h + 1]
-  // Where the lower half has its first digits below 5, the upper one is too great by less than half of what its last
-  // digit counts, and may be by nothing: then what is left out next would make it too small.
+  // If the lower half starts below 5, the upper fraction has less than half a decimal unit of excess and
+  // possibly none. Add a small upward bias so subsequent truncation cannot drop it below the intended digit.
   if t[h + block] < top_bit { nudge(&upper_half, 0, 1 << (word_bits - 2)) }
   write_groups(&upper_half, h, &to[0..digits * h], left - 1)
   let second = &to[digits * h..digits * h + digits * h] else { return }
@@ -1372,7 +1390,7 @@ positional fn write_shown(text: [u8], out: &[u8]) -> u64? {
 // Does what [write_decimal] does for more than [longest_fraction] words.
 positional fn write_parts(a: [u64], out: &[u8]) -> u64? {
   var n: u64 in 0..=most_words = min(length(a), most_words)
-  // A group takes a little less than a word, and a part of them can have [longest_power] too many.
+  // Each 19-digit group fits in a word. Leave space for padding the final chunk by up to [longest_power] groups.
   let text = stack([u8; 2 * digits * n])
   var end = length(text)
   let rest = stack([u64; most_words])
@@ -1400,8 +1418,9 @@ positional fn write_parts(a: [u64], out: &[u8]) -> u64? {
   return write_shown(text[from..], &out)
 }
 
-/// Writes the decimal digits of [a] to the start of [out] and returns their count. The rest of [out] can be overwritten
-/// too. Returns `none` if [out] is too short.
+/// Writes [a] as ASCII decimal digits at the start of [out] and returns the byte count. Zero gives `0` and other
+/// numbers have no leading zeros. Allow 4,933 bytes for the largest value. Only the returned prefix is meaningful and
+/// the rest may be overwritten. A short buffer or oversized [a] gives `none`.
 export fn write_decimal(a: [u64], out: &[u8]) -> u64? {
   let n = significant(a = a) else { return none }
   if n == 0 {
@@ -1431,7 +1450,7 @@ workload words_64(seed: u64, n: u64 in 64..=64) {
   write_decimal(a = words(stack([u64; priced]), n, seed), out = stack([u8; priced * (digits + 1)]))
 }
 
-// The number that the digits [text] are, at most [digits], or `none` if one is none.
+// Parse up to [digits] ASCII digits, returning `none` for a nondigit.
 positional fn read_group(text: [u8]) -> u64? {
   if length(text) == digits {
     let front = AsciiWords.behind_zeros(load(u64, text[0..8]), 3)
@@ -1470,7 +1489,7 @@ positional fn read_groups(text: [u8], to: &[u64], left: u32 in 0..=most_parts) -
   let first = sat(count - h * digits)
   let back = &to[0..h] else { return false }
   if not read_groups(text[first..], &back, left - 1) { return false }
-  // The digits in front of those count 10^(19 h) as much.
+  // The prefix contributes its value times 10^(19 h) because h groups follow it.
   let before = m - h else { return false }
   let front = stack([u64; before])
   if not read_groups(text[0..first], &front, left - 1) { return false }
@@ -1479,9 +1498,9 @@ positional fn read_groups(text: [u8], to: &[u64], left: u32 in 0..=most_parts) -
   return true
 }
 
-/// Writes the number with the decimal digits [text] to [out]. Returns `false` if the number does not fit. Also returns
-/// `false` if [text] is empty, has a byte that is no digit, or has more than 20 digits for each of [most_words] words,
-/// and then [out] holds nothing of use.
+/// Parses [text] as 1 to 5,120 ASCII decimal digits into [out], accepting leading zeros but no sign or whitespace.
+/// Returns `true` if the value fits. On overflow, returns `false` and writes the low words. Empty, malformed or
+/// overlong input and oversized output views give `false` without writing.
 export fn read_decimal(text: [u8], out: &[u64]) -> bool {
   let n = length(out)
   let count = length(text)
@@ -1648,11 +1667,11 @@ property(a: [u64]) {
   write_decimal(a = a, out = stack([u8; drawn * (digits + 1)])[0..count - 1]) == none
 }
 
-// The first and the last digit, and bytes that are none: those beside the digits, a sign, and a digit with its high bit.
+// Boundary digits and invalid bytes immediately outside the range, a minus sign and a digit with its high bit set.
 const marks: [u8; 6] = ['0', '9', '/', ':', '-', 0xB0]
 
-// A text of digits with one of these in it is refused if that is no digit, and is else written back the same, but for
-// zeros in front, which [read_decimal] lets pass.
+// [read_decimal] rejects nondigits in the selected prefix. Valid digits round-trip after stripping leading
+// zeros, except that zero itself keeps one digit.
 property(seed: u64, count: u32 in 1..=text_digits, at: u32 in 0..text_digits, mark: u32 in 0..6) {
   let text = stack([u8; text_digits])
   for i in 0..text_digits { text[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
@@ -1709,8 +1728,7 @@ property(an: u32 in 1..=most_ones, bn: u32 in 1..=most_ones) {
   for i in 0..ample { same[i] == (if i == an then 1 else 0) }
 }
 
-// The lengths that the tests of long numbers have, from none on: more than twice [least_halved], so that the turns of
-// [block] words and the halves come out at each rest.
+// Test through more than twice [least_halved] to cover every remainder at [block] and half boundaries.
 const lengthy = 70
 
 // Writes a number of [n] words: drawn ones, only ones, only the highest bit, or words that are 0 or all ones, where
@@ -1728,7 +1746,7 @@ positional fn write_kind(to: &[u64; lengthy], n: u32 in 0..=lengthy, kind: u32 i
   return to[0..n]
 }
 
-// Writes `a * b` to [out] as school does it, a word at a time.
+// Independent schoolbook product, one word at a time.
 positional fn multiply_slowly(a: [u64], b: [u64], out: &[u64; 2 * lengthy]) {
   for i in 0..2 * lengthy { out[i] = 0 }
   for i in 0..length(a) bound lengthy {
@@ -1742,9 +1760,9 @@ positional fn multiply_slowly(a: [u64], b: [u64], out: &[u64; 2 * lengthy]) {
   }
 }
 
-// Every length, against one as long, one a word shorter, one of three quarters, which has a short upper half, and the
-// rest of [lengthy]: the product is that of the plain definition, a sum less one of its parts is the other, and the
-// order is that of the difference.
+// Pair each length with itself, one word less, three quarters (a short upper half) and the complement to
+// [lengthy]. Check against the schoolbook product, recover one addend by subtraction and compare the order
+// with the sign of the difference.
 property(an: u32 in 0..=lengthy, kind: u32 in 0..4) {
   let whole = stack([u64; 2 * lengthy])
   let out = stack([u64; 2 * lengthy])
@@ -1763,7 +1781,7 @@ property(an: u32 in 0..=lengthy, kind: u32 in 0..4) {
   }
 }
 
-// Shifted up and down again by each count of bits, a number is what it was, and its digits have its value.
+// A left shift followed by the same right shift recovers the original value.
 property(n: u32 in 0..=lengthy, by: u32 in 0..=2 * word_bits, kind: u32 in 0..4) {
   let a = write_kind(stack([u64; lengthy]), n, kind, by)
   let up = stack([u64; lengthy + 3])
