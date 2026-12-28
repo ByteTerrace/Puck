@@ -104,6 +104,7 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let first: [u8] = "`--isa upper` runs code of ISA 2, which this processor or its system lacks"
     return Checkouts.refuse(first = first, second = "", third = "")
   }
+  asked.tries.least = m.lessens
   if asked.worker != "" {
     if Casing.takes(&m, asked.worker) { return Casing.judge_file(&m, asked.worker, asked.json, asked.tries) }
     m.room.push(&paths, Shell.Path(text = asked.worker))
@@ -142,7 +143,7 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     )
   }
   let processor = stack([u32; Trapping.answers])
-  Trapping.words(&host, &processor)
+  Trapping.words(&host, m.lessens, &processor)
   let v = stack(Verdicts.Book)
   Verdicts.open(&m, &v, sources.used(), processor, true)
   var code: u32 = 0
@@ -209,7 +210,8 @@ positional fn reading(
   if has_plans { Assembling.add_all(&m, &w, v.sources) }
   var holds_still = true
   let told = stack(Examining.Told)
-  let is_right = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
+  let tries = Examining.Tries(least = asked.tries.least)
+  let is_right = Examining.check_tried(&h, Commands.deep_crew(&m), &told, host, &m.system, tries)
   Verdicts.learns(&m, &v, &h)
   holds_still = Verdicts.still_hold(&m, &v)
   // The declarations of worlds and nodes are held against the modules where those are right.
@@ -253,7 +255,13 @@ positional fn tried_again(
       return Checkouts.refuse(first = "out of memory", second = "", third = "") == 0
     }
     for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
-    let tries = Examining.Tries(passes = all.passes, upper = all.upper, web = web, scribbles = all.scribbles)
+    let tries = Examining.Tries(
+      passes = all.passes,
+      upper = all.upper,
+      web = web,
+      scribbles = all.scribbles,
+      least = all.least,
+    )
     let found = stack(Examining.Told)
     let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
     if not holds { say(&m, &h.program, asked.json) }

@@ -238,8 +238,8 @@ positional fn down(s: &Leaves.Work, x: Lir.Arg, size: u8, by: u32, signed: bool)
 }
 
 /// [x] of [kind], which lies from `-below` to [high], divided by the constant [c] and rounded toward zero. It takes no
-// division: the time of `idiv` and `sdiv` hangs on the number that is divided, which may be a secret, and a product is
-// faster for any number.
+/// division: the time of `idiv` and `sdiv` hangs on the number that is divided, which may be a secret, and a product is
+/// faster for any number.
 export positional fn over_constant(
   s: &Leaves.Work,
   kind: Kinds.Kind,
@@ -284,6 +284,23 @@ export positional fn over_constant(
   }
 }
 
+// The same quotient, or the one that was made of these two numbers before.
+positional fn quotient_over(
+  s: &Leaves.Work,
+  kind: Kinds.Kind,
+  x: Lir.Arg,
+  c: u64 in 1..,
+  high: u64,
+  below: u64,
+) -> Lir.Arg {
+  let a = Leaves.Words(low = x)
+  let b = Leaves.Words(low = Lir.number(c))
+  if let had = s.divided(kind, a, b) { return had.quotient.low }
+  let made = over_constant(&s, kind, x, c, high, below)
+  s.room.push(&s.divisions, Leaves.Division(kind = kind, a = a, b = b, quotient = Leaves.Words(low = made)))
+  return made
+}
+
 // What dividing [x] by the constant [c] as [over_constant] does leaves, with the sign of [x].
 positional fn left_by_constant(
   s: &Leaves.Work,
@@ -315,7 +332,7 @@ positional fn left_by_constant(
     let rest = s.alu(5, size, x, Lir.number(c))
     return s.select(Lir.Ins(size = size, cond = .below), x, Lir.number(c), x, rest)
   }
-  let q = over_constant(&s, kind, x, c, high, below)
+  let q = quotient_over(&s, kind, x, c, high, below)
   return s.alu(5, size, x, s.make(Lir.Ins(op = .multiply, size = size), [q, Lir.number(c)]))
 }
 
@@ -344,6 +361,38 @@ positional fn sign_of(s: &Leaves.Work, x: Lir.Arg, range: IselRanges.Range) -> L
   return if range.low >= 0 then Lir.number(0) else s.shifted(2, 8, x, Lir.number(63))
 }
 
+// The fixed-point quotient of [x], which lies in [range], by the constant [y] as a whole number [bits] further up over
+// another, by products, or `none` where the sum of the two has no room in a word. Without the twos that both have in
+// common the divisor is odd. So no quotient lies halfway, and that of the dividend and half the divisor is the nearest.
+positional fn quotient_by_constant(
+  s: &Leaves.Work,
+  x: Lir.Arg,
+  range: IselRanges.Range,
+  y: Lir.Arg,
+  bits: u32 in 0..=62,
+) -> Quotient? {
+  let is_below = y.number >> 63 != 0
+  let size: u64 = if is_below then wrap(0 - y.number) else y.number
+  if size == 0 { return none }
+  let zeros = u32(tzcnt(size)) & 63
+  if zeros > bits { return none }
+  let c = max(size >> zeros, 1)
+  let up = sat(bits - zeros)
+  let half = c / 2
+  let top = (u128(IselRanges.far(range)) << up) + half
+  if top > greatest(u64) { return none }
+  let sign = sign_of(&s, x, range)
+  let far_ = size_with(&s, x, sign)
+  let near_ = s.alu(0, 8, if up == 0 then far_ else s.shifted(0, 8, far_, Lir.number(up)), Lir.number(half))
+  let made = over_constant(&s, .u64, near_, c, wrap(u64(top)), 0)
+  let all = Lir.number(greatest(u64))
+  let turned = if not is_below then sign else if sign.what == .number then all else s.alu(6, 8, sign, all)
+  return Quotient(size = made, sign = turned)
+}
+
+// The size of a quotient, and all bits of its sign.
+struct Quotient { size: Lir.Arg sign: Lir.Arg }
+
 // The fixed-point quotient of [x] by [y] by a division of as few bits as what is known of the two leaves room for, or
 // `none` where the dividend, moved up, may have more than a division of two words by one takes. The sizes are divided
 // and the sign comes back at the end, so both sides of 0 round alike.
@@ -361,6 +410,14 @@ positional fn short_quotient(
   let least = max(IselRanges.near(reach.second), 1)
   // The rounding may make it one more.
   let highest = IselRanges.quotient_most(reach.first, reach.second, bits) + 1
+  let end = if kind == .fixed32 then most_32 else most
+  if y.what == .number {
+    if let made = quotient_by_constant(&s, x, reach.first, y, bits) {
+      let held_ = if highest <= end then made.size
+          else s.select(Lir.Ins(cond = .above), made.size, Lir.number(end), Lir.number(end), made.size)
+      return size_with(&s, held_, made.sign)
+    }
+  }
   let is_word = top <= greatest(u64)
   if not is_word and (top >> 64 >= least or highest > greatest(u64)) { return none }
   let first = sign_of(&s, x, reach.first)
@@ -383,7 +440,6 @@ positional fn short_quotient(
   let twice = s.alu(0, 8, s.alu(0, 8, rest, rest), odd)
   let is_up = carried(&s, with_borrow, b, twice, Lir.number(0)).carry
   var made = carried(&s, with_carry, q, Lir.number(0), is_up).word
-  let end = if kind == .fixed32 then most_32 else most
   if highest > end { made = s.select(Lir.Ins(cond = .above), made, Lir.number(end), Lir.number(end), made) }
   let sign = if second.what == .number then first
       else if first.what == .number then second
@@ -391,7 +447,8 @@ positional fn short_quotient(
   return size_with(&s, made, sign)
 }
 
-/// The number nearest to the root of the two words [low] and [high], which are at most [top].
+/// The number nearest to the root of the two words [low] and [high], which are at most [top], but at most that of an
+/// `i64`.
 export positional fn nearest_root(s: &Leaves.Work, low: Lir.Arg, high: Lir.Arg, top: u128) -> Lir.Arg {
   let bits = IselRanges.bits_of(top)
   let way: Lir.Root = if bits <= Quotients.exact_root_bits then .short_nearest
@@ -430,12 +487,19 @@ positional fn quotient(
       let high: u64 = clamp(min(reach.first.high, all.high), 0, greatest(u64))
       let below: u64 = clamp(0 - max(reach.first.low, all.low), 0, lowest)
       if op == .remainder { return left_by_constant(&s, kind, a, c, high, below) }
-      let q = over_constant(&s, kind, a, c, high, below)
+      let q = quotient_over(&s, kind, a, c, high, below)
       return if is_below then s.make(Lir.Ins(op = .negate, size = Leaves.size_of(kind)), [q]) else q
     }
   }
+  let x = Leaves.Words(low = a)
+  let y = Leaves.Words(low = b)
+  if let had = s.divided(kind, x, y) { return if op == .divide then had.quotient.low else had.rest.low }
   let first = s.code.word(&s.room)
   let rest = s.code.word(&s.room)
+  s.room.push(
+    &s.divisions,
+    Leaves.Division(kind = kind, a = x, b = y, quotient = Leaves.Words(low = first), rest = Leaves.Words(low = rest)),
+  )
   // Numbers of less than 4 bytes are divided in 4, where no quotient of theirs is too large.
   let ins = Lir.Ins(op = .divide, size = Leaves.size_of(kind), signed = kind.is_signed())
   s.put(ins, [first, rest], [a, b])

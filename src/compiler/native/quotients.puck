@@ -19,6 +19,10 @@ export const exact_root_bits = 50
 /// and its root lose less than one part in 2^52 each, together less than 1 / 4 of 1 in a root of 50 bits.
 export const near_root_bits = 100
 
+/// From this number on the whole number nearest to the root is 2^63 - 1 or more: the square of that is this number
+/// and 1. The upper word alone says whether a number is less.
+export const past_word_root: u128 = (1 << 126) - (1 << 64)
+
 const word_most: u64 = greatest(u64)
 const signed_most: u64 = 0x7FFFFFFFFFFFFFFF
 

@@ -79,13 +79,15 @@ const cell_bytes: u32 = 64
 /// passes make of them, as in a linked program. [upper] has them made for ISA 2, whose loops take other lanes, which
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
-/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]).
+/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [least] takes the processor
+/// for one of ISA 1 without SHA and AES instructions in choosing which blocks run as machine code ([Shell.Shell]).
 export struct Tries {
   passes: bool = false
   upper: bool = false
   web: bool = false
   scribbles: bool = false
   arm64: [u8] = ""
+  least: bool = false
 }
 
 // So many instructions of a block run one at a time. The system takes some µs to stop behind each.
@@ -122,19 +124,25 @@ example {
       == "4 blocks were not tried as machine code, for want of SHA instructions, which this processor lacks"
 }
 
-// Those of [needs] that a processor with the extensions [has] does not have.
-positional fn lacking(needs: Needs, has: Cpu.Features) -> Needs {
-  return Needs(sha = needs.sha and has & .sha == .none, aes = needs.aes and has & .aes == .none)
+// Those of [needs] that a processor with the extensions [has] does not have, or all of them if it is taken for the
+// [least] one.
+positional fn lacking(needs: Needs, has: Cpu.Features, least: bool) -> Needs {
+  let found: Cpu.Features = if least then .none else has
+  return Needs(sha = needs.sha and found & .sha == .none, aes = needs.aes and found & .aes == .none)
 }
 
 example {
   let both = Needs(sha = true, aes = true)
-  let without_sha = lacking(both, .aes)
+  let without_sha = lacking(both, .aes, false)
   without_sha.sha and not without_sha.aes
-  let without_aes = lacking(both, .sha)
+  let without_aes = lacking(both, .sha, false)
   without_aes.aes and not without_aes.sha
-  let neither = lacking(Needs(), .none)
+  let neither = lacking(Needs(), .none, false)
   not neither.sha and not neither.aes
+  let taken_for_least = lacking(both, .aes, true)
+  taken_for_least.sha and taken_for_least.aes
+  let met_none = lacking(Needs(), .aes, true)
+  not met_none.sha and not met_none.aes
 }
 
 /// How many blocks there were and how many of them did not hold.
@@ -509,7 +517,10 @@ fn try_some(given: ptr) -> u32 {
       Interpreter.unwind(&r, 0)
     }
     let plan = plans[k] else { continue }
-    if out.stop != .done or out.kept.what != 0 or plan.points == 0 { continue }
+    // A block that stopped at memory that is not there runs once more for each input too, which finds the input and, by
+    // the view that the address lies nearest to, how far outside it is. The first run lends all of the frame, so an
+    // access that leaves that ends it before anything says which view was left.
+    if (out.stop != .done and out.stop != .astray) or out.kept.what != 0 or plan.points == 0 { continue }
     let one = Pir.find(of = &m, name = room.joined([asking(&room, k), "'one"])) else 0
     let own = rows[one] else 0
     if own != 0 { guard(&r, &room, own - 1, plan, registers, frames, &out.outside) }
@@ -552,10 +563,12 @@ positional fn guard(
     let is_wrong = is_done and (Interpreter.handed(&r)[0] else 0) != 0
     let line = Views.read_number(frame, 0, 4, 0u32)
     if not is_done { Interpreter.unwind(&r, 0) }
-    // Each input came to its end before, so one that the interpreter gives up on here says nothing.
+    // One that the interpreter gives up on here says nothing: the run with all of the frame says what came of the block.
     if is_wrong or (not is_done and came != .tired) {
       out = Outside(is_there = true, input = input, line = line, stop = came)
-      if came == .astray and r.asked >= r.base and r.asked < r.base + u64(bytes) {
+      // However far from a view the address lies, it is outside of that. What lies from [Interpreter.buffers_at] on is
+      // not memory that a block was given: its buffers, its tables and its cells.
+      if came == .astray and r.asked < Interpreter.buffers_at {
         for k in 0..wrap(u32(length(own))) {
           let one = own[k] else { break }
           if not one.points { continue }
@@ -931,7 +944,7 @@ positional fn run_coded(
     if was_told { continue }
     // The processor would stop at an instruction that it lacks, so such a block stays with the interpreter. The
     // WebAssembly of a block works these out without them.
-    let lacked = lacking(meets[k] else Needs(), has)
+    let lacked = lacking(meets[k] else Needs(), has, tries.least)
     if not tries.web and (lacked.sha or lacked.aes) {
       // One that the interpreter gave up on has then not been tried to its end by anything.
       let gave_up = left[k] else false
