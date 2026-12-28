@@ -472,6 +472,7 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is.
   Edited.own_rows(&h.versions.o.room, &h.steps)
   if not by_block(&h, begins(order), &by, &told) { return said(&h, "", &told) }
+  if order.polishes and not branched(&h, &told) { return false }
   let m = &h.linked
   if h.press.link_up(&h.steps, &h.program, &origins, &h.versions, begins(order), &h.cache, &by, &told, &m, &image) {
     return true
