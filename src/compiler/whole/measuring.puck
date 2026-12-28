@@ -18,6 +18,7 @@
 /// process or a few bytes more elsewhere have them lie elsewhere. So the rounds are parted among several places
 /// ([Place]): the time of a row is the mean over these, and how far they are apart says how far another run may lie.
 raw module Measuring
+import CommandLines
 import Arenas
 import Assembling
 import Binaries
@@ -51,7 +52,6 @@ import Targets
 import Texts
 import Trapping
 import Trying
-import Usage
 import Views
 import Workloading
 
@@ -59,7 +59,6 @@ const nowhere: u32 = Pir.nowhere
 // In the place of a sample that was thrown away, and of a price that nobody knows.
 const nothing: i64 = least(i64)
 // At how many places the code, the records and the stack of a row lie one after another, and how many a row can have.
-const usual_places: u32 = CommandLine.opt_layouts.usual
 const most_places: u32 = CommandLine.opt_layouts.high
 // How many calls deep the stack of a place can lie below that of the first ([below]), about a page.
 const most_deep: u32 = 64
@@ -286,49 +285,22 @@ struct Planned {
 }
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn measure(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let w = stack(Work)
-  w.budget = u64(CommandLine.opt_budget.usual) * 1000000000
-  w.seed = CommandLine.opt_random_seed.usual
-  w.places = usual_places
+  let budget = CommandLines.number(&typed, CommandLine.opt_budget) else 0
+  w.budget = sat(budget * 1000000000)
+  w.seed = CommandLines.number(&typed, CommandLine.opt_random_seed) else 0
+  let layouts = CommandLines.number(&typed, CommandLine.opt_layouts) else 0
+  w.places = u32(min(layouts, u64(most_places)))
   w.calmest = greatest(u64)
-  var against: [u8] = ""
-  var plain_time = false
+  w.baseline = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "baseline"
+  w.json = CommandLines.given(&typed, CommandLine.opt_json)
+  w.table = CommandLines.given(&typed, CommandLine.opt_table)
+  w.near = CommandLines.given(&typed, CommandLine.opt_fit_l1)
+  let against = CommandLines.value(&typed, CommandLine.opt_compare_function) else ""
+  let plain_time = CommandLines.given(&typed, CommandLine.opt_tsc)
   let named = stack(Lists.List(Shell.Path))
-  var at: u64 = 0
-  while at < length(words) bound 4096 {
-    let one = words[at].text
-    let next = (words[at + 1] else Shell.Path()).text
-    at += 1
-    if one == CommandLine.opt_compare_function.word {
-      against = next
-      at += 1
-    } else if one == CommandLine.opt_random_seed.word {
-      w.seed = Texts.parse_u64(text = next) else 0
-      at += 1
-    } else if one == CommandLine.opt_layouts.word {
-      w.places = clamp(Texts.parse_u64(text = next) else 0, 1, most_places)
-      at += 1
-    } else if one == CommandLine.opt_budget.word {
-      w.budget = sat((Texts.parse_u64(text = next) else 0) * 1000000000)
-      at += 1
-    } else if one == CommandLine.opt_isa.word {
-      w.baseline = next == "baseline"
-      at += 1
-    } else if one == CommandLine.opt_tsc.word {
-      plain_time = true
-    } else if one == CommandLine.opt_json.word {
-      w.json = true
-    } else if one == CommandLine.opt_table.word {
-      w.table = true
-    } else if one == CommandLine.opt_fit_l1.word {
-      w.near = true
-    } else if (one[0..2] else "") == "--" {
-      return Usage.unknown(command = "measure", option = one)
-    } else {
-      m.room.push(&named, Shell.Path(text = one))
-    }
-  }
+  Checkouts.put_operands(&m, &typed, 0, &named)
   // What is asked for, and the files that have it.
   let home = Checkouts.home(&m)
   let library = stack(Lists.List(Shell.Path))
@@ -473,7 +445,7 @@ positional fn laid_at(w: &Work, place: u32) -> &[Probing.Laid] {
 /// messages of its program say which of them say nothing of a time (`X010`). It times nothing.
 export positional fn refuses(m: &Shell.Shell, h: &Making.Making) {
   let w = stack(Work)
-  w.seed = CommandLine.opt_random_seed.usual
+  w.seed = CommandLine.usual_random_seed
   if not Making.steps(&h, Making.Order(crew = Commands.deep_crew(&m), workloads = true)) { return }
   plan(&w, &m, &h, Ask(), "", stack(Lists.List(u64)))
 }

@@ -4,13 +4,13 @@
 /// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
 raw module CacheFiles
 import CommandLine
+import CommandLines
 import CacheDigests
 import Checkouts
 import Commands
 import Lists
 import Shell
 import Texts
-import Usage
 import Views
 
 // The name of a file is a digest in hexadecimal digits.
@@ -89,27 +89,11 @@ example {
 struct Options { days: u64 has_days: bool removes: bool }
 
 /// Does the command with these arguments and returns its exit code.
-export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn cache(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let o = stack(Options)
-  var at: u64 = 0
-  while at < length(words) bound 64 {
-    let word = words[at].text
-    at += 1
-    if word == CommandLine.opt_remove.word {
-      o.removes = true
-      continue
-    }
-    if word != CommandLine.opt_older.word { return Usage.unknown(command = "cache", option = word) }
-    o.days = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else {
-      return Usage.unknown(command = "cache", option = word)
-    }
-    o.has_days = true
-    at += 1
-  }
-  if o.removes and not o.has_days {
-    let _ = Checkouts.refuse(first = "`--remove` needs `--older <days>`, which says what", second = "", third = "")
-    return CommandLine.invalid
-  }
+  o.removes = CommandLines.given(&typed, CommandLine.opt_remove)
+  o.has_days = CommandLines.given(&typed, CommandLine.opt_older)
+  o.days = CommandLines.number(&typed, CommandLine.opt_older) else 0
   let home = Checkouts.home(&m)
   let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   if folder == "" or not Shell.is_folder(folder) {

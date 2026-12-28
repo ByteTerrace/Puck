@@ -8,6 +8,7 @@ import Arenas
 import Assembling
 import Checkouts
 import CommandLine
+import CommandLines
 import Commands
 import Examining
 import Lists
@@ -34,14 +35,12 @@ const replaced: [u8] = "old-"
 
 /// Does the command with the words behind its name. `--make` with a folder only writes the programs that this compiler
 /// makes there. Returns the exit code.
-export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn seed(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let home = Checkouts.home(&m)
   if home == "" {
     return Checkouts.refuse(first = "`seed` needs a checkout, whose sources it compiles", second = "", third = "")
   }
-  if (words[0] else Shell.Path()).text == CommandLine.opt_make.word {
-    return make(&m, home, (words[1] else Shell.Path()).text)
-  }
+  if let to = CommandLines.value(&typed, CommandLine.opt_make) { return make(&m, home, to) }
   let out = m.room.joined([home, "/out/seed"])
   if not is_clean(&m, home, out) { return CommandLine.failed }
   remove_old(&m, out)
@@ -128,7 +127,8 @@ positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {
 positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8], alone: bool) -> u32 {
   let program = m.room.joined([by, "/puckc", Shell.suffix, "\0"])
   let cores = if alone then "1" else m.room.decimal(Commands.cores(&m))
-  let arguments = m.room.joined(["seed\0--make\0", to, "\0--cores\0", cores, "\0"])
+  // The compiler in [by] is made of these sources, so it knows every option that this one was told.
+  let arguments = m.room.joined(["seed\0--make\0", to, "\0--cores\0", cores, "\0", m.held_places()])
   let code = Os.run_program(path = address(program), arguments = arguments) else {
     return Checkouts.refuse(first = "cannot start the compiler in `", second = by, third = "`")
   }

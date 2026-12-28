@@ -1,6 +1,7 @@
 /// `puckc change`: gives a function another list of parameters, and each call the arguments for it. The sources are
 /// written even if something is wrong with them afterwards, and what is left to mend is said.
 raw module Changing
+import CommandLines
 import CommandLine
 import Alterations
 import Files
@@ -11,7 +12,6 @@ import Refactors
 import Shell
 import Symbols
 import Texts
-import Usage
 
 const nowhere: u32 = Grammar.nowhere
 
@@ -25,12 +25,11 @@ struct Before { name: [u8] = "" type: [u8] = "" text: [u8] = "" }
 struct Place { of: Symbols.Reference = Symbols.Reference() call: u32 = nowhere bytes: u32 = 0 }
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn change(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let asked = (words[0] else Shell.Path()).text
-  let list = (words[1] else Shell.Path()).text
-  if asked == "" or list == "" { return Usage.tell("change") }
+export positional fn change(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let asked = CommandLines.operand(&typed, 0) else ""
+  let list = CommandLines.operand(&typed, 1) else ""
   let scope = stack(NameBook.Scope)
-  if not NameBook.read_scope(&m, "change", words[2..] else [], &scope) { return CommandLine.invalid }
+  NameBook.read_scope(&m, &typed, 2, &scope)
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
   let code = changed(&w, &m, asked, list)

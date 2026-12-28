@@ -12,6 +12,7 @@
 raw module Witnessing
 import Apart
 import CommandLine
+import CommandLines
 import Arenas
 import Checkouts
 import Cpu
@@ -26,7 +27,6 @@ import Shell
 import Stores
 import Supplies
 import Texts
-import Usage
 import Watched
 import Wrongs
 
@@ -43,20 +43,13 @@ const forms: [Form] = [("web", " as WebAssembly"), ("wide", " as WebAssembly wit
 const twice: Form = ("low", " as code for every x86-64 with each tick played twice")
 
 /// `puckc states`.
-export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  var keep = false
-  var only_one = false
+export positional fn states(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let keep = CommandLines.given(&typed, CommandLine.opt_keep)
+  let only_one = CommandLines.given(&typed, CommandLine.opt_one)
   let names = stack(Lists.List(Shell.Path))
-  for word in words {
-    if word.text == CommandLine.opt_keep.word {
-      keep = true
-    } else if word.text == CommandLine.opt_one.word {
-      only_one = true
-    } else if Texts.starts_with(text = word.text, front = "-") {
-      return Usage.unknown(command = "states", option = word.text)
-    } else {
-      m.room.push(&names, Shell.Path(text = Paths.name_of(word.text)))
-    }
+  for k in 0..typed.operands {
+    let word = CommandLines.operand(&typed, k) else ""
+    m.room.push(&names, Shell.Path(text = m.room.copy(Paths.name_of(word))))
   }
   let home = Checkouts.home(&m)
   if home == "" {
@@ -70,9 +63,6 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   wrong.kept.open(&kept_arena.source)
   if only_one {
-    if names.count != 0 {
-      return Checkouts.refuse(first = "--one asks about all worlds together", second = "", third = "")
-    }
     let has_plans = OneWorld.has_plans(&m, &wrong, home)
     let is_one = OneWorld.holds(&m, &wrong, home) and has_plans
     wrong.say_again()

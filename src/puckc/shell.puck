@@ -32,7 +32,7 @@ export struct Shell {
   arena: Arenas.Arena
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
-  tells_memory: bool  /// Whether to say who holds memory (`PUCK_MEMORY=1`, [tell_memory]).
+  tells_memory: bool  /// Whether to say who holds memory (`--memory`, [tell_memory]).
   tells_reveals: bool  /// Whether `link` lists each place where a secret becomes public (`--reveals`).
   reports_cache: bool  /// Whether to say what was made and what was cached, and how long each phase took ([lap]),
   verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
@@ -48,6 +48,8 @@ export struct Shell {
   shared: [u8]        /// The folder of a cache that several checkouts share, or nothing ([cache_in]).
   /// Whether the command takes what is cached and puts nothing there, as one does that works on a copy which goes.
   only_reads_cache: bool
+  guards: bool        /// Whether closed arenas are never handed out again (`--guard`, [Arenas.guard]).
+  hashes: [u8]        /// The number of `--hashes` in digits, or nothing.
   refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
   kept: ptr       /// The programs that stay read and checked between commands, or `null`.
@@ -59,25 +61,47 @@ export struct Shell {
 export fn open(m: &Shell, start: ptr) -> bool {
   Os.open_memory(to = &m.system)
   let word = stack([u8; 1024])
-  // Ahead of every arena, so that what is given back was counted when it was taken.
-  let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
-  m.tells_memory = map == "1"
+  // These are read ahead of every arena, so that what is given back was counted when it was taken. [arguments] comes
+  // later, as it needs memory. Whether the words are right is looked at once they are read by the declaration of their
+  // command. That takes none of these names for a value, which may not begin with `--`, and behind a `--` all words are
+  // operands, so what is taken here is what the declaration takes.
+  m.tells_memory = false
+  m.guards = false
+  m.lessens = false
+  var hashes: u64 = 0
+  var digits: u64 = 0
+  let kept = stack([u8; 20])
+  var before: u32 = 0
+  for nth in 1..=most_arguments {
+    let one = Os.argument(start = start, index = nth, to = &word) else { break }
+    if one == "--" { break }
+    if before == 1 {
+      hashes = Texts.parse_u64(text = one) else 0
+      if length(one) <= length(kept) {
+        Views.copy(to = &kept[0..length(one)], from = one)
+        digits = length(one)
+      }
+    }
+    if before == 2 { m.lessens = one == CommandLine.opt_processor.value }
+    before = 0
+    if one == CommandLine.opt_memory.name { m.tells_memory = true }
+    if one == CommandLine.opt_guard.name { m.guards = true }
+    if one == CommandLine.opt_hashes.name { before = 1 }
+    if one == CommandLine.opt_processor.name { before = 2 }
+  }
   m.system.counts = m.tells_memory
-  let number = Os.variable(name = "PUCK_HASHES", to = &word) else ""
-  m.system.secret = Texts.parse_u64(text = number) else 0
-  let guard = Os.variable(name = "PUCK_GUARD", to = &word) else ""
-  if guard == "1" and not Arenas.guard(by = &m.system) { return false }
-  m.use_cache(Os.variable(name = "PUCK_CACHE", to = &word) else "")
-  let processor = Os.variable(name = "PUCK_PROCESSOR", to = &word) else ""
-  m.lessens = processor == "least"
+  m.system.secret = hashes
+  if m.guards and not Arenas.guard(by = &m.system) { return false }
   m.last = now()
   m.start = start
   m.most = 0
   m.shared = ""
   m.only_reads_cache = false
   if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
+  m.hashes = ""
   m.arena.count_as(u32(Purposes.Purpose.command))
   m.room.open(&m.arena.source)
+  m.hashes = m.room.copy(kept[0..min(digits, length(kept))])
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)
   return true
@@ -93,7 +117,7 @@ export positional fn work_in(m: &Shell, path: [u8]) -> bool {
 }
 
 // The most arguments that a command takes.
-const most_arguments: u32 = CommandLine.most_words
+const most_arguments: u32 = CommandLines.most_words
 
 /// The arguments of the command behind the name of the program, or `none` once it said why it does not take them.
 export positional fn arguments(m: &Shell) -> [Path]? {
@@ -134,7 +158,7 @@ export positional fn hold(m: &Shell, number: [u8]) -> bool {
   return true
 }
 
-/// Has the command do with the cache what [word] says, behind `PUCK_CACHE=` or `--cache-`: `report`, `verify`, which
+/// Has the command do with the cache what [word] says, behind `--cache-`: `report`, `verify`, which
 /// reports too, or `fault`, which does both. Another word says nothing, and none takes back what one before it said.
 export positional fn use_cache(m: &Shell, word: [u8]) {
   m.injects_cache_fault = m.injects_cache_fault or word == "fault"
@@ -142,26 +166,52 @@ export positional fn use_cache(m: &Shell, word: [u8]) {
   m.reports_cache = m.reports_cache or m.verifies_cache or word == "report"
 }
 
-/// The arguments with which another `puckc` has the same cores as this one, writes where this one may and does the same
-/// with the same cache, each with a NUL behind it.
-export positional fn held(m: &Shell) -> [u8] {
-  let cores = if m.most == 0 then "" else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
-  return m.room.joined([cores, m.held_places()])
+/// The arguments with which another `puckc` has the same cores as this one, writes where this one may, is told and
+/// guards as this one is and does the same with the same cache, each with a NUL behind it. A command that starts
+/// `puckc` hands it these, or [held_places] where its own words say how many cores it has.
+export positional fn held(m: &Shell) -> [u8] { return m.held_besides("") }
+
+/// The same without what [line], the words of a command as one text, says itself: an option stands once.
+export positional fn held_besides(m: &Shell, line: [u8]) -> [u8] {
+  let cores = if m.most == 0 or is_said(line, CommandLine.opt_cores.name) then ""
+      else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
+  let within = if m.within == "" or is_said(line, CommandLine.opt_within.name) then ""
+      else m.room.joined(["--within\0", m.within, "\0"])
+  return m.room.joined([cores, within, m.settings_besides(line), m.cache_besides(line)])
 }
 
-/// Those of them that say where it writes, for one whose own arguments say how many cores it has.
+/// Those of them that are not the cores.
 export positional fn held_places(m: &Shell) -> [u8] {
   let within = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
-  return m.room.joined([within, m.held_cache()])
+  return m.room.joined([within, m.held_settings(), m.held_cache()])
+}
+
+/// Those of them that say how it works and tells of itself: `--memory`, `--guard`, `--hashes` and `--processor`.
+export positional fn held_settings(m: &Shell) -> [u8] { return m.settings_besides("") }
+
+positional fn is_said(line: [u8], name: [u8]) -> bool { return Texts.find(text = line, part = name) != none }
+
+positional fn settings_besides(m: &Shell, line: [u8]) -> [u8] {
+  let memory: [u8] = if m.tells_memory and not is_said(line, CommandLine.opt_memory.name) then "--memory\0" else ""
+  let guard: [u8] = if m.guards and not is_said(line, CommandLine.opt_guard.name) then "--guard\0" else ""
+  let hashes = if m.hashes == "" or is_said(line, CommandLine.opt_hashes.name) then ""
+      else m.room.joined(["--hashes\0", m.hashes, "\0"])
+  let is_least = m.lessens and not is_said(line, CommandLine.opt_processor.name)
+  let processor: [u8] = if is_least then "--processor\0least\0" else ""
+  return m.room.joined([memory, guard, hashes, processor])
 }
 
 /// Those of them that are of the cache.
-export positional fn held_cache(m: &Shell) -> [u8] {
-  let does: [u8] = if m.injects_cache_fault then "--cache-fault\0"
-      else if m.verifies_cache then "--cache-verify\0"
-      else if m.reports_cache then "--cache-report\0"
+export positional fn held_cache(m: &Shell) -> [u8] { return m.cache_besides("") }
+
+positional fn cache_besides(m: &Shell, line: [u8]) -> [u8] {
+  let does: [u8] = if m.injects_cache_fault then CommandLine.opt_cache_fault.name
+      else if m.verifies_cache then CommandLine.opt_cache_verify.name
+      else if m.reports_cache then CommandLine.opt_cache_report.name
       else ""
-  return if m.shared == "" then does else m.room.joined([does, "--cache-at\0", m.shared, "\0"])
+  let told = if does == "" or is_said(line, does) then "" else m.room.joined([does, "\0"])
+  if m.shared == "" or is_said(line, CommandLine.opt_cache_at.name) { return told }
+  return m.room.joined([told, "--cache-at\0", m.shared, "\0"])
 }
 
 /// The folder of the build cache of a command that writes to the folder [out], or nothing if there is none: the shared
@@ -746,7 +796,7 @@ export positional fn say_number(number: u64) { say(Texts.decimal(number, stack([
 export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }
 
 /// Says to where the command says what went wrong how much the arenas have committed for each purpose ([Purposes]) and
-/// the most that each had, if `PUCK_MEMORY=1` asks for that. [of] says whose memory it is. The highest values of the
+/// the most that each had, if `--memory` asks for that. [of] says whose memory it is. The highest values of the
 /// purposes need not be of the same moment, so their sum is no less than the most that all had at once.
 export positional fn tell_memory(m: &Shell, of: [u8]) {
   if not m.tells_memory { return }

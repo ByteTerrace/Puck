@@ -8,6 +8,7 @@
 module Mcp
 import Arenas
 import CommandLine
+import CommandLines
 import Json
 import JsonRooms
 import JsonRpc
@@ -194,7 +195,13 @@ export enum Tool: u8 {
 }
 
 /// What the value of an argument is.
-export enum Takes: u8 { text = 0 number = 1 truth = 2 texts = 3 }
+export enum Takes: u8 {
+  text = 0
+  number = 1
+  truth = 2
+  texts = 3
+  option = 4   /// What the option of its name of the tool's command takes, which [resolved] puts in its place.
+}
 
 positional struct Declared { tool: Tool name: [u8] title: [u8] reads: bool says: [u8] }
 positional struct Parameter {
@@ -332,7 +339,7 @@ const parameters: [Parameter] = [
     "",
     0
   ),
-  (.start, "seed", .text, false, CommandLine.opt_seed.says, "", 0),
+  (.start, "seed", .option, false, "", "", 0),
   (.start, "wait_ms", .number, false, wait_says, "", 0),
   (.stop, "run", .number, true, "The number that `start` gave.", "", 0),
   (.describe, "world", .text, false, "Only this world.", "", 0),
@@ -348,19 +355,19 @@ const parameters: [Parameter] = [
     0
   ),
   (.rename, "to", .text, true, "The new name, without its module.", "", 0),
-  (.rename, "root", .text, false, CommandLine.opt_root.says, "", 0),
+  (.rename, "root", .option, false, "", "", 0),
   (.rename, "paths", .texts, false, paths_says, "", 0),
   (.rename, "wait_ms", .number, false, wait_says, "", 0),
   (.ask, "folder", .text, true, folder_says, "", 0),
   (.ask, "name", .text, true, "Such as `Lists`, `Lists.List.push` or a word of the language.", "", 0),
-  (.ask, "root", .text, false, CommandLine.opt_root.says, "", 0),
+  (.ask, "root", .option, false, "", "", 0),
   (.ask, "paths", .texts, false, paths_says, "", 0),
-  (.ask, "source", .truth, false, CommandLine.opt_source.says, "", 0),
-  (.ask, "code", .truth, false, CommandLine.opt_code.says, "", 0),
-  (.ask, "isa", .text, false, CommandLine.opt_isa.says, CommandLine.opt_isa.value, 0),
+  (.ask, "source", .option, false, "", "", 0),
+  (.ask, "code", .option, false, "", "", 0),
+  (.ask, "isa", .option, false, "", "", 0),
   (.ask, "wait_ms", .number, false, wait_says, "", 0),
   (.check, "folder", .text, true, folder_says, "", 0),
-  (.check, "root", .text, false, CommandLine.opt_root.says, "", 0),
+  (.check, "root", .option, false, "", "", 0),
   (
     .check,
     "paths",
@@ -370,20 +377,12 @@ const parameters: [Parameter] = [
     "",
     0
   ),
-  (.check, "links", .truth, false, CommandLine.opt_links.says, "", 0),
-  (.check, "fix", .truth, false, CommandLine.opt_fix.says, "", 0),
-  (.check, "each", .truth, false, CommandLine.opt_each.says, "", 0),
-  (.check, "passes", .truth, false, CommandLine.opt_passes.says, "", 0),
-  (.check, "scribble", .truth, false, CommandLine.opt_scribble.says, "", 0),
-  (
-    .check,
-    "platform",
-    .text,
-    false,
-    CommandLine.opt_platform_web_check.says,
-    CommandLine.opt_platform_web_check.value,
-    0
-  ),
+  (.check, "links", .option, false, "", "", 0),
+  (.check, "fix", .option, false, "", "", 0),
+  (.check, "each", .option, false, "", "", 0),
+  (.check, "passes", .option, false, "", "", 0),
+  (.check, "scribble", .option, false, "", "", 0),
+  (.check, "platform", .option, false, "", "", 0),
   (.check, "wait_ms", .number, false, wait_says, "", 0),
   (.edit, "folder", .text, true, folder_says, "", 0),
   (
@@ -395,7 +394,7 @@ const parameters: [Parameter] = [
     "",
     0
   ),
-  (.edit, "root", .text, false, CommandLine.opt_root.says, "", 0),
+  (.edit, "root", .option, false, "", "", 0),
   (.edit, "paths", .texts, false, paths_says, "", 0),
   (.edit, "wait_ms", .number, false, wait_says, "", 0),
   (.puckc, "folder", .text, true, folder_says, "", 0),
@@ -403,8 +402,50 @@ const parameters: [Parameter] = [
   (.puckc, "wait_ms", .number, false, wait_says, "", 0)
 ]
 
+// The command of `puckc` whose options the tool [tool] takes, or nothing.
+positional fn command_of(tool: Tool) -> [u8] {
+  if tool == .start { return CommandLine.verb_run }
+  if tool == .rename { return CommandLine.verb_rename }
+  if tool == .ask { return CommandLine.verb_ask }
+  if tool == .check { return CommandLine.verb_check }
+  if tool == .edit { return CommandLine.verb_edit }
+  return ""
+}
+
+// [p] as it is shown and checked. One that is an option of its tool's command takes its kind, its description and the
+// words to choose from by the declaration of that option, and its description names what the option needs.
+positional fn resolved(r: &Supplies.Supply, p: Parameter) -> Parameter {
+  let to = stack(p)
+  if p.takes != .option { return to }
+  let _ = CommandLine.with_command(command_of(p.tool), (command, shared) {
+    for o in command.options {
+      // An option is named behind its two dashes.
+      let bare = o.name[2..] else { continue }
+      if bare != p.name { continue }
+      to.takes = if o.kind == .toggle then .truth else if o.kind == .number then .number else .text
+      to.says = r.copy(o.says)
+      if o.kind == .choice { to.choices = r.copy(o.value) }
+      for rule in command.rules {
+        let needed = rule.other[2..] else rule.other
+        if rule.option == o.name { to.says = r.joined([to.says, " Requires ", needed, "."]) }
+      }
+    }
+    0
+  })
+  return to
+}
+
+// Each parameter that stands for an option names one that its tool's command declares.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  for p in parameters { resolved(&r, p).takes != .option }
+}
+
 // The most texts that an argument has: as many words as a command takes ([Shell]).
-const most_texts: u32 = CommandLine.most_words
+const most_texts: u32 = CommandLines.most_words
 
 struct Element { type: [u8] }
 struct Property {
@@ -429,20 +470,16 @@ positional fn tools(r: &Supplies.Supply) -> [u8] {
   for one in tools_said {
     let properties = stack(Lists.List(Json.Entry(Property)))
     let needed = stack(Lists.List([u8]))
-    for p in parameters {
-      if p.tool != one.tool { continue }
+    for declared in parameters {
+      if declared.tool != one.tool { continue }
+      let p = resolved(&r, declared)
       let type = match p.takes {
-        text { "string" }
+        text, option { "string" }
         number { "integer" }
         truth { "boolean" }
         texts { "array" }
       }
       var own = Property(type = type, description = p.says)
-      for rule in CommandLine.requirements {
-        if rule.command == one.name and rule.setting.word[2..] == p.name {
-          own.description = r.joined([p.says, " Requires ", rule.other.word[2..], "."])
-        }
-      }
       if p.takes == .number { own.minimum = p.least }
       if p.choices != "" {
         let allowed = stack(Lists.List([u8]))
@@ -483,12 +520,10 @@ export positional fn no_tool(r: &Supplies.Supply, m: Message) -> [u8] {
   return JsonRpc.error(&r, m.id, JsonRpc.invalid_params, why, "", .standard)
 }
 
-positional fn format_problem(r: &Supplies.Supply, bad: CommandLine.Problem) -> [u8] {
-  let tail = if bad.suggestion == "" then ""
-      else if bad.reason == "incompatible options" then r.joined([" and `", bad.suggestion, "`"])
-      else if bad.reason == "missing option" then r.joined([" for `", bad.suggestion, "`"])
-      else r.joined([". Try `", bad.suggestion, "`"])
-  return r.joined([bad.reason, " `", bad.word, "`", tail])
+positional fn format_problem(r: &Supplies.Supply, bad: CommandLines.Problem) -> [u8] {
+  let to = stack(Texts.Writer(to = r.zeros(length(bad.word) + length(bad.other) + length(bad.reason) + 128)))
+  CommandLines.say(bad, &to)
+  return to.written() else "the refused word is too long"
 }
 
 /// Looks whether the arguments of the call [m] are those that [tool] takes. Returns nothing, or what is wrong, with the
@@ -503,14 +538,15 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
   while all.next() bound 256 else { return "there are too many arguments" } {
     if any(for name in seen.used() { name == all.name }) { return r.joined(["duplicate argument `", all.name, "`"]) }
     r.push(&seen, r.copy(all.name))
-    let spec = first(for p in parameters where p.tool == tool and p.name == all.name { p }) else {
+    let declared = first(for p in parameters where p.tool == tool and p.name == all.name { p }) else {
       if names.count == 0 { return r.joined(["there is no argument `", all.name, "`; this tool takes none"]) }
       return r.joined(["there is no argument `", all.name, "`", Valued.meant(&r, names.used(), all.name)])
     }
+    let spec = resolved(&r, declared)
     let own = spec.takes
     let kind = all.value.kind()
     let is_good = kind == .empty or match own {
-          text { kind == .text }
+          text, option { kind == .text }
           number { kind == .number and number_in(all.value) != none }
           truth { kind == .truth }
           texts { are_texts(all.value) }
@@ -535,14 +571,14 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
           return r.joined(["empty or invalid text for `", all.name, "`"])
         }
         if spec.choices != "" {
-          let bad = CommandLine.choice(spec.choices, text)
-          if bad.reason != "" { return format_problem(&r, bad) }
+          let bad = stack(CommandLines.Problem)
+          if not CommandLines.chosen(spec.choices, text, &bad) { return format_problem(&r, bad) }
         }
       }
       continue
     }
     let wants = match own {
-      text { "a text" }
+      text, option { "a text" }
       number { "a whole number from 0 on" }
       truth { "`true` or `false`" }
       texts { "a list of texts" }
@@ -556,7 +592,7 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
   }
   for path in texts_given(&r, m, "paths") {
     if path == "" or any(for c in path { c == '\0' }) { return "each path must be nonempty and contain no NUL" }
-    if (path[0] else 0) == '-' and (path != CommandLine.opt_and.word or tool == .start) {
+    if (path[0] else 0) == '-' and (path != CommandLine.opt_and.name or tool == .start) {
       return r.joined(["use a named argument for `", path, "` or pass the command to puckc"])
     }
   }
@@ -566,21 +602,27 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
     }
     let seed = text_given(&r, m, "seed")
     if seed != "" and not CommandLine.is_seed(seed) {
-      return "a seed has 1 to 32 hexadecimal digits for `seed`"
+      let bad = CommandLines.Problem(fault = .not_hex, word = "seed", low = 1, high = CommandLine.most_seed_digits)
+      return format_problem(&r, bad)
     }
   }
   if tool == .rename or tool == .ask or tool == .check or tool == .edit or tool == .puckc {
     let words = words_of(&r, m, tool)
     let first = words[0] else { return "`words` has no command" }
-    let k = CommandLine.index(first) else {
+    // What the declaration of the command has against the words, in the words that the command itself would say.
+    var said: [u8] = ""
+    let found: u32? = CommandLine.with_command(first, (command, shared) {
+      let bad = CommandLine.read(command, shared, words[1..] else [], &stack(CommandLines.Parsed))
+      if bad.fault != .sound { said = format_problem(&r, bad) }
+      0
+    })
+    if found == none {
       return format_problem(
         &r,
-        CommandLine.Problem(reason = "unknown command", word = first, suggestion = CommandLine.nearest_verb(first)),
+        CommandLines.Problem(fault = .unknown_command, word = first, other = CommandLine.nearest_verb(first)),
       )
     }
-    let v = CommandLine.verbs[k] else CommandLine.verbs[0]
-    let bad = CommandLine.inspect(v, words[1..])
-    if bad.reason != "" { return format_problem(&r, bad) }
+    if said != "" { return said }
   }
   return ""
 }
@@ -634,7 +676,7 @@ export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[
     edit { r.push(&words, CommandLine.verb_edit) }
     check {
       r.push(&words, CommandLine.verb_check)
-      if not truth_given(m, "links") { r.push(&words, CommandLine.opt_json.word) }
+      if not truth_given(m, "links") { r.push(&words, CommandLine.opt_json.name) }
     }
     puckc {
       r.push_all(&words, texts_given(&r, m, "words"))
@@ -645,7 +687,9 @@ export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[
   }
   for p in parameters {
     if p.tool != tool { continue }
-    if p.takes == .truth and truth_given(m, p.name) { r.push(&words, r.joined(["--", p.name])) }
+    // What an option takes stands in the declaration of its command.
+    let spec = resolved(&r, p)
+    if spec.takes == .truth and truth_given(m, p.name) { r.push(&words, r.joined(["--", p.name])) }
     if p.name == "platform" or p.name == "isa" {
       let value = text_given(&r, m, p.name)
       if value != "" {
@@ -655,7 +699,7 @@ export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[
     }
   }
   let root = text_given(&r, m, "root")
-  if root != "" { for one in stack([CommandLine.opt_root.word, root]) { r.push(&words, one) } }
+  if root != "" { for one in stack([CommandLine.opt_root.name, root]) { r.push(&words, one) } }
   r.push_all(&words, texts_given(&r, m, "paths"))
   return words.used()
 }

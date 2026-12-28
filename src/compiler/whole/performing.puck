@@ -8,6 +8,8 @@
 /// console and for each [Event]: `store` when the host starts, `edit` for each save of the sources with whether the
 /// worlds got it, and `end`. So a program that runs this one reads fields and no sentences.
 raw module Performing
+import Usage
+import CommandLines
 import Arenas
 import Assembling
 import Blueprints
@@ -58,21 +60,33 @@ positional fn tell(m: &Shell.Shell, o: &Stores.Options, one: Event) {
   let _ = Os.out(text = m.room.joined([text, "\n"]))
 }
 
-/// Does `puckc run` with the words behind its name. Returns the exit code.
-export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  return play_reading(&m, words, stack(Lists.List(u8)), true, null)
+/// Does `puckc run` with what its words say. Returns the exit code.
+export positional fn run(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  return play_reading(&m, &typed, stack(Lists.List(u8)), true, null)
 }
 
 /// Does the same without the lines on standard input, and puts what the run says of each world at its end behind
 /// [told].
 export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
-  return play_reading(&m, words, &told, false, null)
+  let code: u32? = CommandLine.with_command(CommandLine.verb_run, (command, shared) {
+    let typed = stack(CommandLines.Parsed)
+    if Usage.reads(&m, CommandLine.verb_run, command, shared, words, &typed)
+    then play_reading(&m, &typed, &told, false, null)
+    else CommandLine.invalid
+  })
+  return code else Usage.tell(CommandLine.verb_run)
 }
 
 /// The same with the [Stores.Watcher] at [watcher], or null for none. Unless [words] say how the run goes, its ticks
 /// come as fast as they compute.
 export positional fn play_watched(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8), watcher: ptr) -> u32 {
-  return play_reading(&m, words, &told, false, watcher)
+  let code: u32? = CommandLine.with_command(CommandLine.verb_run, (command, shared) {
+    let typed = stack(CommandLines.Parsed)
+    if Usage.reads(&m, CommandLine.verb_run, command, shared, words, &typed)
+    then play_reading(&m, &typed, &told, false, watcher)
+    else CommandLine.invalid
+  })
+  return code else Usage.tell(CommandLine.verb_run)
 }
 
 foreign puck {
@@ -88,7 +102,7 @@ export struct Run {
 
 positional fn play_reading(
   m: &Shell.Shell,
-  words: [Shell.Path],
+  typed: &CommandLines.Parsed,
   told: &Lists.List(u8),
   reads: bool,
   watcher: ptr,
@@ -97,7 +111,7 @@ positional fn play_reading(
   let p = stack(Stores.Play)
   let s = stack(Standing.Store)
   let by = view_from_pointer([Stores.Watcher], watcher, if watcher == null then 0 else 1)
-  let code = play_in(&m, words, &told, reads, by, &p, &kept, &s)
+  let code = play_in(&m, &typed, &told, reads, by, &p, &kept, &s)
   Standing.close(&m, &s)
   kept.close()
   if m.running != 0 { Os.close(file = m.running) }
@@ -459,7 +473,7 @@ positional fn say_plans(m: &Shell.Shell, worlds: [Stores.Made]) {
 // Does the run with what stays of it however it ends.
 positional fn play_in(
   m: &Shell.Shell,
-  words: [Shell.Path],
+  typed: &CommandLines.Parsed,
   told: &Lists.List(u8),
   reads: bool,
   watcher: [Stores.Watcher],
@@ -469,7 +483,7 @@ positional fn play_in(
 ) -> u32 {
   let o = stack(Stores.Options(out = "out", quiet = any(for one in watcher { one.quiet })))
   let paths = stack(Lists.List(Shell.Path))
-  if not Stores.read_options(&m, words, &o, &paths) { return 2 }
+  Stores.read_options(&m, &typed, &o, &paths)
   let by = watcher[0]
       else Stores.Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
   if by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless {
