@@ -113,7 +113,7 @@ positional fn publish(
 ) -> bool {
   let f = m.functions.get(at) else { return false }
   let all = stack(Lists.List(Modules.Kept))
-  room.push(&all, Summaries.read_row(l.gaps, l.runs_again))
+  room.push(&all, Summaries.read_row(l.gaps, l.runs_again, l.leaving.has_run))
   for one in reveals { room.push(&all, Summaries.row_of(Revealed.sentence(one))) }
   Summaries.put_said(&types, &m, f, l.said.used(), &all, &room)
   return says(&m, at, all.used(), &keep, &room)
