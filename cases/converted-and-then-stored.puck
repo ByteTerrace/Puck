@@ -1,0 +1,710 @@
+/// Where `i32(p + q) else 5` asks by an addition of `i32` whether the sum fits, the word that this gives is the sum
+/// only if it does. On the way where it does not, and behind the `else`, the sum is the number that it was.
+module Converted
+
+fn read(p: u32 in 0..=9, q: u32 in 0..=2147483647, row: &[u32; 1]) -> u64 {
+  let b: u32 = p + q
+  let a: i32 = i32(p + q) else 5
+  row[0] = p + q
+  return u64(row[0]) + (if a == 3 then 1 else 0)
+}
+
+example {
+  let row = stack([u32; 1])
+  read(p = 1, q = 2147483647, row = row) == 2147483648
+  read(p = 1, q = 2, row = row) == 4
+}
+
+fn bytes(
+  p: u8 in 0..=9,
+  q: u8 in 0..=127,
+  row: &[u8; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: u8 = p + q
+  let a: U = U(p + q) else five
+  row[0] = p + q
+  row[1] = max(row[0], 3)
+  let wide: i128 = p + q
+  let bits: u64 = wrap(u64(p + q))
+  return if bits == wrap(u64(wide)) and row[1] == max(wide, 3) and row[0] == b then wide * 1000 + a else 0
+}
+fn bytes_unnamed(
+  p: u8 in 0..=9,
+  q: u8 in 0..=127,
+  row: &[u8; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  row[0] = p + q
+  let a: U = U(p + q) else five
+  row[1] = p + q
+  return if row[0] == row[1] then i128(row[1]) * 1000 + a else 0
+}
+fn bytes_out(
+  p: u8 in 0..=9,
+  q: u8 in 0..=127,
+  row: &[u8; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: u8 = p + q
+  let a: U = U(p + q) else {
+    row[0] = p + q
+    return i128(p + q) * 1000 + 5 + i128(row[0]) - b
+  }
+  row[1] = p + q
+  return i128(row[1]) * 1000 + a
+}
+fn bytes_turns(
+  p: u8 in 0..=9,
+  q: u8 in 0..=127,
+  row: &[u8; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  var last: i128 = 5
+  for i in 0..2 {
+    row[i] = p + q
+    let a: U = U(p + q) else { continue }
+    last = a
+  }
+  row[0] = p + q
+  return i128(row[0]) * 1000 + last
+}
+fn bytes_by(p: u8 in 0..=9, q: u8 in 0..=127, five: U) -> bool where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let row = stack([u8; 2])
+  let whole = i128(p) + q
+  let due = whole * 1000 + (if whole >= least(U) and whole <= greatest(U) then whole else 5)
+  return bytes(p = p, q = q, row = row, five = five) == due
+      and bytes_unnamed(p = p, q = q, row = row, five = five) == due
+      and bytes_out(p = p, q = q, row = row, five = five) == due
+      and bytes_turns(p = p, q = q, row = row, five = five) == due
+}
+fn bytes_all(p: u8 in 0..=9, q: u8 in 0..=127) -> bool {
+  return bytes_by(p = p, q = q, five = 5i8)
+      and bytes_by(p = p, q = q, five = 5u8)
+      and bytes_by(p = p, q = q, five = 5i16)
+      and bytes_by(p = p, q = q, five = 5u16)
+      and bytes_by(p = p, q = q, five = 5i32)
+      and bytes_by(p = p, q = q, five = 5u32)
+      and bytes_by(p = p, q = q, five = 5i64)
+      and bytes_by(p = p, q = q, five = 5u64)
+}
+
+fn halves(
+  p: u16 in 0..=9,
+  q: u16 in 0..=32767,
+  row: &[u16; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: u16 = p + q
+  let a: U = U(p + q) else five
+  row[0] = p + q
+  row[1] = max(row[0], 3)
+  let wide: i128 = p + q
+  let bits: u64 = wrap(u64(p + q))
+  return if bits == wrap(u64(wide)) and row[1] == max(wide, 3) and row[0] == b then wide * 1000 + a else 0
+}
+fn halves_unnamed(
+  p: u16 in 0..=9,
+  q: u16 in 0..=32767,
+  row: &[u16; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  row[0] = p + q
+  let a: U = U(p + q) else five
+  row[1] = p + q
+  return if row[0] == row[1] then i128(row[1]) * 1000 + a else 0
+}
+fn halves_out(
+  p: u16 in 0..=9,
+  q: u16 in 0..=32767,
+  row: &[u16; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: u16 = p + q
+  let a: U = U(p + q) else {
+    row[0] = p + q
+    return i128(p + q) * 1000 + 5 + i128(row[0]) - b
+  }
+  row[1] = p + q
+  return i128(row[1]) * 1000 + a
+}
+fn halves_turns(
+  p: u16 in 0..=9,
+  q: u16 in 0..=32767,
+  row: &[u16; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  var last: i128 = 5
+  for i in 0..2 {
+    row[i] = p + q
+    let a: U = U(p + q) else { continue }
+    last = a
+  }
+  row[0] = p + q
+  return i128(row[0]) * 1000 + last
+}
+fn halves_by(p: u16 in 0..=9, q: u16 in 0..=32767, five: U) -> bool where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let row = stack([u16; 2])
+  let whole = i128(p) + q
+  let due = whole * 1000 + (if whole >= least(U) and whole <= greatest(U) then whole else 5)
+  return halves(p = p, q = q, row = row, five = five) == due
+      and halves_unnamed(p = p, q = q, row = row, five = five) == due
+      and halves_out(p = p, q = q, row = row, five = five) == due
+      and halves_turns(p = p, q = q, row = row, five = five) == due
+}
+fn halves_all(p: u16 in 0..=9, q: u16 in 0..=32767) -> bool {
+  return halves_by(p = p, q = q, five = 5i8)
+      and halves_by(p = p, q = q, five = 5u8)
+      and halves_by(p = p, q = q, five = 5i16)
+      and halves_by(p = p, q = q, five = 5u16)
+      and halves_by(p = p, q = q, five = 5i32)
+      and halves_by(p = p, q = q, five = 5u32)
+      and halves_by(p = p, q = q, five = 5i64)
+      and halves_by(p = p, q = q, five = 5u64)
+}
+
+fn words(
+  p: u32 in 0..=9,
+  q: u32 in 0..=2147483647,
+  row: &[u32; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: u32 = p + q
+  let a: U = U(p + q) else five
+  row[0] = p + q
+  row[1] = max(row[0], 3)
+  let wide: i128 = p + q
+  let bits: u64 = wrap(u64(p + q))
+  return if bits == wrap(u64(wide)) and row[1] == max(wide, 3) and row[0] == b then wide * 1000 + a else 0
+}
+fn words_unnamed(
+  p: u32 in 0..=9,
+  q: u32 in 0..=2147483647,
+  row: &[u32; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  row[0] = p + q
+  let a: U = U(p + q) else five
+  row[1] = p + q
+  return if row[0] == row[1] then i128(row[1]) * 1000 + a else 0
+}
+fn words_out(
+  p: u32 in 0..=9,
+  q: u32 in 0..=2147483647,
+  row: &[u32; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: u32 = p + q
+  let a: U = U(p + q) else {
+    row[0] = p + q
+    return i128(p + q) * 1000 + 5 + i128(row[0]) - b
+  }
+  row[1] = p + q
+  return i128(row[1]) * 1000 + a
+}
+fn words_turns(
+  p: u32 in 0..=9,
+  q: u32 in 0..=2147483647,
+  row: &[u32; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  var last: i128 = 5
+  for i in 0..2 {
+    row[i] = p + q
+    let a: U = U(p + q) else { continue }
+    last = a
+  }
+  row[0] = p + q
+  return i128(row[0]) * 1000 + last
+}
+fn words_by(
+  p: u32 in 0..=9,
+  q: u32 in 0..=2147483647,
+  five: U,
+) -> bool where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let row = stack([u32; 2])
+  let whole = i128(p) + q
+  let due = whole * 1000 + (if whole >= least(U) and whole <= greatest(U) then whole else 5)
+  return words(p = p, q = q, row = row, five = five) == due
+      and words_unnamed(p = p, q = q, row = row, five = five) == due
+      and words_out(p = p, q = q, row = row, five = five) == due
+      and words_turns(p = p, q = q, row = row, five = five) == due
+}
+fn words_all(p: u32 in 0..=9, q: u32 in 0..=2147483647) -> bool {
+  return words_by(p = p, q = q, five = 5i8)
+      and words_by(p = p, q = q, five = 5u8)
+      and words_by(p = p, q = q, five = 5i16)
+      and words_by(p = p, q = q, five = 5u16)
+      and words_by(p = p, q = q, five = 5i32)
+      and words_by(p = p, q = q, five = 5u32)
+      and words_by(p = p, q = q, five = 5i64)
+      and words_by(p = p, q = q, five = 5u64)
+}
+
+fn longs(
+  p: u64 in 0..=9,
+  q: u64 in 0..=9223372036854775807,
+  row: &[u64; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: u64 = p + q
+  let a: U = U(p + q) else five
+  row[0] = p + q
+  row[1] = max(row[0], 3)
+  let wide: i128 = p + q
+  let bits: u64 = wrap(u64(p + q))
+  return if bits == wrap(u64(wide)) and row[1] == max(wide, 3) and row[0] == b then wide * 1000 + a else 0
+}
+fn longs_unnamed(
+  p: u64 in 0..=9,
+  q: u64 in 0..=9223372036854775807,
+  row: &[u64; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  row[0] = p + q
+  let a: U = U(p + q) else five
+  row[1] = p + q
+  return if row[0] == row[1] then i128(row[1]) * 1000 + a else 0
+}
+fn longs_out(
+  p: u64 in 0..=9,
+  q: u64 in 0..=9223372036854775807,
+  row: &[u64; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: u64 = p + q
+  let a: U = U(p + q) else {
+    row[0] = p + q
+    return i128(p + q) * 1000 + 5 + i128(row[0]) - b
+  }
+  row[1] = p + q
+  return i128(row[1]) * 1000 + a
+}
+fn longs_turns(
+  p: u64 in 0..=9,
+  q: u64 in 0..=9223372036854775807,
+  row: &[u64; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  var last: i128 = 5
+  for i in 0..2 {
+    row[i] = p + q
+    let a: U = U(p + q) else { continue }
+    last = a
+  }
+  row[0] = p + q
+  return i128(row[0]) * 1000 + last
+}
+fn longs_by(
+  p: u64 in 0..=9,
+  q: u64 in 0..=9223372036854775807,
+  five: U,
+) -> bool where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let row = stack([u64; 2])
+  let whole = i128(p) + q
+  let due = whole * 1000 + (if whole >= least(U) and whole <= greatest(U) then whole else 5)
+  return longs(p = p, q = q, row = row, five = five) == due
+      and longs_unnamed(p = p, q = q, row = row, five = five) == due
+      and longs_out(p = p, q = q, row = row, five = five) == due
+      and longs_turns(p = p, q = q, row = row, five = five) == due
+}
+fn longs_all(p: u64 in 0..=9, q: u64 in 0..=9223372036854775807) -> bool {
+  return longs_by(p = p, q = q, five = 5i8)
+      and longs_by(p = p, q = q, five = 5u8)
+      and longs_by(p = p, q = q, five = 5i16)
+      and longs_by(p = p, q = q, five = 5u16)
+      and longs_by(p = p, q = q, five = 5i32)
+      and longs_by(p = p, q = q, five = 5u32)
+      and longs_by(p = p, q = q, five = 5i64)
+      and longs_by(p = p, q = q, five = 5u64)
+}
+
+fn signed_bytes(
+  p: i8 in -9..=9,
+  q: i8 in -100..=100,
+  row: &[i8; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: i8 = p + q
+  let a: U = U(p + q) else five
+  row[0] = p + q
+  row[1] = max(row[0], 3)
+  let wide: i128 = p + q
+  let bits: u64 = wrap(u64(p + q))
+  return if bits == wrap(u64(wide)) and row[1] == max(wide, 3) and row[0] == b then wide * 1000 + a else 0
+}
+fn signed_bytes_unnamed(
+  p: i8 in -9..=9,
+  q: i8 in -100..=100,
+  row: &[i8; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  row[0] = p + q
+  let a: U = U(p + q) else five
+  row[1] = p + q
+  return if row[0] == row[1] then i128(row[1]) * 1000 + a else 0
+}
+fn signed_bytes_out(
+  p: i8 in -9..=9,
+  q: i8 in -100..=100,
+  row: &[i8; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: i8 = p + q
+  let a: U = U(p + q) else {
+    row[0] = p + q
+    return i128(p + q) * 1000 + 5 + i128(row[0]) - b
+  }
+  row[1] = p + q
+  return i128(row[1]) * 1000 + a
+}
+fn signed_bytes_turns(
+  p: i8 in -9..=9,
+  q: i8 in -100..=100,
+  row: &[i8; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  var last: i128 = 5
+  for i in 0..2 {
+    row[i] = p + q
+    let a: U = U(p + q) else { continue }
+    last = a
+  }
+  row[0] = p + q
+  return i128(row[0]) * 1000 + last
+}
+fn signed_bytes_by(
+  p: i8 in -9..=9,
+  q: i8 in -100..=100,
+  five: U,
+) -> bool where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let row = stack([i8; 2])
+  let whole = i128(p) + q
+  let due = whole * 1000 + (if whole >= least(U) and whole <= greatest(U) then whole else 5)
+  return signed_bytes(p = p, q = q, row = row, five = five) == due
+      and signed_bytes_unnamed(p = p, q = q, row = row, five = five) == due
+      and signed_bytes_out(p = p, q = q, row = row, five = five) == due
+      and signed_bytes_turns(p = p, q = q, row = row, five = five) == due
+}
+fn signed_bytes_all(p: i8 in -9..=9, q: i8 in -100..=100) -> bool {
+  return signed_bytes_by(p = p, q = q, five = 5i8)
+      and signed_bytes_by(p = p, q = q, five = 5u8)
+      and signed_bytes_by(p = p, q = q, five = 5i16)
+      and signed_bytes_by(p = p, q = q, five = 5u16)
+      and signed_bytes_by(p = p, q = q, five = 5i32)
+      and signed_bytes_by(p = p, q = q, five = 5u32)
+      and signed_bytes_by(p = p, q = q, five = 5i64)
+      and signed_bytes_by(p = p, q = q, five = 5u64)
+}
+
+fn signed_halves(
+  p: i16 in -9..=9,
+  q: i16 in -32000..=32000,
+  row: &[i16; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: i16 = p + q
+  let a: U = U(p + q) else five
+  row[0] = p + q
+  row[1] = max(row[0], 3)
+  let wide: i128 = p + q
+  let bits: u64 = wrap(u64(p + q))
+  return if bits == wrap(u64(wide)) and row[1] == max(wide, 3) and row[0] == b then wide * 1000 + a else 0
+}
+fn signed_halves_unnamed(
+  p: i16 in -9..=9,
+  q: i16 in -32000..=32000,
+  row: &[i16; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  row[0] = p + q
+  let a: U = U(p + q) else five
+  row[1] = p + q
+  return if row[0] == row[1] then i128(row[1]) * 1000 + a else 0
+}
+fn signed_halves_out(
+  p: i16 in -9..=9,
+  q: i16 in -32000..=32000,
+  row: &[i16; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: i16 = p + q
+  let a: U = U(p + q) else {
+    row[0] = p + q
+    return i128(p + q) * 1000 + 5 + i128(row[0]) - b
+  }
+  row[1] = p + q
+  return i128(row[1]) * 1000 + a
+}
+fn signed_halves_turns(
+  p: i16 in -9..=9,
+  q: i16 in -32000..=32000,
+  row: &[i16; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  var last: i128 = 5
+  for i in 0..2 {
+    row[i] = p + q
+    let a: U = U(p + q) else { continue }
+    last = a
+  }
+  row[0] = p + q
+  return i128(row[0]) * 1000 + last
+}
+fn signed_halves_by(
+  p: i16 in -9..=9,
+  q: i16 in -32000..=32000,
+  five: U,
+) -> bool where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let row = stack([i16; 2])
+  let whole = i128(p) + q
+  let due = whole * 1000 + (if whole >= least(U) and whole <= greatest(U) then whole else 5)
+  return signed_halves(p = p, q = q, row = row, five = five) == due
+      and signed_halves_unnamed(p = p, q = q, row = row, five = five) == due
+      and signed_halves_out(p = p, q = q, row = row, five = five) == due
+      and signed_halves_turns(p = p, q = q, row = row, five = five) == due
+}
+fn signed_halves_all(p: i16 in -9..=9, q: i16 in -32000..=32000) -> bool {
+  return signed_halves_by(p = p, q = q, five = 5i8)
+      and signed_halves_by(p = p, q = q, five = 5u8)
+      and signed_halves_by(p = p, q = q, five = 5i16)
+      and signed_halves_by(p = p, q = q, five = 5u16)
+      and signed_halves_by(p = p, q = q, five = 5i32)
+      and signed_halves_by(p = p, q = q, five = 5u32)
+      and signed_halves_by(p = p, q = q, five = 5i64)
+      and signed_halves_by(p = p, q = q, five = 5u64)
+}
+
+fn signed_words(
+  p: i32 in -9..=9,
+  q: i32 in -2147000000..=2147000000,
+  row: &[i32; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: i32 = p + q
+  let a: U = U(p + q) else five
+  row[0] = p + q
+  row[1] = max(row[0], 3)
+  let wide: i128 = p + q
+  let bits: u64 = wrap(u64(p + q))
+  return if bits == wrap(u64(wide)) and row[1] == max(wide, 3) and row[0] == b then wide * 1000 + a else 0
+}
+fn signed_words_unnamed(
+  p: i32 in -9..=9,
+  q: i32 in -2147000000..=2147000000,
+  row: &[i32; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  row[0] = p + q
+  let a: U = U(p + q) else five
+  row[1] = p + q
+  return if row[0] == row[1] then i128(row[1]) * 1000 + a else 0
+}
+fn signed_words_out(
+  p: i32 in -9..=9,
+  q: i32 in -2147000000..=2147000000,
+  row: &[i32; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: i32 = p + q
+  let a: U = U(p + q) else {
+    row[0] = p + q
+    return i128(p + q) * 1000 + 5 + i128(row[0]) - b
+  }
+  row[1] = p + q
+  return i128(row[1]) * 1000 + a
+}
+fn signed_words_turns(
+  p: i32 in -9..=9,
+  q: i32 in -2147000000..=2147000000,
+  row: &[i32; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  var last: i128 = 5
+  for i in 0..2 {
+    row[i] = p + q
+    let a: U = U(p + q) else { continue }
+    last = a
+  }
+  row[0] = p + q
+  return i128(row[0]) * 1000 + last
+}
+fn signed_words_by(
+  p: i32 in -9..=9,
+  q: i32 in -2147000000..=2147000000,
+  five: U,
+) -> bool where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let row = stack([i32; 2])
+  let whole = i128(p) + q
+  let due = whole * 1000 + (if whole >= least(U) and whole <= greatest(U) then whole else 5)
+  return signed_words(p = p, q = q, row = row, five = five) == due
+      and signed_words_unnamed(p = p, q = q, row = row, five = five) == due
+      and signed_words_out(p = p, q = q, row = row, five = five) == due
+      and signed_words_turns(p = p, q = q, row = row, five = five) == due
+}
+fn signed_words_all(p: i32 in -9..=9, q: i32 in -2147000000..=2147000000) -> bool {
+  return signed_words_by(p = p, q = q, five = 5i8)
+      and signed_words_by(p = p, q = q, five = 5u8)
+      and signed_words_by(p = p, q = q, five = 5i16)
+      and signed_words_by(p = p, q = q, five = 5u16)
+      and signed_words_by(p = p, q = q, five = 5i32)
+      and signed_words_by(p = p, q = q, five = 5u32)
+      and signed_words_by(p = p, q = q, five = 5i64)
+      and signed_words_by(p = p, q = q, five = 5u64)
+}
+
+fn signed_longs(
+  p: i64 in -9..=9,
+  q: i64 in -9000000000000000000..=9000000000000000000,
+  row: &[i64; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: i64 = p + q
+  let a: U = U(p + q) else five
+  row[0] = p + q
+  row[1] = max(row[0], 3)
+  let wide: i128 = p + q
+  let bits: u64 = wrap(u64(p + q))
+  return if bits == wrap(u64(wide)) and row[1] == max(wide, 3) and row[0] == b then wide * 1000 + a else 0
+}
+fn signed_longs_unnamed(
+  p: i64 in -9..=9,
+  q: i64 in -9000000000000000000..=9000000000000000000,
+  row: &[i64; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  row[0] = p + q
+  let a: U = U(p + q) else five
+  row[1] = p + q
+  return if row[0] == row[1] then i128(row[1]) * 1000 + a else 0
+}
+fn signed_longs_out(
+  p: i64 in -9..=9,
+  q: i64 in -9000000000000000000..=9000000000000000000,
+  row: &[i64; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let b: i64 = p + q
+  let a: U = U(p + q) else {
+    row[0] = p + q
+    return i128(p + q) * 1000 + 5 + i128(row[0]) - b
+  }
+  row[1] = p + q
+  return i128(row[1]) * 1000 + a
+}
+fn signed_longs_turns(
+  p: i64 in -9..=9,
+  q: i64 in -9000000000000000000..=9000000000000000000,
+  row: &[i64; 2],
+  five: U,
+) -> i128 where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  var last: i128 = 5
+  for i in 0..2 {
+    row[i] = p + q
+    let a: U = U(p + q) else { continue }
+    last = a
+  }
+  row[0] = p + q
+  return i128(row[0]) * 1000 + last
+}
+fn signed_longs_by(
+  p: i64 in -9..=9,
+  q: i64 in -9000000000000000000..=9000000000000000000,
+  five: U,
+) -> bool where U in i8, u8, i16, u16, i32, u32, i64, u64 {
+  let row = stack([i64; 2])
+  let whole = i128(p) + q
+  let due = whole * 1000 + (if whole >= least(U) and whole <= greatest(U) then whole else 5)
+  return signed_longs(p = p, q = q, row = row, five = five) == due
+      and signed_longs_unnamed(p = p, q = q, row = row, five = five) == due
+      and signed_longs_out(p = p, q = q, row = row, five = five) == due
+      and signed_longs_turns(p = p, q = q, row = row, five = five) == due
+}
+fn signed_longs_all(p: i64 in -9..=9, q: i64 in -9000000000000000000..=9000000000000000000) -> bool {
+  return signed_longs_by(p = p, q = q, five = 5i8)
+      and signed_longs_by(p = p, q = q, five = 5u8)
+      and signed_longs_by(p = p, q = q, five = 5i16)
+      and signed_longs_by(p = p, q = q, five = 5u16)
+      and signed_longs_by(p = p, q = q, five = 5i32)
+      and signed_longs_by(p = p, q = q, five = 5u32)
+      and signed_longs_by(p = p, q = q, five = 5i64)
+      and signed_longs_by(p = p, q = q, five = 5u64)
+}
+
+example {
+  for p in 0..=9 {
+    for back in 0..=130 {
+      bytes_all(p = u8(p), q = u8(127 - min(back, 127)))
+      halves_all(p = u16(p), q = u16(32767 - back * 250))
+      words_all(p = u32(p), q = 2147483647 - u32(back) * 16000000)
+      longs_all(p = u64(p), q = 9223372036854775807 - u64(back) * 70000000000000000)
+    }
+  }
+}
+
+example {
+  for p in -9..=9 {
+    for q in -100..=100 {
+      signed_bytes_all(p = i8(p), q = i8(q))
+      signed_halves_all(p = i16(p), q = i16(q * 320))
+      signed_words_all(p = p, q = q * 21470000)
+      signed_longs_all(p = i64(p), q = i64(q) * 90000000000000000)
+    }
+  }
+}
+
+// A checked index and a checked quotient in the place of the conversion, and other formulas.
+fn others(p: i32 in -9..=9, q: i32 in -100..=100, v: [i32], row: &[i32; 3]) -> bool {
+  let b: i32 = p + q
+  let at = v[p + q] else -1
+  row[0] = p + q
+  let less: i32 = p - q
+  let by = 1000 / (p - q) else -1
+  row[1] = p - q
+  let times: i32 = p * q
+  let short: u8 = u8(p * q) else 7
+  row[2] = p * q
+  let whole = stack([i64(p) + q, i64(p) - q, i64(p) * q])
+  return all(for i in 0..3 { row[i] == whole[i] })
+      and at == (if whole[0] >= 0 and whole[0] < i64(length(v)) then whole[0] * 2 else -1)
+      and by == (1000 / whole[1] else -1)
+      and short == (if whole[2] >= 0 and whole[2] <= 255 then whole[2] else 7)
+}
+
+example {
+  let row = stack([i32; 3])
+  for p in -9..=9 { for q in -100..=100 { others(p = p, q = q, v = [0, 2, 4, 6, 8], row = row) } }
+}
+
+// Within the good way the word is asked together with numbers of the type of the sum.
+fn within(p: u32 in 0..=9, q: u32 in 0..=2147483647, row: &[u32; 2]) -> u64 {
+  let b: u32 = p + q
+  let a: i32 = i32(p + q) else { return 0 }
+  row[0] = max(p + q, q)
+  row[1] = min(b, 7)
+  if b > q and p + q > p { return u64(b) + 1 }
+  return if b == q then 1 else 2
+}
+fn within_signed(p: i32 in -9..=9, q: i32 in -9..=9, row: &[i32; 2]) -> i64 {
+  let b: i32 = p + q
+  let a: u32 = u32(p + q) else { return 0 }
+  row[0] = max(p + q, q)
+  if b > q and p + q > p { return i64(b) + 1 }
+  return if b == q then 1 else 2
+}
+fn beside(p: i64, q: i64, w: i128) -> u32 {
+  let a: i64 = i64(p + q) else { return 0 }
+  if p + q == w { return 1 }
+  return if p + q > w then 2 else 3
+}
+
+example {
+  let row = stack([u32; 2])
+  within(p = 1, q = 6, row = row) == 8 and row[0] == 7 and row[1] == 7
+  within(p = 1, q = 2147483647, row = row) == 0
+  let signed = stack([i32; 2])
+  within_signed(p = 1, q = 6, row = signed) == 8 and signed[0] == 7
+  within_signed(p = 0, q = 6, row = signed) == 1 and within_signed(p = -9, q = 6, row = signed) == 0
+  beside(p = 1, q = 2, w = 3) == 1 and beside(p = -1, q = -2, w = 3) == 3 and beside(p = 3, q = 2, w = 3) == 2
+  beside(p = greatest(i64), q = 1, w = 3) == 0
+}

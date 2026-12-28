@@ -47,3 +47,23 @@ fn perhaps(also: bool, do: fn(i: u32)) {
 }
 // says R019 placeholder
 tick { perhaps(also = also, do = (i) { n = random_at(sea, i) }) }
+// Two conditions that can both hold: the block draws its word twice where they do.
+module ByTwoConditions
+random sea
+state { n: u32 = 0 a: bool = false b: bool = false }
+fn both(a: bool, b: bool, do: fn(i: u32)) {
+  if a { do(i = 1) }
+  if not b { do(i = 1) }
+}
+// says R019 placeholder
+tick { both(a = a, b = b, do = (i) { n = random_at(sea, i) }) }
+// Below 4 both comparisons hold.
+module ByTwoComparisons
+random sea
+state { n: u32 = 0 }
+fn both(at: u32, do: fn(i: u32)) {
+  if at < 4 { do(i = 1) }
+  if at < 8 { do(i = 1) }
+}
+// says R019 placeholder
+tick { both(at = n, do = (i) { n = random_at(sea, i) }) }

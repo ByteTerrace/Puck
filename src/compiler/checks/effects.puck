@@ -151,9 +151,14 @@ positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> La
       let kind = types.row((b.values[v] else Core.Value()).type).is.kind
       return if maker.op == .multiply and Kinds.bytes(of = kind) == 16 then .long_product else .nothing
     }
-    rotate_left, rotate_right, swap_bytes, whole_root, count_ones, leading_zeros, trailing_zeros {
+    rotate_left, rotate_right, swap_bytes, count_ones, leading_zeros, trailing_zeros {
       let kind = types.row(step.type).is.kind
       return if kind == .u32 or kind == .u64 then .nothing else .integers
+    }
+    // A root of 128 bits is worked out from one of 64 and a quotient, which shaders have.
+    whole_root {
+      let kind = types.row(step.type).is.kind
+      return if kind == .u32 or kind == .u64 or kind == .u128 then .nothing else .integers
     }
     else { return .nothing }
   }
