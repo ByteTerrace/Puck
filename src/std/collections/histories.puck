@@ -98,7 +98,8 @@ export fn back_of(of: History(T, N), tick: u32) -> u32? where T in any, N in 1..
   }
   // All before `from` are past the tick, and none from `to` on is. The newest is past it, as seen above. Each step at
   // least halves the at most `N - 1` places between the two, so as many steps as `N - 1` has bits close them.
-  let halvings = bits(u32) - lzcnt(N - 1)
+  let between: u32 = N - 1
+  let halvings = bits(u32) - lzcnt(between)
   var from: u32 in 0..=most = 1
   var to: u32 in 0..=most = of.count
   for _ in 0..halvings {
@@ -342,12 +343,12 @@ example {
   h.drop_latest() and h.next == 0 and h.count == 2
   h.drop_latest() and h.next == 3 and h.count == 1 and h.gone == 2
   h.ticks[2] == 2 and h.entries[2] == Order(unit = 2)
-  all(for i in 0..4 { i == 2 or h.ticks[i] == 0 and h.entries[i] == Order() })
+  all(for i in 0..4 { i == 2 or (h.ticks[i] == 0 and h.entries[i] == Order()) })
   let g = stack(History(Order, 4))
   for i in 0..6 { g.add(tick = i, entry = Order(unit = i)) }
   g.drop_from(3) == 3 and g.next == 3 and g.count == 1 and g.gone == 2
   g.ticks[2] == 2 and g.entries[2] == Order(unit = 2)
-  all(for i in 0..4 { i == 2 or g.ticks[i] == 0 and g.entries[i] == Order() })
+  all(for i in 0..4 { i == 2 or (g.ticks[i] == 0 and g.entries[i] == Order()) })
   g.drop_from(3) == 0 and g.next == 3 and g.count == 1
   g.drop_from(0) == 1 and g.next == 2 and g.count == 0 and g.gone == 2
   g.drop_from(0) == 0 and not g.drop_latest() and g.next == 2
