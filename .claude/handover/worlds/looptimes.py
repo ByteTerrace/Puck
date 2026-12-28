@@ -26,12 +26,12 @@ def scan(pid):
     for x in out:
         nx=min([y for y in srt if y>x['steps']]+[x['steps']+1024]); nx=min(nx,x['steps']+1024); m.seek(x['steps']); t=m.read(nx-x['steps']); e=[k.start() for k in re.finditer(rb'\xc3(?=\xcc|$)',t) if (x['steps']+k.start()+1)%16==0 or t[k.start()+1:k.start()+2]==b'\xcc']; x['size']=(e[0]+1) if e else len(t.rstrip(b'\xcc\x00'))
     return out
-def record(w,flat,one,secs,want):
+def record(w,flat,one,secs,want,comp=R+'l94/bootstrap/seed/puckc',tree=R+'l94'):
     out='t'
-    c=L.cmd('l94',w,200000000,out)
+    c=L.cmd('l94',w,200000000,out); c[2]=comp
     if not flat:
         i=c.index('--ticks'); c[i:i+2]=['--headless']
-    p=subprocess.Popen((['taskset','-c','4'] if one else [])+c,stdout=open(C+'t.txt','w'),stderr=subprocess.STDOUT,cwd=R+'l94',env=L.env(1 if one else None))
+    p=subprocess.Popen((['taskset','-c','4'] if one else [])+c,stdout=open(C+'t.txt','w'),stderr=subprocess.STDOUT,cwd=tree,env=L.env(1 if one else None))
     res={}
     try:
         time.sleep(2.5); pid=child(p); S=scan(pid)

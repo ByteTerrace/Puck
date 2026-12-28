@@ -1,0 +1,5336 @@
+{
+ "wilds clock all 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 233629,
+    "own": 226193.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 52125 ns each. The caller waited 1677 ns of them for the last range, at most 51306. 3176 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 240531,
+    "own": 232883.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 53930 ns each. The caller waited 1722 ns of them for the last range, at most 82505. 3147 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 234624,
+    "own": 227244.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 53974 ns each. The caller waited 1703 ns of them for the last range, at most 58009. 3141 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 228596,
+    "own": 221275.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 52770 ns each. The caller waited 1853 ns of them for the last range, at most 65813. 3116 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 231063,
+    "own": 223637.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 52638 ns each. The caller waited 1881 ns of them for the last range, at most 130164. 3161 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 240567,
+    "own": 232715.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 54677 ns each. The caller waited 1558 ns of them for the last range, at most 72716. 3139 helpers were woken"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 242001,
+    "own": 234335.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "481 long loops on several cores took 92410 ns each. The caller waited 2951 ns of them for the last range, at most 48952. 2405 helpers were woken",
+     "480 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 233803,
+    "own": 226540.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "481 long loops on several cores took 89251 ns each. The caller waited 2702 ns of them for the last range, at most 63349. 2405 helpers were woken",
+     "1 short loops on several cores took 13645 ns each. The caller waited 130 ns of them for the last range, at most 130. 0 helpers were woken",
+     "479 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 239879,
+    "own": 232534.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "481 long loops on several cores took 90729 ns each. The caller waited 3091 ns of them for the last range, at most 72276. 2405 helpers were woken",
+     "1 short loops on several cores took 15880 ns each. The caller waited 2174 ns of them for the last range, at most 2174. 0 helpers were woken",
+     "479 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 247149,
+    "own": 239248.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "481 long loops on several cores took 89326 ns each. The caller waited 2178 ns of them for the last range, at most 63389. 2405 helpers were woken",
+     "1 short loops on several cores took 14397 ns each. The caller waited 761 ns of them for the last range, at most 761. 0 helpers were woken",
+     "479 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 235579,
+    "own": 228432.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "481 long loops on several cores took 89736 ns each. The caller waited 3497 ns of them for the last range, at most 115807. 2405 helpers were woken",
+     "480 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 232732,
+    "own": 225374.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": [
+     "481 long loops on several cores took 88419 ns each. The caller waited 2835 ns of them for the last range, at most 80902. 2405 helpers were woken",
+     "480 short loops found no helper that looked out, and one core ran them"
+    ]
+   }
+  ]
+ },
+ "wilds clock one 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 298235,
+    "own": 291840.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 293294,
+    "own": 286884.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 290756,
+    "own": 284746.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 301823,
+    "own": 295793.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 296825,
+    "own": 290981.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 296471,
+    "own": 290316.0,
+    "hold": [
+     [
+      "wilds",
+      "480",
+      "db2c878eac4ea62100b9ad830e018633"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "wilds flat all 7200": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 91811,
+    "own": 90404.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "14401 long loops on several cores took 16542 ns each. The caller waited 798 ns of them for the last range, at most 49854. 16382 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 93530,
+    "own": 92078.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "14401 long loops on several cores took 17028 ns each. The caller waited 817 ns of them for the last range, at most 67667. 19676 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 94835,
+    "own": 93338.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "14401 long loops on several cores took 17510 ns each. The caller waited 828 ns of them for the last range, at most 279315. 21024 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 91462,
+    "own": 90046.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "14401 long loops on several cores took 16468 ns each. The caller waited 772 ns of them for the last range, at most 57638. 14696 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 92267,
+    "own": 90863.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "14401 long loops on several cores took 16761 ns each. The caller waited 843 ns of them for the last range, at most 187652. 16653 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 92100,
+    "own": 90639.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "14401 long loops on several cores took 16703 ns each. The caller waited 760 ns of them for the last range, at most 49262. 17590 helpers were woken"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 96636,
+    "own": 95184.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "7201 long loops on several cores took 31435 ns each. The caller waited 1467 ns of them for the last range, at most 198082. 35253 helpers were woken",
+     "173 short loops on several cores took 4713 ns each. The caller waited 654 ns of them for the last range, at most 14056. 0 helpers were woken",
+     "7027 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 96882,
+    "own": 95441.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "7201 long loops on several cores took 30366 ns each. The caller waited 1182 ns of them for the last range, at most 58470. 35977 helpers were woken",
+     "9 short loops on several cores took 7882 ns each. The caller waited 599 ns of them for the last range, at most 891. 0 helpers were woken",
+     "7191 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 95626,
+    "own": 94169.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "7201 long loops on several cores took 29858 ns each. The caller waited 1274 ns of them for the last range, at most 38893. 35862 helpers were woken",
+     "36 short loops on several cores took 5779 ns each. The caller waited 559 ns of them for the last range, at most 1152. 0 helpers were woken",
+     "7164 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 96266,
+    "own": 94774.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "7201 long loops on several cores took 30725 ns each. The caller waited 1306 ns of them for the last range, at most 48772. 35939 helpers were woken",
+     "16 short loops on several cores took 6753 ns each. The caller waited 1765 ns of them for the last range, at most 18034. 0 helpers were woken",
+     "7184 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 96390,
+    "own": 94840.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "7201 long loops on several cores took 31207 ns each. The caller waited 1347 ns of them for the last range, at most 19076. 35941 helpers were woken",
+     "17 short loops on several cores took 7230 ns each. The caller waited 992 ns of them for the last range, at most 2535. 0 helpers were woken",
+     "7183 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 97624,
+    "own": 96130.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": [
+     "7201 long loops on several cores took 32179 ns each. The caller waited 1494 ns of them for the last range, at most 198583. 35850 helpers were woken",
+     "40 short loops on several cores took 6545 ns each. The caller waited 770 ns of them for the last range, at most 1814. 0 helpers were woken",
+     "7160 short loops found no helper that looked out, and one core ran them"
+    ]
+   }
+  ]
+ },
+ "wilds flat one 7200": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 150716,
+    "own": 149273.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 150421,
+    "own": 148964.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 150957,
+    "own": 149482.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 150546,
+    "own": 149112.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 150759,
+    "own": 149357.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 150568,
+    "own": 149152.0,
+    "hold": [
+     [
+      "wilds",
+      "7200",
+      "aa9a833cc441fcc2bc550b179f3585ba"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "ambertide clock all 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 297890,
+    "own": 286591.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "993 long loops on several cores took 48956 ns each. The caller waited 2613 ns of them for the last range, at most 550785. 2874 helpers were woken",
+     "9 short loops on several cores took 11252 ns each. The caller waited 1197 ns of them for the last range, at most 2685. 0 helpers were woken",
+     "22 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 287007,
+    "own": 276761.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "993 long loops on several cores took 47376 ns each. The caller waited 2686 ns of them for the last range, at most 491203. 2823 helpers were woken",
+     "18 short loops on several cores took 9910 ns each. The caller waited 1356 ns of them for the last range, at most 2665. 0 helpers were woken",
+     "13 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 290472,
+    "own": 280517.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "993 long loops on several cores took 47756 ns each. The caller waited 1655 ns of them for the last range, at most 55384. 2841 helpers were woken",
+     "12 short loops on several cores took 9042 ns each. The caller waited 1297 ns of them for the last range, at most 3797. 0 helpers were woken",
+     "19 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 288267,
+    "own": 277407.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "993 long loops on several cores took 47276 ns each. The caller waited 1601 ns of them for the last range, at most 25739. 2838 helpers were woken",
+     "14 short loops on several cores took 9457 ns each. The caller waited 1587 ns of them for the last range, at most 2695. 0 helpers were woken",
+     "17 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 288878,
+    "own": 278134.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "993 long loops on several cores took 48266 ns each. The caller waited 1873 ns of them for the last range, at most 59932. 2831 helpers were woken",
+     "17 short loops on several cores took 12483 ns each. The caller waited 1850 ns of them for the last range, at most 3266. 0 helpers were woken",
+     "14 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 288666,
+    "own": 277892.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "993 long loops on several cores took 47741 ns each. The caller waited 2025 ns of them for the last range, at most 53781. 2774 helpers were woken",
+     "16 short loops on several cores took 10737 ns each. The caller waited 1865 ns of them for the last range, at most 3066. 0 helpers were woken",
+     "15 short loops found no helper that looked out, and one core ran them"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 290020,
+    "own": 279719.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 49155 ns each. The caller waited 1941 ns of them for the last range, at most 65774. 2851 helpers were woken",
+     "17 short loops on several cores took 9343 ns each. The caller waited 1673 ns of them for the last range, at most 3727. 0 helpers were woken",
+     "46 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 301241,
+    "own": 289989.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 52182 ns each. The caller waited 1836 ns of them for the last range, at most 57238. 2856 helpers were woken",
+     "10 short loops on several cores took 11796 ns each. The caller waited 1353 ns of them for the last range, at most 3647. 0 helpers were woken",
+     "53 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 298786,
+    "own": 287863.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 51037 ns each. The caller waited 1818 ns of them for the last range, at most 74750. 2854 helpers were woken",
+     "10 short loops on several cores took 11394 ns each. The caller waited 1266 ns of them for the last range, at most 2375. 0 helpers were woken",
+     "53 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 293394,
+    "own": 282212.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 49131 ns each. The caller waited 1908 ns of them for the last range, at most 94608. 2803 helpers were woken",
+     "13 short loops on several cores took 10774 ns each. The caller waited 2095 ns of them for the last range, at most 3326. 0 helpers were woken",
+     "50 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 297602,
+    "own": 286930.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 50270 ns each. The caller waited 1749 ns of them for the last range, at most 59662. 2827 helpers were woken",
+     "10 short loops on several cores took 10647 ns each. The caller waited 1891 ns of them for the last range, at most 4058. 0 helpers were woken",
+     "53 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 285129,
+    "own": 274376.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": [
+     "961 long loops on several cores took 48266 ns each. The caller waited 1620 ns of them for the last range, at most 42109. 2760 helpers were woken",
+     "14 short loops on several cores took 10235 ns each. The caller waited 1869 ns of them for the last range, at most 3707. 0 helpers were woken",
+     "49 short loops found no helper that looked out, and one core ran them"
+    ]
+   }
+  ]
+ },
+ "ambertide clock one 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 393425,
+    "own": 383387.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 398949,
+    "own": 388122.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 389103,
+    "own": 379023.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 390480,
+    "own": 379750.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 390812,
+    "own": 381331.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 398296,
+    "own": 387790.0,
+    "hold": [
+     [
+      "ambertide",
+      "480",
+      "9a82d666099440c5a22b14bb95913847"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "ambertide flat all 4800": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 139678,
+    "own": 137027.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10987 long loops on several cores took 20052 ns each. The caller waited 742 ns of them for the last range, at most 49513. 24524 helpers were woken",
+     "288 short loops on several cores took 3891 ns each. The caller waited 420 ns of them for the last range, at most 3687. 0 helpers were woken",
+     "3 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 140642,
+    "own": 137856.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10987 long loops on several cores took 20146 ns each. The caller waited 758 ns of them for the last range, at most 36990. 25862 helpers were woken",
+     "288 short loops on several cores took 3671 ns each. The caller waited 452 ns of them for the last range, at most 1533. 0 helpers were woken",
+     "3 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 138482,
+    "own": 135823.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10987 long loops on several cores took 20017 ns each. The caller waited 737 ns of them for the last range, at most 46097. 24426 helpers were woken",
+     "288 short loops on several cores took 3739 ns each. The caller waited 409 ns of them for the last range, at most 3597. 0 helpers were woken",
+     "3 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 139156,
+    "own": 136554.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10987 long loops on several cores took 20148 ns each. The caller waited 778 ns of them for the last range, at most 63500. 24704 helpers were woken",
+     "288 short loops on several cores took 3728 ns each. The caller waited 470 ns of them for the last range, at most 4648. 0 helpers were woken",
+     "3 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 141763,
+    "own": 139037.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10987 long loops on several cores took 20787 ns each. The caller waited 771 ns of them for the last range, at most 289814. 26577 helpers were woken",
+     "288 short loops on several cores took 3911 ns each. The caller waited 459 ns of them for the last range, at most 1933. 0 helpers were woken",
+     "3 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 139781,
+    "own": 137158.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10987 long loops on several cores took 20453 ns each. The caller waited 810 ns of them for the last range, at most 37330. 24811 helpers were woken",
+     "288 short loops on several cores took 3957 ns each. The caller waited 411 ns of them for the last range, at most 2034. 0 helpers were woken",
+     "3 short loops found no helper that looked out, and one core ran them"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 139893,
+    "own": 137172.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10921 long loops on several cores took 20063 ns each. The caller waited 731 ns of them for the last range, at most 203503. 24714 helpers were woken",
+     "288 short loops on several cores took 3748 ns each. The caller waited 496 ns of them for the last range, at most 6382. 0 helpers were woken",
+     "69 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 141103,
+    "own": 138329.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10921 long loops on several cores took 20492 ns each. The caller waited 760 ns of them for the last range, at most 44032. 24953 helpers were woken",
+     "288 short loops on several cores took 3941 ns each. The caller waited 459 ns of them for the last range, at most 1773. 0 helpers were woken",
+     "69 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 138677,
+    "own": 135997.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10921 long loops on several cores took 20457 ns each. The caller waited 788 ns of them for the last range, at most 41087. 24532 helpers were woken",
+     "288 short loops on several cores took 3956 ns each. The caller waited 396 ns of them for the last range, at most 1814. 0 helpers were woken",
+     "69 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 137509,
+    "own": 134760.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10921 long loops on several cores took 19919 ns each. The caller waited 742 ns of them for the last range, at most 69270. 25045 helpers were woken",
+     "287 short loops on several cores took 3619 ns each. The caller waited 394 ns of them for the last range, at most 1693. 0 helpers were woken",
+     "70 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 139479,
+    "own": 136798.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10921 long loops on several cores took 20478 ns each. The caller waited 794 ns of them for the last range, at most 34635. 26057 helpers were woken",
+     "288 short loops on several cores took 3719 ns each. The caller waited 455 ns of them for the last range, at most 3426. 0 helpers were woken",
+     "69 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 137696,
+    "own": 135134.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": [
+     "10921 long loops on several cores took 19987 ns each. The caller waited 731 ns of them for the last range, at most 34174. 24534 helpers were woken",
+     "288 short loops on several cores took 3774 ns each. The caller waited 435 ns of them for the last range, at most 3065. 0 helpers were woken",
+     "69 short loops found no helper that looked out, and one core ran them"
+    ]
+   }
+  ]
+ },
+ "ambertide flat one 4800": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 223430,
+    "own": 220629.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 225000,
+    "own": 222299.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 223620,
+    "own": 220958.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 222936,
+    "own": 220342.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 222710,
+    "own": 220118.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 223459,
+    "own": 220717.0,
+    "hold": [
+     [
+      "ambertide",
+      "4800",
+      "9e0be23a88de1a97d7e5b2c5e578d50d"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "millipede clock all 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 257649,
+    "own": 251040.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 53286 ns each. The caller waited 4568 ns of them for the last range, at most 105498. 3722 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 231337,
+    "own": 225372.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 52185 ns each. The caller waited 4838 ns of them for the last range, at most 81854. 3549 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 254377,
+    "own": 248049.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 51812 ns each. The caller waited 3598 ns of them for the last range, at most 63198. 3741 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 253863,
+    "own": 247406.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 53162 ns each. The caller waited 4961 ns of them for the last range, at most 80381. 3655 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 254552,
+    "own": 248139.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 51156 ns each. The caller waited 3821 ns of them for the last range, at most 58780. 3762 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 245857,
+    "own": 239709.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 52031 ns each. The caller waited 4732 ns of them for the last range, at most 39525. 3566 helpers were woken"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 233443,
+    "own": 227005.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 50503 ns each. The caller waited 3978 ns of them for the last range, at most 44834. 3700 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 248085,
+    "own": 242002.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 51489 ns each. The caller waited 4726 ns of them for the last range, at most 61906. 3569 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 247466,
+    "own": 241179.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 51866 ns each. The caller waited 4649 ns of them for the last range, at most 61515. 3599 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 237488,
+    "own": 231493.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 52788 ns each. The caller waited 4313 ns of them for the last range, at most 62518. 3649 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 249843,
+    "own": 243489.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 52479 ns each. The caller waited 4857 ns of them for the last range, at most 60264. 3744 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 229558,
+    "own": 223201.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": [
+     "905 long loops on several cores took 50160 ns each. The caller waited 4554 ns of them for the last range, at most 33082. 3600 helpers were woken"
+    ]
+   }
+  ]
+ },
+ "millipede clock one 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 326068,
+    "own": 320994.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 333838,
+    "own": 328735.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 338833,
+    "own": 333126.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 332008,
+    "own": 326867.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 347618,
+    "own": 342341.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 345868,
+    "own": 340965.0,
+    "hold": [
+     [
+      "millipede",
+      "480",
+      "cb8d60b3cd635211c888e685ba78e1a1"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "millipede flat all 7200": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 114513,
+    "own": 113210.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9076 ns each. The caller waited 718 ns of them for the last range, at most 70733. 62344 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 129768,
+    "own": 128425.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9910 ns each. The caller waited 657 ns of them for the last range, at most 49533. 62401 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 126505,
+    "own": 125217.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9649 ns each. The caller waited 652 ns of them for the last range, at most 36499. 62409 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 116384,
+    "own": 115090.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 8906 ns each. The caller waited 677 ns of them for the last range, at most 36238. 62445 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 116148,
+    "own": 114841.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9391 ns each. The caller waited 737 ns of them for the last range, at most 33844. 62707 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 116708,
+    "own": 115369.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9170 ns each. The caller waited 618 ns of them for the last range, at most 33984. 62427 helpers were woken"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 127234,
+    "own": 125925.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9564 ns each. The caller waited 641 ns of them for the last range, at most 49744. 62504 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 125911,
+    "own": 124616.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9734 ns each. The caller waited 717 ns of them for the last range, at most 46918. 62472 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 116641,
+    "own": 115318.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9346 ns each. The caller waited 704 ns of them for the last range, at most 28513. 61942 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 126409,
+    "own": 125123.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9968 ns each. The caller waited 780 ns of them for the last range, at most 530056. 62427 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 129087,
+    "own": 127739.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 10087 ns each. The caller waited 777 ns of them for the last range, at most 36329. 62424 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 114822,
+    "own": 113520.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": [
+     "14345 long loops on several cores took 9384 ns each. The caller waited 818 ns of them for the last range, at most 549764. 61524 helpers were woken"
+    ]
+   }
+  ]
+ },
+ "millipede flat one 7200": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 132743,
+    "own": 131548.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 145901,
+    "own": 144692.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 132126,
+    "own": 130925.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 133157,
+    "own": 131985.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 132391,
+    "own": 131226.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 132125,
+    "own": 130928.0,
+    "hold": [
+     [
+      "millipede",
+      "7200",
+      "2cce077ba251250715ccd65ab4b720ff"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "nightshift clock all 600": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 55996,
+    "own": 50103.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 51075 ns each. The caller waited 370 ns of them for the last range, at most 791. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 53053,
+    "own": 47339.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 50053 ns each. The caller waited 898 ns of them for the last range, at most 1012. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 53809,
+    "own": 48105.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 60570 ns each. The caller waited 811 ns of them for the last range, at most 1653. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 53789,
+    "own": 47998.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 53847 ns each. The caller waited 661 ns of them for the last range, at most 1212. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 54490,
+    "own": 48776.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 59153 ns each. The caller waited 2958 ns of them for the last range, at most 7314. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 53195,
+    "own": 47194.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 59701 ns each. The caller waited 1178 ns of them for the last range, at most 1893. 15 helpers were woken"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 54930,
+    "own": 48854.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 52698 ns each. The caller waited 1008 ns of them for the last range, at most 1363. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 52357,
+    "own": 46664.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 54685 ns each. The caller waited 694 ns of them for the last range, at most 1162. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 55298,
+    "own": 49545.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 55310 ns each. The caller waited 808 ns of them for the last range, at most 1132. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 52881,
+    "own": 47061.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 51536 ns each. The caller waited 881 ns of them for the last range, at most 1373. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 54816,
+    "own": 48794.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 54655 ns each. The caller waited 1406 ns of them for the last range, at most 1553. 15 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 53295,
+    "own": 47399.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": [
+     "3 long loops on several cores took 57821 ns each. The caller waited 2895 ns of them for the last range, at most 7614. 15 helpers were woken"
+    ]
+   }
+  ]
+ },
+ "nightshift clock one 600": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 52102,
+    "own": 46529.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 48927,
+    "own": 43612.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 49865,
+    "own": 44335.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 50458,
+    "own": 45166.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 52288,
+    "own": 46585.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 48063,
+    "own": 42626.0,
+    "hold": [
+     [
+      "nightshift",
+      "600",
+      "c1fa982fb93171659d36aa6b50a2100f"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "nightshift flat all 36000": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 13700,
+    "own": 12849.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 45949 ns each. The caller waited 1205 ns of them for the last range, at most 18865. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13807,
+    "own": 12949.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 46780 ns each. The caller waited 777 ns of them for the last range, at most 1874. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13688,
+    "own": 12831.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 47043 ns each. The caller waited 841 ns of them for the last range, at most 1713. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13857,
+    "own": 12990.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 46472 ns each. The caller waited 670 ns of them for the last range, at most 1523. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13756,
+    "own": 12885.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 45007 ns each. The caller waited 843 ns of them for the last range, at most 2074. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13737,
+    "own": 12874.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 42613 ns each. The caller waited 781 ns of them for the last range, at most 2394. 260 helpers were woken"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 13894,
+    "own": 13020.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 46367 ns each. The caller waited 927 ns of them for the last range, at most 8516. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13936,
+    "own": 13069.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 47225 ns each. The caller waited 716 ns of them for the last range, at most 1563. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13800,
+    "own": 12942.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 46979 ns each. The caller waited 1569 ns of them for the last range, at most 26440. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13683,
+    "own": 12829.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 46561 ns each. The caller waited 960 ns of them for the last range, at most 5951. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13723,
+    "own": 12866.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 46557 ns each. The caller waited 815 ns of them for the last range, at most 1683. 260 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13676,
+    "own": 12821.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": [
+     "52 long loops on several cores took 46712 ns each. The caller waited 741 ns of them for the last range, at most 1764. 260 helpers were woken"
+    ]
+   }
+  ]
+ },
+ "nightshift flat one 36000": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 13867,
+    "own": 12992.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 13864,
+    "own": 13003.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 13763,
+    "own": 12906.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 13872,
+    "own": 13011.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 13852,
+    "own": 12993.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 13917,
+    "own": 13057.0,
+    "hold": [
+     [
+      "nightshift",
+      "36000",
+      "27ee41689bea86ec1555da1b8d3ed4dd"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "cells clock all 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 109272,
+    "own": 103433.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 102050,
+    "own": 95985.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 105822,
+    "own": 99871.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 104518,
+    "own": 98533.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 103285,
+    "own": 97489.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 104830,
+    "own": 98823.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 107551,
+    "own": 101370.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 106062,
+    "own": 100428.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 98645,
+    "own": 93101.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 100791,
+    "own": 95273.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 107602,
+    "own": 101636.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 103199,
+    "own": 97343.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "cells clock one 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 98253,
+    "own": 92761.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 94408,
+    "own": 88984.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 98130,
+    "own": 92265.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 97122,
+    "own": 91696.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 90026,
+    "own": 84824.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 98125,
+    "own": 92496.0,
+    "hold": [
+     [
+      "cells",
+      "480",
+      "c438ab5354ae9017574a46f92f0d8649"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "cells flat all 14400": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 39030,
+    "own": 38065.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 39136,
+    "own": 38148.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 39520,
+    "own": 38549.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 38875,
+    "own": 37922.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 39234,
+    "own": 38258.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 38923,
+    "own": 37981.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 39284,
+    "own": 38319.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 38907,
+    "own": 37974.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 38929,
+    "own": 37942.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 38885,
+    "own": 37961.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 38813,
+    "own": 37863.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 39504,
+    "own": 38552.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "cells flat one 14400": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 39570,
+    "own": 38614.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 39583,
+    "own": 38607.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 39556,
+    "own": 38618.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 39074,
+    "own": 38108.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 39094,
+    "own": 38144.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instant": 39497,
+    "own": 38523.0,
+    "hold": [
+     [
+      "cells",
+      "14400",
+      "4a2409c00adc7c1b2d9de2a1e7e1cdbe"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "harbor clock all 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 219556,
+    "own": 11683.004166666668,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 180956 ns each. The caller waited 49154 ns of them for the last world, at most 491802. 1380 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "256 instants ran the ticks of their worlds on several cores in 26746 ns each. The caller waited 3042 ns of them for the last world, at most 68158. 584 helpers were woken",
+     "224 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 210113,
+    "own": 10550.6,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 173808 ns each. The caller waited 47144 ns of them for the last world, at most 446117. 1386 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "240 instants ran the ticks of their worlds on several cores in 24982 ns each. The caller waited 3413 ns of them for the last world, at most 136226. 527 helpers were woken",
+     "240 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 206374,
+    "own": 10735.822916666666,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 169782 ns each. The caller waited 47771 ns of them for the last world, at most 557747. 1386 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "243 instants ran the ticks of their worlds on several cores in 24769 ns each. The caller waited 3847 ns of them for the last world, at most 34314. 530 helpers were woken",
+     "237 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 216944,
+    "own": 11385.841666666667,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 178234 ns each. The caller waited 47952 ns of them for the last world, at most 423275. 1413 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "240 instants ran the ticks of their worlds on several cores in 27341 ns each. The caller waited 3422 ns of them for the last world, at most 62177. 623 helpers were woken",
+     "240 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 206223,
+    "own": 10824.879166666668,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 169836 ns each. The caller waited 45096 ns of them for the last world, at most 436268. 1356 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "258 instants ran the ticks of their worlds on several cores in 24818 ns each. The caller waited 2967 ns of them for the last world, at most 42139. 563 helpers were woken",
+     "222 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 213705,
+    "own": 11099.579166666666,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 175897 ns each. The caller waited 52562 ns of them for the last world, at most 421241. 1393 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "244 instants ran the ticks of their worlds on several cores in 25290 ns each. The caller waited 3452 ns of them for the last world, at most 45886. 526 helpers were woken",
+     "236 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 219565,
+    "own": 10482.008333333333,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 180720 ns each. The caller waited 44520 ns of them for the last world, at most 434786. 1493 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "162 instants ran the ticks of their worlds on several cores in 25757 ns each. The caller waited 3488 ns of them for the last world, at most 67687. 293 helpers were woken",
+     "318 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 202177,
+    "own": 10288.552083333334,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 165639 ns each. The caller waited 38685 ns of them for the last world, at most 414418. 1441 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "184 instants ran the ticks of their worlds on several cores in 23230 ns each. The caller waited 3325 ns of them for the last world, at most 38572. 305 helpers were woken",
+     "296 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 211180,
+    "own": 10578.833333333334,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "476 instants sealed the inputs of their worlds on several cores in 173032 ns each. The caller waited 41990 ns of them for the last world, at most 503204. 1451 helpers were woken",
+     "4 instants sealed the inputs of their worlds on one core",
+     "178 instants ran the ticks of their worlds on several cores in 23778 ns each. The caller waited 2308 ns of them for the last world, at most 23835. 314 helpers were woken",
+     "302 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 205543,
+    "own": 10375.84375,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 168241 ns each. The caller waited 40462 ns of them for the last world, at most 387968. 1454 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "184 instants ran the ticks of their worlds on several cores in 22707 ns each. The caller waited 3281 ns of them for the last world, at most 74610. 302 helpers were woken",
+     "296 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 208246,
+    "own": 10361.591666666667,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "477 instants sealed the inputs of their worlds on several cores in 169913 ns each. The caller waited 40809 ns of them for the last world, at most 383199. 1437 helpers were woken",
+     "3 instants sealed the inputs of their worlds on one core",
+     "185 instants ran the ticks of their worlds on several cores in 22362 ns each. The caller waited 2610 ns of them for the last world, at most 30207. 318 helpers were woken",
+     "295 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 214819,
+    "own": 10611.970833333333,
+    "hold": [
+     [
+      "balance",
+      "480",
+      "4662c4742d5991b12df170c63492cc0b"
+     ],
+     [
+      "boats",
+      "480",
+      "2eabe9e7d89725f785c5e97c12065b4b"
+     ],
+     [
+      "cellar",
+      "142",
+      "ad5002e323ff4fe51dc0de07eb8489ea"
+     ],
+     [
+      "scales",
+      "80",
+      "cd1d748e02de22e52a3f3083df6a9c00"
+     ],
+     [
+      "tide",
+      "240",
+      "3a96c3e840f4f079f279159d00807632"
+     ],
+     [
+      "voyage",
+      "12",
+      "ff4defdc2007a513899a9f98dc803953"
+     ]
+    ],
+    "loops": [
+     "478 instants sealed the inputs of their worlds on several cores in 175884 ns each. The caller waited 43727 ns of them for the last world, at most 448862. 1477 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "171 instants ran the ticks of their worlds on several cores in 23915 ns each. The caller waited 2180 ns of them for the last world, at most 25839. 295 helpers were woken",
+     "309 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ]
+ },
+ "harbor flat all 6000": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 101335,
+    "own": 4387.089666666667,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "5998 instants sealed the inputs of their worlds on several cores in 84388 ns each. The caller waited 17436 ns of them for the last world, at most 306635. 20053 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "1089 instants ran the ticks of their worlds on several cores in 12204 ns each. The caller waited 747 ns of them for the last world, at most 18795. 1450 helpers were woken",
+     "4911 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 103940,
+    "own": 4388.066666666667,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "5998 instants sealed the inputs of their worlds on several cores in 86919 ns each. The caller waited 18246 ns of them for the last world, at most 359435. 19987 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "1104 instants ran the ticks of their worlds on several cores in 12239 ns each. The caller waited 862 ns of them for the last world, at most 29295. 1457 helpers were woken",
+     "4896 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 102307,
+    "own": 4330.6985,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "5998 instants sealed the inputs of their worlds on several cores in 85268 ns each. The caller waited 19571 ns of them for the last world, at most 382438. 20011 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "1078 instants ran the ticks of their worlds on several cores in 12681 ns each. The caller waited 1250 ns of them for the last world, at most 46277. 1642 helpers were woken",
+     "4922 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 102997,
+    "own": 4385.446333333333,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "5998 instants sealed the inputs of their worlds on several cores in 85961 ns each. The caller waited 19074 ns of them for the last world, at most 317677. 20054 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "1064 instants ran the ticks of their worlds on several cores in 12512 ns each. The caller waited 862 ns of them for the last world, at most 21440. 1416 helpers were woken",
+     "4936 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 101536,
+    "own": 4350.8265,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "5998 instants sealed the inputs of their worlds on several cores in 84845 ns each. The caller waited 18183 ns of them for the last world, at most 354755. 20107 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "1038 instants ran the ticks of their worlds on several cores in 12518 ns each. The caller waited 923 ns of them for the last world, at most 27973. 1362 helpers were woken",
+     "4962 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 102564,
+    "own": 4391.5215,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "5998 instants sealed the inputs of their worlds on several cores in 85550 ns each. The caller waited 18357 ns of them for the last world, at most 259898. 20063 helpers were woken",
+     "2 instants sealed the inputs of their worlds on one core",
+     "1073 instants ran the ticks of their worlds on several cores in 12608 ns each. The caller waited 993 ns of them for the last world, at most 45947. 1476 helpers were woken",
+     "4927 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 100394,
+    "own": 4154.818666666667,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "4152 instants sealed the inputs of their worlds on several cores in 77235 ns each. The caller waited 27591 ns of them for the last world, at most 335068. 15731 helpers were woken",
+     "1848 instants sealed the inputs of their worlds on one core",
+     "955 instants ran the ticks of their worlds on several cores in 14902 ns each. The caller waited 435 ns of them for the last world, at most 28413. 0 helpers were woken",
+     "5045 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 106054,
+    "own": 4321.405166666666,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "5068 instants sealed the inputs of their worlds on several cores in 87195 ns each. The caller waited 22397 ns of them for the last world, at most 339437. 18399 helpers were woken",
+     "932 instants sealed the inputs of their worlds on one core",
+     "942 instants ran the ticks of their worlds on several cores in 16028 ns each. The caller waited 440 ns of them for the last world, at most 29004. 6 helpers were woken",
+     "5058 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 103107,
+    "own": 4182.328166666666,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "4226 instants sealed the inputs of their worlds on several cores in 80550 ns each. The caller waited 28618 ns of them for the last world, at most 300073. 15995 helpers were woken",
+     "1774 instants sealed the inputs of their worlds on one core",
+     "955 instants ran the ticks of their worlds on several cores in 15077 ns each. The caller waited 446 ns of them for the last world, at most 18404. 0 helpers were woken",
+     "5045 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 102298,
+    "own": 4254.100833333333,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "4297 instants sealed the inputs of their worlds on several cores in 79615 ns each. The caller waited 23544 ns of them for the last world, at most 229491. 16180 helpers were woken",
+     "1703 instants sealed the inputs of their worlds on one core",
+     "945 instants ran the ticks of their worlds on several cores in 14595 ns each. The caller waited 381 ns of them for the last world, at most 20518. 15 helpers were woken",
+     "5055 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 103182,
+    "own": 4293.774666666666,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "4356 instants sealed the inputs of their worlds on several cores in 81044 ns each. The caller waited 26100 ns of them for the last world, at most 350668. 16372 helpers were woken",
+     "1644 instants sealed the inputs of their worlds on one core",
+     "964 instants ran the ticks of their worlds on several cores in 15331 ns each. The caller waited 430 ns of them for the last world, at most 42580. 3 helpers were woken",
+     "5036 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 103620,
+    "own": 4291.967333333333,
+    "hold": [
+     [
+      "balance",
+      "6000",
+      "1072e1f8a4c67b08a5069de078b8fe9b"
+     ],
+     [
+      "boats",
+      "6000",
+      "bee7b8208974e8f80fa579444544d77e"
+     ],
+     [
+      "cellar",
+      "1929",
+      "345066b481ed9833adee3c70585f77b9"
+     ],
+     [
+      "scales",
+      "1000",
+      "27c28b5f29f00cf5e253a5a08a411207"
+     ],
+     [
+      "tide",
+      "3000",
+      "c352955b44480d228956d83c7f6dafe1"
+     ],
+     [
+      "voyage",
+      "41",
+      "0c8cd5cd6dfeb2ba3292a5953c00c6bd"
+     ]
+    ],
+    "loops": [
+     "4551 instants sealed the inputs of their worlds on several cores in 82306 ns each. The caller waited 22874 ns of them for the last world, at most 249829. 16990 helpers were woken",
+     "1449 instants sealed the inputs of their worlds on one core",
+     "965 instants ran the ticks of their worlds on several cores in 14751 ns each. The caller waited 432 ns of them for the last world, at most 21099. 11 helpers were woken",
+     "5035 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ]
+ },
+ "meadow clock all 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 64670,
+    "own": 43925.86666666667,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "242 instants sealed the inputs of their worlds on several cores in 17649 ns each. The caller waited 6333 ns of them for the last world, at most 56576. 256 helpers were woken",
+     "238 instants sealed the inputs of their worlds on one core",
+     "474 instants ran the ticks of their worlds on several cores in 48086 ns each. The caller waited 13346 ns of them for the last world, at most 89197. 536 helpers were woken",
+     "6 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 66888,
+    "own": 45451.76666666667,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "233 instants sealed the inputs of their worlds on several cores in 18321 ns each. The caller waited 6525 ns of them for the last world, at most 50736. 261 helpers were woken",
+     "247 instants sealed the inputs of their worlds on one core",
+     "474 instants ran the ticks of their worlds on several cores in 50896 ns each. The caller waited 14367 ns of them for the last world, at most 123862. 531 helpers were woken",
+     "6 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 65528,
+    "own": 44673.53333333333,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "240 instants sealed the inputs of their worlds on several cores in 17414 ns each. The caller waited 5315 ns of them for the last world, at most 50915. 258 helpers were woken",
+     "240 instants sealed the inputs of their worlds on one core",
+     "474 instants ran the ticks of their worlds on several cores in 49394 ns each. The caller waited 13344 ns of them for the last world, at most 107282. 545 helpers were woken",
+     "6 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 68718,
+    "own": 46459.433333333334,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "242 instants sealed the inputs of their worlds on several cores in 18800 ns each. The caller waited 6423 ns of them for the last world, at most 44714. 263 helpers were woken",
+     "238 instants sealed the inputs of their worlds on one core",
+     "478 instants ran the ticks of their worlds on several cores in 51190 ns each. The caller waited 13892 ns of them for the last world, at most 149140. 520 helpers were woken",
+     "2 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 66316,
+    "own": 44604.73333333333,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "238 instants sealed the inputs of their worlds on several cores in 17829 ns each. The caller waited 4938 ns of them for the last world, at most 44624. 264 helpers were woken",
+     "242 instants sealed the inputs of their worlds on one core",
+     "477 instants ran the ticks of their worlds on several cores in 50042 ns each. The caller waited 15431 ns of them for the last world, at most 205295. 543 helpers were woken",
+     "3 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 68269,
+    "own": 46190.566666666666,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "231 instants sealed the inputs of their worlds on several cores in 19243 ns each. The caller waited 7049 ns of them for the last world, at most 56817. 259 helpers were woken",
+     "249 instants sealed the inputs of their worlds on one core",
+     "478 instants ran the ticks of their worlds on several cores in 50628 ns each. The caller waited 14394 ns of them for the last world, at most 339988. 510 helpers were woken",
+     "2 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 69866,
+    "own": 43166.566666666666,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "185 instants sealed the inputs of their worlds on several cores in 19465 ns each. The caller waited 4904 ns of them for the last world, at most 61886. 195 helpers were woken",
+     "295 instants sealed the inputs of their worlds on one core",
+     "418 instants ran the ticks of their worlds on several cores in 51908 ns each. The caller waited 15775 ns of them for the last world, at most 701416. 477 helpers were woken",
+     "62 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 69569,
+    "own": 43931.9,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "191 instants sealed the inputs of their worlds on several cores in 18796 ns each. The caller waited 5060 ns of them for the last world, at most 39975. 208 helpers were woken",
+     "289 instants sealed the inputs of their worlds on one core",
+     "414 instants ran the ticks of their worlds on several cores in 51867 ns each. The caller waited 14115 ns of them for the last world, at most 158728. 464 helpers were woken",
+     "66 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 69361,
+    "own": 44276.63333333333,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "189 instants sealed the inputs of their worlds on several cores in 19446 ns each. The caller waited 5536 ns of them for the last world, at most 56987. 211 helpers were woken",
+     "291 instants sealed the inputs of their worlds on one core",
+     "399 instants ran the ticks of their worlds on several cores in 51489 ns each. The caller waited 13158 ns of them for the last world, at most 149190. 456 helpers were woken",
+     "81 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 70274,
+    "own": 43852.166666666664,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "184 instants sealed the inputs of their worlds on several cores in 18375 ns each. The caller waited 5940 ns of them for the last world, at most 54683. 187 helpers were woken",
+     "296 instants sealed the inputs of their worlds on one core",
+     "401 instants ran the ticks of their worlds on several cores in 53251 ns each. The caller waited 14588 ns of them for the last world, at most 162144. 467 helpers were woken",
+     "79 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 68059,
+    "own": 42723.933333333334,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "183 instants sealed the inputs of their worlds on several cores in 19118 ns each. The caller waited 4304 ns of them for the last world, at most 52559. 197 helpers were woken",
+     "297 instants sealed the inputs of their worlds on one core",
+     "401 instants ran the ticks of their worlds on several cores in 50620 ns each. The caller waited 13330 ns of them for the last world, at most 97192. 454 helpers were woken",
+     "79 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 71029,
+    "own": 44890.333333333336,
+    "hold": [
+     [
+      "east",
+      "480",
+      "b5357615f4832f69e2686f01408576ff"
+     ],
+     [
+      "fell",
+      "160",
+      "906391d8c5ef8d1aa88e8ae1e31dc892"
+     ],
+     [
+      "moor",
+      "240",
+      "dbbe80dafe2e8acaef1040572c12df53"
+     ],
+     [
+      "rustler",
+      "16",
+      "8551b0f7bd0e6bc3b2677a3c77698a16"
+     ],
+     [
+      "warden",
+      "80",
+      "043b6ade94d4c56136ee36a22cd893f1"
+     ],
+     [
+      "west",
+      "480",
+      "53b3f9ce6be986cfecdb85ed0d18fb49"
+     ]
+    ],
+    "loops": [
+     "200 instants sealed the inputs of their worlds on several cores in 19971 ns each. The caller waited 5810 ns of them for the last world, at most 44333. 206 helpers were woken",
+     "280 instants sealed the inputs of their worlds on one core",
+     "390 instants ran the ticks of their worlds on several cores in 52553 ns each. The caller waited 13895 ns of them for the last world, at most 153838. 431 helpers were woken",
+     "90 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ]
+ },
+ "meadow flat all 14400": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 19771,
+    "own": 19451.833333333332,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "2020 instants sealed the inputs of their worlds on several cores in 7198 ns each. The caller waited 2217 ns of them for the last world, at most 74130. 162 helpers were woken",
+     "12380 instants sealed the inputs of their worlds on one core",
+     "10468 instants ran the ticks of their worlds on several cores in 17987 ns each. The caller waited 6011 ns of them for the last world, at most 79539. 5859 helpers were woken",
+     "3932 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 20266,
+    "own": 19897.8,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "2044 instants sealed the inputs of their worlds on several cores in 7470 ns each. The caller waited 2391 ns of them for the last world, at most 23654. 174 helpers were woken",
+     "12356 instants sealed the inputs of their worlds on one core",
+     "10711 instants ran the ticks of their worlds on several cores in 18233 ns each. The caller waited 6262 ns of them for the last world, at most 109676. 5975 helpers were woken",
+     "3689 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 19995,
+    "own": 19627.2,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "2035 instants sealed the inputs of their worlds on several cores in 7242 ns each. The caller waited 2240 ns of them for the last world, at most 39544. 167 helpers were woken",
+     "12365 instants sealed the inputs of their worlds on one core",
+     "10540 instants ran the ticks of their worlds on several cores in 18336 ns each. The caller waited 6421 ns of them for the last world, at most 93185. 5862 helpers were woken",
+     "3860 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 20037,
+    "own": 19663.033333333333,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "2027 instants sealed the inputs of their worlds on several cores in 7184 ns each. The caller waited 2139 ns of them for the last world, at most 27181. 160 helpers were woken",
+     "12373 instants sealed the inputs of their worlds on one core",
+     "10298 instants ran the ticks of their worlds on several cores in 18420 ns each. The caller waited 6422 ns of them for the last world, at most 499177. 5811 helpers were woken",
+     "4102 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 21590,
+    "own": 21478.066666666666,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "2003 instants sealed the inputs of their worlds on several cores in 7909 ns each. The caller waited 3069 ns of them for the last world, at most 26920. 264 helpers were woken",
+     "12397 instants sealed the inputs of their worlds on one core",
+     "10848 instants ran the ticks of their worlds on several cores in 18582 ns each. The caller waited 3797 ns of them for the last world, at most 92273. 6721 helpers were woken",
+     "3552 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 20677,
+    "own": 19984.333333333332,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "1957 instants sealed the inputs of their worlds on several cores in 7630 ns each. The caller waited 2786 ns of them for the last world, at most 26059. 180 helpers were woken",
+     "12443 instants sealed the inputs of their worlds on one core",
+     "10915 instants ran the ticks of their worlds on several cores in 17640 ns each. The caller waited 5025 ns of them for the last world, at most 267341. 6473 helpers were woken",
+     "3485 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 23912,
+    "own": 17468.633333333335,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "795 instants sealed the inputs of their worlds on several cores in 7509 ns each. The caller waited 2096 ns of them for the last world, at most 16671. 8 helpers were woken",
+     "13605 instants sealed the inputs of their worlds on one core",
+     "3713 instants ran the ticks of their worlds on several cores in 28273 ns each. The caller waited 8504 ns of them for the last world, at most 106470. 2609 helpers were woken",
+     "10687 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 24235,
+    "own": 18276.066666666666,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "895 instants sealed the inputs of their worlds on several cores in 7523 ns each. The caller waited 2307 ns of them for the last world, at most 32431. 22 helpers were woken",
+     "13505 instants sealed the inputs of their worlds on one core",
+     "3822 instants ran the ticks of their worlds on several cores in 29280 ns each. The caller waited 8174 ns of them for the last world, at most 116468. 2679 helpers were woken",
+     "10578 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 24302,
+    "own": 18146.8,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "889 instants sealed the inputs of their worlds on several cores in 7716 ns each. The caller waited 2357 ns of them for the last world, at most 27371. 17 helpers were woken",
+     "13511 instants sealed the inputs of their worlds on one core",
+     "4047 instants ran the ticks of their worlds on several cores in 28021 ns each. The caller waited 8124 ns of them for the last world, at most 86662. 2773 helpers were woken",
+     "10353 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 23817,
+    "own": 17552.866666666665,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "823 instants sealed the inputs of their worlds on several cores in 7367 ns each. The caller waited 2026 ns of them for the last world, at most 17123. 21 helpers were woken",
+     "13577 instants sealed the inputs of their worlds on one core",
+     "3774 instants ran the ticks of their worlds on several cores in 27517 ns each. The caller waited 7163 ns of them for the last world, at most 176521. 2631 helpers were woken",
+     "10626 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 24151,
+    "own": 17962.966666666667,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "818 instants sealed the inputs of their worlds on several cores in 7473 ns each. The caller waited 2124 ns of them for the last world, at most 15790. 8 helpers were woken",
+     "13582 instants sealed the inputs of their worlds on one core",
+     "3895 instants ran the ticks of their worlds on several cores in 28323 ns each. The caller waited 8114 ns of them for the last world, at most 113433. 2722 helpers were woken",
+     "10505 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 23873,
+    "own": 17598.566666666666,
+    "hold": [
+     [
+      "east",
+      "14400",
+      "e52c8af6167f4b7510b6403632aaba5a"
+     ],
+     [
+      "fell",
+      "4800",
+      "efccb10e82db33975aadacf5953044ac"
+     ],
+     [
+      "moor",
+      "7200",
+      "bb0a861f4da53593be45dd935ca7d948"
+     ],
+     [
+      "rustler",
+      "480",
+      "e6f3ce41f74721729fd7d8ff86c4a3e8"
+     ],
+     [
+      "warden",
+      "2400",
+      "31154c6bbcab8b7a93e40573106912d7"
+     ],
+     [
+      "west",
+      "14400",
+      "9ca07f61ab86088a5bae24a6b7529b50"
+     ]
+    ],
+    "loops": [
+     "846 instants sealed the inputs of their worlds on several cores in 7514 ns each. The caller waited 2152 ns of them for the last world, at most 25388. 11 helpers were woken",
+     "13554 instants sealed the inputs of their worlds on one core",
+     "3895 instants ran the ticks of their worlds on several cores in 27579 ns each. The caller waited 8135 ns of them for the last world, at most 93515. 2658 helpers were woken",
+     "10505 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ]
+ },
+ "moon clock all 480": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 12711,
+    "own": 2889.25,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "120 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 12516,
+    "own": 2995.75,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "1 instants sealed the inputs of their worlds on several cores in 17453 ns each. The caller waited 110 ns of them for the last world, at most 110. 1 helpers were woken",
+     "119 instants sealed the inputs of their worlds on one core",
+     "1 instants ran the ticks of their worlds on several cores in 19025 ns each. The caller waited 280 ns of them for the last world, at most 280. 1 helpers were woken",
+     "119 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13255,
+    "own": 3070.0,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "1 instants sealed the inputs of their worlds on several cores in 11191 ns each. The caller waited 310 ns of them for the last world, at most 310. 1 helpers were woken",
+     "119 instants sealed the inputs of their worlds on one core",
+     "1 instants ran the ticks of their worlds on several cores in 17002 ns each. The caller waited 261 ns of them for the last world, at most 261. 1 helpers were woken",
+     "119 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 11889,
+    "own": 2743.0,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "120 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 13408,
+    "own": 2964.25,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "2 instants sealed the inputs of their worlds on several cores in 12949 ns each. The caller waited 220 ns of them for the last world, at most 260. 2 helpers were woken",
+     "118 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 12669,
+    "own": 2910.0,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "120 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 12160,
+    "own": 2760.25,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "120 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 11749,
+    "own": 2629.5,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "120 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 12421,
+    "own": 2875.75,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "120 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 12471,
+    "own": 3036.75,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "1 instants sealed the inputs of their worlds on several cores in 9889 ns each. The caller waited 331 ns of them for the last world, at most 331. 1 helpers were woken",
+     "119 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 12589,
+    "own": 2881.75,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "1 instants sealed the inputs of their worlds on several cores in 10069 ns each. The caller waited 271 ns of them for the last world, at most 271. 1 helpers were woken",
+     "119 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 12043,
+    "own": 2783.75,
+    "hold": [
+     [
+      "moon",
+      "120",
+      "1fa839d837fd6cd7f1aafb3b51fbcaa4"
+     ],
+     [
+      "twin",
+      "480",
+      "969c26813c13e7425b23ce1838acdbe6"
+     ]
+    ],
+    "loops": [
+     "120 instants sealed the inputs of their worlds on one core",
+     "120 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ]
+ },
+ "moon flat all 36000": {
+  "0": [
+   {
+    "code": 0,
+    "instant": 2788,
+    "own": 1372.5,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2719,
+    "own": 1334.25,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2693,
+    "own": 1322.25,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "1 instants sealed the inputs of their worlds on several cores in 3256 ns each. The caller waited 91 ns of them for the last world, at most 91. 1 helpers were woken",
+     "8999 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2709,
+    "own": 1319.75,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2707,
+    "own": 1328.75,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2690,
+    "own": 1322.75,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ],
+  "A": [
+   {
+    "code": 0,
+    "instant": 2677,
+    "own": 1328.75,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2706,
+    "own": 1326.75,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2683,
+    "own": 1315.75,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2740,
+    "own": 1355.75,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "1 instants sealed the inputs of their worlds on several cores in 2154 ns each. The caller waited 51 ns of them for the last world, at most 51. 1 helpers were woken",
+     "8999 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2692,
+    "own": 1325.5,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   },
+   {
+    "code": 0,
+    "instant": 2732,
+    "own": 1346.5,
+    "hold": [
+     [
+      "moon",
+      "9000",
+      "1d75b39d54550a50d03ea475193f35d8"
+     ],
+     [
+      "twin",
+      "36000",
+      "ecb5c66b5e8cdc7c31d6d39878793d81"
+     ]
+    ],
+    "loops": [
+     "9000 instants sealed the inputs of their worlds on one core",
+     "9000 instants ran the ticks of their worlds on one core"
+    ]
+   }
+  ]
+ }
+}
