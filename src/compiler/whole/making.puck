@@ -419,6 +419,14 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   return said(&h, "", &told)
 }
 
+/// Gives back what [program] linked, the image among it, for who has laid that where it runs and has asked where each
+/// function lies in it ([entry_at]), which finds nothing behind this.
+export positional fn forgets_linked(h: &Making) {
+  if not h.pressed { return }
+  h.press.close()
+  h.pressed = false
+}
+
 /// Has the long loops of [steps] run on several cores, as those of the code of a world do ([Grains]). In front of
 /// [polish]. [program] makes no image then: a program that runs here has nobody who shares its loops.
 export positional fn share(h: &Making, crew: Crews.Crew) -> bool {

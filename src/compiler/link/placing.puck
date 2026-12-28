@@ -93,6 +93,8 @@ export positional fn open(l: &Linker, goal: Linked.Goal, by: &Pages.System) -> b
 /// ahead. It comes behind the last [link] of [l], which may not be asked again; what was placed stays.
 export positional fn settle(l: &Linker) {
   for k in 0..length(l.hands) { if let hand = &l.hands[k] { Waves.close(&hand) } }
+  // Their rows lie in the arena of [l], so whoever closes it behind this finds none.
+  l.hands = []
   Coding.close(&l.bench)
   l.ahead = []
   l.aside.close()
