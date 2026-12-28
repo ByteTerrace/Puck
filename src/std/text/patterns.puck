@@ -53,10 +53,10 @@
 ///
 /// Anchors and lookarounds that look at one letter, such as `^`, `$`, `\b`, `\z` or `(?!x)`, can stand anywhere outside
 /// of a complement and of a repeated part; a part with `?`, `{0}` or `{1}` is not repeated, and with `{0}` it is the
-/// empty text whatever stands in it. One of more, such as `(?=ab)` or `\Z`, stands where nothing is matched on
-/// the far side of it: a lookbehind in front of the pattern, a lookahead behind it, and the same for an alternative or
-/// a side of `&`. Lookarounds do not stand in each other. Alternatives may have lookarounds of their own, which RE#
-/// refuses, up to [PatternTables.most_branches] ways in all.
+/// empty text whatever stands in it. One of more, such as `(?=ab)` or `\Z`, stands where nothing is matched on the far
+/// side of it: a lookbehind in front of the pattern, a lookahead behind it, and the same for an alternative or a side
+/// of `&`. Lookarounds do not stand in each other. Alternatives may have lookarounds of their own, which RE# refuses,
+/// up to [PatternTables.most_branches] ways in all.
 ///
 /// ## Differences from RE#
 ///
@@ -397,7 +397,7 @@ positional fn put_way(p: &Pattern, to: &Ways, way: Way, at: u32) {
     stop(&p, .many_branches, at)
     return
   }
-  to.count = sat(count + 1)
+  to.count = (count + 1)
 }
 
 // A way of a body without conditions.
@@ -954,7 +954,7 @@ positional fn make_all(p: &Pattern) -> bool {
           if not (p.seen[next] else true) {
             p.seen[next] = true else { return false }
             p.queue[tail] = next else { return false }
-            tail = sat(tail + 1)
+            tail = (tail + 1)
           }
         }
       }
@@ -1064,8 +1064,8 @@ positional fn next_literal(p: &Pattern, s: &PatternTables.Search) -> PatternTabl
     s.at = length(s.text) + 1
     return .absent
   }
-  let start = sat(s.at + at)
-  s.at = sat(start + length(literal))
+  let start = (s.at + at)
+  s.at = (start + length(literal))
   return .found(PatternTables.Match(at = start, end = s.at))
 }
 
@@ -1084,7 +1084,7 @@ export fn next(p: &Pattern, s: &PatternTables.Search) -> PatternTables.Outcome {
       s.at = length(s.text) + 1
       return .absent
     }
-    s.at = sat(s.at + at)
+    s.at = (s.at + at)
   }
   let text = s.text
   let states = states_of(&p)
@@ -1111,7 +1111,7 @@ export fn count(p: &Pattern, text: [u8], room: &[u64]) -> u64? {
   var found: u64 = 0
   while true bound greatest(u32) {
     match p.next(&s) {
-      found(_) { sat(found += 1) }
+      found(_) { found += 1 }
       absent { return found }
       failed { return none }
     }
@@ -1156,7 +1156,7 @@ export fn first(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> PatternTabl
     let literal = p.prefix[0..p.prefix_length] else { return .failed }
     let rest = text[low..] else { return .absent }
     let found = Texts.find(text = rest, part = literal) else { return .absent }
-    low = sat(low + found)
+    low = (low + found)
   }
   // One pass from the end keeps the lowest place where a match begins, and nothing else.
   var state = only.finder
@@ -1399,7 +1399,7 @@ positional fn finds(spelling: [u8], text: [u8], want: [u64]) -> bool {
     match p.next(&s) {
       found(m) {
         if m.at != (want[at] else greatest(u64)) or m.end != (want[at + 1] else greatest(u64)) { return false }
-        at = sat(at + 2)
+        at = (at + 2)
       }
       absent { return at == length(want) }
       failed { return false }
@@ -1753,7 +1753,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; trial_room]))
-  let p = stack(Pattern())
+  let p = stack(Pattern(state_limit = 64))
   p.accepts("a") == none
   p.fault == .not_read
   p.message(stack([u8; 128])) == "No pattern has been read"
@@ -1814,10 +1814,7 @@ example {
   let sound = PatternTables.checked(words = table) else { return false }
   PatternTables.accepts(table = sound, text = "123")
   not PatternTables.accepts(table = sound, text = "12a")
-  PatternTables.longest(table = sound, text = "12a", at = 0, room = []) == .found(PatternTables.Match(
-        at = 0,
-        end = 2,
-      ))
+  PatternTables.longest(table = sound, text = "12a", at = 0, room = []) == .found(PatternTables.Match(at = 0, end = 2))
   PatternTables.longest(table = sound, text = "a", at = 0, room = []) == .absent
   let found = stack(PatternTables.Search(text = "a12b3", room = words))
   PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
@@ -1921,7 +1918,7 @@ example {
     PatternTables.next(table = table, s = &s) == .found(PatternTables.Match(at = 1, end = 2))
     PatternTables.next(table = table, s = &s) == .found(PatternTables.Match(at = 3, end = 5))
     PatternTables.next(table = table, s = &s) == .absent
-    if PatternTables.accepts(table = table, text = "123") { sat(found += 1) }
+    if PatternTables.accepts(table = table, text = "123") { found += 1 }
   }
   found == 100
 }

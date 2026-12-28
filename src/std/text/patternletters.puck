@@ -28,8 +28,8 @@ export const mask_words: u32 = most_letters / bits(u64)
 export const most_sets: u32 = 256
 
 /// How many ranges the sets of one pattern have together at most. `\w` has 817 ranges in Unicode 18.0.0, `\W` 818 and
-/// `\p{L}` 694, so this holds ten classes of that size. Each takes eight bytes of the source, whether it is used
-/// or not.
+/// `\p{L}` 694, so this holds ten classes of that size. Each takes eight bytes of the source, whether it is used or
+/// not.
 export const most_ranges: u32 = 8192
 
 /// The characters from [low] to [high], both among them.
@@ -65,7 +65,7 @@ export fn add(to: &Draft, low: u32, high: u32) {
     if one.low > sat(end + 1) { break }
     start = min(start, one.low)
     end = max(end, one.high)
-    sat(past += 1)
+    past += 1
   }
   if past == from {
     // It joins none, so those behind it make room, the last one first.
@@ -75,11 +75,11 @@ export fn add(to: &Draft, low: u32, high: u32) {
     }
     var at = n
     while at > from bound greatest(u32) {
-      let before = range_at(to.ranges, sat(at - 1)) else { break }
+      let before = range_at(to.ranges, (at - 1)) else { break }
       if not put_range(to.ranges, at, before) { break }
-      sat(at -= 1)
+      at -= 1
     }
-    to.count = sat(n + 1)
+    to.count = (n + 1)
   } else {
     // All that it joins become one.
     let gone = sat(sat(past - from) - 1)
@@ -122,7 +122,7 @@ export fn contains(draft: Draft, c: u32) -> bool {
     if c < one.low {
       high = middle
     } else if c > one.high {
-      low = sat(middle + 1)
+      low = (middle + 1)
     } else {
       return true
     }
@@ -136,22 +136,22 @@ export fn clear(draft: &Draft) {
   draft.is_full = false
 }
 
-/// Makes [draft] the set of all characters that it lacks. A byte that is no UTF-8 is no character,
-/// and stays out. [spare] is room for as many ranges again.
+/// Makes [draft] the set of all characters that it lacks. A byte that is no UTF-8 is no character, and stays out.
+/// [spare] is room for as many ranges again.
 export fn negate(draft: &Draft, spare: &[Range]) {
   var next: u32 = 0
   var count: u32 = 0
   for i in 0..draft.count {
     let one = draft.ranges[i] else { return }
     if one.low > next and next < stray {
-      spare[count] = Range(next, min(sat(one.low - 1), stray - 1)) else { draft.is_full = true return }
-      sat(count += 1)
+      spare[count] = Range(next, min((one.low - 1), stray - 1)) else { draft.is_full = true return }
+      count += 1
     }
     next = max(next, sat(one.high + 1))
   }
   if next < stray {
     spare[count] = Range(next, stray - 1) else { draft.is_full = true return }
-    sat(count += 1)
+    count += 1
   }
   draft.count = 0
   for i in 0..count {
@@ -189,16 +189,18 @@ export fn open(pool: &Pool, from: &Memory.Source) -> bool {
   return true
 }
 
-/// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there
-/// already keeps its number.
+/// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there already keeps its
+/// number.
 export fn keep(pool: &Pool, draft: Draft) -> u32? {
   for i in 0..pool.count {
     let span = pool.sets[i] else { return none }
     if span.count == draft.count and all(for k in 0..draft.count {
-      let have = pool.ranges[sat(span.at + k)] else Range(1, 0)
-      let want = draft.ranges[k] else Range(2, 0)
-      have.low == want.low and have.high == want.high
-    }) { return i }
+          let have = pool.ranges[sat(span.at + k)] else Range(1, 0)
+          let want = draft.ranges[k] else Range(2, 0)
+          have.low == want.low and have.high == want.high
+        }) {
+      return i
+    }
   }
   let at = pool.used
   for k in 0..draft.count {
@@ -208,7 +210,7 @@ export fn keep(pool: &Pool, draft: Draft) -> u32? {
   let number = pool.count
   pool.sets[number] = Spans.Span(at = at, count = draft.count) else { return none }
   pool.used = sat(at + draft.count)
-  pool.count = sat(number + 1)
+  pool.count = (number + 1)
   return number
 }
 
@@ -233,8 +235,8 @@ export enum Cut: u8 {
   too_many = 2       /// There are more than [most_letters] letters.
 }
 
-/// Cuts the characters into the letters that the sets of [pool] tell apart, and works out the mask of each set, in
-/// room from [from].
+/// Cuts the characters into the letters that the sets of [pool] tell apart, and works out the mask of each set, in room
+/// from [from].
 export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   let most = sat(sat(pool.used * 2) + 2)
   let found = room([u32; most], &from) else { return .no_memory }
@@ -246,10 +248,10 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   for i in 0..pool.used {
     let one = pool.ranges[i] else { return .no_memory }
     found[given] = one.low else { return .no_memory }
-    sat(given += 1)
+    given += 1
     if one.high < stray {
-      found[given] = sat(one.high + 1) else { return .no_memory }
-      sat(given += 1)
+      found[given] = (one.high + 1) else { return .no_memory }
+      given += 1
     }
   }
   let items = &found[0..given] else { return .no_memory }
@@ -265,7 +267,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
     }
     if not put_word(starts, runs, next) { return .no_memory }
     last = next
-    sat(runs += 1)
+    runs += 1
   }
   // Which sets each run is in.
   let words: u32 = sat(pool.count + 63) / 64
@@ -281,7 +283,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
         if first > one.high { break }
         let at = u64(run) * width + s / 64
         signs[at] = signs[at] | (1u64 << (s % 64)) else { return .no_memory }
-        sat(run += 1)
+        run += 1
       }
     }
   }
@@ -305,7 +307,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       if letters >= most_letters { return .too_many }
       if not put_word(first_of, letters, run) { return .no_memory }
       if not put_letter(of_run, run, sat(u8(letters))) { return .too_many }
-      sat(letters += 1)
+      letters += 1
     }
   }
   let masks = room([u64; u64(max(pool.count, 1u32)) * mask_words], &from) else { return .no_memory }

@@ -19,15 +19,15 @@
 /// whose [Search.at] is that place, and the number of matches is the number of turns of the loop above. It replaces
 /// nothing: a world that writes a text with its matches changed puts the parts together itself.
 ///
-/// A table says its own format. It can come from a file or over a wire, so nothing is matched by its words as they
-/// are: [checked] goes over all of them once and gives a [Table], which is what [accepts], [longest], [next] and
-/// [room_for] take and trust. Of words that are cut short, of another format or with a number that leads out of them it
-/// gives `none`, and [damage_of] says why.
+/// A table says its own format. It can come from a file or over a wire, so nothing is matched by its words as they are:
+/// [checked] goes over all of them once and gives a [Table], which is what [accepts], [longest], [next] and [room_for]
+/// take and trust. Of words that are cut short, of another format or with a number that leads out of them it gives
+/// `none`, and [damage_of] says why.
 ///
 /// Check where the table is loaded, and keep the [Table] for every match behind that. It is a view of the words, so it
 /// cannot outlive them, and it says what they were when it was checked: words that are changed behind the check are the
-/// caller's fault, and give wrong matches. State holds no view, so a world keeps the words and checks them again in each
-/// tick that matches, once, before its first match.
+/// caller's fault, and give wrong matches. State holds no view, so a world keeps the words and checks them again in
+/// each tick that matches, once, before its first match.
 ///
 /// The passes through a text are here once, for a table and for a `Patterns.Pattern`, which makes its states as they
 /// are asked for: the passes take what a machine does as blocks.
@@ -269,7 +269,7 @@ positional fn first_mark(s: &Search, branches: u32, from: u64) -> u64? {
     var marks: u64 = 0
     for b in 0..branches { marks = marks | (s.room[sat(starts_of(&s, b) + w)] else 0) }
     if w == first { marks = marks & (greatest(u64) << (from % bits(u64))) }
-    if marks != 0 { return sat(sat(w * bits(u64)) + tzcnt(marks)) }
+    if marks != 0 { return ((w * bits(u64)) + tzcnt(marks)) }
   }
   return none
 }
@@ -477,7 +477,7 @@ export positional fn longest_match(
       while place < at and state != no_state bound greatest(u32) {
         let step = step_on(from = place)
         state = advance(state = state, letter = step.letter) else { return .failed }
-        place = sat(place + max(step.width, 1u32))
+        place = (place + max(step.width, 1u32))
       }
       if not can_end(state = state) { continue }
     }
@@ -613,9 +613,11 @@ export struct Table {
 
 /// Why words are no table that can be matched by.
 export enum Damage: u8 {
-  head = 0         /// The first word, a count or the state of a whole text is not that of a table, or words are missing.
+  /// The first word, a count or the state of a whole text is not that of a table, or words are missing.
+  head = 0
   branches = 1     /// The record of a branch names a state that there is not.
-  joins = 2        /// A column of states with a body taken up lies outside the table or names a state that there is not.
+  /// A column of states with a body taken up lies outside the table or names a state that there is not.
+  joins = 2
   ascii = 3        /// A byte of ASCII has a letter that there is not.
   starts = 4       /// The runs of characters do not begin at 0 and then in order.
   run_letters = 5  /// A run of characters has a letter that there is not.
@@ -654,7 +656,7 @@ positional fn record(number: u32) -> u64 { return table_records + u64(number) * 
 
 positional fn branch_at(table: [u32], number: u32) -> Branch {
   let base = record(number)
-  let flags = word(table, sat(base + record_flags))
+  let flags = word(table, (base + record_flags))
   return Branch(
     has_behind = flags & flag_behind != 0,
     has_ahead = flags & flag_ahead != 0,
@@ -695,7 +697,7 @@ positional fn damage_in(table: Table) -> Damage? {
     if branch.joins < table.columns_at or u64(branch.joins) + states > length(words) { return .joins }
     // A column has the state behind the take and one more, or 0 for none.
     for state in 0..states bound greatest(u32) {
-      if word(words, sat(u64(branch.joins) + state)) > states { return .joins }
+      if word(words, (u64(branch.joins) + state)) > states { return .joins }
     }
   }
   // The letter of a byte of ASCII, and of a run, picks a step of a state.
@@ -856,7 +858,7 @@ export fn write(into: &[u32], of: Machine) -> u64? {
     let flags = (if branch.has_behind then flag_behind else 0)
         | (if branch.has_ahead then flag_ahead else 0)
         | (if branch.ahead_local then flag_ahead_local else 0)
-    if not put_cell(into, sat(base + record_flags), flags) { return none }
+    if not put_cell(into, (base + record_flags), flags) { return none }
     if not put_cell(into, sat(base + record_body), branch.body) { return none }
     if not put_cell(into, sat(base + record_behind), branch.behind) { return none }
     if not put_cell(into, sat(base + record_ahead), branch.ahead) { return none }
@@ -867,9 +869,9 @@ export fn write(into: &[u32], of: Machine) -> u64? {
     if not branch.has_ahead { continue }
     for state in 0..of.states bound greatest(u32) {
       let taken = of.joined[u64(state) * most_branches + b] else { return none }
-      if not put_cell(into, sat(column + state), taken) { return none }
+      if not put_cell(into, (column + state), taken) { return none }
     }
-    column = sat(column + of.states)
+    column = (column + of.states)
   }
   for r in 0..runs {
     if not put_cell(into, sat(l.starts_at + r), word(starts, r)) { return none }
@@ -935,9 +937,9 @@ export fn accepts(table: Table, text: [u8]) -> bool {
 export fn room_for(table: Table, bytes: u64) -> u64 { return room_of(bytes, table.branches, table.states) }
 
 /// Returns the longest match that begins at the place [at], by a table of [write], or `absent` if none does, also where
-/// [at] is within a letter. [room] is needed only for a lookahead of more than one letter, and then
-/// `length(text) / 64 + 1` words are enough, which [room_for] says more than. It writes into [room], so give it not
-/// that of a [Search] that is under way. It is `failed` if the room is too small.
+/// [at] is within a letter. [room] is needed only for a lookahead of more than one letter, and then `length(text) /
+/// 64 + 1` words are enough, which [room_for] says more than. It writes into [room], so give it not that of a [Search]
+/// that is under way. It is `failed` if the room is too small.
 export fn longest(table: Table, text: [u8], at: u64, room: &[u64]) -> Outcome {
   let made = stack([Branch; most_branches])
   for b in 0..table.branches { made[b] = branch_at(table.words, b) }
