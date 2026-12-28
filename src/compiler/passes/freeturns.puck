@@ -418,17 +418,20 @@ export positional fn address(l: &Loop, c: &Edited.Code, p: u32, near: bool) -> L
   return line
 }
 
-// Between which numbers [term] lies. What is claimed of it counts only where [reached] says that a turn gets there.
-positional fn range_of(c: &Edited.Code, l: &Loop, term: Term, reached: bool) -> Bounds.Range {
+// Between which numbers [term] lies. A claim bounds a write as it bounds a read: the checker proved it for each turn
+// that makes the access, and it can be all that bounds it, as for a place that was loaded. A turn that runs behind a
+// leaving one makes only accesses whose claims its own tests guard, as the checker bounds no index by a later turn's
+// leaving.
+positional fn range_of(c: &Edited.Code, l: &Loop, term: Term) -> Bounds.Range {
   let some = if term.turns then Bounds.between(0, turns_of(&c, term.of) - 1) else l.facts.range(&c, term.of)
   let all = if some.is_empty() then Bounds.between(-far, far) else some
-  return Bounds.result(.multiply, if reached then all.meet(term.claim) else all, Bounds.exactly(term.by))
+  return Bounds.result(.multiply, all.meet(term.claim), Bounds.exactly(term.by))
 }
 
 /// Between which numbers [line] lies in the first turn.
-export positional fn reach(l: &Loop, c: &Edited.Code, line: Line, reached: bool) -> Bounds.Range {
+export positional fn reach(l: &Loop, c: &Edited.Code, line: Line) -> Bounds.Range {
   var all = Bounds.exactly(line.plus)
-  for k in 0..line.terms.count { all = Bounds.result(.add, all, range_of(&c, &l, term_at(&l, line, k), reached)) }
+  for k in 0..line.terms.count { all = Bounds.result(.add, all, range_of(&c, &l, term_at(&l, line, k))) }
   return all
 }
 
@@ -602,19 +605,18 @@ positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relatio
   if not same { return if lies_apart(&c, &l, x, y) or lies_apart(&c, &l, y, x) then .apart else .open }
   // How far the write of one turn lies past the access of another: the turns between them, and what else tells the two
   // apart. A term that no turn changes is the same for both and falls out.
-  let reached = not a.writes
   var past = Bounds.exactly(sat(w.whole.plus - a.whole.plus))
   let gap = l.sum(&c, w.whole, a.whole, -1)
   for k in 0..gap.terms.count {
     let one = term_at(&l, gap, k)
-    if not is_own(&c, &l, one) { past = Bounds.result(.add, past, range_of(&c, &l, one, reached)) }
+    if not is_own(&c, &l, one) { past = Bounds.result(.add, past, range_of(&c, &l, one)) }
   }
   for first in stack([true, false]) {
     let line = if first then w.whole else a.whole
     for k in 0..line.terms.count {
       let one = term_at(&l, line, k)
       if not is_own(&c, &l, one) { continue }
-      past = Bounds.result(if first then .add else .subtract, past, range_of(&c, &l, one, reached))
+      past = Bounds.result(if first then .add else .subtract, past, range_of(&c, &l, one))
     }
   }
   let turns = turns_of(&c, l.at) - 1
@@ -642,7 +644,7 @@ positional fn clear(past: Bounds.Range, more: Bounds.Range, bytes: i256, others:
 // The bytes of an access from a pointer that is known before the loop, or `none` if they have no end.
 positional fn spanned(c: &Edited.Code, l: &Loop, a: Access) -> Span? {
   if not a.near.known { return none }
-  let all = l.reach(&c, a.near, true)
+  let all = l.reach(&c, a.near)
   if all.low.near() < -(1 << 30) or all.high.near() > 1 << 30 or a.long > 1 << 30 { return none }
   if a.near.turn < -(1 << 30) or a.near.turn > 1 << 30 { return none }
   return Span(base = a.near.base, from = all.low.near(), past = sat(all.high.near() + a.long), step = a.near.turn)

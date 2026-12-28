@@ -219,6 +219,9 @@ positional fn loop_of(
 }
 
 // What a turn calls. It writes a number behind each of two addresses, and reads none.
+// `@into_ring` keeps a ring of three words behind the place in it, which only the claims bound: what is loaded has no
+// range. `@at_five` only writes, behind an address that may be a row: at one of five places, which only the claim says
+// of its parameter.
 const doubled: [u8] = """
 
 fn @doubled(%to: ptr, %x: u32) -> (u32) effect present {
@@ -243,6 +246,32 @@ fn @five_from(%of: ptr, %from: u32) -> (u32) effect present {
     next %n.2, %z.2 while %l
   }
   return %z.3
+}
+
+fn @into_ring(%ring: ptr, %x: u32) -> (u32) effect present {
+  %zero = const u32 0
+  %one = const u32 1
+  %three = const u32 3
+  %kept = load u32, %ring + 0
+  %at = prove %kept, 0, 2
+  %p = index %ring, %at, 4
+  store %x, %p + 4
+  %next = add.wrap %at, %one
+  %full = eq %next, %three
+  %round = select %full, %zero, %next
+  %after = prove %round, 0, 2
+  %q = index %ring, %after, 4
+  %y = add.wrap %x, %one
+  store %y, %q + 4
+  store %after, %ring + 0
+  return %x
+}
+
+fn @at_five(%to: ptr, %w: u32, %x: u32) -> (u32) effect present {
+  %at = prove %w, 0, 4
+  %o = index %to, %at, 4
+  store %x, %o + 0
+  return %x
 }
 
 fn @one_of(%of: ptr 4 by %n, %n: u64, %at: u64 in 0 to 5, %most: u32 in 5 to 6) -> (u32) effect present {
@@ -305,6 +334,25 @@ const free: [Shape] = [
   Shape(
     turn = "    %t = rem %v, %some\n    %u = convert u64, %t\n    %w = prove %u, 0, 5\n    %s.2 = call @one_of(%view, %size, %w, %some) -> (u32)\n    store %s.2, %q + 0\n",
   ),
+  // Each writes into a ring of its own row, at a place that differs from row to row: in the turn, and through a call.
+  Shape(
+    turn = "    %row = index %own, %i, 16\n    %three = const u32 3\n    %start = rem %v, %three\n    store %start, %row + 0\n    %kept = load u32, %row + 0\n    %at = prove %kept, 0, 2\n    %o = index %row, %at, 4\n    store %v, %o + 4\n    %s.2 = add.wrap %s, %v\n",
+    behind = "  %e = load u32, %own + 1600\n  %f = load u32, %own + 1604\n  %g = load u32, %own + 1608\n  %h = load u32, %own + 1612\n  %ef = add.wrap %e, %f\n  %gh = add.wrap %g, %h\n  %eh = xor %ef, %gh\n  %r = add.wrap %eh, %s.3\n",
+  ),
+  Shape(
+    turn = "    %row = index %own, %i, 16\n    %three = const u32 3\n    %start = rem %v, %three\n    store %start, %row + 0\n    %s.2 = call @into_ring(%row, %v) -> (u32)\n",
+    behind = "  %e = load u32, %own + 1600\n  %f = load u32, %own + 1604\n  %g = load u32, %own + 1608\n  %h = load u32, %own + 1612\n  %ef = add.wrap %e, %f\n  %gh = add.wrap %g, %h\n  %eh = xor %ef, %gh\n  %r = add.wrap %eh, %s.3\n",
+  ),
+  // A place that only its claim bounds, the last of which ends where the next row begins.
+  Shape(
+    turn = "    %row = index %own, %i, 16\n    %three = const u32 3\n    %w = and %v, %three\n    %t = stack 16\n    store %w, %t + 0\n    %x = load u32, %t + 0\n    %at = prove %x, 0, 3\n    %o = index %row, %at, 4\n    store %i, %o + 0\n    %s.2 = add.wrap %s, %v\n",
+    behind = "  %e = load u32, %own + 1600\n  %r = add.wrap %e, %s.3\n",
+  ),
+  // One that leaves, whose write stands on a claim and is read by nobody.
+  Shape(
+    leaves = true,
+    turn = "    %row = index %own, %i, 16\n    %three = const u32 3\n    %w = and %v, %three\n    %t = stack 16\n    store %w, %t + 0\n    %x = load u32, %t + 0\n    %at = prove %x, 0, 3\n    %o = index %row, %at, 4\n    store %i, %o + 0\n    %s.2 = add.wrap %v, %i\n    %goes = ne %v, %five\n",
+  ),
   // One that leaves gives what it found, and what it wrote is read by nobody.
   Shape(leaves = true, turn = "    %s.2 = add.wrap %v, %i\n    %goes = ne %v, %five\n"),
   Shape(
@@ -346,8 +394,27 @@ const bound_to_order: [Shape] = [
     leaves = true,
     turn = "    %o = index %own, %i, 4\n    store %v, %o + 0\n    %s.2 = add.wrap %v, %i\n    %goes = ne %v, %five\n",
     behind = "  %e = load u32, %own + 1200\n  %r = add.wrap %e, %s.3\n",
+  ),
+  // A claim on a write that reaches into what another turn writes: one place past the row, a window that moves by one
+  // place, one buffer for all turns, and rows that lie closer in a caller than what it calls writes.
+  Shape(
+    turn = "    %row = index %own, %i, 16\n    %w = rem %v, %five\n    %t = stack 16\n    store %w, %t + 0\n    %x = load u32, %t + 0\n    %at = prove %x, 0, 4\n    %o = index %row, %at, 4\n    store %i, %o + 0\n    %s.2 = add.wrap %s, %v\n",
+  ),
+  Shape(
+    turn = "    %row = index %own, %i, 4\n    %w = rem %v, %five\n    %t = stack 16\n    store %w, %t + 0\n    %x = load u32, %t + 0\n    %at = prove %x, 0, 4\n    %o = index %row, %at, 4\n    store %i, %o + 0\n    %s.2 = add.wrap %s, %v\n",
+  ),
+  Shape(
+    turn = "    %w = rem %v, %five\n    %t = stack 16\n    store %w, %t + 0\n    %x = load u32, %t + 0\n    %at = prove %x, 0, 4\n    %o = index %own, %at, 4\n    store %i, %o + 0\n    %s.2 = add.wrap %s, %v\n",
+  ),
+  Shape(
+    turn = "    %row = index %own, %i, 8\n    %w = rem %v, %five\n    %s.2 = call @at_five(%row, %w, %i) -> (u32)\n",
   )
 ]
+
+// The ring of a row in a buffer of the caller, as the state of a world is one.
+const caller_rows: Shape = Shape(
+  turn = "    %row = index %b, %i, 16\n    %three = const u32 3\n    %start = rem %v, %three\n    store %start, %row + 0\n    %s.2 = call @into_ring(%row, %v) -> (u32)\n",
+)
 
 positional fn tried(shape: Shape, b: u32, first: u32, turns: u32, seed: u64) -> Trial {
   let from = stack(Arenas.Arena)
@@ -361,22 +428,25 @@ positional fn tried(shape: Shape, b: u32, first: u32, turns: u32, seed: u64) -> 
 }
 
 // Each loop that is free comes to the same in any ranges and any order of them.
-property(nth: u32 in 0..23, first: u32 in 0..=3, turns: u32 in least_turns..=most_turns, seed: u64) {
+property(nth: u32 in 0..27, first: u32 in 0..=3, turns: u32 in least_turns..=most_turns, seed: u64) {
   tried(free[nth], second_row, first, turns, seed) == .same
 }
 
 // One of few turns runs as it was.
-property(nth: u32 in 0..23, first: u32 in 0..=3, turns: u32 in 1..=least_turns - 1, seed: u64) {
+property(nth: u32 in 0..27, first: u32 in 0..=3, turns: u32 in 1..=least_turns - 1, seed: u64) {
   let came = tried(free[nth], second_row, first, turns, seed)
   came == .whole or came == .same
 }
 
 // Where the second row begins anywhere around the first, a turn may read what another one writes. Then it runs as it
 // was.
-property(nth: u32 in 0..23, behind: i32 in -2100..=2100, turns: u32 in least_turns..=most_turns, seed: u64) {
+property(nth: u32 in 0..27, behind: i32 in -2100..=2100, turns: u32 in least_turns..=most_turns, seed: u64) {
   let came = tried(free[nth], wrap(u32(3072 + behind)), 0, turns, seed)
   came == .whole or came == .same
 }
 
 // The others stay.
 example { all(for one in bound_to_order { tried(one, second_row, 0, 300, 7) == .refused }) }
+
+// Behind the first buffer, where 300 rows fit.
+example { tried(caller_rows, 3072, 0, 300, 7) == .same }
