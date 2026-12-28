@@ -357,6 +357,8 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
   let f = stack(Pir.Function)
   f = Pir.begin(of = &m)
   f.name = Merged.symbol_in(&r, &m, r.joined([Pir.text(of = &m, symbol = of.name), tag]))
+  // What the line's function may do covers all that its sides may: it calls them.
+  f.effect = of.effect
   let now: &[u32] = r.zeros(length(types))
   for k in 0..count {
     r.push(&m.params, params[k] else Pir.Param())

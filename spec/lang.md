@@ -1869,8 +1869,9 @@ since the model cannot tell such code apart. A time for which no limit is known 
 any other: that of a loop whose turns no case counted and whose limit is a million or more.
 The cases count how often each branch goes which way and each loop turns, if 32 of them meet
 the condition. With fewer, both ways count alike and a loop as long as its limit allows. The
-message has both prices. A line that cannot be weighed, as where the model has no price for an
-instruction of a side, is refused too (`X011`) and the message says why. With `==` the
+message has both prices. A side that cannot be made or priced, as where the model has no price
+for one of its instructions, is a fault of the compiler: the check fails and says so, and says
+nothing against the line. With `==` the
 line stays true and tried, and changes no code:
 
 ```puck

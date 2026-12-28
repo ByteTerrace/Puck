@@ -705,10 +705,9 @@ positional fn tell(
 }
 
 const dear_line: [u8] = "The right side of this `=>` costs more than the left one\nnote: {a}\nhelp: Write the line with `==`, which tries it and changes no code."
-const unpriced_line: [u8] = "Nothing says what the right side of this `=>` costs\nnote: {a}\nhelp: Write the line with `==`, which tries it and changes no code."
 
-// Tells once of the line [of] that holds in all versions: the first version of [all] whose right side is clearly worse,
-// or else the first that could not be weighed.
+// Tells once of the line [of] that holds in all versions: the first version of [all] whose right side is clearly worse.
+// Where none is, but one could not be weighed, that is a fault of the compiler and says nothing against the line.
 positional fn tell_price(
   room: &Supplies.Supply,
   p: &Sourcing.Program,
@@ -729,7 +728,13 @@ positional fn tell_price(
     if not is_known and unpriced == length(all) { unpriced = k }
   }
   let one = &all[unpriced] else { return }
-  Sourcing.failed(&p, one.home, one.test.line, 1, .X011, unpriced_line, why_unpriced(&room, one.price))
+  let at = Sourcing.place_of(&p, one.home, one.test.line, 0)
+  let what = why_unpriced(&room, one.price)
+  Sourcing.complain(
+    &p,
+    "puckc",
+    room.joined(["puckc bug weighing the line with `=>` at ", at, ": ", what, " Report a minimal program"]),
+  )
 }
 
 // Both prices of the version [c] of a line.
@@ -750,8 +755,8 @@ positional fn dearer(room: &Supplies.Supply, p: &Sourcing.Program, c: &Claim) ->
 // Why a line could not be weighed.
 positional fn why_unpriced(room: &Supplies.Supply, of: Weighed.Both) -> [u8] {
   let what: [u8] = match of.state {
-    bad_sides { "puckc bug making the code of the two sides. Report a minimal program. " }
-    bad_passes { "puckc bug simplifying the code of the two sides. Report a minimal program. " }
+    bad_sides { "The code made of the two sides is not right. " }
+    bad_passes { "The code that the passes made of the two sides is not right. " }
     unlinked { "The linker made no code of a side. " }
     unpriced { "The price model has no price for an instruction of a side." }
     long { "The price model runs a side for too many instructions to price it." }
