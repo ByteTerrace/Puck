@@ -164,8 +164,14 @@ export positional fn take_in(of: &Supply, list: &Lists.List(T)) where T in zeroe
 }
 
 /// Allocates [count] zeroed elements, returning an empty view on failure. Use `if length(all) != count { return }` to
-/// prove the length to the checker. The supply has already recorded any shortage.
+/// prove the length to the checker. The supply has already recorded any shortage. A count of zero takes no memory and
+/// records none, but faults outside [run] or [open] like any other.
 export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
+  // An empty block would still pad an arena to its next boundary, and would fail where that lies past the end.
+  if count == 0 {
+    if not of.is_open { supply_outside_a_run() }
+    return []
+  }
   if gives(&of) { if let all = room([T; count], &of.from) { return all } }
   of.mark_short()
   return []
