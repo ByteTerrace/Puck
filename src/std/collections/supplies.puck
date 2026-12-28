@@ -90,7 +90,7 @@ export positional fn push(of: &Supply, to: &Lists.List(T), item: T) where T in z
   if not to.push(item) { push_grown(&of, &to, item) }
 }
 
-// Keep growth separate so [push] stays small enough to inline.
+// Growth for [push] and [put], behind the append that fits.
 positional fn push_grown(of: &Supply, to: &Lists.List(T), item: T) where T in zeroed {
   if not gives(&of) or not Growable.push(to = &to, item = item, from = &of.from) { of.mark_short() }
 }
@@ -101,8 +101,7 @@ positional fn gives(of: &Supply) -> bool { return of.is_open and not of.short }
 /// Appends all [items] to [to] in order or records a shortage without appending any. Growth follows
 /// [Growable.push_all].
 export positional fn push_all(of: &Supply, to: &Lists.List(T), items: [T]) where T in zeroed {
-  if to.push_all(items) { return }
-  if not gives(&of) or not Growable.push_all(to = &to, items = items, from = &of.from) { of.mark_short() }
+  if not to.push_all(items) { push_all_grown(&of, &to, items) }
 }
 
 // Append text fragments into existing storage. Half are at most four bytes long.
@@ -115,6 +114,19 @@ workload(n: u32 in 1..=23, part: u32 in 1..=4, had: u32 in 0..=64, short: bool) 
   desk.reserve(&text, 128)
   desk.push_all(&text, stack([u8; 64])[0..had])
   desk.push_all(&text, stack([u8; 23])[0..if short then part else n])
+}
+
+// Growth for [push_all], behind the append that did not fit, which it does not try again as [Growable.push_all] would.
+// Only that function makes the copy of [items] that a source needs which does not keep what it moves.
+positional fn push_all_grown(of: &Supply, to: &Lists.List(T), items: [T]) where T in zeroed {
+  if gives(&of) {
+    if of.from.keeps {
+      if Growable.reserve(of = &to, least = to.count + length(items), from = &of.from) and to.push_all(items) { return }
+    } else if Growable.push_all(to = &to, items = items, from = &of.from) {
+      return
+    }
+  }
+  of.mark_short()
 }
 
 /// The failure result of [put], outside the range of valid list indices.
@@ -297,7 +309,7 @@ workload(count: u32 in 2..=5, n: u32 in 1..=31, m: u32 in 1..=8) {
 /// shortage without appending digits.
 export positional fn push_number(of: &Supply, to: &Lists.List(u8), number: T) where T in integer {
   if number >= 0 and bits(T) <= 64 and write_number(&to, wrap(u64(number))) { return }
-  of.push_all(&to, Texts.decimal(number, stack([u8; Texts.longest_number])))
+  push_decimal(&of, &to, number)
 }
 
 // Numbers of 1 to 10 digits.
@@ -309,6 +321,11 @@ workload(value: u32, shift: u32 in 0..32) {
   let text = stack(Lists.List(u8))
   desk.reserve(&text, 64)
   desk.push_number(&text, value >> shift)
+}
+
+// The way through a buffer, for the numbers that [write_number] does not write.
+positional fn push_decimal(of: &Supply, to: &Lists.List(u8), number: T) where T in integer {
+  of.push_all(&to, Texts.decimal(number, stack([u8; Texts.longest_number])))
 }
 
 const eight: u64 = 100000000
@@ -361,8 +378,15 @@ property(value: u64, shift: u32 in 0..64) {
   text.used() == Texts.decimal(value >> shift, stack([u8; Texts.longest_number]))
 }
 
-/// Puts all bytes of [item] behind [to], the lowest first.
+/// Puts all bytes of [item] behind [to], the lowest first. A shortage appends none of them.
 export positional fn push_bytes(of: &Supply, to: &Lists.List(u8), item: T) where T in u16, u32, u64 {
+  let width: u64 = size(T)
+  let own = to
+  if let free = &own.memory[own.count..own.count + width] {
+    to = Lists.List(memory = own.memory, count = own.count + width)
+    store(T, free, item)
+    return
+  }
   let bytes = stack([u8; size(T)])
   store(T, bytes, item)
   of.push_all(&to, bytes)
@@ -471,13 +495,16 @@ workload(whole: bool) {
 /// `Views.partition_point(items = starts, before = (it) { it <= at })`.
 export positional fn line_starts(of: &Supply, text: [u8]) -> [u32] {
   let starts: &[u32] = of.zeros(Texts.line_of(text, length(text)))
+  // Each text has a line, so only a shortage gives no room.
+  if length(starts) == 0 { return [] }
   Texts.line_starts(text, &starts)
   return starts
 }
 
-// Choose 1,024 bytes to exceed the list storage for the longest generated job (40 steps). The property checks that
-// this budget always suffices.
-const plenty: u32 = 1 << 12
+// A generated job has at most 40 steps. Its lists take under 1,024 bytes even where each growth moves them and leaves
+// the old block behind, and a property requires every job to fit in so many. More would leave fewer of the drawn sizes
+// short.
+const plenty: u32 = 1 << 10
 
 // In a [bytes]-byte arena, require either complete output or a recorded shortage. Reject spurious shortages with
 // ample space and check that a failed nested run restores its caller.
