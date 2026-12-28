@@ -28,8 +28,8 @@ export const most_long: u32 = 128
 struct Pair {
   first: u32                   // The operation that begins the first sum,
   count: u32 in 0..=most_long  // and how many there are up to the last step of the second.
-  one: [bool; most_long]             // Which ones are steps of the first sum,
-  two: [bool; most_long]             // and which ones of the second.
+  one: [bool; most_long]       // Which ones are steps of the first sum,
+  two: [bool; most_long]       // and which ones of the second.
 }
 
 /// Whether a function of [operations] can have two such sums, so that the targets differ.

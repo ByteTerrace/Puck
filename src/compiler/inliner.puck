@@ -42,7 +42,7 @@ const always: u32 = 8
 const small_part: u32 = 24
 const most_whole: u32 = 4
 // The largest function without loops and calls that goes into an innermost loop, however often it is called. A size
-// here is a sum of [Edited.cost]; `Polishing.Order.leaf` is 80 too and counts steps, so the two only happen to be equal.
+// here is a sum of [Edited.cost]. `Polishing.Order.leaf` is 80 too and counts steps: the two only happen to be equal.
 const in_loop: u32 = 80
 // How much all copies of a function may add together, also those that went in already: of one without loops and calls
 // more, and without what the calls of it took, since the registers of its caller need not be saved then.

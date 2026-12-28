@@ -498,8 +498,8 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
 struct Pair {
   first: u32                   // The instruction that begins the first sum,
   count: u32 in 0..=most_long  // and how many there are up to the last step of the second.
-  one: [bool; most_long]             // Which ones are steps of the first sum,
-  two: [bool; most_long]             // and which ones of the second.
+  one: [bool; most_long]       // Which ones are steps of the first sum,
+  two: [bool; most_long]       // and which ones of the second.
 }
 
 struct Steps { count: u32 = 0 last: u32 in 0..most_long = 0 }
