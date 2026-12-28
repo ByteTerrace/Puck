@@ -165,9 +165,8 @@ positional fn count_in(to: &Untried, lacked: Needs) {
 
 example {
   let to = stack(Untried)
-  to = Untried()
-  count_in(to, Needs(sha = true))
-  count_in(to, Needs(aes = true))
+  count_in(&to, Needs(sha = true))
+  count_in(&to, Needs(aes = true))
   to.blocks == 2 and to.needs.sha and to.needs.aes
 }
 

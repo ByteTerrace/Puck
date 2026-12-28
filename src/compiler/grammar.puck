@@ -1041,11 +1041,27 @@ positional fn expression(p: &Parser) {
 positional fn nested_expression(p: &Parser) depth max_depth bound Views.most {
   let from = p.mark()
   if p.accept_word("if") {
+    if p.word == "let" { p.binds_in_value() }
     p.expression()
     p.then_else(from)
   } else {
     let _ = p.climb(1)
   }
+}
+
+// Tells that the `if` of a value binds no name, and takes the `let`, the name and the `=`.
+positional fn binds_in_value(p: &Parser) {
+  p.report(
+    .S002,
+    p.start,
+    p.end,
+    "`if let` cannot give a value\nhelp: `a else b` gives `b` where `a` has no value, as in `let x = n else 4`. To work a value out of what `n` holds, assign a `var` in an `if let` statement.",
+    "",
+    "",
+  )
+  p.take()
+  p.name("the value", "t")
+  p.need(.Assign)
 }
 
 positional fn then_else(p: &Parser, from: Mark) {
@@ -1460,10 +1476,25 @@ positional fn named_type(p: &Parser) {
   }
   // A number of lanes, or a type for each that the struct leaves open: `Box(3)`, `Maps.Map(Item, u32)`.
   if p.start == p.before and p.accept(.OpenParen) {
-    p.expression()
-    while p.accept(.Comma) bound Views.most { p.expression() }
+    p.type_argument()
+    while p.accept(.Comma) bound Views.most { p.type_argument() }
     p.need(.CloseParen)
   }
+}
+
+// Parses an argument of a type: a number of lanes, or a type. A range that stands behind it is told and taken.
+positional fn type_argument(p: &Parser) {
+  p.expression()
+  if p.word != "in" { return }
+  p.tell(
+    .S002,
+    p.start,
+    p.end,
+    "An argument of a type cannot have a range\nhelp: A range stands behind the type of a field, member, element, parameter, result or local. Give a struct a member such as `n: u8 in 0..4` and pass the struct.",
+    "",
+    "",
+  )
+  p.declared_range()
 }
 
 positional fn declared_range(p: &Parser) {
@@ -2119,6 +2150,26 @@ positional fn clause(p: &Parser, word: [u8], kind: SyntaxKind) {
   }
 }
 
+// Parses the facts that a `where` says hold, if there are any. A `,` between two of them is told and read as `and`.
+positional fn holding(p: &Parser) {
+  let from = p.mark()
+  if not p.accept_word("where") { return }
+  p.expression()
+  while p.kind == .Comma and p.next != .OpenBrace and p.next != .End bound Views.most {
+    p.tell(
+      .S002,
+      p.start,
+      p.end,
+      "Facts of a `where` are joined with `and`, not `,`\nhelp: Put `and` in the place of the `,`.\nfix:  and",
+      "",
+      "",
+    )
+    p.take()
+    p.expression()
+  }
+  p.close(from, .Fact)
+}
+
 // Parses what a function says that it gives back, if anything: `ends of since to`, or `ends of.source`.
 positional fn given_back(p: &Parser) {
   while p.word == "ends" and p.next == .Name bound Views.most {
@@ -2153,7 +2204,7 @@ positional fn wheres(p: &Parser) {
       if not p.constrains() { break }
     }
   }
-  p.clause("where", .Fact)
+  p.holding()
 }
 
 // Parses the names that a declaration had before.
@@ -2250,7 +2301,7 @@ positional fn fields(p: &Parser, from: Mark) {
   }
   p.need(.CloseBrace)
   // A struct may leave a type open.
-  if is_state { p.clause("where", .Fact) } else { p.wheres() }
+  if is_state { p.holding() } else { p.wheres() }
   p.close(from, if is_state then .State else .Struct)
 }
 
@@ -2611,7 +2662,7 @@ positional fn exportable(p: &Parser) {
     p.name("the script", "task")
     p.signature(false)
     p.lineage("the script's earlier name", false)
-    p.clause("where", .Fact)
+    p.holding()
     p.scripted = true
     p.block()
     p.scripted = false

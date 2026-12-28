@@ -1,0 +1,6 @@
+/// A range stands behind the type of a member and not behind an argument of a type, and no edit moves it there.
+module RangeInAnArgument
+
+struct Held { n: T } where T in integer
+
+fn read(of: Held(u8 in 0..4)) -> u8 { return of.n }  // says S002 no edit "Give a struct a member"
