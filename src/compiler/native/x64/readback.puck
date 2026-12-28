@@ -20,10 +20,13 @@ import Unwound
 const rsp: u8 = 4
 const rbp: u8 = 5
 
-const the_ret: Instructions.Named = Instructions.find(name = "ret")
-    else Instructions.Named(row = Instructions.no_row, member = 0)
-const the_call: Instructions.Named = Instructions.find(name = "call")
-    else Instructions.Named(row = Instructions.no_row, member = 0)
+const ret_row: u16 = row_of("ret")
+const call_row: u16 = row_of("call")
+
+// The row of the instruction [name] in the table, or that of none.
+positional fn row_of(name: [u8]) -> u16 {
+  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
+}
 
 /// What is not as the function says, or [Emitted.Fault.none]: at which byte of its code, and the letters of the
 /// instruction there, the first one in the low byte.
@@ -42,7 +45,7 @@ positional fn wrong(fault: Emitted.Fault, one: Assembler.Note, at: u32) -> Wrong
 // caller keeps, and the table of instructions says that it may write any register.
 positional fn written(n: Assembler.Note) -> u64 {
   if n.what == .load { return 1u64 << (n.a & 15) }
-  if n.what != .instruction or n.row == the_call.row { return 0 }
+  if n.what != .instruction or n.row == call_row { return 0 }
   return Assembler.effects(n).written
 }
 
@@ -97,7 +100,7 @@ export positional fn read(
       // with all of it.
       if (one.frame != 0 and stands != u32(Assembler.stood(one)))
           or (one.what == .jump and one.row == Notes.jump_always and stands != 0 and stands != whole)
-          or (one.what == .instruction and one.row == the_ret.row and stands != 0)
+          or (one.what == .instruction and one.row == ret_row and stands != 0)
           or (one.what == .instruction and one.base == rbp and not (is_based and stands == whole)) {
         return wrong(.stands, one, (placed[i] else Assembler.Placed(at = 0, size = 0, field = 0)).at)
       }
@@ -133,7 +136,7 @@ example {
   let push = Assembler.stepped(Assembler.Note(row = Notes.push, size = 8, a = rbp, count = 1), 0, 1)
   let base = Assembler.stepped(Assembler.Note(row = Notes.mov, size = 8, a = rbp, b = 4, count = 2), 1, 2)
   let pop = Assembler.stepped(Assembler.Note(row = Notes.pop, size = 8, a = rbp, count = 1), 2, 0)
-  let back = Assembler.Note(row = the_ret.row)
+  let back = Assembler.Note(row = ret_row)
   let notes = stack([push, base, pop, back])
   let placed = stack([
     Assembler.Placed(at = 0, size = 1, field = 0),

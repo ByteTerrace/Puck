@@ -312,9 +312,9 @@ export positional fn can_lend(s: &Stays, of: u64) -> u64 {
 
 example {
   let s = stack(Stays)
-  s.usable = 0b0111
-  s.busy = 0b0001
-  s.can_lend(0b1111) == 0b0110
+  s.usable = 0x7
+  s.busy = 0x1
+  s.can_lend(0xf) == 0x6
 }
 
 /// Lends a register among [of] whose value has nothing to do with the instruction at hand, or gives none. The value has
