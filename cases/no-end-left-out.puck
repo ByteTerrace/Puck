@@ -19,7 +19,7 @@ fn small_not_below(z: i8) -> u32 { return if not (z < -128) then 1 else 2 }
 fn small_not_past(z: i8) -> u32 { return if not (z > 127) then 1 else 2 }
 
 // A call through a function that calls itself, so that the answer is not worked out from the numbers of the example.
-fn far(z: u128, way: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {
+fn far(z: u128, way: u32, deep: u32 in 0..2) -> u32 bound deep + 1 {
   if deep > 0 { return far(z = z, way = way, deep = deep - 1) }
   return if way == 0 then not_below(z = z)
       else if way == 1 then not_above(z = z)

@@ -13,7 +13,7 @@ fn last(x: u128) -> u32 {
   }
   return h
 }
-fn far(x: u128, deep: u32 in 0..2) -> u32 depth deep + 1 {
+fn far(x: u128, deep: u32 in 0..2) -> u32 bound deep + 1 {
   if deep > 0 { return far(x = x, deep = deep - 1) }
   return last(x = x)
 }

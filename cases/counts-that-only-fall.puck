@@ -1,7 +1,7 @@
 /// A count that only falls stays at most at what it was, and one that only rises at least there.
 module CountsThatOnlyFall
 
-fn met(v: &[u32], w: [u32], from: u32, end: u32, k: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {
+fn met(v: &[u32], w: [u32], from: u32, end: u32, k: u32, deep: u32 in 0..2) -> u32 bound deep + 1 {
   if deep > 0 { return met(v = &v, w = w, from = from, end = end, k = k, deep = deep - 1) }
   if end >= length(v) or end >= length(w) { return 0 }
   var i = from

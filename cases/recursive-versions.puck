@@ -1,6 +1,6 @@
 module Versions
 
-fn count(n: T, left: u32 in 0..=40) -> T depth left + 1 where T in u16, u32, u64 {
+fn count(n: T, left: u32 in 0..=40) -> T bound left + 1 where T in u16, u32, u64 {
   if left == 0 { return n }
   return count(n = wrap(n + 1), left = left - 1)
 }
@@ -8,7 +8,7 @@ fn count(n: T, left: u32 in 0..=40) -> T depth left + 1 where T in u16, u32, u64
 const six: u32 = count(n = 1u32, left = 5)
 example { six == 6 }
 
-fn wider(n: T, left: u32 in 0..=5) -> u64 depth left + 1 where T in u32, u64 {
+fn wider(n: T, left: u32 in 0..=5) -> u64 bound left + 1 where T in u32, u64 {
   if left == 0 { return n }
   return wider(n = wrap(u64(n) + 1), left = left - 1)
 }

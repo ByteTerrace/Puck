@@ -262,8 +262,8 @@ fn turn(
   return true
 }
 
-fn slowly(how: u32 in 0..ways, to: &[T], a: [T], held: &[T; 4], x: T, from: u64 in 0..8, i: u64) depth most
-    + 1 bound most + 1 where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+fn slowly(how: u32 in 0..ways, to: &[T], a: [T], held: &[T; 4], x: T, from: u64 in 0..8, i: u64) bound most
+    + 1 where T in u8, i8, u16, i16, u32, i32, u64, i64 {
   if turn(how = how, to = &to, a = a, held = &held, x = x, from = from, i = i) and i < most {
     slowly(how = how, to = &to, a = a, held = &held, x = x, from = from, i = i + 1)
   }

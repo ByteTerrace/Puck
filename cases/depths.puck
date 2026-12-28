@@ -1,5 +1,5 @@
-/// Functions that call themselves within a depth that their parameters say. Each call makes it smaller, which is proved
-/// where the call stands, so nothing is counted while they run.
+/// Functions that call themselves within a depth or a bound that their parameters say. Each call makes it smaller,
+/// which is proved where the call stands, so nothing is counted while they run.
 module Depths
 
 const least: u32 = 2
@@ -12,19 +12,19 @@ export fn ways(steps: u32 in 0..=20) -> u32 depth steps + 1 {
 }
 
 /// The greatest common divisor of [a] and [b] by taking away.
-export fn divisor(a: u32 in 0..=99, b: u32 in 0..=99) -> u32 depth a + b + 1 {
+export fn divisor(a: u32 in 0..=99, b: u32 in 0..=99) -> u32 bound a + b + 1 {
   if a == 0 { return b }
   if b == 0 { return a }
   if a < b { return divisor(a = a, b = b - a) } else { return divisor(a = a - b, b = b) }
 }
 
 /// Whether [number] is even, by two functions that call each other.
-export positional fn even(number: u32 in 0..=30) -> bool depth number + 1 {
+export positional fn even(number: u32 in 0..=30) -> bool bound number + 1 {
   if number == 0 { return true }
   return odd(number - 1)
 }
 
-positional fn odd(number: u32 in 0..=30) -> bool depth number + 1 {
+positional fn odd(number: u32 in 0..=30) -> bool bound number + 1 {
   if number == 0 { return false }
   return even(number - 1)
 }

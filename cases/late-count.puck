@@ -93,7 +93,7 @@ fn far(
   is_h: u32,
   is_m: u32,
   deep: u32 in 0..2,
-) -> u32 depth deep + 1 {
+) -> u32 bound deep + 1 {
   if deep > 0 {
     return far(
       a_in = a_in,

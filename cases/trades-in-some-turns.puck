@@ -10,7 +10,7 @@ struct Both { first: Eight = Eight() second: Eight = Eight() }
 // Each of these calls itself, so that it stays a call and takes its structs by their addresses.
 
 // A `break` ends the loop.
-positional fn until(p: Eight, q: Eight, times: u32, left: u32) -> Eight depth 3 bound 8 {
+positional fn until(p: Eight, q: Eight, times: u32, left: u32) -> Eight bound 8 {
   if left != 0 { return until(p, q, times, left / 8) }
   var x = p
   var y = q
@@ -24,7 +24,7 @@ positional fn until(p: Eight, q: Eight, times: u32, left: u32) -> Eight depth 3 
 }
 
 // They trade places in every other turn.
-positional fn seldom(p: Eight, q: Eight, times: u32, left: u32) -> Eight depth 3 bound 8 {
+positional fn seldom(p: Eight, q: Eight, times: u32, left: u32) -> Eight bound 8 {
   if left != 0 { return seldom(p, q, times, left / 8) }
   var x = p
   var y = q
@@ -39,7 +39,7 @@ positional fn seldom(p: Eight, q: Eight, times: u32, left: u32) -> Eight depth 3
 }
 
 // Two conditions, one within the other: the outer branch hands on what the inner one chose.
-positional fn within(p: Eight, q: Eight, times: u32, left: u32) -> Eight depth 3 bound 8 {
+positional fn within(p: Eight, q: Eight, times: u32, left: u32) -> Eight bound 8 {
   if left != 0 { return within(p, q, times, left / 8) }
   var x = p
   var y = q
@@ -56,7 +56,7 @@ positional fn within(p: Eight, q: Eight, times: u32, left: u32) -> Eight depth 3
 }
 
 // A loop within the turn begins with what the branch chose.
-positional fn before(p: Eight, q: Eight, times: u32, inner: u32, left: u32) -> Eight depth 3 bound 8 {
+positional fn before(p: Eight, q: Eight, times: u32, inner: u32, left: u32) -> Eight bound 8 {
   if left != 0 { return before(p, q, times, inner, left / 8) }
   var x = p
   var y = q
@@ -76,7 +76,7 @@ positional fn before(p: Eight, q: Eight, times: u32, inner: u32, left: u32) -> E
 }
 
 // The halves of one struct, which lies in one block: what the branch chose for a half can be the other half.
-positional fn halves(p: Both, q: Eight, times: u32, left: u32) -> Both depth 3 bound 8 {
+positional fn halves(p: Both, q: Eight, times: u32, left: u32) -> Both bound 8 {
   if left != 0 { return halves(p, q, times, left / 8) }
   var x = p
   for k in 0..times {

@@ -50,7 +50,7 @@ fn all(a: Words, b: Words, c: Words, e: Words, d: bool, wanted: Words) -> u32 {
   if v0.m6 != wanted.m6 { bad = bad | 64 }
   return bad
 }
-fn far(a: Words, b: Words, c: Words, e: Words, d: bool, wanted: Words, deep: u32 in 0..2) -> u32 depth deep + 1 {
+fn far(a: Words, b: Words, c: Words, e: Words, d: bool, wanted: Words, deep: u32 in 0..2) -> u32 bound deep + 1 {
   if deep > 0 { return far(a = a, b = b, c = c, e = e, d = d, wanted = wanted, deep = deep - 1) }
   return all(a = a, b = b, c = c, e = e, d = d, wanted = wanted)
 }

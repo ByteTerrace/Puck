@@ -77,7 +77,7 @@ struct Held { it: Mixed? = none n: u32 = 0 }
 positional fn put_some(to: &Held, n: u64) { to.it = some(n) }
 
 // A struct by value, of which a member is worked with too.
-positional fn weigh(one: Many, more: u64) -> u64 depth 3 bound 8 {
+positional fn weigh(one: Many, more: u64) -> u64 bound 8 {
   if more % 4 == 0 { return wrap(one.a ^ one.two.inner.wide) }
   return weigh(one, more / 4)
 }

@@ -247,7 +247,7 @@ fn kept_by(of: &[T], by: [T], end: T) -> u32 where T in unsigned {
   return kept
 }
 
-fn plainly(of: &[T], by: [T], end: T, i: u32, kept: u32, both: bool) -> u32 depth most + 2 where T in unsigned {
+fn plainly(of: &[T], by: [T], end: T, i: u32, kept: u32, both: bool) -> u32 bound most + 2 where T in unsigned {
   let it = of[i] else { return kept }
   let asked = by[i] else { return kept }
   of[kept] = if both then wrap(it + 1) else it else { return kept }

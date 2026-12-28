@@ -26,7 +26,7 @@ positional fn drawn(seed: u64, i: u32) -> u64 {
 
 // ---- To rows of u8
 
-fn run_u8(how: u32 in 0..forms, to: &[u8], from: [T], deep: u32 in 0..2) depth deep + 1 where T in integer {
+fn run_u8(how: u32 in 0..forms, to: &[u8], from: [T], deep: u32 in 0..2) bound deep + 1 where T in integer {
   if deep > 0 {
     run_u8(how = how, to = &to, from = from, deep = deep - 1)
     return
@@ -46,7 +46,7 @@ fn run_u8(how: u32 in 0..forms, to: &[u8], from: [T], deep: u32 in 0..2) depth d
   }
 }
 
-positional fn one_u8(how: u32 in 0..forms, was: u8, x: T, deep: u32 in 0..2) -> u8 depth deep + 1 where T in integer {
+positional fn one_u8(how: u32 in 0..forms, was: u8, x: T, deep: u32 in 0..2) -> u8 bound deep + 1 where T in integer {
   if deep > 0 { return one_u8(how, was, x, deep - 1) }
   return match how {
     0, 2 { wrap(u8(x)) }
@@ -98,7 +98,7 @@ fn from_all_u8(to: &[u8; room], how: u32 in 0..forms, n: u32 in 0..=longest, see
 
 // ---- To rows of i8
 
-fn run_i8(how: u32 in 0..forms, to: &[i8], from: [T], deep: u32 in 0..2) depth deep + 1 where T in integer {
+fn run_i8(how: u32 in 0..forms, to: &[i8], from: [T], deep: u32 in 0..2) bound deep + 1 where T in integer {
   if deep > 0 {
     run_i8(how = how, to = &to, from = from, deep = deep - 1)
     return
@@ -118,7 +118,7 @@ fn run_i8(how: u32 in 0..forms, to: &[i8], from: [T], deep: u32 in 0..2) depth d
   }
 }
 
-positional fn one_i8(how: u32 in 0..forms, was: i8, x: T, deep: u32 in 0..2) -> i8 depth deep + 1 where T in integer {
+positional fn one_i8(how: u32 in 0..forms, was: i8, x: T, deep: u32 in 0..2) -> i8 bound deep + 1 where T in integer {
   if deep > 0 { return one_i8(how, was, x, deep - 1) }
   return match how {
     0, 2 { wrap(i8(x)) }
@@ -170,7 +170,7 @@ fn from_all_i8(to: &[i8; room], how: u32 in 0..forms, n: u32 in 0..=longest, see
 
 // ---- To rows of u16
 
-fn run_u16(how: u32 in 0..forms, to: &[u16], from: [T], deep: u32 in 0..2) depth deep + 1 where T in integer {
+fn run_u16(how: u32 in 0..forms, to: &[u16], from: [T], deep: u32 in 0..2) bound deep + 1 where T in integer {
   if deep > 0 {
     run_u16(how = how, to = &to, from = from, deep = deep - 1)
     return
@@ -190,7 +190,7 @@ fn run_u16(how: u32 in 0..forms, to: &[u16], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_u16(how: u32 in 0..forms, was: u16, x: T, deep: u32 in 0..2) -> u16 depth deep
+positional fn one_u16(how: u32 in 0..forms, was: u16, x: T, deep: u32 in 0..2) -> u16 bound deep
     + 1 where T in integer {
   if deep > 0 { return one_u16(how, was, x, deep - 1) }
   return match how {
@@ -243,7 +243,7 @@ fn from_all_u16(to: &[u16; room], how: u32 in 0..forms, n: u32 in 0..=longest, s
 
 // ---- To rows of i16
 
-fn run_i16(how: u32 in 0..forms, to: &[i16], from: [T], deep: u32 in 0..2) depth deep + 1 where T in integer {
+fn run_i16(how: u32 in 0..forms, to: &[i16], from: [T], deep: u32 in 0..2) bound deep + 1 where T in integer {
   if deep > 0 {
     run_i16(how = how, to = &to, from = from, deep = deep - 1)
     return
@@ -263,7 +263,7 @@ fn run_i16(how: u32 in 0..forms, to: &[i16], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_i16(how: u32 in 0..forms, was: i16, x: T, deep: u32 in 0..2) -> i16 depth deep
+positional fn one_i16(how: u32 in 0..forms, was: i16, x: T, deep: u32 in 0..2) -> i16 bound deep
     + 1 where T in integer {
   if deep > 0 { return one_i16(how, was, x, deep - 1) }
   return match how {
@@ -316,7 +316,7 @@ fn from_all_i16(to: &[i16; room], how: u32 in 0..forms, n: u32 in 0..=longest, s
 
 // ---- To rows of u32
 
-fn run_u32(how: u32 in 0..forms, to: &[u32], from: [T], deep: u32 in 0..2) depth deep + 1 where T in integer {
+fn run_u32(how: u32 in 0..forms, to: &[u32], from: [T], deep: u32 in 0..2) bound deep + 1 where T in integer {
   if deep > 0 {
     run_u32(how = how, to = &to, from = from, deep = deep - 1)
     return
@@ -336,7 +336,7 @@ fn run_u32(how: u32 in 0..forms, to: &[u32], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_u32(how: u32 in 0..forms, was: u32, x: T, deep: u32 in 0..2) -> u32 depth deep
+positional fn one_u32(how: u32 in 0..forms, was: u32, x: T, deep: u32 in 0..2) -> u32 bound deep
     + 1 where T in integer {
   if deep > 0 { return one_u32(how, was, x, deep - 1) }
   return match how {
@@ -389,7 +389,7 @@ fn from_all_u32(to: &[u32; room], how: u32 in 0..forms, n: u32 in 0..=longest, s
 
 // ---- To rows of i32
 
-fn run_i32(how: u32 in 0..forms, to: &[i32], from: [T], deep: u32 in 0..2) depth deep + 1 where T in integer {
+fn run_i32(how: u32 in 0..forms, to: &[i32], from: [T], deep: u32 in 0..2) bound deep + 1 where T in integer {
   if deep > 0 {
     run_i32(how = how, to = &to, from = from, deep = deep - 1)
     return
@@ -409,7 +409,7 @@ fn run_i32(how: u32 in 0..forms, to: &[i32], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_i32(how: u32 in 0..forms, was: i32, x: T, deep: u32 in 0..2) -> i32 depth deep
+positional fn one_i32(how: u32 in 0..forms, was: i32, x: T, deep: u32 in 0..2) -> i32 bound deep
     + 1 where T in integer {
   if deep > 0 { return one_i32(how, was, x, deep - 1) }
   return match how {
@@ -462,7 +462,7 @@ fn from_all_i32(to: &[i32; room], how: u32 in 0..forms, n: u32 in 0..=longest, s
 
 // ---- To rows of u64
 
-fn run_u64(how: u32 in 0..forms, to: &[u64], from: [T], deep: u32 in 0..2) depth deep + 1 where T in integer {
+fn run_u64(how: u32 in 0..forms, to: &[u64], from: [T], deep: u32 in 0..2) bound deep + 1 where T in integer {
   if deep > 0 {
     run_u64(how = how, to = &to, from = from, deep = deep - 1)
     return
@@ -482,7 +482,7 @@ fn run_u64(how: u32 in 0..forms, to: &[u64], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_u64(how: u32 in 0..forms, was: u64, x: T, deep: u32 in 0..2) -> u64 depth deep
+positional fn one_u64(how: u32 in 0..forms, was: u64, x: T, deep: u32 in 0..2) -> u64 bound deep
     + 1 where T in integer {
   if deep > 0 { return one_u64(how, was, x, deep - 1) }
   return match how {
@@ -535,7 +535,7 @@ fn from_all_u64(to: &[u64; room], how: u32 in 0..forms, n: u32 in 0..=longest, s
 
 // ---- To rows of i64
 
-fn run_i64(how: u32 in 0..forms, to: &[i64], from: [T], deep: u32 in 0..2) depth deep + 1 where T in integer {
+fn run_i64(how: u32 in 0..forms, to: &[i64], from: [T], deep: u32 in 0..2) bound deep + 1 where T in integer {
   if deep > 0 {
     run_i64(how = how, to = &to, from = from, deep = deep - 1)
     return
@@ -555,7 +555,7 @@ fn run_i64(how: u32 in 0..forms, to: &[i64], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_i64(how: u32 in 0..forms, was: i64, x: T, deep: u32 in 0..2) -> i64 depth deep
+positional fn one_i64(how: u32 in 0..forms, was: i64, x: T, deep: u32 in 0..2) -> i64 bound deep
     + 1 where T in integer {
   if deep > 0 { return one_i64(how, was, x, deep - 1) }
   return match how {
@@ -627,7 +627,7 @@ example {
 }
 
 // Three widths in one turn, sums in a wider type than the numbers have, and products that 8 bits do not hold.
-fn mixed(to: &[u32], bytes: [u8], halves: [i16], deep: u32 in 0..2) -> u32 depth deep + 1 {
+fn mixed(to: &[u32], bytes: [u8], halves: [i16], deep: u32 in 0..2) -> u32 bound deep + 1 {
   if deep > 0 { return mixed(to = &to, bytes = bytes, halves = halves, deep = deep - 1) }
   var all: u32 = 0
   for i in 0..min(length(to), length(bytes), length(halves)) {
@@ -636,7 +636,7 @@ fn mixed(to: &[u32], bytes: [u8], halves: [i16], deep: u32 in 0..2) -> u32 depth
   }
   return all
 }
-fn blended(to: &[u8], a: [u8], b: [u8], by: u8, deep: u32 in 0..2) depth deep + 1 {
+fn blended(to: &[u8], a: [u8], b: [u8], by: u8, deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     blended(to = &to, a = a, b = b, by = by, deep = deep - 1)
     return

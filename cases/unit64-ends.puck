@@ -2,10 +2,10 @@
 // which would go on with another number. `sat` says that the end is meant, and `fixed64` holds the whole.
 module Unit64Ends
 
-fn stops(a: fixed64, w: unit64, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> fixed64 depth deep + 1 {
+fn stops(a: fixed64, w: unit64, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> fixed64 bound deep + 1 {
   return if deep > 0 then stops(a = a, w = w, u = u, deep = deep - 1) else a * sat(w / u)
 }
-fn whole(a: fixed64, w: unit64, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> fixed64 depth deep + 1 {
+fn whole(a: fixed64, w: unit64, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> fixed64 bound deep + 1 {
   return if deep > 0 then whole(a = a, w = w, u = u, deep = deep - 1) else a * (fixed64(w) / fixed64(u))
 }
 
@@ -13,10 +13,10 @@ example { stops(a = 100, w = 1, u = 0.25, deep = 1) == 200 and whole(a = 100, w 
 example { stops(a = 100, w = -1, u = 0.25, deep = 1) == -200 and stops(a = 100, w = 0.25, u = 0.5, deep = 1) == 50 }
 
 // By a constant it is a formula and rounds nowhere, so that it stops only where `sat` says so.
-fn by_constant(a: fixed64, w: unit64, deep: u32 in 0..2) -> fixed64x2 depth deep + 1 {
+fn by_constant(a: fixed64, w: unit64, deep: u32 in 0..2) -> fixed64x2 bound deep + 1 {
   return if deep > 0 then by_constant(a = a, w = w, deep = deep - 1) else (a * (w / 0.25), a * sat(w / 0.25))
 }
-fn of_constant(a: fixed64, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> fixed64 depth deep + 1 {
+fn of_constant(a: fixed64, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> fixed64 bound deep + 1 {
   return if deep > 0 then of_constant(a = a, u = u, deep = deep - 1) else a * sat(1 / u)
 }
 
@@ -33,17 +33,17 @@ fn covered(w: unit64, u: unit64, c: bool) -> fixed64x2 {
 example { covered(w = 1, u = 0, c = false) == (9, 9) and covered(w = 1, u = 0, c = true) == (9, 0.5) }
 example { covered(w = 1, u = 0.25, c = false) == (2, 2) and covered(w = 1, u = -1, c = false) == (-1, -1) }
 
-fn roots(a: fixed64, w: unit64, deep: u32 in 0..2) -> fixed64x2 depth deep + 1 {
+fn roots(a: fixed64, w: unit64, deep: u32 in 0..2) -> fixed64x2 bound deep + 1 {
   return if deep > 0 then roots(a = a, w = w, deep = deep - 1)
       else (a * sat(sqrt((w + w + w) * (w + w + w))), a * sqrt(fixed64((w + w + w) * (w + w + w))))
 }
 
 example { roots(a = 100, w = 1, deep = 1) == (200, 300) and roots(a = 100, w = 0.5, deep = 1) == (150, 150) }
 
-fn lanes(v: unit64x3, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> unit64x3 depth deep + 1 {
+fn lanes(v: unit64x3, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> unit64x3 bound deep + 1 {
   return if deep > 0 then lanes(v = v, u = u, deep = deep - 1) else sat(v / u)
 }
-fn root_lanes(v: unit64x3, deep: u32 in 0..2) -> unit64x3 depth deep + 1 {
+fn root_lanes(v: unit64x3, deep: u32 in 0..2) -> unit64x3 bound deep + 1 {
   return if deep > 0 then root_lanes(v = v, deep = deep - 1) else sat(sqrt(abs(v * 100)))
 }
 

@@ -20,7 +20,7 @@ example {
   down(items = empty, target = &box, value = Box(value = 4u32), left = 2) == none
 }
 
-fn pass_on(value: T?, n: u32 in 0..=5) -> T? depth n + 1 where T in u32, u64 {
+fn pass_on(value: T?, n: u32 in 0..=5) -> T? bound n + 1 where T in u32, u64 {
   if n == 0 { return value }
   return pass_on(value = value, n = n - 1)
 }
@@ -34,7 +34,7 @@ example {
 
 struct Maybe { item: T? } where T in any
 
-fn keep(value: &Maybe(T), n: u32 in 0..=5) depth n + 1 where T in any {
+fn keep(value: &Maybe(T), n: u32 in 0..=5) bound n + 1 where T in any {
   if n != 0 { keep(value = &value, n = n - 1) }
 }
 

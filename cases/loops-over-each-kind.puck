@@ -1353,7 +1353,7 @@ property(how: u32 in 0..6, n: u32 in 0..=most, at: u32 in 0..=9, seed: u64) {
 }
 
 // It calls itself once, so that it is not taken into the caller, where it is plain where both rows lie.
-fn widen_row(to: &[u64], a: [u32], deep: u32 in 0..2) depth deep + 1 {
+fn widen_row(to: &[u64], a: [u32], deep: u32 in 0..2) bound deep + 1 {
   if deep > 0 {
     widen_row(to = &to, a = a, deep = deep - 1)
     return

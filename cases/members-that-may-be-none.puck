@@ -10,7 +10,7 @@ struct Outer { inner: Inner? = none long: u64? = none one: bool? = none }
 fn sizes() -> u32x4 { return (size(Short), size(Quad), size(Inner), size(Outer)) }
 example { sizes() == (6, 16, 4, 32) }
 
-fn kept(byte: i8?, quad: u8x4?, deep: u32 in 0..2) -> u32 depth deep + 1 {
+fn kept(byte: i8?, quad: u8x4?, deep: u32 in 0..2) -> u32 bound deep + 1 {
   if deep > 0 { return kept(byte = byte, quad = quad, deep = deep - 1) }
   let short = stack([Short; 3])
   let quads = stack([Quad; 2])
