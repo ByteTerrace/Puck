@@ -17,6 +17,7 @@
 module IdentityLines
 import Calling
 import Core
+import Lists
 import Modules
 import Naming
 import Typing
@@ -86,7 +87,9 @@ export positional fn check(c: &Writing.Writer, node: u32) {
     )
     return
   }
-  if clause(&c, node, "via") != nowhere and middle(&c, node) == nowhere {
+  let way = clause(&c, node, "via")
+  let inner = if way == nowhere then nowhere else middle(&c, node)
+  if way != nowhere and inner == nowhere {
     tell(
       &c,
       node,
@@ -95,6 +98,7 @@ export positional fn check(c: &Writing.Writer, node: u32) {
     )
     return
   }
+  if way != nowhere and not is_apart(&c, node, way, left, inner) { return }
   if sign == "==" { return }
   let test = c.s.m.functions.get(c.function) else { return }
   if test.opens != 0 {
@@ -173,6 +177,53 @@ export positional fn middle(c: &Writing.Writer, node: u32) -> u32 {
   }
   let is_whole = c.s.kind(above) == .Arguments or c.s.kind(above) == .Select
   return if is_whole and names(&c, inner, c.s.word(right, 0)) > 0 then inner else nowhere
+}
+
+// Whether nothing in [way], what stands behind `via`, comes to one of the two functions of the round trip [outer], in
+// which the call [inner] stands. One that does would have the mistake that it is to show, which is told.
+positional fn is_apart(c: &Writing.Writer, node: u32, way: u32, outer: u32, inner: u32) -> bool {
+  let first = target(&c, Typing.ungrouped(&c.s, outer))
+  let second = target(&c, inner)
+  for at in way..max(way, c.s.tree.node(way).next) {
+    let to = target(&c, at)
+    if to == nowhere { continue }
+    let found = tried_by(&c, to, first, second)
+    if found == nowhere { continue }
+    c.s.tell(
+      .X011,
+      node,
+      if found == to then "The answer after `via` calls a function under test\nnote: It calls `{a}`.\nplaceholder: "
+          else "The answer after `via` calls a function under test\nnote: `{b}` comes to `{a}`.\nplaceholder: ",
+      c.s.text((c.s.m.functions.get(found) else Modules.Function()).name),
+      c.s.text((c.s.m.functions.get(to) else Modules.Function()).name),
+    )
+    return false
+  }
+  return true
+}
+
+// The one of the functions [first] and [second] that the function [from] is or comes to, through whatever it calls in
+// this module, or nowhere. What another module declares comes to none of them.
+positional fn tried_by(c: &Writing.Writer, from: u32, first: u32, second: u32) -> u32 {
+  let count = c.s.m.functions.count
+  let is_seen: &[bool] = c.work.zeros(count)
+  let way = stack(Lists.List(u32))
+  c.work.push(&way, from)
+  while way.count > 0 bound greatest(u32) {
+    let at = way.pop() else { break }
+    if (is_seen[at] else true) { continue }
+    is_seen[at] = true else { continue }
+    let f = c.s.m.functions.get(at) else { continue }
+    let name = if f.whole != nowhere then f.whole else at
+    if name == first or name == second { return name }
+    // Of a function with versions each has code of its own.
+    for k in 0..count { if at == name and (c.s.m.functions.get(k) else f).whole == at { c.work.push(&way, k) } }
+    let body = stack(Core.Body)
+    if f.marks & .imported != .none or not Core.show(&c.s.m.core, f.code, &body) { continue }
+    for step in body.steps { if step.op == .call { c.work.push(&way, step.number) } }
+    for one in body.handed { if one.is == .function { c.work.push(&way, one.number) } }
+  }
+  return nowhere
 }
 
 // The function that the call [node] calls, or nowhere if it is no call of one.
