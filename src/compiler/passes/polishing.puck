@@ -9,6 +9,7 @@ import Arenas
 import Clearings
 import Crews
 import Forks
+import Graphs
 import Lists
 import OperatorRules
 import Pages
@@ -48,9 +49,6 @@ export struct Polish {
   left: u32 = 0                /// how many of those the walks could not take,
   changed: u32 = 0             /// and how many changed when the walks ran once more.
 }
-
-// How far the list of functions is with one.
-struct Met { function: u32 = 0 step: u32 = 0 }
 
 // What the threads share. Nobody writes [m] before all functions are done: each thread keeps what it made in memory of
 // its own. What stands behind [gate] is changed by who holds it.
@@ -466,32 +464,20 @@ export positional fn secretive(m: &Pir.Module, notes: &Supplies.Supply) -> [bool
 // Puts the rows of all functions into [to], each behind those that it calls. One that is met while it is open calls
 // itself, and stays a call.
 positional fn orders(m: &Pir.Module, room: &Supplies.Supply, callees: [Scouting.Callee], to: &Lists.List(u32)) {
-  let is_met: &[bool] = room.zeros(m.functions.count)
-  let open = stack(Lists.List(Met))
+  let calls: &[Spans.Span] = room.zeros(m.functions.count)
+  let ends = stack(Lists.List(u32))
   for k in 0..m.functions.count {
-    let is_old = is_met[k] else true
-    if is_old { continue }
-    is_met[k] = true else { continue }
-    room.push(&open, Met(function = k))
-    while open.count > 0 bound greatest(u32) {
-      let top = &open.used()[open.count - 1] else { break }
-      let f = m.functions.get(top.function) else { break }
-      if top.step >= f.steps.count {
-        room.push(&to, top.function)
-        let _ = open.pop()
-        continue
-      }
-      let step = m.steps.get(i64(f.steps.at) + top.step) else Pir.Step()
-      top.step = sat(top.step + 1)
+    let f = m.functions.get(k) else { break }
+    let from = ends.count
+    for step in (Spans.view(span = f.steps, items = m.steps.used()) else []) {
       if step.op != .call and step.op != .split { continue }
       let row = (callees[step.symbol] else Scouting.Callee()).row
-      if row == 0 { continue }
-      let had = is_met[row - 1] else { continue }
-      if had { continue }
-      Pools.note(&is_met, row - 1, true)
-      room.push(&open, Met(function = row - 1))
+      if row != 0 { room.push(&ends, row - 1) }
     }
+    calls[k] = Spans.between(at = from, end = ends.count) else { break }
   }
+  let graph = stack(Graphs.Graph(ways = calls, ends = ends.used()))
+  if let made = Graphs.order(of = &graph, from = &room.from) { room.push_all(&to, made) } else { room.mark_short() }
 }
 
 // Whether [f] is walked through, and what is known of its steps.

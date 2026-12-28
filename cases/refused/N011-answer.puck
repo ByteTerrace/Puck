@@ -17,7 +17,7 @@ fn preset(own: &State) {
 tick {
   // says N011
   count.answer = none
-  // says N011
+  // says T032 "This value may be `none`"
   both.answer.low = 4
   if let pair = both.answer { sum = pair.low }
 }

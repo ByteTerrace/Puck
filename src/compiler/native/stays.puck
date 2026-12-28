@@ -17,6 +17,7 @@
 /// The registers that [Allot] gave to values are bits by point, as it left them. So all of this is one walk forward.
 module Stays
 import Allot
+import BitWords
 import Lir
 import LiveRanges
 import Lists
@@ -171,20 +172,16 @@ positional fn free_up_to(s: &Stays, r: u8, from: u32) -> u32 {
   let own = r & 63
   if from >= s.free_from[own] and from < s.free_until[own] { return s.free_until[own] }
   let row = sat(u64(own) * s.words)
-  var word = u64(from) / 64
-  var bits = (s.taken[sat(row + word)] else greatest(u64)) >> (from & 63)
-  if bits != 0 { return sat(from + u32(tzcnt(bits))) }
-  var until: u32 = greatest(u32)
-  while word < s.words bound greatest(u32) {
-    word = (word + 1)
-    if word >= s.words { break }
-    bits = s.taken[sat(row + word)] else greatest(u64)
-    if bits == 0 { continue }
-    until = sat(u32(((word * 64) + tzcnt(bits))))
-    break
+  let end = sat(row + s.words)
+  let taken = s.taken[row..end] else { return from }
+  // A point that the row has no bit for counts as taken.
+  if u64(from) >= length(taken) * BitWords.word_bits { return from }
+  let until: u32 = BitWords.first_from(of = taken, from = from) else greatest(u32)
+  // What the word of [from] says is as quick to ask again, so it does not take the place of what was noted.
+  if until / 64 != from / 64 {
+    s.free_from[own] = from
+    s.free_until[own] = until
   }
-  s.free_from[own] = from
-  s.free_until[own] = until
   return until
 }
 

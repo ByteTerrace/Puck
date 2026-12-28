@@ -1,11 +1,13 @@
 // A script cannot start or stop itself, by its name or through functions that are handed the state.
 module Doors
 state { opened: u32 = 0 is_open: bool = false }
+// says E018
 script knock() {
   wait 1 tick
   // says E016
   knock()
 }
+// says E018
 script close() {
   until is_open {
     wait 1 tick
@@ -20,6 +22,7 @@ script open() {
   again(own = &state)
 }
 fn again(own: &State) { own.open() }
+// says E018
 script lock() {
   // says E016 "through `outer`"
   outer(own = &state)
@@ -27,6 +30,7 @@ script lock() {
 }
 fn outer(own: &State) { inner(own = &own) }
 fn inner(own: &State) { own.lock.stop() }
+// says E018
 script greet(times: u32 in 0..4) {
   for i: u32 in 0..times {
     wait 1 tick

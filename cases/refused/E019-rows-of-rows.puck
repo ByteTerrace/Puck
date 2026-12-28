@@ -16,7 +16,7 @@ export positional fn by_a_call(g: &Grid, i: u32 in 0..2) -> u8 {
   push_at(&g, 2)
   g.a.reset(0)
   let one = g.lists[i][2].get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `g.a.reset(0)`"
 }
 
 // The list was read before the memory ended.
@@ -24,7 +24,7 @@ export positional fn read_before(g: &Grid, i: u32 in 0..2) -> u8 {
   push_at(&g, 2)
   let one = g.lists[i][2].get(0) else ""
   g.a.reset(0)
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `g.a.reset(0)`"
 }
 
 // The function pushes itself.
@@ -34,7 +34,7 @@ export positional fn by_itself(g: &Own, i: u32 in 0..2, j: u32 in 0..3) -> u8 {
   let _ = g.lists[1][j].push(x)
   g.a.reset(0)
   let one = g.lists[i][2].get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `g.a.reset(0)`"
 }
 
 // Two lists whose places are both known stay two.

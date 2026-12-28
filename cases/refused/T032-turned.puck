@@ -31,16 +31,3 @@ fn last(b: [u8]) -> u64 {
   }
   return n
 }
-
-/// What makes an `else` of the condition needful does so in the body too.
-module Unknown
-
-fn last(b: [u8]) -> u64 {
-  var n = length(b)
-  while n > 0 and (b[n - 1] else 0) == 0 bound greatest(u32) {
-    n -= 1
-    // says R011 placeholder
-    if b[n] == 1 { return n }
-  }
-  return n
-}

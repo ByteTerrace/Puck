@@ -17,7 +17,7 @@ positional fn cleared(one: Zero) -> u64 {
   return hash(key)
 }
 
-positional fn behind(x: i64) -> u64 { return hash(Behind(a = i64x2(x, 3))) }
+positional fn behind(x: i64) -> u64 { return hash(Behind(a = (x, 3))) }
 
 positional fn behind_whole(one: Behind) -> u64 { return hash(one) }
 
@@ -37,7 +37,7 @@ example {
 
 example {
   behind(5) == behind(5) and behind(5) != behind(6)
-  behind(5) == behind_whole(Behind(a = i64x2(5, 3)))
+  behind(5) == behind_whole(Behind(a = (5i64, 3)))
 }
 
 // A CRC of a word of zeros leaves 0 as it is, and gives each other number one of its own.

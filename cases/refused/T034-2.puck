@@ -1,5 +1,4 @@
-// edits mend it
 raw module Main
 module Math
-// says T034 placeholder
+// says T034
 fn f(a: u64x4) -> u64x4 { return wrap(a - (a >> 1)) }

@@ -1,0 +1,8 @@
+module Early
+struct P { a: u32 = 0 b: u32 = 1 }
+fn member(n: u32) -> u32 {
+  var p: P
+  p.a = n
+  // says A001
+  return p.a
+}

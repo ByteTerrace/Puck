@@ -10,6 +10,7 @@
 ///
 /// The cost is a visit for each node and each use of one, and a bit for each byte of a buffer of up to [most_bytes].
 module Clearings
+import BitWords
 import Folds
 import Kinds
 import Lists
@@ -21,7 +22,6 @@ const nowhere: u32 = Pir.nowhere
 // Of a larger buffer it is not noted which bytes are written. A block of the frame for a struct is smaller, and an
 // array that is written whole by steps without a loop too. It is cleared as before.
 const most_bytes: u32 = 4096
-const per_word: u32 = 64
 // How many bytes one instruction clears. Zeros that are left stand alone where that takes no more instructions.
 const bytes_at_once: u32 = 32
 // The most regions from one outwards, and the most that [follow] goes into one another.
@@ -52,7 +52,7 @@ export positional fn run(p: &Pools.Pool) {
     let bytes = one.step.number
     if bytes < 0 or bytes > most_bytes { continue }
     let size = u32(bytes)
-    p.room.push(&w.rooms, Room(item = i, bytes = size, written = p.room.zeros((size + per_word - 1) / per_word)))
+    p.room.push(&w.rooms, Room(item = i, bytes = size, written = p.room.zeros(BitWords.words_for(count = size))))
   }
   if w.rooms.count == 0 { return }
   w.of = p.room.zeros(p.nodes.count)
@@ -147,22 +147,17 @@ positional fn writes(p: &Pools.Pool, w: &Work, value: u32, address: u32, by: i64
     return
   }
   if room.first == nowhere { room.first = item }
-  for k in u32(from)..u32(from) + bytes {
-    let had = room.written[k / per_word] else { return }
-    room.written[k / per_word] = had | (1u64 << (k % per_word)) else { return }
-  }
-}
-
-positional fn is_written(room: &Room, at: u32) -> bool {
-  return ((room.written[at / per_word] else 0) >> (at % per_word)) & 1 != 0
+  BitWords.add_range(to = room.written, at = u32(from), count = bytes) else { return }
 }
 
 // How many bytes from [at] on get their zeros by one step, or 0 where the byte there is written.
 positional fn gap(room: &Room, at: u32 in 0..=most_bytes) -> u32 in 0..=8 {
-  if is_written(&room, at) { return 0 }
+  if BitWords.contains(of = room.written, number = at) { return 0 }
   var size: u32 in 0..=8 = 8
   while size > 1 bound 8 {
-    let fits = at % size == 0 and at + size <= room.bytes and not any(for k in 0..size { is_written(&room, at + k) })
+    let fits = at % size == 0
+        and at + size <= room.bytes
+        and not BitWords.intersects_range(of = room.written, at = at, count = size)
     if fits { return size }
     size = size / 2
   }

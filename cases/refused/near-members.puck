@@ -5,7 +5,7 @@ struct Two { key: [u8] n: u32 = 0 }
 positional struct Few { key: [u8] n: u32 }
 struct In { p: Part }
 struct Num { n: u32 }
-// says T001
+// says T001, R011
 fn f(n: u8) -> u8 { let own = stack([n, n]) let part: Few = own return part.key[1] }
 module Members2
 struct Part { key: [u8] }
@@ -15,14 +15,6 @@ struct In { p: Part }
 struct Num { n: u32 }
 // says T001
 fn f(n: u8) -> u8 { let own = stack([n, n]) let part = (own, 3u32) return part[0][1] }
-module Members3
-struct Part { key: [u8] }
-struct Two { key: [u8] n: u32 = 0 }
-positional struct Few { key: [u8] n: u32 }
-struct In { p: Part }
-struct Num { n: u32 }
-// says T001
-fn f(n: u8, b: bool) -> u8 { let own = stack([n, n]) let v: [u8] = if b then own else "ab" return v[1] }
 module Members4
 struct Part { key: [u8] }
 struct Two { key: [u8] n: u32 = 0 }

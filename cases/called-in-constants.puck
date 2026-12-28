@@ -1,0 +1,28 @@
+/// A constant calls the functions in the tables of another module and reads what stands beside them. It takes whole
+/// elements only from its own module.
+module Lender
+export struct Rule { of: fn(n: u32) -> u32 ticks: u32 }
+fn before(n: u32) -> u32 { return 5 }
+fn same(n: u32) -> u32 { return n }
+export const rule: Rule = Rule(of = same, ticks = 3)
+export const all: [Rule; 2] = [Rule(of = before, ticks = 7), Rule(of = same, ticks = 9)]
+
+module Borrower
+import Lender
+fn other(n: u32) -> u32 { return n % 7 + 77 }
+fn more(n: u32) -> u32 { return n % 7 + 88 }
+const a: u32 = Lender.rule.of(n = 1)
+const b: u32 = Lender.all[1].of(n = 1)
+const c: u32 = Lender.rule.ticks + Lender.all[1].ticks
+fn f() -> u32 { return a * 1000 + b * 100 + c }
+example { f() == 1112 }
+
+module Own
+struct Rule { of: fn(n: u32) -> u32 ticks: u32 }
+fn before(n: u32) -> u32 { return 5 }
+fn same(n: u32) -> u32 { return n }
+const all: [Rule; 2] = [Rule(of = before, ticks = 7), Rule(of = same, ticks = 9)]
+const turned: [Rule; 2] = [all[1], all[0]]
+const one: Rule = all[1]
+fn f() -> bool { return turned[1].of(n = 1) == 5 and turned[0].of(n = 1) == 1 and one.of(n = 2) == 2 }
+example { f() }

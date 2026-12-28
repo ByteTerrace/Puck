@@ -27,6 +27,7 @@ import Secrets
 import Supplies
 import Texts
 import Uuids
+import Views
 
 /// Why something did not work, as far as a caller can do something about it.
 export enum Why {
@@ -488,8 +489,8 @@ export positional fn random(j: &Job, to: &[u8]) -> bool {
 export positional fn new_uuid(j: &Job) -> [u8] {
   let bytes = stack([u8; Uuids.size_of_bytes])
   if not random(&j, bytes) { return "" }
-  let made = Uuids.version_4(bytes) else {
-    // A source that gives zeros is broken.
+  // Chance does not give 128 zeros, and a source that is broken does.
+  if Views.is_zero(of = bytes) {
     let _ = fail(&j, .unsupported, ["the system gives zeros for random numbers"])
     return ""
   }
@@ -498,7 +499,7 @@ export positional fn new_uuid(j: &Job) -> [u8] {
     let _ = short(&j)
     return ""
   }
-  return Uuids.write(made, to)
+  return Uuids.write(Uuids.version_4(bytes), to)
 }
 
 /// Notes why the connection of [j] did not work with [host]. Once the time of [limit] is over that is the reason,

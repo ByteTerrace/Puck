@@ -14,7 +14,7 @@ export positional fn begin(t: &Talks.Talk, spare: &Supplies.Supply) { tell(&t, 0
 
 // The name of the message [number], which no other message of the session has.
 positional fn name_of(t: &Talks.Talk, number: u32, spare: &Supplies.Supply) -> [u8] {
-  let made = Uuids.version_4_of(t.order.chance ^ number, t.order.more_chance) else Uuids.last
+  let made = Uuids.version_4_of(t.order.chance ^ number, t.order.more_chance)
   return spare.copy(Uuids.write(made, stack([u8; Uuids.size_of_text])))
 }
 

@@ -594,8 +594,7 @@ positional fn declared(
   let given = given_count(&s, node)
   if own.lanes != 0 and given == 1 { return in_family(&s, node, s.first(node), own) }
   if own.lanes != 0 and given == 0 {
-    s.tell(.T040, node, "`{a}` needs a lane count\nhelp: Use a declared count.", s.text(own.name), "")
-    s.book.more(s.tree.span(node).start, s.tree.span(node).end, "\nplaceholder: {a}(2)")
+    needs_lanes(&s, node, own)
     return s.desk.unknown
   }
   if length(opens) == 0 and given == 0 { return own.type }
@@ -616,6 +615,12 @@ positional fn declared(
     if not s.is_known(all[k]) { return s.desk.unknown }
   }
   return Opens.closed(&s.desk, own.type, all, node)
+}
+
+// Tells that [node] names the family of [own] and does not say how many lanes.
+positional fn needs_lanes(s: &Subjects.Subject, node: u32, own: Modules.Declared) {
+  s.tell(.T040, node, "`{a}` needs a lane count\nhelp: Use a declared count.", s.text(own.name), "")
+  s.book.more(s.tree.span(node).start, s.tree.span(node).end, "\nplaceholder: {a}(2)")
 }
 
 // The struct of the family of [own] with as many lanes as [part] says, which [node] names.
@@ -667,10 +672,15 @@ export positional fn given_in(s: &Subjects.Subject, node: u32, args: u32, own: M
 
 /// The type [type], which [node] names alone, or that of a mistake if it takes something, which is told.
 export positional fn alone(s: &Subjects.Subject, node: u32, type: u32) -> u32 {
-  if not Opens.is_open(&s.desk, type) or s.row(type).is.form == .open { return type }
   let is = s.row(type).is
+  if is.form != .record and (is.form == .open or not Opens.is_open(&s.desk, type)) { return type }
   let home = if is.home == s.m.name or is.home == 0 then s.here else s.module_named(is.home)
   let m = &s.home_of(home)[0] else { return type }
+  if let family = first(for one in m.declared.used() where one.type == type and one.lanes != 0) {
+    needs_lanes(&s, node, family)
+    return s.desk.unknown
+  }
+  if not Opens.is_open(&s.desk, type) { return type }
   let own = first(for one in m.declared.used() where one.type == type and one.opens != 0) else { return type }
   arity(&s, node, own, s.types_in(own.opens), 0)
   return s.desk.unknown

@@ -24,7 +24,7 @@ fn is_one() -> bool { return two(a = 0.5, b = 1) == 1 }
 
 module Beside
 fn half(t: T) -> T where T in fractional { return clamp(t, -1, 1) }
-// says T041 placeholder
+// says T037 "The enum type of `half` is unknown"
 fn is_one() -> bool { return half(t = 0.5) + 0.5 == 1 }
 
 module Lanes
@@ -32,7 +32,7 @@ fn first(v: TxN) -> T where T in fractional, N in 2..=3 { return v.x }
 // says T041 placeholder
 fn is_half() -> bool { return first(v = (0.5, 0.25)) == 0.5 }
 
-module Integers
+module WholeNumbers
 fn low_mask(count: u32 in 0..=8) -> T where T in unsigned { return T(count) }
 // says T041 placeholder
 fn is_five() -> bool { return low_mask(count = 5) == 5 }

@@ -1,4 +1,3 @@
-// edits mend it
 module Lift
 input lever: Lever
 state {
@@ -9,5 +8,6 @@ tick {
   let step = lever.dir.y * stride
   // says A005 placeholder
   break
+  // says A006
   height = clamp(height + step, -1, 1)
 }

@@ -6,7 +6,8 @@
 /// more.
 ///
 /// A quotient by a number of one word takes a division for each word. One by a longer number takes a turn for each bit.
-/// Nearly all numbers of such a type are small, so two of at most 128 bits are divided at once.
+/// Nearly all numbers of such a type are small, so two of at most 128 bits are divided at once. So are the high halves,
+/// where the divisor is known to have zeros in its two low words.
 module LongNumbers
 import Edges
 import Lists
@@ -42,10 +43,18 @@ export positional fn sum(l: &Lowered.Lowered, a: [u32], b: [u32], takes: bool) -
 positional fn summed(l: &Lowered.Lowered, a: [u32], b: [u32], takes: bool, to: &Lists.List(u32)) -> u32 {
   var carry = l.truth(false)
   for k in 0..count(a) {
+    let x = at(&l, a, k)
+    let y = at(&l, b, k)
+    // Two words of 0 with nothing carried in give a 0 that is known too, so the low zeros of a shifted number stay
+    // known where it is turned or added to another such number.
+    if (l.known(x) else 1) == 0 and (l.known(y) else 1) == 0 and (l.known(carry) else 1) == 0 {
+      l.c.room.push(&to, x)
+      continue
+    }
     let made = l.fresh(word_type())
     let out = l.fresh(Pir.single(kind = .bool))
     let row = Pir.Step(op = if takes then .subtract_borrow else .add_carry)
-    let _ = l.c.append(row, stack([at(&l, a, k), at(&l, b, k), carry]), stack([made, out]), l.region)
+    let _ = l.c.append(row, stack([x, y, carry]), stack([made, out]), l.region)
     l.c.room.push(&to, made)
     carry = out
   }
@@ -74,7 +83,13 @@ export positional fn turned(l: &Lowered.Lowered, a: [u32]) -> [u32] {
 /// [yes] if [cond] holds, else [no].
 export positional fn chosen(l: &Lowered.Lowered, cond: u32, yes: [u32], no: [u32]) -> [u32] {
   let to = stack(Lists.List(u32))
-  for k in 0..count(yes) { l.c.room.push(&to, l.chosen(cond, at(&l, yes, k), at(&l, no, k))) }
+  for k in 0..count(yes) {
+    let p = at(&l, yes, k)
+    let q = at(&l, no, k)
+    // A word that is 0 either way is a known 0, also where the two zeros are two constants.
+    let is_zero = (l.known(p) else 1) == 0 and (l.known(q) else 1) == 0
+    l.c.room.push(&to, if is_zero then p else l.chosen(cond, p, q))
+  }
   return to.used()
 }
 
@@ -177,6 +192,11 @@ export positional fn divided(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: b
   if all(for k in 1..max(words, 1) { (l.known(at(&l, b, k)) else 1) == 0 }) {
     return by_word(&l, a, at(&l, b, 0), is_rest)
   }
+  // A divisor whose two low words are 0 is never taken the short way below, which would claim that its low half is not
+  // 0. Of up to four words it divides by its high half alone.
+  if words > 2 and (l.known(at(&l, b, 0)) else 1) == 0 and (l.known(at(&l, b, 1)) else 1) == 0 {
+    return if words <= 4 then by_high(&l, a, b, is_rest) else by_bits(&l, a, b, is_rest)
+  }
   // One of the two can be known to be long.
   let is_long = any(for k in 2..max(words, 2) {
     (l.known(at(&l, a, k)) else 0) != 0 or (l.known(at(&l, b, k)) else 0) != 0
@@ -210,6 +230,25 @@ export positional fn divided(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: b
   let to = stack(Lists.List(u32))
   for _ in 0..words { l.c.room.push(&to, l.fresh(word)) }
   l.c.set_gives(row, to.used())
+  return to.used()
+}
+
+// The same of numbers of up to four words where the two low words of [b] are 0: the quotient is that of what stands
+// above the two low words of each, and the rest is what that division leaves, above the two low words of [a].
+positional fn by_high(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: bool) -> [u32] {
+  let long = Pir.single(kind = .u128)
+  let words = count(a)
+  let ends = l.c.room.put_all(&l.c.numbers, stack([0u128, greatest(u128)]))
+  let y = l.give(
+    Pir.Step(op = .prove, traits = .nonzero, extra = ends),
+    stack([l.narrowed(b[min(length(b), 2)..], long)]),
+    long,
+  )
+  let x = l.narrowed(a[min(length(a), 2)..], long)
+  let made = l.widened(l.both(if is_rest then .remainder else .divide, .proved, x, y), words)
+  if not is_rest { return made }
+  let to = stack(Lists.List(u32))
+  for k in 0..words { l.c.room.push(&to, if k < 2 then at(&l, a, k) else at(&l, made, k - 2)) }
   return to.used()
 }
 

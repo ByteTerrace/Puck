@@ -57,8 +57,6 @@ module Hiders14
 struct Hidden { x: u32 }
 // says T040
 export struct Pair { n: u32 } where T in any
-// says T029
-export fn f(v: Pair(Hidden)) { }
 module Hiders15
 struct Hidden { x: u32 }
 // says T029

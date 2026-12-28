@@ -5,7 +5,7 @@ state { units: [Unit; ..=8] }
 begin { let _ = units.add(Unit()) }
 tick {
   for u in units {
-    // says N011 suggestion "copy of a member of `units`" "Write `for u in &units` to change the members"
+    // says N011 suggestion "copy of a member of `units`" "`u` is a copy of a member of `units`"
     u.hp = 1
   }
 }

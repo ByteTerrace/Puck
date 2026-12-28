@@ -2,7 +2,7 @@
 // edits mend it
 module Nameless
 struct Near { x: u32 }
-// says S001 suggestion "has a name in front of its type"
+// says S001 suggestion "has a name in front of its type", T033 suggestion, T033 suggestion
 fn twice(f: fn(u32) -> u32, n: u32) -> u32 { return f(x = f(x = n)) }
 // says S001 suggestion "Write `x: &Near`"
 fn first(&Near) -> u32 { return 1 }

@@ -2,9 +2,10 @@
 module Tried
 
 /// Nothing.
-export fn nothing() -> u32 { return = 0 }  // says S001
+export fn nothing() -> u32 { return = 0 }  // says S001, T022, A006
 
 /// The greater of two.
 export fn greater(a: u8, b: u8) -> u8 { return if a > b then a else b }
 
+// says T033
 property(a: u8 = 1, b: u8) { greater(a = a, b = b) >= a }

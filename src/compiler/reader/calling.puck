@@ -46,18 +46,9 @@ export positional fn written_order(c: &Writing.Writer, taken: [Writing.Taken]) -
   let all = stack(Lists.List(u64))
   for k in 0..length(taken) { if taken[k].node != nowhere { c.work.push(&all, k) } }
   let made = all.used()
-  // Nearly all are in order, and there are few.
-  for k in 1..length(made) {
-    var at = k
-    while at > 0 bound nowhere {
-      let one = made[at] else { break }
-      let other = made[at - 1] else { break }
-      if (taken[other] else Writing.Taken()).node <= (taken[one] else Writing.Taken()).node { break }
-      made[at] = other else { break }
-      made[at - 1] = one else { break }
-      at -= 1
-    }
-  }
+  c.work.sort(items = made, less = (a, b) {
+    (taken[a] else Writing.Taken()).node < (taken[b] else Writing.Taken()).node
+  })
   return made
 }
 
@@ -1876,7 +1867,64 @@ positional fn of_built_in(
   }
 }
 
-/// The type of the struct that the call [node] makes by naming its members, or 0 if it does something else.
+// Whether the members of the struct [type] have as many lanes as what the arguments [args] give them by their look.
+positional fn takes_lanes(c: &Writing.Writer, type: u32, args: u32) -> bool {
+  let parts = c.s.parts(type)
+  var one = c.s.first(args)
+  var nth: u64 = 0
+  while one != nowhere bound nowhere {
+    let part = part_at(&c, parts, one, nth)
+    let looks = hint(&c, c.s.first(one))
+    // Numbers in brackets have no type, and say how many lanes they are all the same.
+    let inner = Typing.ungrouped(&c.s, c.s.first(one))
+    let has = if looks == 0 and c.s.kind(inner) == .Group then lanes_in(&c, inner) else Operators.lanes_of(&c, looks)
+    let due = Operators.lanes_of(&c, part.type)
+    // A vector goes into no member of one number, as that of the family with one lane has.
+    if has > 1 and due >= 1 and has != due { return false }
+    // A struct of a family with another number of lanes is another type.
+    let is_struct = looks != 0 and c.s.row(looks).is.form == .record and c.s.row(part.type).is.form == .record
+    if is_struct and c.s.row(looks).same != c.s.row(part.type).same { return false }
+    wrap(nth += 1)
+    one = c.s.after(args, one)
+  }
+  return true
+}
+
+// The one of [parts] that the argument [one] is for, which is the [nth].
+positional fn part_at(c: &Writing.Writer, parts: [Types.Part], one: u32, nth: u64) -> Types.Part {
+  let said = name_of(&c, one)
+  let run = if said == "" then 0 else c.s.run(said)
+  let at = if run == 0 then nth else (first_position(for it in parts where it.name == run) else 0)
+  return parts[at] else Types.Part()
+}
+
+/// The struct of the family of [own], which is one of [declared], that has as many lanes as the arguments [args] give
+/// its members, or 0 if none of these is for a member that says how many.
+export positional fn with_lanes(
+  c: &Writing.Writer,
+  declared: [Modules.Declared],
+  own: Modules.Declared,
+  args: u32,
+) -> u32 {
+  let one = first(for it in declared where it.node == own.node and takes_lanes(&c, it.type, args) { it.type })
+      else own.type
+  for it in declared {
+    if it.node != own.node or it.type == one { continue }
+    var argument = c.s.first(args)
+    var nth: u64 = 0
+    while argument != nowhere bound nowhere {
+      let here = part_at(&c, c.s.parts(one), argument, nth)
+      if here.type != part_at(&c, c.s.parts(it.type), argument, nth).type { return one }
+      wrap(nth += 1)
+      argument = c.s.after(args, argument)
+    }
+    return 0
+  }
+  return one
+}
+
+/// The type of the struct that the call [node] makes by naming its members, or 0 if it does something else or nothing
+/// says how many lanes the struct has.
 export positional fn makes(c: &Writing.Writer, node: u32) -> u32 {
   if c.s.kind(node) != .Invoke { return 0 }
   let callee = c.s.first(node)
@@ -1892,7 +1940,9 @@ export positional fn makes(c: &Writing.Writer, node: u32) -> u32 {
   if is.form == .choice { return own.type }
   // `Seat(p)` is what lies at an address.
   let is_there = c.s.count(args) == 1 and not is_named_argument(&c, c.s.first(args)) and is.marks & .positional == .none
-  return if is.form == .record and not is_there then own.type else 0
+  if is.form != .record or is_there { return 0 }
+  if own.lanes == 0 { return own.type }
+  return with_lanes(&c, m.declared.used(), own, args)
 }
 
 /// Whether [node] is a population, by its look.

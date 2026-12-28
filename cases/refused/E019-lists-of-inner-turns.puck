@@ -12,7 +12,7 @@ export positional fn of_a_turn_before(a: &Arenas.Arena, n: u32) -> u64 {
     a.reset(0)
     let room = stack(Supplies.Supply)
     room.open(&a.source)
-    sum = wrap(sum + (key.used()[0] else 0))  // says E019
+    sum = wrap(sum + (key.used()[0] else 0))  // says E019, E019
     for j in 0..3u32 { room.push(&key, j) }  // says E019
   }
   return sum
@@ -26,7 +26,7 @@ export positional fn behind_the_inner_loop(a: &Arenas.Arena, n: u32) -> u32 {
     let key = stack(Lists.List(u32))
     for j in 0..3u32 { room.push(&key, j) }
     a.reset(0)
-    sum = wrap(sum + (key.used()[0] else 0))  // says E019
+    sum = wrap(sum + (key.used()[0] else 0))  // says E019, E019
   }
   return sum
 }

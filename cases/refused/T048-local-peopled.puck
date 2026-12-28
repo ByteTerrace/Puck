@@ -3,7 +3,7 @@ struct Sailor { rank: u32 = 0 }
 struct Ship { crew: [Sailor; ..=4] }
 state { n: u32 = 0 }
 tick {
-  // says T048 placeholder "holds a population, so its population cannot be a local"
+  // says T048 placeholder "A local population cannot contain another population"
   var ships: [Ship; ..=3]
   n = ships.count
 }

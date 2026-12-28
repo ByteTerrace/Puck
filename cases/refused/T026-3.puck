@@ -1,4 +1,3 @@
-// edits mend it
 module Lifts
 struct Car { floor: u32 = 0 hum: u32 = 0 }
 state {

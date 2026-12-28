@@ -2,6 +2,6 @@
 module Doors
 flags Use: u8 { read = 1 write = 2 }
 fn can_read(set: u32) -> bool {
-  // says T001 suggestion "is a variant of"
+  // says T001 suggestion "This needs `u32`, but `.read` belongs to `Use`"
   return set & .read != 0
 }

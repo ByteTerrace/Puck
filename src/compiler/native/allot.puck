@@ -10,6 +10,7 @@
 ///
 /// Which registers there are, and in what order they are tried, the row of the processor says ([Chips]).
 module Allot
+import BitWords
 import Chips
 import LiveRanges
 import Lir
@@ -197,34 +198,27 @@ positional fn wishes(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
   }
 }
 
-// The bits of the word [word] that stand for the points from [from] up to [to], which reach into it.
-positional fn points_in(word: u64, from: u32, to: u32) -> u64 {
-  let start = word * 64
-  var made = greatest(u64)
-  if u64(from) > start { made = made << ((u64(from) - start) & 63) }
-  if u64(to) < start + 64 { made = made & (greatest(u64) >> ((start + 64 - u64(to)) & 63)) }
-  return made
-}
-
 positional fn is_free(s: &Scan, segments: [LiveRanges.Segment], register: u8, chain: u32) -> bool {
   let row = sat(u64(register) * s.words)
+  let end = sat(row + s.words)
+  let taken = &s.taken[row..end] else { return false }
+  let points = length(taken) * BitWords.word_bits
   var at = chain
   while at != 0 bound greatest(u32) {
     let one = segments[at - 1] else { return false }
     at = one.next
-    for word in u64(one.from) / 64..(u64(one.to) + 63) / 64 {
-      if (s.taken[row + word] else greatest(u64)) & points_in(word, one.from, one.to) != 0 { return false }
-    }
+    // A point that the row has no bit for counts as taken.
+    if u64(one.to) > points { return false }
+    if BitWords.intersects_range(of = taken, at = one.from, count = sat(one.to - one.from)) { return false }
   }
   return true
 }
 
 positional fn take(s: &Scan, register: u8, from: u32, to: u32) {
   let row = sat(u64(register) * s.words)
-  for word in u64(from) / 64..(u64(to) + 63) / 64 {
-    let had = s.taken[row + word] else { break }
-    s.taken[row + word] = had | points_in(word, from, to) else { break }
-  }
+  let end = sat(row + s.words)
+  let taken = &s.taken[row..end] else { return }
+  BitWords.add_range(to = taken, at = from, count = sat(to - from)) else { return }
 }
 
 // Gives the value [v] a register if one is free for all its stretches.
@@ -465,6 +459,8 @@ export positional fn takes_through(to: &Homes, first: u32, last: u32) {
 // Adds [by] to what is to spare where the value with the stretches [chain] is, whose register is taken or given back.
 positional fn shifts(s: &Scan, segments: [LiveRanges.Segment], spare: &[i32], chain: u32, register: u8, by: i32) {
   let row = sat(u64(register) * s.words)
+  let last = sat(row + s.words)
+  let taken = &s.taken[row..last] else { return }
   var at = chain
   var next: u64 = 0
   while at != 0 bound greatest(u32) {
@@ -476,10 +472,11 @@ positional fn shifts(s: &Scan, segments: [LiveRanges.Segment], spare: &[i32], ch
       spare[n] = sat(had + by) else { break }
     }
     next = end
-    for word in u64(one.from) / 64..(u64(one.to) + 63) / 64 {
-      let had = s.taken[row + word] else { break }
-      let bits = points_in(word, one.from, one.to)
-      s.taken[row + word] = if by < 0 then had | bits else had & ~bits else { break }
+    let count = sat(one.to - one.from)
+    if by < 0 {
+      BitWords.add_range(to = taken, at = one.from, count = count) else { continue }
+    } else {
+      BitWords.remove_range(from = taken, at = one.from, count = count)
     }
   }
 }

@@ -1,6 +1,5 @@
-// edits mend it
 module Desk
 struct Seat { name: [u8; 4] score: i64 }
-// says E012 placeholder
+// says E012
 fn next(p: ptr) -> ptr { return p + 4 }
 fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }

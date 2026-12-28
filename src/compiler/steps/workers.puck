@@ -64,9 +64,6 @@ export struct Unit {
   unproved: u32 = nowhere
 }
 
-/// What was noted of the functions of one module, in [Known.addressed] and [Known.seconds].
-export struct Noted { at: u32 = 0 count: u32 = 0 }
-
 /// What all workers read while they work, and none of them changes.
 export struct Known {
   module: u64              /// The address of the module of the program, for the names that versions have there.
@@ -75,7 +72,7 @@ export struct Known {
   lists: [Pir.Type]
   others: &[Modules.Shown]
   is_sound: [bool]         /// Of each module whether code can be made of it.
-  noted: [Noted]           /// Of each module.
+  noted: [Spans.Span]      /// Of each module its functions in [Known.addressed] and [Known.seconds].
   addressed: [bool]        /// Of each function whether its module takes its address,
   seconds: [bool]          /// and whether it is the second one of its name.
 }
@@ -225,8 +222,7 @@ positional fn lacking(t: &Worker, step: u32, op: u32, node: u32) {
 
 positional fn is_second(k: &Known, home: u32, function: u32) -> bool {
   let one = k.noted[home] else { return false }
-  if function >= one.count { return false }
-  return k.seconds[u64(one.at) + u64(function)] else false
+  return one.get(k.seconds, function) else false
 }
 
 // The name of the version of the function [function] of the module [home] with all that is said, which is put on the
@@ -479,8 +475,8 @@ positional fn lowers_as(
   t.w.module = t.o.text(t.o.name_of(one.home))
   t.w.stage = stage_of(&t, one, &m, &f)
   t.w.veiled = one.veiled
-  let noted = (if one.function == nowhere then Noted() else k.noted[one.home]) else Noted()
-  t.w.addressed = k.addressed[u64(noted.at)..][0..noted.count] else []
+  let noted = (if one.function == nowhere then Spans.Span() else k.noted[one.home]) else Spans.Span()
+  t.w.addressed = noted.view(k.addressed) else []
   t.w.is_bare = one.is_bare or Claiming.is_bare(f, t.w.addressed[one.function] else false)
   if one.given != 0 { Filling.fill(&t.o.now, &t.w.desk, one.given, &body, &f) }
   let is_whole_one = one.counts == .goes_on or not Modules.is_counted(cycle)

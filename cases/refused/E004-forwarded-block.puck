@@ -1,6 +1,6 @@
 module NotSmaller
 
-// says E004 placeholder "decreases the depth"
+// says E004 placeholder "A recursive call in `each` may leave the depth unchanged"
 fn each(n: u32 in 0..=5, f: fn(x: u32)) depth n + 1 {
   f(x = n)
   if n != 0 { each(n = n, f = f) }

@@ -1,4 +1,3 @@
-// edits mend it
 raw module Wrong
 struct Box { view: [u8] }
 struct Named { name: [u8; 64] }

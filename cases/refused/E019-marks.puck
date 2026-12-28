@@ -32,7 +32,7 @@ export positional fn at_once(d: &Desk) -> u8 {
   let mark = d.a.mark()
   fill(&d)
   d.a.reset(mark)
-  return d.text[0] else 0  // says E019 "A view is used here after `d.a.reset(mark)`"
+  return d.text[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(mark)`"
 }
 
 // The function takes the memory in one that it calls, and puts it into a row, a list and what a view shows.
@@ -40,21 +40,21 @@ export positional fn in_a_row(d: &Desk) -> u8 {
   let mark = d.a.mark()
   fill_all(&d)
   d.a.reset(mark)
-  return max(d.text[0] else 0, d.row[1][0] else 0)  // says E019 "A view is used here after `d.a.reset(mark)`"
+  return max(d.text[0] else 0, d.row[1][0] else 0)  // says E019 "This view outlives the memory released by `d.a.reset(mark)`", E019
 }
 export positional fn in_a_list(d: &Desk) -> u8 {
   let mark = d.a.mark()
   fill_all(&d)
   d.a.reset(mark)
   let one = d.names.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after `d.a.reset(mark)`"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(mark)`"
 }
 export positional fn behind_a_view(d: &Desk) -> u8 {
   let mark = d.a.mark()
   fill_all(&d)
   d.a.reset(mark)
   if length(d.items) == 0 { return 0 }
-  return d.items[0].text[0] else 0  // says E019 "A view is used here after `d.a.reset(mark)`"
+  return d.items[0].text[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(mark)`"
 }
 
 // What a supply on the arena gives ends too.
@@ -62,7 +62,7 @@ export positional fn by_a_supply(d: &Desk, text: [u8]) -> u8 {
   let mark = d.a.mark()
   copy(&d, text)
   d.a.reset(mark)
-  return d.text[0] else 0  // says E019 "A view is used here after `d.a.reset(mark)`"
+  return d.text[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(mark)`"
 }
 
 // Another function is handed the mark, resets to it and reads.
@@ -74,7 +74,7 @@ positional fn on_the_way(d: &Desk, mark: u64) -> u8 { return read_after(&d, mark
 export positional fn handed(d: &Desk) -> u8 {
   let mark = d.a.mark()
   fill(&d)
-  return on_the_way(&d, mark)  // says E019 "`on_the_way` reads what `d.text` shows"
+  return on_the_way(&d, mark)  // says E019 "`on_the_way` reads through `d` after `on_the_way(&d, mark)` released the memory"
 }
 
 // The inner of two marks.
@@ -84,7 +84,7 @@ export positional fn inner(d: &Desk) -> u8 {
   let second = d.a.mark()
   fill_other(&d)
   d.a.reset(second)
-  let one = d.other[0] else 0  // says E019 "A view is used here after `d.a.reset(second)`"
+  let one = d.other[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(second)`"
   d.a.reset(first)
   return one
 }
@@ -95,7 +95,7 @@ export positional fn in_turns(d: &Desk, n: u32) -> u32 {
   var all: u32 = 0
   d.text = ""
   for _ in 0..n {
-    let one = d.text[0] else 0  // says E019 "A view is used here after `d.a.reset(mark)`"
+    let one = d.text[0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(mark)`"
     all = wrap(all + one)
     fill(&d)
     d.a.reset(mark)

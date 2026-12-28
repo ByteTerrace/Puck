@@ -68,13 +68,14 @@ export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32) -
 export positional fn can_erase(c: &Writing.Writer, type: u32) -> bool { return erases(&c, type) else false }
 
 positional fn erases(c: &Writing.Writer, type: u32) -> bool depth Writing.most_nested bound greatest(u32) {
-  let is = c.s.row(type).is
-  if is.form == .plain { return (is.kind.is_integer() or is.kind == .bool) and is.low == 0 }
+  let row = c.s.row(type)
+  let is = row.is
+  if is.form == .plain { return (is.kind.is_integer() or is.kind == .bool) and row.traits & .has_zero != .none }
   if is.form == .open { return is.marks & (.zeroed | .number) == .zeroed }
   if is.form == .array { return erases(&c, is.of) else false }
   // Zeros have to be a value of the struct: whoever reads it again learns what its `where` says.
   return is.form == .record
-      and c.s.row(type).traits & .has_zero != .none
+      and row.traits & .has_zero != .none
       and all(for one in c.s.parts(type) { erases(&c, one.type) else false })
 }
 

@@ -6,7 +6,7 @@ struct Span { least: u32 most: u32 }
 fn worth(x: u32) -> u32 { return if x > 10 then 1 else 0 }
 fn worth_of(x: u32) -> u32 { return worth(x = x) }
 identity(s: Span) {
-  // says X011 "stands behind `when` and not on the left side of `=>`"
+  // says X011 "`when` uses `s.least`"
   worth_of(x = s.most) => 1 when s.least > 10 and s.least <= s.most
 }
 fn use(x: u32, a: u32, b: u32) -> u32 {
@@ -23,7 +23,7 @@ struct Span { least: u32 in 11.. most: u32 }
 fn worth(x: u32) -> u32 { return if x > 10 then 1 else 0 }
 fn worth_of(x: u32) -> u32 { return worth(x = x) }
 identity(s: Span) {
-  // says X011 "stands behind `when` and not on the left side of `=>`"
+  // says X011 "`when` uses `s.least`"
   worth_of(x = s.most) => 1 when s.least <= s.most
 }
 fn use(x: u32, a: u32, b: u32) -> u32 {

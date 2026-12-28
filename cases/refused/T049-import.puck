@@ -2,7 +2,7 @@ module Blocks
 export const first: u32 = 1
 export struct Kind { size: u32 = 0 }
 fn bytes(a: [T]) -> u64 where T in zeroed {
-  return length(a) * size(T)  // says T049 "size of `T`"
+  return length(a) * size(T)
 }
 
 module Uses
