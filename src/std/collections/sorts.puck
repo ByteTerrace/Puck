@@ -256,8 +256,8 @@ example {
   property(n = 32, prefix = 14, descending = true)
 }
 
-// Merge the runs of eight from [eights] in pairs, alternating [items] and [room] until one run remains. Only the
-// final run at each level can be short.
+// Sort [items] through [room]. A row that is already in order, turned around, or short of order only in a few last
+// elements needs no merge.
 fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(items) <= length(room) {
   let n = length(items)
   if n < 2 { return }
@@ -275,14 +275,28 @@ fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in an
   if falls and (ready > 0 or done > n / 2) { turn_around(items = &items[0..done]) }
   if done == n { return }
   if n - done <= max(n / few_behind, 1) {
-    for i in done..n {
-      let one = items[i]
-      let at = Views.partition_point(items = items[0..i], before = (it) { not before(a = one, b = it) })
-      let _ = Views.copy_within(items = items, to = i64(at) + 1, from = i64(at), count = i64(i) - i64(at))
-      items[at] = one else { return }
-    }
+    insert_tail(items = items, done = done, before = before)
     return
   }
+  merge_bottom_up(items = items, room = room, ready = ready, before = before)
+}
+
+// Put each element from [done] on into its place among those before it, which are in order.
+fn insert_tail(items: &[T], done: u64, before: fn(a: T, b: T) -> bool) where T in any {
+  for i in done..length(items) {
+    let one = items[i]
+    let at = Views.partition_point(items = items[0..i], before = (it) { not before(a = one, b = it) })
+    let _ = Views.copy_within(items = items, to = i64(at) + 1, from = i64(at), count = i64(i) - i64(at))
+    items[at] = one else { return }
+  }
+}
+
+// Merge from the bottom up: runs of eight first, then pairs of runs until one is left. The first [ready] elements of
+// [items] are already whole runs of eight.
+fn merge_bottom_up(items: &[T], room: &[T], ready: u64, before: fn(a: T, b: T) -> bool) where T in any
+    where length(items) <= length(room) and ready <= length(items) {
+  let n = length(items)
+  if n == 0 { return }
   let levels = bits(u64) - u64(lzcnt((n - 1) / first_run))
   // Choose the first destination by merge-level parity so the final pass lands in [items] without a copy.
   let ends_here = levels % 2 == 0
@@ -296,6 +310,13 @@ fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in an
   eights(from = items[ready..], by = &second[ready..], to = &first[ready..], before = before)
   if levels == 0 { return }
   merge_first(from = first, to = second, before = before)
+  merge_levels(first = first, second = second, levels = levels, before = before)
+}
+
+// Merge the runs of sixteen in [first] level by level, each pass into the other array, for the [levels] that follow
+// the first one. Only the final run at each level can be short.
+fn merge_levels(first: &[T], second: &[T], levels: u64 in 0..=bits(u64), before: fn(a: T, b: T) -> bool) where T in any {
+  let n = length(first)
   var width = 2 * first_run
   for k in 1..levels {
     let has_all = if k % 2 == 0 then first else second
