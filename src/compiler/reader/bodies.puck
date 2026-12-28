@@ -71,9 +71,10 @@ positional fn statements(c: &Writing.Writer, node: u32, last: u32) {
   var one = c.s.first(node)
   while one != nowhere and one != last bound nowhere {
     if c.draft.is_dead {
-      Exits.unreached(&c, one)
+      if not c.by_version { Exits.unreached(&c, one) }
       return
     }
+    c.by_version = false
     statement(&c, one)
     one = c.s.after(node, one)
   }
@@ -424,6 +425,15 @@ positional fn branch(c: &Writing.Writer, node: u32) {
     branch_there(&c, node, test)
     return
   }
+  if let holds = Branches.settled(&c, test) {
+    // Only the way that this version comes to is read, as it stands, with no branch.
+    let _ = condition(&c, test)
+    let taken = c.s.part(node, if holds then 1 else 2)
+    arm_part(&c, taken)
+    // What stands behind a way that leaves is read by the versions that do not take it, unless both ways leave.
+    if c.draft.is_dead { c.by_version = not returns(&c, c.s.part(node, if holds then 2 else 1)) }
+    return
+  }
   let ways = Branches.begins(&c, node, condition(&c, test))
   for k: u32 in 0..2 {
     Branches.enters(&c, ways)
@@ -431,6 +441,12 @@ positional fn branch(c: &Writing.Writer, node: u32) {
     Branches.leaves(&c, ways)
   }
   Branches.ends(&c, ways)
+}
+
+// Whether the way [part] of an `if` is a block whose last statement is a `return`.
+positional fn returns(c: &Writing.Writer, part: u32) -> bool {
+  if part == nowhere or c.s.kind(part) != .Block or c.s.count(part) == 0 { return false }
+  return c.s.kind(c.s.part(part, sat(c.s.count(part) - 1))) == .Return
 }
 
 // A way of an `if`: a block, the `if` behind an `else`, or nothing.
@@ -1755,6 +1771,10 @@ positional fn unasked(c: &Writing.Writer, found: Writing.Found, node: u32) -> Wr
 }
 
 positional fn choice(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  if let holds = Branches.settled(&c, c.s.first(node)) {
+    let _ = condition(&c, c.s.first(node))
+    return expression(&c, c.s.part(node, if holds then 1 else 2), want)
+  }
   let test = condition(&c, c.s.first(node))
   let state = stack(Choosing.Chosen())
   Choosing.begins_choice(&c, &state, node, want, test)
