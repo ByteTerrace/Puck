@@ -515,6 +515,9 @@ struct Tester { trials: ptr kept: Arenas.Arena }
 const most_testers: u32 = 256
 // And so many blocks a program has at most.
 const most_blocks: u32 = 1 << 20
+// How much a core comes to hold by the blocks that it runs before it gives it back: most of it is the functions that
+// the interpreter got ready, which it would get ready again. With the most cores this is what decides the peak.
+const most_held: u64 = 1 << 25
 
 fn try_some(given: ptr) -> u32 {
   let tester = &view_from_pointer(&[Tester], given, 1)[0]
@@ -525,9 +528,17 @@ fn try_some(given: ptr) -> u32 {
     return 0
   }
   tester.kept.count_as(u32(Purposes.Purpose.running))
+  // The interpreter keeps each function that a block leads to as it got it ready. Behind so much it begins anew.
+  while not tries_blocks(&tester, &t) bound most_blocks { tester.kept.reset(0) }
+  return 0
+}
+
+// Runs blocks that nobody has taken until none is left, or until the core holds [most_held] bytes more than it began
+// with, and then returns `false`. It runs one at least.
+positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
   let room = stack(Supplies.Supply)
   room.open(&tester.kept.source)
-  let m =&view_from_pointer(&[Pir.Module], t.module, 1)[0]
+  let m = &view_from_pointer(&[Pir.Module], t.module, 1)[0]
   let rows = view_from_pointer([u32], t.rows, min(t.symbols, most_blocks))
   let cells = view_from_pointer([u32], t.cells, min(t.symbols, most_blocks))
   let outcomes = view_from_pointer(&[Outcome], t.outcomes, min(t.count, most_blocks))
@@ -541,9 +552,14 @@ fn try_some(given: ptr) -> u32 {
   let frames = view_from_pointer([u8], t.frames, min(t.frame_count, 0xFFFFFFFF))
   if room.short or not r.open(from = &room.from) {
     atomic_exchange(u32, address(t.is_short), 1)
-    return 0
+    return true
   }
+  let begun = tester.kept.in_use()
+  var has_run = false
   while true bound most_blocks {
+    // In front of taking a block, so that none is taken and left.
+    if has_run and sat(tester.kept.in_use() - begun) >= most_held { return false }
+    has_run = true
     let k = atomic_add(u32, address(t.next), 1)
     let out = &outcomes[k] else { break }
     let row = rows[(Pir.find(of = &m, name = asking(&room, k)) else 0)] else 0
@@ -576,7 +592,7 @@ fn try_some(given: ptr) -> u32 {
     if own != 0 { guard(&r, &room, own - 1, plan, registers, frames, &out.outside) }
   }
   if room.short { atomic_exchange(u32, address(t.is_short), 1) }
-  return 0
+  return true
 }
 
 // Runs the function in row [row], which calls a block with the frame at an address, for each input of [plan], with
