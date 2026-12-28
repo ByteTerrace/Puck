@@ -69,11 +69,16 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    Landing 80 (dc8197ce), 2026-12-27: `worlds/rows-40b953c9f3.json` has old, 77 and 80 in turn. Geometric means to the old one
    for 77 and 80: an instant 1.23 and 1.17, own tick 1.37 and 1.29, user cycles 1.18 and 1.12, instructions 1.24 and 1.21.
    moonbreaker takes 0.75 of the time at 77, undermoon 0.81, court 0.88, pinball 0.89. No world is slower beyond its spread.
+   Landing 87 (2c3b021f), 2026-12-27: `worlds/rows-3ab9eca5fa.json` has old, 80 and 87 in turn. The instructions of 87 are those
+   of 80 in every world, and no world is slower beyond its spread: an instant 1.17 times the old one, own tick 1.29.
    Puck beside C# (JIT), 2026-12-27, programs of cecb1a389e: the table is in tests/rivals/README.md on `rivals-deck`, the six
    outputs, the two of `--quick` and the clock of each run are in `rivals/`, by `rivals/rivals.py`. No C++ and no Native AOT:
    the Deck has neither clang nor gcc. The worktree is .worktrees/rivals-deck. `puck-*` was linked without the passes, and
    `puck75-*` and `puck80-*` are the same sources by the seeds of landings 75 (bfaa3ada) and 80 (dc8197ce), with them, by
-   `rivals/rivals_puck.py`. At 80 list_pop of 16KiB and 1MiB is slower than at 75, 1.46 and 1.75 times.
+   `rivals/rivals_puck.py`. list_pop of 16KiB takes 0.60 ns up to landing 79 and 0.88 from
+   80, with the same bytes in its loop: it begins at 0x2c of a block of 64 bytes and then at 0x3c (`rivals/list_pop-loop.txt`).
+   Run alone it is in two states by chance, at any landing: a turn takes 2.3 ns or 0.6 to 1.2, at 1MiB mostly 2.3. So a
+   median of three says nothing there. `rivals/rows.py` runs one group of rows by several programs in turn.
 4. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
 5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
 6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
