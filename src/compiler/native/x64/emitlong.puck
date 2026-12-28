@@ -568,6 +568,7 @@ positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let done = w.n.new_label()
   w.pair(the_test, 8, left, left)
   w.n.jump_if_so(.equal, done)
+  if i.told != Lir.uncounted { w.n.mark(.usual, i.told) }
   w.n.bind(again, 0)
   let last = Seats.Mem(base = at, index = left, disp = -8, buffer = m.buffer)
   w.into_number(mov, 8, last, 0)

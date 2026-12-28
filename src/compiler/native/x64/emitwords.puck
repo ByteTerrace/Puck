@@ -7,6 +7,7 @@ import Instructions
 import Lir
 import Notes
 import Operands
+import Operations
 import Seats
 import Stays
 
@@ -139,10 +140,12 @@ positional fn table(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.memory(the_mov, 4, Seats.r10, Seats.Mem(base = Seats.r11, index = which, scale = 4))
   w.pair(alu_row(5), 8, Seats.r11, Seats.r10)
   w.one(the_jmp, 8, Seats.r11)
+  if i.told != Lir.uncounted { w.n.mark(.missed, i.told) }
   let ways: u32 = wrap(u32(i.number))
   for k in 0..ways {
     let label = c.ways.get(i64(i.disp) + k) else { return }
-    w.n.may_go(label, i.label, k, 0, sat(k + 1) == ways)
+    let often = c.often.get(i64(i.disp) + k) else Operations.unknown
+    w.n.may_go(label, i.label, k, often, sat(k + 1) == ways)
   }
 }
 
@@ -571,9 +574,16 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
   match i.op {
     nothing { }
     table { table(&w, &c, i) }
-    label { w.n.bind(i.label, wrap(i.number)) }
+    label {
+      if i.told != Lir.uncounted { w.n.mark(.usual, i.told) }
+      w.n.bind(i.label, wrap(i.number))
+    }
     jump { w.n.jump(i.label) }
-    jcc { w.n.jump_if_so(i.cond, i.label) }
+    jcc {
+      if i.guessed { w.n.mark(.guessed, 0) }
+      if i.told != Lir.uncounted { w.n.mark(.taken, i.told) }
+      w.n.jump_if_so(i.cond, i.label)
+    }
     compare { if i.takes != 0 { memory_flags(&w, &c, i) } else { flags(&w, &c, i) } }
     alu, multiply { if i.takes != 0 { with_memory(&w, &c, i) } else { two_operands(&w, &c, i) } }
     negate, invert {
