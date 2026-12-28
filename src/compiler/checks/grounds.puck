@@ -172,13 +172,16 @@ export positional fn stepped(g: &Grounds, k: u32, one: u32, is_new: bool) -> u32
   return within(&g, at.base, Abodes.pushed(at.path, one))
 }
 
-// How many pieces of memory behind each other [meets] goes into, and how many it compares in all.
-const most_behind: u32 = 5
-const most_compared: u32 = 100
+/// Over how many views what a parameter shows is known apart: the memory that was found behind a place lies this many
+/// levels deep at the most, and what lies deeper counts as the last of them ([meets]).
+export const most_views: u32 = 4
 
 /// Whether two pieces of memory are the same: not, maybe or surely. What two places of a row showed may be one, if the
 /// places may be.
-export positional fn meets(g: &Grounds, a: u32, b: u32) -> Abodes.Along depth most_behind bound most_compared {
+///
+/// It goes one level down with each call, from memory found at a level of [most_views] at the most to what a parameter
+/// is, so neither its depth nor its calls can be more than one more than that.
+export positional fn meets(g: &Grounds, a: u32, b: u32) -> Abodes.Along depth most_views + 1 bound most_views + 1 {
   if a == b { return .sure }
   let one = abode(&g, a)
   let other = abode(&g, b)

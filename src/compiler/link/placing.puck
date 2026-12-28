@@ -47,7 +47,7 @@ const first_bytes: u64 = 1 << 27
 const scratch_bytes: u64 = 1 << 20
 
 // The most cores that a link can use.
-const most_hands: u32 = 64
+const most_hands: u32 = Crews.most_asked
 
 /// The code of a module while it is made and placed.
 export struct Linker {

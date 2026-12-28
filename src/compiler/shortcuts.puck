@@ -17,6 +17,7 @@ import Pir
 import Revisions
 
 // How far a path is followed, and how far back what a value holds is looked for. Both keep the time in proportion.
+// `Regions` follows about as far, in steps of the code and not in operations, so neither number hangs on the other.
 const reach: u32 = 48
 
 // Each round leaves values that only one constant reaches any more, whose tests the next one takes out.

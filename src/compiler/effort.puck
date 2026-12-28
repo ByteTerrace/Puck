@@ -1,7 +1,14 @@
 /// How hard the compiler looks: the limits that trade its time and memory for what it finds. A command hands them down
-/// with what it asks for, and without a word of anybody they are these. None of them changes the code that is made: they
-/// change what is found, and so what can be refused. So all that keeps a verdict has [mark] in its key.
+/// with what it asks for, and without a word of anybody they are these. None of them changes the code that is made:
+/// they change what is found, and so what can be refused. So all that keeps a verdict has [mark] in its key.
 module Effort
+import Domains
+
+/// How long one call of a test block may take where [Effort.test_seconds] says nothing else,
+export const usual_test_seconds: u32 = 10
+/// and the most that it can say: an hour. Nobody waits longer for one block, and its thousands of milliseconds have to
+/// fit a `u32` where they are counted.
+export const most_test_seconds: u32 = 3600
 
 export struct Effort {
   /// How much the memory check writes down of one function before it leaves the rest of it: nodes of maps, and so many
@@ -14,17 +21,39 @@ export struct Effort {
   /// How often the memory check walks a loop at the most. All that a walk can add is bits, so it settles long before.
   /// From 1 on. Who still finds more in the last walk is said to have a loop that did, with this number.
   memory_walks: u32 in 1.. = 24
+  /// How many seconds one call of a test block may take as machine code before it is ended, from 1 to
+  /// [most_test_seconds]. This is the one limit here that is a clock: a slower or a busy machine can give another
+  /// verdict on the same sources, which is why it can be raised. Who reaches it is said to have exceeded this number of
+  /// seconds. [usual_test_seconds] is far longer than a block of the library takes, and short enough to wait for one
+  /// that never ends.
+  test_seconds: u32 in 1..=most_test_seconds = usual_test_seconds
+  /// How many steps the interpreter takes of one test block, from 1 on. The interpreter is there for what machine code
+  /// does not see, such as a claim of the checker that does not hold, and most blocks end far inside this. One that
+  /// goes on longer is left to its machine code, which is some hundred times as fast. Who has no machine code is said
+  /// to have been given up after this number of steps.
+  test_steps: u32 in 1.. = 10000000
+  /// How many inputs of a `property` or an `identity` are drawn at first ([Domains.cases] says how few), and four times
+  /// as many more for an `identity`. More than that only adds drawn inputs to the usual ones. A block whose inputs fill
+  /// its table of 2^19 words gets no more, whatever this says.
+  draws: u32 in Domains.cases.. = Domains.cases
 }
 
 /// How many numbers of an [Effort] a verdict, or what a command says of one, can hang on.
-export const marked: u32 = 2
+export const marked: u32 = 5
 
 /// The number [at] of those of [e] that a verdict or what a command says of one can hang on, for a key.
 export positional fn mark(e: Effort, at: u32 in 0..marked) -> u32 {
-  return if at == 0 then e.memory_work else e.memory_walks
+  return if at == 0 then e.memory_work
+      else if at == 1 then e.memory_walks
+      else if at == 2 then e.test_seconds
+      else if at == 3 then e.test_steps
+      else e.draws
 }
 
 example {
   mark(Effort(), 0) != mark(Effort(memory_work = 40000), 0)
   mark(Effort(), 1) != mark(Effort(memory_walks = 48), 1)
+  mark(Effort(), 2) != mark(Effort(test_seconds = 40), 2)
+  mark(Effort(), 3) != mark(Effort(test_steps = 40000000), 3)
+  mark(Effort(), 4) != mark(Effort(draws = 1600), 4)
 }

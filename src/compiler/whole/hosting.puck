@@ -12,6 +12,7 @@
 raw module Hosting
 import Binaries
 import Bytes
+import Effort
 import Memory
 import Supplies
 import Texts
@@ -43,6 +44,7 @@ export struct Ended {
   is_cut: bool
   records: ptr
   recorded: u64
+  seconds: u32 = Effort.usual_test_seconds  /// How long the call may take ([Effort.Effort.test_seconds]).
 }
 
 /// What the program around the compiler does for it.

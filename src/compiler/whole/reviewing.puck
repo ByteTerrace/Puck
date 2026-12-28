@@ -6,6 +6,7 @@
 ///
 /// With one of the last four all blocks run once more ([Examining.Tries]).
 raw module Reviewing
+import Arenas
 import Assembling
 import Casing
 import Checkouts
@@ -25,6 +26,8 @@ import Making
 import Rooting
 import Shell
 import Sourcing
+import Supplies
+import Swaps
 import Texts
 import Trapping
 import Usage
@@ -35,8 +38,30 @@ import Worldmaking
 const wrong: u32 = 1
 const misused: u32 = 2
 
-// A fix can bring the next mistake to light, so the files are checked and mended so often.
+// A fix can bring the next mistake to light, so the files are checked and mended so often at the most. A round mends
+// all that was found, so twenty rounds are far more than mistakes hide behind each other; fixes that undo each other
+// would else go on for ever. Who comes to it is told ([unfinished]).
 const most_rounds: u32 = 20
+
+// What says that the last of [rounds] rounds of fixes still changed a file.
+positional fn unfinished(room: &Supplies.Supply, rounds: u32) -> [u8] {
+  return room.joined([
+    "`--fix` stops after ",
+    room.decimal(rounds),
+    " rounds, and the last one still changed a file. Run it again, or look for fixes that undo each other\n"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  unfinished(&room, 20) == room.joined([
+        "`--fix` stops after 20 rounds, and the last one still changed a file. ",
+        "Run it again, or look for fixes that undo each other\n",
+      ])
+}
 
 // What the words of the command ask.
 struct Asked {
@@ -166,6 +191,7 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if untried != "" { tell(m.room.joined([untried, ".\n"]), asked.json) }
       if unended != "" { tell(m.room.joined([unended, ".\n"]), asked.json) }
     }
+    if told.stays != 0 { tell(Swaps.kept_line(&m.room, told.stays), asked.json) }
     break
   }
   if not is_done {
@@ -274,6 +300,8 @@ positional fn tried_again(
     let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
     if not holds { say(&m, &h.program, asked.json) }
     told.cut = sat(told.cut + found.cut)
+    // Each way has the passes go over the same calls, so they are not added.
+    told.stays = max(told.stays, found.stays)
     Making.close(&h)
     if not holds { return false }
   }
@@ -540,6 +568,7 @@ positional fn say(m: &Shell.Shell, p: &Sourcing.Program, json: bool) {
 // Puts the edits that are marked as fixes into the named files of [paths], until they change nothing more. A case keeps
 // what it says is wrong with it. Returns `false` once it said why it cannot.
 positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool, tries: Examining.Tries) -> bool {
+  var still_changes = false
   for _ in 0..most_rounds {
     let sources = stack(Lists.List(Assembling.Source))
     if not Assembling.gather(&m, paths, &sources) { return false }
@@ -565,7 +594,9 @@ positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool, tries: E
       if not json { Shell.say(m.room.joined(["applied fixes to ", m.shown(one.path), "\n"])) }
     }
     Making.close(&h)
+    still_changes = is_changed
     if not is_changed { break }
   }
+  if still_changes { Shell.warn(unfinished(&m.room, most_rounds)) }
   return true
 }

@@ -185,9 +185,9 @@ positional fn bears_out(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: 
   let most = Evaluator.number(kind, high)
   let lanes = p.lanes(n)
   return length(lanes) > 0 and all(for lane in lanes {
-    let is = Evaluator.number(kind, lane)
-    is >= least and is <= most and (not nonzero or is != 0)
-  })
+        let is = Evaluator.number(kind, lane)
+        is >= least and is <= most and (not nonzero or is != 0)
+      })
 }
 
 /// The claim that [n] lies between [low] and [high], or [n] if that is known. With a [top] it says too that [n] and

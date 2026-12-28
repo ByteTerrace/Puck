@@ -18,8 +18,8 @@
 /// line with a limit that no range says gets no mark.
 ///
 /// A program uses the lines of the modules that it only names too ([ask_lines]). Of those only what holds is found out:
-/// whoever asks for such a module is told what is wrong with it, and one of its lines that nothing shows to hold changes
-/// no code here.
+/// whoever asks for such a module is told what is wrong with it, and one of its lines that nothing shows to hold
+/// changes no code here.
 ///
 /// Every limit counts steps or gates and never time, so any number of cores gives the same answer. The cost is that of
 /// the proofs, most of which are some thousand gates, and for each line that holds that of weighing it.
@@ -62,7 +62,9 @@ const first_bytes: u64 = 1 << 26
 const long_list: u64 = 1 << 29
 
 // A line is tried with every input where there are so many at most, and all of them together take so many steps in the
-// interpreter (spec/lang.md, "What the arrow changes").
+// interpreter (spec/lang.md, "What the arrow changes"). Sixteen bits of parameters are all tried, and 2^25 steps are
+// some hundred for each of them and some seconds. A line that is tried holds and can change the code that is made, so
+// both are the same for every run of a build (the head of [BitProofs]).
 const most_tried: u64 = 1 << 16
 const most_steps: u64 = 1 << 25
 
@@ -141,7 +143,9 @@ positional fn list(
         made.verdict = .promised
         made.promised = name
       }
-      if made.verdict != .idle and not made.fit.is_left_out { made.is_unshown = not limits_uses(&room, &p, &v, &m, &made) }
+      if made.verdict != .idle and not made.fit.is_left_out {
+        made.is_unshown = not limits_uses(&room, &p, &v, &m, &made)
+      }
       room.push(&to, made)
     }
   }
@@ -427,9 +431,9 @@ positional fn list_fact(
 // ---- The lines of a program
 
 /// Asks [v] for the code of each line with `=>` that stands behind a function which the program has, in all versions of
-/// that line, and has it made. It comes behind [Versions.make]. What the code of a line calls can have lines too, so this
-/// goes on until nothing more is asked. A function that comes to one through an interface, or to one from outside, has
-/// none of its lines asked: no program here holds that code, and no such line is used.
+/// that line, and has it made. It comes behind [Versions.make]. What the code of a line calls can have lines too, so
+/// this goes on until nothing more is asked. A function that comes to one through an interface, or to one from outside,
+/// has none of its lines asked: no program here holds that code, and no such line is used.
 ///
 /// Returns, in memory of [room], the symbols of the functions that this had made and the program did not have before.
 /// They are there to be read, and `Swaps` takes out those that nothing else reaches.
@@ -505,14 +509,14 @@ struct Shared {
 }
 
 // So many cores work at most, on so many lines.
-const most_workers: u32 = 256
+const most_workers: u32 = Crews.most_hands
 const most_claims: u32 = 1 << 20
 
 /// What names the block at the node [node] of the unit [home].
 export positional fn key(home: u32, node: u32) -> u64 { return (u64(home) << 32) | u64(node) }
 
-/// How many lines with `=>` there are and what came of them, each once for all of its versions.
-/// [dear] counts those of the proved and tried ones that are refused for their price.
+/// How many lines with `=>` there are and what came of them, each once for all of its versions. [dear] counts those of
+/// the proved and tried ones that are refused for their price.
 export struct Found { proved: u32 = 0 tried: u32 = 0 wrong: u32 = 0 open: u32 = 0 idle: u32 = 0 dear: u32 = 0 }
 
 /// Decides each line with `=>` of the modules of [p] that were asked, whose steps are [m], and tells of those that are
@@ -787,8 +791,7 @@ positional fn draw_cases(
     if cases.count >= Weighed.most_cases or work.short { break }
     // Code that is late for so many and in time for none is so for the rest.
     if cases.count == 0 and late >= Weighed.enough_cases { break }
-    let is_made = if all != 0 then Exhausting.nth(&i, &work, place, &input)
-        else Corners.make(&i, &work, place, &input)
+    let is_made = if all != 0 then Exhausting.nth(&i, &work, place, &input) else Corners.make(&i, &work, place, &input)
     if not is_made { continue }
     Framing.write(&i, &input, &r.memory)
     r.left = Weighed.most_steps
@@ -865,8 +868,8 @@ positional fn tell(
     // A line has one answer for all versions of its function. One that costs more where it is written is refused, so
     // nobody uses it either.
     let is_taken = is_right and not any(for n in k..length(all) {
-      is_one(&all[n], &all[k]) and (all[n].price.is_dear() or all[n].is_unshown)
-    })
+          is_one(&all[n], &all[k]) and (all[n].price.is_dear() or all[n].is_unshown)
+        })
     if is_taken {
       for n in k..length(all) {
         let version = &all[n]
@@ -926,13 +929,7 @@ const dear_line: [u8] = "The right side of this `=>` costs more than the left on
 
 // Tells once of the line [of] that holds in all versions: the first version of [all] whose right side is clearly worse.
 // Where none is, but one could not be weighed, that is a fault of the compiler and says nothing against the line.
-positional fn tell_price(
-  room: &Supplies.Supply,
-  p: &Sourcing.Program,
-  all: &[Claim],
-  of: &Claim,
-  found: &Found,
-) {
+positional fn tell_price(room: &Supplies.Supply, p: &Sourcing.Program, all: &[Claim], of: &Claim, found: &Found) {
   var unpriced = length(all)
   for k in 0..length(all) {
     let one = &all[k]
@@ -966,7 +963,8 @@ positional fn dearer(room: &Supplies.Supply, p: &Sourcing.Program, c: &Claim) ->
     Weighed.said(&room, c.price.left),
     ", and the right side ",
     Weighed.said(&room, c.price.right),
-    ". The right side may be worse by a quarter in each of the three."
+    ". The right side may be worse by a quarter in each of the three.",
+    Weighed.uncounted(&room, c.price)
   ])
 }
 
@@ -1075,19 +1073,57 @@ positional fn bare(name: [u8]) -> [u8] {
 example { bare("Ways.over'f2") == "over" and bare("steps") == "steps" }
 
 // Why nobody knows whether [c] holds.
-positional fn why(room: &Supplies.Supply, c: &Claim) -> [u8] {
-  let searched: [u8] = match c.why.why {
+positional fn why(room: &Supplies.Supply, c: &Claim) -> [u8] { return why_open(&room, c.why.why, c.why.op, c.is_slow) }
+
+// What the proof came to, with the limit that it reached by its number, and why trying every input said nothing, where
+// [is_slow] has that those were few enough and took too long.
+positional fn why_open(room: &Supplies.Supply, came: BitProofs.Why, op: Pir.Op, is_slow: bool) -> [u8] {
+  let searched: [u8] = match came {
     none { "" }
-    search { "The search for a wrong input took all the steps that it may." }
-    gates { "Its two sides have more bits to work out than the compiler takes." }
-    turns { "Its code runs through more steps than the compiler takes, as a loop with many turns does." }
+    search {
+      room.joined([
+        "The search for a wrong input took all the steps that it may, ",
+        room.decimal(BitProofs.patience),
+        ", or ten times as many over the cases of a power of two."
+      ])
+    }
+    gates {
+      room.joined([
+        "Its two sides have more bits to work out than the compiler takes, ",
+        room.decimal(BitProofs.Most().gates),
+        " gates."
+      ])
+    }
+    turns {
+      room.joined([
+        "Its code runs through more steps than the compiler takes, ",
+        room.decimal(BitProofs.most_steps),
+        ", as a loop with many turns does."
+      ])
+    }
     memory { "Its code has a step that the compiler knows nothing of, as one that works with memory." }
     outside { "The compiler does not see all of the code that it calls." }
-    loose { room.joined(["The compiler knows too little of what ", said(&room, c.why.op), " gives."]) }
+    loose { room.joined(["The compiler knows too little of what ", said(&room, op), " gives."]) }
   }
-  let tried: [u8] = if c.is_slow then " Every input together takes too many steps to try."
-      else " There are more inputs than the compiler tries."
+  let tried: [u8] = if is_slow
+      then room.joined([" To try every input takes too many steps, more than ", room.decimal(most_steps), "."])
+      else room.joined([" There are more inputs than the ", room.decimal(most_tried), " that the compiler tries."])
   return room.joined([searched, tried])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  why_open(&room, .turns, .nothing, true) == room.joined([
+        "Its code runs through more steps than the compiler takes, 200000, as a loop with many turns does.",
+        " To try every input takes too many steps, more than 33554432.",
+      ])
+  why_open(&room, .gates, .nothing, false) == room.joined([
+        "Its two sides have more bits to work out than the compiler takes, 400000 gates.",
+        " There are more inputs than the 65536 that the compiler tries.",
+      ])
 }
 
 // How a source writes [op].

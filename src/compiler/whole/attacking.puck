@@ -113,7 +113,7 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   if o.world == "" {
     let all = stack(Lists.List(u8))
     let lines = stack(Texts.Cursor(rest = names.used()))
-    while length(lines.rest) > 0 bound 4096 {
+    while length(lines.rest) > 0 bound greatest(u32) {
       let line = lines.read_part('\n')
       let is_kept = Texts.nth_part(line, ' ', 1) == "tick" and Texts.nth_part(line, ' ', 3) == "state"
       if not is_kept and Texts.nth_part(line, ' ', 1) != "waits" { continue }
@@ -228,7 +228,7 @@ struct Heard { world: [u8] ticks: u64 }
 positional fn count_heard(m: &Shell.Shell, told: [u8], to: &Lists.List(Heard)) -> bool {
   var is_named = false
   let lines = stack(Texts.Cursor(rest = told))
-  while length(lines.rest) > 0 bound 4096 {
+  while length(lines.rest) > 0 bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
     if line.read_part(' ') != "recorded" { continue }
     is_named = true
@@ -263,7 +263,7 @@ positional fn unread_in(m: &Shell.Shell, t: &FieldTimes.Times, told: [u8]) -> [u
 // The last tick of [world] in the run that said [told], as `west tick 900, state ...`.
 positional fn ended_at(told: [u8], world: [u8]) -> u64? {
   let lines = stack(Texts.Cursor(rest = told))
-  while length(lines.rest) > 0 bound 4096 {
+  while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
     if Texts.nth_part(line, ' ', 0) != world or Texts.nth_part(line, ' ', 1) != "tick" { continue }
     return Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(line, ' ', 2), ',', 0))

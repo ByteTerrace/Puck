@@ -24,6 +24,7 @@ import Modules
 import Pir
 import PirText
 import Shell
+import Swaps
 import Systems
 import Targets
 import Texts
@@ -152,12 +153,7 @@ positional fn shown(
     return CommandLine.failed
   }
   // A limit of the search for where a line with `=>` fits, which is told where it is reached.
-  if h.kept_calls != 0 {
-    let many = m.room.decimal(h.kept_calls)
-    Shell.warn(m.room.joined([
-      "Calls in this program that stay where a line with `=>` may fit, at a limit: ", many, "\n"
-    ]))
-  }
+  Shell.warn(Swaps.kept_line(&m.room, h.kept_calls))
   // A block that went into all that called it is gone.
   let left = stack(Lists.List([u8]))
   for name in names.used() {

@@ -24,7 +24,7 @@ const nowhere: u32 = Core.nowhere
 
 // The most functions of a module that are proved apart, and the most cores.
 const most: u32 = 1 << 20
-const most_hands: u32 = 256
+const most_hands: u32 = Crews.most_hands
 
 // What the cores share: the writer of the module, which none of them writes, and where what they find goes.
 struct Shared {

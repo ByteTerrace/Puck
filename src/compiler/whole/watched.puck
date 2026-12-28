@@ -157,7 +157,7 @@ struct Named { plan: [u8] = "" rules: [u8] = "" }
 positional fn given(m: &Shell.Shell, from: [u8], to: [u8]) -> Named {
   var named = Named()
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([from, "/edit"])) else ""))
-  while length(lines.rest) > 0 bound 64 {
+  while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
     if Texts.nth_part(line, ' ', 0) == "left" { named.plan = Texts.nth_part(line, ' ', 1) }
   }

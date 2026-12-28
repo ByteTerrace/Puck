@@ -421,7 +421,7 @@ positional fn element_step(l: &Lifetimes, types: &Types.Table, v: u32) -> u32 {
 }
 
 // Over how many views what a parameter shows is known apart.
-const most_views: u32 = 4
+const most_views: u32 = Grounds.most_views
 
 // What the place [k] showed when the function was called, or [nowhere] for room that it did not have then. What lies
 // deeper than [most_views] counts as shown by the last of them.

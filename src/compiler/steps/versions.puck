@@ -40,7 +40,7 @@ import Weaving
 import Workers
 
 const nowhere: u32 = greatest(u32)
-const most_threads: u32 = 256
+const most_threads: u32 = Crews.most_hands
 
 export struct Versions {
   o: Output.Output          /// The program.

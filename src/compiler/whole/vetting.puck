@@ -21,7 +21,7 @@ import Types
 
 // The most functions of a module that are checked at once, and the most cores.
 export const most: u32 = 1 << 20
-const most_hands: u32 = 256
+const most_hands: u32 = Crews.most_hands
 
 /// What the check of one function found.
 export struct Found {
