@@ -74,7 +74,8 @@ to push depth farther away. Both stages see `screen_size: float32x2` in pixels.
 
 `shown` reads snapshots of local state or an [owner's exported state](#8-worlds), accepting members and proved indices.
 `.count` of a population there, as in `shown(flock.count)`, counts the members that the snapshot has. It is a whole
-number, so `shown` gives that of the later tick. Each read takes one word of the snapshot for each 32 slots.
+number, so `shown` gives that of the later tick. Today each read goes over the whole capacity: a loop in each element
+or pixel that asks, of one word of the snapshot for each 32 slots.
 For `let w = shown(walls[n])`, each member is read where used: fixed-point lanes become `float32`, booleans stay `bool`, and integers/flag sets through 32 bits become `i32` or `u32` by signedness.
 Constants and table elements follow the same rules without `shown` for shader types. Shader tables hold at most 256 elements.
 `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before conversion.
@@ -1119,7 +1120,10 @@ Use one form per source (`T042`). Only `begin`, `tick` and scripts draw
 (`E005`). A rename with `from` keeps the oldest name and thus the stream.
 Within a block the checker rejects possible index collisions (`R019`).
 It tracks linear combinations of constants and loop counters, treating
-block parameters as counters and ignoring conditions. Indices `4 * i + k`
+block parameters as counters and ignoring conditions. A block that its callee can [run twice with the same
+values](../cases/refused/R019-a-block-run-twice.puck) draws each of its indexes twice: by two calls with one value, or in
+turns of a loop that do not change it. A way that leaves, and two ways of one choice, [run it
+once](../cases/draws-in-blocks-that-run-once.puck). Indices `4 * i + k`
 with `k in 0..4` share a Philox block, as do four aligned sequential draws. In examples and properties,
 `begin` uses tick 1 and successive ticks start at 1.
 

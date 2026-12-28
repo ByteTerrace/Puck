@@ -1,0 +1,49 @@
+// Two calls hand over one value, so the block draws its word twice.
+module ByTwoCalls
+random sea
+state { n: u32 = 0 }
+fn twice(do: fn(i: u32)) {
+  do(i = 1)
+  do(i = 1)
+}
+// says R019 placeholder
+tick { twice(do = (i) { n = random_at(sea, i) }) }
+// A loop hands over what none of its turns changes.
+module InEachTurn
+random sea
+state { n: u32 = 0 }
+fn often(from: u32 in 0..100, do: fn(i: u32)) { for k in 0..3 { do(i = from) } }
+// says R019 placeholder
+tick { often(from = 7, do = (i) { n = random_at(sea, i) }) }
+// Handed on, the block is run as the last callee runs it.
+module HandedOn
+random sea
+state { n: u32 = 0 }
+fn twice(do: fn(i: u32)) {
+  do(i = 1)
+  do(i = 1)
+}
+fn outer(do: fn(i: u32)) { twice(do = do) }
+// says R019 placeholder
+tick { outer(do = (i) { n = random_at(sea, i) }) }
+// A block that passes on what it is handed is run twice with it, and so is its caller's.
+module PassedOn
+random sea
+state { n: u32 = 0 }
+fn twice(do: fn(i: u32)) {
+  do(i = 1)
+  do(i = 1)
+}
+fn outer(do: fn(i: u32)) { twice(do = (j) { do(i = j) }) }
+// says R019 placeholder
+tick { outer(do = (i) { n = random_at(sea, i) }) }
+// Where one way leads to the other, both run.
+module OnOneWay
+random sea
+state { n: u32 = 0 also: bool = false }
+fn perhaps(also: bool, do: fn(i: u32)) {
+  do(i = 1)
+  if also { do(i = 1) }
+}
+// says R019 placeholder
+tick { perhaps(also = also, do = (i) { n = random_at(sea, i) }) }
