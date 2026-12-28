@@ -1,0 +1,28 @@
+// puckc check --arm64 prints "as ARM64 code in the reader"
+
+/// Blocks that `check --arm64` runs as ARM64 code in the reader of `puckc`: a root, which the code takes by `float64`,
+/// and a view. The command says that only where they ran there.
+module ReadAsArm64
+
+/// The side of the largest square of whole numbers that has at most [area] in it.
+export fn side(area: u64) -> u64 { return isqrt(area) }
+
+/// The sum of [items], which wraps.
+export fn total(items: [u32]) -> u32 {
+  var found: u32 = 0
+  for one in items { found = wrap(found + one) }
+  return found
+}
+
+example {
+  side(area = 144) == 12
+  side(area = 143) == 11
+  total(items = stack([1, 2, 3])) == 6
+}
+
+property(area: u64) {
+  let s = u128(side(area = area))
+  s * s <= u128(area) and (s + 1) * (s + 1) > u128(area)
+}
+
+property(a: u32, b: u32) { total(items = stack([a, b])) == wrap(a + b) }

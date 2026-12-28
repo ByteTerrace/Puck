@@ -81,6 +81,8 @@ them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
 such as `// puckc ask Boat.tick --code`: it has to end without an error and leave
 the program as it is. A command that has to fail says so behind it, with a
 text that it has to say, as in `// puckc link --platform windows --out-file out/each fails "it is a folder"`.
+One that has to succeed and say something ends with `prints` and that text, as in
+`// puckc check --arm64 prints "as ARM64 code in the reader"`.
 A command works on one thread, unless its line says `--cores`.
 A command that writes has `--out out/own`: that stands for a folder which no other
 run of the cases has.
