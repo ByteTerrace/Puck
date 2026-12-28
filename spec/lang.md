@@ -1136,7 +1136,8 @@ block parameters as counters and ignoring conditions. A block that its callee ca
 values](../cases/refused/R019-a-block-run-twice.puck) draws each of its indexes twice: by two calls with one value, or in
 turns of a loop that do not change it. A call that hands the block on runs it as its callee does, with the constants
 and parameters that the callee gives it. A value that the callee works out is not known there, and where two runs or
-two turns hang on one, they [count as the same](../cases/refused/R019-a-block-handed-on-twice.puck). A way that leaves, two ways of one choice, and ways of
+two turns hang on one, they [count as the same](../cases/refused/R019-a-block-handed-on-twice.puck). A way that leaves,
+two ways of one choice, and ways of
 `if`s whose conditions cannot both hold (a truth value and its `not`, or a comparison of numbers and its opposite)
 [run it once](../cases/draws-in-blocks-that-run-once.puck). Indices `4 * i + k`
 with `k in 0..4` share a Philox block, as do four aligned sequential draws. In examples and properties,
