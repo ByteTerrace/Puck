@@ -36,8 +36,8 @@
 ///     let next = board.expand_small(start) else { return }
 ///     let near = board.expand_small(next) else { return }
 ///
-/// If the shape's cell mask is wider than the integer, these operations give `none`. Use `|`, `&` and `popcount`
-/// for union, intersection and counting.
+/// If the shape's cell mask is wider than the integer, these operations give `none`. Use `|`, `&` and `popcount` for
+/// union, intersection and counting.
 ///
 /// An 8 by 8 grid needs no shape for what is seen along its lines. [reach_straight_8x8] and [reach_diagonal_8x8] take
 /// one cell, [reach_straight_from_all_8x8] and [reach_diagonal_from_all_8x8] a set of them.
@@ -194,6 +194,8 @@ property(by: Drawn) {
     joins_columns = by.joins_columns,
   )
   let needed = memory_for(rectangle = rectangle)
+  // A shape that asks for more than is tried here fails the property, so that the room is made larger.
+  if needed > tried_memory { return false }
   let memory = stack([u64; tried_memory])
   let exact = &memory[0..needed]
   let short = &memory[0..sat(needed - 1)]
@@ -1171,8 +1173,11 @@ fn grid_cell(row: u32, column: u32, columns: u64 in 1..=most_side) -> u32 {
 }
 
 /// Adds the cell at [row] and [column], returning `true` for a new member.
-export fn add(to: &Grid(R, C), row: u32 in 0..R, column: u32 in 0..C) -> bool extra
-    where R in 1..=most_side, C in 1..=most_side {
+export fn add(
+  to: &Grid(R, C),
+  row: u32 in 0..R,
+  column: u32 in 0..C,
+) -> bool extra where R in 1..=most_side, C in 1..=most_side {
   let added = BitWords.add(to = to.words, number = grid_cell(row = row, column = column, columns = C)) else {
     return false
   }
@@ -1380,8 +1385,12 @@ fn draw_grid(to: &Grid(R, C), seed: u64) where R in 1..=most_side, C in 1..=most
 }
 
 // Add to [wanted] the neighbors of [of] in the directions from [first] up to [past], by coordinates.
-fn walk_around(of: Grid(R, C), wanted: &Grid(R, C), first: u32, past: u32 in 0..=most_directions)
-    where R in 1..=most_side, C in 1..=most_side {
+fn walk_around(
+  of: Grid(R, C),
+  wanted: &Grid(R, C),
+  first: u32,
+  past: u32 in 0..=most_directions,
+) where R in 1..=most_side, C in 1..=most_side {
   let board_of = Rectangle(rows = u32(R), columns = u32(C), directions = most_directions)
   let whole = stack(Grid(R, C))
   fill_board(to = &whole)
@@ -1394,8 +1403,11 @@ fn walk_around(of: Grid(R, C), wanted: &Grid(R, C), first: u32, past: u32 in 0..
   }
 }
 
-positional fn shift_holds(of: &Grid(R, C), seed: u64, direction: u32 in 0..=most_directions) -> bool
-    where R in 1..=most_side, C in 1..=most_side {
+positional fn shift_holds(
+  of: &Grid(R, C),
+  seed: u64,
+  direction: u32 in 0..=most_directions,
+) -> bool where R in 1..=most_side, C in 1..=most_side {
   draw_grid(to = &of, seed = seed)
   let wanted = stack(Grid(R, C))
   if direction < most_directions { walk_around(of = of, wanted = &wanted, first = direction, past = direction + 1) }
@@ -1461,8 +1473,11 @@ workload go(seed: u64, direction: u32 in 0..most_directions) {
   shift_grid(of = of, to = &stack(Grid(19, 19)), direction = direction)
 }
 
-positional fn expand_holds(of: &Grid(R, C), seed: u64, directions: u32 in 0..=most_directions) -> bool
-    where R in 1..=most_side, C in 1..=most_side {
+positional fn expand_holds(
+  of: &Grid(R, C),
+  seed: u64,
+  directions: u32 in 0..=most_directions,
+) -> bool where R in 1..=most_side, C in 1..=most_side {
   draw_grid(to = &of, seed = seed)
   let wanted = stack(Grid(R, C))
   wanted.union_with(of)
@@ -1474,8 +1489,11 @@ positional fn expand_holds(of: &Grid(R, C), seed: u64, directions: u32 in 0..=mo
 
 /// Adds [of] and its neighbors in the first [directions] to [to]: [sides] for the cells that share a side, 6 for
 /// hexagons, [most_directions] to include the diagonals.
-export fn expand_grid(of: Grid(R, C), to: &Grid(R, C), directions: u32 in 0..=most_directions)
-    where R in 1..=most_side, C in 1..=most_side {
+export fn expand_grid(
+  of: Grid(R, C),
+  to: &Grid(R, C),
+  directions: u32 in 0..=most_directions,
+) where R in 1..=most_side, C in 1..=most_side {
   if R * C <= word {
     let cells: u64 = number(of = of.words)
     add_number(to = to.words, cells = cells | around(cells = cells, rows = R, columns = C, directions = directions))
@@ -1594,8 +1612,13 @@ fn draw_pair(of: &Grid(R, C), taken: &Grid(R, C), seed: u64) where R in 1..=most
 }
 
 // Add to [wanted] the rays from [of] in the directions from [first] up to [past], by coordinates.
-fn walk_rays(of: Grid(R, C), taken: Grid(R, C), wanted: &Grid(R, C), first: u32, past: u32 in 0..=most_directions)
-    where R in 1..=most_side, C in 1..=most_side {
+fn walk_rays(
+  of: Grid(R, C),
+  taken: Grid(R, C),
+  wanted: &Grid(R, C),
+  first: u32,
+  past: u32 in 0..=most_directions,
+) where R in 1..=most_side, C in 1..=most_side {
   let board_of = Rectangle(rows = u32(R), columns = u32(C), directions = most_directions)
   let whole = stack(Grid(R, C))
   fill_board(to = &whole)
@@ -1612,8 +1635,11 @@ fn walk_rays(of: Grid(R, C), taken: Grid(R, C), wanted: &Grid(R, C), first: u32,
   }
 }
 
-positional fn trace_holds(of: &Grid(R, C), seed: u64, direction: u32 in 0..=most_directions) -> bool
-    where R in 1..=most_side, C in 1..=most_side {
+positional fn trace_holds(
+  of: &Grid(R, C),
+  seed: u64,
+  direction: u32 in 0..=most_directions,
+) -> bool where R in 1..=most_side, C in 1..=most_side {
   let taken = stack(Grid(R, C))
   draw_pair(of = &of, taken = &taken, seed = seed)
   let wanted = stack(Grid(R, C))
@@ -1636,8 +1662,12 @@ fn half_board(to: &Grid(R, C), seed: u64) where R in 1..=most_side, C in 1..=mos
 /// Adds to [to] the rays from all cells of [of] in [direction], each up to and including the first cell in [taken], or
 /// up to the edge of the board. A source is among the cells only if the ray of another source reaches it. A direction
 /// past [up_left] adds nothing.
-export fn trace_grid(of: Grid(R, C), taken: Grid(R, C), to: &Grid(R, C), direction: u32)
-    where R in 1..=most_side, C in 1..=most_side {
+export fn trace_grid(
+  of: Grid(R, C),
+  taken: Grid(R, C),
+  to: &Grid(R, C),
+  direction: u32,
+) where R in 1..=most_side, C in 1..=most_side {
   if direction >= most_directions { return }
   let right_by = column_steps[direction]
   let distance = step_distance(direction = direction, columns = C)
@@ -1729,8 +1759,11 @@ positional fn straight_holds(of: &Grid(R, C), seed: u64) -> bool where R in 1..=
 }
 
 /// Adds to [to] what all cells of [of] see along rows and columns: the rays of [trace_grid] in the four [sides].
-export fn reach_straight(of: Grid(R, C), taken: Grid(R, C), to: &Grid(R, C))
-    where R in 1..=most_side, C in 1..=most_side {
+export fn reach_straight(
+  of: Grid(R, C),
+  taken: Grid(R, C),
+  to: &Grid(R, C),
+) where R in 1..=most_side, C in 1..=most_side {
   if R == octo_side and C == octo_side {
     let sources: u64 = number(of = of.words)
     let blockers: u64 = number(of = taken.words)
@@ -1790,8 +1823,11 @@ positional fn diagonal_holds(of: &Grid(R, C), seed: u64) -> bool where R in 1..=
 }
 
 /// Adds to [to] what all cells of [of] see along diagonals: the rays of [trace_grid] in the four diagonal directions.
-export fn reach_diagonal(of: Grid(R, C), taken: Grid(R, C), to: &Grid(R, C))
-    where R in 1..=most_side, C in 1..=most_side {
+export fn reach_diagonal(
+  of: Grid(R, C),
+  taken: Grid(R, C),
+  to: &Grid(R, C),
+) where R in 1..=most_side, C in 1..=most_side {
   if R == octo_side and C == octo_side {
     let sources: u64 = number(of = of.words)
     let blockers: u64 = number(of = taken.words)
@@ -1861,8 +1897,11 @@ fn flooded_number(
   return reached
 }
 
-positional fn flood_holds(of: &Grid(R, C), seed: u64, directions: u32 in 0..=most_directions) -> bool
-    where R in 1..=most_side, C in 1..=most_side {
+positional fn flood_holds(
+  of: &Grid(R, C),
+  seed: u64,
+  directions: u32 in 0..=most_directions,
+) -> bool where R in 1..=most_side, C in 1..=most_side {
   draw_grid(to = &of, seed = seed)
   let through = stack(Grid(R, C))
   draw_grid(to = &through, seed = SplitMix64.at(seed = seed, index = 5u64))
@@ -1894,8 +1933,11 @@ positional fn flood_holds(of: &Grid(R, C), seed: u64, directions: u32 in 0..=mos
 
 /// Extends [cells] in place to every cell reachable through [through] by steps in the first [directions]: [sides], 6
 /// for hexagons or [most_directions]. Starting cells remain even if excluded from [through].
-export fn flood_grid(cells: &Grid(R, C), through: Grid(R, C), directions: u32 in 0..=most_directions)
-    where R in 1..=most_side, C in 1..=most_side {
+export fn flood_grid(
+  cells: &Grid(R, C),
+  through: Grid(R, C),
+  directions: u32 in 0..=most_directions,
+) where R in 1..=most_side, C in 1..=most_side {
   if R * C <= word {
     let start: u64 = number(of = cells.words)
     let allowed: u64 = number(of = through.words)
@@ -2136,8 +2178,8 @@ export fn reach_straight_from_all_8x8(cells: u64, taken: u64) -> u64 {
 property(a: u32 in 0..octo_cells, b: u32 in 0..octo_cells, taken: u64) {
   let (x, y) = (1u64 << a, 1u64 << b)
   reach_straight_from_all_8x8(cells = x, taken = taken) == straight_stepped(cell = a, taken = taken)
-  reach_straight_from_all_8x8(cells = x | y, taken = taken)
-      == (straight_stepped(cell = a, taken = taken) | straight_stepped(cell = b, taken = taken))
+  reach_straight_from_all_8x8(cells = x | y, taken = taken) == (straight_stepped(cell = a, taken = taken)
+          | straight_stepped(cell = b, taken = taken))
 }
 
 // Two rooks or more on an 8 by 8 board.
@@ -2156,8 +2198,8 @@ export fn reach_diagonal_from_all_8x8(cells: u64, taken: u64) -> u64 {
 property(a: u32 in 0..octo_cells, b: u32 in 0..octo_cells, taken: u64) {
   let (x, y) = (1u64 << a, 1u64 << b)
   reach_diagonal_from_all_8x8(cells = x, taken = taken) == diagonal_stepped(cell = a, taken = taken)
-  reach_diagonal_from_all_8x8(cells = x | y, taken = taken)
-      == (diagonal_stepped(cell = a, taken = taken) | diagonal_stepped(cell = b, taken = taken))
+  reach_diagonal_from_all_8x8(cells = x | y, taken = taken) == (diagonal_stepped(cell = a, taken = taken)
+          | diagonal_stepped(cell = b, taken = taken))
 }
 
 // Compare with a [Shape] one direction at a time, for any set of sources. The four sides precede the four diagonals.
