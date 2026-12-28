@@ -111,7 +111,7 @@ const first_sites: u32 = 256
 // made itself in 82 s of processor time without a limit, in 45 s with 40,000 and in 15 s with this, where the check
 // before this one took 14 s and saw 63 places. So it bounds the time and says nothing of what is right.
 //
-// At the limit the walk ends, and the function counts as not judged whole: [Lifetimes.gaps] has `.places`, its summary
+// At the limit the walk ends, and the function counts as not judged whole: [Lifetimes.gaps] has `.work`, its summary
 // says so to whoever builds ([Summaries.gaps]), and `Auditing.halves` names it. What it says to its callers is then too
 // little as well.
 const most_work: u32 = 6000
@@ -5613,7 +5613,7 @@ positional fn walk_steps(
   // Behind a way that leaves nothing is done, by the answers at hand.
   while k < end and l.now.is_reached bound greatest(u32) {
     if l.maps.all.count / SharedMaps.fan + l.sets.members.count / members_of_a_node > most_work {
-      l.gaps = l.gaps | .places
+      l.gaps = l.gaps | .work
       break
     }
     if let nth = parting_at(&l, region, k) {
@@ -6408,7 +6408,7 @@ export positional fn walk(
   tells_all(&l, &types, &facts, &room)
   conclude(&l, &types, &facts)
   if l.g.is_full { l.gaps = l.gaps | .places }
-  if l.gaps & (.places | .turns) != .none { halve(&l) }
+  if l.gaps & (.places | .turns | .work) != .none { halve(&l) }
   // Numbers from a table without memory are wrong ones, so nothing of this holds then.
   return not (l.room.short or l.g.room.short or l.sets.room.short or l.maps.room.short or l.from.room.short)
 }
