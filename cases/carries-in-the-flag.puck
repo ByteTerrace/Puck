@@ -1,0 +1,232 @@
+/// Sums of many words, whose carry the processor keeps in its flag from step to step and from turn to turn. Each is
+/// held against one that takes a word at a time and works its carry out by comparisons.
+module Carries
+
+const most: u32 = 13
+
+// The sum by comparisons, with [more] for the carry that comes in.
+fn slow_sum(to: &[u64], a: [u64], b: [u64], more: bool) -> bool where length(a) == length(to)
+    and length(b) == length(to) {
+  var carry: u64 = if more then 1 else 0
+  for k in 0..length(to) {
+    let x: u64 = wrap(a[k] + b[k])
+    let y: u64 = wrap(x + carry)
+    carry = (if x < a[k] then 1u64 else 0) | (if y < x then 1u64 else 0)
+    to[k] = y
+  }
+  return carry != 0
+}
+fn slow_rest(to: &[u64], a: [u64], b: [u64], more: bool) -> bool where length(a) == length(to)
+    and length(b) == length(to) {
+  var borrow: u64 = if more then 1 else 0
+  for k in 0..length(to) {
+    let x: u64 = wrap(a[k] - b[k])
+    let y: u64 = wrap(x - borrow)
+    borrow = (if a[k] < b[k] then 1u64 else 0) | (if x < borrow then 1u64 else 0)
+    to[k] = y
+  }
+  return borrow != 0
+}
+
+fn sum(to: &[u64], a: [u64], b: [u64], more: bool) -> bool where length(a) == length(to) and length(b) == length(to) {
+  var carry = more
+  for k in 0..length(to) {
+    let s = add_carry(a = a[k], b = b[k], carry = carry)
+    to[k] = s.sum
+    carry = s.carry
+  }
+  return carry
+}
+fn rest(to: &[u64], a: [u64], b: [u64]) -> bool where length(a) == length(to) and length(b) == length(to) {
+  var borrow = false
+  for k in 0..length(to) {
+    let s = sub_borrow(a = a[k], b = b[k], borrow = borrow)
+    to[k] = s.difference
+    borrow = s.borrow
+  }
+  return borrow
+}
+
+// The longest carry: one from the lowest word to beyond the highest.
+example {
+  let ones = stack([u64; 9])
+  let one = stack([u64; 9])
+  let to = stack([u64; 9])
+  for k in 0..9 { ones[k] = greatest(u64) }
+  one[0] = 1
+  sum(to = to, a = ones, b = one, more = false)
+  for k in 0..9 { to[k] == 0 }
+  rest(to = to, a = stack([u64; 9]), b = one)
+  for k in 0..9 { to[k] == greatest(u64) }
+}
+
+// From a word in the middle on. What is behind the loop asks how far it went.
+fn sum_from(to: &[u64], a: [u64], b: [u64], from: u64) -> u64 where length(a) == length(to)
+    and length(b) == length(to) {
+  var carry = false
+  var last = from
+  for k in from..length(to) {
+    let s = add_carry(a = a[k], b = b[k], carry = carry)
+    to[k] = s.sum
+    carry = s.carry
+    last = k
+  }
+  return wrap(last * 2) | (if carry then 1 else 0)
+}
+// Three words in each turn, whose places are multiples of its number, and that is stored too.
+fn threes(to: &[u64], a: [u64], b: [u64], seen: &[u64]) -> bool where length(a) == length(to)
+    and length(b) == length(to) {
+  var carry = false
+  for k in 0..min(length(to) / 3, length(seen)) {
+    let x = a[k * 3..k * 3 + 3]
+    let y = b[k * 3..k * 3 + 3]
+    let z = &to[k * 3..k * 3 + 3]
+    let p = add_carry(a = x[0], b = y[0], carry = carry)
+    let q = add_carry(a = x[1], b = y[1], carry = p.carry)
+    let r = add_carry(a = x[2], b = y[2], carry = q.carry)
+    z[0] = p.sum
+    z[1] = q.sum
+    z[2] = r.sum
+    seen[k] = k
+    carry = r.carry
+  }
+  return carry
+}
+// A loop whose counter has 32 bits, with a number of turns that is known.
+fn eight(to: &[u64; 8], a: [u64; 8], b: [u64; 8]) -> bool {
+  var carry = true
+  for k: u32 in 0..8 {
+    let s = add_carry(a = a[k], b = b[k], carry = carry)
+    to[k] = s.sum
+    carry = s.carry
+  }
+  return carry
+}
+// Two loops: the second goes on with the carry of the first.
+fn in_two(to: &[u64], a: [u64], b: [u64], at: u64) -> bool where length(a) == length(to) and length(b) == length(to) {
+  let half = min(at, length(to))
+  var carry = false
+  for k in 0..half {
+    let s = add_carry(a = a[k], b = b[k], carry = carry)
+    to[k] = s.sum
+    carry = s.carry
+  }
+  for k in half..length(to) {
+    let s = add_carry(a = a[k], b = b[k], carry = carry)
+    to[k] = s.sum
+    carry = s.carry
+  }
+  return carry
+}
+// Something between two steps that writes the flags by itself.
+fn between(a: [u64; 3], b: [u64; 3], by: &[u64; 3]) -> u64 {
+  let p = add_carry(a = a[0], b = b[0], carry = false)
+  by[0] = wrap(p.sum * 5) ^ a[1]
+  let q = add_carry(a = a[1], b = b[1], carry = p.carry)
+  by[1] = wrap(q.sum + a[2])
+  let r = add_carry(a = a[2], b = b[2], carry = q.carry)
+  by[2] = r.sum
+  return if r.carry then by[0] else wrap(by[1] + 1)
+}
+fn between_slowly(a: [u64; 3], b: [u64; 3], by: &[u64; 3]) -> u64 {
+  let to = stack([u64; 3])
+  let over = slow_sum(to = to, a = a, b = b, more = false)
+  by[0] = wrap(to[0] * 5) ^ a[1]
+  by[1] = wrap(to[1] + a[2])
+  by[2] = to[2]
+  return if over then by[0] else wrap(by[1] + 1)
+}
+
+// The sum w + x * by + plus, in two sums that go at once: that of the low halves, and that of the high ones.
+fn six(to: &[u64; 7], w: [u64; 6], x: [u64; 6], by: u64, plus: u64) {
+  let p0 = mul_wide(by, x[0])
+  let a0 = add_carry(a = w[0], b = wrap(p0), carry = false)
+  let p1 = mul_wide(by, x[1])
+  let a1 = add_carry(a = w[1], b = wrap(p1), carry = a0.carry)
+  let p2 = mul_wide(by, x[2])
+  let a2 = add_carry(a = w[2], b = wrap(p2), carry = a1.carry)
+  let p3 = mul_wide(by, x[3])
+  let a3 = add_carry(a = w[3], b = wrap(p3), carry = a2.carry)
+  let p4 = mul_wide(by, x[4])
+  let a4 = add_carry(a = w[4], b = wrap(p4), carry = a3.carry)
+  let p5 = mul_wide(by, x[5])
+  let a5 = add_carry(a = w[5], b = wrap(p5), carry = a4.carry)
+  let a6 = add_carry(a = upper(p5), b = 0, carry = a5.carry)
+  let b0 = add_carry(a = a0.sum, b = plus, carry = false)
+  let b1 = add_carry(a = a1.sum, b = upper(p0), carry = b0.carry)
+  let b2 = add_carry(a = a2.sum, b = upper(p1), carry = b1.carry)
+  let b3 = add_carry(a = a3.sum, b = upper(p2), carry = b2.carry)
+  let b4 = add_carry(a = a4.sum, b = upper(p3), carry = b3.carry)
+  let b5 = add_carry(a = a5.sum, b = upper(p4), carry = b4.carry)
+  let b6 = add_carry(a = a6.sum, b = 0, carry = b5.carry)
+  to[0] = b0.sum
+  to[1] = b1.sum
+  to[2] = b2.sum
+  to[3] = b3.sum
+  to[4] = b4.sum
+  to[5] = b5.sum
+  to[6] = b6.sum
+}
+positional fn upper(p: u128) -> u64 { return wrap(p >> 64) }
+fn six_slowly(to: &[u64; 7], w: [u64; 6], x: [u64; 6], by: u64, plus: u64) {
+  var more: u128 = plus
+  for k in 0..6 {
+    more = wrap(more + w[k] + wrap(u128(x[k]) * by))
+    to[k] = wrap(more)
+    more = more >> 64
+  }
+  to[6] = wrap(more)
+}
+
+// Words of which many have all bits, or none, so that carries go far.
+fn word(seed: u64, k: u64) -> u64 {
+  let x: u64 = wrap(wrap(seed + k * 0x9E3779B97F4A7C15) * 0xBF58476D1CE4E5B9)
+  let sort = (x >> 60) & 3
+  return if sort == 0 then greatest(u64) else if sort == 1 then 0 else if sort == 2 then x else x ^ (x >> 29)
+}
+
+property(seed: u64, n: u32 in 0..=13, from: u32 in 0..=13) {
+  let a = stack([u64; most])
+  let b = stack([u64; most])
+  let fast = stack([u64; most])
+  let slow = stack([u64; most])
+  for k in 0..most {
+    a[k] = word(seed = seed, k = k)
+    b[k] = word(seed = ~seed, k = k)
+  }
+  let x = a[0..n]
+  let y = b[0..n]
+  let to = &fast[0..n]
+  let due = &slow[0..n]
+  for more in stack([false, true]) {
+    let over = slow_sum(to = due, a = x, b = y, more = more)
+    sum(to = to, a = x, b = y, more = more) == over
+    to == due
+  }
+  let under = slow_rest(to = due, a = x, b = y, more = false)
+  rest(to = to, a = x, b = y) == under
+  to == due
+  let over = slow_sum(to = due, a = x, b = y, more = false)
+  in_two(to = to, a = x, b = y, at = from) == over
+  to == due
+  if from < n {
+    let last = slow_sum(to = &due[from..], a = x[from..], b = y[from..], more = false)
+    sum_from(to = to, a = x, b = y, from = from) == u64(n - 1) * 2 + (if last then 1 else 0)
+    to[from..] == due[from..]
+  }
+  let whole = n / 3 * 3
+  let seen = stack([u64; 4])
+  let third = slow_sum(to = &due[0..whole], a = x[0..whole], b = y[0..whole], more = false)
+  threes(to = to, a = x, b = y, seen = seen) == third
+  to[0..whole] == due[0..whole]
+  for k in 0..n / 3 { seen[k] == k }
+  let full = slow_sum(to = &slow[0..8], a = a[0..8], b = b[0..8], more = true)
+  eight(to = &fast[0..8], a = a[0..8], b = b[0..8]) == full
+  fast[0..8] == slow[0..8]
+  let given = between_slowly(a = a[0..3], b = b[0..3], by = &slow[0..3])
+  between(a = a[0..3], b = b[0..3], by = &fast[0..3]) == given
+  fast[0..3] == slow[0..3]
+  six(to = &fast[0..7], w = a[0..6], x = b[0..6], by = a[7], plus = b[7])
+  six_slowly(to = &slow[0..7], w = a[0..6], x = b[0..6], by = a[7], plus = b[7])
+  fast[0..7] == slow[0..7]
+}

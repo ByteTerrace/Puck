@@ -18,6 +18,9 @@ page fragments, have code `CASE` and a path without a byte range.
 core or as many as `--cores` says, and says what they found in the order of
 the files. The number changes the time and nothing else.
 
+`--platform web` runs the tests as WebAssembly beside the native trials, with a case as without one. What a case says
+is held against both: of the second, only a code that the first did not tell of that line counts.
+
 If `puckc` itself stops on a file, that file fails and the others are still
 checked:
 

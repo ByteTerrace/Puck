@@ -67,3 +67,24 @@ state { n: u32 = 0 }
 fn counted(do: fn(i: u32 in 0..3)) { for k in 0..3 { do(i = k) } }
 fn outer(do: fn(i: u32 in 0..3)) { counted(do = (j) { do(i = j) }) }
 tick { outer(do = (i) { n = random_at(sea, i) }) }
+
+// Two functions that the block is handed to give it other values, their own or those that they pass on.
+module HandedOnApart
+random sea
+random sand
+state { n: u32 = 0 }
+fn one(do: fn(i: u32)) { do(i = 1) }
+fn two(do: fn(i: u32)) { do(i = 2) }
+fn at(x: u32, do: fn(i: u32)) { do(i = x) }
+fn both(do: fn(i: u32)) {
+  one(do = do)
+  two(do = do)
+}
+fn passed(do: fn(i: u32)) {
+  at(x = 3, do = do)
+  at(x = 4, do = do)
+}
+tick {
+  both(do = (i) { n = random_at(sea, i) })
+  passed(do = (i) { n = random_at(sand, i) })
+}

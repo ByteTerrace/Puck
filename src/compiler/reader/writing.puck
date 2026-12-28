@@ -13,6 +13,7 @@ import Lists
 import Maps
 import Modules
 import Pir
+import Proven
 import Spans
 import Subjects
 import Supplies
@@ -151,7 +152,7 @@ export struct Counted { source: u32 = nowhere local: u32 = nowhere }
 export struct Named { there: u32 at: Found name: u32 }
 
 /// That the call by the step [step] of the function [function] does not show that it is less deep than that.
-export struct Loose { function: u32 = nowhere step: u32 = nowhere }
+export struct Loose { function: u32 = nowhere step: u32 = nowhere cuts: Proven.Cuts = .none }
 
 /// That the address [value] leads into a member of a population whose scripts are due no later than [row] says, the
 /// address of a tick ([Stirring]).

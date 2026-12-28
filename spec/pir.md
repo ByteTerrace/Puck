@@ -92,7 +92,8 @@ to the effect limits in §4.
   proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
 - `lanes.squeeze %v, %bits` puts the lanes of `%v` whose bits the `u32` has side by side from the lowest on, and zeros behind. Bits past the
   lanes say nothing. `bytes.pack %word, %bits` does so with the bytes of a `u64` by the low eight bits.
-  `Packs` makes four of these of the former on ISA 1.
+  On ISA 1, which has no instruction for the former, the choosing of instructions
+  ([isellanes](../src/compiler/native/isellanes.puck)) writes it with a shuffle and no branch on the bits.
 - `lanes.gt` reads unsigned lanes as two's complement and gives all ones where the first is greater.
   `lanes.pairs` takes vectors of 32 or 64 bytes of `i16`, `i32` or `u32`, multiplies by lane with
   the sign of the type and adds neighbouring products, modulo twice the width: `u32` lanes for 16 bits and `u64` for 32.
@@ -382,10 +383,10 @@ for loop eligibility, and [FreeTurns](../src/compiler/passes/freeturns.puck) for
 
 ### 3.10 Byte loops
 
-Keeps first has a loop hold in a value what each turn loads and stores at one address, and
-stores it once behind the loop. The program ends at a `fault` in the loop without that store.
-In `node` code it does so for buffers of the frame alone, and in a loop that is `quiet`: one of a function that is not
-`node` code, taken into its caller.
+The walk over a function ([Rewriting](../src/compiler/passes/rewriting.puck)) has a loop hand on from turn to turn what
+lies at an address that a turn reads or writes before anything can end it, and that no other write of the loop reaches.
+One load stands in front of the loop, and no turn loads the place. Every store stays where it was, so a `fault` in the
+loop leaves in memory what the turns before it stored, and what reads the place by another address finds it.
 Limits asks for the `bound` of a `while` in front of the loop, where the count of its turns is known there.
 Drains splits a loop that takes one of something in each turn where nothing is left.
 Closings counts the turns of a loop whose two indexes close in on each other.

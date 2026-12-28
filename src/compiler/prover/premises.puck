@@ -198,8 +198,9 @@ positional fn quotients(k: &Proof.Knowledge, a: u32, b: u32) {
   }
 }
 
-// How many choices are asked again, the last ones.
-const most_open: u32 = 8
+/// How many choices are asked again, the last ones. A choice: why it is 8 is not recorded. Where more are known
+/// `Proof.Knowledge.is_passed` says so.
+export const most_open: u32 = 8
 
 // Asks again which way gave each choice that is known, since a comparison just said more:
 //
@@ -209,6 +210,7 @@ positional fn asks_again(k: &Proof.Knowledge) depth most_joined bound greatest(u
   if k.is_asking or k.r.is_idle { return }
   k.is_asking = true
   let count = k.open_choices.count
+  k.is_passed = k.is_passed or count > most_open
   for nth in 0..min(count, most_open) {
     let v = k.open_choices.get(i64(count) - 1 - nth) else { break }
     let range = k.r.range(v)
