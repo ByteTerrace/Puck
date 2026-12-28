@@ -93,8 +93,8 @@ export enum Op: u8 {
   vector_table = 62    /// d = at each bit the bit of [Ins.member] that the bits of u0, u1 and u2 there name.
   vector_pack = 63     /// d = the lanes of u0, [Ins.disp] bytes each, whose bit of the general u1 is set, side by
                        /// side from the lowest, and zeros.
-  vector_order = 64    /// d = the four lanes of u0, [Ins.disp] bytes each, in the order that [Ins.number] names, two bits
-                       /// for each lane of d.
+  vector_order = 64    /// d = the four lanes of u0, [Ins.disp] bytes each, in the order that [Ins.number] names, two
+                       /// bits for each lane of d.
   vector_beside = 70   /// d = 16 bytes from byte [Ins.number] on of u0 with u1 behind it.
   /// d0, d1 = the low and the high word of the quotient of u0 + u1 * 2^64 by the word u2, which is not 0, d2 = the
   /// rest. Any may be left out. With [Ins.member] 1 the quotient fits one word: u1 is less than u2.
