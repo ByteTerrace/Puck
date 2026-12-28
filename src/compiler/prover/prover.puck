@@ -429,7 +429,9 @@ positional fn holds_types(k: &Proof.Knowledge, at: u32, own: Core.Step) {
 // number is stored by itself, so it stops there in the middle of a formula too: only a `sat` around it says so
 // (`spec/arithmetic.md` Â§1).
 positional fn goes_past(k: &Proof.Knowledge, own: Core.Step) {
-  if own.op == .check or own.op == .assume or own.op == .note or own.op == .nothing { return }
+  // A check that no `else` answers for is told by itself.
+  if own.op == .check and own.to == nowhere { return }
+  if own.op == .assume or own.op == .note or own.op == .nothing { return }
   // What a `sat` or a `wrap` of a fixed-point number becomes.
   if (own.op == .round or own.op == .round_wrap) and Proof.kind_of(&k, own.type) == .unit64 { return }
   for v in k.body.reads(own) {
