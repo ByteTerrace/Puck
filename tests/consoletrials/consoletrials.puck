@@ -91,6 +91,7 @@ positional fn tried(m: &Program.Program, b: &Bench, all: [Environment.Argument])
     try_pictures(&m, &b)
     try_early_picture(&m, &b)
     try_results(&m, &b)
+    try_counts(&m, &b)
     try_shader(&m, &b, "short", "ShortSteps", 36)
     try_shader(&m, &b, "long", "LongSteps", 33)
   }
@@ -955,6 +956,58 @@ positional fn try_results(m: &Program.Program, b: &Bench) {
   expect(&m, &b, "results: a world for them", is_written, path)
   expect(&m, &b, "results: what small compute passes gave on the card", has(results, few) and has(results, one), said)
   expect(&m, &b, "results: a large one says why it is not told", has(results, big), said)
+  let _ = close(&t)
+}
+
+// Passes that count the members of populations: none, one, the most and more than one word of them, one that counts
+// up to the most as the ticks go, and one of an input. At tick 3 that one has the four of `begin` and three ticks.
+const tallying: [u8] = """
+module Tallying
+input pond: Pond
+struct Dot { x: u32 = 0 }
+state { none_here: [Dot; ..=8] one: [Dot; ..=8] full: [Dot; ..=8] wide: [Dot; ..=100] grows: [Dot; ..=64] }
+begin {
+  one.add(Dot())
+  for i in 0..8 { full.add(Dot()) }
+  for i in 0..70 { wide.add(Dot()) }
+  for i in 0..4 { grows.add(Dot()) }
+}
+tick { grows.add(Dot()) }
+pass own: compute(1) { kernel(i: element_index) -> u32x4 {
+  (shown(none_here.count), shown(one.count), shown(full.count), shown(wide.count))
+} }
+pass moved: compute(1) { kernel(i: element_index) -> u32x3 {
+  (shown(grows.count), shown_before(grows.count), latest(grows.count))
+} }
+pass theirs: compute(1) { kernel(i: element_index) -> u32x2 { (shown(pond.flock.count), latest(pond.flock.count)) } }
+pass draw: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (float32(shown(wide.count) & 255) / 255, 0.5, 0.2, 1) }
+  draw 3
+}
+module Pond
+export struct Sheep { at: i32 = 0 }
+export state { flock: [Sheep; ..=80] }
+begin { for i in 0..66 { flock.add(Sheep()) } }
+world tallying { rate 60 pond: Pond() Tallying(pond = pond) budget { cpu 1 MiB, gpu 1 MiB } }
+"""
+
+positional fn try_counts(m: &Program.Program, b: &Bench) {
+  let path = m.room.joined([b.folder, "/tallying.puck"])
+  let is_written = write(&b, path, tallying)
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let run = call(&m, &t, "start", m.room.joined(["\"paths\":[\"", path, "\"],\"window\":true,\"paused\":true"]))
+  let _ = lines(&m, &t, "resume")
+  let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{\"tick\":3}}")
+  let results = member(all, "/result/structuredContent/lines/0/value/results")
+  let said = m.room.joined([run, if results == "" then all else results])
+  let own = "{\"pass\":\"Tallying.own\",\"elements\":1,\"words\":4,\"values\":[0,1,8,70],\"why\":\"\"}"
+  let moved = "{\"pass\":\"Tallying.moved\",\"elements\":1,\"words\":3,\"values\":[7,6,7],\"why\":\"\"}"
+  let theirs = "{\"pass\":\"Tallying.theirs\",\"elements\":1,\"words\":2,\"values\":[66,66],\"why\":\"\"}"
+  expect(&m, &b, "counts: a world for them", is_written, path)
+  expect(&m, &b, "counts: what passes counted on the card", has(results, own) and has(results, moved), said)
+  expect(&m, &b, "counts: what a pass counted of an input", has(results, theirs), said)
   let _ = close(&t)
 }
 
