@@ -629,13 +629,14 @@ example {
     let arena = stack(Arenas.Arena)
     arena.over(stack([u8; 32]))
     let source = stack(arena.source)
-    source.keeps = way == 0
     let ring = stack(Rings.Ring(u8))
+    // The first block is taken as from a keeping source, without a copy, so that both ways start from 8 bytes in use.
     push_all_ring(to = &ring, items = "abcdefgh", from = &source)
+    source.keeps = way == 0
     ring.drop_first(2)
     ring.push_all("i")
     not push_all_ring(to = &ring, items = "012345", from = &source)
-    // The padding in front of the copy stays.
+    // The copy lay at 16, and the padding in front of it stays.
     length(ring.memory) == 8 and ring.head == 2 and ring.count == 7 and arena.in_use() == 16
     for byte in "cdefghi" { ring.pop() == byte }
   }

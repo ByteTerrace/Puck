@@ -293,11 +293,13 @@ export fn find_or_put_hashed(
 ) -> u32? where K in any, V in any {
   let entries = into.entries.used()
   let at = into.entries.count
+  // The seed of an index does not change while it is searched, so the key is hashed once for both ways.
+  let own = hash(seed = into.index.seed)
   if at >= length(into.entries.memory) {
-    return into.index.find(hash = hash, same = (n) { is_key(entries = entries, at = n, key = key) })
+    return into.index.find(hash = (_) { own }, same = (n) { is_key(entries = entries, at = n, key = key) })
   }
   let index = &into.index
-  let place = index.find_or_insert(hash = hash, number = at, same = (n) {
+  let place = index.find_or_insert(hash = (_) { own }, number = at, same = (n) {
     is_key(entries = entries, at = n, key = key)
   }) else { return none }
   if place == at { let _ = into.entries.push(Entry(key = key, value = first)) }

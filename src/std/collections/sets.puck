@@ -105,12 +105,14 @@ workload large(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hi
 export fn add_hashed(to: &Set(K), key: K, hash: fn(seed: u64) -> u64) -> bool? where K in any {
   let keys = to.keys.used()
   let at = to.keys.count
+  // The seed of an index does not change while it is searched, so the key is hashed once for both ways.
+  let own = hash(seed = to.index.seed)
   if at >= length(to.keys.memory) {
-    let is_held = to.index.find(hash = hash, same = (n) { is_key(keys = keys, at = n, key = key) }) != none
+    let is_held = to.index.find(hash = (_) { own }, same = (n) { is_key(keys = keys, at = n, key = key) }) != none
     return if is_held then false else none
   }
   let index = &to.index
-  let place = index.find_or_insert(hash = hash, number = at, same = (n) {
+  let place = index.find_or_insert(hash = (_) { own }, number = at, same = (n) {
     is_key(keys = keys, at = n, key = key)
   }) else { return none }
   return place == at and to.keys.push(key)
