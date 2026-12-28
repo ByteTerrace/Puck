@@ -124,7 +124,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
   Shell.say(h.program.messages.used())
   Shell.warn(h.rows_counted.used())
   if not is_made { return wrong }
-  Shell.warn(h.unjudged)
+  Shell.warn(h.warned)
   if asked.reveals {
     // Each call that makes a secret public, so that whoever answers for the program can read them all.
     let all = Making.reveals(&h)

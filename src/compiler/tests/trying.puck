@@ -45,7 +45,9 @@ const conditions_at: u32 = 8
 const most_conditions: u32 = 16
 // A cell has so many bytes.
 const cell_bytes: u32 = 64
-// How many smaller inputs are tried at most.
+// How many smaller inputs are tried at most. Each is a run of the block in the interpreter, and halving finds the
+// smallest of an input far inside this; a failing input of long views can take more. Who comes to it is told that the
+// input may not be the smallest.
 const most_smaller: u32 = 2000
 
 /// Which input of a [Kept] that is none: the block has no inputs, or it did not fail for one of them.
@@ -208,6 +210,25 @@ export positional fn told_narrowed(
   to: &Lists.List(u8),
 ) {
   spell(&room, &p, one, &n.now, &to)
+  room.push_all(&to, unfinished_shrinking(&room, n.tries))
+}
+
+// What stands behind an input that was made smaller by [tries] trials, where these were all that are tried.
+positional fn unfinished_shrinking(room: &Supplies.Supply, tries: u32) -> [u8] {
+  if tries < most_smaller { return "" }
+  return room.joined([
+    " (the input may not be the smallest: no more than ", room.decimal(most_smaller), " smaller ones are tried)"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  unfinished_shrinking(&room, 1999) == ""
+  unfinished_shrinking(&room, 2000)
+      == " (the input may not be the smallest: no more than 2000 smaller ones are tried)"
 }
 
 /// How many bytes the frame of an input of the block [one] has, or 0 where it has no inputs.

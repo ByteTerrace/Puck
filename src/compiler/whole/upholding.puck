@@ -968,7 +968,8 @@ positional fn dearer(room: &Supplies.Supply, p: &Sourcing.Program, c: &Claim) ->
     Weighed.said(&room, c.price.left),
     ", and the right side ",
     Weighed.said(&room, c.price.right),
-    ". The right side may be worse by a quarter in each of the three."
+    ". The right side may be worse by a quarter in each of the three.",
+    Weighed.uncounted(&room, c.price)
   ])
 }
 

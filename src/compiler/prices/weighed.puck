@@ -75,6 +75,13 @@ const first_bytes: u64 = 1 << 24
 const base: u64 = 4096
 const memory_bytes: u32 = 4096
 
+/// What a price knows of which way each branch goes and how often each loop turns.
+export enum Branches: u8 {
+  counted = 0    /// It was counted over the cases.
+  few_cases = 1  /// Fewer than [enough_cases] were found, so each way is taken alike and each loop to its limit,
+  long_case = 2  /// and so where a case did not run to its end in [most_steps] steps.
+}
+
 /// What a side costs: picoseconds, and the bytes of its code with that of the functions which it still calls. The
 /// greatest number says of a time that no limit is known for it, as with loops up to a `u32` within each other. It is
 /// more than any other.
@@ -98,6 +105,7 @@ export struct Both {
   right: Weight = Weight()
   state: State = .unasked
   why: [u8] = ""
+  branches: Branches = .counted
 }
 
 /// Inputs of a line that meet its condition: the registers of its parameters, one input after the other, [each] of them
@@ -175,6 +183,44 @@ export positional fn said(room: &Supplies.Supply, of: Weight) -> [u8] {
     room.decimal(of.bytes),
     " bytes"
   ])
+}
+
+/// What stands behind the two prices of [of] where no run of cases stands behind them, with the limit that was reached,
+/// or nothing.
+export positional fn uncounted(room: &Supplies.Supply, of: Both) -> [u8] {
+  return match of.branches {
+    counted { "" }
+    few_cases {
+      room.joined([
+        " The prices take each way alike and each loop to its limit, since fewer than ",
+        room.decimal(enough_cases),
+        " inputs that meet the condition were found."
+      ])
+    }
+    long_case {
+      room.joined([
+        " The prices take each way alike and each loop to its limit, since an input did not run to its end in ",
+        room.decimal(most_steps),
+        " steps."
+      ])
+    }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  uncounted(&room, Both()) == ""
+  uncounted(&room, Both(branches = .few_cases)) == room.joined([
+        " The prices take each way alike and each loop to its limit,",
+        " since fewer than 32 inputs that meet the condition were found."
+      ])
+  uncounted(&room, Both(branches = .long_case)) == room.joined([
+        " The prices take each way alike and each loop to its limit,",
+        " since an input did not run to its end in 1048576 steps."
+      ])
 }
 
 // So many picoseconds as nanoseconds with two digits behind the point.
@@ -590,11 +636,13 @@ positional fn work(
     return if told.written() == Verifier.no_memory then .no_memory else .bad_passes
   }
   // What goes which way is counted in the code as the passes leave it, whose steps the linker reads.
+  to.branches = .few_cases
   if cases.count >= enough_cases {
     let seen: &[Interpreter.Seen] = r.zeros(m.steps.count)
     if r.short { return .no_memory }
     let is_run = all(for name in roots.used() { count_steps(&r, &m, wrap(row_of(&m, name) - 1), &cases, seen) })
     if is_run { Interpreter.note(&m, seen) }
+    to.branches = if is_run then .counted else .long_case
   }
   if not ByBlock.run(&m, roots.used(), &c.rows, &by, &told) or not Polishing.ways(&m, &c.rows, &by) {
     to.why = r.copy(told.shortened())

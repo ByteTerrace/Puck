@@ -67,6 +67,35 @@ const first_bytes: u64 = 1 << 24
 /// What came of [polish]. With [Came.unweighed] a side could not be made or priced, which is a fault of the compiler.
 export enum Came: u8 { done = 0 no_memory = 1 unweighed = 2 }
 
+/// The line that says that [count] calls stay where they are since a search came to a limit
+/// ([Polishing.Polish.kept]), or nothing for none.
+export positional fn kept_line(room: &Supplies.Supply, count: u32) -> [u8] {
+  if count == 0 { return "" }
+  return room.joined([
+    room.decimal(count),
+    if count == 1 then " call stays" else " calls stay",
+    " where a line with `=>` may fit, since the search for the fit came to a limit: ",
+    room.decimal(deepest),
+    " steps of a side within each other, ",
+    room.decimal(most_looked),
+    " looked at for one question, or ",
+    room.decimal(most_truths),
+    " conditions around one place\n"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  kept_line(&room, 0) == ""
+  kept_line(&room, 2) == room.joined([
+        "2 calls stay where a line with `=>` may fit, since the search for the fit came to a limit: 16 steps of a ",
+        "side within each other, 4096 looked at for one question, or 256 conditions around one place\n"
+      ])
+}
+
 /// Does [swap_all] with [aside], and then what [Polishing.run] does with [order]. All that lasts gets its memory from
 /// [rows].
 export positional fn polish(
