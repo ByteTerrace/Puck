@@ -115,7 +115,7 @@ fn walks(s: &Search, class: u32 in 0..most_symbols, depth: u32 in 0..=most_state
       if there == nothing { continue }
       let value: u64 = 1 << (there & last)
       var rest = s.domains[depth][state] & ~s.used
-      while rest != 0 bound most_states {
+      for _ in 0..popcount(rest) {
         let at = tzcnt(rest) & last
         s.open[at] = s.open[at] | value
         rest = rest & wrap(rest - 1)
@@ -154,7 +154,7 @@ fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound
     if s.shifts[state] != nothing { continue }
     var kept: u64 = 0
     var rest = s.domains[depth][state] & ~s.used
-    while rest != 0 bound most_states {
+    for _ in 0..popcount(rest) {
       let at = u32(tzcnt(rest) & last)
       s.put(state = state, shift = at)
       if s.all_walk(depth = depth, narrowed = true) { kept = kept | (1 << at) }
@@ -171,7 +171,7 @@ fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound
   }
   if best == most_states { return false }
   var rest = s.domains[depth + 1][best]
-  while rest != 0 bound most_states {
+  for _ in 0..popcount(rest) {
     let at = u32(tzcnt(rest) & last)
     s.put(state = best, shift = at)
     let found = s.assign(left - 1) else {
