@@ -264,6 +264,13 @@ export positional fn wants_elements(c: &Writing.Writer, to: Writing.Found, found
   return c.s.typed(Types.Type(form = .view, of = is.of))
 }
 
+/// The same ([wants_elements]) for what stands for the member [nth] of a struct that is made where it will lie.
+export positional fn wants_member_elements(c: &Writing.Writer, state: &Members, nth: u64, found: Writing.Found) -> u32 {
+  let part = c.s.parts(state.type)[nth] else { return 0 }
+  if not state.is_built { return 0 }
+  return wants_elements(&c, Writing.Found(is = .place, type = part.type), found)
+}
+
 export positional fn put_made(
   c: &Writing.Writer,
   to: Writing.Found,
