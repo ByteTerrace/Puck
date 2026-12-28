@@ -150,8 +150,8 @@ bold above 1.2.
 On Zen 2 the program by landing 89 was not timed itself. It is, byte for byte, that by `puckc` dc8197ce90f8 of landing 80
 (40b953c9f3), so its column is the run of that program. Two more columns have Puck by `puckc` bfaa3ada60d0 of landing 75 and
 by `puckc` 19d31acd30ce of landing 70, whose `link` left out the passes over the code. The sources of the suite and of the
-library are those of cecb1a389e for every program. C# ran in turn with that of landing 70. The others ran alone, within the hour and a quarter after. `Puck : C#` is Puck's median by
-that of C#, bold above 1.2.
+library are those of cecb1a389e for every program. C# ran in turn with that of landing 70. The others
+ran alone, within the hour and a quarter after. `Puck : C#` is Puck's median by that of C#, bold above 1.2.
 
 | Machine | Core | Clock | Commit of Puck | Clang | .NET SDK and runtime |
 |---|---|---|---|---|---|
