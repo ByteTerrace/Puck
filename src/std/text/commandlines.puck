@@ -38,8 +38,8 @@ import Texts
 /// this number. [Fault.too_many_words] says it.
 export const most_words: u64 = 1023
 
-/// The most options that one command has, with those that every command takes. [Parsed] counts each, and a list of
-/// help that is longer is read by nobody. [Fault.too_many_options] says it.
+/// The most options that one command has, with those that every command takes. [Parsed] counts each, and a list of help
+/// that is longer is read by nobody. [Fault.too_many_options] says it.
 export const most_options: u32 = 64
 
 /// The longest name in front of the `=` of a [Kind.pair] or a [Kind.assignment], so that a program can keep the names
@@ -325,13 +325,7 @@ positional fn is_there(parsed: &Parsed, name: [u8]) -> bool {
 /// Reads [words], which stand behind the name of [command], into [to]. [shared] are the options that every command of
 /// the program takes. A word in front of `--` that asks for help gives [Outcome.help], whatever else is there, and
 /// [why] has that word. With [Outcome.refused] it has the first thing that is wrong, and [to] is not to be asked.
-export positional fn parse(
-  command: Command,
-  shared: [Option],
-  words: [[u8]],
-  to: &Parsed,
-  why: &Problem,
-) -> Outcome {
+export positional fn parse(command: Command, shared: [Option], words: [[u8]], to: &Parsed, why: &Problem) -> Outcome {
   why = Problem()
   to.command = command
   to.shared = shared
@@ -423,9 +417,9 @@ export positional fn parse(
 // A command line as a user types it.
 workload(times: u32 in 1..=9) {
   let command = stack(Command(options = [
-    Option(name = "--times", value = "<count>", kind = .number, low = 1, high = 9),
-    Option(name = "--data", value = "<name=file>", kind = .pair, multiple = true),
-  ]))
+      Option(name = "--times", value = "<count>", kind = .number, low = 1, high = 9),
+      Option(name = "--data", value = "<name=file>", kind = .pair, multiple = true)
+    ]))
   let digits = Texts.decimal(times, stack([u8; Texts.longest_number]))
   let words: [[u8]] = ["src/a", "--times", digits, "--data", "level=levels/one", "src/b"]
   let to = stack(Parsed)
@@ -857,7 +851,7 @@ fn tried(words: [[u8]], does: fn(to: &Parsed, why: &Problem, outcome: Outcome) -
     options = [trial_loud, trial_out, trial_times, trial_platform, trial_seed, trial_data, trial_export],
     rules = [
       Rule(option = trial_seed.name, other = trial_loud.name),
-      Rule(option = trial_loud.name, other = trial_out.name, relation = .excludes),
+      Rule(option = trial_loud.name, other = trial_out.name, relation = .excludes)
     ],
   ))
   let to = stack(Parsed)
@@ -893,17 +887,31 @@ fn reads_values() -> bool {
     let second = nth_value(&to, trial_data, 1) else ""
     let pair = stack(Pair)
     let has_pair = nth_pair(&to, trial_data, 0, &pair)
-    outcome == .read and to.operands == 2 and one == "a" and two == "--loud" and not given(&to, trial_loud)
-        and (number(&to, trial_times) else 0) == 7 and second == "y=" and nth_value(&to, trial_data, 2) == none
-        and value(&to, trial_out) == none and has_pair and pair.name == "x" and pair.value == "1"
-        and times_given(&to, trial_data) == 2 and operand(&to, 2) == none
+    outcome == .read
+        and to.operands == 2
+        and one == "a"
+        and two == "--loud"
+        and not given(&to, trial_loud)
+        and (number(&to, trial_times) else 0) == 7
+        and second == "y="
+        and nth_value(&to, trial_data, 2) == none
+        and value(&to, trial_out) == none
+        and has_pair
+        and pair.name == "x"
+        and pair.value == "1"
+        and times_given(&to, trial_data) == 2
+        and operand(&to, 2) == none
   })
 }
 
 fn reads_types() -> bool {
   return tried(words = ["a", "--platform", "web", "--seed", "0fA9", "--loud"], does = (to, why, outcome) {
-    outcome == .read and (choice(&to, trial_platform) else 9) == 2 and (hex_number(&to, trial_seed) else 0) == 0x0FA9
-        and (number(&to, trial_times) else 0) == 3 and not given(&to, trial_times) and given(&to, trial_loud)
+    outcome == .read
+        and (choice(&to, trial_platform) else 9) == 2
+        and (hex_number(&to, trial_seed) else 0) == 0x0FA9
+        and (number(&to, trial_times) else 0) == 3
+        and not given(&to, trial_times)
+        and given(&to, trial_loud)
         and number(&to, trial_loud) == none
   })
 }
@@ -1026,8 +1034,10 @@ example {
   reads_lines()
   unsound_with(option = trial_loud, rule = Rule(option = "--loud", other = "--loud"))
   unsound_with(option = trial_out, rule = Rule(option = "--loud", other = "--ot"))
-  unsound_with(option = Option(name = "--n", kind = .number, low = 1, high = 9, usual = 10),
-    rule = Rule(option = "--loud", other = "--n"))
+  unsound_with(
+    option = Option(name = "--n", kind = .number, low = 1, high = 9, usual = 10),
+    rule = Rule(option = "--loud", other = "--n"),
+  )
   unsound_with(option = Option(name = "-h"), rule = Rule(option = "--loud", other = "-h"))
 }
 
@@ -1094,6 +1104,6 @@ property(a: [u8; 3], b: [u8; 3], n: u32 in 0..=3, m: u32 in 0..=3) {
   tried(words = words, does = (to, why, outcome) {
     let kept = if to.operands == 0 then "" else (operand(&to, wrap(to.operands - 1)) else "")
     if outcome == .read then operand(&to, to.operands) == none and (to.operands == 0 or kept != "")
-    else outcome == .help or why.fault != .sound
+        else outcome == .help or why.fault != .sound
   })
 }

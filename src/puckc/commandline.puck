@@ -63,17 +63,20 @@ export const opt_cores: CommandLines.Option = CommandLines.Option(
 )
 export const opt_cache_at: CommandLines.Option = CommandLines.Option(
   name = "--cache-at",
-  value = "<dir>", kind = .text,
+  value = "<dir>",
+  kind = .text,
   says = "Share cached builds here. Defaults to cache beside the output.",
 )
 export const opt_in: CommandLines.Option = CommandLines.Option(
   name = "--in",
-  value = "<dir>", kind = .text,
+  value = "<dir>",
+  kind = .text,
   says = "Resolve relative paths from this working directory.",
 )
 export const opt_within: CommandLines.Option = CommandLines.Option(
   name = "--within",
-  value = "<dir>", kind = .text,
+  value = "<dir>",
+  kind = .text,
   says = "Restrict writes and removals to this tree, except for the build cache.",
 )
 export const opt_cache_report: CommandLines.Option = CommandLines.Option(
@@ -94,12 +97,24 @@ export const opt_cache_read_only: CommandLines.Option = CommandLines.Option(
 )
 export const opt_out: CommandLines.Option = CommandLines.Option(
   name = "--out",
-  value = "<dir>", kind = .text,
+  value = "<dir>",
+  kind = .text,
   says = "Use this directory for outputs and saves.",
 )
-export const opt_out_file: CommandLines.Option = CommandLines.Option(name = "--out-file", value = "<file>", kind = .text, says = "Write a single file here.")
-export const opt_fresh: CommandLines.Option = CommandLines.Option(name = "--fresh", says = "Replace the save and start at the first tick.")
-export const opt_headless: CommandLines.Option = CommandLines.Option(name = "--headless", says = "Play without a window until interrupted.")
+export const opt_out_file: CommandLines.Option = CommandLines.Option(
+  name = "--out-file",
+  value = "<file>",
+  kind = .text,
+  says = "Write a single file here.",
+)
+export const opt_fresh: CommandLines.Option = CommandLines.Option(
+  name = "--fresh",
+  says = "Replace the save and start at the first tick.",
+)
+export const opt_headless: CommandLines.Option = CommandLines.Option(
+  name = "--headless",
+  says = "Play without a window until interrupted.",
+)
 export const opt_ticks: CommandLines.Option = CommandLines.Option(
   name = "--ticks",
   value = "<count>",
@@ -118,7 +133,10 @@ export const hand_ticks: CommandLines.Option = CommandLines.Option(
 )
 export const opt_seed: CommandLines.Option = CommandLines.Option(
   name = "--seed",
-  value = "<hex>", kind = .hex, low = 1, high = most_seed_digits,
+  value = "<hex>",
+  kind = .hex,
+  low = 1,
+  high = most_seed_digits,
   says = "World seed, 1 to 32 hexadecimal digits. Use a fresh run to reproduce it.",
 )
 export const opt_frames: CommandLines.Option = CommandLines.Option(
@@ -130,50 +148,59 @@ export const opt_frames: CommandLines.Option = CommandLines.Option(
 )
 export const opt_platform: CommandLines.Option = CommandLines.Option(
   name = "--platform",
-  value = "windows|linux|web", kind = .choice,
+  value = "windows|linux|web",
+  kind = .choice,
   says = "Select the target system.",
 )
 export const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "web", kind = .choice,
+  value = "web",
+  kind = .choice,
   says = "Run WebAssembly code on this machine.",
 )
 export const opt_platform_web_check: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "web", kind = .choice,
+  value = "web",
+  kind = .choice,
   says = "Run WebAssembly trials alongside native trials.",
 )
 export const opt_isa: CommandLines.Option = CommandLines.Option(
   name = "--isa",
-  value = "baseline|upper", kind = .choice,
+  value = "baseline|upper",
+  kind = .choice,
   says = "Select the instruction set. Native baseline is Zen 2 and upper is Zen 4. Web upper uses wide arithmetic.",
 )
 const upper_only: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
-  value = "upper", kind = .choice,
+  value = "upper",
+  kind = .choice,
   says = "Run the tests again as code of ISA 2, with --passes as the passes leave them for it. Needs a processor with ISA 2.",
 )
 const baseline_only: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
-  value = "baseline", kind = .choice,
+  value = "baseline",
+  kind = .choice,
   says = "Measure baseline code even on an upper processor.",
 )
 export const opt_data: CommandLines.Option = CommandLines.Option(
   name = "--data",
-  value = "<name=file>", kind = .pair,
+  value = "<name=file>",
+  kind = .pair,
   multiple = true,
   says = "Read a named input from a file. An empty value clears it.",
 )
 export const opt_text: CommandLines.Option = CommandLines.Option(
   name = "--text",
-  value = "<name=words>", kind = .pair,
+  value = "<name=words>",
+  kind = .pair,
   multiple = true,
   says = "Supply a named input as text.",
 )
 export const opt_network: CommandLines.Option = CommandLines.Option(name = "--network", says = "Enable networking.")
 export const opt_find: CommandLines.Option = CommandLines.Option(
   name = "--find",
-  value = "<machine>", kind = .text,
+  value = "<machine>",
+  kind = .text,
   multiple = true,
   says = "Resolve this machine name in text inputs before starting.",
 )
@@ -181,26 +208,43 @@ export const opt_split_screen: CommandLines.Option = CommandLines.Option(
   name = "--split-screen",
   says = "Show the first four independent worlds in one window.",
 )
-export const opt_record: CommandLines.Option = CommandLines.Option(name = "--record", says = "Save the inputs to each world as a binary replay.")
+export const opt_record: CommandLines.Option = CommandLines.Option(
+  name = "--record",
+  says = "Save the inputs to each world as a binary replay.",
+)
 export const opt_verify_replay: CommandLines.Option = CommandLines.Option(
   name = "--verify-replay",
   says = "Repeat recent ticks and stop on a different state. Allow two to three times the usual runtime.",
 )
 export const opt_replay: CommandLines.Option = CommandLines.Option(
   name = "--replay",
-  value = "<file>", kind = .text,
+  value = "<file>",
+  kind = .text,
   says = "Play recorded input and compare any recorded states.",
 )
 export const opt_export: CommandLines.Option = CommandLines.Option(
   name = "--export",
-  value = "<name=file>", kind = .assignment,
+  value = "<name=file>",
+  kind = .assignment,
   multiple = true,
   says = "Write this exported value to a file when the run ends.",
 )
-export const opt_console: CommandLines.Option = CommandLines.Option(name = "--console", says = "Let the MCP server find this run.")
-export const opt_paused: CommandLines.Option = CommandLines.Option(name = "--paused", says = "Open the console and wait before the first tick.")
-export const opt_json: CommandLines.Option = CommandLines.Option(name = "--json", says = "Return machine-readable JSON.")
-export const opt_no_gamepads: CommandLines.Option = CommandLines.Option(name = "--no-gamepads", says = "Ignore local gamepads.")
+export const opt_console: CommandLines.Option = CommandLines.Option(
+  name = "--console",
+  says = "Let the MCP server find this run.",
+)
+export const opt_paused: CommandLines.Option = CommandLines.Option(
+  name = "--paused",
+  says = "Open the console and wait before the first tick.",
+)
+export const opt_json: CommandLines.Option = CommandLines.Option(
+  name = "--json",
+  says = "Return machine-readable JSON.",
+)
+export const opt_no_gamepads: CommandLines.Option = CommandLines.Option(
+  name = "--no-gamepads",
+  says = "Ignore local gamepads.",
+)
 export const opt_owner: CommandLines.Option = CommandLines.Option(
   name = "--owner",
   value = "<bond>",
@@ -208,7 +252,10 @@ export const opt_owner: CommandLines.Option = CommandLines.Option(
   low = 1,
   says = "Worker option. End with the process that started the run.",
 )
-export const opt_joins: CommandLines.Option = CommandLines.Option(name = "--joins", says = "Browser host option. Join an existing run.")
+export const opt_joins: CommandLines.Option = CommandLines.Option(
+  name = "--joins",
+  says = "Browser host option. Join an existing run.",
+)
 export const opt_random_seed: CommandLines.Option = CommandLines.Option(
   name = "--random-seed",
   value = "<number>",
@@ -219,7 +266,8 @@ export const opt_random_seed: CommandLines.Option = CommandLines.Option(
 )
 export const opt_mood: CommandLines.Option = CommandLines.Option(
   name = "--mood",
-  value = "calm|eager|frantic", kind = .choice,
+  value = "calm|eager|frantic",
+  kind = .choice,
   says = "Choose how often the player acts. Defaults to eager.",
 )
 export const opt_pads: CommandLines.Option = CommandLines.Option(
@@ -231,10 +279,16 @@ export const opt_pads: CommandLines.Option = CommandLines.Option(
   usual = usual_pads,
   says = "Simulate this many gamepads.",
 )
-export const opt_world: CommandLines.Option = CommandLines.Option(name = "--world", value = "<name>", kind = .text, says = "Select a world by name.")
+export const opt_world: CommandLines.Option = CommandLines.Option(
+  name = "--world",
+  value = "<name>",
+  kind = .text,
+  says = "Select a world by name.",
+)
 export const opt_watch: CommandLines.Option = CommandLines.Option(
   name = "--watch",
-  value = "<Module.field>", kind = .text,
+  value = "<Module.field>",
+  kind = .text,
   says = "Compare this field after each tick with a run without players. Keep the first differing tick and its replay.",
 )
 export const opt_seeds: CommandLines.Option = CommandLines.Option(
@@ -265,12 +319,14 @@ export const opt_source: CommandLines.Option = CommandLines.Option(
 )
 export const opt_edits: CommandLines.Option = CommandLines.Option(
   name = "--edits",
-  value = "<file>", kind = .text,
+  value = "<file>",
+  kind = .text,
   says = "Read the edits from this file instead of standard input.",
 )
 export const opt_function: CommandLines.Option = CommandLines.Option(
   name = "--function",
-  value = "<Module.function>", kind = .text,
+  value = "<Module.function>",
+  kind = .text,
   says = "Show instructions for this function alone.",
 )
 export const opt_tick: CommandLines.Option = CommandLines.Option(
@@ -280,25 +336,34 @@ export const opt_tick: CommandLines.Option = CommandLines.Option(
   low = 1,
   says = "Inspect this tick, counting from one.",
 )
-export const opt_deeper: CommandLines.Option = CommandLines.Option(name = "--deeper", says = "Follow the values used in the last assignment.")
+export const opt_deeper: CommandLines.Option = CommandLines.Option(
+  name = "--deeper",
+  says = "Follow the values used in the last assignment.",
+)
 export const opt_compare_seed: CommandLines.Option = CommandLines.Option(
   name = "--compare-seed",
-  value = "<hex>", kind = .hex, low = 1, high = most_seed_digits,
+  value = "<hex>",
+  kind = .hex,
+  low = 1,
+  high = most_seed_digits,
   says = "Compare with another world seed.",
 )
 export const opt_compare_path: CommandLines.Option = CommandLines.Option(
   name = "--compare-path",
-  value = "<path>", kind = .text,
+  value = "<path>",
+  kind = .text,
   says = "Compare with another version of the sources.",
 )
 export const opt_compare_run: CommandLines.Option = CommandLines.Option(
   name = "--compare-run",
-  value = "<dir>", kind = .text,
+  value = "<dir>",
+  kind = .text,
   says = "Compare with the saved state of another run.",
 )
 export const opt_root: CommandLines.Option = CommandLines.Option(
   name = "--root",
-  value = "<file>", kind = .text,
+  value = "<file>",
+  kind = .text,
   says = "Start at this entry or world file. Paths are module search directories, in order.",
 )
 export const opt_links: CommandLines.Option = CommandLines.Option(
@@ -327,7 +392,8 @@ export const opt_scribble: CommandLines.Option = CommandLines.Option(
 )
 export const opt_arm64: CommandLines.Option = CommandLines.Option(
   name = "--arm64",
-  value = "<program>", kind = .text,
+  value = "<program>",
+  kind = .text,
   says = "Run the tests as an ARM64 program of Linux too, with this program in front, such as an emulator. Its arguments can stand behind it in the same word.",
 )
 export const opt_update_cases: CommandLines.Option = CommandLines.Option(
@@ -336,11 +402,18 @@ export const opt_update_cases: CommandLines.Option = CommandLines.Option(
 )
 export const opt_worker: CommandLines.Option = CommandLines.Option(
   name = "--worker",
-  value = "<file>", kind = .text,
+  value = "<file>",
+  kind = .text,
   says = "Worker option. Judge this one file as a program of its own.",
 )
-export const opt_check: CommandLines.Option = CommandLines.Option(name = "--check", says = "Check for discrepancies without writing files.")
-export const opt_serve: CommandLines.Option = CommandLines.Option(name = "--serve", says = "Serve the page on loopback until interrupted.")
+export const opt_check: CommandLines.Option = CommandLines.Option(
+  name = "--check",
+  says = "Check for discrepancies without writing files.",
+)
+export const opt_serve: CommandLines.Option = CommandLines.Option(
+  name = "--serve",
+  says = "Serve the page on loopback until interrupted.",
+)
 export const opt_serve_existing: CommandLines.Option = CommandLines.Option(
   name = "--serve-existing",
   says = "Serve existing output without rebuilding.",
@@ -356,25 +429,42 @@ export const opt_port: CommandLines.Option = CommandLines.Option(
 )
 export const opt_subsystem: CommandLines.Option = CommandLines.Option(
   name = "--subsystem",
-  value = "console|gui", kind = .choice,
+  value = "console|gui",
+  kind = .choice,
   says = "Select the Windows subsystem. Defaults to console.",
 )
-export const opt_reveals: CommandLines.Option = CommandLines.Option(name = "--reveals", says = "List locations where secret data becomes public.")
-export const opt_product: CommandLines.Option = CommandLines.Option(name = "--product", value = "<name>", kind = .text, says = "Set the Windows product name.")
-export const opt_company: CommandLines.Option = CommandLines.Option(name = "--company", value = "<name>", kind = .text, says = "Set the Windows company name.")
+export const opt_reveals: CommandLines.Option = CommandLines.Option(
+  name = "--reveals",
+  says = "List locations where secret data becomes public.",
+)
+export const opt_product: CommandLines.Option = CommandLines.Option(
+  name = "--product",
+  value = "<name>",
+  kind = .text,
+  says = "Set the Windows product name.",
+)
+export const opt_company: CommandLines.Option = CommandLines.Option(
+  name = "--company",
+  value = "<name>",
+  kind = .text,
+  says = "Set the Windows company name.",
+)
 export const opt_version: CommandLines.Option = CommandLines.Option(
   name = "--version",
-  value = "<a.b.c.d>", kind = .text,
+  value = "<a.b.c.d>",
+  kind = .text,
   says = "Set the four numeric parts of the Windows version.",
 )
 export const opt_version_text: CommandLines.Option = CommandLines.Option(
   name = "--version-text",
-  value = "<text>", kind = .text,
+  value = "<text>",
+  kind = .text,
   says = "Override the displayed version.",
 )
 export const opt_description: CommandLines.Option = CommandLines.Option(
   name = "--description",
-  value = "<text>", kind = .text,
+  value = "<text>",
+  kind = .text,
   says = "Set the Windows file description.",
 )
 export const opt_older: CommandLines.Option = CommandLines.Option(
@@ -384,25 +474,43 @@ export const opt_older: CommandLines.Option = CommandLines.Option(
   low = 0,
   says = "Select entries unused for this many days and drafts older than an hour.",
 )
-export const opt_remove: CommandLines.Option = CommandLines.Option(name = "--remove", says = "Delete the selected items.")
-export const opt_keep: CommandLines.Option = CommandLines.Option(name = "--keep", says = "Update the checked-in expectations.")
+export const opt_remove: CommandLines.Option = CommandLines.Option(
+  name = "--remove",
+  says = "Delete the selected items.",
+)
+export const opt_keep: CommandLines.Option = CommandLines.Option(
+  name = "--keep",
+  says = "Update the checked-in expectations.",
+)
 export const opt_one: CommandLines.Option = CommandLines.Option(
   name = "--one",
   says = "Check agreement across systems, processors, undone edits and compilers only.",
 )
-export const opt_and: CommandLines.Option = CommandLines.Option(name = "--and", multiple = true, says = "Start another complete program.")
+export const opt_and: CommandLines.Option = CommandLines.Option(
+  name = "--and",
+  multiple = true,
+  says = "Start another complete program.",
+)
 export const opt_only: CommandLines.Option = CommandLines.Option(
   name = "--only",
-  value = "<name>", kind = .text,
+  value = "<name>",
+  kind = .text,
   says = "Restrict changes to this function or constant.",
 )
-export const opt_all: CommandLines.Option = CommandLines.Option(name = "--all", says = "Include changes without a known distinguishing input.")
+export const opt_all: CommandLines.Option = CommandLines.Option(
+  name = "--all",
+  says = "Include changes without a known distinguishing input.",
+)
 export const opt_make: CommandLines.Option = CommandLines.Option(
   name = "--make",
-  value = "<dir>", kind = .text,
+  value = "<dir>",
+  kind = .text,
   says = "Worker option. Write one generation of the compiler here.",
 )
-export const opt_hook: CommandLines.Option = CommandLines.Option(name = "--hook", says = "Read a worktree hook event from standard input.")
+export const opt_hook: CommandLines.Option = CommandLines.Option(
+  name = "--hook",
+  says = "Read a worktree hook event from standard input.",
+)
 export const opt_tool_timeout: CommandLines.Option = CommandLines.Option(
   name = "--tool-timeout",
   value = "<seconds>",
@@ -413,10 +521,14 @@ export const opt_tool_timeout: CommandLines.Option = CommandLines.Option(
 )
 export const opt_compare_function: CommandLines.Option = CommandLines.Option(
   name = "--compare-function",
-  value = "<Module.function>", kind = .text,
+  value = "<Module.function>",
+  kind = .text,
   says = "Time this function from the same module on the same inputs.",
 )
-export const opt_tsc: CommandLines.Option = CommandLines.Option(name = "--tsc", says = "Count time-stamp counter ticks instead of core cycles.")
+export const opt_tsc: CommandLines.Option = CommandLines.Option(
+  name = "--tsc",
+  says = "Count time-stamp counter ticks instead of core cycles.",
+)
 export const opt_fit_l1: CommandLines.Option = CommandLines.Option(
   name = "--fit-l1",
   says = "Reduce loop inputs to fit the first-level cache when possible.",
@@ -445,20 +557,26 @@ export const opt_table: CommandLines.Option = CommandLines.Option(
 )
 export const opt_of: CommandLines.Option = CommandLines.Option(
   name = "--of",
-  value = "<column>", kind = .text,
+  value = "<column>",
+  kind = .text,
   says = "Name the column of the tables that is to be explained.",
 )
 export const opt_by: CommandLines.Option = CommandLines.Option(
   name = "--by",
-  value = "<columns>", kind = .text,
+  value = "<columns>",
+  kind = .text,
   says = "Name up to six columns with its causes, with commas between them. The cause 1 is the same for each row.",
 )
 export const opt_name: CommandLines.Option = CommandLines.Option(
   name = "--name",
-  value = "<column>", kind = .text,
+  value = "<column>",
+  kind = .text,
   says = "Count rows with the same word in this column as one, with their mean.",
 )
-export const opt_judge: CommandLines.Option = CommandLines.Option(name = "--judge", says = "Compare saved runs. Supply 2 to 64 runs per side.")
+export const opt_judge: CommandLines.Option = CommandLines.Option(
+  name = "--judge",
+  says = "Compare saved runs. Supply 2 to 64 runs per side.",
+)
 export const opt_compare_runs: CommandLines.Option = CommandLines.Option(
   name = "--compare-runs",
   says = "Start the matching set of results for the other side.",
@@ -1393,8 +1511,11 @@ example {
     for o in common { tries(v, o) }
   }
   count(for o in common) <= most_shared
-  Texts.find(text = opt_seconds.says, part = Texts.decimal(profile_world_seconds, stack([u8; 20]))) != none
-  Texts.find(text = opt_judge.says, part = Texts.decimal(judge_most_runs, stack([u8; 20]))) != none
+  Texts.find(
+    text = opt_seconds.says,
+    part = Texts.decimal(profile_world_seconds, stack([u8; Texts.longest_number])),
+  ) != none
+  Texts.find(text = opt_judge.says, part = Texts.decimal(judge_most_runs, stack([u8; Texts.longest_number]))) != none
 }
 
 example {
