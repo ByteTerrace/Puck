@@ -266,7 +266,7 @@ positional fn by_lane_one(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
   let converts = op == .convert or op == .wrap or op == .narrow or op == .raw or op == .round or op == .floor
   for one in x.used() {
     let found = if converts then IselWords.converted(&s, op, from, to, one, IselRanges.of(&s, a))
-        else IselWords.unary(&s, op, from, one)
+        else IselWords.unary(&s, op, from, one, IselRanges.of(&s, a))
     s.room.push(&out, found)
   }
   build(&s, value, out.used())

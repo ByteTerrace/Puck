@@ -350,7 +350,9 @@ positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
   let is_digit = wrap(seven + ones * (top - '0')) & ~wrap(seven + ones * ((top - 1) - '9'))
   let is_letter = wrap(letters + ones * (top - 'a')) & ~wrap(letters + ones * ((top - 1) - 'f'))
   // What is left is zeros where all is well. The lanes go together before one of them leaves its register.
-  let bad = (((is_digit | is_letter) & ~all) & tops) ^ tops ^ wrong
+  // A wrong hyphen and a wrong digit can set the same bit, so the two are joined and not added: a sum would take
+  // both away.
+  let bad = ((((is_digit | is_letter) & ~all) & tops) ^ tops) | wrong
   let two_bad = bad | (bad.z, bad.w, bad.x, bad.y)
   let any_bad = two_bad | (two_bad.y, two_bad.x, two_bad.w, two_bad.z)
   if any_bad.x != 0 { return none }
@@ -387,6 +389,17 @@ property(of: Uuid, capitals: u64, at: u32 in 0..size_of_text, c: u8) {
   (read(text) != none) == (if is_hyphen then c == '-' else is_hex)
   text[at] = was
   read(text[0..at]) == none
+}
+
+// Two mistakes that set the same bit of a lane: a byte in the place of a hyphen that differs from it in the top bit
+// alone, and any byte in any other place.
+property(of: Uuid, place: u32 in 0..4, other: u32 in 0..size_of_text, c: u8) {
+  let text = stack([u8; size_of_text])
+  let _ = write(of, &text)
+  let at = hyphens[place] else { return }
+  text[other] = c
+  text[at] = '-' ^ top
+  read(text) == none
 }
 
 // The examples of the RFC (appendix A), the end of version 4, and what is none.

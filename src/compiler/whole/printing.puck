@@ -44,7 +44,6 @@ const most_stack: u64 = 1 << 30
 export struct Press {
   linker: Placing.Linker
   linked: Linked.Program
-  own: Lists.List(u8)      // Which digests of its own code the program has.
   windows: bool
   who: Resources.Identity  /// What a file for Windows says of itself. Set it before [made]; all empty says nothing.
   is_wide: bool
@@ -103,10 +102,6 @@ export positional fn link_up(
   let l = &p.linker
   m = steps
   put_exit(&p, &m)
-  if not OwnCode.fill(&m, &by, &l.room, &p.own) {
-    told.write("out of memory computing code digests")
-    return false
-  }
   let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
   l.first = Merged.symbol_in(&l.room, &m, begins)
   l.prepare(&m)

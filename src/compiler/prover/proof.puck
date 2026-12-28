@@ -190,6 +190,7 @@ export struct Knowledge {
   // another way through the code asked for is asked again in vain at most.
   open_choices: Lists.List(u32)
   is_asking: bool           // Whether these are asked again just now.
+  following: Lists.List(u32)  // The steps whose results are being learned from just now (`Premises.known_as`).
   facts: Lists.List(Kept)
   terms: Lists.List(Relations.Term)
   ranges: Lists.List(Narrowed)

@@ -1,0 +1,106 @@
+/// The least `i128` by -1 has no type of a processor that a division gives. Where that pair was ruled out by what is
+/// known at the division, or where the low bits of the quotient are enough, the compiler asked for a division of 256
+/// bits and stopped.
+module QuotientsOf128Bits
+
+fn above_i64(a: i64, c: i64) -> i64 {
+  if a > 7 and c != 0 { return a / c }
+  return 1
+}
+fn above_else_i64(a: i64, c: i64) -> i64 {
+  if a > 7 { return a / c else 54 }
+  return 1
+}
+fn by_short_i64(a: i64, c: i32) -> i64 {
+  if a > 7 and c != 0 { return a / c }
+  return 1
+}
+fn beside_i64(a: i64, b: i64, c: i64 in ..=-1) -> bool { return a - 9 <= b / c - 1 }
+fn more_i64(a: i64, b: i64, c: i64 in ..=-1) -> bool { return a <= b / c + 2 }
+example {
+  above_i64(a = 9, c = -2) == -4
+  above_i64(a = 9, c = 2) == 4
+  above_i64(a = greatest(i64), c = -1) == least(i64) + 1
+  above_i64(a = greatest(i64), c = least(i64)) == 0
+  above_i64(a = least(i64), c = -1) == 1
+  above_else_i64(a = 9, c = -2) == -4
+  above_else_i64(a = 9, c = 0) == 54
+  above_else_i64(a = greatest(i64), c = greatest(i64)) == 1
+  by_short_i64(a = 9, c = -2) == -4
+  by_short_i64(a = greatest(i64), c = -1) == least(i64) + 1
+  beside_i64(a = 1, b = 5, c = -2)
+  beside_i64(a = greatest(i64), b = least(i64), c = -1)
+  not beside_i64(a = greatest(i64), b = least(i64), c = -2)
+  not beside_i64(a = 7, b = 5, c = -2)
+  beside_i64(a = 6, b = 5, c = -2)
+  more_i64(a = greatest(i64), b = least(i64), c = -1)
+  not more_i64(a = 1, b = 5, c = -2)
+}
+
+fn above_i128(a: i128, c: i128) -> i128 {
+  if a > 7 and c != 0 { return a / c }
+  return 1
+}
+fn above_else_i128(a: i128, c: i128) -> i128 {
+  if a > 7 { return a / c else 54 }
+  return 1
+}
+fn by_short_i128(a: i128, c: i32) -> i128 {
+  if a > 7 and c != 0 { return a / c }
+  return 1
+}
+fn beside_i128(a: i128, b: i128, c: i128 in ..=-1) -> bool { return a - 9 <= b / c - 1 }
+fn more_i128(a: i128, b: i128, c: i128 in ..=-1) -> bool { return a <= b / c + 2 }
+example {
+  above_i128(a = 9, c = -2) == -4
+  above_i128(a = 9, c = 2) == 4
+  above_i128(a = greatest(i128), c = -1) == least(i128) + 1
+  above_i128(a = greatest(i128), c = least(i128)) == 0
+  above_i128(a = least(i128), c = -1) == 1
+  above_else_i128(a = 9, c = -2) == -4
+  above_else_i128(a = 9, c = 0) == 54
+  above_else_i128(a = greatest(i128), c = greatest(i128)) == 1
+  by_short_i128(a = 9, c = -2) == -4
+  by_short_i128(a = greatest(i128), c = -1) == least(i128) + 1
+  beside_i128(a = 1, b = 5, c = -2)
+  beside_i128(a = greatest(i128), b = least(i128), c = -1)
+  not beside_i128(a = greatest(i128), b = least(i128), c = -2)
+  not beside_i128(a = 7, b = 5, c = -2)
+  beside_i128(a = 6, b = 5, c = -2)
+  more_i128(a = greatest(i128), b = least(i128), c = -1)
+  not more_i128(a = 1, b = 5, c = -2)
+}
+
+fn above_i256(a: i256, c: i256) -> i256 {
+  if a > 7 and c != 0 { return a / c }
+  return 1
+}
+fn above_else_i256(a: i256, c: i256) -> i256 {
+  if a > 7 { return a / c else 54 }
+  return 1
+}
+fn by_short_i256(a: i256, c: i32) -> i256 {
+  if a > 7 and c != 0 { return a / c }
+  return 1
+}
+fn beside_i256(a: i256, b: i256, c: i256 in ..=-1) -> bool { return a - 9 <= b / c - 1 }
+fn more_i256(a: i256, b: i256, c: i256 in ..=-1) -> bool { return a <= b / c + 2 }
+example {
+  above_i256(a = 9, c = -2) == -4
+  above_i256(a = 9, c = 2) == 4
+  above_i256(a = greatest(i256), c = -1) == least(i256) + 1
+  above_i256(a = greatest(i256), c = least(i256)) == 0
+  above_i256(a = least(i256), c = -1) == 1
+  above_else_i256(a = 9, c = -2) == -4
+  above_else_i256(a = 9, c = 0) == 54
+  above_else_i256(a = greatest(i256), c = greatest(i256)) == 1
+  by_short_i256(a = 9, c = -2) == -4
+  by_short_i256(a = greatest(i256), c = -1) == least(i256) + 1
+  beside_i256(a = 1, b = 5, c = -2)
+  beside_i256(a = greatest(i256), b = least(i256), c = -1)
+  not beside_i256(a = greatest(i256), b = least(i256), c = -2)
+  not beside_i256(a = 7, b = 5, c = -2)
+  beside_i256(a = 6, b = 5, c = -2)
+  more_i256(a = greatest(i256), b = least(i256), c = -1)
+  not more_i256(a = 1, b = 5, c = -2)
+}

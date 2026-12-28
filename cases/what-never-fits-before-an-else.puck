@@ -1,0 +1,51 @@
+/// An `else` answers for what fails ("Failure" in spec/lang.md), also where that fails each time. Nothing gets behind
+/// such a question. The compiler forgot the answer: it missed the range check, or wrote the read of a place outside of
+/// the list, and stopped.
+module WhatNeverFitsBeforeAnElse
+const table: [u32; 4] = [3, 5, 7, 9]
+fn far(row: i64) -> u32 { return table[row * 1000 - 100] else 5 }
+fn below(a: u8) -> u32 { return table[a - 300] else 5 }
+fn above(a: u8) -> u32 { return table[a + 4] else 5 }
+fn before(v: [u32], n: u32 in 5..=9) -> u32 { return v[4 - n] else 5 }
+fn turned(v: [u32], n: u32) -> u32 {
+  let part = v[n + 2..n] else { return 9 }
+  return sum(for x in part { x & 1 })
+}
+fn asked_before(v: [u32], k: u32) -> u32 {
+  if k >= 1 { return 0 }
+  return v[k - 1] else 5
+}
+fn held(k: u32) -> u32 { return table[clamp(k & 1, 1000, 9000)] else 5 }
+fn second(k: u32, m: u32) -> u32 { return table[m] + table[k + 4] else 5 }
+fn in_a_loop(a: u8) -> u32 {
+  var found: u32 = 0
+  for i in 0..4 {
+    let x = table[a + 4 + i] else {
+      found += 1
+      continue
+    }
+    found += x & 1
+  }
+  return found
+}
+fn in_a_way(a: u8, is_asked: bool) -> u32 { return if is_asked then (table[a + 4] else 5) else 2 }
+example {
+  let two = stack([1u32, 2])
+  far(row = 0) == 5
+  far(row = 1) == 5
+  far(row = -1) == 5
+  below(a = 0) == 5
+  below(a = 255) == 5
+  above(a = 0) == 5
+  before(v = two, n = 5) == 5
+  before(v = two, n = 9) == 5
+  turned(v = two, n = 0) == 9
+  asked_before(v = two, k = 0) == 5
+  asked_before(v = two, k = 1) == 0
+  held(k = 4) == 5
+  second(k = 0, m = 1) == 5
+  second(k = 0, m = 9) == 5
+  in_a_loop(a = 0) == 4
+  in_a_way(a = 0, is_asked = true) == 5
+  in_a_way(a = 0, is_asked = false) == 2
+}

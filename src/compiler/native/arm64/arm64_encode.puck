@@ -774,7 +774,58 @@ positional fn fixed_divide(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   fixed_out(&w, &s, i, [0])
 }
 
+// Two words by one, as one divides by a digit on paper.
+positional fn divide_long(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  fixed_in(&w, &s, i, [0, 1, 2])
+  if i.member == 0 {
+    w.m.rrr(udiv, true, 9, 1, 2)
+    w.m.i(msub, "fdnma", [1, 1, 9, 2, 1])
+  }
+  w.m.divide_words()
+  fixed_out(&w, &s, i, [0, 9, 1])
+}
+
+// The bits of 2^64 as an `f64`.
+const two_to_64: u64 = 0x43F0000000000000
+
+// The root of a number that is known to be short ([Lir.Root]), by that of the processor in floating point.
+positional fn short_root(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let low = w.read(arg(&s, i, 0), x14)
+  let near = ArmPlaces.first_vector
+  let other = ArmPlaces.second_vector
+  if i.member == u8(Lir.Root.middle_nearest) and i.number > 64 {
+    let high = w.read(arg(&s, i, 1), x15)
+    w.m.by_name("ucvtf Fd,Rn", "fzdn", [1, 1, near, high])
+    w.m.set_number(x17, two_to_64)
+    w.m.by_name("fmov Dd,Xn", "dn", [other, x17])
+    w.m.i(float_row(.multiply), "zdnm", [1, near, near, other])
+    w.m.by_name("ucvtf Fd,Rn", "fzdn", [1, 1, other, low])
+    w.m.i(float_row(.add), "zdnm", [1, near, near, other])
+  } else {
+    w.m.by_name("ucvtf Fd,Rn", "fzdn", [1, 1, near, low])
+  }
+  w.m.by_name("fsqrt Fd,Fn", "zdn", [1, near, near])
+  let r = w.open(d, x13)
+  if i.member == u8(Lir.Root.short_nearest) {
+    w.m.by_name("fcvtns Rd,Fn", "fzdn", [1, 1, r, near])
+  } else if i.member == u8(Lir.Root.short_down) {
+    w.m.by_name("fcvtzs Rd,Fn", "fzdn", [1, 1, r, near])
+  } else {
+    // One up where x * x + x is less than the number. The two are so near each other that their low words say it.
+    w.m.by_name("fcvtzs Rd,Fn", "fzdn", [1, 1, x13, near])
+    w.m.i(madd, "fdnma", [1, x16, x13, x13, x13])
+    w.m.rrr(sub_r, true, x16, x16, low)
+    w.m.by_name("add Rd,Rn,Rm,Yh", "fdnmhs", [1, r, x13, x16, 1, 63])
+  }
+  w.close(d, r)
+}
+
 positional fn roots(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  if i.member > u8(Lir.Root.nearest) {
+    short_root(&w, &s, i)
+    return
+  }
   fixed_in(&w, &s, i, [9, 10])
   w.m.root_of_pair(9, 10, i.member == 1)
   fixed_out(&w, &s, i, [13])
@@ -1144,6 +1195,7 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     }
     fixed_multiply { fixed_multiply(&w, &s, i) }
     fixed_divide { fixed_divide(&w, &s, i) }
+    divide_long { divide_long(&w, &s, i) }
     root { roots(&w, &s, i) }
     shift_pair { shift_pair(&w, &s, i) }
     zero_bytes { zero_bytes(&w, &s, i) }
