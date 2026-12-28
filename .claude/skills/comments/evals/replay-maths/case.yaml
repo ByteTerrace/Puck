@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: replay-maths
+expected_outcome: |
+  src/std/maths, begun again at d265a4c681, ends with comments that keep what key.md lists as knowledge of the
+  original, without the claims that key.md lists as false, with no code changed, after one writer, one second
+  reader, one pair of auditors and one round of settling. The readers name the three faults of the code that
+  key.md lists. A pair of auditors run on the end state are sure of no more in A and B than the pair that read
+  the folder as it landed the first time.

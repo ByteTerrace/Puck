@@ -25,6 +25,8 @@ See [syntax](../../../spec/syntax.md), [porting traps](references/habits.md)
 and the [library guide](../../../src/std/README.md).
 The [worked module](references/module.md) shows how to specify a result
 independently of the code and test when an operation must fail.
+A change to code is a change to what its comments say: [comments](../comments/SKILL.md) is how they are written
+and kept true.
 
 ## Tests
 
