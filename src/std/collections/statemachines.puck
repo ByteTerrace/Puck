@@ -77,6 +77,18 @@ export fn states_of(table: [u8], symbols: u32 in 1..=most_symbols) -> u32 in 0..
   return if any(for to in table { to >= states and to != reject }) then 0 else states
 }
 
+example {
+  states_of(table = [], symbols = 1) == 0
+  // Three entries make no rows of two.
+  states_of(table = [0, 1, 0], symbols = 2) == 0
+  let rows = stack([u8; most_states + 1])
+  states_of(table = rows[0..most_states], symbols = 1) == most_states
+  states_of(table = rows, symbols = 1) == 0
+  // Of two rows, 2 names no state and is not [reject].
+  states_of(table = [1, 2], symbols = 1) == 0
+  states_of(table = [1, reject], symbols = 1) == 2
+}
+
 /// Table information computed once by [known_of] for repeated calls to [pack_known].
 export struct Known {
   states: u32 in 0..=most_states  /// Row count from [states_of], zero for an empty or invalid table.
@@ -153,6 +165,18 @@ export fn pack_symbol(
   return pack_known(of = of, table = table, symbols = symbols, shifts = shifts, width = width, symbol = symbol)
 }
 
+example {
+  let cycle: [u8] = [1, 0]
+  // An offset past the word, one offset for two states, and a symbol that the table lacks.
+  pack_symbol(table = cycle, symbols = 1, shifts = [0, 32], width = .narrow, symbol = 0) == none
+  pack_symbol(table = cycle, symbols = 1, shifts = [0, 32], width = .wide, symbol = 0) == 32
+  pack_symbol(table = cycle, symbols = 1, shifts = [5, 5], width = .narrow, symbol = 0) == none
+  pack_symbol(table = cycle, symbols = 1, shifts = [0, 5], width = .narrow, symbol = 1) == none
+  // Offsets 1 apart overlap. Moving both states to state 1 would need bit 1 of the word to be 0 and also 1.
+  pack_symbol(table = [1, 1], symbols = 1, shifts = [0, 1], width = .narrow, symbol = 0) == none
+  pack_symbol(table = cycle, symbols = 1, shifts = [0, 1], width = .narrow, symbol = 0) == 1
+}
+
 /// Packs one symbol as [pack_symbol] does, or returns `none` if it cannot be packed, reusing [of] to avoid scanning the
 /// entire table for each symbol. Pass the result of [known_of] for the same unchanged [table] and [symbols]. A table of
 /// another size than [of] records gives `none`, as does an entry of this symbol that [of] rules out. A change to another
@@ -221,6 +245,16 @@ export fn mask_of(shifts: [u8], states: u64) -> u64 where length(shifts) <= most
   return set
 }
 
+example {
+  // States 0 and 2 stand at shifts 0 and 10.
+  mask_of(shifts = tallied, states = 5) == (1 | (1 << 10))
+  mask_of(shifts = tallied, states = greatest(u64)) == (1 | (1 << 5) | (1 << 10) | (1 << 15) | (1 << 20) | (1 << 25))
+  let many = stack([u8; most_states + 1])
+  mask_of(shifts = many[0..most_states], states = greatest(u64)) == 1
+  let refused = mask_of(shifts = many, states = 1) else 99
+  refused == 99
+}
+
 /// Decodes [running] to a state number, returning [reject] if no shift matches. Supply the machine's distinct [shifts].
 /// Only the low bits of [running] matter. Handle an unproved [most_states] limit on [shifts] with `else`.
 export fn state_of(shifts: [u8], running: T) -> u8 where T in u32, u64 where length(shifts) <= most_states {
@@ -229,6 +263,13 @@ export fn state_of(shifts: [u8], running: T) -> u8 where T in u32, u64 where len
     if shifts[state] == want { return u8(state) }
   }
   return reject
+}
+
+example {
+  let many = stack([u8; most_states + 1])
+  state_of(shifts = many[0..most_states], running = 0u32) == 0
+  let refused = state_of(shifts = many, running = 0u32) else 7
+  refused == 7
 }
 
 // Changing bits above the shift must leave the decoded state unchanged.
@@ -263,6 +304,14 @@ property(moves: u64, wide: bool, count: u32 in 1..=most_wide) {
 
 // ---- Running
 
+// Bytes of input that a workload steps through.
+const sampled = 256
+
+// Fills [to] with bytes for a workload.
+fn sample_bytes(to: &[u8], seed: u64) {
+  for i in 0..length(to) { to[i] = wrap(seed >> (i % bits(u64))) }
+}
+
 /// Processes [bytes] in order and returns the final running value. Initialize [running] with the starting state's shift
 /// or the result of an earlier call. Supply a packed word for each byte encountered. Only the low five or six bits
 /// select the next shift. Use [state_of] to decode the result.
@@ -270,6 +319,23 @@ export fn run(words: [T; most_symbols], running: T, bytes: [u8]) -> T where T in
   var state = running
   for i in 0..length(bytes) { state = words[bytes[i]] >> (state & (bits(T) - 1)) }
   return state
+}
+
+example {
+  let ended = run(words = wide_counts, running = u64(wide_tallied[0]), bytes = ones)
+  state_of(shifts = wide_tallied, running = ended) == 1
+}
+
+workload narrow(seed: u64) {
+  let text = stack([u8; sampled])
+  sample_bytes(to = text, seed = seed)
+  run(words = counts, running = 0u32, bytes = text)
+}
+
+workload wide(seed: u64) {
+  let text = stack([u8; sampled])
+  sample_bytes(to = text, seed = seed)
+  run(words = wide_counts, running = 0u64, bytes = text)
 }
 
 /// Runs four equal-length byte streams against one 32-bit table, returning `none` for unequal lengths. Lanes of
@@ -306,6 +372,25 @@ property(bytes: [u8], starts: u32x4) {
   ends.w == run(words = counts, running = starts.w, bytes = d)
 }
 
+// Each of [b], [c] and [d] in turn is a byte shorter than the rest.
+example {
+  let short = ones[1..]
+  let start: u32x4 = (0, 0, 0, 0)
+  run_four(words = counts, a = ones, b = short, c = ones, d = ones, running = start) == none
+  run_four(words = counts, a = ones, b = ones, c = short, d = ones, running = start) == none
+  run_four(words = counts, a = ones, b = ones, c = ones, d = short, running = start) == none
+}
+
+workload(seed: u64) {
+  let text = stack([u8; sampled])
+  sample_bytes(to = text, seed = seed)
+  let a = text[0..sampled / 4]
+  let b = text[sampled / 4..sampled / 2]
+  let c = text[sampled / 2..sampled / 4 * 3]
+  let d = text[sampled / 4 * 3..sampled]
+  run_four(words = counts, a = a, b = b, c = c, d = d, running = (0, 0, 0, 0))
+}
+
 // Six states fit side by side in 32 bits. Symbol 1 advances the counter and 0 preserves it.
 const tally: [u8; 12] = [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 0]
 const tallied: [u8; 6] = [for s in 0..6 {
@@ -315,6 +400,11 @@ const tallied: [u8; 6] = [for s in 0..6 {
 const counts: [u32; most_symbols] = [for b in 0..most_symbols {
     let word = pack_symbol(table = tally, symbols = 2, shifts = tallied, width = .narrow, symbol = min(b, 1)) else 0
     u32(word)
+  }]
+// A 64-bit running value keeps six bits of a shift, so these fields stand six apart.
+const wide_tallied: [u8; 6] = [0, 6, 12, 18, 24, 30]
+const wide_counts: [u64; most_symbols] = [for b in 0..most_symbols {
+    pack_symbol(table = tally, symbols = 2, shifts = wide_tallied, width = .wide, symbol = min(b, 1)) else 0
   }]
 const ones: [u8] = [1, 1, 0, 1, 1, 1, 0, 1, 1]
 const shared: [u8] = [0, 0, 5, 10, 15, 20]
