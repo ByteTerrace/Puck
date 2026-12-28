@@ -122,14 +122,16 @@ export fn remove(from: &Queue(T, N), index: i64) -> T? where T in any, N in 1..=
 }
 
 /// Discards up to [count] oldest elements. Moves each survivor once and restores each vacated slot to [Queue.empty].
-export fn drop_first(from: &Queue(T, N), count: u32) where T in any, N in 1..=most {
-  if count == 0 { return }
-  let held = u32(from.count)
+export fn drop_first(from: &Queue(T, N), count: u64) where T in any, N in 1..=most {
+  let held: u64 = from.count
   let gone = min(count, held)
+  if gone == 0 { return }
   let kept = held - gone
   for i in 0..kept { from.items[i] = from.items[i + gone] }
-  for i in kept..held { from.items[i] = from.empty }
-  from.count = kept
+  // A local, so that the loop does not read [Queue.empty] again after each slot that it writes.
+  let empty = from.empty
+  for i in kept..held { from.items[i] = empty }
+  from.count = u32(kept)
 }
 
 /// Removes all elements and restores every slot to [Queue.empty]. The cost is proportional to the capacity.
