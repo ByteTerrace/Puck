@@ -1429,21 +1429,28 @@ fn insert_within(
   var free: u64 = 1  // Insertion slot unless the preceding key is greater.
   var moves = false  // Whether a displaced key is waiting for its final slot.
   var own = keys[0]
+  var own_key: u64 = 0  // The number of the displaced key, asked for once when its move begins.
   var id = ids[0]
   for _ in 0..most {
     if moves {
       let before = wrap(free - 1)
-      let other = keys[before] else own
-      if left != 0 and number(it = other) > number(it = own) {
-        keys[free] = other else { return false }
-        if carries() { ids[free] = ids[before] else { return false } }
-        free = before
-        left -= 1
-        continue
+      var greater = false  // Whether the move ends behind a greater key because the shifts are spent.
+      if let other = keys[before] {
+        if number(it = other) > own_key {
+          if left != 0 {
+            keys[free] = other else { return false }
+            if carries() { ids[free] = ids[before] else { return false } }
+            free = before
+            left -= 1
+            continue
+          }
+          greater = true
+        }
       }
       keys[free] = own else { return false }
       if carries() { ids[free] = id }
-      if left == 0 { return false }
+      // The spent budget does not undo an order that this key has completed.
+      if left == 0 { return not greater and i >= n - 1 }
       moves = false
       wrap(i += 1)
       continue
@@ -1461,7 +1468,9 @@ fn insert_within(
     let before = wrap(i - 1)
     let last = keys[before] else { return false }
     own = keys[i]
-    if number(it = own) < number(it = last) {
+    let key = number(it = own)
+    if key < number(it = last) {
+      own_key = key
       id = ids[i]
       keys[i] = last
       if carries() { ids[i] = ids[before] else { return false } }
@@ -1497,6 +1506,25 @@ property(seed: u64, n: u32 in 0..=24, most: u32 in 0..=80) {
     keys[i] == hash(ids[i], seed) >> 61
   }
   not is_done or not any(for i in 1..n where keys[i] < keys[i - 1])
+}
+
+example {
+  // Turning five keys around takes the ten shifts that five keys have. The last one is spent on the last key.
+  let keys = stack([u64; 6])
+  let ids = stack([u32; 6])
+  for i in 0..6 {
+    keys[i] = u64(6 - i)
+    ids[i] = i
+  }
+  insert_within(all = Pairs(keys = keys[0..5], ids = ids[0..5]), most = 30, number = (it) { it }, carries = () { true })
+  for i in 0..5 { keys[i] == u64(i) + 2 and ids[i] == 4 - i }
+  // Six keys have twelve shifts and need fifteen. The last key stops short of its place, which is not an order.
+  for i in 0..6 {
+    keys[i] = u64(5 - i)
+    ids[i] = i
+  }
+  not insert_within(all = Pairs(keys = keys, ids = ids), most = 30, number = (it) { it }, carries = () { true })
+  keys[2] == 3 and keys[3] == 0 and keys[4] == 4 and ids[3] == 5
 }
 
 // Combine a small batch of keys and IDs into records for comparison sorting.
