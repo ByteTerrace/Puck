@@ -113,6 +113,8 @@ migrate { millilitres = u64(old.litres) * 1000 }
 ```
 
 Read prior state through `old` (using old variant names). Assign each non-array field at most once; write array elements in place.
+A `migrate` runs between two ticks, so it can call `&State` functions and start scripts, but [has no inputs](../cases/refused/near-migrations.puck) (`N009`) except number arguments.
+`check` also reads it where [no older state is known](../cases/migrations-without-a-state-before.puck); what comes from `old` is then taken as right.
 Unassigned fields keep [derived values or defaults](layout.md#7-zeroing-and-what-migrations-derive), even on early return.
 Removing [`migrate`](plan.md#7-migration-programs) too soon lets older saves take those values silently.
 

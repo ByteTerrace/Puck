@@ -166,7 +166,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     c.s.m.stops = stopped.what
     c.s.m.stops_at = stopped.node
   }
-  if length(given.before) > 0 and not Inheriting.all(&c.s, given.before) { return false }
+  if not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
@@ -490,12 +490,8 @@ positional fn worked_out(c: &Writing.Writer, machine: &Machines.Machine, item: O
 export positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
-  // Without the state before there is nothing for a `migrate` to take over, and nobody knows what it reads.
-  if f.role == .migrate and c.older == 0 {
-    if let own = &c.s.m.functions.used()[at] { own.state = .known }
-    return
-  }
   // One that answers has the node of the function that it stands for, whose numbers were worked out with that.
   if f.role != .chosen and f.first == nowhere and not Answering.answers(f) { prepared(&c, &machine, f.node) }
+  c.s.lacks_before = false
   Bodywork.written(&c, at)
 }

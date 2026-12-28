@@ -741,6 +741,18 @@ export positional fn block_value(c: &Writing.Writer, node: u32, type: u32) -> u3
 
 // ---- Lines that stand alone, and the lines of tests
 
+// Reads what stands in the line [node] outside of a test.
+positional fn lone(c: &Writing.Writer, node: u32, part: u32) -> Writing.Found {
+  let told = c.s.book.mistakes.count
+  let found = expression(&c, part, 0)
+  if found.is == .broken and not c.draft.is_dead { c.s.missed(node) }
+  // Without the state before nobody knows what a field of it is, but a line that only names it does nothing.
+  if found.is == .broken and c.s.lacks_before and c.s.kind(part) != .Invoke and c.s.book.mistakes.count == told {
+    Standalones.unused(&c, node)
+  }
+  return found
+}
+
 // A value alone on its line: in a test a condition that has to hold, and in a stage of a pass what that gives.
 positional fn value_line(c: &Writing.Writer, node: u32) {
   let part = c.s.first(node)
@@ -757,8 +769,7 @@ positional fn value_line(c: &Writing.Writer, node: u32) {
     if asked != nowhere { Testing.holds(&c, node, asked) }
     return
   }
-  let found = expression(&c, part, 0)
-  if found.is == .broken and not c.draft.is_dead { c.s.missed(node) }
+  let found = lone(&c, node, part)
   if found.is == .broken or found.is == .nothing { return }
   if is_call { Standalones.dropped(&c, found, node) } else { Standalones.unused(&c, node) }
 }
@@ -782,8 +793,7 @@ positional fn call_line(c: &Writing.Writer, node: u32) {
       value_line(&c, node)
       return
     }
-    let found = expression(&c, part, 0)
-    if found.is == .broken and not c.draft.is_dead { c.s.missed(node) }
+    let found = lone(&c, node, part)
     Standalones.dropped(&c, found, node)
     return
   }
