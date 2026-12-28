@@ -245,6 +245,30 @@ fn @five_from(%of: ptr, %from: u32) -> (u32) effect present {
   return %z.3
 }
 
+// A ring of three words behind the place that goes on in it, which only the claims bound: what is loaded has no range.
+fn @into_ring(%ring: ptr, %x: u32) -> (u32) effect present {
+  %zero = const u32 0
+  %one = const u32 1
+  %three = const u32 3
+  %far = const u32 6
+  %many = const u32 192
+  %kept = load u32, %ring + 0
+  %word = shr %kept, %far
+  %at = prove %word, 0, 2
+  %p = index %ring, %at, 4
+  store %x, %p + 4
+  %next = add.wrap %at, %one
+  %full = eq %next, %three
+  %round = select %full, %zero, %next
+  %after = prove %round, 0, 2
+  %q = index %ring, %after, 4
+  store %x, %q + 4
+  %on = add.wrap %kept, %one
+  %kept.2 = rem %on, %many
+  store %kept.2, %ring + 0
+  return %x
+}
+
 fn @one_of(%of: ptr 4 by %n, %n: u64, %at: u64 in 0 to 5, %most: u32 in 5 to 6) -> (u32) effect present {
   %p = index %of, %at, 4
   %x = load u32, %p + 0
@@ -305,6 +329,15 @@ const free: [Shape] = [
   Shape(
     turn = "    %t = rem %v, %some\n    %u = convert u64, %t\n    %w = prove %u, 0, 5\n    %s.2 = call @one_of(%view, %size, %w, %some) -> (u32)\n    store %s.2, %q + 0\n",
   ),
+  // Each writes into a ring of its own row, at a place that the row keeps: in the turn, and through a call.
+  Shape(
+    turn = "    %row = index %own, %i, 16\n    %far = const u32 6\n    %kept = load u32, %row + 0\n    %word = shr %kept, %far\n    %at = prove %word, 0, 2\n    %o = index %row, %at, 4\n    store %v, %o + 4\n    %s.2 = add.wrap %s, %v\n",
+    behind = "  %e = load u32, %own + 1604\n  %r = add.wrap %e, %s.3\n",
+  ),
+  Shape(
+    turn = "    %row = index %own, %i, 16\n    %s.2 = call @into_ring(%row, %v) -> (u32)\n",
+    behind = "  %e = load u32, %own + 1608\n  %r = add.wrap %e, %s.3\n",
+  ),
   // One that leaves gives what it found, and what it wrote is read by nobody.
   Shape(leaves = true, turn = "    %s.2 = add.wrap %v, %i\n    %goes = ne %v, %five\n"),
   Shape(
@@ -361,19 +394,19 @@ positional fn tried(shape: Shape, b: u32, first: u32, turns: u32, seed: u64) -> 
 }
 
 // Each loop that is free comes to the same in any ranges and any order of them.
-property(nth: u32 in 0..23, first: u32 in 0..=3, turns: u32 in least_turns..=most_turns, seed: u64) {
+property(nth: u32 in 0..25, first: u32 in 0..=3, turns: u32 in least_turns..=most_turns, seed: u64) {
   tried(free[nth], second_row, first, turns, seed) == .same
 }
 
 // One of few turns runs as it was.
-property(nth: u32 in 0..23, first: u32 in 0..=3, turns: u32 in 1..=least_turns - 1, seed: u64) {
+property(nth: u32 in 0..25, first: u32 in 0..=3, turns: u32 in 1..=least_turns - 1, seed: u64) {
   let came = tried(free[nth], second_row, first, turns, seed)
   came == .whole or came == .same
 }
 
 // Where the second row begins anywhere around the first, a turn may read what another one writes. Then it runs as it
 // was.
-property(nth: u32 in 0..23, behind: i32 in -2100..=2100, turns: u32 in least_turns..=most_turns, seed: u64) {
+property(nth: u32 in 0..25, behind: i32 in -2100..=2100, turns: u32 in least_turns..=most_turns, seed: u64) {
   let came = tried(free[nth], wrap(u32(3072 + behind)), 0, turns, seed)
   came == .whole or came == .same
 }
