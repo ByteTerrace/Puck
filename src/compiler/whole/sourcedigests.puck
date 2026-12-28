@@ -130,7 +130,9 @@ export positional fn add(w: &Walk, one: Module) {
 
 positional fn number(w: &Walk, text: [u8]) -> u32 { return w.read.number(text, &w.room) }
 
-positional fn text_of(w: &Walk, name: u32) -> [u8] { return w.read.names.text(name) }
+// The text of the name with the number [name]. Only [Grammar.nowhere] has none, which [number] gives once memory is
+// out. The supply says so then and [finish] returns `false`, so what is written from here on counts for nothing.
+positional fn text_of(w: &Walk, name: u32) -> [u8] { return w.read.names.text(name) else "" }
 
 positional fn module_at(w: &Walk, module: u32) -> Module { return w.modules.get(module) else Module() }
 
@@ -773,7 +775,7 @@ positional fn put_kept(w: &Walk) {
   w.put(.end)
   let is_asked: &[bool] = w.room.zeros(u64(w.met) + 1)
   for one in w.items.used() { if one.is_asked { is_asked[one.number] = true else { break } } }
-  let is_unmet: &[bool] = w.room.zeros(w.read.names.texts.count)
+  let is_unmet: &[bool] = w.room.zeros(w.read.names.count())
   for name in w.unmet.used() { is_unmet[name] = true else { break } }
   for one in w.kept.used() {
     let counts = match one.why {

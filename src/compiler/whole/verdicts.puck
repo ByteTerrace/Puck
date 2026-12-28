@@ -832,7 +832,10 @@ positional fn learned_words(m: &Shell.Shell, v: &Book, one: Learned) -> [u32] {
   let _ = p.word(u32(length(one.all)))
   for lie in one.all {
     if let home = lie.home {
-      let _ = p.string(v.names.text(home))
+      // A home is a number that [Book.names] gave, so it has its name. Words without the name would be read back as a
+      // sentence with no home, so there are none instead.
+      let name = v.names.text(home) else { return [] }
+      let _ = p.string(name)
     } else {
       let _ = p.string("")
     }
