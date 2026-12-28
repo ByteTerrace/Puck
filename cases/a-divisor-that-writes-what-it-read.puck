@@ -1,0 +1,26 @@
+/// A divisor that is a choice, a later part of which writes the field that an earlier part read. The parts are worked
+/// out in the order in which they stand (`spec/lang.md`), so the first part keeps what it read: 16 / max(2, 1) is 8.
+// puckc check --passes
+module ADivisorThatWritesWhatItRead
+
+struct Box { a: fixed64 }
+
+fn bump(b: &Box) -> fixed64 {
+  b.a = 8
+  return 1
+}
+
+fn share(b: &Box, p: bool) -> fixed64 {
+  return 16 / max(if p then b.a else 0.3, bump(b = &b)) else 7
+}
+
+example {
+  let b = stack(Box(a = 2))
+  share(b = &b, p = true) == 8 and b.a == 8
+}
+
+// The other way of the choice: 16 / max(0.3, 1) is 16.
+example {
+  let b = stack(Box(a = 2))
+  share(b = &b, p = false) == 16 and b.a == 8
+}

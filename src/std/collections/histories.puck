@@ -15,8 +15,8 @@
 /// that asks the watched what was finds nothing wrong with it.
 ///
 /// It lies in state as a whole, without a view, so it is saved, replayed and hashed as other state is. Outside of
-/// worlds, where the storage can be a view, [Rings] has `push_latest`. What waits to be done is a queue, as in
-/// [Queues].
+/// worlds, where the storage can be a view, [Rings] has [Rings.push_or_overwrite]. What waits to be done is a queue, as
+/// in [Queues].
 ///
 /// A shader finds the entry that is `back` places before the newest at `entries[(next + N - 1 - back) % N]`, while
 /// `back` is below [History.count].

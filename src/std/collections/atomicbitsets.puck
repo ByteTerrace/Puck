@@ -22,8 +22,13 @@
 /// A set for `N` numbers takes `N / 64` words of 64 bits, rounded up. That is 8 bytes for up to 64 numbers and 64 bytes
 /// for 512. A larger set has summary words in addition, one bit per word of the set: 520 bytes in total for 4,096
 /// numbers. Bit `k` of the summary means that word `k` has had a member at some time. A walk skips the words that never
-/// had one: [each], [first], [next], [first_from], [is_empty] and [clear] do. A set bit promises no member, because the
-/// word can have become empty again.
+/// had one: [each], [first], [next], [first_from], [is_empty] and [clear] do. [first_from], and [first], [next] and
+/// [is_empty] with it, read the word that they start in without asking. A set bit promises no member, because the word
+/// can have become empty again.
+///
+/// The bit is set by a step of its own, behind the one that puts the member into its word. A walk finds every member
+/// whose addition returned before the walk began, unless it is removed meanwhile. While a call that adds a number still
+/// runs, a walk can pass over the number, although [contains] finds it already.
 ///
 /// The bit is never cleared. Suppose that a thread takes the last member out of a word and then clears the bit. Another
 /// thread can put a member there just before that, find the bit still set and leave it. The first thread then clears
@@ -46,7 +51,8 @@ const line_bytes: u32 = 64
 // The most numbers that such a set can have.
 const dense: u32 = line_bytes * bits(u8)
 
-/// The largest number of possible values, as in [BitSets].
+/// The largest number of possible values, as in [BitSets]. A `Set(most)` here holds 16 KiB of summary words beside its
+/// members, 1,064,960 bytes in all, which is more than one buffer from `stack` can hold (1 MiB).
 export const most: u32 = BitSets.most
 
 // The words that hold the members of a set for [numbers] numbers, and the summary words behind them: a bit for each word,
@@ -106,7 +112,8 @@ fn used_word(of: &Set(N), from: u32 in 0..=words_of(N)) -> u32 in 0..=words_of(N
 
 // ---- One number
 
-/// Adds [number]. Returns `true` if this call added it and `false` if it was a member. A caller can ignore the result.
+/// Adds [number], returning `true` if this call added it and `false` if it was a member. A caller can ignore the
+/// result.
 ///
 /// The step writes the word even if the bit is set. That matters when a thread writes data, adds a number to announce
 /// it and finds the number there, while another thread removes the number and then reads the data. The removing thread
@@ -124,8 +131,9 @@ workload(seed: u64, number: u32 in 0..usual) {
   add(to = &set, number = number)
 }
 
-/// Removes [number]. Returns `true` if this call removed it and `false` if it was no member. A caller can ignore the
-/// result. If the call removes the number, this thread sees what the adding thread wrote before it added that.
+/// Removes [number], returning `true` if this call removed it and `false` if it was no member, as a number from `N` on
+/// never is. A caller can ignore the result. If the call removes the number, this thread sees what the adding thread
+/// wrote before it added that.
 export fn remove(from: &Set(N), number: u32) -> bool extra where N in 1..=most {
   if number >= N { return false }
   let was = atomic_and(u64, address(from.words[number / word_bits]), ~BitWords.bit(number))
@@ -185,10 +193,11 @@ workload(number: u32 in 0..usual) {
 }
 
 /// Counts the members.
-export fn count(of: &Set(N)) -> u32 where N in 1..=most {
+export fn count(of: &Set(N)) -> u32 where N in 1..=most where result <= N {
   var found: u32 = 0
   for at in 0..words_of(N) { wrap(found += popcount(word(of = &of, at = at))) }
-  return found
+  // No bit at N or above is ever set, so this changes no count. The checker cannot see that.
+  return min(found, N)
 }
 
 workload(seed: u64) {
@@ -198,7 +207,8 @@ workload(seed: u64) {
 }
 
 /// Removes all members, word by word. It is safe while other threads use the set. A number that they add meanwhile is
-/// removed if the call has yet to reach its word. The summary stays as it is.
+/// removed if the call has yet to reach its word. In a set with a summary the call can also pass over a word that gets
+/// its first member meanwhile. The summary stays as it is.
 export fn clear(of: &Set(N)) where N in 1..=most {
   var at: u32 in 0..=words_of(N) = used_word(of = &of, from = 0)
   for _ in 0..words_of(N) {
@@ -223,13 +233,31 @@ export fn each(of: &Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
   for _ in 0..words_of(N) {
     if at >= words_of(N) { return }
     var left = word(of = &of, at = at)
-    while left != 0 bound word_bits {
+    // The word says how many turns it takes. A test of `left` in each turn would need a bound and its check beside it.
+    let members = popcount(left)
+    for _ in 0..members {
       let number: u32 = word_bits * at + tzcnt(left)
       if number < N { do(number = number) }
-      left = left & (left - 1)
+      left = left & wrap(left - 1)
     }
     at = used_word(of = &of, from = at + 1)
   }
+}
+
+// The walk keeps the word as it read it, whatever `do` does to the set, and reads the next one behind that.
+example {
+  let set = stack(Set(130))
+  set.add(3) and set.add(5) and set.add(64)
+  var seen: u64 = 0
+  set.each(do = (number) {
+    seen = wrap(seen * 100 + number)
+    if number == 3 {
+      let _ = set.remove(5)
+      let _ = set.add(7)
+      let _ = set.add(65)
+    }
+  })
+  seen == 3056465
 }
 
 workload(seed: u64) {
@@ -275,6 +303,8 @@ workload(seed: u64, after: u32 in 0..usual) {
 export fn first_from(of: &Set(N), from: u32) -> u32? where N in 1..=most where result < N {
   if from >= N { return none }
   var at: u32 in 0..=words_of(N) = from / word_bits
+  // The word of [from] is read whatever the summary says. It can hold the member of an addition that has yet to set the
+  // summary bit, and in a walk that goes from member to member it has a member more often than not.
   var some = word(of = &of, at = from / word_bits) & BitWords.from_bit(from)
   for _ in 0..words_of(N) {
     if some != 0 {
@@ -366,13 +396,14 @@ fn absent_from(of: &Set(N), from: u32) -> u32? where N in 1..=most where result 
 
 // ---- Ranges of consecutive numbers
 
-/// Adds [count] consecutive numbers starting at [at], word by word.
+/// Adds [count] consecutive numbers starting at [at], word by word. The exclusive end `at + count` must not exceed `N`,
+/// even for an empty range. Handle an unproved bound with `else`.
 export fn add_range(to: &Set(N), at: u32, count: u32) where N in 1..=most where at + count <= N {
   let past = min(u64(at) + count, N)
   if at >= past { return }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     atomic_or(u64, address(to.words[k]), part(at = k, first = at, last = last))
     note(of = &to, at = k)
   }
@@ -387,9 +418,9 @@ workload(at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
 export fn remove_range(from: &Set(N), at: u32, count: u32) where N in 1..=most {
   let past = min(u64(at) + count, N)
   if at >= past { return }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     atomic_and(u64, address(from.words[k]), ~part(at = k, first = at, last = last))
   }
 }
@@ -401,13 +432,13 @@ workload(seed: u64, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
 }
 
 /// Toggles membership of [count] consecutive numbers starting at [at], word by word. Start at zero with a count of `N`
-/// to complement a set.
+/// to complement a set. The bound is that of [add_range].
 export fn flip_range(of: &Set(N), at: u32, count: u32) where N in 1..=most where at + count <= N {
   let past = min(u64(at) + count, N)
   if at >= past { return }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     atomic_xor(u64, address(of.words[k]), part(at = k, first = at, last = last))
     note(of = &of, at = k)
   }
@@ -420,17 +451,16 @@ workload(seed: u64, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
 }
 
 /// Counts the members among [count] consecutive numbers starting at [at]. The range can extend beyond `N`.
-export fn count_range(of: &Set(N), at: u32, count: u32) -> u32 where N in 1..=most {
+export fn count_range(of: &Set(N), at: u32, count: u32) -> u32 where N in 1..=most where result <= N {
   let past = min(u64(at) + count, N)
   if at >= past { return 0 }
   let last: u32 in 0..N = past - 1
   var found: u32 = 0
   let end: u32 in 0..words_of(N) = last / word_bits
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  for k: u32 in at / word_bits..=end {
     wrap(found += popcount(word(of = &of, at = k) & part(at = k, first = at, last = last)))
   }
-  return found
+  return min(found, N)
 }
 
 workload(seed: u64, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
@@ -445,9 +475,9 @@ export fn contains_range(of: &Set(N), at: u32, count: u32) -> bool where N in 1.
   if count == 0 { return true }
   let past = u64(at) + count
   if past > N { return false }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     let numbers = part(at = k, first = at, last = last)
     if word(of = &of, at = k) & numbers != numbers { return false }
   }
@@ -465,9 +495,9 @@ workload(at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
 export fn intersects_range(of: &Set(N), at: u32, count: u32) -> bool where N in 1..=most {
   let past = min(u64(at) + count, N)
   if at >= past { return false }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     if word(of = &of, at = k) & part(at = k, first = at, last = last) != 0 { return true }
   }
   return false
@@ -525,10 +555,10 @@ workload(seed: u64) {
 }
 
 /// Counts members common to both sets.
-export fn intersection_count(a: &Set(N), b: &Set(N)) -> u32 where N in 1..=most {
+export fn intersection_count(a: &Set(N), b: &Set(N)) -> u32 where N in 1..=most where result <= N {
   var found: u32 = 0
   for at in 0..words_of(N) { wrap(found += popcount(word(of = &a, at = at) & word(of = &b, at = at))) }
-  return found
+  return min(found, N)
 }
 
 workload(seed: u64, more: u64) {
@@ -669,6 +699,90 @@ example {
   set.is_empty()
 }
 
+// A set of 512 numbers has no summary words and one of 513 has. A walk of either finds its last number.
+example {
+  let without = stack(Set(512))
+  let with_one = stack(Set(513))
+  without.add(3) and without.add(511) and with_one.add(3) and with_one.add(512)
+  without.next(3) == 511 and with_one.next(3) == 512
+  without.last() == 511 and with_one.last() == 512
+  without.count() == 2 and with_one.count() == 2
+}
+
+// [clear] leaves the summary. Walks look again at the words that had members, and find what is added to them and to
+// others since.
+example {
+  let set = stack(Set(4096))
+  set.add(70) and set.add(4095)
+  set.clear()
+  set.is_empty() and set.first() == none and set.last() == none and set.count() == 0
+  set.add(71) and set.add(3000)
+  set.first() == 71 and set.next(71) == 3000 and set.next(3000) == none
+  var seen: u64 = 0
+  set.each(do = (number) { seen = wrap(seen * 10000 + number) })
+  seen == 713000
+}
+
+// Ranges over several words.
+example {
+  let set = stack(Set(4096))
+  set.add_range(at = 60, count = 200)
+  set.count() == 200 and set.first() == 60 and set.last() == 259
+  set.count_range(at = 0, count = 64) == 4 and set.count_range(at = 64, count = 64) == 64
+  set.count_range(at = 256, count = 100) == 4
+  set.contains_range(at = 60, count = 200) and not set.contains_range(at = 59, count = 2)
+  set.flip_range(at = 63, count = 2)
+  set.count() == 198 and set.next(62) == 65
+  set.remove_range(at = 128, count = 64)
+  set.count() == 134 and not set.intersects_range(at = 128, count = 64) and set.next(127) == 192
+}
+
+// Ranges that reach beyond `N`, up to ones whose end no u32 holds.
+example {
+  let set = stack(Set(130))
+  set.add_range(at = 0, count = 130)
+  set.contains_range(at = 130, count = 0) and set.contains_range(at = greatest(u32), count = 0)
+  not set.contains_range(at = 129, count = 2) and not set.contains_range(at = 130, count = 1)
+  not set.contains_range(at = greatest(u32), count = 1) and not set.contains_range(at = 1, count = greatest(u32))
+  set.count_range(at = 1, count = greatest(u32)) == 129
+  set.count_range(at = greatest(u32), count = greatest(u32)) == 0
+  set.intersects_range(at = 129, count = greatest(u32))
+  not set.intersects_range(at = greatest(u32), count = greatest(u32))
+  set.remove_range(at = greatest(u32), count = greatest(u32))
+  set.count() == 130
+}
+
+// A number or a range that `N` has no room for is refused, and the set stays as it was.
+example {
+  let set = stack(Set(130))
+  set.add_range(at = 0, count = 9)
+  // 130, though the checker cannot know it.
+  let past = 121 + min(set.count(), 9)
+  past == 130
+  let is_new: bool? = set.add(past) else none
+  is_new == none
+  var refusals: u32 = 0
+  set.set(number = past, on = true) else { wrap(refusals += 1) }
+  set.flip(past) else { wrap(refusals += 1) }
+  set.add_range(at = past - 1, count = 2) else { wrap(refusals += 1) }
+  set.flip_range(at = past - 1, count = 2) else { wrap(refusals += 1) }
+  set.add_range(at = past + 1, count = 0) else { wrap(refusals += 1) }
+  refusals == 5
+  set.count() == 9 and set.next(8) == none
+}
+
+// The counts are at most `N`, so a caller takes them from it without `else`.
+example {
+  let a = stack(Set(130))
+  let b = stack(Set(130))
+  a.add_range(at = 0, count = 100)
+  b.add_range(at = 90, count = 40)
+  let free: u32 = 130 - a.count()
+  let outside: u32 = 130 - a.count_range(at = 0, count = 200)
+  let apart: u32 = 130 - a.intersection_count(&b)
+  free == 30 and outside == 30 and apart == 120
+}
+
 positional fn is_same(a: u32?, b: u32?) -> bool { return a == b }
 
 // Compares a set after arbitrary changes with a [BitSets.Set] that got the same ones.
@@ -735,6 +849,11 @@ fn agrees(
           other.clear()
           beside.clear()
         }
+        // The set itself keeps its summary, and what follows is added and walked on top of that.
+        if step & 15 == 5 {
+          set.clear()
+          same.clear()
+        }
       }
     }
     if set.contains(number) != same.contains(number) { return false }
@@ -767,6 +886,21 @@ property(steps: [u32]) {
     same = &stack(BitSets.Set(100)),
     other = &stack(Set(100)),
     beside = &stack(BitSets.Set(100)),
+  )
+  // The largest set without a summary, and the smallest with one.
+  agrees(
+    steps = steps,
+    set = &stack(Set(512)),
+    same = &stack(BitSets.Set(512)),
+    other = &stack(Set(512)),
+    beside = &stack(BitSets.Set(512)),
+  )
+  agrees(
+    steps = steps,
+    set = &stack(Set(513)),
+    same = &stack(BitSets.Set(513)),
+    other = &stack(Set(513)),
+    beside = &stack(BitSets.Set(513)),
   )
   // One with a summary word, and one with two.
   agrees(

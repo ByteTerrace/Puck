@@ -1,0 +1,54 @@
+// Beside `cases/given-back-and-then-replaced.puck`: a block gives back what it is handed. What its first run gave lies
+// where the function put it, though the function empties the member that it came from and runs the block once more.
+module GivenBackByTheBlockThenEmptied
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] third: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn emptied_between(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  let _ = do(v = d.taken)
+}
+fn given_back(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  emptied_between(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn not_emptied(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  let _ = do(v = d.taken)
+}
+fn found_by_both_runs(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  not_emptied(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn runs_once(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+}
+fn given_by_the_only_run(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  runs_once(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn stores_both(d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  d.third = do(v = d.taken)
+}
+fn the_second_elsewhere(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  stores_both(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
