@@ -951,7 +951,9 @@ For the high half of a product of two `u64` or two `u128` values, use
 
 `for i in a..b` counts up in the endpoint type, defaulting to `u32`
 or `i32` for negative endpoints. `for d in depths` reads array, view or
-constant table elements in order, including rows with text and tuples.
+constant table elements in order, including rows with text and tuples. A view is
+taken once, where the loop begins, with its address and its length: what the body, or a call in it, then puts
+[into the place](../cases/views-that-a-loop-replaces.puck) where the view was changes nothing for the turns that follow.
 Use an index to write, obtain the position or visit structs with arrays (`T048`).
 
 Counted loops need `bound N` if they could exceed 2³² − 1 iterations.

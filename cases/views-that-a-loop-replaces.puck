@@ -1,0 +1,147 @@
+/// A `for` over a view that lies somewhere takes it once, where the loop begins, address and length both. What the body
+/// puts there is for whoever reads the place next. Each loop stands beside the same one over a name.
+module Replaced
+
+struct Desk { taken: [u32] }
+struct Room { desk: Desk count: u32 }
+
+fn by_name(v: [u32], other: [u32]) -> u32 {
+  var sum: u32 = 0
+  var w = v
+  for it in w {
+    sum = wrap(sum * 10 + it)
+    w = other
+  }
+  return wrap(sum * 10 + length(w))
+}
+
+fn member(d: &Desk, v: [u32], other: [u32]) -> u32 {
+  var sum: u32 = 0
+  d.taken = v
+  for it in d.taken {
+    sum = wrap(sum * 10 + it)
+    d.taken = other
+  }
+  return wrap(sum * 10 + length(d.taken))
+}
+
+fn deep_member(r: &Room, v: [u32], other: [u32]) -> u32 {
+  var sum: u32 = 0
+  r.desk.taken = v
+  for it in r.desk.taken {
+    sum = wrap(sum * 10 + it)
+    r.desk = Desk(taken = other)
+  }
+  return wrap(sum * 10 + length(r.desk.taken))
+}
+
+fn element(k: u32 in 0..3, v: [u32], other: [u32]) -> u32 {
+  var sum: u32 = 0
+  let rows = stack([[u32]; 3])
+  rows[k] = v
+  for it in rows[k] {
+    sum = wrap(sum * 10 + it)
+    rows[k] = other
+  }
+  return wrap(sum * 10 + length(rows[k]))
+}
+
+fn member_of_an_element(desks: &[Desk], k: u32, v: [u32], other: [u32]) -> u32 {
+  var sum: u32 = 0
+  let d = &desks[k] else { return 0 }
+  d.taken = v
+  for it in d.taken {
+    sum = wrap(sum * 10 + it)
+    desks[k].taken = other else { return 0 }
+  }
+  return wrap(sum * 10 + length(d.taken))
+}
+
+// A member of a variable whose members stand apart.
+fn variable(v: [u32], other: [u32]) -> u32 {
+  var sum: u32 = 0
+  var d = Desk(taken = v)
+  for it in d.taken {
+    sum = wrap(sum * 10 + it)
+    d.taken = other
+  }
+  return wrap(sum * 10 + length(d.taken))
+}
+
+// Somebody else puts it there.
+fn put(d: &Desk, other: [u32]) { d.taken = other }
+fn by_a_call(d: &Desk, v: [u32], other: [u32]) -> u32 {
+  var sum: u32 = 0
+  d.taken = v
+  for it in d.taken {
+    sum = wrap(sum * 10 + it)
+    put(d = &d, other = other)
+  }
+  return wrap(sum * 10 + length(d.taken))
+}
+fn with_each(d: &Desk, do: fn(it: u32)) { for it in d.taken { do(it = it) } }
+fn by_a_block(d: &Desk, v: [u32], other: [u32]) -> u32 {
+  var sum: u32 = 0
+  d.taken = v
+  with_each(d = &d, do = (it) {
+    sum = wrap(sum * 10 + it)
+    d.taken = other
+  })
+  return wrap(sum * 10 + length(d.taken))
+}
+
+// In what a loop works out the block can put it there too.
+fn put_and_give(d: &Desk, other: [u32], it: u32) -> u32 {
+  d.taken = other
+  return it
+}
+fn in_a_sum(d: &Desk, v: [u32], other: [u32]) -> u32 {
+  d.taken = v
+  let made = sum(for it in d.taken { put_and_give(d = &d, other = other, it = it) % 16 }) else 0
+  return made
+}
+fn sum_by_name(v: [u32]) -> u32 { return sum(for it in v { it % 16 }) else 0 }
+
+// The elements of an array lie in the place itself, so a turn reads what the turns before it wrote.
+fn array() -> u32 {
+  var sum: u32 = 0
+  let row = stack([u32; 3])
+  for it in row {
+    sum = wrap(sum * 10 + it)
+    for k in 0..3 { row[k] = wrap(row[k] + 1) }
+  }
+  return sum
+}
+
+fn all_alike(v: [u32], other: [u32]) -> bool {
+  let d = stack(Desk)
+  let r = stack(Room)
+  let desks = stack([Desk; 2])
+  let due = by_name(v = v, other = other)
+  return member(d = &d, v = v, other = other) == due
+      and deep_member(r = &r, v = v, other = other) == due
+      and element(k = 1, v = v, other = other) == due
+      and member_of_an_element(desks = &desks, k = 1, v = v, other = other) == due
+      and variable(v = v, other = other) == due
+      and by_a_call(d = &d, v = v, other = other) == due
+      and by_a_block(d = &d, v = v, other = other) == due
+      and in_a_sum(d = &d, v = v, other = other) == sum_by_name(v = v)
+}
+
+// A shorter one, a longer one, an empty one, the same, one that begins later, and none to begin with.
+example {
+  let row = stack([u32; 6])
+  for i in 0..6 { row[i] = i + 1 }
+  by_name(v = row[0..3], other = row[3..4]) == 1231
+  all_alike(v = row[0..3], other = row[3..4])
+  all_alike(v = row[0..2], other = row[0..6])
+  all_alike(v = row[0..3], other = [])
+  all_alike(v = row[0..3], other = row[0..3])
+  all_alike(v = row[0..3], other = row[3..6])
+  all_alike(v = [], other = row[0..2])
+  array() == 12
+}
+
+property(a: [u32; 8], from: u32 in 0..=8, until: u32 in 0..=8, first: u32 in 0..=8, last: u32 in 0..=8) {
+  all_alike(v = a[from..until] else [], other = a[first..last] else [])
+}
