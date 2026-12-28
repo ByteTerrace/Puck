@@ -82,6 +82,7 @@ export positional fn stamp(
     put(&c, &said, f.compares)
     put(&c, &said, f.ranks)
     put(&c, &said, f.again)
+    put(&c, &said, f.unsure)
     put(&c, &said, u64(f.keeps.count))
   }
   for row in c.s.m.kept.used() {
