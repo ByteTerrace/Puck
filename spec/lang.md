@@ -1480,6 +1480,7 @@ let rest: u32 = count - (match op { 0 { by + 1 } else { v[by] } }) else 0
 Only that last value is covered. Statements before it must hold or have an `else` of their own.
 An `else` behind what cannot fail is refused (`T032`), but not in a
 function for several types or lane counts, where [another of them](../cases/else-for-some-types.puck) can need it.
+An `else` whose question can never hold is told too (`T052`), since what stands behind the question is never reached.
 
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function

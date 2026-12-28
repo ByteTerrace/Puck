@@ -45,7 +45,7 @@ export enum Code: u8 {
   T049 = 160 T050 = 161 X001 = 162 X002 = 163 X003 = 164 X004 = 165 X005 = 166 X007 = 167
   X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 BUD07 = 175
   SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
-  SEC09 = 184 E020 = 185 T051 = 186
+  SEC09 = 184 E020 = 185 T051 = 186 T052 = 187
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -300,7 +300,7 @@ example {
 
 /// Whether [code] is only a remark: a module with it is right, and its program is made.
 export positional fn is_remark(code: Code) -> bool {
-  return code == .E018 or code == .T043 or code == .X005
+  return code == .E018 or code == .T043 or code == .T052 or code == .X005
 }
 
 const code_names: [[u8]] = [
@@ -491,6 +491,7 @@ const code_names: [[u8]] = [
   "SEC09",
   "E020",
   "T051",
+  "T052",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -754,6 +755,7 @@ const rules: [[u8]; Code] = [
   fewer: A member uses a bit of the last element of an array at least, so no whole element is left over.
   state: A field of the state does not say how many of its bits are used, but a member of a struct in it does.
   """,
+  T052 = "What an `else` stands behind can succeed for some value, or only what the `else` does is needed.",
   X001 = """
   order: Put `property` and `example` in any order before `workload`.
   owner: Tests follow a function, `tick` or `begin`.
