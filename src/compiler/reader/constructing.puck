@@ -29,33 +29,6 @@ const nowhere: u32 = Writing.nowhere
 // those takes a few.
 const most_deep: u32 = 1600
 
-/// Whether the members of the struct [type] have as many lanes as what the arguments [args] give them by their look.
-export positional fn takes_lanes(c: &Writing.Writer, type: u32, args: u32) -> bool {
-  let parts = c.s.parts(type)
-  var one = c.s.first(args)
-  var nth: u64 = 0
-  while one != nowhere bound nowhere {
-    let said = Calling.name_of(&c, one)
-    let run = if said == "" then 0 else c.s.run(said)
-    let at = if run == 0 then nth else (first_position(for it in parts where it.name == run) else 0)
-    let part = parts[at] else Types.Part()
-    let looks = Calling.hint(&c, c.s.first(one))
-    // Numbers in brackets have no type, and say how many lanes they are all the same.
-    let inner = Typing.ungrouped(&c.s, c.s.first(one))
-    let has = if looks == 0 and c.s.kind(inner) == .Group then Calling.lanes_in(&c, inner)
-        else Operators.lanes_of(&c, looks)
-    let due = Operators.lanes_of(&c, part.type)
-    // A vector goes into no member of one number, as that of the family with one lane has.
-    if has > 1 and due >= 1 and has != due { return false }
-    // A struct of a family with another number of lanes is another type.
-    let is_struct = looks != 0 and c.s.row(looks).is.form == .record and c.s.row(part.type).is.form == .record
-    if is_struct and c.s.row(looks).same != c.s.row(part.type).same { return false }
-    wrap(nth += 1)
-    one = c.s.after(args, one)
-  }
-  return true
-}
-
 /// The type of what an array of arrays has in the end.
 export positional fn cell_of(c: &Writing.Writer, type: u32) -> u32 {
   var of = type
@@ -638,12 +611,9 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
     // One of a family with as many lanes as the place says, or as what its members are given.
     let is_said = c.s.row(want).is.home == is.home
         and any(for it in m.declared.used() { it.node == own.node and it.type == want })
-    let is_one = first(for it in m.declared.used() where it.node == own.node and takes_lanes(&c, it.type, args) {
-      it.type
-    }) else own.type
-    type = if is_said then want else is_one
+    type = if is_said then want else Calling.with_lanes(&c, m.declared.used(), own, args)
     // With neither there is nothing to say how many.
-    if not is_said and c.s.count(args) == 0 {
+    if type == 0 {
       c.s.tell(
         .T041,
         node,
