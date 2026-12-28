@@ -369,8 +369,8 @@ export positional fn check_tried(
 }
 
 // Whether a block that did not hold, one of [failed], comes to a function behind an interface. No module of the program
-// is that function, so there is nothing to link. A block that did not hold is told already, and one linking error of the
-// whole program would only be told beside it.
+// is that function, so there is nothing to link. A block that did not hold is told already, and a linking error of the
+// whole program would only stand beside that.
 positional fn comes_behind(h: &Making.Making, room: &Supplies.Supply, failed: [bool], count: u32) -> bool {
   let m = &h.steps
   let behind: &[bool] = room.zeros(m.symbols.count)
