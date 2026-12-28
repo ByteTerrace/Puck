@@ -11,6 +11,7 @@ import CardTarget
 import Lists
 import Pages
 import Pir
+import Purposes
 import Supplies
 import Targets
 import Texts
@@ -34,6 +35,7 @@ export positional fn put(
     room.mark_short()
     return false
   }
+  work.count_as(u32(Purposes.Purpose.making))
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     if f.stage == .none { continue }

@@ -20,6 +20,7 @@ import Lists
 import ModuleHeads
 import Pages
 import Pir
+import Purposes
 import Readers
 import Selection
 import Spans
@@ -160,6 +161,7 @@ export positional fn write(
     told.write(no_memory)
     return false
   }
+  work.count_as(u32(Purposes.Purpose.making))
   let parts: &[Part] = room.zeros(m.functions.count)
   for k in 0..m.functions.count {
     work.reset(0)

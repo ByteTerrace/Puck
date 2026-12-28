@@ -38,6 +38,7 @@ import Modules
 import Pages
 import Paths
 import Pir
+import Purposes
 import Ruling
 import Said
 import Shell
@@ -305,6 +306,7 @@ export positional fn check_tried(
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
     return false
   }
+  working.count_as(u32(Purposes.Purpose.running))
   let room = stack(Supplies.Supply)
   room.open(&working.source)
   told.rules = Ruling.prove(&room, &h.program, crew, &by)
@@ -519,6 +521,9 @@ struct Tester { trials: ptr kept: Arenas.Arena }
 const most_testers: u32 = 256
 // And so many blocks a program has at most.
 const most_blocks: u32 = 1 << 20
+// How much a core comes to hold by the blocks that it runs before it gives it back: most of it is the functions that
+// the interpreter got ready, which it would get ready again. With the most cores this is what decides the peak.
+const most_held: u64 = 1 << 25
 
 fn try_some(given: ptr) -> u32 {
   let tester = &view_from_pointer(&[Tester], given, 1)[0]
@@ -528,6 +533,15 @@ fn try_some(given: ptr) -> u32 {
     atomic_exchange(u32, address(t.is_short), 1)
     return 0
   }
+  tester.kept.count_as(u32(Purposes.Purpose.running))
+  // The interpreter keeps each function that a block leads to as it got it ready. Behind so much it begins anew.
+  while not tries_blocks(&tester, &t) bound most_blocks { tester.kept.reset(0) }
+  return 0
+}
+
+// Runs blocks that nobody has taken until none is left, or until the core holds [most_held] bytes more than it began
+// with, and then returns `false`. It runs one at least.
+positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
   let room = stack(Supplies.Supply)
   room.open(&tester.kept.source)
   let m = &view_from_pointer(&[Pir.Module], t.module, 1)[0]
@@ -544,9 +558,14 @@ fn try_some(given: ptr) -> u32 {
   let frames = view_from_pointer([u8], t.frames, min(t.frame_count, 0xFFFFFFFF))
   if room.short or not r.open(from = &room.from) {
     atomic_exchange(u32, address(t.is_short), 1)
-    return 0
+    return true
   }
+  let begun = tester.kept.in_use()
+  var has_run = false
   while true bound most_blocks {
+    // In front of taking a block, so that none is taken and left.
+    if has_run and sat(tester.kept.in_use() - begun) >= most_held { return false }
+    has_run = true
     let k = atomic_add(u32, address(t.next), 1)
     let out = &outcomes[k] else { break }
     let row = rows[(Pir.find(of = &m, name = asking(&room, k)) else 0)] else 0
@@ -579,7 +598,7 @@ fn try_some(given: ptr) -> u32 {
     if own != 0 { guard(&r, &room, own - 1, plan, registers, frames, &out.outside) }
   }
   if room.short { atomic_exchange(u32, address(t.is_short), 1) }
-  return 0
+  return true
 }
 
 // Runs the function in row [row], which calls a block with the frame at an address, for each input of [plan], with
@@ -794,6 +813,7 @@ fn run_some(given: ptr) -> u32 {
     atomic_exchange(u32, address(all.is_short), 1)
     return 0
   }
+  one.kept.count_as(u32(Purposes.Purpose.running))
   let room = stack(Supplies.Supply)
   room.open(&one.kept.source)
   let offsets = view_from_pointer([u32], all.offsets, min(all.count, most_blocks))
@@ -1079,9 +1099,20 @@ positional fn run_coded(
   let runners = view_from_pointer(&[Runner], address(held), many)
   let cores = stack(Lists.List(u64))
   var laid: u32 = 0
+  // [Hosting.lay] puts the whole program together before it copies it to where it runs. That goes before the next core
+  // gets its copy, or as many would stay as there are cores.
+  let laying = stack(Arenas.Arena)
+  if not laying.open(by = &by, first = first_bytes) {
+    Sourcing.complain(&h.program, "puckc", "out of memory running tests")
+    return
+  }
+  laying.count_as(u32(Purposes.Purpose.running))
   for k in 0..many {
     let reason = stack(Texts.Writer(to = words_of(&room)))
-    let spot = Hosting.lay(host, &image, &room, &reason) else {
+    laying.reset(0)
+    let scratch = stack(Supplies.Supply)
+    scratch.open(&laying.source)
+    let spot = Hosting.lay(host, &image, &scratch, &reason) else {
       Sourcing.complain(&h.program, "puckc", room.copy(Texts.shortened(w = &reason)))
       break
     }
@@ -1107,6 +1138,9 @@ positional fn run_coded(
     room.push(&cores, u64(address(one)))
     laid = (laid + 1)
   }
+  laying.close()
+  // Each core has its copy, and where the blocks lie in it is in `offsets`.
+  Making.forgets_linked(&h)
   if laid == many { Crews.try_run(crew, address(run_some), cores.used()) }
   if shared.is_short != 0 or (laid == many and shared.next < count) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")

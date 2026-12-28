@@ -63,6 +63,7 @@ fn command(start: ptr) -> u32 {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
   }
   let code = done(&m, word, rest.used())
+  m.tell_memory("puckc")
   if code != 0 and m.lacks() { Shell.say_limit() }
   return code
 }

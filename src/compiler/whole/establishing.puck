@@ -19,6 +19,7 @@ import Recalling
 import Secrecies
 import Said
 import Shortfalls
+import Supplies
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -47,6 +48,7 @@ export positional fn rest(p: &Provers) { if p.is_open { Prover.rest(&p.proof) } 
 
 export positional fn close(p: &Provers) {
   if not p.is_open { return }
+  p.shows = []
   Prover.close(&p.proof)
   p.is_open = false
 }
@@ -116,17 +118,24 @@ export positional fn tests(p: &Provers, c: &Writing.Writer) {
 }
 
 // The others of the module of [c], each with its constants and their numbers and with nothing else, so that no walk can
-// read what no stamp has. Returns nothing without memory, and then a constant of another module has no numbers.
-positional fn bare(c: &Writing.Writer) -> &[Modules.Shown] {
+// read what no stamp has. Each module has a set of its own of all the others, which is too much to stay with it, so
+// they lie with what lasts as long as the prover. Returns nothing without memory, and then a constant of another module
+// has no numbers.
+positional fn bare(p: &Provers, c: &Writing.Writer) -> &[Modules.Shown] {
+  let room = stack(Supplies.Supply)
+  room.open(&p.proof.lasting.source)
   let count = u32(min(length(c.s.others), most_others))
-  let made: &[Modules.Shown] = c.s.kept.zeros(count)
-  if length(made) < count { return [] }
+  let made: &[Modules.Shown] = room.zeros(count)
+  if length(made) < count {
+    c.s.kept.mark_short()
+    return []
+  }
   let each: u64 = size(Modules.Module) / 8 + 1
   for k in 0..count {
     let from = c.s.others[k] else { break }
     var one = Modules.Shown(name = from.name, own = from.own)
     if let shown = &from.module[0] {
-      let words: &[u64] = c.s.kept.zeros(each)
+      let words: &[u64] = room.zeros(each)
       if length(words) != 0 {
         let view = view_from_pointer(&[Modules.Module], address(words), 1)
         let to = &view[0]
@@ -169,7 +178,7 @@ positional fn walk(
   let body = stack(Core.Body)
   if code.steps.count == 0 or not c.s.m.core.show(code, &body) { return }
   let facts = stack(Proven.Facts)
-  if length(p.shows) == 0 { p.shows = bare(&c) }
+  if length(p.shows) == 0 { p.shows = bare(&p, &c) }
   veils(&c, &body, at)
   Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, 0, &facts)
   Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, refused, &c.loose)

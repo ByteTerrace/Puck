@@ -209,7 +209,6 @@ positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Ho
   }
   // The worlds are held against all modules of the command.
   let has_plans = any(for at in v.plans.used() { Verdicts.how_of(&v, at) == .asked })
-  if has_plans { Assembling.add_all(&m, &w, v.sources) }
   var holds_still = true
   let told = stack(Examining.Told)
   let tries = Examining.Tries(least = asked.tries.least)
@@ -219,6 +218,8 @@ positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Ho
   // The declarations of worlds and nodes are held against the modules where those are right.
   var are_held = false
   var hold = true
+  // Their reading of the same sources begins behind the tests, so that the two are not held beside each other.
+  if holds_still and has_plans and is_right { Assembling.add_all(&m, &w, v.sources) }
   if holds_still and has_plans and is_right and w.homes.count != 0 {
     are_held = true
     hold = Worldmaking.declarations(&w, Commands.deep_crew(&m))
