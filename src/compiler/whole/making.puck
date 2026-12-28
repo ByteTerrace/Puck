@@ -41,6 +41,7 @@ import Polishing
 import Printing
 import Purposes
 import Resources
+import Routines
 import Sha256
 import ShaderStages
 import Sourcing
@@ -573,6 +574,17 @@ export positional fn entry_at(h: &Making, name: [u8]) -> Entry? {
   if row == 0 { return none }
   let one = &h.press.linked.functions.used()[row - 1] else { return none }
   return Entry(offset = one.offset, stack = one.stack)
+}
+
+/// Where the routine that a `reveal` calls ([Routines.reveal]) begins in the code of [program], or `none` where nothing
+/// calls it. [forgets_linked] takes this away too.
+export positional fn reveal_at(h: &Making) -> u32? {
+  if not h.pressed { return none }
+  let symbol = Pir.find(of = &h.linked, name = Routines.reveal) else { return none }
+  let row = Linked.entry(&h.press.linked.placed_at, symbol)
+  if row == 0 { return none }
+  let one = &h.press.linked.functions.used()[row - 1] else { return none }
+  return one.offset
 }
 
 /// Makes the steps of all that the asked module exports, for who links them into other code, as the shaders do with

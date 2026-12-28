@@ -161,10 +161,12 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let untried = Examining.untried_words(&m.room, round.untried)
     let unended = Examining.unended_words(&m.room, round.unended)
     if code == 0 and not asked.json {
-      praise(&v, round.ran, coded, asked.tries, told.cut, untried, unended)
+      praise(&m, &v, round.ran, coded, asked.tries, told.cut, untried, unended)
     } else {
       if untried != "" { tell(m.room.joined([untried, ".\n"]), asked.json) }
       if unended != "" { tell(m.room.joined([unended, ".\n"]), asked.json) }
+      let unpaired = Examining.unpaired_words(&m.room, round.ran.hidden, round.ran.twice)
+      if unpaired != "" { tell(m.room.joined([unpaired, ".\n"]), asked.json) }
     }
     break
   }
@@ -234,7 +236,14 @@ positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Ho
     if are_held { say_worlds(&m, &h.program, &w.program, asked.json) }
     if not is_right or not hold { round.code = wrong }
   }
-  round.ran = Verdicts.Counts(examples = told.examples, properties = told.properties, identities = told.identities)
+  round.ran = Verdicts.Counts(
+    examples = told.examples,
+    properties = told.properties,
+    identities = told.identities,
+    hidden = told.hidden,
+    twice = told.twice,
+    twice_cut = told.twice_cut,
+  )
   round.untried = told.untried
   round.unended = told.unended
   // They lie in memory of the program.
@@ -330,8 +339,12 @@ positional fn keep_all(m: &Shell.Shell, v: &Verdicts.Book, h: &Making.Making, to
     for k in 0..p.units.count {
       if v.units.get(k) != at { continue }
       let own = told.units[k] else Examining.Tally()
-      // What is kept says nothing of a block without its run as machine code, so the next check would not either.
-      if not Sourcing.is_sound(&p, k) or own.asks or own.untried { is_right = false }
+      // What is kept says nothing of a block without its run as machine code, so the next check would not either, and
+      // the same holds for one that takes secrets and did not run twice.
+      if not Sourcing.is_sound(&p, k) or own.asks or own.untried or own.twice != own.hidden { is_right = false }
+      made.hidden = sat(made.hidden + own.hidden)
+      made.twice = sat(made.twice + own.twice)
+      made.twice_cut = sat(made.twice_cut + own.twice_cut)
       made.examples = sat(made.examples + own.examples)
       made.properties = sat(made.properties + own.properties)
       made.identities = sat(made.identities + own.identities)
@@ -381,6 +394,7 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
 // processor runs the blocks as machine code too, [untried] says which of them it did not, or nothing, and [unended]
 // which of them nothing ran to their end, or nothing.
 positional fn praise(
+  m: &Shell.Shell,
   v: &Verdicts.Book,
   ran: Verdicts.Counts,
   coded: bool,
@@ -396,6 +410,9 @@ positional fn praise(
     told.examples = sat(told.examples + one.examples)
     told.properties = sat(told.properties + one.properties)
     told.identities = sat(told.identities + one.identities)
+    told.hidden = sat(told.hidden + one.hidden)
+    told.twice = sat(told.twice + one.twice)
+    told.twice_cut = sat(told.twice_cut + one.twice_cut)
   }
   Shell.say("All checks passed.")
   if told.examples == 0 and told.properties == 0 and told.identities == 0 {
@@ -430,6 +447,25 @@ positional fn praise(
     Shell.say(untried)
     Shell.say(if unended == "" then ", and the others ran as native code too."
         else ", and the rest of these ran as native code too.")
+  }
+  if told.twice != 0 {
+    Shell.say(" ")
+    Shell.say_number(told.twice)
+    Shell.say(" of ")
+    count_of(told.hidden, "block that takes secrets", "blocks that take secrets")
+    Shell.say(" ran twice more, one instruction at a time and with other secrets the second time: both runs took the same way and reached the same memory")
+    if told.twice_cut != 0 {
+      Shell.say(", in ")
+      count_of(told.twice_cut, "block", "blocks")
+      Shell.say(" as far as the first instructions of a run say")
+    }
+    Shell.say(".")
+  }
+  let unpaired = Examining.unpaired_words(&m.room, told.hidden, told.twice)
+  if unpaired != "" {
+    Shell.say(" ")
+    Shell.say(unpaired)
+    Shell.say(".")
   }
   if tries.scribbles {
     Shell.say(" The memory below the stack was overwritten behind each instruction")

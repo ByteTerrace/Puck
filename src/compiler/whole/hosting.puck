@@ -41,6 +41,8 @@ export struct Ended {
   address: u64
   steps: u64
   is_cut: bool
+  /// Room for `steps` instructions of `Faults.record_bytes` each, or null. The host writes down there those that run
+  /// one at a time, and says in `recorded` how many.
   records: ptr
   recorded: u64
 }
