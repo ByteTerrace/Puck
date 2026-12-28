@@ -171,7 +171,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     return 0
   }
   s.given[0] = Arm64Reader.Stretch(
-    at = u64(image.from) + image.code,
+    at = wrap(u64(image.from) + image.code),
     bytes = sat(image.bytes - image.code),
     writes = true,
   )
@@ -181,7 +181,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     text = u64(image.from),
     rows = image.rows,
     count = image.code / 4,
-    top = u64(s.stack) + s.laid,
+    top = wrap(u64(s.stack) + s.laid),
     low = u64(s.stack),
     given = address(s.given),
     given_count = Arm64Reader.most_stretches,
