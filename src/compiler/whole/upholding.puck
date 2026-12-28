@@ -27,6 +27,7 @@ import Merged
 import Modules
 import Pages
 import Pir
+import Purposes
 import Replacing
 import ReportPlaces
 import Reserves
@@ -405,6 +406,11 @@ fn work_on(given: ptr) -> u32 {
   let is_open = own.work.open(by = &by, first = first_bytes)
       and own.stays.open(by = &by, first = first_bytes)
       and own.proof.open(by = &by, long = long_list)
+  if is_open {
+    own.work.count_as(u32(Purposes.Purpose.lines))
+    own.stays.count_as(u32(Purposes.Purpose.lines))
+    own.proof.count_as(u32(Purposes.Purpose.lines))
+  }
   var is_whole = is_open
   while is_whole bound most_claims {
     let one = &claims[atomic_add(u32, address(s.next), 1)] else { break }

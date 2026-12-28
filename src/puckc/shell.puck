@@ -74,6 +74,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.shared = ""
   m.only_reads_cache = false
   if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
+  m.arena.count_as(u32(Purposes.Purpose.command))
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)

@@ -38,6 +38,7 @@ import Modules
 import Pages
 import Paths
 import Pir
+import Purposes
 import Ruling
 import Said
 import Shell
@@ -299,6 +300,7 @@ export positional fn check_tried(
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
     return false
   }
+  working.count_as(u32(Purposes.Purpose.running))
   let room = stack(Supplies.Supply)
   room.open(&working.source)
   told.rules = Ruling.prove(&room, &h.program, crew, &by)
@@ -522,9 +524,10 @@ fn try_some(given: ptr) -> u32 {
     atomic_exchange(u32, address(t.is_short), 1)
     return 0
   }
+  tester.kept.count_as(u32(Purposes.Purpose.running))
   let room = stack(Supplies.Supply)
   room.open(&tester.kept.source)
-  let m = &view_from_pointer(&[Pir.Module], t.module, 1)[0]
+  let m =&view_from_pointer(&[Pir.Module], t.module, 1)[0]
   let rows = view_from_pointer([u32], t.rows, min(t.symbols, most_blocks))
   let cells = view_from_pointer([u32], t.cells, min(t.symbols, most_blocks))
   let outcomes = view_from_pointer(&[Outcome], t.outcomes, min(t.count, most_blocks))
@@ -788,6 +791,7 @@ fn run_some(given: ptr) -> u32 {
     atomic_exchange(u32, address(all.is_short), 1)
     return 0
   }
+  one.kept.count_as(u32(Purposes.Purpose.running))
   let room = stack(Supplies.Supply)
   room.open(&one.kept.source)
   let offsets = view_from_pointer([u32], all.offsets, min(all.count, most_blocks))
