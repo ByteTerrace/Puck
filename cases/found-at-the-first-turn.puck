@@ -1,0 +1,68 @@
+/// Loops that look for the first turn in which something holds: whole blocks of turns are asked at once, and the place
+/// that is found is the one that turn after turn finds, wherever it lies and whatever stands behind it.
+// puckc check --passes
+module FoundAtTheFirstTurn
+import Lists
+
+fn where_is(text: [u8], b: u8) -> u64? {
+  return first_position(for c in text where c == b)
+}
+
+// Two rows asked in one turn, the second only where the first holds.
+fn both(x: [u8], y: [u8], a: u8, b: u8) -> u64? {
+  return first(for i in 0..min(length(x), length(y)) where x[i] == a and y[i] == b)
+}
+
+// The first that is another one: every lane of a block is the same but the one that ends it.
+fn other(text: [u8], b: u8) -> u64? {
+  return first_position(for c in text where c != b)
+}
+
+fn wide(text: [u32], b: u32) -> u64? {
+  return first_position(for c in text where c == b)
+}
+
+example { where_is(text = "hello", b = 'l') == 2 and where_is(text = "hello", b = 'z') == none }
+
+// The place lies anywhere in rows of every length up to some blocks, and more of them stand behind it.
+property(size: u64 in 0..=200, at: u64 in 0..=199, behind: u64 in 0..=199) {
+  let row = stack(Lists.List(memory = stack([u8; 200]), count = 0))
+  for k in 0..size { let _ = row.push(u8(k % 7)) }
+  let nowhere_yet = where_is(text = row.used(), b = 9) == none
+  if at < size { if let cell = &row.used()[at] { cell = 9 } }
+  if behind > at and behind < size { if let cell = &row.used()[behind] { cell = 9 } }
+  let found: u64? = if at < size then at else none
+  nowhere_yet and where_is(text = row.used(), b = 9) == found
+}
+
+// A mark in one row alone, in front of the place, is not it.
+property(size: u64 in 0..=200, at: u64 in 0..=199, alone: u64 in 0..=199, short: u64 in 0..=200) {
+  let row = stack(Lists.List(memory = stack([u8; 200]), count = 0))
+  let twin = stack(Lists.List(memory = stack([u8; 200]), count = 0))
+  for k in 0..size { let _ = row.push(u8(k % 7)) }
+  for k in 0..min(size, short) { let _ = twin.push(u8(k % 5)) }
+  if alone < at and alone < size { if let cell = &row.used()[alone] { cell = 9 } }
+  let one_alone = both(x = row.used(), y = twin.used(), a = 9, b = 8) == none
+  if at < size { if let cell = &row.used()[at] { cell = 9 } }
+  if at < twin.count { if let cell = &twin.used()[at] { cell = 8 } }
+  let found: u64? = if at < twin.count then at else none
+  one_alone and both(x = row.used(), y = twin.used(), a = 9, b = 8) == found
+}
+
+property(size: u64 in 0..=200, at: u64 in 0..=199) {
+  let row = stack(Lists.List(memory = stack([u8; 200]), count = 0))
+  for _ in 0..size { let _ = row.push(4) }
+  let all_alike = other(text = row.used(), b = 4) == none
+  if at < size { if let cell = &row.used()[at] { cell = 5 } }
+  let found: u64? = if at < size then at else none
+  all_alike and other(text = row.used(), b = 4) == found
+}
+
+property(size: u64 in 0..=70, at: u64 in 0..=69, seed: u32) {
+  let row = stack(Lists.List(memory = stack([u32; 70]), count = 0))
+  for k in 0..size { let _ = row.push(wrap(u32(k) * 2 + 1)) }
+  let mark = seed & ~u32(1)
+  if at < size { if let cell = &row.used()[at] { cell = mark } }
+  let found: u64? = if at < size then at else none
+  wide(text = row.used(), b = mark) == found
+}
