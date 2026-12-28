@@ -21,7 +21,6 @@ import Arenas
 import Edited
 import Interpreter
 import Kinds
-import Lists
 import Pages
 import Pir
 import PirText
