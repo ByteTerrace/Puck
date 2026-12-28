@@ -1,8 +1,9 @@
 /// `puckc ask <function> --code`: the machine code of a function under the lines that it was made of, as a program has
 /// it that calls it: behind the passes, with what was put into it.
 ///
-/// Of a function that takes values of any type there is code for each version that a `property`, an `example` or a
-/// `workload` of its module calls. `Integers.align_up'f83` names one of them.
+/// A function that leaves a type or a number open has no code of its own. There is a copy of it for each with which
+/// somebody in the program calls it: a block of any sort, or the `tick`, the `begin` or an export of a world's module.
+/// Each is shown with what it was made for. `Integers.align_up'f83` names one of them.
 raw module CodeShowing
 import Assembling
 import Binaries
@@ -12,13 +13,16 @@ import CommandLine
 import Commands
 import Examining
 import Excerpts
+import Kinds
 import Lists
 import Making
+import Modules
 import Pir
 import Shell
 import Systems
 import Targets
 import Texts
+import Types
 import Usage
 
 // Where a program for the upper target begins, which asks for the processor. Nothing of it is shown.
@@ -75,6 +79,7 @@ export positional fn show(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     examples = true,
     crew = Commands.deep_crew(&m),
     workloads = true,
+    callers = true,
     also = plain,
     tells = true,
   ))
@@ -102,7 +107,7 @@ positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, ask
     if (is_one or is_version) and not is_block { m.room.push(&names, m.room.copy(name)) }
   }
   if names.count == 0 {
-    let why = "`. Nothing in its module calls a version of it, or it has none"
+    let why = "`. No block or world in these files calls it, so they have no copy of it. Name the file of a caller too"
     return Checkouts.refuse(first = "there is no code of `", second = asked, third = why)
   }
   let image = stack(Binaries.Image)
@@ -124,6 +129,7 @@ positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, ask
       if placed.name != name { continue }
       if not any(for c in name where c == '.' { true }) { p.write(plain[0..sat(length(plain) - length(own))] else "") }
       p.write(name)
+      p.write(made_for(&m, &h, name))
       p.write(if upper then " for the upper target (Zen 4): " else " for the baseline target (Zen 2): ")
       p.write_number(placed.bytes)
       p.write(" bytes\n")
@@ -134,4 +140,36 @@ positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, ask
   Shell.say(p.text.used())
   p.arena.close()
   return CommandLine.success
+}
+
+// What the copy [name] was made for, such as ` (N = 128)`, or nothing for a function that leaves nothing open.
+positional fn made_for(m: &Shell.Shell, h: &Making.Making, name: [u8]) -> [u8] {
+  let types = &h.versions.o.types[0] else { return "" }
+  for one in h.versions.all.used() {
+    if one.given == 0 or Pir.text(of = &h.versions.o.m, symbol = one.symbol) != name { continue }
+    let home = &(h.program.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { continue }
+    let f = home.functions.get(one.function) else { continue }
+    let left_open = types.types(f.opens)
+    let given = types.types(one.given)
+    let said = stack(Lists.List(u8))
+    for k in 0..min(length(left_open), length(given)) {
+      let left = types.row(left_open[k]).is
+      let put = types.row(given[k]).is
+      m.room.push_all(&said, if k == 0 then " (" else ", ")
+      m.room.push_all(&said, types.run(left.name))
+      m.room.push_all(&said, " = ")
+      // A number that a type takes is its `count`.
+      if put.form == .measure {
+        m.room.push_all(&said, m.room.decimal(put.count))
+      } else if put.form == .plain {
+        m.room.push_all(&said, put.kind.name())
+        if put.lanes > 1 { m.room.push_all(&said, m.room.joined(["x", m.room.decimal(put.lanes)])) }
+      } else {
+        m.room.push_all(&said, if put.name != 0 then types.run(put.name) else "a type without a name")
+      }
+    }
+    if said.count != 0 { m.room.push(&said, ')') }
+    return said.used()
+  }
+  return ""
 }
