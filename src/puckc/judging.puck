@@ -18,7 +18,7 @@ import Excerpts
 import Json
 import JsonRooms
 import Lists
-import Names
+import Interners
 import Samples
 import Shell
 import Supplies
@@ -26,7 +26,7 @@ import Texts
 import Usage
 import Views
 
-const nowhere: u32 = Names.nowhere
+const nowhere: u32 = Interners.nowhere
 // In the place of a number that a run does not have.
 const nothing: i64 = least(i64)
 // How many of 1000 answers may be chance, if nobody says it.
@@ -68,7 +68,7 @@ struct Question {
 }
 
 struct Work {
-  names: Names.Names
+  names: Interners.Interner
   readings: Lists.List(Reading)
   is_rows: bool
   unit: [u8]           // What the numbers count, or nothing for cycles.
@@ -191,7 +191,7 @@ positional fn net_of(loop: Loop) -> fixed64? {
 // line of a row there is one more.
 positional fn note(w: &Work, room: &Supplies.Supply, name: [u8], waits: bool, side: u32, from: u32, number: fixed64?) {
   let own = number else { return }
-  let question = w.names.number(room.joined([name, if waits then ", waiting" else ""]), &room.from)
+  let question = w.names.intern(room.joined([name, if waits then ", waiting" else ""]), &room.from)
   if question == nowhere {
     room.mark_short()
     return

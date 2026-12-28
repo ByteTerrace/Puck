@@ -43,7 +43,7 @@ import Files
 import Graphs
 import Lists
 import Making
-import Names
+import Interners
 import Os
 import OwnCode
 import Pages
@@ -93,7 +93,7 @@ export struct Book {
   reached: &[bool]               /// and whether any of these leads to it.
   left: u32                      /// How many are asked.
   front: [u8]                    // What all stamps have in common.
-  names: Names.Names             // The names of the pages, and for each the sources that have one of that name or
+  names: Interners.Interner             // The names of the pages, and for each the sources that have one of that name or
   homes: Lists.List(Home)        // implement it, in their order.
   ways: Lists.List(u32)          // The sources that others lead to at once,
   by_code: &[Spans.Span]         // and which of these each does by its code,
@@ -126,7 +126,7 @@ export struct Learned { is_known: bool = false all: [Lie] = [] unjudged: u32 = 0
 /// Such a sentence, and the number of the name of the module of the type.
 export struct Lie { home: u32 = 0 said: [u8] = "" }
 
-const nowhere: u32 = Names.nowhere
+const nowhere: u32 = Interners.nowhere
 
 /// What becomes of the source [at].
 export positional fn how_of(v: &Book, at: u32) -> How { return v.how[at] else .named }
@@ -472,9 +472,9 @@ export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source
 positional fn connect(m: &Shell.Shell, v: &Book) {
   for k in 0..count_of(&v) {
     for page in (v.facts[k] else SourceFacts.Facts()).pages {
-      m.room.push(&v.homes, Home(name = v.names.number(page.name, &m.room.from), source = k, is_own = true))
+      m.room.push(&v.homes, Home(name = v.names.intern(page.name, &m.room.from), source = k, is_own = true))
       if page.implements == "" { continue }
-      m.room.push(&v.homes, Home(name = v.names.number(page.implements, &m.room.from), source = k))
+      m.room.push(&v.homes, Home(name = v.names.intern(page.implements, &m.room.from), source = k))
     }
     if is_plan(&v, k) { m.room.push(&v.plans, k) }
   }

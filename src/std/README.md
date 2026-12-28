@@ -158,7 +158,8 @@ Which of two neighbours to take:
   `worlds/wilds` for different ones.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
-  already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
+  already lies in numbered places, such as texts, and an [interner](collections/interners.puck) numbers the texts
+  themselves.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A `Queues.Queue(Order, 8)` holds up to eight orders. Its `pop` moves the others up and restores the last slot
   so the bytes and hash of a queue started with its defaults depend only on what still waits. A ring has any size,

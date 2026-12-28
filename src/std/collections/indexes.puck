@@ -1,5 +1,5 @@
 /// A hash index finds a number by a key. You keep the keys and choose the numbers, for example list positions or byte
-/// offsets. Use [Maps] for keys with values, [Sets] for membership and [Names] to number distinct strings.
+/// offsets. Use [Maps] for keys with values, [Sets] for membership and [Interners] to number distinct strings.
 ///
 ///     const space = Indexes.slots_for(count = 12)   // at module scope
 ///
@@ -13,8 +13,8 @@
 ///     if n == next { let _ = names.push(name) }
 ///
 /// Here the index holds exactly twelve keys, so a new name always fits in the list. For other sizes [slots_for] may
-/// round up. If the list can fill first, reserve space before insertion or undo it on failure as [Names.number] does.
-/// Keep the keys unchanged and their numbers distinct. Leave the index and keys alone inside callbacks.
+/// round up. If the list can fill first, reserve space before insertion or undo it on failure as [Interners.intern]
+/// does. Keep the keys unchanged and their numbers distinct. Leave the index and keys alone inside callbacks.
 ///
 /// For text the index hashes the bytes. For other keys supply a hash, for example `hash = (seed) { hash(key, seed) }`.
 /// Equal keys need equal hashes. Only the high half matters. Both the built-in `hash` and [MulCrc.hash] mix every key

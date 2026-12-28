@@ -33,7 +33,7 @@ import Graphs
 import KeptFiles
 import Lists
 import NameTable
-import Names
+import Interners
 import OwnCode
 import Pages
 import Paths
@@ -77,7 +77,7 @@ export struct Home { name: u32 = 0 source: u32 = 0 nth: u32 = 0 is_own: bool = f
 
 /// What a program knows of its files.
 export struct Group {
-  names: Names.Names         // The names of its pages,
+  names: Interners.Interner         // The names of its pages,
   homes: Lists.List(Home)    // and by them who has each.
   ways: Lists.List(u32)      // The sources that others lead to,
   leads: &[Spans.Span]       // and by source which of these it does.
@@ -217,13 +217,13 @@ positional fn list_files(b: &Book, m: &Shell.Shell, paths: [Shell.Path], to: &Li
 }
 
 // Who has the modules of a program that is put together: by name the first file of a list of them.
-struct Shelf { names: Names.Names files: Lists.List(u32) }
+struct Shelf { names: Interners.Interner files: Lists.List(u32) }
 
 positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
   for at in files {
     for page in (b.facts.facts[at] else SourceFacts.Facts()).pages {
       if page.is_plan or to.names.find(page.name) != none { continue }
-      let _ = to.names.number(page.name, &m.room.from)
+      let _ = to.names.intern(page.name, &m.room.from)
       m.room.push(&to.files, at)
     }
   }
@@ -235,7 +235,7 @@ positional fn on_shelf(s: &Shelf, name: [u8]) -> u32? { return s.files.get(s.nam
 struct Gathering {
   own: Shelf
   is_rooted: bool
-  done: Names.Names
+  done: Interners.Interner
   is_in: &[bool]
   files: Lists.List(u32)
 }
@@ -250,7 +250,7 @@ positional fn bring(m: &Shell.Shell, g: &Gathering, at: u32) {
 // Has the program have who has the module or the interface [name].
 positional fn ask_for(b: &Book, m: &Shell.Shell, g: &Gathering, library: &Shelf, name: [u8]) {
   if g.done.find(name) != none { return }
-  let _ = g.done.number(name, &m.room.from)
+  let _ = g.done.intern(name, &m.room.from)
   let there = on_shelf(&g.own, name) else {
     if let std = on_shelf(&library, name) { bring(&m, &g, std) }
     return
@@ -409,10 +409,10 @@ positional fn connect(e: &Edition) {
       let at = files[nth]
       for page in (e.facts[at] else SourceFacts.Facts()).pages {
         let place = sat(u32(nth))
-        let name = g.names.number(page.name, &t.room.from)
+        let name = g.names.intern(page.name, &t.room.from)
         t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = true))
         if page.implements == "" { continue }
-        t.room.push(&g.homes, Home(name = g.names.number(page.implements, &t.room.from), source = at, nth = place))
+        t.room.push(&g.homes, Home(name = g.names.intern(page.implements, &t.room.from), source = at, nth = place))
       }
     }
     t.room.sort(items = &g.homes.used(), less = (a, b) { a.name < b.name or (a.name == b.name and a.nth < b.nth) })
@@ -600,7 +600,7 @@ positional fn take_in(e: &Edition, at: u32, bytes: [u8], to: &Known) {
 
 // Puts the names in quotes in [text], which was written for the types of a module, behind [to], each once.
 positional fn put_quoted(e: &Edition, text: [u8], to: &Lists.List(u8)) {
-  let had = stack(Names.Names)
+  let had = stack(Interners.Interner)
   var at: u64 = 0
   while at < length(text) bound Views.most {
     let c = text[at]
@@ -611,7 +611,7 @@ positional fn put_quoted(e: &Edition, text: [u8], to: &Lists.List(u8)) {
     let word = rest[0..end] else ""
     at = (at + end)
     if word == "" or had.find(word) != none { continue }
-    let _ = had.number(word, &e.table.room.from)
+    let _ = had.intern(word, &e.table.room.from)
     e.table.room.push_all(&to, word)
     e.table.room.push(&to, ' ')
   }

@@ -1,15 +1,15 @@
 /// Assigns consecutive numbers starting at zero to distinct byte strings. This is called interning. Use the numbers to
 /// index a parallel list or compare names from the same table.
 ///
-///     let names = stack(Names.Names)
-///     let key = names.number("width", &arena.source)
-///     if key == Names.nowhere { return none }
+///     let names = stack(Interners.Interner)
+///     let key = names.intern("width", &arena.source)
+///     if key == Interners.nowhere { return none }
 ///
 /// The table keeps views without copying bytes. Keep stored text readable and unchanged for the lifetime of the table.
 /// The first insertion determines which view [text] returns. Looking up the same bytes in another buffer leaves the
 /// original view in the table. Keep the list and index storage alive too. An arena lets you release both together when
 /// the table is no longer needed.
-module Names
+module Interners
 import Arenas
 import Growable
 import Indexes
@@ -18,10 +18,10 @@ import Memory
 import MulCrc
 
 /// A table of interned names in numbering order. To reserve zero for a missing name, intern the empty string first.
-export struct Names {
+export struct Interner {
   /// Borrowed byte strings indexed by name number. Leave their contents and order unchanged.
   texts: Lists.List([u8])
-  /// Maps text hashes to candidate numbers in [texts]. Maintain both fields through [number].
+  /// Maps text hashes to candidate numbers in [texts]. Maintain both fields through [intern].
   index: Indexes.Index
 }
 
@@ -30,7 +30,7 @@ export const nowhere: u32 = greatest(u32)
 
 /// Returns the number for [text], assigning one if needed, or [nowhere] if [from] cannot grow the table. Keep newly
 /// stored bytes readable and unchanged. Failure preserves all name assignments even if the index grew.
-export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 {
+export positional fn intern(n: &Interner, text: [u8], from: &Memory.Source) -> u32 {
   let next: u32 in 0..=Indexes.most = n.texts.count else { return nowhere }
   let found = Growable.find_or_insert_text(
     into = &n.index,
@@ -52,11 +52,11 @@ export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  let names = stack(Names)
-  let first = names.number("width", &arena.source)
-  let other = names.number("height", &arena.source)
+  let names = stack(Interner)
+  let first = names.intern("width", &arena.source)
+  let other = names.intern("height", &arena.source)
   first == 0 and other == 1
-  names.number("width", &arena.source) == first
+  names.intern("width", &arena.source) == first
   names.text(first) == "width" and names.text(other) == "height"
   names.find("height") == other and names.find("depth") == none and names.texts.count == 2
 }
@@ -65,8 +65,8 @@ example {
   // Enough memory for the initial 16 index slots but no text views.
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 136]))
-  let names = stack(Names)
-  names.number("first", &arena.source) == nowhere
+  let names = stack(Interner)
+  names.intern("first", &arena.source) == nowhere
   length(names.index.slots) == 16 and names.index.count == 0
 }
 
@@ -76,16 +76,16 @@ example {
   first >> 32 == MulCrc.hash(data = "obta", seed = 0) >> 32
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
-  let names = stack(Names)
-  names.number("hdmi", &arena.source) == 0 and names.number("obta", &arena.source) == 1
+  let names = stack(Interner)
+  names.intern("hdmi", &arena.source) == 0 and names.intern("obta", &arena.source) == 1
   names.index.seed == 0
 }
 
 /// Returns the number for [text], or `none` without inserting it.
-export positional fn find(n: &Names, text: [u8]) -> u32? {
+export positional fn find(n: &Interner, text: [u8]) -> u32? {
   return n.index.find_text(text = text, same = (k) { (n.texts.get(k) else "") == text })
 }
 
 /// Returns the stored byte view for [number], or an empty string for an unknown number. An interned empty string gives
 /// the same result.
-export positional fn text(n: &Names, number: u32) -> [u8] { return n.texts.get(number) else "" }
+export positional fn text(n: &Interner, number: u32) -> [u8] { return n.texts.get(number) else "" }
