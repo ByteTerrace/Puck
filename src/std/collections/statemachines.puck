@@ -372,7 +372,7 @@ property(bytes: [u8], starts: u32x4) {
   ends.w == run(words = counts, running = starts.w, bytes = d)
 }
 
-// Each of [b], [c] and [d] in turn is a byte shorter than the rest.
+// Each of `b`, `c` and `d` in turn is a byte shorter than the rest.
 example {
   let short = ones[1..]
   let start: u32x4 = (0, 0, 0, 0)
