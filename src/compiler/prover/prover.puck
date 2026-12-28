@@ -689,6 +689,7 @@ positional fn tries(
         one.least = Edges.most
         one.is_met = false
         one.is_open = one.is_open or one.has_moved or trial >= Recurrences.patient
+        one.may_stop = trial < Recurrences.patient
         one.has_moved = false
       }
     }
