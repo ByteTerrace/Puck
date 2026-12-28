@@ -1,5 +1,6 @@
 /// The right side of an `identity` stands for its left one, in this module and in others, and changes no result: each
 /// property here is tried in the interpreter, which takes the code as it is written, and as machine code.
+// puckc check --passes
 module UsesIdentities
 import Bits
 import Flocks
