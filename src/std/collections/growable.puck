@@ -43,6 +43,7 @@ import Indexes
 import Lists
 import Maps
 import Memory
+import MulCrc
 import Rings
 import Sets
 import SplitMix64
@@ -457,7 +458,7 @@ property(seed: u64, steps: u32 in 0..=200, bytes: u32 in 0..=4096) {
 /// requesting the first slots, even if allocation then fails.
 export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
   let before = of.slots
-  if least <= Indexes.capacity(slots = before) { return true }
+  if least <= of.capacity() { return true }
   if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
   let slots = max(Indexes.slots_for(count = least), first_slots) else { return false }
   // The old slots stay as they are where the source keeps them. Long ones that grow where they lie leave no block behind.
@@ -500,7 +501,8 @@ export fn find_or_insert(
   // A power-of-two table at the load limit needs twice the slots for just one more number.
   let least = min(into.count + 1, Indexes.most)
   if not reserve_numbers(of = &into, least = least, from = &from) { return none }
-  return into.find_or_insert(hash = hash, number = number, same = (_) { false })
+  if not into.insert_new(hash = hash, number = number) { return none }
+  return number
 }
 
 /// Returns the number for [text] or inserts [number], returning `none` if [from] cannot grow the index. As in
@@ -515,7 +517,8 @@ export fn find_or_insert_text(
   if let found = into.find_or_insert_text(text = text, number = number, same = same) { return found }
   let least = min(into.count + 1, Indexes.most)
   if not reserve_numbers(of = &into, least = least, from = &from) { return none }
-  return into.find_or_insert_text(text = text, number = number, same = (_) { false })
+  if not into.insert_new(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, number = number) { return none }
+  return number
 }
 
 example {
@@ -808,7 +811,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
     } else if kind == 13 {
       let least = u32(draw >> 40) % 400
       fits = reserve_numbers(of = &index, least = least, from = &arena.source)
-      fits == (Indexes.capacity(slots = index.slots) >= least)
+      fits == (index.capacity() >= least)
     } else {
       fits = find_or_insert(
         into = &index,

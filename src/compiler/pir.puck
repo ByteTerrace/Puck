@@ -29,7 +29,6 @@ import Indexes
 import Kinds
 import Lists
 import Memory
-import MulCrc
 import Spans
 
 /// In place of the number of a value, a step or a region: there is none.
@@ -724,7 +723,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
   }
   // A number without a row would be found for this name again, and given to the next one too.
   of.text.truncate(span.at)
-  let _ = of.symbol_index.remove(hash = (seed) { MulCrc.hash(data = name, seed = seed) }, same = (n) { n == next })
+  let _ = of.symbol_index.remove_text(text = name, same = (n) { n == next })
   return none
 }
 

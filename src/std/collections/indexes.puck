@@ -66,13 +66,18 @@ export fn slots_for(count: u64 in 0..=most_keys) -> u64 {
   return Bits.ceil_power_of_two(x = (count * group + occupied - 1) / occupied)
 }
 
-/// Returns how many keys [slots] can hold. A power of two holds three quarters of its length rounded down. A zero
-/// result means no storage, a single slot or a length that is not a power of two. Use [slots_for] to choose a length or
-/// [move_into] on an empty index to check and zero a supplied buffer.
-export fn capacity(slots: [u64]) -> u32 {
+/// Returns how many keys [of] can hold in its present slots. A power of two holds three quarters of its length rounded
+/// down. A zero result means no storage, a single slot or a length that is not a power of two. Use [slots_for] to
+/// choose a length or [move_into] on an empty index to check and zero a supplied buffer.
+export fn capacity(of: &Index) -> u32 { return slot_capacity(slots = of.slots) }
+
+fn slot_capacity(slots: [u64]) -> u32 {
   let n = length(slots)
   return if popcount(n) == 1 then limit_for(n = n) else 0
 }
+
+/// Returns whether the index holds no key.
+export fn is_empty(of: &Index) -> bool { return of.count == 0 }
 
 // For 2^k slots the low bits of the leading zero count are half_bits - 1 - k. Shifting that many places leaves
 // exactly the top k bits of the hash, even when k is zero. A stored word gives the same slot as the original hash.
@@ -128,8 +133,7 @@ workload large(seed: u64, pick: u32x2, hit: bool) {
 
 /// Returns the existing number or inserts and returns [number] for a new key. A full index still finds existing keys. A
 /// new key returns `none` without changes if [capacity] is zero or reached. Use [Index.slots] to distinguish an empty
-/// view from allocated storage. Supply [hash] and [same] as for [find]. A comparison that always returns `false`
-/// inserts even a duplicate, so use it only for a key known to be absent.
+/// view from allocated storage. Supply [hash] and [same] as for [find]. For a key known to be absent use [insert_new].
 export fn find_or_insert(
   into: &Index,
   hash: fn(seed: u64) -> u64,
@@ -144,8 +148,8 @@ export fn find_or_insert(
   let slot = search(slots = slots, hash = own, same = same) else { return none }
   if slot.word != 0 { return number_of(word = slot.word) }
   let count = into.count
-  if count >= capacity(slots = slots) { return none }
-  slots[slot.at] = word_of(hash = own, number = number) else { return none }
+  if count >= limit_for(n = length(slots)) { return none }
+  slots[slot.at & mask] = word_of(hash = own, number = number)
   into.count = count + 1
   return number
 }
@@ -160,6 +164,30 @@ workload large(seed: u64, pick: u32x2, hit: bool) {
   let index = stack(Index(slots = stack([u64; large]), seed = seed))
   let key: u32 in 0..=most = draw_numbers(of = &index, pick = pick, hit = hit) else { return }
   find_or_insert(into = &index, hash = (s) { hash(key, s) }, number = key, same = (n) { n == key })
+}
+
+/// Inserts [number] for a key that the index does not hold, comparing no key. Returns `false` without changes if
+/// [capacity] is zero or reached. [hash] is as for [find]. A key that the index does hold gets a second number.
+export fn insert_new(into: &Index, hash: fn(seed: u64) -> u64, number: u32 in 0..=most) -> bool {
+  let slots = into.slots
+  let count = into.count
+  // Slots that cannot hold a key have no capacity, so nothing is hashed for them.
+  if count >= slot_capacity(slots = slots) { return false }
+  if not place_word(slots = slots, word = word_of(hash = hash(seed = into.seed), number = number)) { return false }
+  into.count = count + 1
+  return true
+}
+
+workload small(seed: u64, pick: u32x2) {
+  let index = stack(Index(slots = stack([u64; small]), seed = seed))
+  let key: u32 in 0..=most = draw_numbers(of = &index, pick = pick, hit = false) else { return }
+  insert_new(into = &index, hash = (s) { hash(key, s) }, number = key)
+}
+
+workload large(seed: u64, pick: u32x2) {
+  let index = stack(Index(slots = stack([u64; large]), seed = seed))
+  let key: u32 in 0..=most = draw_numbers(of = &index, pick = pick, hit = false) else { return }
+  insert_new(into = &index, hash = (s) { hash(key, s) }, number = key)
 }
 
 /// Returns the number for [text], or `none` if absent. As in [find], [same] must compare the actual bytes to
@@ -251,14 +279,28 @@ workload large(seed: u64, pick: u32x2, hit: bool) {
   remove(from = &index, hash = (s) { hash(key, s) }, same = (n) { n == key })
 }
 
+/// Removes [text] and returns its number, or `none` if absent, as [remove] does. [same] is as for [find_text].
+export fn remove_text(from: &Index, text: [u8], same: fn(number: u32) -> bool) -> u32? {
+  return from.remove(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, same = same)
+}
+
+workload names(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in size(u16)..=name_bytes) {
+  let index = stack(Index(slots = &stack([u64; large])[0..if big then large else small], seed = seed))
+  let keys = stack([[u8]; large])
+  let query = &stack([u8; longest])[0..width]
+  draw_text(of = &index, keys = keys, bytes = stack([u8; longest * large]), query = query, pick = pick, hit = hit)
+  remove_text(from = &index, text = query, same = (n) { (keys[n] else "") == query })
+}
+
 /// Changes a key's number from [from] to [to]. Returns `false` without changes if [hash] and [from] do not match a
 /// slot. Supply the hash of the key that moved and an unused destination number.
 export fn renumber(of: &Index, hash: fn(seed: u64) -> u64, from: u32, to: u32 in 0..=most) -> bool {
   if of.count == 0 { return false }
   let slots = of.slots
+  let mask: u64 = length(slots) - 1 else { return false }
   let slot = search(slots = slots, hash = hash(seed = of.seed), same = (n) { n == from }) else { return false }
   if slot.word == 0 { return false }
-  slots[slot.at] = word_of(hash = slot.word, number = to) else { return false }
+  slots[slot.at & mask] = word_of(hash = slot.word, number = to)
   return true
 }
 
@@ -443,7 +485,7 @@ const longest: u32 = 3 * block_bytes
 struct Draw { count: u32 in 1..large key: u32 in 0..large }
 
 fn draw(slots: [u64], pick: u32x2, hit: bool) -> Draw? {
-  let limit = capacity(slots = slots)
+  let limit = slot_capacity(slots = slots)
   let low = limit / 2
   let n: u32 in 1..large = low + pick.x % (limit - low + 1) else { return none }
   return Draw(count = n, key = if hit then pick.y % n else n)
@@ -452,7 +494,7 @@ fn draw(slots: [u64], pick: u32x2, hit: bool) -> Draw? {
 fn draw_numbers(of: &Index, pick: u32x2, hit: bool) -> u32? {
   let one = draw(slots = of.slots, pick = pick, hit = hit) else { return none }
   for i in 0..one.count {
-    if of.find_or_insert(hash = (seed) { hash(i, seed) }, number = i, same = (_) { false }) == none { return none }
+    if not of.insert_new(hash = (seed) { hash(i, seed) }, number = i) { return none }
   }
   return one.key
 }
@@ -467,7 +509,7 @@ fn draw_text(of: &Index, keys: &[[u8]], bytes: &[u8], query: &[u8], pick: u32x2,
     let end = &key[tail..] else { return false }
     store(u16, end, i) else { return false }
     keys[i] = key else { return false }
-    if of.find_or_insert_text(text = key, number = i, same = (_) { false }) == none { return false }
+    if not of.insert_new(hash = (seed) { MulCrc.hash(data = key, seed = seed) }, number = i) { return false }
   }
   store(u16, query[tail..], one.key)
   return true
@@ -480,7 +522,7 @@ example {
   let slots = stack([u64; 17])
   for n in 0..=length(slots) {
     let want = match n { 2 { 1 } 4 { 3 } 8 { 6 } 16 { 12 } else { 0 } }
-    capacity(slots = slots[0..n]) == want
+    slot_capacity(slots = slots[0..n]) == want
   }
   slots_for(count = 0) == 0 and slots_for(count = 1) == 2 and slots_for(count = 2) == 4
   slots_for(count = 12) == 16 and slots_for(count = 13) == 32
@@ -508,7 +550,7 @@ example {
   for n in stack([0u32, 1, 2, 3, 4, 8, 16]) {
     let slots = &memory[0..n] else { return false }
     let index = stack(Index(slots = slots))
-    let limit: u32 in 0..=tried = capacity(slots = index.slots) else { return false }
+    let limit: u32 in 0..=tried = index.capacity() else { return false }
     for hole in 0..=limit {
       index.clear()
       for i in 0..limit {
@@ -623,7 +665,7 @@ property(steps: [u32x2; 64], seed: u64, power: u32 in 0..=tzcnt(tried), kind: u3
         number = used,
         same = (n) { (row[n] else tried) == key },
       )
-      if found or used >= capacity(slots = index.slots) {
+      if found or used >= index.capacity() {
         (got else tried) == (if found then was else tried) and slots == before
       } else {
         got == used
@@ -706,6 +748,29 @@ example {
   for i in 0..3u32 { index.find(hash = (_) { 0 }, same = (k) { k == i }) == i }
 }
 
+// An insertion that compares nothing stops at the limit, and slots that cannot hold a key take none.
+example {
+  let memory = stack([u64; 8])
+  var calls = 0
+  for n in stack([0u32, 1, 3]) {
+    let index = stack(Index(slots = &memory[0..n] else { return false }))
+    not index.insert_new(hash = (_) {
+      wrap(calls += 1)
+      0
+    }, number = 0)
+    index.capacity() == 0
+  }
+  let index = stack(Index(slots = memory))
+  index.is_empty()
+  for i in 0..6u32 { index.insert_new(hash = (_) { 0 }, number = i) }
+  not index.insert_new(hash = (_) {
+    wrap(calls += 1)
+    0
+  }, number = 6)
+  calls == 0 and index.count == 6 and not index.is_empty()
+  for i in 0..6u32 { index.find(hash = (_) { 0 }, same = (k) { k == i }) == i }
+}
+
 // Slots that hold nothing, or cannot hold anything, answer before the key is hashed.
 example {
   let memory = stack([u64; 8])
@@ -738,6 +803,7 @@ example {
       0
     }, from = 0, to = 1)
     index.find_text(text = "key", same = (_) { true }) == none
+    index.remove_text(text = "key", same = (_) { true }) == none and index.is_empty()
     if round == 0 {
       index.find_or_insert_text(text = "key", number = 0, same = (_) { true }) == 0
       index.clear()
@@ -776,6 +842,10 @@ example {
     index.find_text(text = key, same = (n) { (texts[n] else "") == key }) == i
   }
   index.count == length(texts)
+  // Removing one of two keys with one fragment leaves the other.
+  index.remove_text(text = "hdmi", same = (n) { (texts[n] else "") == "hdmi" }) == 0
+  index.find_text(text = "obta", same = (n) { (texts[n] else "") == "obta" }) == 1
+  index.find_or_insert_text(text = "hdmi", number = 0, same = (n) { (texts[n] else "") == "hdmi" }) == 0
   index.move_into(stack([u64; 8]))
   for i in 0..length(texts) {
     let key = texts[i]

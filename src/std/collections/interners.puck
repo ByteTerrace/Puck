@@ -39,7 +39,7 @@ export positional fn intern(n: &Interner, text: [u8], from: &Memory.Source) -> u
   ) else { return none }
   if found == next and not Growable.push(to = &n.texts, item = text, from = &from) {
     // Roll back the index insertion or the next name would reuse a number still mapped to this one.
-    let _ = n.index.remove(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, same = (k) { k == next })
+    let _ = n.index.remove_text(text = text, same = (k) { k == next })
     return none
   }
   return found
