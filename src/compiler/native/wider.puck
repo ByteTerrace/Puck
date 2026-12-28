@@ -73,6 +73,8 @@ export positional fn run(
   c.room.open(&c.arena.source)
   Edited.read(&c, &body)
   let widest: u32 in 32..=64 = if Features.has(features, .avx512) then 64 else 32
+  // Ahead of all that reads a loop: a question that no turn changes keeps it from lanes.
+  if loops { let _ = Guards.split(&c) }
   // In front of the lanes, which may take the turns that ask nothing.
   if turns { let _ = Drains.run(&c) }
   // In code of a node too, where only what no other thread sees is kept.

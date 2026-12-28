@@ -1,5 +1,6 @@
 /// A loop within a loop asks whether it has a turn. Where that is the same each time and the turns around have nothing
 /// else to do, it is asked once in front of both. What a turn does all the same is still done.
+// puckc ask GuardsOfInnerLoops.scaled --code prints "vpaddd"
 module GuardsOfInnerLoops
 
 // A question that no turn changes is asked in front, and each of the two loops runs eight turns at once. With the
