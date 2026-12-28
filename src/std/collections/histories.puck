@@ -200,7 +200,7 @@ example {
   let h = stack(History(u32, 4))
   h.add(tick = 3, entry = 30)
   h.add(tick = 6, entry = 60)
-  asks(h)
+  asks(of = h)
 }
 
 /// Takes the newest entry back and returns `false` if there is none. Unless another one had to go for it, the history
@@ -222,13 +222,14 @@ export fn drop_from(of: &History(T, N), tick: u32) -> u32 in 0..=N extra where T
   let held = u32(of.count)
   var next: u32 in 0..N = of.next
   var dropped: u32 = 0
-  for _ in 0..held {
+  for i in 0..held {
     let at = if next == 0 then N - 1 else next - 1
     if of.ticks[at] < tick { break }
     of.ticks[at] = 0
     of.entries[at] = of.empty
     next = at
-    dropped += 1
+    // By the turn's number, so that it is seen to stay within what is held.
+    dropped = i + 1
   }
   of.next = next
   of.count = held - dropped
