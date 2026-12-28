@@ -67,7 +67,10 @@ const most_probes = 64
 const most_steps = 4096
 // Every so many phases the digest of the land is written down, to compare it on the way back.
 const stride = 64
-const most_stops = UndoLogs.most_steps / stride
+// The blocks of places that the past has for phases, and how many places that is.
+const past_blocks = 32
+const past_steps: u32 = UndoLogs.capacity(blocks = past_blocks)
+const most_stops = past_steps / stride
 
 /// What the picture shows of the map instead of its colours. From `value` on it is a kind of noise, by [Probes.names].
 export enum View: u32 {
@@ -177,7 +180,7 @@ export state {
   now_water: [[i32 in 0..=deepest; across]; across]
   phase: u32 in 0..Rivers.phases = 0   /// Which phase that was,
   is_back: bool = false                /// and whether it was taken back.
-  past: UndoLogs.UndoLog(512)
+  past: UndoLogs.UndoLog(across, 512, past_blocks)
   owed_back: u32 = 0     /// Phases that somebody asked to take back.
   is_held: bool = false  /// Whether somebody holds the time back.
   stops: [u64; most_stops]
@@ -572,19 +575,19 @@ positional fn advance(own: &State) {
   own.phase = own.steps & 3
   turn_land(&own, false)
   wrap(own.steps += 1)
-  own.past.end_step()
+  if not own.past.end_step() { note(&own, .past, wrap(i32(own.steps)), 0, 1) }
   if own.steps % stride == 0 { own.stops[(own.steps / stride) % most_stops] = land_digest(&own) }
 }
 // Takes the last phase back, with all that came before it, and says whether there was one to remember.
 positional fn retreat(own: &State) -> bool {
-  if not own.past.can_undo() { return false }
+  // Nothing below reads the log before the pops, so the undo can begin at once.
+  if not own.past.begin_undo() { return false }
   if own.steps % stride == 0 {
     let there = own.stops[(own.steps / stride) % most_stops]
     let back = land_digest(&own)
     own.proof = Proof(step = own.steps, there = there, back = back, compared = sat(own.proof.compared + 1))
     note(&own, .past, wrap(i32(own.steps)), wrap(i64(there)), wrap(i64(back)))
   }
-  own.past.begin_undo()
   wrap(own.steps -= 1)
   own.phase = own.steps & 3
   turn_land(&own, true)
@@ -1008,7 +1011,7 @@ example {
   tick(own = &own, helm = held)
   own.steps == 0 and own.ends == 1 and own.finds[1] == 1
   for _ in 0..3 { tick(own = &own) }
-  own.turn_back(who = 0, phases = UndoLogs.most_steps) == 3
+  own.turn_back(who = 0, phases = past_steps) == 3
   own.turn(who = 0, pace = 0) == 64
   own.hold_back(who = 0, on = true) == 3
   own.chests[0] = Chest(at = own.boat.at, holds = .copper)
@@ -1069,7 +1072,7 @@ export fn turn(own: &State, who: asker in 0..2, pace: u32 in 0..=64 * most_steps
 
 /// Takes so many phases back, twice as fast as they came, and says how many there are to take. The boat, the leaves and
 /// the trees stay in their own time. Whatever is done to the land then is the beginning of another one.
-export fn turn_back(own: &State, who: asker in 0..2, phases: u32 in 0..=UndoLogs.most_steps) -> u32 {
+export fn turn_back(own: &State, who: asker in 0..2, phases: u32 in 0..=past_steps) -> u32 {
   own.owed_back = min(phases, own.past.kept)
   return own.owed_back
 }
@@ -1410,7 +1413,7 @@ positional fn eye_seen(next: fixed64x2, between: float32x2) -> float32x2 {
 }
 // Where the light comes from. The sun goes round in so many phases that all shadows are the hands of a clock, and turn back
 // with the time.
-const day = UndoLogs.most_steps / 2
+const day = past_steps / 2
 positional fn sunward(steps: u32) -> float32x2 {
   return Angles.sincos(turns = float32(steps % day) / day)
 }

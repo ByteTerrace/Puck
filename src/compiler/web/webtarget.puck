@@ -76,6 +76,8 @@ export struct Made {
   /// stack that has more in use.
   outside: [Spans.Span]
   all_outside: [Depths.Outside]
+  /// The rows of the externals that the module takes from `m`, in the order of those imports: `m.0` is the first.
+  called: [u32]
 }
 
 /// How many ranges can stop a load or a store of code that counts.
@@ -106,6 +108,7 @@ export struct Plan {
   desk: WebDesk.Plan             /// What the code of each function is written with.
   constants: Lists.List(u8)
   imports: Lists.List(u8)
+  called: Lists.List(u32)        /// What [Made.called] gets.
   flags_at: u32                  /// Where the flags of the memory stand in [imports].
   elements: Lists.List(u32)      /// The functions whose address the code takes, by their numbers, in the table's order.
   tables_at: [u32]               /// Where each table lies in the constants, by its symbol and from 1,
@@ -302,6 +305,7 @@ export positional fn join(
   made.tables_at = p.tables_at
   made.cells_at = p.cells_at
   made.turns_at = p.turns_at
+  made.called = p.called.used()
   made.head.bytes = p.bytes
   for one in exports {
     let what = p.desk.names[one.symbol] else Selection.Entry()
@@ -394,6 +398,7 @@ positional fn put_imports(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
     let gives = types_of(&room, &m, one.gives)
     if one.convention == .puck {
       p.take_function(&room, "m", room.decimal(slot), takes, gives)
+      room.push(&p.called, k)
       slot = (slot + 1)
     } else {
       let library = Pir.text(of = &m, symbol = one.library)

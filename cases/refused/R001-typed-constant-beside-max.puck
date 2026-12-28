@@ -1,0 +1,8 @@
+// A `let` without a type is no place: `max` takes its operands in their type beside a constant of another one.
+module TypedConstantBesideMax
+const cap: u16 = 100
+fn raised(a: u16, b: u32 in 0..=1000) -> u64 {
+  // says R001 placeholder
+  let y = cap + max(b, a + a)
+  return y
+}
