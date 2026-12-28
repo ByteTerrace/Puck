@@ -1,0 +1,134 @@
+/// Quotients by divisors that are a choice among stored numbers and constants, which divide by the part that is chosen.
+/// Each must give what the division by the whole divisor gives, rounded once. What that is, is told by products and
+/// differences of 256 bits, without a division.
+module QuotientsByChoices
+// puckc check --passes
+
+const most: i64 = greatest(i64)
+
+// Whether [q] is the whole number that is nearest to n / d, of two the even one, or the end of the numbers past which
+// that lies.
+positional fn is_near(n: i256 in -(1 << 120)..=1 << 120, d: i256 in -(1 << 127)..=1 << 127, q: fixed64) -> bool {
+  if d == 0 { return false }
+  let size = abs(d)
+  let twice = 2 * ((if d < 0 then -n else n) - size * raw(q))
+  if twice > size or (twice == size and raw(q) & 1 != 0) { return raw(q) == most }
+  if twice < -size or (twice == -size and raw(q) & 1 != 0) { return raw(q) == -most }
+  return true
+}
+
+positional fn wide(a: fixed64) -> i256 in -most..=most { return raw(a) }
+
+// Whether [q] is x / (part / many), where [part] and [many] say the divisor exactly in steps of the type.
+positional fn is_quotient(x: fixed64, part: i256 in -(1 << 90)..=1 << 90, many: i64 in 1..=1000000, q: fixed64) -> bool {
+  return is_near(wide(x) * 65536 * many, part, q)
+}
+
+positional fn at_least_a_ten_thousandth(x: fixed64, a: fixed64) -> bool {
+  let scaled = wide(a) * 10000
+  return is_quotient(x, max(scaled, 65536), 10000, x / max(a, 0.0001))
+      and is_quotient(x, max(scaled, 65536), 10000, x / max(0.0001, a))
+}
+
+positional fn at_most_three(x: fixed64, a: fixed64) -> bool {
+  let q = x / min(a, 3) else 5
+  if a == 0 { return q == 5 }
+  return is_quotient(x, min(wide(a), 3 * 65536), 1, q)
+}
+
+// A part below 0 that is no step.
+positional fn at_most_below(x: fixed64, a: fixed64) -> bool {
+  let q = x / min(a, -0.3)
+  return is_quotient(x, min(wide(a) * 10, -3 * 65536), 10, q)
+}
+
+// The constant lies between 0 and the first step, and a number of 0 is a divisor of 0.
+positional fn at_most_a_little(x: fixed64, a: fixed64) -> bool {
+  let q = x / min(a, 0.000001) else 5
+  if a == 0 { return q == 5 }
+  return is_quotient(x, min(wide(a) * 1000000, 65536), 1000000, q)
+}
+
+positional fn held(x: fixed64, a: fixed64) -> bool {
+  let part = min(max(wide(a) * 5, 2 * 65536), 13 * 65536)
+  return is_quotient(x, part, 5, x / clamp(a, 0.4, 2.6))
+}
+
+positional fn held_about_zero(x: fixed64, a: fixed64) -> bool {
+  let q = x / clamp(a, -0.3, 0.3) else 5
+  if a == 0 { return q == 5 }
+  return is_quotient(x, min(max(wide(a) * 10, -3 * 65536), 3 * 65536), 10, q)
+}
+
+positional fn chosen(x: fixed64, a: fixed64, p: bool) -> bool {
+  let q = x / (if p then a else 0.3) else 5
+  let other = x / (if p then 0.7 else 0.3)
+  let twice = x / (if p then (if a > 0 then a else 0.1) else 0.3)
+  let small = if a > 0 then wide(a) * 10 else 65536
+  return (if not p then is_quotient(x, 3 * 65536, 10, q)
+          else if a == 0 then q == 5 else is_quotient(x, wide(a), 1, q))
+      and is_quotient(x, if p then 7 * 65536 else 3 * 65536, 10, other)
+      and is_quotient(x, if p then small else 3 * 65536, 10, twice)
+}
+
+// The parts are a product and a constant, which leaves the divisor whole.
+positional fn of_a_product(x: fixed64, a: fixed64, b: fixed64) -> bool {
+  let product = wide(a) * wide(b)
+  return is_near(wide(x) * (1i256 << 32), max(product, 1i256 << 32), x / max(a * b, 1))
+}
+
+positional fn of_two_stored(x: fixed64, a: fixed64, b: fixed64) -> bool {
+  let q = x / max(a, b) else 5
+  let part = max(wide(a), wide(b))
+  if part == 0 { return q == 5 }
+  return is_quotient(x, part, 1, q)
+}
+
+positional fn nested(x: fixed64, a: fixed64, b: fixed64) -> bool {
+  let q = x / max(a, min(b, 0.1)) else 5
+  let part = max(wide(a) * 10, min(wide(b) * 10, 65536))
+  if part == 0 { return q == 5 }
+  return is_quotient(x, part, 10, q)
+}
+
+positional fn holds(x: fixed64, a: fixed64, b: fixed64) -> bool {
+  return at_least_a_ten_thousandth(x, a)
+      and at_most_three(x, a)
+      and at_most_below(x, a)
+      and at_most_a_little(x, a)
+      and held(x, a)
+      and held_about_zero(x, a)
+      and chosen(x, a, true)
+      and chosen(x, a, false)
+      and of_a_product(x, a, b)
+      and of_two_stored(x, a, b)
+      and nested(x, a, b)
+}
+
+property(x: fixed64, a: fixed64, b: fixed64) { holds(x, a, b) }
+
+// Numbers of as many bits as is drawn, so that the parts lie on both sides of the constants.
+property(x: i64, a: i64, b: i64, m: u32 in 0..=62, n: u32 in 0..=62) {
+  holds(from_raw(x >> m), from_raw(a >> n), from_raw(b >> n))
+}
+
+// Each constant in steps of the type, rounded down: 0.000001, 0.0001, 0.1, 0.3, 0.4, 0.7, 1, 2.6 and 3.
+const marks: [i64] = [0, 6, 6553, 19660, 26214, 45875, 65536, 170393, 196608]
+const dividends: [i64] = [0, 1, -1, 3, -5, 65536, -196608, 9223372036854775807, -9223372036854775807]
+
+// Each of them, the steps beside it and the same below 0.
+example {
+  all(for x in dividends {
+    all(for mark in marks {
+      all(for near in -1..=1 {
+        let a: fixed64 = from_raw(sat(mark + i64(near)))
+        holds(from_raw(x), a, 1) and holds(from_raw(x), -a, a)
+      })
+    })
+  })
+}
+example {
+  all(for x in dividends {
+    all(for a in dividends { holds(from_raw(x), from_raw(a), from_raw(x)) })
+  })
+}

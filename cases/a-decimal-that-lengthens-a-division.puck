@@ -1,0 +1,14 @@
+/// A decimal in a divisor that is no binary fraction, and that alone has the division take more than one word, is told
+/// and stops nothing. A choice of such a decimal and a stored number divides by one word, and says nothing.
+module LongerDivision
+
+fn told(x: fixed64, a: fixed64 in 0..=100000000000000) -> fixed64 {
+  return x / (a + 0.01) // says T053 "finer than its type"
+}
+
+fn taken_apart(x: fixed64, a: fixed64) -> fixed64 { return x / max(a, 0.01) }
+
+example {
+  raw(told(x = 1, a = 1)) == 64887
+  taken_apart(x = 1, a = 2) == 0.5
+}

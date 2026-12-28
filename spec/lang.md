@@ -1489,6 +1489,11 @@ An `else` answers for a divisor that is one number, also one that is written as 
 `d` where `b * c` is exactly zero, so where `b` or `c` is, and nowhere else. A fixed-point divisor
 [does not round](arithmetic.md#fixed-formulas) in front of the quotient. A divisor with several lanes needs proof.
 
+A decimal that is no binary fraction makes a divisor finer than its type, and the division can take more than one word,
+as in `x / (a + 0.01)`. Where the decimal alone is why, and the divisor is not
+[taken apart](arithmetic.md#fixed-formulas), the checker tells it (`T053`) and stops nothing. A name with a type takes
+the nearest step: `let least: fixed64 = 0.01`.
+
 Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, and as the last value of
 a block or an arm, `a else b` supplies a lazy fallback, as in

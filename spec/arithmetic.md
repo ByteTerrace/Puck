@@ -60,6 +60,13 @@ intermediate with a typed `let` so it rounds before the surrounding expression.
 - A quotient by a variable is RNE of the exact dividend by the exact divisor, rounded once. Neither side rounds in
   front of it: `a / (b * c)` divides by all of `b * c`, also where that is less than half a step. A name rounds, so
   after `let by: fixed64 = b * c` it is the stored `by` that divides.
+- A divisor that is a `max`, a `min`, a `clamp` or an `if` of stored numbers and constants can count finer steps than
+  its type, as `max(a, 0.0001)` does, since no step is a ten-thousandth. It is still one of its parts, and the quotient
+  is that by the part which the divisor takes: a stored number is divided by in one word, and a constant is a factor,
+  exactly. The number is the same as that of the division by the whole divisor, and what is asked of the divisor is
+  asked of the whole. This goes four choices deep, a `clamp` being two, and takes fixed-point numbers of one lane. A
+  product in a part, a part of another type, and a way of an `if` that does more than read and calculate leave the
+  divisor whole.
 - A variable divisor must be nonzero. A formula is zero only where its exact value is, and a product only where a factor
   is: factors that are proved nonzero prove it. An [`else`](lang.md#failure) answers where one divisor is zero, a
   formula or not. The lanes of a divisor with several are proved.

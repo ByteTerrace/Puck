@@ -142,6 +142,7 @@ export positional fn failed(
     return
   }
   needless(&s, &body, &facts, is_several, f.role == .test)
+  finer_divisors(&s, &body, &facts)
 }
 
 /// Notes at each refusal from the mistake [from] on at which limits, [cuts], the search for what is known stopped, so
@@ -301,6 +302,88 @@ positional fn is_told(body: &Core.Body, facts: &Proven.Facts, v: u32) -> bool {
   return any(for one in facts.fails where not one.is_hole {
     body.step(one.step).asks == .fits and body.read(body.step(one.step), 0) == v
   })
+}
+
+// Tells each division that is of more than one word only because a decimal in its divisor is no binary fraction, at
+// that decimal. A divisor that is a choice and is taken apart has operands behind it, and divides by one word.
+positional fn finer_divisors(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts) {
+  let steps = body.steps
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if own.op != .quotient or own.operands.count != 2 or not facts.is_reached(sat(u32(at))) { continue }
+    let is = s.row(own.type).is
+    if is.kind != .fixed64 or is.lanes > 1 or s.kind(own.node) != .Binary { continue }
+    let by = body.read(own, 1)
+    let v = body.value(by)
+    if v.unit == 0 { continue }
+    let step_count = Edges.power(is.kind.fraction())
+    let unit = body.numbers[v.unit] else { continue }
+    if unit == step_count or unit == Edges.End() { continue }
+    let range = facts.ranges[by] else { continue }
+    if range.within(Bounds.full(.i64)) { continue }
+    // In the steps of the type it would be a word, or one bit more at the most, which the program asks as it runs.
+    let low = range.low.times(step_count).quotient(unit)
+    let high = range.high.times(step_count).quotient(unit)
+    if Edges.power(64).is_below(high) or low.is_below(Edges.power(64).turned()) { continue }
+    if not only_decimals(&body, by, step_count) { continue }
+    let written = s.part(own.node, 1)
+    for node in written..max(written, s.tree.node(written).next) {
+      if s.kind(node) != .Number or not is_between_steps(s.tree.text_of(node)) { continue }
+      s.tell(
+        .T053,
+        node,
+        "`{}` makes this divisor finer than its type\nnote: It is no binary fraction, so the division takes more than one word.\nhelp: A name with a type takes the nearest step: `let least: fixed64 = {}`.",
+        "",
+        "",
+      )
+      break
+    }
+  }
+}
+
+// Whether the value [v] counts finer steps than its type, of which [unit] are 1, by the constants in it alone: there is
+// no product of two numbers on the way to it.
+positional fn only_decimals(body: &Core.Body, v: u32, unit: Edges.End) -> bool depth 64 bound 4096 {
+  let one = body.value(v)
+  if one.is == .constant or one.unit == 0 or (body.numbers[one.unit] else unit) == unit { return true }
+  if one.is != .result { return false }
+  let own = body.step(one.of)
+  if own.op == .branch {
+    for at in one.of..body.behind(one.of) {
+      let way = body.step(at)
+      if way.op != .leave or way.to != one.of { continue }
+      if not only_decimals(&body, body.read(way, one.nth), unit) { return false }
+    }
+    return true
+  }
+  let is_kept = match own.op {
+    add, subtract, least, greatest, clamp, negate, absolute, select, scale { true }
+    else { false }
+  }
+  if not is_kept { return false }
+  for part in body.reads(own) {
+    if not only_decimals(&body, part, unit) { return false }
+  }
+  return true
+}
+
+// Whether the decimal that is written as [text] lies between two of the 65536 steps to 1 of a fixed-point number.
+positional fn is_between_steps(text: [u8]) -> bool {
+  var rest: u64 = 0
+  var scale: u64 = 1
+  var is_behind = false
+  for letter in text {
+    if letter == '.' {
+      is_behind = true
+      continue
+    }
+    if not is_behind or letter < '0' or letter > '9' { continue }
+    // More digits than these are none that a formula takes.
+    if scale >= 1000000000000 { break }
+    scale = sat(scale * 10)
+    rest = sat(sat(rest * 10) + u64(sat(letter - '0')))
+  }
+  return sat(rest * 65536) % max(scale, 1) != 0
 }
 
 // Tells each `else` of the source to which no check leads: what stands in front of it is always there. One that leaves,

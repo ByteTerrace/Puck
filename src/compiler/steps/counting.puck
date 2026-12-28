@@ -1273,6 +1273,7 @@ positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
 }
 
 positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
+  if own.operands.count > 2 { return parted_quotient(&l, own, a) }
   let type = l.class(own.value)
   let is_plain = l.class(a) == type
       and l.class(b) == type
@@ -1295,6 +1296,22 @@ positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
     return l.vector(lanes.used(), type)
   }
   return quotient_one(&l, own, a, b, 0, type)
+}
+
+// The quotient of [a] by a divisor that is a choice, whose parts stand behind it as operands: one to divide by, and
+// then for each constant the truth value that says that it is chosen, and the constant. A constant is a factor, so no
+// more than the one division by a stored number is made.
+positional fn parted_quotient(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
+  let type = l.class(own.value)
+  var made = quotient_one(&l, own, a, l.body.read(own, 2), 0, type)
+  var k: u32 = 3
+  while k < own.operands.count bound greatest(u32) {
+    let flag = l.as_type(l.body.read(own, k), Pir.single(kind = .bool))
+    let other = quotient_one(&l, own, a, l.body.read(own, sat(k + 1)), 0, type)
+    made = l.chosen(flag, other, made)
+    k = sat(k + 2)
+  }
+  return made
 }
 
 // The nearest step of [type] to the lane [lane] of [a] over that of [b], held to the ends of the type.
