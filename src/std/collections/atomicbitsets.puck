@@ -378,9 +378,9 @@ fn absent_from(of: &Set(N), from: u32) -> u32? where N in 1..=most where result 
 export fn add_range(to: &Set(N), at: u32, count: u32) where N in 1..=most where at + count <= N {
   let past = min(u64(at) + count, N)
   if at >= past { return }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     atomic_or(u64, address(to.words[k]), part(at = k, first = at, last = last))
     note(of = &to, at = k)
   }
@@ -395,9 +395,9 @@ workload(at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
 export fn remove_range(from: &Set(N), at: u32, count: u32) where N in 1..=most {
   let past = min(u64(at) + count, N)
   if at >= past { return }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     atomic_and(u64, address(from.words[k]), ~part(at = k, first = at, last = last))
   }
 }
@@ -413,9 +413,9 @@ workload(seed: u64, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
 export fn flip_range(of: &Set(N), at: u32, count: u32) where N in 1..=most where at + count <= N {
   let past = min(u64(at) + count, N)
   if at >= past { return }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     atomic_xor(u64, address(of.words[k]), part(at = k, first = at, last = last))
     note(of = &of, at = k)
   }
@@ -434,8 +434,7 @@ export fn count_range(of: &Set(N), at: u32, count: u32) -> u32 where N in 1..=mo
   let last: u32 in 0..N = past - 1
   var found: u32 = 0
   let end: u32 in 0..words_of(N) = last / word_bits
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  for k: u32 in at / word_bits..=end {
     wrap(found += popcount(word(of = &of, at = k) & part(at = k, first = at, last = last)))
   }
   return found
@@ -453,9 +452,9 @@ export fn contains_range(of: &Set(N), at: u32, count: u32) -> bool where N in 1.
   if count == 0 { return true }
   let past = u64(at) + count
   if past > N { return false }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     let numbers = part(at = k, first = at, last = last)
     if word(of = &of, at = k) & numbers != numbers { return false }
   }
@@ -473,9 +472,9 @@ workload(at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
 export fn intersects_range(of: &Set(N), at: u32, count: u32) -> bool where N in 1..=most {
   let past = min(u64(at) + count, N)
   if at >= past { return false }
-  let last = u32(past - 1)
-  for k: u32 in at / word_bits..words_of(N) {
-    if k > last / word_bits { break }
+  let last: u32 in 0..N = past - 1
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..=end {
     if word(of = &of, at = k) & part(at = k, first = at, last = last) != 0 { return true }
   }
   return false
