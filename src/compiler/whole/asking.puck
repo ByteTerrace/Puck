@@ -654,18 +654,9 @@ positional fn imports_at(a: &Answer, from: u32, name: [u8]) -> u32 {
 positional fn by_path(a: &Answer) -> [u32] {
   let all: &[u32] = a.book.now.table.room.zeros(a.book.now.table.pages.count)
   for k in 0..length(all) { all[k] = wrap(u32(k)) }
-  // There are few enough of them for the plainest order.
-  for i in 1..length(all) {
-    var j = i
-    while j > 0 bound greatest(u32) {
-      let one = all[j]
-      let before = all[j - 1]
-      if not Views.is_less(a = source(&a, one).path, b = source(&a, before).path) { break }
-      all[j] = before
-      all[j - 1] = one
-      j -= 1
-    }
-  }
+  a.book.now.table.room.sort(items = all, less = (x, y) {
+    Views.is_less(a = source(&a, x).path, b = source(&a, y).path)
+  })
   return all
 }
 
