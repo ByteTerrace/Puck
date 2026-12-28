@@ -37,8 +37,7 @@ export struct Known {
 /// Puts the module [name] into [to], in memory of [room]. The name is copied there, so that [to] shows nothing of
 /// whoever gave it: a session outlives the texts that its commands read.
 export positional fn add(to: &Known, name: [u8], room: &Supplies.Supply) {
-  if to.names.find(name) != none { return }
-  if to.names.intern(room.copy(name), &room.from) == none { room.mark_short() }
+  if to.names.intern_copy(name, &room.from) == none { room.mark_short() }
   to.begins = to.begins | first_bit(name)
 }
 
@@ -58,7 +57,7 @@ positional struct Own { token: u32 by: u32 }
 /// the order of the text.
 export positional fn list(of: &Grammar.Tree, module: u32, known: &Known, to: &Lists.List(u32), room: &Supplies.Supply) {
   if of.kind(module) != .Module { return }
-  let marks: &[bool] = room.zeros(known.names.texts.count)
+  let marks: &[bool] = room.zeros(known.names.count())
   let whole = of.node(module)
   var item = wrap(module + 1)
   while item < whole.next bound nowhere {

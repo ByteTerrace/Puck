@@ -66,6 +66,23 @@ export positional fn close(k: &Proof.Knowledge) {
   k.lasting.close()
 }
 
+/// Whether some step back since this was asked last did not find all as it was, which [Proof.Knowledge.is_checked]
+/// looks for: after a `go_back` or a trial of a loop what is known differed from what was known at the mark. A proof of
+/// such a walk can rest on a guess that was given up.
+export positional fn took_difference(k: &Proof.Knowledge) -> bool {
+  let differs = k.differs or k.r.differs or k.c.differs
+  k.differs = false
+  k.r.differs = false
+  k.c.differs = false
+  return differs
+}
+
+example {
+  let k = stack(Proof.Knowledge)
+  k.c.differs = true
+  took_difference(&k) and not took_difference(&k)
+}
+
 /// Walks the code [body] of the function [f] of a module whose functions say [heads], and fills [to]. What lies in the
 /// memory of one that [is_raw] nobody knows. [given] is the run of types that stand where [f] leaves some open, for a
 /// version of it, or 0. What it finds lies in the memory of [k] and stays until the next walk.

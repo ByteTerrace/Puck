@@ -140,7 +140,7 @@ property(n: u32 in 0..=30) {
 }
 
 // A function that stays a call writes the place that the loop hands on: behind the call the place is read again.
-fn grown(to: &Sum, with: [u64]) {
+discrete fn grown(to: &Sum, with: [u64]) {
   var extra: u64 = 0
   for k in 0..length(with) {
     let one = with[k]

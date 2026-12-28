@@ -92,6 +92,7 @@ export positional fn function(to: &Output.Output, from: &Pir.Module, f: Pir.Func
   made.depth = f.depth
   made.counted = f.counted
   made.calls = f.calls
+  made.discrete = f.discrete
   params(&to, &from, body.params)
   outcomes(&to, &from, f.gives.view(from.outcomes.used()) else [])
   for one in body.steps {

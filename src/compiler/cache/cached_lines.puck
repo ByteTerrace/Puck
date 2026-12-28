@@ -272,11 +272,13 @@ example {
   key_with(&room, "main", "%a", "%other", front, &i) == key
   key_with(&room, "main", "effect node", "effect sim", front, &i) == key
   // The code of all that it reaches does, however deep, and a table that it reads.
-  for one in stack(["u32 7", "add.wrap", "1, 2, 3", "call @deep", "lookup u32, @t, %a"]) {
+  for one in stack(["u32 7", "add.wrap", "1, 2, 3", "call @deep", "lookup u32, @t, %a", "%n, %a"]) {
     let now: [u8] = if one == "u32 7" then "u32 8"
         else if one == "add.wrap" then "mul.wrap"
         else if one == "1, 2, 3" then "1, 2, 4"
         else if one == "call @deep" then "call @aside"
+        // Two values that change places name the same as before, and the same number of times.
+        else if one == "%n, %a" then "%a, %n"
         else "lookup u32, @t, %n"
     let there = key_with(&room, "main", one, now, front, &i)
     length(there) == Pens.digest_bytes and there != key

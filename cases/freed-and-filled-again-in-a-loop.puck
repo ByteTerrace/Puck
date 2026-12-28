@@ -1,5 +1,5 @@
-/// A list is freed and filled again in each turn of a loop, by pushes of a loop inside it. Freeing it moves nothing that
-/// a later push of the same turn takes.
+/// A list is freed and filled again in each turn of a loop, by pushes of a loop inside it. Freeing it moves nothing
+/// that a later push of the same turn takes.
 module FreedAndFilledAgainInALoop
 import Growable
 import Lists

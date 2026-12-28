@@ -67,10 +67,10 @@ fn longer(a: [u8]) -> [u8] {
 example { longer(a = "text") == "text" }
 
 // Two functions that call each other keep what either does: the text, and not the list.
-fn odd(w: &Work, names: [[u8]], left: u32 in 0..=8) depth left + 1 {
+fn odd(w: &Work, names: [[u8]], left: u32 in 0..=8) bound left + 1 {
   if left > 0 { even(w = &w, names = names, left = left - 1) }
 }
-fn even(w: &Work, names: [[u8]], left: u32 in 0..=8) depth left + 1 {
+fn even(w: &Work, names: [[u8]], left: u32 in 0..=8) bound left + 1 {
   if length(names) > 0 { w.last = names[0] }
   if left > 0 { odd(w = &w, names = names, left = left - 1) }
 }

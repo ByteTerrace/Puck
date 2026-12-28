@@ -18,6 +18,9 @@ export enum Counts {
   goes_on    /// It is called by the others of its cycle, and takes the counts from them.
   /// It is handed to a function that knows nothing of them, takes them, and asks whether there is a call left.
   asks
+  /// The function with the loop into which its cycle is merged. The other versions of the functions of that cycle call
+  /// it.
+  loops
 }
 
 /// What a version is.
@@ -107,6 +110,7 @@ export positional fn name(o: &Output.Output, own: Modules.Function, says: Says) 
   }
   if says.counts == .goes_on { o.now.push_all(&to, "'recursive") }
   if says.counts == .asks { o.now.push_all(&to, "'handed") }
+  if says.counts == .loops { o.now.push_all(&to, "'loop") }
   // One that is handed over to be counted is bare by that alone.
   let is_asked_bare = says.is_bare and says.counts != .asks
   if length(says.given) > 0 or length(says.handed) > 0 or is_asked_bare or says.veiled != 0 {

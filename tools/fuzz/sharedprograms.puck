@@ -100,7 +100,7 @@ export struct Step {
   end: u32 = 0
 }
 
-// One that [stays] a call calls itself.
+// One that [stays] a call says `discrete`.
 export struct Function { first: u32 = 0 end: u32 = 0 stays: bool = false }
 
 struct Member { name: [u8] bits: u32 cell: u32 }
@@ -685,7 +685,6 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
         put_store(&p, one.place, one.other, at, level, nowhere, false)
         indent(&p, level)
       }
-      let stays = (p.made[one.n] else Function()).stays
       p.room.push_all(&to, "r")
       p.room.push_number(&to, one.n % locals)
       p.room.push_all(&to, " = f")
@@ -704,7 +703,7 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
       put_base(&p, one.bytes)
       p.room.push_all(&to, ", k = wrap(u32(")
       put_value(&p, one.value)
-      p.room.push_all(&to, if stays then ")), j = k, deep = 1)\n" else ")), j = k)\n")
+      p.room.push_all(&to, ")), j = k)\n")
       if one.is_equal {
         indent(&p, level)
         put_store(&p, one.place, one.other, sat(at + 2000), level, nowhere, false)
@@ -951,7 +950,7 @@ const keep_texts: [[u8]] = [
   "for e in 0..length(#a) { wrap(#x += #a[e]) }",
   "for e in 0..length(#a) { #a[length(#a) - 1 - e] = #x wrap(#x += 3) }",
   "for e: u32 in 0..k % 9 { wrap(#x += e) #z = wrap(#z * 3 + #x) }",
-  "for e: u32 in 0..k % 9 { wrap(#x += 1) #r = wrap(#r * 3 + past_at(v = #a, i = #n, deep = 1)) }",
+  "for e: u32 in 0..k % 9 { wrap(#x += 1) #r = wrap(#r * 3 + past_at(v = #a, i = #n)) }",
   "for e: u32 in 0..k % 9 { if #n < length(#a) { wrap(#a[#n] += e + 1) } wrap(#x += e) }",
   "for e: u32 in 0..k % 9 { let t: u32 = wrap(e * 5 + k) % 16 if t < length(#a) { #a[t] = #x } wrap(#x += e) }",
   "let u#i = #a[0..min(length(#a), k % 32)] for e in 0..length(u#i) { wrap(#x += u#i[length(u#i) - 1 - e]) }",
@@ -1001,7 +1000,7 @@ positional fn write_keep(p: &Program, one: Step, at: u32) {
 const choice_texts: [[u8]] = [
   "    let v: [u32] = if which == 0 then a else b\n",
   "    var v: [u32] = given\n    if which == 1 { v = a[n % 8..] } else if n % 8 > 4 { v = b }\n",
-  "    let two = stack(Rows(a = a, b = b, which = which))\n    let v = chosen(o = &two, deep = 1)\n",
+  "    let two = stack(Rows(a = a, b = b, which = which))\n    let v = chosen(o = &two)\n",
   "    let v: [u32] = if which == 0 then a[2..7] else b[1..8]\n",
   "    var v: [u32] = b\n    if n % 3 == 0 { v = a } else if which == 0 { v = given }\n",
 ]
@@ -1028,16 +1027,16 @@ positional fn write_own(p: &Program, one: Step, at: u32) {
       &to,
       "    let rows = stack([Part; 4])\n    rows[1].x = n\n    rows[2].x = 3\n    let o = &rows[n % 4]\n",
     )
-    p.room.push_all(&to, "    turn_part(o = &o, by = n, deep = 1)\n    turn_part(o = &rows[1], by = 5, deep = 1)\n")
+    p.room.push_all(&to, "    turn_part(o = &o, by = n)\n    turn_part(o = &rows[1], by = 5)\n")
     p.room.push_all(&to, "    made = wrap(o.x * 3 + u32(o.y))\n")
   } else {
     p.room.push_all(
       &to,
-      "    let a = stack([u32; 8])\n    let b = stack([u32; 8])\n    let _ = put_row(to = &a, by = n, deep = 1)\n",
+      "    let a = stack([u32; 8])\n    let b = stack([u32; 8])\n    let _ = put_row(to = &a, by = n)\n",
     )
     p.room.push_all(&to, "    let which = put_row(to = &b, by = wrap(n + ")
     p.room.push_number(&to, one.other.n)
-    p.room.push_all(&to, "), deep = 1)\n")
+    p.room.push_all(&to, ")\n")
     p.room.push_all(&to, choice_texts[choice_of(one)] else "")
     p.room.push_all(&to, read_texts[read_of(one)] else "")
   }
@@ -1062,7 +1061,7 @@ positional fn put_number(p: &Program, to: &Lists.List(u8), name: [u8], bytes: u3
 
 positional fn write_widths(p: &Program, one: Widths, at: u32) {
   let to = &p.own_ones
-  p.room.push_all(&to, "fn turns")
+  p.room.push_all(&to, "discrete fn turns")
   p.room.push_number(&to, at)
   p.room.push_all(&to, "(to: &[u8; ")
   p.room.push_number(&to, one.to * one.most)
@@ -1070,10 +1069,7 @@ positional fn write_widths(p: &Program, one: Widths, at: u32) {
   p.room.push_number(&to, one.from * one.most)
   p.room.push_all(&to, "], n: u32 in 0..=")
   p.room.push_number(&to, one.most)
-  p.room.push_all(&to, ", deep: u32 in 0..2) depth deep + 1 {\n  if deep > 0 {\n")
-  p.room.push_all(&to, "    turns")
-  p.room.push_number(&to, at)
-  p.room.push_all(&to, "(to = &to, from = from, n = n, deep = deep - 1)\n    return\n  }\n")
+  p.room.push_all(&to, ") {\n")
   if one.is_known {
     p.room.push_all(&to, "  let all: u32 = ")
     p.room.push_number(&to, one.most)
@@ -1125,10 +1121,7 @@ positional fn write_widths(p: &Program, one: Widths, at: u32) {
   p.room.push_number(&to, one.from_at + one.from * one.most)
   p.room.push_all(&to, "], n = ")
   p.room.push_number(&to, one.most - min(one.less, one.most))
-  p.room.push_all(
-    &to,
-    ", deep = 1)\n  var made: u32 = 0\n  for x in row { made = wrap(made * 31 + x) }\n  return made\n}\n",
-  )
+  p.room.push_all(&to, ")\n  var made: u32 = 0\n  for x in row { made = wrap(made * 31 + x) }\n  return made\n}\n")
 }
 
 // What that returns: a byte after the other, so that no loop here is like the one that is tried.
@@ -1200,17 +1193,11 @@ positional fn write_function(p: &Program, k: u32) {
   p.is_in_loop = false
   p.loops = 0
   p.own = k
-  p.room.push_all(&p.body, "fn f")
+  p.room.push_all(&p.body, if own.stays then "discrete fn f" else "fn f")
   p.room.push_number(&p.body, k)
   p.room.push_all(&p.body, parameters)
-  if own.stays {
-    // It calls itself first, so that it stays a call and does not know what its names lead to.
-    p.room.push_all(&p.body, ", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 { return f")
-    p.room.push_number(&p.body, k)
-    p.room.push_all(&p.body, "(p = &p, q = &q, s = &s, v = &v, w = &w, y = &y, k = k, j = j, deep = deep - 1) }\n")
-  } else {
-    p.room.push_all(&p.body, ") -> u32 {\n")
-  }
+  // A `discrete` one does not know what its names lead to.
+  p.room.push_all(&p.body, ") -> u32 {\n")
   p.room.push_all(&p.body, "  var r0: u64 = k\n  var r1: u64 = 1\n  var r2: u64 = j\n")
   write_steps(&p, own.first, own.end, 0)
   p.room.push_all(&p.body, "  return low(x = wrap(r0 + r1 * 5 + r2 * 25))\n}\n")
@@ -1234,22 +1221,18 @@ fn low(x: u64) -> u32 { return wrap(u32(x ^ (x >> 32))) }
 fn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + low(x = x)) }
 fn word_at(v: [u32], i: u64) -> u64 { return u64(v[i] else 9) }
 fn byte_at(v: [u8], i: u64) -> u64 { return u64(v[i] else 9) }
-fn past_at(v: [u32], i: u64, deep: u32 in 0..2) -> u64 depth deep + 1 {
-  if deep > 0 { return past_at(v = v, i = i, deep = deep - 1) }
+discrete fn past_at(v: [u32], i: u64) -> u64 {
   return u64(v[i] else 9)
 }
 struct Rows { a: [u32] b: [u32] which: u32 }
-fn chosen(o: &Rows, deep: u32 in 0..2) -> [u32] depth deep + 1 {
-  if deep > 0 { return chosen(o = &o, deep = deep - 1) }
+discrete fn chosen(o: &Rows) -> [u32] {
   return if o.which == 0 then o.a else o.b
 }
-fn put_row(to: &[u32; 8], by: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {
-  if deep > 0 { return put_row(to = &to, by = by, deep = deep - 1) }
+discrete fn put_row(to: &[u32; 8], by: u32) -> u32 {
   for i: u32 in 0..8 { to[i] = wrap(by * 7 + i) }
   return by & 1
 }
-fn turn_part(o: &Part, by: u32, deep: u32 in 0..2) depth deep + 1 {
-  if deep > 0 { turn_part(o = &o, by = by, deep = deep - 1) }
+discrete fn turn_part(o: &Part, by: u32) {
   o.y = wrap(u8(o.x * 3 + by))
   o.x = wrap(o.x + by)
 }
@@ -1312,24 +1295,6 @@ property(a: [u32; 24], n: u32 in 0..=24, c: [u8; 40], m: u32 in 0..=40, ends: bo
   all(for i in 0..n { u[i] == v[i] }) and all(for i in 0..m { z[i] == y[i] })
 }
 """
-const ends_text_deep: [u8] = """
-property(a: [u32; 24], n: u32 in 0..=24, c: [u8; 40], m: u32 in 0..=40, ends: bool, k: u32, j: u32) {
-  let one = stack(World)
-  let two = stack(World)
-  fill(w = &one)
-  fill(w = &two)
-  let v = view_from_pointer(&[u32], address(a) + (if ends then 24 - n else 0) * 4, n)
-  let y = view_from_pointer(&[u8], address(c) + (if ends then 40 - m else 0), m)
-  let u = &two.all[8..8 + n]
-  let z = &two.bytes[20..20 + m]
-  for i in 0..n { u[i] = v[i] }
-  for i in 0..m { z[i] = y[i] }
-  let p = &one.boxes[0]
-  let q = &two.boxes[0]
-  f0(p = &p, q = &p, s = &p.part, v = &v, w = &v, y = &y, k = k, j = j, deep = 1) == f0(p = &q, q = &q, s = &q.part, v = &u, w = &u, y = &z, k = k, j = j, deep = 1)
-  all(for i in 0..n { u[i] == v[i] }) and all(for i in 0..m { z[i] == y[i] })
-}
-"""
 
 positional fn filled(p: &Program, at: u32) -> u32 { return wrap(at * p.spread + p.start) % max(p.under, 1) }
 
@@ -1382,11 +1347,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.room.push_all(&p.sheet, p.own_ones.used())
   p.room.push_all(&p.sheet, p.body.used())
   draw_calls(&p)
-  p.room.push_all(
-    &p.sheet,
-    if p.is_far then "example { far(o = 0, deep = 1) == 0 }\n" else "example { all(o = 0) == 0 }\n",
-  )
-  if is_raw { p.room.push_all(&p.sheet, if p.made[0].stays then ends_text_deep else ends_text) }
+  p.room.push_all(&p.sheet, if p.is_far then "example { far(o = 0) == 0 }\n" else "example { all(o = 0) == 0 }\n")
+  if is_raw { p.room.push_all(&p.sheet, ends_text) }
 }
 
 // Draws the calls, one after the other in the same world. `all` returns the number of the first one that gives something
@@ -1404,8 +1366,8 @@ positional fn draw_calls(p: &Program) {
   }
   p.room.push_all(&to, "  return 0\n}\n")
   if p.is_far {
-    p.room.push_all(&to, "fn far(o: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
-    p.room.push_all(&to, "  if deep > 0 { return far(o = o, deep = deep - 1) }\n  return all(o = o)\n}\n")
+    p.room.push_all(&to, "discrete fn far(o: u32) -> u32 {\n")
+    p.room.push_all(&to, "  return all(o = o)\n}\n")
   }
 }
 
@@ -1496,9 +1458,8 @@ positional fn draw_call(p: &Program, number: u32 in 1..=6) {
   p.room.push_number(&to, names.j)
   p.gave = 0
   p.run_function(&names, 0)
-  let is_deep = (p.made[0]).stays
   p.room.push_all(&to, if is_open then ")" else "")
-  p.room.push_all(&to, if is_deep then ", deep = 1) != " else ") != ")
+  p.room.push_all(&to, ") != ")
   p.room.push_number(&to, p.gave)
   p.room.push_all(&to, " { return ")
   p.room.push_number(&to, 2 * number)
@@ -1891,10 +1852,9 @@ positional fn run_own(p: &Program, given: View, n: u32, big: bool, one: Step) ->
     x[1] = n
     x[2] = 3
     let at = n % 4
-    // Each call does it twice, once in the call of itself.
-    for k in 0..4u32 {
-      let to = if k < 2 then at else 1
-      let by = if k < 2 then n else 5
+    for k in 0..2u32 {
+      let to = if k == 0 then at else 1
+      let by = if k == 0 then n else 5
       y[to] = wrap(x[to] * 3 + by) & 255
       x[to] = wrap(x[to] + by)
     }

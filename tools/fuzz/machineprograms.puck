@@ -84,7 +84,7 @@ export struct Program {
   drawn: Decisions.Decisions
   bits: u32 in 0..=32         // 8, 16 or 32, and 0 before it is drawn.
   style: Style
-  is_far: bool                // Whether the examples call it through a function that calls itself.
+  is_far: bool                // Whether the examples call it through a `discrete` function.
   is_worth: bool              // Whether a second `match` gives a number for each operation,
   is_called: bool             // or a table of functions.
   is_chain: bool              // Whether the arms stand behind questions, one after the other, and not in a `match`.
@@ -416,7 +416,7 @@ positional fn write_step(p: &Program, one: Step, own: u32, level: u32) {
       p.room.push_all(&p.body, name_of(&p, one.to))
       p.room.push_all(&p.body, " = called")
       p.room.push_number(&p.body, form)
-      spell(&p, one, own, "(x = A, y = B, left = 0)\n")
+      spell(&p, one, own, "(x = A, y = B)\n")
     }
     look {
       indent(&p, level)
@@ -755,14 +755,12 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     }
   }
   for k in 0..3 {
-    p.room.push_all(&p.sheet, "fn called")
+    p.room.push_all(&p.sheet, "discrete fn called")
     p.room.push_number(&p.sheet, k)
     put_type(&p, "(x: u")
     put_type(&p, ", y: u")
-    put_type(&p, ", left: u32) -> u")
-    p.room.push_all(&p.sheet, " depth 3 bound 8 {\n  if left != 0 { return called")
-    p.room.push_number(&p.sheet, k)
-    p.room.push_all(&p.sheet, "(x = x, y = y, left = left / 8) }\n  return ")
+    put_type(&p, ") -> u")
+    p.room.push_all(&p.sheet, " {\n  return ")
     p.room.push_all(&p.sheet, if k == 0 then "x ^ y" else if k == 1 then "x & y" else "x | y")
     p.room.push_all(&p.sheet, "\n}\nconst table")
     p.room.push_number(&p.sheet, k)
@@ -816,7 +814,7 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     p.room.push_all(&p.sheet, p.body.used())
     p.room.push_all(&p.sheet, if p.is_chain then "  return .on\n}\n" else "    }\n  return .on\n}\n")
   }
-  write_head(&p, "fn all(", false)
+  write_head(&p, "fn all(")
   p.room.push_all(&p.sheet, " {\n")
   if p.style == .names {
     p.room.push_all(
@@ -892,16 +890,14 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
   put_name(&p, "  for i in 0..8 { m = wrap(m * 31 + u32(", "memory")
   p.room.push_all(&p.sheet, "[i])) }\n  if m != is_m { bad = bad | 1024 }\n  return bad\n}\n")
   if not p.is_far { return }
-  write_head(&p, "fn far(", true)
+  write_head(&p, "discrete fn far(")
   let names = "a_in = a_in, b_in = b_in, c_in = c_in, at_in = at_in, is_a = is_a, is_b = is_b, is_c = is_c, is_set = is_set"
-  p.room.push_all(&p.sheet, " depth deep + 1 {\n  if deep > 0 { return far(")
-  p.room.push_all(&p.sheet, names)
-  p.room.push_all(&p.sheet, ", is_at = is_at, is_h = is_h, is_m = is_m, deep = deep - 1) }\n  return all(")
+  p.room.push_all(&p.sheet, " {\n  return all(")
   p.room.push_all(&p.sheet, names)
   p.room.push_all(&p.sheet, ", is_at = is_at, is_h = is_h, is_m = is_m)\n}\n")
 }
 
-positional fn write_head(p: &Program, before: [u8], far: bool) {
+positional fn write_head(p: &Program, before: [u8]) {
   p.room.push_all(&p.sheet, before)
   put_type(&p, "a_in: u")
   put_type(&p, ", b_in: u")
@@ -910,7 +906,7 @@ positional fn write_head(p: &Program, before: [u8], far: bool) {
   put_type(&p, ", is_b: u")
   put_type(&p, ", is_c: u")
   p.room.push_all(&p.sheet, ", is_set: u32, is_at: u32, is_h: u32, is_m: u32")
-  p.room.push_all(&p.sheet, if far then ", deep: u32 in 0..2) -> u32" else ") -> u32")
+  p.room.push_all(&p.sheet, ") -> u32")
 }
 
 positional fn draw_call(p: &Program, places: u32) {
@@ -944,7 +940,7 @@ positional fn draw_call(p: &Program, places: u32) {
   for i in 0..cells { m = wrap(m * 31 + p.memory[i]) }
   p.room.push_all(&p.asks, ", is_m = ")
   p.room.push_number(&p.asks, m)
-  p.room.push_all(&p.asks, if p.is_far then ", deep = 1) == 0\n" else ") == 0\n")
+  p.room.push_all(&p.asks, ") == 0\n")
 }
 
 // ---- The model

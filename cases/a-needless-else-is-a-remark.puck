@@ -1,6 +1,6 @@
 /// An `else` that nothing needs is told and stops nothing.
 module NeedlessElse
 
-fn second(v: [u32; 4]) -> u32 { return v[1] else 0 } // says T032 "always present"
+fn second(v: [u32; 4]) -> u32 { return v[1] else 0 }  // says T032 "always present"
 
 fn main_of(v: [u32; 4]) -> u32 { return second(v = v) }

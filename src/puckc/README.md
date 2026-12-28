@@ -60,6 +60,9 @@ and names the first missing feature on stderr.
 `states` says in one line if the processor has nothing of ISA 2, since then no world ran as code for it. A test that can
 reach a SHA instruction runs in the interpreter alone without SHA-NI.
 
+`check --arm64` also runs the tests as ARM64 code in `puckc` itself ([ARM64 §6](../../spec/arm64.md#6-how-the-code-is-tried)),
+and its last line says so. Without a program, write it behind the paths or before another option.
+
 `check --arm64 <program>` also makes an ARM64 program for Linux of the tests and has it run by that program, such as an
 emulator, or by one that starts it in a container. Arguments for it can stand behind its path in the same word. The
 checkout has to have the same place there, since the file is named from the folder of the command.
@@ -168,9 +171,8 @@ them: those come behind, in front of the choosing of instructions, and show in `
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.
 
-Compiler and node estimates reuse one time for calls with the same arguments
-across callers. The build cache keeps estimates until the function or a
-callee changes. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
+Of a function that code of a processor can call, `ask` says what a call costs on a Steam Deck, for which it builds the
+module. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
 
 ## Measuring
 
@@ -193,6 +195,10 @@ that wait for their mask.
 `Supplies.push_all` and `Views.fill` with, 1,024 in a row in the order of a run over `src/std`. The cases of a block are
 taken in a new order, so a drawn length is guessed wrong far more often than in a program, where every second call has
 the length of the one before. The lengths came from a compiler whose three functions also wrote theirs down.
+
+With one `workload` to time, on a Zen 2 or a Zen 4, the code that is timed is made with what its cases did, and the
+price model's cycles of that code stand below the row, each with the clock over it. So the model is checked wherever a
+machine measures. With several rows no case has a say in the code and no model price is printed.
 
 Probing puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
@@ -511,14 +517,16 @@ turns under a mask. It needs a processor that has it, and says so on another one
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and then runs the first instructions of each block one at a time and overwrites that memory behind
-each. It is for changes of the compiler, and takes a few µs for each instruction.
+each. It is for changes of the compiler, and takes a few µs for each instruction. Where it makes that code it also has
+each proof look whether going back from a guess left all that it knows as it was, and one that did not is a fault of
+`puckc`.
 
 What `--passes`, `--isa upper`, `--scribble` and `--platform web` find is not kept, so they try every block each time. The check in front
 of them still takes from the cache what it knows.
 
-A `property` whose parameters have secrets is run in that way by every `check`, [twice for each of its first four
-inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have to be the same.
-That takes as long for each instruction, and nothing for a block without secrets.
+A `property` whose parameters have secrets is run in that way by every `check` that runs x86-64 code, [twice for each
+of its first four inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have
+to be the same. That takes as long for each instruction, and nothing for a block without secrets.
 
 ## Random hands
 

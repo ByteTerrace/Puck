@@ -46,7 +46,7 @@ export enum Code: u8 {
   X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 BUD07 = 175
   SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
   SEC09 = 184 E020 = 185 T051 = 186 T052 = 187
-  T053 = 188
+  T053 = 188 E021 = 189
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -494,6 +494,7 @@ const code_names: [[u8]] = [
   "T051",
   "T052",
   "T053",
+  "E021",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -534,7 +535,7 @@ const rules: [[u8]; Code] = [
   E001 = "Keep floats out of simulation, `property` and `example`, and use shader built-ins only in passes.",
   E002 = "Simulation code cannot access raw memory or call host or foreign functions.",
   E003 = "Shaders support a limited set of operations and small tables and cannot run node code.",
-  E004 = "Each recursive cycle needs a fixed `depth` or a formula that decreases on every recursive call.",
+  E004 = "Each cycle of calls needs a limit, and a formula has to get smaller on every call of the cycle.",
   E005 = "Shaders read state through snapshots, and only `begin`, `tick` and scripts can draw random numbers.",
   E006 = "Only a vertex shader can use `corner` to select a triangle vertex.",
   E007 = "`shown` reads state fields, members, elements with checked indices or differences of fixed-point fields.",
@@ -547,13 +548,14 @@ const rules: [[u8]; Code] = [
   E014 = "A write to an optional value or enum can invalidate a reference to its payload.",
   E015 = "Only scripts can `wait` across ticks.",
   E016 = "A script cannot start or stop itself, even indirectly, but can start a script on another member.",
-  E017 = "Mutual recursion shares limits of `depth` in `1..=65536` and `bound` if calls may exceed 4294967295.",
+  E017 = "A cycle's `depth` and `bound` are in range, shared by its functions, and each says something of its calls.",
   E018 = "Start a script from `begin`, `tick`, another script or a function in the same module.",
   E019 = """
   given: A view is not used after the memory that it shows was given back, by the function itself or by one that it calls, or after a loop made its `stack` buffer again.
   shrunk: Behind `room` with an old view only the new view is used, from any source, unless the new count is proved to be no smaller.
   """,
   E020 = "Reads, writes and views into a `cell` must fit within its 64 bytes.",
+  E021 = "Calls that can repeat without passing a `depth` are tail calls, which take no stack.",
   F001 = "A name in `from` belongs to an earlier field, variant or instance and cannot still be in use.",
   F002 = "A retired name stays reserved for saved data.",
   F003 = "State field names can contain at most 64 characters.",

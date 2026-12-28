@@ -3,4 +3,3 @@ module WideRefused
 
 // says R015
 struct A { n: u256 in 1..=5 = greatest(u256) }
-

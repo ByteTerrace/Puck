@@ -265,7 +265,7 @@ export positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
 }
 
 /// Whether elements of the type [from] can be shown as those of [to].
-export positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool depth 64 bound greatest(u32) {
+export positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool bound 64 {
   if from == to or c.s.row(from).same == c.s.row(to).same { return true }
   let a = c.s.row(from).is
   let b = c.s.row(to).is

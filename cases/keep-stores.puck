@@ -14,22 +14,16 @@ positional fn seen(at: ptr, turned: u64) -> u32 {
   return all
 }
 
-// Has the whole of what is looked at hold something else. It calls itself, and so stays a call.
-fn painted(deep: u32 in 0..2) depth deep + 1 {
-  if deep > 0 {
-    painted(deep = deep - 1)
-    return
-  }
+// Has the whole of what is looked at hold something else.
+// Each of these is `discrete`: it has a frame of its own, below that of who calls it, where the next call finds what it
+// left.
+discrete fn painted() {
   let all = stack(looked)
   for i in 0..looked / 8 { store(u64, all + 8 * i, 0x5555555555555555) }
   keep_stores(all)
 }
 
-fn written(turned: u64, deep: u32 in 0..2) depth deep + 1 {
-  if deep > 0 {
-    written(turned = turned, deep = deep - 1)
-    return
-  }
+discrete fn written(turned: u64) {
   let own = stack(32)
   let x = ~turned
   store(u64, own, x)
@@ -40,11 +34,7 @@ fn written(turned: u64, deep: u32 in 0..2) depth deep + 1 {
 }
 
 // The same, and then one word is written over, which nobody reads either.
-fn written_over(turned: u64, deep: u32 in 0..2) depth deep + 1 {
-  if deep > 0 {
-    written_over(turned = turned, deep = deep - 1)
-    return
-  }
+discrete fn written_over(turned: u64) {
   let own = stack(32)
   let x = ~turned
   store(u64, own, x)
@@ -58,11 +48,7 @@ fn written_over(turned: u64, deep: u32 in 0..2) depth deep + 1 {
 }
 
 // A buffer that something secret went through, and what is left of that behind `erase`.
-fn erased(turned: u64, deep: u32 in 0..2) depth deep + 1 {
-  if deep > 0 {
-    erased(turned = turned, deep = deep - 1)
-    return
-  }
+discrete fn erased(turned: u64) {
   let own = stack([u64; 4])
   let x = ~turned
   own[0] = x
@@ -75,18 +61,16 @@ fn erased(turned: u64, deep: u32 in 0..2) depth deep + 1 {
 
 const word: u64 = 0x1234567890ABCDEF
 
-// Reads the word at [at]. It calls itself, and so stays a call, and the word has to be written for it.
-fn told(at: ptr, deep: u32 in 0..2) -> u64 depth deep + 1 {
-  if deep > 0 { return told(at = at, deep = deep - 1) }
+// Reads the word at [at]. A call of it is a call, so that the word has to be written for it.
+discrete fn told(at: ptr) -> u64 {
   return load(u64, at)
 }
 
 // Writes [value] into a buffer of its own that a call reads, so that the store is made without `keep_stores`.
-fn marked(value: u64, deep: u32 in 0..2) -> u64 depth deep + 1 {
-  if deep > 0 { return marked(value = value, deep = deep - 1) }
+discrete fn marked(value: u64) -> u64 {
   let own = stack(16)
   store(u64, own, value)
-  return told(at = own, deep = 1)
+  return told(at = own)
 }
 
 fn all_stay() -> bool {
@@ -94,18 +78,18 @@ fn all_stay() -> bool {
   let here = stack(16)
   // Under `check --scribble` the memory below the stack is written over behind each instruction, so nothing that a
   // call left there can be looked at, and this case has nothing to say: a word that a call wrote is gone at once.
-  let _ = marked(value = ~word, deep = 1)
+  let _ = marked(value = ~word)
   if seen(here, word) == 0 { return true }
-  let _ = marked(value = 0, deep = 1)
-  painted(deep = 1)
+  let _ = marked(value = 0)
+  painted()
   let before = seen(here, word)
-  written(turned = word, deep = 1)
+  written(turned = word)
   let all = seen(here, word)
-  painted(deep = 1)
-  written_over(turned = word, deep = 1)
+  painted()
+  written_over(turned = word)
   let some = seen(here, word)
-  painted(deep = 1)
-  erased(turned = word, deep = 1)
+  painted()
+  erased(turned = word)
   return before == 0 and all == 4 and some == 2 and seen(here, word) == 0
 }
 example { all_stay() }

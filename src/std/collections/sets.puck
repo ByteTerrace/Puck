@@ -8,9 +8,13 @@
 /// ascending traversal. For a value associated with each key, use [Maps.Map].
 ///
 /// Keys must support `hash` and `==`. Supply storage for both keys and index slots or use [Growable]. Eight slots hold
-/// at most six keys, even with room for more in the list. See [Indexes.capacity] for sizing. Limit untrusted keys
-/// because collisions can force a scan of the entire set. See [Maps] for key types, ordering, removal options and
-/// storage requirements. A set contains views and cannot be stored in state.
+/// at most six keys, even with room for more in the list. Size fixed slots with [Indexes.slots_for], and see
+/// [Indexes.capacity] for how many keys a length holds. Limit untrusted keys because collisions can force a scan of the
+/// entire set. See [Maps] for key types, ordering, removal options and storage requirements. A set contains views and
+/// cannot be stored in state.
+///
+/// [is_subset], [equal] and [intersects] compare two sets, and [intersect_with] and [difference_with] change one by
+/// another. None of them allocates.
 module Sets
 import Indexes
 import Lists
@@ -19,6 +23,8 @@ import Lists
 const tried: u32 = 8
 const tried_most: u32 = 6
 const tried_keys: u32 = 10
+const example_slots = Indexes.slots_for(count = tried_most)
+const key_slots = Indexes.slots_for(count = tried_keys)
 
 /// A dense key list with a hash index for membership tests. Copies share storage. Pass the set by reference to modify
 /// it.
@@ -46,6 +52,15 @@ export fn used(of: &Set(K)) -> [K] where K in any { return of.keys.used() }
 /// Returns how many keys the set holds.
 export fn count(of: &Set(K)) -> u32 where K in any { return of.keys.count }
 
+/// Returns whether the set holds no key.
+export fn is_empty(of: &Set(K)) -> bool where K in any { return of.keys.count == 0 }
+
+/// Returns how many keys the set can hold in its present storage. The key list or the [Indexes.capacity] of the index
+/// can set the limit. [Growable] raises it as keys come.
+export fn capacity(of: &Set(K)) -> u32 where K in any {
+  return u32(min(length(of.keys.memory), u64(of.index.capacity())))
+}
+
 /// Returns the zero-based position of [key] in [used], or `none` if absent. Removal can change positions.
 export fn place_of(of: &Set(K), key: K) -> u32? where K in any {
   let keys = of.keys.used()
@@ -55,14 +70,49 @@ export fn place_of(of: &Set(K), key: K) -> u32? where K in any {
 /// Returns whether the set holds [key].
 export fn contains(of: &Set(K), key: K) -> bool where K in any { return of.place_of(key) != none }
 
+workload small(seed: u64, held: u32 in small_room / 2..=small_room, pick: u32, hit: bool) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; small_room]), slots = stack([u64; small_slots]), seed = seed, held = held)
+  contains(of = &set, key = if hit then pick % held else held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32, hit: bool) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  contains(of = &set, key = if hit then pick % held else held)
+}
+
 /// Returns `true` for a newly appended [key], `false` for a duplicate or `none` if a new key cannot fit. Only a
 /// successful insertion changes the set.
 export fn add(to: &Set(K), key: K) -> bool? where K in any {
+  return to.add_hashed(key = key, hash = (seed) { hash(key, seed) })
+}
+
+workload small(seed: u64, held: u32 in small_room / 2..small_room, pick: u32, hit: bool) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; small_room]), slots = stack([u64; small_slots]), seed = seed, held = held)
+  add(to = &set, key = if hit then pick % held else held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hit: bool) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  add(to = &set, key = if hit then pick % held else held)
+}
+
+/// Does [add] and takes the hash of [key] from [hash], for a caller that has it already, as `Growable.add` has. For
+/// each `seed`, [hash] must give `hash(key, seed)`, or the key is not found again.
+export fn add_hashed(to: &Set(K), key: K, hash: fn(seed: u64) -> u64) -> bool? where K in any {
   let keys = to.keys.used()
   let at = to.keys.count
-  if at >= length(to.keys.memory) { return if to.contains(key) then false else none }
+  // The seed of an index does not change while it is searched, so the key is hashed once for both ways.
+  let own = hash(seed = to.index.seed)
+  if at >= length(to.keys.memory) {
+    let is_held = to.index.find(hash = (_) { own }, same = (n) { is_key(keys = keys, at = n, key = key) }) != none
+    return if is_held then false else none
+  }
   let index = &to.index
-  let place = index.find_or_insert(hash = (seed) { hash(key, seed) }, number = at, same = (n) {
+  let place = index.find_or_insert(hash = (_) { own }, number = at, same = (n) {
     is_key(keys = keys, at = n, key = key)
   }) else { return none }
   return place == at and to.keys.push(key)
@@ -86,6 +136,18 @@ export fn remove(from: &Set(K), key: K) -> bool where K in any {
   return from.keys.remove(at) != none
 }
 
+workload small(seed: u64, held: u32 in small_room / 2..=small_room, pick: u32) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; small_room]), slots = stack([u64; small_slots]), seed = seed, held = held)
+  remove(from = &set, key = pick % held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  remove(from = &set, key = pick % held)
+}
+
 /// Removes [key] by moving the last key into its place, returning `false` if absent. Order can change. At most one key
 /// moves, though collisions can still lengthen the search.
 export fn swap_remove(from: &Set(K), key: K) -> bool where K in any {
@@ -100,33 +162,244 @@ export fn swap_remove(from: &Set(K), key: K) -> bool where K in any {
   return true
 }
 
+workload small(seed: u64, held: u32 in small_room / 2..=small_room, pick: u32) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; small_room]), slots = stack([u64; small_slots]), seed = seed, held = held)
+  swap_remove(from = &set, key = pick % held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  swap_remove(from = &set, key = pick % held)
+}
+
 /// Removes matching keys and returns the number removed. Calls [predicate] once per key in order and preserves the
-/// order of survivors. Leave the set unchanged inside the callback.
+/// order of survivors. Leave the set unchanged inside the callback. Where many are removed, the index is built anew.
 export fn remove_where(from: &Set(K), predicate: fn(it: K) -> bool) -> u32 where K in any {
   let keys = from.keys.used()
   let index = &from.index
+  let lines = length(index.slots) / Indexes.slots_per_line
   var kept: u32 = 0
+  // The least position of a key that goes, read only once one has.
+  var first: u32 = greatest(u32)
+  // Keeping the index up takes a lookup for each key that goes or moves, so for all from `first` on. Building it anew
+  // passes over its lines and takes a lookup for each survivor, also those before `first`. That is less once more than
+  // `first + lines` keys have gone, and from there on the index is left alone.
+  var is_stale = false
   for i in 0..length(keys) {
     let key = keys[i]
     if predicate(it = key) {
-      let _ = index.remove(hash = (seed) { hash(key, seed) }, same = (n) { n == i })
+      first = min(first, i)
+      is_stale = is_stale or i >= u64(kept) + u64(first) + lines
+      if not is_stale { let _ = index.remove(hash = (seed) { hash(key, seed) }, same = (n) { n == i }) }
     } else {
       if kept < i {
         // Position `kept` is free because its previous occupant was removed or already moved forward.
-        let _ = index.renumber(hash = (seed) { hash(key, seed) }, from = i, to = kept)
+        if not is_stale { let _ = index.renumber(hash = (seed) { hash(key, seed) }, from = i, to = kept) }
         keys[kept] = key
       }
       kept += 1
     }
   }
   from.keys.truncate(kept)
+  if is_stale {
+    index.clear()
+    // These keys had a slot each before, so none is refused. No two are alike.
+    for i in 0..kept {
+      let _ = index.insert_new(hash = (seed) { hash_at(keys = keys, at = i, seed = seed) }, number = i)
+    }
+  }
   return length(keys) - kept
+}
+
+// Remove any set of keys from a set whose slots fill several lines. Few removals keep the index up, many build it
+// anew, and both leave each survivor at its position.
+property(picked: u32x2, kind: u32 in 0..4, held: u32 in 0..=24, seed: u64) {
+  let set = stack(Set(u32))
+  set.keys = Lists.List(memory = stack([u32; 24]))
+  set.index.slots = stack([u64; 32])
+  set.index.seed = seed
+  for i in 0..held { set.add(i) == true }
+  let one: u32 = 1 << (picked.x % 32)
+  let mask = match kind {
+    0 { picked.x }
+    1 { picked.x & picked.y }
+    2 { one }
+    else { ~one }
+  }
+  var at: u32 = 0
+  let removed = set.remove_where((_) {
+    let is_gone = (mask >> (at % 32)) & 1 != 0
+    wrap(at += 1)
+    is_gone
+  })
+  at == held and removed == count(for i in 0..held where (mask >> i) & 1 != 0)
+  set.count() + removed == held and set.index.count == set.count()
+  var left: u32 = 0
+  for i in 0..held {
+    if (mask >> i) & 1 == 0 {
+      set.place_of(i) == left
+      wrap(left += 1)
+    } else {
+      not set.contains(i)
+    }
+  }
+}
+
+// About one key in 64 goes, which keeps the index up.
+workload sparse(seed: u64, held: u32 in large_room / 2..=large_room, rest: u32 in 0..64) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  remove_where(from = &set, predicate = (it) { it % 64 == rest })
+}
+
+// Three in four go, which builds the index anew.
+workload dense(seed: u64, held: u32 in large_room / 2..=large_room, rest: u32 in 0..4) {
+  let set = stack(Set(u32))
+  fill(of = &set, keys = stack([u32; large_room]), slots = stack([u64; large_slots]), seed = seed, held = held)
+  remove_where(from = &set, predicate = (it) { it % 4 != rest })
+}
+
+// ---- Two sets
+
+/// Returns whether every key of [a] is a key of [of]. An empty set is a subset of every set.
+export fn is_subset(a: &Set(K), of: &Set(K)) -> bool where K in any {
+  if a.count() > of.count() { return false }
+  for key in a.used() {
+    if not of.contains(key) { return false }
+  }
+  return true
+}
+
+/// Returns whether the sets hold the same keys, in any order.
+export fn equal(a: &Set(K), b: &Set(K)) -> bool where K in any {
+  return a.count() == b.count() and a.is_subset(of = &b)
+}
+
+/// Returns whether the sets have at least one key in common.
+export fn intersects(a: &Set(K), b: &Set(K)) -> bool where K in any {
+  // Each key of the smaller set is looked up in the larger one.
+  if a.count() <= b.count() { return any_shared(smaller = &a, larger = &b) }
+  return any_shared(smaller = &b, larger = &a)
+}
+
+fn any_shared(smaller: &Set(K), larger: &Set(K)) -> bool where K in any {
+  for key in smaller.used() {
+    if larger.contains(key) { return true }
+  }
+  return false
+}
+
+/// Keeps only the keys that [other] holds too and returns the number removed. The keys that stay keep their order. One
+/// set handed as both keeps every key.
+export fn intersect_with(of: &Set(K), other: &Set(K)) -> u32 where K in any {
+  return of.remove_where((it) { not other.contains(it) })
+}
+
+/// Removes every key that [other] holds and returns the number removed. The keys that stay keep their order. One set
+/// handed as both ends empty.
+export fn difference_with(from: &Set(K), other: &Set(K)) -> u32 where K in any {
+  // Where [other] is [from], this reads the set that [remove_where] changes. That is sound because it asks for each key
+  // before it takes anything of that key out, and until then the key is found.
+  return from.remove_where((it) { other.contains(it) })
+}
+
+// Two sets of keys below [tried_keys], held against their bits. `b` is at times any set, a part of `a`, more than `a`,
+// `a` itself or apart from `a`, and `c` holds the keys of `a` in the opposite order.
+property(one: u32, two: u32, kind: u32 in 0..5, start: u32 in 0..tried_keys, seed: u64) {
+  let every: u32 = (1 << tried_keys) - 1
+  let in_a = one & every
+  let in_b = every & match kind {
+        0 { two }
+        1 { in_a & two }
+        2 { in_a | two }
+        3 { in_a }
+        else { ~in_a & two }
+      }
+  let a = stack(Set(u32))
+  a.keys = Lists.List(memory = stack([u32; tried_keys]))
+  a.index.slots = stack([u64; key_slots])
+  a.index.seed = seed
+  let b = stack(Set(u32))
+  b.keys = Lists.List(memory = stack([u32; tried_keys]))
+  b.index.slots = stack([u64; key_slots])
+  b.index.seed = seed
+  let c = stack(Set(u32))
+  c.keys = Lists.List(memory = stack([u32; tried_keys]))
+  c.index.slots = stack([u64; key_slots])
+  add_picked(to = &a, picked = in_a, start = start, is_down = false)
+  add_picked(to = &b, picked = in_b, start = 0, is_down = false)
+  add_picked(to = &c, picked = in_a, start = start, is_down = true)
+
+  a.is_subset(of = &b) == (in_a & ~in_b == 0)
+  b.is_subset(of = &a) == (in_b & ~in_a == 0)
+  a.equal(b = &b) == (in_a == in_b)
+  a.equal(b = &c) and c.equal(b = &a) and a.equal(b = &a)
+  a.intersects(b = &b) == (in_a & in_b != 0)
+  b.intersects(b = &a) == (in_a & in_b != 0)
+
+  a.intersect_with(other = &b) == popcount(in_a & ~in_b)
+  holds_picked(of = &a, picked = in_a & in_b, start = start, is_down = false)
+  c.difference_with(other = &b) == popcount(in_a & in_b)
+  holds_picked(of = &c, picked = in_a & ~in_b, start = start, is_down = true)
+  holds_picked(of = &b, picked = in_b, start = 0, is_down = false)
+}
+
+// One set handed as both. Each key is looked up before anything of it is taken out, so every key goes, also from slots
+// of several lines, where the index is left alone part of the way.
+example {
+  let set = stack(Set(u32))
+  set.keys = Lists.List(memory = stack([u32; 24]))
+  set.index.slots = stack([u64; 32])
+  for key in 0..24u32 { set.add(key) == true }
+  set.intersect_with(other = &set) == 0
+  set.count() == 24 and set.index.count == 24
+  set.difference_with(other = &set) == 24
+  set.is_empty() and set.index.count == 0
+  for key in 0..24u32 { not set.contains(key) and set.add(key) == true }
 }
 
 /// Removes all keys, retaining capacity and seed.
 export fn clear(of: &Set(K)) where K in any {
   of.keys.clear()
   of.index.clear()
+}
+
+// Fixed storage from empty to full and back. A full set still tells a key that it holds from one that does not fit.
+example {
+  let set = stack(Set(u32))
+  set.is_empty() and set.count() == 0 and set.capacity() == 0 and length(set.used()) == 0
+  set.add(1) == none
+  set.keys = Lists.List(memory = stack([u32; tried_most]))
+  set.index.slots = stack([u64; example_slots])
+  set.is_empty() and set.capacity() == tried_most
+  for key in 0..tried_most { set.add(key) == true }
+  not set.is_empty() and set.count() == tried_most
+  set.add(0) == false
+  set.add(tried_most) == none
+  not set.contains(tried_most) and set.count() == tried_most
+
+  // In order, each key behind the one that goes moves one place forward.
+  set.remove(1) and not set.remove(1)
+  set.place_of(0) == 0 and set.place_of(2) == 1 and set.place_of(5) == 4
+  // By a swap, only the last key moves, into the gap.
+  set.swap_remove(0) and not set.swap_remove(0)
+  set.place_of(5) == 0 and set.place_of(2) == 1 and set.place_of(4) == 3
+  set.add(1) == true and set.place_of(1) == 4
+
+  set.clear()
+  set.is_empty() and set.capacity() == tried_most and set.index.count == 0 and not set.contains(2)
+}
+
+// The slots can set the limit too.
+example {
+  let set = stack(Set(u32))
+  set.keys = Lists.List(memory = stack([u32; tried]))
+  set.index.slots = stack([u64; 4])
+  set.capacity() == 3
+  for key in 0..3u32 { set.add(key) == true }
+  set.add(0) == false and set.add(3) == none and set.count() == 3
 }
 
 // Compare against a linear search over ten possible keys. Either the list limit [capacity] or the six-key limit of
@@ -167,4 +440,51 @@ property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
     for i in 0..min(length(keys), length(ones)) { keys[i] == (ones[i], 7) and set.place_of(keys[i]) == i }
     for k in 0..tried_keys { set.contains((k, 7)) == any(for it in ones { it == k }) }
   }
+}
+
+// ---- Test inputs
+
+// The key [i] steps into the keys below [tried_keys], from [start] upwards or downwards and around.
+fn key_at(i: u32 in 0..tried_keys, start: u32 in 0..tried_keys, is_down: bool) -> u32 in 0..tried_keys {
+  return (start + (if is_down then tried_keys - 1 - i else i)) % tried_keys
+}
+
+// Adds the keys that [picked] has bits for, in the order of [key_at].
+fn add_picked(to: &Set(u32), picked: u32, start: u32 in 0..tried_keys, is_down: bool) {
+  for i in 0..tried_keys {
+    let key = key_at(i = i, start = start, is_down = is_down)
+    if (picked >> key) & 1 != 0 { let _ = to.add(key) }
+  }
+}
+
+// Whether [of] holds the keys that [picked] has bits for and no others, in the order of [key_at], each indexed at its
+// position.
+fn holds_picked(of: &Set(u32), picked: u32, start: u32 in 0..tried_keys, is_down: bool) -> bool {
+  var place: u32 = 0
+  for i in 0..tried_keys {
+    let key = key_at(i = i, start = start, is_down = is_down)
+    if (picked >> key) & 1 == 0 {
+      if of.contains(key) { return false }
+    } else {
+      if of.place_of(key) != place { return false }
+      place = wrap(place + 1)
+    }
+  }
+  return of.count() == place and of.index.count == place
+}
+
+// ---- Workload inputs
+
+// One table in a few lines and one that fills many, each drawn between half full and full.
+const small_room: u32 = 12
+const large_room: u32 = 768
+const small_slots = Indexes.slots_for(count = small_room)
+const large_slots = Indexes.slots_for(count = large_room)
+
+// Gives [of] its storage and the keys from 0 up to [held].
+fn fill(of: &Set(u32), keys: &[u32], slots: &[u64], seed: u64, held: u32) {
+  of.keys = Lists.List(memory = keys)
+  of.index.slots = slots
+  of.index.seed = seed
+  for i in 0..held { let _ = of.add(i) }
 }

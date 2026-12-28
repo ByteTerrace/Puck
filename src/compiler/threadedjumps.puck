@@ -187,7 +187,7 @@ positional fn is_entered(w: &Work, notes: [Assembler.Note], label: u32) -> bool 
 // too long, or something in it cannot stand twice.
 positional fn copy(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], at: u32, way: u32) -> bool {
   let start = w.parts.count
-  var here = at
+  var here: u32 = at
   var jumped: u32 = 0
   while here != way bound nowhere {
     if w.parts.count - min(start, w.parts.count) >= longest { return false }

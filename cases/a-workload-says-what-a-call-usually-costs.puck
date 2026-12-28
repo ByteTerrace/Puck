@@ -1,0 +1,14 @@
+// The branch of `mostly_short` holds in 1 call of 100, so its usual time leaves the work of that branch out and its
+// longest time does not.
+// puckc ask Rare.mostly_short prints ", by its `workload`"
+module Rare
+
+export fn mostly_short(x: u64) -> u64 {
+  var y = x
+  if x % 100 == 0 {
+    for _ in 0..64 { y = wrap((y ^ (y >> 9)) * 0x9E3779B97F4A7C15) }
+  }
+  return y
+}
+
+workload(x: u64 in 0..999999) { mostly_short(x = x) }

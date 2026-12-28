@@ -383,7 +383,14 @@ export const opt_arm64: CommandLines.Option = CommandLines.Option(
   name = "--arm64",
   value = "<program>",
   kind = .text,
-  says = "Run the tests as an ARM64 program of Linux too, with this program in front, such as an emulator. Its arguments can stand behind it in the same word.",
+  optional = true,
+  operand_ending = ".puck",
+  says = "Run the tests as ARM64 code too. Without a program, `puckc` runs that code itself: then write this behind the paths or before another option. With one, an ARM64 program of Linux is run with that program in front, such as an emulator. Its arguments can stand behind it in the same word.",
+)
+// `ask` takes the same word, and no program behind it.
+const arm64_code: CommandLines.Option = CommandLines.Option(
+  name = opt_arm64.name,
+  says = "Show the ARM64 code of Linux.",
 )
 export const opt_update_cases: CommandLines.Option = CommandLines.Option(
   name = "--update-cases",
@@ -634,8 +641,8 @@ export const verb_measure: [u8] = "measure"
 /// The names of the commands, in the order of the general and compiler help pages.
 export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
-  verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change, verb_move,
-  verb_edit, verb_plant, verb_seed, verb_worktree, verb_mcp, verb_measure
+  verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
+  verb_move, verb_edit, verb_plant, verb_seed, verb_worktree, verb_mcp, verb_measure
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -878,8 +885,12 @@ export positional fn with_command(
       summary = "Show a declaration, its uses or its machine code.",
       details = "Ask about Module.function or an enum variant. Request code to select an instruction set. Defaults to baseline.",
       least = 1,
-      options = [opt_root, opt_and, opt_source, opt_code, opt_steps, opt_isa],
-      rules = [wants(opt_isa, opt_code)],
+      options = [opt_root, opt_and, opt_source, opt_code, opt_steps, opt_isa, arm64_code],
+      rules = [
+        wants(opt_isa, opt_code),
+        wants(arm64_code, opt_code),
+        CommandLines.Rule(option = arm64_code.name, other = opt_isa.name, relation = .excludes)
+      ],
     ))
     return does(command = command, shared = shared)
   }
@@ -1117,9 +1128,7 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       return refused("only the host of a page takes", opt_joins.name)
     }
   }
-  if name == verb_states
-      and CommandLines.given(&parsed, opt_one)
-      and (CommandLines.given(&parsed, opt_keep) or n > 0) {
+  if name == verb_states and CommandLines.given(&parsed, opt_one) and (CommandLines.given(&parsed, opt_keep) or n > 0) {
     return refused("omit world names and --keep with", opt_one.name)
   }
   if name == verb_check {
@@ -1160,8 +1169,7 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
     let comparisons = stack([opt_compare_seed, opt_compare_path, opt_compare_run])
     let compared = count(for o in comparisons where CommandLines.given(&parsed, o))
     if compared > 1 { return refused("choose only one comparison for", name) }
-    if CommandLines.given(&parsed, opt_compare_run)
-        and (n != 1 or is_seeded or (is_ticked and not is_replayed)) {
+    if CommandLines.given(&parsed, opt_compare_run) and (n != 1 or is_seeded or (is_ticked and not is_replayed)) {
       return refused("compare complete saves with", opt_compare_run.name)
     }
     if CommandLines.given(&parsed, opt_compare_seed) and is_replayed { return conflict(opt_compare_seed, opt_replay) }
@@ -1309,8 +1317,8 @@ export positional fn read(
 // Whether the command [name] takes [words].
 positional fn accepts(name: [u8], words: [[u8]]) -> bool {
   return (with_command(name, (command, shared) {
-        if read(command, shared, words, &stack(CommandLines.Parsed)).fault == .sound then 1 else 0
-      }) else 0) == 1
+    if read(command, shared, words, &stack(CommandLines.Parsed)).fault == .sound then 1 else 0
+  }) else 0) == 1
 }
 
 // An independent example of each command. The option trials below also cover the shared and worker options.
@@ -1322,6 +1330,10 @@ example {
   accepts("profile", ["a", "--", "--not-ours"])
   accepts("why", ["a", "A.x", "--tick", "2", "--compare-path", "abc"])
   accepts("check", ["a", "--platform", "web", "--passes"])
+  accepts("check", ["a.puck", "--arm64"]) and accepts("check", ["--arm64", "a.puck"])
+  accepts("check", ["--arm64", "qemu-aarch64", "a.puck"]) and not accepts("check", ["--arm64", "qemu-aarch64"])
+  accepts("ask", ["A.x", "--code", "--arm64"])
+  not accepts("ask", ["A.x", "--arm64"]) and not accepts("ask", ["A.x", "--code", "--arm64", "--isa", "upper"])
   accepts("explain", ["T011.stack"])
   accepts("format", ["a", "--check"])
   accepts("build", ["a"])
@@ -1388,6 +1400,12 @@ positional fn tries(command: CommandLines.Command, shared: [CommandLines.Option]
   let alone = read(command, shared, all[0..1 + takes], &parsed)
   if alone.fault == .unknown_option or alone.fault == .missing_value or alone.fault == .not_a_number { return false }
   if alone.fault == .outside_range or alone.fault == .not_a_choice or alone.fault == .not_hex { return false }
+  // One whose value can be left out reads without it too, and only once.
+  if o.optional {
+    let once = read(command, shared, [o.name], &parsed).fault
+    let twice = read(command, shared, [o.name, o.name], &parsed).fault
+    return once != .missing_value and twice == .duplicate_option
+  }
   if takes == 1 and read(command, shared, [o.name], &parsed).fault != .missing_value { return false }
   if o.multiple { return true }
   if takes == 0 { return read(command, shared, [o.name, o.name], &parsed).fault != .sound }
