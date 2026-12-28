@@ -138,7 +138,9 @@ Which of two neighbours to take:
   [Springs](physics/springs.puck) follow a target, [Flocks](physics/flocks.puck) steer in a swarm, and a
   [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one. [Rivers](physics/rivers.puck) lets water run over
   a map of heights, forwards and back.
-- [UndoLogs](collections/undologs.puck) for what a state has to remember so that its steps can be undone.
+- [UndoLogs](collections/undologs.puck) for what a state has to remember so that its steps can be undone:
+  `UndoLogs.UndoLog(16, 512, 32)` has 16 lanes of 512 words and places for 2048 steps. A step pushes up to 64 bits at a
+  time, and the oldest steps go as their room is needed.
 - [Datagrams](datagrams.puck) for datagrams between games on several machines.
 - [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the

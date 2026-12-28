@@ -200,13 +200,13 @@ positional fn from(phase: u32 in 0..phases) -> i32 in 0..=1 { return i32(phase >
 export fn go(
   ground: &[[i32 in -highest..=highest; across]; across],
   water: &[[i32 in 0..=deepest; across]; across],
-  past: &UndoLogs.UndoLog(N),
+  past: &UndoLogs.UndoLog(across, N, B),
   was_ground: [[i32 in -highest..=highest; across]; across],
   was_water: [[i32 in 0..=deepest; across]; across],
   phase: u32 in 0..phases,
   is_back: bool,
   takes_soil: bool,
-) where N in 1..=UndoLogs.most_words {
+) where N in 1..=UndoLogs.most_words, B in 2..=UndoLogs.most_blocks {
   if not is_down(phase) {
     for y in 0..across {
       turn_row(
@@ -565,7 +565,7 @@ struct Grids {
   was_water: [[i32 in 0..=deepest; across]; across]
   first_ground: [[i32 in -highest..=highest; across]; across]
   first_water: [[i32 in 0..=deepest; across]; across]
-  past: UndoLogs.UndoLog(512)
+  past: UndoLogs.UndoLog(across, 512, 32)
 }
 fn step(s: &Grids, phase: u32 in 0..phases, is_back: bool, takes_soil: bool) {
   s.was_ground = s.ground
