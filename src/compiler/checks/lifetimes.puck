@@ -6028,8 +6028,9 @@ positional fn parting_at(l: &Lifetimes, region: u32, at: u32) -> u32? {
 // How many numbers [given_by_steps] says of each value.
 const given_words: u32 = 5
 
-// Puts into [to] where the values lead that the steps from [first] to before [end] gave, without those in their regions.
-positional fn given_by_steps(l: &Lifetimes, first: u32, end: u32, to: &Lists.List(u32)) {
+// Puts into [to] where the values lead that the steps from [first] to before [end] gave. Those of the steps in their regions
+// come along with [is_deep]: a step behind a construct can still read one of them, as the end of a block does.
+positional fn given_by_steps(l: &Lifetimes, first: u32, end: u32, to: &Lists.List(u32), is_deep: bool) {
   var at = first
   while at < end bound greatest(u32) {
     let step = l.body.step(at)
@@ -6046,11 +6047,12 @@ positional fn given_by_steps(l: &Lifetimes, first: u32, end: u32, to: &Lists.Lis
         next = if v == nowhere then nowhere else value_of(&l, v).next
       }
     }
-    at = max(l.body.behind(at), sat(at + 1))
+    at = if is_deep then sat(at + 1) else max(l.body.behind(at), sat(at + 1))
   }
 }
 
-// Has the values of these steps lead where [from] says, from the number [read] on. Returns the number behind the last.
+// Has the values of these steps, with those in their regions, lead where [from] says, from the number [read] on. Returns the
+// number behind the last.
 positional fn give_again(l: &Lifetimes, first: u32, end: u32, from: &Lists.List(u32), read: u32) -> u32 {
   var here = read
   var at = first
@@ -6070,7 +6072,7 @@ positional fn give_again(l: &Lifetimes, first: u32, end: u32, from: &Lists.List(
         next = if v == nowhere then nowhere else value_of(&l, v).next
       }
     }
-    at = max(l.body.behind(at), sat(at + 1))
+    at = sat(at + 1)
   }
   return here
 }
@@ -6102,7 +6104,7 @@ positional fn walk_parted(
   one = l.now
   // What the steps of this region gave the first time: the second one begins them anew.
   let gave = stack(Lists.List(u32))
-  given_by_steps(&l, first, end, &gave)
+  given_by_steps(&l, first, end, &gave, false)
   l.now = begins
   take_answer(&l, nth, false)
   walk_steps(&l, &types, &m, others, region, first, end, &facts)
@@ -6517,7 +6519,7 @@ positional fn blocks(
     var region = step.region
     while region != 0 bound greatest(u32) {
       let block = l.body.regions[region] else { break }
-      given_by_steps(&l, block.first, block.end, &kept)
+      given_by_steps(&l, block.first, block.end, &kept, true)
       region = block.beside
     }
     let begins = stack(State)
