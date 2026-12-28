@@ -515,12 +515,7 @@ positional fn try_every(
 enum Came { holds fails unknown }
 
 // Runs [c] with what lies in the frame of [r], with the steps that [r] has left, and lists in [lent] what it may reach.
-positional fn run(
-  r: &Interpreter.Run,
-  work: &Supplies.Supply,
-  c: &Claim,
-  lent: &Lists.List(Spans.Span),
-) -> Came {
+positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim, lent: &Lists.List(Spans.Span)) -> Came {
   let i = &c.inputs
   // The one that has no condition says nothing of it.
   r.memory[ReportPlaces.asks_at] = 1 else { return .unknown }
