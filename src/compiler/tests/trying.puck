@@ -310,7 +310,7 @@ positional fn twins_of(
   let bytes = Reaching.slot_at(i.bytes, points_of(&i))
   let first: &[u8] = room.zeros(bytes)
   let second: &[u8] = room.zeros(bytes)
-  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one))
+  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one), p.effort.draws)
   var pairs: u32 = 0
   var looked: u32 = 0
   let turns: u32 = u32(min(drawing.count, u64(greatest(u32))))
