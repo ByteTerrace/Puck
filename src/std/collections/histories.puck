@@ -87,16 +87,14 @@ export fn tick_of(of: History(T, N), back: u32) -> u32? where T in any, N in 1..
 /// With an entry for each tick this is one look, and else a binary search. It counts on ticks that never go back. If
 /// they do, it finds some entry that is not past [tick], and it may miss one. Call [drop_from] first where time runs
 /// backwards.
-export fn back_of(of: History(T, N), tick: u32) -> u32? where T in any, N in 1..=most {
+export fn back_of(of: History(T, N), tick: u32) -> u32? where T in any, N in 1..=most where result < N {
   let newest = of.tick_of(0) else { return none }
   if newest <= tick { return 0 }
   let guess = newest - tick
   // Several entries can have the same tick, and the last of them counts.
-  if let there = of.tick_of(guess) {
-    if there == tick {
-      let behind = of.tick_of(guess - 1) else { return none }
-      if behind > tick { return guess }
-    }
+  if guess < of.count and of.tick_of(guess) == tick {
+    let behind = of.tick_of(guess - 1) else { return none }
+    if behind > tick { return guess }
   }
   // All before `from` are past the tick, and none from `to` on is.
   var from: u32 in 0..=most = 0
@@ -148,7 +146,7 @@ property(n: u32 in 0..=150, steps: [u8 in 0..=3; 150], tick: u32 in 0..=460) {
 
 /// Takes the newest entry back and returns `false` if there is none. Unless another one had to go for it, the history
 /// has the same bytes as before the [add].
-export fn drop_latest(of: &History(T, N)) -> bool where T in any, N in 1..=most {
+export fn drop_latest(of: &History(T, N)) -> bool extra where T in any, N in 1..=most {
   let count = u32(of.count)
   if count == 0 { return false }
   let at = of.place(0) else { return false }
@@ -160,7 +158,7 @@ export fn drop_latest(of: &History(T, N)) -> bool where T in any, N in 1..=most 
 }
 
 /// Takes back the newest entries as long as they are of the tick [tick] or a later one, and returns how many.
-export fn drop_from(of: &History(T, N), tick: u32) -> u32 where T in any, N in 1..=most {
+export fn drop_from(of: &History(T, N), tick: u32) -> u32 in 0..=N extra where T in any, N in 1..=most {
   var dropped: u32 = 0
   for _ in 0..N {
     let newest = of.tick_of(0) else { return dropped }
