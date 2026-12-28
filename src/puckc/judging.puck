@@ -206,7 +206,7 @@ positional fn judged(w: &Work, room: &Supplies.Supply, runs: u32, share: unit64 
   }
   let all: &[Question] = room.zeros(count)
   for k in 0..length(all) {
-    // [all] has a place for each name, or none at all.
+    // `all` has a place for each name, or none at all.
     all[k].name = w.names.text(wrap(u32(k))) else { break }
     let from = 2 * u64(runs) * k
     let a = numbers[from..from + runs] else { break }
