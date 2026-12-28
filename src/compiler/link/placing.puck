@@ -18,6 +18,7 @@ import Coding
 import Crews
 import Depths
 import Emitted
+import Graphs
 import Growable
 import Indexes
 import Integers
@@ -513,32 +514,26 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
 // The places of [p] in an order in which each comes behind those that it calls, but for the calls of a cycle.
 positional fn callees_first(l: &Linker, p: &Plan) -> [u32] {
   let count = u32(min(length(p.order), nowhere))
-  let state: &[u8] = l.room.zeros(count)
-  let made = stack(Lists.List(u32))
-  let way = stack(Lists.List(u32))
+  let ways: &[Spans.Span] = l.room.zeros(count)
+  let ends = stack(Lists.List(u32))
   for k in 0..count {
-    l.room.push(&way, k)
-    while way.count != 0 and not l.room.short bound nowhere {
-      let at = way.get(way.count - 1) else { break }
-      let was = state[at] else 0
-      if was != 0 {
-        way.truncate(sat(way.count - 1))
-        if was == 1 {
-          state[at] = 2 else { break }
-          l.room.push(&made, at)
-        }
-        continue
-      }
-      state[at] = 1 else { break }
-      let one = p.order[at] else { break }
-      for x in one.fixups {
-        if x.sort != .function { continue }
-        let to = Linked.entry(&p.at, x.symbol)
-        if to != 0 and (state[to - 1] else 0) == 0 { l.room.push(&way, to - 1) }
-      }
+    let one = p.order[k] else { break }
+    let from = ends.count
+    for x in one.fixups {
+      if x.sort != .function { continue }
+      let to = Linked.entry(&p.at, x.symbol)
+      if to != 0 { l.room.push(&ends, to - 1) }
     }
+    // The calls of a function are taken from the last to the first, and which version has the code for the others
+    // hangs on that.
+    let own = Spans.between(at = from, end = ends.count)
+    Views.reverse(own.writable_view(ends.used()) else [])
+    ways[k] = own else { break }
   }
-  return made.used()
+  let graph = stack(Graphs.Graph(ways = ways, ends = ends.used()))
+  if let made = Graphs.order(of = &graph, from = &l.room.from) { return made }
+  l.room.mark_short()
+  return []
 }
 
 // Whether the digest number [n] of [all] is [digest].
