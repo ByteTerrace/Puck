@@ -1119,8 +1119,9 @@ export fn count(p: &Pattern, text: [u8], room: &[u64]) -> u64? {
 }
 
 /// Returns the longest match that begins at the place `at`, or `absent` if none does, also where that is within a
-/// letter. [room] is needed only for a lookahead of more than one letter, and then [room_for] words are enough. It
-/// writes into [room], so give it not that of a [PatternTables.Search] that is under way.
+/// letter. [room] is needed only for a lookahead of more than one letter, and then `length(text) / 64 + 1` words are
+/// enough, which [room_for] says more than. It writes into [room], so give it not that of a [PatternTables.Search] that
+/// is under way.
 export fn longest(p: &Pattern, text: [u8], at: u64, room: &[u64]) -> PatternTables.Outcome {
   if not ready(&p) { return .failed }
   let branches = p.branches[0..p.branch_count] else { return .failed }
@@ -1195,6 +1196,19 @@ example {
   arena.reset(0)
   let q = stack(Pattern())
   q.read(spelling = "\\d+(?=px)", from = &arena.source)
+}
+
+// A longest match behind a lookahead of more than one letter takes a bit for each place of the text.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 64))
+  p.read(spelling = "a(?=bb)", from = &arena.source)
+  let one = stack([u64; 1])
+  p.longest(text = "abbabab", at = 0, room = one) == .found(PatternTables.Match(at = 0, end = 1))
+  p.longest(text = "abbabab", at = 3, room = one) == .absent
+  p.longest(text = "abbabab", at = 0, room = []) == .failed
+  p.fault == .no_room
 }
 
 // A pattern that nothing matches has no branch, also where the one read before it had some.

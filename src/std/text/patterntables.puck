@@ -444,8 +444,9 @@ export positional fn whole_match(
 }
 
 /// Returns the longest match of one of [branches] that begins at [at], or `absent` if none does, also where [at] is
-/// within a letter. It is `failed` if the machine cannot go on, or if a lookahead of more than one letter needs [room]
-/// that is too small. `Patterns.longest` and [longest] call this.
+/// within a letter. It is `failed` if the machine cannot go on, or if a lookahead of more than one letter needs more
+/// words of [room] than it has, which takes a bit for each place of the text, `length(text) / 64 + 1` words.
+/// `Patterns.longest` and [longest] call this.
 export positional fn longest_match(
   branches: [Branch],
   text: [u8],
@@ -475,17 +476,17 @@ export positional fn longest_match(
     var settled: u64? = none
     if branch.has_ahead and not branch.ahead_local {
       // Only a pass from the end of the text can tell where such a condition holds.
-      if words * 2 > length(room) { return .failed }
+      if words > length(room) { return .failed }
       var ahead = branch.ahead_back
       var place = length(text)
       while true bound greatest(u32) {
-        put_bit(room, words, place, can_end(state = ahead))
+        put_bit(room, 0, place, can_end(state = ahead))
         if place <= at { break }
         let step = step_back(to = place)
         ahead = advance(state = ahead, letter = step.letter) else { return .failed }
         place = sat(place - max(step.width, 1u32))
       }
-      settled = words
+      settled = 0
     }
     let ran = run(b, branch, text, at, room, settled, Notes(), step_on, advance, can_end) else { return .failed }
     if let reached = ran.end { end = max(end else reached, reached) }
@@ -903,8 +904,8 @@ export fn room_for(table: [u32], bytes: u64) -> u64? {
 }
 
 /// Returns the longest match that begins at the place [at], by a table of [write], or `absent` if none does, also where [at]
-/// is within a letter. [room] is needed only for a lookahead of more than one letter, and then what [room_for] says is
-/// enough. It writes into [room], so give it not that of a [Search] that is under way. It is `failed` if [is_table] does
+/// is within a letter. [room] is needed only for a lookahead of more than one letter, and then `length(text) / 64 + 1`
+/// words are enough, which [room_for] says more than. It writes into [room], so give it not that of a [Search] that is under way. It is `failed` if [is_table] does
 /// not hold of [table], or the room is too small. Each call makes the pass of [is_table] first.
 export fn longest(table: [u32], text: [u8], at: u64, room: &[u64]) -> Outcome {
   let l = checked(table) else { return .failed }
