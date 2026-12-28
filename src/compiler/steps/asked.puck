@@ -214,6 +214,16 @@ positional fn has_range(l: &Lowered.Lowered, v: u32) -> bool {
   return type.kind.is_integer() and type.kind.bytes() <= 16 and l.words_in(v) == 0
 }
 
+// Whether what stands for the number [v] in the code is that number here, where it lies in [near]. Where all who read
+// it take its low bits alone, those are what stands, and they are another number if [near] goes past their type: -6 as
+// the `u64` that a `wrap` makes of it. A check that was proved reads nothing, so it can stand behind such a one, and
+// what it proved holds of the number and not of the bits.
+positional fn is_whole(l: &Lowered.Lowered, v: u32, near: Bounds.Range) -> bool {
+  let value = l.body.value(v)
+  if value.unit == 0 and not value.is_loose { return true }
+  return l.widths.low(v) == .none or near.within(Bounds.full(l.class(v).kind))
+}
+
 // Whether it is one number of at most 64 bits, of which a `prove` can say that it is at most another.
 positional fn is_counted(l: &Lowered.Lowered, v: u32) -> bool {
   if not has_range(&l, v) { return false }
@@ -226,8 +236,10 @@ positional fn is_counted(l: &Lowered.Lowered, v: u32) -> bool {
 positional fn rests(l: &Lowered.Lowered, v: u32, all: Bounds.Range, is_some: bool) {
   if not has_range(&l, v) or l.body.value(v).is == .constant { return }
   let x = l.one(v)
+  let here = l.range_here(v).meet(all)
+  if not is_whole(&l, v, here) { return }
   let full = Bounds.full(l.c.type(x).kind)
-  var near = l.range_here(v).meet(all).meet(full)
+  var near = here.meet(full)
   if is_some { near = near.without(Edges.End()) }
   if near.is_empty() or (full.within(near) and not is_some) { return }
   let made = Counting.claimed(&l, x, near, is_some or near.excludes_zero())
@@ -248,7 +260,9 @@ positional fn below(l: &Lowered.Lowered, a: u32, b: u32, less: i64, all: Bounds.
   let x = l.one(a)
   let y = l.one(b)
   let type = l.c.type(x)
-  let near = l.range_here(a).meet(ends).meet(Bounds.full(type.kind))
+  let here = l.range_here(a).meet(ends)
+  if not is_whole(&l, a, here) or not is_whole(&l, b, l.range_here(b)) { return }
+  let near = here.meet(Bounds.full(type.kind))
   if near.is_empty() { return }
   let numbers = stack([Bounds.bits(type.kind, near.low.near()), Bounds.bits(type.kind, near.high.near())])
   let extra = l.c.room.put_all(&l.c.numbers, numbers)
