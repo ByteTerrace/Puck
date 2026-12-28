@@ -53,7 +53,8 @@ which says so (`BUD07`), and then the world has no plan there.
 ### Reading an estimate
 
 Stack depth follows
-the deepest call chain, including saved registers and return addresses.
+the deepest chain of open calls, including saved registers and return addresses.
+A [tail call](lang.md#tail-calls) on a cycle opens none, so a cycle of them counts once.
 The composer allows 8 MiB for an unresolved system call. Frame recording
 counts five operations per pass.
 

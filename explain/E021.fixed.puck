@@ -1,0 +1,6 @@
+// edits mend it
+module Sum
+fn tally(n: u32 in 0..=100, total: u32) -> u32 bound n + 1 {
+  if n == 0 { return total }
+  return tally(n = n - 1, total = wrap(total + n))
+}

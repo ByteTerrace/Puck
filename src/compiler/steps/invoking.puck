@@ -9,8 +9,10 @@ import Lists
 import Lowered
 import Modules
 import Pir
+import SecretShapes
 import Spans
 import Surveying
+import Tailcalls
 import Types
 import Weaving
 
@@ -85,6 +87,219 @@ export positional fn takes_params(w: &Weaving.Loom) {
     w.l.c.room.push(&params, w.remains)
   }
   w.l.c.set_params(w.l.region, params.used())
+}
+
+/// Has each parameter of the function that is written, an arm of a merged cycle, be what its slots have now, and what
+/// its blocks change be what a turn begins with.
+export positional fn takes_member(w: &Weaving.Loom) {
+  let member = w.looped.members.get(w.looped.member) else { return }
+  let given = stack(Lists.List(u32))
+  for nth in 0..member.takes.count {
+    let slot = w.looped.places.get(i64(member.takes.at) + nth) else { break }
+    w.l.c.room.push(&given, w.looped.now.get(slot) else nowhere)
+  }
+  let closed_types = stack(Lists.List(u32))
+  Weaving.param_types(&w, w.l.f, w.given, &closed_types)
+  var next: u64 = 0
+  let heads = w.l.f.params
+  for nth in 0..heads.count {
+    let param = w.l.heads.params[i64(heads.at) + nth] else { break }
+    if w.l.row(param.type).is.form == .behaviour { continue }
+    let v = Weaving.param_value(&w, nth)
+    let type = closed_types.get(nth) else 0
+    let all = stack(Lists.List(Pir.Type))
+    Claiming.leaves(&w.l, type, &all)
+    let end = sat(next + all.count)
+    let own = given.used()[next..end] else {
+      w.l.lack(0)
+      return
+    }
+    next = end
+    if v == nowhere { continue }
+    Weaving.takes(&w.l, v, type, own)
+    if not w.is_bare { Weaving.says_fixed(&w, v) }
+  }
+  w.held = w.l.c.room.put_all(&w.values, given.used()[next..] else [])
+  w.threads = w.looped.turn_changed
+}
+
+/// Notes where in the loop of its cycle the values of the function that [w.l] stands at lie: each in the first slot of
+/// its type and secrets that no other value of the function has, or in a new one.
+export positional fn lays_out(w: &Weaving.Loom) {
+  let takes = stack(Lists.List(Weaving.Slot))
+  let gives = stack(Lists.List(Weaving.Slot))
+  let types = &w.l.types[0] else { return }
+  let closed_types = stack(Lists.List(u32))
+  Weaving.param_types(&w, w.l.f, w.given, &closed_types)
+  let heads = w.l.f.params
+  for nth in 0..heads.count {
+    let param = w.l.heads.params[i64(heads.at) + nth] else { break }
+    if w.l.row(param.type).is.form == .behaviour { continue }
+    let v = Weaving.param_value(&w, nth)
+    let type = closed_types.get(nth) else 0
+    let all = stack(Lists.List(Pir.Type))
+    Claiming.leaves(&w.l, type, &all)
+    let is = w.l.row(type).is
+    for k in 0..all.count {
+      var slot = Weaving.Slot(type = all.get(k) else Pir.Type())
+      slot.secret = v != nowhere and w.secrets.is_secret_atom(&w.l.body, v, k)
+      if k == 0 {
+        slot.hidden = SecretShapes.behind(&types, type, [])
+        let is_read = if is.form == .view then is.marks & .writes == .none else is.marks & .one != .none
+        slot.reads = slot.hidden != 0 and is_read
+      }
+      w.l.c.room.push(&takes, slot)
+    }
+  }
+  for one in w.handings {
+    for k in 0..one.taken.count {
+      let type = (one.taken.view(w.taken) else [])[k] else { break }
+      w.l.c.room.push(&takes, Weaving.Slot(type = type, secret = Weaving.has_bit(one.veiled, k)))
+    }
+  }
+  let results = stack(Lists.List(Pir.Type))
+  Claiming.leaves(&w.l, w.l.f.gives, &results)
+  let behind = SecretShapes.behind(&types, w.l.f.gives, [])
+  for k in 0..results.count {
+    var slot = Weaving.Slot(type = results.get(k) else Pir.Type(), secret = w.secrets.is_secret_result())
+    if k == 0 { slot.hidden = behind }
+    w.l.c.room.push(&gives, slot)
+  }
+  let member = stack(Weaving.Member)
+  member.takes = places(&w, takes.used(), &w.looped.slots)
+  member.gives = places(&w, gives.used(), &w.looped.results)
+  w.l.c.room.push(&w.looped.members, member)
+}
+
+// Puts behind [Weaving.Looped.places] the slot of [slots] in which each of [values] lies, and returns where they are.
+positional fn places(w: &Weaving.Loom, values: [Weaving.Slot], slots: &Lists.List(Weaving.Slot)) -> Spans.Span {
+  let at = w.looped.places.count
+  for value in values {
+    var found = nowhere
+    for k in 0..slots.count {
+      let slot = slots.get(k) else { break }
+      if slot.type != value.type or slot.secret != value.secret or slot.hidden != value.hidden { continue }
+      if slot.reads != value.reads { continue }
+      if any(for n in at..max(at, w.looped.places.count) { (w.looped.places.get(n) else nowhere) == k }) { continue }
+      found = k
+      break
+    }
+    if found == nowhere { found = w.l.c.room.put(&slots, value) }
+    w.l.c.room.push(&w.looped.places, found)
+  }
+  return Spans.between(at = at, end = w.looped.places.count)
+}
+
+/// Has each slot be carried by the loop in which the tail call at [at] hands on another value than the slot has. [w.l]
+/// stands at the function that calls, the one [from] of the cycle, and the call means the one [to].
+export positional fn carries(w: &Weaving.Loom, at: u32, from: u32, to: u32) {
+  let own = w.l.body.step(at)
+  let f = w.l.heads.functions[own.number] else { return }
+  let source = w.looped.members.get(from) else { return }
+  let target = w.looped.members.get(to) else { return }
+  let given = Filling.closed_run(&w.desk, own.other, w.given)
+  var next: u32 = 0
+  var nth: u32 = 0
+  for k in 0..f.params.count {
+    let param = w.l.heads.params[i64(f.params.at) + k] else { break }
+    if w.l.row(param.type).is.form == .behaviour { continue }
+    let v = w.l.body.read(own, nth)
+    wrap(nth += 1)
+    let all = stack(Lists.List(Pir.Type))
+    Claiming.leaves(&w.l, Weaving.param_type(&w, param, given), &all)
+    // Where the value is a parameter of the function that calls, its pieces stand behind those of the ones in front.
+    var had: u32 = nowhere
+    var width: u32 = 0
+    if v != nowhere and w.l.body.value(v).is == .param {
+      had = 0
+      for n in 0..w.l.f.params.count {
+        let one = w.l.heads.params[i64(w.l.f.params.at) + n] else { break }
+        if w.l.row(one.type).is.form == .behaviour { continue }
+        let pieces = stack(Lists.List(Pir.Type))
+        Claiming.leaves(&w.l, Weaving.param_type(&w, one, w.given), &pieces)
+        if n == w.l.body.value(v).of {
+          width = pieces.count
+          break
+        }
+        had = sat(had + pieces.count)
+      }
+    }
+    for i in 0..all.count {
+      var mine = nowhere
+      if had != nowhere and i < width { mine = w.looped.places.get(i64(source.takes.at) + had + i) else nowhere }
+      hands_to(&w, target, next, mine)
+      wrap(next += 1)
+    }
+  }
+  // Behind the arguments stands what the blocks take that are handed on, which lies behind those of the caller too.
+  var held: u32 = sat(source.takes.count - u32(min(length(w.taken), greatest(u32))))
+  var blocks: u32 = 0
+  for k in 0..f.params.count {
+    let param = w.l.heads.params[i64(f.params.at) + k] else { break }
+    if w.l.row(param.type).is.form != .behaviour { continue }
+    let one = w.l.body.handed[u64(own.extra) + blocks] else Core.Handed()
+    wrap(blocks += 1)
+    if one.is != .param { continue }
+    let had = handing(&w, one.number)
+    for n in 0..had.taken.count {
+      let mine = w.looped.places.get(i64(source.takes.at) + held + had.taken.at + n) else nowhere
+      hands_to(&w, target, next, mine)
+      wrap(next += 1)
+    }
+  }
+}
+
+// The value [nth] that the function [target] takes gets what the slot [mine] has, or for [nowhere] another value.
+positional fn hands_to(w: &Weaving.Loom, target: Weaving.Member, nth: u32, mine: u32) {
+  let slot = w.looped.places.get(i64(target.takes.at) + nth) else { return }
+  if slot == mine { return }
+  if let own = &w.looped.slots.used()[slot] { own.is_carried = true }
+}
+
+/// Puts behind [to] the values with which the merged function is called for the values [own] of the function
+/// [Weaving.Looped.member]: its state number, each slot of its values or a zero, and what its blocks change.
+export positional fn spreads(w: &Weaving.Loom, own: [u32], to: &Lists.List(u32)) {
+  let member = w.looped.members.get(w.looped.member) else { return }
+  if w.looped.members.count > 1 {
+    w.l.c.room.push(&to, w.l.constant(Pir.single(kind = .u32), w.looped.member))
+  }
+  for k in 0..w.looped.slots.count {
+    let slot = w.looped.slots.get(k) else { break }
+    var value = nowhere
+    for nth in 0..member.takes.count {
+      if (w.looped.places.get(i64(member.takes.at) + nth) else nowhere) == k { value = own[nth] else nowhere }
+    }
+    w.l.c.room.push(&to, if value == nowhere then w.l.zero(slot.type) else value)
+  }
+  w.l.c.room.push_all(&to, own[u64(member.takes.count)..] else [])
+}
+
+/// Puts behind [to] what the function [Weaving.Looped.member] gives of the values [made] of the merged function: each
+/// of its results from its slot, and behind them what the blocks changed.
+export positional fn picks(w: &Weaving.Loom, made: [u32], to: &Lists.List(u32)) {
+  let member = w.looped.members.get(w.looped.member) else { return }
+  for nth in 0..member.gives.count {
+    let slot = w.looped.places.get(i64(member.gives.at) + nth) else { break }
+    w.l.c.room.push(&to, made[slot] else nowhere)
+  }
+  w.l.c.room.push_all(&to, made[u64(w.looped.results.count)..] else [])
+}
+
+/// Has [to], which holds what the arm that is written gives, hold that in the result slots of the merged function, with
+/// zeros in those of the others.
+export positional fn into_results(w: &Weaving.Loom, to: &Lists.List(u32)) {
+  let member = w.looped.members.get(w.looped.member) else { return }
+  let had = stack(Lists.List(u32))
+  w.l.c.room.push_all(&had, to.used())
+  to.clear()
+  for k in 0..w.looped.results.count {
+    let slot = w.looped.results.get(k) else { break }
+    var value = nowhere
+    for nth in 0..member.gives.count {
+      if (w.looped.places.get(i64(member.gives.at) + nth) else nowhere) == k { value = had.get(nth) else nowhere }
+    }
+    w.l.c.room.push(&to, if value == nowhere then w.l.zero(slot.type) else value)
+  }
 }
 
 // Whether [f] is code of an instance, which gets the state and what the world says of the tick.
@@ -247,6 +462,43 @@ export positional fn handing(w: &Weaving.Loom, param: u32) -> Weaving.Handing {
   return first(for one in w.handings where one.param == param) else Weaving.Handing()
 }
 
+/// Whether the call [own] of [f] in the body [body] makes a block or names a function for one. Such a call is none of
+/// a cycle: it means another version of the function, which does not come back to it.
+export positional fn makes_function(
+  types: &Types.Table,
+  params: [Modules.Param],
+  f: Modules.Function,
+  body: &Core.Body,
+  own: Core.Step,
+) -> bool {
+  var nth: u32 = 0
+  for k in 0..f.params.count {
+    let param = params[i64(f.params.at) + k] else { break }
+    if types.row(param.type).is.form != .behaviour { continue }
+    let one = body.handed[u64(own.extra) + nth] else Core.Handed()
+    wrap(nth += 1)
+    if one.is == .block or one.is == .function { return true }
+  }
+  return false
+}
+
+// A tail call on a cycle is a turn of a loop and no call (`spec/pir.md` §3.11). The arms of a merged cycle make it one,
+// so one that comes here as a call would take stack without a word.
+positional fn guards(w: &Weaving.Loom, at: u32, own: Core.Step, f: Modules.Function) {
+  let l = &w.l
+  if f.marks & .imported != .none or f.cycle != l.f.cycle or f.cycle == 0 or f.cycle == greatest(u32) { return }
+  let types = &l.types[0] else { return }
+  let read = stack(Core.Body)
+  read = w.looped.read
+  if makes_function(&types, l.heads.params, f, &read, read.step(at)) { return }
+  let frame: &[bool] = l.c.room.zeros(length(read.values))
+  if l.c.room.short { return }
+  Tailcalls.framed(&types, &read, frame)
+  if Tailcalls.keeps(&types, &read, at, f.gives, w.looped.read_gives, frame) != .nothing { return }
+  l.is_unmerged = true
+  l.lack(at)
+}
+
 export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
   let l = &w.l
   let operands = stack(Lists.List(u32))
@@ -282,6 +534,8 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
     l.lack(at)
     return
   }
+  let target = if w.looped.is_on then (w.looped.targets[at] else 0) else 0
+  if target == 0 { guards(&w, at, own, f) }
   var nth: u32 = 0
   var blocks: u32 = 0
   // The types that the call puts into what `f` leaves open can name what the function here leaves open.
@@ -334,15 +588,24 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
     link.handed = hands_over(&w, own, f, &operands, &threads)
     link.veiled = w.changed_veiled
   }
-  if Asked.goes_on_with(&w, f) {
-    if w.counts.depth != 0 { l.c.room.push(&operands, Asked.less(&w, w.deeper, if Modules.counts(f) then 1 else 0)) }
-    if w.counts.total != 0 { l.c.room.push(&operands, w.remains) }
+  if target != 0 and Weaving.is_jump(&w, at) {
+    jumps(&w, wrap(target - 1), operands.used())
+    return
   }
-  l.c.room.push_all(&results, threads.used())
-  let made = gives_all(&l, Pir.Step(op = .call), operands.used(), results.used())
-  link.row = w.l.c.maker(made[0] else nowhere)
-  if link.row == nowhere { link.row = sat(w.l.c.steps.count - 1) }
-  l.c.room.push(&w.links, link)
+  var made: [u32] = []
+  if target != 0 {
+    made = calls_member(&w, wrap(target - 1), f, operands.used())
+  } else {
+    if Asked.goes_on_with(&w, f) {
+      if w.counts.depth != 0 { l.c.room.push(&operands, Asked.less(&w, w.deeper, if Modules.counts(f) then 1 else 0)) }
+      if w.counts.total != 0 { l.c.room.push(&operands, w.remains) }
+    }
+    l.c.room.push_all(&results, threads.used())
+    made = gives_all(&l, Pir.Step(op = .call), operands.used(), results.used())
+    link.row = w.l.c.maker(made[0] else nowhere)
+    if link.row == nowhere { link.row = sat(w.l.c.steps.count - 1) }
+    l.c.room.push(&w.links, link)
+  }
   if own.type != 0 and own.count > 0 { Weaving.takes(&l, own.value, own.type, made[0..gives_own] else []) }
   if threads.count == 0 { return }
   // What the blocks changed is behind it.
@@ -351,6 +614,51 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
   var next: u32 = 0
   for k in 0..changed { next = Weaving.holds(&w, sat(sat(own.value + sat(own.count - changed)) + k), last, next) }
   if next < length(last) { changes(&w, 0, last[next..]) }
+}
+
+// Writes a tail call of the cycle that is merged, to its function [to] with the values [operands]: the next turn of
+// the loop, with the state number of that and its values in their slots. A slot that it has nothing for keeps what it
+// has. What blocks change goes along with every way ([Weaving.exits]).
+positional fn jumps(w: &Weaving.Loom, to: u32, operands: [u32]) {
+  let target = w.looped.members.get(to) else { return }
+  let values = stack(Lists.List(u32))
+  if w.looped.members.count > 1 { w.l.c.room.push(&values, w.l.constant(Pir.single(kind = .u32), to)) }
+  for k in 0..w.looped.slots.count {
+    let slot = w.looped.slots.get(k) else { break }
+    if not slot.is_carried { continue }
+    var value = w.looped.now.get(k) else nowhere
+    for nth in 0..target.takes.count {
+      if (w.looped.places.get(i64(target.takes.at) + nth) else nowhere) == k { value = operands[nth] else nowhere }
+    }
+    w.l.c.room.push(&values, value)
+  }
+  Weaving.exits(&w, Weaving.Exit(to = Weaving.jumped, values = w.l.c.room.put_all(&w.values, values.used())))
+}
+
+// Writes a call that stays open of the function [to] of the cycle that is merged, which is [f], with the values
+// [operands]: the merged function calls itself with the state number of that, its values in their slots and zeros in
+// the others. Returns its results from their slots, and behind them what blocks changed.
+positional fn calls_member(w: &Weaving.Loom, to: u32, f: Modules.Function, operands: [u32]) -> [u32] {
+  let target = w.looped.members.get(to) else { return [] }
+  let inputs = stack(Lists.List(u32))
+  let was = w.looped.member
+  w.looped.member = to
+  spreads(&w, operands, &inputs)
+  if w.counts.depth != 0 { w.l.c.room.push(&inputs, Asked.less(&w, w.deeper, if Modules.counts(f) then 1 else 0)) }
+  if w.counts.total != 0 { w.l.c.room.push(&inputs, w.remains) }
+  let results = stack(Lists.List(Pir.Type))
+  for k in 0..w.looped.results.count {
+    w.l.c.room.push(&results, (w.looped.results.get(k) else Weaving.Slot()).type)
+  }
+  for v in (operands[u64(target.takes.count)..] else []) { w.l.c.room.push(&results, w.l.c.type(v)) }
+  let made = gives_all(&w.l, Pir.Step(op = .call), inputs.used(), results.used())
+  var row = w.l.c.maker(made[0] else nowhere)
+  if row == nowhere { row = sat(w.l.c.steps.count - 1) }
+  w.l.c.room.push(&w.links, Weaving.Link(row = row, is = .again))
+  let own = stack(Lists.List(u32))
+  picks(&w, made, &own)
+  w.looped.member = was
+  return own.used()
 }
 
 // Writes a step like [row], and returns the values that it gives, one of each of [types].

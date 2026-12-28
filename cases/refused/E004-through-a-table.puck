@@ -1,14 +1,14 @@
-// A call of an element of a table can be one of the caller itself, so its depth has to fall as in any other call.
+// A call of an element of a table can be one of the caller itself, so what its formula counts has to fall as in any other call.
 module Same
-fn down(n: u32 in 0..=9) -> u32 depth n + 1 { return if n == 0 then 0 else rules[n % 2](n = n) }  // says E004 "may leave the depth unchanged"
+fn down(n: u32 in 0..=9) -> u32 bound n + 1 { return if n == 0 then 0 else rules[n % 2](n = n) }  // says E004 "may leave the bound unchanged"
 fn stop(n: u32 in 0..=9) -> u32 { return n }
 const rules: [fn(n: u32 in 0..=9) -> u32; 2] = [down, stop]
 
 module Greater
-fn down(n: u32 in 0..=9) -> u32 depth n + 1 { return if n == 0 then 0 else rules[0](n = 9) }  // says E004 "may leave the depth unchanged"
+fn down(n: u32 in 0..=9) -> u32 bound n + 1 { return if n == 0 then 0 else rules[0](n = 9) }  // says E004 "may leave the bound unchanged"
 const rules: [fn(n: u32 in 0..=9) -> u32; 1] = [down]
 
 module In_a_Struct
 struct Rule { of: fn(n: u32 in 0..=9) -> u32 }
-fn down(n: u32 in 0..=9) -> u32 depth n + 1 { return if n == 0 then 0 else rule.of(n = n) }  // says E004 "may leave the depth unchanged"
+fn down(n: u32 in 0..=9) -> u32 bound n + 1 { return if n == 0 then 0 else rule.of(n = n) }  // says E004 "may leave the bound unchanged"
 const rule: Rule = Rule(of = down)

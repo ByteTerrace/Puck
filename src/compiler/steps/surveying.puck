@@ -14,6 +14,24 @@ const nowhere: u32 = Lowered.nowhere
 
 // Forgets what is known of the function before.
 export positional fn renews(w: &Weaving.Loom) {
+  renews_body(&w)
+  w.exits = Lists.List(memory = [])
+  w.tails = Lists.List(memory = [])
+  w.joins = Lists.List(memory = [])
+  w.goals = Lists.List(memory = [])
+  w.values = Lists.List(memory = [])
+  w.types = Lists.List(memory = [])
+  w.heads = Lists.List(memory = [])
+  w.links = Lists.List(memory = [])
+  w.handed = Lists.List(memory = [])
+  w.changed = Lists.List(memory = [])
+  w.blocks = Lists.List(memory = [])
+  w.held = Spans.Span()
+  w.threads = Spans.Span()
+}
+
+// The same for what is known of its body alone, which is all that another arm of a merged cycle forgets.
+export positional fn renews_body(w: &Weaving.Loom) {
   let count = length(w.l.body.steps)
   w.ways = w.l.c.room.zeros(count)
   w.fails = w.l.c.room.zeros(count)
@@ -28,19 +46,6 @@ export positional fn renews(w: &Weaving.Loom) {
   w.last_read = w.l.c.room.zeros(length(w.l.body.values))
   w.needed = w.l.c.room.zeros(length(w.l.body.values))
   w.says = Lists.List(memory = [])
-  w.exits = Lists.List(memory = [])
-  w.tails = Lists.List(memory = [])
-  w.joins = Lists.List(memory = [])
-  w.goals = Lists.List(memory = [])
-  w.values = Lists.List(memory = [])
-  w.types = Lists.List(memory = [])
-  w.heads = Lists.List(memory = [])
-  w.links = Lists.List(memory = [])
-  w.handed = Lists.List(memory = [])
-  w.changed = Lists.List(memory = [])
-  w.blocks = Lists.List(memory = [])
-  w.held = Spans.Span()
-  w.threads = Spans.Span()
 }
 
 // Puts behind [to] the values that the region [region] reads and that are made around it.

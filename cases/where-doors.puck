@@ -2,7 +2,7 @@
 // What an image gives out is called from outside, where nobody proves its `where`.
 module Doors
 
-export fn again(a: u64, b: u64, n: u32 in 0..=4) -> u32 in 1..=2 depth 5 where a <= b {
+export fn again(a: u64, b: u64, n: u32 in 0..=4) -> u32 in 1..=2 bound 5 where a <= b {
   if n == 0 { return if b - a > 4 then 2 else 1 }
   return again(a = a, b = b, n = n - 1)
 }

@@ -544,6 +544,10 @@ export struct Function {
   /// Whether it is the code of an `identity` of which every line with `=>` holds for all inputs. Only then a right side
   /// is taken from it, so whoever makes code and says nothing gets none that nobody showed.
   holds: bool = false
+  /// Whether it stays a function of its own: no pass puts its steps in the place of a call of it, so that each call of
+  /// it from outside is a call in the code that is made. What it does inside is free, so a loop for a cycle of tail
+  /// calls is such a function too.
+  discrete: bool = false
   params: Spans.Span = Spans.Span()  /// In [Module.params].
   gives: Spans.Span = Spans.Span()  /// Its results, in [Module.outcomes].
   takes: Spans.Span = Spans.Span()  /// What it leaves open, in [Module.openings].

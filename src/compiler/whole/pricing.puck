@@ -51,7 +51,7 @@ export struct Drawn { function: [u8] = "" cases: Workloading.Cases why: [u8] = "
 /// Draws up to [most] cases of the `workload` [test] of the unit [k] of [h], whose steps are made and which no pass has
 /// seen. The cases are the same for the same name, [most] and [seed].
 export positional fn draw(
-  m: &Shell.Shell,
+  r: &Supplies.Supply,
   h: &Making.Making,
   k: u32,
   test: Modules.Test,
@@ -78,16 +78,16 @@ export positional fn draw(
     to.why = "its last line calls nothing that has code of its own"
     return
   }
-  to.function = m.room.copy(Pir.text(of = &steps, symbol = callee))
+  to.function = r.copy(Pir.text(of = &steps, symbol = callee))
   let i = stack(Domains.Inputs)
   let of = &(h.program.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return }
-  let why = Enrolling.list(&i, &m.room, Sourcing.table(&h.program), &of, test.function, [])
+  let why = Enrolling.list(&i, &r, Sourcing.table(&h.program), &of, test.function, [])
   if why != "" {
     to.why = why
     return
   }
-  let name = m.room.copy(Pir.text(of = &steps, symbol = version.symbol))
-  if not Workloading.gather(&i, &steps, &m.room, f, copy, name, most, seed, false, &to.cases) {
+  let name = r.copy(Pir.text(of = &steps, symbol = version.symbol))
+  if not Workloading.gather(&i, &steps, &r, f, copy, name, most, seed, false, &to.cases) {
     to.why = "the system gives no memory to draw the cases"
     return
   }
@@ -312,38 +312,54 @@ positional fn one_line(
 ) {
   // The functions of a module that was asked for can lack its name in front.
   var name = if Pir.find(of = &h.steps, name = plain) != none then plain else function
+  // The cases name what lies in [h], so they lie in memory that goes before it does.
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &m.system, first = first_bytes) { return }
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
   let drawn = stack(Drawn)
   var block: [u8] = ""
   var has_block = false
   if let one = test {
     has_block = true
-    block = m.room.copy(block_name(&h, k, one))
-    draw(&m, &h, k, one, Workloading.cases, CommandLine.opt_random_seed.usual, &drawn)
+    block = r.copy(block_name(&h, k, one))
+    draw(&r, &h, k, one, Workloading.cases, CommandLine.opt_random_seed.usual else 0, &drawn)
     if drawn.why == "" { name = drawn.function }
   }
-  if Pir.find(of = &h.steps, name = name) == none { return }
+  if Pir.find(of = &h.steps, name = name) == none {
+    arena.close()
+    return
+  }
+  // [h] keeps these names, so they are copies that stay as long as [m].
   let kept = stack(Lists.List([u8]))
-  m.room.push(&kept, name)
+  m.room.push(&kept, m.room.copy(name))
   m.room.push(&kept, Making.runner)
-  if has_block { for one in drawn.cases.functions.used() { m.room.push(&kept, one) } }
-  if not Making.polish(&h, kept.used(), order.crew) { return }
+  if has_block { for one in drawn.cases.functions.used() { m.room.push(&kept, m.room.copy(one)) } }
+  if not Making.polish(&h, kept.used(), order.crew) {
+    arena.close()
+    return
+  }
   var why = drawn.why
   if has_block and why == "" {
     let seen = counts(&m, &h)
-    why = count(&m.room, &h, name, &drawn.cases, seen)
+    why = count(&r, &h, name, &drawn.cases, seen)
     if why == "" { note(&m, &h, seen) }
   }
   let image = stack(Binaries.Image)
-  if not Making.append(&h, "module begins\n", kept.used()) or not Making.program(&h, order, &image) { return }
-  let made = price(&m, &h, name, Cores.low)
-  m.room.push_all(to, words(&m.room, made))
-  if not has_block {
-    m.room.push_all(to, "; no `workload` says how its branches go")
-  } else {
-    let of = if block == "" then "`workload`" else m.room.joined(["`workload ", block, "`"])
-    m.room.push_all(to, ", by its ")
-    m.room.push_all(to, of)
-    if why != "" { m.room.push_all(to, m.room.joined([", which counted nothing: ", why])) }
+  if not Making.append(&h, "module begins\n", kept.used()) or not Making.program(&h, order, &image) {
+    arena.close()
+    return
   }
-  m.room.push(to, '\n')
+  let made = price(&m, &h, name, Cores.low)
+  m.room.push_all(&to, words(&r, made))
+  if not has_block {
+    m.room.push_all(&to, "; no `workload` says how its branches go")
+  } else {
+    let of = if block == "" then "`workload`" else r.joined(["`workload ", block, "`"])
+    m.room.push_all(&to, ", by its ")
+    m.room.push_all(&to, of)
+    if why != "" { m.room.push_all(&to, r.joined([", which counted nothing: ", why])) }
+  }
+  m.room.push(&to, '\n')
+  arena.close()
 }

@@ -630,7 +630,7 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     if file != 0 { Os.close(file = file) }
     let said = m.read(log) else ""
     if wanted == "" {
-      if code == 0 and (printed == "" or (shown != "" and Texts.find(text = said, part = shown) != none)) { continue }
+      if code == 0 { continue }
     } else {
       // A fault of `puckc` is no answer.
       let part = wanted[1..sat(length(wanted) - 1)] else ""

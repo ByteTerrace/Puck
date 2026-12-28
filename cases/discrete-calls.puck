@@ -1,0 +1,26 @@
+// `discrete` keeps a function one of its own. `twice` and `bumped` are each no larger than a call, so that without the
+// word they would go into their caller: the code of `sum_of` has a call of each.
+// puckc ask Discrete.sum_of --code
+// puckc check --passes
+// puckc check --platform web --passes
+module Discrete
+
+discrete fn twice(x: u64) -> u64 { return wrap(x * 2) }
+
+export discrete fn bumped(x: u64) -> u64 { return wrap(x + 1) }
+
+fn sum_of(a: u64) -> u64 { return wrap(twice(x = a) + bumped(x = a)) }
+
+// A cycle of tail calls is a loop also where one of its functions is discrete: the word is about who calls it from
+// outside. So a hundred million calls take no more stack than one.
+discrete fn even(n: u32 in 0..=100000000) -> bool bound n + 1 {
+  return n == 0 or odd(n = n - 1)
+}
+
+fn odd(n: u32 in 0..=100000000) -> bool bound n + 1 {
+  return n != 0 and even(n = n - 1)
+}
+
+example { sum_of(a = 3) == 10 }
+example { even(n = 10) and not even(n = 7) }
+example { even(n = 100000000) }

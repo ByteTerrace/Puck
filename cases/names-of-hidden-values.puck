@@ -3,7 +3,7 @@ module HiddenNames
 
 fn walk(depth: u32, calls: u32) -> u32 depth 8 bound 64 {
   if depth == 0 { return calls }
-  return walk(depth = depth - 1, calls = sat(calls + 1))
+  return max(walk(depth = depth - 1, calls = sat(calls + 1)), calls)
 }
 
 example { walk(depth = 4, calls = 1) == 5 }

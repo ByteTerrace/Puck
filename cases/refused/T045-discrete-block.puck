@@ -1,0 +1,4 @@
+/// A function that is handed a block has its code made for each block, so it cannot stay one of its own.
+module DiscreteBlock
+
+discrete fn holds(a: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) }  // says T045 "cannot take a block"

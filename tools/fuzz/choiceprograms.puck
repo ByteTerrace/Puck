@@ -759,17 +759,15 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   write_one(&p, "fn one", whole, can_fail)
   p.flips = true
   write_one(&p, "fn two", whole, can_fail)
-  p.room.push_all(&p.sheet, "fn far")
+  p.room.push_all(&p.sheet, "discrete fn far")
   put_params(&p)
-  p.room.push_all(&p.sheet, ", is_two: bool, deep: u32 in 0..2) -> ")
+  p.room.push_all(&p.sheet, ", is_two: bool) -> ")
   if p.form == .asked {
     p.room.push_all(&p.sheet, "bool")
   } else {
     WideNumbers.write_name(&p.room, &p.sheet, "", p.result)
   }
-  p.room.push_all(&p.sheet, " depth deep + 1 {\n  if deep > 0 { return far")
-  put_handed(&p)
-  p.room.push_all(&p.sheet, ", is_two = is_two, deep = deep - 1) }\n  return if is_two then two")
+  p.room.push_all(&p.sheet, " {\n  return if is_two then two")
   put_handed(&p)
   p.room.push_all(&p.sheet, ") else one")
   put_handed(&p)
@@ -858,7 +856,7 @@ positional fn draw_call(p: &Program, whole: u32 in 0..most_nodes, is_exact: bool
     }
     p.room.push_all(&p.sheet, "]")
     if p.is_far {
-      p.room.push_all(&p.sheet, if call == 0 then ", is_two = false, deep = 1" else ", is_two = true, deep = 1")
+      p.room.push_all(&p.sheet, if call == 0 then ", is_two = false" else ", is_two = true")
     }
     p.room.push_all(&p.sheet, ") == ")
     if p.form == .asked {

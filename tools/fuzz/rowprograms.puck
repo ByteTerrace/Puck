@@ -1915,12 +1915,12 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   }
   p.room.push_all(&p.sheet, written)
   write_all(&p, uses[0..count])
-  p.room.push_all(&p.sheet, "fn far(q: u32, k: ")
+  p.room.push_all(&p.sheet, "discrete fn far(q: u32, k: ")
   put_type(&p, &p.sheet)
-  p.room.push_all(&p.sheet, ", deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
+  p.room.push_all(&p.sheet, ") -> u32 {\n")
   p.room.push_all(
     &p.sheet,
-    "  if deep > 0 { return far(q = q, k = k, deep = deep - 1) }\n  return all(q = q, k = k)\n}\n\nexample {\n",
+    "  return all(q = q, k = k)\n}\n\nexample {\n",
   )
   for _ in 0..3 {
     let q = p.drawn.below(1000)
@@ -1928,7 +1928,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.room.push_number(&p.sheet, q)
     p.room.push_all(&p.sheet, ", k = ")
     put_number(&p, &p.sheet, p.k)
-    p.room.push_all(&p.sheet, ", deep = 1) == ")
+    p.room.push_all(&p.sheet, ") == ")
     p.room.push_number(&p.sheet, run(&p, q))
     p.room.push_all(&p.sheet, "\n")
   }

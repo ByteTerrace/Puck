@@ -93,7 +93,7 @@ fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   if at == null { return null }
   Bytes.copy(to = at, from = bytes, count = count)
   let rows = at + behind
-  let instructions = min(code / 4, 1 << 30)
+  let instructions = min(code / 4, (1 << 30) - 1)
   let found = view_from_pointer(&[u16], rows, instructions)
   Arm64Reader.read(view_from_pointer([u8], at, 4 * instructions), &found)
   for k in 0..Trapping.seats {

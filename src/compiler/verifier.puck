@@ -1864,6 +1864,7 @@ positional fn check_head(c: &Check) {
     not c.asks(f) or (f.stage == .none and f.inbound == .puck),
     "PIR14 {F} it rests on what it says of its parameters, and nobody shows that, since it is not called from Puck.",
   )
+  c.must(not f.discrete or f.stage == .none, "PIR09 {F} a shader stage entry cannot be `discrete`.")
   for k in 0..count { c.check_type(c.type_of(k), "a parameter or result") }
   let gives = f.gives.view(c.module.outcomes.used()) else []
   for outcome in gives { c.check_type(outcome.type, "a parameter or result") }

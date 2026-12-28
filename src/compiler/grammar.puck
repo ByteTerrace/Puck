@@ -195,12 +195,18 @@ export positional fn is_positional(of: &Tree, id: u32) -> bool {
   return of.own_name(id, if of.is_exported(id) then 1 else 0) == "positional"
 }
 
+/// Whether the function [id] says `discrete`: it stays a function of its own, which its callers call.
+export positional fn is_discrete(of: &Tree, id: u32) -> bool {
+  let nth: u32 = (if of.is_exported(id) then 1 else 0) + (if of.is_positional(id) then 1 else 0)
+  return of.own_name(id, nth) == "discrete"
+}
+
 /// Whether the function [id] says `extra` behind its result: a caller may leave that, as `seen.add(70)` alone does.
 export positional fn is_extra(of: &Tree, id: u32) -> bool {
   if of.kind(id) != .Function and of.kind(id) != .InterfaceFunction { return false }
   let name = of.name_token(id) else { return false }
   // What it takes and gives are parts of it, and no other word of its own stands between the name and the mark.
-  for nth in 0..5 {
+  for nth in 0..6 {
     let at = of.own_token_of(id = id, kind = .Name, nth = nth) else { return false }
     if at > name { return of.tokens.text(at) == "extra" }
   }
@@ -216,7 +222,7 @@ positional fn is_nameless(kind: SyntaxKind) -> bool {
 /// `tick`.
 export positional fn name_token(of: &Tree, id: u32) -> u32? {
   if is_nameless(of.kind(id)) { return none }
-  let first: u32 = if of.is_exported(id) then 1 else 0
+  let first: u32 = (if of.is_exported(id) then 1 else 0) + (if of.is_discrete(id) then 1 else 0)
   return of.own_token_of(id = id, kind = .Name, nth = if of.is_positional(id) then first + 2 else first + 1)
 }
 
@@ -273,6 +279,7 @@ export const items: [[u8]] = [
   "migrate",
   "fn",
   "positional",
+  "discrete",
   "export",
   "foreign",
   "cell",
@@ -290,7 +297,7 @@ export const items: [[u8]] = [
 const tops = "module interface world node"
 
 // The items that can be exported.
-const exported = "state const struct enum flags fn positional script rules"
+const exported = "state const struct enum flags fn positional discrete script rules"
 
 // The words that may stand before a type in brackets, and are functions in expressions.
 const besides = "unsigned signed wide unit"
@@ -2148,6 +2155,17 @@ positional fn clause(p: &Parser, word: [u8], kind: SyntaxKind) {
   }
 }
 
+// Parses what a function says of all its calls: `bound N`, or `unbounded` in its place.
+positional fn limit_of_all(p: &Parser) {
+  let from = p.mark()
+  if p.accept_word("unbounded") {
+    p.close(from, .Name)
+    p.close(from, .Bound)
+  } else {
+    p.clause("bound", .Bound)
+  }
+}
+
 // Parses the facts that a `where` says hold, if there are any. A `,` between two of them is told and read as `and`.
 positional fn holding(p: &Parser) {
   let from = p.mark()
@@ -2690,10 +2708,18 @@ positional fn exportable(p: &Parser) {
     p.equates = false
     p.close(from, .Rules)
   } else {
-    p.head("the function", "f")
+    // `discrete` stands behind `positional`, and only a function of a module has it.
+    let _ = p.accept_word("positional")
+    if p.accept_word("discrete") {
+      p.need_word("fn")
+      p.name("the function", "f")
+      p.signature(false)
+    } else {
+      p.head("the function", "f")
+    }
     p.leaves()
     p.clause("depth", .Depth)
-    p.clause("bound", .Bound)
+    p.limit_of_all()
     p.given_back()
     p.wheres()
     p.block()
@@ -3041,6 +3067,17 @@ example {
   let state = tree.child(module, .State)
   tree.declared(state) == "" and tree.titled(state) == "state"
   tree.titled(tree.child(module, .Tick)) == "tick"
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; Words.tried]))
+  let made = stack(Parsed)
+  let source = "module Shed\nexport positional discrete fn keep(x: u32) -> u32 extra { return x }\n"
+  read(source = source, to = &made, from = &arena.source) and made.book.mistakes.count == 0
+  let tree = &made.tree
+  let keep = tree.child(tree.child(0, .Module), .Function)
+  tree.declared(keep) == "keep" and tree.is_discrete(keep) and tree.is_positional(keep) and tree.is_extra(keep)
 }
 
 example {

@@ -53,10 +53,14 @@ export positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
 /// The type that [node] says, which stands at the place [at], or the one of a mistake.
 export positional fn said(s: &Subjects.Subject, node: u32, at: Place) -> u32 {
   let made = nested_said(&s, node, at) else {
-    s.tell(.R013, node, "This type exceeds the nesting limit\nhelp: Reduce the number of nested types.", "", "")
+    too_nested(&s, node)
     return s.desk.unknown
   }
   return made
+}
+
+positional fn too_nested(s: &Subjects.Subject, node: u32) {
+  s.tell(.R013, node, "This type exceeds the nesting limit\nhelp: Reduce the number of nested types.", "", "")
 }
 
 positional fn nested_said(
@@ -141,6 +145,11 @@ positional fn array(
   writes: bool,
 ) -> u32 depth Desks.most_nested bound greatest(u32) {
   let of = nested_said(&s, s.part(node, 0), .element) else s.desk.unknown
+  // The array would be one more than all that walk through a type count on ([Types.most_deep]).
+  if s.is_known(of) and s.row(of).deep >= Types.most_deep {
+    too_nested(&s, node)
+    return s.desk.unknown
+  }
   if is_population(&s, node) { return population(&s, node, of, at) }
   let by = if at == .element or at == .constant then type_by_name(&s, s.part(node, 1)) else 0
   if s.row(by).is.form == .choice and s.is_known(of) {
