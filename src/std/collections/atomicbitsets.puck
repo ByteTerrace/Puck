@@ -699,6 +699,90 @@ example {
   set.is_empty()
 }
 
+// A set of 512 numbers has no summary words and one of 513 has. A walk of either finds its last number.
+example {
+  let without = stack(Set(512))
+  let with_one = stack(Set(513))
+  without.add(3) and without.add(511) and with_one.add(3) and with_one.add(512)
+  without.next(3) == 511 and with_one.next(3) == 512
+  without.last() == 511 and with_one.last() == 512
+  without.count() == 2 and with_one.count() == 2
+}
+
+// [clear] leaves the summary. Walks look again at the words that had members, and find what is added to them and to
+// others since.
+example {
+  let set = stack(Set(4096))
+  set.add(70) and set.add(4095)
+  set.clear()
+  set.is_empty() and set.first() == none and set.last() == none and set.count() == 0
+  set.add(71) and set.add(3000)
+  set.first() == 71 and set.next(71) == 3000 and set.next(3000) == none
+  var seen: u64 = 0
+  set.each(do = (number) { seen = wrap(seen * 10000 + number) })
+  seen == 713000
+}
+
+// Ranges over several words.
+example {
+  let set = stack(Set(4096))
+  set.add_range(at = 60, count = 200)
+  set.count() == 200 and set.first() == 60 and set.last() == 259
+  set.count_range(at = 0, count = 64) == 4 and set.count_range(at = 64, count = 64) == 64
+  set.count_range(at = 256, count = 100) == 4
+  set.contains_range(at = 60, count = 200) and not set.contains_range(at = 59, count = 2)
+  set.flip_range(at = 63, count = 2)
+  set.count() == 198 and set.next(62) == 65
+  set.remove_range(at = 128, count = 64)
+  set.count() == 134 and not set.intersects_range(at = 128, count = 64) and set.next(127) == 192
+}
+
+// Ranges that reach beyond `N`, up to ones whose end no u32 holds.
+example {
+  let set = stack(Set(130))
+  set.add_range(at = 0, count = 130)
+  set.contains_range(at = 130, count = 0) and set.contains_range(at = greatest(u32), count = 0)
+  not set.contains_range(at = 129, count = 2) and not set.contains_range(at = 130, count = 1)
+  not set.contains_range(at = greatest(u32), count = 1) and not set.contains_range(at = 1, count = greatest(u32))
+  set.count_range(at = 1, count = greatest(u32)) == 129
+  set.count_range(at = greatest(u32), count = greatest(u32)) == 0
+  set.intersects_range(at = 129, count = greatest(u32))
+  not set.intersects_range(at = greatest(u32), count = greatest(u32))
+  set.remove_range(at = greatest(u32), count = greatest(u32))
+  set.count() == 130
+}
+
+// A number or a range that `N` has no room for is refused, and the set stays as it was.
+example {
+  let set = stack(Set(130))
+  set.add_range(at = 0, count = 9)
+  // 130, though the checker cannot know it.
+  let past = 121 + min(set.count(), 9)
+  past == 130
+  let is_new: bool? = set.add(past) else none
+  is_new == none
+  var refusals: u32 = 0
+  set.set(number = past, on = true) else { wrap(refusals += 1) }
+  set.flip(past) else { wrap(refusals += 1) }
+  set.add_range(at = past - 1, count = 2) else { wrap(refusals += 1) }
+  set.flip_range(at = past - 1, count = 2) else { wrap(refusals += 1) }
+  set.add_range(at = past + 1, count = 0) else { wrap(refusals += 1) }
+  refusals == 5
+  set.count() == 9 and set.next(8) == none
+}
+
+// The counts are at most `N`, so a caller takes them from it without `else`.
+example {
+  let a = stack(Set(130))
+  let b = stack(Set(130))
+  a.add_range(at = 0, count = 100)
+  b.add_range(at = 90, count = 40)
+  let free: u32 = 130 - a.count()
+  let outside: u32 = 130 - a.count_range(at = 0, count = 200)
+  let apart: u32 = 130 - a.intersection_count(&b)
+  free == 30 and outside == 30 and apart == 120
+}
+
 positional fn is_same(a: u32?, b: u32?) -> bool { return a == b }
 
 // Compares a set after arbitrary changes with a [BitSets.Set] that got the same ones.
@@ -765,6 +849,11 @@ fn agrees(
           other.clear()
           beside.clear()
         }
+        // The set itself keeps its summary, and what follows is added and walked on top of that.
+        if step & 15 == 5 {
+          set.clear()
+          same.clear()
+        }
       }
     }
     if set.contains(number) != same.contains(number) { return false }
@@ -797,6 +886,21 @@ property(steps: [u32]) {
     same = &stack(BitSets.Set(100)),
     other = &stack(Set(100)),
     beside = &stack(BitSets.Set(100)),
+  )
+  // The largest set without a summary, and the smallest with one.
+  agrees(
+    steps = steps,
+    set = &stack(Set(512)),
+    same = &stack(BitSets.Set(512)),
+    other = &stack(Set(512)),
+    beside = &stack(BitSets.Set(512)),
+  )
+  agrees(
+    steps = steps,
+    set = &stack(Set(513)),
+    same = &stack(BitSets.Set(513)),
+    other = &stack(Set(513)),
+    beside = &stack(BitSets.Set(513)),
   )
   // One with a summary word, and one with two.
   agrees(
