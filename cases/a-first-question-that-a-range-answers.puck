@@ -1,0 +1,177 @@
+// The first question of a `while` is asked in front of it. What a loop begins with can have more proved of it than the
+// proof knows of what the loop carries, so that the way past the loop is never taken and what is claimed on that way is
+// not true of it. That is no fault of the program.
+// puckc check --passes
+
+/// Behind the loop `c` is 0, and past a loop that was not entered it would lie in `1..=8`.
+module Unequal
+fn counted(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  var turns: u32 = 0
+  while c != 0 bound 9 else { return 99 } {
+    c = wrap(c - 1)
+    turns = wrap(turns + 2)
+  }
+  return wrap(c + turns)
+}
+example { counted(a = 0) == 2 }
+example { counted(a = 7) == 16 }
+example { counted(a = 12) == 10 }
+
+fn taken(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  while c != 0 bound 9 else { return 99 } { c = a }
+  return c
+}
+example { taken(a = 0) == 0 }
+example { taken(a = 3) == 99 }
+
+module Less
+fn left(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  while c < 9 bound 9 else { return 99 } { c = a | 100 }
+  return c
+}
+example { left(a = 0) == 100 }
+example { left(a = 3) == 103 }
+
+module Greater
+fn summed(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  var sum: u32 = 0
+  while c > 0 bound 9 else { return 99 } {
+    c = wrap(c - 1)
+    sum = wrap(sum + c)
+  }
+  return wrap(c + sum)
+}
+example { summed(a = 0) == 0 }
+example { summed(a = 3) == 6 }
+example { summed(a = 7) == 28 }
+
+/// The answer is no, and the loop is never entered.
+module Never
+fn equal(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  while c == 0 bound 9 else { return 99 } { c = a }
+  return c
+}
+example { equal(a = 0) == 1 }
+example { equal(a = 100) == 5 }
+
+fn greater(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  while c > 8 bound 9 else { return 99 } { c = a }
+  return c
+}
+example { greater(a = 0) == 1 }
+example { greater(a = 100) == 5 }
+
+fn less(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  while c < 1 bound 9 else { return 99 } { c = a }
+  return c
+}
+example { less(a = 0) == 1 }
+example { less(a = 100) == 5 }
+
+module TwoCarried
+fn both(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  var d = (a & 3) + 10
+  while c > 0 bound 9 else { return 99 } {
+    d = wrap(d + c)
+    c = wrap(c - 1)
+  }
+  return wrap(c + d)
+}
+example { both(a = 0) == 11 }
+example { both(a = 7) == 49 }
+
+fn one_after_the_other(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  var d = (a & 3) + 1
+  while c != 0 bound 9 else { return 99 } { c = a }
+  while d != 0 bound 9 else { return 88 } { d = a }
+  return wrap(c + d)
+}
+example { one_after_the_other(a = 0) == 0 }
+example { one_after_the_other(a = 4) == 99 }
+
+/// Here the way past the loop is taken, and only an arm further on is dead on it: the steps have `c` in `1..=8`, the
+/// proof takes it for any number.
+module FurtherOn
+fn divided(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  var b = a
+  while b > 5 bound 9 else { return 99 } {
+    c = a
+    b = 0
+  }
+  if c > 100 { return 1000 / c }
+  return c
+}
+example { divided(a = 0) == 1 }
+example { divided(a = 5) == 6 }
+example { divided(a = 7) == 7 }
+example { divided(a = 200) == 5 }
+
+fn under(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  var d = (a & 3) + 1
+  var b = a
+  while b > 5 bound 9 else { return 99 } {
+    c = a
+    d = a
+    b = 0
+  }
+  if c > 100 and c < d { return 1000 / c }
+  return wrap(c + d)
+}
+example { under(a = 0) == 2 }
+example { under(a = 200) == 400 }
+
+/// An index that is claimed for the element.
+module Element
+const table: [u32] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+fn found(a: u32) -> u32 {
+  var c = (a & 7) + 1
+  while c < 12 bound 9 else { return 99 } { c = a | 12 }
+  if c < 16 { return table[c] }
+  return c
+}
+example { found(a = 0) == 13 }
+example { found(a = 1) == 14 }
+example { found(a = 40) == 44 }
+
+module Within
+fn in_a_for(a: u32) -> u32 {
+  var all: u32 = 0
+  for i in 0..3 {
+    var c = (a & 7) + 1
+    while c != 0 bound 9 else { return 99 } {
+      c = wrap(c - 1)
+      all = wrap(all + 10)
+    }
+    all = wrap(all + c + i)
+  }
+  return all
+}
+example { in_a_for(a = 0) == 33 }
+example { in_a_for(a = 2) == 93 }
+
+fn in_a_while(a: u32) -> u32 {
+  var all: u32 = 0
+  var n: u32 = 0
+  while n < 3 bound 3 else { return 99 } {
+    var c = (a & 7) + 1
+    while c > 0 bound 9 else { return 88 } {
+      c = wrap(c - 1)
+      all = wrap(all + 1)
+    }
+    n += 1
+  }
+  return all
+}
+example { in_a_while(a = 0) == 3 }
+example { in_a_while(a = 6) == 21 }
