@@ -54,7 +54,9 @@ export positional fn fits(low: i128, high: i128, kind: Kinds.Kind) -> bool {
 positional fn formed(low: i128, high: i128, kind: Kinds.Kind, wraps: bool) -> Range {
   let all = limits(kind)
   if wraps and not fits(low, high, kind) { return all }
-  return held(all, low, high)
+  // Each end by itself goes to the nearest number of the type. Where none of them is among those of the type, as
+  // with a difference that `sat` always stops at 0, that is the one end that the step stops at, and no number outside.
+  return Range(low = min(max(low, all.low), all.high), high = min(max(high, all.low), all.high))
 }
 
 /// What the value [v] lies between.
