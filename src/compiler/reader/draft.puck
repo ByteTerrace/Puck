@@ -276,14 +276,14 @@ export positional fn resolve(d: &Draft) {
     let step = d.step(k)
     var said = step.said
     for n in 0..min(step.operands.count, 64) {
-      let read = d.operands.get(i64(step.operands.at) + i64(n)) else break
+      let read = d.operands.get(i64(step.operands.at) + i64(n)) else { break }
       if d.value(read).said_of != nowhere { said = said | (1u64 << n) }
     }
     if said != step.said { if let own = &d.steps.used()[k] { own.said = said } }
   }
   // Some stand behind those of their step, as what a check hands to an `else` ([Core.Step.extra]).
   for k in 0..d.operands.count {
-    let read = d.operands.get(k) else break
+    let read = d.operands.get(k) else { break }
     let of = d.value(read).said_of
     if of != nowhere { let _ = d.operands.set(index = k, item = of) }
   }
