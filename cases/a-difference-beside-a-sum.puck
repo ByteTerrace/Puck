@@ -1,0 +1,215 @@
+/// Two chains of words at once, of which one takes from what the other adds. The compiler keeps one carry in the carry
+/// flag and the other one in the overflow flag. No instruction takes a borrow from there, so the difference goes as a
+/// sum between two `not`. Each function here is held against the same reckoned in 128 bits, a word at a time.
+module ADifferenceBesideASum
+
+const most: u64 = 11
+// The words of a turn.
+const block: u64 = 4
+
+// Takes `of * by` from [to] and gives what is left to take from the word above.
+fn subtract_product(to: &[u64], of: [u64], by: u64) -> u64 {
+  let n = min(length(to), length(of))
+  var over: u64 = 0
+  for k in 0..n / block {
+    let x = of[k * block..k * block + block]
+    let r = &to[k * block..k * block + block]
+    let p0 = mul_wide(by, x[0])
+    let p1 = mul_wide(by, x[1])
+    let p2 = mul_wide(by, x[2])
+    let p3 = mul_wide(by, x[3])
+    let s0 = add_carry(a = wrap(p0), b = over, carry = false)
+    let t0 = sub_borrow(a = r[0], b = s0.sum, borrow = false)
+    let s1 = add_carry(a = wrap(p1), b = wrap(p0 >> 64), carry = s0.carry)
+    let t1 = sub_borrow(a = r[1], b = s1.sum, borrow = t0.borrow)
+    let s2 = add_carry(a = wrap(p2), b = wrap(p1 >> 64), carry = s1.carry)
+    let t2 = sub_borrow(a = r[2], b = s2.sum, borrow = t1.borrow)
+    let s3 = add_carry(a = wrap(p3), b = wrap(p2 >> 64), carry = s2.carry)
+    let t3 = sub_borrow(a = r[3], b = s3.sum, borrow = t2.borrow)
+    let s4 = add_carry(a = wrap(p3 >> 64), b = 0, carry = s3.carry)
+    over = add_carry(a = s4.sum, b = 0, carry = t3.borrow).sum
+    r[0] = t0.difference
+    r[1] = t1.difference
+    r[2] = t2.difference
+    r[3] = t3.difference
+  }
+  for i in n / block * block..n { over = subtract_word(&to, i, of[i], by, over) }
+  return over
+}
+
+// One word of that by 128 bits.
+positional fn subtract_word(row: &[u64], at: u64, of: u64, by: u64, over: u64) -> u64 {
+  let part = mul_wide(by, of) + over
+  let low: u64 = wrap(part)
+  let had = row[at] else 0
+  let less: u64 = if had < low then 1 else 0
+  row[at] = wrap(had - low) else { return 0 }
+  return wrap((part >> 64) + less)
+}
+
+// `a + b` with [high] above, less `c` where it [turns] and else taken from `c`.
+fn sum_and_rest(a: [u64; 4], b: [u64; 4], c: [u64; 4], high: u64, turns: bool, to: &[u64; 5]) {
+  if turns {
+    let s0 = add_carry(a = a[0], b = b[0], carry = false)
+    let t0 = sub_borrow(a = s0.sum, b = c[0], borrow = false)
+    let s1 = add_carry(a = a[1], b = b[1], carry = s0.carry)
+    let t1 = sub_borrow(a = s1.sum, b = c[1], borrow = t0.borrow)
+    let s2 = add_carry(a = a[2], b = b[2], carry = s1.carry)
+    let t2 = sub_borrow(a = s2.sum, b = c[2], borrow = t1.borrow)
+    let s3 = add_carry(a = a[3], b = b[3], carry = s2.carry)
+    let t3 = sub_borrow(a = s3.sum, b = c[3], borrow = t2.borrow)
+    let s4 = add_carry(a = high, b = 0, carry = s3.carry)
+    let t4 = sub_borrow(a = s4.sum, b = 0, borrow = t3.borrow)
+    to[0] = t0.difference
+    to[1] = t1.difference
+    to[2] = t2.difference
+    to[3] = t3.difference
+    to[4] = t4.difference
+  } else {
+    let s0 = add_carry(a = a[0], b = b[0], carry = false)
+    let t0 = sub_borrow(a = c[0], b = s0.sum, borrow = false)
+    let s1 = add_carry(a = a[1], b = b[1], carry = s0.carry)
+    let t1 = sub_borrow(a = c[1], b = s1.sum, borrow = t0.borrow)
+    let s2 = add_carry(a = a[2], b = b[2], carry = s1.carry)
+    let t2 = sub_borrow(a = c[2], b = s2.sum, borrow = t1.borrow)
+    let s3 = add_carry(a = a[3], b = b[3], carry = s2.carry)
+    let t3 = sub_borrow(a = c[3], b = s3.sum, borrow = t2.borrow)
+    let s4 = add_carry(a = high, b = 0, carry = s3.carry)
+    // What is taken from is a number.
+    let t4 = sub_borrow(a = 0, b = s4.sum, borrow = t3.borrow)
+    to[0] = t0.difference
+    to[1] = t1.difference
+    to[2] = t2.difference
+    to[3] = t3.difference
+    to[4] = t4.difference
+  }
+}
+
+// Two differences at once, `a - b - c`. [a] is read again behind them, so its words have to stay.
+fn less_both(a: [u64; 4], b: [u64; 4], c: [u64; 4], to: &[u64; 5]) -> u64 {
+  let a0 = a[0]
+  let a1 = a[1]
+  let a2 = a[2]
+  let a3 = a[3]
+  let s0 = sub_borrow(a = a0, b = b[0], borrow = false)
+  let t0 = sub_borrow(a = s0.difference, b = c[0], borrow = false)
+  let s1 = sub_borrow(a = a1, b = b[1], borrow = s0.borrow)
+  let t1 = sub_borrow(a = s1.difference, b = c[1], borrow = t0.borrow)
+  let s2 = sub_borrow(a = a2, b = b[2], borrow = s1.borrow)
+  let t2 = sub_borrow(a = s2.difference, b = c[2], borrow = t1.borrow)
+  let s3 = sub_borrow(a = a3, b = b[3], borrow = s2.borrow)
+  let t3 = sub_borrow(a = s3.difference, b = c[3], borrow = t2.borrow)
+  let s4 = sub_borrow(a = 0, b = 0, borrow = s3.borrow)
+  let t4 = sub_borrow(a = s4.difference, b = 0, borrow = t3.borrow)
+  to[0] = t0.difference
+  to[1] = t1.difference
+  to[2] = t2.difference
+  to[3] = t3.difference
+  to[4] = t4.difference
+  return a0 ^ a1 ^ a2 ^ a3
+}
+
+// A sum whose carry goes on into a difference, and a difference whose borrow goes on into a sum, crosswise.
+fn crossed(a: [u64; 4], b: [u64; 4], to: &[u64; 6]) {
+  let s0 = add_carry(a = a[0], b = b[0], carry = false)
+  let t0 = sub_borrow(a = a[0], b = b[1], borrow = false)
+  let s1 = sub_borrow(a = a[1], b = b[2], borrow = s0.carry)
+  let t1 = add_carry(a = a[1], b = b[3], carry = t0.borrow)
+  let s2 = add_carry(a = a[2], b = b[0], carry = s1.borrow)
+  let t2 = sub_borrow(a = a[2], b = b[1], borrow = t1.carry)
+  to[0] = s0.sum
+  to[1] = t0.difference
+  to[2] = s1.difference
+  to[3] = t1.sum
+  to[4] = s2.sum
+  to[5] = t2.difference
+}
+
+// The same, each step by 128 bits.
+fn crossed_slowly(a: [u64; 4], b: [u64; 4], to: &[u64; 6]) {
+  let s0 = u128(a[0]) + b[0]
+  let t0 = i128(a[0]) - b[1]
+  let s1 = i128(a[1]) - b[2] - (if s0 > greatest(u64) then 1 else 0)
+  let t1 = u128(a[1]) + b[3] + (if t0 < 0 then 1 else 0)
+  let s2 = u128(a[2]) + b[0] + (if s1 < 0 then 1 else 0)
+  let t2 = i128(a[2]) - b[1] - (if t1 > greatest(u64) then 1 else 0)
+  to[0] = wrap(s0)
+  to[1] = wrap(t0)
+  to[2] = wrap(s1)
+  to[3] = wrap(t1)
+  to[4] = wrap(s2)
+  to[5] = wrap(t2)
+}
+
+// A word is drawn, or it is 0, all ones, or 1, by two bits of [which]. So carries and borrows begin, go on and end at
+// every place.
+positional fn drawn(seed: u64, which: u64, at: u64 in 0..32) -> u64 {
+  let kind = (which >> (2 * at)) & 3
+  return if kind == 0 then 0
+      else if kind == 1 then greatest(u64)
+      else if kind == 2 then wrap(seed * (2 * at + 1))
+      else 1
+}
+
+fn fill(seed: u64, which: u64, to: &[u64]) { for i in 0..min(length(to), 32) { to[i] = drawn(seed, which, i) } }
+
+property(x: u64, y: u64, which: u64, other: u64, by_seed: u64, by_kind: u64 in 0..4, n: u64 in 0..=most) {
+  let of = stack([u64; most])
+  let to = stack([u64; most])
+  let slow = stack([u64; most])
+  fill(seed = x, which = which, to = &of)
+  fill(seed = y, which = other, to = &to)
+  fill(seed = y, which = other, to = &slow)
+  let by = drawn(by_seed, by_kind, 0)
+  var over: u64 = 0
+  for i in 0..n { over = subtract_word(&slow, i, of[i], by, over) }
+  subtract_product(to = &to[0..n], of = of[0..n], by = by) == over
+  // What lies behind the row stays.
+  to[..] == slow[..]
+}
+
+property(x: u64, y: u64, z: u64, which: u64, other: u64, third: u64) {
+  let a = stack([u64; 4])
+  let b = stack([u64; 4])
+  let c = stack([u64; 4])
+  fill(seed = x, which = which, to = &a)
+  fill(seed = y, which = other, to = &b)
+  fill(seed = z, which = third, to = &c)
+  let to = stack([u64; 5])
+  // The fifth word by the carries of the four, each in 128 bits.
+  var sum_over: u128 in 0..=1 = 0
+  var rest: i128 in -2..=1 = 0
+  var turned: i128 in -2..=1 = 0
+  var both: i128 in -2..=0 = 0
+  let forward = stack([u64; 5])
+  let backward = stack([u64; 5])
+  let twice = stack([u64; 5])
+  for i in 0..4 {
+    let sum = u128(a[i]) + b[i] + sum_over
+    let low: u64 = wrap(sum)
+    sum_over = min(sum >> 64, 1)
+    let one = i128(low) - c[i] + rest
+    forward[i] = wrap(one)
+    rest = if one < 0 then -1 else 0
+    let two = i128(c[i]) - low + turned
+    backward[i] = wrap(two)
+    turned = if two < 0 then -1 else 0
+    let three = i128(a[i]) - b[i] - c[i] + both
+    twice[i] = wrap(three)
+    both = clamp(three >> 64, -2, 0)
+  }
+  forward[4] = wrap(i128(sum_over) + rest + x)
+  backward[4] = wrap(turned - i128(sum_over) - x)
+  twice[4] = wrap(both)
+  sum_and_rest(a = a, b = b, c = c, high = x, turns = true, to = &to)
+  to[..] == forward[..]
+  sum_and_rest(a = a, b = b, c = c, high = x, turns = false, to = &to)
+  to[..] == backward[..]
+  less_both(a = a, b = b, c = c, to = &to) == a[0] ^ a[1] ^ a[2] ^ a[3]
+  to[..] == twice[..]
+  let fast = stack([u64; 6])
+  let slow = stack([u64; 6])
+  crossed(a = a, b = b, to = &fast)
+  crossed_slowly(a = a, b = b, to = &slow)
+  fast[..] == slow[..]
+}
