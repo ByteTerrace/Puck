@@ -306,7 +306,7 @@ export positional fn remainder(pool: &Pool, a: Integer, b: Integer) -> Integer {
     let rest = BigWords.divide_word(a = x, by = by, quotient = &room) else { return pool.refused() }
     if rest == 0 { return Integer() }
     let one = &room[0..1] else { return Integer() }
-    // [rest] is below [by], so the difference does not wrap.
+    // `rest` is below `by`, so the difference does not wrap.
     one[0] = if alike then rest else wrap(by - rest)
     return pool.taken(one, b.size < 0)
   }
@@ -315,7 +315,7 @@ export positional fn remainder(pool: &Pool, a: Integer, b: Integer) -> Integer {
   let rest = &room[0..count] else { return Integer() }
   let quotient = &room[count..] else { return Integer() }
   if not BigWords.divide(n = x, d = y, quotient = &quotient, remainder = &rest) { return pool.refused() }
-  // The floored quotient is one farther from zero, which leaves the rest of the divisor. [rest] holds it, since the
+  // The floored quotient is one farther from zero, which leaves the rest of the divisor. `rest` holds it, since the
   // divisor has no more words than the dividend.
   if not alike and BigWords.significant(a = rest) != 0 {
     let _ = BigWords.subtract(a = y, b = rest, out = &rest)
@@ -375,12 +375,11 @@ export fn common_divisor(pool: &Pool, a: Integer, b: Integer) -> Integer {
   let mark = pool.used
   var x = a.absolute()
   var y = b.absolute()
-  // At the first step [rest] can be [x] itself, where it has fewer words than [y]. It lies below [mark] then, where
-  // [keep] leaves it.
   // Euclid's algorithm needs at most two steps per bit of the initial divisor. A remainder at most half the
   // divisor halves the bound in one step. Otherwise the next remainder is their difference, less than half
   // the divisor. Compact the two live values after each step so only those values, a quotient and a remainder
-  // need space.
+  // need space. At the first step `rest` can be `x` itself, where it has fewer words than `y`: it lies below `mark`
+  // then, where [keep] leaves it.
   while y.size != 0 and not pool.full bound 2 * word_bits * BigWords.most_words {
     let rest = pool.remainder(x, y)
     x = pool.keep(mark = mark, a = y)
