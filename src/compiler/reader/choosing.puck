@@ -586,6 +586,9 @@ export struct Chosen {
   fails: u32 = nowhere
   rows: u32 = nowhere
   is_placed: bool = false
+  binds: bool = false       /// Whether it is an `if let`,
+  names: u32 = 0            /// and how many names there were before that.
+  sense: Writing.Sense = Writing.Sense()
   first: Way = Way()        /// What the two ways gave.
   second: Way = Way()
 }
@@ -605,9 +608,48 @@ export positional fn begins_choice(c: &Writing.Writer, state: &Chosen, node: u32
   )
 }
 
+/// Begins the choice [node] as `if let y = x then a else b`, before [x] is read, whose value the first way names. What
+/// fails in it gives `b`, also in a `wrap`: that cuts what comes of both.
+export positional fn begins_tried(c: &Writing.Writer, state: &Chosen, node: u32, want: u32, x: u32) {
+  begins_named(&c, &state, node, want)
+  state.at = c.draft.begin_way(Core.Step(op = .attempt, flags = .choice, node = node, other = x), [])
+  let _ = c.draft.enter(state.at)
+  c.fails = state.at
+  state.sense = c.sense
+  c.sense = Writing.Sense()
+}
+
+/// Goes on to the first way behind the name.
+export positional fn binds_tried(c: &Writing.Writer, state: &Chosen) {
+  c.fails = state.fails
+  c.sense = state.sense
+}
+
+/// The same of a block that a call can leave out, which [own] is.
+export positional fn begins_given(c: &Writing.Writer, state: &Chosen, node: u32, want: u32, own: Draft.Local) {
+  begins_named(&c, &state, node, want)
+  let d = &c.draft
+  let given = d.work(Core.Step(op = .given_block, type = c.s.plain(.bool), number = own.number), [])
+  state.at = d.begin_way(Core.Step(op = .branch, flags = .choice, node = node), stack([given]))
+  let _ = d.enter(state.at)
+}
+
+positional fn begins_named(c: &Writing.Writer, state: &Chosen, node: u32, want: u32) {
+  state.node = node
+  state.binds = true
+  state.fails = c.fails
+  state.is_placed = c.in_place == node
+  let named = Calling.names_for_hint(&c, node)
+  state.due = hinted(&c, stack([c.s.part(node, 1), c.s.part(node, 2)]), want)
+  c.draft.forget_names(named)
+  state.rows = begin_rows(&c)
+  state.names = c.draft.locals.count
+}
+
 /// Begins the way [k], 0 or 1, before its part is read, and returns what that is wanted as.
 export positional fn wants_way(c: &Writing.Writer, state: &Chosen, k: u32 in 0..=1) -> u32 {
-  let _ = c.draft.enter(state.at)
+  // The first way of an `if let` is open since its name.
+  if not state.binds or k != 0 { let _ = c.draft.enter(state.at) }
   hands_place(&c, c.s.part(state.node, k + 1), state.is_placed)
   return state.due
 }
@@ -616,7 +658,16 @@ export positional fn wants_way(c: &Writing.Writer, state: &Chosen, k: u32 in 0..
 export positional fn way(c: &Writing.Writer, state: &Chosen, k: u32 in 0..=1, given: Writing.Found) {
   let part = c.s.part(state.node, k + 1)
   let one = way_out(&c, state.at, way_value(&c, part, given, state.due), state.due, part)
-  if k == 0 { state.first = one } else { state.second = one }
+  if k == 0 {
+    state.first = one
+    if state.binds { c.draft.end_names(state.names) }
+    // What the first way is says the type where the second waits for one.
+    if state.due == 0 and Calling.waits(&c, c.s.part(state.node, 2)) and one.found.is == .value {
+      state.due = one.found.type
+    }
+  } else {
+    state.second = one
+  }
   c.draft.end()
 }
 
@@ -625,7 +676,7 @@ export positional fn choice(c: &Writing.Writer, state: &Chosen) -> Writing.Found
   c.fails = state.fails
   let made = met(&c, state.at, stack([state.first, state.second]), state.due, state.node)
   end_rows(&c, state.rows, made)
-  return if state.test == nowhere then c.broken() else lent(&c, made)
+  return if state.test == nowhere and not state.binds then c.broken() else lent(&c, made)
 }
 
 // ---- `a else b`

@@ -210,7 +210,8 @@ export positional fn names(
   // What may be none is opened before a name is given to it, unless the name says that it may be.
   // An `if let` opens one layer of what it tests, and may name what still may be none.
   let above = c.s.kind(c.s.tree.parent(node))
-  let binds = (c.s.kind(node) == .Let or c.s.kind(node) == .Var) and above != .If and above != .While
+  let is_asked = above == .If or above == .Conditional or above == .While
+  let binds = (c.s.kind(node) == .Let or c.s.kind(node) == .Var) and not is_asked
   if binds and type == 0 and own.is == .value and c.s.row(own.type).is.form == .maybe {
     c.s.tell(
       .T032,

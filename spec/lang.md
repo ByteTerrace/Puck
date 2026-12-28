@@ -872,6 +872,18 @@ return match shape {
 }
 ```
 
+### An `if let` as a value
+
+`if let y = x then a else b` gives `a`, where `y` is what `x` holds, and `b` where it holds nothing or something in it
+[fails](#failure). It stands [wherever `if c then a else b` can](../cases/if-let-as-a-value.puck), also behind an `else`,
+and only the way that is taken is worked out. `y` is known in `a` alone. Where neither the place nor `a` says a type, that
+of `b` counts.
+
+```puck
+let goal = if let t = flock[id] then t.at else here
+let size = if let w = width then w else if let h = height then h else 1
+```
+
 ### Queries
 
 `count`, `sum`, `any`, `all`, `min`, `max`, `first`, `first_position` and `positions` take a loop (range, array, view, or population) with optional `where` and block:

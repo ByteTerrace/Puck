@@ -1055,27 +1055,11 @@ positional fn expression(p: &Parser) {
 positional fn nested_expression(p: &Parser) depth max_depth bound Views.most {
   let from = p.mark()
   if p.accept_word("if") {
-    if p.word == "let" { p.binds_in_value() }
-    p.expression()
+    if p.word == "let" { p.local(false) } else { p.expression() }
     p.then_else(from)
   } else {
     let _ = p.climb(1)
   }
-}
-
-// Tells that the `if` of a value binds no name, and takes the `let`, the name and the `=`.
-positional fn binds_in_value(p: &Parser) {
-  p.report(
-    .S002,
-    p.start,
-    p.end,
-    "`if let` cannot give a value\nhelp: `a else b` gives `b` where `a` has no value, as in `let x = n else 4`. To work a value out of what `n` holds, assign a `var` in an `if let` statement.",
-    "",
-    "",
-  )
-  p.take()
-  p.name("the value", "t")
-  p.need(.Assign)
 }
 
 positional fn then_else(p: &Parser, from: Mark) {
