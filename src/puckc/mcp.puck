@@ -486,7 +486,7 @@ export positional fn no_tool(r: &Supplies.Supply, m: Message) -> [u8] {
 
 positional fn format_problem(r: &Supplies.Supply, bad: CommandLines.Problem) -> [u8] {
   let to = stack(Texts.Writer(to = r.zeros(length(bad.word) + length(bad.other) + length(bad.reason) + 128)))
-  CommandLines.say(&bad, &to)
+  CommandLines.say(bad, &to)
   return to.written() else "the refused word is too long"
 }
 

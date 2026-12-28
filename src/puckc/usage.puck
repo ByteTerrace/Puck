@@ -125,7 +125,7 @@ export positional fn say(name: [u8]) -> bool {
 positional fn report(name: [u8], bad: CommandLines.Problem) -> bool {
   // The longest word that a system hands a program, and what is said around it.
   let w = stack(Texts.Writer(to = stack([u8; 1 << 17])))
-  CommandLines.say(&bad, &w)
+  CommandLines.say(bad, &w)
   Shell.warn("puckc: ")
   Shell.warn(w.written() else "the refused word is too long")
   Shell.warn(". See puckc help")

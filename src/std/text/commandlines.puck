@@ -327,6 +327,19 @@ export positional fn parse(
   return true
 }
 
+// A command line as a user types it.
+workload(times: u32 in 1..=9) {
+  let command = stack(Command(options = [
+    Option(name = "--times", value = "<count>", kind = .number, low = 1, high = 9),
+    Option(name = "--data", value = "<name=file>", kind = .pair, multiple = true),
+  ]))
+  let digits = Texts.decimal(times, stack([u8; Texts.longest_number]))
+  let words: [[u8]] = ["src/a", "--times", digits, "--data", "level=levels/one", "src/b"]
+  let to = stack(Parsed)
+  let why = stack(Problem)
+  parse(command, [], words, &to, &why)
+}
+
 /// Reads [words], of which the first one names a command of [line], as [parse] does for the rest.
 export positional fn parse_line(line: CommandLine, words: [[u8]], to: &Parsed, why: &Problem) -> bool {
   let name = words[0] else { return fails(&why, .missing_command, line.program, "") }
@@ -355,7 +368,7 @@ export positional fn item(parsed: &Parsed, at: &[u64; 1], to: &Item) -> bool {
     return true
   }
   let takes = arity(option)
-  to = Item(name = word, value = if takes == 0 then "" else words[sat(from + 1)] else "")
+  to = Item(name = word, value = if takes == 0 then "" else (words[sat(from + 1)] else ""))
   at[0] = sat(from + 1 + takes)
   return true
 }
@@ -432,7 +445,7 @@ positional fn reason_of(fault: Fault) -> [u8] {
 
 /// Writes what [why] says into [to], such as "unknown option `--frseh`. Try `--fresh`", without an end of line and
 /// without the program's name.
-export positional fn say(why: &Problem, to: &Texts.Writer) {
+export positional fn say(why: Problem, to: &Texts.Writer) {
   if why.fault == .not_hex {
     to.write("expected ")
     to.write_number(why.low)
@@ -546,7 +559,7 @@ export positional fn write_line(line: CommandLine, to: &Texts.Writer) {
 
 // Reads [words] with a command that has each kind of argument, and hands what came of it to [then]. The command lies
 // here, so it is asked here.
-fn tried(words: [[u8]], then: fn(to: &Parsed, why: &Problem, is_read: bool) -> bool) -> bool {
+fn tried(words: [[u8]], does: fn(to: &Parsed, why: &Problem, is_read: bool) -> bool) -> bool {
   let command = stack(Command(
     name = "try",
     least = 1,
@@ -569,26 +582,26 @@ fn tried(words: [[u8]], then: fn(to: &Parsed, why: &Problem, is_read: bool) -> b
   let to = stack(Parsed)
   let why = stack(Problem)
   let is_read = parse(command, [], words, &to, &why)
-  return then(to = &to, why = &why, is_read = is_read)
+  return does(to = &to, why = &why, is_read = is_read)
 }
 
 // Whether [words] are refused for [fault].
 fn faults(words: [[u8]], fault: Fault) -> bool {
-  return tried(words = words, then = (to, why, is_read) { not is_read and why.fault == fault })
+  return tried(words = words, does = (to, why, is_read) { not is_read and why.fault == fault })
 }
 
 // Whether [words] are refused in the words [says].
 fn refused_as(words: [[u8]], says: [u8]) -> bool {
-  return tried(words = words, then = (to, why, is_read) {
+  return tried(words = words, does = (to, why, is_read) {
     let line = stack(Texts.Writer(to = stack([u8; 200])))
-    say(&why, &line)
+    say(why, &line)
     not is_read and (line.written() else "") == says
   })
 }
 
 fn reads_values() -> bool {
   let words: [[u8]] = ["a", "--times", "7", "--data", "x=1", "--data", "y=", "--", "--loud"]
-  return tried(words = words, then = (to, why, is_read) {
+  return tried(words = words, does = (to, why, is_read) {
     let one = operand(&to, 0) else ""
     let two = operand(&to, 1) else ""
     let pair = nth_value(&to, "--data", 1) else ""
@@ -599,7 +612,7 @@ fn reads_values() -> bool {
 }
 
 fn reads_usual() -> bool {
-  return tried(words = ["a"], then = (to, why, is_read) {
+  return tried(words = ["a"], does = (to, why, is_read) {
     is_read and (number(&to, "--times") else 0) == 3 and not given(&to, "--times")
   })
 }
@@ -607,7 +620,7 @@ fn reads_usual() -> bool {
 example {
   tried(
     words = ["a", "--loud", "--platform", "web", "--seed", "0fA9", "--version", "1.2.3.65535"],
-    then = (to, why, is_read) { is_read },
+    does = (to, why, is_read) { is_read },
   )
   reads_values()
   reads_usual()
@@ -670,22 +683,8 @@ property(low: u32 in 0..1000, width: u32 in 0..1000, drawn: u32, multiple: bool)
 // Whatever the words are, [parse] reads them or says why not, and the operands that it counts can all be asked for.
 property(a: [u8; 3], b: [u8; 3], n: u32 in 0..=3, m: u32 in 0..=3) {
   let words: [[u8]] = [a[0..n], b[0..m], "--times", "2"]
-  tried(words = words, then = (to, why, is_read) {
-    if not is_read { return why.fault != .sound }
-    let beyond = operand(&to, to.operands)
+  tried(words = words, does = (to, why, is_read) {
     let kept = if to.operands == 0 then "" else (operand(&to, wrap(to.operands - 1)) else "")
-    beyond == none and (to.operands == 0 or kept != "")
-  })
-}
-
-// A command line as a user types it, read and asked for its values.
-workload(times: u32 in 1..=9, loud: bool) {
-  let digits = Texts.decimal(times, stack([u8; Texts.longest_number]))
-  let words: [[u8]] = [
-    "src/a", "--times", digits, "--platform", "web", "--data", "level=levels/one", if loud then "--loud" else "src/b"
-  ]
-  tried(words = words, then = (to, why, is_read) {
-    let pair = value(&to, "--data") else ""
-    is_read and (number(&to, "--times") else 0) == times and length(pair) > 0
+    if is_read then operand(&to, to.operands) == none and (to.operands == 0 or kept != "") else why.fault != .sound
   })
 }
