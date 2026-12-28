@@ -254,8 +254,8 @@ waits, so these count for the call there. Where calls wait it has the load of th
 The longest cases are those that take the most steps in the interpreter. They are few and come again, so their
 time is that of a processor that knows them.
 
-`--judge <run>...` says of several such files, each of a run with another `--random-seed`, which side takes less. With
-`--compare-runs <run>...` it takes as many files of `--json` from either side of a change, such as those of two compilers.
+`--judge <run>... --compare-runs <run>...` says which of two sides takes less, by as many files of `--json` from either
+side of a change, such as those of two compilers, each of a run with another `--random-seed`.
 Take four runs a side: these find nearly all sides that are five times as far apart as a run is from the next. Three
 miss about a third of them where few of the questions differ, and find them where most do. For each question, a row in one of its two loops, [`Samples.chance`](../std/maths/samples.puck) says how often
 chance alone would have the means so far apart. A single question passes that at 5 in 100 for the same code on both
