@@ -1340,7 +1340,12 @@ positional fn writes_loop(
       queues_block(&t, &blocks, Block(member = n, region = t.w.blocks.get(nth) else 0))
     }
   }
-  Lowering.closes_loop(&t.w, cycle.most)
+  // A function that only chooses among the functions of a constant takes a turn of its own, which neither a formula nor
+  // a `bound` counts: one at most behind each call.
+  let chooses = any(for member in circle.members {
+    (m.functions.get(member.function) else Modules.Function()).chooses != nowhere
+  })
+  Lowering.closes_loop(&t.w, if chooses then sat(sat(cycle.most + cycle.most) + 1) else cycle.most)
   reports(&t, one)
   says_slots(&t)
   puts_loop(&t, own, merged_limits(&m, cycle, circle))
