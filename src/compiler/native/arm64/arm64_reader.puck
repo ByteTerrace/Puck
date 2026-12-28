@@ -2177,3 +2177,139 @@ positional fn put_instruction(c: &Call, w: &Texts.Writer) {
   w.write_number(offset)
   w.write(" of the code")
 }
+
+// Runs [words], and `ret` behind them, with [x0] in `x0`, [data] to read and write and a stack of 256 bytes, for [most]
+// instructions at most, and leaves in [to] how it ended. Returns what `w0` held. The words are written by hand, as the
+// manual has them, so that neither the table nor the writer says what an instruction is.
+positional fn tried(words: [u32], x0: u64, data: &[u64], most: u64, to: &Call) -> u32 {
+  let code = stack([u32; 16])
+  for k in 0..length(words) { code[k] = (words[k] else 0) else { break } }
+  code[length(words)] = 0xD65F03C0 else { return 0 }
+  let rows = stack([u16; 16])
+  read(view_from_pointer([u8], address(code), 64), &rows)
+  let below = stack([u64; 34])
+  let given = stack([Stretch(at = u64(address(data)), bytes = wrap(8 * length(data)), writes = true)])
+  to = Call(
+    target = u64(address(code)),
+    context = x0,
+    text = u64(address(code)),
+    rows = address(rows),
+    count = 16,
+    top = wrap(u64(address(below)) + 272) / 16 * 16,
+    low = wrap(u64(address(below)) + 15) / 16 * 16,
+    given = address(given),
+    given_count = 1,
+    most = most,
+    cause = returned,
+    message = 0,
+    at = 0,
+    address = 0,
+    touched = 0,
+    writes = false,
+  )
+  return run(address(to))
+}
+
+// Numbers: sums and their flags, bits, numbers that are written, fields, divisions and products.
+example {
+  let c = stack(Call)
+  let unused = stack([0u64])
+  // add x0, x0, #5
+  tried([0x91001400], 37, &unused, 9, &c) == 42
+  c.cause == returned
+  // add x0, x0, x0, lsl #3
+  tried([0x8B000C00], 3, &unused, 9, &c) == 27
+  // subs w0, w0, #1; cset w0, eq
+  tried([0x71000400, 0x1A9F17E0], 1, &unused, 9, &c) == 1
+  tried([0x71000400, 0x1A9F17E0], 2, &unused, 9, &c) == 0
+  // and w0, w0, #0xff, and orr x0, x0, x0, lsl #8
+  tried([0x12001C00], 0x1234, &unused, 9, &c) == 0x34
+  tried([0xAA002000], 1, &unused, 9, &c) == 0x101
+  // movz x0, #0x1234, lsl #16; movk w0, #1
+  tried([0xD2A24680, 0x72800020], 0, &unused, 9, &c) == 0x12340001
+  // lsr w0, w0, #4, sxtb w0, w0 and ror x0, x0, #8
+  tried([0x53047C00], 0x100, &unused, 9, &c) == 16
+  tried([0x13001C00], 0x80, &unused, 9, &c) == 0xFFFFFF80
+  tried([0x93C02000], 0x1100, &unused, 9, &c) == 0x11
+  // movz w1, #7; udiv w0, w0, w1
+  tried([0x528000E1, 0x1AC10800], 100, &unused, 9, &c) == 14
+  // rev w0, w0, clz w0, w0 and madd w0, w0, w0, w0
+  tried([0x5AC00800], 1, &unused, 9, &c) == 0x01000000
+  tried([0x5AC01000], 1, &unused, 9, &c) == 31
+  tried([0x1B000000], 5, &unused, 9, &c) == 30
+}
+
+// Choices and jumps, and the end of a call that runs too long or goes where no code is.
+example {
+  let c = stack(Call)
+  let unused = stack([0u64])
+  // cmp w0, #0; ccmp w0, #5, #0, ne; cset w0, eq
+  tried([0x7100001F, 0x7A451800, 0x1A9F17E0], 5, &unused, 9, &c) == 1
+  tried([0x7100001F, 0x7A451800, 0x1A9F17E0], 4, &unused, 9, &c) == 0
+  // tbz w0, #0, behind the next one; movz w0, #7
+  tried([0x36000040, 0x528000E0], 2, &unused, 9, &c) == 2
+  tried([0x36000040, 0x528000E0], 3, &unused, 9, &c) == 7
+  // subs x0, x0, #1; b.ne back: three turns and `ret` are seven instructions.
+  tried([0xF1000400, 0x54FFFFE1], 3, &unused, 7, &c) == 0 and c.cause == returned
+  tried([0xF1000400, 0x54FFFFE1], 3, &unused, 6, &c) == 0 and c.cause == endless
+  // b to itself
+  tried([0x14000000], 0, &unused, 10, &c) == 0 and c.cause == endless
+  // blr x1, with 0 in `x1`, as a slot of a function that nothing bound has it.
+  tried([0xD63F0020], 0, &unused, 9, &c) == 0 and c.cause == astray and c.address == 0
+}
+
+// What ends a call as a fault: an instruction that is not read, and those that the program itself ends by.
+example {
+  let c = stack(Call)
+  let unused = stack([0u64])
+  tried([0xFFFFFFFF], 0, &unused, 9, &c) == 0 and c.cause == instruction and c.at == c.text
+  // udf #2, and udf #1 with no distance behind it, so that `x16` has the text.
+  tried([0x00000002], 0, &unused, 9, &c) == 0 and c.cause == division
+  tried([0x00000001, 0x00000000], 0, &unused, 9, &c) == 0 and c.cause == program and c.message == 0
+}
+
+// Loads and stores, each held against what the call was given.
+example {
+  let c = stack(Call)
+  let data = stack([42u64, 0])
+  let at = u64(address(data))
+  // ldr w0, [x0]
+  tried([0xB9400000], at, &data, 9, &c) == 42 and c.cause == returned
+  // movz w1, #9; str w1, [x0, #4]
+  tried([0x52800121, 0xB9000401], at, &data, 9, &c) == wrap(u32(at & 0xFFFFFFFF))
+  data[0] == ((9 << 32) | 42)
+  // ldr w0, [x0, #16] lies behind the 16 bytes.
+  tried([0xB9401000], at, &data, 9, &c) == 0 and c.cause == memory
+  c.address == wrap(at + 16) and c.touched == 4 and not c.writes
+  // adr x0, .; str w0, [x0]: the code is read and never written.
+  tried([0x10000000, 0xB9000000], 0, &data, 9, &c) == 0 and c.cause == memory and c.writes
+  // movz x0, #1; movz x1, #2; stp x0, x1, [sp, #-16]!; ldp x1, x0, [sp], #16
+  tried([0xD2800020, 0xD2800041, 0xA9BF07E0, 0xA8C103E1], 0, &data, 9, &c) == 2
+  // sub sp, sp, #1, lsl #12
+  tried([0xD14007FF], 0, &data, 9, &c) == 0 and c.cause == overflow
+  // movz w1, #3; ldaddal w1, w2, [x0]; mov w0, w2
+  let kept = stack([10u64])
+  tried([0x52800061, 0xB8E10002, 0x2A0203E0], u64(address(kept)), &kept, 9, &c) == 10
+  kept[0] == 13
+}
+
+// Vectors, floating point and the registers of the system.
+example {
+  let c = stack(Call)
+  let unused = stack([0u64])
+  // dup v0.16b, w0; add v0.16b, v0.16b, v0.16b; addv b1, v0.16b; umov w0, v1.b[0]
+  tried([0x4E010C00, 0x4E208400, 0x4E31B801, 0x0E013C20], 3, &unused, 9, &c) == 96
+  // fmov d0, x0; cnt v0.8b, v0.8b; addv b0, v0.8b; fmov w0, s0
+  tried([0x9E670000, 0x0E205800, 0x0E31B800, 0x1E260000], 0xFF01, &unused, 9, &c) == 9
+  // aese v0.16b, v1.16b; umov w0, v0.b[0]: `SubBytes` of 0 is 0x63.
+  tried([0x4E284820, 0x0E013C00], 0, &unused, 9, &c) == 0x63
+  // fmov s0, w0; fadd s0, s0, s0; fmov w0, s0: twice 1.5.
+  tried([0x1E270000, 0x1E202800, 0x1E260000], 0x3FC00000, &unused, 9, &c) == 0x40400000
+  // ucvtf d0, x0; fsqrt d0, d0; then fcvtzs x0, d0 or fcvtns x0, d0
+  tried([0x9E630000, 0x1E61C000, 0x9E780000], 144, &unused, 9, &c) == 12
+  tried([0x9E630000, 0x1E61C000, 0x9E780000], 3, &unused, 9, &c) == 1
+  tried([0x9E630000, 0x1E61C000, 0x9E600000], 3, &unused, 9, &c) == 2
+  // mrs x0, cntvct_el0 counts the instructions, and mrs x0, tpidr_el0 is not read.
+  tried([0xD53BE040], 7, &unused, 9, &c) == 1
+  tried([0xD53BD040], 7, &unused, 9, &c) == 7 and c.cause == instruction
+}
