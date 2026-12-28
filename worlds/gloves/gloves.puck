@@ -200,8 +200,8 @@ tick {
       haptics[k] = Haptics.Effects()
     }
   }
-  strip.add(tick = wrap(u32(ticks)), entry = frame)
-  for i in 0..12 { trails[i].add(tick = wrap(u32(ticks)), entry = marks[i]) }
+  strip.add(step = wrap(u32(ticks)), entry = frame)
+  for i in 0..12 { trails[i].add(step = wrap(u32(ticks)), entry = marks[i]) }
   state.print_one()
   if samples != 0 { state.exercise() }
   // Both small buttons of a gamepad for a second end it too.
@@ -261,7 +261,7 @@ fn set_type(own: &State, words: TextInput.Text) {
 
 fn print_one(own: &State) {
   if own.queued > 0 and own.ticks % 6 == 0 {
-    own.poster.add(tick = wrap(u32(own.ticks)), entry = own.stock[own.first])
+    own.poster.add(step = wrap(u32(own.ticks)), entry = own.stock[own.first])
     own.first = (own.first + 1) % 128
     sat(own.queued -= 1)
     wrap(own.printed += 1)

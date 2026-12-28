@@ -138,7 +138,7 @@ Which of two neighbours to take:
   [Springs](physics/springs.puck) follow a target, [Flocks](physics/flocks.puck) steer in a swarm, and a
   [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one. [Rivers](physics/rivers.puck) lets water run over
   a map of heights, forwards and back.
-- [Pasts](collections/pasts.puck) for what a world has to remember so that its steps can be taken back.
+- [UndoLogs](collections/undologs.puck) for what a state has to remember so that its steps can be undone.
 - [Datagrams](datagrams.puck) for datagrams between games on several machines.
 - [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
@@ -166,9 +166,10 @@ Which of two neighbours to take:
   without a copy between. Work that has to stay known once it is done is a list and the index of the next
   one, and what is found by its number is an array.
 - For what happened last, a [history](collections/histories.puck) in a state: `Histories.History(Summary, 256)` keeps the
-  last 256 entries, and finds one by its tick.
-- For what should be the same twice, a [loom](collections/looms.puck): `Looms.Loom(64, 256)` lays the second time of a
-  tick over the first. What does not vanish names the tick, the word and the bit, as after a rewind or a correction.
+  last 256 entries, and finds one by its step, a counter of the caller's such as the tick.
+- For what should be the same twice, a [state diff](collections/statediffs.puck): `StateDiffs.StateDiff(64, 256)` lays
+  the second time of a step over the first. What does not cancel names the step, the word and the bit, as after a
+  rewind or a correction.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.

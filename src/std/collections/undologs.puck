@@ -1,17 +1,21 @@
-/// What a world has to remember so that its steps can be taken back.
+/// What a state has to remember so that its steps can be undone.
 ///
-/// A step that loses something, such as water its height, brings two or more states to the same one. Going back it is
-/// enough to know which of them it was, so a step pushes only that, and nothing where only one state leads here. What
-/// it pushed last, the way back takes first.
+///     log.end_step()                                   // behind each step, which pushed what it lost
+///     if log.can_undo() { log.begin_undo() ... pop, backwards ... if not log.end_undo() { ... } }
+///
+/// A step is one change of the state that the caller ends with [end_step], such as a tick of a world. A step that loses
+/// something, such as water its height, brings two or more states to the same one. To undo it, it is enough to know
+/// which of them it was, so a step pushes only that, and nothing where only one state leads here. What it pushed last,
+/// the undo pops first.
 ///
 /// The bits lie in lanes, such as one for each row of a map, so that several cores can push at the same time. Each lane
-/// is a ring: when it is full the oldest steps are forgotten, whole ones, and [can_go_back] says when the past ends.
-module Pasts
+/// is a ring: when it is full the oldest steps are dropped, whole ones, and [can_undo] says when none is left.
+module UndoLogs
 import Lattices
 
 /// How many lanes there are. Each keeps 64 bits in each of its `N` words, a power of 2.
 export const lanes = 128
-/// The most steps that are kept, however little they push. They are forgotten in blocks.
+/// The most steps that are kept, however little they push. They are dropped in blocks.
 export const most_steps: u32 = 2048
 const block = 64
 // The bits of a word of a lane.
@@ -27,13 +31,13 @@ export struct Lane {
 } where N in 1..=most_words
 /// The most words that a lane can have.
 export const most_words: u32 = 8192
-export struct Past {
+export struct UndoLog {
   lanes: [Lane(N); lanes]
-  /// Steps that can be taken back.
+  /// Steps that can be undone.
   kept: u32 in 0..=most_steps = 0
   /// The bits of these steps in the lane that is fullest, and a few more.
   bits: u32 = 0
-  /// The number of the oldest step that is kept, which is how many were forgotten.
+  /// The number of the oldest step that is kept, which is how many were dropped.
   first: u32 = 0
   // Each step has a count and a check on how it was shared among lanes.
   costs: [u32; most_steps]
@@ -69,12 +73,12 @@ export positional fn pop(lane: &Lane(N), count: u32 in 1..=32) -> u32 where N in
 
 positional fn block_of(step: u32) -> u32 in 0..blocks { return (step / block) & (blocks - 1) }
 // Writes down where a block begins.
-positional fn mark(own: &Past(N), step: u32) where N in 1..=most_words {
+positional fn mark(own: &UndoLog(N), step: u32) where N in 1..=most_words {
   let at = block_of(step)
   for i in 0..lanes { own.tails[at][i] = own.lanes[i].used }
 }
 // How many bits the fullest lane has.
-fn fullest(own: Past(N)) -> u32 where N in 1..=most_words {
+fn fullest(own: UndoLog(N)) -> u32 where N in 1..=most_words {
   let at = block_of(own.first)
   var most: u32 = 0
   for i in 0..lanes { most = max(most, wrap(own.lanes[i].used - own.tails[at][i])) }
@@ -85,13 +89,13 @@ const count_bits = 23
 
 // The low 23 bits count the bits pushed. Weight the high nine by lane so trading one bit between lanes
 // changes the result. Larger transfers can cancel. A step of 2^23 bits and more runs into the high nine, which makes the
-// check weaker, and the cost is the same on the way back.
+// check weaker, and the cost is the same in the undo.
 positional fn cost(bits: u32, lane: u32) -> u32 {
   return wrap(bits + ((bits * lane) << count_bits))
 }
 
-/// Ends a step. The oldest are forgotten until all that is kept fits.
-export fn close(own: &Past(N)) where N in 1..=most_words {
+/// Ends a step. The oldest are dropped until all that is kept fits.
+export fn end_step(own: &UndoLog(N)) where N in 1..=most_words {
   var total: u32 = 0
   for i in 0..lanes {
     wrap(total += cost(wrap(own.lanes[i].used - own.lanes[i].before), u32(i)))
@@ -110,19 +114,19 @@ export fn close(own: &Past(N)) where N in 1..=most_words {
     own.bits = own.fullest()
   }
 }
-// Forgets the oldest block, or all if there is no other.
-fn forget(own: &Past(N)) where N in 1..=most_words {
+// Drops the oldest block, or all if there is no other.
+fn forget(own: &UndoLog(N)) where N in 1..=most_words {
   let many = block - own.first % block
   if many > own.kept {
-    own.forget_all()
+    own.clear()
     return
   }
   wrap(own.first += many)
   own.kept = own.kept - many
 }
 
-/// Forgets all steps.
-export fn forget_all(own: &Past(N)) where N in 1..=most_words {
+/// Drops all steps, so that none can be undone. The number of the next step goes on from where it was.
+export fn clear(own: &UndoLog(N)) where N in 1..=most_words {
   wrap(own.first += own.kept)
   own.kept = 0
   own.bits = 0
@@ -130,14 +134,16 @@ export fn forget_all(own: &Past(N)) where N in 1..=most_words {
   for i in 0..lanes { own.lanes[i].before = own.lanes[i].used }
 }
 
-/// Whether the last step can be taken back. Then call [open], and let the step pop what it pushed, backwards.
-export fn can_go_back(own: Past(N)) -> bool where N in 1..=most_words { return own.kept > 0 }
-export fn open(own: &Past(N)) where N in 1..=most_words {
+/// Whether the last step can be undone. Then call [begin_undo], pop what the step pushed, backwards, and call
+/// [end_undo].
+export fn can_undo(own: UndoLog(N)) -> bool where N in 1..=most_words { return own.kept > 0 }
+/// Begins the undo of the last step. Without a step that is kept it does nothing.
+export fn begin_undo(own: &UndoLog(N)) where N in 1..=most_words {
   if own.kept == 0 { return }
   own.kept = own.kept - 1
 }
-/// Ends the way back of a step, and says whether it took just as many bits as the step had pushed, by [cost].
-export fn closed_back(own: &Past(N)) -> bool where N in 1..=most_words {
+/// Ends the undo of a step, and says whether it popped just as many bits as the step had pushed, by [cost].
+export fn end_undo(own: &UndoLog(N)) -> bool where N in 1..=most_words {
   let step: u32 = wrap(own.first + own.kept)
   var took: u32 = 0
   for i in 0..lanes {
@@ -156,41 +162,41 @@ export fn closed_back(own: &Past(N)) -> bool where N in 1..=most_words {
 
 // Both lanes still have bits below this step. The total is right even when one took a bit from the other.
 example {
-  let own = stack(Past(512))
+  let own = stack(UndoLog(512))
   for _ in 0..2 {
     push(&own.lanes[2], 0, 2)
     push(&own.lanes[3], 0, 2)
-    own.close()
+    own.end_step()
   }
-  own.open()
+  own.begin_undo()
   pop(&own.lanes[2], 1) == 0
   pop(&own.lanes[3], 3) == 0
-  not own.closed_back()
+  not own.end_undo()
 }
 
 // One bit each way, on opposite sides of the middle lane. Both sums agree.
 example {
-  let own = stack(Past(512))
+  let own = stack(UndoLog(512))
   own.first = 7
-  own.forget_all()
+  own.clear()
   for i in 0..3 { push(&own.lanes[i], 0, 2) }
-  own.close()
-  own.open()
+  own.end_step()
+  own.begin_undo()
   pop(&own.lanes[0], 1) == 0
   pop(&own.lanes[1], 4) == 0
   pop(&own.lanes[2], 1) == 0
-  not own.closed_back()
+  not own.end_undo()
 }
 
 // Delay the mark by one step and the first bit after the boundary belongs to neither block.
 example {
-  let own = stack(Past(512))
-  for _ in 0..block { own.close() }
+  let own = stack(UndoLog(512))
+  for _ in 0..block { own.end_step() }
   push(&own.lanes[4], 1, 1)
-  own.close()
-  own.open()
+  own.end_step()
+  own.begin_undo()
   pop(&own.lanes[4], 1) == 1
-  own.closed_back()
+  own.end_undo()
 }
 
 // Any numbers of any length come back in the other order, also over the end of the ring.
@@ -206,7 +212,7 @@ property(values: [u32; 40], counts: [u32 in 1..=32; 40], from: u32) {
   lane.used == from
 }
 
-// A walk to and fro, longer than the past, with steps of any size: what comes back is what the step pushed, also when the
+// A walk to and fro, longer than the log, with steps of any size: what comes back is what the step pushed, also when the
 // count of steps goes over the end of its type, and as much is kept as fits but for a block.
 example {
   walks(1, 12, 0)
@@ -214,9 +220,9 @@ example {
   walks(3, 0, 77)
 }
 positional fn walks(seed: u32, most: u32 in 0..=12, from: u32) -> bool {
-  let own = stack(Past(512))
+  let own = stack(UndoLog(512))
   own.first = from
-  own.forget_all()
+  own.clear()
   var is_right = true
   var step = from
   for turn in 0..45 {
@@ -226,22 +232,22 @@ positional fn walks(seed: u32, most: u32 in 0..=12, from: u32) -> bool {
         for k in 0..count_of(seed, step, most) {
           push(&own.lanes[wrap(step + k) & (lanes - 1)], wrap(step * 7 + k), 32)
         }
-        own.close()
+        own.end_step()
         wrap(step += 1)
         if own.bits > 512 * 64 { is_right = false }
       }
       continue
     }
     for _ in 0..many {
-      if not own.can_go_back() { break }
+      if not own.can_undo() { break }
       wrap(step -= 1)
-      own.open()
+      own.begin_undo()
       let count = count_of(seed, step, most)
       for n in 0..count {
         let k = count - 1 - n
         if pop(&own.lanes[wrap(step + k) & (lanes - 1)], 32) != wrap(step * 7 + k) { is_right = false }
       }
-      if not own.closed_back() { is_right = false }
+      if not own.end_undo() { is_right = false }
     }
   }
   return is_right and wrap(own.first + own.kept) == step
@@ -250,17 +256,17 @@ positional fn count_of(seed: u32, step: u32, most: u32 in 0..=12) -> u32 in 0..=
   return Lattices.hash2(seed = seed, x = wrap(i32(step)), y = 2) % (most + 1)
 }
 
-// Where all the steps push into one lane, that lane says how far back it goes. A calm past ends only with the steps.
+// Where all the steps push into one lane, that lane says how far back it goes. A calm log ends only with the steps.
 example {
-  let own = stack(Past(512))
+  let own = stack(UndoLog(512))
   for i in 0..3000 {
     for _ in 0..5 { push(&own.lanes[3], wrap(u32(i) * 7), 32) }
-    own.close()
+    own.end_step()
   }
   own.kept <= 512 * 64 / 160 and own.kept > 512 * 64 / 160 - block
   own.first + own.kept == 3000
-  own.forget_all()
-  not own.can_go_back()
-  for _ in 0..5000 { own.close() }
+  own.clear()
+  not own.can_undo()
+  for _ in 0..5000 { own.end_step() }
   own.kept >= most_steps - block and own.bits == 0
 }

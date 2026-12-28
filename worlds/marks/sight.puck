@@ -47,7 +47,7 @@ tick {
   was_down = is_down
   if view == .none { return }
   wrap(ticks += 1)
-  odd.add(tick = press.ticks, entry = u32(press.odd) else greatest(u32))
+  odd.add(step = press.ticks, entry = u32(press.odd) else greatest(u32))
   match view {
     none { }
     odds {

@@ -533,7 +533,7 @@ fn step(s: &State, stick: fixed64x2 in -1..=1, whom: u32 in 0..=3) {
   var sample = s.evolve(r = &reports[0], target = target, active = stick != 0, whom = whom)
   sample.busiest = peak
   wrap(s.age += 1)
-  s.recent.add(tick = s.age, entry = sample)
+  s.recent.add(step = s.age, entry = sample)
   let is_even = min(sample.coral, min(sample.mint, sample.blue)) >= (s.living + 4) / 5
   s.even = if is_even then sat(s.even + 1) else 0
   s.best = max(s.best, s.even)

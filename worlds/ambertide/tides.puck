@@ -5,7 +5,7 @@
 /// Whoever walks on the salt has a time of their own. What they tread now is written into whatever moment the coast
 /// has.
 module Tides
-import Pasts
+import UndoLogs
 import Rivers
 import Shores
 
@@ -34,7 +34,7 @@ export struct Sea {
   tracks: [[[u64; 2]; across]; 2]
   /// Where they went since the last look.
   trod: [[[u64; 2]; across]; 2]
-  past: Pasts.Past(2048)
+  past: UndoLogs.UndoLog(2048)
   /// What came in from outside, less what went out again.
   come: i64 = 0
 }
@@ -63,7 +63,7 @@ export positional fn until_flood(step: u32) -> u32 in 0..whole_tide {
 /// The coast of a seed at the beginning, when the sea has just begun to fall.
 export fn begin_coast(own: &Sea, seed: u32) {
   own.steps = 0
-  own.past.forget_all()
+  own.past.clear()
   let sea = level(0)
   for y in 0..across {
     for x in 0..across {
@@ -113,7 +113,7 @@ export fn go_on(own: &Sea) {
         if own.ground[y][x] >= Shores.creeks { continue }
         let stands = max(sea - own.ground[y][x], 0)
         let both = own.water[y][x] + stands
-        Pasts.push(&own.past.lanes[y], u32(both & 1), 1)
+        UndoLogs.push(&own.past.lanes[y], u32(both & 1), 1)
         wrap(own.come += (both >> 1) - own.water[y][x])
         own.water[y][x] = clamp(both >> 1)
       }
@@ -133,17 +133,17 @@ export fn go_on(own: &Sea) {
           let is = (was | own.trod[court][y][half]) & (if half == 0 then dry.x else dry.y)
           own.trod[court][y][half] = 0
           if is != was {
-            Pasts.push(&own.past.lanes[y], wrap(u32(was)), 32)
-            Pasts.push(&own.past.lanes[y], u32(was >> 32), 32)
+            UndoLogs.push(&own.past.lanes[y], wrap(u32(was)), 32)
+            UndoLogs.push(&own.past.lanes[y], u32(was >> 32), 32)
           }
-          Pasts.push(&own.past.lanes[y], if is != was then 1 else 0, 1)
+          UndoLogs.push(&own.past.lanes[y], if is != was then 1 else 0, 1)
           own.tracks[court][y][half] = is
         }
       }
     }
   }
   wrap(own.steps += 1)
-  own.past.close()
+  own.past.end_step()
 }
 
 /// How it ended when somebody asked for a step back.
@@ -154,17 +154,17 @@ export enum Back {
 }
 /// Takes the last step back.
 export fn go_back(own: &Sea) -> Back {
-  if not own.past.can_go_back() { return .empty }
-  own.past.open()
+  if not own.past.can_undo() { return .empty }
+  own.past.begin_undo()
   wrap(own.steps -= 1)
   if own.steps % between == 0 {
     for n in 0..across {
       let y = across - 1 - n
       for k in 0..4 {
         let (court, half) = ((3 - k) >> 1, (3 - k) & 1)
-        if Pasts.pop(&own.past.lanes[y], 1) == 0 { continue }
-        let upper: u64 = Pasts.pop(&own.past.lanes[y], 32)
-        let lower: u64 = Pasts.pop(&own.past.lanes[y], 32)
+        if UndoLogs.pop(&own.past.lanes[y], 1) == 0 { continue }
+        let upper: u64 = UndoLogs.pop(&own.past.lanes[y], 32)
+        let lower: u64 = UndoLogs.pop(&own.past.lanes[y], 32)
         own.tracks[court][y][half] = (upper << 32) | lower
       }
     }
@@ -177,13 +177,13 @@ export fn go_back(own: &Sea) -> Back {
         let x = across - 1 - n
         if own.ground[y][x] >= Shores.creeks { continue }
         let stands = max(sea - own.ground[y][x], 0)
-        let both = own.water[y][x] * 2 + i32(Pasts.pop(&own.past.lanes[y], 1) & 1)
+        let both = own.water[y][x] * 2 + i32(UndoLogs.pop(&own.past.lanes[y], 1) & 1)
         wrap(own.come += both - stands - own.water[y][x])
         own.water[y][x] = clamp(both - stands)
       }
     }
   }
-  return if own.past.closed_back() then .went else .torn
+  return if own.past.end_undo() then .went else .torn
 }
 
 /// A number for all that goes back with the time.
