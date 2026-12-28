@@ -788,16 +788,15 @@ fn length_of(op: u8) -> u32 {
   of an enum or a variant lists each `else` that takes it.
 - In an arm the value lies between the least and the greatest number that leads
   there: in the second one above `op - 0x40` needs no check.
-- The order of the other arms changes nothing in what a `match` does. Its cost it can change over an enum of up to 16
-  variants that gets [no table](#many-ways-from-one-number): there the arms are asked for in their order, so the frequent
-  ones belong in front. Any other `match` is searched, or goes through a table.
+- The order of the other arms changes nothing in what a `match` does, and nothing in its cost once it has
+  [three questions or more](#many-ways-from-one-number): the number is then searched, or goes through a table.
 
 Text, `bool` and fixed-point numbers have no arms (`T030`).
 
 ### Many ways from one number
 
 Code that goes one of many ways by a number is one jump through a table, or a few comparisons with a jump each,
-whichever [costs less](../src/compiler/crossroads.puck). It does not matter how it is written:
+whichever [costs less](../src/compiler/native/isel.puck). It does not matter how it is written:
 
 ```puck
 fn by_match(op: u8, x: u32) -> u32 {
@@ -820,24 +819,21 @@ fn by_chain(op: u8, x: u32) -> u32 {
 }
 ```
 
-- It is a table where the comparisons tell eight stretches of numbers apart or more and ask three questions or more on the
-  way to an arm in the mean, whether a [`workload`](#what-a-function-usually-gets) counted them or not. All numbers between
-  two that are named are one stretch. With fewer, comparisons cost less: a processor learns them better than one jump to
-  many places.
+- It is a table on x86-64 where the numbers from the first one that is named to the last one fall into eight stretches or
+  more that lead to another arm than the one in front. With fewer the number is halved by comparisons: a processor learns
+  them better than one jump to many places.
 - Every question of such a search compares one and the same whole number of up to 64 bits with constants, by `==`, `!=`, `<`
   and the like, with up to 256 of them joined by `and`, `or` and `not`. The first question about anything else ends it, as
   does a call, a write or a loop between two questions, and what stands behind that can be a search of its own.
 - A table has all numbers from the first one that is named to the last one, up to twelve for each stretch, though always up
   to 256 and never more than 65,519. If numbers that lie [far off](../cases/jumps-through-tables.puck) make it longer than
   that, the whole search stays comparisons, wherever these stand in the source.
-- A number that cannot lie outside of the table goes there without a comparison: `code[at]` of bytes with an arm for each
-  of the 256, `op >> 4` of a byte, `n & 7`. Any other one is compared once, also the number of a variant and one whose type
-  or function [states a range](#proofs-and-lifetimes): a [claim](pir.md#312-one-of-many-ways) leads no jump.
-- If the number that is asked for is the element of a constant table with up to 4,096 of them, or one of a few constants that
-  a search in front gives, the jump goes by the number behind that: one load or one search less. Nothing else is looked
-  through, and a search in front only if nobody else reads what it gives. Otherwise both stay comparisons.
+- One comparison stands in front of the table, whatever a type or a [claim](pir.md#312-one-of-many-ways) says of the
+  number.
+- If the number that is asked for is the element of a constant table with up to 4,096 of them, or one of a few constants
+  that a search in front gives, the jump goes by the number behind that: one load or one jump less. Nothing else is
+  looked through, and a search in front only if nobody else reads what it gives.
 - A choice that only gives one of a few numbers has no jump at all.
-
 - In a loop each arm that goes on with the next turn has the jump to the next arm for itself, as the loop of an interpreter
   is written by hand elsewhere: a processor guesses it by the arm that it stands in. The code grows by what stands between
   the end of the loop and the jump, once for each arm. A Zen 2 learns a guest's loop of up to about
