@@ -923,7 +923,7 @@ positional fn letter_to(p: &Pattern, text: [u8], to: u64) -> PatternTables.Step 
 /// [Pattern.fault] says why. It takes no memory.
 export fn accepts(p: &Pattern, text: [u8]) -> bool? {
   if not ready(&p) { return none }
-  let got = PatternTables.whole_match(p.whole, text,
+  let got: bool? = PatternTables.whole_match(p.whole, text,
       (from) { letter_from(&p, text, from) },
       (state, letter) { go(&p, state, letter) },
       (state) { accepting(&p, state) })
@@ -1551,15 +1551,15 @@ example {
   p.write_table(table) != none
   PatternTables.accepts(table = table, text = "123") == true
   PatternTables.accepts(table = table, text = "12a") == false
-  PatternTables.longest(table = table, text = "12a", at = 0, room = []) == .found(PatternTables.Match(at = 0, end = 2))
-  PatternTables.longest(table = table, text = "a", at = 0, room = []) == .absent
+  PatternTables.longest(table = table, text = "12a", from = 0, room = []) == .found(PatternTables.Match(at = 0, end = 2))
+  PatternTables.longest(table = table, text = "a", from = 0, room = []) == .absent
   let found = stack(PatternTables.Search(text = "a12b3", room = words))
   PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
   PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
   PatternTables.next(table = table, s = &found) == .absent
   // A table that is cut short, or whose first word says another format, is not read.
   PatternTables.accepts(table = table[0..200], text = "123") == none
-  PatternTables.longest(table = table[0..200], text = "123", at = 0, room = []) == .failed
+  PatternTables.longest(table = table[0..200], text = "123", from = 0, room = []) == .failed
   table[0] = 0
   PatternTables.accepts(table = table, text = "123") == none
   p.longest(text = "a12", at = 1, room = words) == .found(PatternTables.Match(at = 1, end = 3))
@@ -1872,7 +1872,7 @@ property(first_ops: [u8; 6], second_ops: [u8; 6], front: u32 in 0..7, middle: u3
     for e in 0..=n { if (reached >> e) & 1 != 0 { end = e } }
     let want: PatternTables.Outcome = if reached == 0 then .absent
         else .found(PatternTables.Match(at = start, end = end))
-    PatternTables.longest(table = table, text = read, at = start, room = aside) == want
+    PatternTables.longest(table = table, text = read, from = start, room = aside) == want
     if start < from or reached == 0 { continue }
     PatternTables.next(table = table, s = &t) == want
     from = if end == start then start + 1 else end

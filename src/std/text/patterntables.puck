@@ -757,7 +757,7 @@ export fn accepts(table: [u32], text: [u8]) -> bool? {
   let starts = starts_in(table, l)
   let of_run = run_letters_in(table, l)
   let of_ascii = ascii_in(table)
-  let got = whole_match(word(table, table_whole), text,
+  let got: bool? = whole_match(word(table, table_whole), text,
       (from) { forward(starts, of_run, of_ascii, text, from) },
       (state, letter) { step_of(table, l, state, letter) },
       (state) { accepting(table, l, state) })
@@ -784,7 +784,7 @@ export fn longest(table: [u32], text: [u8], from: u64, room: &[u64]) -> Outcome 
   let of_run = run_letters_in(table, l)
   let of_ascii = ascii_in(table)
   let got = longest_match(made[0..count], text, from, room,
-      (from) { forward(starts, of_run, of_ascii, text, from) },
+      (place) { forward(starts, of_run, of_ascii, text, place) },
       (to) { backward(starts, of_run, of_ascii, text, to) },
       (state, letter) { step_of(table, l, state, letter) },
       (state) { accepting(table, l, state) })

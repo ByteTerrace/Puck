@@ -751,7 +751,7 @@ export positional fn both(s: &Store, count: u32) -> u32 {
 
 // ---- Derivatives
 
-// The child of [t] that has to be done next, from place [from] on, and the place behind it. A chain asks for its tail
+// The child of `t` that has to be done next, from place `from` on, and the place behind it. A chain asks for its tail
 // only behind a head that holds the empty word.
 struct Child { term: u32 next: u32 }
 
