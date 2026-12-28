@@ -7,6 +7,9 @@ module Shared
 
 const n: u32 = 16384
 const window: u32 = 4096
+// A turn of [overlaps] writes so many places, the first of them its own, and the turns go so far together.
+const width: u32 = 100
+const reached: u32 = n + width
 
 export struct Found { sum: u32 = 0 most: u32 = 0 least: u32 = 0 bits: u32 = 0 last: u32 = 0 is_any: bool = false }
 
@@ -16,6 +19,7 @@ export state {
   ordered: [u32; n]
   smooth: [u32; n]
   copies: [u32; n]
+  marks: [u32; reached]
   counts: [u32; 16]
   held: Found = Found()
   found: Found = Found()
@@ -143,6 +147,10 @@ fn fills(own: &State) {
   own.full = full
 }
 
+// A turn writes through a loop of its own over places that the turns behind it write too. The count of that loop is
+// another number in each turn, so the turns are not free of each other, and each place ends with what its own turn put.
+fn overlaps(own: &State) { for i in 0..n { for k in 0..width { own.marks[i + k] = i } } }
+
 // The turns behind the one that leaves would have been added up, and would have written.
 fn keeps(own: &State, wanted: u32) {
   for i in 0..n {
@@ -171,6 +179,8 @@ tick {
   state.counts_up()
   state.fills()
   state.keeps(wanted = wanted)
+  state.overlaps()
+  for i in 0..n { if marks[i] != i { wrap(wrong += 1) } }
 }
 
 example {

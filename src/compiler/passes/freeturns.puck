@@ -583,6 +583,12 @@ positional fn keeps(c: &Edited.Code, l: &Loop, at: u32) -> bool {
   return op.within(.exchange, .exchange_if) or op.within(.call, .split)
 }
 
+// Whether [term] is another number in each turn of the loop: a value that a turn makes, or the count of a loop within
+// the turn. The count of a loop around is the same for all turns.
+positional fn is_own(c: &Edited.Code, l: &Loop, term: Term) -> bool {
+  return if term.turns then c.within(term.of, l.body) else l.is_inside(&c, term.of)
+}
+
 positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relation {
   if not w.whole.known or not a.whole.known { return .meet }
   let x = w.whole.base
@@ -597,13 +603,13 @@ positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relatio
   let gap = l.sum(&c, w.whole, a.whole, -1)
   for k in 0..gap.terms.count {
     let one = term_at(&l, gap, k)
-    if one.turns or not l.is_inside(&c, one.of) { past = Bounds.result(.add, past, range_of(&c, &l, one, reached)) }
+    if not is_own(&c, &l, one) { past = Bounds.result(.add, past, range_of(&c, &l, one, reached)) }
   }
   for first in stack([true, false]) {
     let line = if first then w.whole else a.whole
     for k in 0..line.terms.count {
       let one = term_at(&l, line, k)
-      if one.turns or not l.is_inside(&c, one.of) { continue }
+      if not is_own(&c, &l, one) { continue }
       past = Bounds.result(if first then .add else .subtract, past, range_of(&c, &l, one, reached))
     }
   }
