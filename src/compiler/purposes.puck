@@ -1,25 +1,42 @@
-/// What the compiler reserves addresses for, as the page system counts them ([Pages.note]). The message about a command
-/// that wants too many names those that hold them by this.
+/// What the compiler reserves and commits memory for, as the page system counts both ([Pages.note],
+/// [Pages.count_committed]). The report of `PUCK_MEMORY=1` names who holds memory by this.
 module Purposes
 
 /// Who has a range of addresses. The first stands for what no arena says anything of.
 export enum Purpose: u32 {
   rest = 0
-  sources = 1  /// The text, the tokens and the tree of a file.
-  checked = 2  /// All that the checker works out of a module.
-  made = 3     /// The code and the interface that stay of a module.
-  realms = 4   /// What a world or a node declares.
-  merged = 5   /// Modules that are put together.
-  played = 6   /// A world that is played again.
+  sources = 1    /// The text, the tokens and the tree of a file.
+  checked = 2    /// What the checker keeps of a module.
+  bodies = 3     /// The bodies of the functions of a module.
+  reading = 4    /// What reading and proving work in.
+  types = 5      /// The table of types.
+  steps = 6      /// The steps of the whole program.
+  polishing = 7  /// What the passes over the steps work in.
+  coding = 8     /// The code of functions as it is made.
+  linking = 9    /// What the linker places, and the image.
+  making = 10    /// The rest of making a program.
+  realms = 11    /// What a world or a node declares.
+  merged = 12    /// Modules that are put together.
+  played = 13    /// A world that is played again.
 }
+
+/// One more than the largest number of a [Purpose].
+export const count: u32 = 14
 
 /// What [purpose] is called in a message.
 export positional fn title(purpose: Purpose) -> [u8] {
   return match purpose {
     rest { "everything else" }
     sources { "sources and their trees" }
-    checked { "what the checker knows of modules" }
-    made { "the code of modules" }
+    checked { "what the checker keeps of modules" }
+    bodies { "the bodies of modules" }
+    reading { "what reading and proving work in" }
+    types { "the types" }
+    steps { "the steps of the program" }
+    polishing { "the passes over the steps" }
+    coding { "the code of functions as it is made" }
+    linking { "the linker's placing and the image" }
+    making { "the rest of making a program" }
     realms { "worlds and nodes" }
     merged { "programs put together" }
     played { "worlds that are played" }

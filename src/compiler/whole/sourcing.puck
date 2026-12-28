@@ -31,6 +31,7 @@ import Maps
 import Modules
 import NameTable
 import Pages
+import Purposes
 import Reading
 import Recalling
 import Relied
@@ -194,6 +195,7 @@ export positional fn put_beside(p: &Program, path: [u8], name: [u8], text: [u8],
 /// Returns `false` if the system gives no memory.
 export positional fn open(p: &Program, by: &Pages.System) -> bool {
   if not p.kept.open(by = &by, first = first_bytes) { return false }
+  p.kept.count_as(u32(Purposes.Purpose.checked))
   p.room.open(&p.kept.source)
   if not p.page.open(&by) { return false }
   p.types = Types.open(by = &by)
@@ -809,6 +811,8 @@ fn read_jobs(given: ptr) -> u32 {
     if not reader.kept.open(by = &by, first = first_bytes) or not reader.work.open(by = &by, first = first_bytes) {
       return 0
     }
+    reader.kept.count_as(u32(Purposes.Purpose.checked))
+    reader.work.count_as(u32(Purposes.Purpose.reading))
     reader.room.open(&reader.kept.source)
     reader.scratch.open(&reader.work.source)
     reader.digits = reader.room.zeros(Spreading.exact_words)
@@ -898,6 +902,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
       without_memory(&p, &wave, unit.path)
       return false
     }
+    view_from_pointer(&[Arenas.Arena], place, 1)[0].count_as(u32(Purposes.Purpose.checked))
     let to = &view_from_pointer(&[Reading.Read], place + 4096, 1)[0]
     let own = &tree_of(unit)[0]
     let book = stack(Said.Book)

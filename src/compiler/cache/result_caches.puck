@@ -31,6 +31,7 @@ import Indexes
 import Lists
 import Pages
 import Pens
+import Purposes
 import Spans
 import Supplies
 import Views
@@ -69,6 +70,7 @@ export struct Cache {
 /// Opens [s]. Returns `false` if the system gives no memory.
 export fn open(s: &Cache, by: &Pages.System) -> bool {
   if not s.arena.open(by = &by, first = 1 << 20) { return false }
+  s.arena.count_as(u32(Purposes.Purpose.making))
   s.room.open(&s.arena.source)
   s.is_open = true
   return true

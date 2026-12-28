@@ -33,6 +33,7 @@ import Modules
 import Pages
 import Premises
 import Proof
+import Purposes
 import Recurrences
 import Relations
 import Results
@@ -50,6 +51,8 @@ const most_deep: u32 = Proof.most_deep
 /// Opens [k] for walks. Returns `false` if the system gives no memory.
 export positional fn open(k: &Proof.Knowledge, by: &Pages.System) -> bool {
   if not k.arena.open(by = &by, first = 1 << 20) or not k.lasting.open(by = &by, first = 1 << 20) { return false }
+  k.arena.count_as(u32(Purposes.Purpose.reading))
+  k.lasting.count_as(u32(Purposes.Purpose.reading))
   k.desk.open(&k.lasting.source)
   return true
 }

@@ -39,6 +39,7 @@ import Pir
 import PirText
 import Polishing
 import Printing
+import Purposes
 import Resources
 import Sha256
 import ShaderStages
@@ -115,6 +116,7 @@ export struct Making {
 export positional fn open(h: &Making, by: &Pages.System) -> bool {
   h.by = address(by)
   if not h.kept.open(by = &by, first = first_bytes) { return false }
+  h.kept.count_as(u32(Purposes.Purpose.making))
   h.room.open(&h.kept.source)
   return Sourcing.open(&h.program, &by)
 }
@@ -452,6 +454,7 @@ export positional fn through_web(h: &Making, names: [[u8]]) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   h.is_again = h.again.arena.open(by = &by, first = first_bytes)
   if not h.is_again { return refuse(&h, no_memory) }
+  h.again.arena.count_as(u32(Purposes.Purpose.making))
   h.again.room.open(&h.again.arena.source)
   h.again.rows.open(&h.kept.source)
   let origins = stack(Inspecting.Origins)

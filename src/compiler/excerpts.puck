@@ -4,6 +4,7 @@ module Excerpts
 import Arenas
 import Lists
 import Pages
+import Purposes
 import Said
 import Splices
 import Supplies
@@ -50,6 +51,7 @@ export struct Page { arena: Arenas.Arena room: Supplies.Supply text: Lists.List(
 /// Opens [p] with nothing on it. Returns `false` if the system gives no memory.
 export positional fn open(p: &Page, by: &Pages.System) -> bool {
   if not p.arena.open(by = &by, first = 1 << 24) { return false }
+  p.arena.count_as(u32(Purposes.Purpose.making))
   p.room.open(&p.arena.source)
   return true
 }

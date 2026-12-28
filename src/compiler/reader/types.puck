@@ -23,6 +23,7 @@ import Lists
 import Measures
 import Pages
 import Pir
+import Purposes
 import Views
 
 /// What a type is. The members of a [Type] mean what is said here in backticks.
@@ -235,6 +236,11 @@ export fn open(by: &Pages.System) -> ptr {
     t.close()
     return null
   }
+  let purpose = u32(Purposes.Purpose.types)
+  t.arena.count_as(purpose)
+  t.rows_room.count_as(purpose)
+  t.runs_room.count_as(purpose)
+  t.work.count_as(purpose)
   return place
 }
 

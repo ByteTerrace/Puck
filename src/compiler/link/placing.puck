@@ -26,6 +26,7 @@ import Linked
 import Lists
 import Pages
 import Pir
+import Purposes
 import Routines
 import Selection
 import Sha256
@@ -79,9 +80,11 @@ export struct Linker {
 export positional fn open(l: &Linker, goal: Linked.Goal, by: &Pages.System) -> bool {
   l.goal = goal
   if not l.arena.open(by = &by, first = first_bytes) { return false }
+  l.arena.count_as(u32(Purposes.Purpose.linking))
   l.room.open(&l.arena.source)
   l.keys.steps.room.open(&l.arena.source)
   if not l.scratch.open(by = &by, first = scratch_bytes) { return false }
+  l.scratch.count_as(u32(Purposes.Purpose.linking))
   return Coding.open(&l.bench, &by)
 }
 

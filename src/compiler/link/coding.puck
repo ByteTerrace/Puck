@@ -15,6 +15,7 @@ import Lists
 import Pages
 import Pir
 import PirText
+import Purposes
 import Routines
 import Selection
 import Supplies
@@ -38,8 +39,12 @@ export struct Bench {
 
 /// Opens [b]. Returns `false` if the system gives no memory.
 export positional fn open(b: &Bench, by: &Pages.System) -> bool {
-  return b.working.open(by = &by, first = first_worked) and b.emitting.open(by = &by, first = first_worked)
-      and Wider.open(&b.wider, &by)
+  if not b.working.open(by = &by, first = first_worked) or not b.emitting.open(by = &by, first = first_worked) {
+    return false
+  }
+  b.working.count_as(u32(Purposes.Purpose.coding))
+  b.emitting.count_as(u32(Purposes.Purpose.coding))
+  return Wider.open(&b.wider, &by)
 }
 
 /// Gives back what [open] took.

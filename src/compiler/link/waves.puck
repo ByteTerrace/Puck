@@ -12,6 +12,7 @@ import Linked
 import Lists
 import Pages
 import Pir
+import Purposes
 import Selection
 import Supplies
 import Targets
@@ -65,6 +66,7 @@ struct Shared {
 positional fn open(hand: &Hand, by: &Pages.System) -> bool {
   if hand.is_open { return true }
   if not Coding.open(&hand.bench, &by) or not hand.kept.open(by = &by, first = first_bytes) { return false }
+  hand.kept.count_as(u32(Purposes.Purpose.coding))
   hand.is_open = true
   return true
 }

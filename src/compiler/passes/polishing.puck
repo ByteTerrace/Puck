@@ -15,6 +15,7 @@ import Pages
 import Pir
 import Pools
 import Pourings
+import Purposes
 import Rewriting
 import Rules
 import Scouting
@@ -105,6 +106,7 @@ export positional fn run(
 ) -> bool {
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &by, first = first_bytes) { return false }
+  arena.count_as(u32(Purposes.Purpose.polishing))
   let notes = stack(Supplies.Supply)
   notes.open(&arena.source)
   let is_done = works(&m, &notes, &rows, &by, order, &told)
@@ -238,6 +240,10 @@ fn work(given: ptr) -> u32 {
     let by = &d.by[0] else { return 0 }
     let has_both = h.work.open(by = &by, first = first_bytes) and h.half.open(by = &by, first = first_bytes)
     if not has_both or not h.kept.open(by = &by, first = first_bytes) { return 0 }
+    let purpose = u32(Purposes.Purpose.polishing)
+    h.work.count_as(purpose)
+    h.half.count_as(purpose)
+    h.kept.count_as(purpose)
     h.is_open = true
   }
   let crew = d.order.crew
@@ -604,6 +610,7 @@ positional fn takes(m: &Pir.Module, rows: &Supplies.Supply, at: u32, body: &Pir.
 export positional fn ways(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.System) -> bool {
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &by, first = first_bytes) { return false }
+  arena.count_as(u32(Purposes.Purpose.polishing))
   let notes = stack(Supplies.Supply)
   notes.open(&rows.from)
   let callees: &[Scouting.Callee] = notes.zeros(m.symbols.count)

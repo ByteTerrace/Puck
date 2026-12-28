@@ -11,6 +11,7 @@ import Grammar
 import Lists
 import Modules
 import Pages
+import Purposes
 import Said
 import Spreading
 import Summaries
@@ -61,6 +62,8 @@ fn check_some(given: ptr) -> u32 {
   if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
     return 0
   }
+  hand.kept.count_as(u32(Purposes.Purpose.reading))
+  hand.work.count_as(u32(Purposes.Purpose.reading))
   let keep = stack(Supplies.Supply)
   keep.open(&hand.kept.source)
   let told = &view_from_pointer(&[Summaries.Shapes], asked.facts, 1)[0]

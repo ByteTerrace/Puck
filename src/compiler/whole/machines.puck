@@ -17,6 +17,7 @@ import Lists
 import Lowered
 import Modules
 import Pages
+import Purposes
 import Supplies
 import Types
 import Versions
@@ -44,6 +45,7 @@ export struct Machine {
 export positional fn begin(m: &Machine, types: &[Types.Table], others: &[Modules.Shown], here: u32, by: &Pages.System) {
   if m.is_open or not m.made.begin(types, others, here, &by) { return }
   m.is_open = m.arena.open(by = &by, first = 1 << 20)
+  m.arena.count_as(u32(Purposes.Purpose.reading))
   m.functions = nowhere
 }
 

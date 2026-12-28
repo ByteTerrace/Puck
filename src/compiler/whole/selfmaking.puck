@@ -115,6 +115,7 @@ fn command(start: ptr) -> u32 {
   }
   // A program that the cache gave back has no map but the one that lies there.
   if word == "link" and h.pressed { map(&m, &h, out) }
+  m.tell_memory(out)
   return if m.write(out, h.image, true) then 0 else 5
 }
 

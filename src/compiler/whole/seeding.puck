@@ -179,6 +179,7 @@ positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.Syste
   Shell.say(h.program.messages.used())
   var made: [u8] = ""
   if is_made { made = m.room.copy(h.image) }
+  m.tell_memory(m.room.joined(["the compiler for ", Systems.name_of(system)]))
   Making.close(&h)
   return made
 }

@@ -84,6 +84,10 @@ export struct Count { bytes: u64 = 0 ranges: u64 = 0 }
 /// All that is reserved, and what of it [note] was told of, by the number that it was given.
 export struct Reserved { all: Count noted: [Count; kinds] }
 
+/// By the numbers of [note] the bytes that arenas have committed now, and the most that each had at once. The highest
+/// values of two numbers need not be of the same moment.
+export struct Committed { now: [u64; kinds] highest: [u64; kinds] }
+
 /// A system holds the platform identifier and the addresses of its paging functions, and counts what is reserved
 /// through it. A copy would count for itself, so a process passes one system on by its address.
 export struct System {
@@ -116,6 +120,8 @@ export struct System {
   refused: u64 = 0
   /// What was reserved then.
   at_refusal: Reserved
+  /// What [Arenas] have committed ([count_committed]).
+  committed: Committed
   /// How many requests [Arenas] had no memory for. Who asks in many places, and goes on without it here and there,
   /// finds out at the end whether something can be missing.
   lacks: u64 = 0
@@ -181,6 +187,25 @@ export fn note(by: &System, kind: u32 in 0..kinds, bytes: u64) {
 /// Takes back what [note] counted, before the range is released.
 export fn unnote(by: &System, kind: u32 in 0..kinds, bytes: u64) {
   add(to = &by.reserved.noted[kind], bytes = wrap(0 - bytes), ranges = greatest(u64))
+}
+
+/// Counts [bytes] more as committed under the number [kind].
+export fn count_committed(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  let now = wrap(atomic_add(u64, address(by.committed.now[kind]), bytes) + bytes)
+  raise(at = address(by.committed.highest[kind]), to = now)
+}
+
+/// Takes back [bytes] of what [count_committed] counted under the number [kind].
+export fn count_given_back(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  let _ = atomic_add(u64, address(by.committed.now[kind]), wrap(0 - bytes))
+}
+
+example {
+  let s = stack(System)
+  s.count_committed(kind = 2, bytes = 131072)
+  s.count_given_back(kind = 2, bytes = 65536)
+  s.count_committed(kind = 2, bytes = 4096)
+  s.committed.now[2] == 69632 and s.committed.highest[2] == 131072
 }
 
 // Cores share a system, so they count with atomics. A difference is added modulo 2^64.
