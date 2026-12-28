@@ -21,6 +21,7 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
   as fast as 80, with the same number of instructions in each world.
 - `worlds/rows-ed921d6909.json`: `old`, `new` (landing 93) and `own` (landing 94) on one core, five runs. `worlds/split-ed921d6909.json`: the
   eight worlds with loops that 94 splits, on the sources of 94, on all cores and on one.
+- `worlds/back-9fd2a7c8c4.json`: landings 93, 99 and 100. With 100 cells is as fast as with 93 again.
 - `worlds/loops-ed921d6909.txt`: each loop that 94 splits and that a run reached, whole and split, with ticks flat out and on the clock.
   `worlds/loops.py` and `worlds/looptimes.py` time them by breakpoints on the call of `split`. The estimate is 1.3 to 6 times what a loop
   takes here, and more where most turns end early.
