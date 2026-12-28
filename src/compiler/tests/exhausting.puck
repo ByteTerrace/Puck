@@ -25,7 +25,7 @@ export positional fn every(i: &Domains.Inputs, most: u64) -> u64 {
 }
 
 // How many values the items have together that are there where the number of the item [tag] is [named], or that are
-// always there where that is [nowhere]. More than [most] are [most] and one.
+// always there where that is `nowhere`. More than [most] are [most] and one.
 positional fn ways(
   i: &Domains.Inputs,
   tag: u32,
@@ -72,8 +72,8 @@ export positional fn nth(i: &Domains.Inputs, r: &Supplies.Supply, place: u64, to
   return not i.filters or Satisfying.allows(&i, &to)
 }
 
-// Has [Inputs.own] be the values at [place] among those that [ways] counts, and returns what is left of that for
-// others.
+// Has [Domains.Inputs.own] be the values at [place] among those that [ways] counts, and returns what is left of that
+// for others.
 positional fn put_ways(
   i: &Domains.Inputs,
   tag: u32,
@@ -108,7 +108,7 @@ positional fn put_ways(
 }
 
 /// Writes into [frame], which holds the input at [place] among all that there are, the one behind that. This way each
-/// of many costs little. It can do so where [Inputs.turns] says so.
+/// of many costs little. It can do so where [Domains.Inputs.turns] says so.
 export positional fn turn(i: &Domains.Inputs, place: u64, frame: &[u8]) {
   var left = place
   let items = i.items.used()

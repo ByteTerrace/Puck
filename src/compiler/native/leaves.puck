@@ -52,8 +52,10 @@ export struct Work {
   features: Features.Features  /// What the processor has beside its oldest instructions.
   hides: bool                  /// Whether it has to do with secrets.
   spans: &[Spans.Span]         /// By value of PIR its leaves, in [leaves].
-  lows: &[i64]                 /// By value the least that it can be, and the most: [IselRanges].
-  highs: &[i64]
+  lows: &[i128]                /// By value the least that it can be, and the most: [IselRanges].
+  highs: &[i128]
+  never: &[u64]                /// By value the bits that it cannot have, where somebody asked: [Deposits],
+  asked: &[u64]                /// and those that are read.
   leaves: Lists.List(Lir.Arg)
   uses: &[u32]                 /// By value how many operands read it.
   folded: &[u32]               /// By value 1 if a table takes its step, and 2 and the place of its own in [tables].
@@ -247,7 +249,7 @@ export positional fn shifted(s: &Work, member: u8, size: u8, a: Lir.Arg, by: Lir
   return s.make(Lir.Ins(op = .shift, size = size, member = member), [a, by])
 }
 
-/// [yes] if [a] and [b], compared in [size] bytes, meet [cond], or else [no].
+/// [yes] if [a] and [b], compared in `size` bytes, meet [cond], or else [no].
 export positional fn select(s: &Work, cond: Lir.Ins, a: Lir.Arg, b: Lir.Arg, yes: Lir.Arg, no: Lir.Arg) -> Lir.Arg {
   var ins = cond
   ins.op = .select

@@ -503,7 +503,7 @@ export positional fn taking(w: &Work, d: Lir.Arg, from: Notes.Spot) -> Move {
   return Move(to = w.home(d.value), from = from, gives = d)
 }
 
-// Makes the moves of a ring, from [first] on in [acts].
+// Makes the moves of a ring, from `first` on in [acts].
 positional fn turn(w: &Work, moves: &[Move], acts: [Shuffles.Act]) {
   let count = length(acts)
   if not w.hides and all(for act in acts { Notes.is_general((moves[act.move] else Move()).to) }) {

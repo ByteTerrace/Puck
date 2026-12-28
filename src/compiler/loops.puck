@@ -49,7 +49,7 @@ export positional fn unroll(c: &Edited.Code, twice: bool) {
 }
 
 // Whether each turn of [region] sets the bit of its number by a word of four bytes. Eight of these fill the lanes of
-// [Abreast].
+// a vector.
 positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
   let index = c.params(region)[0] else { return false }
   var sets = false
@@ -79,7 +79,7 @@ positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
 ///     %r = if %any { yield true } else { ..; yield %t }
 ///
 /// So a truth value that a turn sets and none takes back is looked for, in a loop that then does nothing but count and
-/// hands nothing else on. Turns that leave may stand beside each other in lanes ([Abreast]). Returns whether there was
+/// hands nothing else on. Turns that leave may stand beside each other in lanes. Returns whether there was
 /// one.
 export positional fn leave(c: &Edited.Code) -> bool {
   let order = c.order(0)
@@ -383,8 +383,8 @@ positional fn is_alike(c: &Edited.Code, a: u32, b: u32, pairs: [Pair], deep: u32
 }
 
 // What a turn of the loop with the body [region] costs, or `none` for one that is not repeated. The machine code widens
-// whole numbers and adds to addresses for nothing. A vector counts by its lanes, for [Abreast] takes as many blocks in a
-// turn as are worth it, but as one where [FourWords] has it stand for a number.
+// whole numbers and adds to addresses for nothing. A vector counts by its lanes, for a loop over vectors takes as many
+// blocks in a turn as are worth it, but as one where it stands for a number.
 positional fn cost_of_turn(c: &Edited.Code, region: u32) -> u32? {
   let has_marks = any(for at in c.order(region) { c.step(at).op == .lanes_marks })
   var cost: u32 = 0

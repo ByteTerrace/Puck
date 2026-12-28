@@ -140,7 +140,7 @@ positional fn declares(types: &Types.Table, of: Signed) -> bool {
   return any(for type in of.params { types.row(type).traits & .hides != .none })
 }
 
-// Whether the function at [at] takes, gives or holds a secret. An imported one is asked in its own module.
+// Whether the function at `at` takes, gives or holds a secret. An imported one is asked in its own module.
 positional fn hides(p: &Sourcing.Program, from: Origin, room: &Supplies.Supply) -> bool {
   if from.function == nowhere { return false }
   let types = &Sourcing.table(&p)[0] else { return true }
@@ -203,7 +203,7 @@ export positional fn takes(
   maker.takes_types(&types, of.params, if f.role == .test then 0 else of.gives)
 }
 
-// The words that the function [symbol] of [m] takes and gives, if its steps say of none of them that it is a secret or
+// The words that the function `symbol` of `m` takes and gives, if its steps say of none of them that it is a secret or
 // leads to one. Else, or where there is no such function, nobody knows what a source declared of it.
 struct Undeclared { takes: Promising.Plain gives: Promising.Plain }
 

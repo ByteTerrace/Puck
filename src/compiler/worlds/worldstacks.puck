@@ -1,5 +1,3 @@
-/// The counting of [StackCounts] of src/compiler, which imports the old linker.
-///
 /// How much stack the functions of a module are counted with, whatever processor they are for (`spec/budget.md` §2).
 ///
 /// A frame has another size on each processor and with each compiler, so none of them can say whether a world is too

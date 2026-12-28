@@ -2,7 +2,7 @@
 ///
 /// A function has the same code as long as its own steps and what those name mean the same. Its key is taken after the
 /// passes put other functions into it, so these stand in its steps ([CachedSteps]). Of a function that it calls the key
-/// says what a caller may ask, and [Backend] gets a module that has no more of any other function ([Keys.seen]). So
+/// says what a caller may ask, and [Coding] gets a module that has no more of any other function ([Keys.seen]). So
 /// code cannot follow from something that the key leaves out.
 ///
 /// The key does not say what private functions and tables are called. Code that names one says which of the names of
@@ -41,13 +41,13 @@ export enum How: u8 {
   inbound = 3               /// What the system calls in the place of the function.
 }
 
-/// Four bytes that say where something lies, as [Linker.Fixup] has them.
+/// Four bytes that say where something lies, as [Linked.Fixup] has them.
 export struct Link { at: u32 next: u32 past: i32 sort: Selection.Sort called: bool how: How place: u32 text: [u8] }
 
 /// The bytes of a constant with its name, which is made of them.
 export struct Constant { name: [u8] bytes: [u8] }
 
-/// What there is to say of the byte [at], as [Linker.Told] has it.
+/// What there is to say of the byte [at], as the link has it.
 export struct Told { at: u32 mark: Notes.Mark number: u64 }
 
 /// The code of a function. Where its steps come from in the source is not there.
@@ -113,7 +113,7 @@ export positional fn key_of(k: &Keys, m: &Pir.Module, what: [Selection.Entry], f
 }
 
 // Puts what [f] takes and gives of secrets into the key under way in [s]: the code of whoever calls it follows from
-// that ([Backend]).
+// that.
 positional fn put_secrets(s: &CachedSteps.Keys, m: &Pir.Module, f: Pir.Function) {
   let to = &s.text
   for one in (f.params.view(m.params.used()) else []) {

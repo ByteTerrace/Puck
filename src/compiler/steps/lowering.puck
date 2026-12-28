@@ -169,7 +169,7 @@ positional fn second(w: &Weaving.Loom, at: u32, values: [u32]) depth Weaving.mos
     Weaving.dead(&w)
     return
   }
-  let _ = Weaving.binds_all(&w, own.params, values)
+  if Weaving.binds_all(&w, own.params, values) != length(values) { w.l.lack(at) }
   runs(&w, own.first, own.end)
 }
 
@@ -182,6 +182,8 @@ positional fn runs(w: &Weaving.Loom, from: u32, end: u32) depth Weaving.most_dee
     let own = w.l.body.step(at)
     if not Weaving.is_reached(&w, at) { break }
     w.l.c.from_node(own.node)
+    // What a way hands on is told at the step that does.
+    if own.op == .leave or own.op == .again or own.op == .answer { w.l.at = at }
     match own.op {
       branch, choose, attempt, loop {
         if construct(&w, at, own) { return }
@@ -361,6 +363,8 @@ positional fn goal_with(w: &Weaving.Loom, own: Core.Step, to: &Lists.List(u32)) 
     return Weaving.away
   }
   let target = w.l.body.step(own.to)
+  // Of a construct with one way behind it the values are read as they are, so it can give less than the way says.
+  if own.operands.count < target.count { w.l.lack(w.l.at) }
   for nth in 0..target.count { Weaving.hands(&w, w.l.body.read(own, nth), sat(target.value + nth), &to) }
   // What is read behind it was made on the one way that goes on there.
   for v in Weaving.brought_by(&w, own.to) { Weaving.hands(&w, v, v, &to) }
@@ -471,6 +475,7 @@ positional fn both_sides(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weavin
   let two = stack(Lists.List(u32))
   side(&w, other, &two)
   let cond = w.l.as_type(w.l.body.read(own, 0), Pir.single(kind = .bool))
+  if one.count != two.count { w.l.lack(at) }
   let made = stack(Lists.List(u32))
   for k in 0..min(one.count, two.count) {
     let a = one.get(k) else nowhere
@@ -504,6 +509,7 @@ positional fn side(
   }
   let last = w.l.body.step(at)
   if last.op == .leave {
+    w.l.at = at
     let _ = goal_with(&w, last, &to)
   } else {
     w.l.lack(at)
@@ -768,6 +774,7 @@ positional fn loops(
   let _ = Weaving.binds_all(&w, region.params, begins.used())
   let first_roots = stack(Lists.List(u32))
   Plain.off_reads(&w, test, &first_roots)
+  w.l.c.room.push_all(&first_roots, Weaving.brought_by(&w, at))
   let cond = Plain.asks_test(&w, region.first, test, first_roots.used())
   if w.l.known(cond) == 1 {
     turns(&w, at, own, region, begins.used(), test)
@@ -785,6 +792,7 @@ positional fn loops(
   let to = stack(Lists.List(u32))
   let off = Surveying.off_of(&w, test)
   for nth in 0..own.count { Weaving.hands(&w, w.l.body.read(off, nth), sat(own.value + nth), &to) }
+  for v in Weaving.brought_by(&w, at) { Weaving.hands(&w, v, v, &to) }
   go(&w, Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it, to.used())
   w.l.region = around
   w.l.ends(kept)
@@ -902,6 +910,7 @@ positional fn begins_again(w: &Weaving.Loom, at: u32, begins: [u32]) depth Weavi
   let others = stack(Lists.List(u32))
   let off = Surveying.off_of(&w, head.test)
   for nth in 0..target.count { Weaving.hands(&w, w.l.body.read(off, nth), sat(target.value + nth), &others) }
+  for v in Weaving.brought_by(&w, at) { Weaving.hands(&w, v, v, &others) }
   var ends = Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it
   var one = at
   for _ in 0..8 {
@@ -909,7 +918,7 @@ positional fn begins_again(w: &Weaving.Loom, at: u32, begins: [u32]) depth Weavi
     // What comes behind only says where the way goes, so the question leads there at once.
     let there = stack(Lists.List(u32))
     w.l.c.room.push_all(&there, others.used())
-    Weaving.binds(&w, one, there.used())
+    Weaving.binds_early(&w, one, there.used())
     others.clear()
     var next = Weaving.behind(&w, one)
     while w.l.body.step(next).op != .leave and w.l.body.step(next).op != .answer bound 8 { next = sat(next + 1) }

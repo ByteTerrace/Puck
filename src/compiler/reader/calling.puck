@@ -923,7 +923,7 @@ export positional fn hangs(c: &Writing.Writer, at: u32, taken: [Writing.Taken]) 
   return not is_one(chosen(&c, at, versions_of(&c, at), heard_all(&c, taken), 0).all)
 }
 
-// Tells that the call [node] does not say which version of [at] it means, with [first] of those that are left as the
+// Tells that the call `node` does not say which version of [at] it means, with [first] of those that are left as the
 // example.
 // The type of another argument than [nth] that has one of its own and stands for the same open type in the version
 // [first] of the function [at], if the argument [nth] has one of its own too.

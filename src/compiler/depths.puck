@@ -1,5 +1,5 @@
-/// How much stack each function of a program takes with all that it calls: for the machine code that [Linker] places,
-/// and for both stacks of WebAssembly ([Wasm]). A cycle of calls has a limit that one of its functions counts, or one
+/// How much stack each function of a program takes with all that it calls: for the machine code that [Placing] places,
+/// and for both stacks of WebAssembly. A cycle of calls has a limit that one of its functions counts, or one
 /// that the checker proved.
 ///
 ///     if not depths.begin(&room.from, frames, calls) { return false }

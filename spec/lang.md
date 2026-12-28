@@ -931,6 +931,8 @@ does not reach into that `sat`.
 `wrap` truncates a scalar integer result to the destination width or the
 widest operand. Inner arithmetic stays exact until another wrap or
 conversion. In `wrap(wrap(a + b) / 2)` the sum truncates before division.
+A conversion in it truncates as well, so `wrap(u8(x) + 1)` gives 45 for an `x` of 300. In front of an `else` it still
+[has to fit](../cases/a-wrap-around-an-else.puck): `wrap(u8(x) else 3)` gives 3.
 Integer vectors and shaders wrap each operation. See [fixed formulas](arithmetic.md#fixed-formulas)
 for `wrap` on `unit64`. Only `add` and `sub` take a wrapping mode on
 `unit64` in [PIR](pir.md).
@@ -1789,11 +1791,8 @@ until its code or that of something it calls changes, whatever the names and the
 It goes by the source alone. The limits
 count steps and gates, never time, so every machine makes the same code.
 
-`puckc proofs` asks the same of the rules of the built-in operators, and then lists the
-lines with `=>` of the library. `puckc proofs <path>...` lists those of these sources and
-those that they use: for each version whether it was proved or tried, what both sides cost,
-and how many calls have the right side now or keep the left one. Then it counts all calls of the
-functions with these lines and says [why each stays](../src/puckc/README.md) as it is.
+`puckc check` tells a line that nothing shows to hold, and asks the same of the
+[rules of the built-in operators](../src/std/maths/operatorrules.puck).
 
 What a line gives is what the code as written gives. `why`, the checker in constants and
 the trial of blocks run that code, and the machine code has the right sides in it.
@@ -1821,9 +1820,8 @@ The compiler uses a line before it puts functions into each other, and only wher
   for an `n` of 3 the left side is one shift. Then the call stays as it is, and nothing is
   said. Of two that take the same time the one with fewer bytes is taken, and else the right.
   A side with a loop for whose turns no limit is known costs more than one with a limit for
-  each loop, and where both have such loops each of these counts as 100 turns. Where the model
-  has no price for a side the call stays as well, and `puckc proofs` says so of a line that
-  has none where it is written.
+  each loop, and where both have such loops each of these counts as 100 turns. Where nothing
+  says what a side costs the call stays as well.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
 for it. Shaders are not changed.
@@ -1890,11 +1888,10 @@ conversions such as `i64(x)`, on its left side `raw`, and these words:
 ##### Every type that it allows
 
 A rule means every type that its left side and `when` leave. It is right if it holds for all of
-these, and one that holds for some only has to ask for them. `puckc proofs '<rule>'` asks the
-prover about each: it names the types that the rule is proved for, those
+these, and one that holds for some only has to ask for them. `puckc check` of the module asks the
+prover about each (`X012`): it names the types that the rule is proved for, those
 that it is wrong for, with numbers that show it, and those without a proof, which says nothing of
 whether the rule holds there. Where a condition would leave just the proved ones it says which.
-`puckc proofs` does that for the rules of the compiler.
 
 ##### Each rule goes down
 

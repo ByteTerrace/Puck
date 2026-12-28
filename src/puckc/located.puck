@@ -408,7 +408,7 @@ positional fn tell_field(
   return refuse(&r, &to, ["`", prefix, "` has no field `", name, "`. Did you mean `", prefix, ".", meant, "`?"])
 }
 
-// The fields of its own state that a pass reads, by what [Checker] says of them.
+// The fields of its own state that a pass reads, by what the reader says of them.
 positional fn read_by(r: &Supplies.Supply, a: &Area, text: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
   let fields = stack(Texts.Cursor(rest = text))

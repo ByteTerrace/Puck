@@ -1619,7 +1619,7 @@ positional fn tell(
     n.supply.push(&made.fixups, item)
   }
   if k.w.f.hides {
-    // What the check of a function with secrets is told of its frame ([Leaks]).
+    // What the check of a function with secrets is told of its frame.
     n.supply.push(&made.told, Told(at = 0, mark = .secrets, number = 0))
     let buffers = k.w.f.buffers
     for b in 0..length(buffers) {

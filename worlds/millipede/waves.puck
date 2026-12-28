@@ -1,0 +1,168 @@
+/// The sand as the skin of a drum. Whatever lands on it sends a wave through it, and what stands there rides on that.
+///
+/// A sheet is a window of N by N squares that goes along with the train. A place of the moon always has the same square
+/// in it, so nothing is moved as the train drives on: what the train leaves behind is wiped flat, and is then used for
+/// what comes. All of it is whole numbers, so each machine has the same waves.
+module Waves
+import Dunes
+import Lattices
+
+/// How wide a square is, in metres. The moon is a whole number of the largest sheet around.
+export const cell = 2
+/// So much is a metre.
+export const metre: i32 = 65536
+/// No wave is higher or deeper.
+export const highest: i32 = 2 * metre
+/// The sheet of the game is so many squares wide, 256 metres, so that a whole train is on it.
+export const across: u32 = 128
+// How much a square rises in a tick, at the most.
+const fastest: i32 = metre
+const around: u32 = Dunes.size / cell
+
+export struct Sheet {
+  high: [[i32 in -highest..=highest; N]; N]      /// How high the sand is in each square, by south and east.
+  rises: [[i32 in -fastest..=fastest; N]; N]     /// How much it rises in a tick.
+  middle: fixed64x2 = (0, 0)                     /// Where the window is.
+  is_calm: bool = true                           /// Whether all of it is flat and at rest.
+} where N in 8..=256
+
+/// The square of a place, on the moon.
+export positional fn square(at: fixed64x2) -> u32x2 {
+  let p = at / cell
+  return (wrap(Lattices.whole(p.x)) & (around - 1), wrap(Lattices.whole(p.y)) & (around - 1))
+}
+
+// A quarter of a wave's height goes on in a tick to each side, halved: 42 metres in a second, which is faster than any
+// train. Beyond a half it would grow without an end.
+const stiff = 8
+// More than what goes in here, so that no product is too long for its number.
+const steepest: i32 = 32 * metre
+// So much is left of it after a tick.
+positional fn fades(x: i32 in -steepest..=steepest, of: i32 in 2..=512) -> i32 { return x * (of - 1) / of }
+
+// What the four neighbours of a square do to it.
+positional fn pull(
+  sheet: &Sheet(N),
+  y: u64 in 0..N,
+  x: u64 in 0..N,
+  west: u64 in 0..N,
+  east: u64 in 0..N,
+  north: u64 in 0..N,
+  south: u64 in 0..N,
+) where N in 8..=256 {
+  let sides = sheet.high[y][west] + sheet.high[y][east] + sheet.high[north][x] + sheet.high[south][x]
+  let by = (sides - sheet.high[y][x] * 4) / stiff
+  sheet.rises[y][x] = clamp(fades(sheet.rises[y][x] + by, 128))
+}
+
+/// One tick of the sheet, as a train at [middle] has it.
+export positional fn flow(sheet: &Sheet(N), middle: fixed64x2) where N in 8..=256 {
+  sheet.middle = middle
+  if sheet.is_calm { return }
+  for y in 0..N {
+    let north = (y + N - 1) % N
+    let south = (y + 1) % N
+    // Only both ends of a row have a neighbour on its other side. The rest goes in lanes.
+    pull(&sheet, y, 0, N - 1, 1, north, south)
+    for x in 1..N - 1 { pull(&sheet, y, x, x - 1, x + 1, north, south) }
+    pull(&sheet, y, N - 1, N - 2, 0, north, south)
+  }
+  var most_of: i32 = 0
+  for y in 0..N {
+    for x in 0..N {
+      let now: i32 in -highest..=highest = clamp(fades(sheet.high[y][x] + sheet.rises[y][x], 64))
+      sheet.high[y][x] = now
+      most_of = max(most_of, max(abs(now), abs(sheet.rises[y][x])))
+    }
+  }
+  // The seam is where the window ends on both sides.
+  let seam = square(middle + fixed64x2(cell * i32(N / 2)))
+  let (x, y) = (seam.x % N, seam.y % N)
+  for k in 0..N {
+    sheet.high[y][k] = 0
+    sheet.high[k][x] = 0
+    sheet.rises[y][k] = 0
+    sheet.rises[k][x] = 0
+  }
+  sheet.is_calm = most_of == 0
+}
+
+// What a thing that falls presses down in a square so far from it, in squares, before the sand that it pushes away.
+positional fn dent(dx: i32 in -3..=3, dy: i32 in -3..=3) -> i32 in 0..=16 { return max(16 - dx * dx - dy * dy, 0) }
+positional fn dents(is_twice: bool) -> i32 in 0..=16384 {
+  var all: i32 in 0..=16384 = 0
+  for dy in -3..=3 {
+    for dx in -3..=3 { all = min(all + (if is_twice then dent(dx, dy) * dent(dx, dy) else dent(dx, dy)), 16384) }
+  }
+  return all
+}
+const once: i32 = dents(false)
+const twice: i32 = dents(true)
+/// What it does to that square with it: a hollow in the middle, and around that a wall of just as much sand.
+export positional fn push(dx: i32 in -3..=3, dy: i32 in -3..=3) -> i32 {
+  let d = dent(dx, dy)
+  return d * d * once - d * twice
+}
+const deepest: i32 = push(0, 0)
+
+// No sand is made and none is lost.
+example {
+  var all: i32 = 0
+  for dy in -3..=3 { for dx in -3..=3 { wrap(all += push(dx, dy)) } }
+  all == 0 and push(0, 0) > 0 and push(3, 0) < 0
+}
+
+/// Something falls on the sand at a place, and has it sink there by [hard] metres in the first ticks.
+export positional fn strike(sheet: &Sheet(N), at: fixed64x2, hard: fixed64 in -2..=2) where N in 8..=256 {
+  let here = square(at)
+  let deep = i64(floor(hard * metre / 4))
+  for dy in 0..7u32 {
+    for dx in 0..7u32 {
+      let (x, y) = ((here.x + dx + N - 3) % N, (here.y + dy + N - 3) % N)
+      let by = deep * push(i32(dx) - 3, i32(dy) - 3) / deepest
+      sheet.rises[y][x] = clamp(sheet.rises[y][x] - by)
+    }
+  }
+  sheet.is_calm = false
+}
+
+/// How high the sand is at a place, in metres, even between the squares.
+export positional fn lift(sheet: &Sheet(N), at: fixed64x2) -> fixed64 where N in 8..=256 {
+  if sheet.is_calm { return 0 }
+  let p = at / cell - 0.5
+  let here = square(at - fixed64x2(cell) / 2)
+  let (x, y) = (here.x % N, here.y % N)
+  let (east, south) = ((x + 1) % N, (y + 1) % N)
+  let (u, v) = (Lattices.part(p.x), Lattices.part(p.y))
+  let north_of = fixed64(sheet.high[y][x]) * (1 - u) + fixed64(sheet.high[y][east]) * u
+  let south_of = fixed64(sheet.high[south][x]) * (1 - u) + fixed64(sheet.high[south][east]) * u
+  return (north_of * (1 - v) + south_of * v) / metre
+}
+
+// A wave goes the same way in all four directions, comes to a place after a while, and is gone at last.
+example {
+  let sheet = stack(Sheet(32))
+  strike(&sheet, (1, 1), 1)
+  let far = lift(&sheet, (21, 1))
+  var came: u32 = 0
+  var is_even = true
+  for t in 1..=1500u32 {
+    flow(&sheet, (0, 0))
+    if came == 0 and abs(lift(&sheet, (21, 1))) > 0.002 { came = t }
+    let (a, b) = (lift(&sheet, (13, 1)), lift(&sheet, (1, -11)))
+    if t < 60 and abs(a - b) > 0.0001 { is_even = false }
+  }
+  far == 0 and came > 12 and came < 45 and is_even and sheet.is_calm
+}
+
+// Whatever falls wherever, no sheet has a place that is higher than a wave can be, and it is the same around the moon.
+property(at: fixed64x2 in -3000..=3000, off: fixed64x2 in -20..=20, hard: fixed64 in -2..=2) {
+  let sheet = stack(Sheet(32))
+  for t in 0..12u32 {
+    if t % 5 == 0 { strike(&sheet, at, hard) }
+    flow(&sheet, at)
+  }
+  let high = lift(&sheet, at + off)
+  abs(high) <= 2
+  high == lift(&sheet, at + off + (Dunes.size, -Dunes.size))
+}

@@ -67,7 +67,7 @@ export struct Note {
   marked: u32 = 0  /// The turn in which [mark] was called.
 }
 
-/// Where the rules of the operators did not come to an end ([Values]): the mark of the step that they were first used
+/// Where the rules of the operators did not come to an end: the mark of the step that they were first used
 /// on, what that was and what it had become, as rules are written, and by their numbers the rules that were used last.
 /// Nothing of such code may be used.
 export struct Endless {

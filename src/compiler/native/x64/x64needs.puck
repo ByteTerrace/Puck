@@ -22,6 +22,7 @@ const named: [Need] = [
   Need(name = Instructions.letters("aeskeygenassist"), needs = .aes),
   Need(name = Instructions.letters("gf2p8affineqb"), needs = .gfni),
   Need(name = Instructions.letters("pclmulqdq"), needs = .pclmulqdq),
+  Need(name = Instructions.letters("pdep"), needs = .places_bits),
   Need(name = Instructions.letters("permb"), needs = .vbmi),
   Need(name = Instructions.letters("permi2b"), needs = .vbmi),
   Need(name = Instructions.letters("permt2b"), needs = .vbmi),
@@ -31,6 +32,7 @@ const named: [Need] = [
   Need(name = Instructions.letters("pexpandw"), needs = .vbmi2),
   Need(name = Instructions.letters("pmadd52huq"), needs = .ifma),
   Need(name = Instructions.letters("pmadd52luq"), needs = .ifma),
+  Need(name = Instructions.letters("pext"), needs = .places_bits),
   Need(name = Instructions.letters("popcntd"), needs = .vpopcntdq),
   Need(name = Instructions.letters("popcntq"), needs = .vpopcntdq)
 ]
