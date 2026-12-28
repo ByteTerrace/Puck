@@ -1077,9 +1077,20 @@ positional fn run_coded(
   let runners = view_from_pointer(&[Runner], address(held), many)
   let cores = stack(Lists.List(u64))
   var laid: u32 = 0
+  // [Hosting.lay] puts the whole program together before it copies it to where it runs. That goes before the next core
+  // gets its copy, or as many would stay as there are cores.
+  let laying = stack(Arenas.Arena)
+  if not laying.open(by = &by, first = first_bytes) {
+    Sourcing.complain(&h.program, "puckc", "out of memory running tests")
+    return
+  }
+  laying.count_as(u32(Purposes.Purpose.running))
   for k in 0..many {
     let reason = stack(Texts.Writer(to = words_of(&room)))
-    let spot = Hosting.lay(host, &image, &room, &reason) else {
+    laying.reset(0)
+    let scratch = stack(Supplies.Supply)
+    scratch.open(&laying.source)
+    let spot = Hosting.lay(host, &image, &scratch, &reason) else {
       Sourcing.complain(&h.program, "puckc", room.copy(Texts.shortened(w = &reason)))
       break
     }
@@ -1105,6 +1116,7 @@ positional fn run_coded(
     room.push(&cores, u64(address(one)))
     laid = sat(laid + 1)
   }
+  laying.close()
   if laid == many { Crews.try_run(crew, address(run_some), cores.used()) }
   if shared.is_short != 0 or (laid == many and shared.next < count) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
