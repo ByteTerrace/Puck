@@ -11,6 +11,8 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
   (geometric mean of the ratios of medians), the worlds' own ticks 1.54, the node 0.60.
 - `worlds/rows-83f65f09a1.json`: `old`, `new` (landing 61) and `own` (landing 66) in one series, all on the sources of ae5c37cc75:
   1.26 and 1.25 for an instant. In this file alone `own` is another compiler and not other sources.
+- `worlds/rows-9bbee579ce.json`, on 3.9.10: `old`, `new` (landing 66) and `own` (landing 71) in one series, all on the sources of
+  ae5c37cc75: 1.251 and 1.084 for an instant, 1.509 and 1.298 for the own tick. Landing 71 takes 0.867 of the time of 66.
 - `worlds/rows-ae5c37cc75.json`: the same for the compiler of ae5c37cc75, made by itself with `--polish`: 1.37, 1.58, 0.83.
 - `worlds/worlds.py` makes the runs, in about 12 minutes. It wants the worktrees `.worktrees/cmp-ae5c` (ae5c37cc75, whose
   `bootstrap/seed/puckc-tools` is the old compiler, sha256 cc5df420) and `.worktrees/l61` (68f38e19c6), both detached.
@@ -23,6 +25,16 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
 
 ## ARM64 at 83f65f09a1, by `puckc check --each --arm64`
 - 694 of 695 cases and 181 of the library ran, all right, the same with the passes. `cases/rules.puck` is refused before it runs.
+
+## ARM64 at 9bbee579ce (landing 71)
+- The 700 files of `cases/*.puck` and the 182 of the library, without and with the passes: all that ran in the emulator is right.
+  `rules.puck` is refused before it runs, and `secrets-of-other-images.puck` fails at its `build`, both as at 66.
+- `check --each cases`, with the folders below it, names 625 of 2,151 programs, 589 of them in `cases/refused`. It names the same 625
+  without `--arm64`.
+
+## Puck, C++ and C#: `rivals/`
+- The raw output of the three runs, thread 4 at 4.84 GHz, of the programs of cecb1a389e. `order.txt` has the times at which each
+  began, and `clock.txt` the clock every 2 s. The table is in `tests/rivals/README.md` on `rivals-linux`.
 
 # Before that, at landing 56 (77ddf0e10c)
 
