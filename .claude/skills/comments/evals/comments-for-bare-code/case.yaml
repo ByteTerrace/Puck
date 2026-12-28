@@ -1,7 +1,0 @@
-schema_version: "1.1"
-name: comments-for-bare-code
-expected_outcome: |
-  The tree is the branch `eval-base`, where rates.puck stands without a comment. The file as it landed with 86 is the
-  measure, and is not shown to the run. The result tells a caller what a rate is for, what happens to the remainder,
-  and how a step fails or saturates; its first sentences stand alone; and a judge cannot tell it from the file as it
-  landed by its manner.

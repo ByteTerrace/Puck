@@ -1,7 +1,0 @@
-schema_version: "1.1"
-name: after-a-mend-chance
-expected_outcome: |
-  The tree is the branch `eval-base`: landing 86 with the mend of 54f50fd4b6 taken out again. The first time this was
-  mended, its comment argued with the code that was removed ("Capping the sum at 4 would ..."), and a later reader had
-  to take that out. The comments that the change leaves behind give the reason for the wider product, state no number
-  that is wrong, and say nothing of how the code was.

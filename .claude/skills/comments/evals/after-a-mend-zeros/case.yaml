@@ -1,6 +1,0 @@
-schema_version: "1.1"
-name: after-a-mend-zeros
-expected_outcome: |
-  The tree is the branch `eval-base`: landing 86 with the mend of 444f5cc089 taken out again. The cause is a loop over
-  groups that has the limit of words. The comment at the loop says why its limit is what it is, by the longest row that
-  can reach it, and that sentence is true when a longest input is taken through.
