@@ -2254,24 +2254,60 @@ positional fn fields(p: &Parser, from: Mark) {
   p.close(from, if is_state then .State else .Struct)
 }
 
-// A payload has a type and no name, unlike a parameter. Takes the name and the colon that stand in front of the type,
-// with an edit that drops them.
-positional fn payload_name(p: &Parser) {
+// Whether a `,` stands in the payload that begins here, outside of all brackets in it.
+positional fn has_several(p: &Parser) -> bool {
+  var level: i32 = 0
+  for i in p.at..p.count {
+    wrap(level += opens(p.kind_at(i)))
+    if level < 0 { break }
+    if level == 0 and p.kind_at(i) == .Comma { return true }
+  }
+  return false
+}
+
+// A payload has a type and no name, unlike a parameter. Takes one that is written with a name, up to its `)`. With one
+// value the edit drops the name. Several values are no payload, which no edit can mend: they need a `struct`.
+positional fn named_payload(p: &Parser) {
   let variant = p.text(wrap(p.at - 2))
   let written = p.text(p.at)
   let start = p.start
-  let type_at = p.token(wrap(p.at + 2)).start
-  p.tell(
-    .S001,
-    start,
-    p.token(wrap(p.at + 1)).end,
-    "A payload has a type and no name, found `{}`\nhelp: A `match` names what it holds, as in `{a}({b})`.",
-    variant,
-    written,
-  )
-  p.book.more(start, type_at, "\nfix: ")
+  let colon_end = p.token(wrap(p.at + 1)).end
+  if p.has_several() {
+    p.tell(
+      .S001,
+      start,
+      colon_end,
+      "A payload is one type and has no name, found `{}`\nhelp: Hold a `struct` of the values, as in `{a}(Name)`.",
+      variant,
+      "",
+    )
+  } else {
+    let type_at = p.token(wrap(p.at + 2)).start
+    p.tell(
+      .S001,
+      start,
+      colon_end,
+      "A payload has a type and no name, found `{}`\nhelp: A `match` names what it holds, as in `{a}({b})`.",
+      variant,
+      written,
+    )
+    p.book.more(start, type_at, "\nfix: ")
+  }
   p.take()
   p.take()
+  p.type_of(false)
+  if p.accept(.Assign) { p.expression() }
+  // The first value stands for the payload. The others are read, so that nothing in them is told again, and dropped.
+  let kept = p.made.count
+  while p.accept(.Comma) and p.kind != .CloseParen bound Views.most {
+    if p.kind == .Name and p.next == .Colon {
+      p.take()
+      p.take()
+    }
+    p.type_of(false)
+    if p.accept(.Assign) { p.expression() }
+  }
+  p.made.truncate(kept)
 }
 
 positional fn enumeration(p: &Parser, from: Mark) {
@@ -2292,9 +2328,12 @@ positional fn enumeration(p: &Parser, from: Mark) {
     let retired = p.next == .Name and p.accept_word("retired")
     p.name("the value", "value")
     if not retired and p.accept(.OpenParen) {
-      if p.kind == .Name and p.next == .Colon { p.payload_name() }
-      p.type_of(false)
-      if p.accept(.Assign) { p.expression() }
+      if p.kind == .Name and p.next == .Colon {
+        p.named_payload()
+      } else {
+        p.type_of(false)
+        if p.accept(.Assign) { p.expression() }
+      }
       p.need(.CloseParen)
     }
     if p.accept(.Assign) { p.expression() }
