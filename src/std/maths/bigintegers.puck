@@ -499,9 +499,9 @@ export fn bits(pool: &Pool, a: Integer) -> u32 {
   return BigWords.bits(a = pool.magnitude(a)) else 0
 }
 
-/// Returns the number that [text] writes in ASCII decimal digits, with a `-` in front for one below zero. Zeros in front
-/// are taken, and `-0` is zero. Returns `none` for any other text, among them an empty one and one with a `+`, and
-/// leaves the pool as it was. Also returns `none`, and sets [Pool.full], for a number of more than
+/// Returns the number that [text] writes in ASCII decimal digits, with a `-` in front for one below zero. Zeros in
+/// front are taken, and `-0` is zero. Returns `none` for any other text, among them an empty one and one with a `+`,
+/// and leaves the pool as it was. Also returns `none`, and sets [Pool.full], for a number of more than
 /// [BigWords.most_words] words, or where the pool lacks a word for each 19 digits, or part of them, behind the zeros in
 /// front.
 export fn read_decimal(pool: &Pool, text: [u8]) -> Integer? {
@@ -563,10 +563,10 @@ workload words_16(seed: u64) {
   pool.read_decimal(text)
 }
 
-/// Writes [a] in ASCII decimal digits at the start of [out], with a `-` in front below zero, and returns the byte count.
-/// Zero is `0`, and there are no zeros in front. Allow 4,934 bytes for the longest number. Returns `none` if [out] is
-/// too short, and then what it holds means nothing. Bytes past the returned count can be overwritten. A long number
-/// takes up to 20 KiB of stack, as [BigWords] says.
+/// Writes [a] in ASCII decimal digits at the start of [out], with a `-` in front below zero, and returns the byte
+/// count. Zero is `0`, and there are no zeros in front. Allow 4,934 bytes for the longest number. Returns `none` if
+/// [out] is too short, and then what it holds means nothing. Bytes past the returned count can be overwritten. A long
+/// number takes up to 20 KiB of stack, as [BigWords] says.
 export fn write_decimal(pool: &Pool, a: Integer, out: &[u8]) -> u64? {
   let front: u64 = if a.size < 0 then 1 else 0
   if front == 1 { out[0] = '-' else { return none } }
