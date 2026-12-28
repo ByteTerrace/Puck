@@ -80,12 +80,11 @@ const most_states: u32 = 4096
 // Most code needs a few of the states, which are large, so they come in blocks of this many.
 const block_states: u32 = 64
 
-/// An instruction with its two prices, and the statement that it is of.
+/// An instruction with its two prices.
 export struct Row {
   step: Instructions.Step
   longest: Cores.Timing
   usual: Cores.Timing
-  line: u32 = 0
   begins: u32 = 0          // A bit for each place at which the function can begin in a line of code, set where this is
   // the first of one ([Cores.Core.line]).
 }
@@ -661,7 +660,6 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let guessed: &[bool] = c.work.zeros(u64(size) + 1)
   let seldom: &[bool] = c.work.zeros(u64(size) + 1)
   let widths: &[u32] = c.work.zeros(u64(size) + 1)
-  let lines: &[u32] = c.work.zeros(u64(size) + 1)
   let tables: &[u64] = c.work.zeros(u64(size) + 1)
   // Nearly no code has a copy.
   var again: &[u32] = c.work.zeros(0)
@@ -671,7 +669,6 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     let number: u32 = wrap(u32(one.number))
     if one.mark == .usual { wrong_ends[one.at] = wrap(u32(one.number >> 32)) else { continue } }
     if one.mark == .taken { wrong[one.at] = wrap(u32(one.number >> 32)) else { continue } }
-    if one.mark == .begin { lines[one.at] = number else { continue } }
     if one.mark == .loop { turns[one.at] = one.number else { continue } }
     if one.mark == .usual { usual[one.at] = sat(number + 1) else { continue } }
     if one.mark == .taken { share[one.at] = sat(number + 1) else { continue } }
@@ -692,7 +689,6 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     }
   }
   // Prices. A comparison takes the jump behind it with it.
-  var line: u32 = 0
   let in_line = stack([u32; starts_in_line])
   for k in 0..count {
     let row = &c.rows.used()[first_row + k] else { break }
@@ -705,9 +701,6 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       if its_line != in_line[which] { row.begins = row.begins | (1 << which) }
       in_line[which] = its_line
     }
-    let said = lines[here] else 0
-    if said != 0 { line = said }
-    row.line = line
     if let price = Cores.timing(&c.machine.core, &row.step) {
       row.longest = price
     } else {

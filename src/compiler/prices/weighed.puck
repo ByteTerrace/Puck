@@ -402,20 +402,23 @@ positional fn count_steps(
   return true
 }
 
-// The price of the function [name] of the linked code, with so many elements and turns of the loops of which nobody
-// knows how often they run, or 0 for their limits. Where it has none, the state that says why.
+// The price of the function [name] of the linked code. Without [few] a time is asked only where every loop was counted
+// in cases or has a limit that somebody knows, and is without one else: loops in each other that have none take long to
+// price for a number that nobody reads. With [few] such loops, and those over elements, have so many turns. Where there
+// is no price, returns the state that says why.
 positional fn weight_of(b: &Bench, name: u32, few: u64, to: &Weight) -> State {
   let place = b.cost.place_of(name) else { return .unlinked }
-  b.cost.renew(elements = few, turns = few)
-  b.cost.patience = most_priced
-  let usual = b.cost.time(place, false)
-  if b.cost.is_tired { return .long }
-  if b.cost.is_wrong { return .unpriced }
-  b.cost.renew(elements = few, turns = few)
-  let longest = b.cost.time(place, true)
-  if b.cost.is_tired { return .long }
-  if b.cost.is_wrong { return .unpriced }
-  to = Weight(usual = usual, longest = max(usual, longest), bytes = Placing.bytes_from(&b.room, &b.linked, place))
+  let times = stack([u64; 2])
+  for k in 0..2 {
+    b.cost.renew(elements = few, turns = few)
+    b.cost.asks = if few == 0 then .counted else .time
+    b.cost.patience = most_priced
+    times[k] = b.cost.time(place, k == 1)
+    if b.cost.is_tired { return .long }
+    if b.cost.is_wrong { return .unpriced }
+  }
+  let bytes = Placing.bytes_from(&b.room, &b.linked, place)
+  to = Weight(usual = times[0], longest = max(times[0], times[1]), bytes = bytes)
   return if b.room.short then .no_memory else .priced
 }
 
@@ -454,7 +457,7 @@ positional fn work(
   // The passes trust the code that they get, and with code that is wrong one can go on without an end.
   let told = stack(Texts.Writer(to = stack([u8; 512])))
   if not Verifier.verify(of = &m, told = &told, from = &c.rows.from) {
-    to.why = r.copy(told.written())
+    to.why = r.copy(told.shortened())
     return if told.written() == Verifier.no_memory then .no_memory else .bad_sides
   }
   let did = stack(Polishing.Polish)
@@ -462,7 +465,7 @@ positional fn work(
     return .no_memory
   }
   if not Verifier.verify(of = &m, told = &told, from = &c.rows.from) {
-    to.why = r.copy(told.written())
+    to.why = r.copy(told.shortened())
     return if told.written() == Verifier.no_memory then .no_memory else .bad_passes
   }
   // What goes which way is counted in the code as the passes leave it, whose steps the linker reads.
@@ -473,13 +476,13 @@ positional fn work(
     if is_run { Interpreter.note(&m, seen) }
   }
   if not ByBlock.run(&m, roots.used(), &c.rows, &by, &told) or not Polishing.ways(&m, &c.rows, &by) {
-    to.why = r.copy(told.written())
+    to.why = r.copy(told.shortened())
     return .bad_passes
   }
   let l = &b.linker
   l.prepare(&m)
   if not Placing.link(&l, &m, roots.used(), false, &b.linked, stack(BuildCaches.Cache), &told, &by) {
-    to.why = r.copy(told.written())
+    to.why = r.copy(told.shortened())
     return .unlinked
   }
   b.has_cost = true
