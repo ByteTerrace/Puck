@@ -1,46 +1,54 @@
-/// What each part of a whole costs, by many wholes of which somebody knows how much of each part they have. The time of
-/// a call is such a whole: so many wrong guesses, so many lines from far away, and what a model says of the rest.
+/// Estimates the cost per unit of each part from observed totals and quantities. For example, model the cycle count of
+/// a call as a baseline estimate plus costs for branch mispredictions and cache misses.
 ///
 ///     let found = stack(Fits.Fit)
 ///     Fits.fit(parts = parts, wholes = clocks, each = 3, before = stack([fixed64(1), 0, 0]), more = &room, to = &found)
 ///
-/// Each row counts by how far it is off as a part of its own whole, so a call of a thousand cycles counts as much as
-/// one of ten. One that lies far from the others pulls no harder than one at the edge of them (Huber, Robust Estimation
-/// of a Location Parameter, 1964). A part can also come out below 0: what somebody else counted too dear is as much of
-/// a finding as what was left out.
+/// The fit minimizes errors relative to each total, giving a 10-cycle call as much initial weight as a 1,000-cycle call
+/// with the same percentage error. Reweighting limits the influence of large errors using Huber's method (Robust
+/// Estimation of a Location Parameter, 1964). Above the Huber cutoff, the weight is the cutoff divided by the absolute
+/// relative error, rounded down in steps of 2^-32.
 ///
-/// Rows in which two parts always come together cannot say which of them it is. Then [Fit.apart] is near 0, and the
-/// parts stay near what they were taken for before.
+/// If the baseline overestimates a part's cost, the fit can compensate with a negative cost for that part.
 ///
-/// It works with whole numbers alone, so it is the same on every machine.
+/// If two nonzero columns are proportional, the totals cannot distinguish their costs. For example, if the second
+/// quantity is always twice the first, the rows determine only the first cost plus twice the second. The initial
+/// estimates help split that sum. See [Fit.apart].
+///
+/// All arithmetic uses integers, so results agree bit for bit across machines.
 module Fits
 import Arenas
 import Sorts
 import SplitMix64
 import Supplies
 
-/// The most parts that a whole can have.
+/// Maximum number of parts per row.
 export const most_parts: u32 = 6
 
-/// What one of each part costs, and how far that may be off in 95 of 100 such trials.
+/// Estimated unit costs, uncertainty and diagnostics for a set of rows.
 export struct Fit {
+  /// Cost per unit in input column order, in steps of 2^-16. Unused entries are zero.
   costs: [fixed64; most_parts]
+  /// Twice the estimated standard error of each cost, in the same units as the cost. This gives a rough 95% margin
+  /// under normal errors. Actual coverage depends on the data.
   off: [fixed64; most_parts]
-  /// How well the rows tell the parts apart: 1 if each comes without the others, and 0 if one always comes with others.
+  /// Smallest elimination pivot after scaling the columns, capped at 1. Separate columns can score 1. A value near zero
+  /// suggests a column is nearly determined by earlier columns. Check for absent parts separately because a column of
+  /// zeros need not lower this score.
   apart: unit64 in 0..=1
-  /// How far the whole of a row in the middle is off, as a part of it.
+  /// Upper median absolute relative error, capped at 1.
   middle: unit64 in 0..=1
-  /// How many rows had a whole of more than 0.
+  /// Number of rows with positive totals used in the fit, or zero if the fit could not start.
   rows: u32
 }
 
-/// Below this [Fit.apart] the rows do not tell the parts apart.
+/// Below this threshold for [Fit.apart], the rows may give too little information to distinguish individual costs.
 export const least_apart: unit64 = 0.0001
 
-// What each row has of each part for one of its whole, a row of [most_parts] numbers, and how much it counts.
+// For each retained row, store [most_parts] ratios of quantity to total and one weight.
 struct Kept { ratios: &[i64] weights: &[i64] }
 
-// The fractional bits of a ratio, a weight and a cost, of the root of a sum of squares of ratios, and of what is solved.
+// Ratios, weights and costs use 32 fractional bits, column norms use 48, and the scaled system uses 60.
 const few: u32 = 32
 const root_bits: u32 = 48
 const many: u32 = 60
@@ -48,28 +56,38 @@ const whole_part: i256 = 1 << many
 // The fractional bits of a `fixed64` and of a `unit64`.
 const fixed_bits: u32 = 16
 const unit_bits: u32 = 62
-// The most rows. It keeps the sums of their products within 256 bits.
+// The row limit keeps sums of products within 256 bits.
 const most_rows: u32 = 1 << 20
-// Of the part of the inverse that tells how far a cost is off: the most that the root of 128 bits is asked of.
+// Cap the inverse diagonal before taking its unsigned 128-bit square root.
 const most_inverse: i128 = 1 << 126
-// The most that a part can be of its whole.
+// With 32 fractional bits this limits each absolute ratio to 2^16.
 const most_ratio: i64 = 1 << 48
-// What the parts were taken for before pulls with a part of 2^20 of what the rows say.
+// Regularize the scaled system toward the initial estimates with a diagonal penalty of 2^-20.
 const pull_bits: u32 = 20
-// A row that is off by more than 1.345 times the usual spread counts less, which keeps 95 of 100 parts of what plain
-// squares get out of a bell curve. The spread is the row in the middle by the 1.4826 that it is less in such a curve.
-// Both have [spread_bits] fractional bits.
+// The Huber cutoff of 1.345 standard deviations gives about 95% of least-squares efficiency for normal errors.
+// Multiplying the median absolute residual by 1.4826 estimates that scale for centered normal errors.
+// Both constants use [spread_bits] fractional bits.
 const spread_bits: u32 = 16
 const threshold: i64 = 88146
 const spread_of_middle: i64 = 97163
 const most_rounds: u32 = 256
-// A weight that moved by less, and a spread below that, is rounding.
+// Treat weight changes of at most four raw steps as rounding noise. Use the same floor for the spread.
 const settled: i64 = 4
 
-/// Finds what each of [each] parts costs. [parts] has how much of each there is in a row, one row behind the other, and
-/// [wholes] the whole of each row. One that is not more than 0 does not count. [before] says what the parts were taken
-/// for, which only counts where the rows say nothing. Without parts or rows, or if [more] has no memory for them, all
-/// is 0.
+/// Fits [each] unit costs to [wholes] and writes the estimates and diagnostics to [to]. Store [parts] in row order,
+/// with one quantity per cost. For two costs, a row `(3, 2)` with total 16 asks for `3 * costs[0] + 2 * costs[1]` close
+/// to 16. Supply one initial estimate per column in [before]. These estimates have a small influence even when the data
+/// separate the costs well. If a part is absent from every retained row, its cost is approximately its initial estimate
+/// divided by `1 + 2^-20`, subject to rounding.
+///
+/// Rows with nonpositive totals are skipped without shifting subsequent rows. Quantity-to-total ratios truncate toward
+/// zero in steps of 2^-32 and clamp to ±65536. The final conversion of costs and margins rounds to the nearest
+/// `fixed64` step, ties toward positive infinity, then saturates.
+///
+/// The result is all zeros if [each] is outside `1..=6`, [wholes] has more than 2^20 entries or no positive total, a
+/// required quantity or estimate is missing, or [more] is short of memory. Check [Fit.rows] for zero before using the
+/// costs. Scratch arrays use ten `i64` entries per positive total, even for a single cost. Each of up to 256 rounds
+/// sorts the absolute relative errors. At the limit the last costs are returned without a convergence flag.
 export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64], more: &Supplies.Supply, to: &Fit) {
   for j in 0..most_parts {
     to.costs[j] = 0
@@ -114,7 +132,8 @@ export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64],
     Sorts.sort(items = &sorted, room = &room)
     let middle = sorted[length(sorted) / 2] else 0
     to.middle = unit_from_raw(i64(min(i128(max(middle, 0)) << (unit_bits - few), 1 << unit_bits)))
-    // The spread only falls, so that the rounds come to an end.
+    // Prevent the cutoff from oscillating as rows gain or lose weight. The spread can decrease only finitely often, but
+    // weights can still change at a fixed spread, so [most_rounds] bounds the work.
     spread = min(spread, max(times(middle, spread_of_middle), settled))
     let limit = times(spread, threshold)
     var moved: i64 = 0
@@ -133,9 +152,9 @@ export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64],
     unit[j] = whole_part
     let pivot = solve(&s, n, unit, &made)
     to.apart = unit_from_raw(i64(clamp(wrap(pivot << (unit_bits - many)), 0, 1 << unit_bits)))
-    // The part of the inverse says how much of the spread of a row comes through to the cost.
+    // The diagonal of the inverse measures how strongly residual variation affects this cost.
     let root = isqrt(u128(clamp(made[j], 0, most_inverse)))
-    // Twice the spread is what 95 of 100 stay within. The root has `many / 2` bits and the spread [few].
+    // Use two standard errors as a rough 95% margin. The root has `many / 2` fractional bits and the spread [few].
     let off = ((2 * i256(root) * spread) << (root_bits - many / 2)) / max(s.roots[j], 1)
     to.costs[j] = cost_of(costs[j])
     to.off[j] = cost_of(off)
@@ -159,7 +178,7 @@ positional fn row_of(used: &Kept, k: u64) -> [i64] {
   return used.ratios[sat(k * most_parts)..sat(k * most_parts + most_parts)] else []
 }
 
-// How far the parts of a row with [ratios] at these [costs] are from its whole, as a part of it.
+// Absolute relative residual for [ratios] and [costs], `abs(1 − sum(quantity / total × cost))`.
 positional fn rest_of(ratios: [i64], n: u32 in 0..=most_parts, costs: [i256]) -> i64 {
   var all: i256 = 0
   for j in 0..n { all = wrap(all + wrap((costs[j] else 0) * (ratios[j] else 0))) }
@@ -169,8 +188,8 @@ positional fn rest_of(ratios: [i64], n: u32 in 0..=most_parts, costs: [i256]) ->
 
 // ---- The equations
 
-// The sums of the products of the parts over all rows, divided by the [roots] of those of each with itself, and the same
-// for the whole.
+// Weighted normal equations for a target of 1. Divide each column by its weighted norm in [roots] so
+// the diagonal is one before regularization, regardless of the units of each quantity.
 struct Sums {
   all: [i256; most_parts * most_parts]
   right: [i256; most_parts]
@@ -190,7 +209,8 @@ positional fn sum_up(used: &Kept, n: u32 in 0..=most_parts, before: [fixed64], s
     }
     let was = raw(before[j] else 0)
     if own <= 0 {
-      // No row has any of it, so it costs what it was taken for.
+      // A column with zero weighted norm has no cross terms. With unit scale its equation is (1 + 2^-20) × cost =
+      // prior.
       s.roots[j] = 1 << root_bits
       s.right[j] = i256(was) << (many - fixed_bits)
       continue
@@ -214,16 +234,17 @@ positional fn sum_up(used: &Kept, n: u32 in 0..=most_parts, before: [fixed64], s
   }
 }
 
-// The whole root of [x].
+// Approximate floor square root of [x], dropping low bits when the input is too wide for `isqrt`.
 positional fn root_of(x: u256) -> i256 {
   let high = u32(bits(u256) - lzcnt(x))
-  // An even count of bits goes, so that the root loses half as many.
+  // Discard an even number of bits so an integer shift can restore the scale after the square root.
   let down = (sat(high - (bits(u128) - 1)) + 1) / 2
   return i256(isqrt(u128(min(x >> ((2 * down) & (bits(u256) - 1)), greatest(u128))))) << (down & (bits(u256) - 1))
 }
 
-// Solves the equations for [right] by leaving out one part after the other, and gives the least number that it divided
-// by: how much of a part the ones before it do not say.
+// Solves the system with right-hand side [right] by Gaussian elimination in column order and back substitution.
+// Writes the solution to [to] and returns the smallest pivot, capped at one. It measures how much independent
+// information remains in a column after accounting for earlier columns. Returns zero if [to] is too short.
 positional fn solve(s: &Sums, n: u32 in 0..=most_parts, right: [i256], to: &[i256]) -> i256 {
   let m = stack([i256; most_parts * most_parts])
   for k in 0..length(m) { m[k] = s.all[k] }
@@ -253,22 +274,22 @@ positional fn solve(s: &Sums, n: u32 in 0..=most_parts, right: [i256], to: &[i25
 
 // ---- Trials
 
-// How many rows a trial has, each of four parts.
+// Number of rows per trial.
 const rows_drawn = 200
 
 struct Asked {
   arena: Arenas.Arena more: Supplies.Supply parts: [fixed64; 4 * rows_drawn] wholes: [fixed64; rows_drawn] found: Fit
 }
 
-// Rows as those of calls: a model of 20 to some 1000 cycles, of which it counts a wrong guess with 18 where it takes 33,
-// some lines that it does not know at 12, and [per_cent] of the clock beside. Each eleventh is ten times too long.
+// Simulate 20 to 1019 cycles of work. The model charges 18 cycles per misprediction instead of 33 and omits
+// cache fills at 12 cycles each. Add noise up to [per_cent] percent of the work. Inflate every eleventh total tenfold.
 positional fn draw(a: &Asked, seed: u64, per_cent: i64 in 0..=20) {
   for k in 0..rows_drawn {
     let work = 20 + i64(SplitMix64.at(seed = seed, index = 4 * k) % 1000)
     let wrong = i64(SplitMix64.at(seed = seed, index = 4 * k + 1) % 4) * work
     let fills = if k % 5 == 0 then i64(SplitMix64.at(seed = seed, index = 4 * k + 2) % 5) else 0
     let beside = i64(SplitMix64.at(seed = seed, index = 4 * k + 3) % 201) - 100
-    // In steps of a hundredth of a cycle, where a guess is wrong once in 200 cycles or so.
+    // Simulate zero to three mispredictions per 200 cycles of work, at 3,300 hundredths of a cycle each.
     let clock = 100 * work + 33 * wrong / 2 + 1200 * fills + work * beside * per_cent / 100
     a.parts[4 * k + 0] = fixed64(100 * work + 18 * wrong / 2) / 100
     a.parts[4 * k + 1] = fixed64(wrong) / 200
@@ -285,20 +306,20 @@ example {
   a.arena.over(stack([u8; 200000]))
   a.more.open(&a.arena.source)
   let model = stack([fixed64(1), 0, 0, 0])
-  // Where nothing lies beside the clock the costs come out as they are, whatever a few rows say.
+  // Without noise, the fit recovers the missing 33 − 18 = 15 cycles and the 12-cycle fill cost despite the outliers.
   draw(&a, 7, 0)
   fit(parts = a.parts, wholes = a.wholes, each = 4, before = model, more = &a.more, to = &a.found)
   is_near(a.found.costs[0], 1, 0.001) and is_near(a.found.costs[1], 15, 0.01) and is_near(a.found.costs[2], 12, 0.01)
   is_near(a.found.costs[3], 0, 0.02) and a.found.middle < 0.0001 and a.found.rows == 200
   a.found.apart > 0.01
-  // With a tenth of the clock beside it they come near, and as near as [Fit.off] says.
+  // With up to 10% noise, the misprediction correction falls within twice the margin in [Fit.off].
   draw(&a, 8, 10)
   fit(parts = a.parts, wholes = a.wholes, each = 4, before = model, more = &a.more, to = &a.found)
   is_near(a.found.costs[1], 15, 2 * a.found.off[1]) and a.found.off[1] < 4 and a.found.off[1] > 0.5
 }
 
-// Two parts that always come together share what they cost, near what they were taken for, and [Fit.apart] says so. A
-// part that no row has stays at that.
+// Proportional columns leave the split close to the prior and lower [Fit.apart]. The absent column rounds
+// back to its initial estimate in this example.
 example {
   let a = stack(Asked)
   a.arena.over(stack([u8; 60000]))
@@ -322,7 +343,7 @@ example {
   a.found.rows == 0 and a.found.costs[0] == 0
 }
 
-// What is counted too dear comes out below 0.
+// A negative coefficient corrects an overestimate.
 example {
   let a = stack(Asked)
   a.arena.over(stack([u8; 60000]))
