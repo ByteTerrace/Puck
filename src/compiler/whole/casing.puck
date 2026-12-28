@@ -144,6 +144,8 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   let h = stack(Making.Making)
   let w = stack(Worldmaking.Maker)
   if not Making.open(&h, &m.system) or not Worldmaking.open(&w, &m.system) { return no_memory() }
+  h.program.effort = order.tries.effort
+  w.program.effort = order.tries.effort
   for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
   let first = sources[0] else Assembling.Source()
   let earlier = before(&m, first.path)
@@ -181,6 +183,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     if order.tests and order.tries.web {
       let web = stack(Making.Making)
       if not Making.open(&web, &m.system) { return no_memory() }
+      web.program.effort = order.tries.effort
       for one in sources { Examining.add(&m, &web, one.path, one.text, one.is_asked) }
       for one in ran.used() { Sourcing.runs(&web.program, one.name, one.state) }
       tried(&m, &web, crew, host, order.tries)
@@ -203,6 +206,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   if to.went and order.by == .measure {
     let again = stack(Making.Making)
     if not Making.open(&again, &m.system) { return no_memory() }
+    again.program.effort = order.tries.effort
     for one in sources { Examining.add(&m, &again, one.path, one.text, one.is_asked) }
     Measuring.refuses(&m, &again)
     put_all(&m, &again.program, 0, &to)

@@ -16,10 +16,12 @@
 /// number of threads says and makes the same.
 raw module Sourcing
 import Arenas
+import Auditing
 import BuildCaches
 import Comments
 import Core
 import Crews
+import Effort
 import Excerpts
 import Files
 import Grammar
@@ -115,6 +117,7 @@ export struct Program {
   /// Whether the lines with `=>` of all modules are read, also of those that are only named, for who makes a program
   /// that uses them. Said before [read].
   lines: bool
+  effort: Effort.Effort = Effort.Effort()  /// How hard the checks look. Said before [read].
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
@@ -518,6 +521,95 @@ positional fn lie_said(t: &Types.Table, room: &Supplies.Supply, one: Summaries.L
 
 /// What a module learned of a struct of another one, whose name is [home] ([Summaries.Lies]).
 export struct Foreign { home: [u8] = "" said: [u8] = "" }
+
+/// Behind the number of the functions that the memory check did not follow to their end: what that means.
+export const untold: [u8] = " not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold"
+
+// Why a function is not judged whole, in the order in which [unjudged_words] says them.
+const reasons: [Summaries.Gaps; 5] = [.work, .turns, .deep, .places, .unread]
+
+/// How many functions of the unit [n] the memory check did not judge whole ([Auditing.halves]), with a line
+/// `Module.function flags` for each behind [names], in memory of [room], where the flags are [Summaries.Gaps].
+export positional fn halves_of(p: &Program, n: u32, room: &Supplies.Supply, names: &Lists.List(u8)) -> u32 {
+  let types = &table(&p)[0] else { return 0 }
+  let one = p.shown.get(n) else { return 0 }
+  let own = &one.module[0] else { return 0 }
+  let all = stack(Lists.List(u32))
+  Auditing.halves(&own, &all, &room)
+  for k in all.used() {
+    let f = own.functions.get(k) else { continue }
+    let why = Summaries.gaps(f.keeps.view(own.kept.used()) else [])
+    let number = room.decimal(u64(u8(why)))
+    room.push_all(&names, room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
+  }
+  return all.count
+}
+
+/// The sentence on the [count] functions that were not judged whole, whose lines [names] has as [halves_of] makes them:
+/// what can stand untold, and behind that how many have which reason. [work] and [walks] are the limits that the check
+/// went by ([Effort.Effort]). A function can have several reasons, so the numbers can add up to more than [count].
+/// There is no full stop at its end.
+export positional fn unjudged_words(room: &Supplies.Supply, count: u32, names: [u8], work: u32, walks: u32) -> [u8] {
+  let counts = stack([u32; 5])
+  var rest = names
+  while length(rest) > 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    let line = rest[0..end]
+    var flags: [u8] = ""
+    for k in 0..length(line) { if line[k] == ' ' { flags = line[k + 1..] else "" } }
+    let gap = Summaries.Gaps(u8((Texts.parse_u64(text = flags) else 0) & 0xFF))
+    for k in 0..length(reasons) { if gap & reasons[k] != .none { counts[k] = sat(counts[k] + 1) } }
+    rest = rest[end + 1..] else ""
+  }
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, room.decimal(count))
+  room.push_all(&text, if count == 1 then " function was" else " functions were")
+  room.push_all(&text, untold)
+  var is_first = true
+  for k in 0..length(reasons) {
+    if counts[k] == 0 { continue }
+    room.push_all(&text, if is_first then " (" else "; ")
+    is_first = false
+    room.push_all(&text, room.decimal(counts[k]))
+    let why = reasons[k]
+    let what: [u8] = if why == .work
+        then room.joined([" took more work than the check does on one function, ", room.decimal(work)])
+        else if why == .turns
+        then room.joined([" had a loop that still found more after ", room.decimal(walks), " walks"])
+        else if why == .deep
+        then " reached memory that a caller cannot name, as it lies too deep or behind a late parameter"
+        else if why == .places then " had to do with more places than the check holds"
+        else " called into a module with mistakes"
+    room.push_all(&text, what)
+  }
+  if not is_first { room.push_all(&text, ")") }
+  return text.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  unjudged_words(&room, 2, "a.f 16\nb.g 18\n", 6000, 24) == room.joined([
+        "2 functions were", untold,
+        " (2 took more work than the check does on one function, 6000; 1 had a loop that still found more after 24 walks)"
+      ])
+  unjudged_words(&room, 1, "a.f 8\n", 6000, 24) == room.joined([
+        "1 function was", untold, " (1 called into a module with mistakes)"
+      ])
+}
+
+/// What a command that makes a program says of all its functions that were not judged whole, a line, or nothing where
+/// there are none.
+export positional fn unjudged_line(p: &Program, room: &Supplies.Supply) -> [u8] {
+  var count: u32 = 0
+  let names = stack(Lists.List(u8))
+  for n in 0..p.shown.count { count = sat(count + halves_of(&p, n, &room, &names)) }
+  if count == 0 { return "" }
+  let words = unjudged_words(&room, count, names.used(), p.effort.memory_work, p.effort.memory_walks)
+  return room.joined([words, ". `puckc check .. --unjudged` lists them.\n"])
+}
 
 /// Lists behind [to], in memory of [room], what the unit [k] learned of the types of others.
 export positional fn learned_of_others(p: &Program, k: u32, room: &Supplies.Supply, to: &Lists.List(Foreign)) {
@@ -929,6 +1021,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     let is_whole = Reading.all(
       &to,
       Reading.Given(
+        effort = p.effort,
         tree = own,
         node = unit.node,
         book = book,
@@ -1154,6 +1247,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     p.room.push(&keys, key)
   }
   let asked = stack(Vetting.Asked(
+    effort = p.effort,
     types = p.types,
     m = address(m),
     others = p.shown.used(),

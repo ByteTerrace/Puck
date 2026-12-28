@@ -27,6 +27,7 @@ import Checkouts
 import CommandLine
 import Commands
 import Crews
+import Effort
 import Files
 import Grammar
 import Graphs
@@ -310,7 +311,7 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
   m.lap("reading the files")
   let sources = stack(Lists.List(Assembling.Source))
   for one in b.files.files.used() { m.room.push(&sources, Assembling.Source(path = one.path, text = one.text)) }
-  Verdicts.open(&m, &b.facts, m.room.copy(sources.used()), [], false)
+  Verdicts.open(&m, &b.facts, m.room.copy(sources.used()), [], false, Effort.Effort())
   open_store(&b, &m)
   m.lap("finding what they lead to")
   let library = stack(Shelf)

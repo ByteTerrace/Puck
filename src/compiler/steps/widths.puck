@@ -18,7 +18,7 @@
 ///
 /// The lanes of a vector are numbers like any others.
 module Widths
-import BigIntegers
+import BigWords
 import Bounds
 import Core
 import Divisors
@@ -556,17 +556,17 @@ property(a: u256, b: u256, c: u256, by: u32 in 0..256) {
   let made = stack([u64; 8])
   write(x, &p)
   write(y, &q)
-  let has_product = BigIntegers.multiply(a = p, b = q, out = said)
+  let has_product = BigWords.multiply(a = p, b = q, out = said)
   let whole = product(x, y)
   write(whole, &made)
   whole.is_far == not has_product
   whole.is_far or made == said
-  let has_sum = BigIntegers.add(a = p, b = q, out = said)
+  let has_sum = BigWords.add(a = p, b = q, out = said)
   let both = sum(x, y)
   write(both, &made)
   both.is_far == not has_sum
   both.is_far or made == said
-  is_smaller(x, y) == (BigIntegers.compare(a = p, b = q) == -1)
+  is_smaller(x, y) == (BigWords.compare(a = p, b = q) == -1)
 }
 
 property(a: u256, b: u256, c: u256) {

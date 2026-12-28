@@ -34,6 +34,7 @@ export struct Known {
   name: [u8]
   bytes: [u8]          /// its interface, or nothing if it has mistakes of its own
   untold: [[u8]]       /// what it exports that has mistakes
+  implements: [u8]     /// the interface that it implements, if it does
   face: Interfaces.Interface   /// read from the bytes, once an instance names the module
 }
 
