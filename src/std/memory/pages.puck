@@ -47,7 +47,7 @@ export const step: u64 = 65536
 export const most: u64 = 1 << 40
 
 /// The numbers that [note] counts under, from 1 on. The number 0 stands for what nobody noted.
-export const kinds: u32 = 16
+export const kinds: u32 = 20
 
 // The values of [System.kind] for a system whose functions are all there.
 const on_windows: u32 = 1
