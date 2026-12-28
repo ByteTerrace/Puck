@@ -118,6 +118,9 @@ export struct Program {
   /// that uses them. Said before [read].
   lines: bool
   effort: Effort.Effort = Effort.Effort()  /// How hard the checks look. Said before [read].
+  /// Whether each proof looks whether a step back left all as it found it, for trials of the compiler. Said before
+  /// [read].
+  checks_trials: bool
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
@@ -1022,6 +1025,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
       &to,
       Reading.Given(
         effort = p.effort,
+        checks_trials = p.checks_trials,
         tree = own,
         node = unit.node,
         book = book,

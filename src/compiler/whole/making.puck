@@ -87,6 +87,8 @@ export struct Order {
   /// Whether the steps go through the passes later ([polish]), which use the lines with `=>` of all modules as
   /// [polishes] does.
   lines: bool = false
+  /// Whether each proof looks whether a step back left all as it found it, as `check --scribble` has it.
+  checks_trials: bool = false
 }
 
 export struct Making {
@@ -185,6 +187,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1)
   // The passes use the lines with `=>` of every module that the program has, also of one that it only names.
   p.lines = order.polishes or order.lines
+  p.checks_trials = order.checks_trials
   if is_guarded(order) { Sourcing.needs(&p, Guarding.asker) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
@@ -199,6 +202,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.begun = true
   h.versions.crew = order.crew
   h.versions.tells = order.tells
+  h.versions.checks_trials = order.checks_trials
   asks(&h, order, &asked)
   if let dot = first_position(for c in order.also where c == '.') {
     let _ = asks_of(&h, order.also[0..dot], order.also[dot + 1..])
@@ -207,6 +211,15 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")
   }
   h.versions.make()
+  if h.versions.differed != 0 {
+    if let one = h.versions.all.get(h.versions.differed - 1) {
+      let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
+      return refuse(
+        &h,
+        h.room.joined(["puckc bug: the proof of `", name, "` did not find all as it was behind a step back"]),
+      )
+    }
+  }
   for one in h.versions.all.used() {
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)

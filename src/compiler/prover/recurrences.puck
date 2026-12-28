@@ -89,13 +89,19 @@ export positional fn begun_with(k: &Proof.Knowledge, region: u32, carried: u32) 
 // - Of [Proof.Knowledge.moving] and [Proof.Knowledge.guesses] the rows from those of [found] on have the guesses, which
 //   are what a trial is for, and those of loops within, as [Proof.Knowledge.found] does. If a guess did not hold,
 //   `Prover.tries` takes back what was found within. The rows in front belong to the loops around and stay.
-// - [Proof.Knowledge.rests] and [Proof.Knowledge.products] say which steps gave a remainder or a product, which no way
-//   changes.
+// - [Proof.Knowledge.rests], [Proof.Knowledge.shares] and [Proof.Knowledge.products] say which values remainders,
+//   quotients and products gave, which no way changes. What is made of one is worked out from what the way that asks
+//   knows of the numbers in it. A trial adds to them, and stays in them.
+// - [Proof.Knowledge.open_choices] says which choices somebody found so or not with the way that gave it open. One is
+//   asked again only where it is known here, so one of another way is asked in vain. A trial adds to it, and since the
+//   last ones are asked it can push another out of reach, which leaves less known.
+// - [Proof.Knowledge.following] is a stack of what is being learned from, and empty between two steps.
+// - [Proof.Knowledge.parts] has the terms of the guesses, and grows with them.
 // - [Proof.Knowledge.met] and [Proof.Knowledge.question] number questions, and each begins without the others.
 // - [Proof.Knowledge.trusted] names places. That one is there says only what is asked where ways meet.
-// - [Proof.Knowledge.outcomes], [Proof.Knowledge.made], [Proof.Knowledge.reached], [Proof.Knowledge.uncut] and
-//   [Proof.Knowledge.fails] are what the
-//   walk is for. No trial writes there.
+// - [Proof.Knowledge.outcomes], [Proof.Knowledge.made], [Proof.Knowledge.reached], [Proof.Knowledge.uncut],
+//   [Proof.Knowledge.uses] and [Proof.Knowledge.fails] are what the walk is for. No trial writes there, which the
+//   digest holds them to.
 export positional fn digest(k: &Proof.Knowledge, found: Proof.Found) -> u64 {
   var all: u64 = 1
   for nth in 0..min(found.moving.at, k.moving.count) {
@@ -132,7 +138,8 @@ export positional fn digest(k: &Proof.Knowledge, found: Proof.Found) -> u64 {
   for one in k.made { all = Relations.stirred_range(all, one) }
   for one in k.outcomes { all = hash(one, hash(all)) }
   for one in k.reached { all = hash(one, hash(all)) }
-  return hash(k.fails.count, hash(all))
+  for one in k.uncut { all = hash(one, hash(all)) }
+  return hash(k.uses.count, hash(k.fails.count, hash(all)))
 }
 
 // How many rows the lists had that say what ways know.

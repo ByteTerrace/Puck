@@ -295,6 +295,7 @@ export positional fn check_tried(
     runs_here = true,
     crew = crew,
     lines = tries.passes,
+    checks_trials = tries.scribbles,
   )
   // Sources with worlds alone have no module that somebody asks for, and no block.
   if not any(for unit in h.program.units.used() where unit.is_asked) {

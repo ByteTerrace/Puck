@@ -84,6 +84,7 @@ export struct Read {
 /// The [types] are those of the process, and the [book] has what was told of the text by now.
 export struct Given {
   effort: Effort.Effort = Effort.Effort()  /// How hard the checks look.
+  checks_trials: bool = false              /// Whether the proofs check themselves ([Writing.Writer.checks_trials]).
   tree: Grammar.Tree
   node: u32
   book: Said.Book
@@ -142,6 +143,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.beside = given.beside
   if given.notes { c.s.notes = c.s.kept.zeros(length(given.tree.nodes)) }
   if given.proves and not to.proving.open(&by) { return false }
+  c.checks_trials = given.checks_trials
   c.function = nowhere
   c.fails = nowhere
   c.nobody = nowhere
