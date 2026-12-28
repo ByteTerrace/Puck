@@ -1073,7 +1073,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     return refuse(&w, sheet.name, line)
   }
   // The code of the lines with `=>` that speak of what the sheet has, which the passes use.
-  if w.program.lines { Upholding.ask_lines(&w.program, &v) }
+  if w.program.lines { Upholding.ask_lines(&w.room, &w.program, &v) }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   if not Verifier.verify(of = &v.o.m, told = &told, from = &v.o.room.from) {
     let line = w.room.joined(["puckc bug checking code. Report with a minimal program. ", Texts.shortened(w = &told)])

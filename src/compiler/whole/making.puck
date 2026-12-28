@@ -204,7 +204,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if not all_proved(&h) and not order.keeps_on { return false }
   // Behind the proofs of the program: what the two sides of a line call is in it only where one of them is taken, and
   // [Replacing] takes no side that can end the program.
-  if p.lines { Upholding.ask_lines(&h.program, &h.versions) }
+  if p.lines { Upholding.ask_lines(&h.room, &h.program, &h.versions) }
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
   }
