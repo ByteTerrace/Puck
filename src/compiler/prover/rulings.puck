@@ -448,7 +448,8 @@ positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
       // The parts of a sum know it too: a loop to `length(v)` counts to the sum that the view was made with.
       if let high = Relations.counted(limits.high) { Bounding.is_to(&k, a, high) }
     }
-    nonzero { k.r.narrow(a, k.r.range(a).without(Edges.End())) }
+    // What it is made of can show more ends than it has itself: `v - z`, where both ways of a choice left `v` as `z`.
+    nonzero { k.r.narrow(a, Proof.range_of(&k, a).without(Edges.End())) }
     shifts {
       Bounding.is_from(&k, a, 0)
       k.r.narrow(a, shift_ends(&k, own))

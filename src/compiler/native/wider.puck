@@ -11,6 +11,7 @@
 /// Costs one walk over the steps of a function that stores anything, has a loop or goes through such elements, and
 /// nothing for another one.
 module Wider
+import Drains
 import Edited
 import Features
 import FourWords
@@ -65,6 +66,8 @@ export positional fn run(
   c.room.open(&c.arena.source)
   Edited.read(&c, &body)
   let widest: u32 in 32..=64 = if Features.has(features, .avx512) then 64 else 32
+  // In front of the lanes, which may take the turns that ask nothing.
+  if turns { let _ = Drains.run(&c) }
   if turns and Lanewise.run(&c, widest == 64) { t.differs = true }
   if paces { let _ = Paces.run(&c) }
   // Both processors get the same of it: a number of 256 bits fills a register of 32 bytes.

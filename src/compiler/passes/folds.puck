@@ -872,7 +872,8 @@ positional fn narrower(p: &Pools.Pool, a: u32, b: u32) -> Sides? {
     return Sides(a = x, b = y)
   }
   if type.kind.bytes() != 16 { return none }
-  let kind = kind_for(Pools.joins(p.seen(a), p.seen(b))) else { return none }
+  // Also by what each is a wider form of: a length and a count that were widened to be compared fit 64 bits.
+  let kind = kind_for(Pools.joins(seen(&p, a, 3), seen(&p, b, 3))) else { return none }
   let first = in_kind(&p, a, kind, false) else { return none }
   let second = in_kind(&p, b, kind, false) else { return none }
   return Sides(a = first, b = second)

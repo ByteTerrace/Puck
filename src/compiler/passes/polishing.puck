@@ -518,7 +518,9 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
   if is_taken(f, &body, d.has_secret) {
     h.told.functions = sat(h.told.functions + 1)
     // What a buffer of a function that went in opened is found by the second round.
-    for round in 0..2 + min(d.order.again, 6) {
+    // And one more behind a round in which a loop came to hand a place on ([Rewriting.Walker.hands]).
+    let rounds = 2 + min(d.order.again, 6)
+    for round in 0..rounds + 1 {
       let had = length(body.steps)
       // Behind the first round comes another one if a call went in.
       let did = goes(&d, &h, f, &body, round > 0 or d.order.again != 0)
@@ -537,10 +539,8 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
       }
       Pools.note(&d.is_new, at, true)
       if did == .done and round == 0 and d.order.again == 0 { break }
-      if round == 1 {
-        if length(body.steps) != had { h.told.changed = sat(h.told.changed + 1) }
-        if d.order.again == 0 { break }
-      }
+      if round == 1 and length(body.steps) != had { h.told.changed = sat(h.told.changed + 1) }
+      if round + 1 >= rounds and did != .handed { break }
     }
   } else {
     // What it holds is said in its own steps, and would be said nowhere in a caller.
@@ -550,7 +550,7 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
 }
 
 // What one walk of a function came to.
-enum Did: u8 { failed = 0 done = 1 more = 2 }
+enum Did: u8 { failed = 0 done = 1 more = 2 handed = 3 }
 
 // Walks through [f], whose code is [body], and has that be what comes of it. Where that fails it stays what it was.
 // That stays if [is_last] or if no call went in, and else only until the function is done.
@@ -582,7 +582,7 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last
     return .failed
   }
   body = made
-  return if w.took then .more else .done
+  return if w.took then .more else if w.hands then .handed else .done
 }
 
 // Has the function in the row [at] have the code [body], behind all that is there.

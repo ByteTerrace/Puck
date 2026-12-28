@@ -388,12 +388,21 @@ The walk over a function ([Rewriting](../src/compiler/passes/rewriting.puck)) ha
 lies at an address that a turn reads or writes before anything can end it, and that no other write of the loop reaches.
 One load stands in front of the loop, and no turn loads the place. Every store stays where it was, so a `fault` in the
 loop leaves in memory what the turns before it stored, and what reads the place by another address finds it.
+The question whether a turn is one too many (`while .. bound`) may stand in front of that read: it is no in the first
+turn. A function in which a loop came to hand a place on is walked once more, since the place is then a number that
+goes round. Of such a number the walk says that it is never 0 if it is not in front of the loop and the loop's own
+question lets only what is not 0 go round: a loop that takes one while some is left asks no turn whether one is there.
 [Lanewise](../src/compiler/native/lanewise.puck) takes a `while` with a `bound` too, whose turns each ask whether they
 are one too many: it asks once in front of the loop whether the turns are within the bound, and has the loop as it was
 run where they are not, which ends the program in the turn that did so before.
-Drains splits a loop that takes one of something in each turn where nothing is left.
+[Drains](../src/compiler/native/drains.puck) splits a loop that takes one of something in each turn where nothing is left:
+a copy does the turns that find some and asks nothing. A loop that counts its turns for a limit by its index stays whole.
 Lanewise takes a loop whose two counters close in on each other too, one up and one down by 1: it reckons in front
 of the loop how many turns that is, and goes through the row from both ends.
+And it takes a loop that looks for the first turn in which something holds and ends there, as `first(for ..)` is: a
+block of turns compares all its lanes, and the loop as it was begins at the turn that the lowest mark of the first
+block with one names. Such a loop stores nothing, and its questions ask whether what the turn loads is some number or
+is not, never about the counter; the last of them may be one that steps only choose by. The blocks read elements of the row behind the place, up to where the loop counts to.
 [Sidewise](../src/compiler/native/sidewise.puck) does `and`, `or` and `xor` of the four words of a number of 256 bits
 in one step: one read of each row, the operator on vectors of four words, and one write.
 
