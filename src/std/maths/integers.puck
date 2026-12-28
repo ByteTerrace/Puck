@@ -138,7 +138,9 @@ export struct Inverse { factor: u128 shift: u32 in 0..128 }
 /// Finds a multiplier for division by [by] over `0..=most`, or `none` if no candidate passes the error test. The
 /// product and shift give `x / by` rounded down for nonnegative x in range. Tries shifts from zero through `bits - 1`
 /// and returns the first [Inverse] whose factor fits in [bits] bits and whose excess `factor * by - 2^(bits + shift)`
-/// times [most] is less than `2^(bits + shift)`. For a negative dividend of magnitude up to [most], add one after the
+/// times [most] is less than `2^(bits + shift)`. That test is sufficient and not necessary, so the [Inverse] need not
+/// have the least shift that divides the range: for [by] 6, [most] 8 and 4 bits it is factor 11 and shift 2, though
+/// factor 3 and shift 0 divide `0..=8` as well. For a negative dividend of magnitude up to [most], add one after the
 /// arithmetic shift to truncate toward zero. This also covers −2^n when [most] is 2^n − 1.
 ///
 /// For the full unsigned range, a power-of-two divisor needs only a shift and gives `none`. If another even divisor
@@ -177,6 +179,12 @@ example {
   // For division by 7, halving the maximum dividend reduces the required factor from 33 bits to 32.
   inverse_of(u128(7), greatest(u32), 32) == none
   inverse_of(u128(7), greatest(u32) >> 1, 32) == Inverse(factor = 0x92492493, shift = 2)
+}
+
+// The error test takes every dividend for the worst one up to `most`, so it can pass over a shift that would do.
+example {
+  for x in 0..=8u64 { (x * 3) >> 4 == x / 6 }
+  inverse_of(u128(6), u128(8), 4) == Inverse(factor = 11, shift = 2)
 }
 
 property(x: u64, by: u64 in 2.., most: u64, bits: u32 in 1..=64) {

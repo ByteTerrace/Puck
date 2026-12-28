@@ -1,5 +1,0 @@
-// Missing: a constant cannot be what a function writes into its argument, as a table that is filled out of order would be.
-module Obstacle
-fn fill(out: &[u32; 4]) { for i in 0..4 { out[3 - i] = i } }
-// says T018 placeholder
-const t: [u32; 4] = fill()  // T016 / A004

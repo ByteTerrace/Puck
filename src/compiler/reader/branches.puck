@@ -3,7 +3,11 @@
 /// Each half costs one step.
 module Branches
 import Core
+import Desks
 import Draft
+import Families
+import Modules
+import Typing
 import Settling
 import Writing
 
@@ -22,6 +26,79 @@ export positional fn begins(c: &Writing.Writer, node: u32, asked: u32) -> Ways {
   let fails = c.fails
   c.fails = nowhere
   return Ways(at = at, fails = fails)
+}
+
+// ---- What a version has settled
+
+/// Whether the condition [test] of an `if` holds in this version, where it asks nothing but how many lanes the version
+/// is for, as `N == 3`, and another version of the function answers the other way: the way that is not taken is then
+/// not read here. Else none, and both ways are read, so that each line is read by some version.
+export positional fn settled(c: &Writing.Writer, test: u32) -> bool? {
+  let f = c.s.m.functions.get(c.function) else { return none }
+  if f.lanes == 0 or f.whole == nowhere { return none }
+  let name = counted(&c, f.node)
+  if name == "" { return none }
+  let here = answer(&c, test, name, f.lanes) else { return none }
+  var one = (c.s.m.functions.get(f.whole) else Modules.Function()).first
+  while one != nowhere bound nowhere {
+    let other = c.s.m.functions.get(one) else { break }
+    if let there = answer(&c, test, name, other.lanes) { if there != here { return here } }
+    one = other.next
+  }
+  return none
+}
+
+// The name that the function [node] has for how many lanes a version is for, or nothing.
+positional fn counted(c: &Writing.Writer, node: u32) -> [u8] {
+  var part = c.s.first(node)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .Where and Families.is_range(&c.s, part) and Families.is_lanes(&c.s, node, part) {
+      return Families.word_of(&c.s, part)
+    }
+    part = c.s.after(node, part)
+  }
+  return ""
+}
+
+// What [node] says where [name] is [lanes]: comparisons of that name with a number, joined by `and`, `or` and `not`.
+positional fn answer(
+  c: &Writing.Writer,
+  node: u32,
+  name: [u8],
+  lanes: u32,
+) -> bool? depth Desks.most_nested bound greatest(u32) {
+  let one = Typing.ungrouped(&c.s, node)
+  let kind = c.s.kind(one)
+  if kind == .Unary {
+    if c.s.own(one) != "not" { return none }
+    let made = answer(&c, c.s.first(one), name, lanes) else { return none }
+    return not made
+  }
+  if kind != .Binary { return none }
+  let sign = c.s.own(one)
+  let x = c.s.first(one)
+  let y = c.s.part(one, 1)
+  if sign == "and" or sign == "or" {
+    let a = answer(&c, x, name, lanes) else { return none }
+    let b = answer(&c, y, name, lanes) else { return none }
+    return if sign == "and" then a and b else a or b
+  }
+  let is_left = c.s.kind(x) == .Name and c.s.word(x, 0) == name
+  let number = if is_left then y else x
+  let other = if is_left then x else y
+  if c.s.kind(other) != .Name or c.s.word(other, 0) != name or c.s.kind(number) != .Number { return none }
+  let said = c.s.word(number, 0)
+  if length(said) != 1 or said[0] < '0' or said[0] > '9' { return none }
+  let against = u32(said[0] - '0')
+  let a = if is_left then lanes else against
+  let b = if is_left then against else lanes
+  if sign == "==" { return a == b }
+  if sign == "!=" { return a != b }
+  if sign == "<" { return a < b }
+  if sign == "<=" { return a <= b }
+  if sign == ">" { return a > b }
+  if sign == ">=" { return a >= b }
+  return none
 }
 
 /// Begins the way of an `if let y = x`, in which [x] is read and the names lie.
