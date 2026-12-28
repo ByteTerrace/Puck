@@ -208,7 +208,7 @@ export positional fn carries(w: &Weaving.Loom, at: u32, from: u32, to: u32) {
     let all = stack(Lists.List(Pir.Type))
     Claiming.leaves(&w.l, Weaving.param_type(&w, param, given), &all)
     // Where the value is a parameter of the function that calls, its pieces stand behind those of the ones in front.
-    var had = nowhere
+    var had: u32 = nowhere
     var width: u32 = 0
     if v != nowhere and w.l.body.value(v).is == .param {
       had = 0
