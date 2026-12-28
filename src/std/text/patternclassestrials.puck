@@ -35,14 +35,14 @@ const category_names: [[u8]] = [
 // The number of the category of the short name [name].
 fn category_named(name: [u8]) -> u32? { return first_position(for own in category_names where own == name) }
 
-// How many code points from [from] up to and with [to] the table does not give the category [want], in [wrong], and
+// How many code points from `from` up to and with `to` the table does not give the category `want`, in `wrong`, and
 // how many there are in all.
 struct Tally { seen: u32 = 0 wrong: u32 = 0 }
 
 positional fn hold(tally: &Tally, from: u32, to: u32, want: u32) {
   for c in from..min(sat(to + 1), code_points) {
     sat(tally.seen += 1)
-    if PatternClasses.category_of(c) != want { sat(tally.wrong += 1) }
+    if PatternClasses.category_of(c = c) != want { sat(tally.wrong += 1) }
     // `\s` by another way: the separators, and the six controls that end lines and set tabs.
     let is_space = want == 12 or want == 13 or want == 14 or (c >= 9 and c <= 13) or c == 0x85
     if PatternClasses.has(c, PatternClasses.space) != is_space { sat(tally.wrong += 1) }
@@ -60,12 +60,12 @@ example {
   while rest != "" bound greatest(u32) {
     let line = Texts.nth_part(rest, '\n', 0)
     rest = rest[min(length(line) + 1, length(rest))..]
-    let code = number_of(Texts.nth_part(line, ';', 0)) else {
+    let code = number_of(text = Texts.nth_part(line, ';', 0)) else {
       is_read = false
       break
     }
     let name = Texts.nth_part(line, ';', 1)
-    let category = category_named(Texts.nth_part(line, ';', 2)) else {
+    let category = category_named(name = Texts.nth_part(line, ';', 2)) else {
       is_read = false
       break
     }
@@ -98,12 +98,12 @@ example {
   while rest != "" bound greatest(u32) {
     let line = Texts.nth_part(rest, '\n', 0)
     rest = rest[min(length(line) + 1, length(rest))..]
-    let own = content(line)
+    let own = content(line = line)
     if Texts.trimmed(Texts.nth_part(own, ';', 1)) != "Alphabetic" { continue }
     let codes = Texts.trimmed(Texts.nth_part(own, ';', 0))
     let dots = Texts.end_of_part(codes, '.')
-    let low = number_of(codes[0..dots]) else { continue }
-    let high = if dots < length(codes) then (number_of(codes[dots + 2..] else "") else low) else low
+    let low = number_of(text = codes[0..dots]) else { continue }
+    let high = if dots < length(codes) then (number_of(text = codes[dots + 2..] else "") else low) else low
     for c in next..min(low, code_points) { if PatternClasses.has(c, PatternClasses.alphabetic) { sat(wrong += 1) } }
     for c in low..min(sat(high + 1), code_points) {
       if not PatternClasses.has(c, PatternClasses.alphabetic) { sat(wrong += 1) }
@@ -121,7 +121,7 @@ example {
 positional fn is_alike(c: u32, other: u32) -> bool {
   var at = c
   for _ in 0..8 {
-    at = PatternClasses.next_case(at) else { return false }
+    at = PatternClasses.next_case(c = at) else { return false }
     if at == other { return true }
     if at == c { return false }
   }
@@ -136,8 +136,8 @@ example {
   while rest != "" bound greatest(u32) {
     let line = Texts.nth_part(rest, '\n', 0)
     rest = rest[min(length(line) + 1, length(rest))..]
-    let code = number_of(Texts.nth_part(line, ';', 0)) else { continue }
-    let upper = number_of(Texts.nth_part(line, ';', 12)) else { continue }
+    let code = number_of(text = Texts.nth_part(line, ';', 0)) else { continue }
+    let upper = number_of(text = Texts.nth_part(line, ';', 12)) else { continue }
     uppers[code] = upper else { continue }
   }
   rest = unicode_data
@@ -146,8 +146,8 @@ example {
   while rest != "" bound greatest(u32) {
     let line = Texts.nth_part(rest, '\n', 0)
     rest = rest[min(length(line) + 1, length(rest))..]
-    let code = number_of(Texts.nth_part(line, ';', 0)) else { continue }
-    let lower = number_of(Texts.nth_part(line, ';', 13)) else { continue }
+    let code = number_of(text = Texts.nth_part(line, ';', 0)) else { continue }
+    let lower = number_of(text = Texts.nth_part(line, ';', 13)) else { continue }
     if (uppers[lower] else 0) != code { continue }
     sat(pairs += 1)
     if not is_alike(code, lower) or not is_alike(lower, code) { sat(apart += 1) }

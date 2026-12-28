@@ -37,7 +37,6 @@
 /// above them. So a class of these is a mask ([digit], [space], [word]), and `\p{L}` is five of its bits.
 module PatternClasses
 import PatternLetters
-import Sorts
 import Texts
 
 // ---- The files
@@ -79,9 +78,9 @@ positional fn code_at(text: [u8], from: u64) -> Code? {
   var end = from
   // A code point has six digits at most, and a seventh is one too many.
   for i in 0..7 {
-    let digit = digit_of(text[sat(from + i)] else 0)
-    if digit >= 16 { break }
-    value = sat(sat(value * 16) + digit)
+    let found = digit_of(text[sat(from + i)] else 0)
+    if found >= 16 { break }
+    value = sat(sat(value * 16) + found)
     end = sat(end + 1)
   }
   if end == from or value >= code_points { return none }
@@ -91,26 +90,53 @@ positional fn code_at(text: [u8], from: u64) -> Code? {
 // What stands from [at] on, and nothing behind the end.
 positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
 
+// The constants below are made by running these functions while the module is checked. They scan byte by byte and call
+// nothing of the library, so that a constant takes the steps of this loop alone: a constant may take only so many.
+
+// Whether [c] is a blank within a line of these files.
+positional fn is_blank(c: u8) -> bool { return c == ' ' or c == '\t' or c == '\r' }
+
+// The first place from [from] up to before [to] where [text] has [wanted], or [to].
+positional fn place_in(text: [u8], from: u64, to: u64, wanted: u8) -> u64 {
+  var at = from
+  while at < to and (text[at] else 0) != wanted bound greatest(u32) { at = sat(at + 1) }
+  return at
+}
+
+// The first place from [from] up to before [to] that holds no blank, or [to].
+positional fn past_blanks(text: [u8], from: u64, to: u64) -> u64 {
+  var at = from
+  while at < to and is_blank(text[at] else 0) bound greatest(u32) { at = sat(at + 1) }
+  return at
+}
+
+// The place behind the last byte in front of [to] that is no blank, or [from].
+positional fn before_blanks(text: [u8], from: u64, to: u64) -> u64 {
+  var at = to
+  while at > from and is_blank(text[sat(at - 1)] else 0) bound greatest(u32) { at = sat(at - 1) }
+  return at
+}
+
 // The line of [text] that begins at [at].
 positional fn line_at(text: [u8], at: u64) -> Line {
-  let left = text[at..] else { return Line(next = length(text)) }
-  let length_of = Texts.end_of_part(left, '\n')
-  let next = sat(sat(at + length_of) + 1)
-  let whole = left[0..length_of]
-  let comment = Texts.end_of_part(whole, '#')
-  let content = Texts.trimmed(whole[0..comment])
-  if content == "" { return Line(next = next) }
-  let low = code_at(content, 0) else { return Line(what = .bad, next = next) }
+  let end = place_in(text, at, length(text), '\n')
+  let next = sat(end + 1)
+  let comment = place_in(text, at, end, '#')
+  let first = past_blanks(text, at, comment)
+  let last = before_blanks(text, first, comment)
+  if first >= last { return Line(next = next) }
+  let low = code_at(text, first) else { return Line(what = .bad, next = next) }
   var high = low.value
   var after = low.end
-  if Texts.starts_with(text = from_on(content, after), front = "..") {
-    let second = code_at(content, sat(after + 2)) else { return Line(what = .bad, next = next) }
+  if (text[after] else 0) == '.' and (text[sat(after + 1)] else 0) == '.' {
+    let second = code_at(text, sat(after + 2)) else { return Line(what = .bad, next = next) }
     high = second.value
     after = second.end
   }
-  let tail = Texts.trimmed(from_on(content, after))
-  if (tail[0] else 0) != ';' or high < low.value { return Line(what = .bad, next = next) }
-  return Line(what = .entry, low = low.value, high = high, rest = Texts.trimmed(from_on(tail, 1)), next = next)
+  let semicolon = past_blanks(text, after, last)
+  if semicolon >= last or (text[semicolon] else 0) != ';' or high < low.value { return Line(what = .bad, next = next) }
+  let from = past_blanks(text, sat(semicolon + 1), last)
+  return Line(what = .entry, low = low.value, high = high, rest = text[from..last] else "", next = next)
 }
 
 /// Returns the number of the first line of [text] that is not blank, not a comment and not `code; ...` or
@@ -128,11 +154,11 @@ export fn first_bad_line(text: [u8]) -> u32? {
 }
 
 example {
-  first_bad_line("# a comment\n\n0041..005A ; Lu # letters\n00AA;Lo\n") == none
-  first_bad_line("0041 ; Lu\n00AA Lo\n") == 2
-  first_bad_line("110000 ; Cn\n") == 1
-  first_bad_line("005A..0041 ; Lu\n") == 1
-  first_bad_line("0041.. ; Lu\n") == 1
+  first_bad_line(text = "# a comment\n\n0041..005A ; Lu # letters\n00AA;Lo\n") == none
+  first_bad_line(text = "0041 ; Lu\n00AA Lo\n") == 2
+  first_bad_line(text = "110000 ; Cn\n") == 1
+  first_bad_line(text = "005A..0041 ; Lu\n") == 1
+  first_bad_line(text = "0041.. ; Lu\n") == 1
   let line = line_at("0370..0373    ; Greek # L&   [4]\n", 0)
   line.what == .entry and line.low == 0x370 and line.high == 0x373 and line.rest == "Greek"
 }
@@ -249,17 +275,48 @@ positional fn span_of(low: u32, high: u32, bits: u8) -> u64 {
   return u64(low) | (u64(high) << code_bits) | (u64(bits) << (2 * code_bits))
 }
 
-// Puts the span of each line of [text], a file of general categories, into [to]. Returns how many there are, or `none`
-// if a line cannot be read, names no category or finds no room.
-positional fn gather_categories(to: &[u64], text: [u8]) -> u32? {
-  var at: u64 = 0
+// Each constant that reads a file reads a part of it, so that none takes more steps than one constant may. A part has
+// the lines that begin in its stretch of [part_bytes].
+const part_bytes: u64 = 65536
+
+// How many parts the files take, and how many lines of data one part can give at most.
+const category_parts: u32 = 5
+const property_parts: u32 = 3
+const folding_parts: u32 = 2
+const most_part: u32 = 2048
+
+// Where the first line that begins at the place [from] or behind it begins.
+positional fn line_from(text: [u8], from: u64) -> u64 {
+  if from == 0 { return 0 }
+  if from >= length(text) { return length(text) }
+  return sat(place_in(text, sat(from - 1), length(text), '\n') + 1)
+}
+
+// Whether two views hold the same bytes, asked byte by byte.
+positional fn is_same(a: [u8], b: [u8]) -> bool {
+  if length(a) != length(b) { return false }
+  for i in 0..length(a) { if a[i] != b[i] { return false } }
+  return true
+}
+
+// The number of the category of the short name [name], or `none`.
+positional fn category_called(name: [u8]) -> u32? {
+  for i in 0..categories { if is_same(short_names[i], name) { return i } }
+  return none
+}
+
+// Puts the span of each line of the part [part] of [text], a file of general categories, into [to]. Returns how many
+// there are, or `none` if a line cannot be read, names no category or finds no room.
+positional fn gather_categories(to: &[u64], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
   var count: u32 = 0
-  while at < length(text) bound greatest(u32) {
+  while at < end bound greatest(u32) {
     let line = line_at(text, at)
     at = line.next
     if line.what == .blank { continue }
     if line.what == .bad { return none }
-    let number = first_position(for name in short_names where name == line.rest) else { return none }
+    let number = category_called(line.rest) else { return none }
     to[count] = span_of(line.low, line.high, sat(u8(number))) else { return none }
     count = sat(count + 1)
   }
@@ -268,17 +325,20 @@ positional fn gather_categories(to: &[u64], text: [u8]) -> u32? {
 
 // The bit of the property [name] in an entry, or `none` for a property that the table does not hold.
 positional fn property_bit(name: [u8]) -> u8? {
-  if name == "Other_Alphabetic" or name == "Other_Uppercase" or name == "Other_Lowercase" { return other_alphabetic_bit }
-  if name == "White_Space" { return white_space_bit }
-  if name == "Join_Control" { return join_control_bit }
+  if is_same(name, "Other_Alphabetic") or is_same(name, "Other_Uppercase") or is_same(name, "Other_Lowercase") {
+    return other_alphabetic_bit
+  }
+  if is_same(name, "White_Space") { return white_space_bit }
+  if is_same(name, "Join_Control") { return join_control_bit }
   return none
 }
 
-// Does the same for the file of properties.
-positional fn gather_properties(to: &[u64], text: [u8]) -> u32? {
-  var at: u64 = 0
+// Does the same as [gather_categories] for the file of properties.
+positional fn gather_properties(to: &[u64], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
   var count: u32 = 0
-  while at < length(text) bound greatest(u32) {
+  while at < end bound greatest(u32) {
     let line = line_at(text, at)
     at = line.next
     if line.what == .blank { continue }
@@ -291,15 +351,76 @@ positional fn gather_properties(to: &[u64], text: [u8]) -> u32? {
   return count
 }
 
+// Puts what [from] has in front of its zeros behind the [count] numbers in [to], and returns how many there are then.
+positional fn append(to: &[u64], count: u32, from: [u64]) -> u32 {
+  var made = count
+  for one in from {
+    if one == 0 { break }
+    to[made] = one else { break }
+    made = sat(made + 1)
+  }
+  return made
+}
+
+const category_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 0)
+  made
+}
+const category_part_1: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 1)
+  made
+}
+const category_part_2: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 2)
+  made
+}
+const category_part_3: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 3)
+  made
+}
+const category_part_4: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_categories(made, category_file, 4)
+  made
+}
+
+const property_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_properties(made, property_file, 0)
+  made
+}
+const property_part_1: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_properties(made, property_file, 1)
+  made
+}
+const property_part_2: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_properties(made, property_file, 2)
+  made
+}
+
 const category_spans: [u64; most_category_spans] = {
   let made = stack([u64; most_category_spans])
-  let _ = gather_categories(made, category_file)
+  var count: u32 = 0
+  count = append(made, count, category_part_0)
+  count = append(made, count, category_part_1)
+  count = append(made, count, category_part_2)
+  count = append(made, count, category_part_3)
+  count = append(made, count, category_part_4)
   made
 }
 
 const property_spans: [u64; most_property_spans] = {
   let made = stack([u64; most_property_spans])
-  let _ = gather_properties(made, property_file)
+  var count: u32 = 0
+  count = append(made, count, property_part_0)
+  count = append(made, count, property_part_1)
+  count = append(made, count, property_part_2)
   made
 }
 
@@ -314,6 +435,13 @@ const most_mixed: u32 = 256
 
 /// How many bytes the table has: the first stage and the room of the second.
 export const table_bytes: u32 = block_count + most_distinct * block_size
+
+// The number that the bytes of a block give. Equal blocks give one number.
+positional fn mark_of(block: [u8]) -> u64 {
+  var mark: u64 = 0
+  for byte in block { mark = wrap(mark * 1099511628211 + byte) }
+  return mark
+}
 
 // Makes the table of the spans [first] and [second] in [to]: the first stage, then the blocks that differ. Spans of one
 // code point have bits of their own each, so they are put together by `|`. Returns how many blocks differ, or `none` if
@@ -374,21 +502,31 @@ positional fn build(to: &[u8], first: [u64], second: [u64]) -> u32? {
   }
   // For a byte the block that is all of it, and one more.
   let uniform = stack([u16; 256])
+  // A number that each block that differs gives, so that a block is compared byte by byte only with those of its own.
+  let marks_of_blocks = stack([u64; most_distinct])
   var distinct: u32 = 0
   for b in 0..block_count {
     let had = place[b]
     let own = whole[b]
     var found: u32? = none
+    var mark: u64 = 0
     if had == 0 {
       let known = uniform[own]
       if known != 0 { found = sat(u32(known) - 1) }
     } else {
       let from = (u32(had) - 1) * block_size
-      let part = parts[from..from + block_size] else { return none }
+      mark = mark_of(parts[from..from + block_size] else "")
       for d in 0..distinct {
+        if (marks_of_blocks[d] else 0) != mark { continue }
         let at = block_count + d * block_size
-        let other = to[at..at + block_size] else { return none }
-        if other == part {
+        var is_equal = true
+        for k in 0..block_size {
+          if (to[at + k] else 0) != (parts[from + k] else 0) {
+            is_equal = false
+            break
+          }
+        }
+        if is_equal {
           found = d
           break
         }
@@ -398,10 +536,14 @@ positional fn build(to: &[u8], first: [u64], second: [u64]) -> u32? {
       if distinct >= most_distinct { return none }
       let at = block_count + distinct * block_size
       for c in 0..block_size {
-        let byte = if had == 0 then own else (parts[(u32(had) - 1) * block_size + c] else 0)
+        let byte = if had == 0 then own else parts[(u32(had) - 1) * block_size + c]
         to[at + c] = byte else { return none }
       }
-      if had == 0 { uniform[own] = sat(u16(distinct + 1)) }
+      if had == 0 {
+        uniform[own] = sat(u16(distinct + 1))
+        mark = mark_of(to[at..at + block_size] else "")
+      }
+      marks_of_blocks[distinct] = mark else { return none }
       found = distinct
       distinct = sat(distinct + 1)
     }
@@ -416,18 +558,21 @@ const table: [u8; table_bytes] = {
   made
 }
 
+// The byte of the table at [at], 0 past its end.
+positional fn stage_at(at: u32) -> u8 { return table[at] else 0 }
+
 /// Returns the entry of the code point [c]: its general category in the low five bits and its properties above them.
 /// A number past the last code point reads as `Cn` with none.
 export fn entry_of(c: u32) -> u8 {
   if c >= code_points { return 0 }
   let block: u32 = table[c / block_size]
-  return table[block_count + block * block_size + c % block_size] else 0
+  return stage_at(block_count + block * block_size + c % block_size)
 }
 
 /// Returns the number of the general category of the code point [c], its place in the list `Cn`, `Lu`, `Ll`, `Lt`, `Lm`,
 /// `Lo`, `Mn`, `Me`, `Mc`, `Nd`, `Nl`, `No`, `Zs`, `Zl`, `Zp`, `Cc`, `Cf`, `Co`, `Cs`, `Pd`, `Ps`, `Pe`, `Pc`, `Po`,
 /// `Sm`, `Sc`, `Sk`, `So`, `Pi`, `Pf`.
-export fn category_of(c: u32) -> u32 { return entry_of(c) & category_bits }
+export fn category_of(c: u32) -> u32 { return entry_of(c = c) & category_bits }
 
 // Whether an entry is in the set [mask].
 positional fn is_in(entry: u8, mask: u64) -> bool {
@@ -435,7 +580,7 @@ positional fn is_in(entry: u8, mask: u64) -> bool {
 }
 
 /// Returns whether the code point [c] is in the set [mask], such as [word].
-export positional fn has(c: u32, mask: u64) -> bool { return is_in(entry_of(c), mask) }
+export positional fn has(c: u32, mask: u64) -> bool { return is_in(entry_of(c = c), mask) }
 
 // How the code points of a block stand to a set.
 enum Holds: u8 { none_of = 0 all_of = 1 some_of = 2 }
@@ -464,7 +609,7 @@ export fn add_set(to: &PatternLetters.Draft, mask: u64) {
       }
     } else {
       for c in 0..block_size {
-        if is_in(table[block_count + block * block_size + c] else 0, mask) {
+        if is_in(stage_at(block_count + block * block_size + c), mask) {
           if start == none { start = first + c }
         } else if let low = start {
           PatternLetters.add(to = &to, low = low, high = sat(first + c - 1))
@@ -483,38 +628,86 @@ const most_folds: u32 = 4096
 // The most letters that one folding has, with room to spare: four in Unicode 18.0.0, such as the iota.
 const most_alike: u32 = 8
 
-// Makes the table of the folding file [text] in [to]: for each letter that another one differs from in case alone, one
-// entry of the letter and the next such letter, in the order of the letters. The last one of a kind leads back to the
-// first. Returns how many entries there are, or `none` if a line cannot be read or there is no room.
-positional fn build_folds(to: &[u64], text: [u8]) -> u32? {
-  // What a letter folds to and the letter, so that sorting puts those of one kind together.
-  let pairs = stack([u64; most_folds])
+// Puts into [to] what each line of status C or S in the part [part] of [text], a file of case folding, folds to and the
+// letter that folds, in one number. Returns how many there are, or `none` if a line cannot be read or finds no room.
+positional fn gather_folds(to: &[u64], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
   var count: u32 = 0
-  var at: u64 = 0
-  while at < length(text) bound greatest(u32) {
+  while at < end bound greatest(u32) {
     let line = line_at(text, at)
     at = line.next
     if line.what == .blank { continue }
     if line.what == .bad { return none }
-    let status = line.rest[0] else { return none }
+    // What stands behind the first `;` is the status, another `;` and what the letter folds to.
+    let rest = line.rest
+    let status = rest[0] else { return none }
     if status == 'F' or status == 'T' { continue }
     if status != 'C' and status != 'S' { return none }
-    let tail = Texts.trimmed(from_on(line.rest, 1))
-    if (tail[0] else 0) != ';' { return none }
-    let target = code_at(Texts.trimmed(from_on(tail, 1)), 0) else { return none }
-    pairs[count] = (u64(target.value) << code_bits) | u64(line.low) else { return none }
-    count = sat(count + 1)
-    pairs[count] = (u64(target.value) << code_bits) | u64(target.value) else { return none }
+    let semicolon = place_in(rest, 1, length(rest), ';')
+    let target = code_at(rest, past_blanks(rest, sat(semicolon + 1), length(rest))) else { return none }
+    to[count] = (u64(target.value) << code_bits) | u64(line.low) else { return none }
     count = sat(count + 1)
   }
+  return count
+}
+
+// The gaps of Shell's method that Ciura found to take the fewest comparisons (2001).
+const gaps: [u64] = [1750, 701, 301, 132, 57, 23, 10, 4, 1]
+
+positional fn put_wide(to: &[u64], at: u64, value: u64) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+// Sorts [items] from the least, by Shell's method, which takes no other room.
+positional fn order(items: &[u64]) {
+  for gap in gaps {
+    for i in gap..length(items) {
+      let one = items[i]
+      var at: u64 = i
+      while at >= gap bound greatest(u32) {
+        let before = items[sat(at - gap)] else { break }
+        if before <= one { break }
+        if not put_wide(items, at, before) { break }
+        at = sat(at - gap)
+      }
+      if not put_wide(items, at, one) { break }
+    }
+  }
+}
+
+example {
+  let items = stack([u64; 6])
+  for i in 0..6 { items[i] = 6 - i }
+  order(items)
+  items[0] == 1 and items[5] == 6
+}
+
+// Makes the table of the folds [first] and [second] in [to]: for each letter that another one differs from in case
+// alone, one entry of the letter and the next such letter, in the order of the letters. The last one of a kind leads
+// back to the first. Returns how many entries there are, or `none` if there is no room.
+positional fn build_folds(to: &[u64], first: [u64], second: [u64]) -> u32? {
+  // What a letter folds to and the letter, so that sorting puts those of one kind together.
+  let pairs = stack([u64; most_folds])
+  var count: u32 = 0
+  for list in 0..2 {
+    let folded = if list == 0 then first else second
+    for pair in folded {
+      if pair == 0 { break }
+      let target = pair >> code_bits
+      pairs[count] = pair else { return none }
+      count = sat(count + 1)
+      pairs[count] = (target << code_bits) | target else { return none }
+      count = sat(count + 1)
+    }
+  }
   let items = &pairs[0..count] else { return none }
-  let spare = stack([u64; most_folds])
-  if length(items) > length(spare) { return none }
-  Sorts.sort(items = items, room = spare)
+  order(items)
   var kept: u64 = 0
   for i in 0..length(items) {
     let one = items[i]
-    if kept > 0 and (items[sat(kept - 1)] else 0) == one { continue }
+    if kept > 0 and items[sat(kept - 1)] == one { continue }
     items[kept] = one else { return none }
     sat(kept += 1)
   }
@@ -522,20 +715,30 @@ positional fn build_folds(to: &[u64], text: [u8]) -> u32? {
   for i in 0..kept {
     let one = items[i] else { return none }
     let kind = one >> code_bits
-    if i > 0 and (items[sat(i - 1)] else 0) >> code_bits != kind { begins = i }
+    if i > 0 and items[sat(i - 1)] >> code_bits != kind { begins = i }
     var next = items[sat(i + 1)] else 0
     if sat(i + 1) >= kept or next >> code_bits != kind { next = items[begins] else { return none } }
     to[i] = ((one & code_mask) << code_bits) | (next & code_mask) else { return none }
   }
   let made = &to[0..kept] else { return none }
-  if length(made) > length(spare) { return none }
-  Sorts.sort(items = made, room = spare)
+  order(made)
   return sat(u32(kept))
+}
+
+const fold_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_folds(made, folding_file, 0)
+  made
+}
+const fold_part_1: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_folds(made, folding_file, 1)
+  made
 }
 
 const folds: [u64; most_folds] = {
   let made = stack([u64; most_folds])
-  let _ = build_folds(made, folding_file)
+  let _ = build_folds(made, fold_part_0, fold_part_1)
   made
 }
 
@@ -568,7 +771,7 @@ export fn close_cases(to: &PatternLetters.Draft) {
     var other = u32(entry & code_mask)
     while other != code bound most_alike {
       PatternLetters.add(to = &to, low = other, high = other)
-      other = next_case(other) else code
+      other = next_case(c = other) else code
     }
   }
 }
@@ -711,35 +914,55 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
 //
 // The module `PatternClassesTrials` holds the tables against files that they were not made from.
 
-// Every line of each file can be read, and there is room for all of them.
+// Every line of each file can be read, the parts of a file give all of it, and there is room for all of it.
 example {
-  first_bad_line(category_file) == none and first_bad_line(property_file) == none
-  first_bad_line(folding_file) == none and first_bad_line(script_file) == none and first_bad_line(block_file) == none
-  let spans = stack([u64; most_category_spans])
-  gather_categories(spans, category_file) == 4202
-  gather_properties(spans, property_file) == 482
+  first_bad_line(text = category_file) == none and first_bad_line(text = property_file) == none
+  first_bad_line(text = folding_file) == none
+  first_bad_line(text = script_file) == none and first_bad_line(text = block_file) == none
+  length(category_file) <= u64(category_parts) * part_bytes
+  length(property_file) <= u64(property_parts) * part_bytes
+  length(folding_file) <= u64(folding_parts) * part_bytes
+  let spans = stack([u64; most_part])
+  var categorized: u32 = 0
+  for part in 0..category_parts {
+    let given = gather_categories(spans, category_file, part) else { return false }
+    categorized = sat(categorized + given)
+  }
+  categorized == 4202
+  var told: u32 = 0
+  for part in 0..property_parts {
+    let given = gather_properties(spans, property_file, part) else { return false }
+    told = sat(told + given)
+  }
+  told == 482
+  var folding: u32 = 0
+  for part in 0..folding_parts {
+    let given = gather_folds(spans, folding_file, part) else { return false }
+    folding = sat(folding + given)
+  }
+  folding == 1533
   let made = stack([u8; table_bytes])
   let differ = build(made, category_spans, property_spans) else { return false }
   differ > 100 and differ <= most_distinct
   let entries = stack([u64; most_folds])
-  let folded = build_folds(entries, folding_file) else { return false }
+  let folded = build_folds(entries, fold_part_0, fold_part_1) else { return false }
   folded > 1533 and folded <= 3066
 }
 
 // Characters that are known, each with its line in `UnicodeData.txt`.
 example {
-  category_of(0x0041) == 1     // Line 66: `Lu`.
-  category_of(0x0061) == 2     // Line 98: `Ll`.
-  category_of(0x0030) == 9     // Line 49: `Nd`.
-  category_of(0x0660) == 9     // Line 1600: `Nd`.
-  category_of(0x005F) == 22    // Line 96: `Pc`.
-  category_of(0x212A) == 1     // Line 7675: `Lu`.
-  category_of(0x3000) == 12    // Line 11304: `Zs`.
-  category_of(0x4E00) == 5 and category_of(0x9FFF) == 5   // Lines 12374 and 12375, the two ends of a range of `Lo`.
-  category_of(0xD800) == 18 and category_of(0xE000) == 17 // Lines 15341 and 15347: `Cs` and `Co`.
-  category_of(0x1F600) == 27   // Line 39036: `So`.
-  category_of(0x10FFFD) == 17  // Line 41341: `Co`.
-  category_of(0x10FFFF) == 0 and category_of(0x0378) == 0 and category_of(code_points) == 0
+  category_of(c = 0x0041) == 1     // Line 66: `Lu`.
+  category_of(c = 0x0061) == 2     // Line 98: `Ll`.
+  category_of(c = 0x0030) == 9     // Line 49: `Nd`.
+  category_of(c = 0x0660) == 9     // Line 1600: `Nd`.
+  category_of(c = 0x005F) == 22    // Line 96: `Pc`.
+  category_of(c = 0x212A) == 1     // Line 7675: `Lu`.
+  category_of(c = 0x3000) == 12    // Line 11304: `Zs`.
+  category_of(c = 0x4E00) == 5 and category_of(c = 0x9FFF) == 5   // Lines 12374 and 12375, the two ends of a range of `Lo`.
+  category_of(c = 0xD800) == 18 and category_of(c = 0xE000) == 17 // Lines 15341 and 15347: `Cs` and `Co`.
+  category_of(c = 0x1F600) == 27   // Line 39036: `So`.
+  category_of(c = 0x10FFFD) == 17  // Line 41341: `Co`.
+  category_of(c = 0x10FFFF) == 0 and category_of(c = 0x0378) == 0 and category_of(c = code_points) == 0
   has(0x200D, word) and not has(0x200D, alphabetic) and has(0x0345, alphabetic)
   has(0x0041, word) and has(0x005F, word) and not has(0x0020, word) and has(0x3000, space) and not has(0x200B, space)
 }
@@ -768,12 +991,12 @@ example {
 
 // Letters that differ in case alone, each with its line in `CaseFolding.txt`.
 example {
-  next_case(0x6B) == 0x212A and next_case(0x212A) == 0x4B and next_case(0x4B) == 0x6B   // Line 963.
-  next_case(0x73) == 0x17F and next_case(0x17F) == 0x53                                 // Line 187.
-  next_case(0x3C3) == 0x3A3 and next_case(0x3A3) == 0x3C2 and next_case(0x3C2) == 0x3C3 // Lines 326 and 336.
-  next_case(0xDF) == 0x1E9E and next_case(0x1E9E) == 0xDF                               // Line 735.
-  next_case(0x345) == 0x399 and next_case(0x399) == 0x3B9 and next_case(0x3B9) == 0x1FBE // Lines 296, 317, 919.
-  next_case(0x130) == none and next_case(0x131) == none and next_case(0x31) == none     // Lines 146 and 147.
+  next_case(c = 0x6B) == 0x212A and next_case(c = 0x212A) == 0x4B and next_case(c = 0x4B) == 0x6B   // Line 963.
+  next_case(c = 0x73) == 0x17F and next_case(c = 0x17F) == 0x53                                 // Line 187.
+  next_case(c = 0x3C3) == 0x3A3 and next_case(c = 0x3A3) == 0x3C2 and next_case(c = 0x3C2) == 0x3C3 // Lines 326 and 336.
+  next_case(c = 0xDF) == 0x1E9E and next_case(c = 0x1E9E) == 0xDF                               // Line 735.
+  next_case(c = 0x345) == 0x399 and next_case(c = 0x399) == 0x3B9 and next_case(c = 0x3B9) == 0x1FBE // Lines 296, 317, 919.
+  next_case(c = 0x130) == none and next_case(c = 0x131) == none and next_case(c = 0x31) == none     // Lines 146 and 147.
 }
 
 // The letters that differ in case alone come round, whatever the code point.
@@ -781,7 +1004,7 @@ property(c: u32 in 0..0x20000) {
   var at = c
   var turns: u32 = 0
   while turns < most_alike bound most_alike {
-    at = next_case(at) else c
+    at = next_case(c = at) else c
     turns = sat(turns + 1)
     if at == c { break }
   }
