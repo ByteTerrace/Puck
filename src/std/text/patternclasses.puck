@@ -1020,14 +1020,28 @@ example {
   not add_named(to = &draft, name = "gc=Greek")
 }
 
-// Letters that differ in case alone, each with its line in `CaseFolding.txt`.
+// Letters that differ in case alone, each with its lines in `CaseFolding.txt`. `next_case` goes round a group by the
+// numbers of its letters, the one that the others fold to among them, whether it has a line of its own or not.
 example {
-  next_case(c = 0x6B) == 0x212A and next_case(c = 0x212A) == 0x4B and next_case(c = 0x4B) == 0x6B   // Line 963.
-  next_case(c = 0x73) == 0x17F and next_case(c = 0x17F) == 0x53                                 // Line 187.
-  next_case(c = 0x3C3) == 0x3A3 and next_case(c = 0x3A3) == 0x3C2 and next_case(c = 0x3C2) == 0x3C3 // Lines 326 and 336.
-  next_case(c = 0xDF) == 0x1E9E and next_case(c = 0x1E9E) == 0xDF                               // Line 735.
-  next_case(c = 0x345) == 0x399 and next_case(c = 0x399) == 0x3B9 and next_case(c = 0x3B9) == 0x1FBE // Lines 296, 317, 919.
-  next_case(c = 0x130) == none and next_case(c = 0x131) == none and next_case(c = 0x31) == none     // Lines 146 and 147.
+  // Lines 74 and 963: `K` and the Kelvin sign fold to `k`.
+  next_case(c = 0x4B) == 0x6B and next_case(c = 0x6B) == 0x212A and next_case(c = 0x212A) == 0x4B
+  // Lines 82 and 187: `S` and the long s fold to `s`.
+  next_case(c = 0x53) == 0x73 and next_case(c = 0x73) == 0x17F and next_case(c = 0x17F) == 0x53
+  // Lines 735 and 1668: the capital sharp s and a ligature of Unicode 18.0.0 fold to the sharp s.
+  next_case(c = 0xDF) == 0x1E9E and next_case(c = 0x1E9E) == 0x1DF95 and next_case(c = 0x1DF95) == 0xDF
+  // Lines 326 and 336: the capital and the final sigma fold to the small one.
+  next_case(c = 0x3A3) == 0x3C2 and next_case(c = 0x3C2) == 0x3C3 and next_case(c = 0x3C3) == 0x3A3
+  // Lines 701 and 733: the long s with a dot above, U+1E9B, is one with the s with a dot above.
+  next_case(c = 0x1E60) == 0x1E61 and next_case(c = 0x1E61) == 0x1E9B and next_case(c = 0x1E9B) == 0x1E60
+  // Lines 296, 317 and 919: four of the iota.
+  next_case(c = 0x345) == 0x399 and next_case(c = 0x399) == 0x3B9 and next_case(c = 0x3B9) == 0x1FBE
+  next_case(c = 0x1FBE) == 0x345
+  // Line 71: `I` folds to `i`. Lines 72, 146 and 147 have status T or F, which are not taken, so the dotted capital I
+  // and the dotless small i are alone.
+  next_case(c = 0x49) == 0x69 and next_case(c = 0x69) == 0x49
+  next_case(c = 0x130) == none and next_case(c = 0x131) == none
+  // A digit, a Hebrew letter and an ideograph have no case.
+  next_case(c = 0x31) == none and next_case(c = 0x5D0) == none and next_case(c = 0x4E00) == none
 }
 
 // The letters that differ in case alone come round, whatever the code point.

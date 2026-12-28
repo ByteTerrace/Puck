@@ -27,9 +27,9 @@ export const mask_words: u32 = most_letters / bits(u64)
 export const most_sets: u32 = 256
 
 /// How many ranges the sets of one pattern have together at most. `\w` has 817 ranges in Unicode 18.0.0, `\W` 818 and
-/// `\p{L}` 694, so this holds some twenty classes of that size. Each takes eight bytes of the source, whether it is used
+/// `\p{L}` 694, so this holds ten classes of that size. Each takes eight bytes of the source, whether it is used
 /// or not.
-export const most_ranges: u32 = 16384
+export const most_ranges: u32 = 8192
 
 /// The characters from [low] to [high], both among them.
 export positional struct Range { low: u32 high: u32 }

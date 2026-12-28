@@ -1878,7 +1878,7 @@ property(first_ops: [u8; 6], second_ops: [u8; 6], front: u32 in 0..7, middle: u3
     }
   }
   arena.reset(0)
-  let p = stack(Pattern(allows = .none, state_limit = 512))
+  let p = stack(Pattern(allows = .ascii, state_limit = 512))
   p.read(spelling = spelling, from = &arena.source)
   let is_whole_match = (wanted[0] >> n) & 1 != 0
   p.accepts(read) == is_whole_match
@@ -1942,7 +1942,7 @@ positional fn is_made_whole(seed: u64) -> bool {
   let spelling = whole.written() else { return false }
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; trial_room]))
-  let p = stack(Pattern(allows = .none, state_limit = 512))
+  let p = stack(Pattern(allows = .ascii, state_limit = 512))
   if not p.read(spelling = spelling, from = &arena.source) { return false }
   return p.make_whole()
 }
