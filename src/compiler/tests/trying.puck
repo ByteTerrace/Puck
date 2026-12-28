@@ -350,7 +350,7 @@ positional fn listed(
 struct Drawing { count: u64 = 0 is_all: bool = false }
 
 // How many inputs are drawn behind those of [Corners.draws], where a command asks for [draws] at first
-// ([Effort.Effort.draws]): those beyond the usual ones, and for an `identity` with its conditions, which few inputs may
+// (`Effort.draws`): those beyond the usual ones, and for an `identity` with its conditions, which few inputs may
 // meet, four times as many as at first.
 positional fn drawn_beside(is_identity: bool, draws: u32 in Domains.cases..) -> u64 {
   return u64(draws - Domains.cases) + (if is_identity then 4 * u64(draws) else 0)

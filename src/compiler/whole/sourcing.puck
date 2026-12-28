@@ -472,9 +472,9 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     p.faulty.truncate(faulty)
   }
   if p.again {
-    let after = p.room.decimal(most_again)
+    let so_often = p.room.decimal(most_again)
     complain(&p, "puckc", p.room.joined([
-      "puckc bug reading tests: they still ask for code to be written after ", after,
+      "puckc bug reading tests: they still ask for code to be written after ", so_often,
       " readings. Report with the smallest failing program"
     ]))
     return false

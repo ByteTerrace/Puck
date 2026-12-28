@@ -1078,9 +1078,7 @@ positional fn bare(name: [u8]) -> [u8] {
 example { bare("Ways.over'f2") == "over" and bare("steps") == "steps" }
 
 // Why nobody knows whether [c] holds.
-positional fn why(room: &Supplies.Supply, c: &Claim) -> [u8] {
-  return why_open(&room, c.why.why, c.why.op, c.is_slow)
-}
+positional fn why(room: &Supplies.Supply, c: &Claim) -> [u8] { return why_open(&room, c.why.why, c.why.op, c.is_slow) }
 
 // What the proof came to, with the limit that it reached by its number, and why trying every input said nothing, where
 // [is_slow] has that those were few enough and took too long.
