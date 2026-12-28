@@ -11,6 +11,7 @@ import Designating
 import Rooms
 import Settling
 import Shading
+import Stirring
 import Types
 import Typing
 import Writing
@@ -249,7 +250,8 @@ export positional fn splits(
   let count = c.s.count(bindings)
   let lanes = Operators.lanes_of(&c, own.type)
   let parts = c.s.parts(own.type)
-  let has = if is.form == .record then u32(min(length(parts), 1 << 20)) else lanes
+  let has = if is.form == .record then u32(min(count(for one in parts where not Stirring.is_added(&c, one)), 1 << 20))
+      else lanes
   var is_right = own.is == .value and has > 1 and has == count
   if own.is != .broken and not is_right {
     c.s.tell(
