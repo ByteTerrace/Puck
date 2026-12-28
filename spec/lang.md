@@ -1866,7 +1866,11 @@ left one by more than a quarter in one of three things: the usual time, the long
 or the bytes of its code with that of what it still calls. A quarter is how far a price may
 be from what a Steam Deck measures. Less than a cycle (0.29 ns) or 16 bytes never counts,
 since the model cannot tell such code apart. A time for which no limit is known is more than
-any other. The message has both prices. With `==` the
+any other: that of a loop whose turns no case counted and whose limit is a million or more.
+The cases count how often each branch goes which way and each loop turns, if 32 of them meet
+the condition. With fewer, both ways count alike and a loop as long as its limit allows. The
+message has both prices. A line that cannot be weighed, as where the model has no price for an
+instruction of a side, is refused too (`X011`) and the message says why. With `==` the
 line stays true and tried, and changes no code:
 
 ```puck
