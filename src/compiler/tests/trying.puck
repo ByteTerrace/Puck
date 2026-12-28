@@ -28,6 +28,7 @@ import Sourcing
 import Spans
 import Spelling
 import Supplies
+import Testing
 import Types
 import Versions
 import Views
@@ -40,17 +41,18 @@ const most_words: u32 = 1 << 19
 const enough: u32 = 32
 // Up to so many inputs are all tried for an `identity` with a condition, which drawn ones may never meet.
 const few_for_conditions: u64 = 1 << 16
-// For a condition of an `identity`, which few inputs may meet, so many more are drawn.
-const more: u64 = 4 * u64(Domains.cases)
-// The conditions of an `identity` lie in the report, a byte each.
-const conditions_at: u32 = 8
-const most_conditions: u32 = 16
-// Where the cell has the turn that a `property` or an `identity` is in, and behind it how many there are, both behind the
-// numbers of [Kept].
+// The conditions of an `identity` lie in the report, a byte each, where the reader has them written. It refuses a block
+// with more of them.
+const conditions_at: u32 = Testing.conditions_at
+const most_conditions: u32 = Testing.most_conditions
+// Where the cell has the turn that a `property` or an `identity` is in, and behind it how many there are, both behind
+// the numbers of [Kept].
 const turn_at: u32 = 24
 // A cell has so many bytes.
 const cell_bytes: u32 = 64
-// How many smaller inputs are tried at most.
+// How many smaller inputs are tried at most. Each is a run of the block in the interpreter, and halving finds the
+// smallest of an input far inside this; a failing input of long views can take more. Who comes to it is told that the
+// input may not be the smallest.
 const most_smaller: u32 = 2000
 
 /// Which input of a [Kept] that is none: the block has no inputs, or it did not fail for one of them.
@@ -227,6 +229,26 @@ export positional fn told_narrowed(
   to: &Lists.List(u8),
 ) {
   spell(&room, &p, one, &n.now, &to)
+  room.push_all(&to, unfinished_shrinking(&room, n.tries))
+}
+
+// What stands behind an input that was made smaller by [tries] trials, where these were all that are tried.
+positional fn unfinished_shrinking(room: &Supplies.Supply, tries: u32) -> [u8] {
+  if tries < most_smaller { return "" }
+  return room.joined([
+    " (the input may not be the smallest: no more than ",
+    room.decimal(most_smaller),
+    " smaller ones are tried)"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  unfinished_shrinking(&room, 1999) == ""
+  unfinished_shrinking(&room, 2000) == " (the input may not be the smallest: no more than 2000 smaller ones are tried)"
 }
 
 /// How many bytes the frame of an input of the block [one] has, or 0 where it has no inputs.
@@ -347,11 +369,30 @@ positional fn listed(
 // Which inputs a block has: all that there are, or [count] that are drawn.
 struct Drawing { count: u64 = 0 is_all: bool = false }
 
-positional fn drawing_of(i: &Domains.Inputs, sort: Modules.Trial, has_condition: bool) -> Drawing {
-  let most: u64 = if has_condition then few_for_conditions else u64(Domains.cases)
+// How many inputs are drawn behind those of [Corners.draws], where a command asks for [draws] at first
+// (`Effort.draws`): those beyond the usual ones, and for an `identity` with its conditions, which few inputs may
+// meet, four times as many as at first.
+positional fn drawn_beside(is_identity: bool, draws: u32 in Domains.cases..) -> u64 {
+  return u64(draws - Domains.cases) + (if is_identity then 4 * u64(draws) else 0)
+}
+
+example {
+  drawn_beside(false, Domains.cases) == 0
+  drawn_beside(true, Domains.cases) == 1600
+  drawn_beside(false, 1000) == 600
+  drawn_beside(true, 1000) == 4600
+}
+
+positional fn drawing_of(
+  i: &Domains.Inputs,
+  sort: Modules.Trial,
+  has_condition: bool,
+  draws: u32 in Domains.cases..,
+) -> Drawing {
+  let most: u64 = if has_condition then few_for_conditions else u64(draws)
   let few = Exhausting.whole(&i, most)
   if few != 0 { return Drawing(count = few, is_all = true) }
-  return Drawing(count = sat(Corners.draws(&i) + (if sort == .identity then more else 0)))
+  return Drawing(count = sat(Corners.draws(&i) + drawn_beside(sort == .identity, draws)))
 }
 
 positional fn make_at(
@@ -376,7 +417,7 @@ positional fn draw_again(
 ) -> bool {
   if one.test.sort == .example or input == no_input { return false }
   if listed(&room, &p, &v, one, &i) != "" { return false }
-  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one))
+  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one), p.effort.draws)
   var made: u32 = 0
   let turns: u32 = u32(min(drawing.count, u64(greatest(u32))))
   for place in 0..turns {
@@ -465,7 +506,7 @@ positional fn put_property(
   if is_identity and never_anywhere(&m, one.test) != 0 {
     return refuse(&p, &room, ["no input satisfies the `identity` for `", about, "` in any version"])
   }
-  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one))
+  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one), p.effort.draws)
   let words: u32 = (max(i.bytes, Domains.data_at) - Domains.data_at) / 8
   // The frames, one behind the other: how many words of each are not zero, and then where each of these lies and what
   // it is. A frame has one such word at least.

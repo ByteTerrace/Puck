@@ -116,9 +116,10 @@ export struct Making {
   /// is told.
   unproved: Lists.List([u8])
   recalled: [u8] = ""              // [reveals] of a program that the cache gave back.
-  /// What [make] has to say of functions that the memory check did not follow to their end
-  /// ([Sourcing.unjudged_line]), also where the cache gave the program back. Whoever makes a program for somebody says it.
-  unjudged: [u8] = ""
+  /// What [make] has to say beside what is wrong, also where the cache gave the program back: the functions that the
+  /// memory check did not follow to their end ([Sourcing.unjudged_line]), and the calls that stay at a limit
+  /// ([Swaps.kept_line]). Whoever makes a program for somebody says it.
+  warned: [u8] = ""
   linked: Pir.Module               /// The steps of the program of [program], with what the linker needs beside.
   begun: bool
   is_polished: bool                // Whether [steps] went through the passes.
@@ -316,7 +317,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
   h.noted.close()
   if length(key) != 0 and recalls(&h, key) { return true }
   if not made(&h, order) { return false }
-  h.unjudged = Sourcing.unjudged_line(&h.program, &h.room)
+  let unjudged = Sourcing.unjudged_line(&h.program, &h.room)
+  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls)])
   if length(key) != 0 { keeps(&h, key) }
   return true
 }
@@ -362,11 +364,11 @@ positional fn recalls(h: &Making, key: [u8]) -> bool {
   let messages = p.long_text("")
   let reveals = p.long_text("")
   let image = p.long_text("")
-  let unjudged = p.long_text("")
+  let warned = p.long_text("")
   if not p.is_whole() { return false }
   h.program.room.push_all(&h.program.messages, messages)
   h.recalled = reveals
-  h.unjudged = unjudged
+  h.warned = warned
   h.image = image
   return true
 }
@@ -377,7 +379,7 @@ positional fn keeps(h: &Making, key: [u8]) {
   let _ = p.long_text(h.program.messages.used())
   let _ = p.long_text(reveals(&h))
   let _ = p.long_text(h.image)
-  let _ = p.long_text(h.unjudged)
+  let _ = p.long_text(h.warned)
   if p.is_whole() and not h.room.short { h.cache.put(key, p.text.used()) }
 }
 
@@ -413,6 +415,7 @@ positional fn made(h: &Making, order: Order) -> bool {
     if not lines_hold(&h, order.crew) { return false }
     let before = census(&h.steps)
     let came = Swaps.polish(&h.steps, &h.versions.o.room, &by, h.aside, how, &did)
+    h.kept_calls = sat(h.kept_calls + did.kept)
     if came != .done { return refuse(&h, Swaps.said(came)) }
     if h.counts_rows { count_rows(&h, before) }
     h.is_polished = true

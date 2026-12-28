@@ -1,6 +1,7 @@
 /// `puckc why`: how a field of a world got its value, and why a world stopped. The ticks are played again in the
 /// interpreter, by the steps that the compiler makes of the sources ([Retracing]).
 raw module Why
+import CommandLines
 import Assembling
 import Blueprints
 import Checkouts
@@ -410,8 +411,6 @@ positional fn place_of(m: &Shell.Shell, one: Retracing.Site) -> [u8] {
   return m.room.joined([Paths.name_of(one.path), ":", m.room.decimal(one.line)])
 }
 
-positional fn is_seed(text: [u8]) -> bool { return CommandLine.is_seed(text) }
-
 positional fn find(m: &Shell.Shell, h: &Retracing.History, field: [u8], to: &Located.Found) -> bool {
   return Located.find(&m.room, &h.map, field, &to) or refuse(&m, [to.wrong])
 }
@@ -609,10 +608,10 @@ positional fn compare(
   identity: &Identities.Identity,
   tape: [u8],
 ) -> bool {
-  if o.comparison == CommandLine.opt_compare_run.word {
+  if o.comparison == CommandLine.opt_compare_run.name {
     return compare_save(&m, &o, &p, &h)
   }
-  let by_seed = o.comparison == CommandLine.opt_compare_seed.word
+  let by_seed = o.comparison == CommandLine.opt_compare_seed.name
   if by_seed and tape != "" { return refuse(&m, ["A replay fixes the seed. Give edited sources to --compare-path."]) }
   let other = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
   let own = &Identities.Identity(large(&m, size(Identities.Identity)))
@@ -1123,54 +1122,30 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
 const example_text: [u8] = "give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --seed 1234`. To ask why a world stopped, give only its path."
 
 /// `puckc why`.
-export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn why(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let o = stack(Options)
   o.out = "out"
   let paths = stack(Lists.List(Shell.Path))
-  var at: u64 = 0
-  while at < length(words) bound 4096 {
-    let word = words[at].text
-    let next = (words[at + 1] else Shell.Path()).text
-    at += 1
-    if word == CommandLine.opt_deeper.word {
-      o.deeper = true
-      continue
+  Checkouts.put_operands(&m, &typed, 0, &paths)
+  o.deeper = CommandLines.given(&typed, CommandLine.opt_deeper)
+  o.tick = CommandLines.number(&typed, CommandLine.opt_tick) else 0
+  if let seed = CommandLines.value(&typed, CommandLine.opt_seed) { o.seed = seed }
+  if let tape = CommandLines.value(&typed, CommandLine.opt_replay) { o.tape = tape }
+  if let world = CommandLines.value(&typed, CommandLine.opt_world) { o.world = world }
+  if let out = CommandLines.value(&typed, CommandLine.opt_out) { o.out = out }
+  for one in stack([CommandLine.opt_compare_seed, CommandLine.opt_compare_path, CommandLine.opt_compare_run]) {
+    if let against = CommandLines.value(&typed, one) {
+      o.comparison = one.name
+      o.against = against
     }
-    if (word[0..2] else "") != "--" {
-      m.room.push(&paths, Shell.Path(text = word))
-      continue
-    }
-    at = (at + 1)
-    if word == CommandLine.opt_tick.word {
-      o.tick = Texts.parse_u64(text = next) else 0
-      if o.tick == 0 {
-        let _ = refuse(&m, ["--tick requires a positive integer"])
-        return CommandLine.invalid
-      }
-    } else if word == CommandLine.opt_seed.word {
-      if not is_seed(next) {
-        let _ = refuse(&m, ["--seed requires 1 to 32 hexadecimal digits (0-9, a-f)"])
-        return CommandLine.invalid
-      }
-      o.seed = next
-    } else if word == CommandLine.opt_compare_seed.word
-        or word == CommandLine.opt_compare_path.word
-        or word == CommandLine.opt_compare_run.word {
-      o.comparison = word
-      o.against = next
-    } else if word == CommandLine.opt_replay.word and next != "" {
-      o.tape = next
-    } else if word == CommandLine.opt_world.word and next != "" {
-      o.world = next
-    } else if word == CommandLine.opt_out.word and next != "" {
-      o.out = next
-    } else if (word == CommandLine.opt_data.word or word == CommandLine.opt_text.word) and next != "" {
-      m.room.push(&o.given, Shell.Path(text = word))
-      m.room.push(&o.given, Shell.Path(text = next))
-    } else {
-      let _ = refuse(&m, ["unknown or incomplete option `", word, "` for `why`"])
-      return CommandLine.invalid
-    }
+  }
+  // The inputs of a replay for people, in the order of the words.
+  let at = stack([0u64])
+  let input = stack(CommandLines.Item)
+  while CommandLines.item(&typed, &at, &input) bound greatest(u32) {
+    if input.name != CommandLine.opt_data.name and input.name != CommandLine.opt_text.name { continue }
+    m.room.push(&o.given, Shell.Path(text = m.room.copy(input.name)))
+    m.room.push(&o.given, Shell.Path(text = m.room.copy(input.value)))
   }
   let is_stop = paths.count == 1 and o.tick == 0 and o.seed == "" and o.against == "" and not o.deeper
   // Two saves need no tick, and two histories no field.
@@ -1178,10 +1153,6 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let is_all = paths.count == 1 and o.against != "" and (o.tick != 0 or o.tape != "")
   if not is_stop and not is_saves and not is_all and (paths.count != 2 or o.tick == 0) {
     let _ = refuse(&m, [example_text])
-    return CommandLine.invalid
-  }
-  if o.given.count != 0 and o.tape == "" {
-    let _ = refuse(&m, ["--data and --text go with a --replay for people, which is played with them"])
     return CommandLine.invalid
   }
   let path = (paths.get(0) else Shell.Path()).text

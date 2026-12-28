@@ -8,6 +8,7 @@
 /// programs take addresses.
 raw module McpServing
 import CommandLine
+import CommandLines
 import Base64
 import Checkouts
 import Consoles
@@ -96,25 +97,12 @@ struct Work {
 }
 
 /// `puckc mcp`.
-export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let at = Os.reserve(bytes = size(Work))
   if at == null { return 1 }
   let w = &view_from_pointer(&[Work], at, 1)[0]
-  for k in 0..length(words) {
-    if words[k].text != CommandLine.opt_tool_timeout.word { continue }
-    w.seconds = u32(min(
-      Texts.parse_u64(text = (words[k + 1] else Shell.Path()).text) else 0,
-      CommandLine.opt_tool_timeout.high,
-    ))
-  }
-  if length(words) != (if w.seconds == 0 then 0 else 2) {
-    let _ = Checkouts.refuse(
-      first = "mcp takes `--tool-timeout` with the seconds that its client waits for a tool, and nothing else",
-      second = "",
-      third = "",
-    )
-    return CommandLine.invalid
-  }
+  let seconds = CommandLines.number(&typed, CommandLine.opt_tool_timeout) else 0
+  w.seconds = u32(min(seconds, CommandLine.opt_tool_timeout.high))
   // Nothing but messages may go to standard output.
   Shell.turn_aside()
   let home = Checkouts.home(&m)
@@ -655,15 +643,15 @@ positional fn words_for(m: &Shell.Shell, of: Mcp.Message, paths: [Shell.Path], o
   m.room.push_all(
     &words,
     m.room.joined([
-      CommandLine.opt_console.word,
+      CommandLine.opt_console.name,
       "\0",
-      CommandLine.opt_fresh.word,
+      CommandLine.opt_fresh.name,
       "\0",
-      CommandLine.opt_out.word,
+      CommandLine.opt_out.name,
       "\0",
       out,
       "\0",
-      CommandLine.opt_owner.word,
+      CommandLine.opt_owner.name,
       "\0",
       m.room.decimal(bond),
       "\0"
@@ -672,17 +660,17 @@ positional fn words_for(m: &Shell.Shell, of: Mcp.Message, paths: [Shell.Path], o
   m.room.push_all(
     &words,
     m.room.joined([
-      if Mcp.truth_given(of, "window") then CommandLine.opt_no_gamepads.word else CommandLine.opt_headless.word, "\0"
+      if Mcp.truth_given(of, "window") then CommandLine.opt_no_gamepads.name else CommandLine.opt_headless.name, "\0"
     ]),
   )
-  if Mcp.truth_given(of, "paused") { m.room.push_all(&words, m.room.joined([CommandLine.opt_paused.word, "\0"])) }
+  if Mcp.truth_given(of, "paused") { m.room.push_all(&words, m.room.joined([CommandLine.opt_paused.name, "\0"])) }
   let seed = Mcp.text_given(&m.room, of, "seed")
-  if seed != "" { m.room.push_all(&words, m.room.joined([CommandLine.opt_seed.word, "\0", seed, "\0"])) }
+  if seed != "" { m.room.push_all(&words, m.room.joined([CommandLine.opt_seed.name, "\0", seed, "\0"])) }
   // Each run has a store of its own, but the compiler takes what any of them made.
   if m.shared == "" {
     m.room.push_all(
       &words,
-      m.room.joined([CommandLine.opt_cache_at.word, "\0", Checkouts.home(&m), "/out/mcp/cache\0"]),
+      m.room.joined([CommandLine.opt_cache_at.name, "\0", Checkouts.home(&m), "/out/mcp/cache\0"]),
     )
   }
   m.room.push_all(&words, m.held())

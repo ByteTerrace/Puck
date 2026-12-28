@@ -9,6 +9,7 @@
 /// Costs what [Polishing] takes for the module, and for the loops that are tried with what these call.
 module Grains
 import Arenas
+import Cores
 import Crews
 import Edited
 import Lanewise
@@ -29,7 +30,8 @@ const most_said: i64 = 1 << 20
 // Times are in hundredths of a cycle, of which the fast clock of a Steam Deck takes so many picoseconds. A step counts
 // with its share of the units that can do it, since most of what a turn does waits for nothing else.
 const cycle: u64 = 100
-const picoseconds: u64 = 286
+// That is [Cores.low], to the nearest picosecond.
+const picoseconds: u64 = (u64(Cores.low.picoseconds) + u64(Cores.low.cycles) / 2) / Cores.low.cycles
 const plain: u64 = 25
 const each_load: u64 = 40
 const each_store: u64 = 70

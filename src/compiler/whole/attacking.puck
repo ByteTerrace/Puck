@@ -5,6 +5,7 @@
 /// The worlds play as `run` plays them, so each hand goes the whole way of a real one, from the reports of a gamepad to
 /// the seat. A check cannot do that beside the world: the stream of the devices is raw, which no world may use.
 raw module Attacking
+import CommandLines
 import Checkouts
 import CommandLine
 import FieldTimes
@@ -23,7 +24,7 @@ struct Asked {
   world: [u8] = ""
   watch: [u8] = ""
   out: [u8] = ""
-  seeds: u32 = CommandLine.opt_seeds.usual
+  seeds: u32 = CommandLine.usual_seeds
   plan: Hands.Plan
 }
 
@@ -32,63 +33,33 @@ positional fn refuse(why: [u8], word: [u8]) -> bool {
   return false
 }
 
-positional fn read(given: [Shell.Path], o: &Asked) -> bool {
-  o.plan.seed = CommandLine.opt_random_seed.usual
-  var at: u64 = 0
-  while at < length(given) bound 4096 {
-    let word = given[at].text
-    at += 1
-    if (word[0..2] else "") != "--" {
-      if o.path != "" { return refuse("`hand` takes one world, and not also", word) }
-      o.path = word
-      continue
-    }
-    let value = (given[at] else Shell.Path()).text
-    at += 1
-    if value == "" { return refuse("something has to stand behind", word) }
-    let number = Texts.parse_u64(text = value) else 0
-    if word == CommandLine.opt_mood.word {
-      o.plan.mood = Hands.mood_of(name = value) else {
-        return refuse("a hand is `calm`, `eager` or `frantic`, and not", value)
-      }
-    } else if word == CommandLine.opt_world.word {
-      o.world = value
-    } else if word == CommandLine.opt_watch.word {
-      o.watch = value
-    } else if word == CommandLine.opt_out.word or word == CommandLine.opt_out_file.word {
-      o.out = value
-    } else if word == CommandLine.opt_random_seed.word {
-      o.plan.seed = Texts.parse_u64(text = value) else { return refuse("a seed is a whole number, and not", value) }
-    } else if word == CommandLine.opt_seeds.word
-        and number >= CommandLine.opt_seeds.low
-        and number <= CommandLine.opt_seeds.high {
-      o.seeds = u32(number)
-    } else if word == CommandLine.opt_ticks.word
-        and number >= CommandLine.hand_ticks.low
-        and number <= CommandLine.hand_ticks.high {
-      o.plan.ticks = u32(number)
-    } else if word == CommandLine.opt_pads.word
-        and number >= CommandLine.opt_pads.low
-        and number <= CommandLine.opt_pads.high {
-      o.plan.pads = u32(number)
-    } else {
-      return refuse("`puckc help hand` says what there is, and that has no such", if number == 0 then word else value)
-    }
+positional fn read(typed: &CommandLines.Parsed, o: &Asked) {
+  o.path = CommandLines.operand(&typed, 0) else ""
+  o.world = CommandLines.value(&typed, CommandLine.opt_world) else ""
+  o.watch = CommandLines.value(&typed, CommandLine.opt_watch) else ""
+  o.out = CommandLines.value(&typed, CommandLine.opt_out) else ""
+  if let file = CommandLines.value(&typed, CommandLine.opt_out_file) { o.out = file }
+  let seeds = CommandLines.number(&typed, CommandLine.opt_seeds) else 0
+  o.seeds = u32(clamp(seeds, CommandLine.opt_seeds.low, CommandLine.opt_seeds.high))
+  let ticks = CommandLines.number(&typed, CommandLine.hand_ticks) else 0
+  o.plan.ticks = u32(clamp(ticks, CommandLine.hand_ticks.low, CommandLine.hand_ticks.high))
+  let pads = CommandLines.number(&typed, CommandLine.opt_pads) else 0
+  o.plan.pads = u32(clamp(pads, CommandLine.opt_pads.low, CommandLine.opt_pads.high))
+  o.plan.seed = CommandLines.number(&typed, CommandLine.opt_random_seed) else 0
+  if let name = CommandLines.value(&typed, CommandLine.opt_mood) {
+    if let mood = Hands.mood_of(name = name) { o.plan.mood = mood }
   }
-  if o.path == "" { return refuse("name the world, as in", "puckc hand worlds/stroll") }
-  if o.seeds != 1 and o.watch == "" { return refuse("`--seeds` plays them, and needs what to look at:", "--watch") }
   o.plan.world = o.world
   if o.world == "" {
     let parts = stack(Texts.Cursor(rest = o.path))
     while length(parts.rest) > 0 bound 4096 { o.plan.world = parts.read_part('/') }
   }
-  return true
 }
 
 /// Writes one, or plays all that were asked for. Returns the exit code, which is 1 if one of them found something.
-export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
+export positional fn hand(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let o = stack(Asked)
-  if not read(given, &o) { return CommandLine.invalid }
+  read(&typed, &o)
   let room = stack([u8; Hands.room])
   if o.watch == "" {
     let text = written(&m, &room, o.plan) else { return too_long() }
@@ -113,7 +84,7 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   if o.world == "" {
     let all = stack(Lists.List(u8))
     let lines = stack(Texts.Cursor(rest = names.used()))
-    while length(lines.rest) > 0 bound 4096 {
+    while length(lines.rest) > 0 bound greatest(u32) {
       let line = lines.read_part('\n')
       let is_kept = Texts.nth_part(line, ' ', 1) == "tick" and Texts.nth_part(line, ' ', 3) == "state"
       if not is_kept and Texts.nth_part(line, ' ', 1) != "waits" { continue }
@@ -228,7 +199,7 @@ struct Heard { world: [u8] ticks: u64 }
 positional fn count_heard(m: &Shell.Shell, told: [u8], to: &Lists.List(Heard)) -> bool {
   var is_named = false
   let lines = stack(Texts.Cursor(rest = told))
-  while length(lines.rest) > 0 bound 4096 {
+  while length(lines.rest) > 0 bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
     if line.read_part(' ') != "recorded" { continue }
     is_named = true
@@ -263,7 +234,7 @@ positional fn unread_in(m: &Shell.Shell, t: &FieldTimes.Times, told: [u8]) -> [u
 // The last tick of [world] in the run that said [told], as `west tick 900, state ...`.
 positional fn ended_at(told: [u8], world: [u8]) -> u64? {
   let lines = stack(Texts.Cursor(rest = told))
-  while length(lines.rest) > 0 bound 4096 {
+  while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
     if Texts.nth_part(line, ' ', 0) != world or Texts.nth_part(line, ' ', 1) != "tick" { continue }
     return Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(line, ' ', 2), ',', 0))

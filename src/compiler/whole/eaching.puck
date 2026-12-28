@@ -6,6 +6,7 @@
 raw module Eaching
 import Checkouts
 import Commands
+import Crews
 import Examining
 import Lists
 import Os
@@ -21,7 +22,7 @@ const root: [u8] = "out/each"
 const most_files: u32 = 1 << 20
 
 // The most threads that wait for a process.
-const most_workers: u32 = 64
+const most_workers: u32 = Crews.most_asked
 
 // Whether [said], which is what the check of one program says, has [what] in it.
 positional fn says(said: [u8], what: [u8]) -> bool {
@@ -115,6 +116,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     let within: [u8] = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
     let held = m.room.joined([
       within,
+      m.held_settings(),
       m.held_cache(),
       if tries.passes then "--passes\0" else "",
       if tries.upper then "--isa\0upper\0" else "",

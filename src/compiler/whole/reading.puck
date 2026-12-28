@@ -180,9 +180,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
     let t = &given.types[0] else { return false }
     let tree = &c.s.tree
-    if not Auditing.summaries(
-      &t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work, given.effort
-    ) {
+    if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work, given.effort) {
       return false
     }
   }

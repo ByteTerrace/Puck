@@ -12,6 +12,7 @@
 raw module Hosting
 import Binaries
 import Bytes
+import Effort
 import Memory
 import Supplies
 import Texts
@@ -44,8 +45,10 @@ export struct Ended {
   is_cut: bool
   records: ptr
   recorded: u64
+  /// How long the call may take, or one turn of it where it counts them ([Effort.Effort.test_seconds]).
+  seconds: u32 = Effort.usual_test_seconds
   /// Where the code counts its turns, 8 bytes that lie as long as the [Spot] does, or null. A call that goes on
-  /// counting goes on: the time that a call may take is then that of a turn.
+  /// counting goes on: [seconds] are then the time of a turn.
   turn: ptr
   /// The number of the block of a program that the call belongs to, from 1, whose calls have a time together. 0 is a
   /// call by itself, which has none beside its own. A seat that is entered again begins anew.

@@ -230,7 +230,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
     give(&m, own.root, &now_given)
     m.room.push_all(&given, now_given.used())
     let plans = stack(Texts.Cursor(rest = now_given.used()))
-    while plans.rest != "" bound 4096 {
+    while plans.rest != "" bound greatest(u32) {
       let part = m.room.joined([": plan ", plans.read_part(' '), " accepted "])
       if not logged(&m, &c, log, part, 1) { return stopped(&m, &c, own.root, nth) }
     }
@@ -255,7 +255,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
 // Puts the first digits of the plan that each world was given last behind [to], with a space behind each.
 positional fn give(m: &Shell.Shell, root: [u8], to: &Lists.List(u8)) {
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([root, Stores.plans_named])) else ""))
-  while lines.rest != "" bound 4096 {
+  while lines.rest != "" bound greatest(u32) {
     let plan = Texts.nth_part(lines.read_part('\n'), ' ', 1)
     if plan != "" { m.room.push_all(&to, m.room.joined([(plan[0..8] else plan), " "])) }
   }

@@ -3,6 +3,15 @@
 raw module Crews
 import Pages
 
+/// The most threads that a command can ask for (`--cores`). A part of the compiler that hands work to fewer would give
+/// less than was asked without a word, so no cap on threads is below this. `src/puckc/commands.puck` holds it to the
+/// option.
+export const most_asked: u32 = 64
+/// The most threads that most parts of the compiler hand work to, each of which keeps a row for every one of them.
+/// Without a number a run takes one thread for each core of the processor, which on a large server is more than a
+/// command can ask for.
+export const most_hands: u32 = 256
+
 /// The address of a `fn(given: ptr, task: ptr, all: ptr, count: u32)`, which runs the function at `task` once with each
 /// of the `count` addresses from `all` on and waits for that, or 0 for nobody, and what it gets as `given`. [by] is the
 /// address of the [Pages.System] from which each thread can take memory, and [cores] how many can work at a time.
@@ -57,6 +66,8 @@ export positional fn try_run(c: Crew, task: ptr, all: [u64]) {
 export positional fn system(c: Crew) -> &[Pages.System] where length(result) == 1 {
   return view_from_pointer(&[Pages.System], ptr(c.by), 1)
 }
+
+example { most_hands >= most_asked }
 
 /// What the tasks of a crew share and change: one at a time has it ([hold]), and who finds nothing to do there waits
 /// until another one changed something ([wait], [ring]).

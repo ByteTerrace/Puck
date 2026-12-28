@@ -474,7 +474,7 @@ positional fn touch(
     for base in all.used() { if not add_touch(&c, &l, &to, base, writes, least(i64), greatest(i64)) { return false } }
     return true
   }
-  let all = l.reach(&c, place, not writes)
+  let all = l.reach(&c, place)
   return add_touch(&c, &l, &to, place.base, writes, sat(all.low.near() + from), sat(all.high.near() + past))
 }
 

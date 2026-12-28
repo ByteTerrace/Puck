@@ -11,7 +11,10 @@
 /// Behind a condition its two sides have become bits that count on it. All that is noted there lies in a [Ways.Way],
 /// which says for what it holds and forgets the rest.
 ///
-/// All limits count gates and steps. No answer hangs on the time or the machine.
+/// All limits count gates and steps. No answer hangs on the time or the machine. A line that is proved has its right
+/// side take the place of its left one in the code that is made, and a build has to make the same code on every run of
+/// it. So these limits are constants of the compiler and no part of an `Effort` that a command can turn: with more
+/// steps a line of a module that is only named could be proved in one run and not in another, and nothing would say so.
 module BitProofs
 import Arenas
 import Assumed
@@ -47,12 +50,16 @@ export struct Most {
   keeps_calls: bool = false
 }
 
-// The most steps of the code that make the gates.
-const most_steps: u32 = 200000
-/// The most steps of a proof ([Solver.solve]), and of a question on the way whether a word is one number.
+/// The most steps of the code that make the gates. A loop is gone through turn by turn, so this is what ends a line
+/// whose loop has too many turns, long before its gates are full.
+export const most_steps: u32 = 200000
+/// The most steps of a proof ([Solver.solve]). It bounds the time that one line can take: a search that finds neither
+/// an input nor a proof would else go on for hours, and a line that holds is proved far inside it as a rule. Cases of a
+/// power of two get ten times as many together, since each power is a proof of its own. Then, of a question on the way
+/// whether a word is one number, which is only worth it where the answer comes soon,
 export const patience: u64 = 20000000
 const short_patience: u64 = 500000
-// The most steps of [ChainProofs.prove].
+// and the most steps of [ChainProofs.prove], which is one more way to the proof and not the last.
 const chain_patience: u64 = 4000000
 // From so many numbers on [CaseProofs.prove] looks for a proof to its end before it puts one together.
 const long_proof: u64 = 1 << 24

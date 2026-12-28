@@ -58,8 +58,14 @@ const names_itself: [u8] = "Module `{a}` names itself in front of what it declar
 const import_cycle: [u8] = "Import of `{a}` by `{b}` closes a cycle\nhelp: Remove one dependency or move shared declarations into a third module."
 const named_cycle: [u8] = "Use of `{a}` in `{b}` closes a cycle\nhelp: Remove one dependency or move shared declarations into a third module."
 
-// How often a module is read for what has to be written behind it.
+// How often a module is read for what has to be written behind it. Each reading writes what the one before asked for,
+// which can ask for more, so what a program nests decides how many it takes; one that goes on asking would be read for
+// ever. Who reaches it is told ([asks_on]).
 const most_readings: u32 = 64
+// How many modules that name each other in a chain are followed. Each of them is one call of [plan] on the stack, so a
+// chain has a limit, far above the one that the modules of a program by hand make. Who reaches it is told
+// ([chained_on]).
+const most_chain: u32 = 200
 // And all of them, for what tests ask for.
 const most_again: u32 = 8
 
@@ -172,7 +178,7 @@ struct Wave {
 }
 
 // The most threads that read modules.
-const most_readers: u32 = 64
+const most_readers: u32 = Crews.most_asked
 
 /// One message: where it begins, what it says, how far its edits are trusted, and how it is shown.
 export struct Told {
@@ -466,7 +472,15 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     p.faulty.truncate(faulty)
   }
   if p.again {
-    complain(&p, "puckc", "puckc bug reading tests. Report with the smallest failing program")
+    let so_often = p.room.decimal(most_again)
+    complain(
+      &p,
+      "puckc",
+      p.room.joined([
+        "puckc bug reading tests: they still ask for code to be written after ", so_often,
+        " readings. Report with the smallest failing program"
+      ]),
+    )
     return false
   }
   // What is known of where views lie, which the checks of every module read.
@@ -782,14 +796,52 @@ export positional fn relied(nth: u32 in 0..relied_count) -> [u8] {
   }
 }
 
+// What says that a module lies behind more than [most] modules of a chain.
+positional fn chained_on(room: &Supplies.Supply, most: u32) -> [u8] {
+  return room.joined([
+    "this module is reached through a chain of more than ",
+    room.decimal(most),
+    " modules that name each other, as many as the compiler follows. ",
+    "Import one from further along the chain nearer its start"
+  ])
+}
+
+// What says that a module still asks for code after [readings] readings of it.
+positional fn asks_on(room: &Supplies.Supply, readings: u32) -> [u8] {
+  return room.joined([
+    "this module still asks for code to be written behind it after ",
+    room.decimal(readings),
+    " readings, as many as it is read. Split the module"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  chained_on(&room, 200) == room.joined([
+        "this module is reached through a chain of more than 200 modules that name each other, ",
+        "as many as the compiler follows. Import one from further along the chain nearer its start",
+      ])
+  asks_on(&room, 64) == room.joined([
+        "this module still asks for code to be written behind it after 64 readings, ",
+        "as many as it is read. Split the module",
+      ])
+}
+
 // Puts the unit [k] among the jobs, behind all that it names, and tells of cycles. It walks the trees and reads nothing.
-positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 200 bound greatest(u32) {
+positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth most_chain + 1 bound greatest(u32) {
   let unit = &p.units.used()[k] else { return true }
   if unit.state != 0 { return true }
   // Of one that is known by its name alone nobody has a tree.
   if unit.file == 0 {
     unit.state = 3
     return true
+  }
+  if deep >= most_chain {
+    complain(&p, unit.path, chained_on(&p.room, most_chain))
+    return false
   }
   unit.state = 1
   let file = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0]
@@ -1004,7 +1056,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
   }
   // A module that asks for functions to be written is read again with them behind it, until it asks for none. What
   // the reading before told goes with it.
-  while true bound most_readings {
+  for _ in 0..most_readings {
     let place = Arenas.root(by = &by, first = 1 << 20, bytes = read_at + size(Reading.Read))
     if u64(place) == 0 {
       without_memory(&p, &wave, unit.path)
@@ -1068,7 +1120,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     return is_whole
   }
   Crews.hold(wave.crew, &wave.gate)
-  complain(&p, unit.path, "puckc bug reading module. Report with the smallest failing program")
+  complain(&p, unit.path, asks_on(&p.room, most_readings))
   Crews.let_go(wave.crew, &wave.gate)
   return false
 }

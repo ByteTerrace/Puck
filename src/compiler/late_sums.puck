@@ -16,7 +16,8 @@ import Machine
 import Operations
 import Revisions
 
-// How far a value is followed, and how many operations are looked at for that.
+// How far a value is followed, and how many operations are looked at for that. It bounds this search alone, and is the
+// number of `Joins.reach` only by chance.
 const reach: u32 = 48
 const most_deep: u32 = 8
 

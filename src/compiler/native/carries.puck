@@ -496,15 +496,15 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
 struct Pair {
   first: u32                   // The instruction that begins the first sum,
   count: u32 in 0..=most_long  // and how many there are up to the last step of the second.
-  one: [bool; 128]             // Which ones are steps of the first sum,
-  two: [bool; 128]             // and which ones of the second.
+  one: [bool; most_long]       // Which ones are steps of the first sum,
+  two: [bool; most_long]       // and which ones of the second.
 }
 
 struct Steps { count: u32 = 0 last: u32 in 0..most_long = 0 }
 
 // Notes in [to] the steps of the sum that begins at [from] in the window from the instruction [n] on, whose carries are
 // in the flag already, but for the last, which nobody reads.
-positional fn steps(c: &Lir.Code, n: u32, from: u32 in 0..most_long, to: &[bool; 128]) -> Steps {
+positional fn steps(c: &Lir.Code, n: u32, from: u32 in 0..most_long, to: &[bool; most_long]) -> Steps {
   for k in 0..most_long { to[k] = false }
   var made = Steps()
   for k in from..most_long {
@@ -635,7 +635,7 @@ positional fn turn_over(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) 
 
 // Whether the instruction [k] of the window can go in front of all that are not [done]: these make nothing that it
 // reads, and neither read nor make what it makes.
-positional fn is_ready(p: &Pair, c: &Lir.Code, k: u32 in 0..most_long, done: [bool; 128]) -> bool {
+positional fn is_ready(p: &Pair, c: &Lir.Code, k: u32 in 0..most_long, done: [bool; most_long]) -> bool {
   let own = at(&c, sat(p.first + k))
   for x in 0..k {
     if done[x] { continue }
@@ -655,7 +655,7 @@ positional fn weave(w: &Work, p: &Pair, c: &Lir.Code, room: &Supplies.Supply) {
   add(&w, &c, &room, p.first, Lir.Ins(op = .clear), [free], [])
   let had: &[Lir.Ins] = room.copy(c.ins.used()[p.first..u64(p.first) + p.count] else [])
   if room.short { return }
-  let done = stack([bool; 128])
+  let done = stack([bool; most_long])
   let order = stack(Lists.List(u32))
   var next: u32 in 0..=most_long = 0
   for k in 0..p.count {

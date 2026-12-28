@@ -18,16 +18,17 @@ import Machine
 import Operations
 import Revisions
 
-// From how many steps in each of the two on they go together: with six numbers and more each has twelve in registers
-// otherwise. Below that `add` and `adc` need no register that is 0, and no `xor` in front.
-const least_steps: u32 = 6
-const most_long: u32 = 128
+/// From how many steps in each of the two on they go together: with six numbers and more each has twelve in registers
+/// otherwise. Below that `add` and `adc` need no register that is 0, and no `xor` in front.
+export const least_steps: u32 = 6
+/// The most operations that two sums which go together have.
+export const most_long: u32 = 128
 
 struct Pair {
   first: u32                   // The operation that begins the first sum,
   count: u32 in 0..=most_long  // and how many there are up to the last step of the second.
-  one: [bool; 128]             // Which ones are steps of the first sum,
-  two: [bool; 128]             // and which ones of the second.
+  one: [bool; most_long]       // Which ones are steps of the first sum,
+  two: [bool; most_long]       // and which ones of the second.
 }
 
 /// Whether a function of [operations] can have two such sums, so that the targets differ.
@@ -94,7 +95,7 @@ struct Steps { count: u32 = 0 last: u32 in 0..most_long = 0 }
 
 // Notes in [to] the steps of the sum that begins at [at] in the window from operation [i] on, if nobody else asks for a
 // carry of it and nothing between them writes a flag.
-positional fn steps(r: &Revisions.Revision, i: u32, at: u32 in 0..most_long, to: &[bool; 128]) -> Steps {
+positional fn steps(r: &Revisions.Revision, i: u32, at: u32 in 0..most_long, to: &[bool; most_long]) -> Steps {
   for k in 0..most_long { to[k] = false }
   if not Revisions.is(r.use(r.at(sat(i + at)), 2), 0) { return Steps() }
   var made = Steps(count = 1, last = at)
@@ -116,7 +117,7 @@ positional fn steps(r: &Revisions.Revision, i: u32, at: u32 in 0..most_long, to:
 }
 
 // Whether what operation [k] of the window reads is there, where [done] are written.
-positional fn is_ready(p: &Pair, r: &Revisions.Revision, k: u32 in 0..most_long, done: [bool; 128]) -> bool {
+positional fn is_ready(p: &Pair, r: &Revisions.Revision, k: u32 in 0..most_long, done: [bool; most_long]) -> bool {
   let own = r.at(sat(p.first + k))
   return not any(for x in 0..k {
     not done[x] and any(for u in r.uses(own) { u.value >= 0 and r.defines_at(r.at(sat(p.first + x)), u.value) != none })
@@ -133,7 +134,7 @@ positional fn weave(to: &Lists.List(Operations.Operation), p: &Pair, r: &Revisio
   clear.defines = 1
   r.put(Operations.Operand(value = free))
   Revisions.add(&to, &r, clear)
-  let done = stack([bool; 128])
+  let done = stack([bool; most_long])
   var next: u32 in 0..=most_long = 0
   for k in 0..p.count {
     if p.two[k] { continue }

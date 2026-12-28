@@ -129,7 +129,7 @@ positional fn read(
   let report = schemas.count
   m.room.push(&schemas, Shell.Path(text = schema))
   m.room.push(&frames, count)
-  while length(line.rest) > 0 bound 4096 {
+  while length(line.rest) > 0 bound greatest(u32) {
     let of = line.read_until(' ') else { return }
     let middle = hundredths(line.read_until('/') else "")
     let mean = hundredths(line.read_until('/') else "")

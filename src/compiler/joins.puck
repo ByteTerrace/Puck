@@ -17,7 +17,8 @@ import Operations
 import Pir
 import Revisions
 
-// How far back what makes an operand is looked for, which keeps the time in proportion.
+// How far back what makes an operand is looked for, which keeps the time in proportion. `Shortcuts`, `Regions` and
+// `LateSums` bound searches of their own by the same number, and nothing says that these have to agree.
 const reach: u32 = 48
 
 /// Joins operations of `r`. Returns `false` if there is no room.
