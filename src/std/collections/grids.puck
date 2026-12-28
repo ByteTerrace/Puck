@@ -1278,8 +1278,7 @@ fn arrivals(rows: u64 in 1..=most_side, columns: u64 in 1..=most_side, right_by:
 fn arrivals_of(of: Grid(R, C), right_by: i32 in -1..=1) -> u128 where R in 1..=most_side, C in 1..=most_side {
   let spare = 2 * word - min(R * C, 2 * word)
   let row_starts = every_nth[C]
-  let barred: u128 = if right_by > 0 then row_starts
-      else (if right_by < 0 then wrap(row_starts << (C - 1)) else 0)
+  let barred: u128 = if right_by > 0 then row_starts else (if right_by < 0 then wrap(row_starts << (C - 1)) else 0)
   return (greatest(u128) >> spare) & ~barred
 }
 
