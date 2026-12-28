@@ -1,7 +1,9 @@
 # Hand-over of the Steam Machine, 2026-12-27, landing 61 (68f38e19c6)
 
 The machine measures Zen 4 and nothing else runs beside it. Jobs come from the lead (4070), answers go to the Surface laptop.
-Its cores differ: pin to thread 4 (4.84 GHz alone) and name thread and clock with each number. SteamOS 3.9.8, build 20261208.2.
+Its cores differ: pin to thread 4 (4.84 GHz alone) and name thread and clock with each number.
+SteamOS 3.9.10, build 20261217.1, since the restart of 2026-12-27 18:56; all rows here are of 3.9.8, build 20261208.2. Six worlds and
+the self-link take the same time on both, within 1.2 %. A comparison still takes the old compiler and landing 66 along.
 
 ## The 18 worlds, the "before" for the lane pass and the short ways of division and root
 - `worlds/rows-68f38e19c6.json`: `old` and `new` on the sources of ae5c37cc75, `own` is landing 61 on its own sources. Ten runs
@@ -21,9 +23,6 @@ Its cores differ: pin to thread 4 (4.84 GHz alone) and name thread and clock wit
 
 ## ARM64 at 83f65f09a1, by `puckc check --each --arm64`
 - 694 of 695 cases and 181 of the library ran, all right, the same with the passes. `cases/rules.puck` is refused before it runs.
-
-## Open
-- The owner has not said yes to a restart, which would empty the swap. The session does not come back by itself.
 
 # Before that, at landing 56 (77ddf0e10c)
 
