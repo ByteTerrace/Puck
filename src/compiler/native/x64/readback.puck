@@ -1,0 +1,134 @@
+/// Holds the finished notes of an x86-64 function against what it says of its frame. It follows the frame on all ways
+/// through them, by what each note that makes or undoes a step says ([Assembler.stepped]), and has the tables of both
+/// systems read at each instruction that some way leads to ([Unwound]). [Encode] made [Unwinding.Change]s from the
+/// order of the code alone, so the two are found apart and have to agree.
+///
+/// It costs a few passes over the notes, the tables made once more, and at each instruction a look through what they say
+/// of it, which grows with the steps of the frame and not with the function.
+module Readback
+import Arenas
+import Assembler
+import Emitted
+import Instructions
+import Lists
+import Notes
+import Supplies
+import Unwinding
+import Unwound
+
+const rbp: u8 = 5
+
+const the_ret: Instructions.Named = Instructions.find(name = "ret")
+    else Instructions.Named(row = Instructions.no_row, member = 0)
+
+/// What is not as the function says, or [Emitted.Fault.none]: at which byte of its code, and the letters of the
+/// instruction there, the first one in the low byte.
+export struct Wrong { fault: Emitted.Fault = .none at: u32 = 0 name: u128 = 0 }
+
+// What is wrong at the note [one], which lies at [at].
+positional fn wrong(fault: Emitted.Fault, one: Assembler.Note, at: u32) -> Wrong {
+  var name: u128 = 0
+  if one.what == .instruction or one.what == .jump {
+    if let row = Instructions.rows[one.row] { name = row.name }
+  }
+  return Wrong(fault = fault, at = at, name = name)
+}
+
+/// Holds [notes], which lie in [code] as [placed] says and have [labels] labels, against the [steps] of the frame and
+/// the [changes] that the tables are made of. It works in memory of [room].
+export positional fn read(
+  notes: [Assembler.Note],
+  placed: [Assembler.Placed],
+  labels: u32,
+  steps: [Unwinding.Step],
+  changes: [Unwinding.Change],
+  code: [u8],
+  room: &Supplies.Supply,
+) -> Wrong {
+  // One more than what stands at a label and in front of a note, or 0 as long as nobody comes there.
+  let at_label: &[u32] = room.zeros(labels)
+  let before: &[u32] = room.zeros(length(notes))
+  if room.short { return Wrong(fault = .room) }
+  let whole = u32(min(length(steps), u64(Unwinding.most_steps)))
+  let is_based = any(for one in steps { one.does == .base })
+  var again = true
+  while again bound greatest(u32) {
+    again = false
+    var now: u32 = 1
+    for i in 0..length(notes) {
+      let one = notes[i]
+      if one.what == .bind or one.what == .jump {
+        let there = at_label[one.label] else { continue }
+        if now == 0 {
+          if one.what == .bind { now = there }
+        } else if there == 0 {
+          at_label[one.label] = now
+          again = true
+        } else if there != now {
+          return wrong(.stands, one, (placed[i] else Assembler.Placed(at = 0, size = 0, field = 0)).at)
+        }
+      }
+      before[i] = now else { return Wrong(fault = .room) }
+      if now == 0 { continue }
+      let stands = now - 1
+      // A step is done or undone where it is the next one, a return leaves no frame, a jump goes with all of it or none,
+      // since Windows takes one between two steps for the end of the function, and what rbp names is there with all of it.
+      if (one.frame != 0 and stands != u32(Assembler.stood(one)))
+          or (one.what == .jump and one.row == Notes.jump_always and stands != 0 and stands != whole)
+          or (one.what == .instruction and one.row == the_ret.row and stands != 0)
+          or (one.what == .instruction and one.base == rbp and not (is_based and stands == whole)) {
+        return wrong(.stands, one, (placed[i] else Assembler.Placed(at = 0, size = 0, field = 0)).at)
+      }
+      if one.frame != 0 { now = u32(Assembler.stands(one)) + 1 }
+      if not Notes.goes_on(one) { now = 0 }
+    }
+  }
+  let trial = stack(Unwound.Trial)
+  trial.begin(&room, steps, changes, code)
+  if room.short { return Wrong(fault = .room) }
+  var back = false
+  for i in 0..length(notes) {
+    let own = placed[i] else { break }
+    let one = notes[i]
+    let now = before[i] else 0
+    let stands = now - 1 else 0
+    let is_right = own.size == 0 or now == 0 or trial.holds(own.at, 0, stands, back)
+    if not is_right { return wrong(.tables, one, own.at) }
+    if own.size != 0 { back = Assembler.stands(one) < Assembler.stood(one) }
+  }
+  return Wrong()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  // push rbp; mov rbp, rsp; pop rbp; ret
+  let push = Assembler.stepped(Assembler.Note(row = Notes.push, size = 8, a = rbp, count = 1), 0, 1)
+  let base = Assembler.stepped(Assembler.Note(row = Notes.mov, size = 8, a = rbp, b = 4, count = 2), 1, 2)
+  let pop = Assembler.stepped(Assembler.Note(row = Notes.pop, size = 8, a = rbp, count = 1), 2, 0)
+  let back = Assembler.Note(row = the_ret.row)
+  let notes = stack([push, base, pop, back])
+  let placed = stack([
+    Assembler.Placed(at = 0, size = 1, field = 0),
+    Assembler.Placed(at = 1, size = 3, field = 0),
+    Assembler.Placed(at = 4, size = 1, field = 0),
+    Assembler.Placed(at = 5, size = 1, field = 0)
+  ])
+  let code = stack([0x55u8, 0x48, 0x89, 0xE5, 0x5D, 0xC3])
+  let steps = stack([Unwinding.Step(register = rbp), Unwinding.Step(does = .base)])
+  let changes = stack([
+    Unwinding.Change(at = 1, from = 0, stands = 1),
+    Unwinding.Change(at = 4, from = 1, stands = 2),
+    Unwinding.Change(at = 5, from = 4, stands = 0, ends = true)
+  ])
+  let right = read(notes, placed, 0, steps, changes, code, &r)
+  // A return behind the frame that nobody took down.
+  let kept = stack([push, base, back])
+  let open = read(kept, placed, 0, steps, changes, code, &r)
+  // Tables that do not tell of the first push.
+  changes[0].stands = 0
+  let lies = read(notes, placed, 0, steps, changes, code, &r)
+  right.fault == .none and open.fault == .stands and lies.fault == .tables and lies.at == 1
+}

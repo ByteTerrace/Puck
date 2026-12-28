@@ -23,6 +23,7 @@ import Lists
 import Memory
 import Notes
 import Operations
+import Readback
 import Reused
 import Seats
 import Stays
@@ -636,7 +637,26 @@ positional fn finish(
     }
   }
   out.frame = if w.frame.framed then 16 + 8 * u64(popcount(w.frame.saved)) + w.frame.room else 8
-  if w.n.supply.short { out.fault = .room }
+  if w.n.supply.short {
+    out.fault = .room
+    return
+  }
+  // What the tables will say is held against the code, in every build: a wrong one shows only where something stops
+  // inside the function, which no trial of the code does.
+  let found = Readback.read(
+    notes,
+    placed,
+    w.n.labels,
+    out.steps.used(),
+    out.changes.used(),
+    out.bytes,
+    &w.n.supply,
+  )
+  if found.fault != .none {
+    out.fault = found.fault
+    out.at = found.at
+    out.missing = found.name
+  }
 }
 
 /// Makes the code of the function in [s], whose values have the places [homes], into [out]. [outside] says whether code

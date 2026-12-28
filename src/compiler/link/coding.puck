@@ -72,6 +72,32 @@ positional fn begins(told: &Texts.Writer, first: [u8], name: [u8], last: [u8]) -
   return false
 }
 
+// Writes the name of an instruction by its [letters], the first of which is in the low byte.
+positional fn put_instruction(told: &Texts.Writer, letters: u128) {
+  let made = stack([u8; 16])
+  var count: u32 = 0
+  for k in 0..16u32 {
+    let letter: u8 = wrap(u8((letters >> (8 * k)) & 0xFF))
+    if letter == 0 { break }
+    made[count] = letter else { break }
+    count = (count + 1)
+  }
+  told.write(made[0..count])
+}
+
+// Says which instruction of the function [name] does not agree with the frame of it, as [out] has it.
+positional fn tell_frame(told: &Texts.Writer, name: [u8], which: Targets.Which, out: &Emitted.Code) -> bool {
+  told.write("room puckc bug: ")
+  told.write(if out.fault == .tables then "the unwind tables of `" else "the frame of `")
+  told.write(name)
+  told.write(if out.fault == .tables then "` name another frame than stands" else "` does not stand on some way as needed")
+  told.write(" at byte ")
+  told.write_number(out.at)
+  told.write(" (`")
+  put_instruction(&told, out.missing)
+  return begins(&told, "`) on ", Targets.row(which).name, ". Report with the smallest failing program")
+}
+
 // Says why there is no code of the function [name] for [which].
 positional fn tell_fault(
   told: &Texts.Writer,
@@ -83,19 +109,10 @@ positional fn tell_fault(
 ) -> bool {
   let target = Targets.row(which).name
   if made == .lacks {
-    // The first letter of the instruction's name is in the low byte.
-    let letters = stack([u8; 16])
-    var count: u32 = 0
-    for k in 0..16u32 {
-      let letter: u8 = wrap(u8((missing >> (8 * k)) & 0xFF))
-      if letter == 0 { break }
-      letters[count] = letter else { break }
-      count = (count + 1)
-    }
     told.write("room puckc bug compiling `")
     told.write(name)
     told.write("` with `")
-    told.write(letters[0..count])
+    put_instruction(&told, missing)
     return begins(&told, "` on ", target, ". Report with the smallest failing program")
   }
   if made == .owes {
@@ -225,6 +242,7 @@ export positional fn function(
   let out = stack(Emitted.Code)
   // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
   Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
+  if out.fault == .stands or out.fault == .tables { return tell_frame(&told, name, which, &out) }
   if w.s.fault != .none or out.fault != .none {
     return tell_fault(&told, name, which, w.s.fault, out.fault, out.missing)
   }
