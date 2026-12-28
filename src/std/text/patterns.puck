@@ -126,6 +126,7 @@ import PatternLetters
 import PatternSyntax
 import PatternTables
 import PatternTerms
+import SplitMix64
 import Texts
 import Utf8
 
@@ -1551,7 +1552,8 @@ example {
   p.write_table(table) != none
   PatternTables.accepts(table = table, text = "123") == true
   PatternTables.accepts(table = table, text = "12a") == false
-  PatternTables.longest(table = table, text = "12a", from = 0, room = []) == .found(PatternTables.Match(at = 0, end = 2))
+  PatternTables.longest(table = table, text = "12a", from = 0, room = [])
+      == .found(PatternTables.Match(at = 0, end = 2))
   PatternTables.longest(table = table, text = "a", from = 0, room = []) == .absent
   let found = stack(PatternTables.Search(text = "a12b3", room = words))
   PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
@@ -1846,7 +1848,9 @@ property(first_ops: [u8; 6], second_ops: [u8; 6], front: u32 in 0..7, middle: u3
   let aside = stack([u64; 256])
   // Once as it goes, and once whole.
   for turn: u32 in 0..2 {
-    if turn == 1 { p.make_whole() }
+    // A drawn pattern can have more states than this property lets it have: then there is no whole machine, and no
+    // table, to hold against the reckoning. Nothing but a limit may stop it, and how seldom one does is counted below.
+    if turn == 1 and not p.make_whole() { return p.fault == .many_states or p.fault == .many_terms }
     let s = stack(PatternTables.Search(text = read, room = words))
     var from: u32 = 0
     for start in 0..=n {
@@ -1878,6 +1882,37 @@ property(first_ops: [u8; 6], second_ops: [u8; 6], front: u32 in 0..7, middle: u3
     from = if end == start then start + 1 else end
   }
   PatternTables.next(table = table, s = &t) == .absent
+}
+
+// Whether the pattern that the draw [seed] gives, drawn as for the property above, is made whole within the limits of
+// that property.
+positional fn is_made_whole(seed: u64) -> bool {
+  let ops = stack([u8; 12])
+  for i in 0..12 { ops[i] = u8(SplitMix64.at(seed = seed, index = i) >> 56) }
+  let one = stack(Texts.Writer(to = stack([u8; 512])))
+  let two = stack(Texts.Writer(to = stack([u8; 512])))
+  spell(ops[0..6], &one)
+  spell(ops[6..12], &two)
+  let pick = SplitMix64.at(seed = seed, index = 12)
+  let whole = stack(Texts.Writer(to = stack([u8; 1100])))
+  whole.write(fronts[pick % 7])
+  whole.write(one.written() else "")
+  whole.write(middles[(pick >> 8) % 7])
+  whole.write(two.written() else "")
+  whole.write(backs[(pick >> 16) % 8])
+  let spelling = whole.written() else { return false }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(allows = .ascii_words, state_limit = 512))
+  if not p.read(spelling = spelling, from = &arena.source) { return false }
+  return p.make_whole()
+}
+
+// The draws that the property skips are few: at most one in eight of these.
+example {
+  var beyond: u32 = 0
+  for seed: u64 in 0..128 { if not is_made_whole(seed) { beyond += 1 } }
+  beyond <= 16
 }
 
 // What stands around and between the two bodies of a law: [Law.open], [Law.between] and [Law.close] make its left side,

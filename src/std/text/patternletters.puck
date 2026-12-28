@@ -303,7 +303,8 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   for c in 0..ascii {
     of_ascii[c] = of_run[run_of(starts, runs, c)] else 0
   }
-  alphabet.starts = starts
+  // The runs that are there, and not the room behind them: whoever looks a character up goes by the length.
+  alphabet.starts = &starts[0..runs] else { return .no_memory }
   alphabet.of_run = of_run
   alphabet.runs = runs
   alphabet.letters = letters
