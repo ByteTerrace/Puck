@@ -129,8 +129,8 @@ Which of two neighbours to take:
   ticks without drift, and [Powers](maths/powers.puck) has logarithms and powers of numbers from 0 to 1.
 - For whole numbers, [Integers](maths/integers.puck) divides with each way of rounding, [Bits](maths/bits.puck) masks and
   permutes, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and [Primes](maths/primes.puck) tests and
-  factors 64 bits. [BigIntegers](maths/bigintegers.puck) calculates with long numbers in the memory of its caller, and
-  [Wholes](maths/wholes.puck) with signed ones as if they were small.
+  factors 64 bits. [BigWords](maths/bigwords.puck) calculates with long numbers in the memory of its caller, and
+  [BigIntegers](maths/bigintegers.puck) with signed ones as if they were small.
 - For bodies in a world, start with [Boxes](physics/boxes.puck). [Broadphase](physics/broadphase.puck) finds the pairs that
   may touch, [Contacts](physics/contacts.puck) how far two convex solids are apart or in each other, by their
   [Supports](physics/supports.puck), and [Sweeps](physics/sweeps.puck) how far a sphere or a capsule gets.

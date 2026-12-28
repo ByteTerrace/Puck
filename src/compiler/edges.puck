@@ -10,7 +10,7 @@
 /// Nearly all ends are numbers of `i256`. [near] gives such a one, for whoever compares an end with a number of those.
 /// No end is made of that again: one that goes past `i256` would seem to stop there.
 module Edges
-import BigIntegers
+import BigWords
 import Kinds
 import Pir
 
@@ -131,7 +131,7 @@ export positional fn times(a: End, b: End) -> End {
   let made = stack([u64; words])
   write(a, x)
   write(b, y)
-  let fits = BigIntegers.multiply(a = x, b = y, out = made)
+  let fits = BigWords.multiply(a = x, b = y, out = made)
   return number(made, fits, is_below)
 }
 
@@ -162,7 +162,7 @@ export positional fn quotient(a: End, b: End) -> End {
   let rest = stack([u64; words])
   write(a, x)
   write(b, y)
-  let fits = BigIntegers.divide(n = x, d = y, quotient = made, remainder = rest)
+  let fits = BigWords.divide(n = x, d = y, quotient = made, remainder = rest)
   return number(made, fits, is_below)
 }
 
@@ -235,14 +235,14 @@ export positional fn decimal(a: End, to: &[u8; most_digits]) -> [u8] {
   let is_below = a.near() < 0
   if is_below { to[0] = '-' }
   let start: u64 = if is_below then 1 else 0
-  let count = BigIntegers.write_decimal(a = from, out = &to[start..most_digits]) else 0
+  let count = BigWords.write_decimal(a = from, out = &to[start..most_digits]) else 0
   return to[0..start + count] else ""
 }
 
 /// The end that has the decimal digits [text], if there is one.
 export positional fn parsed(text: [u8]) -> End? {
   let to = stack([u64; words])
-  if not BigIntegers.read_decimal(text = text, out = to) { return none }
+  if not BigWords.read_decimal(text = text, out = to) { return none }
   let made = number(to, true, false)
   if made.is_far() { return none }
   return made

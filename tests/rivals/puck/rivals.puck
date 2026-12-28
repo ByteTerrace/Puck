@@ -6,7 +6,7 @@
 /// the digest of the result, which the other two programs have to print too. `--quick` runs each operation once, for
 /// the digests alone.
 raw module Rivals takes Arenas, Console, Environment, Heaps, Memory, Pages, Program, Rivals, Startup, Time
-import BigIntegers
+import BigWords
 import Console
 import Crcs
 import Environment
@@ -272,7 +272,7 @@ fn run_product(given: ptr) -> u64 {
     let a = c.a[i * w..i * w + w] else { return good }
     let b = c.b[i * w..i * w + w] else { return good }
     let out = c.out[i * 2 * w..i * 2 * w + 2 * w] else { return good }
-    if BigIntegers.multiply(a = a, b = b, out = out) { wrap(good += 1) }
+    if BigWords.multiply(a = a, b = b, out = out) { wrap(good += 1) }
   }
   return good
 }
@@ -287,7 +287,7 @@ fn run_divide(given: ptr) -> u64 {
     let d = c.b[i * w..i * w + half] else { return good }
     let q = c.quotients[i * (half + 1)..i * (half + 1) + half + 1] else { return good }
     let r = c.remainders[i * w..i * w + w] else { return good }
-    if BigIntegers.divide(n = n, d = d, quotient = q, remainder = r) { wrap(good += 1) }
+    if BigWords.divide(n = n, d = d, quotient = q, remainder = r) { wrap(good += 1) }
   }
   return good
 }
@@ -300,7 +300,7 @@ fn run_to_text(given: ptr) -> u64 {
   for i in 0..c.count {
     let a = c.a[i * w..i * w + w] else { return total }
     let out = c.texts[i * width..i * width + width] else { return total }
-    let n = BigIntegers.write_decimal(a = a, out = out) else { return total }
+    let n = BigWords.write_decimal(a = a, out = out) else { return total }
     c.lengths[i] = n else { return total }
     wrap(total += n)
   }
@@ -316,7 +316,7 @@ fn run_from_text(given: ptr) -> u64 {
     let n = c.lengths[i] else { return good }
     let text = c.texts[i * width..i * width + n] else { return good }
     let out = c.remainders[i * w..i * w + w] else { return good }
-    if BigIntegers.read_decimal(text = text, out = out) { wrap(good += 1) }
+    if BigWords.read_decimal(text = text, out = out) { wrap(good += 1) }
   }
   return good
 }
@@ -430,7 +430,7 @@ const widths: [u64 in 2..=256; 3] = [4, 64, 256]
 const counts: [u64 in 1..=64; 3] = [64, 16, 4]
 const width_names: [[u8]; 3] = ["256bit", "4096bit", "16384bit"]
 
-// [BigIntegers] takes views of up to 256 words, so a product of numbers of more than 128 words and every number of more
+// [BigWords] takes views of up to 256 words, so a product of numbers of more than 128 words and every number of more
 // than 256 words are refused: there are no rows of 65,536 bits, and the largest product is of 8,192.
 positional fn big_rows(h: &Harness, scratch: &Arenas.Arena) {
   if wanted(&h, "big_product") {
