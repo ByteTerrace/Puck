@@ -29,8 +29,12 @@
 ///     let near = board.expand_small(next) else { return }
 ///
 /// If the shape's cell mask is wider than the integer, these operations give `none`. Use `|`, `&` and `popcount`
-/// for union, intersection and counting. For rays from one cell on an 8 by 8 grid, [BitGrids] offers faster table
-/// lookups.
+/// for union, intersection and counting.
+///
+/// An 8 by 8 grid needs no shape for what is seen along its lines. [reach_straight_8x8] and [reach_diagonal_8x8] take
+/// one cell, [reach_straight_from_all_8x8] and [reach_diagonal_from_all_8x8] a set of them.
+///
+///     let attacked = Grids.reach_diagonal_8x8(cell = 27, taken = pieces)
 module Grids
 import BitWords
 import Multipliers
@@ -932,7 +936,8 @@ export fn flood_small(on: &Shape, cells: T, through: T) -> T? where T in u64, u1
 /// than the integer.
 export fn complement_small(on: &Shape, cells: T) -> T? where T in u64, u128 {
   if not on.fits_small(bits(T)) { return none }
-  return number(of = on.cells) & ~cells
+  let existing: T = number(of = on.cells)
+  return existing & ~cells
 }
 
 // Compare integer and word-view operations on grids that fit both representations.
@@ -1005,3 +1010,203 @@ example {
   let near = grid.expand_small(next) else { return false }
   popcount(near) == 19
 }
+
+// ---- The 8 by 8 grid in one `u64`
+
+// Bit `8 * row + column` stands for a cell, as a [Rectangle] of this side numbers it.
+const octo_side = 8
+const octo_cells = octo_side * octo_side
+
+const first_row: u64 = greatest(u8)
+// Dividing the all-ones board by the row mask leaves a 1 in the low bit of every row.
+const first_column: u64 = greatest(u64) / first_row
+const last_column: u64 = first_column << (octo_side - 1)
+
+// Steps between cell numbers: one column to the right and one row down.
+const one_column = 1
+const one_row = octo_side
+
+// Follow ([dx], [dy]) from [cell] to the edge, including the first blocker in [taken]. This is the reference for the
+// functions below.
+fn stepped(cell: u32 in 0..octo_cells, taken: u64, dx: i32 in -1..=1, dy: i32 in -1..=1) -> u64 {
+  var found: u64 = 0
+  var x = i32(cell % octo_side) + dx
+  var y = i32(cell / octo_side) + dy
+  while x >= 0 and x < octo_side and y >= 0 and y < octo_side bound octo_side - 1 {
+    let bit = 1u64 << (octo_side * y + x)
+    found = found | bit
+    if taken & bit != 0 { return found }
+    x += dx
+    y += dy
+  }
+  return found
+}
+
+fn straight_stepped(cell: u32 in 0..octo_cells, taken: u64) -> u64 {
+  return stepped(cell = cell, taken = taken, dx = 1, dy = 0)
+      | stepped(cell = cell, taken = taken, dx = -1, dy = 0)
+      | stepped(cell = cell, taken = taken, dx = 0, dy = 1)
+      | stepped(cell = cell, taken = taken, dx = 0, dy = -1)
+}
+
+fn diagonal_stepped(cell: u32 in 0..octo_cells, taken: u64) -> u64 {
+  return stepped(cell = cell, taken = taken, dx = 1, dy = 1)
+      | stepped(cell = cell, taken = taken, dx = -1, dy = 1)
+      | stepped(cell = cell, taken = taken, dx = 1, dy = -1)
+      | stepped(cell = cell, taken = taken, dx = -1, dy = -1)
+}
+
+example {
+  straight_stepped(cell = 0, taken = 0) == 0x01010101010101FE
+  straight_stepped(cell = 27, taken = 0x0000000800200000) == 0x00000008F7080808
+  diagonal_stepped(cell = 27, taken = 0) == 0x8041221400142241
+}
+
+// A blocker at either end of a row cannot shorten a ray, because the blocker itself is reached. So only the six cells
+// between the ends index the table.
+const inner = octo_side - 2
+const patterns = 1 << inner
+
+// Compute what a source in [column] of the first row sees along it for one occupancy [pattern] of the inner cells.
+fn row_reached(column: u32 in 0..octo_side, pattern: u32 in 0..patterns) -> u8 {
+  return (stepped(cell = column, taken = pattern << 1, dx = 1, dy = 0)
+      | stepped(cell = column, taken = pattern << 1, dx = -1, dy = 0))
+      & first_row
+}
+
+const along_row: [[u8; patterns]; octo_side] = [
+  for column in 0..octo_side { [for pattern in 0..patterns { row_reached(column = column, pattern = pattern) }] }
+]
+
+// Each cell's two diagonals, without the cell.
+const diagonals: [u64; octo_cells] = [for i in 0..octo_cells {
+    stepped(cell = i, taken = 0, dx = 1, dy = 1) | stepped(cell = i, taken = 0, dx = -1, dy = -1)
+  }]
+const antidiagonals: [u64; octo_cells] = [for i in 0..octo_cells {
+    stepped(cell = i, taken = 0, dx = -1, dy = 1) | stepped(cell = i, taken = 0, dx = 1, dy = -1)
+  }]
+
+// What the one bit of [source] sees along [line], which leaves the source out. Subtracting the source from the occupied
+// cells of the line borrows up to the first of them above it, so exactly the bits up to there change. A column or a
+// diagonal holds at most one cell per byte, so [bswap] reverses its order, and the same subtraction finds the first
+// occupied cell below. Where one side has none, the subtraction wraps and changes all cells on that side. This does not
+// hold for a row, whose cells share a byte.
+fn slide(taken: u64, source: u64, line: u64) -> u64 {
+  let others = taken & line
+  return (wrap(others - source) ^ bswap(wrap(bswap(others) - bswap(source)))) & line
+}
+
+/// Returns the cells seen from [cell] along its row and column on an 8 by 8 grid, including the first blocker in [taken]
+/// on each ray. Bit `8 * row + column` stands for a cell. The cell itself is not among them.
+export fn reach_straight_8x8(cell: u32 in 0..octo_cells, taken: u64) -> u64 {
+  let (row, column) = (u64(cell / octo_side), cell % octo_side)
+  let in_row = (taken >> (octo_side * row + 1)) & (patterns - 1)
+  let source = 1u64 << cell
+  let in_column = slide(taken = taken, source = source, line = wrap(first_column << column) ^ source)
+  return (u64(along_row[column][in_row]) << (octo_side * row)) | in_column
+}
+
+identity(cell: u32 in 0..octo_cells, taken: u64) {
+  reach_straight_8x8(cell = cell, taken = taken) == straight_stepped(cell = cell, taken = taken)
+}
+
+// One rook on an 8 by 8 board.
+workload(cell: u32 in 0..octo_cells, taken: u64) { reach_straight_8x8(cell = cell, taken = taken) }
+
+/// Returns the cells seen from [cell] along its two diagonals on an 8 by 8 grid, including the first blocker in [taken]
+/// on each ray. Bit `8 * row + column` stands for a cell. The cell itself is not among them.
+export fn reach_diagonal_8x8(cell: u32 in 0..octo_cells, taken: u64) -> u64 {
+  let source = 1u64 << cell
+  return slide(taken = taken, source = source, line = diagonals[cell])
+      | slide(taken = taken, source = source, line = antidiagonals[cell])
+}
+
+identity(cell: u32 in 0..octo_cells, taken: u64) {
+  reach_diagonal_8x8(cell = cell, taken = taken) == diagonal_stepped(cell = cell, taken = taken)
+}
+
+// One bishop on an 8 by 8 board.
+workload(cell: u32 in 0..octo_cells, taken: u64) { reach_diagonal_8x8(cell = cell, taken = taken) }
+
+// Several sources at once, by a Kogge-Stone fill that crosses up to 1, 3 and 7 free cells in successive stages.
+
+fn higher(cells: u64, by: u64 in 0..octo_cells) -> u64 { return wrap(cells << by) }
+fn lower(cells: u64, by: u64 in 0..octo_cells) -> u64 { return cells >> by }
+
+// [shift] moves [cells] toward higher or lower cell numbers by [by] bits per step. The [inside] mask excludes the column
+// where a shift would wrap across the edge.
+fn fill(
+  cells: u64,
+  free: u64,
+  by: u64 in one_column..=one_row + one_column,
+  inside: u64,
+  shift: fn(cells: u64, by: u64 in 0..octo_cells) -> u64,
+) -> u64 {
+  var reached = cells
+  var open = free & inside
+  reached = reached | (open & shift(cells = reached, by = by))
+  open = open & shift(cells = open, by = by)
+  reached = reached | (open & shift(cells = reached, by = 2 * by))
+  open = open & shift(cells = open, by = 2 * by)
+  reached = reached | (open & shift(cells = reached, by = 4 * by))
+  // One final step includes the first blocker. A source appears only if another source reaches it.
+  return shift(cells = reached, by = by) & inside
+}
+
+/// Returns what all of [cells] see along rows and columns on an 8 by 8 grid, including the first blockers in [taken]. A
+/// source can be seen from another source. Include sources in [taken] if they should block rays.
+export fn reach_straight_from_all_8x8(cells: u64, taken: u64) -> u64 {
+  let free = ~taken
+  return fill(cells = cells, free = free, by = one_column, inside = ~first_column, shift = higher)
+      | fill(cells = cells, free = free, by = one_column, inside = ~last_column, shift = lower)
+      | fill(cells = cells, free = free, by = one_row, inside = greatest(u64), shift = higher)
+      | fill(cells = cells, free = free, by = one_row, inside = greatest(u64), shift = lower)
+}
+
+property(a: u32 in 0..octo_cells, b: u32 in 0..octo_cells, taken: u64) {
+  let (x, y) = (1u64 << a, 1u64 << b)
+  reach_straight_from_all_8x8(cells = x, taken = taken) == straight_stepped(cell = a, taken = taken)
+  reach_straight_from_all_8x8(cells = x | y, taken = taken)
+      == (straight_stepped(cell = a, taken = taken) | straight_stepped(cell = b, taken = taken))
+}
+
+// Two rooks or more on an 8 by 8 board.
+workload(cells: u64, taken: u64) { reach_straight_from_all_8x8(cells = cells, taken = taken) }
+
+/// Returns what all of [cells] see along diagonals on an 8 by 8 grid, including the first blockers in [taken]. A source
+/// can be seen from another source. Include sources in [taken] if they should block rays.
+export fn reach_diagonal_from_all_8x8(cells: u64, taken: u64) -> u64 {
+  let free = ~taken
+  return fill(cells = cells, free = free, by = one_row + one_column, inside = ~first_column, shift = higher)
+      | fill(cells = cells, free = free, by = one_row - one_column, inside = ~last_column, shift = higher)
+      | fill(cells = cells, free = free, by = one_row - one_column, inside = ~first_column, shift = lower)
+      | fill(cells = cells, free = free, by = one_row + one_column, inside = ~last_column, shift = lower)
+}
+
+property(a: u32 in 0..octo_cells, b: u32 in 0..octo_cells, taken: u64) {
+  let (x, y) = (1u64 << a, 1u64 << b)
+  reach_diagonal_from_all_8x8(cells = x, taken = taken) == diagonal_stepped(cell = a, taken = taken)
+  reach_diagonal_from_all_8x8(cells = x | y, taken = taken)
+      == (diagonal_stepped(cell = a, taken = taken) | diagonal_stepped(cell = b, taken = taken))
+}
+
+// Compare with a [Shape] one direction at a time, for any set of sources. The four sides precede the four diagonals.
+// This shape needs one cell word and two words per direction.
+property(cells: u64, taken: u64) {
+  let grid = stack(Shape)
+  let octo = Rectangle(rows = octo_side, columns = octo_side, directions = most_directions)
+  grid.lay_out(rectangle = octo, memory = stack([u64; 1 + 2 * most_directions]))
+  var straight: u64 = 0
+  var diagonal: u64 = 0
+  for direction in 0..sides {
+    let along = grid.trace_small(cells = cells, taken = taken, direction = direction) else { return false }
+    let across = grid.trace_small(cells = cells, taken = taken, direction = direction + sides) else { return false }
+    straight = straight | along
+    diagonal = diagonal | across
+  }
+  reach_straight_from_all_8x8(cells = cells, taken = taken) == straight
+  reach_diagonal_from_all_8x8(cells = cells, taken = taken) == diagonal
+}
+
+// Two bishops or more on an 8 by 8 board.
+workload(cells: u64, taken: u64) { reach_diagonal_from_all_8x8(cells = cells, taken = taken) }
