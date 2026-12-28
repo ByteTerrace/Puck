@@ -354,7 +354,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   }
   // All steps are made: a program that runs no examples asks no body again, and none of its sources unless its steps
   // say where they come from. So the front goes before the back takes memory of its own.
-  if not order.examples and not deepens(order) { Sourcing.bare(&h.program, order.tells) }
+  if not order.examples { Sourcing.bare(&h.program, order.tells) }
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.room)
   let calls = if deepens(order) then Deepening.first else begins(order)
