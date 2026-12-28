@@ -17,6 +17,7 @@ import Naming
 import Opens
 import Operators
 import Spans
+import StandIns
 import Types
 import Typing
 
@@ -72,14 +73,19 @@ export positional fn matched(
   let due = stack(Lists.List(u32))
   for k in leads..max(leads, f.params.count) { if k != gone { c.work.push(&due, k) } }
   let names: &[u32] = c.work.zeros(due.count)
-  for k in 0..length(names) { names[k] = c.s.param_of(f, due.used()[k] else 0).name }
+  let types: &[u32] = c.work.zeros(due.count)
+  for k in 0..length(names) {
+    let own = c.s.param_of(f, due.used()[k] else 0)
+    names[k] = own.name
+    types[k] = own.type else { break }
+  }
   // Behind those of a foreign function that ends in `...` any number of arguments can follow.
   let is_open = f.marks & .variadic != .none
   if has != due.count and not (is_open and has > due.count) {
     if f.role == .foreign and f.marks & .positional != .none {
       given_count(&c, args, due.count)
     } else {
-      too_many_or_few(&c, args, names)
+      too_many_or_few(&c, args, names, types)
     }
     return false
   }
@@ -313,7 +319,7 @@ export positional fn members_given(
     return false
   }
   for k in 0..length(parts) {
-    if (taken[k] else Writing.Taken()).node != nowhere or begins(&c, parts[k]) { continue }
+    if (taken[k] else Writing.Taken()).node != nowhere or StandIns.begins(&c.s, parts[k]) { continue }
     let row = c.s.row(parts[k].type)
     if is_there and row.traits & .can_start != .none and (type == c.s.m.state or row.traits & .in_place != .none) {
       continue
@@ -322,11 +328,6 @@ export positional fn members_given(
     return false
   }
   return true
-}
-
-/// Whether the member [part] has a value where nobody gives it one.
-export positional fn begins(c: &Writing.Writer, part: Types.Part) -> bool {
-  return part.start != 0 or part.by != 0 or c.s.row(part.type).traits & .begins != .none
 }
 
 // ---- Whether the order counts
@@ -452,14 +453,16 @@ positional fn order(c: &Writing.Writer, args: u32, places: [u32], is_struct: boo
   }
 }
 
-positional fn too_many_or_few(c: &Writing.Writer, args: u32, names: [u32]) {
+positional fn too_many_or_few(c: &Writing.Writer, args: u32, names: [u32], types: [u32]) {
   let has = c.s.count(args)
   let end = sat(c.s.tree.span(args).end - 1)
   if length(names) > has {
-    let lacks = first(for one in names where not is_said(&c, args, one)) else 0
+    let at = first_position(for one in names where not is_said(&c, args, one)) else length(names)
+    let lacks = names[at] else 0
     if lacks != 0 {
       c.s.tell(.T018, args, "This call needs an argument for `{a}`", c.s.text(lacks), "")
-      c.s.book.more(end, end, if has == 0 then "\nplaceholder: {a} = 0" else "\nplaceholder: , {a} = 0")
+      c.s.book.c = StandIns.value(&c.s, types[at] else 0)
+      c.s.book.more(end, end, if has == 0 then "\nplaceholder: {a} = {c}" else "\nplaceholder: , {a} = {c}")
       return
     }
   }
@@ -553,16 +556,19 @@ positional fn missing_member(c: &Writing.Writer, args: u32, type: u32, name: u32
   let end = sat(c.s.tree.span(args).end - 1)
   c.s.tell(.T021, args, "`{a}` needs an initial value for `{b}`", Typing.told(&c.s, type), c.s.text(name))
   if c.s.row(type).is.marks & .positional != .none {
-    c.s.book.more(end, end, "\nhelp: List the remaining members in order, starting with `{b}`.\nplaceholder: , 0")
+    let own = first(for one in c.s.parts(type) where one.name == name) else Types.Part()
+    c.s.book.c = StandIns.value(&c.s, own.type)
+    c.s.book.more(end, end, "\nhelp: List the remaining members in order, starting with `{b}`.\nplaceholder: , {c}")
     return
   }
   let to = stack(Lists.List(u8))
   var comma = c.s.count(args) != 0
   for one in c.s.parts(type) {
-    if begins(&c, one) or is_said(&c, args, one.name) { continue }
+    if StandIns.begins(&c.s, one) or is_said(&c, args, one.name) { continue }
     if comma { c.s.kept.push_all(&to, ", ") }
     c.s.kept.push_all(&to, c.s.text(one.name))
-    c.s.kept.push_all(&to, " = 0")
+    c.s.kept.push_all(&to, " = ")
+    c.s.kept.push_all(&to, StandIns.value(&c.s, one.type))
     comma = true
   }
   c.s.book.c = to.used()

@@ -11,6 +11,7 @@ import Designating
 import Rooms
 import Settling
 import Shading
+import StandIns
 import Stirring
 import Types
 import Typing
@@ -223,10 +224,11 @@ export positional fn names(
   let is_asked = above == .If or above == .Conditional or above == .While
   let binds = (c.s.kind(node) == .Let or c.s.kind(node) == .Var) and not is_asked
   if binds and type == 0 and own.is == .value and c.s.row(own.type).is.form == .maybe {
+    c.s.book.c = StandIns.value(&c.s, c.s.row(own.type).is.of)
     c.s.tell(
       .T032,
       part,
-      "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
+      "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else {c})",
       "",
       "",
     )

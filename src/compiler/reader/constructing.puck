@@ -711,7 +711,7 @@ export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, ty
     return state
   }
   if args == nowhere or c.s.count(args) != 1 or Calling.is_named_argument(&c, c.s.first(args)) {
-    Rooms.payload(&c, node, args)
+    Rooms.payload(&c, node, args, part.type)
     state.made = c.broken()
     return state
   }
