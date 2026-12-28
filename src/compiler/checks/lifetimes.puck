@@ -7732,7 +7732,16 @@ positional fn meant_since(
   l.now.holds = at_call.holds
   let was = meant(&l, &types, &m, f, at, step, by, more)
   l.now.holds = holds
-  return both(&l, made, was)
+  // What is there still on one way is the same memory. Where the state at hand has it so, that says which runs find it,
+  // and the one from the call, which another block may have given back since, is not added beside it.
+  let from = l.desk.count
+  for n in 0..size(&l, made) {
+    let k = member(&l, made, n)
+    let one = abode(&l, k)
+    if k != outer { l.room.push(&l.desk, within(&l, first_made(&l, one.base), one.path)) }
+  }
+  let has_now = gathered(&l, from)
+  return both(&l, made, without_found(&l, was, has_now))
 }
 
 // Has the parameters of the block [block] lead to what the function hands to it in its last run, all but the last
