@@ -63,20 +63,20 @@ workload(tick: u32) {
 }
 
 // The place of the entry that is [back] places before the newest.
-fn place(of: &History(T, N), back: u32) -> u32 in 0..N? where T in any, N in 1..=most {
+fn place(of: History(T, N), back: u32) -> u32 in 0..N? where T in any, N in 1..=most {
   if back >= of.count { return none }
   let at = (u64(of.next) + N - 1 - back) % N else { return none }
   return at
 }
 
 /// Returns the entry that is [back] places before the newest, which has 0, or `none` if there are fewer.
-export fn last(of: &History(T, N), back: u32) -> T? where T in any, N in 1..=most {
+export fn last(of: History(T, N), back: u32) -> T? where T in any, N in 1..=most {
   let at = of.place(back) else { return none }
   return of.entries[at]
 }
 
 /// Returns the tick of the entry that is [back] places before the newest, or `none` if there are fewer.
-export fn tick_of(of: &History(T, N), back: u32) -> u32? where T in any, N in 1..=most {
+export fn tick_of(of: History(T, N), back: u32) -> u32? where T in any, N in 1..=most {
   let at = of.place(back) else { return none }
   return of.ticks[at]
 }
@@ -87,7 +87,7 @@ export fn tick_of(of: &History(T, N), back: u32) -> u32? where T in any, N in 1.
 /// With an entry for each tick this is one look, and else a binary search. It counts on ticks that never go back. If
 /// they do, it finds some entry that is not past [tick], and it may miss one. Call [drop_from] first where time runs
 /// backwards.
-export fn back_of(of: &History(T, N), tick: u32) -> u32? where T in any, N in 1..=most {
+export fn back_of(of: History(T, N), tick: u32) -> u32? where T in any, N in 1..=most {
   let newest = of.tick_of(0) else { return none }
   if newest <= tick { return 0 }
   let guess = newest - tick
@@ -113,13 +113,13 @@ export fn back_of(of: &History(T, N), tick: u32) -> u32? where T in any, N in 1.
 /// Returns the last entry of the tick [tick], or if that has none, of the nearest tick before it: how things stood
 /// then. It is the entry at [back_of]. Returns `none` if there never was one, and if it went. What happened in just
 /// that tick is [of_tick].
-export fn at_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
+export fn at_tick(of: History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
   let back = of.back_of(tick) else { return none }
   return of.last(back)
 }
 
 /// Returns the last entry of just the tick [tick], and `none` if that has none or it went.
-export fn of_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
+export fn of_tick(of: History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
   let back = of.back_of(tick) else { return none }
   return if of.tick_of(back) == tick then of.last(back) else none
 }
