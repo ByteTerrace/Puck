@@ -10,7 +10,7 @@ import Lists
 import Relations
 import Supplies
 import Types
-import Wholes
+import BigIntegers
 
 const nowhere: u32 = Core.nowhere
 
@@ -75,18 +75,18 @@ positional fn unit_of(known: &Relations.Relations, types: &[Types.Table], v: u32
 // [n] steps of [own] as steps of which [times] are 1, no less than that or for [is_low] of `false` no more.
 positional fn scaled(
   r: &Reach,
-  n: Wholes.Whole,
+  n: BigIntegers.Integer,
   own: FormulaRanges.Node,
-  times: Wholes.Whole,
+  times: BigIntegers.Integer,
   is_low: bool,
-) -> Wholes.Whole {
+) -> BigIntegers.Integer {
   let pool = &r.desk.pool
   let all = pool.multiply(pool.multiply(n, own.over), times)
   return if is_low then pool.divide(all.negated(), own.under).negated() else pool.divide(all, own.under)
 }
 
 // The number [n] as the pool has it, or `none` where it has more than 256 bits: then the ranges of the parts say all.
-positional fn whole(r: &Reach, n: Edges.End) -> Wholes.Whole? {
+positional fn whole(r: &Reach, n: Edges.End) -> BigIntegers.Integer? {
   let size = n.size()
   if not size.is_within(Edges.positive(greatest(u256))) { return none }
   let bits = size.bits()
@@ -95,8 +95,8 @@ positional fn whole(r: &Reach, n: Edges.End) -> Wholes.Whole? {
 }
 
 // What the pool has as [n], or the farthest number on that side.
-positional fn end(r: &Reach, n: Wholes.Whole) -> Edges.End {
-  let words = Wholes.words(pool = &r.desk.pool, a = n)
+positional fn end(r: &Reach, n: BigIntegers.Integer) -> Edges.End {
+  let words = BigIntegers.words(pool = &r.desk.pool, a = n)
   if length(words) > 4 { return if n.size < 0 then Edges.least else Edges.most }
   var all: u256 = 0
   for k in 0..length(words) { all = all | (u256(words[k]) << (64 * k)) }

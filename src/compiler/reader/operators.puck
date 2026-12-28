@@ -17,7 +17,7 @@ import SecretShapes
 import Subjects
 import Types
 import Typing
-import Wholes
+import BigIntegers
 import Writing
 
 const nowhere: u32 = Writing.nowhere
@@ -148,8 +148,8 @@ export positional fn float32_of(c: &Writing.Writer, number: Exacts.Number) -> u3
   let is_below = number.top.size < 0
   let size = if is_below then number.negated() else number
   // 2 to the power of `e` is the step in which it has 24 bits, or the least one there is.
-  let above = Wholes.bits(pool = &r.pool, a = size.top)
-  let below = Wholes.bits(pool = &r.pool, a = size.bottom)
+  let above = BigIntegers.bits(pool = &r.pool, a = size.top)
+  let below = BigIntegers.bits(pool = &r.pool, a = size.bottom)
   var e = max(i32(clamp(above, 0, 1 << 20)) - i32(clamp(below, 0, 1 << 20)) - 24, -149)
   var steps = in_steps(&c, size, e)
   if r.compare(steps, r.whole(1 << 24)) >= 0 {
