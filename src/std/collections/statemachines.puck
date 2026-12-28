@@ -179,8 +179,8 @@ example {
 
 /// Packs one symbol as [pack_symbol] does, or returns `none` if it cannot be packed, reusing [of] to avoid scanning the
 /// entire table for each symbol. Pass the result of [known_of] for the same unchanged [table] and [symbols]. A table of
-/// another size than [of] records gives `none`, as does an entry of this symbol that [of] rules out. A change to another
-/// symbol's entries is not seen.
+/// another size than [of] records gives `none`, as does an entry of this symbol that [of] rules out. A change to
+/// another symbol's entries is not seen.
 export fn pack_known(
   of: Known,
   table: [u8],
@@ -203,8 +203,8 @@ export fn pack_known(
   for shift in 0..most_states { allowed[shift] = empty }
   for state in 0..states {
     let to = table[state * symbols + symbol] else { return none }
-    // A target that names no state is a rejection only if it says so and [of] knows of rejections. Packing any other one
-    // as a rejection would give a different machine, or one that rejection does not hold in.
+    // A target that names no state is a rejection only if it says so and [of] knows of rejections. Packing any other
+    // one as a rejection would give a different machine, or one that rejection does not hold in.
     if to >= states and (to != reject or not of.rejects) { return none }
     allowed[shifts[state] & last] = if to < states then 1 << (shifts[to] & last) else ~used
   }
