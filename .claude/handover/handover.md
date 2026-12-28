@@ -119,6 +119,16 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    Nine worlds, five turns, `worlds/cores-350ad83873.txt`, states agree. On one core: wilds 0.951, ambertide 0.973, pinball 0.972
    (alone before: `cores-350ad83873-pinball.json`), cells 1.011 in each of five pairs, by wrong guesses, the branch is not known.
    The table on `rivals-deck` (ed0ce026ff) stands for 115.
+   Landing 117 (d52f7824a3) against 115, 2026-12-28, stands for 118 (50e0f8eafa) too, by the word of the relay: `rivals/puck115b-*`,
+   `puck117-*`, `runs-117.json`, `map-117.json` (114, 115 and 117, five turns), `whichloop-117.txt`. Digests agree. map_find of 32768 is
+   back at 114: 19.33, 19.96, 19.31 ns; map_miss 19.25, 19.89, 19.64. The pads in front of run_find_key and Maps.place_of are gone. But a
+   true loop that holds a trap (`ud1`) which it jumps over loses its pad too, nine of them in the suite: that of Bytes.copy, 36
+   bytes, crosses a line, and list_append of 16KiB takes 1.080. big_from_text of 256 bits takes 1.114, not by wrong guesses: why is
+   not known. Every world has another host and library by 117, but only cells, court, gloves, moon, nightshift and pinball other code
+   of their own (`worlds/images-117.txt`). These and wilds are even: `worlds/cores-d52f7824a3.txt` and `-2.txt`. States agree.
+   `seed --make` by origin/memory f3891679da against 116: 1.002 of the processor time, a peak of 874 MiB for 1370 on one core and 930
+   for 1403 on all, `worlds/makes.py`, `worlds/memory-f3891679da/`. "all together" of `PUCK_MEMORY=1` at most adds peaks of
+   different times and is no peak.
    A session of the relay may not get a message: it answers each with one line, and what has none after 20 minutes goes again.
    Landing 100 (28d90734), 2026-12-28, `worlds/cores-9fd2a7c8c4.txt`: cells is back at 1.01 of 93, `Cells.evolve` at 6.9 to 7.9 us a
    tick. ambertide on one core is 1.5% slower than by 99. The worlds that split are even with 99 on all cores (`-split.txt`).
