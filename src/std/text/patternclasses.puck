@@ -17,8 +17,8 @@
 /// `gc=` or `General_Category=`, which take nothing else, and `L&` for `LC`; `Alphabetic`, `White_Space`,
 /// `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by its name, also behind `sc=` or `Script=`; and a block
 /// behind `In`, `blk=` or `Block=`. `Unknown` is the script of the code points that have none, and `No_Block` the block
-/// of those in none. Names are compared as UAX #44 has it, so case, spaces, `-` and `_` do not count; a `is` in front is
-/// not left out.
+/// of those in none. Names are compared as UAX #44 has it, so case, spaces, `-` and `_` do not count; a `is` in front
+/// is not left out.
 ///
 /// Left out: the four letters of ISO 15924 for a script (`Latn`, `Grek`, `Zyyy`, `Zinh`, `Zzzz`), the other short names
 /// that `PropertyValueAliases.txt` gives scripts and blocks, the property `Script_Extensions`, for a script is the
@@ -910,9 +910,9 @@ export fn close_ascii_cases(to: &PatternLetters.Draft) {
 // binary carries that table and not the two files, and a name is looked up in it without reading a line.
 
 // A range of the table in one number: its first code point on top, so that sorting puts ranges in the order of their
-// code points, its last one below that and a number below both. While a file is read the number is the place in the file
-// where the name stands, and in the table it is the number of the name. The place takes 18 bits, so a file can have 256
-// KiB, and `Scripts.txt` has 191.
+// code points, its last one below that and a number below both. While a file is read the number is the place in the
+// file where the name stands, and in the table it is the number of the name. The place takes 18 bits, so a file can
+// have 256 KiB, and `Scripts.txt` has 191.
 const low_shift: u32 = 39
 const high_shift: u32 = 18
 const number_mask: u64 = (1 << high_shift) - 1
@@ -1085,9 +1085,9 @@ positional fn add_gaps(to: &PatternLetters.Draft, first: u32, end: u32) {
   if next < code_points { PatternLetters.add(to = &to, low = next, high = code_points - 1) }
 }
 
-// Puts the code points of the script [name], or with [is_block] of the block of that name, into [to], or returns `false`
-// if no script or block is called so. `Unknown` is the script, and `No_Block` the block, of what no line of the file
-// names.
+// Puts the code points of the script [name], or with [is_block] of the block of that name, into [to], or returns
+// `false` if no script or block is called so. `Unknown` is the script, and `No_Block` the block, of what no line of the
+// file names.
 positional fn add_listed(to: &PatternLetters.Draft, name: [u8], is_block: bool) -> bool {
   let first_name: u32 = if is_block then listed.script_names else 0
   let end_name = if is_block then listed.names else listed.script_names

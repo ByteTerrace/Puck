@@ -13,10 +13,10 @@
 ///       }
 ///     }
 ///
-/// A table answers whether a whole text is in the language ([accepts]), what the longest match at a place is ([longest])
-/// and what the matches of a text are ([next]). The first match from a place on is [next] of a [Search] whose
-/// [Search.at] is that place, and the number of matches is the number of turns of the loop above. It replaces nothing: a
-/// world that writes a text with its matches changed puts the parts together itself.
+/// A table answers whether a whole text is in the language ([accepts]), what the longest match at a place is
+/// ([longest]) and what the matches of a text are ([next]). The first match from a place on is [next] of a [Search]
+/// whose [Search.at] is that place, and the number of matches is the number of turns of the loop above. It replaces
+/// nothing: a world that writes a text with its matches changed puts the parts together itself.
 ///
 /// A table says its own format. It can come from a file or over a wire, so it is checked before it is matched by
 /// ([is_table]): one that is cut short, of another format, or with a number that leads out of it is not read.
@@ -902,10 +902,11 @@ export fn room_for(table: [u32], bytes: u64) -> u64? {
   return room_of(bytes, l.branches, l.states)
 }
 
-/// Returns the longest match that begins at the place [at], by a table of [write], or `absent` if none does, also where [at]
-/// is within a letter. [room] is needed only for a lookahead of more than one letter, and then `length(text) / 64 + 1`
-/// words are enough, which [room_for] says more than. It writes into [room], so give it not that of a [Search] that is under way. It is `failed` if [is_table] does
-/// not hold of [table], or the room is too small. Each call makes the pass of [is_table] first.
+/// Returns the longest match that begins at the place [at], by a table of [write], or `absent` if none does, also where
+/// [at] is within a letter. [room] is needed only for a lookahead of more than one letter, and then
+/// `length(text) / 64 + 1` words are enough, which [room_for] says more than. It writes into [room], so give it not
+/// that of a [Search] that is under way. It is `failed` if [is_table] does not hold of [table], or the room is too
+/// small. Each call makes the pass of [is_table] first.
 export fn longest(table: [u32], text: [u8], at: u64, room: &[u64]) -> Outcome {
   let l = checked(table) else { return .failed }
   let made = stack([Branch; most_branches])
@@ -928,9 +929,9 @@ export fn longest(table: [u32], text: [u8], at: u64, room: &[u64]) -> Outcome {
 
 /// Returns the next match of [s], as `Patterns.next` does of a pattern: the one that begins first of those from
 /// [Search.at] on, and of these the longest. The matches do not lie over each other; an empty one can stand where the
-/// one before it ends. It is `failed` if [is_table] does not hold of [table], or if the room of [s] has fewer words than
-/// [room_for] says. A call that begins to mark makes the pass of [is_table]; those behind it read the head alone, so
-/// the table has to be the same from call to call.
+/// one before it ends. It is `failed` if [is_table] does not hold of [table], or if the room of [s] has fewer words
+/// than [room_for] says. A call that begins to mark makes the pass of [is_table]; those behind it read the head alone,
+/// so the table has to be the same from call to call.
 export fn next(table: [u32], s: &Search) -> Outcome {
   // It begins to mark where [next_match] does.
   let begins = s.at < (s.marked else greatest(u64))

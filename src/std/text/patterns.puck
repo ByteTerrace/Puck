@@ -81,8 +81,8 @@
 /// ## How it is made
 ///
 /// The sets of characters that a pattern names cut the characters into a few classes, its letters. The pattern becomes
-/// a term, and reading a letter takes a term to its derivative, what may still follow ([PatternTerms]). Each term that is
-/// reached is a state, and the states and the steps between them are a machine. Anchors and lookarounds become
+/// a term, and reading a letter takes a term to its derivative, what may still follow ([PatternTerms]). Each term that
+/// is reached is a state, and the states and the steps between them are a machine. Anchors and lookarounds become
 /// languages that the text in front of a match, and the text behind it, have to be in.
 ///
 /// The first match, and all of them, are found in two passes, as RE# does it. One pass reads the text from its end with
@@ -98,8 +98,9 @@
 ///
 /// [read] takes all room that a pattern will ever need from the source that it is given, its tables and what it works
 /// with while it reads: about 860 KB for a short pattern at the limit of states that it has unless it says another, and
-/// less with a lower one, see [read]. So an arena of 1 MiB holds one such pattern. Nothing grows afterwards and matching takes no memory. A search needs room for its marks and
-/// notes, which the caller gives. A search that is given as many words as [room_for] says never fails for want of them.
+/// less with a lower one, see [read]. So an arena of 1 MiB holds one such pattern. Nothing grows afterwards and
+/// matching takes no memory. A search needs room for its marks and notes, which the caller gives. A search that is
+/// given as many words as [room_for] says never fails for want of them.
 ///
 /// Matching takes one step of a table for each letter and pass. It takes time in step with the length of the text,
 /// whatever the pattern is: where the run behind one match reads on for a longer one in vain, the search notes that and
@@ -230,8 +231,8 @@ positional fn stop_full(p: &Pattern) {
 ///
 /// A short pattern takes about 860 KB at a [Pattern.state_limit] of 1,024, and 64 KB more with a lookahead: some 650 KB
 /// for its terms and states, and 200 KB that only reading works with, which stays taken as the rest does. Most of it
-/// goes by the limit, about 600 bytes for each state and 4 for each state and letter, so a pattern that needs few states
-/// takes much less with a low limit. A source that has too little gives [PatternSyntax.Fault.no_memory].
+/// goes by the limit, about 600 bytes for each state and 4 for each state and letter, so a pattern that needs few
+/// states takes much less with a low limit. A source that has too little gives [PatternSyntax.Fault.no_memory].
 export fn read(p: &Pattern, spelling: [u8], from: &Memory.Source) -> bool {
   p.is_read = false
   p.is_whole = false
