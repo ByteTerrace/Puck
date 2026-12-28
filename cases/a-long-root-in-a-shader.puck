@@ -1,0 +1,14 @@
+// A shader takes the root of a number of 128 bits, as a tick does.
+module ALongRootInAShader
+state { a: u64 = 9 }
+
+export fn root(a: u64) -> u64 { return wrap(isqrt((u128(a) << 64) | 1)) }
+
+example {
+  root(9) == 3 << 32
+  root(greatest(u64)) == greatest(u64)
+}
+
+pass p: compute(1) {
+  kernel(i: element_index) -> u32 { wrap(u32(isqrt((u128(latest(a)) << 64) | 1))) }
+}
