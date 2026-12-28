@@ -1372,8 +1372,8 @@ export positional fn complain(p: &Program, at: [u8], what: [u8]) {
 ///
 /// What stays is what the back asks on the way to a program: the table of types, those rows of each module
 /// ([Program.shown]), the name, path and secrets of each unit ([Program.units]) and the messages. Without its sources a
-/// unit has no tree: [place_of], [failed] and [tree_of] must not be asked of it, and no message of [Program.told] can be
-/// shown again.
+/// unit has no tree: [place_of], [failed] and [tree_of] must not be asked of it, and no message of [Program.told] can
+/// be shown again.
 export positional fn bare(p: &Program, keeps_sources: bool) {
   for k in 0..p.units.count {
     if let to = &read_of(&p, k)[0] {
