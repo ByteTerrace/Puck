@@ -108,11 +108,12 @@ export struct Order {
   keeps_steps: bool = false  /// Whether the steps of each module are kept as text in [Maker.steps].
 }
 
-// A function that a world has run: [name] of the module of the unit [unit], which the digest of its source begins with.
-struct Rooted { unit: u32 name: [u8] }
+/// A function that a world has run: [name] of the module of the unit [unit], which the digest of its source begins
+/// with.
+export struct Rooted { unit: u32 name: [u8] }
 
-// A function that the code of a root reaches, by the names of its module and its own.
-struct Called { module: [u8] name: [u8] }
+/// A function that the code of a root reaches, by the names of its module and its own.
+export struct Called { module: [u8] name: [u8] }
 
 // A module with a `migrate`: what that says, and whether a state of the running plan waits for it.
 export struct Taking { name: [u8] said: [u8] takes: bool }
