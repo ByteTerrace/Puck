@@ -76,10 +76,10 @@ positional fn ran(m: &Shell.Shell, word: [u8], all: [Shell.Path], asked: &Comman
 
 // Does the command [word] with the words behind it. Returns the exit code.
 positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path], asked: &CommandLines.Parsed) -> u32 {
-  if word == "check" { return Reviewing.check(&m, rest) }
-  if word == "link" { return Shipping.link(&m, rest) }
-  if word == "build" { return Assembling.build(&m, rest) }
-  if word == "compose" { return Assembling.compose(&m, rest) }
+  if word == "check" { return Reviewing.check(&m, &asked) }
+  if word == "link" { return Shipping.link(&m, &asked) }
+  if word == "build" { return Assembling.build(&m, &asked) }
+  if word == "compose" { return Assembling.compose(&m, &asked) }
   if word == "run" { return Performing.run(&m, rest) }
   if word == "states" { return Witnessing.states(&m, &asked) }
   if word == "explain" { return Expounding.explain(&m, &asked) }

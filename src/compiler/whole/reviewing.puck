@@ -6,6 +6,7 @@
 ///
 /// With one of the last four all blocks run once more ([Examining.Tries]).
 raw module Reviewing
+import CommandLines
 import Assembling
 import Casing
 import Checkouts
@@ -27,7 +28,6 @@ import Shell
 import Sourcing
 import Texts
 import Trapping
-import Usage
 import Verdicts
 import Worldmaking
 
@@ -51,55 +51,23 @@ struct Asked {
 }
 
 /// Does `puckc check` with the words behind its name. Returns the exit code.
-export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  if any(for one in words { one.text == CommandLine.opt_links.name }) {
-    let places = stack(Lists.List(Shell.Path))
-    for one in words { if one.text != CommandLine.opt_links.name { m.room.push(&places, one) } }
-    return LinkChecks.links(&m, places.used())
-  }
+export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
+  Checkouts.put_operands(&m, &typed, 0, &paths)
+  if CommandLines.given(&typed, CommandLine.opt_links) { return LinkChecks.links(&m, paths.used()) }
   let asked = stack(Asked())
-  var at: u64 = 0
-  while at < length(words) bound CommandLines.most_words {
-    let one = words[at]
-    let next = (words[at + 1] else Shell.Path()).text
-    let word = one.text
-    at += 1
-    if (word[0..2] else "") != "--" {
-      m.room.push(&paths, one)
-    } else if word == CommandLine.opt_each.name {
-      asked.each = true
-    } else if word == CommandLine.opt_fix.name {
-      asked.fix = true
-    } else if word == CommandLine.opt_json.name {
-      asked.json = true
-    } else if word == CommandLine.opt_unjudged.name {
-      asked.unjudged = true
-    } else if word == CommandLine.opt_update_cases.name {
-      asked.update = true
-    } else if word == CommandLine.opt_passes.name {
-      asked.tries.passes = true
-    } else if word == CommandLine.opt_isa.name {
-      asked.tries.upper = next == "upper"
-      at = (at + 1)
-    } else if word == CommandLine.opt_scribble.name {
-      asked.tries.scribbles = true
-    } else if word == CommandLine.opt_arm64.name {
-      asked.tries.arm64 = next
-      at = (at + 1)
-    } else if word == CommandLine.opt_platform.name {
-      asked.tries.web = next == "web"
-      at = (at + 1)
-    } else if word == CommandLine.opt_root.name {
-      asked.root = next
-      at = (at + 1)
-    } else if word == CommandLine.opt_worker.name {
-      asked.worker = next
-      at = (at + 1)
-    } else {
-      return Usage.unknown(command = "check", option = word)
-    }
-  }
+  asked.each = CommandLines.given(&typed, CommandLine.opt_each)
+  asked.fix = CommandLines.given(&typed, CommandLine.opt_fix)
+  asked.json = CommandLines.given(&typed, CommandLine.opt_json)
+  asked.unjudged = CommandLines.given(&typed, CommandLine.opt_unjudged)
+  asked.update = CommandLines.given(&typed, CommandLine.opt_update_cases)
+  asked.root = CommandLines.value(&typed, CommandLine.opt_root) else ""
+  asked.worker = CommandLines.value(&typed, CommandLine.opt_worker) else ""
+  asked.tries.passes = CommandLines.given(&typed, CommandLine.opt_passes)
+  asked.tries.scribbles = CommandLines.given(&typed, CommandLine.opt_scribble)
+  asked.tries.upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
+  asked.tries.web = (CommandLines.value(&typed, CommandLine.opt_platform) else "") == "web"
+  asked.tries.arm64 = CommandLines.value(&typed, CommandLine.opt_arm64) else ""
   if asked.tries.upper and (not Cpu.is_there() or Cpu.isa_level() < 2) {
     let first: [u8] = "`--isa upper` runs code of ISA 2, which this processor or its system lacks"
     return Checkouts.refuse(first = first, second = "", third = "")
