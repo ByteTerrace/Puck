@@ -2048,7 +2048,8 @@ positional fn say_later(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
       for n in 0..size(&l, there) {
         let one = member(&l, there, n)
         if has(&l, own, one) { continue }
-        if base_of(&l, one).kind == .found or over_by(&l, &types, &facts, &l.at_runs, one) != nowhere {
+        let kind_there = base_of(&l, one).kind
+        if kind_there == .found or kind_there == .given or over_by(&l, &types, &facts, &l.at_runs, one) != nowhere {
           l.room.push(&l.desk, one)
         }
       }
@@ -5997,6 +5998,8 @@ positional fn blocks(
           one = block.beside
           continue
         }
+        // What this run gave the function can have put somewhere for the next one.
+        if l.given != empty { put_given(&l, &types, &m, at, step, f, rows) }
         if run_again(&l, &types, at, step, changed, held, wrap(count * 2)) { l.changed = true }
         if join(&l, &types, &facts, &entry_state, &l.now) { is_new = true }
       }
@@ -6187,6 +6190,43 @@ positional fn held_there(
   see(&l, made)
   see(&l, l.first_view)
   return made
+}
+
+// Has the places where the callee of the call [step] at [at] puts what its block gives, or where that lies while one runs,
+// hold that too.
+positional fn put_given(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  step: Core.Step,
+  f: Modules.Function,
+  rows: [Modules.Kept],
+) {
+  for row in rows {
+    let one = Summaries.said(row)
+    let verb = Summaries.verb(one.what)
+    if verb != u32(Summaries.Verb.puts) and verb != u32(Summaries.Verb.later) { continue }
+    if not is_given_by_block(one.by) or one.what.rest & Summaries.result != 0 { continue }
+    let flags = Summaries.sure | Summaries.only | Summaries.failing
+    let of = Summaries.Entry(outer = one.what.outer, rest = one.what.rest & ~flags)
+    let there = showing(&l, &types, meant(&l, &types, &m, f, at, step, of, 0))
+    for n in 0..size(&l, there) {
+      let to = member(&l, there, n)
+      if to == outer { continue }
+      let place = abode(&l, to)
+      let type = Abodes.type_at(&types, base_of(&l, to).type, place.path)
+      let count = parts_of(&types, type)
+      if count == 0 { put_at(&l, &types, to, l.given, false) }
+      // Of a struct each member goes where it belongs.
+      for nth in 0..count {
+        if not Summaries.leads(&types, types.atoms(type)[nth] else 0) { continue }
+        let path = atom_path(&types, type, nth)
+        let its = meant(&l, &types, &m, f, at, step, one.by, path)
+        put_at(&l, &types, within(&l, place.base, Abodes.joined(place.path, path)), its, false)
+      }
+    }
+  }
 }
 
 // The next run of a block of the call [step] at [at]: each of its blocks begins with what the last one left in the
