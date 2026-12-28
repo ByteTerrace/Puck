@@ -194,8 +194,9 @@ positional fn notes(s: &Subjects.Subject, from: u32, say: [u8]) {
   }
 }
 
-// Tells what the arms of each `match` over a whole number lack of what can come there (`A010`), and each arm with a
-// number that cannot come (`A015`). With [is_quiet] the second is not asked, since another type can have it.
+// Tells what the arms of each `match` over a whole number lack of what can come there (`A010`), each arm with a
+// number that cannot come (`A015`), and an `else` that the other arms leave nothing (`A012`). With [is_quiet] the last
+// two are not asked, since another type can have it.
 positional fn matches(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, is_quiet: bool) {
   let steps = body.steps
   for at in 0..length(steps) {
@@ -219,7 +220,19 @@ positional fn matches(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fac
         )
       }
     }
-    if any(for one in rows { one.is_rest }) { continue }
+    if let rest = first(for one in rows where one.is_rest) {
+      // The rest has what the other arms leave. Another type of a function for several can leave it something.
+      if not is_quiet and lacking(rows, can) == none {
+        s.tell(
+          .A012,
+          rest.node,
+          "This `else` takes nothing: the other arms have every number that can come\nhelp: Remove it.\nfix: ",
+          "",
+          "",
+        )
+      }
+      continue
+    }
     let missing = lacking(rows, can) else { continue }
     s.tell(
       .A010,
@@ -233,14 +246,15 @@ positional fn matches(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fac
   }
 }
 
-// The first numbers of [can] that no arm of [rows] takes, or `none` where each has one. Each turn steps over an arm.
+// The first numbers of [can] that no arm of [rows] takes by a number, or `none` where each has one. The rest is no such
+// arm. Each turn steps over an arm.
 positional fn lacking(rows: [Core.Way], can: Bounds.Range) -> Bounds.Range? {
   var next = can.low
   for _ in 0..=length(rows) {
     if not next.is_within(can.high) { return none }
     var is_taken = false
     for one in rows {
-      if one.low.is_within(next) and next.is_within(one.high) {
+      if not one.is_rest and one.low.is_within(next) and next.is_within(one.high) {
         next = one.high.more(1)
         is_taken = true
       }
@@ -254,7 +268,9 @@ positional fn lacking(rows: [Core.Way], can: Bounds.Range) -> Bounds.Range? {
   }
   if not next.is_within(can.high) { return none }
   var high = can.high
-  for one in rows { if next.is_within(one.low) and one.low.is_within(high) { high = one.low.more(-1) } }
+  for one in rows {
+    if not one.is_rest and next.is_within(one.low) and one.low.is_within(high) { high = one.low.more(-1) }
+  }
   return Bounds.Range(low = next, high = high)
 }
 
