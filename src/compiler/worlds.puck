@@ -36,6 +36,8 @@ export struct Known {
   untold: [[u8]]       /// what it exports that has mistakes
   implements: [u8]     /// the interface that it implements, if it does
   face: Interfaces.Interface   /// read from the bytes, once an instance names the module
+  /// The names of its inputs as the source has them. [face] has them in the order of their names.
+  written: [[u8]]
 }
 
 /// A type: its number among those of the module number [module].
@@ -1043,13 +1045,24 @@ positional fn instance(w: &Work, id: u32) {
   w.book.supply.push(&w.world.instances, Instance(key = key, at = id, was = was, module = module, given = given))
 }
 
+// Those of [names], inputs of the module [module], in the order in which its source has them, which is where whoever
+// reads a list of them looks for them.
+positional fn as_written(w: &Work, module: u32, names: [[u8]]) -> [[u8]] {
+  let known = w.known
+  let of = known[module] else { return names }
+  let all = stack(Lists.List([u8]))
+  for one in of.written { if any(for name in names { name == one }) { w.book.supply.push(&all, one) } }
+  return all.used()
+}
+
 // The arguments as they would be written, with [or_else] for what is not bound.
-positional fn bound_text(w: &Work, all: [[u8]], bound_to: [[u8]], or_else: [[u8]]) -> [u8] {
+positional fn bound_text(w: &Work, module: u32, all: [[u8]], bound_to: [[u8]], or_else: [[u8]]) -> [u8] {
   var text: [u8] = "("
-  for i in 0..min(length(all), length(bound_to)) {
+  for name in w.as_written(module, all) {
+    let i = first_position(for it in all where it == name) else { continue }
     var value = or_else[i] else ""
-    if bound_to[i] != "" { value = bound_to[i] }
-    if value != "" { text = w.text([text, if text == "(" then "" else ", ", all[i], " = ", value]) }
+    if (bound_to[i] else "") != "" { value = bound_to[i] else "" }
+    if value != "" { text = w.text([text, if text == "(" then "" else ", ", name, " = ", value]) }
   }
   return w.text([text, ")"])
 }
@@ -1090,7 +1103,7 @@ positional fn bind(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: &[[u8]
   }
   if bound_to[number] != "" {
     let say = "Input `{a}` is bound more than once\nhelp: Keep only one binding for `{a}`."
-    w.tell(.T021, whole, say, [named, w.bound_text(all, bound_to, [])])
+    w.tell(.T021, whole, say, [named, w.bound_text(module, all, bound_to, [])])
     w.more(w.tree.span(list), "\nplaceholder: {b}")
     return
   }
@@ -1294,7 +1307,8 @@ positional fn is_bound(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: [[
   let list = w.parts(&w.tree, id, .Arguments)[0] else id
   let what = if open.count == 1 then "input" else "inputs"
   let say = "Unbound {a} {b} on module `{c}`\nhelp: Give each a value, such as `{c}{d}`."
-  w.tell(.W005, at, say, [what, w.list_text(open.used()), of.name, w.bound_text(all, bound_to, values)])
+  let listed = w.list_text(w.as_written(module, open.used()))
+  w.tell(.W005, at, say, [what, listed, of.name, w.bound_text(module, all, bound_to, values)])
   if needs_seat and source == "" { w.more((at.start, at.start), "\nplaceholder: seat gamepad\n  ") }
   w.more(w.tree.span(list), "\nplaceholder: {d}")
   return false

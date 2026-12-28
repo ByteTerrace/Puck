@@ -310,6 +310,9 @@ positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
     }
     let s = &read.writer.s
     if s.m.implements != 0 { one.implements = s.text(s.m.implements) }
+    let written = stack(Lists.List([u8]))
+    for input in s.m.inputs.used() { w.room.push(&written, s.text(input.name)) }
+    one.written = written.used()
     let bytes = stack(Lists.List(u8))
     if not s.m.is_broken and Planfaces.write(&s, &bytes) { one.bytes = bytes.used() }
   }
@@ -1116,11 +1119,7 @@ positional fn shows(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) {
     let bytes = s.row(one.type).bytes
     // A plan counts the inputs without the numbers.
     var input = Blueprints.none
-    if one.input != nowhere {
-      let inputs = s.m.inputs.used()
-      let before = count(for n in 0..min(one.input, length(inputs)) where not inputs[n].is_number)
-      input = clamp(before, 0, greatest(u32))
-    }
+    if one.input != nowhere { if let of = s.m.inputs.get(one.input) { input = of.place } }
     let own = Composing.Shown(input = input, member = one.member, offset = one.offset, bytes = u32(bytes))
     all[k] = own
     sheet.shown_bytes = sat(one.offset + u32(bytes))

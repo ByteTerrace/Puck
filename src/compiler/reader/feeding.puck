@@ -11,6 +11,7 @@ import Enquiring
 import Constants
 import Core
 import Edges
+import Lists
 import Modules
 import Naming
 import Operators
@@ -36,6 +37,10 @@ export positional fn all(c: &Writing.Writer) {
     let _ = Reckoning.end(&c)
     let _ = c.s.m.inputs.set(index = k, item = row)
   }
+  // Only now is it known which are numbers, and no input comes behind this.
+  let names = stack(Lists.List([u8]))
+  for one in c.s.m.inputs.used() { c.s.work.push(&names, c.s.text(one.name)) }
+  Modules.place(&c.s.m.inputs.used(), names.used())
   // Read here, where the inputs are known and the source is at hand: a test of another module asks it
   // ([Intrinsics.state_here]).
   for k in 0..c.s.m.functions.count {

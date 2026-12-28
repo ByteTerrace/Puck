@@ -14,6 +14,7 @@ import Lists
 import Maps
 import Pir
 import Spans
+import Views
 
 const nowhere: u32 = greatest(u32)
 
@@ -250,6 +251,39 @@ export struct Input {
   constant: u32 = nowhere   /// What it is without a world, in [Module.constants].
   /// For an array of another world the type of what reading it gives, a view that may be none.
   shows: u32 = 0
+  /// Its place among the inputs that are numbers as it is one, or among all the others, as [place] gives it. A face, the
+  /// code of a tick, what a pass reads and a plan have an input by this place and by nothing else.
+  place: u32 = 0
+}
+
+/// Gives each of [inputs] its place ([Input.place]): in the order of the names, so that where a source declares an input
+/// says nothing of what its module does. [names] has the name of each at the same index.
+export positional fn place(inputs: &[Input], names: [[u8]]) {
+  for k in 0..length(inputs) {
+    let number = inputs[k].is_number
+    let name = names[k] else { break }
+    var before: u32 = 0
+    for n in 0..min(length(inputs), length(names)) {
+      if inputs[n].is_number == number and Views.is_less(a = names[n], b = name) { wrap(before += 1) }
+    }
+    inputs[k].place = before
+  }
+}
+
+/// The input of [inputs] with the place [at] among the numbers, or with [is_number] false among all others.
+export positional fn placed(inputs: [Input], at: u32, is_number: bool) -> Input? {
+  return first(for one in inputs where one.is_number == is_number and one.place == at { one })
+}
+
+// Two orders of declaration give each name the same place, and numbers have places of their own.
+example {
+  let one = stack([Input(name = 1), Input(name = 2, is_number = true), Input(name = 3)])
+  let other = stack([Input(name = 3), Input(name = 1), Input(name = 2, is_number = true)])
+  place(one, stack(["right", "first", "left"]))
+  place(other, stack(["left", "right", "first"]))
+  one[0].place == 1 and one[2].place == 0 and one[1].place == 0
+  other[0].place == 0 and other[1].place == 1 and other[2].place == 0
+  (placed(one, 0, false) else Input()).name == 3 and (placed(other, 0, false) else Input()).name == 3
 }
 
 /// A source of random numbers.
