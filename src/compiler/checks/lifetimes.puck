@@ -2225,7 +2225,6 @@ positional fn mark_lent(l: &Lifetimes) {
   for k in 0..length(said) {
     let one = said[k]
     if Summaries.verb(one.what) != u32(Summaries.Verb.gives) { continue }
-    if one.by.rest & (Summaries.outside | Summaries.took) != 0 { continue }
     if any(for had in l.lent.used() { had.said == one and is_last_run(&l, had.step) }) { continue }
     said[k].by.rest = one.by.rest | Summaries.not_last
   }
@@ -4523,13 +4522,14 @@ positional fn calls(
       }
       if Summaries.verb(row.what) != u32(Summaries.Verb.gives) { continue }
       let what = Summaries.Entry(outer = row.what.outer, rest = row.what.rest & 0xF)
+      let rest = row.by.rest & ~Summaries.not_last
       if Summaries.is_buffer(row.by) {
-        say(&l, .gives, what, row.by)
+        say(&l, .gives, what, Summaries.Entry(outer = row.by.outer, rest = rest))
         continue
       }
       let its = meant(&l, &types, &m, f, at, step, row.by, 0)
-      if row.by.outer == 0 and row.by.rest == given_last {
-        say(&l, .gives, what, row.by)
+      if row.by.outer == 0 and rest == given_last {
+        say(&l, .gives, what, Summaries.Entry(rest = rest))
       } else if row.by.rest & Summaries.took != 0 {
         let flags = row.by.rest & (Summaries.took | Summaries.fresh)
         say_taken(&l, .gives, what, Abodes.Abode(source = with_named(&l, &types, its)), flags)
@@ -7061,7 +7061,7 @@ positional fn callees_own(
   begins: bool,
 ) -> u32 {
   // By this alone it is found again, whatever lies where by then.
-  let place = hashed(of.outer, of.rest & ~(Summaries.took | Summaries.fresh))
+  let place = hashed(of.outer, of.rest & ~(Summaries.took | Summaries.fresh | Summaries.not_last))
   let way = hash(place, wrap(way_of(&l) + u32(part)))
   let own = memory(&l, Abodes.Abode(kind = .room, root = at, born = at, way = way))
   if own == outer or not begins { return own }
