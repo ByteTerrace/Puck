@@ -12,6 +12,9 @@
 /// [Indexes.capacity] for how many keys a length holds. Limit untrusted keys because collisions can force a scan of the
 /// entire set. See [Maps] for key types, ordering, removal options and storage requirements. A set contains views and
 /// cannot be stored in state.
+///
+/// [is_subset], [equal] and [intersects] compare two sets, and [intersect_with] and [difference_with] change one by
+/// another. None of them allocates.
 module Sets
 import Indexes
 import Lists
@@ -147,6 +150,50 @@ export fn remove_where(from: &Set(K), predicate: fn(it: K) -> bool) -> u32 where
     }
   }
   return length(keys) - kept
+}
+
+// ---- Two sets
+
+/// Returns whether every key of [a] is a key of [of]. An empty set is a subset of every set.
+export fn is_subset(a: &Set(K), of: &Set(K)) -> bool where K in any {
+  if a.count() > of.count() { return false }
+  for key in a.used() {
+    if not of.contains(key) { return false }
+  }
+  return true
+}
+
+/// Returns whether the sets hold the same keys, in any order.
+export fn equal(a: &Set(K), b: &Set(K)) -> bool where K in any {
+  return a.count() == b.count() and a.is_subset(of = &b)
+}
+
+/// Returns whether the sets have at least one key in common.
+export fn intersects(a: &Set(K), b: &Set(K)) -> bool where K in any {
+  // Each key of the smaller set is looked up in the larger one.
+  if a.count() <= b.count() { return any_shared(smaller = &a, larger = &b) }
+  return any_shared(smaller = &b, larger = &a)
+}
+
+fn any_shared(smaller: &Set(K), larger: &Set(K)) -> bool where K in any {
+  for key in smaller.used() {
+    if larger.contains(key) { return true }
+  }
+  return false
+}
+
+/// Keeps only the keys that [other] holds too and returns the number removed. The keys that stay keep their order. One
+/// set handed as both keeps every key.
+export fn intersect_with(of: &Set(K), other: &Set(K)) -> u32 where K in any {
+  return of.remove_where((it) { not other.contains(it) })
+}
+
+/// Removes every key that [other] holds and returns the number removed. The keys that stay keep their order. One set
+/// handed as both ends empty.
+export fn difference_with(from: &Set(K), other: &Set(K)) -> u32 where K in any {
+  // Where [other] is [from], this reads the set that [remove_where] changes. That is sound because it asks for each key
+  // before it takes anything of that key out, and until then the key is found.
+  return from.remove_where((it) { other.contains(it) })
 }
 
 /// Removes all keys, retaining capacity and seed.
