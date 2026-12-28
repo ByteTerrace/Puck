@@ -390,6 +390,9 @@ export struct Step {
   /// Of a [Op.call] the first of its [Body.handed]. Of a [Op.check] that goes to an [Op.attempt] where in the operands
   /// the values begin that the second region of that begins with, as many as that takes.
   extra: u32 = 0
+  /// Which of the first 64 operands, by their bits, the source reads under a name with a written type, so that somebody
+  /// chose their width there.
+  said: u64 = 0
 }
 
 /// More that is said of a step.
@@ -441,6 +444,11 @@ export struct Value {
   is_loose: bool = false
   is_said: bool = false   /// Whether the source says its type, so that somebody chose its width.
   holds_cut: bool = false /// Whether a step that cuts to a type is among those whose width it takes.
+  /// While the code is read, what the name with a written type stands for is a second row of the value that it was
+  /// given: that one is [said_of] of the row, and the row [said_as] of it. No step reads the second row once the code
+  /// is kept ([Step.said]).
+  said_as: u32 = nowhere
+  said_of: u32 = nowhere
   /// Whether it is a choice between numbers without a type, which in another choice goes as such a number does.
   is_bare: bool = false
   /// Whether it is what one variant of an enum holds, in a variable whose members stand apart. It is any number while

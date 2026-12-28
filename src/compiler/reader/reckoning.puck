@@ -83,6 +83,7 @@ positional fn copied(c: &Writing.Writer) -> Core.Code {
   let d = &c.draft
   Writing.asks_ways(&c)
   if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
+  d.resolve()
   let to = &c.s.m.core
   return Core.Code(
     steps = c.s.code.put_all(&to.steps, d.steps.used()),

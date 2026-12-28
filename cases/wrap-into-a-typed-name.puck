@@ -33,6 +33,11 @@ fn in_a_member(p: u32, q: u32, k: u32 in 0..=7) -> u64 {
   return u64(p) * (pair.low | (k << 3)) + pair.high
 }
 
+fn built_with_a_member(p: u32, q: u32, k: u32 in 0..=7) -> u64 {
+  let pair = Pair(low = wrap(p - q), high = 2)
+  return u64(p) * (pair.low | (k << 3)) + pair.high
+}
+
 fn typed_first(p: u32, q: u32, n: u32 in 0..=7) -> u64 {
   let v: u32 = p << 3
   let k = v
@@ -51,6 +56,7 @@ example {
   in_a_way(p = 1, q = 3, k = 2) == 17
   stepped(p = 3, q = 1, k = 0) == 0xFFFFFFFE
   in_a_member(p = 3, q = 1, k = 2) == 56
+  built_with_a_member(p = 3, q = 1, k = 2) == 56
   typed_first(p = 0x20000001, q = 3, n = 2) == 72
   returned(p = 1, q = 2) == 0xFFFFFFFF
   handed(p = 3, q = 1) == 6

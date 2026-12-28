@@ -249,19 +249,44 @@ positional fn loosened(d: &Draft, made: u32, given: u32) {
 /// Notes that the source says the type of the value [at] where it converts to that.
 export positional fn says_type(d: &Draft, at: u32) { if let one = &d.values.used()[at] { one.is_said = true } }
 
-/// What a name with a written type stands for where it is given [at]: a value of its own, of which the source says the
-/// type, if bits can have been cut in [at]. [at] itself stays as it was, so whoever reads it under a name without a
-/// type, or writes the same operation once more, is still asked where that goes into a wider place.
+/// What a name with a written type stands for where it is given [at]: a second row of that value, if bits can have been
+/// cut in it. It is the same step and costs none, so reading asks of it what it asks of [at], and [resolve] has every
+/// step read [at] itself. So [at] stays as it was for whoever reads it under a name without a type, or writes the same
+/// operation once more, and no proof sees a value more.
 export positional fn under_written_type(d: &Draft, at: u32) -> u32 {
   let own = d.value(at)
-  if own.is != .result or not own.holds_cut or not d.row(own.type).is.kind.is_integer() { return at }
-  let made = d.held_open(at)
-  if made == at { return at }
-  if let one = &d.values.used()[made] {
-    one.is_said = true
-    one.holds_cut = false
-  }
+  if own.is != .result or not own.holds_cut or own.said_of != nowhere { return at }
+  if not d.row(own.type).is.kind.is_integer() { return at }
+  if own.said_as != nowhere { return own.said_as }
+  var row = own
+  row.said_of = at
+  row.holds_cut = false
+  row.first = nowhere
+  row.next = nowhere
+  row.name = 0
+  let made = d.room.put(&d.values, row)
+  if let one = &d.values.used()[at] { one.said_as = made }
   return made
+}
+
+/// Has each operand that reads what a name with a written type stands for read the value itself, and marks that in
+/// [Core.Step.said] of its step, which is all that is left of the name. It can be asked again as the code grows.
+export positional fn resolve(d: &Draft) {
+  for k in 0..d.steps.count {
+    let step = d.step(k)
+    var said = step.said
+    for n in 0..min(step.operands.count, 64) {
+      let read = d.operands.get(i64(step.operands.at) + i64(n)) else break
+      if d.value(read).said_of != nowhere { said = said | (1u64 << n) }
+    }
+    if said != step.said { if let own = &d.steps.used()[k] { own.said = said } }
+  }
+  // Some stand behind those of their step, as what a check hands to an `else` ([Core.Step.extra]).
+  for k in 0..d.operands.count {
+    let read = d.operands.get(k) else break
+    let of = d.value(read).said_of
+    if of != nowhere { let _ = d.operands.set(index = k, item = of) }
+  }
 }
 
 /// Whether the number of the value [at] may lie outside of its type.
