@@ -8,9 +8,10 @@
 /// ascending traversal. For a value associated with each key, use [Maps.Map].
 ///
 /// Keys must support `hash` and `==`. Supply storage for both keys and index slots or use [Growable]. Eight slots hold
-/// at most six keys, even with room for more in the list. See [Indexes.capacity] for sizing. Limit untrusted keys
-/// because collisions can force a scan of the entire set. See [Maps] for key types, ordering, removal options and
-/// storage requirements. A set contains views and cannot be stored in state.
+/// at most six keys, even with room for more in the list. Size fixed slots with [Indexes.slots_for], and see
+/// [Indexes.capacity] for how many keys a length holds. Limit untrusted keys because collisions can force a scan of the
+/// entire set. See [Maps] for key types, ordering, removal options and storage requirements. A set contains views and
+/// cannot be stored in state.
 module Sets
 import Indexes
 import Lists
