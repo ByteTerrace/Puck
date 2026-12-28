@@ -120,7 +120,7 @@ export struct Undone { node: u32 = 0 seen: Range = Range() truth: u8 = 0 stands:
 /// [now], by their distance from [from].
 export struct Moves { from: u32 = 0 to: u32 = 0 now: [u32] = [] }
 
-/// The rules of the operators, which `puckc proofs` proves for every input (`src/std/maths/operatorrules.puck`), and of
+/// The rules of the operators, which `puckc check` proves for every input (`src/std/maths/operatorrules.puck`), and of
 /// each operation those that begin with it.
 export struct Table {
   terms: Lists.List(Rules.Term)

@@ -638,7 +638,8 @@ export positional fn again(c: &Writing.Writer, state: &Invoked, given: Writing.F
   if given.is != .waiting { return 0 }
   let does = Builtins.row(state.at).does
   if does == .wrap or does == .sat {
-    // A choice of bare numbers in a `wrap` or a `sat` is of its place, else an `i32`. Lanes wait for [Bodies.rested].
+    // A choice of bare numbers in a `wrap` or a `sat` is of its place, else an `i32`. Lanes wait for the end of the
+    // body.
     if c.s.kind(given.node) == .Group and c.s.count(given.node) > 1 { return 0 }
     let is_number = state.is_placed and Operators.kind_of(&c, state.want).is_integer()
     return if is_number and state.conversion == 0 then state.want else c.s.plain(.i32)

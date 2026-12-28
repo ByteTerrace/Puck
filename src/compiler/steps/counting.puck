@@ -968,7 +968,7 @@ positional fn whole_one(l: &Lowered.Lowered, own: Core.Step, a: u32, x: u32, has
   )
 }
 
-// What the `scale` [own] does to the steps that its operand counts: it multiplies them by [up], divides what comes of
+// What the `scale` `own` does to the steps that its operand counts: it multiplies them by [up], divides what comes of
 // that by [down], which leaves nothing, and changes the sign if it [is_turned].
 struct Factor { up: Edges.End down: Edges.End is_turned: bool }
 

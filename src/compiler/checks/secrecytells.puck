@@ -151,7 +151,7 @@ positional fn varies(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) ->
   }
 }
 
-// Whether the step [at] of a side of a choice can run where the other side is meant.
+// Whether the step `at` of a side of a choice can run where the other side is meant.
 positional fn is_still(w: &Walk, step: Core.Step) -> bool {
   return match step.op {
     load, read, read_acquire, look_up, is_same, call, call_block, call_at, call_host, draw, play, room, loop, fault {

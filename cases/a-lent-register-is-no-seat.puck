@@ -1,0 +1,33 @@
+/// A break hands on more words than there are registers. One is lent for the moves, and what went through it is not
+/// there any more once it has its value back. The members that count for nothing keep the registers taken.
+module ALentRegisterIsNoSeat
+struct S { a: u64 b: u64 c: u64 d: u64 e: u64 f: u64 }
+fn all(x: S, y: S) -> u32 {
+  var u = y
+  var v = y
+  var w = x
+  for i0 in 0..1 {
+    if i0 == 1 { v = u } else { if i0 == 0 { break } w = u }
+    u = u
+  }
+  var bad: u32 = 0
+  if u.a != x.a { bad = bad | 1 }
+  if u.b != x.b { bad = bad | 1 }
+  if u.f != x.a { bad = bad | 1 }
+  if v.a != x.a { bad = bad | 0 }
+  if v.b != x.b { bad = bad | 0 }
+  if v.c != x.a { bad = bad | 0 }
+  if v.d != x.a { bad = bad | 0 }
+  if v.e != x.a { bad = bad | 0 }
+  if v.f != x.a { bad = bad | 0 }
+  if w.a != x.a { bad = bad | 0 }
+  if w.b != x.b { bad = bad | 0 }
+  if w.c != y.c { bad = bad | 4 }
+  if w.d != x.a { }
+  if w.e != x.a { }
+  if w.f != x.a { }
+  return wrap(bad * 1)
+}
+example {
+  all(x = S(a = 0, b = 0, c = 1, d = 0, e = 0, f = 0), y = S(a = 0, b = 0, c = 1, d = 0, e = 0, f = 0)) == 0
+}

@@ -96,7 +96,7 @@ positional fn crew_of(m: &Shell.Shell, call: ptr) -> Crews.Crew {
 
 /// How many threads work at a time: one for each core, or as many as somebody says, up to all threads that the
 /// processor has. Each works in some 10 MB of its own while it makes the code of functions, and in as much as a module
-/// takes while it checks one or tries its blocks. Without a number two threads of one core count as one: [Runs] ends a
+/// takes while it checks one or tries its blocks. Without a number two threads of one core count as one: a run ends a
 /// call by the clock, and they would slow each other down. The guard of arenas is for one thread.
 export positional fn cores(m: &Shell.Shell) -> u32 in 1.. {
   if m.system.guard != null { return 1 }

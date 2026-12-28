@@ -148,7 +148,7 @@ export struct Loom {
   brought: &[Spans.Span]
   indexed: &[bool]          // Of each loop whether somebody asks how often it has turned.
   last_read: &[u32]         // Of each value the last step that reads it.
-  needed: &[bool]           // What [rewrites] is after, for as long as that runs.
+  needed: &[bool]           // What `rewrites` is after, for as long as that runs.
   exits: Lists.List(Exit)
   tails: Lists.List(Tail)
   joins: Lists.List(Join)
@@ -166,7 +166,7 @@ export struct Loom {
   secrets: Secrecies.Secrecies     /// Which values of the function are secrets. Whoever begins has had it worked out.
   addressed: [bool]         /// Of each function of the module whether somebody takes its address.
   veiled: u64               /// Which of the values that blocks change are secrets. Whoever begins sets it.
-  changed_veiled: u64       // The same of the call that [hands_over] last looked at.
+  changed_veiled: u64       // The same of the call that `hands_over` last looked at.
   is_bare: bool             /// Whether nobody who calls the function is asked for what its head says.
   taken: [Pir.Type]
   threads_: [Pir.Type]

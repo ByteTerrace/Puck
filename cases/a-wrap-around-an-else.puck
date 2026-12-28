@@ -1,0 +1,66 @@
+/// A `wrap` or a `sat` cuts what comes of `a else b`. A conversion in `a` that does not fit gives `b` there too.
+module AWrapAroundAnElse
+fn bare(x: u16) -> u8 { return wrap(u8(x) else 3) }
+example { bare(x = 200) == 200 }
+example { bare(x = 300) == 3 }
+fn below_zero(x: i16) -> i8 { return wrap(i8(x) else 3) }
+example { below_zero(x = -128) == -128 }
+example { below_zero(x = -129) == 3 }
+fn into_unsigned(x: i32) -> u32 { return wrap(u32(x) else 3) }
+example { into_unsigned(x = 5) == 5 }
+example { into_unsigned(x = -1) == 3 }
+fn from_wide(x: u128) -> u64 { return wrap(u64(x) else 3) }
+example { from_wide(x = greatest(u64)) == greatest(u64) }
+example { from_wide(x = 1 << 64) == 3 }
+fn into_wide(x: i64) -> u256 { return wrap(u256(x) else 3) }
+example { into_wide(x = 7) == 7 }
+example { into_wide(x = -7) == 3 }
+
+// Inside a sum the rest is cut as before.
+fn less(v: u8, x: u16) -> u8 { return wrap(v - (u8(x) else 3)) }
+example { less(v = 5, x = 200) == 61 }
+example { less(v = 5, x = 300) == 2 }
+fn more(v: u8, x: u16) -> u8 { return wrap((u8(x) else 3) * 2 + v) }
+example { more(v = 1, x = 200) == 145 }
+example { more(v = 1, x = 300) == 7 }
+fn of_a_sum(v: u8, w: u8) -> u8 { return wrap(v + (u8(v + w) else 3)) }
+example { of_a_sum(v = 100, w = 100) == 44 }
+example { of_a_sum(v = 200, w = 100) == 203 }
+fn added(v: u8, x: u16) -> u8 {
+  var sum = v
+  wrap(sum += (u8(x) else 3))
+  return sum
+}
+example { added(v = 100, x = 200) == 44 }
+example { added(v = 100, x = 300) == 103 }
+
+// What fails says so within a conversion, a choice and another `else` as well, and what stands behind `else` is cut.
+fn within(x: u16) -> u8 { return wrap(u16(u8(x) else 3) + 255) }
+example { within(x = 200) == 199 }
+example { within(x = 300) == 2 }
+fn chosen(x: u16, y: u16, first: bool) -> u8 { return wrap((if first then u8(x) else u8(y)) else 3) }
+example { chosen(x = 200, y = 300, first = true) == 200 }
+example { chosen(x = 200, y = 300, first = false) == 3 }
+fn twice(x: u16, y: u16) -> u8 { return wrap(u8(x) else (u8(y) else 3)) }
+example { twice(x = 300, y = 9) == 9 }
+example { twice(x = 300, y = 300) == 3 }
+fn cut_behind(x: u16) -> u8 { return wrap(u8(x) else u8(x + 1)) }
+example { cut_behind(x = 300) == 45 }
+fn still_cut(x: u16) -> u8 { return wrap(u8(x) + 1) }
+example { still_cut(x = 300) == 45 }
+
+// A `sat` stops at the ends, and asked before already.
+fn stops(v: u8, x: u16) -> u8 { return sat(v + (u8(x) else 3)) }
+example { stops(v = 100, x = 200) == 255 }
+example { stops(v = 100, x = 300) == 103 }
+fn stops_below(v: u8, x: i32) -> u8 { return sat(v - (u8(x) else 3)) }
+example { stops_below(v = 100, x = 200) == 0 }
+example { stops_below(v = 100, x = -1) == 97 }
+
+property(v: u8, x: u16) {
+  let own: u8 = u8(x) else 3
+  bare(x = x) == own
+  less(v = v, x = x) == wrap(v - own)
+  more(v = v, x = x) == wrap(own * 2 + v)
+  added(v = v, x = x) == wrap(v + own)
+}

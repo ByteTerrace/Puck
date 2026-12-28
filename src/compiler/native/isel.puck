@@ -128,7 +128,7 @@ positional fn address(w: &Work, value: u32) -> Address {
   return Address(base = w.s.leaf(value, 0))
 }
 
-// What [index] elements of [each] bytes are in an address: the index, or one made of it, and the factor of the address.
+// What [index] elements of `each` bytes are in an address: the index, or one made of it, and the factor of the address.
 struct Strided { index: Lir.Arg = Lir.Arg() scale: u8 = 1 }
 
 // An address multiplies by 1, 2, 4 and 8, and an `lea` in front of it by 3, 5 and 9, so that only other sizes take a

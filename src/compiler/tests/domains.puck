@@ -55,7 +55,7 @@ export struct Item {
 }
 
 /// A register that a function takes: what lies at [at] in the frame, or the address of that. The first number of it is
-/// that of [item]. Behind an address lie [bytes] of them, or as many at most where that is a view ([lent]).
+/// that of [item]. Behind an address lie [bytes] of them, or as many at most where that is a view (`lent`).
 export struct Leaf {
   type: Pir.Type = Pir.Type()
   at: u32 = 0
@@ -87,11 +87,11 @@ export struct Inputs {
   patches: Lists.List(Patch)  /// Likewise where an address lies in the frame.
   /// How many elements the views of the parameter have that is listed, or 0 for [longest].
   most: u32
-  /// Whether the inputs in [nth] follow each other as numbers do whose digits are the items, so that [turn] goes on.
+  /// Whether the inputs in `nth` follow each other as numbers do whose digits are the items, so that `turn` goes on.
   turns: bool
-  // Whether facts name what is not always there. Then [nth] makes all inputs that the types allow without these.
+  // Whether facts name what is not always there. Then `nth` makes all inputs that the types allow without these.
   filters: bool
-  // The numbers of the input that [nth] makes.
+  // The numbers of the input that `nth` makes.
   own: &[u256]
   facts: Lists.List(Fact)
   names: Lists.List(Name)
@@ -101,7 +101,7 @@ export struct Inputs {
   walk: &[u256]
   walked: u64
   looks: u64
-  // How many of these inputs there are, or 0 for more than [most_counted], once that [is_counted].
+  // How many of these inputs there are, or 0 for more than `most_counted`, once that [is_counted].
   allowed: u64
   is_counted: bool
   // Room for the number of each item, or the length of the view that it is.

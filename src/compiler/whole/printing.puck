@@ -8,7 +8,7 @@
 ///
 /// A program for the upper target of x86-64 begins with the guard that its steps have then ([Guarding]).
 ///
-/// The steps go to the target as the versions made them: no pass from PIR to PIR stands between. What [cache] has of
+/// The steps go to the target as the versions made them: no pass from PIR to PIR stands between. What `cache` has of
 /// the code of a function is not made again, and is checked like code that is new. A closed one has nothing.
 raw module Printing
 import Binaries
@@ -116,7 +116,7 @@ export positional fn link_up(
   return Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told)
 }
 
-/// Makes the file of the program of [linked]. Returns `none`, and tells why, where there is none. The file can be read
+/// Makes the file of the program of `linked`. Returns `none`, and tells why, where there is none. The file can be read
 /// until [close].
 export positional fn made(
   p: &Press,

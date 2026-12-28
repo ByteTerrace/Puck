@@ -823,7 +823,7 @@ positional fn shares(c: &Edited.Code, w: &Work) -> [fixed64] {
   return often
 }
 
-// How often a jump through a table for the search is guessed wrong, for its price ([Costs]). One that comes the usual way is
+// How often a jump through a table for the search is guessed wrong, for its price. One that comes the usual way is
 // wrong no more often than it goes another one, and it goes one where a question was not foreseen. If nobody counted, data
 // decides which arm it is in as many cases as make [wrong] of two that are alike.
 positional fn lost(w: &Work, of: Asks, often: [fixed64]) -> fixed64 in 0..=1 {
@@ -835,7 +835,7 @@ positional fn lost(w: &Work, of: Asks, often: [fixed64]) -> fixed64 in 0..=1 {
 }
 const wrong: fixed64 = fixed64(Cores.low.wrong) / 100
 
-// Whether the search only gives one of a few numbers, which [Searches] chooses without a jump.
+// Whether the search only gives one of a few numbers, which are chosen without a jump.
 positional fn only_chooses(c: &Edited.Code, w: &Work) -> bool {
   let s = &w.main
   if c.give_count(s.root) != 1 or not Regions.is_plain(&c, c.result(s.root)) { return false }
@@ -849,7 +849,7 @@ positional fn only_chooses(c: &Edited.Code, w: &Work) -> bool {
   return sat(cost + 3 * s.stretches.count) <= chosen_at_most
 }
 
-// As in [Searches], where 1 is a step, a constant, a test or a choice.
+// The most that it takes, where 1 is a step, a constant, a test or a choice.
 const chosen_at_most: u32 = 34
 
 // The table for the search that begins with the branch [root], or none. Who asks for one gets it wherever there can be one,
@@ -1006,7 +1006,7 @@ positional fn index_of(c: &Edited.Code, w: &Work, to: Window) -> u32 {
     let ones = put(&c, &w, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), c.no_values(), type)
     value = put(&c, &w, Pir.Step(op = .bits_and), [value, ones], type)
   }
-  // A trial of the passes holds this ([TrialPasses]).
+  // A trial of the passes holds this.
   let ends = c.room.put_all(&c.numbers, [0u128, max(to.count, 1) - 1])
   return put(&c, &w, Pir.Step(op = .prove, extra = ends), [value], type)
 }
