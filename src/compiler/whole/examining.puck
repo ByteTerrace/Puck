@@ -508,7 +508,10 @@ fn try_some(given: ptr) -> u32 {
       Interpreter.unwind(&r, 0)
     }
     let plan = plans[k] else { continue }
-    if out.stop != .done or out.kept.what != 0 or plan.points == 0 { continue }
+    // A block that stopped at memory that is not there runs once more for each input too, which finds the input and, by
+    // the view that the address lies nearest to, how far outside it is. The first run lends all of the frame, so an
+    // access that leaves that ends it before anything says which view was left.
+    if (out.stop != .done and out.stop != .astray) or out.kept.what != 0 or plan.points == 0 { continue }
     let one = Pir.find(of = &m, name = room.joined([asking(&room, k), "'one"])) else 0
     let own = rows[one] else 0
     if own != 0 { guard(&r, &room, own - 1, plan, registers, frames, &out.outside) }
@@ -551,10 +554,12 @@ positional fn guard(
     let is_wrong = is_done and (Interpreter.handed(&r)[0] else 0) != 0
     let line = Views.read_number(frame, 0, 4, 0u32)
     if not is_done { Interpreter.unwind(&r, 0) }
-    // Each input came to its end before, so one that the interpreter gives up on here says nothing.
+    // One that the interpreter gives up on here says nothing: the run with all of the frame says what came of the block.
     if is_wrong or (not is_done and came != .tired) {
       out = Outside(is_there = true, input = input, line = line, stop = came)
-      if came == .astray and r.asked >= r.base and r.asked < r.base + u64(bytes) {
+      // However far from a view the address lies, it is outside of that. What lies from [Interpreter.buffers_at] on is
+      // not memory that a block was given: its buffers, its tables and its cells.
+      if came == .astray and r.asked < Interpreter.buffers_at {
         for k in 0..wrap(u32(length(own))) {
           let one = own[k] else { break }
           if not one.points { continue }

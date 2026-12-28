@@ -2143,6 +2143,7 @@ positional fn reaches(r: &Run) -> Stop {
       if not holds {
         if reads { own[0] = 0 }
       } else if not (if reads then r.reads(at, &row, &own) else r.writes(at, &row, own)) {
+        r.asked = at
         return .astray
       }
     }

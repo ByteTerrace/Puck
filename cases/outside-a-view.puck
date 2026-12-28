@@ -55,3 +55,18 @@ property(t: Tagged) {
   counted(t = t) <= length(t.v)
   length(t.v) == 0 or load(u8, address(t.v) + (length(t.v) - 1)) == t.v[length(t.v) - 1]
 }
+
+// Far behind the end, where the bytes of the input have ended too.
+property(v: [u128]) {
+  if length(v) < 3 { return true }
+  // says X004 "it reached outside of a view, 99 bytes behind the end of `v`"
+  let x = load(u8, address(v) + length(v) * 16 + 98)
+  wrap(x * x) % 4 != 3
+}
+
+property(v: [u128]) {
+  if length(v) < 3 { return true }
+  // says X004 "Failing input: ", "1048577 bytes behind the end of `v`"
+  let x = load(u8, address(v) + length(v) * 16 + 1048576)
+  wrap(x * x) % 4 != 3
+}
