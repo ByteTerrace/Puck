@@ -18,6 +18,7 @@ raw module Sourcing
 import Arenas
 import Auditing
 import BuildCaches
+import CachedLines
 import Comments
 import Core
 import Crews
@@ -127,6 +128,8 @@ export struct Program {
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
+  /// The lines with `=>` that commands before this one proved, one book or none. Said before they are decided.
+  lines_known: &[CachedLines.Book] = []
   /// What is wrong, each with the lines of source that it is about ([Excerpts.show]).
   messages: Lists.List(u8)
   page: Excerpts.Page      // Where a message is written before it goes behind the others.

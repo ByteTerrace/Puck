@@ -583,7 +583,11 @@ A puckc that was linked by one without this knows no name for itself. It caches 
 and `check --each` does not start. What it links knows itself.
 
 `check` proves each line with `=>` of an `identity` for every version of its function, or tries all inputs where these are
-few, and tells one that nothing shows to hold. Where a module declares the `rules` of the operators it proves each for
+few, and tells one that nothing shows to hold. That a line holds is cached in the file `lines` for every command that
+decides lines: `check`, its cases too, `link`, `compose`, `run` and `ask --code`. The [key](../compiler/cache/cached_lines.puck) has
+the whole puckc, the code of both sides and of all that they reach, and what the parameters can be. A line that does
+not hold is never cached. What the sides cost is weighed each time that the module of the line is checked, and
+`puckc seed` proves every line anew. Where a module declares the `rules` of the operators it proves each for
 every choice of types that it allows. `puckc check src/std/maths/operatorrules.puck` does that for those of the compiler.
 
 `link --reveals` lists each place of the program where a [secret](../../spec/secrets.md) becomes public, by the

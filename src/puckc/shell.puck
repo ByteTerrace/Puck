@@ -52,6 +52,7 @@ export struct Shell {
   hashes: [u8]        /// The number of `--hashes` in digits, or nothing.
   refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
+  lines: ptr      /// The lines with `=>` that are known (`LineBooks`), or `null` as long as nobody asked.
   kept: ptr       /// The programs that stay read and checked between commands, or `null`.
   within: [u8]    /// The folder outside of which the command writes nothing but the cache, or nothing for no limit.
   running: u64          /// The file that keeps other runs from the store that this one plays, or 0.
@@ -96,6 +97,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.start = start
   m.most = 0
   m.shared = ""
+  m.lines = null
   m.only_reads_cache = false
   if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
   m.hashes = ""
@@ -158,8 +160,8 @@ export positional fn hold(m: &Shell, number: [u8]) -> bool {
   return true
 }
 
-/// Has the command do with the cache what [word] says, behind `--cache-`: `report`, `verify`, which
-/// reports too, or `fault`, which does both. Another word says nothing, and none takes back what one before it said.
+/// Has the command do with the cache what [word] says, behind `--cache-`: `report`, `verify`, which reports too, or
+/// `fault`, which does both. Another word says nothing, and none takes back what one before it said.
 export positional fn use_cache(m: &Shell, word: [u8]) {
   m.injects_cache_fault = m.injects_cache_fault or word == "fault"
   m.verifies_cache = m.verifies_cache or m.injects_cache_fault or word == "verify"

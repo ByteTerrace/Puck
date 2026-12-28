@@ -18,6 +18,7 @@ import Overwriting
 import Files
 import Hosting
 import JsonRooms
+import LineBooks
 import Lists
 import Making
 import Measuring
@@ -145,6 +146,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   let w = stack(Worldmaking.Maker)
   if not Making.open(&h, &m.system) or not Worldmaking.open(&w, &m.system) { return no_memory() }
   h.program.effort = order.tries.effort
+  h.program.lines_known = LineBooks.of(&m)
   w.program.effort = order.tries.effort
   for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
   let first = sources[0] else Assembling.Source()
@@ -184,6 +186,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
       let web = stack(Making.Making)
       if not Making.open(&web, &m.system) { return no_memory() }
       web.program.effort = order.tries.effort
+      web.program.lines_known = LineBooks.of(&m)
       for one in sources { Examining.add(&m, &web, one.path, one.text, one.is_asked) }
       for one in ran.used() { Sourcing.runs(&web.program, one.name, one.state) }
       tried(&m, &web, crew, host, order.tries)

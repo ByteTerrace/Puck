@@ -21,6 +21,7 @@ import Excerpts
 import Expectations
 import Hosting
 import JsonRooms
+import LineBooks
 import LinkChecks
 import Lists
 import Making
@@ -194,6 +195,7 @@ positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Ho
     return true
   }
   h.program.effort = asked.tries.effort
+  h.program.lines_known = LineBooks.of(&m)
   w.program.effort = asked.tries.effort
   Verdicts.hand_over(&m, &v, &h)
   if v.left == 0 {
@@ -255,6 +257,7 @@ positional fn tried_again(
       return Checkouts.refuse(first = "out of memory", second = "", third = "") == 0
     }
     h.program.effort = all.effort
+    h.program.lines_known = LineBooks.of(&m)
     for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
     let tries = Examining.Tries(
       passes = all.passes,
