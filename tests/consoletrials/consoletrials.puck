@@ -163,13 +163,15 @@ positional fn put(m: &Program.Program, t: &Talk, line: [u8]) {
   let _ = Children.send(&t.child, m.room.joined([line, "\n"]), stack(SystemErrors.Failure))
 }
 
-// The next line that the program says, or nothing at its end.
+// The next answer that the program gives, or nothing at its end. `puckc run` says between them what it does with its
+// store, which answers no line.
 positional fn line_of(m: &Program.Program, t: &Talk) -> [u8] {
   while not t.is_over unbounded {
     let all: [u8] = t.rest.used()[t.from..] else ""
     if let end = first_position(for c in all where c == '\n') {
       sat(t.from += end)
       sat(t.from += 1)
+      if Texts.starts_with(text = all[0..end], front = "{\"event\":") { continue }
       return m.room.copy(all[0..end])
     }
     let some = stack([u8; 65536])
@@ -333,7 +335,7 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
   let nobody = lines(&m, &t, "west.Meadow.flock[4000].hop")
   expect(&m, &b, "a place where nobody is", has(nobody, "nobody is at this place now"), nobody)
   let gone = call(&m, &t, "start", "\"paths\":[\"src/std/text\"]")
-  expect(&m, &b, "sources without a world do not start", has(gone, "declare no world"), gone)
+  expect(&m, &b, "sources without a world do not start", has(gone, "no world declared"), gone)
   let _ = close(&t)
 }
 
@@ -575,7 +577,9 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
   // Its ticks run once, and nobody may take that for a proof.
   let t = stack(Talk)
   let out = m.room.joined([b.folder, "/twice-full"])
-  let words = stack(["run\0tests/rows/full.puck\0--headless\0--console\0--json\0--fresh\0--twice\0--out\0", out, "\0"])
+  let words = stack([
+    "run\0tests/rows/full.puck\0--headless\0--console\0--json\0--fresh\0--verify-replay\0--out\0", out, "\0"
+  ])
   let _ = begin(&m, &b, &t, m.room.joined(words))
   put(&m, &t, "wait 2")
   let _ = line_of(&m, &t)

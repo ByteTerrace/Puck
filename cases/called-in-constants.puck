@@ -26,3 +26,10 @@ const turned: [Rule; 2] = [all[1], all[0]]
 const one: Rule = all[1]
 fn f() -> bool { return turned[1].of(n = 1) == 5 and turned[0].of(n = 1) == 1 and one.of(n = 2) == 2 }
 example { f() }
+
+/// A parameter can have the name of a function, and that is not what a call of it runs.
+module OwnName
+fn g(f: fn(x: u32) -> u32) -> u32 { return f(x = 3) }
+const a: u32 = g(f = (x) { x + 1 })
+fn f() -> u32 { return a }
+example { f() == 4 }

@@ -31,3 +31,16 @@ fn last(b: [u8]) -> u64 {
   }
   return n
 }
+
+/// A number that only gets smaller stays within the list, so both are fine without.
+module OnlySmaller
+
+fn last(b: [u8]) -> u64 {
+  var n = length(b)
+  // says T032 suggestion
+  while n > 0 and (b[n - 1] else 0) == 0 bound greatest(u32) {
+    n -= 1
+    if b[n] == 1 { return n }
+  }
+  return n
+}

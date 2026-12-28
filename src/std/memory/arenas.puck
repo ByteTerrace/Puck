@@ -266,12 +266,19 @@ fn start(of: &Arena, base: ptr, bytes: u64) {
   of = Arena(source = source, by = null, base = base, most = min(bytes, Pages.most), ranges = ranges)
 }
 
-/// Has the system count what [of] reserves, now and later, under the number [kind] ([Pages.note]). Call it once, right
-/// after [open] or [root].
+/// Has the system count what [of] reserves and commits, now and later, under the number [kind] ([Pages.note],
+/// [Pages.count_committed]). Call it once, right after [open] or [root].
 export fn count_as(of: &Arena, kind: u32 in 1..Pages.kinds) {
   if of.by == null { return }
+  let by = &Pages.System(of.by)
+  // A [root] has committed its header by now.
+  let had = of.held()
+  if had != 0 {
+    Pages.count_given_back(by = &by, kind = of.kind, bytes = had)
+    Pages.count_committed(by = &by, kind = kind, bytes = had)
+  }
   of.kind = kind
-  Pages.note(by = &Pages.System(of.by), kind = kind, bytes = of.most)
+  Pages.note(by = &by, kind = kind, bytes = of.most)
 }
 
 /// Returns the bytes of the range that a full arena takes next, whose last range has [last] bytes: twice as many, so
@@ -347,6 +354,7 @@ fn commit(of: &Arena, end: u64 in 0..=2 * Pages.most, step: u64 in 1..=least_ste
   let to = min((end + (step - 1)) & ~(step - 1), of.most)
   if to <= ready { return false }
   if not Pages.commit(by = &Pages.System(of.by), at = of.base + ready, bytes = to - ready) { return false }
+  Pages.count_committed(by = &Pages.System(of.by), kind = of.kind, bytes = to - ready)
   of.ready = to
   return true
 }
@@ -359,6 +367,7 @@ fn now(of: &Arena) -> Past {
 // Gives back the range that [one] tells of.
 fn give_back(by: &Pages.System, one: Past, kind: u32 in 0..Pages.kinds) {
   if kind != 0 { Pages.unnote(by = &by, kind = kind, bytes = one.most) }
+  Pages.count_given_back(by = &by, kind = kind, bytes = one.ready)
   if by.guard == null {
     by.release(at = one.base, bytes = one.most)
   } else {
@@ -566,6 +575,7 @@ fn rewind(of: &Arena, to: u64, spare: u64) {
     let stay = min((to + above + (Pages.page - 1)) / Pages.page * Pages.page, ready)
     if stay < ready {
       Pages.decommit(by = &system, at = base + stay, bytes = ready - stay)
+      Pages.count_given_back(by = &system, kind = of.kind, bytes = ready - stay)
       of.ready = stay
     }
   }

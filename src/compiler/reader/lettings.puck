@@ -256,6 +256,16 @@ export positional fn splits(c: &Writing.Writer, found: Writing.Found, bindings: 
   let parts = c.s.parts(own.type)
   let has = if is.form == .record then u32(min(count(for one in parts where not Stirring.is_added(&c, one)), 1 << 20))
       else lanes
+  if own.is == .nothing {
+    c.s.tell(
+      .T022,
+      part,
+      "This expression has no result\nhelp: Call it on a line of its own.\nplaceholder: (0, 0)",
+      "",
+      "",
+    )
+    own.is = .broken
+  }
   var is_right = own.is == .value and has > 1 and has == count
   if own.is != .broken and not is_right {
     c.s.tell(

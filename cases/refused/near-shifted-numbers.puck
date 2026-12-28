@@ -15,6 +15,12 @@ fn low(n: u64 in 0..64) -> u64 {
 module Compared
 fn is_four(n: u32 in 0..64) -> bool { return 1 << n == 4 }  // says R004
 
+module Unsaid
+fn low(n: u32 in 0..32) -> u32 {
+  let b = wrap(1 << n)
+  return u32(b)  // says R001
+}
+
 module Short
 fn low(n: u32 in 0..9) -> u8 { return 1 << n }  // says R004
 

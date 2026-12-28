@@ -39,6 +39,7 @@ import Pir
 import PirText
 import Polishing
 import Printing
+import Purposes
 import Resources
 import Sha256
 import ShaderStages
@@ -101,9 +102,17 @@ export struct Making {
   cache: BuildCaches.Cache
   /// What a file for Windows says of itself. Whoever wants that sets it before [make].
   who: Resources.Identity
+  /// Whether [make] counts the rows of the steps in front of the passes and behind them into [rows_counted]. Whoever
+  /// wants that sets it before [make].
+  counts_rows: bool
+  rows_counted: Lists.List(u8)     /// Those counts, a line each, or nothing where no passes ran.
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
-  texts: Lists.List(u8)            // All files that were added, each behind its names and how it was added.
+  // All files that were added, each behind its names and how it was added, in memory of [noted], which goes once
+  // [make] has its key from them.
+  texts: Lists.List(u8)
+  noted: Arenas.Arena
+  notes: Supplies.Supply
   /// The names that functions of modules that are only named have in [steps] where a check in them is not proved. Each
   /// is told.
   unproved: Lists.List([u8])
@@ -121,7 +130,11 @@ export struct Making {
 export positional fn open(h: &Making, by: &Pages.System) -> bool {
   h.by = address(by)
   if not h.kept.open(by = &by, first = first_bytes) { return false }
+  h.kept.count_as(u32(Purposes.Purpose.making))
   h.room.open(&h.kept.source)
+  if not h.noted.open(by = &by, first = first_bytes) { return false }
+  h.noted.count_as(u32(Purposes.Purpose.sources))
+  h.notes.open(&h.noted.source)
   return Sourcing.open(&h.program, &by)
 }
 
@@ -145,11 +158,11 @@ export positional fn add_read(h: &Making, path: [u8], text: [u8], at: u64, is_as
 
 // Puts a file behind [Making.texts] with all of it that a result can hang on. Each part has its length in front.
 positional fn note(h: &Making, path: [u8], name: [u8], how: u8, text: [u8]) {
-  h.room.push(&h.texts, how)
+  h.notes.push(&h.texts, how)
   for part in stack([path, name, text]) {
-    h.room.push_number(&h.texts, length(part))
-    h.room.push(&h.texts, ' ')
-    h.room.push_all(&h.texts, part)
+    h.notes.push_number(&h.texts, length(part))
+    h.notes.push(&h.texts, ' ')
+    h.notes.push_all(&h.texts, part)
   }
 }
 
@@ -294,6 +307,9 @@ positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.
 /// [Making.program], where there is nothing.
 export positional fn make(h: &Making, order: Order) -> bool {
   let key = whole_key(&h, order)
+  // Nobody reads the files as they were added any more.
+  h.texts = Lists.List(memory = [])
+  h.noted.close()
   if length(key) != 0 and recalls(&h, key) { return true }
   if not made(&h, order) { return false }
   if length(key) != 0 { keeps(&h, key) }
@@ -304,6 +320,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
 // what this build of the compiler wrote. A `migrate` reads a state that no file here holds.
 positional fn whole_key(h: &Making, order: Order) -> [u8] {
   if not h.cache.is_open or h.cache.verifies or h.program.befores.count != 0 { return "" }
+  // A file that was noted only in part would give the key of another one.
+  if h.notes.short { return "" }
   let all = stack(Lists.List(u8))
   let digest = stack([u8; 32])
   Sha256.hash(data = h.texts.used(), out = &digest)
@@ -366,6 +384,9 @@ positional fn made(h: &Making, order: Order) -> bool {
       return said(&h, "puckc bug reading generated tests. Report with the smallest failing program. ", &told)
     }
   }
+  // All steps are made: a program that runs no examples asks no body again, and none of its sources unless its steps
+  // say where they come from. So the front goes before the back takes memory of its own.
+  if not order.examples { Sourcing.bare(&h.program, order.tells) }
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.room)
   let calls = if deepens(order) then Deepening.first else begins(order)
@@ -380,8 +401,10 @@ positional fn made(h: &Making, order: Order) -> bool {
     let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
     let how = Polishing.Order(roots = asked_for, writes_over = true, crew = order.crew)
     if not lines_hold(&h, order.crew) { return false }
+    let before = census(&h.steps)
     let came = Swaps.polish(&h.steps, &h.versions.o.room, &by, how, &did)
     if came != .done { return refuse(&h, Swaps.said(came)) }
+    if h.counts_rows { count_rows(&h, before) }
     h.is_polished = true
     Polishing.forgets_code(&h.versions.o.m)
     if not verified(&h, &told) { return false }
@@ -397,8 +420,6 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.who = h.who
-  // All steps are made: a program that runs no examples asks no body again.
-  if not order.examples and not deepens(order) { Sourcing.bare(&h.program) }
   if not by_block(&h, calls, &by, &told) { return said(&h, "", &told) }
   if order.polishes and not branched(&h, &told) { return false }
   let file = h.press.made(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {
@@ -432,6 +453,14 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
     return true
   }
   return said(&h, "", &told)
+}
+
+/// Gives back what [program] linked, the image among it, for who has laid that where it runs and has asked where each
+/// function lies in it ([entry_at]), which finds nothing behind this.
+export positional fn forgets_linked(h: &Making) {
+  if not h.pressed { return }
+  h.press.close()
+  h.pressed = false
 }
 
 /// Has the long loops of [steps] run on several cores, as those of the code of a world do ([Grains]). In front of
@@ -488,6 +517,7 @@ export positional fn through_web(h: &Making, names: [[u8]]) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   h.is_again = h.again.arena.open(by = &by, first = first_bytes)
   if not h.is_again { return refuse(&h, no_memory) }
+  h.again.arena.count_as(u32(Purposes.Purpose.making))
   h.again.room.open(&h.again.arena.source)
   h.again.rows.open(&h.kept.source)
   let origins = stack(Inspecting.Origins)
@@ -536,7 +566,7 @@ export positional fn entry_at(h: &Making, name: [u8]) -> Entry? {
 /// `ShaderMath`. They stand in [Making.steps]. What [Making.cache] has of them from the same sources is not made again.
 export positional fn library(h: &Making, crew: Crews.Crew) -> bool {
   let key = stack(Lists.List(u8))
-  if h.cache.is_open {
+  if h.cache.is_open and not h.notes.short {
     let digest = stack([u8; 32])
     Sha256.hash(data = h.texts.used(), out = &digest)
     h.room.push_all(&key, "library:")
@@ -548,7 +578,7 @@ export positional fn library(h: &Making, crew: Crews.Crew) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   let asked = stack(Asked)
   if not prepare(&h, Order(is_library = true, crew = crew), &asked, &told) { return false }
-  if h.cache.is_open {
+  if key.count != 0 {
     let text = stack(Lists.List(u8))
     if PirText.write(to = &text, of = &h.steps, from = &h.room.from) { h.cache.put(key.used(), text.used()) }
   }
@@ -748,13 +778,41 @@ positional fn exported(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
 // Puts behind the steps what [order] needs beside the program: the function that runs the examples, and the guard of
 // ISA 2. Only these are text that is read, never the program.
 positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Writer) -> bool {
-  let room = &h.room
+  // The text, the module that is read of it and what it took to write them are gone once that module is merged. They
+  // grow with the tests, and nobody reads them behind this.
+  let written = stack(Arenas.Arena)
+  let draws = stack(Arenas.Arena)
+  let by = &system(&h)[0]
+  if not written.open(by = &by, first = first_bytes) { return refuse(&h, no_memory) }
+  if not draws.open(by = &by, first = first_bytes) {
+    written.close()
+    return refuse(&h, no_memory)
+  }
+  written.count_as(u32(Purposes.Purpose.making))
+  draws.count_as(u32(Purposes.Purpose.making))
+  let room = stack(Supplies.Supply)
+  room.open(&written.source)
+  let is_put = merged_behind(&h, order, asked, &room, &draws, &told)
+  draws.close()
+  written.close()
+  return is_put
+}
+
+// Does [put_behind] with the text in memory of [room], and in [draws] what it takes to draw inputs.
+positional fn merged_behind(
+  h: &Making,
+  order: Order,
+  asked: Asked,
+  room: &Supplies.Supply,
+  draws: &Arenas.Arena,
+  told: &Texts.Writer,
+) -> bool {
   let text = stack(Lists.List(u8))
   room.push_all(&text, "module behind\n")
   if order.examples {
     let tried = stack(Lists.List([u8]))
-    if not Trying.put(&room, &h.program, &h.versions, &text, &tried) { return false }
-    put_runner(&h, tried.used(), &text)
+    if not Trying.put(&room, &draws, &h.program, &h.versions, &text, &tried) { return false }
+    put_runner(&h, &room, tried.used(), &text)
   }
   var first = begins(order)
   if deepens(order) {
@@ -777,9 +835,8 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
 // Puts a function behind the steps that calls each of the functions [tried], which run the blocks of the program, and
 // returns 0 if all of them held and else 1. In front of each block it calls another one that puts zeros into all cells
 // of the program, so that the two together grow with the blocks and the cells and not with one times the other.
-positional fn put_runner(h: &Making, tried: [[u8]], text: &Lists.List(u8)) {
-  let room = &h.room
-  put_clearing(&h, &text)
+positional fn put_runner(h: &Making, room: &Supplies.Supply, tried: [[u8]], text: &Lists.List(u8)) {
+  put_clearing(&h, &room, &text)
   room.push_all(&text, room.joined(["\nfn @", runner, "(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n"]))
   room.push_all(&text, "  %all.0 = const u32 0\n")
   var nth: u32 = 0
@@ -797,8 +854,7 @@ positional fn put_runner(h: &Making, tried: [[u8]], text: &Lists.List(u8)) {
 }
 
 // Puts the function that clears all cells of the program, so that a block finds them as a program of its own would.
-positional fn put_clearing(h: &Making, text: &Lists.List(u8)) {
-  let room = &h.room
+positional fn put_clearing(h: &Making, room: &Supplies.Supply, text: &Lists.List(u8)) {
   let m = &h.versions.o.m
   room.push_all(&text, room.joined(["\nfn @", clearer, "() -> (u32) effect node {\n  %bytes = const u64 64\n"]))
   for k in 0..m.cells.count {
@@ -808,6 +864,58 @@ positional fn put_clearing(h: &Making, text: &Lists.List(u8)) {
     room.push_all(&text, room.joined(["  erase ", name, ", %bytes\n"]))
   }
   room.push_all(&text, "  %none = const u32 0\n  return %none\n}\n")
+}
+
+// How many functions steps have, and how many rows the six lists of their code.
+struct Census {
+  functions: u32 = 0
+  steps: u32 = 0
+  values: u32 = 0
+  regions: u32 = 0
+  operands: u32 = 0
+  numbers: u32 = 0
+  names: u32 = 0
+}
+
+positional fn census(m: &Pir.Module) -> Census {
+  return Census(
+    functions = m.functions.count,
+    steps = m.steps.count,
+    values = m.values.count,
+    regions = m.regions.count,
+    operands = m.operands.count,
+    numbers = m.numbers.count,
+    names = m.names.count,
+  )
+}
+
+// Writes into [Making.rows_counted] what the steps had [before] the passes, and what they have now.
+positional fn count_rows(h: &Making, before: Census) {
+  let now = census(&h.steps)
+  let first: [u8] = h.room.decimal(before.functions)
+  let last: [u8] = h.room.decimal(now.functions)
+  h.room.push_all(&h.rows_counted, "rows of the steps, in front of the passes and behind them: ")
+  h.room.push_all(&h.rows_counted, h.room.joined([first, " and ", last, " functions\n"]))
+  count_list(&h, "steps", size(Pir.Step), before.steps, now.steps)
+  count_list(&h, "values", size(Pir.Value), before.values, now.values)
+  count_list(&h, "regions", size(Pir.Region), before.regions, now.regions)
+  count_list(&h, "operands", size(u32), before.operands, now.operands)
+  count_list(&h, "numbers", size(u128), before.numbers, now.numbers)
+  count_list(&h, "names", size(u8), before.names, now.names)
+}
+
+// One line of [count_rows]: the list [what], whose rows take [each] bytes.
+positional fn count_list(h: &Making, what: [u8], each: u64, before: u32, behind: u32) {
+  let size_of_row: [u8] = h.room.decimal(each)
+  let first: [u8] = h.room.decimal(before)
+  let first_bytes_of: [u8] = h.room.decimal(sat(u64(before) * each))
+  let last: [u8] = h.room.decimal(behind)
+  let last_bytes_of: [u8] = h.room.decimal(sat(u64(behind) * each))
+  h.room.push_all(&h.rows_counted, h.room.joined(["  ", what, ", ", size_of_row, " bytes a row: ", first, " rows, "]))
+  h.room.push_all(
+    &h.rows_counted,
+    h.room.joined([first_bytes_of, " bytes; ", last, " rows, ", last_bytes_of, " bytes\n"]),
+  )
 }
 
 // The page calls what it finds under the name `entry`: the function [start] of the steps.
@@ -881,5 +989,6 @@ export positional fn close(h: &Making) {
   if h.is_again { h.again.arena.close() }
   if h.begun { h.versions.close() }
   Sourcing.close(&h.program)
+  h.noted.close()
   h.kept.close()
 }

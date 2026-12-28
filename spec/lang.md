@@ -1640,9 +1640,11 @@ It refuses only what it can trace. A view stays unchecked if it came through
 an address or from a foreign function. A view can show any number of places.
 Where a call is handed `all[k]` by a number that is not known, a reset to a
 mark from before it ends nothing of what the call puts there. `ends of` ends
-the views where they lie in `of`. If `of` has no source of its own, as a list,
-that is the memory they show, for whoever shows it. Beside a source of its own
-it can be memory of others, so a view that the caller holds beside that stays.
+what the views in `of` show, for whoever shows it, also where `of` has a source
+of its own. `ends of.source` ends what was taken from that source alone. Of a
+struct with a source of its own, a call that is handed one of several, or one in
+a row by a number that is not known, ends what the function put into the views
+of each, and not what they showed when it was called.
 What a function looks up behind a block and then puts elsewhere counts for its
 caller as what lay there at the call.
 `puckc check` names each function where it let go of a view. It can lose track

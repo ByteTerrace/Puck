@@ -1589,6 +1589,14 @@ export positional fn stack_on(r: &Run, count: u32, from: &Memory.Source) -> &[u8
 /// How many calls are open.
 export positional fn open_calls(r: &Run) -> u32 { return r.frames.count }
 
+/// Where the open call stands: its function, and the [Pir.Step.mark] of its step.
+export struct Standing { function: u32 mark: u32 = 0 }
+
+export positional fn standing(r: &Run) -> Standing {
+  let step = r.body.steps[r.now.at] else { return Standing(function = r.now.function) }
+  return Standing(function = r.now.function, mark = step.mark)
+}
+
 /// How many bytes the open buffers take. They begin at the address of the first one.
 export positional fn stacked(r: &Run) -> u32 { return r.top }
 

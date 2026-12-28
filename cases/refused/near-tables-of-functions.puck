@@ -39,6 +39,8 @@ struct Rule { of: fn(n: u32) -> u32 }
 fn same(n: u32) -> u32 { return n }
 const rules: [Rule; 1] = [Rule(of = same)]
 fn pick(at: u32 in 0..1) -> Rule { return rules[at] }  // says T045
+module GivenAlone
+fn pick() -> fn(n: u32) -> u32 { return 0 }  // says T045
 module InAVariable
 fn same(n: u32) -> u32 { return n }
 fn next(n: u32) -> u32 { return wrap(n + 1) }

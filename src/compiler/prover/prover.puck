@@ -33,6 +33,7 @@ import Modules
 import Pages
 import Premises
 import Proof
+import Purposes
 import Recurrences
 import Relations
 import Results
@@ -50,6 +51,8 @@ const most_deep: u32 = Proof.most_deep
 /// Opens [k] for walks. Returns `false` if the system gives no memory.
 export positional fn open(k: &Proof.Knowledge, by: &Pages.System) -> bool {
   if not k.arena.open(by = &by, first = 1 << 20) or not k.lasting.open(by = &by, first = 1 << 20) { return false }
+  k.arena.count_as(u32(Purposes.Purpose.reading))
+  k.lasting.count_as(u32(Purposes.Purpose.reading))
   k.desk.open(&k.lasting.source)
   return true
 }
@@ -454,8 +457,9 @@ positional fn goes_past(k: &Proof.Knowledge, own: Core.Step) {
 
 // Between which numbers the step [own] needs its operand [nth], which has the type [has].
 positional fn due_limits(k: &Proof.Knowledge, own: Core.Step, nth: u32, has: u32) -> Bounds.Range {
-  // An index is any number that a view can have.
-  if own.op == .element and nth == 1 { return Bounds.full(.u64) }
+  // An index is any number that a view can have, and what goes into a product without carries or a CRC is a word.
+  let is_word = own.op == .multiply_carryless or (own.op == .checksum and nth == 1)
+  if is_word or (own.op == .element and nth == 1) { return Bounds.full(.u64) }
   let type = due_type(&k, own, nth, has)
   return if type == has or Proof.is_number(&k, type) then Proof.limits(&k, type) else Bounds.any
 }
@@ -471,6 +475,9 @@ positional fn due_type(k: &Proof.Knowledge, own: Core.Step, nth: u32, has: u32) 
       return types.atoms(own.type)[first + nth] else has
     }
     leave { return if nth == 0 and k.f.gives != 0 then k.f.gives else has }
+    // The seed is a word, as the hash is, and each part of a sum with a carry one as its first result.
+    hash { return if nth == 1 then own.type else has }
+    carry { return if nth < 2 then (types.atoms(own.type)[0] else has) else has }
     // `p << 4` works in the type of `p`, though the number may still have that of what it was made of.
     shift_left { return if nth == 0 then own.type else has }
     call {

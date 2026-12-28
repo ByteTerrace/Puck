@@ -50,23 +50,32 @@ export positional fn begin(c: &Writing.Writer) {
   c.row_of_choice = nowhere
   c.in_place = nowhere
   c.s.unsure.clear()
+  c.s.refused.clear()
+  c.s.lacks = false
   c.s.told = c.s.book.mistakes.count
 }
 
-/// Ends what [begin] began: keeps what is to be proved, and tells of what nobody knows where nothing else is told.
-/// Returns whether all is known.
+/// Ends what [begin] began: keeps what is to be proved, and tells of what nobody knows where nothing else is told. Why
+/// a check did not hold is told by whoever proves it. Returns whether all is known.
 export positional fn end(c: &Writing.Writer) -> bool {
-  to_prove(&c)
-  let told = c.s.book.mistakes.count
-  for node in c.s.unsure.used() {
-    let at = c.s.tree.span(node)
-    let known = c.s.book.mistakes.used()[c.s.told..told] else []
-    if any(for one in known { one.start >= at.start and one.end <= at.end }) { continue }
-    unknown(&c, node)
-  }
-  let has_all = c.s.unsure.count == 0
+  let has_all = c.s.unsure.count == 0 and not c.s.lacks
+  if not to_prove(&c) { c.s.kept.push_all(&c.s.unsure, c.s.refused.used()) }
+  untold(&c, c.s.unsure.used(), c.s.told)
   c.s.unsure.clear()
+  c.s.refused.clear()
   return has_all
+}
+
+/// Tells of each of [doubts] that nobody knows it, but for those in which something was told since there were [from]
+/// mistakes.
+export positional fn untold(c: &Writing.Writer, doubts: [Modules.Doubt], from: u32) {
+  let told = c.s.book.mistakes.count
+  for one in doubts {
+    let at = c.s.tree.span(one.node)
+    let known = c.s.book.mistakes.used()[from..told] else []
+    if any(for had in known { had.start >= at.start and had.end <= at.end }) { continue }
+    unknown(&c, one)
+  }
 }
 
 // The code of the draft as it stands, in rows that stay.
@@ -87,10 +96,12 @@ positional fn copied(c: &Writing.Writer) -> Core.Code {
 }
 
 /// Keeps the code that was written for a constant, a default or a number in a type, if it asks something of its
-/// numbers: whoever stands above the reader proves it ([Modules.Module.asked]).
-export positional fn to_prove(c: &Writing.Writer) {
-  if not c.s.proves or not any(for one in c.draft.steps.used() { one.op == .check }) { return }
-  c.s.kept.push(&c.s.m.asked, copied(&c))
+/// numbers: whoever stands above the reader proves it ([Modules.Module.asked]). Returns whether it did.
+export positional fn to_prove(c: &Writing.Writer) -> bool {
+  if not c.s.proves or not any(for one in c.draft.steps.used() { one.op == .check }) { return false }
+  c.s.kept.push(&c.s.m.asked, Modules.Asked(code = copied(&c), refused = c.s.kept.copy(c.s.refused.used())))
+  c.s.refused.clear()
+  return true
 }
 
 /// Puts the numbers behind [to] that the value [at] comes to when the code from the step [from] on runs, which [node]
@@ -105,12 +116,18 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
       return true
     }
     // Nobody says it of what hangs on a mistake too.
-    if not had.follows { c.s.kept.push(&c.s.unsure, node) }
+    let doubt = Modules.Doubt(node = node, why = had.why, check = had.check)
+    if had.is_refused {
+      c.s.kept.push(&c.s.refused, doubt)
+      c.s.lacks = true
+    } else if not had.follows {
+      c.s.kept.push(&c.s.unsure, doubt)
+    }
     return false
   }
   // After a mistake nothing runs.
   if not c.is_constant or c.s.book.mistakes.count != c.s.told {
-    c.s.kept.push(&c.s.unsure, node)
+    c.s.kept.push(&c.s.unsure, Modules.Doubt(node = node))
     return false
   }
   let d = &c.draft
@@ -124,14 +141,16 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
   return true
 }
 
-/// Tells that [node] is nothing that is known while a module is checked.
-export positional fn unknown(c: &Writing.Writer, node: u32) {
+/// Tells that [doubt] is nothing that is known while a module is checked.
+export positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
+  let node = doubt.node
   c.s.tell(
     .A004,
     node,
-    "{a} is not constant\nhelp: Compute the value in a function.",
+    if doubt.why == "" then "{a} is not constant\nhelp: Compute the value in a function."
+        else "{a} is not constant\nnote: {b}\nhelp: Compute the value in a function.",
     c.s.quoted(node, "This expression"),
-    "",
+    doubt.why,
   )
   var whole = node
   while whole != 0 and c.s.kind(whole) != .Constant bound nowhere { whole = c.s.tree.parent(whole) }
@@ -366,7 +385,7 @@ positional fn fresh(c: &Writing.Writer) {
     numbers[k] = d.constant(own.value) else { return }
   }
   // What this draft asks of its numbers is kept before it goes.
-  to_prove(&c)
+  let _ = to_prove(&c)
   let is_broken = d.is_broken
   d.begin(c.s.desk.types, c.s.work)
   d.is_broken = is_broken
@@ -396,11 +415,11 @@ positional fn turned(
     return 0
   }
   let a = d.constant(Bodies.index(&c, parts.from)) else {
-    unknown(&c, parts.from)
+    unknown(&c, Modules.Doubt(node = parts.from))
     return 0
   }
   let b = d.constant(Bodies.index(&c, parts.until)) else {
-    unknown(&c, parts.until)
+    unknown(&c, Modules.Doubt(node = parts.until))
     return 0
   }
   let low = clamp(a.near(), 0, greatest(u32))
@@ -502,7 +521,7 @@ positional fn unsaid(c: &Writing.Writer, own: &Modules.Constant, node: u32) -> b
   }
   if found.is == .broken { return false }
   if found.is != .value {
-    unknown(&c, node)
+    unknown(&c, Modules.Doubt(node = node))
     return false
   }
   let made = Bodies.named_value(&c, found, node)
