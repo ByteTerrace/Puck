@@ -1755,9 +1755,9 @@ hang on the speed of the machine. Where these run out, the machine code goes on 
 block without any `check` says after how many inputs it stopped.
 
 Machine code and WebAssembly have 10 seconds for each input, and for an `example`: many times what a block that
-is right takes, so what takes longer is taken not to end. All inputs of a block have 600 seconds together, ten times what
-our heaviest takes. The block fails (`X004`) where either runs out. The message says which it was, how many inputs
-held before, and for a single input which one.
+is right takes, so what takes longer is taken not to end. All inputs of a block have 1800 seconds together, ten times
+what the heaviest of this checkout takes as WebAssembly on an i5-8400. The block fails (`X004`) where either runs
+out. The message says which it was, how many inputs held before, and for a single input which one.
 
 Machine trials run
 separately and can exercise both targets on a capable processor.

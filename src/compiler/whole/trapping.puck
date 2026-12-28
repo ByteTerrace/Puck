@@ -21,10 +21,10 @@ const each_look: u32 = 250
 /// How long one call may take, or one turn of a call that counts them ([Hosting.Ended.turn]).
 export const most_seconds: u32 = 10
 const most_looks: u32 = most_seconds * 1000 / each_look
-/// How long all calls of a block may take together ([Hosting.Ended.block]). The heaviest block that is right is the
-/// `property` of `worlds/court` that winds back: under a minute on an i5-8400 at 512 inputs. This is ten times that,
-/// for a slower machine that has other work beside it.
-export const most_block_seconds: u32 = 600
+/// How long all calls of a block may take together ([Hosting.Ended.block]). Of the blocks that are right those of
+/// `worlds/court` take longest: on an i5-8400 none took more than a minute as native code, and none more than three as
+/// WebAssembly. This is ten times that, for a slower machine that has other work beside it.
+export const most_block_seconds: u32 = 1800
 const most_block_looks: u32 = most_block_seconds * 1000 / each_look
 const no_event: u64 = greatest(u64)
 
