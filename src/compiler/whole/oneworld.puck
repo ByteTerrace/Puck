@@ -66,6 +66,7 @@ export positional fn has_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]
 export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
   let out = m.room.joined([home, "/out/one"])
   var is_good = same_refusals(&m, &wrong, home, out)
+  is_good = has_page_table(&m, &wrong, out) and is_good
   is_good = are_told_apart(&m, &wrong, home, m.room.joined([out, "/edits"])) and is_good
   for name in played {
     if Os.times_asked() != 0 { return false }
@@ -121,12 +122,7 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
       }
       // Whether it is admitted is decided by what it is counted with, which no code may pass.
       let table = stack(CodeTables.Table)
-      let digits = first[0..64] else ""
-      let named = m.read(m.room.joined([folder, "/code/", system.processor, "/", digits])) else ""
-      let pen = stack(Pens.Pen)
-      pen.read(m.read(m.room.joined([folder, "/o/", (named[0..64] else "")])) else "", &m.room.from)
-      let is_read = CodeTables.pass(&pen, &table)
-      if is_read and table.stack <= table.counted { continue }
+      if table_in(&m, folder, first, system, &table) and table.stack <= table.counted { continue }
       differ += 1
       let _ = wrong.add(
         &m,
@@ -152,6 +148,91 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
     ],
   )
   return true
+}
+
+// Reads to [table] what the plan whose digits are [plan] is made of for [system], from the store in [folder]. Returns
+// whether it is there and whole.
+positional fn table_in(m: &Shell.Shell, folder: [u8], plan: [u8], system: System, table: &CodeTables.Table) -> bool {
+  let digits = plan[0..64] else ""
+  let named = m.read(m.room.joined([folder, "/code/", system.processor, "/", digits])) else ""
+  let pen = stack(Pens.Pen)
+  pen.read(m.read(m.room.joined([folder, "/o/", (named[0..64] else "")])) else "", &m.room.from)
+  return CodeTables.pass(&pen, &table)
+}
+
+// A world with two images, one of which calls the other from above a buffer of [boat_bytes] and finds [sea_bytes] there.
+// The other one multiplies to 128 bits, for which a page has two forms.
+const afloat = """
+interface Depths {
+  fn least(seed: u64) -> u64 pure
+}
+
+module Sea implements Depths
+export fn least(seed: u64) -> u64 {
+  let all = stack([u64; 1000])
+  for i in 0..1000 { all[i] = wrap(u64((u128(seed) * u128(i + 1)) >> 64) ^ u64(i)) }
+  return all[seed % 1000]
+}
+
+module Boat
+import Depths
+state { last: u64 = 0 }
+tick {
+  let own = stack([u64; 500])
+  for i in 0..500 { own[i] = last ^ i }
+  let there = Depths.least(seed = last)
+  last = own[there % 500]
+}
+
+world afloat {
+  rate 60
+  Sea()
+  Boat()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
+
+"""
+const boat_bytes: u64 = 500 * size(u64)
+const sea_bytes: u64 = 1000 * size(u64)
+
+// The code table of a page says what a browser and the budget need of it. Nothing that runs here reads that: WebAssembly
+// that is made machine code again has the table of the processor.
+positional fn has_page_table(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8]) -> bool {
+  let source_at = m.room.joined([out, "/afloat/afloat.puck"])
+  Shell.make_folders(source_at)
+  if not m.write(source_at, afloat, false) { return wrong.add(&m, ["cannot write ", source_at, "\n"]) }
+  let folder = m.room.joined([out, "/afloat/made"])
+  let page = systems[2]
+  let said = m.room.joined([out, "/afloat/said.txt"])
+  let words: [[u8]] = ["compose", source_at, "--platform", page.word, "--out", folder]
+  let ended = Apart.run_program(&m, m.own_path(), words, said)
+  let table = stack(CodeTables.Table)
+  let plan = m.read(m.room.joined([folder, "/w/afloat"])) else ""
+  if ended != 0 or not table_in(&m, folder, plan, page, &table) {
+    return wrong.add(&m, ["afloat has no plan for a page\n", (m.read(said) else "")])
+  }
+  var is_good = true
+  let codes = table.codes
+  if sum(for code in codes { u64(length(code.slots)) }) != 1 {
+    is_good = wrong.add(&m, ["the table of a page does not say the one function that afloat takes of another image\n"])
+  }
+  if count(for code in codes where length(code.images) == 2) != 1 {
+    is_good = wrong.add(
+      &m,
+      ["the table of a page has no second form of the image of afloat that multiplies to 128 bits\n"],
+    )
+  }
+  if table.stack < boat_bytes + sea_bytes {
+    let bytes = m.room.decimal(table.stack)
+    is_good = wrong.add(
+      &m,
+      ["the table of a page counts afloat with ", bytes, " bytes, without what its images call\n"],
+    )
+  }
+  if is_good {
+    tell(&m, ["the table of a page says what its images call, both forms of them and how deep they go together\n"])
+  }
+  return is_good
 }
 
 // A world that is too much for one processor is so for each, by the same code.
