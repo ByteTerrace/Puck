@@ -13,6 +13,7 @@ import Leaves
 import Linked
 import Lists
 import Pages
+import Pairing
 import Pir
 import PirText
 import Purposes
@@ -35,6 +36,7 @@ export struct Bench {
   working: Arenas.Arena     /// What a function is made with,
   emitting: Arenas.Arena    /// and what comes of it.
   wider: Wider.Bench
+  pairing: Pairing.Bench
 }
 
 /// Opens [b]. Returns `false` if the system gives no memory.
@@ -44,7 +46,7 @@ export positional fn open(b: &Bench, by: &Pages.System) -> bool {
   }
   b.working.count_as(u32(Purposes.Purpose.coding))
   b.emitting.count_as(u32(Purposes.Purpose.coding))
-  return Wider.open(&b.wider, &by)
+  return Wider.open(&b.wider, &by) and Pairing.open(&b.pairing, &by)
 }
 
 /// Gives back what [open] took.
@@ -52,6 +54,7 @@ export positional fn close(b: &Bench) {
   b.working.close()
   b.emitting.close()
   Wider.close(&b.wider)
+  Pairing.close(&b.pairing)
 }
 
 positional fn renew(b: &Bench) {
@@ -222,6 +225,8 @@ export positional fn function(
     return tell_fault(&told, name, which, .room, .none, 0)
   }
   let differs = b.wider.differs
+  // Behind all that reads a loop: a doubled one has no index any more.
+  if not Pairing.run(&b.pairing, &w.s.body) { return tell_fault(&told, name, which, .room, .none, 0) }
   let out = stack(Emitted.Code)
   // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
   Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
