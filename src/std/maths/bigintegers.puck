@@ -64,7 +64,7 @@ const typical_most = 3
 const sums: [u8; typical] = [for k in 0..typical { if k < 21 then 1 else if k < 31 then 2 else typical_most }]
 const dividends: [u8; typical] = [for k in 0..typical { if k < 16 then 1 else if k < 31 then 2 else typical_most }]
 
-// Most literals in the compiler sample occupied one word. Model that case in the sample's ten-word buffer.
+// Buffer size used by the short workloads below to model one-word literals.
 const literal_words = 10
 
 // Maximum operand length for workloads modeling the sizes used in games.
@@ -768,9 +768,9 @@ positional fn multiply_halves(x: [u64], y: [u64], out: &[u64], room: &[u64], lef
 
 /// Writes `a * b` to [out], which must be disjoint from [a] and [b]. Overflow leaves the low words and returns `false`.
 /// The sum of the significant word counts suffices for the full product if it fits within [most_words]. Schoolbook
-/// multiplication handles short rows. Large balanced products can use Karatsuba multiplication when the full workspace
-/// fits. If the significant lengths sum to one more than the output length, the product can still fit. For example,
-/// `[2]` times `[3]` needs only one word.
+/// multiplication handles short rows. Large balanced products can use Karatsuba multiplication when [out] has room for
+/// the full product. If the significant lengths sum to one more than the output length, the product can still fit. For
+/// example, `[2]` times `[3]` needs only one word.
 export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = significant(a = a) else { return false }

@@ -130,8 +130,8 @@ example {
 workload strands(v: fixed64x3 in -0.55..=0.55) { unit(v = v) }
 
 /// Returns a unit vector along [v] in a shader, or `none` if the computed squared length is zero. Lengths below about
-/// 1e-19 may give zero on devices that flush tiny values to zero. Keep the squared length finite by keeping the length
-/// below about 1.8e19.
+/// 1e-19 can underflow the squared length to zero (returning `none`) on devices that flush subnormals to zero, and
+/// lengths below about 1.2e-23 always do. Keep the squared length finite by keeping the length below about 1.8e19.
 export fn unit(v: float32xN) -> float32xN? where N in 2..=4 {
   let n = sum(v * v)
   if n == 0 { return none }

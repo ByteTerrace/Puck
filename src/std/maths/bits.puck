@@ -93,11 +93,11 @@ export fn has_lower_top_bit(a: u64, b: u64) -> bool {
 
 identity(a: u64, b: u64) { has_lower_top_bit(a = a, b = b) == (lzcnt(b) < lzcnt(a)) }
 
+// Multiplication without carries by an all-ones word XORs all left shifts of the marks. Each mark therefore
+// toggles every output bit at or above its position.
 /// Pairs the set bits of [marks] from bit 0 upward and fills the span between each pair, including the lower bit and
 /// excluding the upper one. A last bit without a partner fills through bit 63. For example, `0x12` marks bits 1 and 4,
 /// so the result is `0x0E` (bits 1 through 3).
-// Multiplication without carries by an all-ones word XORs all left shifts of the marks. Each mark therefore
-// toggles every output bit at or above its position.
 export fn prefix_xor(marks: u64) -> u64 { return wrap(clmul(marks, ones)) }
 
 property(marks: u64) {

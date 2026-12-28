@@ -77,8 +77,8 @@ example {
 }
 
 /// Applies child frame [a] then parent frame [b], expressing [a] in the coordinates of [b]'s parent. Transforming a
-/// point with the result can differ from applying the frames separately because the intermediate point in the two-step
-/// calculation rounds and can saturate.
+/// point with the result can differ from applying the frames separately because both paths round differently and
+/// intermediate values can saturate.
 export fn compose(a: Transform, b: Transform) -> Transform {
   return Transform(
     position = b.point_to_parent(a.position),

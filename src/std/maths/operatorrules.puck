@@ -164,7 +164,7 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
       and exact(x)
   a <= x and x <= b => wrap(u64(x) - a) <= b - a when a < b and top(x) > 1 and bits(x) <= 64 and exact(x)
   x <= a or b <= x => wrap(u64(x) - (a + 1)) > b - a - 2 when a + 1 < b and bits(x) <= 64 and exact(x)
-  // Translate a symmetric interval to start at zero so one unsigned comparison tests the absolute value.
+  // Recognize `abs(x)`, and translate a symmetric interval to start at zero so one unsigned comparison tests it.
   if x <= a then 0 - x else x => abs(x) when a == -1 and fits and not unsigned(x)
   if x <= a then 0 - x else x => abs(x) when a == -1 and low(x) >= -top(x) and not unsigned(x)
   abs(x) <= a => wrap(word(x) + a) <= 2 * a when once and a >= 0 and bits(x) <= 64
