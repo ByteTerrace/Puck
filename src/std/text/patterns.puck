@@ -53,10 +53,10 @@
 ///
 /// Anchors and lookarounds that look at one letter, such as `^`, `$`, `\b`, `\z` or `(?!x)`, can stand anywhere outside
 /// of a complement and of a repeated part; a part with `?`, `{0}` or `{1}` is not repeated, and with `{0}` it is the
-/// empty text whatever stands in it. One of more, such as `(?=ab)` or `\Z`, stands where nothing is matched on
-/// the far side of it: a lookbehind in front of the pattern, a lookahead behind it, and the same for an alternative or
-/// a side of `&`. Lookarounds do not stand in each other. Alternatives may have lookarounds of their own, which RE#
-/// refuses, up to [PatternTables.most_branches] ways in all.
+/// empty text whatever stands in it. One of more, such as `(?=ab)` or `\Z`, stands where nothing is matched on the far
+/// side of it: a lookbehind in front of the pattern, a lookahead behind it, and the same for an alternative or a side
+/// of `&`. Lookarounds do not stand in each other. Alternatives may have lookarounds of their own, which RE# refuses,
+/// up to [PatternTables.most_branches] ways in all.
 ///
 /// ## Differences from RE#
 ///
@@ -121,7 +121,7 @@
 /// [make_whole] makes all states at once, or says that the limit does not allow them. From then on matching cannot fail
 /// for want of states and each call costs the same on every machine, whatever came before. Do that where the same
 /// answer has to come out everywhere, as in a simulation. A tick cannot hold a [Pattern], whose tables are views, but
-/// it can read the numbers that [write_table] made of a whole one, which [PatternTables] matches by.
+/// it can read the numbers that [write_table] made of a whole one, which [PatternTables] checks and matches by.
 ///
 /// The design follows Varatalu, Veanes and Ernits, "RE#: High Performance Derivative-Based Regex Matching with
 /// Intersection, Complement, and Lookarounds" (POPL 2025), on Brzozowski, "Derivatives of regular expressions" (JACM
@@ -397,7 +397,7 @@ positional fn put_way(p: &Pattern, to: &Ways, way: Way, at: u32) {
     stop(&p, .many_branches, at)
     return
   }
-  to.count = sat(count + 1)
+  to.count = (count + 1)
 }
 
 // A way of a body without conditions.
@@ -954,7 +954,7 @@ positional fn make_all(p: &Pattern) -> bool {
           if not (p.seen[next] else true) {
             p.seen[next] = true else { return false }
             p.queue[tail] = next else { return false }
-            tail = sat(tail + 1)
+            tail = (tail + 1)
           }
         }
       }
@@ -1064,8 +1064,8 @@ positional fn next_literal(p: &Pattern, s: &PatternTables.Search) -> PatternTabl
     s.at = length(s.text) + 1
     return .absent
   }
-  let start = sat(s.at + at)
-  s.at = sat(start + length(literal))
+  let start = (s.at + at)
+  s.at = (start + length(literal))
   return .found(PatternTables.Match(at = start, end = s.at))
 }
 
@@ -1084,7 +1084,7 @@ export fn next(p: &Pattern, s: &PatternTables.Search) -> PatternTables.Outcome {
       s.at = length(s.text) + 1
       return .absent
     }
-    s.at = sat(s.at + at)
+    s.at = (s.at + at)
   }
   let text = s.text
   let states = states_of(&p)
@@ -1111,7 +1111,7 @@ export fn count(p: &Pattern, text: [u8], room: &[u64]) -> u64? {
   var found: u64 = 0
   while true bound greatest(u32) {
     match p.next(&s) {
-      found(_) { sat(found += 1) }
+      found(_) { found += 1 }
       absent { return found }
       failed { return none }
     }
@@ -1156,7 +1156,7 @@ export fn first(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> PatternTabl
     let literal = p.prefix[0..p.prefix_length] else { return .failed }
     let rest = text[low..] else { return .absent }
     let found = Texts.find(text = rest, part = literal) else { return .absent }
-    low = sat(low + found)
+    low = (low + found)
   }
   // One pass from the end keeps the lowest place where a match begins, and nothing else.
   var state = only.finder
@@ -1192,7 +1192,8 @@ example {
   p.make_whole()
   let table = stack([u32; 4096])
   p.write_table(table) != none
-  PatternTables.accepts(table = table, text = "abc") == true
+  let sound = PatternTables.checked(words = table) else { return false }
+  PatternTables.accepts(table = sound, text = "abc")
   // At the limit of states that a pattern has unless it says another, 1 MiB holds it, as the head says.
   arena.reset(0)
   let q = stack(Pattern())
@@ -1334,8 +1335,8 @@ positional fn write_replacement(into: &Texts.Writer, with: [u8], found: [u8]) {
 
 /// Writes the machine of a whole pattern into [into] as a table, and returns how many words that took, or `none` if the
 /// pattern was not read, is not whole (see [make_whole]) or they do not fit, and then [Pattern.fault] says which. A
-/// table holds no views, so it can lie in state or in a constant, and [PatternTables] matches by it anywhere, also in a
-/// tick.
+/// table holds no views, so it can lie in state or in a constant. [PatternTables.checked] makes of it what
+/// [PatternTables] matches by, anywhere, also in a tick.
 export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
   if not ready(&p) { return none }
   if not p.is_whole {
@@ -1359,9 +1360,11 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
       next = p.store.next,
       joined = p.joined,
     ),
-  )
-  // The machine is whole, so only the room can be at fault.
-  if written == none { stop(&p, .no_room, none) }
+  ) else {
+    // The machine is whole, so only the room can be at fault.
+    stop(&p, .no_room, none)
+    return none
+  }
   return written
 }
 
@@ -1396,7 +1399,7 @@ positional fn finds(spelling: [u8], text: [u8], want: [u64]) -> bool {
     match p.next(&s) {
       found(m) {
         if m.at != (want[at] else greatest(u64)) or m.end != (want[at + 1] else greatest(u64)) { return false }
-        at = sat(at + 2)
+        at = (at + 2)
       }
       absent { return at == length(want) }
       failed { return false }
@@ -1750,7 +1753,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; trial_room]))
-  let p = stack(Pattern())
+  let p = stack(Pattern(state_limit = 64))
   p.accepts("a") == none
   p.fault == .not_read
   p.message(stack([u8; 128])) == "No pattern has been read"
@@ -1808,22 +1811,19 @@ example {
   p.write_table(table) == none
   p.make_whole()
   p.write_table(table) != none
-  PatternTables.accepts(table = table, text = "123") == true
-  PatternTables.accepts(table = table, text = "12a") == false
-  PatternTables.longest(table = table, text = "12a", at = 0, room = []) == .found(PatternTables.Match(
-        at = 0,
-        end = 2,
-      ))
-  PatternTables.longest(table = table, text = "a", at = 0, room = []) == .absent
+  let sound = PatternTables.checked(words = table) else { return false }
+  PatternTables.accepts(table = sound, text = "123")
+  not PatternTables.accepts(table = sound, text = "12a")
+  PatternTables.longest(table = sound, text = "12a", at = 0, room = []) == .found(PatternTables.Match(at = 0, end = 2))
+  PatternTables.longest(table = sound, text = "a", at = 0, room = []) == .absent
   let found = stack(PatternTables.Search(text = "a12b3", room = words))
-  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
-  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
-  PatternTables.next(table = table, s = &found) == .absent
+  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
+  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+  PatternTables.next(table = sound, s = &found) == .absent
   // A table that is cut short, or whose first word says another format, is not read.
-  PatternTables.accepts(table = table[0..200], text = "123") == none
-  PatternTables.longest(table = table[0..200], text = "123", at = 0, room = []) == .failed
+  PatternTables.damage_of(words = table[0..200]) == .head
   table[0] = 0
-  PatternTables.accepts(table = table, text = "123") == none
+  PatternTables.checked(words = table) == none
   p.longest(text = "a12", at = 1, room = words) == .found(PatternTables.Match(at = 1, end = 3))
   p.first(text = "a12b3", from = 0, room = words) == .found(PatternTables.Match(at = 1, end = 3))
   p.first(text = "abc", from = 0, room = words) == .absent
@@ -1888,15 +1888,39 @@ example {
   p.make_whole()
   let table = stack([u32; 4096])
   p.write_table(table) != none
+  let sound = PatternTables.checked(words = table) else { return false }
   let words = stack([u64; 64])
   let found = stack(PatternTables.Search(text = "abbxcddab", room = words))
-  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
-  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
-  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 8, end = 9))
-  PatternTables.next(table = table, s = &found) == .absent
+  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
+  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 8, end = 9))
+  PatternTables.next(table = sound, s = &found) == .absent
   // Set back, it gives them again.
   found.at = 4
-  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+  PatternTables.next(table = sound, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+}
+
+// A table is checked once, where it is loaded, and then matched by as often as there is a text: no match goes over
+// the table again.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 64))
+  p.read(spelling = "\\d+", from = &arena.source)
+  p.make_whole()
+  let words = stack([u32; 1024])
+  p.write_table(words) != none
+  let table = PatternTables.checked(words = words) else { return false }
+  let marks = stack([u64; 64])
+  var found: u32 = 0
+  for i in 0..100 {
+    let s = stack(PatternTables.Search(text = "a1b22c", room = marks))
+    PatternTables.next(table = table, s = &s) == .found(PatternTables.Match(at = 1, end = 2))
+    PatternTables.next(table = table, s = &s) == .found(PatternTables.Match(at = 3, end = 5))
+    PatternTables.next(table = table, s = &s) == .absent
+    if PatternTables.accepts(table = table, text = "123") { found += 1 }
+  }
+  found == 100
 }
 
 // ---- Trials against a plain reckoning
@@ -2156,7 +2180,8 @@ property(
   // And the table: whole texts, the longest match at each place, and all matches.
   let table = stack([u32; 32768])
   p.write_table(table) != none
-  PatternTables.accepts(table = table, text = read) == is_whole_match
+  let sound = PatternTables.checked(words = table) else { return false }
+  PatternTables.accepts(table = sound, text = read) == is_whole_match
   let t = stack(PatternTables.Search(text = read, room = words))
   var from: u32 = 0
   for start in 0..=n {
@@ -2165,12 +2190,12 @@ property(
     for e in 0..=n { if (reached >> e) & 1 != 0 { end = e } }
     let want: PatternTables.Outcome = if reached == 0 then .absent
         else .found(PatternTables.Match(at = start, end = end))
-    PatternTables.longest(table = table, text = read, at = start, room = aside) == want
+    PatternTables.longest(table = sound, text = read, at = start, room = aside) == want
     if start < from or reached == 0 { continue }
-    PatternTables.next(table = table, s = &t) == want
+    PatternTables.next(table = sound, s = &t) == want
     from = if end == start then start + 1 else end
   }
-  PatternTables.next(table = table, s = &t) == .absent
+  PatternTables.next(table = sound, s = &t) == .absent
 }
 
 // Whether the pattern that the draw [seed] gives, drawn as for the property above, is made whole within the limits of
