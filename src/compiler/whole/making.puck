@@ -527,8 +527,9 @@ export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
 
 /// Writes the steps of [steps] as WebAssembly and has them be what a reader makes of that, so that [program] runs what
 /// a browser would be given. Only what [names] reach stays. The cells of the program lie behind its constants then, as
-/// in a page.
-export positional fn through_web(h: &Making, names: [[u8]]) -> bool {
+/// in a page. For each name in [cells] of a cell [places] gets where it lies in the constants of that program, from 1
+/// ([web_place]).
+export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], places: &[u32]) -> bool {
   let by = &system(&h)[0]
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   h.is_again = h.again.arena.open(by = &by, first = first_bytes)
@@ -553,6 +554,11 @@ export positional fn through_web(h: &Making, names: [[u8]]) -> bool {
   if not WebTarget.write(&h.room, &by, &h.steps, exports, WebTarget.Order(), &told, &made) {
     return said(&h, "", &told)
   }
+  for k in 0..h.steps.cells.count {
+    let own = Pir.text(of = &h.steps, symbol = h.steps.cells.get(k) else 0)
+    let nth = first(for n in 0..length(cells) where cells[n] == own { n }) else { continue }
+    if let to = &places[nth] { to = sat(made.cells_at + k * WebTarget.cell_bytes + 1) }
+  }
   let read = stack(Pir.Module)
   let written = stack(Edited.Written)
   if not WebModules.read(&h.room, &h.again, &written, made.bytes, kept.used(), &h.steps, &read, &told) {
@@ -566,6 +572,15 @@ export positional fn through_web(h: &Making, names: [[u8]]) -> bool {
   // Each stands in front of what the others call, so nothing reaches it from the first one.
   h.press.roots = kept.used()
   return not h.room.short or refuse(&h, no_memory)
+}
+
+/// Where in the constants of the linked program the byte lies that [through_web] says is at [place], from 1, or 0 where
+/// it lies nowhere.
+export positional fn web_place(h: &Making, place: u32) -> u32 {
+  if place == 0 or not h.pressed { return 0 }
+  let symbol = Pir.find(of = &h.steps, name = WebModules.memory_name) else { return 0 }
+  let begins = Linked.entry(&h.press.linked.tables_at, symbol)
+  return if begins == 0 then 0 else sat(begins + (place - 1))
 }
 
 /// Where the function [name] of the steps lies in the program of [program], or `none` where it has no code there.
