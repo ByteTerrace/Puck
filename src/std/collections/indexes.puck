@@ -178,11 +178,26 @@ workload large(seed: u64, pick: u32x2, hit: bool) {
 export fn insert_new(into: &Index, hash: fn(seed: u64) -> u64, number: u32 in 0..=most) -> bool {
   let slots = into.slots
   let count = into.count
-  // Slots that cannot hold a key have no capacity, so nothing is hashed for them.
-  if count >= slot_capacity(slots = slots) { return false }
-  if not place_word(slots = slots, word = word_of(hash = hash(seed = into.seed), number = number)) { return false }
-  into.count = count + 1
-  return true
+  // Slots that cannot hold a key, or hold all that they may, answer before the key is hashed.
+  let mask: u64 = length(slots) - 1 else { return false }
+  if mask == 0 or length(slots) & mask != 0 or count >= limit_for(n = length(slots)) { return false }
+  let own = hash(seed = into.seed)
+  let word = word_of(hash = own, number = number)
+  let start = home(hash = own, slots = slots)
+  if slots[start & mask] == 0 {
+    slots[start & mask] = word
+    into.count = count + 1
+    return true
+  }
+  for i in start + 1..start + length(slots) {
+    if slots[i & mask] == 0 {
+      slots[i & mask] = word
+      into.count = count + 1
+      return true
+    }
+  }
+  // Every slot is taken, which the count of a copy need not show.
+  return false
 }
 
 workload small(seed: u64, pick: u32x2) {
@@ -442,19 +457,6 @@ workload large(seed: u64, pick: u32x2) {
   let index = stack(Index(slots = stack([u64; large]), seed = seed))
   if draw_numbers(of = &index, pick = pick, hit = true) == none { return }
   move_into_zeroed(of = &index, memory = stack([u64; 2 * large]))
-}
-
-// Stores [word] in the first empty slot from its home on, comparing no key. Returns `false` if no slot is empty.
-fn place_word(slots: &[u64], word: u64) -> bool {
-  let mask: u64 = length(slots) - 1 else { return false }
-  let first = home(hash = word, slots = slots)
-  for i in first..first + length(slots) {
-    if slots[i & mask] == 0 {
-      slots[i & mask] = word
-      return true
-    }
-  }
-  return false
 }
 
 // Puts every word of [of] into [memory], whose length is a power of two. It fails only for [memory] that was not zero.
@@ -806,6 +808,14 @@ example {
   )
   calls == 0 and index.count == 6 and not index.is_empty()
   for i in 0..6u32 { index.find(hash = (_) { 0 }, same = (k) { k == i }) == i }
+}
+
+// A count below the limit does not show that a copy has filled the slots. The insertion then fails and changes nothing.
+example {
+  let memory = stack([7u64, 8, 9, 10])
+  let index = stack(Index(slots = memory))
+  not index.insert_new(hash = (_) { 0 }, number = 0)
+  index.count == 0 and memory == stack([7u64, 8, 9, 10])
 }
 
 // Slots that hold nothing, or cannot hold anything, answer before the key is hashed.
