@@ -1,0 +1,8 @@
+// An edit checks who names a declaration that has another head, writes what it made though that is wrong now, and counts
+// what was wrong before by itself.
+// puckc edit --edits cases/edited-with/body.txt cases/edited-with/counter.puck
+// puckc edit --edits cases/edited-with/head.txt cases/edited-with/counter.puck fails "counter.puck:3"
+module Shop
+/// What [n] things cost.
+export fn price(n: u32) -> u32 { return n / 2 }
+export const most: u32 = true  // says T001

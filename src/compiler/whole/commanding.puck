@@ -1,6 +1,6 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
 /// [done]; what it does lies in a module of its own.
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Asking, KeptFiles, Formats
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Editing, Asking, KeptFiles, Formats
 import Asking
 import Assembling
 import Attacking
@@ -9,6 +9,7 @@ import Changing
 import Checkouts
 import CodeShowing
 import CommandLine
+import Editing
 import Expounding
 import Formats
 import Fitting
@@ -34,7 +35,7 @@ import Witnessing
 import Worktrees
 
 // The commands that keep something for the next one.
-const keeping: [[u8]] = ["check", "run", "states", "ask", "rename", "change", "move"]
+const keeping: [[u8]] = ["check", "run", "states", "ask", "rename", "change", "move", "edit"]
 
 entry(start: ptr) -> u32 {
   let missing = Os.lacking()
@@ -94,6 +95,7 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "rename" { return Renaming.rename(&m, rest) }
   if word == "change" { return Changing.change(&m, rest) }
   if word == "move" { return Moving.move(&m, rest) }
+  if word == "edit" { return Editing.edit(&m, rest) }
   if word == "format" { return Formats.format(&m, rest) }
   if word == "plant" { return Planting.plant(&m, rest) }
   if word == "mcp" { return McpServing.serve(&m, rest) }

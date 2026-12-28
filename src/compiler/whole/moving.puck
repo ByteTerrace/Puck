@@ -8,6 +8,7 @@ import Carrying
 import Grammar
 import Lists
 import NameBook
+import Passages
 import Refactors
 import Shell
 import Symbols
@@ -74,40 +75,6 @@ positional fn is_exported(w: &Refactors.Work, of: u32, name: [u8]) -> bool {
 
 positional fn owner(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
   return if r.item == nowhere then "" else w.tree(r.from)[0].tree.titled(r.item)
-}
-
-// The bytes of [item] with the comment lines right above it and the blocks of tests right behind it.
-positional fn whole(tree: &Grammar.Tree, item: u32) -> Grammar.Span {
-  let text = tree.tokens.source
-  let span = tree.span(item)
-  let least = tree.tokens.gap(tree.node(item).first)
-  var start = span.start
-  while start > least bound greatest(u32) {
-    // The line before.
-    let end = (start - 1)
-    var line = end
-    while line > 0 bound greatest(u32) {
-      let c = text[line - 1] else '\n'
-      if c == '\n' { break }
-      line -= 1
-    }
-    if line < least { break }
-    var at = line
-    while at < end bound greatest(u32) {
-      let c = text[at] else 'x'
-      if c != ' ' { break }
-      at += 1
-    }
-    if (text[at..at + 2] else "") != "//" { break }
-    start = line
-  }
-  var end = span.end
-  var next = tree.node(item).next
-  while tree.kind(next) == .Example bound nowhere {
-    end = tree.span(next).end
-    next = tree.node(next).next
-  }
-  return Grammar.Span(start, end)
 }
 
 positional fn need(w: &Refactors.Work, to: &Lists.List(Need), page: u32, name: [u8]) {
@@ -251,7 +218,8 @@ positional fn gather(w: &Refactors.Work, v: &Move) {
   var item = Symbols.next_item(&tree, page(&w, v.from).node, nowhere)
   while item != nowhere bound nowhere {
     if tree.kind(item) != .Import and is_moved(&v, tree.titled(item)) {
-      t.room.push(&v.spans, whole(&tree, item))
+      let own = Passages.of(&tree, item)
+      t.room.push(&v.spans, Grammar.Span(own.start, own.end))
     }
     item = Symbols.next_item(&tree, page(&w, v.from).node, item)
   }

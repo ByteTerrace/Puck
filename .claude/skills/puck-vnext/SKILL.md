@@ -7,9 +7,12 @@ description: Use for work on the Puck compiler, engine, standard library, worlds
 
 ## Before editing
 
-With the [puck MCP tools](../../../src/puckc/README.md#coding-agents) use `rename`, `ask` and `check`, and `puckc` for any
-other command. Write no script around `puckc`. Without MCP the same commands work in a shell.
+With the [puck MCP tools](../../../src/puckc/README.md#coding-agents) use `ask`, `edit`, `rename` and `check`, and
+`puckc` for any other command. Write no script around `puckc`. Without MCP the same commands work in a shell.
 
+- To change, add or remove declarations, use `puckc edit`. Take the text of each and its code from
+  `puckc ask Name.function --source`, and put all edits that belong together in one call. It
+  [formats, imports and checks](../../../src/puckc/README.md#editing-by-name).
 - To rename a declaration, parameter or local, use `puckc rename`.
 - For a new parameter list, use `puckc change`. It can leave errors to fix.
 - To put a declaration in another module, use `puckc move`.

@@ -5,8 +5,8 @@
 ///
 /// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
 /// `out/run/balance+5-8267f6c15848`. With `--window` it opens windows for the pictures. It takes about a minute. The
-/// parts are `messages`, `worlds`, `steps`, `rows`, `edits`, `late`, `looks`, `sessions`, `channels`, `replay` and
-/// `loss`. Without a part it tries all of them. With folders of their own, some can run beside others, but not
+/// parts are `messages`, `code`, `worlds`, `steps`, `rows`, `edits`, `late`, `looks`, `sessions`, `channels`, `replay`
+/// and `loss`. Without a part it tries all of them. With folders of their own, some can run beside others, but not
 /// `channels` beside `loss`.
 raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
@@ -36,6 +36,7 @@ struct Bench {
 
 const parts: [[u8]] = [
   "messages",
+  "code",
   "worlds",
   "steps",
   "rows",
@@ -76,6 +77,7 @@ positional fn tried(m: &Program.Program, b: &Bench, all: [Environment.Argument])
     return 2
   }
   if is_wanted(all, "messages") { try_messages(&m, &b) }
+  if is_wanted(all, "code") { try_code(&m, &b) }
   if is_wanted(all, "worlds") { try_worlds(&m, &b) }
   if is_wanted(all, "steps") { try_steps(&m, &b) }
   if is_wanted(all, "rows") { try_rows(&m, &b) }
@@ -250,6 +252,7 @@ const tools: [[u8]] = [
   "rename",
   "ask",
   "check",
+  "edit",
   "puckc",
 ]
 
@@ -280,6 +283,44 @@ positional fn try_messages(m: &Program.Program, b: &Bench) {
   let misspelt = call(&m, &t, "start", "\"paht\":\"worlds/slice\"")
   expect(&m, &b, "mcp: an argument that is not there", has(misspelt, "is it `paths`?"), misspelt)
   expect(&m, &b, "mcp: it ends with its client", close(&t) == 0, errors(&m, &b))
+}
+
+const shop: [u8] = "/// What things cost.\nmodule Shop\n\n/// What [n] things cost.\nexport fn price(n: u32) -> u32 { return n / 2 }\n"
+
+const till: [u8] = "/// Where they are paid.\nmodule Till\nimport Shop\n\nfn due(n: u32) -> u32 { return Shop.price(n = n) }\n"
+
+// An agent takes the text of one declaration, changes that and another file in one call, and is refused what it did not
+// see.
+positional fn try_code(m: &Program.Program, b: &Bench) {
+  let folder = m.room.joined([b.folder, "/code"])
+  let first = m.room.joined([folder, "/shop.puck"])
+  let second = m.room.joined([folder, "/till.puck"])
+  let is_written = write(&b, first, shop) and write(&b, second, till)
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let where = m.room.joined([text(&m, "folder", folder), ",\"paths\":[\".\"],"])
+  let shown = call(&m, &t, "ask", m.room.joined([where, "\"name\":\"Shop.price\",\"source\":true"]))
+  let head = "=== replace Shop.price "
+  let code = behind(shown, head)[0..8] else ""
+  expect(&m, &b, "code: a declaration with its code", is_written and is_done(shown) and length(code) == 8, shown)
+  let both = m.room.joined([
+    head, code,
+    "\nexport fn price(n: u32) -> u32 { return n / 3 }\n=== add to Till\nfn twice(n: u32) -> u32 { return due(n = n) / 2 }\n"
+  ])
+  let made = call(&m, &t, "edit", m.room.joined([where, text(&m, "edits", both)]))
+  let in_shop = FileSystem.read_whole(first, &m.room, &b.why) else ""
+  let in_till = FileSystem.read_whole(second, &m.room, &b.why) else ""
+  let is_made = is_done(made) and has(made, "nothing new is wrong") and has(in_till, "fn twice(")
+  let is_kept = has(in_shop, "/// What [n] things cost.\nexport fn price(n: u32) -> u32 { return n / 3 }")
+  expect(&m, &b, "code: an edit of two files", is_made and is_kept, made)
+  let late = call(&m, &t, "edit", m.room.joined([where, text(&m, "edits", both)]))
+  expect(&m, &b, "code: the same edit is refused once it is made", has(late, "has another code"), late)
+  let mixed = "=== add to Shop\nconst more: u32 = 1\n=== remove Till.nobody 00000000\n"
+  let none_made = call(&m, &t, "edit", m.room.joined([where, text(&m, "edits", mixed)]))
+  let is_same = in_shop == (FileSystem.read_whole(first, &m.room, &b.why) else "")
+      and in_till == (FileSystem.read_whole(second, &m.room, &b.why) else "")
+  expect(&m, &b, "code: one bad edit stops all", is_same and has(none_made, "No files changed"), none_made)
+  expect(&m, &b, "code: it ends with its client", close(&t) == 0, errors(&m, &b))
 }
 
 positional fn try_worlds(m: &Program.Program, b: &Bench) {

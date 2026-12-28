@@ -25,7 +25,7 @@ const server: [u8] = "{\"name\":\"puck\",\"title\":\"Puck\",\"version\":\"2\"}"
 
 // Codexes read only so many bytes of the instructions, so these have to do alone.
 const instructions_heard: u64 = 512
-const instructions: [u8] = "Does what `puckc` does with Puck code, and runs Puck worlds. Code: `rename`, `ask` (what a name is and who uses it), `check` (diagnostics as data), and `puckc` for any other command. Each names the `folder` that it works in. Worlds: `start` your own (headless, away from the user's devices), `describe` what they export, `exec` lines at them, `capture` a picture, `stop`. An answer `pending` has an `operation`: call `wait` with it, never ask again. A line is Puck: `Boats.hold` reads a field, `tide.cast(size = 20)` calls an export, `wait 10`, `at(600, <line>)`, `pause`, `resume`, `step(3)`, `log(20)`. Send a sequence in one `exec`: its lines run on successive ticks."
+const instructions: [u8] = "Does what `puckc` does with Puck code, and runs Puck worlds. Code: `ask` (what a name is, who uses it, its `source`), `edit` (declarations by name), `rename`, `check`, and `puckc` for any other command. Each names the `folder` that it works in. Worlds: `start` your own (headless, away from the user's devices), `describe` what they export, `exec` lines at them, `capture` a picture, `stop`. An answer `pending` has an `operation`: call `wait` with it, never ask again. A line is Puck: `Boats.hold` reads a field, `tide.cast(size = 20)` calls an export, `wait 10`, `at(600, <line>)`, `pause`, `resume`, `step(3)`, `log(20)`. Send a sequence in one `exec`: its lines run on successive ticks."
 
 example { Texts.find(text = instructions[0..instructions_heard], part = "never ask again.") != none }
 
@@ -190,6 +190,7 @@ export positional fn progress(r: &Supplies.Supply, token: [u8], seconds: u64, sa
 /// and `describe` tells it.
 export enum Tool: u8 {
   exec = 0 wait = 1 capture = 2 worlds = 3 start = 4 stop = 5 describe = 6 rename = 7 ask = 8 check = 9 puckc = 10
+  edit = 11
 }
 
 /// What the value of an argument is.
@@ -283,6 +284,13 @@ const tools_said: [Declared] = [
     "With links, reports broken local links in said. Otherwise checks sources and tries their examples and properties. `diagnostics` has each mistake with `code`, `path`, `line`, `column`, `problem`, `help` and the edits that mend it. Without any, all is well."
   ),
   (
+    .edit,
+    "edit",
+    "Edit declarations",
+    false,
+    "Replaces, adds or removes declarations by name, in all files or none, without a look at the rest of a file. Formats, imports what is needed, checks what changed and who uses a head that changed, and answers with the lines that differ, the new codes and the new mistakes. Get the text of a declaration and its code from `ask` with `source`."
+  ),
+  (
     .puckc,
     "puckc",
     "Do any command",
@@ -290,6 +298,10 @@ const tools_said: [Declared] = [
     "Does any other command of `puckc`, one word in each element of `words`: `move`, `change`, `format`, `check --links`, `explain`, `link`, `why`, `worktree`. `help` lists them all, and `help <command>` tells what one takes. Worlds are run by `start`."
   )
 ]
+
+/// The argument of [Tool.edit] that has the edits. They are no words of the command: whoever does it gives them to it
+/// in a file, since they can be longer than a command line.
+export const edits_name: [u8] = "edits"
 
 const parameters: [Parameter] = [
   (.exec, "lines", .text, true, "One line, or several with newlines between them.", "", 0),
@@ -343,6 +355,7 @@ const parameters: [Parameter] = [
   (.ask, "name", .text, true, "Such as `Lists`, `Lists.List.push` or a word of the language.", "", 0),
   (.ask, "root", .text, false, CommandLine.opt_root.says, "", 0),
   (.ask, "paths", .texts, false, paths_says, "", 0),
+  (.ask, "source", .truth, false, CommandLine.opt_source.says, "", 0),
   (.ask, "code", .truth, false, CommandLine.opt_code.says, "", 0),
   (.ask, "isa", .text, false, CommandLine.opt_isa.says, CommandLine.opt_isa.value, 0),
   (.ask, "wait_ms", .number, false, wait_says, "", 0),
@@ -372,6 +385,19 @@ const parameters: [Parameter] = [
     0
   ),
   (.check, "wait_ms", .number, false, wait_says, "", 0),
+  (.edit, "folder", .text, true, folder_says, "", 0),
+  (
+    .edit,
+    edits_name,
+    .text,
+    true,
+    "One edit or several. Each begins with a line, and its text stands below as plain Puck: `=== replace Shop.price 4f0c21ab` with the code from `ask` (its comment and tests stay if the text has none, or put `whole` behind the code), `=== remove Shop.price 4f0c21ab`, `=== add to Shop`, `=== add after Shop.price` or `=== add before Shop.price`.",
+    "",
+    0
+  ),
+  (.edit, "root", .text, false, CommandLine.opt_root.says, "", 0),
+  (.edit, "paths", .texts, false, paths_says, "", 0),
+  (.edit, "wait_ms", .number, false, wait_says, "", 0),
   (.puckc, "folder", .text, true, folder_says, "", 0),
   (.puckc, "words", .texts, true, "The command and what follows it, such as [\"format\", \"src/shop\"].", "", 0),
   (.puckc, "wait_ms", .number, false, wait_says, "", 0)
@@ -543,7 +569,7 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
       return "a seed has 1 to 32 hexadecimal digits for `seed`"
     }
   }
-  if tool == .rename or tool == .ask or tool == .check or tool == .puckc {
+  if tool == .rename or tool == .ask or tool == .check or tool == .edit or tool == .puckc {
     let words = words_of(&r, m, tool)
     let first = words[0] else { return "`words` has no command" }
     let k = CommandLine.index(first) else {
@@ -594,7 +620,8 @@ export positional fn truth_given(m: Message, name: [u8]) -> bool {
 
 // ---- Commands
 
-/// The words of the command that the call [m] of [tool] asks for, or nothing for a tool that is about worlds.
+/// The words of the command that the call [m] of [tool] asks for, or nothing for a tool that is about worlds. Those of
+/// [Tool.edit] do not say where its edits are ([edits_name]).
 export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[u8]] {
   let words = stack(Lists.List([u8]))
   match tool {
@@ -604,6 +631,7 @@ export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[
       }
     }
     ask { for one in stack([CommandLine.verb_ask, text_given(&r, m, "name")]) { r.push(&words, one) } }
+    edit { r.push(&words, CommandLine.verb_edit) }
     check {
       r.push(&words, CommandLine.verb_check)
       if not truth_given(m, "links") { r.push(&words, CommandLine.opt_json.word) }
@@ -790,6 +818,19 @@ example {
     "ask",
     "{\"folder\":\"a\",\"name\":\"Lists\",\"code\":true,\"isa\":\"upper\"}",
   ) == "ask|Lists|--code|--isa|upper|"
+  words_said(
+    &r,
+    .ask,
+    "ask",
+    "{\"folder\":\"a\",\"name\":\"Lists.push\",\"source\":true}",
+  ) == "ask|Lists.push|--source|"
+  words_said(
+    &r,
+    .edit,
+    "edit",
+    "{\"folder\":\"a\",\"edits\":\"=== add to Shop\\nfn f() { }\",\"paths\":[\"b\",\"--and\",\"c\"]}",
+  ) == "edit|b|--and|c|"
+  has(wrong_with(&r, call(&r, "edit", "{\"folder\":\"a\"}"), .edit), "`edits` is missing")
   words_said(&r, .check, "check", "{\"folder\":\"a\",\"paths\":[\"--fix\"]}") == "refused"
   words_said(
     &r,

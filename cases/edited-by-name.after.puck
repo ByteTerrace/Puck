@@ -1,0 +1,48 @@
+// What `puckc edit` makes of a program: declarations with other texts, new ones and fewer, and the imports that follow.
+// `edited-by-name.after.puck` has what comes of it.
+
+/// What things cost.
+module Shop
+export state { sold: u32 = 0 }
+
+// What the first one costs.
+const first: u32 = 0
+
+export fn price(n: u32 in 0..=100) -> u32 { return n * 2 }
+
+/// What [n] of them cost with the way, which costs 1.
+export fn sent(n: u32 in 0..=100) -> u32 { return wrap(price(n = n) + 1) }
+
+example { sent(n = 3) == 7 }
+
+tick { sold = first }
+
+// One stands elsewhere if one edit takes it away and another one adds it.
+const most: u32 = 8
+world shop {
+  rate 30
+  Shop()
+  budget { cpu 64 KiB, gpu 0 }
+}
+
+/// Where they are paid.
+module Till
+import Purse
+
+fn due(n: u32) -> u32 { return n }
+fn is_much(n: u32) -> bool { return not Purse.has(n = n) }
+
+example { is_much(n = 5) and due(n = 1) == 1 }
+fn is_little(n: u32) -> bool { return n < 2 }
+
+module Rack
+import Purse
+
+input shop: Shop
+
+state { seen: u32 = 0 }
+tick { seen = shop.sold }
+fn is_full() -> bool { return Purse.has(n = 4) }
+
+module Purse
+export fn has(n: u32) -> bool { return n < 5 }
