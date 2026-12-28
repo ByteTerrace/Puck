@@ -107,7 +107,7 @@ positional fn is_alike(c: &Lir.Code, at: u32, other: Lir.Arg) -> bool {
 
 // Whether the load [load] reads just the bytes that the store [store] writes.
 positional fn is_same_place(c: &Lir.Code, load: Lir.Ins, store: Lir.Ins) -> bool {
-  if load.op != .load or load.order != 0 or load.bytes != store.bytes { return false }
+  if load.op != .load or load.order != 0 or load.member != 0 or load.bytes != store.bytes { return false }
   if load.scale != store.scale or load.disp != store.disp { return false }
   let from = c.used(load)
   let to = c.used(store)
@@ -146,7 +146,7 @@ positional fn is_passed(c: &Lir.Code, reads: &[u32], writes: &[u32], v: Lir.Arg)
 // of the word, so they would leave the load and the store by themselves.
 positional fn update(c: &Lir.Code, room: &Supplies.Supply, reads: &[u32], writes: &[u32], n: u32) {
   let store = c.ins.used()[n] else { return }
-  if store.op != .store or store.order != 0 or store.bytes == 2 or store.bytes > 8 { return }
+  if store.op != .store or store.order != 0 or store.member != 0 or store.bytes == 2 or store.bytes > 8 { return }
   var value = c.used(store)[2] else { return }
   if not is_passed(&c, reads, writes, value) { return }
   var k = BitOps.maker(&c, n, value) else { return }
@@ -188,12 +188,50 @@ positional fn update(c: &Lir.Code, room: &Supplies.Supply, reads: &[u32], writes
   }
 }
 
+// `movbe` loads and stores a word with its bytes turned, in place of a move and `bswap`. A function with secrets keeps
+// `bswap`, which is on Intel's list of instructions whose time says nothing of their operands: `movbe` is not.
+positional fn turned(c: &Lir.Code, room: &Supplies.Supply, reads: &[u32], writes: &[u32], n: u32) {
+  let i = c.ins.used()[n] else { return }
+  if c.hides or i.order != 0 { return }
+  if i.op == .count and i.member == 3 and i.takes == 0 {
+    let word = c.used(i)[0] else { return }
+    if not is_passed(&c, reads, writes, word) { return }
+    let from = BitOps.maker(&c, n, word) else { return }
+    var load = c.ins.used()[from] else { return }
+    if load.op != .load or load.order != 0 or load.member != 0 or load.bytes != i.size { return }
+    if not holds_still(&c, from, from, n, Lir.Arg()) { return }
+    let result = c.defined(i)[0] else { return }
+    let base = c.used(load)[0] else { return }
+    let index = c.used(load)[1] else { return }
+    load.member = 1
+    load.first = c.args.count
+    let _ = room.put(&c.args, result)
+    let _ = room.put(&c.args, base)
+    let _ = room.put(&c.args, index)
+    if room.short { return }
+    c.ins.used()[n] = load else { return }
+    c.ins.used()[from] = Lir.Ins(cold = i.cold, statement = i.statement) else { return }
+    return
+  }
+  if i.op != .store or i.member != 0 or (i.bytes != 4 and i.bytes != 8) { return }
+  let value = c.used(i)[2] else { return }
+  if not is_passed(&c, reads, writes, value) { return }
+  let from = BitOps.maker(&c, n, value) else { return }
+  let swap = c.ins.used()[from] else { return }
+  if swap.op != .count or swap.member != 3 or swap.takes != 0 or swap.size != i.bytes { return }
+  let word = c.used(swap)[0] else { return }
+  if any(for at in sat(from + 1)..n { BitOps.makes(&c, c.ins.used()[at] else Lir.Ins(), word) }) { return }
+  c.args.used()[sat(sat(u64(i.first) + i.defines) + 2)] = word else { return }
+  if let store = &c.ins.used()[n] { store.member = 1 }
+  c.ins.used()[from] = Lir.Ins(cold = swap.cold, statement = swap.statement) else { return }
+}
+
 // Has the conversion at [at], which alone reads what the load at [n] gives and keeps its low bytes, be a load of those:
 // the lowest byte of a word lies first.
 positional fn narrows_load(c: &Lir.Code, room: &Supplies.Supply, n: u32, at: u32) -> bool {
   let load = c.ins.used()[n] else { return false }
   let i = c.ins.used()[at] else { return false }
-  if i.op != .extend or i.number > i64(load.bytes) { return false }
+  if i.op != .extend or load.member != 0 or i.number > i64(load.bytes) { return false }
   if i.number != 1 and i.number != 2 and i.number != 4 and i.number != 8 { return false }
   var next = load
   next.bytes = wrap(u8(i.number))
@@ -231,7 +269,10 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
       writes[one.value] = sat(had + 1) else { continue }
     }
   }
-  for n in 0..c.ins.count { update(&c, &room, reads, writes, n) }
+  for n in 0..c.ins.count {
+    update(&c, &room, reads, writes, n)
+    turned(&c, &room, reads, writes, n)
+  }
   BitOps.take(&c, &room)
   // What both took away reads nothing now, so it is counted again.
   if room.short { return }
@@ -246,7 +287,7 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
   }
   for n in 0..c.ins.count {
     let load = c.ins.used()[n] else { break }
-    if load.op != .load or load.order != 0 { continue }
+    if load.op != .load or load.order != 0 or load.member != 0 { continue }
     let got = c.defined(load)[0] else { continue }
     if got.what != .value or (reads[got.value] else 0) != 1 { continue }
     if (c.regs.used()[got.value] else Lir.Reg()).vector { continue }

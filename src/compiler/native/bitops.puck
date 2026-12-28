@@ -1,5 +1,7 @@
 /// Has x86-64 work on single bits by the one instruction that it has for that: `blsr`, `blsi`, `blsmsk`, `andn`, `bzhi`
-/// and `bextr` of BMI1 and BMI2, `bts`, `btr` and `btc`, and `test` and `bt` for a comparison of common bits with 0.
+/// and `bextr` of BMI1 and BMI2, `bts`, `btr` and `btc`, and `test` and `bt` for a comparison of common bits with 0. A
+/// few other sequences of the same sort are here too: the carry of a comparison that is counted or rounds, the greater
+/// of a number and its opposite, and a shift's count that need not be cut.
 /// ISA 1 is x86-64-v3, which has all of them (`spec/abi.md` §1), so no feature is asked.
 ///
 /// It reads the instructions after selection, where a step of the source is a few of them. What a step gave that one of
@@ -36,7 +38,8 @@ positional fn is_number(a: Lir.Arg, number: u64, size: u8) -> bool {
 
 positional fn is_one_bit(n: u64) -> bool { return n != 0 and n & wrap(n - 1) == 0 }
 
-positional fn makes(c: &Lir.Code, i: Lir.Ins, v: Lir.Arg) -> bool {
+/// Whether [i] writes [v].
+export positional fn makes(c: &Lir.Code, i: Lir.Ins, v: Lir.Arg) -> bool {
   return any(for d in c.defined(i) { Lir.same(d, v) })
 }
 
@@ -305,6 +308,152 @@ positional fn bits_of_or(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32)
   }
 }
 
+// ---- Carries and other short ways
+
+// `a > b` and `a <= b` without a sign ask two flags, which takes Zen 2 a cycle more than `b < a` or `a >= b + 1`.
+// Returns the condition and the operands to compare in their place, or `none` where they stay.
+struct Order { cond: Notes.Condition a: Lir.Arg b: Lir.Arg }
+
+positional fn by_carry(cond: Notes.Condition, size: u8, a: Lir.Arg, b: Lir.Arg) -> Order? {
+  if (cond != .above and cond != .below_or_equal) or a.what != .value { return none }
+  if b.what == .value { return Order(cond = if cond == .above then .below else .above_or_equal, a = b, b = a) }
+  if b.what != .number or b.number & all_of(size) == all_of(size) { return none }
+  let next = wrap((b.number & all_of(size)) + 1)
+  // Where only the greater number takes a register, the comparison stays.
+  if size == 8 and not Notes.is_small(next) { return none }
+  return Order(cond = if cond == .above then .above_or_equal else .below, a = a, b = Lir.number(next))
+}
+
+positional fn carry_order(c: &Lir.Code, n: u32) {
+  let i = at(&c, n)
+  if i.tests != 0 or i.takes != 0 { return }
+  var cond = i.cond
+  if i.op == .compare {
+    // The jump behind it alone reads the flags.
+    let jump = at(&c, sat(n + 1))
+    if jump.op != .jcc or at(&c, sat(n + 2)).op == .jcc { return }
+    cond = jump.cond
+  }
+  let order = by_carry(cond, i.size, use(&c, i, 0), use(&c, i, 1)) else { return }
+  let first = sat(u64(i.first) + i.defines)
+  c.args.used()[first] = order.a else { return }
+  c.args.used()[sat(first + 1)] = order.b else { return }
+  if i.op == .compare {
+    if let jump = &c.ins.used()[sat(n + 1)] { jump.cond = order.cond }
+  } else {
+    if let own = &c.ins.used()[n] { own.cond = order.cond }
+  }
+}
+
+// `n + (a < b)` is `cmp a, b; adc n, 0`: the comparison leaves in the carry what would else be made a register of by
+// `setb` and `movzx`, and then be added. Where it says the opposite, 1 is added in any case and the carry taken away
+// from that, and so for a difference. Returns whether the instruction at [n] is that now.
+positional fn counted(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) -> bool {
+  let i = at(&c, n)
+  for slot in 0..(if i.member == 0 then 2u32 else 1) {
+    let value = use(&c, i, 1 - slot)
+    let other = use(&c, i, slot)
+    if other.what != .value { continue }
+    let k = only(&w, &c, n, value) else { continue }
+    let own = at(&c, k)
+    // `only` leaves out what has a test of its own.
+    if own.op != .set { continue }
+    var cond = own.cond
+    var a = use(&c, own, 0)
+    var b = use(&c, own, 1)
+    if let order = by_carry(cond, own.size, a, b) {
+      cond = order.cond
+      a = order.a
+      b = order.b
+    }
+    if (cond != .below and cond != .above_or_equal) or a.what != .value { continue }
+    var made = i
+    made.op = .bits
+    made.member = u8(Lir.Bit.counting)
+    made.bytes = own.size
+    made.cond = cond
+    made.number = if i.member == 0 then 0 else 1
+    drop(&c, k)
+    rewrite(&c, &room, n, made, [other, a, b])
+    return true
+  }
+  return false
+}
+
+// `a + bit + (half - 1)`, the two sums in front of a shift by `b` that rounds to even, where `bit` is bit `b` of `a`:
+// `bt a, b` has that in the carry, and `adc` adds it with the number. It takes the place of a copy, a shift, an `and`
+// and a sum.
+positional fn rounding(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) -> bool {
+  let i = at(&c, n)
+  let half = use(&c, i, 1)
+  if i.size != 8 or half.what != .number or half.number == 0 or half.number & wrap(half.number + 1) != 0 { return false }
+  let places = u64(popcount(half.number)) + 1
+  if places >= 64 { return false }
+  let sum = only(&w, &c, n, use(&c, i, 0)) else { return false }
+  let own = at(&c, sum)
+  if own.op != .alu or own.member != 0 or own.size != 8 { return false }
+  for slot in 0..2u32 {
+    let a = use(&c, own, slot)
+    let odd = only(&w, &c, sum, use(&c, own, 1 - slot)) else { continue }
+    let bit = at(&c, odd)
+    if bit.op != .alu or bit.member != 4 or not is_number(use(&c, bit, 1), 1, bit.size) { continue }
+    let down = only(&w, &c, odd, use(&c, bit, 0)) else { continue }
+    let shift = at(&c, down)
+    if shift.op != .shift or shift.member == 0 or shift.size != 8 or a.what != .value { continue }
+    if not Lir.same(use(&c, shift, 0), a) or not is_number(use(&c, shift, 1), places, 8) { continue }
+    // What is added to must be the same at the sum as it was at the shift.
+    if any(for j in sat(down + 1)..n { makes(&c, at(&c, j), a) }) { continue }
+    var made = i
+    made.op = .bits
+    made.member = u8(Lir.Bit.rounding)
+    drop(&c, sum)
+    drop(&c, odd)
+    drop(&c, down)
+    rewrite(&c, &room, n, made, [a, Lir.number(places)])
+    return true
+  }
+  return false
+}
+
+// The greater of `x` and `-x` is `neg` and `cmovs`, which needs no comparison of its own.
+positional fn absolute(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) {
+  let i = at(&c, n)
+  if i.cond != .greater or i.tests != 0 { return }
+  let a = use(&c, i, 0)
+  let b = use(&c, i, 1)
+  if not Lir.same(a, use(&c, i, 2)) or not Lir.same(b, use(&c, i, 3)) { return }
+  for turn in 0..2u32 {
+    let x = if turn == 0 then a else b
+    let opposite = if turn == 0 then b else a
+    if x.what != .value or opposite.what != .value { continue }
+    // Both operands of the choice read it twice: once to compare, and once to give.
+    if (w.reads[opposite.value] else 0) != 2 or (w.writes[opposite.value] else 0) != 1 { continue }
+    let k = maker(&c, n, opposite) else { continue }
+    let own = at(&c, k)
+    if own.size != i.size or own.takes != 0 or (lowest_of(&c, own, x) else .clear_lowest) != .lowest { continue }
+    if any(for j in sat(k + 1)..n { makes(&c, at(&c, j), x) }) { continue }
+    var made = i
+    made.op = .absolute
+    drop(&c, k)
+    rewrite(&c, &room, n, made, [x])
+    return
+  }
+}
+
+// A shift by a register takes no more of its count than the bits of its number need (Intel SDM Vol. 2, SHLX), so a
+// count that is cut to those is read as it was. `bzhi` takes 8 bits of it, so this comes to shifts that stay shifts.
+positional fn uncut(w: &Work, c: &Lir.Code, n: u32) {
+  let i = at(&c, n)
+  if i.op != .shift { return }
+  let k = only(&w, &c, n, use(&c, i, 1)) else { return }
+  let cut = at(&c, k)
+  let of = use(&c, cut, 0)
+  if cut.op != .alu or cut.member != 4 or of.what != .value { return }
+  if not is_number(use(&c, cut, 1), 8 * u64(i.size) - 1, cut.size) { return }
+  c.args.used()[sat(sat(u64(i.first) + i.defines) + 1)] = of else { return }
+  drop(&c, k)
+}
+
 // ---- Comparisons of common bits
 
 // Whether [v] is made so that one of the instructions above does more with it than `test` would.
@@ -441,9 +590,15 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
     let n = wrap(c.ins.count - 1 - back)
     let i = c.ins.used()[n] else { continue }
     match i.op {
-      compare, set, select { test_bits(&w, &c, &room, n) }
+      compare, set, select {
+        test_bits(&w, &c, &room, n)
+        if at(&c, n).op == .select { absolute(&w, &c, &room, n) }
+        if at(&c, n).op != .absolute { carry_order(&c, n) }
+      }
       alu {
         if i.takes != 0 { continue }
+        if i.member == 0 and rounding(&w, &c, &room, n) { continue }
+        if (i.member == 0 or i.member == 5) and counted(&w, &c, &room, n) { continue }
         if i.member == 4 {
           bits_of_and(&w, &c, &room, n)
         } else if i.member == 1 or i.member == 6 {
@@ -451,7 +606,10 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
         }
         if at(&c, n).op == .alu { mask_alone(&w, &c, &room, n) }
       }
-      invert, shift { mask_alone(&w, &c, &room, n) }
+      invert, shift {
+        mask_alone(&w, &c, &room, n)
+        uncut(&w, &c, n)
+      }
       else { }
     }
     if room.short { return }

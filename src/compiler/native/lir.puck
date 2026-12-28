@@ -38,8 +38,9 @@ export enum Op: u8 {
   extend = 15          /// d = the low [Ins.number] bytes of u0, extended by [Ins.signed] to [Ins.size].
   set = 16             /// d = 1 if u0 and u1 compare as [Ins.cond] says, or 0.
   select = 17          /// d = u2 if u0 and u1 compare as [Ins.cond] says, or else u3.
-  load = 18            /// d = the [Ins.bytes] at u0 + u1 * [Ins.scale] + [Ins.disp].
-  store = 19           /// Writes u2 to u0 + u1 * [Ins.scale] + [Ins.disp].
+  /// d = the [Ins.bytes] at u0 + u1 * [Ins.scale] + [Ins.disp], with [Ins.member] 1 from the last to the first.
+  load = 18
+  store = 19           /// Writes u2 to u0 + u1 * [Ins.scale] + [Ins.disp], the same way.
   address = 20         /// d = u0 + u1 * [Ins.scale] + [Ins.disp].
   count = 21           /// [Ins.member]: 0 popcnt, 1 lzcnt, 2 tzcnt, 3 bswap.
   absolute = 22
@@ -130,6 +131,10 @@ export enum Bit: u8 {
   set = 6              /// u0 with the bit u1 set,
   clear = 7            /// cleared,
   flip = 8             /// or turned over.
+  rounding = 9         /// u0 and `2^(u1 - 1) - 1` and bit u1 of u0, which a right shift by u1 then rounds to even.
+  /// u0 and, by [Ins.number] 0, or without, by 1, whether u1 and u2, compared in [Ins.bytes], meet [Ins.cond], which is
+  /// `below` or `above_or_equal`.
+  counting = 10
 }
 
 /// By which way an [Op.root] is found, rounded down or to the nearest whole number. No secret has one (`SEC03`), so a
@@ -232,6 +237,7 @@ export struct Code {
   ways: Lists.List(u32)      /// The labels of all tables, one table behind the other.
   tables: u32                /// How many of those there are.
   labels: u32
+  hides: bool                /// Whether the function has to do with secrets ([Leaves.Work.hides]).
   loop: u32 = none_such      /// The loop that instructions go to now.
   cold: bool                 /// Whether they go behind the body,
   statement: u32             /// and where in the source they come from.
