@@ -303,6 +303,23 @@ export fn reserve(n: &Interner, least: u64 in 0..=Indexes.most, from: &Memory.So
       and Growable.reserve(of = &n.texts, least = least, from = &from)
 }
 
+// Reserved room is filled without the source, and a refused reservation leaves the names as they were.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  let names = stack(Interner)
+  names.reserve(least = 20, from = &arena.source)
+  let taken = arena.in_use()
+  let letters = "abcdefghijklmnopqrst"
+  for k in 0..20 { names.intern(letters[k..k + 1], &arena.source) == k }
+  arena.in_use() == taken
+  not names.reserve(least = 100, from = &spent.source)
+  names.count() == 20 and names.index.count == 20
+  for k in 0..20 { names.find(letters[k..k + 1]) == k }
+}
+
 /// Removes all texts, retaining capacity and seed. The next new text gets the number zero.
 export fn clear(n: &Interner) {
   n.texts.clear()
