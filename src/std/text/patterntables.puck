@@ -816,7 +816,9 @@ fn write_a_star(into: &[u32]) -> u64? {
     ahead_back = 2,
     finder = 2,
   )
+  // The finder, state 2, stays where it is as it takes the body up. An entry is the state and one more.
   let joined = stack([u32; 48])
+  joined[2 * most_branches] = 3
   let starts: [u32] = [0, 'a', 'b']
   let of_run: [u8] = [0, 1, 0]
   let accepting_states: [bool] = [false, true, true]
@@ -874,6 +876,7 @@ example {
   longest(words = short, table = table, text = "aa", at = 0, room = room) == .failed
   let s = stack(Search(text = "aa", room = room))
   next(words = short, table = table, s = &s) == .failed
+  s.at == 0 and s.marked == none
   next(words = kept.words, table = table, s = &s) == .found(Match(at = 0, end = 2))
 }
 
@@ -1078,7 +1081,7 @@ export fn longest(words: [u32], table: Table, text: [u8], at: u64, room: &[u64])
 /// Returns the next match of [s], as `Patterns.next` does of a pattern: the one that begins first of those from
 /// [Search.at] on, and of these the longest. The matches do not lie over each other; an empty one can stand where the
 /// one before it ends. It is `failed` if the room of [s] has fewer words than [room_for] says, or if [words] are not as
-/// many as [table] was checked for.
+/// many as [table] was checked for, and then it touches neither [s] nor its room.
 export fn next(words: [u32], table: Table, s: &Search) -> Outcome {
   if not fits(words, table) { return .failed }
   let made = stack([Branch; most_branches])
