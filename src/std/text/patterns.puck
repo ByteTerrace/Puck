@@ -1359,9 +1359,11 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
       next = p.store.next,
       joined = p.joined,
     ),
-  )
-  // The machine is whole, so only the room can be at fault.
-  if written == none { stop(&p, .no_room, none) }
+  ) else {
+    // The machine is whole, so only the room can be at fault.
+    stop(&p, .no_room, none)
+    return none
+  }
   return written
 }
 
