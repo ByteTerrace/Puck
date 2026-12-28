@@ -7,6 +7,7 @@
 raw module Vetting
 import Auditing
 import Crews
+import Effort
 import Grammar
 import Lists
 import Modules
@@ -39,6 +40,7 @@ export struct Asked {
   tree: ptr
   facts: ptr
   todo: [u32] = []
+  effort: Effort.Effort = Effort.Effort()
 }
 
 struct Shared {
@@ -80,7 +82,10 @@ fn check_some(given: ptr) -> u32 {
     hand.work.reset(0)
     let is_secret = stack([bool; 1])
     let from = &hand.work.source
-    if not Auditing.function(&types, &m, asked.others, at, &tree, &facts, &keep, &book, &from, &is_secret) { continue }
+    let effort = asked.effort
+    if not Auditing.function(&types, &m, asked.others, at, &tree, &facts, &keep, &book, &from, &is_secret, effort) {
+      continue
+    }
     let mistakes = stack(Lists.List(Said.Mistake))
     keep.push_all(&mistakes, book.mistakes.used())
     let edits = stack(Lists.List(Said.Edit))

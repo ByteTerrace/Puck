@@ -121,7 +121,7 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if asked.update { return Casing.update(&m, paths.used(), asked.json, asked.tries) }
   if asked.each { return Eaching.check(&m, paths.used(), asked.json, asked.tries) }
-  if asked.fix and not fix_all(&m, paths.used(), asked.json) { return misused }
+  if asked.fix and not fix_all(&m, paths.used(), asked.json, asked.tries) { return misused }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return misused }
   // Each reading names a file as messages show it, so that what one tells is what the other tells, and what a case says
@@ -145,7 +145,7 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let processor = stack([u32; Trapping.answers])
   Trapping.words(&host, m.lessens, &processor)
   let v = stack(Verdicts.Book)
-  Verdicts.open(&m, &v, sources.used(), processor, true)
+  Verdicts.open(&m, &v, sources.used(), processor, true, asked.tries.effort)
   var code: u32 = 0
   var is_done = false
   for _ in 0..most_readings {
@@ -199,6 +199,8 @@ positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Ho
     round.code = Checkouts.refuse(first = "out of memory", second = "", third = "")
     return true
   }
+  h.program.effort = asked.tries.effort
+  w.program.effort = asked.tries.effort
   Verdicts.hand_over(&m, &v, &h)
   if v.left == 0 {
     Sourcing.settle(&h.program)
@@ -258,6 +260,7 @@ positional fn tried_again(
     if not Making.open(&h, &m.system) {
       return Checkouts.refuse(first = "out of memory", second = "", third = "") == 0
     }
+    h.program.effort = all.effort
     for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
     let tries = Examining.Tries(
       passes = all.passes,
@@ -265,6 +268,7 @@ positional fn tried_again(
       web = web,
       scribbles = all.scribbles,
       least = all.least,
+      effort = all.effort,
     )
     let found = stack(Examining.Told)
     let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
@@ -446,18 +450,14 @@ positional fn say_unjudged(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked) {
   let names = stack(Lists.List(u8))
   for one in v.lies {
     count = sat(count + one.unjudged)
-    if asked.unjudged { m.room.push_all(&names, one.names) }
+    m.room.push_all(&names, one.names)
   }
   if count == 0 { return }
   let json = asked.json
-  tell(Texts.decimal(count, stack([u8; Texts.longest_number])), json)
-  tell(if count == 1 then " function was" else " functions were", json)
-  tell(
-    " not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold",
-    json,
-  )
+  let effort = asked.tries.effort
+  tell(Sourcing.unjudged_words(&m.room, count, names.used(), effort.memory_work, effort.memory_walks), json)
   tell(if asked.unjudged then ":\n" else ". `puckc check .. --unjudged` lists them.\n", json)
-  tell(names.used(), json)
+  if asked.unjudged { tell(names.used(), json) }
 }
 
 positional fn tell(text: [u8], json: bool) { if json { Shell.warn(text) } else { Shell.say(text) } }
@@ -539,7 +539,7 @@ positional fn say(m: &Shell.Shell, p: &Sourcing.Program, json: bool) {
 
 // Puts the edits that are marked as fixes into the named files of [paths], until they change nothing more. A case keeps
 // what it says is wrong with it. Returns `false` once it said why it cannot.
-positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> bool {
+positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool, tries: Examining.Tries) -> bool {
   for _ in 0..most_rounds {
     let sources = stack(Lists.List(Assembling.Source))
     if not Assembling.gather(&m, paths, &sources) { return false }
@@ -548,6 +548,7 @@ positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> bool 
       let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
       return false
     }
+    h.program.effort = tries.effort
     for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
     let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = Commands.deep_crew(&m)))
     var is_changed = false

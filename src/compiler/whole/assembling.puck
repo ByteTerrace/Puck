@@ -21,6 +21,7 @@ import PlanDigests
 import Processors
 import Sha256
 import Shell
+import Sourcing
 import Stores
 import Systems
 import Takers
@@ -143,6 +144,7 @@ export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var is_made = Worldmaking.modules(&w, order)
   Shell.say(w.program.messages.used())
   if is_made {
+    Shell.warn(Sourcing.unjudged_line(&w.program, &w.room))
     say_modules(&m, w.said.used())
     for laid in w.made.layouts { is_made = is_made and put(&m, folder, laid.text) != "" }
     for image in w.images.used() { is_made = is_made and put(&m, folder, image.bytes) != "" }
@@ -368,6 +370,7 @@ export positional fn made(
   let is_made = Worldmaking.compose(&w, one.name, order)
   Shell.say(w.program.messages.used())
   to.said = m.room.copy(w.program.messages.used())
+  if is_made { Shell.warn(Sourcing.unjudged_line(&w.program, &w.room)) }
   if is_made and not asked.is_store { say_modules(&m, w.said.used()) }
   let is_written = is_made and write(&m, &w, one, &asked, folder, &to)
   Worldmaking.close(&w)

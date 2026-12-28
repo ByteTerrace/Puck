@@ -1,0 +1,30 @@
+/// How hard the compiler looks: the limits that trade its time and memory for what it finds. A command hands them down
+/// with what it asks for, and without a word of anybody they are these. None of them changes the code that is made: they
+/// change what is found, and so what can be refused. So all that keeps a verdict has [mark] in its key.
+module Effort
+
+export struct Effort {
+  /// How much the memory check writes down of one function before it leaves the rest of it: nodes of maps, and so many
+  /// members of sets as take as long as one. From 1 on; more finds more and takes longer. Functions that hand a struct
+  /// of hundreds of lists to each other in a cycle reach it. The compiler made itself in 82 s of processor time without
+  /// a limit, in 45 s with 40,000 and in 15 s with 6000, where the check before this one took 14 s and saw 63 places.
+  /// So it bounds the time and says nothing of what is right. Who reaches it is said to have taken more work than the
+  /// check does on one function, with this number.
+  memory_work: u32 in 1.. = 6000
+  /// How often the memory check walks a loop at the most. All that a walk can add is bits, so it settles long before.
+  /// From 1 on. Who still finds more in the last walk is said to have a loop that did, with this number.
+  memory_walks: u32 in 1.. = 24
+}
+
+/// How many numbers of an [Effort] a verdict, or what a command says of one, can hang on.
+export const marked: u32 = 2
+
+/// The number [at] of those of [e] that a verdict or what a command says of one can hang on, for a key.
+export positional fn mark(e: Effort, at: u32 in 0..marked) -> u32 {
+  return if at == 0 then e.memory_work else e.memory_walks
+}
+
+example {
+  mark(Effort(), 0) != mark(Effort(memory_work = 40000), 0)
+  mark(Effort(), 1) != mark(Effort(memory_walks = 48), 1)
+}

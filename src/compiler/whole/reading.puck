@@ -19,6 +19,7 @@ import Cycles
 import Declaring
 import Dividing
 import Effects
+import Effort
 import Inheriting
 import Predecessor
 import Entering
@@ -82,6 +83,7 @@ export struct Read {
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
 /// The [types] are those of the process, and the [book] has what was told of the text by now.
 export struct Given {
+  effort: Effort.Effort = Effort.Effort()  /// How hard the checks look.
   tree: Grammar.Tree
   node: u32
   book: Said.Book
@@ -178,7 +180,9 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
     let t = &given.types[0] else { return false }
     let tree = &c.s.tree
-    if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work) {
+    if not Auditing.summaries(
+      &t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work, given.effort
+    ) {
       return false
     }
   }
