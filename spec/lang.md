@@ -1350,6 +1350,7 @@ interface Tides {
 ```
 
 An implementation has these functions in this order, with the same ranges, and exports nothing else.
+It exports no function that only a card can run, such as one with a shader built-in (`E010`).
 Neither side exports types or constants; signatures exclude structs and enums. Functions default to node effect; `pure` impls may use scratch. Floating-point ops require a float type in the signature.
 
 ## 10. Exports, enums and flag sets
