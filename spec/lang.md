@@ -455,7 +455,8 @@ Only the function that gives memory back says so. Its callers, and theirs, learn
 
 ### Functions for several types
 
-A `where` clause picks a type group checked at the definition:
+A `where` clause picks a type group checked at the definition. A fact about the parameters stands behind that
+with a `where` of its own, as in `where T in any where count <= length(memory)`:
 
 ```puck
 fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
@@ -1352,6 +1353,7 @@ interface Tides {
 ```
 
 An implementation has these functions in this order, with the same ranges, and exports nothing else.
+It exports no function that only a card can run, such as one with a shader built-in (`E010`).
 Neither side exports types or constants; signatures exclude structs and enums. Functions default to node effect; `pure` impls may use scratch. Floating-point ops require a float type in the signature.
 
 ## 10. Exports, enums and flag sets

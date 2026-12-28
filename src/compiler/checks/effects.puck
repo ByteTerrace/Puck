@@ -484,7 +484,8 @@ positional fn idle(m: &Modules.Module, tree: &Grammar.Tree, book: &Said.Book) {
   }
 }
 
-// Tells `E010` for each function of [m] that does more than the interface that it implements declares for it.
+// Tells `E010` for each function of [m] that does more than the interface that it implements declares for it, and for
+// each that only a shader can run.
 positional fn beyond_interface(
   types: &Types.Table,
   m: &Modules.Module,
@@ -504,7 +505,18 @@ positional fn beyond_interface(
       // The interface may not have been worked over yet, and floating-point numbers of its signature are allowed.
       let most: Pir.Effect = if want.effect == .sim and takes_floats(&types, &there, want) then .present
           else want.effect
-      if u8(f.effect) & ~u8(most) == 0 { break }
+      if u8(f.effect) & ~u8(most) == 0 {
+        // A card alone runs it, and an image leaves such a function out, so it could not have its place among those of
+        // the interface.
+        if f.marks & .shades != .none {
+          let span = tree.span(f.node)
+          let say = "Function `{a}` needs a shader, which no interface allows\nnote: Only a card can run it."
+          book.tell(.E010, span.start, span.end, say, types.run(f.name), "")
+          let help = "\nhelp: Leave shader built-ins out, or export it from a module that implements no interface."
+          book.more(span.start, span.end, help)
+        }
+        break
+      }
       let what = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then "uses system services"
           else if u8(most) & u8(Pir.Effect.floats) == 0 then "uses floating-point numbers"
           else "accesses memory"

@@ -17,8 +17,10 @@ import Misfits
 import Modules
 import Overruns
 import Phrasing
+import Premises
 import Said
 import Subjects
+import Texts
 import Typing
 import Widths
 import Writing
@@ -57,6 +59,7 @@ export positional fn failed(
       is_several = is_several or of.opens != 0 or of.whole != nowhere
     }
   }
+  let told = s.book.mistakes.count
   // Of a formula that would take too many bits nobody knows how far it reaches, so that is told first.
   widths(&s, &body, f, &facts)
   matches(&s, &body, &facts, is_several)
@@ -92,6 +95,7 @@ export positional fn failed(
       asked(&s, &body, f, own, one)
     }
   }
+  if facts.is_cut_off { says_cut_off(&s, told) }
   let clause = s.child(f.node, .Fact)
   if facts.is_void and clause != nowhere {
     s.tell(
@@ -126,6 +130,22 @@ export positional fn failed(
     return
   }
   needless(&s, &body, &facts, is_several)
+}
+
+// Notes at each refusal from the mistake [from] on that the search for what is known stopped at its depth, so that the
+// author can tell a missing proof from a search that did not get to its end.
+positional fn says_cut_off(s: &Subjects.Subject, from: u32) {
+  let digits = stack([u8; Texts.longest_number])
+  let note = s.kept.joined([
+    "The search for what is known was cut off at a depth of ",
+    Texts.decimal(Premises.most_joined, digits),
+    ", so more may be true than was found",
+  ])
+  let mistakes = s.book.mistakes.used()
+  for nth in u64(from)..length(mistakes) {
+    let one = mistakes[nth] else { break }
+    if not Said.remarks(one) { s.book.adds_note(nth, note) }
+  }
 }
 
 // Tells what the arms of each `match` over a whole number lack of what can come there (`A010`), and each arm with a
