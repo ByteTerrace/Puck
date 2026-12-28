@@ -7,7 +7,8 @@
 /// The fit minimizes errors relative to each total, giving a 10-cycle call as much initial weight as a 1,000-cycle call
 /// with the same percentage error. Reweighting limits the influence of large errors using Huber's method (Robust
 /// Estimation of a Location Parameter, 1964). A negative cost can mean that the baseline already charges too much for
-/// that part.
+/// that part. Above the Huber cutoff, the weight is the cutoff divided by the absolute relative error, rounded down in
+/// steps of 2^-32.
 ///
 /// If two nonzero columns are proportional, the totals cannot distinguish their costs. In that case [Fit.apart] is
 /// usually near zero and the initial estimates help determine the split.
@@ -81,9 +82,9 @@ const settled: i64 = 4
 /// `fixed64` step, ties toward positive infinity, then saturates.
 ///
 /// The result is all zeros if [each] is outside `1..=6`, [wholes] has more than 2^20 entries or no positive total, a
-/// required quantity or estimate is missing, or [more] is short of memory. Scratch space grows linearly with the number
-/// of positive totals. Each of up to 256 rounds sorts the absolute relative errors. At the limit the last costs are
-/// returned without a convergence flag.
+/// required quantity or estimate is missing, or [more] is short of memory. Check [Fit.rows] for zero before using the
+/// costs. Scratch arrays use ten `i64` entries per positive total, even for a single cost. Each of up to 256 rounds
+/// sorts the absolute relative errors. At the limit the last costs are returned without a convergence flag.
 export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64], more: &Supplies.Supply, to: &Fit) {
   for j in 0..most_parts {
     to.costs[j] = 0

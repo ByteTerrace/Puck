@@ -1,4 +1,6 @@
-/// Integer division with explicit rounding, high halves of products, multiples, divisors and modular inverses.
+/// Integer division with explicit rounding, high halves of products, multiples, divisors and modular inverses. Results
+/// agree bit for bit across machines. For division by a positive number, choose [floor_divide] and [floor_modulo]
+/// together when you need a nonnegative remainder, even for a negative dividend.
 module Integers
 
 // ---- division
@@ -139,6 +141,9 @@ export struct Inverse { factor: u128 shift: u32 in 0..128 }
 /// times [most] is less than `2^(bits + shift)`. For a negative dividend of magnitude up to [most], add one after the
 /// arithmetic shift to truncate toward zero. This also covers −2^n when [most] is 2^n − 1. For a full unsigned range, a
 /// power-of-two divisor needs only a shift and gives `none`. For other even divisors, try dividing `x / 2` by `by / 2`.
+/// For example, dividing every `u32` by 7 would require a 33-bit multiplier with this method. To divide by 14, halve
+/// the dividend first. Division by 7 then needs only the 32-bit factor `0x92492493` and a total shift of 34 on the
+/// product.
 ///
 /// Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994. The recurrence computes the next
 /// factor without another division (Warren, Hacker's Delight, 10-1).
@@ -229,7 +234,7 @@ identity(x: T, to: T in 1..) {
   align_down(x = align_down(x = x, to = to), to = to) == align_down(x = x, to = to) when bits(T) > 128
 }
 
-// Model power-of-two alignments such as cache lines and pages.
+// Model power-of-two alignments such as the cache lines and pages in the node scheduler.
 workload(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
 
 /// Returns the smallest multiple of [to] that is at least [x], or `none` if it exceeds `T`.

@@ -398,8 +398,8 @@ property(of: Uuid, capitals: u64, at: u32 in 0..size_of_text, c: u8) {
   read(text[0..at]) == none
 }
 
-// Two mistakes that set the same bit of a lane: a byte in the place of a hyphen that differs from it in the top bit
-// alone, and any byte in any other place.
+// Flipping a hyphen's high bit must force rejection regardless of the other substitution. For example, a bad
+// digit at offset 9 packs into byte 8, where its error bit coincides with the error at the first hyphen.
 property(of: Uuid, place: u32 in 0..4, other: u32 in 0..size_of_text, c: u8) {
   let text = stack([u8; size_of_text])
   let _ = write(of, &text)
@@ -409,7 +409,7 @@ property(of: Uuid, place: u32 in 0..4, other: u32 in 0..size_of_text, c: u8) {
   read(text) == none
 }
 
-// The examples of the RFC (appendix A), the end of version 4, and what is none.
+// RFC 9562 Appendix A examples, both version 4 endpoints, the Nil UUID and malformed text.
 example {
   let to = stack([u8; size_of_text])
   let versions = stack([1u32, 3, 4, 5, 6, 7])
@@ -443,7 +443,8 @@ workload(front: u64, back: u64) {
 }
 
 /// Reads consecutive 36-byte UUIDs into [to] and returns the number written. Stops when [to] fills or [read] would
-/// reject the next record, including a partial one. Remaining entries are unchanged.
+/// reject the next record, including a partial one. Remaining entries are unchanged. To check that the entire input was
+/// consumed, multiply the result by [size_of_text] and compare it with `length(text)`.
 export positional fn read_all(text: [u8], to: &[Uuid]) -> u64 {
   for i in 0..length(to) {
     let one = text[size_of_text * i..][0..size_of_text] else { return i }

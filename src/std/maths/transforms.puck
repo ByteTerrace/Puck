@@ -76,7 +76,9 @@ example {
   Transform(position = (5, 5, 5), rotation = half).direction_to_parent((1, 0, 0)) == (-1, 0, 0)
 }
 
-/// Applies child frame [a] then parent frame [b], expressing [a] in the coordinates of [b]'s parent.
+/// Applies child frame [a] then parent frame [b], expressing [a] in the coordinates of [b]'s parent. Transforming a
+/// point with the result can differ from applying the frames separately because the intermediate point in the two-step
+/// calculation rounds and can saturate.
 export fn compose(a: Transform, b: Transform) -> Transform {
   return Transform(
     position = b.point_to_parent(a.position),
@@ -120,7 +122,9 @@ export fn inverse(p: Transform) -> Transform {
 /// Interpolates from [a] to [b] by [t] in `0..=1`, moving the origin along a straight line. The rotation follows the
 /// shorter arc about one axis. At a half turn, the sign of [b]'s quaternion selects the direction. Linear interpolation
 /// followed by normalization varies the angular speed, but for a quarter turn the angle stays within one degree of
-/// constant-speed interpolation. If the blend has zero length, the result is [a].
+/// constant-speed interpolation. If the blend has zero length, the result is [a]. When the quaternion dot product is
+/// negative, the blend uses the negative of [b]'s quaternion. At [t] = 1 the result can therefore represent [b]'s
+/// rotation with different components.
 export fn mix(a: Transform, b: Transform, t: unit64 in 0..=1) -> Transform {
   let end: unit64x4 = if sum(a.rotation * b.rotation) < 0 then -b.rotation else b.rotation
   // Unit quaternions whose dot product is not negative have a mix of length at least sqrt(1/2), so it is never zero.

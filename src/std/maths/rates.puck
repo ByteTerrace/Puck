@@ -3,6 +3,10 @@
 /// second, divides by the tick rate toward zero and carries the new remainder forward. At two ticks per second, one raw
 /// step per second gives zero steps on the first tick and one on the second. A step is 2^-16 for `fixed64` or 2^-62
 /// turns for `unit64`. Results agree bit for bit across machines.
+///
+/// A remainder of 1 represents one raw step divided by the tick rate. If the tick rate changes, resetting the
+/// accumulator discards less than one raw step. Reusing a nonzero remainder changes its value and can even saturate the
+/// step at one tick per second.
 module Rates
 
 /// An accumulator for one number.

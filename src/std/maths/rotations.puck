@@ -1,8 +1,9 @@
 /// Right-handed rotations as unit quaternions `(x, y, z, w)` with real part `w`. A quaternion and its negative
-/// represent the same rotation. Fixed-point results agree across machines. Shader rounding can vary. Use
-/// [from_axis_angle], [from_to], [inverse], and [compose] to keep unit length. For (r, 0, 0) rotated about (2, 3, 5) at
-/// 131,072 equally spaced angles, the largest measured position error was under 13.2 micrometers at each of 600 m, 10
-/// km, and 6,400 km.
+/// represent the same rotation. For axis `u` of length one and angle θ, the quaternion is `(u sin(θ/2), cos(θ/2))`. The
+/// identity is `(0, 0, 0, 1)`. Fixed-point components use steps of 2^-62 and agree bit for bit across machines. Shader
+/// rounding can vary. Use [from_axis_angle], [from_to], [inverse], and [compose] to keep unit length. For (r, 0, 0)
+/// rotated about (2, 3, 5) at 131,072 equally spaced angles, the largest measured position error was under 13.2
+/// micrometers at each of 600 m, 10 km, and 6,400 km.
 module Rotations
 import Angles
 import Vectors

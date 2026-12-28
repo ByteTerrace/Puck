@@ -1,12 +1,13 @@
-/// Value-preserving rewrites for Puck operators throughout a program. For example, `x * 8` can become `x << 3` and `x -
-/// x` can become zero. Rewrites specific to one function belong in its `identity` blocks.
+/// Value-preserving rewrites for scalar Puck operators throughout a program. For example, `x * 8` can become `x << 3`
+/// and `x - x` can become zero. Rewrites specific to one function belong in its `identity` blocks.
 module OperatorRules
 
 // See “Rules of the operators” in `spec/lang.md` for the syntax. The compiler's `whole/ruling.puck` requires
 // a proof for every allowed choice of types. A rule that matches no type or lacks a proof fails with `X012`.
 
 /// Compiler rewrite rules in match order, first to last. `x`, `y` and `n` match values, `s` matches a Boolean, and `a`
-/// through `d` match constants. A `when` condition restricts where the replacement applies.
+/// through `d` match constants. A `when` condition restricts where the replacement applies. For example, `once`
+/// requires that no other expression uses an intermediate result of the match.
 export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x + 0 => x when exact(x)
   x - 0 => x when exact(x)

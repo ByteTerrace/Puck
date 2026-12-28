@@ -18,7 +18,8 @@ import SplitMix64
 import Supplies
 
 /// A set of clauses over variables numbered from 1. Encode variable k as `2*k` and its negation as `2*k + 1`. For
-/// example, literals 2 and 5 in one clause mean “variable 1 or the negation of variable 2”.
+/// example, literals 2 and 5 in one clause mean “variable 1 or the negation of variable 2”. Use consecutive variable
+/// numbers to save space. [solve] allocates slots even for unused numbers below the largest one.
 export struct Clauses {
   /// Supply for clauses, search and proof checking. Open it before adding clauses.
   room: Supplies.Supply
@@ -59,8 +60,9 @@ export enum Answer: u8 {
 /// proved clauses.
 ///
 /// Assuming the new clause false, each hint must force one literal until the last hint yields a contradiction. The last
-/// record must prove the empty clause. Checking uses [Clauses.room]. A failed check can also indicate insufficient
-/// memory.
+/// record must prove the empty clause. For example, if clauses 0 and 1 contain just literal 2 and literal 3
+/// respectively, the record `0, 2, 0, 1` proves the empty clause. The first hint forces variable 1 true and the second
+/// contradicts it. Checking uses [Clauses.room]. A failed check can also indicate insufficient memory.
 export positional fn holds(c: &Clauses, proof: [u32]) -> bool {
   let first = c.all.count
   // Store spans into the proof so later hints can refer to learned clauses without copying them.
@@ -150,7 +152,8 @@ positional fn place_of(s: &Search, bit: u32) -> u32 { return s.place[bit >> 1] e
 
 /// Searches for an assignment satisfying every clause of [c] with a budget of [most] steps. The budget is checked
 /// between iterations. Propagation, conflict analysis and scans past assigned variables can carry [Clauses.steps]
-/// beyond [most]. Memory use depends on the highest variable number and the clauses learned during the search.
+/// beyond [most]. The initial scan for empty clauses and conflicting single literals runs even with a zero budget.
+/// Memory use depends on the highest variable number and the clauses learned during the search.
 ///
 /// The call clears [found]. On [Answer.found], read it by variable number starting at 1. Pass an empty [proof] list
 /// because the search appends records. Only [Answer.never] gives a complete proof for [holds]. On [Answer.unknown],
@@ -264,8 +267,8 @@ positional fn move_last(s: &Search, k: u32) {
   push_last(&s, k)
 }
 
-// Reserve two slots per clause so a watch index encodes both clause and side. Only clauses with at least
-// two literals need links.
+// Reserve two slots per clause so a watch index encodes both clause and side. Watch the first two literals
+// of each clause that has at least two. Propagation swaps replacements into these positions.
 positional fn watch(c: &Clauses, s: &Search, k: u32) {
   let bits = clause(&c, k)
   for side in 0..2u32 {
@@ -477,7 +480,8 @@ positional fn shorten(c: &Clauses, s: &Search, touched: &Lists.List(u32)) {
   s.learned.truncate(count)
 }
 
-// Write [bits] to [proof] with reason clauses sorted by assignment order.
+// Write [bits] to [proof] with reason clauses sorted by assignment order. The conflict has position [nowhere]
+// so its hint comes last, after every assignment needed to show the contradiction.
 positional fn prove(c: &Clauses, s: &Search, bits: [u32], proof: &Lists.List(u32)) {
   let used = s.used.used()
   c.room.sort(used)

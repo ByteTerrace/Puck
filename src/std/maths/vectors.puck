@@ -47,7 +47,8 @@ property(a: i32x3 in -8..=8, b: i32x3 in -8..=8) {
 example { cross3(a = (1, 0, 0), b = (0, 1, 0)) == (0, 0, 1) }
 
 /// Returns the Euclidean length of [v], rounded once and saturated in fixed point. A `unit64` vector can be longer than
-/// any `unit64`. Use `magnitude(v = fixed64(v))` or `sat(sqrt(sum(v * v)))`.
+/// any `unit64`. Use `magnitude(v = fixed64(v))` for more range at the cost of rounding each component first. Use
+/// `sat(sqrt(sum(v * v)))` for a `unit64` result with a single rounding.
 export fn magnitude(v: TxN) -> T where T in fixed64, float32, N in 2..=4 { return sqrt(sum(v * v)) }
 
 example {
@@ -123,7 +124,7 @@ example {
   along == (3, 4)
 }
 
-// Gallery model, not recorded: an awake rope net solves each strand's length and direction about 1,700 times per tick
+// Gallery model, not recorded: an awake rope net makes about 1,700 length and direction calculations per tick
 // (13 by 9 knots, 212 strands, 8 slices per step). Knots are 0.42 m across and 0.48 m tall, and a strand stretches at
 // most 0.33 m.
 workload strands(v: fixed64x3 in -0.55..=0.55) { unit(v = v) }

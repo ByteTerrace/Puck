@@ -1,6 +1,7 @@
 /// Builds Boolean circuits for arithmetic on unknown bits. A bit identifies a gate or its negation. Identical gates
 /// share an identifier, so permuting bits and undoing the permutation can recover the same identifiers without a proof.
-/// Use [Solver] for questions that remain after simplification.
+/// Use [Solver] for questions that remain after simplification. A test such as [same] returns a bit identifier. Only
+/// [no] and [yes] are constants. Use [follow] and [is_set] to evaluate a symbolic result for specific inputs.
 ///
 /// Open [Circuit.room] and call [begin] on a fresh circuit. Use bits and words only with the circuit that created them.
 /// Discard results if [Circuit.is_full] or the supply's `short` flag is set. Use equal widths for binary arithmetic and
@@ -28,7 +29,8 @@ export enum Is: u8 {
 
 /// A gate with operation `is` and operands `a` and `b` for binary operations. Gate n has bit identifier `2*n` and its
 /// negation has `2*n + 1`. The `place` field records the bit position at creation (default zero) for traversals.
-/// Reusing the gate preserves its original position.
+/// Reusing the gate preserves its original position. For an input, `a` stores the gate number so each new input remains
+/// distinct even when several inputs have the same `place`.
 export struct Gate { is: Is = .constant a: u32 = 0 b: u32 = 0 place: u32 = 0 }
 
 /// A collection of gates and symbolic words. Each word is a span of [bits], least significant bit first.
@@ -50,7 +52,8 @@ export struct Circuit {
 }
 
 /// Initializes a fresh circuit with a budget of [most] gates, including the initial zero gate. Use at least one gate.
-/// This appends the initial gate without clearing existing state.
+/// This appends the initial gate without clearing existing state. The budget is checked before looking up an existing
+/// gate, so even a request that could reuse a gate can set [Circuit.is_full].
 export positional fn begin(c: &Circuit, most: u32) {
   c.most = most
   c.room.push(&c.gates, Gate())
@@ -265,7 +268,8 @@ export positional fn sum(c: &Circuit, a: Spans.Span, b: Spans.Span, carry: u32) 
   return since(&c, from)
 }
 
-/// Returns the low `a.count` bits of `a - b`, wrapping on underflow.
+/// Returns the low `a.count` bits of `a - b`, wrapping on underflow. Use [wide] to match widths before subtraction.
+/// Subtraction inverts the bits of [b] before adding one, so a shorter [b] would leave the high bits uninverted.
 export positional fn difference(c: &Circuit, a: Spans.Span, b: Spans.Span) -> Spans.Span {
   return sum(&c, a, opposite(&c, b), yes)
 }
@@ -326,7 +330,7 @@ export enum Way: u8 { up = 0 down = 1 signed = 2 turn = 3 }
 
 /// Shifts or rotates [a] according to [way], using only low bits of [by]. Each of the lowest eight bits controls a
 /// shift of 1, 2, 4, …, 128 positions if that shift is smaller than the word width. For a 32-bit word this uses the
-/// count modulo 32.
+/// count modulo 32. For a 24-bit word the same five bits participate, so a count of 32 leaves it unchanged.
 export positional fn shifted(c: &Circuit, a: Spans.Span, by: Spans.Span, way: Way) -> Spans.Span {
   var now = a
   let top = at(&c, a, sat(a.count - 1))
@@ -449,7 +453,8 @@ export positional fn zeros(c: &Circuit, a: Spans.Span, down: bool, count: u32) -
 // ---- Trials
 
 /// Appends gate values to [to] in order until the next input or the end of [c]. On `true`, append the next input value
-/// yourself and call again. On `false`, check whether [room] ran short before using the result.
+/// yourself and call again. Start with an empty list. Its length is the index of the next gate to evaluate, including
+/// the initial zero gate. On `false`, check whether [room] ran short before using the result.
 export positional fn follow(c: &Circuit, to: &Lists.List(bool), room: &Supplies.Supply) -> bool {
   while to.count < c.gates.count bound greatest(u32) {
     let gate = c.gates.get(to.count) else Gate()

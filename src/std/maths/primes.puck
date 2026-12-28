@@ -128,7 +128,7 @@ fn by_trial(n: u32 in 0..1 << tried_bits) -> bool {
 const widest: u32 = 1550
 const widest_start: u64 = 18361375334787046697
 
-/// Returns the smallest prime strictly greater than [n], or `none` if none fits in `u64`.
+/// Returns the smallest prime strictly greater than [n], or `none` for [n] at or above [greatest_prime].
 export fn next_prime(n: u64) -> u64? {
   if n < 2 { return 2 }
   var at = wrap(n + 1 + (n & 1))
@@ -296,8 +296,9 @@ fn lehman(n: u64 in 2..) -> u64 in 2.. {
   return n
 }
 
-// Limited to n < 2^48 to stay within the checker's step limit. cube_up is tested across all u64 values, and its maximum
-// (2642246) fits within every loop bound in lehman.
+// Limit this property to n < 2^48 to stay within the checker's step limit. The separate [cube_up] property
+// samples the full u64 range. Its maximum result, 2,642,246, fits the 22-bit bound on k, and half of it fits
+// the 21-bit trial division bound.
 property(n: u64 in 2..1 << 48) { n & 1 == 0 or splits(n = n, d = lehman(n = n)) }
 
 example {
@@ -350,7 +351,8 @@ fn divisor(n: u64 in 2..) -> u64 in 2.. {
 }
 
 /// Returns a prime divisor of [n], or `none` for 0 or 1. A prime returns itself. The result is the smallest prime
-/// divisor if that divisor is below 61. Otherwise any prime divisor may be returned.
+/// divisor if that divisor is below 61. Otherwise any prime divisor may be returned. For example, 91 gives 7. To test
+/// primality alone, use [is_prime] to avoid searching for a divisor of a composite number.
 export fn prime_factor(n: u64) -> u64? {
   if n < 2 { return none }
   if n & 1 == 0 { return 2 }

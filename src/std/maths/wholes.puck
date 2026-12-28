@@ -1,5 +1,6 @@
 /// Signed integers with up to [BigIntegers.most_words] 64-bit words of magnitude in a shared [Pool]. Pass the same pool
-/// to every operation on these values. For example,
+/// to every operation on these values. With enough space, results agree across machines and range from −(2^16384 − 1)
+/// to 2^16384 − 1. For example,
 ///
 ///     let area = pool.multiply(pool.subtract(right, left), height)
 ///
@@ -156,7 +157,8 @@ export positional fn multiply(pool: &Pool, a: Whole, b: Whole) -> Whole {
 }
 
 /// Returns `a / b` rounded toward negative infinity, so −7 divided by 2 gives −4. A zero divisor returns zero without
-/// setting [Pool.full]. For nonzero operands, allow twice the word count of [a] as workspace.
+/// setting [Pool.full]. Check [b]'s [Whole.size] first if a zero divisor is an error. For nonzero operands, allow twice
+/// the word count of [a] as workspace.
 export positional fn divide(pool: &Pool, a: Whole, b: Whole) -> Whole {
   if a.size == 0 or b.size == 0 { return Whole() }
   let x = pool.magnitude(a)
@@ -191,13 +193,15 @@ positional fn remainder(pool: &Pool, a: Whole, b: Whole) -> Whole {
 }
 
 /// Returns the greatest common divisor of nonnegative [a] and [b]. A zero operand gives the other operand, so two zeros
-/// give zero. Temporary storage is released before returning.
+/// give zero. For two nonzero inputs, four times the larger word count is sufficient free space. Only the result may
+/// still occupy that space on return.
 export fn common_divisor(pool: &Pool, a: Whole, b: Whole) -> Whole {
   let mark = pool.used
   var x = a
   var y = b
-  // Euclid's algorithm. Two steps at least halve a number, which gives the bound. Each step frees the number that it no
-  // longer needs, so that the room for the work does not grow with the number of steps.
+  // In Euclid's algorithm the divisor at least halves every two steps. If the first remainder exceeds half the
+  // divisor, the next remainder is their difference. Compact the two live values after each step so the next
+  // division needs room only for those values, a quotient and a remainder.
   while y.size != 0 and not pool.full bound 2 * word_bits * BigIntegers.most_words {
     let rest = pool.remainder(x, y)
     x = pool.keep(mark = mark, a = y)

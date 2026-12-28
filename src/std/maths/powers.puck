@@ -1,7 +1,7 @@
 /// Base-2 logarithms and powers of `unit64` values in `0..=1`, for supports of superellipsoids and other smooth solids.
 /// Logarithms are `i64` values in steps of 2^-56, so inputs in `2^-62..=1` have logarithms in `-62..=0`. All arithmetic
 /// uses integers, giving bit-for-bit agreement across machines. [log2] uses repeated squaring and [exp2] multiplies
-/// stored roots of 0.5.
+/// stored roots of 0.5. A `unit64` step is 2^-62. Zero is a valid base for [pow] but has no logarithm.
 module Powers
 import Bits
 import Integers
@@ -93,8 +93,8 @@ example {
 }
 
 /// Returns 2 raised to `y / one_log` for nonpositive [y]. The absolute error is at most 2^-56 times the exact result
-/// plus half a `unit64` step (2^-63). Whole powers down to 2^-62 are exact. Exponents at or below −63 give zero.
-/// Otherwise the final rounding breaks ties upward. Each set fractional bit costs one multiplication.
+/// plus half a `unit64` step (2^-63). Whole powers down to 2^-62 are exact. For `y <= -63 * one_log` the result is
+/// zero. Otherwise the final rounding breaks ties upward. Each set fractional bit costs one multiplication.
 export fn exp2(y: i64 in ..=0) -> unit64 in 0..=1 {
   let depth = u64(-i128(y))
   let halvings = depth >> log_bits
@@ -138,7 +138,9 @@ example {
 
 /// Returns [x] in `0..=1` raised to [p] in `0..=64`. The exponent has steps of 2^-16. The error allowance is `(p + 2) *
 /// 2^-56` relative plus one `unit64` step (2^-62) absolute. An exponent of zero gives 1, including `0^0`. An exponent
-/// of one returns [x]. Zero raised to any positive power gives zero.
+/// of one returns [x]. Zero raised to any positive power gives zero. For other positive inputs, the product of [p] and
+/// `log2(x = x)` rounds to the nearest logarithm step, ties to even, before exponentiation. For example, raising 0.5 to
+/// 63 gives exactly half a `unit64` step mathematically and returns zero.
 export fn pow(x: unit64 in 0..=1, p: fixed64 in 0..=most_power) -> unit64 in 0..=1 {
   if p == 0 { return 1 }
   let share: unit64 in least..=1 = x else { return 0 }

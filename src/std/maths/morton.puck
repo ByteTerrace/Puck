@@ -2,6 +2,9 @@
 /// order. An aligned square or cube of side 2^n cells (whose lower coordinates are multiples of 2^n) occupies one
 /// contiguous range of keys. Each coordinate is biased so its minimum maps to zero. For the full grid, alignment starts
 /// at the minimum coordinate. Keys agree bit for bit across machines.
+///
+/// To visit a nonempty box in order, start with its encoded lower corner, then call [next_in_box2] or [next_in_box3]
+/// with the last key visited. For example, the rectangle with corner keys 0 and 10 contains keys 0, 2, 8 and 10.
 module Morton
 import Bits
 

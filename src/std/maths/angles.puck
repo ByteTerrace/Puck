@@ -14,7 +14,7 @@ const tolerance: unit64 = unit_from_raw(8)
 const half: i128 = pi_bits / 2
 const fine: i128 = 1 << pi_bits
 
-// The tables have an entry for each step, of a quarter turn or of a slope, and one for the end.
+// Both tables include both endpoints. Index j represents j/256 turns in [arc] and slope j/64 in [slope].
 const steps = 64
 const steps_log2 = tzcnt(steps)
 
@@ -185,7 +185,8 @@ example {
 }
 
 /// Returns `(sin, cos)` of [turns] in full turns, so a quarter turn gives `(1, 0)`. For a direction vector with cosine
-/// first, use [Headings.from_angle].
+/// first, use [Headings.from_angle]. The tests allow eight raw steps of rounding error in the unit-circle and
+/// double-angle identities. This tolerance does not bound the error of either component against exact sine or cosine.
 export fn sincos(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns))) << (word - unit_bits)) }
 
 identity(turns: unit64) { sincos(turns = wrap(turns + 0.5)) == -sincos(turns = turns) }
