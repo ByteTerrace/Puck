@@ -73,8 +73,8 @@ export fn count(of: &Map(K, V)) -> u32 where K in any, V in any { return of.entr
 /// Returns whether the map holds no key.
 export fn is_empty(of: &Map(K, V)) -> bool where K in any, V in any { return of.entries.count == 0 }
 
-/// Returns how many keys the map can hold in its present storage. The entry list or the [Indexes.capacity] of the index can
-/// set the limit. [Growable] raises it as keys come.
+/// Returns how many keys the map can hold in its present storage. The entry list or the [Indexes.capacity] of the index
+/// can set the limit. [Growable] raises it as keys come.
 export fn capacity(of: &Map(K, V)) -> u32 where K in any, V in any {
   return u32(min(length(of.entries.memory), u64(of.index.capacity())))
 }

@@ -465,7 +465,7 @@ fn rehash(of: &Index, memory: &[u64]) -> bool {
 
 // Whether [memory] can take the keys of [of].
 fn can_move(of: &Index, memory: [u64]) -> bool {
-  let most_held = capacity(slots = memory)
+  let most_held = slot_capacity(slots = memory)
   if most_held == 0 or of.count > most_held { return false }
   // Only a smaller buffer could run out of slots if a copy has a stale count. Check before touching the destination.
   return length(memory) >= length(of.slots) or count(for word in of.slots where word != 0) == of.count
