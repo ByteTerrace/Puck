@@ -226,7 +226,9 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
       let four: i128 = sat(a.high * b.high)
       // Downward and upward, which holds whichever way the step rounds.
       let step_ = (1i128 << (bits & 63)) - 1
-      let low = min(min(one, two), min(three, four)) >> (bits & 63)
+      // A number and itself have the same sign.
+      let is_square = length(reads) == 2 and reads[0] == reads[1]
+      let low = if is_square then 0 else min(min(one, two), min(three, four)) >> (bits & 63)
       let high = sat(max(max(one, two), max(three, four)) + step_) >> (bits & 63)
       return formed(low, high, kind, wraps)
     }

@@ -941,6 +941,30 @@ export positional fn firsts(t: &Table, type: u32) -> [u32] {
   return t.types(t.noted(&t.firsts_of, type))
 }
 
+/// Whether the atom [nth] of a value of [type] is something that one variant of an enum holds, so that it counts only
+/// where the enum is that one. Which variant it is counts always.
+export positional fn is_held(t: &Table, type: u32, nth: u32) -> bool {
+  var of = type
+  var left = nth
+  for _ in 0..=2 * most_deep {
+    let is = t.row(of).is
+    if is.form == .choice { return left != 0 }
+    if is.form == .maybe {
+      if left == 0 { return false }
+      left -= 1
+      of = is.of
+      continue
+    }
+    if is.form != .record { return false }
+    let firsts = t.firsts(of)
+    var which: u64 = 0
+    for k in 0..length(firsts) { if firsts[k] <= left { which = k } }
+    left = sat(left - (firsts[which] else 0))
+    of = (t.parts(is.parts)[which] else Part()).type
+  }
+  return false
+}
+
 // What [list] has for [type]. Unlike the rows it moves as it grows, and it is filled in place, so it is read under the
 // lock. The run that it gives never changes.
 positional fn noted(t: &Table, list: &Lists.List(u32), type: u32) -> u32 {

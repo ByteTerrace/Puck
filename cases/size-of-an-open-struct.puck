@@ -1,0 +1,10 @@
+// A function can ask for the `size` of a struct with an open type.
+module Open
+struct Pair { a: T b: T } where T in any
+fn bytes(p: Pair(T)) -> u64 where T in any { return size(Pair(T)) }
+fn four() -> u64 { return bytes(p = Pair(a = 1u32, b = 2u32)) }
+fn sixteen() -> u64 { return bytes(p = Pair(a = 1u64, b = 2u64)) }
+example {
+  four() == 8
+  sixteen() == 16
+}

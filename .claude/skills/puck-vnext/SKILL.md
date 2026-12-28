@@ -34,6 +34,7 @@ After changing links, headings or file names, run `puckc check --links`.
 
 - Before a merge, add `--platform web --passes` to the check. `--passes` runs the tests as a linked program has them.
 - For compiler changes, add `--scribble` too. Then run `puckc seed` to rebuild the [seed](../../../bootstrap/seed/README.md).
+- After a change of what lanes do, check once more with `--passes --isa upper` on a processor that has ISA 2.
 - After changing diagnostics or their examples, run `puckc explain --check`.
 - After changing [what a save reuses](../../../src/puckc/README.md#what-a-save-does-again),
   play a world with `puckc run --cache-verify` and save edits of it: each is held against what was kept.

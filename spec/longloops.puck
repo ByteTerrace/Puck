@@ -1,4 +1,4 @@
-/// Loops that show what Abreast does with several blocks a turn, with the way in and
+/// Loops that show what Lanewise does with long rows, with the way in and
 /// with the place where a store begins: `puckc measure LongLoops spec/longloops.puck` with the code of two compilers.
 /// Each length and each place is drawn anew, for a processor learns the jumps of one that comes again. `few` has what
 /// goes on without blocks and the first of them, `long` some around the 1,003 that other compilers were compared at.

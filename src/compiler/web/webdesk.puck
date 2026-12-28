@@ -2,7 +2,7 @@
 ///
 /// A lane is one or two numbers of WebAssembly: an `i32` for up to 32 bits, with its sign or zeros above, an `i64` for
 /// 64 bits and an address, two of them for 128 bits with the low one first, and an `f32`. A vector is its lanes, but
-/// for one of 32 bytes ([is_packed]): that is two `v128`, for the loops that `Abreast` made of others work on those.
+/// for one of 32 bytes ([is_packed]): that is two `v128`.
 /// Each number has a [Slot]: a local, or a constant, which has none. A step that only takes numbers apart or names them
 /// anew makes no code, but has the slots of its operands ([shares]).
 ///

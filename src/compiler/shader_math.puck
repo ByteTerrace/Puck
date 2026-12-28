@@ -7,8 +7,8 @@
 /// comes as its bits in an `i64`, and one of 128 bits as a `u64x2`, the low word first. The least `i64` is no
 /// `fixed64`, and Shaders holds what comes back above it.
 ///
-/// ShaderSteps says which steps need one, ShaderLinks puts them beside the code of a shader, and ShaderTrials holds
-/// each against its step as the shader has it.
+/// CardSteps says which steps need one, Cards lays them where the step stands, and `tests/shadertrials` holds what a
+/// card makes of steps against the tick.
 module ShaderMath
 
 const most: i64 = greatest(i64)

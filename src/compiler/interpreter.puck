@@ -275,7 +275,8 @@ export struct Run {
   seen: &[Seen]
   claims: &[Claim]
   asks_processor: bool         /// Whether a step asked something of the processor, which has no answer here.
-  meets_sha: bool              /// Whether a step ran that is an SHA instruction as machine code.
+  meets_sha: bool              /// Whether a step ran that is an SHA instruction as machine code,
+  meets_aes: bool              /// and whether one that is an AES instruction.
   /// For each step that calls through an address the row of the function that lay there, from 1, or [Pir.nowhere] where
   /// it was not always the same one. It has room if [seen] has.
   led: &[u32]
@@ -2051,6 +2052,7 @@ positional fn works(r: &Run) -> Stop {
     return .none
   }
   if step.op.within(.sha_rounds, .sha1_msg2) { r.meets_sha = true }
+  if step.op.within(.aes_round, .aes_inverse_mix) { r.meets_aes = true }
   var count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &c, proved = proved, to = &out)
   if count == 0 { count = Floats.evaluate(step = step, type = type, a = &a, b = &b, c = &c, to = &out) }
   if count == 0 { return .refused }
@@ -2141,6 +2143,7 @@ positional fn reaches(r: &Run) -> Stop {
       if not holds {
         if reads { own[0] = 0 }
       } else if not (if reads then r.reads(at, &row, &own) else r.writes(at, &row, own)) {
+        r.asked = at
         return .astray
       }
     }

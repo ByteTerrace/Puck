@@ -45,7 +45,7 @@ export enum Code: u8 {
   T049 = 160 T050 = 161 X001 = 162 X002 = 163 X003 = 164 X004 = 165 X005 = 166 X007 = 167
   X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 BUD07 = 175
   SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
-  SEC09 = 184 E020 = 185 T051 = 186
+  SEC09 = 184 E020 = 185 T051 = 186 T052 = 187
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -263,9 +263,44 @@ example {
   second == (0, 1, (52, 2), .placeholder)
 }
 
+/// Adds [say] to the note of the mistake [nth] of [b]: behind a `; ` where it has one already.
+export positional fn adds_note(b: &Book, nth: u64, say: [u8]) {
+  let mistakes = b.mistakes.used()
+  let one = &mistakes[nth] else { return }
+  let start = b.words.count
+  if one.note.length > 0 {
+    for k in one.note.start..sat(one.note.start + one.note.length) {
+      let letter = b.words.get(i64(k)) else { break }
+      b.supply.push(&b.words, letter)
+    }
+    b.put("; ")
+  }
+  b.put(say)
+  one.note = (start, wrap(b.words.count - start))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let book = stack(Book)
+  book.source = "x y"
+  let fits = book.supply.run(from = &arena.source, work = () {
+    book.tell(.R001, 0, 1, "One\nnote: a\nhelp: b", "", "")
+    book.tell(.R001, 2, 3, "Two", "", "")
+    book.adds_note(0, "c")
+    book.adds_note(1, "d")
+    // There is no third mistake.
+    book.adds_note(2, "e")
+  })
+  fits and book.words.used() == "OneabTwoa; cd"
+  let first = book.mistakes.get(0) else { return }
+  let second = book.mistakes.get(1) else { return }
+  first.note == (8, 4) and second.note == (12, 1)
+}
+
 /// Whether [code] is only a remark: a module with it is right, and its program is made.
 export positional fn is_remark(code: Code) -> bool {
-  return code == .E018 or code == .T043 or code == .X005
+  return code == .E018 or code == .T043 or code == .T052 or code == .X005
 }
 
 const code_names: [[u8]] = [
@@ -456,6 +491,7 @@ const code_names: [[u8]] = [
   "SEC09",
   "E020",
   "T051",
+  "T052",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -719,6 +755,7 @@ const rules: [[u8]; Code] = [
   fewer: A member uses a bit of the last element of an array at least, so no whole element is left over.
   state: A field of the state does not say how many of its bits are used, but a member of a struct in it does.
   """,
+  T052 = "What an `else` stands behind can succeed for some value, or only what the `else` does is needed.",
   X001 = """
   order: Put `property` and `example` in any order before `workload`.
   owner: Tests follow a function, `tick` or `begin`.

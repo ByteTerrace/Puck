@@ -13,6 +13,10 @@
 /// [check_coded] the blocks that hold there then run as machine code of this processor too, in the same process, and
 /// the program passes the last check for secrets on the way.
 ///
+/// A block that the interpreter saw meet an instruction which this processor lacks, such as one of SHA, has no run as
+/// machine code here, which would stop at it. [Told.untried] counts these, and [Told.unended] instead those that the
+/// interpreter gave up, which nothing tried to their end. Neither fails for it, and whoever tells what held says both.
+///
 /// A block that gets something by an address, such as a view, runs once more for each input, where it can reach no more
 /// than it was given ([Reaching]): in the interpreter, and twice as machine code.
 ///
@@ -22,6 +26,7 @@ raw module Examining
 import Arenas
 import Binaries
 import Bytes
+import Cpu
 import Crews
 import Hosting
 import Interpreter
@@ -57,7 +62,7 @@ const report_bytes: u32 = 4096
 // that goes on longer is left to its machine code, which is some hundred times as fast.
 const most_steps: u64 = 10000000
 
-// What a block says that the interpreter gave up on, and that has no machine code here.
+// What a block says that the interpreter gave up on, and that has no machine code here for want of a stack.
 const never_ended: [u8] = " was not tried to its end: the interpreter gives up after ten million steps, and there is no machine code of it here"
 
 // The pages that the system gives and keeps from others, and the bytes that a frame of a view begins on a multiple of.
@@ -72,13 +77,119 @@ const lost: [u8] = "puckc bug finding what a test came to. Report a minimal prog
 const cell_bytes: u32 = 64
 
 /// What the blocks are tried with beside the usual. [passes] has both the interpreter and the processor run what the
-/// passes make of them, as in a linked program. [web] has the processor run what was made of their WebAssembly, and
+/// passes make of them, as in a linked program. [upper] has them made for ISA 2, whose loops take other lanes, which
+/// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
-/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]).
-export struct Tries { passes: bool = false web: bool = false scribbles: bool = false arm64: [u8] = "" }
+/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [least] takes the processor
+/// for one of ISA 1 without SHA instructions in choosing which blocks run as machine code ([Shell.Shell]).
+export struct Tries {
+  passes: bool = false
+  upper: bool = false
+  web: bool = false
+  scribbles: bool = false
+  arm64: [u8] = ""
+  least: bool = false
+}
 
 // So many instructions of a block run one at a time. The system takes some µs to stop behind each.
 const most_stepped: u64 = 20000
+
+/// Instructions that not every processor has.
+export struct Needs { sha: bool = false aes: bool = false }
+
+/// Blocks that have no run as machine code, for want of which instructions.
+export struct Untried { blocks: u32 = 0 needs: Needs = Needs() }
+
+/// What says that blocks have no run as machine code. [Eaching] looks for it in what each of its programs says.
+export const untried_here: [u8] = " not tried as machine code, for want of "
+
+/// What says that blocks were not tried to their end. [Eaching] looks for it too.
+export const unended_here: [u8] = " end, for want of "
+
+// The instructions of [needs] by their names.
+positional fn named(needs: Needs) -> [u8] {
+  return if not needs.aes then "SHA" else if not needs.sha then "AES" else "SHA and AES"
+}
+
+/// Says in [room] how many blocks [untried] counts and for want of what, or nothing for none.
+export positional fn untried_words(room: &Supplies.Supply, untried: Untried) -> [u8] {
+  if untried.blocks == 0 { return "" }
+  return room.joined([
+    room.decimal(untried.blocks),
+    if untried.blocks == 1 then " block was" else " blocks were",
+    untried_here,
+    named(untried.needs),
+    " instructions, which this processor lacks",
+  ])
+}
+
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 12]))
+  m.room.open(&m.arena.source)
+  untried_words(&m.room, Untried()) == ""
+  untried_words(&m.room, Untried(blocks = 4, needs = Needs(sha = true)))
+      == "4 blocks were not tried as machine code, for want of SHA instructions, which this processor lacks"
+}
+
+/// Says in [room] how many blocks [unended] counts, which nothing tried to their end, and for want of what, or nothing
+/// for none.
+export positional fn unended_words(room: &Supplies.Supply, unended: Untried) -> [u8] {
+  if unended.blocks == 0 { return "" }
+  return room.joined([
+    room.decimal(unended.blocks),
+    if unended.blocks == 1 then " block was not tried to its" else " blocks were not tried to their",
+    unended_here,
+    named(unended.needs),
+    " instructions, which this processor lacks",
+  ])
+}
+
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 12]))
+  m.room.open(&m.arena.source)
+  unended_words(&m.room, Untried()) == ""
+  unended_words(&m.room, Untried(blocks = 1, needs = Needs(sha = true)))
+      == "1 block was not tried to its end, for want of SHA instructions, which this processor lacks"
+  unended_words(&m.room, Untried(blocks = 2, needs = Needs(sha = true)))
+      == "2 blocks were not tried to their end, for want of SHA instructions, which this processor lacks"
+}
+
+// Adds to [to] a block that has no run as machine code for want of [lacked].
+positional fn count_in(to: &Untried, lacked: Needs) {
+  to.blocks = sat(to.blocks + 1)
+  to.needs.sha = to.needs.sha or lacked.sha
+  to.needs.aes = to.needs.aes or lacked.aes
+}
+
+example {
+  let to = stack(Untried)
+  count_in(&to, Needs(sha = true))
+  count_in(&to, Needs(aes = true))
+  to.blocks == 2 and to.needs.sha and to.needs.aes
+}
+
+// Those of [needs] that a processor with the extensions [has] does not have. One that is taken for the [least] one has
+// AES, as each processor with ISA 1 does, and not SHA.
+positional fn lacking(needs: Needs, has: Cpu.Features, least: bool) -> Needs {
+  let found: Cpu.Features = if least then .aes else has
+  return Needs(sha = needs.sha and found & .sha == .none, aes = needs.aes and found & .aes == .none)
+}
+
+example {
+  let both = Needs(sha = true, aes = true)
+  let without_sha = lacking(both, .aes, false)
+  without_sha.sha and not without_sha.aes
+  let without_aes = lacking(both, .sha, false)
+  without_aes.aes and not without_aes.sha
+  let neither = lacking(Needs(), .none, false)
+  not neither.sha and not neither.aes
+  let taken_for_least = lacking(both, .sha, true)
+  taken_for_least.sha and not taken_for_least.aes
+  let met_none = lacking(Needs(), .aes, true)
+  not met_none.sha and not met_none.aes
+}
 
 /// How many blocks there were and how many of them did not hold.
 export struct Told {
@@ -91,11 +202,20 @@ export struct Told {
   units: &[Tally] = []     /// The same for each unit of the program, in memory of that.
   cut: u32 = 0             /// How many had more instructions than run one at a time ([Tries.scribbles]).
   is_whole: bool = false   /// Whether each block ran wherever it can run here, so that one that is not told of held.
+  untried: Untried = Untried()  /// Those that the processor lacks an instruction for,
+  unended: Untried = Untried()  /// and, not counted there, those of them that the interpreter gave up.
 }
 
 /// How many blocks a unit has, and whether one of them asks a counter of the processor, so that it can come to
-/// something else each time, or leads to a check that is not proved ([Making.Making.unproved]).
-export struct Tally { examples: u32 = 0 properties: u32 = 0 identities: u32 = 0 asks: bool = false }
+/// something else each time, or leads to a check that is not proved ([Making.Making.unproved]), and whether one has no
+/// run as machine code here ([Told.untried], [Told.unended]).
+export struct Tally {
+  examples: u32 = 0
+  properties: u32 = 0
+  identities: u32 = 0
+  asks: bool = false
+  untried: bool = false
+}
 
 /// Takes the file [path] with its [text], whose modules are checked if [is_asked] and else only known by name, and
 /// reads the files beside it that its constants take with `file("..")`. The text has to stay as long as [h].
@@ -158,7 +278,14 @@ export positional fn check_tried(
   by: &Pages.System,
   tries: Tries,
 ) -> bool {
-  let order = Making.Order(windows = host.windows, examples = true, keeps_on = true, crew = crew)
+  let order = Making.Order(
+    target = if tries.upper then .x64_wide else .x64,
+    windows = host.windows,
+    examples = true,
+    keeps_on = true,
+    runs_here = true,
+    crew = crew,
+  )
   // Sources with worlds alone have no module that somebody asks for, and no block.
   if not any(for unit in h.program.units.used() where unit.is_asked) {
     Sourcing.settle(&h.program)
@@ -195,7 +322,9 @@ export positional fn check_tried(
     let left: &[bool] = room.zeros(all.count)
     // Where the interpreter stopped a block that it gave up.
     let lines: &[u32] = room.zeros(all.count)
-    run_all(&h, &room, all.used(), failed, left, lines, views, &told, crew, &by)
+    // The instructions that not every processor has, which each block met in the interpreter.
+    let meets: &[Needs] = room.zeros(all.count)
+    run_all(&h, &room, all.used(), failed, left, lines, meets, views, &told, crew, &by)
     // What is wrong with a block that failed is told already.
     let blocks = stack(Lists.List(u64))
     for k in 0..length(failed) {
@@ -208,14 +337,14 @@ export positional fn check_tried(
     if goes_on and tries.passes {
       let again = stack(Told)
       goes_on = Making.polish(&h, functions_of(&room, all.count, true), crew)
-      if goes_on { run_all(&h, &room, all.used(), failed, left, lines, views, &again, crew, &by) }
+      if goes_on { run_all(&h, &room, all.used(), failed, left, lines, meets, views, &again, crew, &by) }
       told.failed = sat(told.failed + again.failed)
     }
     if goes_on and tries.web { goes_on = Making.through_web(&h, functions_of(&room, all.count, false)) }
     if not goes_on {
       // It said why.
     } else if Hosting.is_there(host) {
-      run_coded(&h, &room, order, host, all.used(), failed, left, lines, views, &told, crew, &by, tries)
+      run_coded(&h, &room, order, host, all.used(), failed, left, lines, meets, views, &told, crew, &by, tries)
     } else {
       for k in 0..length(left) {
         if not left[k] { continue }
@@ -355,6 +484,7 @@ struct Outcome {
   kept: Trying.Kept = Trying.Kept()
   line: u32 = 0        // Where it stopped, if it did not come to its end,
   outside: Outside = Outside()
+  meets: Needs = Needs()  // What it met that not every processor has.
 }
 
 // What the cores that run blocks in the interpreter share, none of which writes but its own outcomes.
@@ -418,7 +548,11 @@ fn try_some(given: ptr) -> u32 {
       out.stop = .none
       continue
     }
+    r.meets_sha = false
+    r.meets_aes = false
     out.stop = run(&r, &room, row - 1)
+    // [guard] runs the same inputs again, so this has all of them.
+    out.meets = Needs(sha = r.meets_sha, aes = r.meets_aes)
     if let kept = kept_of(&room, &m, cells, k, r.cells) {
       out.kept = kept
     } else {
@@ -430,7 +564,10 @@ fn try_some(given: ptr) -> u32 {
       Interpreter.unwind(&r, 0)
     }
     let plan = plans[k] else { continue }
-    if out.stop != .done or out.kept.what != 0 or plan.points == 0 { continue }
+    // A block that stopped at memory that is not there runs once more for each input too, which finds the input and, by
+    // the view that the address lies nearest to, how far outside it is. The first run lends all of the frame, so an
+    // access that leaves that ends it before anything says which view was left.
+    if (out.stop != .done and out.stop != .astray) or out.kept.what != 0 or plan.points == 0 { continue }
     let one = Pir.find(of = &m, name = room.joined([asking(&room, k), "'one"])) else 0
     let own = rows[one] else 0
     if own != 0 { guard(&r, &room, own - 1, plan, registers, frames, &out.outside) }
@@ -473,10 +610,12 @@ positional fn guard(
     let is_wrong = is_done and (Interpreter.handed(&r)[0] else 0) != 0
     let line = Views.read_number(frame, 0, 4, 0u32)
     if not is_done { Interpreter.unwind(&r, 0) }
-    // Each input came to its end before, so one that the interpreter gives up on here says nothing.
+    // One that the interpreter gives up on here says nothing: the run with all of the frame says what came of the block.
     if is_wrong or (not is_done and came != .tired) {
       out = Outside(is_there = true, input = input, line = line, stop = came)
-      if came == .astray and r.asked >= r.base and r.asked < r.base + u64(bytes) {
+      // However far from a view the address lies, it is outside of that. What lies from [Interpreter.buffers_at] on is
+      // not memory that a block was given: its buffers, its tables and its cells.
+      if came == .astray and r.asked < Interpreter.buffers_at {
         for k in 0..wrap(u32(length(own))) {
           let one = own[k] else { break }
           if not one.points { continue }
@@ -499,6 +638,7 @@ positional fn run_all(
   failed: &[bool],
   left: &[bool],
   lines: &[u32],
+  meets: &[Needs],
   views: Handed,
   told: &Told,
   crew: Crews.Crew,
@@ -563,6 +703,10 @@ positional fn run_all(
     if out.stop == .none {
       Sourcing.complain(&h.program, "puckc", "puckc bug finding test code. Report a minimal program")
       return
+    }
+    if let had = &meets[k] {
+      had.sha = had.sha or out.meets.sha
+      had.aes = had.aes or out.meets.aes
     }
     let is_done = out.stop == .done
     let is_outside = out.outside.is_there
@@ -816,6 +960,7 @@ positional fn run_coded(
   failed: [bool],
   left: [bool],
   lines: [u32],
+  meets: [Needs],
   views: Handed,
   told: &Told,
   crew: Crews.Crew,
@@ -839,9 +984,22 @@ positional fn run_coded(
   var most_lent: u32 = 0
   for one in views.plans { most_points = max(most_points, one.points) }
   for one in views.registers { if one.points { most_lent = max(most_lent, one.bytes) } }
+  // Code runs here, so there is a processor to ask.
+  let has = Cpu.features()
   for k in 0..count {
     let was_told = failed[k] else true
     if was_told { continue }
+    // The processor would stop at an instruction that it lacks, so such a block stays with the interpreter. The
+    // WebAssembly of a block works these out without them.
+    let lacked = lacking(meets[k] else Needs(), has, tries.least)
+    if not tries.web and (lacked.sha or lacked.aes) {
+      // One that the interpreter gave up on has then not been tried to its end by anything.
+      let gave_up = left[k] else false
+      if gave_up { count_in(&told.unended, lacked) } else { count_in(&told.untried, lacked) }
+      let block = all[k] else { break }
+      if let own = &told.units[block.version.home] { own.untried = true }
+      continue
+    }
     let entry = Making.entry_at(&h, asking(&room, k)) else {
       Sourcing.complain(&h.program, "puckc", "puckc bug finding native test code. Report a minimal program")
       return

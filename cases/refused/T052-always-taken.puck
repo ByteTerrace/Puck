@@ -1,0 +1,81 @@
+/// An `else` whose question never holds is told, once for each `else` and at that word, and nothing of what stands
+/// behind the question. One that is taken only sometimes is not told, and neither is an `if let` without a value.
+module AlwaysTaken
+
+fn leaves(a: u8) -> u8 {
+  let y = u8(i64(a) + 300) else { return 9 }  // says T052 "never fits `u8`"
+  return y / 0
+}
+fn value(a: u8) -> u8 {
+  return u8(i64(a) + 300) else 9  // says T052 "What needs its result is never reached"
+}
+fn far() -> u32 in 5..9 { return 6 }
+fn index(v: [u32; 4]) -> u32 {
+  return v[far()] else 3  // says T052 "`far()` is never an index there"
+}
+fn missing() -> u32 {
+  let x: u32? = none
+  return x else 4  // says T052 "`x` is always `none`"
+}
+fn second(v: [u32], at: u32, a: u8) -> u32 {
+  let y = v[at] + u8(i64(a) + 300) else { return 9 }  // says T052 "What stands behind it is never reached"
+  return y
+}
+fn one_way(c: bool, a: u8) -> u8 {
+  let y = if c then u8(i64(a) + 300) else a else { return 9 }  // says T052 "What needs its result is never reached"
+  return y
+}
+fn assigned(a: u8) -> u8 {
+  var y: u8 = 0
+  y = u8(i64(a) + 300) else { return 9 }  // says T052
+  return y
+}
+fn in_a_loop(n: u32) -> u32 {
+  var sum: u32 = 0
+  for k in 0..n {
+    let y = u8(i64(k) + 300) else { continue }  // says T052
+    sum = sat(sum + y)
+  }
+  return sum
+}
+
+// Only the first turn has nothing yet.
+fn first_turn(n: u32) -> u32 {
+  var last: u32? = none
+  var sum: u32 = 0
+  for k in 0..n {
+    let had = last else {
+      last = k
+      continue
+    }
+    sum = sat(sum + had)
+  }
+  return sum
+}
+fn sometimes(a: u8) -> u8 { return u8(i64(a) + 200) else 9 }
+fn opened(a: u8) -> u8 {
+  if let y = u8(i64(a) + 300) { return y }
+  return 1
+}
+// Nothing gets to either.
+fn no_turn() -> u32 {
+  var sum: u32 = 0
+  for k in 0..0 {
+    let y = u8(i64(k) + 300) else { continue }
+    sum = sat(sum + y)
+  }
+  return sum
+}
+// A function for several types can need its `else` for another of them.
+fn as_byte(x: T, more: i64 in 0..=300) -> u8 where T in integer { return u8(i64(x) + 300 - more) else 0 }
+
+fn takes(at: u32) where at < 4 { }
+// A test can ask for a failure.
+example {
+  var is_refused = false
+  takes(at = 9) else { is_refused = true }
+  is_refused
+  leaves(a = 1) == 9
+  first_turn(n = 3) == 0
+  as_byte(x = 5u8, more = 300) == 5
+}

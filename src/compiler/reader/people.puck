@@ -151,11 +151,80 @@ positional fn keep(c: &Writing.Writer, name: [u8], args: [u32], node: u32) -> u3
 
 /// What `flock.count` gives.
 export positional fn count(c: &Writing.Writer, at: Writing.Found, node: u32) -> Writing.Found {
+  // `Populations.count` takes a view, which no shader has, so a stage counts the words that a snapshot has.
+  if c.shades {
+    let from = begins(&c, at.value)
+    if from == .sample { return counted(&c, at, node) }
+    if from == .state or from == .input {
+      c.s.tell(
+        .E005,
+        node,
+        "Shaders cannot read `{a}` directly\nhelp: Use `shown` or `latest`.\nsuggestion: shown({a})",
+        c.s.tree.text_of(node),
+        "",
+      )
+      return c.broken()
+    }
+  }
   let made = keep(&c, "count", stack([view_of(&c, at, .rows, false)]), node)
   if made == nowhere { return c.broken() }
   // Nothing past its slots is ever taken.
   assume_below(&c, made, sat(c.s.row(at.type).is.count + 1), node)
   return Operators.value(&c, made, c.s.plain(.u32))
+}
+
+// What the way to the place [at] begins with.
+positional fn begins(c: &Writing.Writer, at: u32) -> Core.Op {
+  var step = c.draft.maker(at)
+  while step.op == .member or step.op == .element or step.op == .holding or step.op == .whole bound nowhere {
+    step = c.draft.maker(c.draft.reads(step)[0] else nowhere)
+  }
+  return step.op
+}
+
+// How many members live in the population [at] of a snapshot: the bits that are set in its words, of which a shader
+// reads halves of 32 bits, the low one first. The bits past its slots are clear.
+positional fn counted(c: &Writing.Writer, at: Writing.Found, node: u32) -> Writing.Found {
+  let d = &c.draft
+  let word = c.s.plain(.u32)
+  let slots = max(c.s.row(at.type).is.count, 1)
+  let words = (slots - 1) / 32 + 1
+  let halves = c.s.typed(Types.Type(form = .array, of = word, count = words))
+  let rows = d.pure(
+    Core.Step(op = .member, type = d.place_type(halves, false), number = u32(Part.rows)),
+    stack([at.value]),
+  )
+  var total = d.number(word, 0)
+  if words == 1 {
+    total = ones(&c, rows, total)
+  } else {
+    let sum = d.declare(Draft.Local(type = word, stands = .value, value = total, changes = true))
+    let step = Core.Step(op = .loop, flags = .counts, type = word, node = node)
+    let loop = d.begin_loop(step, stack([d.number(word, 0), d.number(word, words)]), word, stack([sum]))
+    let k = d.counter(loop)
+    let is_in = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([k, d.number(word, words)]))
+    ends_unless(&c, loop, is_in, node)
+    let so_far = d.standing(sum)
+    let element = d.pure(Core.Step(op = .element, type = d.place_type(word, false)), stack([rows, k]))
+    let more = d.pure(Core.Step(op = .count_ones, type = word), stack([load(&c, element, word)]))
+    d.assign(sum, d.pure(Core.Step(op = .wrap, type = word), stack([d.add(so_far, more, word)])))
+    d.again(loop)
+    d.end()
+    let _ = d.close(loop, [])
+    total = d.standing(sum)
+  }
+  // A step of its own, so that `shown(..)` takes it as what a place holds and not as what a loop carries.
+  let made = d.pure(Core.Step(op = .wrap, type = word), stack([total]))
+  assume_below(&c, made, sat(c.s.row(at.type).is.count + 1), node)
+  return Operators.value(&c, made, word)
+}
+
+// The bits that are set in the one word of the rows at [rows].
+positional fn ones(c: &Writing.Writer, rows: u32, none_yet: u32) -> u32 {
+  let d = &c.draft
+  let word = c.s.plain(.u32)
+  let element = d.pure(Core.Step(op = .element, type = d.place_type(word, false)), stack([rows, none_yet]))
+  return d.pure(Core.Step(op = .count_ones, type = word), stack([load(&c, element, word)]))
 }
 
 // Has it known that [value] is below [end], which `Populations` sees to.

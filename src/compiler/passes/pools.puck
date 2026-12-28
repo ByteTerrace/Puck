@@ -70,6 +70,10 @@ export struct Node {
   range: Range = Range()       /// What is always so,
   seen: Range = Range()        /// and what is so behind the conditions that hold now.
   each: Range = Range()        /// Of a vector where each of its lanes always lies. [range] says nothing of one.
+  /// Whether [range] or [each] says more than its operands do, so that nobody finds it out again from the code.
+  is_told: bool = false
+  /// Whether a step that has another form for fewer numbers reads it ([asks]).
+  is_asked: bool = false
   truth: u8 = 0                /// Whether it is known to hold now (1) or not to (2).
   stands: u32 = nowhere        /// What stands for it now: a number that a condition says it is.
   alias: u32 = nowhere         /// What stands for it everywhere, as the start of what a loop never changes.
@@ -91,6 +95,9 @@ export struct Region {
   /// Whether something in it can already have ended the program. What stands behind that is not certain to run in the
   /// first turn.
   is_barred: bool = false
+  /// How many nodes there were when something in it could last have ended the program. Who gets to a younger one gets
+  /// to all that stands behind it here.
+  sure: u32 = 0
   acts: bool = false           /// Whether something in it does more than give values.
   first: u32 = nowhere         /// Its items,
   last: u32 = nowhere
@@ -217,8 +224,8 @@ export positional fn bars(p: &Pool) {
   var r = p.here
   while r != nowhere bound 65536 {
     let one = &p.regions.used()[r] else { return }
-    if one.is_barred { return }
     one.is_barred = true
+    one.sure = p.nodes.count
     r = one.parent
   }
 }
@@ -483,12 +490,55 @@ export positional fn within(a: Range, b: Range) -> bool {
   return a.is_known and b.is_known and a.low >= b.low and a.high <= b.high
 }
 
-/// Says that [n], which something gives, always lies in [range].
+/// Says that [n], which something gives, always lies in [range], or each of its lanes.
 export positional fn limit(p: &Pool, n: u32, range: Range) {
   let one = &p.nodes.used()[n] else { return }
-  one.range = meets(one.range, range)
+  if one.type.lanes > 1 {
+    let now = meets(p.each(n), range)
+    one.is_told = one.is_told or now != one.each
+    one.each = now
+    return
+  }
+  let now = meets(one.range, range)
+  one.is_told = one.is_told or now != one.range
+  one.range = now
   one.seen = meets(one.seen, range)
 }
+
+/// Says that [n] lies in [range], or each of its lanes, by a claim that stands here. If whoever gets to where [n] can
+/// stand gets here too, then that is always so, and nothing has to stand here for it. Returns whether it is.
+export positional fn settles(p: &Pool, n: u32, range: Range) -> bool {
+  var at = n
+  for turn in 0..4 {
+    let one = p.node(at)
+    if one.op == .constant or at < p.region(one.early).sure or p.outward(one.early) != one.early { return turn > 0 }
+    p.limit(at, range)
+    // The steps that a fixed-point number counts, or that number again. Only the least one of a word became another there.
+    let from = p.kid(at, 0)
+    if one.op != .raw or not counts(one.type) or not counts(p.type(from)) { return true }
+    if range.low <= full(lane(one.type)).low { return true }
+    at = from
+  }
+  return true
+}
+
+// Whether a value of [type] is a word that counts steps, with a sign.
+positional fn counts(type: Pir.Type) -> bool {
+  return type.kind.bytes() == 8 and (type.kind.sort() == .fixed or type.kind.sort() == .signed)
+}
+
+/// Notes that a step reads [n] which has another form for fewer numbers. Where [n] lies follows from its operands, so
+/// they are asked too.
+export positional fn asks(p: &Pool, n: u32) depth most_asked bound greatest(u32) {
+  let one = &p.nodes.used()[n] else { return }
+  if one.is_asked { return }
+  one.is_asked = true
+  if one.op == .constant or one.op == .nothing or one.type.kind.is_float() { return }
+  for kid in p.listed(one.kids) { asks(&p, kid) else { return } }
+}
+
+// How many steps [asks] goes back. What stands further back mostly has all numbers of its type again.
+const most_asked = 8
 
 // ---- What conditions say
 
