@@ -19,6 +19,7 @@ import Enrolling
 import Exhausting
 import Framing
 import Reaching
+import Reseeding
 import Arenas
 import Lists
 import Modules
@@ -210,6 +211,107 @@ export positional fn told_narrowed(
   to: &Lists.List(u8),
 ) {
   spell(&room, &p, one, &n.now, &to)
+}
+
+/// The inputs of a block that run twice, with other secrets the second time.
+export struct TwoRuns {
+  hides: bool = false  /// Whether some number of its inputs is a secret by its type,
+  pairs: u32 = 0       /// for how many of its first inputs other secrets were made,
+  bytes: u32 = 0       /// how many bytes the frame of each takes, with its slots,
+  at: u64 = 0          /// and where the frames begin: for each pair that of the input and then that of the other.
+}
+
+/// What [lay] says of a block: what it is handed by an address, and its inputs that run twice.
+export struct Laid { plan: Reaching.Plan = Reaching.Plan() twins: TwoRuns = TwoRuns() }
+
+// How many inputs of a block are looked at to find [Reseeding.other_ways] whose secrets can be others.
+const most_looked: u32 = 64
+
+/// Does what [plan] does, and puts behind [frames] the frames of the first inputs of a block that takes secrets, each
+/// followed by that of the same input with other secrets ([Reseeding]).
+export positional fn lay(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  one: Block,
+  to: &Lists.List(Reaching.Register),
+  frames: &Lists.List(u8),
+) -> Laid {
+  if one.test.sort == .example { return Laid() }
+  let i = stack(Domains.Inputs)
+  if listed(&room, &p, &v, one, &i) != "" { return Laid() }
+  var made = Laid()
+  made.plan = Reaching.plan(&room, &i, &to)
+  let types = Sourcing.table(&p)
+  let t = &types[0] else { return made }
+  if i.items.count == 0 or not Reseeding.hides(&t, &i) { return made }
+  made.twins.hides = true
+  made.twins.bytes = Reaching.frame_bytes(made.plan)
+  made.twins.at = frames.count
+  let now = stack(Domains.Input)
+  let other = stack(Domains.Input)
+  made.twins.pairs = twins_of(&room, &p, one, &i, Reseeding.other_ways, &now, &other, &frames)
+  return made
+}
+
+// Puts behind [frames] the pairs of the block [one] with the inputs [i], up to [most] of them, and returns how many
+// those are. Behind the last one [now] and [other] hold its two inputs.
+positional fn twins_of(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  one: Block,
+  i: &Domains.Inputs,
+  most: u32,
+  now: &Domains.Input,
+  other: &Domains.Input,
+  frames: &Lists.List(u8),
+) -> u32 {
+  let types = Sourcing.table(&p)
+  let t = &types[0] else { return 0 }
+  let bytes = Reaching.slot_at(i.bytes, points_of(&i))
+  let first: &[u8] = room.zeros(bytes)
+  let second: &[u8] = room.zeros(bytes)
+  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one))
+  var pairs: u32 = 0
+  var looked: u32 = 0
+  let turns: u32 = u32(min(drawing.count, u64(greatest(u32))))
+  for place in 0..turns {
+    if room.short or pairs >= most or looked >= most_looked { break }
+    if not make_at(&i, &room, drawing, u64(place), &now) { continue }
+    looked = sat(looked + 1)
+    if not Reseeding.with_other_secrets(&t, &i, &room, &now, u64(pairs), &other) { continue }
+    Framing.write(&i, &now, first)
+    Framing.write(&i, &other, second)
+    // Two frames that are the same would compare nothing.
+    if first == second { continue }
+    room.push_all(&frames, first)
+    room.push_all(&frames, second)
+    pairs = sat(pairs + 1)
+  }
+  return pairs
+}
+
+/// Puts behind [first] and [second] the two inputs of the pair number [nth] of the block [one], as the author reads
+/// them ([lay]). Returns `false` if there is no such pair.
+export positional fn told_twins(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  one: Block,
+  nth: u32,
+  first: &Lists.List(u8),
+  second: &Lists.List(u8),
+) -> bool {
+  let i = stack(Domains.Inputs)
+  if listed(&room, &p, &v, one, &i) != "" { return false }
+  let now = stack(Domains.Input)
+  let other = stack(Domains.Input)
+  let frames = stack(Lists.List(u8))
+  let most = sat(nth + 1)
+  if twins_of(&room, &p, one, &i, most, &now, &other, &frames) != most { return false }
+  spell(&room, &p, one, &now, &first)
+  spell(&room, &p, one, &other, &second)
+  return true
 }
 
 /// How many bytes the frame of an input of the block [one] has, or 0 where it has no inputs.

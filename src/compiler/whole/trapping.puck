@@ -203,6 +203,10 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)
     let is_stepped = to.steps != 0 and Faults.step(place = seat, count = to.steps)
+    // What runs alone is written down, where somebody gave room for it: [Hosting.Ended.records] holds as many
+    // instructions as [Hosting.Ended.steps] says.
+    let tape = stack(Faults.Recorded(to = to.records, room = to.steps, count = 0))
+    if is_stepped and to.records != null { Faults.record(place = seat, into = address(tape)) }
     let made: u32? = Faults.run_trial(
       place = seat,
       thread = Os.thread_id(),
@@ -213,6 +217,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
       high = high,
     )
     atomic_exchange(u32, address(s.busy), 0)
+    to.recorded = tape.count
     let fault = &Faults.Call(Faults.last(place = seat))
     to.is_cut = is_stepped and made != none and fault.left == 0
     if let there = made { return there }

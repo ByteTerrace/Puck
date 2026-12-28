@@ -20,12 +20,18 @@
 /// A block that gets something by an address, such as a view, runs once more for each input, where it can reach no more
 /// than it was given ([Reaching]): in the interpreter, and twice as machine code.
 ///
+/// A block that takes secrets says with them what its code may not tell. So the machine code for x86-64 of its first
+/// inputs runs twice more, one instruction at a time, with other secrets the second time, and the two runs have to be
+/// the same ([Twinning]). [Told.twice] counts the blocks for which that ran, of [Told.hidden]; where it did not, as in
+/// the interpreter, as WebAssembly and where no instruction can run alone, nothing says that they passed.
+///
 /// The cost is that of reading the program, of each block the steps that it runs, and for machine code that of linking
-/// the program once.
+/// the program once. Each instruction that runs alone takes some µs.
 raw module Examining
 import Arenas
 import Binaries
 import Bytes
+import Chips
 import Cpu
 import Crews
 import Effort
@@ -49,6 +55,7 @@ import Supplies
 import Texts
 import Trapping
 import Trying
+import Twinning
 import Upholding
 import Views
 
@@ -213,6 +220,33 @@ export struct Told {
   is_whole: bool = false   /// Whether each block ran wherever it can run here, so that one that is not told of held.
   untried: Untried = Untried()  /// Those that the processor lacks an instruction for,
   unended: Untried = Untried()  /// and, not counted there, those of them that the interpreter gave up.
+  hidden: u32 = 0          /// How many of the blocks take secrets,
+  twice: u32 = 0           /// how many of these ran twice as machine code, with other secrets the second time,
+  twice_cut: u32 = 0       /// and of how many of them a run had more instructions than are written down.
+}
+
+/// What says that blocks which take secrets did not run twice. [Eaching] looks for it too.
+export const unpaired_here: [u8] = "The check of two runs with other secrets did not run for "
+
+/// Says in [room] for how many of the blocks that take secrets, [hidden] in all, the check of two runs did not run
+/// since only [twice] did, or nothing where it ran for all.
+export positional fn unpaired_words(room: &Supplies.Supply, hidden: u32, twice: u32) -> [u8] {
+  if twice >= hidden { return "" }
+  return room.joined([
+    unpaired_here,
+    room.decimal(hidden - twice),
+    " of ",
+    room.decimal(hidden),
+    if hidden == 1 then " block that takes secrets" else " blocks that take secrets"
+  ])
+}
+
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 12]))
+  m.room.open(&m.arena.source)
+  unpaired_words(&m.room, 2, 2) == ""
+  unpaired_words(&m.room, 2, 0) == "The check of two runs with other secrets did not run for 2 of 2 blocks that take secrets"
 }
 
 /// How many blocks a unit has, and whether one of them asks a counter of the processor, so that it can come to
@@ -224,6 +258,9 @@ export struct Tally {
   identities: u32 = 0
   asks: bool = false
   untried: bool = false
+  hidden: u32 = 0      /// How many of the blocks take secrets,
+  twice: u32 = 0       /// how many of these ran twice as machine code ([Told.twice]),
+  twice_cut: u32 = 0   /// and of how many a run of those was cut ([Told.twice_cut]).
 }
 
 /// Takes the file [path] with its [text], whose modules are checked if [is_asked] and else only known by name, and
@@ -325,9 +362,23 @@ export positional fn check_tried(
     let registers = stack(Lists.List(Reaching.Register))
     let plans = stack(Lists.List(Reaching.Plan))
     let frames = stack(Lists.List(u8))
-    lay_out(&h, &room, all.used(), &registers, &plans, &frames)
+    let twins = stack(Lists.List(Trying.TwoRuns))
+    let pairs = stack(Lists.List(u8))
+    lay_out(&h, &room, all.used(), &registers, &plans, &frames, &twins, &pairs)
     if room.short or plans.count != all.count { Sourcing.complain(&h.program, "puckc", "out of memory running tests") }
-    let views = Handed(registers = registers.used(), plans = plans.used(), frames = frames.used())
+    let views = Handed(
+      registers = registers.used(),
+      plans = plans.used(),
+      frames = frames.used(),
+      twins = twins.used(),
+      pairs = pairs.used(),
+    )
+    for k in 0..twins.count {
+      let one = all.used()[k] else { break }
+      if not (twins.used()[k] else Trying.TwoRuns()).hides { continue }
+      told.hidden = sat(told.hidden + 1)
+      if let own = &told.units[one.version.home] { own.hidden = sat(own.hidden + 1) }
+    }
     // Whether each block did not hold in the interpreter, so that it is not told of twice.
     let failed: &[bool] = room.zeros(all.count)
     // Whether the interpreter gave a block up, which then only machine code can say something of.
@@ -394,8 +445,14 @@ positional fn comes_behind(h: &Making.Making, room: &Supplies.Supply, failed: [b
 }
 
 // What the blocks are handed by an address: the registers of all of them, the plan of each and the words of their
-// inputs ([Reaching]).
-struct Handed { registers: [Reaching.Register] plans: [Reaching.Plan] frames: [u8] }
+// inputs ([Reaching]), and of those that take secrets the frames that run twice.
+struct Handed {
+  registers: [Reaching.Register]
+  plans: [Reaching.Plan]
+  frames: [u8]
+  twins: [Trying.TwoRuns]
+  pairs: [u8]
+}
 
 // Lists the plan of each block of [all], and for one that is handed an address the words of its inputs, from the table
 // that [Trying] put into the steps.
@@ -406,12 +463,17 @@ positional fn lay_out(
   registers: &Lists.List(Reaching.Register),
   plans: &Lists.List(Reaching.Plan),
   frames: &Lists.List(u8),
+  twins: &Lists.List(Trying.TwoRuns),
+  pairs: &Lists.List(u8),
 ) {
   let m = &h.steps
   for k in 0..u32(min(length(all), most_blocks)) {
     let one = all[k] else { break }
+    let laid = stack(Trying.Laid)
+    laid = Trying.lay(&room, &h.program, &h.versions, one, &registers, &pairs)
+    room.push(&twins, laid.twins)
     let plan = stack(Reaching.Plan)
-    plan = Trying.plan(&room, &h.program, &h.versions, one, &registers)
+    plan = laid.plan
     if plan.points != 0 {
       plan.frames_at = frames.count
       let symbol = Pir.find(of = &m, name = room.joined([asking(&room, k), "'frames"])) else 0
@@ -800,6 +862,11 @@ struct Ran {
   is_tired: bool = false       // Whether the interpreter gave it up and it has no machine code here.
   outside: Outside = Outside()
   address: u64 = 0     // Where the memory lies that the run for [outside] could not use.
+  twice: bool = false          // Whether two runs with other secrets were compared,
+  twice_cut: bool = false      // and whether one of them had more instructions than are written down.
+  differs: bool = false        // Whether two runs differed,
+  fails_other: bool = false    // or the block did not hold with other secrets,
+  pair: u32 = 0                // and for which pair of its inputs.
 }
 
 // What the cores that run machine code share, none of which writes but its own results.
@@ -824,6 +891,16 @@ struct Runs {
   entry_stacks: ptr    // and how much stack it takes.
   places: u32          // How many pages of views each core has, each between two that nothing lies in,
   place_bytes: u64     // and how many bytes each of them takes.
+  is_recorded: bool    // Whether the code is such that two runs of it can be compared,
+  twins: ptr           // the inputs of each block that run twice ([Trying.TwoRuns]),
+  pairs: ptr           // their frames,
+  pair_bytes: u64
+  code_bytes: u64      // how many bytes the code has,
+  reveal: u64          // one more than the byte at which the routine of a `reveal` begins, or 0,
+  functions: ptr       // the functions of the code,
+  function_count: u32
+  names: ptr           // and their names.
+  name_bytes: u64
 }
 
 // What one core runs code with: a copy of the program of its own, so its cells are its own.
@@ -859,6 +936,12 @@ fn run_some(given: ptr) -> u32 {
   let frames = view_from_pointer([u8], all.frames, min(all.frame_count, 0xFFFFFFFF))
   let entries = view_from_pointer([u32], all.entries, min(all.count, most_blocks))
   let entry_stacks = view_from_pointer([u64], all.entry_stacks, min(all.count, most_blocks))
+  let twins = view_from_pointer([Trying.TwoRuns], all.twins, min(all.count, most_blocks))
+  // Room for the instructions of the two runs, where some block takes secrets.
+  let has_pairs = all.is_recorded and any(for twin in twins { twin.pairs != 0 })
+  let words: u64 = if has_pairs then most_stepped * u64(Twinning.record_words) else 0
+  let first: &[u64] = room.zeros(words)
+  let second: &[u64] = room.zeros(words)
   while true bound most_blocks {
     let k = atomic_add(u32, address(all.next), 1)
     let to = &results[k] else { break }
@@ -893,19 +976,31 @@ fn run_some(given: ptr) -> u32 {
       continue
     }
     let plan = plans[k] else { continue }
-    if to.kept.what != 0 or plan.points == 0 or one.views == null { continue }
-    ended.steps = 0
-    ended.stack = sat((entry_stacks[k] else 0) + u64(report_bytes))
-    let block = Guarded(
+    if to.kept.what != 0 { continue }
+    if plan.points != 0 and one.views != null {
+      ended.steps = 0
+      ended.stack = sat((entry_stacks[k] else 0) + u64(report_bytes))
+      let block = Guarded(
+        offset = entries[k] else 0,
+        plan = plan,
+        registers = registers,
+        frames = frames,
+        views = one.views,
+        places = all.places,
+        place_bytes = all.place_bytes,
+      )
+      guard_coded(&room, &host, &spot, block, &ended, &to)
+    }
+    let twin = twins[k] else { continue }
+    if not has_pairs or twin.pairs == 0 or to.outside.is_there { continue }
+    let block = Paired(
       offset = entries[k] else 0,
+      stack = entry_stacks[k] else 0,
       plan = plan,
       registers = registers,
-      frames = frames,
-      views = one.views,
-      places = all.places,
-      place_bytes = all.place_bytes,
+      twins = twin,
     )
-    guard_coded(&room, &host, &spot, block, &ended, &to)
+    run_twice(&room, &host, &spot, &all, block, first, second, &ended, &to)
   }
   if room.short { atomic_exchange(u32, address(all.is_short), 1) }
   return 0
@@ -1001,6 +1096,118 @@ positional fn guard_coded(
   }
 }
 
+// A block that takes secrets, whose function of one frame begins at [offset] and takes [stack] bytes of stack.
+struct Paired {
+  offset: u32
+  stack: u64
+  plan: Reaching.Plan
+  registers: [Reaching.Register]
+  twins: Trying.TwoRuns
+}
+
+// Runs [b] twice for each of its pairs of inputs, one instruction at a time, once with the input and once with the same
+// input but for its secrets, both from the same frame and on a stack of zeros, and says in [to] the first pair for
+// which the two runs differ ([Twinning]) or the block does not hold with the other secrets. [first] and [second] have
+// room for [most_stepped] instructions each. Where nothing is written down, nothing is compared, and [to] does not say
+// so.
+positional fn run_twice(
+  room: &Supplies.Supply,
+  host: &Hosting.Host,
+  spot: &Hosting.Spot,
+  all: &Runs,
+  b: Paired,
+  first: &[u64],
+  second: &[u64],
+  ended: &Hosting.Ended,
+  to: &Ran,
+) {
+  let bytes = u64(b.twins.bytes)
+  let pairs = view_from_pointer([u8], all.pairs, min(all.pair_bytes, 0xFFFFFFFF))
+  let held: &[u8] = room.zeros(bytes + frame_step)
+  let skip = (frame_step - u64(address(held)) % frame_step) % frame_step
+  let frame: &[u8] = held[skip..skip + bytes] else { return }
+  let code = view_from_pointer([u8], spot.at, min(all.code_bytes, 0xFFFFFFFF))
+  let base = u64(spot.at)
+  let routine: u64 = if all.reveal == 0 then 0 else sat(base + sat(all.reveal - 1))
+  let text = Twinning.Code(bytes = code, base = base, reveal = routine)
+  var is_compared = false
+  var is_cut = false
+  for pair in 0..b.twins.pairs {
+    let counts = stack([u64; 2])
+    var is_run = true
+    for side in 0..2u32 {
+      let from = sat(b.twins.at + sat((2 * u64(pair) + u64(side)) * bytes))
+      let own = pairs[from..sat(from + bytes)] else { return }
+      Bytes.copy(to = address(frame), from = address(own), count = length(own))
+      Reaching.point(b.registers, b.plan, frame, u64(address(frame)))
+      Hosting.clear(spot)
+      ended.steps = most_stepped
+      ended.stack = sat(b.stack + u64(report_bytes))
+      ended.records = if side == 0 then address(first) else address(second)
+      ended.recorded = 0
+      Hosting.run(host, spot, b.offset, frame, &ended)
+      ended.records = null
+      ended.steps = 0
+      counts[side] = min(ended.recorded, most_stepped)
+      is_cut = is_cut or ended.is_cut
+      if ended.way != .returned or ended.line != 0 {
+        // One that fails with the input itself only one instruction at a time says nothing of the secrets.
+        if side == 0 {
+          is_run = false
+          break
+        }
+        to.fails_other = true
+        to.pair = pair
+        to.way = ended.way
+        if ended.way != .returned {
+          let said: &[u8] = room.zeros(min(ended.count, report_bytes))
+          for n in 0..length(said) { said[n] = ended.text[n] else { break } }
+          to.text = u64(address(said))
+          to.count = wrap(u32(length(said)))
+        }
+        return
+      }
+    }
+    if not is_run { continue }
+    let one = first[0..sat(counts[0] * u64(Twinning.record_words))] else { continue }
+    let other = second[0..sat(counts[1] * u64(Twinning.record_words))] else { continue }
+    let found = Twinning.compare(text, one, other)
+    if found.what != .nothing {
+      let words = stack(Lists.List(u8))
+      let around = function_at(&all, sat(found.at - base))
+      Twinning.write(&room, &words, text, found, around.name, around.begins)
+      to.differs = true
+      to.pair = pair
+      to.text = u64(address(words.used()))
+      to.count = wrap(u32(words.count))
+      return
+    }
+    is_compared = is_compared or found.inside != 0
+  }
+  to.twice = is_compared
+  to.twice_cut = is_compared and is_cut
+}
+
+// A function of the code: its name and the byte at which it begins.
+struct Around { name: [u8] = "" begins: u32 = 0 }
+
+// The function whose code has the byte [at], or one without a name.
+positional fn function_at(all: &Runs, at: u64) -> Around {
+  let functions = view_from_pointer([Binaries.Function], all.functions, min(all.function_count, most_blocks))
+  let names = view_from_pointer([u8], all.names, min(all.name_bytes, 0xFFFFFFFF))
+  for one in functions {
+    if at < u64(one.begin) or at >= u64(one.begin) + u64(one.size) { continue }
+    let rest = names[u64(one.name)..] else { break }
+    var end: u64 = 0
+    while end < length(rest) bound greatest(u32) {
+      if rest[end] == 0 { break }
+      end += 1
+    }
+    return Around(name = rest[0..end] else "", begins = one.begin)
+  }
+  return Around()
+}
+
 // Links the program and runs as machine code the blocks that held in the interpreter, on the cores of [crew], and tells
 // of those that do not hold, in their order.
 positional fn run_coded(
@@ -1071,8 +1278,9 @@ positional fn run_coded(
       continue
     }
     let plan = views.plans[k] else { break }
-    // WebAssembly has no pages that nothing lies in.
-    if plan.points != 0 and not tries.web {
+    // WebAssembly has no pages that nothing lies in, and is not run twice.
+    let twin = views.twins[k] else Trying.TwoRuns()
+    if (plan.points != 0 or twin.pairs != 0) and not tries.web {
       let one = Making.entry_at(&h, room.joined([asking(&room, k), "'one"])) else {
         Sourcing.complain(&h.program, "puckc", "puckc bug finding native test code. Report a minimal program")
         return
@@ -1117,6 +1325,22 @@ positional fn run_coded(
   shared.frame_count = length(views.frames)
   shared.entries = address(entries)
   shared.entry_stacks = address(entry_stacks)
+  // [Twinning] reads the instructions of x86-64.
+  shared.is_recorded = image.chip == .x64 and not tries.web
+  shared.twins = address(views.twins)
+  shared.pairs = address(views.pairs)
+  shared.pair_bytes = length(views.pairs)
+  shared.code_bytes = length(image.code)
+  shared.reveal = 0
+  if let at = Making.reveal_at(&h) { shared.reveal = u64(at) + 1 }
+  // The image goes before the blocks run, so what names a function of it is kept.
+  let functions = stack(Lists.List(Binaries.Function))
+  room.push_all(&functions, image.functions)
+  let names = room.copy(image.names)
+  shared.functions = address(functions.used())
+  shared.function_count = functions.count
+  shared.names = address(names)
+  shared.name_bytes = length(names)
   shared.places = if tries.web then 0 else min(most_points, 64)
   shared.place_bytes = (u64(most_lent) / page + 1) * page
   // Each place and, in front of it and behind it, a page that is never committed.
@@ -1176,6 +1400,20 @@ positional fn run_coded(
       let got = results[k] else { break }
       let one = all[k] else { break }
       if got.is_cut { told.cut = sat(told.cut + 1) }
+      if got.twice {
+        told.twice = sat(told.twice + 1)
+        if got.twice_cut { told.twice_cut = sat(told.twice_cut + 1) }
+        if let own = &told.units[one.version.home] {
+          own.twice = sat(own.twice + 1)
+          if got.twice_cut { own.twice_cut = sat(own.twice_cut + 1) }
+        }
+      }
+      if got.differs or got.fails_other {
+        told.failed = sat(told.failed + 1)
+        let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
+        tell_twins(&h, &room, one, got, said, tries.upper)
+        continue
+      }
       if got.is_tired {
         told.failed = sat(told.failed + 1)
         tell(&h, &room, one, k, Trying.Kept(), never_ended, max(lines[k] else 1, 1), "")
@@ -1341,6 +1579,51 @@ positional fn parameter_name(h: &Making.Making, one: Trying.Block, nth: u32) -> 
   let own = m.functions.get(one.version.function) else { return "" }
   let param = m.params.get(wrap(own.params.at + nth)) else { return "" }
   return t.run(param.name)
+}
+
+const differing: [u8] = "A test ran differently with other secrets\nnote: {a}\nhelp: Report it with this program: the checks for secrets of `puckc` accepted machine code that tells of a secret."
+
+// Says of the block [one] that the two runs of one of its pairs of inputs differ, as [said] has it, or that it does not
+// hold with the other secrets. [upper] says that the code is for ISA 2.
+positional fn tell_twins(
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  one: Trying.Block,
+  got: Ran,
+  said: [u8],
+  upper: bool,
+) {
+  let first = stack(Lists.List(u8))
+  let second = stack(Lists.List(u8))
+  if not Trying.told_twins(&room, &h.program, &h.versions, one, got.pair, &first, &second) {
+    Sourcing.complain(&h.program, "puckc", lost)
+    return
+  }
+  let note = stack(Lists.List(u8))
+  if got.differs {
+    room.push_all(&note, "First input: `")
+    room.push_all(&note, first.used())
+    room.push_all(&note, "`. Second input, with other secrets: `")
+    room.push_all(&note, second.used())
+    room.push_all(&note, "`. The machine code for ")
+    room.push_all(&note, if upper then "ISA 2 (Zen 4)" else "ISA 1 (Zen 2)")
+    room.push_all(&note, " does not run the same for both: ")
+    room.push_all(&note, said)
+    room.push(&note, '.')
+    Sourcing.failed(&h.program, one.version.home, one.test.node, 1, .X004, differing, note.used())
+    return
+  }
+  room.push_all(&note, "Failing input: `")
+  room.push_all(&note, second.used())
+  room.push_all(&note, "`.")
+  if got.way == .returned {
+    room.push_all(&note, " It fails in native code.")
+  } else {
+    room.push_all(&note, " The block failed in native code: ")
+    room.push_all(&note, said)
+  }
+  let text: [u8] = if one.test.sort == .identity then failed_identity else failed_property
+  Sourcing.failed(&h.program, one.version.home, one.test.node, 1, .X004, text, note.used())
 }
 
 // Says which block did not hold, the one at [nth], and for which input. [how] says how it did not come to its end, or
