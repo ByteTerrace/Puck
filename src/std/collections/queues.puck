@@ -23,8 +23,8 @@
 /// keeps the saved one. Equal sequences can then differ in their bytes until [clear] resets every slot.
 module Queues
 
-/// The largest capacity. It bounds the elements that a single [pop] moves. Longer lines belong in a population, or in
-/// [Rings] outside saved state.
+/// The largest capacity `N` of a [Queue], in elements. It bounds the elements that a single [pop] moves. Longer lines
+/// belong in a population, or in [Rings] outside saved state.
 export const most: u32 = 256
 
 struct Order { unit: u32 = 7 weight: u32 in 3..=9 = 5 }
@@ -51,7 +51,8 @@ export struct Queue {
 /// Take a new view after the count changes. An old view keeps its length and can show shifted or spare slots.
 export fn used(of: &Queue(T, N)) -> &[T] where T in any, N in 1..=most { return of.items[0..of.count] }
 
-/// Returns the element at [index], or `none` for a negative or out-of-range index. Index zero is the oldest.
+/// Returns the element at [index], counting from zero at the oldest, or `none` if the index is negative or not below
+/// [Queue.count].
 export fn get(of: Queue(T, N), index: i64) -> T? where T in any, N in 1..=most {
   return of.items[0..of.count][index] else none
 }
@@ -66,7 +67,8 @@ workload(count: u32 in 0..=usual) {
 /// Returns the newest element, or `none` if the queue is empty.
 export fn last(of: Queue(T, N)) -> T? where T in any, N in 1..=most { return of.get(i64(of.count) - 1) }
 
-/// Replaces the element at [index], returning `false` without changes if the index is out of range.
+/// Replaces the element at [index], counting from zero at the oldest, returning `false` without changes if the index is
+/// negative or not below [Queue.count].
 export fn set(of: &Queue(T, N), index: i64, item: T) -> bool where T in any, N in 1..=most {
   let items = of.used()
   items[index] = item else { return false }
@@ -96,8 +98,8 @@ export fn push_all(to: &Queue(T, N), items: [T]) -> bool where T in any, N in 1.
   return true
 }
 
-/// Removes and returns the oldest element, or returns `none` if empty. Each remaining element moves one slot and the
-/// vacated slot reverts to [Queue.empty].
+/// Removes and returns the oldest element, or returns `none` without changes if the queue is empty. Each remaining
+/// element moves one slot toward the front and the vacated slot reverts to [Queue.empty].
 export fn pop(from: &Queue(T, N)) -> T? where T in any, N in 1..=most {
   return remove(from = &from, index = 0)
 }
@@ -109,9 +111,9 @@ workload(count: u32 in 1..=6) {
   pop(from = &q)
 }
 
-/// Removes and returns the element at [index], or returns `none` without changes for an invalid index. Use this to
-/// cancel an order. Each following element moves one slot toward the front and the vacated slot reverts to
-/// [Queue.empty].
+/// Removes and returns the element at [index], counting from zero at the oldest, or returns `none` without changes if
+/// the index is negative or not below [Queue.count]. Use this to cancel an order. Each following element moves one slot
+/// toward the front and the vacated slot reverts to [Queue.empty].
 export fn remove(from: &Queue(T, N), index: i64) -> T? where T in any, N in 1..=most {
   let count = from.count
   let items = &from.items[0..count]
@@ -123,7 +125,8 @@ export fn remove(from: &Queue(T, N), index: i64) -> T? where T in any, N in 1..=
   return gone
 }
 
-/// Discards up to [count] oldest elements. Moves each survivor once and restores each vacated slot to [Queue.empty].
+/// Discards the oldest [count] elements, or all of them if fewer are queued, and does nothing for a [count] of zero or
+/// an empty queue. Each element that stays moves once, to the front, and each vacated slot reverts to [Queue.empty].
 export fn drop_first(from: &Queue(T, N), count: u64) where T in any, N in 1..=most {
   let held: u64 = from.count
   let gone = min(count, held)
