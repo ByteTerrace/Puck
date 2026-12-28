@@ -275,7 +275,14 @@ positional fn together(l: &Lowered.Lowered, all: [u32]) -> u32 {
 positional fn times_long(l: &Lowered.Lowered, x: [u32], by: Edges.End) -> [u32] {
   if by == Edges.of(1) { return x }
   if let shift = power_of(by) { return LongNumbers.shifted(&l, x, shift, true, false) }
-  return LongNumbers.product(&l, x, l.number_words(by, u32(min(length(x), LongNumbers.most))))
+  let words = u32(min(length(x), LongNumbers.most))
+  // Whole words of twos are shifted in behind the product, so that the words which they leave at 0 are known to be.
+  let twos = u32(min(tzcnt(by.bits()), 255))
+  if twos >= 64 {
+    let odd = LongNumbers.product(&l, x, l.number_words(by.quotient(Edges.power(twos)), words))
+    return LongNumbers.shifted(&l, odd, twos, true, false)
+  }
+  return LongNumbers.product(&l, x, l.number_words(by, words))
 }
 
 // Has code for the step [own], which works in so many [words], or returns `false` for one that is none of these. The lanes
