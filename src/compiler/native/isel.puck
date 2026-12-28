@@ -422,6 +422,69 @@ positional fn operator_of_one(w: &Work, step: Pir.Step) {
   s.set(value, made.used())
 }
 
+// The step that makes [value], if one read is all that [value] has.
+positional fn sole_maker(s: &Leaves.Work, value: u32) -> Pir.Step? {
+  if (s.uses[value] else 0) != 1 or s.type_of(value).lanes != 1 { return none }
+  let own = s.body.values[value] else { return none }
+  let maker = s.body.steps[own.step] else { return none }
+  return if maker.results.at == value then maker else none
+}
+
+// A rounded root of a number of two words against a radius, without the root: for a positive r the rounded root of n is
+// less than r exactly if n is less than (r - 1/2)^2, which is n <= r(r - 1). Holding the root to the most that its type
+// has keeps that true. A game asks `length < r` of distances all the time. It pays where the comparison alone reads the
+// root, which [Lir.drop_unread] then takes away, and takes one multiplication for it. Returns whether it did.
+positional fn root_comparison(w: &Work, step: Pir.Step) -> bool {
+  let s = &w.s
+  let value = step.results.at
+  if s.type_of(value).lanes != 1 { return false }
+  let reads = s.body.reads(step)
+  for slot in 0..2u32 {
+    var root = reads[slot] else { return false }
+    let radius = reads[1 - slot] else { return false }
+    let op = if slot == 0 then step.op else step.op.mirrored()
+    if op != .less and op != .at_least { continue }
+    if not Leaves.has_sign(s.type_of(radius).kind) { continue }
+    var maker = sole_maker(&s, root) else { continue }
+    // A fixed-point length is the root of the sum of the squares read as it lies.
+    if maker.op == .raw {
+      root = s.body.reads(maker)[0] else { continue }
+      maker = sole_maker(&s, root) else { continue }
+    }
+    if maker.op != .root { continue }
+    let of = s.body.reads(maker)[0] else { continue }
+    if s.type_of(of).kind != .u128 { continue }
+    let below = op == .less
+    let r = s.whole(s.leaf(radius, 0), s.type_of(radius).kind)
+    let given: i64 = wrap(r.number)
+    if r.what == .number and given <= 0 {
+      s.set(value, [Lir.number(if below then 0 else 1)])
+      return true
+    }
+    var edge = IselWide.Pair(low = Lir.number(0), high = Lir.number(0))
+    if r.what == .number {
+      let product = u128(r.number) * u128(wrap(r.number - 1))
+      edge = IselWide.Pair(low = Lir.number(wrap(u64(product))), high = Lir.number(wrap(u64(product >> 64))))
+    } else {
+      let low = s.code.word(&s.room)
+      let high = s.code.word(&s.room)
+      s.put(Lir.Ins(op = .wide), [low, high], [r, s.alu(5, 8, r, Lir.number(1))])
+      edge = IselWide.Pair(low = low, high = high)
+    }
+    let test = IselWide.compare(&s, if below then .at_most else .greater, false, w.pair(of, 0), edge)
+    if r.what == .number {
+      s.set(value, [test])
+      return true
+    }
+    // No root is below a radius of 0 or less.
+    let ins = Lir.Ins(op = .set, cond = if below then .greater else .less_or_equal)
+    let sign = s.make(ins, [r, Lir.number(0)])
+    s.set(value, [s.alu(if below then 4 else 1, 4, test, sign)])
+    return true
+  }
+  return false
+}
+
 positional fn comparison(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
@@ -1351,6 +1414,7 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     nothing, keep_stores { }
     constant { w.constant(step) }
     equal, unequal, less, at_most, greater, at_least {
+      if w.root_comparison(step) { return }
       if w.can_wait(value, step) {
         w.by[value] = wrap(place + 1) else { return }
       } else {
@@ -1568,6 +1632,7 @@ export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
   IselRanges.work_out(&w.s)
   s.never = []
   s.asked = []
+  s.code.hides = s.hides
   w.plan_conditions()
   w.buffers(&m, kept)
   IselCalls.parameters(&s)

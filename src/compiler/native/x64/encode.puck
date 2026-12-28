@@ -324,7 +324,7 @@ positional fn leave_flags(w: &Seats.Work, from: u32) -> bool {
 positional fn asks_again(c: &Lir.Code, last: Lir.Ins, i: Lir.Ins) -> bool {
   if last.op != .select and last.op != .set { return false }
   if i.op != .select and i.op != .set { return false }
-  if last.size != i.size or last.cold != i.cold { return false }
+  if last.size != i.size or last.cold != i.cold or last.tests != i.tests { return false }
   let before = c.used(last)
   let now = c.used(i)
   for k in 0..2 {

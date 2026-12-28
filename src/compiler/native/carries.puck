@@ -218,7 +218,8 @@ positional fn hands_on(w: &Work, c: &Lir.Code, n: u32) {
       last = k
       break
     }
-    if next.op == .select and (next.cond == .equal or next.cond == .unequal) {
+    let is_choice = next.op == .select and next.tests == 0 and next.takes == 0
+    if is_choice and (next.cond == .equal or next.cond == .unequal) {
       let b = use(&c, next, 1)
       if not is_value(use(&c, next, 0), over.value) or b.what != .number or b.number != 0 { return }
       if is_value(use(&c, next, 2), over.value) or is_value(use(&c, next, 3), over.value) { return }
@@ -408,7 +409,8 @@ positional fn back_cond(c: &Lir.Code, t: Turns) -> Notes.Condition { return at(&
 
 // Whether behind a jump that goes elsewhere where [compared] is [cond] the counter begins below the number of turns.
 positional fn says_below(w: &Work, c: &Lir.Code, t: &Turns, cond: Notes.Condition, compared: Lir.Ins) -> bool {
-  if compared.op != .compare or compared.takes != 0 or compared.size != at(&c, t.asked).size { return false }
+  if compared.op != .compare or compared.takes != 0 or compared.tests != 0 { return false }
+  if compared.size != at(&c, t.asked).size { return false }
   // One that is made once is the same at both places.
   for a in stack([t.from, t.many]) { if a.what == .value and (w.writes[a.value] else 0) != 1 { return false } }
   let a = use(&c, compared, 0)
