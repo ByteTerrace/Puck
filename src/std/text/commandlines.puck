@@ -1034,7 +1034,7 @@ example {
 // What the help of an option of each kind shows parses back: its heading names it and what to put behind it, and a
 // number in the range that it says is taken, and one outside is not.
 property(which: u32 in 0..7, low: u32 in 0..1000, width: u32 in 0..1000, drawn: u32, multiple: bool) {
-  let kinds: [Kind; 7] = [.toggle, .text, .number, .choice, .hex, .pair, .assignment]
+  let kinds = stack([Kind.toggle, .text, .number, .choice, .hex, .pair, .assignment])
   let kind = kinds[which]
   let shown: [u8] = match kind {
     toggle { "" }
