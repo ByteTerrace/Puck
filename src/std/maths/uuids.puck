@@ -375,8 +375,8 @@ positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
 }
 
 /// Parses a 36-byte UUID of any version, accepting upper- or lowercase hexadecimal digits in groups of 8-4-4-4-12
-/// separated by hyphens. Returns `none` for the wrong length or any other format error. Use [is_version_4] to check
-/// the version and variant.
+/// separated by hyphens. Returns `none` for the wrong length or any other format error. Use [is_version_4] to check the
+/// version and variant.
 export positional fn read(text: [u8]) -> Uuid? {
   let own = text[0..size_of_text] else { return none }
   if length(text) != size_of_text { return none }
