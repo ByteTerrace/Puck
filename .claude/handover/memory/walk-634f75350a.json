@@ -1,0 +1,158 @@
+{
+ "44d59a6994": [
+  {
+   "instructions:u": 1052495822145.0,
+   "cycles:u": 328094231331.0,
+   "branch-misses:u": 1339104208.0,
+   "cache-misses:u": 383131292.0,
+   "task-clock:u": 71600.48
+  },
+  {
+   "instructions:u": 1052495859238.0,
+   "cycles:u": 327721170697.0,
+   "branch-misses:u": 1338514932.0,
+   "cache-misses:u": 380430530.0,
+   "task-clock:u": 71598.25
+  },
+  {
+   "instructions:u": 1052495807753.0,
+   "cycles:u": 327676915805.0,
+   "branch-misses:u": 1338439980.0,
+   "cache-misses:u": 378053737.0,
+   "task-clock:u": 71494.38
+  }
+ ],
+ "634f75350a": [
+  {
+   "instructions:u": 1052515557222.0,
+   "cycles:u": 329487436451.0,
+   "branch-misses:u": 1350314365.0,
+   "cache-misses:u": 384258503.0,
+   "task-clock:u": 71947.13
+  },
+  {
+   "instructions:u": 1052515510445.0,
+   "cycles:u": 328358280131.0,
+   "branch-misses:u": 1336929490.0,
+   "cache-misses:u": 385189130.0,
+   "task-clock:u": 71622.91
+  }
+ ],
+ "6cc95488ea": [
+  {
+   "instructions:u": 1052501909613.0,
+   "cycles:u": 328346277633.0,
+   "branch-misses:u": 1337570196.0,
+   "cache-misses:u": 379404950.0,
+   "task-clock:u": 71668.88
+  }
+ ],
+ "76bc7e3db2": [
+  {
+   "instructions:u": 1052501953980.0,
+   "cycles:u": 328737310212.0,
+   "branch-misses:u": 1342197625.0,
+   "cache-misses:u": 387512902.0,
+   "task-clock:u": 71750.46
+  }
+ ],
+ "8d0385c1bb": [
+  {
+   "instructions:u": 1052502063110.0,
+   "cycles:u": 329131343623.0,
+   "branch-misses:u": 1343615848.0,
+   "cache-misses:u": 389922103.0,
+   "task-clock:u": 71856.83
+  }
+ ],
+ "1bdd27b3e2": [
+  {
+   "instructions:u": 1052502056747.0,
+   "cycles:u": 328727218320.0,
+   "branch-misses:u": 1341109851.0,
+   "cache-misses:u": 396602059.0,
+   "task-clock:u": 71774.31
+  }
+ ],
+ "02871ca479": [
+  {
+   "instructions:u": 1052502034426.0,
+   "cycles:u": 328443353070.0,
+   "branch-misses:u": 1336516175.0,
+   "cache-misses:u": 398099070.0,
+   "task-clock:u": 71663.13
+  }
+ ],
+ "66901728e0": [
+  {
+   "instructions:u": 1052502841165.0,
+   "cycles:u": 329085803457.0,
+   "branch-misses:u": 1342537787.0,
+   "cache-misses:u": 390060685.0,
+   "task-clock:u": 71818.83
+  }
+ ],
+ "2446109300": [
+  {
+   "instructions:u": 1052526180367.0,
+   "cycles:u": 328446075999.0,
+   "branch-misses:u": 1342390650.0,
+   "cache-misses:u": 380942713.0,
+   "task-clock:u": 71680.93
+  }
+ ],
+ "866638fb43": [
+  {
+   "instructions:u": 1052549556516.0,
+   "cycles:u": 328724958983.0,
+   "branch-misses:u": 1342557466.0,
+   "cache-misses:u": 393638714.0,
+   "task-clock:u": 71776.6
+  }
+ ],
+ "9edcd0ff1e": [
+  {
+   "instructions:u": 1052548981675.0,
+   "cycles:u": 328579827498.0,
+   "branch-misses:u": 1340077665.0,
+   "cache-misses:u": 393598968.0,
+   "task-clock:u": 71763.85
+  }
+ ],
+ "d913c99695": [
+  {
+   "instructions:u": 1052548941075.0,
+   "cycles:u": 328710471410.0,
+   "branch-misses:u": 1340856461.0,
+   "cache-misses:u": 409647102.0,
+   "task-clock:u": 71749.54
+  }
+ ],
+ "c84b1312a8": [
+  {
+   "instructions:u": 1052516376088.0,
+   "cycles:u": 328803395396.0,
+   "branch-misses:u": 1347754459.0,
+   "cache-misses:u": 401649762.0,
+   "task-clock:u": 71711.92
+  }
+ ],
+ "f3891679da": [
+  {
+   "instructions:u": 1053015740414.0,
+   "cycles:u": 328859490593.0,
+   "branch-misses:u": 1336510054.0,
+   "cache-misses:u": 384264750.0,
+   "task-clock:u": 71802.36
+  }
+ ],
+ "60f4fe2727": [
+  {
+   "instructions:u": 1053014709600.0,
+   "cycles:u": 328510583247.0,
+   "branch-misses:u": 1333907726.0,
+   "cache-misses:u": 390019246.0,
+   "task-clock:u": 71617.81
+  }
+ ]
+}

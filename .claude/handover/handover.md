@@ -38,6 +38,9 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
   and on all cores. B takes 1.004 and 1.007 of the processor time and 0.64 and 0.68 of the memory. 116 prints no table for `PUCK_MEMORY=1`.
 - `worlds/append-4bd230e867.json`: `stops` (ff6c971787), P24 (8270da6812) and both (4bd230e867) against landing 118: the suite, eleven worlds, and `run_append` at sixteen places of a line
   by `worlds/appendplaces.py`. list_append of 16KiB takes 0.90 to 0.94, 0.93 to 0.95 and 0.84 to 0.86 of the time. The loop without P24 is 21 % slower at two places, that of P24 at none.
+- `memory/times-634f75350a.json`: 116, f3891679da, 60f4fe2727 and 634f75350a, six runs each in turn by `memrun2.py`: on one core 1.003 of the processor time for all three, on all cores
+  1.004 to 1.006 within the spread. `memory/walk-634f75350a.json`: fourteen commits on the way by the counters, by `memhalf.py`: the same number of instructions within 0.05 % at each,
+  and no commit with a step beyond what one program differs from itself (0.3 % of the cycles).
 - `worlds/loopheads.py`: the heads of short loops, told from other labels that a jump goes back to by following the jumps. A return or a `ud1` between
   a head and its jump back does not say that there is no loop: a stop in a loop is jumped over.
 - `worlds/place.py`: which functions of two linked programs differ in their code, their pads and their place in a line, and which short loops cross
