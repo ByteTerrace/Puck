@@ -2,6 +2,6 @@
 module Gems
 state { owner: [u32; 2] }
 tick {
-  // says S001 placeholder
+  // says S001 fix
   for i in 0..2 at once { owner[i] = i }
 }

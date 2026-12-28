@@ -1,5 +1,5 @@
 // Missing: starting the state over cannot give an array its elements from a list.
 module Rows
 state { row: [u32; 2] }
-// says T011 placeholder
+// says T001 placeholder
 tick { state = State(row = [1, 2]) }

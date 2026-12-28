@@ -2,5 +2,5 @@
 module Flock
 struct Sheep { at: i32 = 0 }
 state { flock: [Sheep; ..=8] }
-// says E007 placeholder
+// says E003 placeholder
 pass seen: compute(1) { kernel(i: element_index) -> u32 { u32(shown(flock.count)) } }
