@@ -709,6 +709,11 @@ workload(whole: bool) {
   desk.hex(stack([u8; 32])[0..if whole then 32 else 8])
 }
 
+// A generated job has at most 40 steps. Its lists take under 1,024 bytes even where each growth moves them and leaves
+// the old block behind, and a property requires every job to fit in so many. More would leave fewer of the drawn sizes
+// short.
+const plenty: u32 = 1 << 10
+
 /// Returns zero-based byte offsets of line starts in [text], or an empty view on allocation failure. The first offset
 /// is zero and each newline adds another, even at the end. To get the one-based line number as in [Texts.line_of], use
 /// `Views.partition_point(items = starts, before = (it) { it <= at })`.
@@ -719,11 +724,6 @@ export positional fn line_starts(of: &Supply, text: [u8]) -> [u32] {
   Texts.line_starts(text, &starts)
   return starts
 }
-
-// A generated job has at most 40 steps. Its lists take under 1,024 bytes even where each growth moves them and leaves
-// the old block behind, and a property requires every job to fit in so many. More would leave fewer of the drawn sizes
-// short.
-const plenty: u32 = 1 << 10
 
 // In a [bytes]-byte arena, require either complete output or a recorded shortage. Reject spurious shortages with
 // ample space and check that a failed nested run restores its caller.
@@ -816,7 +816,7 @@ positional fn plain_signed_leb(number: i64, to: &Lists.List(u8)) {
   }
 }
 
-fn leb_is_plain(number: u64) -> bool {
+positional fn leb_is_plain(number: u64) -> bool {
   let desk = stack(Supply)
   let made = stack(Lists.List(memory = stack([u8; 16])))
   let want = stack(Lists.List(memory = stack([u8; 16])))
@@ -825,7 +825,7 @@ fn leb_is_plain(number: u64) -> bool {
   return made.used() == want.used() and not desk.short
 }
 
-fn signed_leb_is_plain(number: i64) -> bool {
+positional fn signed_leb_is_plain(number: i64) -> bool {
   let desk = stack(Supply)
   let made = stack(Lists.List(memory = stack([u8; 16])))
   let want = stack(Lists.List(memory = stack([u8; 16])))
