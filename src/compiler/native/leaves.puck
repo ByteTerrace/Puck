@@ -268,6 +268,8 @@ export positional fn alu(s: &Work, member: u8, size: u8, a: Lir.Arg, b: Lir.Arg)
   // Adding, taking away and the bits of `or` and `xor` with 0 give the word itself. In 4 bytes they also clear what
   // stands above, so there they are written.
   if size == 8 and b.what == .number and b.number == 0 and member != 4 { return a }
+  // So does a sum, an `or` and an `xor` with the 0 in front, as the lower half of `(wide << 64) | word` has it.
+  if size == 8 and a.what == .number and a.number == 0 and (member == 0 or member == 1 or member == 6) { return b }
   return s.make(Lir.Ins(op = .alu, size = size, member = member), [a, b])
 }
 
