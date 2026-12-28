@@ -52,7 +52,8 @@ Which of two neighbours to take:
   with `&` for what two patterns both match, `~(...)` for what one does not, `_` for any letter and lookarounds. A match
   is the leftmost and longest one, and no pattern takes more than time in step with the text. `read` takes all memory
   from the source of the caller, matching takes none, and `make_whole` makes all states ahead, for where each machine has
-  to give the same answer. The terms and the machine under it read letters that are small numbers, apart from text.
+  to give the same answer. The classes such as `\w` and `\p{Greek}` and the folding of case are those of Unicode. The
+  terms and the machine under it read letters that are small numbers, apart from text.
   [PatternTables](text/patterntables.puck) reads a written table in a world's tick, with nothing raw.
 - [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, one
   part by its number, the line and the column of a byte, a search for a text or a whole word, and numbers from digits and
