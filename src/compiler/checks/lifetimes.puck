@@ -612,7 +612,69 @@ positional fn put_at(l: &Lifetimes, types: &Types.Table, k: u32, what: u32, is_s
     l.now.over_put = SetPools.without(&l.sets, l.now.over_put, SetPools.one(k))
   }
   hold(&l, &l.now, k, if is_sure then what else both(&l, had >> 1, what), is_sure or had & 1 != 0)
+  if what != empty { put_by_number(&l, &l.now, k, what) }
   if is_sure { row_done(&l, &types, k, one) }
+}
+
+// Whether [step] is to an element that is not named by its number, so that it may be each one that is.
+positional fn is_unnumbered(step: u32) -> bool { return Abodes.is_element(step) and step >= Abodes.any_element }
+
+positional fn is_numbered(step: u32) -> bool { return step >= Abodes.numbered and step < Abodes.any_element }
+
+// Has [what], which lies in [s] at the place [k] in an element that may be any of its row, lie in each element too that was
+// written by its number. So [row_done] knows that it came there since, and what is written there next takes it away.
+positional fn put_by_number(l: &Lifetimes, s: &State, k: u32, what: u32) depth Abodes.path_steps bound greatest(u32) {
+  let one = abode(&l, k)
+  let own = Abodes.steps(one.path)
+  for nth in 0..max(own, 1) - 1 {
+    if not is_unnumbered(Abodes.step(one.path, nth)) { continue }
+    let row = Abodes.begun(one.path, nth)
+    var at = Grounds.met_above(&l.g, k, own - nth - 1)
+    while at != 0 bound greatest(u32) {
+      let n = sat(at - 1)
+      let other = abode(&l, n)
+      at = other.next
+      if other.base != one.base or not is_written(&l, &s, n) { continue }
+      if Abodes.popped(other.path) != row or not is_numbered(Abodes.last(other.path)) { continue }
+      let to = within(&l, one.base, Abodes.joined(other.path, Abodes.rest(one.path, nth + 1)))
+      add_to(&l, &s, to, what)
+      put_by_number(&l, &s, to, what)
+    }
+  }
+}
+
+// Has the place [k] hold [what] in [s] beside what it holds.
+positional fn add_to(l: &Lifetimes, s: &State, k: u32, what: u32) {
+  let had = entry(&l, &s, k)
+  let is_all = had & 1 != 0
+  if not is_all and s.over_put != empty { s.over_put = SetPools.without(&l.sets, s.over_put, SetPools.one(k)) }
+  hold(&l, &s, k, both(&l, had >> 1, what), is_all)
+}
+
+// Puts onto the desk what [put_by_number] did not put into the element [k] in [s], where that was not written: each place
+// in it and what lies there. The way that meets this one wrote it.
+positional fn left_by_number(l: &Lifetimes, s: &State, k: u32) {
+  let one = abode(&l, k)
+  let own = Abodes.steps(one.path)
+  if not is_numbered(Abodes.last(one.path)) { return }
+  let near = stack(Lists.List(u32))
+  Grounds.below(&l.g, k, &near, &l.room)
+  for n in near.used() {
+    let other = abode(&l, n)
+    let what = holds_at(&l, &s, n)
+    if what == empty or other.base != one.base or Abodes.steps(other.path) <= own { continue }
+    if not is_unnumbered(Abodes.step(other.path, own - 1 else 0)) { continue }
+    if Abodes.begun(other.path, own - 1 else 0) != Abodes.popped(one.path) { continue }
+    let path = Abodes.joined(one.path, Abodes.rest(other.path, own))
+    // What was written in the element since has it, if it is there still.
+    if any(for depth in own + 1..Abodes.steps(path) + 1 {
+      is_written(&l, &s, within(&l, one.base, Abodes.begun(path, depth)))
+    }) {
+      continue
+    }
+    l.room.push(&l.desk, within(&l, one.base, path))
+    l.room.push(&l.desk, what)
+  }
 }
 
 // With the last element of a row that was written by its number the whole row was: [k] is one.
@@ -636,16 +698,34 @@ positional fn row_done(l: &Lifetimes, types: &Types.Table, k: u32, one: Abodes.A
   }
   if popcount(is_all) < count { return }
   let from = l.desk.count
-  Grounds.below(&l.g, within(&l, one.base, Abodes.pushed(row, Abodes.any_element)), &l.desk, &l.room)
-  for nth in from..l.desk.count {
-    let n = noted(&l, nth)
+  let own = Abodes.steps(row)
+  let near = stack(Lists.List(u32))
+  Grounds.below(&l.g, within(&l, one.base, Abodes.pushed(row, Abodes.any_element)), &near, &l.room)
+  for n in near.used() {
     let other = abode(&l, n)
-    if other.base == one.base and Abodes.step(other.path, Abodes.steps(row)) >= Abodes.any_element {
-      hold(&l, &l.now, n, empty, is_written(&l, &l.now, n))
+    if other.base != one.base or not is_unnumbered(Abodes.step(other.path, own)) { continue }
+    // An element of another row that may be this one was not written.
+    if Abodes.begun(other.path, own) != row { continue }
+    if is_written(&l, &l.now, n) {
+      l.room.push(&l.desk, n)
+      l.room.push(&l.desk, holds_at(&l, &l.now, n))
     }
+    hold(&l, &l.now, n, empty, false)
+  }
+  hold(&l, &l.now, within(&l, one.base, row), empty, true)
+  // What an element by a value has is what those by their numbers have, one of which it is. Where they have nothing of
+  // what lay there it was written since.
+  for nth in 0..sat(l.desk.count - from) / 2 {
+    let n = noted(&l, from + nth * 2)
+    let path = Abodes.rest(abode(&l, n).path, own + 1)
+    var there = empty
+    for by in 0..count {
+      let its = within(&l, one.base, Abodes.joined(Abodes.pushed(row, Abodes.numbered + by), path))
+      there = both(&l, there, lies_in(&l, &types, &l.now, its, false))
+    }
+    if SetPools.common(&l.sets, noted(&l, from + nth * 2 + 1), there) == empty { hold(&l, &l.now, n, empty, true) }
   }
   l.desk.truncate(from)
-  hold(&l, &l.now, within(&l, one.base, row), empty, true)
 }
 
 // How long a row can be of which [row_done] sees that all of it was written.
@@ -930,6 +1010,8 @@ positional fn join(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes,
   // Where one way ended something that the other one did not, all that is held is looked at, and else what differs.
   let is_wide = ends_more(&l, &a, &b) or ends_more(&l, &b, &a)
   let from = l.desk.count
+  // What lies in an element that only one way wrote by its number, from the other one.
+  let more = stack(Lists.List(u32))
   if is_wide or a.holds != b.holds {
     var key: u32 = 0
     while key < SharedMaps.most bound greatest(u32) {
@@ -944,6 +1026,19 @@ positional fn join(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes,
       let second = if had & 1 != 0 and its & 1 == 0 then lies_in(&l, &types, &b, k, false) else its >> 1
       let made = both(&l, met(&l, &types, &facts, first, &a, &b), met(&l, &types, &facts, second, &b, &a))
       let value = wrap(made << 1) | ((had | its) & 1)
+      if (had ^ its) & 1 != 0 {
+        let is_first = had & 1 == 0
+        let found = l.desk.count
+        if is_first { left_by_number(&l, &a, k) } else { left_by_number(&l, &b, k) }
+        for nth in 0..sat(l.desk.count - found) / 2 {
+          let what = noted(&l, found + nth * 2 + 1)
+          let its_own = if is_first then met(&l, &types, &facts, what, &a, &b)
+              else met(&l, &types, &facts, what, &b, &a)
+          l.room.push(&more, noted(&l, found + nth * 2))
+          l.room.push(&more, its_own)
+        }
+        l.desk.truncate(found)
+      }
       if value == had { continue }
       l.room.push(&l.desk, k)
       l.room.push(&l.desk, value)
@@ -957,6 +1052,14 @@ positional fn join(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes,
     hold(&l, &a, noted(&l, at), value >> 1, value & 1 != 0)
     is_new = true
     at = sat(at + 2)
+  }
+  for nth in 0..more.count / 2 {
+    let k = more.get(nth * 2) else 0
+    let what = more.get(nth * 2 + 1) else 0
+    if SetPools.without(&l.sets, what, holds_at(&l, &a, k)) == empty { continue }
+    add_to(&l, &a, k, what)
+    put_by_number(&l, &a, k, what)
+    is_new = true
   }
   share_all(&l)
   l.desk.truncate(from)
