@@ -213,7 +213,8 @@ export struct Lifetimes {
   pieces: Lists.List(u32)
   slots: &[State] = []    /// Three for each construct that is open: behind it, at its next turn, and where it failed.
   slot_of: &[u32] = []
-  /// Of each loop that is in its first turn one more than where [desk] has what the next one begins with ([Carried]).
+  /// Of each loop that is in its first turn one more than where [desk] has what the next one begins with
+  /// ([lead_words]).
   next_of: &[u32] = []
   open: u32 = 0
   made_at: &[u32] = []    /// Of each step one more than the reference that it makes, or 0.
@@ -4873,7 +4874,8 @@ positional fn aged(l: &Lifetimes, k: u32, loop: u32) -> u32 {
   return within(&l, aged_one, one.path)
 }
 
-// How many numbers say where a value or an atom of it leads: [Lifetimes.reach], [through] and [times].
+// How many numbers say where a value or an atom of it leads: [Lifetimes.reach], [Lifetimes.through] and
+// [Lifetimes.times].
 const lead_words: u32 = 3
 
 // How many numbers say that of the [count] values from [first] on with their atoms.
@@ -6460,13 +6462,6 @@ positional fn lend(
   flow(&l, param, SetPools.one(lent), empty)
 }
 
-// Whether a variable of the loop with the region [head] can lead to memory.
-positional fn carries(l: &Lifetimes, types: &Types.Table, head: Core.Region) -> bool {
-  return any(for k in 0..head.params.count {
-    Summaries.leads(&types, value_of(&l, wrap(head.params.at + k)).type)
-  })
-}
-
 // The step [at] with its regions.
 positional fn construct(
   l: &Lifetimes,
@@ -6508,10 +6503,10 @@ positional fn construct(
     let last_one = l.parts.once[at] else 0
     let asks_more = l.parts.asks[last_one] else 0
     let is_once = last_one != 0 and asks_more != 0
-    // What a variable had in front of the loop only the first turn finds in it, so that is walked apart.
+    // What a variable or a member had in front of the loop only the first turn finds in it, so that is walked apart.
     let first_times = frame(&l, step.count)
     for k in 0..step.count { note(&l, first_times + k, any_time) }
-    if not is_once and carries(&l, &types, first) {
+    if not is_once {
       let next = frame(&l, lead_size(&l, first.params.at, first.params.count))
       // Of nothing any time is known.
       var word = next
