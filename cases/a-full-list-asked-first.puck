@@ -1,0 +1,149 @@
+/// Loops that ask first whether there is no room, so the way that calls is the first one of its branch. The compiler
+/// takes it for the rare one and puts it behind the function, and has to turn the question round. In the last loop but
+/// one the branch tells whether it went well, which the loop asks at once, and in the last one the flags say how often
+/// the calling way is walked, which can be in every turn.
+module AFullListAskedFirst
+
+import Arenas
+import Memory
+
+const most: u32 = 40
+
+struct Held { all: &[u64] = [] count: u64 = 0 }
+
+fn grown(of: &Held, from: &Memory.Source) -> bool {
+  let more = room([u64; max(length(of.all) * 2, 2)], &from, of.all) else { return false }
+  of.all = more
+  return true
+}
+
+// The full way is asked first, and each way writes on its own.
+fn each_writes(to: &Held, from: &Memory.Source, seed: u64, n: u32) -> u64 {
+  var sum: u64 = 0
+  for i in 0..n {
+    let x = wrap(seed * (2 * u64(i) + 1))
+    if to.count >= length(to.all) {
+      if not grown(of = &to, from = &from) { return sum }
+      to.all[to.count] = x else { return sum }
+      to.count = wrap(to.count + 1)
+    } else {
+      to.all[to.count] = x
+      to.count = wrap(to.count + 1)
+    }
+    sum = wrap(sum * 31 + x)
+  }
+  return sum
+}
+
+// The same, where the question stands in a name and the usual way follows `not`.
+fn by_name(to: &Held, from: &Memory.Source, seed: u64, n: u32) -> u64 {
+  var sum: u64 = 0
+  for i in 0..n {
+    let x = wrap(seed ^ i)
+    let is_full = to.count == length(to.all)
+    if is_full or x == 77 {
+      if not grown(of = &to, from = &from) { return sum }
+      to.all[to.count] = x else { return sum }
+      to.count = wrap(to.count + 1)
+    } else {
+      to.all[to.count] = x else { return sum }
+      to.count = wrap(to.count + 1)
+    }
+    sum = wrap(sum * 31 + x)
+  }
+  return sum
+}
+
+// Tells whether it went, which the loop below asks at once.
+fn put(to: &Held, x: u64, from: &Memory.Source) -> bool {
+  if to.count == length(to.all) {
+    if not grown(of = &to, from = &from) { return false }
+    to.all[to.count] = x else { return false }
+    to.count = wrap(to.count + 1)
+    return x != 5
+  }
+  to.all[to.count] = x else { return false }
+  to.count = wrap(to.count + 1)
+  return x != 6
+}
+
+fn asked_at_once(to: &Held, from: &Memory.Source, seed: u64, n: u32) -> u64 {
+  var sum: u64 = 0
+  for i in 0..n {
+    let x = wrap(seed + i)
+    if not put(to = &to, x = x, from = &from) { return sum }
+    sum = wrap(sum * 31 + x)
+  }
+  return sum
+}
+
+// The question decides nothing that a bound could say.
+fn by_flag(to: &[u64; 8], source: &Memory.Source, flags: u64, n: u32) -> u64 {
+  var sum: u64 = 0
+  for i in 0..n {
+    if (flags >> (i % 64)) % 2 == 1 {
+      let one = room([u64; 1], &source) else { return sum }
+      to[i % 8] = wrap(sum + length(one))
+    } else {
+      to[i % 8] = sum
+    }
+    sum = wrap(sum * 31 + to[(i + 3) % 8])
+  }
+  return sum
+}
+
+property(seed: u64, n: u32 in 0..=most) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let a = stack(Held)
+  let b = stack(Held)
+  let told = each_writes(to = &a, from = &arena.source, seed = seed, n = n)
+  a.count == n
+  var sum: u64 = 0
+  for i in 0..n {
+    let x = wrap(seed * (2 * u64(i) + 1))
+    (a.all[i] else 0) == x
+    sum = wrap(sum * 31 + x)
+  }
+  told == sum
+  let named = by_name(to = &b, from = &arena.source, seed = seed, n = n)
+  b.count == n
+  var other: u64 = 0
+  for i in 0..n { other = wrap(other * 31 + (seed ^ i)) }
+  named == other
+}
+
+property(seed: u64 in 0..=8, n: u32 in 0..=most, bytes: u64 in 0..=1024) {
+  let buffer = stack([u8; 1024])
+  let arena = stack(Arenas.Arena)
+  arena.over(&buffer[0..bytes])
+  let a = stack(Held)
+  let told = asked_at_once(to = &a, from = &arena.source, seed = seed, n = n)
+  // What was put in and refused behind that is in the list, but not in the sum.
+  var sum: u64 = 0
+  var good: u64 = 0
+  for i in 0..n {
+    let x = seed + i
+    let was_full = i == 0 or i == 2 or i == 4 or i == 8 or i == 16 or i == 32
+    if i >= a.count or x == (if was_full then 5u64 else 6) { break }
+    (a.all[i] else 0) == x
+    sum = wrap(sum * 31 + x)
+    good += 1
+  }
+  told == sum and a.count - good <= 1
+  good == n or bytes < 1024 or seed <= 6
+}
+
+property(flags: u64, n: u32 in 0..=most) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let to = stack([u64; 8])
+  let told = by_flag(to = &to, source = &arena.source, flags = flags, n = n)
+  let plain = stack([u64; 8])
+  var sum: u64 = 0
+  for i in 0..n {
+    plain[i % 8] = wrap(sum + (flags >> (i % 64)) % 2)
+    sum = wrap(sum * 31 + plain[(i + 3) % 8])
+  }
+  told == sum and to == plain
+}
