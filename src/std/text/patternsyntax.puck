@@ -124,7 +124,7 @@ export enum Kind: u8 {
   seq = 2            /// Its children one behind the other: [Node.b] of them from [Node.a] on in [Tree.kids].
   alt = 3            /// One of its children.
   both = 4           /// What all of its children match.
-  not = 5            /// What the child [Node.a] does not match.
+  negated = 5        /// What the child [Node.a] does not match.
   loop = 6           /// The child, [Node.b] to [Node.c] times.
   more = 7           /// The child, [Node.b] times or more.
   ahead = 8          /// `(?=a)`
@@ -155,7 +155,7 @@ export struct Tree {
 // ---- Reading
 
 // What a `(` opened.
-enum Group: u8 { whole = 0 plain = 1 not = 2 ahead = 3 not_ahead = 4 behind = 5 not_behind = 6 }
+enum Group: u8 { whole = 0 plain = 1 negated = 2 ahead = 3 not_ahead = 4 behind = 5 not_behind = 6 }
 
 // A group that is open. Of the items that the reader holds, those from [alts] on are what stands between its `|`, from
 // [boths] on what stands between the `&` of the one that is read, and from [seq] on the parts of that one.
@@ -345,7 +345,7 @@ positional fn close(r: &Reader) -> u32 {
   r.dot_all = frame.dot_all
   return match frame.group {
     whole, plain { made }
-    not { node(&r, .not, made, 0, 0, frame.at) }
+    negated { node(&r, .negated, made, 0, 0, frame.at) }
     ahead { node(&r, .ahead, made, 0, 0, frame.at) }
     not_ahead { node(&r, .not_ahead, made, 0, 0, frame.at) }
     behind { node(&r, .behind, made, 0, 0, frame.at) }
@@ -413,7 +413,7 @@ positional fn step(r: &Reader) {
       return
     }
     r.at = sat(r.at + 1)
-    push_frame(&r, .not, at)
+    push_frame(&r, .negated, at)
   } else if c == '\\' {
     escape(&r, at)
   } else {
