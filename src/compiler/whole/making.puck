@@ -25,6 +25,7 @@ import CardTarget
 import Crews
 import Deepening
 import Edited
+import Grains
 import Guarding
 import Inspecting
 import Linked
@@ -400,6 +401,15 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
     return true
   }
   return said(&h, "", &told)
+}
+
+/// Has the long loops of [steps] run on several cores, as those of the code of a world do ([Grains]). In front of
+/// [polish]. [program] makes no image then: a program that runs here has nobody who shares its loops.
+export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
+  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  h.press.is_shown = true
+  if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew) { return refuse(&h, no_memory) }
+  return verified(&h, &told)
 }
 
 /// Has the steps of [steps] go through the passes as those of a shipped program do, where the functions [names] are
