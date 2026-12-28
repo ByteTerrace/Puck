@@ -121,7 +121,7 @@ const kelvin = 0x212A
 /// comes the Kelvin sign, as in .NET; no other letter of ASCII has a partner outside of ASCII there.
 export fn add_any_case(to: &Draft, low: u32, high: u32) {
   add(to = &to, low = low, high = high)
-  let apart = 'a' - 'A'
+  let apart: u32 = 'a' - 'A'
   let upper_low = max(low, u32('A'))
   let upper_high = min(high, u32('Z'))
   if upper_low <= upper_high { add(to = &to, low = sat(upper_low + apart), high = sat(upper_high + apart)) }
@@ -207,9 +207,9 @@ export enum Cut: u8 {
 /// Cuts the characters into the letters that the sets of [pool] tell apart, and works out the mask of each set, in
 /// room from [from].
 export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
-  let ends = sat(sat(pool.used * 2) + 2)
-  let found = room([u32; ends], &from) else { return .no_memory }
-  let spare = room([u32; ends], &from) else { return .no_memory }
+  let most = sat(sat(pool.used * 2) + 2)
+  let found = room([u32; most], &from) else { return .no_memory }
+  let spare = room([u32; most], &from) else { return .no_memory }
   // The stray letter stands behind the characters, in a run of its own.
   var given: u32 = 0
   if not put_word(found, 0, 0) or not put_word(found, 1, stray) { return .no_memory }

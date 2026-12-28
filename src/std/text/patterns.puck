@@ -149,7 +149,7 @@ export fn read(p: &Pattern, spelling: [u8], from: &Memory.Source) -> bool {
   }
   p.branches = branches
   if not lower(&p, &reader.tree, &from) { return false }
-  if not begin(&p, &from) { return false }
+  if not make_states(&p, &from) { return false }
   literal_front(&p, &from)
   if p.store.full != .no { stop_full(&p) }
   p.is_read = p.fault == .none
@@ -157,7 +157,7 @@ export fn read(p: &Pattern, spelling: [u8], from: &Memory.Source) -> bool {
 }
 
 // Makes the states that each branch begins in, and the room that goes by their number.
-positional fn begin(p: &Pattern, from: &Memory.Source) -> bool {
+positional fn make_states(p: &Pattern, from: &Memory.Source) -> bool {
   let limit = p.state_limit
   let joined = room([u32; u64(limit) * most_branches], &from) else {
     stop(&p, .no_memory, 0)
@@ -373,8 +373,8 @@ positional fn is_one_letter(p: &Pattern, t: u32) -> bool {
 
 // Returns whether the ways of a node have no conditions, which leaves one way at most.
 positional fn is_plain(p: &Pattern, of: [Way]) -> bool {
-  let all = p.store.all_words
-  return all(for way in of { way.behind == all and way.ahead == all })
+  let every = p.store.all_words
+  return all(for way in of { way.behind == every and way.ahead == every })
 }
 
 // The body of ways without conditions.
@@ -450,10 +450,10 @@ positional fn anchor(p: &Pattern, node: PatternSyntax.Node, to: &Ways) {
   } else {
     // A word edge has a word on one side of it and none on the other.
     let letter = set_term(&p, node.a)
-    let ends = PatternTerms.chain(&p.store, all, letter)
+    let ending = PatternTerms.chain(&p.store, all, letter)
     let begins = PatternTerms.chain(&p.store, letter, all)
-    let after_word = Condition(term = ends, is_local = true)
-    let after_other = Condition(term = PatternTerms.negated(&p.store, ends), is_local = true)
+    let after_word = Condition(term = ending, is_local = true)
+    let after_other = Condition(term = PatternTerms.negated(&p.store, ending), is_local = true)
     let before_word = Condition(term = begins, is_local = true)
     let before_other = Condition(term = PatternTerms.negated(&p.store, begins), is_local = true)
     let is_edge = node.kind == .word_edge
@@ -824,9 +824,9 @@ positional fn pass_behind(p: &Pattern, branch: Branch, text: [u8], room: &[u64],
 }
 
 // Goes from the end of [text] down to [from] and sets a bit in [starts] at each place where a match of the branch
-// [number] begins, and in [ends] at each where its condition on what follows holds. For a branch with a condition on
+// [number] begins, and in [stops] at each where its condition on what follows holds. For a branch with a condition on
 // what stands in front, [starts] holds the bits of that one, and keeps those where a match begins too.
-positional fn pass_back(p: &Pattern, number: u32, text: [u8], from: u64, room: &[u64], starts: u64, ends: u64) -> bool {
+positional fn pass_back(p: &Pattern, number: u32, text: [u8], from: u64, room: &[u64], starts: u64, stops: u64) -> bool {
   let branch = p.branches[number] else { return false }
   var finder = branch.finder
   var ahead = branch.ahead_back
@@ -834,7 +834,7 @@ positional fn pass_back(p: &Pattern, number: u32, text: [u8], from: u64, room: &
   while true bound greatest(u32) {
     if branch.has_ahead {
       let holds = accepting(&p, ahead)
-      put_bit(room, ends, at, holds)
+      put_bit(room, stops, at, holds)
       if holds { finder = take_up(&p, finder, number) else { return false } }
     }
     let begins = accepting(&p, finder) and (not branch.has_behind or bit(room, starts, at))
@@ -864,11 +864,11 @@ positional fn holds_behind(p: &Pattern, branch: Branch, text: [u8], at: u64) -> 
 // A run forward from the start of a match: where the last match ended and in which state, and where the run stopped.
 struct Run { end: u64? state: u32 stopped: u64 }
 
-// Whether the condition of [branch] on what follows a match holds at [at]: by the bits of [ends], or, for a local
+// Whether the condition of [branch] on what follows a match holds at [at]: by the bits of [settled], or, for a local
 // condition and no bits, by the letter that follows.
-positional fn holds_ahead(p: &Pattern, branch: Branch, text: [u8], at: u64, room: &[u64], ends: u64?) -> bool? {
+positional fn holds_ahead(p: &Pattern, branch: Branch, text: [u8], at: u64, room: &[u64], settled: u64?) -> bool? {
   if not branch.has_ahead { return true }
-  if let base = ends { return bit(room, base, at) }
+  if let base = settled { return bit(room, base, at) }
   if at >= length(text) { return accepting(&p, branch.ahead) }
   let step = PatternLetters.forward(alphabet = &p.alphabet, text = text, at = at)
   let after = go(&p, branch.ahead, step.letter) else { return none }
@@ -914,7 +914,7 @@ positional fn is_noted_place(before: u64, at: u64) -> bool { return before / str
 
 // Reads forward from [from] in the branch [number] as far as a match can still end, and returns the longest one. With
 // [notes] it stops where another run found nothing, and notes what it finds itself.
-positional fn run(p: &Pattern, number: u32, text: [u8], from: u64, room: &[u64], ends: u64?, notes: &Notes) -> Run? {
+positional fn run(p: &Pattern, number: u32, text: [u8], from: u64, room: &[u64], settled: u64?, notes: &Notes) -> Run? {
   let branch = p.branches[number] else { return none }
   var state = branch.body
   var at = from
@@ -922,7 +922,7 @@ positional fn run(p: &Pattern, number: u32, text: [u8], from: u64, room: &[u64],
   var end_state: u32 = 0
   while true bound greatest(u32) {
     if accepting(&p, state) {
-      let holds = holds_ahead(&p, branch, text, at, room, ends) else { return none }
+      let holds = holds_ahead(&p, branch, text, at, room, settled) else { return none }
       if holds {
         end = at
         end_state = state
@@ -1070,8 +1070,8 @@ export fn next(p: &Pattern, s: &Search) -> Outcome {
   for b in 0..p.branch_count {
     if not bit(s.room, starts_of(&s, b), start) { continue }
     let branch = p.branches[b] else { return .failed }
-    let ends: u64? = if branch.has_ahead then ends_of(&s, b) else none
-    let ran = run(&p, b, s.text, start, s.room, ends, &s.notes) else { return .failed }
+    let settled: u64? = if branch.has_ahead then ends_of(&s, b) else none
+    let ran = run(&p, b, s.text, start, s.room, settled, &s.notes) else { return .failed }
     if let reached = ran.end { end = max(end else reached, reached) }
   }
   // Each mark is the start of a match.
@@ -1107,7 +1107,7 @@ export fn longest(p: &Pattern, text: [u8], at: u64, room: &[u64]) -> Outcome {
     let branch = p.branches[b] else { return .failed }
     let holds = holds_behind(&p, branch, text, at) else { return .failed }
     if not holds { continue }
-    var ends: u64? = none
+    var settled: u64? = none
     if branch.has_ahead and not branch.ahead_local {
       // Only a pass from the end of the text can tell where such a condition holds.
       if sat(words * 2) > length(room) {
@@ -1123,9 +1123,9 @@ export fn longest(p: &Pattern, text: [u8], at: u64, room: &[u64]) -> Outcome {
         ahead = go(&p, ahead, step.letter) else { return .failed }
         place = sat(place - max(step.width, 1u32))
       }
-      ends = words
+      settled = words
     }
-    let ran = run(&p, b, text, at, room, ends, &notes) else { return .failed }
+    let ran = run(&p, b, text, at, room, settled, &notes) else { return .failed }
     if let reached = ran.end { end = max(end else reached, reached) }
   }
   let found = end else { return .absent }
