@@ -155,9 +155,11 @@ positional fn place_of(s: &Search, bit: u32) -> u32 { return s.place[bit >> 1] e
 /// Searches for an assignment satisfying every clause of [c] with a budget of [most] steps. Each watch visit costs one
 /// step, as does each literal scanned for a replacement watch, during conflict resolution or when testing whether to
 /// shorten a clause. Choosing a decision costs one step per assigned variable skipped. The search checks the budget
-/// between iterations, so [Clauses.steps] can exceed [most]. The initial scan for empty clauses and conflicting single
-/// literals runs even with a zero budget. Allow space for variable tables sized by [Clauses.count], two links per
-/// clause, the assignment trail, learned clauses and the proof.
+/// only between iterations, so [most] does not cap [Clauses.steps]: an iteration that starts below it runs whole, and
+/// an answer it reaches is returned. With the two clauses `[2]` and `[4]` and a [most] of 1, the answer is
+/// [Answer.found] after 2 steps. The initial scan for empty clauses and conflicting single literals runs even with a
+/// zero budget. Allow space for variable tables sized by [Clauses.count], two links per clause, the assignment trail,
+/// learned clauses and the proof.
 ///
 /// The call clears [found]. On [Answer.found], read it by variable number starting at 1. Pass an empty [proof] list
 /// because the search appends records. Only [Answer.never] gives a complete proof for [holds]. On [Answer.unknown],
@@ -539,6 +541,17 @@ positional fn meets(c: &Clauses, choice: u32) -> bool {
   return all(for k in 0..c.all.count {
     any(for bit in clause(&c, k) { ((choice >> ((bit >> 1) & 31)) & 1 == 1) == (bit & 1 == 0) })
   })
+}
+
+// The budget is checked before an iteration and not within it. The one that chooses no decision passes both assigned
+// variables, and its answer stands.
+example {
+  let a = stack(Asked)
+  open(&a, &stack([u8; 100000]))
+  add(&a.c, [2])
+  add(&a.c, [4])
+  solve(&a.c, 0, &a.found, &a.proof) == .unknown and a.c.steps == 0
+  solve(&a.c, 1, &a.found, &a.proof) == .found and a.c.steps == 2
 }
 
 // An empty input clause proves a contradiction wherever it occurs.

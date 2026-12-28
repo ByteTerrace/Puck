@@ -1,0 +1,66 @@
+/// A formula that is worked out in front of a block and stored within it: the block takes the number and not what it
+/// was made of. A sum that rounds, one that stops at the ends and one that is asked whether it fits all stand there.
+module Formulas
+
+fn run(do: fn()) { do() }
+fn turned(n: i32, do: fn(k: i32)) { for k in 0..n { do(k = k) } }
+
+fn sum_of(y: fixed64 in -1..=2, row: &[fixed64; 1]) -> u32 {
+  let n = if y + 2 < 1 then 1 else 2
+  run(do = () { row[0] = y + 2 })
+  return n
+}
+
+fn held(y: i32, z: i32, row: &[i32; 1]) -> u32 {
+  let n = if y + z < 1 then 1 else 2
+  run(do = () { row[0] = sat(y + z) })
+  return n
+}
+fn asked(y: i32, z: i32, row: &[i32; 1]) -> u32 {
+  let n = if y + z < 1 then 1 else 2
+  turned(n = 1, do = (k) { row[0] = i32(y + z) else -7 })
+  return n
+}
+fn cut(y: i32, z: i32, row: &[i32; 1]) -> u32 {
+  let n = if y + z < 1 then 1 else 2
+  run(do = () { row[0] = wrap(y + z) })
+  return n
+}
+fn times(y: fixed64 in -9..=9, z: fixed64 in -9..=9, row: &[fixed64; 1]) -> u32 {
+  let n = if y * z < 1 then 1 else 2
+  run(do = () { row[0] = y * z })
+  return n
+}
+fn scaled(y: fixed64 in -9..=9, z: fixed64 in 1..=9, row: &[fixed64; 1]) -> u32 {
+  let n = if y * 3 / z < 1 then 1 else 2
+  run(do = () { row[0] = y * 3 / z })
+  return n
+}
+fn rooted(y: fixed64 in 0..=9, z: fixed64 in 0..=9, row: &[fixed64; 1]) -> u32 {
+  let n = if y * y + z * z < 1 then 1 else 2
+  run(do = () { row[0] = sqrt(y * y + z * z) })
+  return n
+}
+fn threes(y: fixed64 in -9..=9, row: &[fixed64; 1]) -> u32 {
+  let n = if y * 3 / 7 < 1 then 1 else 2
+  turned(n = 2, do = (k) { run(do = () { row[0] = y * 3 }) })
+  return n
+}
+
+example {
+  let row = stack([fixed64; 1])
+  sum_of(y = 2, row = row) == 2 and row[0] == 4
+  sum_of(y = -1, row = row) == 2 and row[0] == 1
+  times(y = 2, z = 3, row = row) == 2 and row[0] == 6
+  times(y = -2, z = 0.25, row = row) == 1 and row[0] == -0.5
+  scaled(y = 2, z = 3, row = row) == 2 and row[0] == 2
+  rooted(y = 3, z = 4, row = row) == 2 and row[0] == 5
+  threes(y = -2, row = row) == 1 and row[0] == -6
+  let whole = stack([i32; 1])
+  held(y = 3, z = 4, row = whole) == 2 and whole[0] == 7
+  held(y = greatest(i32), z = 4, row = whole) == 2 and whole[0] == greatest(i32)
+  held(y = least(i32), z = -4, row = whole) == 1 and whole[0] == least(i32)
+  asked(y = 3, z = 4, row = whole) == 2 and whole[0] == 7
+  asked(y = greatest(i32), z = 4, row = whole) == 2 and whole[0] == -7
+  cut(y = greatest(i32), z = 1, row = whole) == 2 and whole[0] == least(i32)
+}
