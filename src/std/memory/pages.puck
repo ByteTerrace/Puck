@@ -192,7 +192,8 @@ export fn unnote(by: &System, kind: u32 in 0..kinds, bytes: u64) {
 /// Counts [bytes] more as committed under the number [kind].
 export fn count_committed(by: &System, kind: u32 in 0..kinds, bytes: u64) {
   let now = wrap(atomic_add(u64, address(by.committed.now[kind]), bytes) + bytes)
-  raise(at = address(by.committed.highest[kind]), to = now)
+  // One atomic add while the highest stands. What is read without one can only be too low, and [raise] looks again.
+  if now > by.committed.highest[kind] { raise(at = address(by.committed.highest[kind]), to = now) }
 }
 
 /// Takes back [bytes] of what [count_committed] counted under the number [kind].
