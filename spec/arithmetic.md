@@ -99,8 +99,10 @@ The codes below are those of the checker, for source. Where a step has no result
 | `eq lt le gt ge ne` | scalar comparison of raw values, a `bool` |
 
 On x86, `div` and `idiv` trap if the quotient exceeds the destination range.
-A `fixed64` quotient needs no test for that where the ranges put the dividend
-within ±(2^31 − 1 step) and the divisor above zero. State them where they are true.
+A `fixed64` quotient is a division of one word where the ranges put the size of the dividend
+below 2^32, and needs no test for the trap where they put it below 2^47 times the least size of
+the divisor. A `sqrt` of a number below 2^18 is a root in floating point and nothing else.
+State ranges where they are true.
 Apply operations and conversions lane by lane. See [vector comparisons](lang.md#built-ins).
 
 ### Conversions

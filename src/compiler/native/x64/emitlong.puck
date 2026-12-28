@@ -21,6 +21,7 @@ const the_cmpxchg: Instructions.Named = Seats.named("cmpxchg")
 const the_cpuid: Instructions.Named = Seats.named("cpuid")
 const the_crc32: Instructions.Named = Seats.named("crc32")
 const the_cvtsi2sd: Instructions.Named = Seats.named("cvtsi2sd")
+const the_cvtsd2si: Instructions.Named = Seats.named("cvtsd2si")
 const the_cvttsd2si: Instructions.Named = Seats.named("cvttsd2si")
 const the_div: Instructions.Named = Seats.named("div")
 const the_imul: Instructions.Named = Seats.named("imul")
@@ -88,6 +89,33 @@ positional fn divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   w.put(first, Seats.rax)
   w.put(rest, Seats.rdx)
+}
+
+// Two words by one, as one divides by a digit on paper. What the upper word leaves is below the divisor, so DIV does not
+// trap. Mostly the upper word is that already, and takes no division.
+positional fn divide_long(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let defs = c.defined(i)
+  let uses = c.used(i)
+  let low = uses[0] else { return }
+  let high = uses[1] else { return }
+  let by = w.held_in(uses[2] else Lir.Arg(), Seats.r11)
+  w.get(Seats.rdx, high)
+  if i.member == 0 {
+    let fits = w.n.new_label()
+    w.n.load(Seats.r10, 0)
+    alu(&w, 7, Seats.rdx, by)
+    w.n.jump_if_so(.below, fits)
+    copy(&w, Seats.rax, Seats.rdx)
+    w.pair(EmitWords.alu_row(6), 4, Seats.rdx, Seats.rdx)
+    w.one(the_div, 8, by)
+    copy(&w, Seats.r10, Seats.rax)
+    w.n.bind(fits, 0)
+  }
+  w.get(Seats.rax, low)
+  w.one(the_div, 8, by)
+  w.put(defs[0] else Lir.Arg(), Seats.rax)
+  w.put(defs[1] else Lir.Arg(), Seats.r10)
+  w.put(defs[2] else Lir.Arg(), Seats.rdx)
 }
 
 positional fn wide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
@@ -251,13 +279,8 @@ positional fn short_of(w: &Seats.Work, low: Lir.Arg, high: Lir.Arg) {
   alu(&w, 3, Seats.r11, Seats.rdx)
 }
 
-// The root of the two words: an estimate in floating point, one step of Newton, and at most one down and one up. It is
-// exact, since what decides is whole numbers.
-positional fn root(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
-  let d = c.defined(i)[0] else { return }
-  let uses = c.used(i)
-  let low = uses[0] else { return }
-  let high = uses[1] else { return }
+// Has xmm14 be the root of the two words in floating point.
+positional fn root_near(w: &Seats.Work, low: Lir.Arg, high: Lir.Arg) {
   let to_double = the_cvtsi2sd
   let add = the_addsd
   w.get(Seats.r11, high)
@@ -271,6 +294,49 @@ positional fn root(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.three(add, 8, Seats.xmm15, Seats.xmm15, Seats.xmm15)
   w.three(add, 8, Seats.xmm14, Seats.xmm14, Seats.xmm15)
   w.three(the_sqrtsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+}
+
+// The same of the number [from] of one word, which is less than 2^63.
+positional fn root_of_word(w: &Seats.Work, from: u8) {
+  // CVTSI2SD keeps the upper half of its register, and so would wait for what gave that last.
+  w.three(the_xorps, 16, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+  w.three(the_cvtsi2sd, 8, Seats.xmm14, Seats.xmm14, from)
+  w.three(the_sqrtsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+}
+
+// The root of a number that is known to be short ([Lir.Root]).
+positional fn short_root(w: &Seats.Work, i: Lir.Ins, d: Lir.Arg, low: Lir.Arg, high: Lir.Arg) {
+  if i.member != u8(Lir.Root.middle_nearest) {
+    root_of_word(&w, w.held(low))
+    let to = w.target(d)
+    w.pair(if i.member == u8(Lir.Root.short_down) then the_cvttsd2si else the_cvtsd2si, 8, to, Seats.xmm14)
+    w.put(d, to)
+    return
+  }
+  if i.number < 64 { root_of_word(&w, w.held_in(low, Seats.r11)) } else { root_near(&w, low, high) }
+  w.pair(the_cvttsd2si, 8, Seats.r10, Seats.xmm14)
+  // One up where x * x + x is less than the number. The two are so near each other that their low words say it.
+  copy(&w, Seats.r11, Seats.r10)
+  w.pair(the_imul, 8, Seats.r11, Seats.r10)
+  alu(&w, 0, Seats.r11, Seats.r10)
+  w.read(EmitWords.alu_row(5), 8, Seats.r11, low)
+  w.with(the_shr, 8, Seats.r11, 63)
+  alu(&w, 0, Seats.r10, Seats.r11)
+  w.put(d, Seats.r10)
+}
+
+// The root of the two words: an estimate in floating point, one step of Newton, and what that is too great or too small
+// by. It is exact, since what decides is whole numbers.
+positional fn root(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let low = uses[0] else { return }
+  let high = uses[1] else { return }
+  if i.member > u8(Lir.Root.nearest) {
+    short_root(&w, i, d, low, high)
+    return
+  }
+  root_near(&w, low, high)
   w.pair(the_cvttsd2si, 8, Seats.rcx, Seats.xmm14)
   // Nothing divides by 0.
   w.n.load(Seats.r11, 1)
@@ -279,6 +345,21 @@ positional fn root(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.get(Seats.rax, low)
   w.get(Seats.rdx, high)
   w.one(the_div, 8, Seats.rcx)
+  if i.member == u8(Lir.Root.nearest) {
+    // The mean of the estimate and the quotient lies no more than a small part of 1 above the root. Rounded up it is the
+    // nearest number x or one more, which it is where x * (x - 1) is no less than the number.
+    w.with(EmitWords.alu_row(0), 8, Seats.rcx, 1)
+    alu(&w, 0, Seats.rax, Seats.rcx)
+    w.with(the_rcr, 8, Seats.rax, 1)
+    copy(&w, Seats.rcx, Seats.rax)
+    w.with(EmitWords.alu_row(5), 8, Seats.rax, 1)
+    w.one(the_mul, 8, Seats.rcx)
+    w.read(EmitWords.alu_row(5), 8, Seats.rax, low)
+    w.read(EmitWords.alu_row(3), 8, Seats.rdx, high)
+    w.with(EmitWords.alu_row(2), 8, Seats.rcx, -1)
+    w.put(d, Seats.rcx)
+    return
+  }
   alu(&w, 0, Seats.rax, Seats.rcx)
   w.with(the_rcr, 8, Seats.rax, 1)
   copy(&w, Seats.rcx, Seats.rax)
@@ -293,15 +374,6 @@ positional fn root(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   alu(&w, 7, Seats.rax, Seats.r10)
   alu(&w, 3, Seats.rdx, Seats.r11)
   w.with(EmitWords.alu_row(2), 8, Seats.rcx, 0)
-  if i.member == 1 {
-    // The nearest is the next one where what is left is more than the root.
-    short_of(&w, low, high)
-    copy(&w, Seats.rax, Seats.rcx)
-    w.n.load(Seats.rdx, 0)
-    alu(&w, 7, Seats.rax, Seats.r10)
-    alu(&w, 3, Seats.rdx, Seats.r11)
-    w.with(EmitWords.alu_row(2), 8, Seats.rcx, 0)
-  }
   w.put(d, Seats.rcx)
 }
 
@@ -552,6 +624,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     }
     fixed_multiply { fixed_multiply(&w, &c, i) }
     fixed_divide { fixed_divide(&w, &c, i) }
+    divide_long { divide_long(&w, &c, i) }
     root { root(&w, &c, i) }
     shift_pair { shift_pair(&w, &c, i) }
     zero_bytes { zero(&w, &c, i) }
