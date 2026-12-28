@@ -28,6 +28,13 @@ const most_whole: i256 = (1 << 47) - 1
 // How many digits a decimal that is written in a formula has behind its point.
 const most_digits = 9
 
+// Up to here every whole number has a `float32` of its own: it keeps 24 bits. The words of [constant_in] name it too.
+const most_float_whole: i64 = 1 << 24
+
+// The bits of a `float32` without its sign, and what they are for the infinity that stands past its greatest number.
+const float_size: u32 = 0x7FFFFFFF
+const float_endless: u32 = 0x7F800000
+
 // ---- What a value is
 
 /// The kind of the numbers that a value of [type] is, or none for what is no number.
@@ -150,13 +157,13 @@ export positional fn float32_of(c: &Writing.Writer, number: Exacts.Number) -> u3
     steps = in_steps(&c, size, e)
   }
   let sign: u32 = if is_below then 1 << 31 else 0
-  if e > 104 { return sign | 0x7F800000 }
+  if e > 104 { return sign | float_endless }
   let count: u32 = clamp(r.end(steps).near(), 0, 1 << 24)
   // One below 2^23 has no leading bit to leave out: it is one of the least ones.
   if count < 1 << 23 { return sign | count }
   let more = u32(clamp(e + 150, 0, 255))
   let bits = (more << 23) + (count - (1 << 23))
-  return sign | min(bits, 0x7F800000)
+  return sign | min(bits, float_endless)
 }
 
 positional fn in_steps(c: &Writing.Writer, size: Exacts.Number, e: i32) -> Exacts.Number {
@@ -355,11 +362,39 @@ fn digits_behind(text: [u8]) -> u32 {
   return count
 }
 
+/// The constant [number], which stands at [node], as the nearest one of the `float32` [type], or tells that it has
+/// none: past the greatest number of the type lies only its infinity, and no number is written to mean that.
+export positional fn float_constant(c: &Writing.Writer, number: Exacts.Number, type: u32, node: u32) -> u32 {
+  let bits = float32_of(&c, number)
+  if bits & float_size == float_endless {
+    outside(&c, type, node)
+    return nowhere
+  }
+  return c.draft.number_in(type, Edges.of(bits), 0)
+}
+
 /// Has the constant [number], which stands at [node], be a value of [type], or tells why it is none.
 export positional fn constant_in(c: &Writing.Writer, number: Exacts.Number, type: u32, node: u32) -> u32 {
   let is = c.s.row(type).is
   let r = &c.s.m.exacts
-  if is.kind == .float32 { return constant(&c, number, type) }
+  if is.kind == .float32 {
+    // Without a word a whole number goes there only where each one has a `float32` of its own (`spec/lang.md`,
+    // Numbers), as a stored one does in [number_in]. `float32(..)` asks for the nearest one: [float_constant].
+    let most = r.whole(most_float_whole)
+    if r.is_whole(number) and (r.compare(number, most.negated()) < 0 or r.compare(number, most) > 0) {
+      c.s.tell(
+        .T002,
+        node,
+        if c.s.kind(node) == .Binary
+          then "A `float32` keeps every integer only up to 16777216, and here is a greater one\nhelp: `float32(...)` rounds it.\nplaceholder: 0"
+          else "A `float32` keeps every integer only up to 16777216, and here is a greater one\nhelp: `float32(...)` rounds it.\nsuggestion: float32({})",
+        "",
+        "",
+      )
+      return nowhere
+    }
+    return float_constant(&c, number, type, node)
+  }
   if is.kind.is_fixed() and not is_written(&c, node) and is_too_long(&c, node) { return nowhere }
   if is.kind.is_integer() and not r.is_whole(number) {
     c.s.tell(
@@ -420,7 +455,7 @@ export positional fn number_in(c: &Writing.Writer, found: Writing.Found, type: u
   if to.kind == .bool or to.kind == .ptr { return found.value }
   if to.kind == .float32 {
     if from.kind == .float32 { return found.value }
-    let limits = Bounds.between(-(1 << 24), 1 << 24)
+    let limits = Bounds.between(-most_float_whole, most_float_whole)
     beside(&c, found.value, limits, .float32, node)
     return c.draft.pure(Core.Step(op = .to_float, type = type), stack([found.value]))
   }

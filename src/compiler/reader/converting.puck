@@ -35,7 +35,9 @@ export positional fn made(
       return c.broken()
     }
     let single = Operators.spread(&c, type, 1)
-    let one = Operators.constant_in(&c, found.exact, single, x)
+    // `float32(..)` is the word that rounds a whole number which has no `float32` of its own.
+    let one = if to.kind == .float32 then Operators.float_constant(&c, found.exact, single, x)
+        else Operators.constant_in(&c, found.exact, single, x)
     if one == nowhere { return c.broken() }
     return Operators.value(&c, if lanes == 1 then one else broadcast(&c, one, type), type)
   }
