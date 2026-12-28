@@ -123,6 +123,7 @@ export struct Making {
   pressed: bool
   decided: bool                    // Whether the functions of the lines with `=>` that hold are marked in [steps].
   aside: [u32] = []                // The symbols of the functions that were made for the lines alone.
+  kept_calls: u32 = 0              /// The calls that a line may fit and that stay since `Swaps` came to a limit.
   again: Edited.Code               // What [through_web] works in, which holds steps until [close].
   is_again: bool
 }
@@ -471,7 +472,9 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
   h.press.is_shown = true
   // The split leaves out the code of the lines, so they are used in front of it.
   if not lines_hold(&h, crew) { return false }
-  let came = Swaps.swap_all(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, [], false)
+  let did = stack(Polishing.Polish)
+  let came = Swaps.swap_all(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, [], false, &did)
+  h.kept_calls = sat(h.kept_calls + did.kept)
   if came != .done { return refuse(&h, Swaps.said(came)) }
   if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew) { return refuse(&h, no_memory) }
   return verified(&h, &told)
@@ -488,6 +491,7 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
   let how = Polishing.Order(roots = roots.used(), crew = crew)
   if not lines_hold(&h, crew) { return false }
   let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
+  h.kept_calls = sat(h.kept_calls + did.kept)
   if came != .done { return refuse(&h, Swaps.said(came)) }
   h.is_polished = true
   return verified(&h, &told)

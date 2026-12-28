@@ -1112,13 +1112,13 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     Sourcing.settle(&w.program)
     if w.program.wrong > before { return false }
     // In front of the split, which leaves out the code of the lines.
-    let came = Swaps.swap_all(&m, &w.room, &system(&w)[0], aside, roots.used(), false)
+    let did = stack(Polishing.Polish)
+    let came = Swaps.swap_all(&m, &w.room, &system(&w)[0], aside, roots.used(), false, &did)
     if came != .done { return refuse(&w, sheet.name, Swaps.said(came)) }
     // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
     if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew) {
       return refuse(&w, sheet.name, no_memory)
     }
-    let did = stack(Polishing.Polish)
     if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
       return refuse(&w, sheet.name, no_memory)
     }

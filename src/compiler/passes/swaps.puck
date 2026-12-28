@@ -77,7 +77,7 @@ export positional fn polish(
   order: Polishing.Order,
   did: &Polishing.Polish,
 ) -> Came {
-  let came = swap_all(&m, &rows, &by, aside, order.roots, order.writes_over)
+  let came = swap_all(&m, &rows, &by, aside, order.roots, order.writes_over, &did)
   if came != .done { return came }
   return if Polishing.run(&m, &rows, &by, order, &did) then .done else .no_memory
 }
@@ -113,6 +113,23 @@ struct Desk {
   memos: Lists.List(Memo)
   by: &[Pages.System]
   is_unweighed: bool
+  cut: Cut                  // Of the call that is being looked at.
+  kept: u32                 // How many calls stay since a search came to its limit ([Polishing.Polish.kept]).
+}
+
+// Whether a search came to one of the limits above, so that a call stays where a line may well fit.
+struct Cut { is_hit: bool }
+
+// What a search says that came to its limit, where it says whether something is so: no.
+positional fn gives_up(cut: &Cut) -> bool {
+  cut.is_hit = true
+  return false
+}
+
+// The same where it says which value something is: none.
+positional fn gives_none(cut: &Cut) -> u32 {
+  cut.is_hit = true
+  return nowhere
 }
 
 // What a value of a line is in the code.
@@ -127,7 +144,7 @@ struct Here { params: [Pir.Param] = [] facts: Facts.Facts truths: Lists.List(Tru
 /// The first half of [polish] alone, for who takes a module apart before it: it uses the lines in all functions of [m],
 /// and then takes out of [m] what was made for the lines alone. [aside] has the symbols of the functions that
 /// `Upholding.ask_lines` had made. Those that neither [roots] nor another function of [m] reaches by then go, with
-/// what only they name.
+/// what only they name. [did] counts in [Polishing.Polish.kept] the calls that stay since a limit was reached.
 ///
 /// Where [writes_over] is not set, [m] gets code of its own before anything is written, since others read the code
 /// that it shares with them.
@@ -138,6 +155,7 @@ export positional fn swap_all(
   aside: [u32],
   roots: [u32],
   writes_over: bool,
+  did: &Polishing.Polish,
 ) -> Came {
   let has_holds = any(for f in m.functions.used() { f.holds })
   if not has_holds and length(aside) == 0 { return .done }
@@ -156,6 +174,7 @@ export positional fn swap_all(
   d.by = view_from_pointer(&[Pages.System], address(by), 1)
   var came: Came = .done
   if has_holds { came = all_functions(&d, &c, &room, &m, &rows, writes_over) }
+  did.kept = sat(did.kept + d.kept)
   // The code of the lines goes here, in front of the passes: they count the callers of each function, and one that only
   // a line calls would keep a function from going into the single caller that the program has for it.
   if came == .done and length(aside) != 0 and not Merged.drop_aside(&c, &m, aside, roots) { came = .no_memory }
@@ -296,27 +315,40 @@ positional fn swap(
   let meant = stack(Lists.List(Meant))
   var found = false
   var again = true
+  // The calls that stay since a search came to its limit, as the last turn met them: that one sees every call.
+  var kept: u32 = 0
   // Each turn but the last one swaps once, and the head of the module says why there are no endless swaps.
   while again and not c.room.short bound nowhere {
     again = false
+    kept = 0
     for at in c.order(0) {
       c.settle(at)
       if again { continue }
       let op = c.step(at).op
+      var is_cut = false
       for k in 0..d.lines.count {
         let line = d.lines.get(k) else { break }
         if again or not shown(&m, line.row, &body) { continue }
         let root = body.steps[line.root] else { continue }
         if root.op != op or root.symbol != c.step(at).symbol { continue }
-        if not stands(&c, &d, &m, &here, &body, line, at, name, &meant) { continue }
+        d.cut.is_hit = false
+        if not stands(&c, &d, &m, &here, &body, line, at, name, &meant) {
+          is_cut = is_cut or d.cut.is_hit
+          continue
+        }
         if not pays(&c, &d, &m, &here, &body, line, at, &meant) { continue }
-        if not put(&c, &body, line, at, &meant) { continue }
+        if not put(&c, &body, line, at, &meant, &d.cut) {
+          is_cut = is_cut or d.cut.is_hit
+          continue
+        }
         here.is_ready = false
         again = true
         found = true
       }
+      if is_cut and not again { kept = sat(kept + 1) }
     }
   }
+  d.kept = sat(d.kept + kept)
   if not found { return false }
   for at in c.order(0) { c.settle(at) }
   // A right side can have an arm that is dead here, and so can what reads its result.
@@ -397,14 +429,14 @@ positional fn stands(
   meant.count = 0
   for one in line.lefts {
     let nth = place_of(&body, one)
-    let is_so = fits(&c, &body, one, c.give_at(at, nth), &meant) else false
+    let is_so = fits(&c, &body, one, c.give_at(at, nth), &meant, &d.cut) else gives_up(&d.cut)
     if not is_so { return false }
   }
   let adds = stack(Lists.List(u32))
   // What of the left side the right one reads again, which therefore stays.
   let reused = stack(Lists.List(u32))
   for one in line.rights {
-    let is_there = added(&c.room, &body, one, &meant, &adds, &reused) else false
+    let is_there = added(&c.room, &body, one, &meant, &adds, &reused, &d.cut) else gives_up(&d.cut)
     if not is_there { return false }
   }
   // What the left side has may be read elsewhere, and then stays too.
@@ -415,10 +447,10 @@ positional fn stands(
   if not (adds.count < goes or (adds.count == goes and goes == all and line.is_even)) { return false }
   // A function that comes to call itself this way would not end.
   if any(for one in adds.used() { leads(&c.room, &d, &m, one, name) }) { return false }
-  learn(&c, &here, at)
+  learn(&c, &here, at, &d.cut)
   if not keeps_types(&c, &here, &body, &meant) { return false }
   if line.asks == nowhere { return true }
-  return holds(&c, &here, &body, line.asks, true, at, &meant) else false
+  return holds(&c, &here, &body, line.asks, true, at, &meant, &d.cut) else gives_up(&d.cut)
 }
 
 // Whether each value that stands for a parameter of the line lies where a use has to show that it does, by its number or
@@ -447,9 +479,16 @@ positional fn ends_of(kind: Kinds.Kind, ends: Pir.Ends) -> Bounds.Range {
 }
 
 // Puts the right side of [line] before the step [at], and takes that out. Returns `false` where nothing here can make it.
-positional fn put(c: &Edited.Code, body: &Pir.Body, line: Line, at: u32, meant: &Lists.List(Meant)) -> bool {
+positional fn put(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  line: Line,
+  at: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> bool {
   let now = stack(Lists.List(u32))
-  for one in line.rights { c.room.push(&now, made(&c, &body, one, at, &meant) else nowhere) }
+  for one in line.rights { c.room.push(&now, made(&c, &body, one, at, &meant, &cut) else gives_none(&cut)) }
   if any(for v in now.used() { v == nowhere }) { return false }
   for k in 0..length(line.lefts) {
     let left = line.lefts[k] else { break }
@@ -489,10 +528,11 @@ positional fn fits(
   side: u32,
   value: u32,
   meant: &Lists.List(Meant),
+  cut: &Cut,
 ) -> bool depth deepest bound most_looked {
   let from = Replacing.plain(&body, side)
   let had = first(for one in meant.used() where one.of == from { one.to }) else nowhere
-  if had != nowhere { return is_same(&c, had, value) else false }
+  if had != nowhere { return is_same(&c, had, value, &cut) else gives_up(&cut) }
   if c.type(value) != type_in(&body, from) { return false }
   let row = maker(&body, from)
   let step = body.steps[row] else {
@@ -518,7 +558,7 @@ positional fn fits(
       if not same { break }
       let part = parts[k] else { break }
       let other = c.read_at(at, u32(if turn == 1 then length(parts) - 1 - k else k))
-      same = fits(&c, &body, part, other, &meant) else false
+      same = fits(&c, &body, part, other, &meant, &cut) else gives_up(&cut)
     }
     if same {
       c.room.push(&meant, Meant(of = from, to = there))
@@ -534,7 +574,7 @@ positional fn are_same(a: [u128], b: [u128]) -> bool {
 }
 
 // Whether two values of the code are the same: one value, or the same steps with the same numbers.
-positional fn is_same(c: &Edited.Code, a: u32, b: u32) -> bool depth deepest bound most_looked {
+positional fn is_same(c: &Edited.Code, a: u32, b: u32, cut: &Cut) -> bool depth deepest bound most_looked {
   let x = plain_here(&c, a)
   let y = plain_here(&c, b)
   if x == y { return true }
@@ -549,14 +589,14 @@ positional fn is_same(c: &Edited.Code, a: u32, b: u32) -> bool depth deepest bou
   }
   if Edited.place_in(c.gives(c.maker(x)), x) != Edited.place_in(c.gives(c.maker(y)), y) { return false }
   for k in 0..one.operands.count {
-    let same = is_same(&c, c.read_at(c.maker(x), k), c.read_at(c.maker(y), k)) else false
+    let same = is_same(&c, c.read_at(c.maker(x), k), c.read_at(c.maker(y), k), &cut) else gives_up(&cut)
     if not same { return false }
   }
   return true
 }
 
 // The same for two values of a line.
-positional fn is_twin(body: &Pir.Body, a: u32, b: u32) -> bool depth deepest bound most_looked {
+positional fn is_twin(body: &Pir.Body, a: u32, b: u32, cut: &Cut) -> bool depth deepest bound most_looked {
   let x = Replacing.plain(&body, a)
   let y = Replacing.plain(&body, b)
   if x == y { return true }
@@ -573,24 +613,24 @@ positional fn is_twin(body: &Pir.Body, a: u32, b: u32) -> bool depth deepest bou
   let others = Pir.reads(of = &body, step = two)
   for k in 0..length(parts) {
     let part = parts[k] else { break }
-    let same = is_twin(&body, part, others[k] else nowhere) else false
+    let same = is_twin(&body, part, others[k] else nowhere, &cut) else gives_up(&cut)
     if not same { return false }
   }
   return true
 }
 
 // What [side] is in the code by now, or [nowhere]. The left side can have the same call.
-positional fn standing(body: &Pir.Body, side: u32, meant: &Lists.List(Meant)) -> u32 {
+positional fn standing(body: &Pir.Body, side: u32, meant: &Lists.List(Meant), cut: &Cut) -> u32 {
   for one in meant.used() { if one.of == side { return one.to } }
   for one in meant.used() {
-    let is_one = is_twin(&body, one.of, side) else false
+    let is_one = is_twin(&body, one.of, side, &cut) else gives_up(&cut)
     if is_one { return one.to }
   }
   return nowhere
 }
 
 // Puts the functions that [side] calls beside what stands there already behind [to], and behind [reused] what it reads
-// of that. `none` if nothing here can make it.
+// of that. Returns `false` if nothing here can make it.
 positional fn added(
   room: &Supplies.Supply,
   body: &Pir.Body,
@@ -598,24 +638,25 @@ positional fn added(
   meant: &Lists.List(Meant),
   to: &Lists.List(u32),
   reused: &Lists.List(u32),
-) -> bool? depth deepest bound most_looked {
+  cut: &Cut,
+) -> bool depth deepest bound most_looked {
   let from = Replacing.plain(&body, side)
-  let had = standing(&body, from, &meant)
+  let had = standing(&body, from, &meant, &cut)
   if had != nowhere {
     room.push(&reused, had)
     return true
   }
-  if maker(&body, from) == nowhere { return none }
+  if maker(&body, from) == nowhere { return false }
   let step = step_of(&body, from)
   // A choice among many has regions that [made] does not copy.
-  if step.op == .switch { return none }
+  if step.op == .switch { return false }
   if step.op == .call { room.push(&to, step.symbol) }
   let reads = stack(Lists.List(u32))
   room.push_all(&reads, Pir.reads(of = &body, step = step))
-  if step.region != 0 and not within(&room, &body, step, &reads, &to) { return none }
+  if step.region != 0 and not within(&room, &body, step, &reads, &to) { return false }
   for part in reads.used() {
-    let is_there = added(&room, &body, part, &meant, &to, &reused) else false
-    if not is_there { return none }
+    let is_there = added(&room, &body, part, &meant, &to, &reused, &cut) else gives_up(&cut)
+    if not is_there { return false }
   }
   return true
 }
@@ -648,40 +689,41 @@ positional fn within(
   return true
 }
 
-// Puts what [side] says before the step [at], and returns its value, or `none` where nothing here can make it.
+// Puts what [side] says before the step [at], and returns its value, or [nowhere] where nothing here can make it.
 positional fn made(
   c: &Edited.Code,
   body: &Pir.Body,
   side: u32,
   at: u32,
   meant: &Lists.List(Meant),
-) -> u32? depth deepest bound most_looked {
+  cut: &Cut,
+) -> u32 depth deepest bound most_looked {
   let from = Replacing.plain(&body, side)
-  let had = standing(&body, from, &meant)
+  let had = standing(&body, from, &meant, &cut)
   if had != nowhere { return had }
-  if maker(&body, from) == nowhere { return none }
+  if maker(&body, from) == nowhere { return nowhere }
   let step = step_of(&body, from)
-  if step.op == .switch { return none }
+  if step.op == .switch { return nowhere }
   if step.region != 0 {
     // What its regions read stands in front of it.
     let around = stack(Lists.List(u32))
-    if not within(&c.room, &body, step, &around, &stack(Lists.List(u32))) { return none }
+    if not within(&c.room, &body, step, &around, &stack(Lists.List(u32))) { return nowhere }
     for part in around.used() {
       if any(for one in meant.used() { one.of == part }) { continue }
-      let now = made(&c, &body, part, at, &meant) else nowhere
-      if now == nowhere { return none }
+      let now = made(&c, &body, part, at, &meant, &cut) else gives_none(&cut)
+      if now == nowhere { return nowhere }
       // [copy] looks for just this value, and the left side may have had the same one under another number.
-      let own = said_again(&c, &body, part, now, at, &meant) else nowhere
-      if own == nowhere { return none }
+      let own = said_again(&c, &body, part, now, at, &meant, &cut) else gives_none(&cut)
+      if own == nowhere { return nowhere }
       c.room.push(&meant, Meant(of = part, to = own))
     }
   }
   let reads = stack(Lists.List(u32))
   for part in Pir.reads(of = &body, step = step) {
-    let now = made(&c, &body, part, at, &meant) else nowhere
-    if now == nowhere { return none }
-    let own = said_again(&c, &body, part, now, at, &meant) else nowhere
-    if own == nowhere { return none }
+    let now = made(&c, &body, part, at, &meant, &cut) else gives_none(&cut)
+    if now == nowhere { return nowhere }
+    let own = said_again(&c, &body, part, now, at, &meant, &cut) else gives_none(&cut)
+    if own == nowhere { return nowhere }
     c.room.push(&reads, own)
   }
   let gives = stack(Lists.List(u32))
@@ -693,10 +735,10 @@ positional fn made(
   }
   let now = c.add(bare(&c, &body, step, c.step(at).mark), reads.used(), gives.used(), at)
   if step.region != 0 {
-    let is_copied = copy(&c, &body, step, now, &meant) else false
-    if not is_copied { return none }
+    let is_copied = copy(&c, &body, step, now, &meant, &cut) else gives_up(&cut)
+    if not is_copied { return nowhere }
   }
-  return gives.get(place_of(&body, from))
+  return gives.get(place_of(&body, from)) else nowhere
 }
 
 // The [step] of a line as it stands in the code, with the [mark] there, and without its regions.
@@ -720,6 +762,7 @@ positional fn copy(
   step: Pir.Step,
   now: u32,
   meant: &Lists.List(Meant),
+  cut: &Cut,
 ) -> bool depth deepest bound most_looked {
   let regions = stack([step.region, step.other])
   for k in 0..2 {
@@ -743,7 +786,7 @@ positional fn copy(
       for nth in 0..one.results.count { c.room.push(&gives, twin(&c, &body, wrap(one.results.at + nth), now, &meant)) }
       let added_step = c.append(bare(&c, &body, one, c.step(now).mark), reads.used(), gives.used(), to)
       if one.region != 0 {
-        let is_copied = copy(&c, &body, one, added_step, &meant) else false
+        let is_copied = copy(&c, &body, one, added_step, &meant, &cut) else gives_up(&cut)
         if not is_copied { return false }
       }
       at = Pir.after(of = &body, at = at)
@@ -762,7 +805,7 @@ positional fn twin(c: &Edited.Code, body: &Pir.Body, of: u32, now: u32, meant: &
 }
 
 // [now], which is what [part] of a line is without what was said of it, with those steps before the step [at] again, or
-// `none` where nothing here can make another value that they name.
+// [nowhere] where nothing here can make another value that they name.
 // A table is read at an index that is proved to lie in it, and a number is divided by one that is proved not to be
 // zero: what the line proved of its own values holds wherever the line is used and this runs, since its conditions hold
 // there. What stands where nothing runs [swap] settles at the end.
@@ -773,19 +816,20 @@ positional fn said_again(
   now: u32,
   at: u32,
   meant: &Lists.List(Meant),
-) -> u32? depth deepest bound most_looked {
+  cut: &Cut,
+) -> u32 depth deepest bound most_looked {
   let step = step_of(&body, part)
   if not only_says(step) { return now }
   let all = Pir.reads(of = &body, step = step)
   let inner = all[0] else { return now }
-  let below = said_again(&c, &body, inner, now, at, &meant) else nowhere
+  let below = said_again(&c, &body, inner, now, at, &meant, &cut) else gives_none(&cut)
   // What it is at most, or what counts what lies behind it.
   var other = nowhere
   if length(all) == 2 {
-    let second = all[1] else { return none }
-    other = made(&c, &body, second, at, &meant) else nowhere
+    let second = all[1] else { return nowhere }
+    other = made(&c, &body, second, at, &meant, &cut) else gives_none(&cut)
   }
-  if below == nowhere or (length(all) == 2 and other == nowhere) { return none }
+  if below == nowhere or (length(all) == 2 and other == nowhere) { return nowhere }
   let value = c.fresh(type_in(&body, part), below, ".same", 0)
   var row = step
   row.mark = c.step(at).mark
@@ -895,7 +939,7 @@ positional fn leaves(c: &Edited.Code, region: u32) -> bool {
 
 // Finds what is known at the step [at]: what the conditions around it and the `if`s in front of it that leave say, and
 // what follows from these.
-positional fn learn(c: &Edited.Code, here: &Here, at: u32) {
+positional fn learn(c: &Edited.Code, here: &Here, at: u32, cut: &Cut) {
   let f = &here.facts
   if not here.is_ready {
     f.about.count = 0
@@ -946,6 +990,8 @@ positional fn learn(c: &Edited.Code, here: &Here, at: u32) {
     follows(&c, one, &to)
     if is_truth(&c, one.of) { f.learn(&c, one.of, (one.number == 1) == one.holds) }
   }
+  // Less is known here than there is to know, which only matters if the call stays.
+  if next < to.count { cut.is_hit = true }
 }
 
 positional fn follow(c: &Edited.Code, f: &Facts.Facts, at: u32) {
@@ -1012,13 +1058,14 @@ positional fn holds(
   wanted: bool,
   at: u32,
   meant: &Lists.List(Meant),
+  cut: &Cut,
 ) -> bool depth deepest bound most_looked {
   let from = Replacing.plain(&body, value)
   if let number = number_in(&body, from) { return (number != 0) == wanted }
   let mark = meant.count
   for one in here.truths.used() {
     if not is_truth(&c, one.of) { continue }
-    let same = fits(&c, &body, from, one.of, &meant) else false
+    let same = fits(&c, &body, from, one.of, &meant, &cut) else gives_up(&cut)
     meant.truncate(mark)
     if same and ((one.number == 1) == one.holds) == wanted { return true }
   }
@@ -1027,30 +1074,37 @@ positional fn holds(
   let reads = Pir.reads(of = &body, step = step)
   let x = reads[0] else { return false }
   let y = reads[1] else x
-  if step.op == .complement { return holds(&c, &here, &body, x, not wanted, at, &meant) else false }
+  if step.op == .complement { return holds(&c, &here, &body, x, not wanted, at, &meant, &cut) else gives_up(&cut) }
   if step.op == .bits_and or step.op == .bits_or {
-    let one = holds(&c, &here, &body, x, wanted, at, &meant) else false
-    let two = holds(&c, &here, &body, y, wanted, at, &meant) else false
+    let one = holds(&c, &here, &body, x, wanted, at, &meant, &cut) else gives_up(&cut)
+    let two = holds(&c, &here, &body, y, wanted, at, &meant, &cut) else gives_up(&cut)
     return if (step.op == .bits_and) == wanted then one and two else one or two
   }
   if step.op == .branch and step.other != 0 {
     let nth = place_of(&body, from)
-    let a = holds(&c, &here, &body, ended(&body, step.region, nth), wanted, at, &meant) else false
-    let b = holds(&c, &here, &body, ended(&body, step.other, nth), wanted, at, &meant) else false
+    let a = holds(&c, &here, &body, ended(&body, step.region, nth), wanted, at, &meant, &cut) else gives_up(&cut)
+    let b = holds(&c, &here, &body, ended(&body, step.other, nth), wanted, at, &meant, &cut) else gives_up(&cut)
     if a and b { return true }
-    if a { return holds(&c, &here, &body, x, true, at, &meant) else false }
-    return b and (holds(&c, &here, &body, x, false, at, &meant) else false)
+    if a { return holds(&c, &here, &body, x, true, at, &meant, &cut) else gives_up(&cut) }
+    return b and (holds(&c, &here, &body, x, false, at, &meant, &cut) else gives_up(&cut))
   }
   if not step.op.is_comparison() { return false }
-  if let number = worked_out(&c, &body, from, at, &meant) { return (number != 0) == wanted }
-  return compares(&c, &here, &body, if wanted then step.op else step.op.opposite(), x, y, at, &meant)
+  if let number = worked_out(&c, &body, from, at, &meant, &cut) { return (number != 0) == wanted }
+  return compares(&c, &here, &body, if wanted then step.op else step.op.opposite(), x, y, at, &meant, &cut)
 }
 
 // The number that [value] of a line is at the step [at], if numbers alone make it there, of whatever types.
-positional fn worked_out(c: &Edited.Code, body: &Pir.Body, value: u32, at: u32, meant: &Lists.List(Meant)) -> u128? {
+positional fn worked_out(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  value: u32,
+  at: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> u128? {
   let mark = meant.count
   let steps = c.steps.count
-  let own = made(&c, &body, value, at, &meant) else nowhere
+  let own = made(&c, &body, value, at, &meant, &cut) else gives_none(&cut)
   meant.truncate(mark)
   c.begin()
   for k in steps..c.steps.count { c.work_out(k) }
@@ -1073,6 +1127,7 @@ positional fn compares(
   y: u32,
   at: u32,
   meant: &Lists.List(Meant),
+  cut: &Cut,
 ) -> bool {
   let mark = meant.count
   let number: u128? = number_in(&body, y)
@@ -1080,7 +1135,7 @@ positional fn compares(
     // That it is this number, or another.
     if let own = number {
       if (op == .equal or op == .unequal) and (one.holds or one.number == own) {
-        let same = fits(&c, &body, x, one.of, &meant) else false
+        let same = fits(&c, &body, x, one.of, &meant, &cut) else gives_up(&cut)
         meant.truncate(mark)
         if same and ((one.number == own) == one.holds) == (op == .equal) { return true }
       }
@@ -1092,16 +1147,16 @@ positional fn compares(
     let b = c.read_at(c.maker(one.of), 1)
     for turn in 0..2 {
       if (if turn == 0 then says else says.mirrored()) != op { continue }
-      let is_first = fits(&c, &body, x, if turn == 0 then a else b, &meant) else false
-      let is_second = is_first and (fits(&c, &body, y, if turn == 0 then b else a, &meant) else false)
+      let is_first = fits(&c, &body, x, if turn == 0 then a else b, &meant, &cut) else gives_up(&cut)
+      let is_second = is_first and (fits(&c, &body, y, if turn == 0 then b else a, &meant, &cut) else gives_up(&cut))
       meant.truncate(mark)
       if is_second { return true }
     }
   }
   // Both sides are worked out here as far as that goes, and their steps are gone again behind that.
   let steps = c.steps.count
-  let a = made(&c, &body, x, at, &meant) else nowhere
-  let b = made(&c, &body, y, at, &meant) else nowhere
+  let a = made(&c, &body, x, at, &meant, &cut) else gives_none(&cut)
+  let b = made(&c, &body, y, at, &meant, &cut) else gives_none(&cut)
   meant.truncate(mark)
   let f = &here.facts
   f.reach(c.values.count, &c.room)

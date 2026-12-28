@@ -50,6 +50,8 @@ export struct Polish {
   functions: u32 = 0           /// How many functions were walked through,
   left: u32 = 0                /// how many of those the walks could not take,
   changed: u32 = 0             /// and how many changed when the walks ran once more.
+  /// How many calls that a line with `=>` may fit stay as they are since `Swaps` came to one of its limits.
+  kept: u32 = 0
 }
 
 // What the threads share. Nobody writes [m] before all functions are done: each thread keeps what it made in memory of
