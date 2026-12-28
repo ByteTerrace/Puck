@@ -423,6 +423,11 @@ fn work_on(given: ptr) -> u32 {
     let one = &claims[atomic_add(u32, address(s.next), 1)] else { break }
     is_whole = settle(&own, &m, rows, &one)
   }
+  // What the last line of this core took would else stay until all cores are done. Only [Worker.stays] is read then.
+  if is_open {
+    own.work.close()
+    own.proof.close()
+  }
   if not is_whole { atomic_exchange(u32, address(s.is_short), 1) }
   return 0
 }
@@ -466,22 +471,30 @@ positional fn settle(own: &Worker, m: &Pir.Module, rows: &[u32], c: &Claim) -> b
   r.memory = work.zeros(c.inputs.bytes)
   r.base = frame_at
   if work.short or not r.open(from = &work.from) { return false }
+  // One list for the views of all calls, since a line can be tried with many thousand inputs.
+  let lent = stack(Lists.List(Spans.Span))
   if c.why.outcome == .differs {
     for input in stack([c.why.input, c.why.other]) {
       if input.count == 0 and length(c.places) != 0 { continue }
       put_input(&c, &stays, input.view(numbers.used()) else [])
       Framing.write(&c.inputs, &c.input, &r.memory)
       r.left = most_steps
-      if run(&r, &work, &c) != .fails { continue }
+      if run(&r, &work, &c, &lent) != .fails { continue }
       c.verdict = .wrong
       return not stays.short
     }
   }
-  return try_every(&r, &work, &stays, &c) and not stays.short
+  return try_every(&r, &work, &stays, &c, &lent) and not stays.short
 }
 
 // Tries [c] with every input that there is, if these are few enough.
-positional fn try_every(r: &Interpreter.Run, work: &Supplies.Supply, stays: &Supplies.Supply, c: &Claim) -> bool {
+positional fn try_every(
+  r: &Interpreter.Run,
+  work: &Supplies.Supply,
+  stays: &Supplies.Supply,
+  c: &Claim,
+  lent: &Lists.List(Spans.Span),
+) -> bool {
   let i = &c.inputs
   let all = Exhausting.every(&i, most_tried)
   if all == 0 { return true }
@@ -489,7 +502,7 @@ positional fn try_every(r: &Interpreter.Run, work: &Supplies.Supply, stays: &Sup
   for place in 0..min(all, most_tried) {
     if not Exhausting.nth(&i, &stays, place, &c.input) { continue }
     Framing.write(&i, &c.input, &r.memory)
-    let came = run(&r, &work, &c)
+    let came = run(&r, &work, &c, &lent)
     if came == .fails { c.verdict = .wrong }
     c.is_slow = came == .unknown
     if came != .holds or work.short { return not work.short }
@@ -501,8 +514,13 @@ positional fn try_every(r: &Interpreter.Run, work: &Supplies.Supply, stays: &Sup
 // What a line came to for one input.
 enum Came { holds fails unknown }
 
-// Runs [c] with what lies in the frame of [r], with the steps that [r] has left.
-positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim) -> Came {
+// Runs [c] with what lies in the frame of [r], with the steps that [r] has left, and lists in [lent] what it may reach.
+positional fn run(
+  r: &Interpreter.Run,
+  work: &Supplies.Supply,
+  c: &Claim,
+  lent: &Lists.List(Spans.Span),
+) -> Came {
   let i = &c.inputs
   // The one that has no condition says nothing of it.
   r.memory[ReportPlaces.asks_at] = 1 else { return .unknown }
@@ -510,7 +528,7 @@ positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim) -> Cam
   var count: u32 = 1
   for leaf in i.leaves.used() { count = sat(count + u32(leaf.type.lanes)) }
   let to = Interpreter.arguments(&r, count, &work.from) else { return .unknown }
-  let lent = stack(Lists.List(Spans.Span))
+  lent.clear()
   work.push(&lent, Spans.Span(at = 0, count = Domains.report_bytes))
   var at: u32 = 0
   for leaf in i.leaves.used() {
