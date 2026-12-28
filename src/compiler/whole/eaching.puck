@@ -103,6 +103,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   var wrong: u32 = 0
   var halves: u32 = 0
   var untried: u32 = 0
+  var unended: u32 = 0
   if own.count != 0 {
     let folder = m.room.joined([root, "/", m.room.decimal(Os.now_ns())])
     // It is there already for a run that began in the same nanosecond, and else the system said why.
@@ -150,6 +151,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       var said = m.read(log) else ""
       if says(said, unjudged) { wrap(halves += 1) }
       if says(said, Examining.untried_here) { wrap(untried += 1) }
+      if says(said, Examining.unended_here) { wrap(unended += 1) }
       if one.ran and one.code == 0 { continue }
       wrap(wrong += 1)
       if json {
@@ -198,6 +200,15 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     let what = m.room.joined([
       many,
       " of them have blocks that were not tried as machine code, for want of instructions that this processor lacks. ",
+      "`puckc check <file>` says how many and which.\n",
+    ])
+    if json { Shell.warn(what) } else { Shell.say(what) }
+  }
+  if unended != 0 {
+    let many: [u8] = m.room.decimal(unended)
+    let what = m.room.joined([
+      many,
+      " of them have blocks that were not tried to their end, for want of instructions that this processor lacks. ",
       "`puckc check <file>` says how many and which.\n",
     ])
     if json { Shell.warn(what) } else { Shell.say(what) }

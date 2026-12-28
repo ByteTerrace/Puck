@@ -1672,6 +1672,8 @@ The interpreter explains failures.
 
 The interpreter runs the instructions of SHA and AES on every processor. A block that meets one which the processor
 of the check lacks is not run as machine code there, and `check` says how many blocks were not and for want of what.
+Where the interpreter gives up such a block, nothing tries it to its end. That is no failure of the program: `check`
+says in a sentence of its own how many blocks were not tried to their end, and for want of what.
 Such a file is checked again each time.
 
 A block may reach only what it is given. The interpreter stops where it leaves a view. Machine code runs
