@@ -29,6 +29,9 @@ fn f(a: u32, b: u32, d: u32) -> u32 where d < a and a < b and b < d { return a }
 module Nevers10
 // says T047
 fn f(a: u32 in 0..=3, b: u32 in 5..=9) -> u32 where b < a { return a }
+module Nevers11
+// says T047
+fn f(v: [u32], a: u64) -> u32 where a < length(v) and length(v) < 1 { return v[a] }
 module Nevers12
 // says T047
 fn f(v: [u32; 3]) -> u64 where length(v) > 3 { return length(v) }

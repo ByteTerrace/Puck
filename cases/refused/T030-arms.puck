@@ -1,0 +1,8 @@
+/// What an arm says that is no variant.
+module Arms
+
+enum Op { load(u8) store }
+
+fn a(op: Op) -> u32 { return match op { load(2) { 1 } store { 2 } } }  // says T030 placeholder "An arm for `load` gives its value a name"
+fn b(op: Op) -> u32 { return match op { 0..3 { 1 } store { 2 } } }  // says T030 "`0..3` is not a variant of `Op`"
+fn c(op: Op) -> u32 { return match op { load(x) { x } "a" { 2 } } }  // says T030

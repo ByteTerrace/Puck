@@ -71,7 +71,7 @@ fn f() -> u32 { return a[0] }
 module Constants18
 // says T033
 fn g(f: fn(x: u32) -> u32) -> u32 { return f(3) }
-// says T033, R001
+// says T033
 const a: u32 = g((x) { x + 1 })
 fn f() -> u32 { return a }
 module Constants19
@@ -94,6 +94,6 @@ fn f() -> u32 { return n }
 module Constants26
 struct R { a: [u8] b: u32 }
 const r: [R] = [R(a = "ab", b = 1), R(a = "", b = 2)]
-// says R011, A004
+// says R011
 const m: u8 = r[1].a[0]
 fn f() -> u8 { return m }

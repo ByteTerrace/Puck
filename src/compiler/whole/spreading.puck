@@ -132,6 +132,7 @@ export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand
   c.s.worked = Lists.List(memory = [])
   c.s.given = Lists.List(memory = [])
   c.s.unsure = Lists.List(memory = [])
+  c.s.refused = Lists.List(memory = [])
   c.s.wants = Lists.List(memory = [])
   let m = &c.s.m
   m.functions = Lists.List(memory = [])

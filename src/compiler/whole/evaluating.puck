@@ -9,10 +9,12 @@ module Evaluating
 import Constants
 import Core
 import Edges
+import Interpreter
 import Kinds
 import Lists
 import Machines
 import Spans
+import Texts
 import Subjects
 import Types
 import Views
@@ -46,12 +48,59 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
       Subjects.Answer(
         is_there = is_there,
         follows = m.is_open and m.follows(),
+        is_refused = row != 0 and m.halt.function == nowhere and (m.halt.stop == .refused or m.halt.stop == .fault),
+        why = if is_there or row == 0 then "" else why(&m, &c),
+        check = if m.halt.home == c.s.here then m.halt.node else 0,
         numbers = Spans.between(at = first, end = c.s.answered.count),
       ),
     )
   }
   c.s.wanted.count = 0
   return true
+}
+
+// The name of the function that the run ended in, or nothing for the code of the constant.
+positional fn name_of(c: &Writing.Writer, halt: Machines.Halt) -> [u8] {
+  if halt.function == nowhere { return "" }
+  if halt.home == c.s.here {
+    let own = c.s.m.functions.get(halt.function) else { return "" }
+    return c.s.text(own.name)
+  }
+  let there = &c.s.others[halt.home] else { return "" }
+  let module = &there.module[0] else { return "" }
+  let own = module.functions.get(halt.function) else { return "" }
+  return c.s.work.joined([c.s.text(there.name), ".", c.s.text(own.name)])
+}
+
+// What ended the last run, and where.
+positional fn why(m: &Machines.Machine, c: &Writing.Writer) -> [u8] {
+  let halt = m.halt
+  let digits = stack([u8; Texts.longest_number])
+  let reason: [u8] = match halt.stop {
+    none, done { return "" }
+    tired {
+      c.s.work.joined([
+        "it takes more than ",
+        Texts.decimal(Machines.patience, digits),
+        " steps, the most for one value"
+      ])
+    }
+    refused { "a check does not hold there" }
+    astray { "it reaches memory that is not there" }
+    endless { "a loop passes its `bound`" }
+    deep { "calls go deeper than their `depth`" }
+    many { "there are more calls than their `bound`" }
+    full { "there is no more memory" }
+    // Where nobody proved a check the code ends the program if it fails.
+    fault { if halt.function == nowhere then "a check does not hold there" else "it stops there" }
+    asks_pointer, asks_call, asks_split, unknown { "it needs what only a program that runs has" }
+  }
+  let name = name_of(&c, halt)
+  let place = if halt.home == c.s.here and halt.node != 0 then c.s.quoted(halt.node, "") else ""
+  return c.s.kept.joined([
+    "Its run ended", if name == "" then "" else " in `", name, if name == "" then "" else "`",
+    if place == "" then "" else " at ", place, ": ", reason
+  ])
 }
 
 // Puts the numbers behind [to] that the last run gave as a value of [type].

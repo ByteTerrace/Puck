@@ -197,6 +197,8 @@ positional fn named_by(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
   let around = c.s.tree.parent(node)
   let is_callee = kind == .Name and c.s.kind(around) == .Invoke and c.s.first(around) == node
   let what = if is_callee then c.s.called(c.s.run(text)) else c.s.declared(c.s.run(text))
+  // A parameter that is a function is what a call of its name runs.
+  if is_callee and is_function(&c, node_of(&c, item), node, text) { return }
   // A method can have the name of a parameter or a local, which is what a name that nobody calls means then.
   if what.means == .function and kind == .Name and not is_callee and is_own(&c, node_of(&c, item), node, text) {
     return
@@ -257,6 +259,16 @@ positional fn is_parameter(c: &Writing.Writer, node: u32, at: u32, text: [u8]) -
   let all = c.s.child(node, .Parameters)
   if block == nowhere or all == nowhere or at < block { return false }
   return any(for k in 0..c.s.count(all) { c.s.word(c.s.part(all, k), 0) == text })
+}
+
+// Whether the parameter [text] of the function [node], in whose block [at] stands, takes a function.
+positional fn is_function(c: &Writing.Writer, node: u32, at: u32, text: [u8]) -> bool {
+  if not is_parameter(&c, node, at, text) { return false }
+  let all = c.s.child(node, .Parameters)
+  return any(for k in 0..c.s.count(all) {
+    let own = c.s.part(all, k)
+    c.s.word(own, 0) == text and c.s.child(own, .BehaviourType) != nowhere
+  })
 }
 
 // Whether [text] is a parameter of the item [node] as seen from [at], or something in the item is declared by it.
