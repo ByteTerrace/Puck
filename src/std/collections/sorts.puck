@@ -47,10 +47,10 @@ fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) 
 /// the length cannot be proved, handle the call with `else`. A short buffer leaves [items] unchanged.
 ///
 /// For a nonempty input of n elements the comparison path calls [less] at most `n * ceil(log2(n))` times. The number of
-/// moves can be higher. A sorted or strictly descending input needs one scan and at most one reversal. A short unsorted
-/// tail can trigger insertion, which may shift most of the sorted prefix for each new element. The main merge selects
-/// elements without branching on each comparison, so a simple rule without short-circuit `and` or `or` can avoid
-/// unpredictable branches.
+/// moves can be higher. A sorted input needs one scan. A strictly descending one is read through and reversed. A short
+/// unsorted tail can trigger insertion, which may shift most of the sorted prefix for each new element. The main merge
+/// selects elements without branching on each comparison, so a simple rule without short-circuit `and` or `or` can
+/// avoid unpredictable branches.
 ///
 ///     Sorts.sort(items = times, room = stack([u32; 300]))
 ///     Sorts.sort(items = hand, room = stack([Card; 8]), less = (a, b) { a.suit < b.suit })
@@ -365,7 +365,8 @@ fn merge_bottom_up(items: &[T], room: &[T], ready: u64, before: fn(a: T, b: T) -
 
 // Merge the runs of sixteen in [first] level by level, each pass into the other array, for the [levels] that follow
 // the first one. Only the final run at each level can be short.
-fn merge_levels(first: &[T], second: &[T], levels: u64 in 0..=bits(u64), before: fn(a: T, b: T) -> bool) where T in any {
+fn merge_levels(first: &[T], second: &[T], levels: u64 in 0..=bits(u64), before: fn(a: T, b: T) -> bool)
+    where T in any {
   let n = length(first)
   var width = 2 * first_run
   for k in 1..levels {
@@ -1211,7 +1212,8 @@ fn settled(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) ->
 
 // Where each key is less than the one before it, turn the row around and say `true`. No two keys are equal then, so
 // that keeps every tie. Any other row is left as it is, at its first pair that does not fall.
-fn turned_if_falling(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) -> bool where T in any, I in any {
+fn turned_if_falling(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) -> bool
+    where T in any, I in any {
   let start = all.keys[0] else { return false }
   var last = number(it = start)
   for i in 1..length(all.keys) {
@@ -1272,7 +1274,7 @@ fn by_radix(
       let own = stack([u64 in 0..64; most_digits])
       let count = digits_of(bits = bits, to = &own)
       let least = min(count, enough)
-      // set_apart moves every pair to the other side, so an odd digit is not copied back first.
+      // [set_apart] moves every pair to the other side, so an odd digit is not copied back first.
       if by_digits_aside(all = all, spare = spare, firsts = own, count = least, number = number, carries = carries) {
         set_apart(from = spare, to = all, high = high, shared = member & high, number = number, carries = carries)
       } else {
@@ -1380,7 +1382,8 @@ example {
 }
 
 // [firsts] lists [count] digits highest first. Sort [all] by processing them lowest first so stable passes preserve
-// earlier decisions within ties. Digits go in pairs, to [spare] and back. With an odd [count] the highest one is left.
+// earlier decisions within ties. Digits go in pairs, to [spare] and back. With an odd [count] the highest one goes
+// alone.
 fn by_digits(
   all: Pairs(T, I),
   spare: Pairs(T, I),
@@ -1406,7 +1409,9 @@ fn by_digits_aside(
   var left: u64 in 0..=most_digits = count
   for _ in 0..most_digits / 2 {
     if left < 2 { break }
-    by_two(all = all, spare = spare, first = firsts[left - 1], next = firsts[left - 2], number = number, carries = carries)
+    let first = firsts[left - 1]
+    let next = firsts[left - 2]
+    by_two(all = all, spare = spare, first = first, next = next, number = number, carries = carries)
     left -= 2
   }
   if left == 0 { return false }
