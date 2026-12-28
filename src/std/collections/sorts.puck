@@ -224,7 +224,7 @@ fn record(id: u32, rank: u64) -> Large {
 // Whether [got] is all of the record [id].
 fn is_record(got: Large, id: u32, rank: u64) -> bool {
   let was = record(id = id, rank = rank)
-  return all(got.one == was.one) and all(got.other == was.other) and got.rank == rank
+  return got.one == was.one and got.other == was.other and got.rank == rank
 }
 
 // Whether [items] hold the 100 records of the ranks `id * 37 % 11`, each whole, by rank and then by ID.
@@ -252,7 +252,7 @@ example {
 }
 
 example {
-  // Without [less], [sort_places] goes by the rank of each element, which keeps the sign.
+  // Without `less`, [sort_places] goes by the rank of each element, which keeps the sign.
   let items = stack([5i32, -3, 9, 0, -3, 7, -8, 2, 5, 1])
   let sorted = stack([-8i32, -3, -3, 0, 1, 2, 5, 5, 7, 9])
   sort_places(items = items)
@@ -342,41 +342,41 @@ fn insert_tail(items: &[T], done: u64, before: fn(a: T, b: T) -> bool) where T i
 }
 
 // Merge from the bottom up: runs of eight first, then pairs of runs until one is left. The first [ready] elements of
-// [items] are already whole runs of eight.
+// [items] are already whole runs of eight. The runs of eight go to whichever of [items] and [room] lets the last level
+// end in [items]. Each case names its two views, because a view that is chosen at run time may be either one to the
+// memory check, which then cannot judge the merges whole.
 fn merge_bottom_up(items: &[T], room: &[T], ready: u64, before: fn(a: T, b: T) -> bool) where T in any
     where length(items) <= length(room) and ready <= length(items) {
   let n = length(items)
   if n == 0 { return }
   let levels = bits(u64) - u64(lzcnt((n - 1) / first_run))
-  // Choose the first destination by merge-level parity so the final pass lands in [items] without a copy.
-  let ends_here = levels % 2 == 0
-  let start = if ends_here then items else room
-  let other = if ends_here then room else items
-  let first = &start[0..n] else { return }
-  let second = &other[0..n] else { return }
+  let spare = &room[0..n]
   // Reuse complete runs found by the scan. Each saves 18 comparisons for eight already scanned
   // elements. Keep the partial run with the tail so every merge still starts on a run boundary.
-  if ready > 0 and not ends_here { Views.copy_items(to = first, from = items[0..ready]) }
-  eights(from = items[ready..], by = &second[ready..], to = &first[ready..], before = before)
-  if levels == 0 { return }
-  merge_first(from = first, to = second, before = before)
-  merge_levels(first = first, second = second, levels = levels, before = before)
+  if levels % 2 == 0 {
+    eights(from = items[ready..], by = &spare[ready..], to = &items[ready..], before = before)
+    merge_levels(first = items, second = spare, levels = levels, before = before)
+  } else {
+    if ready > 0 { Views.copy_items(to = spare, from = items[0..ready]) }
+    eights(from = items[ready..], by = &items[ready..], to = &spare[ready..], before = before)
+    merge_levels(first = spare, second = items, levels = levels, before = before)
+  }
 }
 
-// Merge the runs of sixteen in [first] level by level, each pass into the other array, for the [levels] that follow
-// the first one. Only the final run at each level can be short.
+// Merge the runs of eight in [first] level by level, [levels] times, from one of the two views into the other. The
+// result lies in [first] after an even count and in [second] after an odd one. Only the final run at each level can be
+// short.
 fn merge_levels(first: &[T], second: &[T], levels: u64 in 0..=bits(u64), before: fn(a: T, b: T) -> bool)
-    where T in any {
-  let n = length(first)
+    where T in any where length(second) == length(first) {
+  if levels == 0 { return }
+  merge_first(from = first, to = second, before = before)
   var width = 2 * first_run
-  for k in 1..levels {
-    let has_all = if k % 2 == 0 then first else second
-    let gets_all = if k % 2 == 0 then second else first
-    let from = has_all[0..n] else { return }
-    let to = &gets_all[0..n] else { return }
-    merge_level(from = from, to = to, width = width, before = before)
-    wrap(width *= 2)
+  for _ in 0..(levels - 1) / 2 {
+    merge_level(from = second, to = first, width = width, before = before)
+    merge_level(from = first, to = second, width = wrap(width * 2), before = before)
+    wrap(width *= 4)
   }
+  if levels % 2 == 0 { merge_level(from = second, to = first, width = width, before = before) }
 }
 
 fn turn_around(items: &[T]) where T in any {
