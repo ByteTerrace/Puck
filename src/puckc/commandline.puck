@@ -261,6 +261,10 @@ export const opt_seconds: Option = Option(
   says = "Limit the recording time.",
 )
 export const opt_code: Option = Option(word = "--code", says = "Show machine instructions.")
+export const opt_steps: Option = Option(
+  word = "--steps",
+  says = "Show the steps of the function behind the passes, as the text of PIR.",
+)
 export const opt_function: Option = Option(
   word = "--function",
   value = "<Module.function>",
@@ -310,7 +314,10 @@ export const opt_unjudged: Option = Option(
   word = "--unjudged",
   says = "List the functions that the memory check left before their end, each with the module it is in.",
 )
-export const opt_passes: Option = Option(word = "--passes", says = "Run the tests again as the optimization passes leave them, with calls inlined as in a linked program.")
+export const opt_passes: Option = Option(
+  word = "--passes",
+  says = "Run the tests again as the optimization passes leave them, with calls inlined as in a linked program.",
+)
 export const opt_scribble: Option = Option(
   word = "--scribble",
   says = "Overwrite memory below the stack after each instruction on the first test inputs.",
@@ -462,7 +469,10 @@ export const opt_share: Option = Option(
   usual = 5,
   says = "Select the share to judge.",
 )
-export const opt_fit: Option = Option(word = "--fit", says = "Tell what one of each cause costs, by tables with named columns, and how far that may be off.")
+export const opt_fit: Option = Option(
+  word = "--fit",
+  says = "Tell what one of each cause costs, by tables with named columns, and how far that may be off.",
+)
 
 /// Options accepted before or after the operands of every command.
 export const common: [Option] = [
@@ -663,7 +673,7 @@ export const verbs: [Verb] = [
     operands = "[<function-module-or-path>...]",
     summary = "Time workloads or compare previously measured results.",
     details = "Defaults to host code. Use a quiet machine. Pass --judge before saved runs and --compare-runs before the second group. Pass --fit before tables with named columns.",
-  ),
+  )
 ]
 
 /// A switch and the command that accepts it.
@@ -781,6 +791,7 @@ export const bindings: [Binding] = [
   (verb_ask, opt_root),
   (verb_ask, opt_and),
   (verb_ask, opt_code),
+  (verb_ask, opt_steps),
   (verb_ask, opt_isa),
   (verb_rename, opt_root),
   (verb_rename, opt_and),
@@ -809,7 +820,7 @@ export const bindings: [Binding] = [
   (verb_measure, opt_of),
   (verb_measure, opt_by),
   (verb_measure, opt_name),
-  (verb_measure, opt_table),
+  (verb_measure, opt_table)
 ]
 
 /// A prerequisite lets the parser and the help for one command agree even on shared options.
@@ -1066,10 +1077,7 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
       if has(words, opt_out_file) { return conflict(opt_watch, opt_out_file) }
     } else {
       if has(words, opt_out) {
-        return Problem(
-          reason = "without --watch omit",
-          word = opt_out.word,
-        )
+        return Problem(reason = "without --watch omit", word = opt_out.word)
       }
     }
   }
