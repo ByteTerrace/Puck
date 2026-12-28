@@ -1240,7 +1240,7 @@ positional fn may_replace(p: &Pattern, with: [u8]) -> bool {
       continue
     }
     if c == '$' and (Texts.is_letter(c = next) or Texts.is_digit(c = next) or next == '{' or next == '&') {
-      stop(&p, .backreference, none)
+      stop(&p, .capture, none)
       return false
     }
     i += 1
@@ -1742,7 +1742,12 @@ example {
   out.used() == "a[1]$b[22]$c"
   p.count(text = "a1b22c", room = words) == 2
   not p.replace(text = "a1", with = "$1", into = &out, room = words)
-  p.fault == .backreference
+  p.fault == .capture
+  p.message(stack([u8; 128])) == "A replacement has no capture to name: `$0` is the match and `$$` a `$`"
+  not p.replace(text = "a1", with = "$&", into = &out, room = words)
+  p.fault == .capture
+  not p.replace(text = "a1", with = "${x}", into = &out, room = words)
+  p.fault == .capture
   let small = stack(Lists.List(memory = stack([u8; 3])))
   not p.replace(text = "a1b22c", with = "x", into = &small, room = words)
   p.fault == .no_room
@@ -1805,6 +1810,23 @@ example {
   p.read(spelling = "a{20}b", from = &arena.source)
   p.accepts("aaaaaaaaaaaaaaaaaaaab") == none
   p.message(stack([u8; 128])) == "The pattern needs more states than the limit allows, the most is 8"
+}
+
+// A fault of `read` that has no place in the pattern is said without one.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let p = stack(Pattern(state_limit = 8))
+  not p.read(spelling = "a", from = &arena.source)
+  p.fault == .no_memory and p.fault_at == none
+  p.message(stack([u8; 128])) == "The source of memory has none"
+  let wide = stack(Arenas.Arena)
+  wide.over(stack([u8; trial_room]))
+  // The whole and the body of each branch are states of their own, and two states are one too few for them.
+  let q = stack(Pattern(state_limit = 2))
+  not q.read(spelling = "a{20}b|c$", from = &wide.source)
+  q.fault == .many_states and q.fault_at == none
+  q.message(stack([u8; 128])) == "The pattern needs more states than the limit allows, the most is 2"
 }
 
 // The table of a pattern with anchors and lookarounds finds what the pattern finds.

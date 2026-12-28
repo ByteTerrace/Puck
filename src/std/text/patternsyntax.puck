@@ -76,6 +76,7 @@ export enum Fault: u8 {
   after_subtraction = 35    /// Something stands behind a class that is taken away.
   not_read = 36             /// A call needs a pattern that was read, and none was.
   not_whole = 37            /// A table is asked of a pattern whose states are not all made.
+  capture = 38              /// A replacement names a capture, such as `$1`, `$&` or `${x}`.
 }
 
 const said: [[u8]; Fault] = [
@@ -117,6 +118,7 @@ const said: [[u8]; Fault] = [
   after_subtraction = "A class that is taken away has to stand last",
   not_read = "No pattern has been read",
   not_whole = "A table takes a pattern whose states are all made",
+  capture = "A replacement has no capture to name: `$0` is the match and `$$` a `$`",
 ]
 
 /// Returns what [fault] says in words, without a place. Of a limit that was passed it says no number: see [limit_of].
