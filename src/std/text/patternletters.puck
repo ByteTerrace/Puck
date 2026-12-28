@@ -33,7 +33,8 @@ export const most_ranges: u32 = 4096
 /// The characters from [low] to [high], both among them.
 export positional struct Range { low: u32 high: u32 }
 
-/// A set of characters that is being put together, in room of the caller.
+/// A set of characters that is being put together, in room of the caller. Its ranges stand in order, and no two of them
+/// touch or lie over each other, so the room holds what the set is, however it was said.
 export struct Draft {
   ranges: &[Range]
   count: u32 = 0       /// How many of [ranges] are used.
@@ -42,12 +43,55 @@ export struct Draft {
 
 /// Puts the characters from [low] to [high] into [to].
 export fn add(to: &Draft, low: u32, high: u32) {
-  let at = to.count
-  to.ranges[at] = Range(low, high) else {
-    to.is_full = true
-    return
+  let n = to.count
+  // The ranges from `from` up to `past` touch the new one or lie over it.
+  var from: u32 = 0
+  while from < n bound greatest(u32) {
+    let one = range_at(to.ranges, from) else { break }
+    if sat(one.high + 1) >= low { break }
+    sat(from += 1)
   }
-  to.count = sat(at + 1)
+  var past = from
+  var start = low
+  var end = high
+  while past < n bound greatest(u32) {
+    let one = range_at(to.ranges, past) else { break }
+    if one.low > sat(end + 1) { break }
+    start = min(start, one.low)
+    end = max(end, one.high)
+    sat(past += 1)
+  }
+  if past == from {
+    // It joins none, so those behind it make room, the last one first.
+    if u64(n) >= length(to.ranges) {
+      to.is_full = true
+      return
+    }
+    var at = n
+    while at > from bound greatest(u32) {
+      let before = range_at(to.ranges, sat(at - 1)) else { break }
+      if not put_range(to.ranges, at, before) { break }
+      sat(at -= 1)
+    }
+    to.count = sat(n + 1)
+  } else {
+    // All that it joins become one.
+    let gone = sat(sat(past - from) - 1)
+    for i in past..n {
+      let one = range_at(to.ranges, i) else { break }
+      if not put_range(to.ranges, sat(i - gone), one) { break }
+    }
+    to.count = sat(n - gone)
+  }
+  if not put_range(to.ranges, from, Range(start, end)) { to.is_full = true }
+}
+
+// Reads and stores where the caller knows more of the index than it has to.
+positional fn range_at(from: [Range], at: u64) -> Range? { return from[at] else none }
+
+positional fn put_range(to: &[Range], at: u64, value: Range) -> bool {
+  to[at] = value else { return false }
+  return true
 }
 
 /// Empties [draft] for the next set.
@@ -56,39 +100,7 @@ export fn clear(draft: &Draft) {
   draft.is_full = false
 }
 
-/// Puts the ranges of [draft] in order and joins those that touch or lie over each other. All that reads a set asks for
-/// this first.
-export fn settle(draft: &Draft) {
-  let n = draft.count
-  for i in 1..n {
-    let one = draft.ranges[i] else { return }
-    var at = i
-    // The room is the caller's, so only the type of the count bounds it.
-    while at > 0 bound greatest(u32) {
-      let before = draft.ranges[at - 1] else { return }
-      if before.low <= one.low { break }
-      draft.ranges[at] = before else { return }
-      at -= 1
-    }
-    draft.ranges[at] = one else { return }
-  }
-  var kept: u32 = 0
-  for i in 0..n {
-    let one = draft.ranges[i] else { return }
-    if kept > 0 {
-      let last = draft.ranges[kept - 1] else { return }
-      if one.low <= sat(last.high + 1) {
-        draft.ranges[kept - 1] = Range(last.low, max(last.high, one.high)) else { return }
-        continue
-      }
-    }
-    draft.ranges[kept] = one else { return }
-    sat(kept += 1)
-  }
-  draft.count = kept
-}
-
-/// Makes [draft], which is settled, the set of all characters that it lacks. A byte that is no UTF-8 is no character,
+/// Makes [draft] the set of all characters that it lacks. A byte that is no UTF-8 is no character,
 /// and stays out. [spare] is room for as many ranges again.
 export fn negate(draft: &Draft, spare: &[Range]) {
   var next: u32 = 0
@@ -129,7 +141,7 @@ export fn add_any_case(to: &Draft, low: u32, high: u32) {
   if (low <= 'k' and high >= 'k') or (low <= 'K' and high >= 'K') { add(to = &to, low = kelvin, high = kelvin) }
 }
 
-/// Returns how many characters [draft], which is settled, holds.
+/// Returns how many characters [draft] holds.
 export fn size_of(draft: Draft) -> u32 {
   var total: u32 = 0
   for i in 0..draft.count {
@@ -158,7 +170,7 @@ export fn open(pool: &Pool, from: &Memory.Source) -> bool {
   return true
 }
 
-/// Returns the number of the set of [draft], which is settled, or `none` if the pool is full. A set that is there
+/// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there
 /// already keeps its number.
 export fn keep(pool: &Pool, draft: Draft) -> u32? {
   for i in 0..pool.count {

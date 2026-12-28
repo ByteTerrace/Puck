@@ -67,7 +67,7 @@ export enum Fault: u8 {
   condition_within = 29     /// An anchor or lookaround stands where it cannot be. See [Patterns].
   condition_complement = 30 /// One stands within `~(...)`.
   condition_repeated = 31   /// One stands within a part that repeats.
-  condition_middle = 32     /// A lookaround of more than one letter stands in the middle of the pattern.
+  condition_middle = 32     /// A lookbehind of more than one letter does not stand in front, or such a lookahead behind.
   many_branches = 33        /// Anchors and lookarounds part the pattern into too many branches.
   many_terms = 34           /// The pattern needs more terms than the machine has room for.
   many_states = 35          /// It needs more states than the machine may have.
@@ -77,12 +77,12 @@ export enum Fault: u8 {
 
 const said: [[u8]; Fault] = [
   none = "",
-  long = "The pattern is longer than 4096 bytes",
+  long = "The pattern has more bytes than it can have",
   no_memory = "The source of memory has none",
   utf8 = "These bytes are no UTF-8",
   unclosed_group = "This `(` has no `)`",
   unopened_group = "This `)` has no `(`",
-  deep = "Groups stand in each other more than 64 deep",
+  deep = "Too many groups stand in each other",
   unclosed_class = "This `[` has no `]`",
   range_backward = "This range ends before it begins",
   range_of_class = "A class of characters is no end of a range",
@@ -92,7 +92,7 @@ const said: [[u8]; Fault] = [
   repeated_twice = "A repetition cannot be repeated; put it in a group",
   lazy = "Lazy and possessive repetitions are not taken: a match is the longest one",
   repeat_order = "The second count is below the first",
-  repeat_large = "A count is above 1000",
+  repeat_large = "A count is too large",
   escape = "This escape means nothing",
   lone_escape = "Nothing follows this `\\`",
   backreference = "Backreferences and octal escapes are not taken",
@@ -104,20 +104,32 @@ const said: [[u8]; Fault] = [
   category = "Unicode categories are not taken: their tables are not here",
   case_past_ascii = "Case that does not count is known for ASCII alone",
   many_sets = "The sets of characters are too many or too large",
-  many_letters = "The pattern tells more than 256 letters apart",
+  many_letters = "The pattern tells too many letters apart",
   condition_within = "An anchor or lookaround cannot stand in a lookaround here",
   condition_complement = "An anchor or lookaround cannot stand in a complement",
   condition_repeated = "An anchor or lookaround cannot stand in a part that repeats",
-  condition_middle = "A lookaround of more than one letter can only stand at an end of the pattern",
-  many_branches = "Anchors and lookarounds part the pattern into more than 16 branches",
+  condition_middle = "A lookbehind of more than one letter can only stand in front, and such a lookahead only behind",
+  many_branches = "Anchors and lookarounds part the pattern into too many branches",
   many_terms = "The pattern needs more terms than there is room for",
   many_states = "The pattern needs more states than the limit allows",
   no_room = "The room for the search or its result is too small",
   after_subtraction = "A class that is taken away has to stand last",
 ]
 
-/// Returns what [fault] says in words, without a place.
+/// Returns what [fault] says in words, without a place. Of a limit that was passed it says no number: see [limit_of].
 export fn words_of(fault: Fault) -> [u8] { return said[fault] }
+
+/// Returns the limit of the reader or of the letters that [fault] says was passed, for a message to write behind
+/// [words_of], or `none` for a fault of another kind.
+export fn limit_of(fault: Fault) -> u32? {
+  match fault {
+    long { return most_spelling }
+    deep { return most_nesting }
+    repeat_large { return most_repeat }
+    many_letters { return PatternLetters.most_letters }
+    else { return none }
+  }
+}
 
 // ---- The tree
 
@@ -186,7 +198,9 @@ export struct Reader {
   tree: Tree
   pool: PatternLetters.Pool
   draft: PatternLetters.Draft
-  spare: &[PatternLetters.Range]
+  spare: &[PatternLetters.Range]   // Room for a set while what it lacks is worked out,
+  held: &[PatternLetters.Range]    // for the first set of a subtraction while the second is read,
+  aside: &[PatternLetters.Range]   // and for what a class lacks.
   items: &[u32]
   item_count: u32 = 0
   frames: &[Frame]
@@ -249,12 +263,16 @@ positional fn open(r: &Reader, from: &Memory.Source) -> bool {
   let frames = room([Frame; most_nesting + 1], &from) else { return false }
   let drafted = room([PatternLetters.Range; most_in_set], &from) else { return false }
   let spare = room([PatternLetters.Range; most_in_set], &from) else { return false }
+  let held = room([PatternLetters.Range; most_in_set], &from) else { return false }
+  let aside = room([PatternLetters.Range; most_in_set], &from) else { return false }
   r.tree.nodes = nodes
   r.tree.kids = kids
   r.items = items
   r.frames = frames
   r.draft.ranges = drafted
   r.spare = spare
+  r.held = held
+  r.aside = aside
   return PatternLetters.open(pool = &r.pool, from = &from)
 }
 
@@ -462,7 +480,6 @@ positional fn literal(r: &Reader, letter: u32, at: u64) {
 
 // Keeps the set that is put together, or what it lacks, and returns its number.
 positional fn keep_set(r: &Reader, is_negated: bool, at: u64) -> u32 {
-  r.draft.settle()
   if is_negated { r.draft.negate(r.spare) }
   if r.draft.is_full {
     stop(&r, .many_sets, at)
@@ -618,21 +635,26 @@ positional fn escaped(r: &Reader, at: u64) -> Escaped {
   return Escaped(kind = .other, letter = c)
 }
 
-// Makes the ranges of the set from [has] on all characters that they lack, and leaves those in front of them as they are.
-positional fn negate_behind(r: &Reader, has: u32) {
-  let tail = &r.draft.ranges[has..] else { return }
-  let others = stack(PatternLetters.Draft(ranges = tail, count = sat(r.draft.count - has)))
-  others.settle()
-  others.negate(r.spare)
-  r.draft.count = sat(has + others.count)
-  if others.is_full { r.draft.is_full = true }
+// Puts every range of [from] into [to], which says so if one did not fit, there or here.
+positional fn add_all(to: &PatternLetters.Draft, from: PatternLetters.Draft) {
+  for i in 0..from.count {
+    let one = from.ranges[i] else { break }
+    PatternLetters.add(to = &to, low = one.low, high = one.high)
+  }
+  if from.is_full { to.is_full = true }
 }
 
 positional fn add_class(r: &Reader, kind: Escape, is_negated: bool) {
   let class: PatternClasses.Class = if kind == .digit then .digit else if kind == .blank then .blank else .word
-  let has = r.draft.count
-  PatternClasses.add(to = &r.draft, of = class)
-  if is_negated { negate_behind(&r, has) }
+  if not is_negated {
+    PatternClasses.add(to = &r.draft, of = class)
+    return
+  }
+  // What a class lacks is worked out by itself, and then put beside what the set holds already.
+  let others = stack(PatternLetters.Draft(ranges = r.aside))
+  PatternClasses.add(to = &others, of = class)
+  others.negate(r.spare)
+  add_all(&r.draft, others)
 }
 
 positional fn escape(r: &Reader, at: u64) {
@@ -748,18 +770,24 @@ positional fn class(r: &Reader, at: u64) {
     return
   }
   // What is left is what lies neither outside of the first set nor in the second: the complement of their union.
-  r.draft.settle()
   if not is_negated { r.draft.negate(r.spare) }
   let inner = r.at
+  // Behind a `^` the second set is all but its members, so they are read by themselves, with the first set aside.
   let is_inner_negated = byte(&r, inner) == '^'
-  if is_inner_negated { r.at = sat(inner + 1) }
-  let has = r.draft.count
+  let outside = stack(PatternLetters.Draft(ranges = r.held))
+  if is_inner_negated {
+    r.at = sat(inner + 1)
+    add_all(&outside, r.draft)
+    r.draft.count = 0
+  }
   if members(&r, sat(inner - 1)) {
     stop(&r, .nested_subtraction, inner)
     return
   }
-  // Behind a `^` the second set is all but its members, which stand behind the ranges of the first.
-  if is_inner_negated { negate_behind(&r, has) }
+  if is_inner_negated {
+    r.draft.negate(r.spare)
+    add_all(&r.draft, outside)
+  }
   if byte(&r, r.at) != ']' {
     stop(&r, if r.at < length(r.text) then .after_subtraction else .unclosed_class, at)
     return
@@ -855,11 +883,16 @@ positional fn options(r: &Reader, at: u64) {
 // A class can take away all but some of its members, and what takes away stands last.
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 1 << 18]))
+  arena.over(stack([u8; 1 << 19]))
   let vowels = stack(Reader(text = "[a-z-[^aeiou]]"))
   vowels.read(spelling = "[a-z-[^aeiou]]", allows = .none, from = &arena.source)
   vowels.pool.used == 5
   let more_behind = stack(Reader(text = "[a-z-[b]c]"))
   not more_behind.read(spelling = "[a-z-[b]c]", allows = .none, from = &arena.source)
   more_behind.fault == .after_subtraction
+  // A class holds what it is, not how it is written: these digits, said 31 times, are 62 ranges.
+  let digits = "[\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d]"
+  let repeated = stack(Reader(text = digits))
+  repeated.read(spelling = digits, allows = .none, from = &arena.source)
+  repeated.pool.used == 62
 }

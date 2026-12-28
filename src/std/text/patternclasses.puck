@@ -50,14 +50,11 @@ export fn add(to: &PatternLetters.Draft, of: Class) {
 example {
   let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 128])))
   add(to = &draft, of = .digit)
-  draft.settle()
   PatternLetters.size_of(draft = draft) == 680
   PatternLetters.clear(draft = &draft)
   add(to = &draft, of = .blank)
-  draft.settle()
   PatternLetters.size_of(draft = draft) == 25
   PatternLetters.clear(draft = &draft)
   add(to = &draft, of = .word)
-  draft.settle()
   PatternLetters.size_of(draft = draft) == 63
 }
