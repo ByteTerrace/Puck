@@ -2933,6 +2933,9 @@ positional fn say_taken(l: &Lifetimes, verb: Summaries.Verb, what: Summaries.Ent
   }
 }
 
+// The second entry of [Summaries.Verb.gives] for what the last run of a block gave.
+const given_last: u64 = Summaries.outside | Summaries.given | Summaries.fresh
+
 // Says that a block is handed as [what] one of the places [set]. Memory that the function took is no place for a caller,
 // who hears from where it is instead.
 positional fn say_lent(l: &Lifetimes, what: Summaries.Entry, set: u32) {
@@ -2940,6 +2943,10 @@ positional fn say_lent(l: &Lifetimes, what: Summaries.Entry, set: u32) {
   for m in 0..size(&l, set) {
     let k = member(&l, set, m)
     let base = base_of(&l, k)
+    if k != outer and base.kind == .given and not is_run_over(&l, k) {
+      known = SetPools.without(&l.sets, known, SetPools.one(k))
+      say(&l, .gives, what, Summaries.Entry(rest = given_last))
+    }
     if k == outer or base.kind != .room { continue }
     known = SetPools.without(&l.sets, known, SetPools.one(k))
     let fresh = if is_run_over(&l, k) then 0u64 else Summaries.fresh
@@ -4146,7 +4153,9 @@ positional fn calls(
       if Summaries.verb(row.what) != u32(Summaries.Verb.gives) { continue }
       let what = Summaries.Entry(outer = row.what.outer, rest = row.what.rest & 0xF)
       let its = meant(&l, &types, &m, f, at, step, row.by, 0)
-      if row.by.rest & Summaries.took != 0 {
+      if row.by.outer == 0 and row.by.rest == given_last {
+        say(&l, .gives, what, row.by)
+      } else if row.by.rest & Summaries.took != 0 {
         let flags = row.by.rest & (Summaries.took | Summaries.fresh)
         say_taken(&l, .gives, what, Abodes.Abode(source = with_named(&l, &types, its)), flags)
       } else {
@@ -5895,6 +5904,15 @@ positional fn blocks(
   let times = frame(&l, count)
   let held = frame(&l, count)
   let ways = frame(&l, count)
+  // And what the blocks gave in earlier runs, which the function can hand to a later one.
+  let gave = frame(&l, 1)
+  // Of what a run before the last one gave nobody knows which that was. Nor of several blocks which of them ran last.
+  let keeps_all = (l.body.regions[step.region] else Core.Region()).beside != 0 or any(for row in rows {
+        let one = Summaries.said(row)
+        Summaries.verb(one.what) == u32(Summaries.Verb.gives)
+            and is_given_by_block(one.by)
+            and one.by.rest & (Summaries.fresh | Summaries.took) == 0
+      })
   var has_own_ends = false
   for k in 0..count {
     let one = Summaries.said(rows[k])
@@ -6029,7 +6047,13 @@ positional fn blocks(
           if is_apart and nth != 0 { continue }
           hand(&l, &types, param, l.body.read(step, wrap(step.operands.count - changed + (k - from))))
         } else {
+          let given = l.given
+          let answer = l.answer
+          l.given = noted(&l, gave)
+          l.answer = nowhere
           lend(&l, &types, &m, f, at, step, rows, param, k)
+          l.given = given
+          l.answer = answer
         }
       }
       if sum_of(&l, block.params.at, block.params.count) != was { l.changed = true }
@@ -6099,9 +6123,10 @@ positional fn blocks(
         }
         // What this run gave the function can have put somewhere for the next one.
         if l.given != empty { put_given(&l, &types, &m, at, step, f, rows) }
+        note(&l, gave, if keeps_all then both(&l, noted(&l, gave), l.given) else l.given)
         let is_first = is_apart and nth == 0
         if is_first { forget(&l, wrap(block.params.at + from), changed) }
-        if run_again(&l, &types, at, step, changed, held, wrap(count * 2)) { l.changed = true }
+        if run_again(&l, &types, at, step, changed, held, wrap(count * 2 + 1)) { l.changed = true }
         if is_first {
           entry_state = l.now
           is_new = true
@@ -6446,14 +6471,15 @@ positional fn lend(
       }
       continue
     }
-    flow(&l, param, meant(&l, &types, &m, f, at, step, one.by, 0), empty)
+    let by = Summaries.Entry(outer = one.by.outer, rest = one.by.rest & ~Summaries.fresh)
+    flow(&l, param, meant(&l, &types, &m, f, at, step, by, 0), empty)
     var atom = own.first
     while atom != nowhere bound greatest(u32) {
       let its = value_of(&l, atom)
       let path = atom_path(&types, own.type, its.nth)
       let to = one.what.outer
       if Summaries.leads(&types, its.type) and Abodes.along(path, to) != .apart {
-        flow_atom(&l, atom, meant(&l, &types, &m, f, at, step, one.by, Abodes.rest(path, Abodes.steps(to))))
+        flow_atom(&l, atom, meant(&l, &types, &m, f, at, step, by, Abodes.rest(path, Abodes.steps(to))))
       }
       atom = its.next
     }
