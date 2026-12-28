@@ -19,6 +19,7 @@ import Enrolling
 import Exhausting
 import Framing
 import Reaching
+import Arenas
 import Lists
 import Modules
 import Pir
@@ -108,9 +109,12 @@ export positional fn read(cells: [u8]) -> Kept {
 
 /// Puts behind [text] the functions of all blocks of the modules of [p] as text, which goes behind the steps of [v],
 /// and behind [names] the name of each `'asks.N`. The tables of the inputs go into the steps of [v] right away: they
-/// are nearly all of it. Returns `false`, and says why in the messages of [p], if one of them cannot be asked.
+/// are nearly all of it. Returns `false`, and says why in the messages of [p], if one of them cannot be asked. The text
+/// and the names lie in memory of [room]. What it takes to draw the inputs of one block goes into [draws], which the
+/// next block empties: nobody reads it, and of all blocks together it is far the most.
 export positional fn put(
   room: &Supplies.Supply,
+  draws: &Arenas.Arena,
   p: &Sourcing.Program,
   v: &Versions.Versions,
   text: &Lists.List(u8),
@@ -124,8 +128,11 @@ export positional fn put(
     say(&room, &text, ["\ncell @", name, "'kept\n"])
     if one.test.sort == .example {
       if not put_example(&room, &p, &v, &text, one, name) { return false }
-    } else if not put_property(&room, &p, &v, &text, one, name) {
-      return false
+    } else {
+      draws.reset(0)
+      let drawn = stack(Supplies.Supply)
+      drawn.open(&draws.source)
+      if not put_property(&room, &drawn, &p, &v, &text, one, name) { return false }
     }
     room.push(&names, name)
   }
@@ -410,6 +417,7 @@ positional fn put_example(
 
 positional fn put_property(
   room: &Supplies.Supply,
+  drawn: &Supplies.Supply,
   p: &Sourcing.Program,
   v: &Versions.Versions,
   text: &Lists.List(u8),
@@ -430,7 +438,8 @@ positional fn put_property(
     return refuse(&p, &room, ["puckc bug compiling `", sort, "` of `", about, "`. Report with a minimal program"])
   }
   let i = stack(Domains.Inputs)
-  let why = listed(&room, &p, &v, one, &i)
+  let why = listed(&drawn, &p, &v, one, &i)
+  if drawn.short { return refuse(&p, &room, ["out of memory generating test inputs"]) }
   if why != "" { return refuse(&p, &room, ["cannot test `", sort, "` for `", about, "`: ", why]) }
   if callee.takes != sat(i.leaves.count + 1) {
     return refuse(&p, &room, ["puckc bug in `", sort, "` of `", about, "` inputs. Report with a minimal program"])
@@ -445,14 +454,16 @@ positional fn put_property(
   // it is. A frame has one such word at least.
   let first = v.o.m.data.count
   var entries: u64 = 0
-  let frame: &[u8] = room.zeros(i.bytes)
+  let frame: &[u8] = drawn.zeros(i.bytes)
   let input = stack(Domains.Input)
   var made: u64 = 0
   let turns: u32 = u32(min(drawing.count, u64(greatest(u32))))
   for place in 0..turns {
     if entries >= u64(most_words) and made >= u64(enough) and not drawing.is_all { break }
-    let is_made = make_at(&i, &room, drawing, u64(place), &input)
-    if room.short or v.o.room.short { return refuse(&p, &room, ["out of memory generating test inputs"]) }
+    let is_made = make_at(&i, &drawn, drawing, u64(place), &input)
+    if room.short or drawn.short or v.o.room.short {
+      return refuse(&p, &room, ["out of memory generating test inputs"])
+    }
     if not is_made { continue }
     Framing.write(&i, &input, frame)
     entries = sat(entries + put_frame(&v, frame, words))

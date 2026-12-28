@@ -728,13 +728,41 @@ positional fn exported(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
 // Puts behind the steps what [order] needs beside the program: the function that runs the examples, and the guard of
 // ISA 2. Only these are text that is read, never the program.
 positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Writer) -> bool {
-  let room = &h.room
+  // The text, the module that is read of it and what it took to write them are gone once that module is merged. They
+  // grow with the tests, and nobody reads them behind this.
+  let written = stack(Arenas.Arena)
+  let draws = stack(Arenas.Arena)
+  let by = &system(&h)[0]
+  if not written.open(by = &by, first = first_bytes) { return refuse(&h, no_memory) }
+  if not draws.open(by = &by, first = first_bytes) {
+    written.close()
+    return refuse(&h, no_memory)
+  }
+  written.count_as(u32(Purposes.Purpose.making))
+  draws.count_as(u32(Purposes.Purpose.making))
+  let room = stack(Supplies.Supply)
+  room.open(&written.source)
+  let is_put = merged_behind(&h, order, asked, &room, &draws, &told)
+  draws.close()
+  written.close()
+  return is_put
+}
+
+// Does [put_behind] with the text in memory of [room], and in [draws] what it takes to draw inputs.
+positional fn merged_behind(
+  h: &Making,
+  order: Order,
+  asked: Asked,
+  room: &Supplies.Supply,
+  draws: &Arenas.Arena,
+  told: &Texts.Writer,
+) -> bool {
   let text = stack(Lists.List(u8))
   room.push_all(&text, "module behind\n")
   if order.examples {
     let tried = stack(Lists.List([u8]))
-    if not Trying.put(&room, &h.program, &h.versions, &text, &tried) { return false }
-    put_runner(&h, tried.used(), &text)
+    if not Trying.put(&room, &draws, &h.program, &h.versions, &text, &tried) { return false }
+    put_runner(&h, &room, tried.used(), &text)
   }
   var first = begins(order)
   if deepens(order) {
@@ -757,9 +785,8 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
 // Puts a function behind the steps that calls each of the functions [tried], which run the blocks of the program, and
 // returns 0 if all of them held and else 1. In front of each block it calls another one that puts zeros into all cells
 // of the program, so that the two together grow with the blocks and the cells and not with one times the other.
-positional fn put_runner(h: &Making, tried: [[u8]], text: &Lists.List(u8)) {
-  let room = &h.room
-  put_clearing(&h, &text)
+positional fn put_runner(h: &Making, room: &Supplies.Supply, tried: [[u8]], text: &Lists.List(u8)) {
+  put_clearing(&h, &room, &text)
   room.push_all(&text, room.joined(["\nfn @", runner, "(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n"]))
   room.push_all(&text, "  %all.0 = const u32 0\n")
   var nth: u32 = 0
@@ -777,8 +804,7 @@ positional fn put_runner(h: &Making, tried: [[u8]], text: &Lists.List(u8)) {
 }
 
 // Puts the function that clears all cells of the program, so that a block finds them as a program of its own would.
-positional fn put_clearing(h: &Making, text: &Lists.List(u8)) {
-  let room = &h.room
+positional fn put_clearing(h: &Making, room: &Supplies.Supply, text: &Lists.List(u8)) {
   let m = &h.versions.o.m
   room.push_all(&text, room.joined(["\nfn @", clearer, "() -> (u32) effect node {\n  %bytes = const u64 64\n"]))
   for k in 0..m.cells.count {
