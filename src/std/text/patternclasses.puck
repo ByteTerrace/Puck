@@ -1,0 +1,63 @@
+/// The classes of characters that a pattern can name by a letter: digits, blanks and the letters of words.
+///
+/// The digits are those of the general category `Nd` of Unicode 15.0, and the blanks are the characters with the
+/// property `White_Space` there, which is what RE# takes for `\d` and `\s` below U+10000. The words are those of ASCII
+/// alone. The table of the words of all of Unicode is not here, so a pattern has to ask for these (see
+/// [Patterns.Allows]).
+module PatternClasses
+import PatternLetters
+
+// Each block of ten digits of `Nd`, by its first one. Five blocks of mathematical digits stand in one row.
+const digit_blocks: [u32] = [
+  0x0030, 0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6,
+  0x0C66, 0x0CE6, 0x0D66, 0x0DE6, 0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0,
+  0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620,
+  0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10, 0x104A0, 0x10D30, 0x11066,
+  0x110F0, 0x11136, 0x111D0, 0x112F0, 0x11450, 0x114D0, 0x11650, 0x116C0, 0x11730, 0x118E0,
+  0x11950, 0x11C50, 0x11D50, 0x11DA0, 0x11F50, 0x16A60, 0x16AC0, 0x16B50, 0x1D7CE, 0x1D7D8,
+  0x1D7E2, 0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E4F0, 0x1E950, 0x1FBF0,
+]
+
+// How many digits each block has.
+const digits_in_block = 10
+
+const blanks: [PatternLetters.Range] = [
+  (0x0009, 0x000D), (0x0020, 0x0020), (0x0085, 0x0085), (0x00A0, 0x00A0), (0x1680, 0x1680),
+  (0x2000, 0x200A), (0x2028, 0x2029), (0x202F, 0x202F), (0x205F, 0x205F), (0x3000, 0x3000),
+]
+
+const words: [PatternLetters.Range] = [('0', '9'), ('A', 'Z'), ('_', '_'), ('a', 'z')]
+
+/// A class that has a letter of its own in a pattern.
+export enum Class: u8 {
+  digit = 0    /// `\d`
+  blank = 1    /// `\s`
+  word = 2     /// `\w`
+}
+
+/// Puts the characters of [of] into [to], behind what that holds.
+export fn add(to: &PatternLetters.Draft, of: Class) {
+  match of {
+    digit {
+      for first in digit_blocks { PatternLetters.add(to = &to, low = first, high = wrap(first + digits_in_block - 1)) }
+    }
+    blank { for range in blanks { PatternLetters.add(to = &to, low = range.low, high = range.high) } }
+    word { for range in words { PatternLetters.add(to = &to, low = range.low, high = range.high) } }
+  }
+}
+
+// Each of these has as many characters as Unicode 15.0 gives it.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 128])))
+  add(to = &draft, of = .digit)
+  draft.settle()
+  PatternLetters.size_of(draft = draft) == 680
+  PatternLetters.clear(draft = &draft)
+  add(to = &draft, of = .blank)
+  draft.settle()
+  PatternLetters.size_of(draft = draft) == 25
+  PatternLetters.clear(draft = &draft)
+  add(to = &draft, of = .word)
+  draft.settle()
+  PatternLetters.size_of(draft = draft) == 63
+}
