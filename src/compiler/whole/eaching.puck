@@ -117,6 +117,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       within,
       m.held_cache(),
       if tries.passes then "--passes\0" else "",
+      if tries.upper then "--isa\0upper\0" else "",
       if tries.scribbles then "--scribble\0" else "",
       if tries.web then "--platform\0web\0" else "",
       if tries.arm64 != "" then m.room.joined(["--arm64\0", tries.arm64, "\0"]) else "",

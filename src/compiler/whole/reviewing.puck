@@ -2,15 +2,16 @@
 /// `property` and `identity` blocks, and holds the worlds and nodes that they declare against their modules.
 ///
 ///     puckc check <file or folder>.. [--root <file>] [--each] [--fix] [--update-cases] [--json] [--unjudged]
-///                 [--passes] [--scribble] [--platform web]
+///                 [--passes] [--isa upper] [--scribble] [--platform web]
 ///
-/// With one of the last three all blocks run once more ([Examining.Tries]).
+/// With one of the last four all blocks run once more ([Examining.Tries]).
 raw module Reviewing
 import Assembling
 import Casing
 import Checkouts
 import CommandLine
 import Commands
+import Cpu
 import Eaching
 import Emulating
 import Examining
@@ -78,6 +79,9 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       asked.update = true
     } else if word == CommandLine.opt_passes.word {
       asked.tries.passes = true
+    } else if word == CommandLine.opt_isa.word {
+      asked.tries.upper = next == "upper"
+      at = sat(at + 1)
     } else if word == CommandLine.opt_scribble.word {
       asked.tries.scribbles = true
     } else if word == CommandLine.opt_arm64.word {
@@ -95,6 +99,10 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     } else {
       return Usage.unknown(command = "check", option = word)
     }
+  }
+  if asked.tries.upper and (not Cpu.is_there() or Cpu.isa_level() < 2) {
+    let first: [u8] = "`--isa upper` runs code of ISA 2, which this processor or its system lacks"
+    return Checkouts.refuse(first = first, second = "", third = "")
   }
   if asked.worker != "" {
     if Casing.takes(&m, asked.worker) { return Casing.judge_file(&m, asked.worker, asked.json, asked.tries) }
@@ -233,13 +241,13 @@ positional fn tried_again(
 ) -> bool {
   let all = asked.tries
   for web in stack([false, true]) {
-    if (web and not all.web) or (not web and not all.passes and not all.scribbles) { continue }
+    if (web and not all.web) or (not web and not all.passes and not all.upper and not all.scribbles) { continue }
     let h = stack(Making.Making)
     if not Making.open(&h, &m.system) {
       return Checkouts.refuse(first = "out of memory", second = "", third = "") == 0
     }
     for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
-    let tries = Examining.Tries(passes = all.passes, web = web, scribbles = all.scribbles)
+    let tries = Examining.Tries(passes = all.passes, upper = all.upper, web = web, scribbles = all.scribbles)
     let found = stack(Examining.Told)
     let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
     if not holds { say(&m, &h.program, asked.json) }
@@ -374,6 +382,7 @@ positional fn praise(v: &Verdicts.Book, ran: Verdicts.Counts, coded: bool, tries
   }
   Shell.say(if coded then ". All ran in the interpreter and as native code" else ". All ran only in the interpreter")
   if tries.passes { Shell.say(", and so did what the passes make of them") }
+  if tries.upper { Shell.say(", all of it for ISA 2 too") }
   if tries.web and coded { Shell.say(if tries.passes then ", also as WebAssembly" else ", and as WebAssembly") }
   if tries.arm64 != "" { Shell.say(", and as ARM64 code by the program that `--arm64` names") }
   Shell.say(".")

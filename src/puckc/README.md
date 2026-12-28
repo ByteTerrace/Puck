@@ -500,11 +500,14 @@ Plain `check` tries the blocks with their code as it is written. `--passes` runs
 with the copies in the place of calls that a linked program and an image have, in the interpreter and as machine code. It
 is for changes of the compiler, and before a merge.
 
+That machine code is of ISA 1. With `--isa upper` it is of ISA 2, whose registers are twice as wide and whose loops take
+turns under a mask. It needs a processor that has it, and says so on another one.
+
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and then runs the first instructions of each block one at a time and overwrites that memory behind
 each. It is for changes of the compiler, and takes a few µs for each instruction.
 
-What `--passes`, `--scribble` and `--platform web` find is not kept, so they try every block each time. The check in front
+What `--passes`, `--isa upper`, `--scribble` and `--platform web` find is not kept, so they try every block each time. The check in front
 of them still takes from the cache what it knows.
 
 A `property` whose parameters have secrets is run in that way by every `check`, [twice for each of its first four
