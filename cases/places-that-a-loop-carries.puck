@@ -2,6 +2,7 @@
 /// loads it. The stores stay, and what else reads the place, by an index or behind the loop, finds what was stored.
 // puckc check --passes
 module PlacesThatALoopCarries
+import Lists
 struct Sum { sum: u64 others: [u64; 4] }
 struct Queue { count: u32 items: [u32; 8] }
 
@@ -91,4 +92,49 @@ example {
   let s = stack(Sum)
   // 1; 2, then 4; 5, then 10 and 21.
   nested(to = &s, n = 3) == 1 ^ 4 ^ 21 and s.sum == 21
+}
+
+// A list that a loop takes from while one is left: its count is stored in the way that takes one alone, and both ways
+// hand it on.
+fn taken(list: &Lists.List(u32), n: u32) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n { sum = wrap(sum + (list.pop() else 0)) }
+  return sum
+}
+
+// A loop within stores to the place that the loop around hands on, in some of its turns.
+fn stepped(to: &Sum, n: u32) -> u64 {
+  var seen: u64 = 0
+  for i in 0..n {
+    wrap(to.sum += 1)
+    for k in 0..4 { if (i + k) & 1 == 0 { to.sum = wrap(to.sum * 3 + k) } }
+    seen = wrap(seen * 31 + to.sum)
+  }
+  return seen
+}
+
+// The same without memory.
+fn stepped_plainly(n: u32) -> u64 {
+  var sum: u64 = 0
+  var seen: u64 = 0
+  for i in 0..n {
+    sum = wrap(sum + 1)
+    for k in 0..4 { if (i + k) & 1 == 0 { sum = wrap(sum * 3 + k) } }
+    seen = wrap(seen * 31 + sum)
+  }
+  return seen
+}
+
+property(have: u32 in 0..=12, n: u32 in 0..=20) {
+  let list = stack(Lists.List(memory = stack([u32; 12]), count = 0))
+  var all: u32 = 0
+  for i in 0..have { let _ = list.push(i * 5 + 1) }
+  // The last ones go first.
+  for i in 0..min(n, have) { all = wrap(all + (have - 1 - i) * 5 + 1) }
+  taken(list = &list, n = n) == all and list.count == have - min(n, have)
+}
+
+property(n: u32 in 0..=30) {
+  let s = stack(Sum)
+  stepped(to = &s, n = n) == stepped_plainly(n = n)
 }

@@ -93,6 +93,10 @@ export struct Joined {
   two: [Held] = []             /// and of its second one.
 }
 
+/// A place in memory that a loop hands on from turn to turn, as it does with the cell [cell]: what was stored there
+/// last, which is what lies there.
+export struct Carried { base: u32 = nowhere at: i64 = 0 type: Pir.Type = Pir.Type() cell: u32 = 0 }
+
 /// A buffer that is still one.
 export struct Kept { is_private: bool = false is_read: bool = false }
 
@@ -113,6 +117,7 @@ export struct Walker {
   buffers: Lists.List(Kept)
   loops: Lists.List(Ways)
   loop_writes: Lists.List(Scouting.Write)
+  carried: Lists.List(Carried)  // The places that the loops around hand on, the innermost last.
   joined: Joined
   is_node: bool
   size: u32                    /// How many steps were read, those of functions that went in too,
@@ -135,6 +140,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.stamps = Lists.List(memory = [])
   w.buffers = Lists.List(memory = [])
   w.loops = Lists.List(memory = [])
+  w.carried = Lists.List(memory = [])
   w.loop_writes = Lists.List(memory = [])
   w.joined = Joined()
   w.stamp = 0
@@ -523,6 +529,10 @@ positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, addres
   let by: i64 = wrap(place.at + step.number)
   let base = p.node(place.base)
   if base.op == .address and base.root == .table { if let made = tabled(&w, base.symbol, by, type) { return made } }
+  // A place that a loop around hands on is read from what the turns hand on.
+  if let kept = carried_at(&w, place.base, by) {
+    if kept.type == type { return p.stand(w.cells.get(kept.cell) else 0) }
+  }
   for k in 0..w.held.count {
     let one = &w.held.used()[k] else { break }
     if one.base == place.base and one.at == by and one.type == type { return p.stand(one.value) }
@@ -586,6 +596,23 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   }
   p.acts()
   hold(&w, place.base, by, type, plain, made)
+  if let kept = carried_at(&w, place.base, by) {
+    // What is stored is handed on. Bytes of another kind are read again as what the turns hand on.
+    let now = if kept.type == type then plain
+        else loads(&w, Pir.Step(op = .load, mark = step.mark), kept.type, place.base, by, p.here)
+    set_cell(&w, kept.cell, now)
+  }
+}
+
+// The innermost place that the loops around hand on at these bytes, if there is one.
+positional fn carried_at(w: &Walker, base: u32, at: i64) -> Carried? {
+  var k = w.carried.count
+  while k > 0 bound most_held {
+    k -= 1
+    let one = w.carried.get(k) else { break }
+    if one.base == base and one.at == at { return one }
+  }
+  return none
 }
 
 positional fn buffer(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], v: u32) -> u32 {
@@ -1290,6 +1317,7 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   if ways.is_any {
     w.held.clear()
   }
+  let around = w.carried.count
   for way in (Spans.view(span = ways.writes, items = w.loop_writes.used()) else []) { drops(&w, way) }
   // The cells that a turn changes are carried.
   let cells = stack(Lists.List(u32))
@@ -1304,6 +1332,24 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     if own.step >= region.first { continue }
     let which = wrap(g.first_cell + one.cell)
     if is_new(&w, which) { p.room.push(&cells, which) }
+  }
+  // So is a place that a loop around hands on, where this one stores to it,
+  for k in 0..around {
+    let kept = w.carried.get(k) else { break }
+    let stores = any(for way in (Spans.view(span = ways.writes, items = w.loop_writes.used()) else []) {
+      way.base == kept.base and way.at == kept.at
+    })
+    if stores and is_new(&w, kept.cell) { p.room.push(&cells, kept.cell) }
+  }
+  // and each place that this one hands on itself: it is a cell from here to the end of the loop, which begins as what
+  // lies there in front of it.
+  for one in carried.used() {
+    let cell = w.cells.count
+    p.room.push(&w.cells, one.value)
+    p.room.push(&w.types, one.type)
+    p.room.push(&w.stamps, 0)
+    p.room.push(&w.carried, Carried(base = one.base, at = one.at, type = one.type, cell = cell))
+    p.room.push(&cells, cell)
   }
   let mark = p.noted()
   let first = w.was.count
@@ -1355,23 +1401,7 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     p.room.push(&reads, start)
     set_cell(&w, cell, n)
   }
-  for one in carried.used() {
-    let n = p.given(one.type, made, nowhere)
-    p.room.push(&params, n)
-    p.room.push(&reads, one.value)
-    hold(&w, one.base, one.at, one.type, n, nowhere)
-  }
   let all = through(&w, &g, step.region)
-  // What lies in a carried place at the end of a turn. A turn that lost sight of it loads it there.
-  let lying = stack(Lists.List(u32))
-  for one in carried.used() {
-    var end = nowhere
-    for had in w.held.used() {
-      if had.base == one.base and had.at == one.at and had.type == one.type { end = had.value }
-    }
-    if end == nowhere { end = loads(&w, Pir.Step(op = .load), one.type, one.base, one.at, made) }
-    p.room.push(&lying, p.stand(end))
-  }
   // Behind the loop only what no turn changed is known of that from in front of it.
   let last = stack(Lists.List(Was))
   undoes(&w, first, &last)
@@ -1395,7 +1425,6 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       p.stand(first(for one in last.used() where one.cell == cell { one.value }) else (w.cells.get(cell) else 0)),
     )
   }
-  for n in lying.used() { p.room.push(&next, n) }
   let row = stack(Pools.Item)
   row = Pools.Item(step = step)
   row.step.traits = step.traits | (if w.is_node and not g.is_node then .quiet else .none)
@@ -1439,12 +1468,12 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     set_cell(&w, cell, n)
     nth = sat(nth + 1)
   }
-  // Behind the loop a carried place holds what the last turn left there.
-  for one in carried.used() {
-    let n = leaves(&w, params.get(nth + skip) else 0, reads.get(nth) else 0, next.get(nth) else 0, gives_[nth] else 0)
-    hold(&w, one.base, one.at, one.type, n, nowhere)
-    nth = sat(nth + 1)
+  // Behind the loop a place that it handed on holds what the last turn left there, and is a place like any other.
+  for k in around..w.carried.count {
+    let kept = w.carried.get(k) else { break }
+    hold(&w, kept.base, kept.at, kept.type, p.stand(w.cells.get(kept.cell) else 0), nowhere)
   }
+  w.carried.truncate(around)
 }
 
 // So many places a loop carries. Each holds a register over the whole loop, and a turn begins with one or two loads of
@@ -1479,6 +1508,8 @@ positional fn carries(w: &Walker, g: &Frame, r: u32, region: Pir.Region, ways: W
     let place = Folds.place(&p, base)
     let by: i64 = wrap(place.at + from.at + step.number)
     if bytes == 0 or any(for had in to.used() { had.base == place.base and had.at == by }) { continue }
+    // A loop around hands it on already, and this one goes along with that.
+    if carried_at(&w, place.base, by) != none { continue }
     var is_stored = false
     var is_alone = true
     for way in writes {
