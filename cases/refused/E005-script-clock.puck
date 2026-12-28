@@ -1,5 +1,6 @@
 module Lamps
 state { lit: bool = false }
+// says E018
 script flash() { wait 2 }
 pass ink: compute(3) {
   // says E005 suggestion

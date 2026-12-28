@@ -52,7 +52,7 @@ property(of: Span?) { not is_there(of = of) }  // says X004
 
 module Wide
 fn last(v: [u8; 4097]) -> u8 { return v[4096] }
-property(v: [u8; 4097]) { last(v = v) == 0 }  // says X004 "Observed 1 is not 0"
+property(v: [u8; 4097]) { last(v = v) == 0 }  // says X004 "`property` test failed"
 
 // What the code names stands at the beginning or the end of a short view, also where the numbers around it count for
 // nothing, and beside the ends of the other parameters.

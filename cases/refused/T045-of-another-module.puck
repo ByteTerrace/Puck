@@ -1,0 +1,25 @@
+// An element with a function belongs to its own table. A constant of another module that took it would call by a number
+// that means another function there.
+module Lender
+export struct Rule { of: fn(n: u32) -> u32 ticks: u32 }
+fn same(n: u32) -> u32 { return n }
+export const rule: Rule = Rule(of = same, ticks = 3)
+export const all: [Rule; 1] = [rule]
+
+module InATable
+import Lender
+const own: [Lender.Rule; 1] = [Lender.rule]  // says T045 placeholder "`Lender.rule` contains a function"
+fn other(n: u32) -> u32 { return n % 7 }
+fn f() -> u32 { return own[0].of(n = 1) }
+
+module AsAValue
+import Lender
+const own: Lender.Rule = Lender.all[0]  // says T045 placeholder "`Lender.all[0]` contains a function"
+fn other(n: u32) -> u32 { return n % 7 }
+fn f() -> u32 { return own.of(n = 1) }
+
+module InAMember
+import Lender
+struct Two { a: Lender.Rule n: u32 }
+const two: Two = Two(a = Lender.rule, n = 3)  // says T045 placeholder
+fn f() -> u32 { return two.a.of(n = 1) }

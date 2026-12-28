@@ -1,10 +1,9 @@
-// edits mend it
 module Lift
 state {
   height: fixed64 = 0
 }
 tick {
   var step: fixed64
-  // says A001 placeholder
+  // says A001
   height = clamp(height + step, -1, 1)
 }

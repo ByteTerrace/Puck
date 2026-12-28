@@ -1,4 +1,4 @@
 // A choice with `none` on one side, of a type that is not there.
 module M
-// says N001
+// says N001, N001
 fn f(x: Nope) -> Nope? { return if true then x else none }

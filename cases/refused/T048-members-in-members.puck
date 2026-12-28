@@ -4,7 +4,7 @@ struct Unit { hp: u32 = 1 }
 struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
 state { camps: [Camp; 2] }
 fn copy(own: &State) {
-  // says T048 "is not copied whole"
+  // says T048 "A value containing a population cannot be copied"
   own.camps[0] = own.camps[1]
 }
 
@@ -13,7 +13,7 @@ struct Unit { hp: u32 = 1 }
 struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
 state { camps: [Camp; 2] }
 fn copy(own: &State) {
-  // says T048 "is not copied whole"
+  // says T048 "A value containing a population cannot be copied"
   own.camps[0].units = own.camps[1].units
 }
 
@@ -30,7 +30,7 @@ module Local
 struct Unit { hp: u32 = 1 }
 struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
 fn march() -> u32 {
-  // says T048 "cannot be a local"
+  // says T048 "A local population cannot contain another population"
   var camps: [Camp; ..=2]
   return camps.count
 }

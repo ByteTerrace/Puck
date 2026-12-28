@@ -1,4 +1,4 @@
 module Marks
 struct Mark { at: u32 cells: [u8; 4] }
-// says T015 no edit
+// says T015 placeholder
 const first: Mark = Mark(at = 1)

@@ -1,0 +1,11 @@
+// `_` drops a value, and a type in front of the `=` asks something of it all the same.
+module Dropped
+fn find(k: u32) -> u32? { return if k < 10 then k else none }
+fn f(n: u32) {
+  let _: u8 = n  // says R001 placeholder
+  let _: u8 = "abc"  // says T001
+  let _: [u8] = n  // says T001
+  let _: u32 = find(k = 3)  // says T032 placeholder
+  let _: u32? = find(k = 3)
+  let _ = find(k = 3)
+}

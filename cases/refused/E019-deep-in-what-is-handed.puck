@@ -19,7 +19,7 @@ fn read_here(d: &D, kept: &Arenas.Arena) -> u32 {
   let words = room([u32; 4], &kept.source) else { return 0 }
   again(d = &d, words = words)
   kept.reset(0)
-  return d.v[0].v[0].v[0].v[0] else 0  // says E019 "This view outlives"
+  return d.v[0].v[0].v[0].v[0] else 0  // says E019 "This view outlives the memory released by `kept.reset(0)`"
 }
 
 fn first(d: &D) -> u32 { return d.v[0].v[0].v[0].v[0] else 0 }
@@ -42,7 +42,7 @@ fn read_in_a_block(b: &B, kept: &Arenas.Arena, sum: &[u32; 1]) {
   let words = room([u32; 4], &kept.source) else { return }
   run(b = &b, words = words, do = () {
     kept.reset(0)
-    sat(sum[0] += (b.v[0].v[0] else 0))  // says E019 "This view outlives"
+    sat(sum[0] += (b.v[0].v[0] else 0))  // says E019 "This view outlives the memory released by `kept.reset(0)`"
   })
 }
 

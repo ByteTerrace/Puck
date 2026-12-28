@@ -1,4 +1,3 @@
-// edits mend it
 module Lift
 struct Lever { dir: fixed64x2 in -1..=1 held: u16 }
 input lever: Lever

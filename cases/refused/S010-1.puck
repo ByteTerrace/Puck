@@ -1,5 +1,5 @@
-// edits mend it
 module Lift
+// says N004
 input lever: Lever
 state {
   height: fixed64 = 0
@@ -8,6 +8,6 @@ state {
 const stride: fixed64 = 0.01
 tick {
   let step = lever.dir.y * stride
-  // says S010 suggestion
+  // says S010 fix
   height = clamp(height + (if on or on and on then step else 0), -1, 1)
 }

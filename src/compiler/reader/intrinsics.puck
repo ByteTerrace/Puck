@@ -89,6 +89,7 @@ export positional fn conversion_in(c: &Writing.Writer, node: u32) -> Conversion 
 /// The type that [node] is where a value could stand too, also with what it takes in brackets, or 0.
 export positional fn type_said(c: &Writing.Writer, node: u32) -> u32 {
   let type = Typing.type_in(&c.s, node)
+  if type != 0 and (c.s.kind(node) == .Name or c.s.kind(node) == .Select) { return Typing.alone(&c.s, node, type) }
   return if type != 0 or c.s.kind(node) != .Invoke then type else Rooms.type_to_make(&c, node)
 }
 
@@ -701,6 +702,10 @@ positional fn begins_measure(c: &Writing.Writer, state: &Invoked) {
   if Builtins.row(state.at).does == .size {
     let is_name = c.s.kind(one) == .Name and c.draft.find(c.s.name(one, 0)) != nowhere
     let type = if is_name then 0 else type_said(&c, one)
+    if type == c.s.desk.unknown {
+      is_all(&state, c.broken())
+      return
+    }
     if type != 0 {
       let bytes = c.size(type)
       is_all(&state, Operators.value(&c, bytes, c.s.plain(.u64)))

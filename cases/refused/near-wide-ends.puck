@@ -8,7 +8,7 @@ module Narrow
 const bad: i256 = greatest(u256)  // says T002
 
 module Trap
-const bad: u256 = 1u256 << greatest(u256)  // says R004
+const bad: u256 = 1u256 << greatest(u256)  // says R004, A004
 
 module Smaller
 const bad: u32 = u32(greatest(u256))  // says T002
@@ -30,4 +30,4 @@ fn take(x: u256 in ..=1 << 255) -> u256 { return x }
 fn past(x: u256) -> u256 { return take(x = x) }  // says R015 "`0..=57896044618658097711785492504343953926634992332820282019728792003956564819968`"
 
 module Crossed
-fn none_of(x: u256 in 1 << 255..1 << 255) -> u256 { return x }  // says R015 "Range contains no values"
+fn none_of(x: u256 in 1 << 255..1 << 255) -> u256 { return x }  // says R015 "This range is empty"

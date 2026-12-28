@@ -1,4 +1,4 @@
 module Calls
 const most: u32 = 4
-// says N008 placeholder
+// says N008
 fn f() -> u32 { return most() }

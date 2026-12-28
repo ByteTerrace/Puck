@@ -5,5 +5,5 @@ script drill(s: &Sailor) {
   s.rank = 1
 }
 struct Ship { crew: [Sailor; ..=4] }
-// says T048 placeholder "cannot be a member of a population"
+// says T048 placeholder "Scripts cannot run in a nested population"
 state { ships: [Ship; ..=3] }

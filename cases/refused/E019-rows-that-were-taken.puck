@@ -8,7 +8,7 @@ export positional fn a_known_struct(big: &Arenas.Arena, small: &Arenas.Arena, j:
   let all = room([Slot; 4], &big.source) else { return 0 }
   all[2].texts[j] = room([u8; 4], &small.source) else { return 0 }
   small.reset(0)
-  return all[2].texts[1][0] else 0  // says E019 "A view is used here after `small.reset(0)`"
+  return all[2].texts[1][0] else 0  // says E019 "This view outlives the memory released by `small.reset(0)`"
 }
 
 positional fn some(big: &Arenas.Arena) -> &[Slot] { return room([Slot; 4], &big.source) else [] }
@@ -17,7 +17,7 @@ export positional fn by_a_call(big: &Arenas.Arena, small: &Arenas.Arena, j: u32 
   if length(all) < 3 { return 0 }
   all[2].texts[j] = room([u8; 4], &small.source) else { return 0 }
   small.reset(0)
-  return all[2].texts[1][0] else 0  // says E019 "A view is used here after `small.reset(0)`"
+  return all[2].texts[1][0] else 0  // says E019 "This view outlives the memory released by `small.reset(0)`"
 }
 
 // Another member and another struct of the row are good.

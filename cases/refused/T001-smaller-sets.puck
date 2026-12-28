@@ -14,7 +14,7 @@ state {
 
 migrate {
   open = old.open
-  seen = old.seen  // says T001
+  seen = old.seen  // says T011 "This value must be `Set(70)`, but `old` contains an array and cannot pass by value"
   tables = old.tables  // says T001
   guests = old.guests  // says T001
 }

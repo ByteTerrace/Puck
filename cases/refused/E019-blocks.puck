@@ -56,7 +56,7 @@ export fn deep_copies(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Aren
   }
   scratch.reset(0)
   let one = all.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 // Memory in memory in memory, all of one source.
@@ -75,7 +75,7 @@ export fn deep_in_one(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Aren
   for row in box.rows { for name in row.names { stays.push(&all, name) } }
   scratch.reset(0)
   let one = all.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 // One list that is shown at two places is one: what is put there by the one is found by the other.
@@ -90,7 +90,7 @@ export fn one_list_twice(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.A
   t.a[0] = gone else { return 0 }
   scratch.reset(0)
   let one = t.b[0] else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 // Of a struct that leaves a type open other functions do not know what its members show.
@@ -102,7 +102,7 @@ export fn open_desk(scratch: &Arenas.Arena) -> u32 {
   open(d = &d, from = &scratch.source)
   put(d = &d, one = 7u32)
   scratch.reset(0)
-  return d.all.get(0) else 0  // says E019 "gave that memory back"
+  return d.all.get(0) else 0  // says E019 "`get` reads through `of` after `scratch.reset(0)` released the memory"
 }
 
 // Where a list grows, each member of an element goes to its own place.
@@ -112,7 +112,7 @@ export fn grown_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena
   for _ in 0..9 { stays.push(&all, Named(name = text, title = gone)) }
   scratch.reset(0)
   let one = all.get(0) else { return 0 }
-  return one.title[0] else 0  // says E019 "`one` is used after"
+  return one.title[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 export fn grown_room(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
@@ -122,7 +122,7 @@ export fn grown_room(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena
   let four = more(from = &stays.from, had = two)
   scratch.reset(0)
   let one = four[0] else { return 0 }
-  return one.title[0] else 0  // says E019 "`one` is used after"
+  return one.title[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 // What is copied is what lies in the array, and not all of its struct.
@@ -135,7 +135,7 @@ export fn of_an_array(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Aren
   stays.push_all(&all, shelf.names[..])
   scratch.reset(0)
   let one = all.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 // It is only the one member that the function takes of each element.
@@ -147,7 +147,7 @@ export fn one_member(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena
   titles(all = two, to = &all, r = &stays)
   scratch.reset(0)
   let one = all.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 // A value of a type that a function leaves open goes whole, with each view in it.
@@ -158,7 +158,7 @@ export fn open_values(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Aren
   values(all = rows, to = &all, r = &stays)
   scratch.reset(0)
   let one = all.get(0) else { return 0 }
-  return one.title[0] else 0  // says E019 "`one` is used after"
+  return one.title[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 // What lies behind such a value is where the caller has it.
@@ -167,7 +167,7 @@ export fn behind_open(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Aren
   let all = held(value = Named(name = text, title = text), last = gone, from = &stays.from)
   scratch.reset(0)
   let one = all[0] else { return 0 }
-  return one.last[0] else 0  // says E019 "`one` is used after"
+  return one.last[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 export fn by_value(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
@@ -176,5 +176,5 @@ export fn by_value(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) 
   last_of(one = Held(key = 1, value = Named(name = text, title = text), last = gone), to = &all, r = &stays)
   scratch.reset(0)
   let one = all.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }

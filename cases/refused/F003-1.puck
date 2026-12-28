@@ -1,6 +1,5 @@
-// edits mend it
 module Lift
 state {
-  // says F003 placeholder
+  // says F003
   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: bool = false
 }

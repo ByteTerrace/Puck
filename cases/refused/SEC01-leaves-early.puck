@@ -1,7 +1,7 @@
 // A statement that leaves its function by a secret asks it, as one that goes on does.
 module Leaves
 fn left(key: secret u32) -> secret u32 {
-  // says SEC01 "This `if` asks a secret"
+  // says SEC01 "A secret controls this `if`"
   if key == 0 { return 1 }
   return 2
 }

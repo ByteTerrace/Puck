@@ -2,17 +2,17 @@
 /// asked, though it is known to hold.
 module Needless
 fn number(a: u32 in 0..9) -> u32 {
-  return a + 1 else 0  // says T032 "cannot be missing"
+  return a + 1 else 0  // says T032 "This value is always present"
 }
 fn element(of: [u8; 9], at: u32 in 0..9) -> u8 {
-  return of[at] else 0  // says T032 "cannot be missing"
+  return of[at] else 0  // says T032 "This value is always present"
 }
 fn asked(a: u32 in 0..9) -> u32 {
-  if let b = a / 2 { return b }  // says T032 "cannot be missing"
+  if let b = a / 2 { return b }  // says T032 "This value is always present"
   return 0
 }
 fn plain(a: u32) -> u32 {
-  let b = max(a, 3) else { return 0 }  // says T032 "cannot be missing"
+  let b = max(a, 3) else { return 0 }  // says T032 "This value is always present"
   return b
 }
 fn right(of: [u8; 9], at: u32 in 0..9) -> u32 {

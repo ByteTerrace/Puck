@@ -1,0 +1,6 @@
+// What a module does not show is shown by no type that it is given to either.
+module Given
+struct Hidden { x: u32 }
+export struct Pair { n: u32 of: T } where T in any
+// says T029
+export fn f(v: Pair(Hidden)) { }

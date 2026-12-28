@@ -24,14 +24,14 @@ fn slowly(x: u32) -> u32 {
   return made
 }
 identity(x: u32 in 0..1 << 16) {
-  // says X011 "the code runs through more steps than it takes", "To try every input takes too many steps"
+  // says X011 "Nothing shows that this `=>` holds for every input", "To try every input takes too many steps"
   slowly(x = x) => x
 }
 
 // The versions that have a proof are named beside those that have none, and no version uses the line.
 fn whole(x: T, to: T in 1..) -> T where T in unsigned { return x - x % to }
 identity(x: T, to: T in 1..) {
-  // says X011 "every input of all versions", "a proof for `u8`, `u16`, `u32`, `u64`, `u128` and none for `u256`"
+  // says X011 "Nothing shows that this `=>` holds for every input", "a proof for `u8`, `u16`, `u32`, `u64`, `u128` and none for `u256`"
   whole(x = whole(x = x, to = to), to = to) => whole(x = x, to = to)
 }
 fn wholes(x: u64, to: u64 in 1..) -> u64 { return whole(x = whole(x = x, to = to), to = to) }

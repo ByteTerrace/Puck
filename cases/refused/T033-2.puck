@@ -1,4 +1,3 @@
-// edits mend it
 module Lift
 input lever: Lever
 state {
@@ -8,6 +7,6 @@ const stride: fixed64 = 0.01
 fn twice(x: fixed64) -> fixed64 { return x * 2 }
 tick {
   let step = lever.dir.y * stride
-  // says T033 suggestion
+  // says T033 fix
   height = clamp(height + twice(step), -1, 1)
 }

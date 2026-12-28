@@ -1,7 +1,7 @@
 module Repro
 
 struct Place {
-  // says F001 placeholder
+  // says F001
   at: u32 from spot, spot
   size: u32
 }

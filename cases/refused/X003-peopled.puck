@@ -8,7 +8,7 @@ fn rich(of: camps) -> u32 {
   for camp in of { all = wrap(all + camp.gold) }
   return all
 }
-// says X003 "cannot generate"
+// says X003 "No `[Camp; ..=3]` inputs for `of`"
 property(of: camps) { rich(of = of) == rich(of = of) }
 
 module Held
@@ -16,5 +16,5 @@ struct Unit { hp: u32 = 1 }
 struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
 state { camps: [Camp; 2] }
 fn count(camp: Camp) -> u32 { return camp.units.count }
-// says X003 "cannot generate"
+// says X003 "No `Camp` inputs for `camp`"
 property(camp: Camp) { count(camp = camp) <= 4 }

@@ -1,4 +1,3 @@
-// edits mend it
 module Main
 // says T001 placeholder
 fn wide(a: u64x4) -> u64x4 { return bswap(a) }

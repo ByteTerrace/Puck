@@ -29,7 +29,7 @@ export fn of_elements(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Aren
   each(all = &two, do = (x) { stays.push(&all, x.title) })
   scratch.reset(0)
   let one = all.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 export fn of_members(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
@@ -40,7 +40,7 @@ export fn of_members(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena
   each_held(all = two, do = (x) { stays.push(&all, x.title) })
   scratch.reset(0)
   let one = all.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 export fn on_the_way(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
@@ -51,7 +51,7 @@ export fn on_the_way(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena
   handed_on(all = &two, do = (x) { stays.push(&all, x.title) })
   scratch.reset(0)
   let one = all.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 // And what a block gives is found where the function puts it.
@@ -61,14 +61,14 @@ export fn into_a_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Aren
   mapped(to = &two, r = &stays, do = (k) { Named(name = text, title = gone) })
   scratch.reset(0)
   let one = two.get(0) else { return 0 }
-  return one.title[0] else 0  // says E019 "`one` is used after"
+  return one.title[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 export fn as_result(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
   let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
   let one: Named = result(do = (k) { Named(name = text, title = gone) })
   scratch.reset(0)
-  return one.title[0] else 0  // says E019 "`one` is used after"
+  return one.title[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }
 
 // While a block runs, what the function has put in place stands there.
@@ -80,5 +80,5 @@ export fn meanwhile(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena)
   with(to = &own, title = gone, do = (n) { stays.push(&all, own.title) })
   scratch.reset(0)
   let one = all.get(0) else ""
-  return one[0] else 0  // says E019 "`one` is used after"
+  return one[0] else 0  // says E019 "This view outlives the memory released by `scratch.reset(0)`"
 }

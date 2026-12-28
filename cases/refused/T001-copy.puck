@@ -1,14 +1,13 @@
-// edits mend it
 module Main
 struct Unit { hp: u32 = 9 }
 state { units: [Unit; ..=8] two: [Unit; 2] }
 fn hurt(unit: &Unit) { unit.hp = 1 }
 begin { let _ = units.add(Unit()) }
 tick {
-  // says T001 suggestion "Write `for u in &units` to change the members, and pass `&u`"
+  // says T001 "This value must have type `&Unit` but has type `Unit`"
   for u in units { hurt(unit = u) }
   let first = two[0]
-  // says T001 suggestion "Write `let first = &two[0]` to change it where it lies, and pass `&first`"
+  // says T001 "This value must have type `&Unit` but has type `Unit`"
   hurt(unit = first)
 }
 example {

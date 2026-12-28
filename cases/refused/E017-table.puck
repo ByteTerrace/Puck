@@ -9,7 +9,7 @@ const ways: [fn(left: u32 in 0..=32767) -> u32; 2] = [down, stop]
 
 module Beyond
 fn stop(left: u32 in 0..=32768) -> u32 { return left }
-// says E017 "Calls through a table count twice"
+// says E017 "Table calls count twice toward the depth limit of 65536"
 fn down(left: u32 in 0..=32768) -> u32 depth left + 1 {
   if left == 0 { return 0 }
   return ways[left % 2](left = left - 1)

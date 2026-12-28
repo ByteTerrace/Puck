@@ -10,3 +10,16 @@ fn f() -> u32 {
 }
 
 example { f() == 0 }
+
+// So they are where the ranges of its members hold a zero.
+module ErasedInRange
+
+struct D { n: u32 in 0..9 = 1 m: i64 in -3..=3 = 1 }
+
+fn f() -> u32 {
+  let many = stack([D; 2])
+  erase(&many)
+  return many[1].n
+}
+
+example { f() == 0 }

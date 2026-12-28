@@ -4,5 +4,5 @@ state {
   a: [u32; ..=1]
   b: [u32; ..=1]
 }
-// says T001 placeholder "its IDs are others"
+// says T001 "The bounds or type arguments of `[u32; ..=1]` differ"
 tick { a = b }

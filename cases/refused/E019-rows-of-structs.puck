@@ -15,31 +15,31 @@ positional fn put(d: &Desk, at: u32 in 0..3) { fill(&d.slots[at]) }
 export positional fn by_one(d: &Desk) -> u8 {
   put(&d, 1)
   d.slots[1].a.reset(0)
-  return d.slots[1].text[0] else 0  // says E019 "gave its memory back"
+  return d.slots[1].text[0] else 0  // says E019 "This view outlives the memory released by `d.slots[1].a.reset(0)`"
 }
 
 // What a function finds in the row came there in others.
 export positional fn found(d: &Desk) -> u8 {
   d.slots[2].a.reset(0)
-  return d.slots[2].text[0] else 0  // says E019 "gave its memory back"
+  return d.slots[2].text[0] else 0  // says E019 "This view outlives the memory released by `d.slots[2].a.reset(0)`"
 }
 
 export positional fn each_reset(d: &Desk) -> u8 {
   for i in 0..3 { d.slots[i].a.reset(0) }
-  return d.slots[1].text[0] else 0  // says E019 "gave its memory back"
+  return d.slots[1].text[0] else 0  // says E019 "This view outlives the memory released by `d.slots[i].a.reset(0)`"
 }
 
 // A struct in a struct, in a row of rows.
 export positional fn in_a_grid(d: &Desk) -> u8 {
   d.grid[1][0].slot.a.reset(0)
-  return d.grid[1][0].slot.text[0] else 0  // says E019 "gave its memory back"
+  return d.grid[1][0].slot.text[0] else 0  // says E019 "This view outlives the memory released by `d.grid[1][0].slot.a.reset(0)`"
 }
 
 // A supply that is opened on the arena beside it.
 export positional fn by_a_supply(d: &Desk, text: [u8]) -> u8 {
   let x = d.slots[1].work.copy(text)
   d.slots[1].a.reset(0)
-  return x[0] else 0  // says E019 "`x` is used after"
+  return x[0] else 0  // says E019 "This view outlives the memory released by `d.slots[1].a.reset(0)`"
 }
 
 // A row of structs that a view shows,
@@ -47,7 +47,7 @@ positional fn in_a_view(all: &[Slot]) -> u8 {
   if length(all) < 2 { return 0 }
   fill(&all[1])
   all[1].a.reset(0)
-  return all[1].text[0] else 0  // says E019 "gave its memory back"
+  return all[1].text[0] else 0  // says E019 "This view outlives the memory released by `all[1].a.reset(0)`"
 }
 
 // one that a view in a struct shows,
@@ -55,7 +55,7 @@ struct Hall { slots: &[Slot] }
 export positional fn in_a_member(h: &Hall) -> u8 {
   if length(h.slots) < 2 { return 0 }
   h.slots[1].a.reset(0)
-  return h.slots[1].text[0] else 0  // says E019 "gave its memory back"
+  return h.slots[1].text[0] else 0  // says E019 "This view outlives the memory released by `h.slots[1].a.reset(0)`"
 }
 
 // and one that the function made.
@@ -64,18 +64,19 @@ export positional fn of_its_own(first: &[u8]) -> u8 {
   all[1].a.over(first)
   fill(&all[1])
   all[1].a.reset(0)
-  return all[1].text[0] else 0  // says E019 "gave its memory back"
+  return all[1].text[0] else 0  // says E019 "This view outlives the memory released by `all[1].a.reset(0)`"
 }
 
 // What the function puts into one struct of its own row, a function that is handed that struct finds there.
 struct Lone { a: Arenas.Arena text: [u8] }
 positional fn spend(s: &Lone) -> u8 {
   s.a.reset(0)
-  return s.text[0] else 0  // says E019 "gave its memory back"
+  return s.text[0] else 0  // says E019 "This view outlives the memory released by `s.a.reset(0)`"
 }
 export positional fn handed_on(first: &[u8]) -> u8 {
   let all = stack([Lone; 3])
   all[1].a.over(first)
   all[1].text = room([u8; 4], &all[1].a.source) else { return 0 }
+  // says E019
   return spend(&all[1])
 }

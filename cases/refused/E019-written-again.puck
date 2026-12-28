@@ -11,7 +11,7 @@ export positional fn after_it(d: &Desk, i: u32 in 0..3, j: u32 in 0..3, text: [u
   d.row[1] = text
   d.row[j] = room([u8; 4], &d.a.source) else { return 0 }
   d.a.reset(0)
-  return d.row[1][0] else 0  // says E019 "gave its memory back"
+  return d.row[1][0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(0)`"
 }
 
 // The element is written again on one way only.
@@ -19,7 +19,7 @@ export positional fn on_one_way(d: &Desk, i: u32 in 0..3, again: bool, text: [u8
   d.row[i] = room([u8; 4], &d.a.source) else { return 0 }
   d.a.reset(0)
   if again { d.row[1] = text }
-  return d.row[1][0] else 0  // says E019 "gave its memory back"
+  return d.row[1][0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(0)`"
 }
 
 // Each turn of a loop lets the memory of the row end after it wrote the element.
@@ -29,7 +29,7 @@ export positional fn in_turns(d: &Desk, i: u32 in 0..3, n: u32, text: [u8]) -> u
     d.row[i] = room([u8; 4], &d.a.source) else { return 0 }
     d.a.reset(0)
   }
-  return d.row[1][0] else 0  // says E019 "gave its memory back"
+  return d.row[1][0] else 0  // says E019 "This view outlives the memory released by `d.a.reset(0)`"
 }
 
 // A function that is called writes the element and then lets the memory of the row end.
@@ -40,5 +40,5 @@ positional fn churn(d: &Desk, j: u32 in 0..3, text: [u8]) {
 }
 export positional fn by_a_call(d: &Desk, text: [u8]) -> u8 {
   churn(&d, 1, text)
-  return d.row[1][0] else 0  // says E019 "gave its memory back"
+  return d.row[1][0] else 0  // says E019 "This view outlives the memory released by `churn(&d, 1, text)`"
 }

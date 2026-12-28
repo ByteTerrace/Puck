@@ -1,0 +1,45 @@
+module Beside
+fn mixed(x: u64) -> u64 { return wrap((x ^ (x >> 29)) * 0xBF58476D1CE4E5B9) }
+fn stirred(x: u64) -> u64 {
+  var a = x
+  for _ in 0..512 { a = mixed(x = a) }
+  return a
+}
+fn beside_low(x: u64, n: u64) -> u64 {
+  let far = stirred(x = x)
+  return if clamp(n, 3, 9) >= 5 or mixed(x = x) != 77 then far else ~far
+}
+identity(x: u64, n: u64) {
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  beside_low(x = x, n = n) => stirred(x = x) when clamp(n, 3, 9) != 4
+}
+module BesideHigh
+fn mixed(x: u64) -> u64 { return wrap((x ^ (x >> 29)) * 0xBF58476D1CE4E5B9) }
+fn stirred(x: u64) -> u64 {
+  var a = x
+  for _ in 0..512 { a = mixed(x = a) }
+  return a
+}
+fn beside_high(x: u64, n: u64) -> u64 {
+  let far = stirred(x = x)
+  return if clamp(n, 3, 9) <= 7 or mixed(x = x) != 77 then far else ~far
+}
+identity(x: u64, n: u64) {
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  beside_high(x = x, n = n) => stirred(x = x) when 8 != clamp(n, 3, 9)
+}
+module BesideZero
+fn mixed(x: u64) -> u64 { return wrap((x ^ (x >> 29)) * 0xBF58476D1CE4E5B9) }
+fn stirred(x: u64) -> u64 {
+  var a = x
+  for _ in 0..512 { a = mixed(x = a) }
+  return a
+}
+fn beside_zero(x: u64, n: i64) -> u64 {
+  let far = stirred(x = x)
+  return if n >> 60 >= 1 or mixed(x = x) != 77 then far else ~far
+}
+identity(x: u64, n: i64) {
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  beside_zero(x = x, n = n) => stirred(x = x) when not (n >> 60 == 0)
+}

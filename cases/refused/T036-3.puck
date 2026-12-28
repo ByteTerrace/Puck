@@ -1,7 +1,7 @@
 // edits mend it
 module Lift
 state { floor: u32 in 0..9 = 0 }
-// says T036 placeholder
+// says T036 placeholder, T011
 export script carry(to: u32 in 0..9) {
   wait 1 second
   floor = to

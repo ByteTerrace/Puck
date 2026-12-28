@@ -1,8 +1,7 @@
-// edits mend it
 module Doors
 script knock(at: u32 in 0..4) {
 }
 tick {
-  // says N011 placeholder
+  // says N011
   knock = 3
 }

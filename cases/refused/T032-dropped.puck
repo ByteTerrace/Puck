@@ -7,17 +7,17 @@ fn find(k: u32) -> u32? { return if k < 10 then k else none }
 
 fn dropped(v: [u32], i: u64, n: u64, from: &Memory.Source) -> u32 {
   let _ = find(k = 3)
+  // says R011
   let _ = room([u32; n], &from)
   // says R011 placeholder
   let _ = find(k = v[i])
-  // says R001 placeholder
   let past: u32 = n
   // says T032 placeholder
   let _: u32 = find(k = 3)
-  // says T032 placeholder
+  // says T022 suggestion "This call leaves its result unused"
   find(k = 3)
   return past
 }
 
-// says R011 placeholder
+// says R011 placeholder, R011
 fn asked(v: [u32], i: u64, from: &Memory.Source) { let _ = room([u32; v[i]], &from) }

@@ -16,5 +16,5 @@ export positional fn put_back(all: &Lists.List(Source), b: &Arenas.Arena) -> u8 
   with(&all, 0, new)
   b.reset(0)
   let one = all.get(0) else Source()
-  return one.text[0] else 0  // says E019 "`one` is used after"
+  return one.text[0] else 0  // says E019 "This view outlives the memory released by `b.reset(0)`"
 }

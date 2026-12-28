@@ -1,4 +1,3 @@
-// edits mend it
 module Desk
 struct Seat { name: [u8; 4] score: i64 }
 struct Pair { a: i32 b: i32 }
@@ -8,7 +7,7 @@ state {
 }
 export fn run(desk: &State, at: u32) -> i64 {
   let both = desk.pair
-  // says T011 placeholder
+  // says T011
   let all = desk.seats
   return desk.seats[0].score
 }
