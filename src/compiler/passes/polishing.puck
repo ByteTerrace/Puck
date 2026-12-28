@@ -169,6 +169,11 @@ positional fn works(
   var fits = d.left == 0
   for k in 0..length(hands) {
     let hand = &hands[k]
+    // No function is worked on any more. Only what was made, in [Hand.kept], is still read.
+    if hand.is_open {
+      hand.work.close()
+      hand.half.close()
+    }
     fits = fits and not hand.is_short
     told.functions = sat(told.functions + hand.told.functions)
     told.left = sat(told.left + hand.told.left)
@@ -177,10 +182,7 @@ positional fn works(
   if fits { joins(&d, &m, &rows, &notes) }
   for k in 0..length(hands) {
     let hand = &hands[k]
-    if not hand.is_open { continue }
-    hand.work.close()
-    hand.half.close()
-    hand.kept.close()
+    if hand.is_open { hand.kept.close() }
   }
   return fits
 }
