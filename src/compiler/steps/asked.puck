@@ -214,14 +214,16 @@ positional fn has_range(l: &Lowered.Lowered, v: u32) -> bool {
   return type.kind.is_integer() and type.kind.bytes() <= 16 and l.words_in(v) == 0
 }
 
-// Whether what stands for the number [v] in the code is that number here, where it lies in [near]. Where all who read
-// it take its low bits alone, those are what stands, and they are another number if [near] goes past their type: -6 as
-// the `u64` that a `wrap` makes of it. A check that was proved reads nothing, so it can stand behind such a one, and
-// what it proved holds of the number and not of the bits.
-positional fn is_whole(l: &Lowered.Lowered, v: u32, near: Bounds.Range) -> bool {
+// Whether the word [x], which stands for the number [v] in the code, is that number here, where it lies in [near]. Where
+// all who read it take its low bits alone, those are what stands, and they are another number if [near] goes past their
+// type: -6 as the `u64` that a `wrap` makes of it. A check that was proved reads nothing, so it can stand behind such a
+// one, and what it proved holds of the number and not of the bits.
+positional fn is_whole(l: &Lowered.Lowered, v: u32, x: u32, near: Bounds.Range) -> bool {
+  let kind = l.c.type(x).kind
+  if near.within(Bounds.full(kind)) { return true }
   let value = l.body.value(v)
-  if value.unit == 0 and not value.is_loose { return true }
-  return l.widths.low(v) == .none or near.within(Bounds.full(l.class(v).kind))
+  let has_all = (value.unit == 0 and not value.is_loose) or l.widths.low(v) == .none
+  return has_all and kind == l.class(v).kind
 }
 
 // Whether it is one number of at most 64 bits, of which a `prove` can say that it is at most another.
@@ -237,7 +239,7 @@ positional fn rests(l: &Lowered.Lowered, v: u32, all: Bounds.Range, is_some: boo
   if not has_range(&l, v) or l.body.value(v).is == .constant { return }
   let x = l.one(v)
   let here = l.range_here(v).meet(all)
-  if not is_whole(&l, v, here) { return }
+  if not is_whole(&l, v, x, here) { return }
   let full = Bounds.full(l.c.type(x).kind)
   var near = here.meet(full)
   if is_some { near = near.without(Edges.End()) }
@@ -261,7 +263,7 @@ positional fn below(l: &Lowered.Lowered, a: u32, b: u32, less: i64, all: Bounds.
   let y = l.one(b)
   let type = l.c.type(x)
   let here = l.range_here(a).meet(ends)
-  if not is_whole(&l, a, here) or not is_whole(&l, b, l.range_here(b)) { return }
+  if not is_whole(&l, a, x, here) or not is_whole(&l, b, y, l.range_here(b)) { return }
   let near = here.meet(Bounds.full(type.kind))
   if near.is_empty() { return }
   let numbers = stack([Bounds.bits(type.kind, near.low.near()), Bounds.bits(type.kind, near.high.near())])
@@ -402,7 +404,8 @@ positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 
       l.c.room.push(&reads, l.as_type(y, type))
       if op != .multiply_carry { l.c.room.push(&reads, l.truth(false)) }
       let _ = l.c.append(Pir.Step(op = op), reads.used(), stack([made, over]), l.region)
-      l.set(v, made)
+      // Who reads the number asks for one of its own type ([Lowered.one]).
+      l.set(v, if l.words_in(v) > 0 then made else l.into(made, l.class(v)))
       return l.of_one(.complement, over, truth)
     }
   }
