@@ -127,7 +127,10 @@ positional fn add(
   }
   while last != 0 bound greatest(u32) {
     let one = &w.added.used()[last - 1] else { return }
-    if one.next == 0 { one.next = sat(there + 1) else { return } return }
+    if one.next == 0 {
+      one.next = sat(there + 1)
+      return
+    }
     last = one.next
   }
 }
