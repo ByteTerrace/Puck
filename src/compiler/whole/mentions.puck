@@ -9,7 +9,7 @@ module Mentions
 import Arenas
 import Grammar
 import Lists
-import Names
+import Interners
 import Supplies
 import Words
 
@@ -30,7 +30,7 @@ export positional fn next(of: &Words.Tokens, at: u32, end: u32) -> u32 {
 
 /// The modules and interfaces that code can name, each by its number in [names].
 export struct Known {
-  names: Names.Names
+  names: Interners.Interner
   begins: u256  // The bits of the bytes that one of them begins with.
 }
 
@@ -38,7 +38,7 @@ export struct Known {
 /// whoever gave it: a session outlives the texts that its commands read.
 export positional fn add(to: &Known, name: [u8], room: &Supplies.Supply) {
   if to.names.find(name) != none { return }
-  if to.names.number(room.copy(name), &room.from) == Names.nowhere { room.mark_short() }
+  if to.names.intern(room.copy(name), &room.from) == none { room.mark_short() }
   to.begins = to.begins | first_bit(name)
 }
 

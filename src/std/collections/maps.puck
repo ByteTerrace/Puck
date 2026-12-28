@@ -73,10 +73,10 @@ export fn count(of: &Map(K, V)) -> u32 where K in any, V in any { return of.entr
 /// Returns whether the map holds no key.
 export fn is_empty(of: &Map(K, V)) -> bool where K in any, V in any { return of.entries.count == 0 }
 
-/// Returns how many keys the map can hold in its present storage. The entry list or [Indexes.capacity] of the slots can
-/// set the limit. [Growable] raises it as keys come.
+/// Returns how many keys the map can hold in its present storage. The entry list or the [Indexes.capacity] of the index
+/// can set the limit. [Growable] raises it as keys come.
 export fn capacity(of: &Map(K, V)) -> u32 where K in any, V in any {
-  return u32(min(length(of.entries.memory), u64(Indexes.capacity(slots = of.index.slots))))
+  return u32(min(length(of.entries.memory), u64(of.index.capacity())))
 }
 
 /// Returns the zero-based position of [key] in [used], or `none` if absent. Removal can change positions.
@@ -376,13 +376,9 @@ export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool)
   from.entries.truncate(kept)
   if is_stale {
     index.clear()
-    // These keys had a slot each before, so none is refused. No two are alike, so none is compared.
+    // These keys had a slot each before, so none is refused. No two are alike.
     for i in 0..kept {
-      let _ = index.find_or_insert(
-        hash = (seed) { hash_at(entries = entries, at = i, seed = seed) },
-        number = i,
-        same = (_) { false },
-      )
+      let _ = index.insert_new(hash = (seed) { hash_at(entries = entries, at = i, seed = seed) }, number = i)
     }
   }
   return length(entries) - kept
