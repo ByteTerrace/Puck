@@ -770,8 +770,8 @@ positional fn seek(c: &Edited.Code, p: &Plan) {
   let next = two(&c, &p, .add, past, lanes, long, inner)
   let is_more = two(&c, &p, .less, next, full, truth, inner)
   let more = two(&c, &p, .bits_and, goes_on, is_more, truth, inner)
-  let kept = put(&c, &p, Pir.Step(op = .select), [goes_on, next, past], long, inner)
-  does(&c, &p, Pir.Step(op = .next, traits = .optional), [kept, found, more], inner)
+  // The count goes on by a block whatever the marks are, so the next block's address does not wait for them.
+  does(&c, &p, Pir.Step(op = .next, traits = .optional), [next, found, more], inner)
 
   // The loop as it was begins at the turn that ends it, which the lowest mark of the last block names: the turns of
   // that block in front of it change nothing but the counter either. Without a mark it does the turns that are left.
@@ -780,7 +780,10 @@ positional fn seek(c: &Edited.Code, p: &Plan) {
   let is_hit = two(&c, &p, .unequal, hit, no_marks, truth, yes)
   let below = as_type(&c, &p, put(&c, &p, Pir.Step(op = .trailing_zeros), [hit], half, yes), long, yes)
   let skip = put(&c, &p, Pir.Step(op = .select), [is_hit, below, zero], long, yes)
-  let reached = two(&c, &p, .add, two(&c, &p, .add, start, out, long, yes), skip, long, yes)
+  // A block with a mark was counted too: at least one block ran, so there is one to go back by.
+  let before = two(&c, &p, .subtract, out, lanes, long, yes)
+  let past_all = put(&c, &p, Pir.Step(op = .select), [is_hit, before, out], long, yes)
+  let reached = two(&c, &p, .add, two(&c, &p, .add, start, past_all, long, yes), skip, long, yes)
   let _ = gives.set(index = p.place, item = as_type(&c, &p, reached, counted, yes))
   does(&c, &p, Pir.Step(op = .yield), gives.used(), yes)
   does(&c, &p, Pir.Step(op = .yield), starts.used(), no)
