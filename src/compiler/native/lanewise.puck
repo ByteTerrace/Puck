@@ -17,10 +17,11 @@
 /// are one row, its two stretches have to be apart as two rows are, which is asked in front.
 ///
 /// A loop that looks for the first turn in which something holds, and ends there, is taken as far as its blocks find
-/// nothing: `first(for c in text where c == b)`. A block compares all its lanes at once and goes on to the next where
-/// none of them is the one. Where one is, the loop as it was goes on from the turn that the lowest mark of the block
-/// names, and ends in it. Nothing is stored in such a loop, and a turn that does not find it changes nothing but the
-/// counter. The blocks read elements behind the one that ends the loop, which the turns never reach; they lie in front
+/// nothing: `first(for c in text where c == b)`, `all(for ..)` and `any(for ..)`. A block compares all its lanes at once
+/// and goes on to the next where none of them is the one. Where one is, the loop as it was goes on from the turn that the
+/// lowest mark of the block names, and ends in it. It always does at least one turn, so it makes what the loop hands on.
+/// Nothing is stored in such a loop, and a turn that does not find it changes nothing but the counter and what no turn
+/// reads. The blocks read elements behind the one that ends the loop, which the turns never reach; they lie in front
 /// of the end that the loop counts to, and what the checker proved of a row that the counter goes through holds for
 /// every turn up to that end, whatever lies in memory. So the row has to be proved: its element is at a number that the
 /// checker claims to lie within a length, or the row is a parameter that says how many elements lie behind it and the
@@ -471,7 +472,16 @@ positional fn find_seek(c: &Edited.Code, p: &Plan) {
       }
       at = c.place(at).after
     }
-    if asked == nowhere { break }
+    if asked == nowhere {
+      // A turn without a branch can still be a search, whose steps only choose by its answer. A loop that counts may
+      // choose by one too, so it has to be asked whether more turns come together with that answer.
+      if p.questions.count == 0 {
+        if let chosen = choice_of(&c, p.body) {
+          if goes_on_by(&c, &p, chosen.cond) { c.room.push(&p.questions, chosen) }
+        }
+      }
+      break
+    }
     let yes = c.step(asked).region
     let no = c.step(asked).other
     var inner = nowhere
@@ -531,6 +541,18 @@ positional fn choice_of(c: &Edited.Code, side: u32) -> Question? {
     at = c.place(at).after
   }
   return Question(cond = cond, stop = stop)
+}
+
+// Whether the condition for another turn reads [cond] itself, as `not found and more` does. That of a loop that counts
+// is a comparison with its end.
+positional fn goes_on_by(c: &Edited.Code, p: &Plan, cond: u32) -> bool {
+  let last = c.ends(p.body).last
+  if c.step(last).traits & .optional != .optional { return false }
+  let maker = c.maker(c.read_at(last, c.step(p.loop_).operands.count))
+  if maker == nowhere { return false }
+  let op = c.step(maker).op
+  let is_first = c.read_at(maker, 0) == cond
+  return (op == .bits_and and (is_first or c.read_at(maker, 1) == cond)) or (op == .select and is_first)
 }
 
 // The way that the question [depth] goes where its answer is [holds], or [nowhere] for one that only chooses.
@@ -605,6 +627,10 @@ struct Going {
 // Whether the loop goes on to its next turn on that way with nothing changed but the counter, and if so by what: the
 // counter is one more and is asked whether it is below a number that does not change, and all else that is carried
 // stays what it was. A truth value that notes whether it was found stays so where the answer was no.
+//
+// A carried value that no step reads may become anything. The blocks skip only turns that go on, and behind them the
+// loop as it was takes at least one turn, up to the one that ends it: what it hands on is what that last turn makes,
+// and nothing that a skipped turn made can get into it.
 positional fn goes_by(c: &Edited.Code, p: &Plan, depth: u32, holds: bool) -> Going? {
   let at = p.loop_
   let carried = c.step(at).operands.count
@@ -640,7 +666,7 @@ positional fn goes_by(c: &Edited.Code, p: &Plan, depth: u32, holds: bool) -> Goi
       place = k
       continue
     }
-    if next == param { continue }
+    if next == param or (p.uses[param] else 1) == 0 { continue }
     let joins = c.maker(next)
     if joins == nowhere or c.step(joins).op != .bits_or { return none }
     let other = if c.read_at(joins, 0) == param then c.read_at(joins, 1) else c.read_at(joins, 0)
@@ -2048,6 +2074,92 @@ positional fn seeking_of(
     "        yield %n, %at, %m\n      }\n      %hit.4 = or %hit, %d\n      yield %i.4, %at.4, %hit.4, %more.4\n",
     "    } else {\n      yield %n, %at, %hit, %m\n    }\n", "    next %i.2, %at.2, %hit.2 while %more\n", tail
   ])
+}
+
+// A loop that asks of each element of a row whether it lets the loop go on, as `all(for ..)` and `any(for ..)` are
+// made: an element goes on if its low [bits] bits are [key], or are not if [other]. It hands on a truth value that no
+// turn reads, which says whether the last turn found one that does not. If [chosen], steps only choose by the answer,
+// else a branch goes by it, and if [read] too the truth value is read by each turn. It is entered only if there is a
+// turn. If [proved], a claim says that the element lies in front of the end.
+positional fn asking_of(
+  room: &Supplies.Supply,
+  wide: u32 in 0..4,
+  bits: u32 in 1..=7,
+  key: u32,
+  other: bool,
+  chosen: bool,
+  read: bool,
+  proved: bool,
+) -> [u8] {
+  let kind = kinds[wide * 2]
+  let bytes: [u8] = room.decimal(1u32 << wide)
+  let asks: [u8] = if other then "ne" else "eq"
+  let opposite: [u8] = if other then "eq" else "ne"
+  let turn: [u8] = if chosen
+      then room.joined([
+        "      %n = add %i, %one\n      %c = ", asks, " %x, %key\n      %m = lt %n, %until\n",
+        "      %i.2 = select %c, %n, %zero\n      %more = and %c, %m\n      %e = ", opposite, " %x, %key\n",
+        "      %r.2 = ", if read then "xor %r, %e" else "or %e, %no", "\n"
+      ])
+      else room.joined([
+        "      %c = ", asks, " %x, %key\n      %i.2, %r.2, %more = if %c -> (u64, bool, bool) {\n",
+        "        %n = add %i, %one\n        %m = lt %n, %until\n        yield %n, %no, %m\n",
+        "      } else {\n        yield %zero, %yes, %no\n      }\n"
+      ])
+  return room.joined([
+    "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u64, u64) effect sim {\n",
+    "  %one = const u64 1\n  %zero = const u64 0\n  %no = const bool false\n  %yes = const bool true\n",
+    "  %mask = const ",
+    kind,
+    " ",
+    room.decimal((1u32 << bits) - 1),
+    "\n  %key = const ",
+    kind,
+    " ",
+    room.decimal(key),
+    "\n  %any = lt %first, %until\n  %r.4, %i.4 = if %any -> (bool, u64) {\n",
+    "    %i.3, %r.3 = loop bound 4096 ends carry(%i: u64 = %first, %r: bool = %no) -> (u64, bool) {\n",
+    if proved then "      %pi = prove %i, 0, 4096 at most %until less 1\n" else "      %pi = add %i, %zero\n",
+    "      %p = index %a, %pi, ",
+    bytes,
+    "\n      %v = load ",
+    kind,
+    ", %p + 0\n      %x = and %v, %mask\n",
+    turn,
+    "      next %i.2, %r.2 while %more\n    }\n    yield %r.3, %i.3\n  } else {\n    yield %no, %zero\n  }\n",
+    "  %out = select %r.4, %one, %zero\n  return %out, %i.4\n}\n"
+  ])
+}
+
+// What `all` and `any` are, over no turns, one, fewer than a block has, just as many and many more: an end in any lane
+// of any block, in the turns behind the blocks or nowhere, and the truth value that is handed on.
+property(
+  wide: u32 in 0..4,
+  bits: u32 in 1..=7,
+  key: u32 in 0..=127,
+  other: bool,
+  chosen: bool,
+  masks: bool,
+  first: u64 in 0..=3,
+  turns: u32 in 0..=250,
+) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let count = min(turns, 250 >> wide)
+  let source = asking_of(&room, wide, bits, key & ((1u32 << bits) - 1), other, chosen, false, true)
+  tries(source, masks, 1200, first, first + count) == .same
+}
+
+// It stays as it is where its row is not proved, and where the truth value that it hands on is read by each turn.
+property(wide: u32 in 0..4, chosen: bool, read: bool, masks: bool, turns: u32 in 0..=250) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = asking_of(&room, wide, 3, 5, false, chosen or read, read, read)
+  tries(source, masks, 1200, 0, min(turns, 250 >> wide)) == .refused
 }
 
 // The first of its kind in a row, wherever it lies: in the first block, in a later one, in the turns behind the blocks
