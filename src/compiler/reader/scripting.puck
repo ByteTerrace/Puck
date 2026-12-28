@@ -887,6 +887,30 @@ export positional fn is_exported(c: &Writing.Writer, node: u32) {
   Naming.instead(&c.s, node, "\nplaceholder: ")
 }
 
+/// Tells that the call [node] starts or stops the script that stands at [there], a place that is only read here: that
+/// of another world, or one behind a view or a struct that was handed over for reading.
+export positional fn only_read(c: &Writing.Writer, node: u32, there: Writing.Found, starts: bool) {
+  let callee = c.s.first(node)
+  let script = if starts then callee else c.s.first(callee)
+  let is = c.s.row(there.type).is
+  c.s.book.c = c.s.text(is.home)
+  let is_elsewhere = is.home != 0 and is.home != c.s.m.name
+  c.s.tell(
+    .N011,
+    script,
+    if is_elsewhere and starts
+        then "`{a}` cannot start here\nnote: Only module `{c}` starts and stops its scripts.\nhelp: Export a function there that starts it."
+        else if is_elsewhere
+        then "`{a}` cannot stop here\nnote: Only module `{c}` starts and stops its scripts.\nhelp: Export a function there that stops it."
+        else if starts
+        then "`{a}` cannot start here\nnote: `{b}` is read-only.\nhelp: Use a writable view (`&[T]`) or a reference (`&T`)."
+        else "`{a}` cannot stop here\nnote: `{b}` is read-only.\nhelp: Use a writable view (`&[T]`) or a reference (`&T`).",
+    c.s.tree.text_of(script),
+    c.s.tree.text_of(c.s.first(script)),
+  )
+  Naming.instead(&c.s, node, "\nplaceholder: ")
+}
+
 /// Tells that the call [node] starts or stops the script [name] of [base], which is a copy of a struct [whose].
 export positional fn copied(c: &Writing.Writer, node: u32, base: u32, name: [u8], starts: bool, whose: [u8]) {
   let callee = c.s.first(node)

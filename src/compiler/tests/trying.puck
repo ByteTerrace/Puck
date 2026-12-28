@@ -18,6 +18,7 @@ import Edges
 import Enrolling
 import Exhausting
 import Framing
+import Reaching
 import Lists
 import Modules
 import Pir
@@ -213,7 +214,30 @@ export positional fn frame_bytes(
 ) -> u32 {
   if one.test.sort == .example { return 0 }
   let i = stack(Domains.Inputs)
-  return if listed(&room, &p, &v, one, &i) == "" then i.bytes else 0
+  if listed(&room, &p, &v, one, &i) != "" { return 0 }
+  return Reaching.slot_at(i.bytes, points_of(&i))
+}
+
+/// Lists behind [to] what the block [one] is handed its inputs by, and says where these lie ([Reaching]). An `example`
+/// takes nothing.
+export positional fn plan(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  one: Block,
+  to: &Lists.List(Reaching.Register),
+) -> Reaching.Plan {
+  if one.test.sort == .example { return Reaching.Plan() }
+  let i = stack(Domains.Inputs)
+  if listed(&room, &p, &v, one, &i) != "" { return Reaching.Plan() }
+  return Reaching.plan(&room, &i, &to)
+}
+
+// How many of the registers of the inputs [i] are addresses.
+positional fn points_of(i: &Domains.Inputs) -> u32 {
+  var all: u32 = 0
+  for leaf in i.leaves.used() { if leaf.points { all = sat(all + 1) } }
+  return all
 }
 
 // The `example`, `property` or `identity` that the function [function] of [m] is, if it is one.
@@ -453,7 +477,7 @@ positional fn put_property(
     )
   }
   say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
-  say(&room, &text, ["  %frame = stack ", room.decimal(i.bytes), "\n"])
+  say(&room, &text, ["  %frame = stack ", room.decimal(Reaching.slot_at(i.bytes, points_of(&i))), "\n"])
   say(&room, &text, ["  %zero = const u64 0\n  %one = const u64 1\n  %none = const u32 0\n"])
   say(&room, &text, ["  %head = const u64 ", room.decimal(i.bytes), "\n"])
   say(&room, &text, ["  %count = const u64 ", room.decimal(made), "\n"])
@@ -476,6 +500,7 @@ positional fn put_property(
     say(&room, &text, ["    %after = add %at, %zero\n"])
   }
   if is_identity { say(&room, &text, ["    store %twos, %frame + 8\n    store %twos, %frame + 16\n"]) }
+  put_slots(&room, &text, &i)
   say(&room, &text, ["    %got = call @", name, "'one(%frame) -> (u32)\n"])
   if is_identity { put_counting(&room, &text) }
   say(&room, &text, ["    %k2 = add %k, %one\n    %in = lt %k2, %count\n    %good = eq %got, %none\n"])
@@ -535,12 +560,15 @@ positional fn put_one(
 ) {
   say(&room, &text, ["\nfn @", name, "'one (%frame: ptr) -> (u32) effect node {\n"])
   put_cells(&room, &v, &text)
+  var nth: u32 = 0
   for k in 0..i.leaves.count {
     let leaf = i.leaves.get(k) else { break }
     let n: [u8] = room.decimal(k)
     let at: [u8] = room.decimal(leaf.at)
     if leaf.points {
-      say(&room, &text, ["  %a.", n, " = offset %frame + ", at, "\n"])
+      let slot: [u8] = room.decimal(Reaching.slot_at(i.bytes, nth))
+      say(&room, &text, ["  %a.", n, " = load ptr, %frame + ", slot, "\n"])
+      nth = sat(nth + 1)
     } else if leaf.type.kind == .bool {
       say(&room, &text, ["  %byte.", n, " = load u8, %frame + ", at, "\n"])
       say(&room, &text, ["  %nil.", n, " = const u8 0\n"])
@@ -554,6 +582,19 @@ positional fn put_one(
   say(&room, &text, ["  %got = call @", callee, "("])
   for k in 0..i.leaves.count { say(&room, &text, ["%a.", room.decimal(k), ", "]) }
   say(&room, &text, ["%frame) -> (u32)\n  return %got\n}\n"])
+}
+
+// Puts into the slots the addresses of the views of the frame ([Reaching]).
+positional fn put_slots(room: &Supplies.Supply, text: &Lists.List(u8), i: &Domains.Inputs) {
+  var nth: u32 = 0
+  for k in 0..i.leaves.count {
+    let leaf = i.leaves.get(k) else { break }
+    if not leaf.points { continue }
+    let n: [u8] = room.decimal(k)
+    say(&room, &text, ["    %view.", n, " = offset %frame + ", room.decimal(leaf.at), "\n"])
+    say(&room, &text, ["    store %view.", n, ", %frame + ", room.decimal(Reaching.slot_at(i.bytes, nth)), "\n"])
+    nth = sat(nth + 1)
+  }
 }
 
 // Names what a block with too few inputs keeps: how many of [turns] draws gave one, and how many it takes.

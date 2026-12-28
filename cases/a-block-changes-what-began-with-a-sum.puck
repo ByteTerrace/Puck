@@ -1,0 +1,59 @@
+/// A variable whose first value is a sum, a difference or a product of narrower numbers, and that a block changes. The
+/// number has to fit the variable, and not the type of what it was made of.
+module ABlockChangesWhatBeganWithASum
+struct Pair { first: u16 second: u8 }
+
+fn runs(body: fn()) { body() }
+
+fn sum(a: u8, b: u8, changes: bool) -> u16 {
+  var v: u16 = a + b
+  runs(body = () { if changes { v = 700 } })
+  return v
+}
+example { sum(a = 200, b = 100, changes = false) == 300 }
+example { sum(a = 200, b = 100, changes = true) == 700 }
+
+fn difference(a: u8, b: u8, changes: bool) -> i16 {
+  var v: i16 = 0
+  v = a - b
+  runs(body = () { if changes { v = -700 } })
+  return v
+}
+example { difference(a = 0, b = 255, changes = false) == -255 }
+example { difference(a = 0, b = 255, changes = true) == -700 }
+
+fn product(a: u8, b: u8, turns: u32 in 0..=3) -> u32 {
+  let first: u32 = a * b
+  var v = first
+  for i in 0..turns {
+    runs(body = () { v = wrap(v + i) })
+  }
+  return v
+}
+example { product(a = 255, b = 255, turns = 0) == 65025 }
+example { product(a = 255, b = 255, turns = 3) == 65028 }
+
+fn member(a: u8, b: u8, changes: bool) -> u32 {
+  var pair = Pair(first = 0, second = 7)
+  pair.first = a + b
+  runs(body = () { if changes { pair.first = a * b } })
+  return u32(pair.first) * 10 + pair.second
+}
+example { member(a = 200, b = 100, changes = false) == 3007 }
+example { member(a = 200, b = 100, changes = true) == 200007 }
+
+fn two(a: u8, b: u8) -> u32 {
+  var v: u16 = a + b
+  var w: u32 = if a > b then a * b else a + b
+  let last = given(by = 2, body = (n) {
+    v = v / 2
+    w = wrap(w + n)
+    wrap(n + 1)
+  })
+  return wrap(v + w + last)
+}
+fn given(by: u32, body: fn(n: u32) -> u32) -> u32 { return body(n = by) }
+example { two(a = 200, b = 100) == 150 + 20002 + 3 }
+
+// Whatever the numbers are, the variable has the exact one.
+property(a: u8, b: u8) { sum(a = a, b = b, changes = false) == u16(a) + b }

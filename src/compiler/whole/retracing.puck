@@ -849,7 +849,7 @@ positional fn answer_later(h: &History) -> Went {
   return .on
 }
 
-// Plays the next tick, with the causes of its values if [s] is on.
+// Plays the next tick, with the causes of its values if `s` is on.
 positional fn advance(h: &History) -> Went {
   h.now = wrap(h.now + 1)
   h.scratch_arena.reset(0)
@@ -1018,7 +1018,7 @@ positional fn lane(r: &Interpreter.Run, value: u32) -> u64 {
   return wrap(u64(r.lanes.get(wrap(r.now.low + at)) else 0))
 }
 
-// The address that the operand [nth] of the step [at] says, with what the step adds.
+// The address that the operand [nth] of the step `at` says, with what the step adds.
 positional fn address_of(r: &Interpreter.Run, step: Pir.Step, nth: u32) -> u64 {
   let value = (step.operands.view(r.body.operands) else [])[nth] else { return 0 }
   return wrap(lane(&r, value) + wrap(u64(step.number)))

@@ -3905,7 +3905,7 @@ positional fn is_around(l: &Lifetimes, a: u32, b: u32) -> bool {
   return one.base == other.base and Abodes.along(one.path, other.path) == .sure
 }
 
-// Gives back what a callee does at the places [of], from the mark on that [by] says.
+// Gives back what a callee does at the places `of`, from the mark on that [by] says.
 positional fn ends(
   l: &Lifetimes,
   types: &Types.Table,

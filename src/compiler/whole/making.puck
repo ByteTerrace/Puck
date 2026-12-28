@@ -647,7 +647,15 @@ positional fn asks_of(h: &Making, module: [u8], name: [u8]) -> u32 {
     let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
     for n in 0..m.functions.count {
       let f = m.functions.get(n) else { break }
-      if types.run(f.name) == name and f.marks & .imported == .none { return h.versions.asked(k, n, 0) }
+      if types.run(f.name) != name or f.marks & .imported != .none { continue }
+      // One for listed types has code for each of these and none of its own.
+      var own = f.first
+      while own != nowhere bound greatest(u32) {
+        let _ = h.versions.asked(k, own, 0)
+        own = (m.functions.get(own) else Modules.Function()).next
+      }
+      if f.opens != 0 or f.first != nowhere { return 0 }
+      return h.versions.asked(k, n, 0)
     }
   }
   return 0

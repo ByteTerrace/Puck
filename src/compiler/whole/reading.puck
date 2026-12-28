@@ -87,7 +87,8 @@ export struct Given {
   here: u32
   /// Whether what its constants ask is proved. Who only calls it needs no more than its heads.
   proves: bool = true
-  is_wrong: bool = false    /// Whether a mistake in its text was told, so that something may be missing here.
+  /// Whether a mistake was told of its text or of what it names, so that something may be missing here.
+  is_wrong: bool = false
   crew: Crews.Crew = Crews.Crew()  /// The threads on which bodies are read, none for one after the other.
   /// What a reading before this one asked to have written behind the module ([JsonCode]), and the types that have a
   /// name there.
@@ -140,6 +141,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   room_for_digits(&c, given.digits)
   c.s.desk.unknown = c.s.typed(Types.Type(form = .special, name = c.s.run("unknown")))
   c.s.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name
+  c.s.m.is_broken = given.is_wrong
   c.s.see(given.others)
   c.s.speak()
   let node = given.node
@@ -362,7 +364,7 @@ export positional fn settle(to: &Read, by: &Pages.System) {
   to.machine.close()
   to.proving.close()
   to.work.close()
-  // What was committed ahead of what the module holds goes back: there are hundreds of modules. A [reset] to the mark
+  // What was committed ahead of what the module holds goes back: there are hundreds of modules. A `reset` to the mark
   // itself gives nothing back, so it goes past the mark by a block first.
   let mark = to.kept.in_use()
   let _: &[u8] = to.writer.s.kept.zeros(1)

@@ -11,7 +11,7 @@ import Notes
 import Pir
 import Seats
 
-// The instruction [name] by the bytes of a lane, of which an empty name is for a width that nobody asks.
+// The instruction `name` by the bytes of a lane, of which an empty name is for a width that nobody asks.
 positional fn by_width(width: i32, one: [u8], two: [u8], four: [u8], eight: [u8]) -> Instructions.Named {
   return Seats.named(if width == 1 then one else if width == 2 then two else if width == 4 then four else eight)
 }
@@ -103,6 +103,15 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let a = uses[0] else { return }
   let b = uses[1] else { return }
   let op = Pir.Op(i.member) else { return }
+  if op == .multiply_carryless {
+    // The product of the low words.
+    let x = w.vector_held(a, Seats.xmm14)
+    let y = w.vector_held(b, Seats.xmm15)
+    let whole = w.vector_target(d)
+    three_with(&w, "pclmulqdq", 16, whole, x, y, 0)
+    w.put(d, whole)
+    return
+  }
   let holds = i.number == i64(rank(Pir.Mode.saturate))
   let width = i.disp
   let row = match op {

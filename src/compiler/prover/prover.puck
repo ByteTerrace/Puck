@@ -90,6 +90,7 @@ export positional fn walk(
   k.shares = Lists.List(memory = [])
   k.open_choices = Lists.List(memory = [])
   k.is_asking = false
+  k.following = Lists.List(memory = [])
   k.facts = Lists.List(memory = [])
   k.terms = Lists.List(memory = [])
   k.ranges = Lists.List(memory = [])
@@ -463,6 +464,10 @@ positional fn due_type(k: &Proof.Knowledge, own: Core.Step, nth: u32, has: u32) 
     // `p << 4` works in the type of `p`, though the number may still have that of what it was made of.
     shift_left { return if nth == 0 then own.type else has }
     call {
+      // A variable that a block changes goes in as the variable that comes out, whatever its first value was made of.
+      let carried = Recurrences.carried_by(&k, own)
+      let before = sat(own.operands.count - carried)
+      if nth >= before { return k.body.value(sat(sat(own.value + sat(own.count - carried)) + (nth - before))).type }
       let f = Proof.callee(&k, own)
       var left = nth
       for one in 0..f.params.count {

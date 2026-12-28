@@ -1,0 +1,93 @@
+// What a loop hands on of an enum is what somebody reads of it, also of a variant that the turn makes itself.
+module Loops
+
+struct Pair { a: u32 b: u64 }
+enum Inner { none_ one(u32) two(Pair) }
+enum E { w0 w1(u32) w2(u32) w3(Pair) w4(Inner) w5(i256) w6(u128) }
+
+fn read(e: E) -> u64 {
+  match e {
+    w0 { return 1 }
+    w1(q) { return q }
+    w2(q) { return u64(q) + 1 }
+    w3(p) { return wrap(p.a + p.b) }
+    w4(i) { return inner(i = i) }
+    w5(n) { return if n == -5 then 55 else 56 }
+    w6(n) { return if n == 1 << 100 then 66 else 67 }
+  }
+}
+
+fn inner(i: Inner) -> u64 { match i { none_ { return 100 } one(q) { return q } two(p) { return wrap(p.a + p.b) } } }
+
+fn again(n: u32, which: u32) -> u64 {
+  var r: E = .w0
+  if which == 1 { for k in 0..n { r = .w1(9) } }
+  if which == 2 { for k in 0..n { r = .w2(k) } }
+  if which == 3 { for k in 0..n { r = .w3(Pair(a = k, b = 1 << 33)) } }
+  if which == 4 { for k in 0..n { r = .w4(.two(Pair(a = 3, b = 4))) } }
+  if which == 5 { for k in 0..n { r = .w5(-5) } }
+  if which == 6 { for k in 0..n { r = .w6(1 << 100) } }
+  match r {
+    w0 { return 1 }
+    w1(q) { return q }
+    w2(q) { return u64(q) + 1 }
+    w3(p) { return wrap(p.a + p.b) }
+    w4(i) { match i { none_ { return 100 } one(q) { return q } two(p) { return wrap(p.a + p.b) } } }
+    w5(x) { return if x == -5 then 55 else 56 }
+    w6(x) { return if x == 1 << 100 then 66 else 67 }
+  }
+}
+
+fn over(n: u32) -> u32 {
+  var r: E = .w1(70000)
+  for k in 0..n { r = .w1(9) }
+  match r { w1(q) { return q } else { return 0 } }
+}
+
+fn next_turn(n: u32) -> u32 {
+  var r: E = .w0
+  var all: u32 = 0
+  for k in 0..n {
+    match r { w0 { wrap(all += 1000) } w1(q) { wrap(all += q) } else { return 0 } }
+    r = .w1(k + 1)
+  }
+  return all
+}
+
+fn turned(n: u32) -> u32 {
+  var r: E = .w1(5)
+  var k: u32 = 0
+  while k < n bound 100 {
+    wrap(k += 1)
+    if k % 2 == 0 { r = .w0 } else { r = .w2(k) }
+  }
+  match r { w0 { return 1 } w1(q) { return q } w2(q) { return wrap(q + 1) } else { return 0 } }
+}
+
+fn emptied(n: u32) -> u32 {
+  var r: E = .w1(5)
+  for k in 0..n { r = .w0 }
+  match r { w0 { return 1 } w1(q) { return q } else { return 0 } }
+}
+
+fn maybe(n: u32) -> u32 {
+  var r: E? = none
+  for k in 0..n { r = .w2(k) }
+  if let e = r { match e { w2(q) { return q } else { return 1000 } } }
+  return 2000
+}
+
+fn two_deep(n: u32) -> u32 {
+  var r: E = .w0
+  for i in 0..n { for k in 0..n { r = .w2(wrap(i * 10 + k)) } }
+  match r { w2(q) { return q } else { return 1000 } }
+}
+
+example { again(n = 3, which = 1) == 9 and again(n = 3, which = 2) == 3 and again(n = 3, which = 3) == (1 << 33) + 2 }
+example { again(n = 3, which = 4) == 7 and again(n = 3, which = 5) == 55 and again(n = 3, which = 6) == 66 }
+example { all(for which: u32 in 1..=6 { again(n = 0, which = which) == 1 }) }
+example { over(n = 2) == 9 and over(n = 0) == 70000 and next_turn(n = 3) == 1003 }
+example { turned(n = 0) == 5 and turned(n = 1) == 2 and turned(n = 2) == 1 and turned(n = 3) == 4 }
+example { emptied(n = 0) == 5 and emptied(n = 2) == 1 }
+example { maybe(n = 0) == 2000 and maybe(n = 4) == 3 and two_deep(n = 3) == 22 and two_deep(n = 0) == 1000 }
+example { read(e = .w4(.one(8))) == 8 }

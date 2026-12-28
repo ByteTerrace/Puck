@@ -4,9 +4,15 @@
 /// one whose contents are asked for last (Belady, A Study of Replacement Algorithms for a Virtual-Storage Computer,
 /// 1966). A value of the frame is written to its slot as soon as it is made, so contents can be forgotten at any time.
 ///
-/// What is known at a label is what all jumps to it and the code in front of it leave alike. A jump that comes later
-/// in the code goes round a loop: there nothing is known but what the loop keeps ([keep]), which is a value of the
-/// frame that has a register to itself from the first instruction of a loop to the last.
+/// What is known at a label is what all jumps to it and the code in front of it leave alike. A jump that comes later in
+/// the code goes round a loop: there nothing is known but what the loop keeps ([keep]), which is a value of the frame
+/// that has a register to itself from the first instruction of a loop to the last. It has one such register, however
+/// many loops stand around, for a write changes one. That each way to a label brings what is kept there is asked of
+/// each, and where one does not the compiler stops ([Stays.torn]).
+///
+/// Where every register has its value, one is lent ([lend]) and gets that value back. What the instruction reads into
+/// it can be found there until then and is forgotten with the loan ([give_back]), as nobody learns otherwise which
+/// register gets its value back.
 ///
 /// The registers that [Allot] gave to values are bits by point, as it left them. So all of this is one walk forward.
 module Stays
@@ -21,12 +27,18 @@ export const registers: u32 = 64
 /// In place of a register: there is none.
 export const nowhere: u8 = 255
 
+/// How many registers an instruction can borrow at once: a base, an index, what goes there and one to work in.
+export const most_lent: u32 = 4
+
 const points: u32 = LiveRanges.points
 // How many instructions ahead a number counts as asked for again, which nobody looks up.
 const near: u32 = 16
 
 /// One register at a jump, and the next of the same label and 1.
 export struct Entry { register: u8 = 0 holds: Lir.Arg = Lir.Arg() next: u32 = 0 }
+
+/// A loan that ended: the register, and as which of the loans its value waited in the frame.
+export struct Loan { register: u8 = 0 waited: u32 in 0..most_lent = 0 }
 
 /// The state at the instruction at hand.
 export struct Stays {
@@ -41,6 +53,8 @@ export struct Stays {
   fresh: u64                 // Those that it filled for the ones behind it.
   kept: u64                  /// The registers that a loop keeps for a value,
   ends: [u32; registers]     // and the last instruction of that loop.
+  lent: [u8; most_lent]      // The registers that the instruction at hand borrowed,
+  borrowed: u32 in 0..=most_lent    /// and how many.
   free_from: [u32; registers]  // From where to where it is known that no value has the register.
   free_until: [u32; registers]
   at: u32                    // The point of the instruction at hand,
@@ -52,6 +66,8 @@ export struct Stays {
   first: &[u32]
   met: &[bool]
   back: &[bool]
+  placed: &[bool]            // By label whether it stands in front. Its [entries] say what was kept there then.
+  torn: bool                 /// Whether some way does not bring what the place where it leads takes for granted.
   labels: u32
   entries: Lists.List(Entry)
   cold: bool
@@ -89,13 +105,7 @@ positional fn find_back(s: &Stays, c: &Lir.Code, room: &Supplies.Supply) -> bool
 
 /// Begins with the code [c], whose values have the places [homes] and of which [usable] registers can be had. Returns
 /// whether there was room.
-export positional fn open(
-  s: &Stays,
-  c: &Lir.Code,
-  homes: &Allot.Homes,
-  usable: u64,
-  room: &Supplies.Supply,
-) -> bool {
+export positional fn open(s: &Stays, c: &Lir.Code, homes: &Allot.Homes, usable: u64, room: &Supplies.Supply) -> bool {
   s.of = homes.of
   s.whole_of = homes.whole
   s.taken = homes.taken
@@ -105,6 +115,7 @@ export positional fn open(
   s.first = room.zeros(u64(c.labels) + 2)
   s.met = room.zeros(u64(c.labels) + 2)
   s.back = room.zeros(c.labels)
+  s.placed = room.zeros(c.labels)
   if room.short or not s.find_back(&c, &room) { return false }
   if homes.slots == 0 { return true }
   // The uses of each value of the frame, in the order of the code: first how many, then where.
@@ -222,7 +233,8 @@ positional fn change(s: &Stays, v: u32) {
   }
 }
 
-/// The register [r] holds [a] behind the instruction at hand, if nothing takes it there and somebody asks for it.
+/// The register [r] holds [a] behind the instruction at hand, if nothing takes it there and somebody asks for it. A
+/// lent one holds it until it is given back.
 export positional fn hold(s: &Stays, r: u8, a: Lir.Arg) {
   let bit = 1u64 << (r & 63)
   if s.kept & bit != 0 { return }
@@ -295,6 +307,32 @@ export positional fn pick(s: &Stays, of: u64) -> u8 {
   return best
 }
 
+/// The registers among [of] that [lend] can take.
+export positional fn can_lend(s: &Stays, of: u64) -> u64 { return if s.borrowed >= most_lent then 0 else of & ~s.busy }
+
+/// Lends a register among [of] whose value has nothing to do with the instruction at hand, or gives none. The value has
+/// to wait in the frame until [give_back] names the register.
+export positional fn lend(s: &Stays, of: u64) -> Loan? {
+  let left = s.can_lend(of)
+  let k = s.borrowed
+  if left == 0 or k >= most_lent { return none }
+  let r: u8 = wrap(u8(tzcnt(left) & 63))
+  s.lent[k] = r
+  s.borrowed = k + 1
+  s.busy = s.busy | (1u64 << (r & 63))
+  return Loan(register = r, waited = k)
+}
+
+/// Ends the last loan that stands, and forgets what the instruction had there: the register gets its value back now.
+export positional fn give_back(s: &Stays) -> Loan? {
+  if s.borrowed == 0 { return none }
+  let k: u32 = s.borrowed - 1
+  s.borrowed = k
+  let r = s.lent[k]
+  s.lose((1u64 << (r & 63)) & ~s.kept)
+  return Loan(register = r, waited = k)
+}
+
 // ---- The ways
 
 // Has what is known here be known at the place [to], with what others left there.
@@ -336,8 +374,39 @@ positional fn resume(s: &Stays, from: u32) {
   }
 }
 
-/// The code can go to [label] from here.
-export positional fn goes(s: &Stays, room: &Supplies.Supply, label: u32) { s.arrive(&room, label) }
+/// The code can go to [label] from here. Where that stands in front, what is kept there has to be here.
+export positional fn goes(s: &Stays, room: &Supplies.Supply, label: u32) {
+  if not (s.placed[label] else false) {
+    s.arrive(&room, label)
+    return
+  }
+  if s.ended { return }
+  var at = s.first[label] else { return }
+  while at != 0 bound greatest(u32) {
+    let one = s.entries.used()[at - 1] else { return }
+    at = one.next
+    let r = one.register & 63
+    if (s.full >> r) & 1 == 0 or not is_same(s.holds[r], one.holds) { s.torn = true }
+  }
+}
+
+// Asks that all that came to the place [to] brought what is kept here.
+positional fn asks_kept(s: &Stays, to: u32) {
+  if not (s.met[to] else false) { return }
+  var left = s.kept
+  while left != 0 bound registers {
+    let r: u8 = wrap(u8(tzcnt(left) & 63))
+    left = left & wrap(left - 1)
+    var is_there = false
+    var at = s.first[to] else { return }
+    while at != 0 bound greatest(u32) {
+      let one = s.entries.used()[at - 1] else { return }
+      at = one.next
+      is_there = is_there or (one.register == r and is_same(one.holds, s.holds[r & 63]))
+    }
+    if not is_there { s.torn = true }
+  }
+}
 
 /// Nothing runs on behind the instruction at hand.
 export positional fn stop(s: &Stays) {
@@ -352,13 +421,18 @@ export positional fn is_entered(s: &Stays, label: u32) -> bool {
 
 /// The label [label] is here.
 export positional fn bind(s: &Stays, room: &Supplies.Supply, label: u32) {
+  s.arrive(&room, label)
+  s.asks_kept(label)
   if (s.back[label] else true) {
     // What goes round is not known yet.
     s.full = s.full & s.kept
     s.ended = false
+    s.met[label] = false else { return }
+    s.first[label] = 0 else { return }
+    s.arrive(&room, label)
+    s.placed[label] = true else { return }
     return
   }
-  s.arrive(&room, label)
   s.resume(label)
 }
 
@@ -379,7 +453,9 @@ export positional fn begin(s: &Stays, c: &Lir.Code, room: &Supplies.Supply, n: u
     s.first[left] = 0 else { return }
     s.arrive(&room, left)
     s.cold = i.cold
-    s.resume(sat(s.labels + (if s.cold then 1 else 0)))
+    let there = sat(s.labels + (if s.cold then 1 else 0))
+    s.asks_kept(there)
+    s.resume(there)
   }
   s.fresh = 0
   // What a value or the instruction by itself has as this one begins holds nothing else. Where something begins in a
@@ -426,8 +502,10 @@ export positional fn settle(s: &Stays) {
 
 // ---- Loops
 
-/// Has the loop from the instruction at hand to [end] keep the register [r] for the value [v].
+/// Has the loop from the instruction at hand to [end] keep the register [r] for the value [v], for which no loop around
+/// has one.
 export positional fn keep(s: &Stays, r: u8, v: u32, end: u32) {
+  if s.kept_for(v) != nowhere { s.torn = true }
   let own = r & 63
   s.holds[own] = Lir.Arg(what = .value, value = s.whole(v))
   s.full = s.full | (1u64 << own)

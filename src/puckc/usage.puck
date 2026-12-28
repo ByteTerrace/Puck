@@ -27,12 +27,6 @@ positional fn show_option(w: &Texts.Writer, o: CommandLine.Option) {
     w.write_number(CommandLine.judge_most_runs)
     w.write(" runs per side.")
   }
-  if o.word == CommandLine.opt_kind.word {
-    for kind in CommandLine.edit_kinds {
-      w.write(" ")
-      w.write(kind)
-    }
-  }
   if o.usual != 0 {
     w.write(" Default ")
     w.write_number(o.usual)

@@ -2,7 +2,7 @@
 /// that nobody knows ([BitProofs]). A sum says that it fits, a quotient that nothing is divided by 0, a look-up that
 /// the table has such an element, and a `prove` its bounds. Whoever makes machine code of a step trusts that.
 ///
-/// The claims of the steps of [Abreast] on lanes, as that a byte is at most 15, are not looked at.
+/// The claims of steps on lanes, as that a byte is at most 15, are not looked at.
 module Assumed
 import Arenas
 import Circuits

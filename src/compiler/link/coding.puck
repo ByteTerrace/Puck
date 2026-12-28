@@ -98,6 +98,16 @@ positional fn tell_fault(
     told.write(name)
     return begins(&told, "` returns with a register or the stack of its caller lent on ", target, ". Report with the smallest failing program")
   }
+  if made == .torn {
+    told.write("room puckc bug: `")
+    told.write(name)
+    return begins(
+      &told,
+      "` jumps to code that finds another value in a register on ",
+      target,
+      ". Report with the smallest failing program",
+    )
+  }
   if chosen == .shader {
     return begins(&told, "PIR08 A CPU cannot run the shader operation in `", name, "`")
   }
@@ -190,13 +200,10 @@ export positional fn function(
     return tell_fault(&told, name, which, .room, .none, 0)
   }
   w.s.hides = Leaves.has_secrets(&m, names, f, &w.s.body)
-  var differs = false
-  if goal.wider {
-    if not Wider.run(&b.wider, Targets.row(which).features, f, w.s.hides, &w.s.body) {
-      return tell_fault(&told, name, which, .room, .none, 0)
-    }
-    differs = b.wider.differs
+  if not Wider.run(&b.wider, Targets.row(which).features, f, w.s.hides, goal.wider, &w.s.body) {
+    return tell_fault(&told, name, which, .room, .none, 0)
   }
+  let differs = b.wider.differs
   let out = stack(Emitted.Code)
   // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
   Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
@@ -336,6 +343,36 @@ fn @cut(%from: ptr, %to: ptr) -> () effect sim {
   return
 }
 
+fn @moved_about(%x: u64, %mask: u64, %half: u32) -> (u64) effect sim {
+  %known = const u64 71777214530532147
+  %evens = const u64 6148914691236517205
+  %few = const u32 17
+  %a = bits.deposit %x, %mask
+  %b = bits.extract %a, %mask
+  %c = bits.deposit %b, %known
+  %d = bits.extract %c, %evens
+  %e = bits.deposit %d, %evens
+  %f = bits.deposit %half, %few
+  %g = bits.extract %f, %half
+  %h = convert u64, %g
+  %i = xor %e, %h
+  return %i
+}
+
+fn @lanes_about(%from: ptr, %to: ptr, %which: u32) -> () effect sim {
+  %words = load u64x4, %from + 0
+  %spread = lanes.spread %words
+  %chosen = lanes.squeeze %spread, %which
+  store %chosen, %to + 0
+  %halves = load u32x8, %from + 0
+  %others = lanes.squeeze %halves, %which
+  store %others, %to + 32
+  %word = load u64, %from + 0
+  %bytes = bytes.pack %word, %which
+  store %bytes, %to + 64
+  return
+}
+
 """
 
 // The first byte of an instruction with an EVEX prefix, whose opcode stands four bytes behind it, and of one with a
@@ -346,10 +383,12 @@ const vex: u8 = 0xC4
 const puts_in: u8 = 0x38
 const adds_bytes: u8 = 0xF6
 const takes_out: u8 = 0x16
+// The one of PDEP and PEXT.
+const places_bits: u8 = 0xF5
 
 // How many instructions with the opcode [opcode] behind the prefix [prefix] the code of the function in row [row] of
-// [of_passes] has for the upper processors, or 0 where there is no code.
-positional fn often(row: u32, prefix: u8, opcode: u8) -> u64 {
+// [of_passes] has for [which], or `none` where there is no code.
+positional fn often(row: u32, prefix: u8, opcode: u8, which: Targets.Which) -> u64? {
   let b = stack(Bench)
   b.working.over(stack([u8; 1 << 19]))
   b.emitting.over(stack([u8; 1 << 18]))
@@ -359,10 +398,10 @@ positional fn often(row: u32, prefix: u8, opcode: u8) -> u64 {
   room.open(&own.source)
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = of_passes, to = &m, told = &told, from = &room.from) { return 0 }
-  let f = m.functions.get(row) else { return 0 }
+  if not PirText.read(source = of_passes, to = &m, told = &told, from = &room.from) { return none }
+  let f = m.functions.get(row) else { return none }
   let made = stack(Linked.Fresh)
-  if not function(&b, &m, Selection.index(&room, &m), f, "f", Linked.Goal(), .x64_wide, &made, &told) { return 0 }
+  if not function(&b, &m, Selection.index(&room, &m), f, "f", Linked.Goal(), which, &made, &told) { return none }
   let behind: u64 = if prefix == evex then 4 else 3
   let bytes: [u8] = made.bytes
   return count(for k in 0..length(bytes) where bytes[k] == prefix and (bytes[k + behind] else 0) == opcode)
@@ -370,8 +409,14 @@ positional fn often(row: u32, prefix: u8, opcode: u8) -> u64 {
 
 example {
   // The first 16 bytes and three times 16 beside them.
-  often(0, evex, puts_in) == 3
-  often(1, evex, adds_bytes) == 1
+  often(0, evex, puts_in, .x64_wide) == 3
+  often(1, evex, adds_bytes, .x64_wide) == 1
   // Of 16 lanes all but the two that lie lowest in each half.
-  often(2, vex, takes_out) == 12
+  often(2, vex, takes_out, .x64_wide) == 12
+  // The four lanes of a spread, and two for the bytes of a word. A lane that is chosen has an instruction of its own.
+  often(3, vex, places_bits, .x64_wide) == 7
+  often(4, vex, places_bits, .x64_wide) == 6
+  // Zen 2 runs these in microcode, so no code for all processors has one.
+  often(3, vex, places_bits, .x64) == 0
+  often(4, vex, places_bits, .x64) == 0
 }

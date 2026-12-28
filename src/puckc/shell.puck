@@ -298,6 +298,50 @@ export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
 // After how many seconds [read_cached] notes once more that somebody took a file.
 const mark_after: u64 = 21600
 
+const mapped = "/proc/self/maps"
+const most_mapped = "/proc/sys/vm/max_map_count"
+
+/// Says which limit was met where the system gave no memory, if that is the one on how many parts the memory of a
+/// process can have: Linux refuses more of it then however much is free. It takes no memory itself.
+export fn say_limit() {
+  let count = lines_in(mapped)
+  let most = number_in(most_mapped)
+  if most == 0 or count + most / 64 < most { return }
+  warn("puckc: the memory of this process has ")
+  warn(Texts.decimal(count, stack([u8; Texts.longest_number])))
+  warn(" parts, and `vm.max_map_count` allows ")
+  warn(Texts.decimal(most, stack([u8; Texts.longest_number])))
+  warn("\n")
+}
+
+// How many lines the file at [path] has, or 0 if there is none. Those of the system do not say how long they are.
+positional fn lines_in(path: [u8]) -> u32 {
+  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if file == 0 { return 0 }
+  let part = stack([u8; 4096])
+  var count: u32 = 0
+  while true bound greatest(u32) {
+    let got = Os.read(file = file, to = &part) else 0
+    if got == 0 { break }
+    count = sat(count + count(for byte in part[0..min(got, length(part))] where byte == '\n'))
+  }
+  Os.close(file = file)
+  return count
+}
+
+// The number that the file at [path] begins with, or 0.
+positional fn number_in(path: [u8]) -> u32 {
+  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if file == 0 { return 0 }
+  let part = stack([u8; 64])
+  let got = Os.read(file = file, to = &part) else 0
+  Os.close(file = file)
+  let text: [u8] = part[0..min(got, length(part))]
+  let digits = first_position(for byte in text where not Texts.is_digit(c = byte)) else length(text)
+  let number = Texts.parse_u64(text = text[0..digits] else "") else 0
+  return clamp(number)
+}
+
 /// Notes that a command takes the file at [path] from the cache, so that [unused] knows. The time of reading would not
 /// do, as many systems do not keep it.
 export positional fn mark(path: [u8]) {

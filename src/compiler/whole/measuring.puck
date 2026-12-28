@@ -343,7 +343,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let dot = first_position(for it in one.text where it == '.') else length(one.text)
     let module = one.text[0..dot] else one.text
     for file in library.used() {
-      if has_module(m.read(file.text) else "", module) { m.room.push(&paths, file) }
+      if Checkouts.has_module(m.read(file.text) else "", module) { m.room.push(&paths, file) }
     }
     m.room.push(&asks, Ask(module = module, function = one.text[dot + 1..] else ""))
   }
@@ -374,19 +374,6 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let code = timed_all(&w, &m, &h, asks.used(), is_named, against, plain_time)
   Making.close(&h)
   return code
-}
-
-// Whether [text] has the module [name].
-positional fn has_module(text: [u8], name: [u8]) -> bool {
-  let lines = stack(Texts.Cursor(rest = text))
-  while lines.rest != "" bound greatest(u32) {
-    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
-    let _ = line.consume_prefix("raw ")
-    if not line.consume_prefix("module ") { continue }
-    let end = first_position(for c in line.rest where not Texts.is_name_byte(c = c)) else length(line.rest)
-    if (line.rest[0..end] else "") == name { return true }
-  }
-  return false
 }
 
 // Makes the program of all that was asked for, and times it row after row.
@@ -1417,11 +1404,6 @@ example {
   not is_uneven(300, 0, 0)
   let none_left = unknown(0, "no sample was left")
   without(none_left.middle, 5000) == nothing and without(5000, none_left.middle) == nothing
-  not is_far(none_left, 5000, 6000) and not is_far(Loop(count = 9, middle = 90000), nothing, 6000)
-  is_far(Loop(count = 9, middle = 90000), 5000, 6000)
-  // At some places it is as near as the model says.
-  is_far(Loop(count = 9, middle = 18000, reach = 4000), 5000, 6000)
-      and not is_far(Loop(count = 9, middle = 18000, reach = 6000), 5000, 6000)
 }
 
 // What the samples of the loop [k] say. [middles] gets the middle one of each place ([Taken.middles]).
@@ -1726,7 +1708,6 @@ positional fn label(p: &Excerpts.Page, text: [u8], width: u64) {
   Columns.put(&p.room, &p.text, text, width)
 }
 
-// Whether what is left of [loop] without [empty] is more than a quarter from [model], and would be in another run too.
 // How far another run of [loop] may lie from this one, in millionths of what is left of it without [empty],
 // or of a cycle where that is less.
 positional fn reach_of(loop: Loop, empty: i64) -> i64 {

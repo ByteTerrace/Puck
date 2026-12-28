@@ -19,7 +19,7 @@
 ///
 /// Every function is changed that this module alone calls, and never through an address. The module is a whole image or
 /// program, so these are the functions of all its source modules but the exports, and the versions of those that leave
-/// a type open, whose parameters [Closed] names as the members that they are. What the others are called with stays as
+/// a type open, whose parameters are named as the members that they are. What the others are called with stays as
 /// `spec/abi.md` says.
 module Blocks
 import BuildCaches
@@ -1061,7 +1061,9 @@ positional fn count_again(c: &Edited.Code, w: &Work, at: u32, values: [u32], now
     if any(for one in nows { one == was }) { continue }
     var counted = nowhere
     for k in 0..length(values) {
-      if is_read_of(&w, was, values[k]) { counted = nows[k] else nowhere }
+      // It can go along twice, by itself and in a struct that goes by its address. Only by itself is it a value here.
+      let there = nows[k] else nowhere
+      if there != nowhere and is_read_of(&w, was, values[k]) { counted = there }
     }
     if counted == nowhere { continue }
     let made = c.fresh(c.type(now), now, "'n", wrap(w.reads.count + 1))

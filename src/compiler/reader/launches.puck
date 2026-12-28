@@ -39,6 +39,10 @@ export struct Launch {
 export positional fn begins_start(c: &Writing.Writer, node: u32, script: Writing.Found, args: u32) -> Launch {
   let nth = Scripting.numbered(&c, script.type)
   let state = stack(Launch(node = node, script = script, nth = nth, is_done = true))
+  if script.is == .place and not script.writes {
+    Scripting.only_read(&c, node, script, true)
+    return state
+  }
   let own = c.s.m.scripts.get(nth) else { return state }
   let f = c.s.m.functions.get(own.function) else Modules.Function()
   if script.is != .place or f.state == .broken { return state }
@@ -110,6 +114,10 @@ export positional fn stops(c: &Writing.Writer, node: u32, script: Writing.Found,
     let base = c.s.first(c.s.first(node))
     let whose = c.s.text((c.s.m.scripts.get(Scripting.numbered(&c, script.type)) else Modules.Script()).of)
     Scripting.copied(&c, node, c.s.first(base), Naming.last_name(&c.s, base), false, whose)
+    return c.broken()
+  }
+  if not script.writes {
+    Scripting.only_read(&c, node, script, false)
     return c.broken()
   }
   Scripting.set(&c, script, false, [])

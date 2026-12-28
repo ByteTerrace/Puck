@@ -1,4 +1,4 @@
-// puckc proofs --passes
+// puckc check --passes
 // What a function says of its parameters is known to whoever asks whether the passes left what it gives: numbers that no
 // call can give show no mistake.
 module BehindPasses

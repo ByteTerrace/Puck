@@ -1,0 +1,97 @@
+/// Loops through structs whose size no address of a processor multiplies by, so that the compiler has the address go on
+/// from turn to turn. What they give is held to the same elements by a number that it cannot follow.
+module ElementsOneBehindTheOther
+
+struct Three { a: u32 b: u32 c: u32 }
+struct Five { a: u32 b: u32 c: u32 d: u32 e: u32 }
+struct Seven { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 }
+
+const many = 24
+
+fn fill(all: &[Three; many], other: &[Five; many], more: &[Seven; many], seed: u32) {
+  for k in 0..many {
+    let n: u32 = wrap(seed * 0x9E3779B1 + u32(k) * 0x85EBCA77)
+    all[k] = Three(a = n, b = n ^ 5, c = n >> 3)
+    other[k] = Five(a = n >> 1, b = n, c = n >> 7, d = ~n, e = n ^ 77)
+    more[k] = Seven(a = n >> 9, b = n, c = n >> 2, d = n >> 4, e = n >> 6, f = n >> 8, g = n >> 10)
+  }
+}
+
+// The place [k] by a way that is no count: the numbers from 0 on, turned by [by].
+fn placed(k: u32 in 0..many, by: u32 in 0..many) -> u32 in 0..many { return (k + by) % many }
+
+fn between(all: [Three], from: u32, to: u32) -> u32 {
+  var s: u32 = 0
+  for t in from..min(to, u32(min(length(all), many))) { s = wrap(s * 31 + (all[t].a ^ all[t].c)) }
+  return s
+}
+
+fn between_by_hand(all: &[Three; many], from: u32, to: u32) -> u32 {
+  var s: u32 = 0
+  var left: u32 = 0
+  while left < many bound many {
+    if left >= from and left < to { s = wrap(s * 31 + (all[placed(k = left, by = 0)].a ^ all[left].c)) }
+    left += 1
+  }
+  return s
+}
+
+// Every other one, some of which are left out, up to one that ends it.
+fn sparse(other: [Five], stop: u32) -> u32 {
+  var s: u32 = 0
+  var t: u32 = 0
+  while t + 1 < u32(min(length(other), many)) bound many {
+    let (a, d, e) = (other[t].a, other[t].d, other[t].e)
+    t += 2
+    if e == stop { break }
+    if a % 3 == 1 { continue }
+    wrap(s += d ^ e)
+  }
+  return s
+}
+
+fn sparse_by_hand(other: &[Five; many], stop: u32) -> u32 {
+  var s: u32 = 0
+  for t in 0..many / 2 {
+    let at = placed(k = 2 * t, by = 0)
+    if other[at].e == stop { return s }
+    if other[at].a % 3 != 1 { wrap(s += other[at].d ^ other[at].e) }
+  }
+  return s
+}
+
+// Each is read and written, and in front of each the ones behind it.
+fn change(more: &[Seven], by: u32) {
+  for i in 0..min(length(more), many) {
+    for j in i..min(length(more), many) { wrap(more[i].b += more[j].f ^ by) }
+    more[i].a = more[i].a ^ more[i].b
+  }
+}
+
+fn change_by_hand(more: &[Seven; many], by: u32) {
+  for k in 0..many {
+    let i = placed(k = u32(k), by = 0)
+    var last: u32 = many
+    while last > i bound many {
+      last -= 1
+      wrap(more[i].b += more[last].f ^ by)
+    }
+    more[i].a = more[i].a ^ more[i].b
+  }
+}
+
+property(seed: u32, from: u32 in 0..=many, to: u32 in 0..=many) {
+  let all = stack([Three; many])
+  let other = stack([Five; many])
+  let more = stack([Seven; many])
+  let same = stack([Seven; many])
+  fill(all = all, other = other, more = more, seed = seed)
+  fill(all = all, other = other, more = same, seed = seed)
+  between(all = all, from = from, to = to) == between_by_hand(all = all, from = from, to = to)
+  let stop = other[min(from, many - 1)].e
+  sparse(other = other, stop = stop) == sparse_by_hand(other = other, stop = stop)
+  sparse(other = other, stop = 1) == sparse_by_hand(other = other, stop = 1)
+  change(more = more, by = to)
+  change_by_hand(more = same, by = to)
+  all(for k in 0..many { more[k].a == same[k].a and more[k].b == same[k].b })
+}

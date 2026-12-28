@@ -2,12 +2,12 @@
 /// leaf in, one leaf out. Each is a few instructions whose number does not hang on how much the function does.
 module IselWords
 import IselRanges
-import Integers
 import Kinds
 import Leaves
 import Lir
 import Notes
 import Pir
+import Quotients
 
 const most: u64 = 0x7FFFFFFFFFFFFFFF
 const lowest: u64 = 0x8000000000000000
@@ -72,8 +72,8 @@ positional fn add_or_subtract(
     // One that cannot reach an end is the plain sum.
     let p = reach.first
     let q = reach.second
-    let low = i128(p.low) + (if member == 0 then i128(q.low) else 0 - i128(q.high))
-    let high = i128(p.high) + (if member == 0 then i128(q.high) else 0 - i128(q.low))
+    let low = p.low + (if member == 0 then q.low else 0 - q.high)
+    let high = p.high + (if member == 0 then q.high else 0 - q.low)
     if IselRanges.fits(low, high, kind) { return s.alu(member, size, a, b) }
   }
   if is_fixed(kind) and mode != .wrap {
@@ -164,14 +164,14 @@ positional fn by_powers(
 ) -> Lir.Arg {
   if up >= down {
     let by = (up - down) & 63
-    let low = sat(i128(range.low) * (1i128 << by))
-    let high = sat(i128(range.high) * (1i128 << by))
+    let low = sat(range.low * (1i128 << by))
+    let high = sat(range.high * (1i128 << by))
     if IselRanges.fits(low, high, kind) { return s.shifted(0, 8, x, Lir.number(by)) }
     return fixed_ends(&s, scaled(&s, x, by), kind)
   }
   let by = (down - up) & 63
   let made = if size_of_most(range) <= most_near then rounded_near(&s, x, by) else rounded(&s, x, by, false)
-  if IselRanges.fits(i128(range.low >> by), i128(range.high >> by) + 1, kind) { return made }
+  if IselRanges.fits(range.low >> by, (range.high >> by) + 1, kind) { return made }
   return fixed_ends(&s, made, kind)
 }
 
@@ -201,61 +201,122 @@ positional fn fixed_product(
   return fixed_ends(&s, made, kind)
 }
 
-// [x], a signed number in all 8 bytes, divided by the constant [d], which is not 0, rounded toward zero. It takes no
-// division: the time of `idiv` and `sdiv` hangs on the number that is divided, which may be a secret, and a product is
-// faster for any number. (Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994.)
-positional fn by_constant(s: &Leaves.Work, x: Lir.Arg, d: i64) -> Lir.Arg? {
-  let bits: u64 = wrap(d)
-  let c: u64 = if d < 0 then wrap(0 - bits) else bits
-  var q = x
-  if c != 1 and c & wrap(c - 1) == 0 {
-    // A number below 0 is made greater by c - 1 first, so that the shift rounds toward zero.
-    let k = popcount(wrap(c - 1))
-    let sign = s.shifted(2, 8, x, Lir.number(63))
-    let bias = s.shifted(1, 8, sign, Lir.number(u64(sat(64 - k))))
-    q = s.shifted(2, 8, s.alu(0, 8, x, bias), Lir.number(u64(k)))
-  } else if c != 1 {
-    let found = Integers.inverse_of(u128(max(c, 2)), u128(most), 64) else { return none }
-    let factor: u64 = wrap(found.factor)
-    let low = s.code.word(&s.room)
-    let high = s.code.word(&s.room)
-    s.put(Lir.Ins(op = .wide, signed = true), [low, high], [x, Lir.number(factor)])
-    // With a sign the factor was taken for 2^64 less than it is.
-    var top = high
-    if factor > most { top = s.alu(0, 8, top, x) }
-    top = s.shifted(2, 8, top, Lir.number(u64(found.shift)))
-    // It is one less than the quotient for a number below 0.
-    q = s.alu(0, 8, top, s.shifted(1, 8, x, Lir.number(63)))
+// The bits of a number of [size] bytes.
+positional fn bits_of(size: u8) -> u32 in 32..=64 { return if size == 4 then 32 else 64 }
+
+// The most that one instruction of the processor adds to a number.
+positional fn most_added(s: &Leaves.Work) -> u64 { return if s.chip == .x64 then most_32 else 4095 }
+
+// [x] in [size] bytes, or c - 1 more if it is below 0, so that a shift by the zeros of [c], a power of two, rounds it
+// toward zero.
+positional fn raised(s: &Leaves.Work, x: Lir.Arg, size: u8, c: u64) -> Lir.Arg {
+  let bits = bits_of(size)
+  let zeros = u32(tzcnt(c))
+  let last = Lir.number(bits - 1)
+  // The sign alone is the 1 that half of a number needs.
+  if zeros == 1 { return s.alu(0, size, x, s.shifted(1, size, x, last)) }
+  if wrap(c - 1) <= most_added(&s) {
+    let more = s.alu(0, size, x, Lir.number(wrap(c - 1)))
+    return s.select(Lir.Ins(size = size, cond = .less), x, Lir.number(0), more, x)
   }
-  if d < 0 { q = s.alu(5, 8, Lir.number(0), q) }
-  return q
+  let sign = s.shifted(2, size, x, last)
+  return s.alu(0, size, x, s.shifted(1, size, sign, Lir.number(sat(bits - zeros))))
 }
 
-// The upper 64 bits of the product of two numbers of 64 bits without a sign.
-positional fn upper(s: &Leaves.Work, x: Lir.Arg, factor: u64) -> Lir.Arg {
+// The upper word of the product of [x] and [factor], which is a number without a sign, as [x] is unless [signed].
+positional fn upper(s: &Leaves.Work, x: Lir.Arg, factor: u64, signed: bool) -> Lir.Arg {
   let low = s.code.word(&s.room)
   let high = s.code.word(&s.room)
-  s.put(Lir.Ins(op = .wide), [low, high], [x, Lir.number(factor)])
-  return high
+  s.put(Lir.Ins(op = .wide, signed = signed), [low, high], [x, Lir.number(factor)])
+  // With a sign the factor was taken for 2^64 less than it is.
+  return if signed and factor > most then s.alu(0, 8, high, x) else high
 }
 
-// The same as [by_constant] for a number without a sign of [bytes], with zeros above, by [d], which is not 0.
-positional fn by_unsigned(s: &Leaves.Work, x: Lir.Arg, d: u64, bytes: u32) -> Lir.Arg {
-  if d == 1 { return x }
-  if d & wrap(d - 1) == 0 { return s.shifted(1, 8, x, Lir.number(u64(popcount(wrap(d - 1))))) }
-  // With 32 bits to spare, m = ceil(2^64 / d) does: (m d - 2^64) x < d x < 2^64, so that the top is right.
-  if bytes <= 4 { return upper(&s, x, wrap(greatest(u64) / max(d, 1) + 1)) }
-  if let found = Integers.inverse_of(u128(max(d, 2)), u128(greatest(u64)), 64) {
-    let top = upper(&s, x, wrap(found.factor))
-    return s.shifted(1, 8, top, Lir.number(u64(found.shift)))
+// [x] with its lowest [by] bits gone.
+positional fn down(s: &Leaves.Work, x: Lir.Arg, size: u8, by: u32, signed: bool) -> Lir.Arg {
+  return if by == 0 then x else s.shifted(if signed then 2 else 1, size, x, Lir.number(by))
+}
+
+// [x] of [kind], which lies from `-below` to [high], divided by the constant [c] and rounded toward zero. It takes no
+// division: the time of `idiv` and `sdiv` hangs on the number that is divided, which may be a secret, and a product is
+// faster for any number.
+positional fn over_constant(
+  s: &Leaves.Work,
+  kind: Kinds.Kind,
+  x: Lir.Arg,
+  c: u64 in 1..,
+  high: u64,
+  below: u64,
+) -> Lir.Arg {
+  let plan = Quotients.plan(c, high, below)
+  let size = Leaves.size_of(kind)
+  let signed = below > 0
+  match plan.way {
+    nothing { return Lir.number(0) }
+    itself { return x }
+    shift { return down(&s, if signed then raised(&s, x, size, c) else x, size, plan.shift, signed) }
+    product {
+      // In 4 bytes where all of it stays there. What is below 0 has its sign above those, if its kind has 8.
+      let far = u128(plan.factor) * max(high, below)
+      let is_short = far <= (if signed then u128(most_32) else u128(greatest(u32))) and (not signed or size == 4)
+      let own: u8 = if is_short then 4 else 8
+      let from = if is_short then x else s.whole(x, kind)
+      let made = s.make(
+        Lir.Ins(op = .multiply, size = own),
+        [down(&s, from, own, plan.before, false), Lir.number(plan.factor)],
+      )
+      let q = down(&s, made, own, plan.shift, signed)
+      return if signed then s.alu(0, own, q, s.shifted(1, own, from, Lir.number(bits_of(own) - 1))) else q
+    }
+    upper {
+      let from = s.whole(x, kind)
+      let top = upper(&s, down(&s, from, 8, plan.before, false), plan.factor, signed)
+      let q = down(&s, top, 8, plan.shift, signed)
+      return if signed then s.alu(0, 8, q, s.shifted(1, 8, from, Lir.number(63))) else q
+    }
+    mean {
+      // The mean of the number and the upper word of its product, taken without a carry.
+      let from = s.whole(x, kind)
+      let top = upper(&s, from, plan.factor, false)
+      let half = down(&s, s.alu(5, 8, from, top), 8, 1, false)
+      return down(&s, s.alu(0, 8, half, top), 8, plan.shift, false)
+    }
   }
-  // A multiplier of 65 bits, whose top one adds the number itself: the mean of the two is taken without a carry.
-  let log = u64(sat(63 - lzcnt(d)))
-  let scaled_one = (1u128 << (wrap(u32(sat(64 + log))) & 127)) / u128(max(d, 1))
-  let factor: u64 = wrap(u64((2 * (scaled_one & u128(greatest(u64))) + 1) & u128(greatest(u64))))
-  let top = upper(&s, x, factor)
-  let half = s.shifted(1, 8, s.alu(5, 8, x, top), Lir.number(1))
-  return s.shifted(1, 8, s.alu(0, 8, half, top), Lir.number(log))
+}
+
+// What dividing [x] by the constant [c] as [over_constant] does leaves, with the sign of [x].
+positional fn left_by_constant(
+  s: &Leaves.Work,
+  kind: Kinds.Kind,
+  x: Lir.Arg,
+  c: u64 in 1..,
+  high: u64,
+  below: u64,
+) -> Lir.Arg {
+  if c > high and c > below { return x }
+  let signed = below > 0
+  // A number that is not below 0 and less than 2^32 can have the zeros above it that 4 bytes give.
+  let own = Leaves.size_of(kind)
+  let size: u8 = if not signed and high <= greatest(u32) then 4 else own
+  let less = c - 1
+  if c & less == 0 {
+    if not signed {
+      if less == greatest(u32) { return s.extend(x, 4, false, 8) }
+      return s.alu(4, if less < greatest(u32) then 4 else size, x, Lir.number(less))
+    }
+    let up = raised(&s, x, size, c)
+    let zeros = u32(tzcnt(c))
+    let whole = if c <= most_32 + 1 then s.alu(4, size, up, Lir.number(wrap(0 - c)))
+        else s.shifted(0, size, s.shifted(2, size, up, Lir.number(zeros)), Lir.number(zeros))
+    return s.alu(5, size, x, whole)
+  }
+  // Of less than twice [c] it is taken away once or not at all.
+  if not signed and high / 2 < c and c <= most_32 {
+    let rest = s.alu(5, size, x, Lir.number(c))
+    return s.select(Lir.Ins(size = size, cond = .below), x, Lir.number(c), x, rest)
+  }
+  let q = over_constant(&s, kind, x, c, high, below)
+  return s.alu(5, size, x, s.make(Lir.Ins(op = .multiply, size = size), [q, Lir.number(c)]))
 }
 
 positional fn quotient(
@@ -274,29 +335,20 @@ positional fn quotient(
     let ins = Lir.Ins(op = .fixed_divide, number = bits)
     return fixed_ends(&s, s.make(ins, [x, y]), kind)
   }
-  if kind.is_signed() and b.what == .number {
+  if kind.is_integer() and b.what == .number {
     // The constant with its sign, whatever stands above the bytes of its kind.
     let up: u32 = sat(64 - 8 * min(kind.bytes(), 8))
-    let raised: i64 = wrap(b.number << (up & 63))
-    let d = raised >> (up & 63)
-    if d != 0 {
-      let x = s.whole(a, kind)
-      if let q = by_constant(&s, x, d) {
-        if op == .divide { return q }
-        return s.alu(5, 8, x, s.make(Lir.Ins(op = .multiply), [q, Lir.number(wrap(d))]))
-      }
-    }
-  }
-  if kind.is_integer() and not kind.is_signed() and b.what == .number {
-    let d = b.number & high_end(kind)
-    // The rest of a division by a power of two is the bits below it.
-    if d != 0 and d & wrap(d - 1) == 0 and op == .remainder and d <= most_32 {
-      return s.alu(4, 8, a, Lir.number(d - 1))
-    }
-    if d != 0 {
-      let q = by_unsigned(&s, a, d, kind.bytes())
-      if op == .divide { return q }
-      return s.alu(5, 8, a, s.make(Lir.Ins(op = .multiply), [q, Lir.number(d)]))
+    let raised_: i64 = wrap(b.number << (up & 63))
+    let is_below = kind.is_signed() and raised_ < 0
+    let d: u64 = if is_below then wrap(u64(raised_ >> (up & 63))) else b.number & high_end(kind)
+    let c: u64 = if is_below then wrap(0 - d) else d
+    if c > 0 {
+      let all = IselRanges.limits(kind)
+      let high: u64 = clamp(min(reach.first.high, all.high), 0, greatest(u64))
+      let below: u64 = clamp(0 - max(reach.first.low, all.low), 0, lowest)
+      if op == .remainder { return left_by_constant(&s, kind, a, c, high, below) }
+      let q = over_constant(&s, kind, a, c, high, below)
+      return if is_below then s.make(Lir.Ins(op = .negate, size = Leaves.size_of(kind)), [q]) else q
     }
   }
   let first = s.code.word(&s.room)
@@ -345,8 +397,6 @@ export positional fn binary(
       let ins = Lir.Ins(op = .rotate, size = size, member = if op == .rotate_left then 0 else 1)
       s.make(ins, [a, b])
     }
-    deposit { s.make(Lir.Ins(op = .deposit, size = size), [a, b]) }
-    gather { s.make(Lir.Ins(op = .gather, size = size), [a, b]) }
     checksum { s.make(Lir.Ins(op = .checksum), [a, b]) }
     else {
       s.refuse(.shader)
@@ -496,9 +546,7 @@ export positional fn converted(
     let side = s.shifted(2, 8, up, Lir.number(63))
     let half = s.alu(5, 8, s.alu(6, 8, side, Lir.number(IselFloats.snorm_most / 2)), side)
     let sum = s.alu(0, 8, up, half)
-    if let q = by_constant(&s, sum, IselFloats.snorm_most) { return q }
-    s.refuse(.kind)
-    return sum
+    return over_constant(&s, .i64, sum, IselFloats.snorm_most, most_32, most_32)
   }
   let x = s.whole(a, if from == .fixed32 then .i32 else .i64)
   let had = from.fraction()

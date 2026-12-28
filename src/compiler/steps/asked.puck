@@ -143,11 +143,19 @@ export positional fn tested(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
     }
     widens { return within(&l, a, Bounds.full(l.plain(l.body.value(a).type).kind)) }
     divides {
-      let x = l.one(a)
-      let y = l.one(b)
       let least = Bounds.full(l.plain(own.type).kind).low
-      let is_least = l.both(.equal, .proved, x, l.number(l.c.type(x), least))
-      let is_down = l.both(.equal, .proved, y, l.number(l.c.type(y), Edges.of(-1)))
+      var is_least = nowhere
+      var is_down = nowhere
+      if l.words_in(a) > 0 or l.words_in(b) > 0 {
+        // A number in words is no one piece: each is held against the whole number.
+        is_least = Counting.beside(&l, .equal, a, 0, least)
+        is_down = Counting.beside(&l, .equal, b, 0, Edges.of(-1))
+      } else {
+        let x = l.one(a)
+        let y = l.one(b)
+        is_least = l.both(.equal, .proved, x, l.number(l.c.type(x), least))
+        is_down = l.both(.equal, .proved, y, l.number(l.c.type(y), Edges.of(-1)))
+      }
       return l.of_one(.complement, l.both(.bits_and, .proved, is_least, is_down), Pir.single(kind = .bool))
     }
     calls {

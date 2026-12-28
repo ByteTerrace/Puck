@@ -11,6 +11,7 @@ import Bounds
 import Core
 import Edges
 import Intervals
+import Lists
 import Meetings
 import Proof
 import Recurrences
@@ -32,6 +33,10 @@ const asked_for_order: u32 = 60
 export positional fn holds(k: &Proof.Knowledge, v: u32, is_so: bool) { known_as(&k, v, is_so) else { return } }
 
 // What is said deeper in the condition than is looked is not learned: less is known then, and nothing that is not so.
+//
+// What is the same number as [v] can have been made of it: where `a` is known to be so, `v = a and a` is `a`, and the
+// way that made `v` asks for `a`. So what was made a value is not followed again while it is followed, as that would
+// learn nothing more and ask twice at each level.
 positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_joined bound greatest(u32) {
   if v == nowhere or k.r.is_idle { return }
   k.r.narrow(v, Bounds.exactly(if is_so then 1 else 0))
@@ -39,7 +44,8 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_join
   if k.r.is_idle { return }
   let own = k.body.value(k.r.root(v))
   let value = if k.r.root(v) < length(k.body.values) then own else k.body.value(v)
-  if value.is != .result { return }
+  if value.is != .result or any(for had in k.following.used() { had == value.of }) { return }
+  k.room.push(&k.following, value.of)
   let step = k.body.step(value.of)
   let a = k.body.read(step, 0)
   let b = k.body.read(step, 1)
@@ -50,12 +56,9 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_join
       if (step.op == .bits_and) == is_so {
         known_as(&k, a, is_so) else { }
         known_as(&k, b, is_so) else { }
-        return
-      }
-      let other = Bounds.exactly(if is_so then 0 else 1)
-      if k.r.range(a) == other {
+      } else if k.r.range(a) == Bounds.exactly(if is_so then 0 else 1) {
         known_as(&k, b, is_so) else { }
-      } else if k.r.range(b) == other {
+      } else if k.r.range(b) == Bounds.exactly(if is_so then 0 else 1) {
         known_as(&k, a, is_so) else { }
       }
     }
@@ -67,18 +70,18 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_join
         let other = k.r.range(b)
         if other.is_one() { known_as(&k, a, (other.low.near() == 1) == (op == .equal)) else { } }
         if one.is_one() { known_as(&k, b, (one.low.near() == 1) == (op == .equal)) else { } }
-        return
+      } else {
+        relates(&k, op, a, b)
+        Meetings.took(&k, a)
+        Meetings.took(&k, b)
       }
-      relates(&k, op, a, b)
-      Meetings.took(&k, a)
-      Meetings.took(&k, b)
     }
     every, some {
-      if (step.op == .every) != is_so { return }
       let lanes = k.body.value(a)
       let inner = if lanes.is == .result then k.body.step(lanes.of) else Core.Step()
-      if not inner.op.is_comparison() { return }
-      each_lane(&k, if is_so then inner.op else inner.op.opposite(), k.body.read(inner, 0), k.body.read(inner, 1))
+      if (step.op == .every) == is_so and inner.op.is_comparison() {
+        each_lane(&k, if is_so then inner.op else inner.op.opposite(), k.body.read(inner, 0), k.body.read(inner, 1))
+      }
     }
     select {
       // One of the two is known to be what this is not, so it is the other.
@@ -101,6 +104,7 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_join
     }
     else { }
   }
+  let _ = Lists.pop(from = &k.following)
 }
 
 // Learns that [a] is at most [b], or [gap] steps less, where these are so fine that both count whole ones.

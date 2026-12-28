@@ -49,7 +49,7 @@ export enum Op: u8 {
   wide = 26            /// d0, d1 = the low and the high word of u0 * u1, by [Ins.signed].
   carryless = 27       /// The same without carries.
   checksum = 28        /// d = CRC-32C of the word u1 on u0.
-  deposit = 29         /// d = the low bits of u0 at the set bits of u1.
+  deposit = 29         /// d = the low bits of u0 at the set bits of u1, by one instruction, where `Features` has it.
   gather = 30          /// The other way.
   fixed_multiply = 31  /// d = u0 * u1 / 2^[Ins.number], rounded to even and stopped at the ends.
   fixed_divide = 32    /// d = u0 * 2^[Ins.number] / u1 the same way.

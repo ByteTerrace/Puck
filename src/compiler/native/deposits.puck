@@ -1,0 +1,271 @@
+/// Writes [Pir.Op.deposit] and [Pir.Op.gather] with plain instructions, for a processor without a quick one
+/// ([Features.Features.places_bits]): ARM64 has none, and Zen 2 runs `pdep` and `pext` in microcode, about four cycles
+/// for each set bit of the mask.
+///
+/// A program says which bits it means, and neither how they move nor on which processor. Where the mask is known, the
+/// best of several ways is written ([BitPlans]), by what is known of the source and which bits of the result are read
+/// ([look]). Otherwise a loop moves one bit in each turn ([by_turns]). Nothing here is a branch or a table that goes by
+/// the source.
+///
+/// It stands in the selection, and is no pass. Only a target knows whether it has the instructions, so the steps that
+/// all of them share stay as they are, for the interpreter and WebAssembly too. And what the selection makes by itself
+/// for lanes goes this way as well.
+///
+/// What is known of the values takes two walks over a function that has such a step with a known mask, and none over
+/// any other.
+module Deposits
+import BitPlans
+import Bits
+import Features
+import Kinds
+import Leaves
+import Lir
+import Pir
+
+const every_bit: u64 = greatest(u64)
+
+positional fn low_ones(count: u32) -> u64 { return Bits.low_mask(count = min(count, 64)) }
+
+// [bits] shifted by [by], which can be all of them, zeros in.
+positional fn moved(bits: u64, by: u32, up: bool) -> u64 {
+  if by >= 64 { return 0 }
+  return if up then wrap(bits << by) else bits >> by
+}
+
+// ---- What is known of the values
+
+positional fn is_plain(type: Pir.Type) -> bool {
+  return type.lanes == 1 and type.kind.is_integer() and not type.kind.is_signed() and type.kind.bytes() <= 8
+}
+
+positional fn maker(s: &Leaves.Work, v: u32) -> Pir.Step {
+  let one = s.body.values[v] else { return Pir.Step() }
+  return s.body.steps[one.step] else Pir.Step()
+}
+
+// The number that [v] is, if it is a constant.
+positional fn known(s: &Leaves.Work, v: u32) -> u64? {
+  let step = maker(&s, v)
+  if step.op != .constant or not is_plain(s.type_of(v)) { return none }
+  let all = step.extra.view(s.body.numbers) else { return none }
+  let number = all[0] else { return none }
+  return wrap(u64(number))
+}
+
+// How far [step] shifts, if that is a constant.
+positional fn far_of(s: &Leaves.Work, step: Pir.Step) -> u32? {
+  let by = known(&s, s.body.reads(step)[1] else Pir.nowhere) else { return none }
+  return if by < 8 * s.type_of(step.results.at).kind.bytes() then by else none
+}
+
+/// The bits that the number [v] can have, for [placed]. A processor that needs no plan is told of all.
+export positional fn bits_of(s: &Leaves.Work, v: u32) -> u64 {
+  if s.has(.places_bits) { return every_bit }
+  // Nobody asked before in this function.
+  if length(s.never) == 0 { look(&s) }
+  return may_have(&s, v)
+}
+
+// The same by what [look] found so far.
+positional fn may_have(s: &Leaves.Work, v: u32) -> u64 {
+  let type = s.type_of(v)
+  if not is_plain(type) { return every_bit }
+  return low_ones(8 * type.kind.bytes()) & ~(s.never[v] else 0)
+}
+
+// The bits that the result of [step] can have.
+positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> u64 {
+  let reads = s.body.reads(step)
+  let first = reads[0] else Pir.nowhere
+  let second = reads[1] else Pir.nowhere
+  if step.op == .constant { return known(&s, step.results.at) else every_bit }
+  if not is_plain(s.type_of(first)) { return every_bit }
+  let one = may_have(&s, first)
+  match step.op {
+    convert, wrap { return one }
+    prove {
+      let ends = step.extra.view(s.body.numbers) else []
+      let most = ends[1] else { return one }
+      return one & low_ones(128 - lzcnt(most))
+    }
+    bits_and { return one & may_have(&s, second) }
+    bits_or, bits_xor { return one | may_have(&s, second) }
+    shift_left, shift_right {
+      let by = far_of(&s, step) else { return every_bit }
+      return moved(one, by, step.op == .shift_left)
+    }
+    deposit { return may_have(&s, second) }
+    gather { return low_ones(popcount(may_have(&s, second))) }
+    else { return every_bit }
+  }
+}
+
+// Which bits of its first operands [step] reads, if of its result the bits [asked] are read.
+positional fn read_by(s: &Leaves.Work, step: Pir.Step, asked: u64) -> u64 {
+  let reads = s.body.reads(step)
+  if step.results.count != 1 or not is_plain(s.type_of(step.results.at)) { return every_bit }
+  match step.op {
+    // It takes no instruction, so what it claims of the bits that nobody reads is asked by nobody either.
+    prove, bits_or, bits_xor { return asked }
+    bits_and { return asked & (known(&s, reads[1] else Pir.nowhere) else every_bit) }
+    wrap { return low_ones(8 * s.type_of(step.results.at).kind.bytes()) }
+    shift_left, shift_right {
+      let by = far_of(&s, step) else { return every_bit }
+      return moved(asked, by, step.op == .shift_right)
+    }
+    else { return every_bit }
+  }
+}
+
+// Finds the bits that each value can have, and then from the end those that are read.
+positional fn look(s: &Leaves.Work) {
+  let never: &[u64] = s.room.zeros(length(s.body.values))
+  let asked: &[u64] = s.room.zeros(length(s.body.values))
+  if s.room.short { return }
+  s.never = never
+  s.asked = asked
+  for v: u32 in 0..length(s.body.values) {
+    let value = s.body.values[v] else { return }
+    if value.step != Pir.nowhere { continue }
+    let param = s.body.params[v] else { continue }
+    let ends = param.ends
+    if ends.is_said and is_plain(value.type) { s.never[v] = ~low_ones(64 - lzcnt(ends.high)) else { continue } }
+  }
+  for step in s.body.steps {
+    if step.results.count == 1 { s.never[step.results.at] = ~made_by(&s, step) else { continue } }
+  }
+  for k in 0..length(s.body.steps) {
+    let step = s.body.steps[length(s.body.steps) - 1 - k] else { return }
+    let reads = s.body.reads(step)
+    let bits = read_by(&s, step, s.asked[step.results.at] else every_bit)
+    for j in 0..length(reads) {
+      let v = reads[j]
+      let had = s.asked[v] else { continue }
+      s.asked[v] = had | (if j < 2 then bits else every_bit) else { continue }
+    }
+  }
+}
+
+// ---- Instructions
+
+/// The instructions for [step], a [Pir.Op.deposit] or a [Pir.Op.gather].
+export positional fn chosen(s: &Leaves.Work, step: Pir.Step) -> Lir.Arg {
+  let reads = s.body.reads(step)
+  let a = reads[0] else 0
+  let result = step.results.at
+  let size = Leaves.size_of(s.type_of(result).kind)
+  let up = step.op == .deposit
+  let mask = s.leaf(reads[1] else 0, 0)
+  // A loop asks nothing of the numbers.
+  let may = if mask.what == .number then bits_of(&s, a) else every_bit
+  return placed(&s, up, size, s.leaf(a, 0), mask, may, s.asked[result] else every_bit)
+}
+
+/// The low bits of [a] at the set bits of [mask] if [up], or the bits of [a] at these side by side from the lowest, in
+/// [size] bytes, 4 or 8. [a] has no bits but [may], and of the result only the bits [wanted] are read.
+export positional fn placed(
+  s: &Leaves.Work,
+  up: bool,
+  size: u8,
+  a: Lir.Arg,
+  mask: Lir.Arg,
+  may: u64,
+  wanted: u64,
+) -> Lir.Arg {
+  if s.has(.places_bits) { return s.make(Lir.Ins(op = if up then .deposit else .gather, size = size), [a, mask]) }
+  if mask.what != .number { return by_turns(&s, up, size, a, mask) }
+  let p = stack(BitPlans.Plan)
+  BitPlans.plan(&p, up, size == 8, mask.number, may, wanted, s.chip == .x64 and s.has(.pclmulqdq))
+  return if p.is_zero then Lir.number(0) else written(&s, &p, size, a)
+}
+
+// The instructions of [p] on [a].
+positional fn written(s: &Leaves.Work, p: &BitPlans.Plan, size: u8, a: Lir.Arg) -> Lir.Arg {
+  let values = stack([Lir.Arg; BitPlans.most_moves + 1])
+  values[0] = a
+  for k in 0..p.count {
+    let move = p.moves[k]
+    let x = values[move.of] else { break }
+    let by = Lir.number(move.number)
+    values[k + 1] = match move.does {
+      keeps { if move.number == low_ones(32) then s.extend(x, 4, false, 4) else s.alu(4, size, x, by) }
+      joins { s.alu(1, size, x, values[move.with] else a) }
+      up { s.shifted(0, size, x, by) }
+      down { s.shifted(1, size, x, by) }
+      times { s.make(Lir.Ins(op = .multiply, size = size), [x, by]) }
+      squares {
+        let whole = s.make_vector(Lir.Ins(op = .to_vector, size = 16), 16, [x])
+        let ins = Lir.Ins(op = .vector, size = 16, member = u8(rank(Pir.Op.multiply_carryless)), disp = 8)
+        let square = s.make_vector(ins, 16, [whole, whole])
+        s.make(Lir.Ins(op = .from_vector), [square])
+      }
+    }
+  }
+  return values[p.gives.at] else a
+}
+
+// A loop with one turn for each set bit of [mask], from the lowest, and one turn for no bit. What a turn does goes by no
+// bit of [a], so the time tells of the mask alone, which is no secret (`spec/secrets.md`, SEC03).
+positional fn by_turns(s: &Leaves.Work, up: bool, size: u8, a: Lir.Arg, mask: Lir.Arg) -> Lir.Arg {
+  let left = s.code.word(&s.room)
+  let sum = s.code.word(&s.room)
+  // What is left of the source, or how many bits are there already.
+  let third = s.code.word(&s.room)
+  s.moves([left, sum, third], [mask, Lir.number(0), if up then a else Lir.number(0)])
+  let head = s.code.label()
+  let number = s.code.open_loop(&s.room)
+  let _ = s.code.add(&s.room, Lir.Ins(op = .label, label = head, number = 8 * i64(size)), [], [])
+  let next = s.alu(4, size, s.alu(5, size, left, Lir.number(1)), left)
+  let low = s.alu(6, size, left, next)
+  var bit = Lir.Arg()
+  var after = Lir.Arg()
+  if up {
+    // All bits or none, by the lowest bit of what is left.
+    let all = s.make(Lir.Ins(op = .negate, size = size), [s.alu(4, size, third, Lir.number(1))])
+    bit = s.alu(4, size, low, all)
+    after = s.shifted(1, size, third, Lir.number(1))
+  } else {
+    let one = s.make(Lir.Ins(op = .count, size = size, member = 0), [s.alu(4, size, low, a)])
+    bit = s.shifted(0, size, one, third)
+    after = s.alu(0, size, third, Lir.number(1))
+  }
+  let more = s.alu(1, size, sum, bit)
+  s.code.compare(&s.room, size, next, Lir.number(0))
+  s.moves([left, sum, third], [next, more, after])
+  s.code.jump_if(&s.room, .unequal, head)
+  s.code.close_loop(number)
+  return sum
+}
+
+// A one in each byte of a word.
+const each_byte: u64 = 0x0101010101010101
+
+/// The bytes of the word [x] whose bit of [bits] is set, side by side from the lowest. [bits] has no bits but [may],
+/// and those above the eighth say nothing.
+///
+/// The steps are those of `BitPlans.halve`, with bytes for bits and distances that are worked out here: how many bytes
+/// below each one are left out. They are the same whatever [bits] is, which may be a secret.
+export positional fn bytes_chosen(s: &Leaves.Work, x: Lir.Arg, bits: Lir.Arg, may: u64) -> Lir.Arg {
+  let ones = Lir.number(each_byte)
+  let spread = placed(&s, true, 8, bits, ones, may, every_bit)
+  let taken = s.make(Lir.Ins(op = .multiply), [spread, Lir.number(255)])
+  if s.has(.places_bits) { return s.make(Lir.Ins(op = .gather), [x, taken]) }
+  // The product adds up all bytes below each one, and the shift leaves out its own.
+  let left_out = s.make(Lir.Ins(op = .multiply), [s.alu(6, 8, spread, ones), ones])
+  var far = s.alu(4, 8, s.shifted(0, 8, left_out, Lir.number(8)), taken)
+  var made = s.alu(4, 8, taken, x)
+  for k in 0..3u32 {
+    let is_far = s.alu(4, 8, if k == 0 then far else s.shifted(1, 8, far, Lir.number(k)), ones)
+    let goes = s.make(Lir.Ins(op = .multiply), [is_far, Lir.number(255)])
+    let down = Lir.number(8u64 << k)
+    made = bytes_moved(&s, made, goes, down)
+    if k < 2 { far = bytes_moved(&s, far, goes, down) }
+  }
+  return made
+}
+
+// [x] with the bits [goes] shifted by [down], where there are none.
+positional fn bytes_moved(s: &Leaves.Work, x: Lir.Arg, goes: Lir.Arg, down: Lir.Arg) -> Lir.Arg {
+  let part = s.alu(4, 8, x, goes)
+  return s.alu(1, 8, s.alu(6, 8, x, part), s.shifted(1, 8, part, down))
+}
