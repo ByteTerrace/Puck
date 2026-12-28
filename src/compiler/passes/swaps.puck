@@ -49,14 +49,14 @@ import Weighed
 
 const nowhere: u32 = Pir.nowhere
 
-// How deep the steps of one side can stand in each other. A line that a person writes has a handful, and one that has
-// more is not taken at that place, as if it did not fit.
+// How deep the steps of one side can stand in each other. A line that a person writes has a handful. Where one has more,
+// the call is kept: no work of the program is lost by that.
 const deepest: u32 = 16
-// More than so many steps are not looked at for one question about one side: far more than a side has, so that only a
-// mistake of this module comes to it.
+// More than so many steps are not looked at for one question about one side: far more than a side has. A question that
+// comes to it is answered with no, so the call is kept and nothing is lost.
 const most_looked: u32 = 4096
 // How much is learned from the conditions around one place. Code with more `if`s around and in front of a place than
-// that keeps the call where it needs one of those that are left.
+// that keeps the call where it needs one of those that are left: less is known there, and nothing is lost.
 const most_truths: u32 = 256
 // The addresses that each arena begins with.
 const first_bytes: u64 = 1 << 24
@@ -86,14 +86,13 @@ export positional fn said(came: Came) -> [u8] {
 }
 
 // A line that can be used: the row of the function that has its code, the step there that makes its left side, the
-// values that are the same on both sides, the steps that are calls on the left one, and the value that says whether what
-// stands behind `when` holds. One that [is_even] has as many calls on both sides.
+// values that are the same on both sides, and the value that says whether what stands behind `when` holds. One that
+// [is_even] has as many calls on both sides.
 struct Line {
   row: u32
   root: u32
   lefts: [u32] = []
   rights: [u32] = []
-  calls: [u32] = []
   asks: u32 = nowhere
   is_even: bool = false
 }
@@ -205,7 +204,6 @@ positional fn read_lines(d: &Desk, room: &Supplies.Supply, m: &Pir.Module, body:
       root = maker(&body, first),
       lefts = room.copy(verdict.lefts),
       rights = room.copy(verdict.rights),
-      calls = room.copy(verdict.calls),
       asks = verdict.asks,
       is_even = verdict.is_even,
     )
@@ -398,35 +396,26 @@ positional fn stands(
   // A function that comes to call itself this way would not end.
   if any(for one in adds.used() { leads(&c.room, &d, &m, one, name) }) { return false }
   learn(&c, &here, at)
-  if not keeps_types(&c, &d, &m, &here, &body, line, &meant) { return false }
+  if not keeps_types(&c, &here, &body, &meant) { return false }
   if line.asks == nowhere { return true }
   return holds(&c, &here, &body, line.asks, true, at, &meant) else false
 }
 
-// Whether each value that stands for a parameter of the line is one that the type of that parameter allows, which the
-// line was shown for: by its number or its range, or since a function on the left side asks for that of it anyway.
-positional fn keeps_types(
-  c: &Edited.Code,
-  d: &Desk,
-  m: &Pir.Module,
-  here: &Here,
-  body: &Pir.Body,
-  line: Line,
-  meant: &Lists.List(Meant),
-) -> bool {
+// Whether each value that stands for a parameter of the line lies where a use has to show that it does, by its number or
+// its range. The parameters say which and where (`Upholding` puts it there): what else their types say is asked by a
+// call of the left side anyway, or else the line has no mark.
+positional fn keeps_types(c: &Edited.Code, here: &Here, body: &Pir.Body, meant: &Lists.List(Meant)) -> bool {
   for k in 0..u32(length(body.params)) {
     let param = body.params[k] else { break }
+    if not param.ends.is_said { continue }
     let to = first(for one in meant.used() where one.of == k { one.to }) else nowhere
     if to == nowhere { continue }
-    // How it lies to another parameter is not asked here.
-    if param.top.of != nowhere or param.second_top.of != nowhere { return false }
-    if not param.ends.is_said { continue }
     let type = c.type(to)
     if type.lanes != 1 { return false }
     let need = ends_of(type.kind, param.ends)
-    if Bounds.full(type.kind).within(need) or is_asked(&d, &m, &body, line.calls, k, type.kind, need) { continue }
     let range = here.facts.range(&c, to)
-    // Of a number that is no whole one only a constant has a range here, and nothing has an empty one.
+    // Of a number that is no whole one only a constant has a range here. Nothing known is an empty one or the whole of
+    // its type, and neither shows anything.
     if range.is_empty() or not range.within(need) { return false }
   }
   return true
@@ -435,33 +424,6 @@ positional fn keeps_types(
 // The numbers from the first to the last of [ends], of the kind [kind].
 positional fn ends_of(kind: Kinds.Kind, ends: Pir.Ends) -> Bounds.Range {
   return Bounds.between(Evaluator.number(kind, ends.low), Evaluator.number(kind, ends.high))
-}
-
-// Whether one of the [calls] on the left side of the line with the code [body] hands the parameter [k] of the line to a
-// function that takes no other numbers than those in [need]. Where the code calls that, this is proved of the value.
-positional fn is_asked(
-  d: &Desk,
-  m: &Pir.Module,
-  body: &Pir.Body,
-  calls: [u32],
-  k: u32,
-  kind: Kinds.Kind,
-  need: Bounds.Range,
-) -> bool {
-  for call in calls {
-    let step = body.steps[call] else { continue }
-    let row = d.rows[step.symbol] else 0
-    let f = m.functions.get(wrap(row - 1)) else { continue }
-    let params = f.params.view(m.params.used()) else []
-    let reads = Pir.reads(of = &body, step = step)
-    for n in 0..length(reads) {
-      let read = reads[n] else { break }
-      let param = params[n] else { break }
-      if Replacing.plain(&body, read) != k or not param.ends.is_said { continue }
-      if ends_of(kind, param.ends).within(need) { return true }
-    }
-  }
-  return false
 }
 
 // Puts the right side of [line] before the step [at], and takes that out. Returns `false` where nothing here can make it.
@@ -1126,8 +1088,10 @@ positional fn compares(
   c.begin()
   for k in steps..c.steps.count {
     c.work_out(k)
-    follow(&c, &f, k)
     let value = c.result(k)
+    // What a line claims of a number can rest on the condition that is asked here, so it is not taken as known: the
+    // number is what it is without the claim.
+    if c.step(k).op == .prove { f.lies(&c, value, f.range(&c, c.read_at(k, 0))) } else { follow(&c, &f, k) }
     let known = c.known(value)
     if length(known) == 1 {
       let bits = known[0] else { continue }

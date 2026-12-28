@@ -12,7 +12,10 @@
 /// A line that holds can still make code worse. Its two sides are then weighed with the price model ([Weighed]), over
 /// cases that meet what stands behind `when`, and one whose right side is clearly worse is told.
 ///
-/// The functions of the lines that hold get [Pir.Function.holds], without which `Swaps` takes nothing from them.
+/// The functions of the lines that hold get [Pir.Function.holds], without which `Swaps` takes nothing from them. A line
+/// holds for what the types of its parameters allow, and its code says nothing of these: nobody calls it, so its head
+/// asks for nothing. So the parameters of such a function get the ranges that a use has to show ([limits_uses]), and a
+/// line with a limit that no range says gets no mark.
 ///
 /// A program uses the lines of the modules that it only names too ([ask_lines]). Of those only what holds is found out:
 /// whoever asks for such a module is told what is wrong with it, and one of its lines that nothing shows to hold changes
@@ -31,6 +34,7 @@ import Enrolling
 import Exhausting
 import Framing
 import Interpreter
+import Kinds
 import Lists
 import Lowered
 import Merged
@@ -93,7 +97,12 @@ export struct Claim {
   input: Domains.Input
   price: Weighed.Both = Weighed.Both()  /// What its two sides cost, if it holds.
   is_along: bool = false        /// Whether its module is only named: then nothing is weighed or told of it.
+  bounds: [Bounded] = []        /// The values whose range a use has to show,
+  is_unshown: bool = false      /// and whether one has a limit that no range says, so that no use can show it.
 }
+
+// The value [param] among those that the code of a line takes lies from [low] to [high], in the bits of its type.
+struct Bounded { param: u32 low: u64 high: u64 }
 
 // ---- What there is to decide
 
@@ -131,6 +140,7 @@ positional fn list(
         made.verdict = .promised
         made.promised = name
       }
+      if made.verdict != .idle and not made.fit.is_left_out { made.is_unshown = not limits_uses(&room, &p, &v, &m, &made) }
       room.push(&to, made)
     }
   }
@@ -182,6 +192,103 @@ positional fn promised(
     if not is_sure { return param.name }
   }
   return none
+}
+
+// Says in [c] what a use has to show of the values that the line takes, beside what stands behind its `when`: the range
+// of each that has fewer numbers than its type holds and that no call of the left side asks for anyway. Returns `false`
+// where a range does not say it, as for the variants of an enum or a `where`: whatever is not known here keeps the
+// call.
+positional fn limits_uses(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  c: &Claim,
+) -> bool {
+  let own = &(p.shown.get(c.home) else Modules.Shown(name = 0)).module[0] else { return false }
+  let f = own.functions.get(c.test.function) else { return false }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = m.functions.get(c.row) else Pir.Function(), to = &body) { return false }
+  let l = stack(Lowered.Lowered)
+  l.types = Sourcing.table(&p)
+  l.c.room.open(&room.from)
+  // What ties one parameter to another is not asked at a use.
+  for fact in c.inputs.facts.used() {
+    let names = fact.names.view(c.inputs.names.used()) else []
+    let lead = names[0] else { continue }
+    let owner = (c.inputs.items.get(lead.item) else Domains.Item()).owner
+    if any(for name in names { (c.inputs.items.get(name.item) else Domains.Item()).owner != owner }) { return false }
+  }
+  let bounds = stack(Lists.List(Bounded))
+  var at: u32 = 0
+  for k in 0..max(f.params.count, 1) - 1 {
+    let param = own.params.get(wrap(f.params.at + k)) else { return false }
+    let from = at
+    at = sat(at + numbers_of(&l, param.type))
+    // A call of the left side that takes all of it asks all that its type says.
+    if is_asked(&l, &p, &v, &m, &body, c.fit.calls, param.type, from) { continue }
+    for nth in from..at {
+      let leaf = c.inputs.leaves.get(nth) else { return false }
+      // Nothing says at a use what lies behind an address.
+      if leaf.points { return false }
+      let width = leaf.type.kind.bytes()
+      let end = sat(leaf.at + width * u32(leaf.type.lanes))
+      for one in c.inputs.items.used() {
+        if one.many or one.at >= end or sat(one.at + u32(one.kind.bytes())) <= leaf.at { continue }
+        // A fact ties numbers to each other.
+        if one.facts != 0 or one.partial or one.closed { return false }
+        if not is_limited(one) { continue }
+        let kind = leaf.type.kind
+        let is_word = leaf.type.lanes == 1
+            and width <= 8
+            and u32(one.kind.bytes()) == width
+            and (kind.is_integer() or kind.is_fixed() or kind == .bool)
+        if not is_word { return false }
+        let all: u256 = greatest(u256) >> clamp(256 - i32(8 * width), 0, 255)
+        let low: u64 = wrap(one.low & all)
+        let high: u64 = wrap((one.low + one.span) & all)
+        room.push(&bounds, Bounded(param = nth, low = low, high = high))
+      }
+    }
+  }
+  c.bounds = bounds.used()
+  return true
+}
+
+// Whether [one] can be less than each number that its kind holds.
+positional fn is_limited(one: Domains.Item) -> bool {
+  if one.kind == .bool { return one.span < 1 }
+  let bits = 8 * one.kind.bytes()
+  let all: u256 = greatest(u256) >> clamp(256 - i32(bits), 0, 255)
+  if one.span >= all { return false }
+  // Of fixed-point numbers with a sign the least of their bits is none.
+  return not one.kind.is_fixed() or one.span + 1 < all
+}
+
+// Whether a call among [calls] takes the value of [type] that begins at [at] among the parameters of the line, or for a
+// struct without a `where` calls take each member of it: then the type has been asked where the code calls them.
+positional fn is_asked(
+  l: &Lowered.Lowered,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  body: &Pir.Body,
+  calls: [u32],
+  type: u32,
+  at: u32,
+) -> bool depth Types.most_deep bound nowhere {
+  let count = numbers_of(&l, type)
+  if any(for call in calls { is_handed(&l, &p, &v, &m, &body, call, type, at, count) }) { return true }
+  let is = Lowered.row(&l, type).is
+  if is.form != .record or is.facts != 0 or count == 0 { return false }
+  let t = &Sourcing.table(&p)[0] else { return false }
+  var next = at
+  for part in t.parts(is.parts) {
+    let is_sure = is_asked(&l, &p, &v, &m, &body, calls, part.type, next) else false
+    if not is_sure { return false }
+    next = sat(next + numbers_of(&l, part.type))
+  }
+  return true
 }
 
 // How many values one of the type [type] is where it is handed over.
@@ -320,8 +427,9 @@ positional fn list_fact(
 
 /// Asks [v] for the code of each line with `=>` that stands behind a function which the program has, in all versions of
 /// that line, and has it made. It comes behind [Versions.make]. What the code of a line calls can have lines too, so this
-/// goes on until nothing more is asked.
-export positional fn ask_lines(p: &Sourcing.Program, v: &Versions.Versions) {
+/// goes on until nothing more is asked. A function that comes to one through an interface, or to one from outside, has
+/// none of its lines asked: no program here holds that code, and no such line is used. [room] is for the looking.
+export positional fn ask_lines(room: &Supplies.Supply, p: &Sourcing.Program, v: &Versions.Versions) {
   var from: u32 = 0
   // Each turn begins behind all versions of the turn before, and there is an end of those.
   while from < v.all.count bound greatest(u32) {
@@ -329,6 +437,8 @@ export positional fn ask_lines(p: &Sourcing.Program, v: &Versions.Versions) {
     for n in from..end {
       let one = v.all.get(n) else { break }
       let own = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { continue }
+      if not any(for test in own.tests.used() { test.line != nowhere and test.of == one.function }) { continue }
+      if goes_outside(&room, &v, one.symbol) { continue }
       for test in own.tests.used() {
         if test.line == nowhere or test.of != one.function { continue }
         for other in own.tests.used() {
@@ -339,6 +449,28 @@ export positional fn ask_lines(p: &Sourcing.Program, v: &Versions.Versions) {
     from = end
     v.make()
   }
+}
+
+// Whether the function [symbol] of the program of [v] is, or comes to, one whose code the program does not hold.
+positional fn goes_outside(room: &Supplies.Supply, v: &Versions.Versions, symbol: u32) -> bool {
+  let met: &[bool] = room.zeros(v.o.m.symbols.count)
+  let open = stack(Lists.List(u32))
+  let body = stack(Pir.Body)
+  room.push(&open, symbol)
+  while open.count != 0 bound nowhere {
+    let at = open.pop() else { break }
+    let was = met[at] else true
+    if was { continue }
+    met[at] = true else { continue }
+    let row = v.row_of(at) else {
+      if any(for one in v.o.m.externals.used() { one.name == at }) { return true }
+      continue
+    }
+    let f = v.o.m.functions.get(row) else { continue }
+    if not Pir.show(of = &v.o.m, function = f, to = &body) { continue }
+    for step in body.steps { if step.op == .call { room.push(&open, step.symbol) } }
+  }
+  return false
 }
 
 // ---- One line
@@ -704,11 +836,14 @@ positional fn tell(
     let is_right = rank(all[worst].verdict) < rank(.open)
     // A line has one answer for all versions of its function. One that costs more where it is written is refused, so
     // nobody uses it either.
-    if is_right and not any(for n in k..length(all) { is_one(&all[n], &all[k]) and all[n].price.is_dear() }) {
+    let is_taken = is_right and not any(for n in k..length(all) {
+      is_one(&all[n], &all[k]) and (all[n].price.is_dear() or all[n].is_unshown)
+    })
+    if is_taken {
       for n in k..length(all) {
         let version = &all[n]
         if not is_one(&version, &all[k]) or version.fit.is_left_out { continue }
-        if let f = &m.functions.used()[version.row] { f.holds = true }
+        mark(&m, &version)
       }
     }
     if is_along { continue }
@@ -746,6 +881,16 @@ positional fn tell(
     let which: [u8] = if proved == "" then ""
         else room.joined(["There is a proof for ", proved, " and none for ", left, ". "])
     Sourcing.failed(&p, one.home, own.line, 1, .X011, open_line, room.joined([which, why(&room, &one)]))
+  }
+}
+
+// Marks the function of the version [c] of a line, and has its parameters say what a use has to show of them.
+positional fn mark(m: &Pir.Module, c: &Claim) {
+  let f = &m.functions.used()[c.row] else { return }
+  f.holds = true
+  for one in c.bounds {
+    let param = &m.params.used()[u64(f.params.at) + one.param] else { continue }
+    param.ends = Pir.Ends(is_said = true, low = one.low, high = one.high)
   }
 }
 
