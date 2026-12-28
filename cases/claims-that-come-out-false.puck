@@ -1,0 +1,46 @@
+/// What stands behind a question is written while a loop is walked. When the walk shows only later that no turn changes
+/// the number, the claim behind the question is false and nothing gets there: the program is right as it is.
+module Turns
+
+fn left_at_once(x: u32, n: u32) -> u32 {
+  let row = stack([u32; 1])
+  let d = stack([u32; 1])
+  var h: u32 = 0
+  for _ in 0..n {
+    h = 3 / row[0] else 7
+    if d[0] < 1 { return h }
+    row[0] = x
+  }
+  return h
+}
+
+fn left_within(x: u32, n: u32) -> u32 {
+  let row = stack([u32; 1])
+  let d = stack([u32; 1])
+  var h: u32 = 0
+  for _ in 0..n {
+    h = 3 / row[0] else 7
+    for _ in 0..n {
+      if d[0] < 1 { return h }
+      row[0] = x
+    }
+  }
+  return h
+}
+
+// The same loop where a turn does change it.
+fn goes_on(x: u32, n: u32) -> u32 {
+  let row = stack([u32; 1])
+  var h: u32 = 0
+  for _ in 0..n {
+    h = 3 / row[0] else 7
+    row[0] = x
+  }
+  return h
+}
+
+example { left_at_once(x = 2, n = 1) == 7 }
+example { left_at_once(x = 2, n = 0) == 0 }
+example { left_within(x = 2, n = 1) == 7 }
+example { goes_on(x = 2, n = 1) == 7 }
+example { goes_on(x = 2, n = 2) == 1 }

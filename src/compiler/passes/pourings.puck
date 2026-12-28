@@ -421,11 +421,19 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
     // Further out than where that was shown nobody claims that it fits.
     if not is_within(&p, q.place[n] else 0, one.home) and not fits(&p, one) { row.mode = .wrap }
   }
-  if one.extra.count != 0 {
+  let instead: i128? = where_none_gets(&p, one)
+  if let number = instead {
+    row.op = .constant
+    row.traits = .none
+    row.number = 0
+    row.extra = p.room.put_all(&to.numbers, [Evaluator.bits(one.type.kind, number)])
+  } else if one.extra.count != 0 {
     row.extra = p.room.put_all(&to.numbers, Spans.view(span = one.extra, items = p.numbers.used()) else [])
   }
   row.operands.at = to.operands.count
-  if is.is_pair {
+  if row.op == .constant and one.op == .prove {
+    // It reads nothing.
+  } else if is.is_pair {
     operand(&p, &q, &to, is.a)
     operand(&p, &q, &to, is.b)
   } else {
@@ -445,6 +453,21 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
   row.results = Spans.between(at = row.results.at, end = to.values.count)
   p.room.push(&to.steps, row)
   told(&p, &q, &to, n, r)
+}
+
+// A number that the claim [one] allows, where what it claims it of is known to be none of these. A claim is made while
+// a loop is walked, and only behind that it may come out that no turn changes the number and what it began as breaks
+// the claim. So nothing gets there, and what stands there has to be right all the same, as in [Folds.claim].
+positional fn where_none_gets(p: &Pools.Pool, one: Pools.Node) -> i128? {
+  if one.op != .prove or one.type.lanes != 1 { return none }
+  let has = p.each(p.stand(p.listed(one.kids)[0] else 0))
+  let ends = Spans.view(span = one.extra, items = p.numbers.used()) else []
+  if not has.is_known { return none }
+  let low: i128 = Evaluator.number(one.type.kind, ends[0] else 0) else { return none }
+  let high: i128 = Evaluator.number(one.type.kind, ends[1] else 0) else { return none }
+  let is_zero = one.traits & .nonzero != .none and has.low == 0 and has.high == 0
+  if has.high >= low and has.low <= high and not is_zero { return none }
+  return if is_zero and low <= 1 and high >= 1 then 1 else low
 }
 
 // Whether the sum [one] always fits its type.
