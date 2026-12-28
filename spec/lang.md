@@ -496,8 +496,9 @@ discrete fn twice(x: u64) -> u64 { return wrap(x * 2) }
 ```
 
 No pass puts its steps in the place of a call of it, and it is never made one with another function. Every call of it
-from outside is a call in the machine code and in WebAssembly, with a frame of its own. Inside it the compiler does as
-it likes: the [tail calls](#tail-calls) of its cycle are still turns of a loop. A call that is a tail call of its own
+from outside is a call in the machine code and in WebAssembly, with a frame of its own. No pass tells it what its
+callers hand it either, so it computes with what it is given, also where all callers give a constant. Inside it the
+compiler does as it likes: the [tail calls](#tail-calls) of its cycle are still turns of a loop. A call that is a tail call of its own
 cycle is not one from outside. It is for tests and measurements that look at what a call leaves behind or costs, and
 for code whose callers must be found in a program. The word says nothing of a shader, since the card's compiler puts
 calls where it likes.

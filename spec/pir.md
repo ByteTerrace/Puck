@@ -34,7 +34,7 @@ Optional clauses follow in order, `stage` (with `local` for compute),
 `push`, `inbound`, `discrete`, `depth` with `calls`, and `takes`.
 
 A `discrete` function stays a function of its own: no pass puts its steps in the place of a call of it, so each call of
-it is a call on every back end. A pass is free inside of it. A shader stage cannot be one (`PIR09`).
+it is a call on every back end. No pass rests it on what its calls hand over. A pass is free inside of it otherwise. A shader stage cannot be one (`PIR09`).
 
 Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
 A whole number of up to 64 bits may say what it is [at most](#functions-that-rest-on-what-they-say-of-their-parameters) (`PIR10`).

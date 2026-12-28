@@ -223,7 +223,9 @@ export positional fn gather(
     let own = &all[one.name] else { return }
     own.row = k + 1
     own.params = length(body.params)
-    own.kept = said & .kept == .kept
+    // One that says `discrete` is called from anywhere: nothing is told to it of what its calls here hand over, so it
+    // computes with what it is given.
+    own.kept = said & .kept == .kept or one.discrete
     own.wide = is_wide(&body)
     own.bar = if said & .stays == .stays then .kept
         else if one.discrete then .discrete
