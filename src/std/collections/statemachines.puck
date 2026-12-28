@@ -179,21 +179,22 @@ export fn fits(table: [u8], symbols: u32 in 1..=most_symbols, shifts: [u8], widt
   })
 }
 
-/// Converts the bit mask [states] to a bit mask of their shifts. Supply at most [most_states] valid offsets. Selecting
-/// every state gives the mask of nonrejecting shifts.
-export fn mask_of(shifts: [u8], states: u64) -> u64 {
+/// Converts the bit mask [states] to a bit mask of their shifts. Supply one valid offset per state. Selecting every
+/// state gives the mask of nonrejecting shifts. Handle an unproved [most_states] limit on [shifts] with `else`.
+export fn mask_of(shifts: [u8], states: u64) -> u64 where length(shifts) <= most_states {
   var set: u64 = 0
-  for state in 0..length(shifts) bound most_states {
+  for state in 0..length(shifts) {
     if (states >> state) & 1 != 0 { set = set | (1 << (shifts[state] & last)) }
   }
   return set
 }
 
-/// Decodes [running] to a state number, returning [reject] if no shift matches. Supply the machine's distinct [shifts],
-/// at most [most_states]. Only the low bits of [running] matter.
-export fn state_of(shifts: [u8], running: T) -> u8 where T in u32, u64 {
-  for state in 0..length(shifts) bound most_states {
-    if shifts[state] == running & (bits(T) - 1) { return u8(state) }
+/// Decodes [running] to a state number, returning [reject] if no shift matches. Supply the machine's distinct [shifts].
+/// Only the low bits of [running] matter. Handle an unproved [most_states] limit on [shifts] with `else`.
+export fn state_of(shifts: [u8], running: T) -> u8 where T in u32, u64 where length(shifts) <= most_states {
+  let want = running & (bits(T) - 1)
+  for state in 0..length(shifts) {
+    if shifts[state] == want { return u8(state) }
   }
   return reject
 }
