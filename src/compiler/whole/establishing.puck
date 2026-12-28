@@ -170,7 +170,12 @@ positional fn walk(p: &Provers, c: &Writing.Writer, code: Core.Code, f: Modules.
       if step.op == .loop { step.other = sat(u32(Proven.turns(&facts, k) else 0)) }
       // Cards may do such a division differently, which [Shading] tells of where a shader runs it.
       if (step.op == .divide or step.op == .remainder) and Prover.differs_on_cards(&types, &body, &facts, k) {
-        step.sort = 1
+        // Behind the lowest bit, which says that they may, stand the limits that the search for the signs stopped at.
+        var sort: u8 = 1
+        if facts.cuts & .joined != .none { sort = sort | 2 }
+        if facts.cuts & .spent != .none { sort = sort | 4 }
+        if facts.cuts & .choices != .none { sort = sort | 8 }
+        step.sort = sort
       }
     }
   }

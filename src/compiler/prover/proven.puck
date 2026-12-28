@@ -22,6 +22,14 @@ export enum Outcome: u8 {
 /// That the step [step] knows more of its operand [value] than was known where that was made.
 export struct Use { step: u32 = 0 value: u32 = 0 range: Bounds.Range = Bounds.any }
 
+/// At which of its limits the search for what is known was cut off, so that more may be true than was found.
+export flags Cuts: u8 {
+  none = 0
+  joined = 1       /// At the depth of conditions that stand in each other ([Premises]).
+  spent = 2        /// At the sums of one proof ([Relations]).
+  choices = 4      /// At the choices that are asked again ([Premises]).
+}
+
 /// A check that may fail and has no `else`, or a step that leaves the function with less than it promises. It says what
 /// was known there, and whoever tells mistakes puts that into words: the walk only fills rows.
 export struct Shortfall {
@@ -58,8 +66,8 @@ export struct Facts {
   /// Whether the walk got to the end and kept all that it found. Of one that did not nothing here counts.
   is_whole: bool
   is_short: bool            /// Whether it lacked memory for that.
-  /// Whether the search for what is known stopped at its depth ([Premises]), so that more may be true than was found.
-  is_cut_off: bool
+  is_cut: bool              /// Whether some construct stood too deep for the walk, so that it is not whole.
+  cuts: Cuts                /// The limits that the search for what is known stopped at.
 }
 
 /// Between which numbers the value [v] lies wherever it is used, or `none` if nobody knows, or it is no number.

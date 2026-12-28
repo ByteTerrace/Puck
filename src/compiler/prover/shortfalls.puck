@@ -18,6 +18,8 @@ import Modules
 import Overruns
 import Phrasing
 import Premises
+import Proof
+import Relations
 import Said
 import Subjects
 import Texts
@@ -41,9 +43,16 @@ export positional fn failed(
   loose: &Lists.List(Writing.Loose),
 ) {
   if not facts.is_whole {
+    let digits = stack([u8; Texts.longest_number])
     s.stop(
       f.node,
       if facts.is_short then "The range check had too little memory for this function"
+          else if facts.is_cut
+          then s.kept.joined([
+            "The range check was cut off before the end of this function, at a depth of ",
+            Texts.decimal(Proof.most_deep, digits),
+            " constructs"
+          ])
           else "The range check ended before the end of this function",
     )
     return
@@ -74,7 +83,10 @@ export positional fn failed(
     if one.is_hole or Core.may_end(own) or follows(&s, &body, &facts, own, one) { continue }
     if own.asks == .falls {
       // It stands in front of its call.
-      s.kept.push(&loose, Writing.Loose(function = function, step = call_behind(&body, one.step, own)))
+      s.kept.push(
+        &loose,
+        Writing.Loose(function = function, step = call_behind(&body, one.step, own), cuts = facts.cuts),
+      )
       continue
     }
     // Where a secret says which place is meant, that is what is wrong, whether or not the place is one.
@@ -95,7 +107,7 @@ export positional fn failed(
       asked(&s, &body, f, own, one)
     }
   }
-  if facts.is_cut_off { says_cut_off(&s, told) }
+  says_cut_off(&s, told, facts.cuts)
   let clause = s.child(f.node, .Fact)
   if facts.is_void and clause != nowhere {
     s.tell(
@@ -132,19 +144,51 @@ export positional fn failed(
   needless(&s, &body, &facts, is_several, f.role == .test)
 }
 
-// Notes at each refusal from the mistake [from] on that the search for what is known stopped at its depth, so that the
-// author can tell a missing proof from a search that did not get to its end.
-positional fn says_cut_off(s: &Subjects.Subject, from: u32) {
+/// Notes at each refusal from the mistake [from] on at which limits, [cuts], the search for what is known stopped, so
+/// that the author can tell a missing proof from a search that did not get to its end.
+export positional fn says_cut_off(s: &Subjects.Subject, from: u32, cuts: Proven.Cuts) {
   let digits = stack([u8; Texts.longest_number])
-  let note = s.kept.joined([
-    "The search for what is known was cut off at a depth of ",
-    Texts.decimal(Premises.most_joined, digits),
-    ", so more may be true than was found",
-  ])
+  if cuts & .joined != .none {
+    notes(
+      &s,
+      from,
+      s.kept.joined([
+        "The search for what is known was cut off at a depth of ",
+        Texts.decimal(Premises.most_joined, digits),
+        ", so more may be true than was found"
+      ]),
+    )
+  }
+  if cuts & .spent != .none {
+    notes(
+      &s,
+      from,
+      s.kept.joined([
+        "The search for what is known was cut off after ",
+        Texts.decimal(Relations.most_asked, digits),
+        " sums of one proof, so more may be true than was found"
+      ]),
+    )
+  }
+  if cuts & .choices != .none {
+    notes(
+      &s,
+      from,
+      s.kept.joined([
+        "The search for what is known was cut off: only the last ",
+        Texts.decimal(Premises.most_open, digits),
+        " choices were asked again, so more may be true than was found"
+      ]),
+    )
+  }
+}
+
+// Puts the note [say] behind each mistake from [from] on that is no remark.
+positional fn notes(s: &Subjects.Subject, from: u32, say: [u8]) {
   let mistakes = s.book.mistakes.used()
   for nth in u64(from)..length(mistakes) {
     let one = mistakes[nth] else { break }
-    if not Said.remarks(one) { s.book.adds_note(nth, note) }
+    if not Said.remarks(one) { s.book.adds_note(nth, say) }
   }
 }
 
