@@ -76,9 +76,6 @@ const several: u32 = nowhere - 1
 // In [State.ran_by]: no block ran since the function began.
 const never: u32 = SetPools.one(SetPools.most)
 
-// In place of that: a block that a callee will run.
-const by_callee: u32 = SetPools.one(SetPools.most - 1)
-
 // In [Lifetimes.times]: the value leads to nothing that a caller showed, so it does not matter when it was looked up,
 const any_time: u32 = nowhere
 
@@ -169,7 +166,7 @@ export struct State {
   gave_back: u32 = 0     /// The places that gave back something, or what a block took from there,
   ended_in_runs: u32 = 0  /// What the runs of the blocks of the call at hand ended, by its base,
   spent_in_runs: u32 = 0  /// and the places that gave back all there.
-  over_put: u32 = 0      /// the places of a caller that were written for sure before: a block may have put more there,
+  over_put: u32 = 0      /// the places of a caller that were written before: a block may have put more there,
   /// and which steps can have run one last, with [never] where none may have, or no step where nobody follows that. A
   /// loop stands for those in its turns before, so that a step runs only once behind each way that names it.
   ran_by: u32 = never
@@ -461,6 +458,7 @@ positional fn lies_in(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, is_
   var is_new = false
   // Whether a block may have put something there since.
   var is_open = false
+  let is_visible = base_of(&l, k).kind == .place or base_of(&l, k).kind == .found
   if s.holds != SharedMaps.empty {
     // The nearest place around it, or itself, that was written for sure says all of what was there before.
     for up in 0..own + 1 {
@@ -484,6 +482,7 @@ positional fn lies_in(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, is_
         // What was put at another element that this may be was added here then, if this was written.
         if how == .apart or (is_new and up == 0 and n != k and how != .sure) { continue }
         made = both(&l, made, if up == 0 then what else refined(&l, &types, what, Abodes.rest(one.path, own - up)))
+        if l.watches { share_out(&l, k, what, is_visible and has(&l, s.over_put, n)) }
       }
       if is_new { break }
     }
@@ -492,16 +491,18 @@ positional fn lies_in(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, is_
       Grounds.below(&l.g, k, &l.desk, &l.room)
       for nth in from..l.desk.count {
         let n = noted(&l, nth)
-        if Abodes.steps(abode(&l, n).path) > own { made = both(&l, made, holds_at(&l, &s, n)) }
+        if Abodes.steps(abode(&l, n).path) <= own { continue }
+        let what = holds_at(&l, &s, n)
+        made = both(&l, made, what)
+        if l.watches { share_out(&l, k, what, is_visible and has(&l, s.over_put, n)) }
       }
       l.desk.truncate(from)
     }
   }
   if l.watches {
-    // When something was looked up that this function put there nobody knows.
-    if has_found(&l, made) { l.time = empty }
-    let kind = base_of(&l, k).kind
-    share_out(&l, k, made, is_open and (kind == .place or kind == .found))
+    // When something was looked up that this function put there nobody knows. What lay there at the call and is there
+    // still on some way was not put there.
+    if has_brought(&l, made, k) { l.time = empty }
   }
   if is_new and not is_open { return made }
   let was = found_at(&l, &types, k)
@@ -541,6 +542,15 @@ positional fn share_out(l: &Lifetimes, k: u32, set: u32, is_open: bool) {
       l.room.push(&l.shares, Share(at = k, room = base))
     }
   }
+}
+
+// Whether one of the places [set] is memory that a caller showed elsewhere than at the place [k], or that a block gave.
+positional fn has_brought(l: &Lifetimes, set: u32, k: u32) -> bool {
+  for n in 0..size(&l, set) {
+    let base = base_of(&l, member(&l, set, n))
+    if base.kind == .given or (base.kind == .found and base.root != k) { return true }
+  }
+  return false
 }
 
 // Whether one of the places [set] is memory that a caller showed, or that a block gave.
@@ -590,10 +600,11 @@ positional fn put_at(l: &Lifetimes, types: &Types.Table, k: u32, what: u32, is_s
     }
   }
   l.desk.truncate(from)
-  if is_sure and l.now.over_put != empty {
+  let had = entry(&l, &l.now, k)
+  // Where it was not written for sure before, nobody knows of what lies there now whether it is from before a run.
+  if l.now.over_put != empty and (is_sure or (what != empty and had & 1 == 0)) {
     l.now.over_put = SetPools.without(&l.sets, l.now.over_put, SetPools.one(k))
   }
-  let had = entry(&l, &l.now, k)
   hold(&l, &l.now, k, if is_sure then what else both(&l, had >> 1, what), is_sure or had & 1 != 0)
   if is_sure { row_done(&l, &types, k, one) }
 }
@@ -2384,10 +2395,12 @@ positional fn taken(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes
         or has(&l, l.leaving.over_run, first_made(&l, k))
         or base.turn != 0
         or has(&l, early, k)
-    let is_over = over_by(&l, &types, &facts, &l.leaving, k) != nowhere
-    let is_whole = l.at_runs.is_reached
-        and has(&l, l.at_runs.made, first_made(&l, k))
-        and over_by(&l, &types, &facts, &l.at_runs, k) == nowhere
+    let is_at_runs = l.at_runs.is_reached and has(&l, l.at_runs.made, first_made(&l, k))
+    let is_over_at_runs = is_at_runs and over_by(&l, &types, &facts, &l.at_runs, k) != nowhere
+    // What a turn of a loop took has another name behind that ([aged]). So what lay somewhere while a block ran, and does
+    // not at the end, was over if it was so then: the state at the end knows nothing of it.
+    let is_over = over_by(&l, &types, &facts, &l.leaving, k) != nowhere or (has(&l, early, k) and is_over_at_runs)
+    let is_whole = is_at_runs and not is_over_at_runs
     let over: u64 = (if is_over then Summaries.over else 0)
         | (if is_over and is_whole then Summaries.took else 0)
         | (if is_early then 0 else Summaries.fresh)
@@ -2895,7 +2908,7 @@ positional fn run_over(l: &Lifetimes, by: u32) {
     let k = next_held(&l, &l.now, key) else { break }
     key = sat(k + 1)
     let kind = base_of(&l, k).kind
-    if (kind == .place or kind == .found) and is_written(&l, &l.now, k) { l.room.push(&l.desk, k) }
+    if kind == .place or kind == .found { l.room.push(&l.desk, k) }
   }
   l.now.over_put = gathered(&l, from)
 }
@@ -3971,6 +3984,44 @@ positional fn gives_behind(
   }
 }
 
+// Notes what the callee of the call [step] at [at] reads behind a run of a block that is handed on to it, in the state behind
+// the last one: what lay there at the call, which stands on the desk from [places] on and was looked up at [times], and
+// what lies there now. All that this function took before the call was there before the run.
+positional fn reads_behind(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  step: Core.Step,
+  f: Modules.Function,
+  all: [Modules.Kept],
+  places: u32,
+  times: u32,
+) {
+  for k in 0..u32(min(length(all), greatest(u32))) {
+    let one = Summaries.said(all[k])
+    if Summaries.verb(one.what) != u32(Summaries.Verb.after) or is_by_address(&types, &m, f, one.what, false) {
+      continue
+    }
+    let when = one.by.rest & Summaries.at_any
+    if one.what.rest & Summaries.outside != 0 {
+      say(&l, .after, Summaries.Entry(rest = Summaries.outside | Summaries.given), Summaries.Entry(rest = when))
+      continue
+    }
+    let there = noted(&l, places + k)
+    if when & Summaries.at_call != 0 {
+      let time = noted(&l, times + k)
+      note_read(&l, there, if one_time(time, never) == never then Summaries.at_call else Summaries.at_any, empty)
+    }
+    if when & (Summaries.at_run | Summaries.at_earlier) == 0 { continue }
+    look(&l, any_time, empty)
+    let its = meant(&l, &types, &m, f, at, step, one.what, 0)
+    let time = looked(&l)
+    if when & Summaries.at_run != 0 { note_read(&l, its, since(&l, time), shared_now(&l)) }
+    if when & Summaries.at_earlier != 0 { note_read(&l, both(&l, there, its), Summaries.at_any, empty) }
+  }
+}
+
 // The call of a function by its name. For one with blocks a set of places for each sentence stands on the desk from
 // [held] on, which is [nowhere] for others.
 positional fn calls(
@@ -4037,28 +4088,6 @@ positional fn calls(
         fault(&l, Fault(why = .inside, at = at, by = by, callee = step.number, param = Summaries.param(one.what)))
       }
       note_read(&l, there, since(&l, time), shared_now(&l))
-    } else if is_onward and verb == u32(Summaries.Verb.after) {
-      // It runs a block of this function between the call and there. What it looks up behind that is as new if all of the
-      // way there is.
-      let here = l.now.ran_by
-      l.now.ran_by = by_callee
-      look(&l, any_time, empty)
-      let _ = meant(&l, &types, &m, f, at, step, one.what, 0)
-      let is_new = one_time(looked(&l), by_callee) == by_callee
-      l.now.ran_by = here
-      let when = one.by.rest & Summaries.at_any
-      var made = when & Summaries.at_earlier
-      if when & Summaries.at_call != 0 {
-        made = made | (if one_time(time, never) == never then Summaries.at_call else Summaries.at_any)
-      }
-      if when & Summaries.at_run != 0 { made = made | (if is_new then Summaries.at_run else Summaries.at_any) }
-      let ran = l.now.ran
-      l.now.ran = true
-      note_read(&l, there, made, shared_now(&l))
-      if one.what.rest & Summaries.outside != 0 {
-        say(&l, .after, Summaries.Entry(rest = Summaries.outside | Summaries.given), Summaries.Entry(rest = when))
-      }
-      l.now.ran = ran
     }
   }
   // What lies in the places that it writes only behind the last run of a block is what was there before the call.
@@ -4150,6 +4179,9 @@ positional fn calls(
     run_over(&l, SetPools.one(at))
     if l.given != empty { l.now.made = both(&l, l.now.made, l.given) }
     gives_behind(&l, &types, &m, at, step, f, all, nowhere, nowhere)
+    // Whether something was given back that this has to do with is asked of what was so at the call.
+    l.now.ended = here.ended
+    reads_behind(&l, &types, &m, at, step, f, all, places, times)
     l.now = left
     run_over(&l, SetPools.one(at))
     // What it takes and writes behind the last run no block changed since.
