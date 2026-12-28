@@ -291,6 +291,7 @@ export positional fn check_tried(
     keeps_on = true,
     runs_here = true,
     crew = crew,
+    lines = tries.passes,
   )
   // Sources with worlds alone have no module that somebody asks for, and no block.
   if not any(for unit in h.program.units.used() where unit.is_asked) {
@@ -338,7 +339,7 @@ export positional fn check_tried(
       let one = all.used()[k] else { break }
       room.push(&blocks, Upholding.key(one.version.home, one.test.node))
     }
-    told.arrows = Upholding.uphold(&room, &h.program, &h.versions, &h.steps, blocks.used(), crew, &by)
+    told.arrows = Making.uphold(&h, &room, blocks.used(), crew)
     var goes_on = not room.short
     if goes_on and tries.passes {
       let again = stack(Told)

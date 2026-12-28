@@ -12,6 +12,12 @@
 /// A line that holds can still make code worse. Its two sides are then weighed with the price model ([Weighed]), over
 /// cases that meet what stands behind `when`, and one whose right side is clearly worse is told.
 ///
+/// The functions of the lines that hold get [Pir.Function.holds], without which `Swaps` takes nothing from them.
+///
+/// A program uses the lines of the modules that it only names too ([ask_lines]). Of those only what holds is found out:
+/// whoever asks for such a module is told what is wrong with it, and one of its lines that nothing shows to hold changes
+/// no code here.
+///
 /// Every limit counts steps or gates and never time, so any number of cores gives the same answer. The cost is that of
 /// the proofs, most of which are some thousand gates, and for each line that holds that of weighing it.
 raw module Upholding
@@ -86,6 +92,7 @@ export struct Claim {
   promised: u32                 // The name of that, as a run.
   input: Domains.Input
   price: Weighed.Both = Weighed.Both()  /// What its two sides cost, if it holds.
+  is_along: bool = false        /// Whether its module is only named: then nothing is weighed or told of it.
 }
 
 // ---- What there is to decide
@@ -115,6 +122,7 @@ positional fn list(
       let row = rows[symbol] else 0
       if row == 0 { return lost(&p) }
       made.row = row - 1
+      made.is_along = not (p.units.get(one.home) else Sourcing.Unit()).is_asked
       if Enrolling.list(&made.inputs, &room, types, &own, one.function, []) != "" { return lost(&p) }
       list_limits(&room, &made)
       made.fit = Replacing.judge(&known, &room, made.row)
@@ -306,6 +314,31 @@ positional fn list_fact(
   }
   if ties.count != fact.names.count { return }
   room.push(&limits, BitProofs.Limit(ties = ties.used(), plus = fact.plus, by = by.used()))
+}
+
+// ---- The lines of a program
+
+/// Asks [v] for the code of each line with `=>` that stands behind a function which the program has, in all versions of
+/// that line, and has it made. It comes behind [Versions.make]. What the code of a line calls can have lines too, so this
+/// goes on until nothing more is asked.
+export positional fn ask_lines(p: &Sourcing.Program, v: &Versions.Versions) {
+  var from: u32 = 0
+  // Each turn begins behind all versions of the turn before, and there is an end of those.
+  while from < v.all.count bound greatest(u32) {
+    let end = v.all.count
+    for n in from..end {
+      let one = v.all.get(n) else { break }
+      let own = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { continue }
+      for test in own.tests.used() {
+        if test.line == nowhere or test.of != one.function { continue }
+        for other in own.tests.used() {
+          if other.line == test.line { let _ = v.asked(one.home, other.function, 0) }
+        }
+      }
+    }
+    from = end
+    v.make()
+  }
 }
 
 // ---- One line
@@ -553,7 +586,7 @@ positional fn register(r: &Interpreter.Run, leaf: Domains.Leaf, lane: u32 in 0..
 // the cases are all inputs where these are few, or those that [Corners] draws, in one order for everybody. Returns
 // `false` if there was too little memory for an answer that is the same anywhere.
 positional fn price(own: &Worker, by: &Pages.System, m: &Pir.Module, c: &Claim) -> bool {
-  if (c.verdict != .proved and c.verdict != .tried) or c.fit.is_left_out { return true }
+  if (c.verdict != .proved and c.verdict != .tried) or c.fit.is_left_out or c.is_along { return true }
   own.work.reset(0)
   let work = stack(Supplies.Supply)
   work.open(&own.work.source)
@@ -667,6 +700,18 @@ positional fn tell(
     for n in k..length(all) {
       if is_one(&all[n], &all[k]) and rank(all[n].verdict) > rank(all[worst].verdict) { worst = n }
     }
+    let is_along = all[k].is_along
+    let is_right = rank(all[worst].verdict) < rank(.open)
+    // A line has one answer for all versions of its function. One that costs more where it is written is refused, so
+    // nobody uses it either.
+    if is_right and not any(for n in k..length(all) { is_one(&all[n], &all[k]) and all[n].price.is_dear() }) {
+      for n in k..length(all) {
+        let version = &all[n]
+        if not is_one(&version, &all[k]) or version.fit.is_left_out { continue }
+        if let f = &m.functions.used()[version.row] { f.holds = true }
+      }
+    }
+    if is_along { continue }
     match all[worst].verdict {
       proved { found.proved = sat(found.proved + 1) }
       tried { found.tried = sat(found.tried + 1) }
@@ -675,7 +720,7 @@ positional fn tell(
       idle { found.idle = sat(found.idle + 1) }
       promised { found.idle = sat(found.idle + 1) }
     }
-    if rank(all[worst].verdict) < rank(.open) {
+    if is_right {
       tell_price(&room, &p, all, &all[k], &found)
       continue
     }

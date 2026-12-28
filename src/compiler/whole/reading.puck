@@ -431,10 +431,17 @@ export positional fn close(to: &Read) {
   to.kept.close()
 }
 
-/// Reads the tests of the module [to]. They can use modules that use this one, so all [others] have to be read by then.
-/// [digits] is what [Given.digits] was.
-export positional fn tests(to: &Read, others: &[Modules.Shown], digits: &[u64], by: &Pages.System) -> bool {
+/// Reads the tests of the module [to], or with [lines_only] no other ones than its `identity` blocks. They can use
+/// modules that use this one, so all [others] have to be read by then. [digits] is what [Given.digits] was.
+export positional fn tests(
+  to: &Read,
+  others: &[Modules.Shown],
+  lines_only: bool,
+  digits: &[u64],
+  by: &Pages.System,
+) -> bool {
   let c = &to.writer
+  c.lines_only = lines_only
   c.s.see(others)
   room_for_digits(&c, digits)
   Establishing.anew(&to.proving)
