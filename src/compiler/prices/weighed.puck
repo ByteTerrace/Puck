@@ -1,6 +1,6 @@
 /// Weighs the two sides of a line `left => right` of an `identity`: what each costs by the price model ([Costs]), as
-/// code of its own for the baseline target. `Upholding` asks where a line is written, over cases ([weigh]), and
-/// `Swaps` where one fits, with what is known there ([weigh_use]).
+/// code of its own for the baseline target. `Upholding` asks where a line is written, over cases ([weigh]), and `Swaps`
+/// where one fits, with what is known there ([weigh_use]).
 ///
 ///     let both = Weighed.weigh(&by, &m, row, lefts, rights, cases)
 ///     if both.is_dear() { ... }
@@ -215,11 +215,11 @@ example {
   uncounted(&room, Both()) == ""
   uncounted(&room, Both(branches = .few_cases)) == room.joined([
         " The prices take each way alike and each loop to its limit,",
-        " since fewer than 32 inputs that meet the condition were found."
+        " since fewer than 32 inputs that meet the condition were found.",
       ])
   uncounted(&room, Both(branches = .long_case)) == room.joined([
         " The prices take each way alike and each loop to its limit,",
-        " since an input did not run to its end in 1048576 steps."
+        " since an input did not run to its end in 1048576 steps.",
       ])
 }
 
@@ -236,8 +236,10 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   said(&room, Weight(usual = 900, longest = 1204, bytes = 24)) == "0.90 ns, at most 1.20 ns, in 24 bytes"
-  said(&room, Weight(usual = greatest(u64), longest = greatest(u64), bytes = 7))
-      == "no limit known, at most no limit known, in 7 bytes"
+  said(
+    &room,
+    Weight(usual = greatest(u64), longest = greatest(u64), bytes = 7),
+  ) == "no limit known, at most no limit known, in 7 bytes"
 }
 
 // ---- The sides as functions
@@ -693,8 +695,8 @@ export positional fn weigh(
   return weighs(&by, &m, row, lefts, rights, [], &cases, &keeps)
 }
 
-/// The same where a line is used, with what is [known] there of each parameter. No cases are drawn for that: each way of
-/// a branch counts alike, and each loop to its limit.
+/// The same where a line is used, with what is [known] there of each parameter. No cases are drawn for that: each way
+/// of a branch counts alike, and each loop to its limit.
 export positional fn weigh_use(
   by: &Pages.System,
   m: &Pir.Module,

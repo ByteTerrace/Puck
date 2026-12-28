@@ -219,7 +219,9 @@ export positional fn told_narrowed(
 positional fn unfinished_shrinking(room: &Supplies.Supply, tries: u32) -> [u8] {
   if tries < most_smaller { return "" }
   return room.joined([
-    " (the input may not be the smallest: no more than ", room.decimal(most_smaller), " smaller ones are tried)"
+    " (the input may not be the smallest: no more than ",
+    room.decimal(most_smaller),
+    " smaller ones are tried)"
   ])
 }
 
@@ -229,8 +231,7 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   unfinished_shrinking(&room, 1999) == ""
-  unfinished_shrinking(&room, 2000)
-      == " (the input may not be the smallest: no more than 2000 smaller ones are tried)"
+  unfinished_shrinking(&room, 2000) == " (the input may not be the smallest: no more than 2000 smaller ones are tried)"
 }
 
 /// How many bytes the frame of an input of the block [one] has, or 0 where it has no inputs.

@@ -89,11 +89,11 @@ example {
   room.open(&arena.source)
   never_ended(&room, 10000000) == room.joined([
         " was not tried to its end: the interpreter gives up after 10000000 steps,",
-        " and there is no machine code of it here"
+        " and there is no machine code of it here",
       ])
   not_tried(&room, 25) == room.joined([
         "this block was not tried to its end: no machine code runs here,",
-        " and the interpreter gave up after 25 steps"
+        " and the interpreter gave up after 25 steps",
       ])
 }
 

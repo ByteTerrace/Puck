@@ -473,10 +473,14 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   }
   if p.again {
     let so_often = p.room.decimal(most_again)
-    complain(&p, "puckc", p.room.joined([
-      "puckc bug reading tests: they still ask for code to be written after ", so_often,
-      " readings. Report with the smallest failing program"
-    ]))
+    complain(
+      &p,
+      "puckc",
+      p.room.joined([
+        "puckc bug reading tests: they still ask for code to be written after ", so_often,
+        " readings. Report with the smallest failing program"
+      ]),
+    )
     return false
   }
   // What is known of where views lie, which the checks of every module read.
@@ -818,11 +822,11 @@ example {
   room.open(&arena.source)
   chained_on(&room, 200) == room.joined([
         "this module is reached through a chain of more than 200 modules that name each other, ",
-        "as many as the compiler follows. Import one from further along the chain nearer its start"
+        "as many as the compiler follows. Import one from further along the chain nearer its start",
       ])
   asks_on(&room, 64) == room.joined([
         "this module still asks for code to be written behind it after 64 readings, ",
-        "as many as it is read. Split the module"
+        "as many as it is read. Split the module",
       ])
 }
 

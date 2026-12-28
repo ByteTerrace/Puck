@@ -1,6 +1,6 @@
 /// How hard the compiler looks: the limits that trade its time and memory for what it finds. A command hands them down
-/// with what it asks for, and without a word of anybody they are these. None of them changes the code that is made: they
-/// change what is found, and so what can be refused. So all that keeps a verdict has [mark] in its key.
+/// with what it asks for, and without a word of anybody they are these. None of them changes the code that is made:
+/// they change what is found, and so what can be refused. So all that keeps a verdict has [mark] in its key.
 module Effort
 import Domains
 

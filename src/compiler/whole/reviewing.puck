@@ -59,7 +59,7 @@ example {
   room.open(&arena.source)
   unfinished(&room, 20) == room.joined([
         "`--fix` stops after 20 rounds, and the last one still changed a file. ",
-        "Run it again, or look for fixes that undo each other\n"
+        "Run it again, or look for fixes that undo each other\n",
       ])
 }
 
