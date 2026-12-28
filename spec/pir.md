@@ -377,7 +377,8 @@ made for the number.
 ### 3.9 Steps on several cores
 
 `%s = split @f, %c, %n, g` runs `0..%n` across cores via `@f: (ptr, u32, u32, u32) -> (u32)` (`context, from, to, place 0..15`) in ranges of `g ≥ 1` steps, and shorter ones at the end.
-See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and Shares for loop eligibility.
+See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, [Shares](../src/compiler/passes/shares.puck)
+for loop eligibility, and [FreeTurns](../src/compiler/passes/freeturns.puck) for how the turns of a loop are shown to be free of each other.
 
 ### 3.10 Byte loops
 

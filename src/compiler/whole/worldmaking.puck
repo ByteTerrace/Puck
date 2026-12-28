@@ -35,6 +35,7 @@ import Depths
 import Edited
 import Files
 import Edges
+import Grains
 import Grammar
 import Inspecting
 import Interfaces
@@ -1095,6 +1096,10 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   // Counted before the passes, so a world is as deep with them as without ([WorldStacks]).
   if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
   if order.polishes {
+    // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
+    if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew) {
+      return refuse(&w, sheet.name, no_memory)
+    }
     let did = stack(Polishing.Polish)
     if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
       return refuse(&w, sheet.name, no_memory)
