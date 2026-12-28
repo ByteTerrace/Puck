@@ -15,6 +15,7 @@
 /// language if the state behind it holds the empty word. Since the form of the terms takes the order and the doubles
 /// out of unions, only finitely many of them can be reached.
 module PatternTerms
+import Arenas
 import Memory
 
 /// How many states a machine can have at most. A table takes four bytes for each state and letter.
@@ -404,6 +405,8 @@ export positional fn more(s: &Store, body: u32, low: u32) -> u32 {
   let least = if inner.nullable then 0u32 else low
   if least == 0 {
     if inner.kind == .more and inner.b == 0 { return body }
+    // The body of a `?` that [loop_of] made holds no empty word and is no repetition without a least count, so
+    // nothing is left to take out of it.
     if inner.kind == .loop and inner.b == 0 and inner.c == 1 { return intern(&s, .more, inner.a, 0, 0, 0) }
   }
   return intern(&s, .more, body, least, 0, 0)
@@ -416,7 +419,8 @@ export positional fn loop_of(s: &Store, body: u32, low: u32, high: u32) -> u32 {
   if body == empty_word { return empty_word }
   let inner = term(&s, body)
   let least = if inner.nullable then 0u32 else low
-  if least == 1 and high == 1 { return body }
+  // Once or not at all is once, where the body is one word at least or holds the empty word already.
+  if high == 1 and (low == 1 or inner.nullable) { return body }
   if inner.kind == .more and inner.b == 0 { return body }
   return intern(&s, .loop, body, least, high, 0)
 }
@@ -1010,4 +1014,27 @@ export positional fn step(s: &Store, state: u32, letter: u32) -> u32? {
   let found = state_of(&s, t) else { return none }
   s.next[at] = sat(found + 1) else { return none }
   return found
+}
+
+// The term of the one letter [letter], below 64, for a trial.
+positional fn only(s: &Store, letter: u32) -> u32 {
+  let mask: [u64; words] = [1u64 << (letter % 64), 0, 0, 0]
+  mask_of(&s, mask, 0)
+  return letters_of(&s)
+}
+
+// A repetition that says no more than its body is that body.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let s = stack(Store)
+  open(&s, 3, 256, 64, &arena.source)
+  let a = only(&s, 0)
+  let once_or_not = loop_of(&s, a, 0, 1)
+  once_or_not != a and is_nullable(&s, once_or_not)
+  loop_of(&s, once_or_not, 0, 1) == once_or_not
+  loop_of(&s, once_or_not, 1, 1) == once_or_not
+  loop_of(&s, a, 1, 1) == a
+  more(&s, once_or_not, 0) == more(&s, a, 0)
+  s.full == .no
 }
