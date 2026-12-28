@@ -1363,10 +1363,15 @@ example {
 // Count descending adjacent pairs in one block.
 fn falls_in(part: [T], number: fn(it: T) -> u64) -> u64 in 0..=part_keys where T in any {
   var down: u64 = 0
+  let start = part[0] else { return 0 }
+  // Keep the key before, so that [number] is called once for each element.
+  var last = number(it = start)
   // Include the first key of the next block to count the boundary pair. Make the limit explicit because the price
   // model cannot infer it from the view length.
   for i in 1..min(length(part), part_keys + 1) {
-    down += (if number(it = part[i]) < number(it = part[i - 1]) then 1 else 0)
+    let own = number(it = part[i])
+    down += (if own < last then 1 else 0)
+    last = own
   }
   return down
 }
@@ -1388,6 +1393,16 @@ property(keys: [u64]) {
   let falls = count(for i in 1..length(keys) where keys[i] < keys[i - 1])
   let told = near(keys = keys, number = (it) { it }) else { return falls > length(keys) / nearly }
   told == falls and falls <= length(keys) / nearly
+}
+
+example {
+  // Both descents lie between one block and the next, and the last block is empty where the row ends with a block.
+  let keys = stack([u64; 192])
+  for i in 0..192 { keys[i] = i }
+  keys[64] = 0
+  keys[128] = 0
+  let told = near(keys = keys, number = (it) { it }) else { return false }
+  told == 2
 }
 
 // Limit insertion to [places_each] shifts per key on average to keep the attempt linear. Each iteration skips ordered
