@@ -34,7 +34,7 @@ export struct Sea {
   tracks: [[[u64; 2]; across]; 2]
   /// Where they went since the last look.
   trod: [[[u64; 2]; across]; 2]
-  past: UndoLogs.UndoLog(2048)
+  past: UndoLogs.UndoLog(across, 2048, 32)
   /// What came in from outside, less what went out again.
   come: i64 = 0
 }
@@ -133,8 +133,7 @@ export fn go_on(own: &Sea) {
           let is = (was | own.trod[court][y][half]) & (if half == 0 then dry.x else dry.y)
           own.trod[court][y][half] = 0
           if is != was {
-            UndoLogs.push(&own.past.lanes[y], wrap(u32(was)), 32)
-            UndoLogs.push(&own.past.lanes[y], u32(was >> 32), 32)
+            UndoLogs.push_u64(&own.past.lanes[y], was, 64)
           }
           UndoLogs.push(&own.past.lanes[y], if is != was then 1 else 0, 1)
           own.tracks[court][y][half] = is
@@ -143,7 +142,9 @@ export fn go_on(own: &Sea) {
     }
   }
   wrap(own.steps += 1)
-  own.past.end_step()
+  // A step always fits: a lane gets a bit for each cell from the creeks, at most one for each cell of a row in each
+  // phase of the water, and 260 for the tracks, fewer than 1,000 of its 131,072.
+  let _ = own.past.end_step()
 }
 
 /// How it ended when somebody asked for a step back.
@@ -154,8 +155,7 @@ export enum Back {
 }
 /// Takes the last step back.
 export fn go_back(own: &Sea) -> Back {
-  if not own.past.can_undo() { return .empty }
-  own.past.begin_undo()
+  if not own.past.begin_undo() { return .empty }
   wrap(own.steps -= 1)
   if own.steps % between == 0 {
     for n in 0..across {
@@ -163,9 +163,7 @@ export fn go_back(own: &Sea) -> Back {
       for k in 0..4 {
         let (court, half) = ((3 - k) >> 1, (3 - k) & 1)
         if UndoLogs.pop(&own.past.lanes[y], 1) == 0 { continue }
-        let upper: u64 = UndoLogs.pop(&own.past.lanes[y], 32)
-        let lower: u64 = UndoLogs.pop(&own.past.lanes[y], 32)
-        own.tracks[court][y][half] = (upper << 32) | lower
+        own.tracks[court][y][half] = UndoLogs.pop_u64(&own.past.lanes[y], 64)
       }
     }
   }
