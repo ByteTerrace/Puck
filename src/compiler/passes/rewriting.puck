@@ -324,7 +324,9 @@ positional fn called(w: &Walker, step: Pir.Step, reads: [u32]) {
   if not one.is_done { return }
   for touch in one.touches {
     let place = Folds.place(&p, reads[touch.param] else 0)
-    drops(&w, Scouting.Write(base = place.base, at = wrap(place.at + touch.at), bytes = touch.bytes))
+    let way = Scouting.Write(base = place.base, at = wrap(place.at + touch.at), bytes = touch.bytes)
+    drops(&w, way)
+    reads_again(&w, way)
   }
 }
 
@@ -476,7 +478,20 @@ positional fn reaches(w: &Walker, way: Scouting.Write, base: u32, at: i64, bytes
 }
 
 // Forgets what others can have written: all but private buffers and tables.
-positional fn forgets(w: &Walker) { drops(&w, Scouting.Write()) }
+positional fn forgets(w: &Walker) {
+  drops(&w, Scouting.Write())
+  reads_again(&w, Scouting.Write())
+}
+
+// Has what the loops around hand on be read again where the write [way] can have changed it. A store that is walked
+// says what it puts there; this is for a call that writes there, or a step of which nothing is known.
+positional fn reads_again(w: &Walker, way: Scouting.Write) {
+  for k in 0..w.carried.count {
+    let kept = w.carried.get(k) else { break }
+    if not reaches(&w, way, kept.base, kept.at, Scouting.bytes_of(kept.type)) { continue }
+    set_cell(&w, kept.cell, loads(&w, Pir.Step(op = .load), kept.type, kept.base, kept.at, w.p.here))
+  }
+}
 
 // Forgets what the write [way] can have changed.
 positional fn drops(w: &Walker, way: Scouting.Write) {
@@ -1469,9 +1484,25 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     nth = sat(nth + 1)
   }
   // Behind the loop a place that it handed on holds what the last turn left there, and is a place like any other.
+  var own_cells = nowhere
   for k in around..w.carried.count {
     let kept = w.carried.get(k) else { break }
+    own_cells = min(own_cells, kept.cell)
     hold(&w, kept.base, kept.at, kept.type, p.stand(w.cells.get(kept.cell) else 0), nowhere)
+  }
+  // It was a cell only while its loop was walked. What is noted of its changes goes, or a branch or a loop around this
+  // one would hand it on as it does with the cells of a buffer, and what it began as stands where the loop does, which
+  // may be one way of that branch alone.
+  if own_cells != nowhere {
+    let past = sat(own_cells + sat(w.carried.count - around))
+    var left: u32 = 0
+    for k in 0..w.was.count {
+      let one = w.was.get(k) else { break }
+      if one.cell >= own_cells and one.cell < past { continue }
+      if left != k { let _ = w.was.set(index = left, item = one) }
+      left = sat(left + 1)
+    }
+    w.was.truncate(left)
   }
   w.carried.truncate(around)
 }

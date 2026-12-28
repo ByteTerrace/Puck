@@ -138,3 +138,50 @@ property(n: u32 in 0..=30) {
   let s = stack(Sum)
   stepped(to = &s, n = n) == stepped_plainly(n = n)
 }
+
+// A function that stays a call writes the place that the loop hands on: behind the call the place is read again.
+fn grown(to: &Sum, with: [u64]) {
+  var extra: u64 = 0
+  for k in 0..length(with) {
+    let one = with[k]
+    if one & 1 == 0 {
+      extra = wrap(extra + one * 3)
+    } else if one & 2 == 0 {
+      extra = wrap((extra ^ one) + 7)
+    } else {
+      extra = wrap(extra * 5 + (one >> 3))
+    }
+    for j in 0..(k & 3) { extra = wrap(extra + j * one) }
+  }
+  to.sum = wrap(to.sum + extra)
+}
+
+fn called(to: &Sum, with: [u64], n: u32) -> u64 {
+  var seen: u64 = 0
+  for _ in 0..n {
+    seen = wrap(seen * 3 + to.sum)
+    grown(to = &to, with = with)
+    wrap(to.sum += 1)
+  }
+  return seen
+}
+
+// What `grown` adds each time, worked out apart.
+fn added(with: [u64]) -> u64 {
+  let s = stack(Sum)
+  grown(to = &s, with = with)
+  return s.sum
+}
+
+property(a: u64, b: u64, c: u64, n: u32 in 0..=12) {
+  let with = stack([a, b, c, a ^ b, 5u64])
+  let each = added(with = with)
+  let s = stack(Sum)
+  var sum: u64 = 0
+  var seen: u64 = 0
+  for _ in 0..n {
+    seen = wrap(seen * 3 + sum)
+    sum = wrap(sum + each + 1)
+  }
+  called(to = &s, with = with, n = n) == seen and s.sum == sum
+}
