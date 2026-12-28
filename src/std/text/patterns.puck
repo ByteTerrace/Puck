@@ -1,0 +1,2057 @@
+/// Regular expressions in the style of RE#, with intersection, complement and lookarounds, that read a text in time in
+/// step with its length and never go back.
+///
+///     let p = stack(Patterns.Pattern())
+///     if not p.read(spelling = "\\d+(?=px)", from = &arena.source) { log(p.message(stack([u8; 128]))) }
+///     let room = stack([u64; 256])
+///     match p.first(text = "12em 34px", from = 0, room = room) {
+///       found(m) { ... }      // m.at is 5 and m.end is 7
+///       absent { ... }
+///       failed { ... }        // p.fault says why
+///     }
+///
+/// ## What a pattern is
+///
+/// A pattern describes a language, a set of texts. A text is bytes in UTF-8, and a letter of it is one Unicode scalar
+/// value. A byte that begins no well-formed sequence is a letter of its own, which no set of characters holds: only `_`
+/// takes it, and what a complement leaves over. Places in results count bytes.
+///
+/// | written | matches |
+/// |---|---|
+/// | `a` | the letter itself; `\` in front of a character that is no letter or digit of ASCII takes it as itself |
+/// | `.` | any character but the end of a line, `\n`; also that one behind `(?s)` |
+/// | `_` | any letter at all |
+/// | `[abc]` `[a-z]` `[^a]` `[a-z-[aeiou]]` | a character of a class, not of it, or of one class without another |
+/// | `\d` `\D` | a decimal digit, `\p{Nd}`, or a character that is none |
+/// | `\s` `\S` | a character with the property `White_Space`, or one without |
+/// | `\w` `\W` | a character of a word: a letter, a mark, a digit or a joiner of words, or none |
+/// | `\p{Greek}` `\P{L}` | a character of a general category, a property, a script or a block, or not of it |
+/// | `\n` `\r` `\t` `\f` `\v` `\a` `\e` `\xHH` `\uHHHH` | the character of that code |
+/// | `ab` | `a` and then `b` |
+/// | `a\|b` | `a` or `b` |
+/// | `a&b` | what both match; it binds tighter than `\|` and looser than a sequence |
+/// | `~(a)` | every text that `a` does not match |
+/// | `(a)` `(?:a)` `(?<name>a)` | a group; there are no captures |
+/// | `a*` `a+` `a?` | `a` any number of times, once or more, at most once |
+/// | `a{3}` `a{2,}` `a{2,5}` | `a` so many times; a `{` that begins none of these is the letter |
+/// | `(?i)` `(?-i)` `(?i:a)` | case does not count, by simple case folding |
+/// | `^` `$` | the start and the end of a line |
+/// | `\A` `\z` `\Z` | the start and the end of the text, and the end of it but for a last `\n` |
+/// | `\b` `\B` | an edge of a word of `\w`, or none |
+/// | `(?=a)` `(?!a)` | `a` follows, or does not |
+/// | `(?<=a)` `(?<!a)` | `a` stands in front, or does not |
+///
+/// Refused with a message, since RE# has them not or this library has not what they need: backreferences, lazy and
+/// possessive repetitions, atomic, conditional and balancing groups, `\G`, `(?x)` and `(?-m)`.
+///
+/// The classes and the case of letters are those of Unicode 18.0.0, by its standard for regular expressions (UTS #18):
+/// [PatternClasses] says what each is, and what is left out, as normalization and the segmentation of words. With
+/// [PatternSyntax.Allows.ascii] `\d`, `\s`, `\w`, `\b` and case are those of ASCII alone.
+///
+/// Anchors and lookarounds that look at one letter, such as `^`, `$`, `\b`, `\z` or `(?!x)`, can stand anywhere outside
+/// of a complement and of a repeated part. One of more, such as `(?=ab)` or `\Z`, stands where nothing is matched on
+/// the far side of it: a lookbehind in front of the pattern, a lookahead behind it, and the same for an alternative or
+/// a side of `&`. Lookarounds do not stand in each other. Alternatives may have lookarounds of their own, which RE#
+/// refuses, up to [PatternTables.most_branches] ways in all.
+///
+/// ## Differences from RE#
+///
+/// Beside what the syntax above has or refuses: a letter is a scalar value where RE# reads UTF-16; in a replacement
+/// `$$` is a `$` and `$1` is refused, where RE# keeps both as they are written; alternatives can have anchors and
+/// lookarounds of their own, and `\b` stands between any two parts, where RE# refuses some of both.
+///
+/// ## What a match means
+///
+/// A match is the one that begins first, and of those that begin there the longest. So `a|ab` finds `ab` in `xab`. All
+/// matches of a text stand one behind the other and do not lie over each other; an empty one can stand where the one
+/// before it ends. [accepts] asks instead whether the whole text is in the language. Which alternative is written first
+/// never counts.
+///
+/// ## Intersection and complement
+///
+/// `_*cat_*&_*dog_*` matches a text that holds both `cat` and `dog`, in any order and also over each other. A
+/// backtracking engine needs each order written out. `~(_*\d\d_*)` matches a text without two digits in a row, and
+/// `\w+&~(_*ing)` a word that does not end in `ing`. Write `_*` within a complement: `~(.*x.*)` says nothing about what
+/// lies beyond the end of a line.
+///
+/// ## How it is made
+///
+/// The sets of characters that a pattern names cut the characters into a few classes, its letters. The pattern becomes
+/// a term, and reading a letter takes a term to its derivative, what may still follow (PatternTerms). Each term that is
+/// reached is a state, and the states and the steps between them are a machine. Anchors and lookarounds become
+/// languages that the text in front of a match, and the text behind it, have to be in.
+///
+/// The first match, and all of them, are found in two passes, as RE# does it. One pass reads the text from its end with
+/// the reversed pattern and marks each place where a match begins. Then from the first mark a run forward finds the
+/// longest match, and the next one is asked for at the first mark behind it. Where each match begins with a certain
+/// literal, [Texts.find] looks for that first, and a pattern that is one literal is nothing but that search.
+///
+/// The terms, the derivatives and the machine (PatternTerms) read letters that are small numbers and know nothing of
+/// text. So a front for sequences of other values, such as whole numbers, cards or the cells of a board, can stand on
+/// the same core.
+///
+/// ## Memory, limits and cost
+///
+/// [read] takes all room that a pattern will ever need from the source that it is given, its tables and what it works
+/// with while it reads. Nothing grows afterwards and matching takes no memory. A search needs room for its marks and
+/// notes, which the caller gives. A search that is given as many words as [room_for] says never fails for want of them.
+///
+/// Matching takes one step of a table for each letter and pass. It takes time in step with the length of the text,
+/// whatever the pattern is: where the run behind one match reads on for a longer one in vain, the search notes that and
+/// no later run reads it again.
+///
+/// - A pattern has at most [PatternSyntax.most_spelling] bytes, [PatternSyntax.most_nesting] groups open at once,
+///   counts of at most [PatternSyntax.most_repeat], [PatternLetters.most_letters] letters, [PatternLetters.most_sets]
+///   sets and [PatternTables.most_branches] branches.
+/// - Its machine has at most [Pattern.state_limit] states, 1,024 unless it says another number. A call that needs one
+///   more fails and says so, and never answers wrongly. `a{1000}` needs 1,000 states to be read forward and as many
+///   again backward, and some patterns need a number that doubles with each letter of theirs, such as `_*a_{20}`.
+///
+/// ## Whole ahead, or as it goes
+///
+/// Left alone, a pattern makes each state when a text first asks for it, as RE# does. That is quick to read, and makes
+/// only what is used. But whether the limit is reached then depends on the texts that came before.
+///
+/// [make_whole] makes all states at once, or says that the limit does not allow them. From then on matching cannot fail
+/// for want of states and each call costs the same on every machine, whatever came before. Do that where the same
+/// answer has to come out everywhere, as in a simulation. A tick cannot hold a [Pattern], whose tables are views, but
+/// it can read the numbers that [write_table] made of a whole one, which [PatternTables] matches by.
+///
+/// The design follows Varatalu, Veanes and Ernits, "RE#: High Performance Derivative-Based Regex Matching with
+/// Intersection, Complement, and Lookarounds" (POPL 2025), on Brzozowski, "Derivatives of regular expressions" (JACM
+/// 1964), and Owens, Reppy and Turon, "Regular-expression derivatives re-examined" (JFP 2009). Anchors and lookarounds
+/// are carried out otherwise than in RE#: as conditions on the text on either side, not as parts of the machine.
+module Patterns
+import Arenas
+import Lists
+import Memory
+import PatternLetters
+import PatternSyntax
+import PatternTables
+import PatternTerms
+import SplitMix64
+import Texts
+import Utf8
+
+// How many bytes of a literal that each match begins with are looked for ahead of the machine.
+const most_prefix: u32 = 64
+
+// One way to match: the text in front of a match has to be in [behind], the match in [body], and the text behind it in
+// [ahead]. A condition is local if only the letter next to the match decides it, as with `^` or `\b`.
+struct Way {
+  behind: u32
+  body: u32
+  ahead: u32
+  behind_local: bool
+  ahead_local: bool
+}
+
+// The ways that are being put together for one node.
+struct Ways { items: &[Way] count: u32 = 0 }
+
+// Where the ways of a node lie.
+struct Value { at: u32 count: u32 }
+
+/// A pattern that has been read, with all that matching it takes. It is made on the stack and then read:
+///
+///     let p = stack(Patterns.Pattern())
+///     if not p.read(spelling = "ca[rt]", from = &arena.source) { log(p.message(stack([u8; 128]))) }
+///
+/// Its memory is from the source that [read] was given, and holds as long as that.
+export struct Pattern {
+  allows: PatternSyntax.Allows = .none    /// What is taken beside the syntax. Set it before [read].
+  /// How many states the machine may have, at most [PatternTerms.most_states]. Set it before [read]. A table takes four
+  /// bytes for each state and each letter that the pattern tells apart.
+  state_limit: u32 in 2..=PatternTerms.most_states = 1024
+  /// What went wrong in the last call that failed.
+  fault: PatternSyntax.Fault = .none
+  fault_at: u32 = 0         /// For a fault of [read], the byte of the pattern that it is about.
+  is_read: bool = false
+  is_whole: bool = false    /// Whether all states are made, see [make_whole].
+  store: PatternTerms.Store
+  alphabet: PatternLetters.Alphabet = PatternLetters.Alphabet(starts = [], of_run = [], of_ascii = [], masks = [])
+  branches: &[PatternTables.Branch] = []
+  branch_count: u32 = 0
+  whole: u32 = 0            // The state that reads a whole text.
+  joined: &[u32] = []       // For each state and branch, the state with the reversed body taken up, and one more.
+  queue: &[u32] = []        // The states that are still to be gone on from, while all are made.
+  seen: &[bool] = []
+  prefix: &[u8] = []        // A literal that each match begins with,
+  prefix_length: u32 = 0
+  is_literal: bool = false  // and whether that is all that matches.
+}
+
+/// Returns what [Pattern.fault] says in words, written into [into]. A fault of [read] begins with the byte of the
+/// pattern that it is about, and one that is about a limit ends with what the most is.
+export fn message(p: &Pattern, into: &[u8]) -> [u8] {
+  if p.fault == .none { return "" }
+  let w = stack(Texts.Writer(to = &into))
+  if not p.is_read {
+    w.write("byte ")
+    w.write_number(p.fault_at)
+    w.write(": ")
+  }
+  w.write(PatternSyntax.words_of(fault = p.fault))
+  let limit: u32? = match p.fault {
+    many_branches { PatternTables.most_branches }
+    many_states { p.state_limit }
+    else { PatternSyntax.limit_of(fault = p.fault) }
+  }
+  if let most = limit {
+    w.write(", the most is ")
+    w.write_number(most)
+  }
+  return w.shortened()
+}
+
+positional fn stop(p: &Pattern, fault: PatternSyntax.Fault, at: u32) {
+  if p.fault == .none {
+    p.fault = fault
+    p.fault_at = at
+  }
+}
+
+// Notes what the store has run out of.
+positional fn stop_full(p: &Pattern) {
+  stop(&p, if p.store.full == .states then .many_states else .many_terms, 0)
+}
+
+// ---- Reading a pattern
+
+/// Reads [spelling] as a pattern, with room from [from]. Returns `false` if something is wrong, and then
+/// [Pattern.fault] says what, [Pattern.fault_at] where, and [message] both in words. All room that the pattern will
+/// ever need is taken here: matching takes none.
+export fn read(p: &Pattern, spelling: [u8], from: &Memory.Source) -> bool {
+  p.is_read = false
+  p.is_whole = false
+  p.fault = .none
+  p.fault_at = 0
+  p.branch_count = 0
+  p.prefix_length = 0
+  p.is_literal = false
+  let reader = stack(PatternSyntax.Reader(text = spelling))
+  if not reader.read(spelling = spelling, allows = p.allows, from = &from) {
+    stop(&p, reader.fault, reader.fault_at)
+    return false
+  }
+  match PatternLetters.cut(alphabet = &p.alphabet, pool = &reader.pool, from = &from) {
+    done { }
+    no_memory {
+      stop(&p, .no_memory, 0)
+      return false
+    }
+    too_many {
+      stop(&p, .many_letters, 0)
+      return false
+    }
+  }
+  let limit = p.state_limit
+  let terms = max(sat(limit * 4 + sat(reader.tree.count * 8)), 16u32)
+  let letters = clamp(p.alphabet.letters, 1, PatternLetters.most_letters)
+  if not PatternTerms.open(&p.store, letters, sat(terms + 256), limit, &from) {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  let branches = room([PatternTables.Branch; PatternTables.most_branches], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  p.branches = branches
+  if not lower(&p, &reader.tree, &from) { return false }
+  if not make_states(&p, &from) { return false }
+  literal_front(&p, &from)
+  if p.store.full != .no { stop_full(&p) }
+  p.is_read = p.fault == .none
+  return p.is_read
+}
+
+// Makes the states that each branch begins in, and the room that goes by their number.
+positional fn make_states(p: &Pattern, from: &Memory.Source) -> bool {
+  let limit = p.state_limit
+  let joined = room([u32; u64(limit) * PatternTables.most_branches], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  let queue = room([u32; limit], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  let seen = room([bool; limit], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  p.joined = joined
+  p.queue = queue
+  p.seen = seen
+  // A whole text has nothing in front of it and nothing behind it, so there the conditions are settled.
+  var count: u32 = 0
+  for i in 0..p.branch_count {
+    let branch = p.branches[i] else { return false }
+    let holds_behind = not branch.has_behind or PatternTerms.is_nullable(&p.store, branch.behind)
+    let holds_ahead = not branch.has_ahead or PatternTerms.is_nullable(&p.store, branch.ahead)
+    if holds_behind and holds_ahead {
+      PatternTerms.give(&p.store, count, branch.body)
+      count += 1
+    }
+  }
+  let whole = PatternTerms.either(&p.store, count)
+  let whole_state = PatternTerms.state_of(&p.store, whole) else {
+    stop_full(&p)
+    return false
+  }
+  p.whole = whole_state
+  // Until here the members of a branch are terms. Now they become states.
+  for i in 0..p.branch_count {
+    let branch = p.branches[i] else { return false }
+    let reverse = PatternTerms.reversed(&p.store, branch.body)
+    var finder = PatternTerms.nothing
+    var ahead_back = PatternTerms.nothing
+    if branch.has_ahead {
+      ahead_back = PatternTerms.reversed(&p.store, branch.ahead)
+    } else {
+      finder = PatternTerms.chain(&p.store, p.store.all_words, reverse)
+    }
+    if p.store.full != .no {
+      stop_full(&p)
+      return false
+    }
+    let body = PatternTerms.state_of(&p.store, branch.body) else {
+      stop_full(&p)
+      return false
+    }
+    let behind = PatternTerms.state_of(&p.store, branch.behind) else {
+      stop_full(&p)
+      return false
+    }
+    let ahead = PatternTerms.state_of(&p.store, branch.ahead) else {
+      stop_full(&p)
+      return false
+    }
+    let back = PatternTerms.state_of(&p.store, ahead_back) else {
+      stop_full(&p)
+      return false
+    }
+    let found = PatternTerms.state_of(&p.store, finder) else {
+      stop_full(&p)
+      return false
+    }
+    p.branches[i] = PatternTables.Branch(
+      has_behind = branch.has_behind,
+      has_ahead = branch.has_ahead,
+      ahead_local = branch.ahead_local,
+      body = body,
+      behind = behind,
+      ahead = ahead,
+      ahead_back = back,
+      finder = found,
+      joins = reverse,
+    ) else { return false }
+  }
+  return true
+}
+
+// ---- From the tree to the ways
+
+// Adds a way to [to]. One that cannot match is dropped, and ways with the same conditions become one.
+positional fn put_way(p: &Pattern, to: &Ways, way: Way, at: u32) {
+  if way.body == PatternTerms.nothing or way.behind == PatternTerms.nothing or way.ahead == PatternTerms.nothing {
+    return
+  }
+  for i in 0..to.count {
+    let have = to.items[i] else { return }
+    if have.behind == way.behind and have.ahead == way.ahead {
+      to.items[i] = Way(
+        behind = have.behind,
+        body = PatternTerms.either_of(&p.store, have.body, way.body),
+        ahead = have.ahead,
+        behind_local = have.behind_local,
+        ahead_local = have.ahead_local,
+      ) else { return }
+      return
+    }
+  }
+  let count = to.count
+  to.items[count] = way else {
+    stop(&p, .many_branches, at)
+    return
+  }
+  to.count = sat(count + 1)
+}
+
+// A way of a body without conditions.
+positional fn plain(p: &Pattern, body: u32) -> Way {
+  let all = p.store.all_words
+  return Way(behind = all, body = body, ahead = all, behind_local = true, ahead_local = true)
+}
+
+// The words of [body] whose first letter the local condition [condition] allows.
+positional fn first_kept(p: &Pattern, body: u32, condition: u32) -> u32 {
+  let one = PatternTerms.term(&p.store, body)
+  let head = if one.kind == .chain then one.a else body
+  if PatternTerms.term(&p.store, head).kind != .letters { return PatternTerms.both_of(&p.store, body, condition) }
+  let letters = stack([u64; PatternLetters.mask_words])
+  PatternTerms.mask_of(&p.store, p.store.masks, u64(head) * PatternLetters.mask_words)
+  for w in 0..PatternLetters.mask_words { letters[w] = p.store.mask[w] }
+  for letter in 0..p.store.letters {
+    let w = letter / 64
+    if w >= PatternLetters.mask_words { break }
+    let bit = 1u64 << (letter % 64)
+    if letters[w] & bit == 0 { continue }
+    let after = PatternTerms.derivative(&p.store, condition, letter)
+    if not PatternTerms.is_nullable(&p.store, after) { letters[w] = letters[w] & ~bit }
+  }
+  PatternTerms.mask_of(&p.store, letters, 0)
+  let kept = PatternTerms.letters_of(&p.store)
+  if one.kind != .chain { return kept }
+  return PatternTerms.chain(&p.store, kept, one.b)
+}
+
+// The words of [body] whose last letter the local condition [condition] allows.
+positional fn last_kept(p: &Pattern, body: u32, condition: u32) -> u32 {
+  let back = PatternTerms.reversed(&p.store, body)
+  let mirrored = PatternTerms.reversed(&p.store, condition)
+  let kept = first_kept(&p, back, mirrored)
+  return PatternTerms.reversed(&p.store, kept)
+}
+
+// The part of [body] that is one of two: the empty word, or all words of one letter or more.
+positional fn part_of(p: &Pattern, body: u32, is_empty: bool) -> u32 {
+  let has_empty = PatternTerms.is_nullable(&p.store, body)
+  if is_empty { return if has_empty then PatternTerms.empty_word else PatternTerms.nothing }
+  if body == PatternTerms.empty_word { return PatternTerms.nothing }
+  if not has_empty { return body }
+  return PatternTerms.both_of(&p.store, body, PatternTerms.more(&p.store, p.store.any_letter, 1))
+}
+
+// Puts the ways of `x` followed by `y` into [to]. A condition of `x` on what follows it, and one of `y` on what stands
+// in front of it, are about the place where the two meet. Where the other side is empty there, the condition is one of
+// the whole match. Else it has to be local, and becomes a part of the letter next to it.
+positional fn compose(p: &Pattern, x: Way, y: Way, to: &Ways, at: u32) {
+  let all = p.store.all_words
+  let splits_x = y.behind != all
+  let splits_y = x.ahead != all
+  for i: u32 in 0..2 {
+    // A side that need not be parted is taken whole, once.
+    if not splits_x and i == 0 { continue }
+    for k: u32 in 0..2 {
+      if not splits_y and k == 0 { continue }
+      var left = if splits_x then part_of(&p, x.body, i == 0) else x.body
+      var right = if splits_y then part_of(&p, y.body, k == 0) else y.body
+      var behind = x.behind
+      var ahead = y.ahead
+      var behind_local = x.behind_local
+      var ahead_local = y.ahead_local
+      if left == PatternTerms.nothing or right == PatternTerms.nothing { continue }
+      if splits_y {
+        if k == 0 {
+          ahead = PatternTerms.both_of(&p.store, ahead, x.ahead)
+          ahead_local = ahead_local and x.ahead_local
+        } else if x.ahead_local {
+          right = first_kept(&p, right, x.ahead)
+        } else {
+          stop(&p, .condition_middle, at)
+          return
+        }
+      }
+      if splits_x {
+        if i == 0 {
+          behind = PatternTerms.both_of(&p.store, behind, y.behind)
+          behind_local = behind_local and y.behind_local
+        } else if y.behind_local {
+          left = last_kept(&p, left, y.behind)
+        } else {
+          stop(&p, .condition_middle, at)
+          return
+        }
+      }
+      put_way(
+        &p,
+        &to,
+        Way(
+          behind = behind,
+          body = PatternTerms.chain(&p.store, left, right),
+          ahead = ahead,
+          behind_local = behind_local,
+          ahead_local = ahead_local,
+        ),
+        at,
+      )
+    }
+  }
+}
+
+// Whether [t] is one letter of a set, so that a lookaround of it is local.
+positional fn is_one_letter(p: &Pattern, t: u32) -> bool {
+  return PatternTerms.term(&p.store, t).kind == .letters
+}
+
+// Returns whether the ways of a node have no conditions, which leaves one way at most.
+positional fn is_plain(p: &Pattern, of: [Way]) -> bool {
+  let every = p.store.all_words
+  return all(for way in of { way.behind == every and way.ahead == every })
+}
+
+// The body of ways without conditions.
+positional fn body_of(of: [Way]) -> u32 { return if let way = of[0] then way.body else PatternTerms.nothing }
+
+// The language of a lookaround of the ways `of`: with `is_ahead` the texts that begin with a match, else those that end
+// with one. The second member says whether it is local.
+struct Condition { term: u32 is_local: bool }
+
+positional fn condition_of(p: &Pattern, of: [Way], is_ahead: bool, at: u32) -> Condition {
+  let all = p.store.all_words
+  var count: u32 = 0
+  var is_local = true
+  for way in of {
+    let other = if is_ahead then way.behind else way.ahead
+    if other != all {
+      stop(&p, .condition_within, at)
+      break
+    }
+    let own = if is_ahead then way.ahead else way.behind
+    let own_local = if is_ahead then way.ahead_local else way.behind_local
+    let word = if is_ahead then PatternTerms.chain(&p.store, way.body, own)
+        else PatternTerms.chain(&p.store, own, way.body)
+    is_local = is_local
+        and ((way.body == PatternTerms.empty_word and own_local) or (is_one_letter(&p, way.body) and own == all))
+    PatternTerms.give(&p.store, count, word)
+    count += 1
+  }
+  return Condition(term = PatternTerms.either(&p.store, count), is_local = is_local)
+}
+
+// A way that matches the empty word under one or two conditions.
+positional fn assertion(p: &Pattern, behind: Condition, ahead: Condition) -> Way {
+  return Way(
+    behind = behind.term,
+    body = PatternTerms.empty_word,
+    ahead = ahead.term,
+    behind_local = behind.is_local,
+    ahead_local = ahead.is_local,
+  )
+}
+
+positional fn anything(p: &Pattern) -> Condition { return Condition(term = p.store.all_words, is_local = true) }
+
+// The term of one letter of the set [set] of the pattern.
+positional fn set_term(p: &Pattern, set: u32) -> u32 {
+  PatternTerms.mask_of(&p.store, p.alphabet.masks, u64(set) * PatternLetters.mask_words)
+  return PatternTerms.letters_of(&p.store)
+}
+
+// Puts the ways of an anchor into [to].
+positional fn anchor(p: &Pattern, node: PatternSyntax.Node, to: &Ways) {
+  let all = p.store.all_words
+  let empty = PatternTerms.empty_word
+  let any = anything(&p)
+  if node.kind == .text_start {
+    put_way(&p, &to, assertion(&p, Condition(term = empty, is_local = true), any), node.at)
+  } else if node.kind == .text_end {
+    put_way(&p, &to, assertion(&p, any, Condition(term = empty, is_local = true)), node.at)
+  } else if node.kind == .line_start {
+    let line = set_term(&p, node.a)
+    let behind = PatternTerms.either_of(&p.store, empty, PatternTerms.chain(&p.store, all, line))
+    put_way(&p, &to, assertion(&p, Condition(term = behind, is_local = true), any), node.at)
+  } else if node.kind == .line_end {
+    let line = set_term(&p, node.a)
+    let ahead = PatternTerms.either_of(&p.store, empty, PatternTerms.chain(&p.store, line, all))
+    put_way(&p, &to, assertion(&p, any, Condition(term = ahead, is_local = true)), node.at)
+  } else if node.kind == .last_line_end {
+    let line = set_term(&p, node.a)
+    let ahead = PatternTerms.either_of(&p.store, empty, line)
+    put_way(&p, &to, assertion(&p, any, Condition(term = ahead, is_local = false)), node.at)
+  } else {
+    // A word edge has a word on one side of it and none on the other.
+    let letter = set_term(&p, node.a)
+    let ending = PatternTerms.chain(&p.store, all, letter)
+    let begins = PatternTerms.chain(&p.store, letter, all)
+    let after_word = Condition(term = ending, is_local = true)
+    let after_other = Condition(term = PatternTerms.negated(&p.store, ending), is_local = true)
+    let before_word = Condition(term = begins, is_local = true)
+    let before_other = Condition(term = PatternTerms.negated(&p.store, begins), is_local = true)
+    let is_edge = node.kind == .word_edge
+    put_way(&p, &to, assertion(&p, after_word, if is_edge then before_other else before_word), node.at)
+    put_way(&p, &to, assertion(&p, after_other, if is_edge then before_word else before_other), node.at)
+  }
+}
+
+positional fn put_value(to: &[Value], at: u64, value: Value) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+// Whether an anchor or lookaround stands in [node] or below it, by what [has] says of the nodes in front.
+positional fn holds_condition(tree: &PatternSyntax.Tree, node: PatternSyntax.Node, has: [bool]) -> bool {
+  return match node.kind {
+    empty, set { false }
+    negated, loop, more { has[node.a] else false }
+    seq, alt, both {
+      any(for k in 0..node.b {
+        let kid = tree.kids[node.a + k] else 0
+        has[kid] else false
+      })
+    }
+    ahead, not_ahead, behind, not_behind, line_start, line_end, text_start, text_end, last_line_end, word_edge,
+        no_word_edge { true }
+  }
+}
+
+positional fn put_flag(to: &[bool], at: u64, value: bool) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+// How many ways all nodes of [tree] have together at most, or `none` if [from] has no room to work that out. A node
+// without an anchor or lookaround in or below it has one way, and every other one [PatternTables.most_branches] at
+// most, which [put_way] sees to.
+positional fn most_ways(tree: &PatternSyntax.Tree, from: &Memory.Source) -> u64? {
+  let has = room([bool; tree.count], &from) else { return none }
+  var total: u64 = 0
+  for n in 0..tree.count {
+    let node = tree.nodes[n] else { return none }
+    let is_conditional = holds_condition(&tree, node, has)
+    if not put_flag(has, n, is_conditional) { return none }
+    total += if is_conditional then PatternTables.most_branches else 1u32
+  }
+  return total
+}
+
+// Works out the ways of each node of [tree], children first, and makes branches of those of the root.
+positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source) -> bool {
+  let values = room([Value; tree.count], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  let ways_most = most_ways(&tree, &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  let pool = room([Way; ways_most], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  var used: u32 = 0
+  let made = stack(Ways(items = stack([Way; PatternTables.most_branches])))
+  let so_far = stack(Ways(items = stack([Way; PatternTables.most_branches])))
+  for n in 0..tree.count {
+    let node = tree.nodes[n] else { return false }
+    made.count = 0
+    let kids = if node.kind == .seq or node.kind == .alt or node.kind == .both then node.b else 0
+    let has_child = node.kind == .negated
+        or node.kind == .loop
+        or node.kind == .more
+        or node.kind == .ahead
+        or node.kind == .not_ahead
+        or node.kind == .behind
+        or node.kind == .not_behind
+    let child = if has_child then (values[node.a] else Value(at = 0, count = 0)) else Value(at = 0, count = 0)
+    let of = pool[child.at..child.at + child.count] else { return false }
+    match node.kind {
+      empty { put_way(&p, &made, plain(&p, PatternTerms.empty_word), node.at) }
+      set { put_way(&p, &made, plain(&p, set_term(&p, node.a)), node.at) }
+      seq {
+        // From the last part on, so that each letter of a long literal is put in front once.
+        for k in 0..kids {
+          let kid = tree.kids[node.a + (kids - (k + 1))] else { return false }
+          let value = values[kid] else { return false }
+          let ways = pool[value.at..value.at + value.count] else { return false }
+          made.count = 0
+          if k == 0 {
+            for way in ways { put_way(&p, &made, way, node.at) }
+          } else {
+            for x in ways {
+              for i in 0..so_far.count {
+                let y = so_far.items[i] else { return false }
+                compose(&p, x, y, &made, node.at)
+              }
+            }
+          }
+          so_far.count = made.count
+          for i in 0..made.count {
+            let way = made.items[i] else { return false }
+            so_far.items[i] = way else { return false }
+          }
+        }
+      }
+      alt {
+        for k in 0..kids {
+          let kid = tree.kids[node.a + k] else { return false }
+          let value = values[kid] else { return false }
+          let ways = pool[value.at..value.at + value.count] else { return false }
+          for way in ways { put_way(&p, &made, way, node.at) }
+        }
+      }
+      both {
+        for k in 0..kids {
+          let kid = tree.kids[node.a + k] else { return false }
+          let value = values[kid] else { return false }
+          let ways = pool[value.at..value.at + value.count] else { return false }
+          made.count = 0
+          if k == 0 {
+            for way in ways { put_way(&p, &made, way, node.at) }
+          } else {
+            for x in ways {
+              for i in 0..so_far.count {
+                let y = so_far.items[i] else { return false }
+                put_way(
+                  &p,
+                  &made,
+                  Way(
+                    behind = PatternTerms.both_of(&p.store, x.behind, y.behind),
+                    body = PatternTerms.both_of(&p.store, x.body, y.body),
+                    ahead = PatternTerms.both_of(&p.store, x.ahead, y.ahead),
+                    behind_local = x.behind_local and y.behind_local,
+                    ahead_local = x.ahead_local and y.ahead_local,
+                  ),
+                  node.at,
+                )
+              }
+            }
+          }
+          so_far.count = made.count
+          for i in 0..made.count {
+            let way = made.items[i] else { return false }
+            so_far.items[i] = way else { return false }
+          }
+        }
+      }
+      negated {
+        if is_plain(&p, of) {
+          put_way(&p, &made, plain(&p, PatternTerms.negated(&p.store, body_of(of))), node.at)
+        } else {
+          stop(&p, .condition_complement, node.at)
+        }
+      }
+      more {
+        if is_plain(&p, of) {
+          put_way(&p, &made, plain(&p, PatternTerms.more(&p.store, body_of(of), node.b)), node.at)
+        } else {
+          stop(&p, .condition_repeated, node.at)
+        }
+      }
+      loop {
+        if is_plain(&p, of) {
+          put_way(&p, &made, plain(&p, PatternTerms.loop_of(&p.store, body_of(of), node.b, node.c)), node.at)
+        } else if node.c == 1 {
+          // `?` and `{1}` are no repetitions.
+          for way in of { put_way(&p, &made, way, node.at) }
+          if node.b == 0 { put_way(&p, &made, plain(&p, PatternTerms.empty_word), node.at) }
+        } else {
+          stop(&p, .condition_repeated, node.at)
+        }
+      }
+      ahead, not_ahead {
+        var condition = condition_of(&p, of, true, node.at)
+        if node.kind == .not_ahead {
+          condition = Condition(term = PatternTerms.negated(&p.store, condition.term), is_local = condition.is_local)
+        }
+        put_way(&p, &made, assertion(&p, anything(&p), condition), node.at)
+      }
+      behind, not_behind {
+        var condition = condition_of(&p, of, false, node.at)
+        if node.kind == .not_behind {
+          condition = Condition(term = PatternTerms.negated(&p.store, condition.term), is_local = condition.is_local)
+        }
+        put_way(&p, &made, assertion(&p, condition, anything(&p)), node.at)
+      }
+      line_start, line_end, text_start, text_end, last_line_end, word_edge, no_word_edge {
+        anchor(&p, node, &made)
+      }
+    }
+    if p.store.full != .no { stop_full(&p) }
+    if p.fault != .none { return false }
+    for i in 0..made.count {
+      let way = made.items[i] else { return false }
+      pool[used + i] = way else {
+        stop(&p, .many_branches, node.at)
+        return false
+      }
+    }
+    if not put_value(values, n, Value(at = used, count = made.count)) { return false }
+    used = sat(used + made.count)
+  }
+  let root = values[tree.root] else { return false }
+  let ways = pool[root.at..root.at + root.count] else { return false }
+  let all = p.store.all_words
+  var count: u32 = 0
+  for way in ways {
+    p.branches[count] = PatternTables.Branch(
+      has_behind = way.behind != all,
+      has_ahead = way.ahead != all,
+      ahead_local = way.ahead_local,
+      body = way.body,
+      behind = way.behind,
+      ahead = way.ahead,
+    ) else { return false }
+    count += 1
+  }
+  p.branch_count = count
+  return true
+}
+
+// ---- A literal in front
+
+// Follows the body of a pattern of one branch as long as it begins with one certain character.
+positional fn literal_front(p: &Pattern, from: &Memory.Source) {
+  if p.branch_count != 1 { return }
+  let branch = p.branches[0] else { return }
+  let prefix = room([u8; most_prefix], &from) else { return }
+  p.prefix = prefix
+  var length_of: u32 = 0
+  var term = p.store.term_of[branch.body] else { return }
+  // Each turn that goes on adds a byte or more.
+  while length_of < most_prefix and term != PatternTerms.empty_word and term != PatternTerms.nothing bound most_prefix {
+    let one = PatternTerms.term(&p.store, term)
+    let head = if one.kind == .chain then one.a else term
+    if PatternTerms.term(&p.store, head).kind != .letters { break }
+    let c = only_character(&p, head) else { break }
+    let encoded = Utf8.encode(scalar = c)
+    if length_of + encoded.length > most_prefix { break }
+    for i in 0..encoded.length {
+      if not put_byte(prefix, length_of + i, Utf8.byte(encoded, i)) { return }
+    }
+    length_of += encoded.length
+    term = if one.kind == .chain then one.b else PatternTerms.empty_word
+  }
+  p.prefix_length = length_of
+  p.is_literal = term == PatternTerms.empty_word and length_of > 0 and not branch.has_behind and not branch.has_ahead
+}
+
+// The one character that the letters of the term [t] stand for, if they stand for one alone.
+positional fn only_character(p: &Pattern, t: u32) -> u32 in 0..Utf8.scalar_end? {
+  var found: u32? = none
+  for letter in 0..p.store.letters {
+    let word = p.store.masks[u64(t) * PatternLetters.mask_words + letter / 64] else { return none }
+    if (word >> (letter % 64)) & 1 == 0 { continue }
+    for run in 0..p.alphabet.runs {
+      if (p.alphabet.of_run[run] else 0) != letter { continue }
+      let first = p.alphabet.starts[run] else { return none }
+      let next = p.alphabet.starts[run + 1] else { return none }
+      if next != sat(first + 1) or found != none { return none }
+      found = first
+    }
+  }
+  let c = found else { return none }
+  if c >= Utf8.scalar_end or Utf8.is_surrogate(c) { return none }
+  return c
+}
+
+// ---- States
+
+// Goes from [state] by [letter]. Returns `none` if that needs a state or a term that there is no room for.
+positional fn go(p: &Pattern, state: u32, letter: u32) -> u32? {
+  p.store.full = .no
+  let next = PatternTerms.step(&p.store, state, letter) else {
+    stop_full(&p)
+    return none
+  }
+  return next
+}
+
+// The state of the finder of [branch] with the reversed body taken up, where a match can end.
+positional fn take_up(p: &Pattern, state: u32, branch: u32) -> u32? {
+  let at = u64(state) * PatternTables.most_branches + branch
+  let known = p.joined[at] else { return none }
+  if known != 0 { return known - 1 }
+  let one = p.branches[branch] else { return none }
+  let have = p.store.term_of[state] else { return none }
+  p.store.full = .no
+  let t = PatternTerms.either_of(&p.store, have, one.joins)
+  if p.store.full != .no {
+    stop_full(&p)
+    return none
+  }
+  let found = PatternTerms.state_of(&p.store, t) else {
+    stop_full(&p)
+    return none
+  }
+  p.joined[at] = sat(found + 1) else { return none }
+  return found
+}
+
+positional fn accepting(p: &Pattern, state: u32) -> bool { return PatternTerms.accepting(&p.store, state) }
+
+// Each call that matches begins without a fault. A pattern that has not been read keeps the one of [read].
+positional fn ready(p: &Pattern) -> bool {
+  if not p.is_read { return false }
+  p.fault = .none
+  p.fault_at = 0
+  return true
+}
+
+/// Makes all states of the pattern that a text could ask for. From then on matching makes none: it takes one step of a
+/// table for a letter, and cannot fail for want of states. Returns `false` if there are more than
+/// [Pattern.state_limit], or if the pattern has not been read; the pattern then stays as usable as it was.
+export fn make_whole(p: &Pattern) -> bool {
+  if not ready(&p) { return false }
+  // The finders that take up their bodies go their own way, which only they can.
+  for b in 0..p.branch_count {
+    let branch = p.branches[b] else { return false }
+    if not branch.has_ahead { continue }
+    let seen = p.seen
+    for i in 0..length(seen) { seen[i] = false }
+    var head: u32 = 0
+    var tail: u32 = 1
+    p.queue[0] = branch.finder else { return false }
+    p.seen[branch.finder] = true else { return false }
+    while head < tail bound PatternTerms.most_states {
+      let state = p.queue[head] else { return false }
+      head += 1
+      let taken = take_up(&p, state, b) else { return false }
+      for letter: u32 in 0..p.store.letters {
+        for way: u32 in 0..2 {
+          let next = go(&p, if way == 0 then state else taken, letter) else { return false }
+          if not (p.seen[next] else true) {
+            p.seen[next] = true else { return false }
+            p.queue[tail] = next else { return false }
+            tail = sat(tail + 1)
+          }
+        }
+      }
+    }
+  }
+  // Every other state is reached by letters alone, and each one that is made comes to be gone on from.
+  var state: u32 = 0
+  while state < p.store.states bound PatternTerms.most_states {
+    for letter: u32 in 0..p.store.letters {
+      let _ = go(&p, state, letter) else { return false }
+    }
+    state += 1
+  }
+  p.is_whole = true
+  return true
+}
+
+// ---- The machine as the passes take it
+//
+// The passes through a text are those of [PatternTables], which takes what a machine does as blocks. These are the
+// blocks of a pattern that makes its states as they are asked for.
+
+positional fn letter_from(p: &Pattern, text: [u8], from: u64) -> PatternTables.Step {
+  return PatternTables.forward(p.alphabet.starts, p.alphabet.of_run, p.alphabet.of_ascii, text, from)
+}
+
+positional fn letter_to(p: &Pattern, text: [u8], to: u64) -> PatternTables.Step {
+  return PatternTables.backward(p.alphabet.starts, p.alphabet.of_run, p.alphabet.of_ascii, text, to)
+}
+
+// ---- Whole texts
+
+/// Returns whether all of [text] is in the language of the pattern, or `none` if that could not be told, and then
+/// [Pattern.fault] says why. It takes no memory.
+export fn accepts(p: &Pattern, text: [u8]) -> bool? {
+  if not ready(&p) { return none }
+  let got: bool? = PatternTables.whole_match(
+    p.whole,
+    text,
+    (from) { letter_from(&p, text, from) },
+    (state, letter) { go(&p, state, letter) },
+    (state) { accepting(&p, state) },
+  )
+  return got
+}
+
+// ---- Room for a search
+
+// How many states a search has to have notes for: those that the pattern has if it is whole, and else all that it has
+// room for.
+positional fn states_of(p: &Pattern) -> u32 {
+  if p.is_whole { return p.store.states }
+  return u32(length(p.store.term_of))
+}
+
+/// Returns how many words of room a search of a text of [length] bytes takes, for [PatternTables.Search], [first] and
+/// [longest]. A search that is given so many never fails for want of room, whatever the text is. For each branch it is:
+///
+/// - `2 * (length / 64 + 1)` words of marks, a bit for each place of the text where a match begins and one for each
+///   where a condition on what follows holds;
+/// - `((length / 32 + 1) * states + 63) / 64` words of notes, a bit for each 32 bytes of the text and each state: a run
+///   that reads on behind its match notes in which state it came by, so that no later one reads on from there again.
+///
+/// `states` is how many the pattern has if it is whole, and else [Pattern.state_limit], which it can have by the time
+/// the text is read. So [make_whole] makes a search ask for much less room. A pattern without anchors and lookarounds
+/// has one branch. The search for one literal takes no room, and neither do [first] and [longest] of a pattern without
+/// anchors and lookarounds, but they take what a [PatternTables.Search] does.
+export fn room_for(p: &Pattern, length: u64) -> u64 {
+  if p.is_literal { return 0 }
+  return PatternTables.room_of(length, p.branch_count, states_of(&p))
+}
+
+// ---- All matches
+
+// What stands from `at` on, and nothing behind the end.
+positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
+
+// The next match of a pattern that is one literal.
+positional fn next_literal(p: &Pattern, s: &PatternTables.Search) -> PatternTables.Outcome {
+  let literal = p.prefix[0..p.prefix_length] else { return .failed }
+  let rest = s.text[s.at..] else { return .absent }
+  let at = Texts.find(text = rest, part = literal) else {
+    s.at = length(s.text) + 1
+    return .absent
+  }
+  let start = sat(s.at + at)
+  s.at = sat(start + length(literal))
+  return .found(PatternTables.Match(at = start, end = s.at))
+}
+
+/// Returns the next match of [s]: the one that begins first of those from [PatternTables.Search.at] on, and of these
+/// the longest. The matches do not lie over each other; an empty one can stand where the one before it ends. The room
+/// of [s] has to have as many words as [room_for] says.
+export fn next(p: &Pattern, s: &PatternTables.Search) -> PatternTables.Outcome {
+  if not ready(&p) { return .failed }
+  if p.is_literal { return next_literal(&p, &s) }
+  if s.at > length(s.text) { return .absent }
+  // Before the marks are made: no match begins in front of the first place of the literal that each begins with.
+  if p.prefix_length > 0 and s.at < (s.marked else greatest(u64)) {
+    let literal = p.prefix[0..p.prefix_length] else { return .failed }
+    let rest = from_on(s.text, s.at)
+    let at = Texts.find(text = rest, part = literal) else {
+      s.at = length(s.text) + 1
+      return .absent
+    }
+    s.at = sat(s.at + at)
+  }
+  let text = s.text
+  let states = states_of(&p)
+  let branches = p.branches[0..p.branch_count] else { return .failed }
+  let got = PatternTables.next_match(
+    branches,
+    &s,
+    states,
+    (from) { letter_from(&p, text, from) },
+    (to) { letter_to(&p, text, to) },
+    (state, letter) { go(&p, state, letter) },
+    (state, number) { take_up(&p, state, number) },
+    (state) { accepting(&p, state) },
+  )
+  // A search that fails without a fault of the machine had too little room.
+  if got == .failed { stop(&p, .no_room, 0) }
+  return got
+}
+
+/// Returns how many matches [text] has, as [next] gives them, or `none` if the search failed. [room] is that of a
+/// [PatternTables.Search].
+export fn count(p: &Pattern, text: [u8], room: &[u64]) -> u64? {
+  let s = stack(PatternTables.Search(text = text, room = &room))
+  var found: u64 = 0
+  while true bound greatest(u32) {
+    match p.next(&s) {
+      found(_) { sat(found += 1) }
+      absent { return found }
+      failed { return none }
+    }
+  }
+  return none
+}
+
+/// Returns the longest match that begins at the place `at`, or `absent` if none does, also where that is within a
+/// letter. [room] is needed only for a lookahead of more than one letter, and then [room_for] words are enough. It
+/// writes into [room], so give it not that of a [PatternTables.Search] that is under way.
+export fn longest(p: &Pattern, text: [u8], at: u64, room: &[u64]) -> PatternTables.Outcome {
+  if not ready(&p) { return .failed }
+  let branches = p.branches[0..p.branch_count] else { return .failed }
+  let got = PatternTables.longest_match(
+    branches,
+    text,
+    at,
+    room,
+    (from) { letter_from(&p, text, from) },
+    (to) { letter_to(&p, text, to) },
+    (state, letter) { go(&p, state, letter) },
+    (state) { accepting(&p, state) },
+  )
+  // A search that fails without a fault of the machine had too little room.
+  if got == .failed { stop(&p, .no_room, 0) }
+  return got
+}
+
+/// Returns the first match from [from] on: the one that begins first, and of these the longest. Anchors and lookarounds
+/// see the whole of [text], also what stands in front of [from]. A pattern without them asks for no [room]; for any
+/// other it is that of a [PatternTables.Search].
+export fn first(p: &Pattern, text: [u8], from: u64, room: &[u64]) -> PatternTables.Outcome {
+  if not ready(&p) { return .failed }
+  let only = p.branches[0] else { return .absent }
+  if p.is_literal or p.branch_count != 1 or only.has_behind or only.has_ahead {
+    let s = stack(PatternTables.Search(text = text, room = &room, at = from))
+    return p.next(&s)
+  }
+  if from > length(text) { return .absent }
+  var low = PatternTables.boundary(text, from)
+  if p.prefix_length > 0 {
+    let literal = p.prefix[0..p.prefix_length] else { return .failed }
+    let rest = text[low..] else { return .absent }
+    let found = Texts.find(text = rest, part = literal) else { return .absent }
+    low = sat(low + found)
+  }
+  // One pass from the end keeps the lowest place where a match begins, and nothing else.
+  var state = only.finder
+  var at = length(text)
+  var start: u64? = none
+  while true bound greatest(u32) {
+    if accepting(&p, state) { start = at }
+    if at <= low { break }
+    let step = letter_to(&p, text, at)
+    state = go(&p, state, step.letter) else { return .failed }
+    at = sat(at - max(step.width, 1u32))
+  }
+  let begin_at = start else { return .absent }
+  return p.longest(text = text, at = begin_at, room = room)
+}
+
+// ---- Replacing
+
+/// Puts [text] behind what [into] holds, with each match replaced by [with]. In [with], `$0` stands for the match and
+/// `$$` for a `$`. Any other `$` in front of a letter or digit of ASCII, `{` or `&` would name a capture, of which
+/// there are none, and fails before anything is written. Every other `$` stands for itself. Returns `false` if that,
+/// the search or [into] failed, and then [into] may hold a part of the result. [room] is that of a
+/// [PatternTables.Search].
+export fn replace(p: &Pattern, text: [u8], with: [u8], into: &Lists.List(u8), room: &[u64]) -> bool {
+  if not may_replace(&p, with) { return false }
+  let s = stack(PatternTables.Search(text = text, room = &room))
+  var done: u64 = 0
+  while true bound greatest(u32) {
+    match p.next(&s) {
+      found(m) {
+        if not into.push_all(text[done..m.at] else "") or not put_replacement(&into, with, text[m.at..m.end] else "") {
+          stop(&p, .no_room, 0)
+          return false
+        }
+        done = m.end
+      }
+      absent { break }
+      failed { return false }
+    }
+  }
+  if not into.push_all(text[done..] else "") {
+    stop(&p, .no_room, 0)
+    return false
+  }
+  return true
+}
+
+/// Writes [text] into [into], with each match replaced by [with], as [replace] does into a list. Returns `false` if a
+/// `$` of [with] would name a capture or the search failed. Whether all of it fitted is asked of [into], as of anything
+/// that is written there ([Texts.written]).
+export fn write_replaced(p: &Pattern, text: [u8], with: [u8], into: &Texts.Writer, room: &[u64]) -> bool {
+  if not may_replace(&p, with) { return false }
+  let s = stack(PatternTables.Search(text = text, room = &room))
+  var done: u64 = 0
+  while true bound greatest(u32) {
+    match p.next(&s) {
+      found(m) {
+        into.write(text[done..m.at] else "")
+        write_replacement(&into, with, text[m.at..m.end] else "")
+        done = m.end
+      }
+      absent { break }
+      failed { return false }
+    }
+  }
+  into.write(text[done..] else "")
+  return true
+}
+
+// Whether a replacement by [with] can begin: the pattern is read, and no `$` of [with] would stand for a capture. It
+// reads the pairs as [piece] does, so that the `1` of `$$1` is a letter.
+positional fn may_replace(p: &Pattern, with: [u8]) -> bool {
+  if not ready(&p) { return false }
+  var i: u64 = 0
+  while i < length(with) bound greatest(u32) {
+    let c = with[i]
+    let next = with[i + 1] else 0
+    if c == '$' and (next == '$' or next == '0') {
+      i += 2
+      continue
+    }
+    if c == '$' and (Texts.is_letter(c = next) or Texts.is_digit(c = next) or next == '{' or next == '&') {
+      stop(&p, .backreference, 0)
+      return false
+    }
+    i += 1
+  }
+  return true
+}
+
+// What stands at a place of a replacement: whether it is the match, else the byte to write, and how many bytes of the
+// replacement that takes.
+struct Piece { is_match: bool byte: u8 width: u64 in 1..=2 }
+
+positional fn piece(c: u8, next: u8) -> Piece {
+  if c == '$' and next == '0' { return Piece(is_match = true, byte = 0, width = 2) }
+  return Piece(is_match = false, byte = c, width = if c == '$' and next == '$' then 2 else 1)
+}
+
+positional fn put_replacement(into: &Lists.List(u8), with: [u8], found: [u8]) -> bool {
+  var i: u64 = 0
+  while i < length(with) bound greatest(u32) {
+    let one = piece(with[i], with[i + 1] else 0)
+    if one.is_match {
+      if not into.push_all(found) { return false }
+    } else {
+      if not into.push(one.byte) { return false }
+    }
+    i += one.width
+  }
+  return true
+}
+
+positional fn write_replacement(into: &Texts.Writer, with: [u8], found: [u8]) {
+  var i: u64 = 0
+  while i < length(with) bound greatest(u32) {
+    let one = piece(with[i], with[i + 1] else 0)
+    if one.is_match { into.write(found) } else { into.write([one.byte]) }
+    i += one.width
+  }
+}
+
+// ---- A machine as a table
+
+/// Writes the machine of a whole pattern into [into] as a table, and returns how many words that took, or `none` if the
+/// pattern is not whole (see [make_whole]) or they do not fit. A table holds no views, so it can lie in state or in a
+/// constant, and [PatternTables] matches by it anywhere, also in a tick.
+export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
+  if not p.is_whole or not ready(&p) { return none }
+  let seen = p.seen
+  for state in 0..p.store.states { seen[state] = accepting(&p, state) else { return none } }
+  let branches = p.branches[0..p.branch_count] else { return none }
+  return PatternTables.write(
+    into = &into,
+    of = PatternTables.Machine(
+      branches = branches,
+      starts = p.alphabet.starts,
+      of_run = p.alphabet.of_run,
+      of_ascii = p.alphabet.of_ascii,
+      states = p.store.states,
+      letters = p.store.letters,
+      whole = p.whole,
+      accepts = seen,
+      next = p.store.next,
+      joined = p.joined,
+    ),
+  )
+}
+
+// ---- Trials of the syntax and of what a match is
+
+// Room for the patterns of one trial.
+const trial_room: u32 = 1 << 20
+
+// Whether all of [text] is in the language of [spelling], or is not, as [want] says.
+positional fn says(spelling: [u8], text: [u8], want: bool) -> bool { return says_as(.none, spelling, text, want) }
+
+// Does what [says] does for a pattern that allows [allows].
+positional fn says_as(allows: PatternSyntax.Allows, spelling: [u8], text: [u8], want: bool) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(allows = allows, state_limit = 256))
+  if not p.read(spelling = spelling, from = &arena.source) { return false }
+  let got = p.accepts(text) else { return false }
+  return got == want
+}
+
+// Whether the matches of [spelling] in [text] are those of [want], a begin and an end for each.
+positional fn finds(spelling: [u8], text: [u8], want: [u64]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(allows = .none, state_limit = 256))
+  if not p.read(spelling = spelling, from = &arena.source) { return false }
+  let words = stack([u64; 256])
+  let s = stack(PatternTables.Search(text = text, room = words))
+  var at: u64 = 0
+  while true bound greatest(u32) {
+    match p.next(&s) {
+      found(m) {
+        if m.at != (want[at] else greatest(u64)) or m.end != (want[at + 1] else greatest(u64)) { return false }
+        at = sat(at + 2)
+      }
+      absent { return at == length(want) }
+      failed { return false }
+    }
+  }
+  return false
+}
+
+// Whether reading [spelling] is refused with [fault] at the byte `at`.
+positional fn refused(spelling: [u8], fault: PatternSyntax.Fault, at: u32) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 64))
+  return not p.read(spelling = spelling, from = &arena.source) and p.fault == fault and p.fault_at == at
+}
+
+// Whether reading [spelling] is refused with [fault], wherever it says it is.
+positional fn refused_for(spelling: [u8], fault: PatternSyntax.Fault) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(allows = .none, state_limit = 64))
+  return not p.read(spelling = spelling, from = &arena.source) and p.fault == fault
+}
+
+// The letters, classes and groups that regular expressions have everywhere.
+example {
+  says("abc", "abc", true)
+  says("abc", "abd", false)
+  says("abc", "ab", false)
+  says("a.c", "abc", true)
+  says("a.c", "aéc", true)
+  says("a.c", "a\nc", false)
+  says("(?s)a.c", "a\nc", true)
+  says("a_c", "a\nc", true)
+  says("[a-c]+", "abcba", true)
+  says("[a-c]+", "abd", false)
+  says("[^a-c]", "d", true)
+  says("[^a-c]", "b", false)
+  says("[a-z-[aeiou]]", "b", true)
+  says("[a-z-[aeiou]]", "e", false)
+  says("[]a]+", "]a", true)
+  says("[a-]+", "-a", true)
+  says("[é-ë]", "ê", true)
+  says("\\d\\d", "42", true)
+  says("\\d", "١", true)
+  says("\\d", "a", false)
+  says("\\D", "a", true)
+  says("\\s+", " \t\r\n", true)
+  says("\\S", " ", false)
+  says("\\w+", "a_9Z", true)
+  says("\\w", "é", true)
+  says("\\W", "é", false)
+  says("\\x41\\u0042\\n", "AB\n", true)
+  says("\\.\\*\\_\\&\\~\\(", ".*_&~(", true)
+  says("(?:ab)*c", "ababc", true)
+  says("(?<first>a)(?'second'b)", "ab", true)
+  says("a(?#remark)b", "ab", true)
+  says("a?b", "b", true)
+  says("a{2,3}", "aa", true)
+  says("a{2,3}", "aaaa", false)
+  says("a{2}", "aa", true)
+  says("a{2,}", "aaaaa", true)
+  says("a{2,}", "a", false)
+  // What is no count is the letter itself, as in .NET.
+  says("a{,2}", "a{,2}", true)
+  says("{x}", "{x}", true)
+  says("", "", true)
+  says("", "a", false)
+  says("a|", "", true)
+  says("()", "", true)
+}
+
+// Intersection, complement and the wildcard. `&` binds tighter than `|`.
+example {
+  says("_*a_*&_*b_*", "xxbyyazz", true)
+  says("_*a_*&_*b_*", "xxbyy", false)
+  says("~(_*ab_*)", "ba\naa", true)
+  says("~(_*ab_*)", "xxabxx", false)
+  says("~(a)", "", true)
+  says("~(a)", "a", false)
+  says("~(a)", "aa", true)
+  says("x|y&z", "x", true)
+  says("x|y&z", "y", false)
+  says("~(_*\\d\\d_*)&[a-z\\d]{4,}", "a1b2", true)
+  says("~(_*\\d\\d_*)&[a-z\\d]{4,}", "a12b", false)
+  says("c...&...s", "cats", true)
+  says("c...&...s", "cat", false)
+}
+
+// Case that does not count: the Kelvin sign folds to `k`.
+example {
+  says("(?i)abc", "aBC", true)
+  says("(?i)[a-c]", "B", true)
+  says("(?i)[^a]", "A", false)
+  says("(?i:a)b", "Ab", true)
+  says("(?i:a)b", "aB", false)
+  says("(?i)a(?-i)b", "AB", false)
+  let kelvin: [u8] = [0xE2, 0x84, 0xAA]
+  says("(?i)k", kelvin, true)
+  says("k", kelvin, false)
+  says("(?i)é", "É", true)
+  says("(?i)σ+", "Σσς", true)
+  says("(?i)[^σ]", "Σ", false)
+  says("(?i)\\p{Lu}", "a", true)
+  says("(?i)\\P{Lu}", "a", false)
+}
+
+// The classes of Unicode by their names.
+example {
+  says("\\w+", "é_δ9", true)
+  says("\\p{L}+", "aδ中", true)
+  says("\\p{Letter}\\p{gc=Nd}", "a١", true)
+  says("\\p{Lu}", "a", false)
+  says("\\P{L}", "1", true)
+  says("\\p{Greek}+", "αβγ", true)
+  says("\\p{Script=Latin}", "α", false)
+  says("\\p{InBasicLatin}", "é", false)
+  says("[\\p{L}-[\\p{Lu}]]", "a", true)
+  says("[\\p{L}-[\\p{Lu}]]", "A", false)
+  says("[^\\p{L}\\d]", "-", true)
+}
+
+// With `ascii` the classes and the case of letters are those of ASCII, and `\p` stays that of Unicode.
+example {
+  says_as(.ascii, "\\d", "١", false)
+  says_as(.ascii, "\\w", "é", false)
+  says_as(.ascii, "\\W", "é", true)
+  says_as(.ascii, "\\s", "\u{A0}", false)
+  says_as(.ascii, "(?i)ab", "AB", true)
+  says_as(.ascii, "(?i)é", "É", false)
+  let kelvin: [u8] = [0xE2, 0x84, 0xAA]
+  says_as(.ascii, "(?i)k", kelvin, false)
+  says_as(.ascii, "\\p{L}", "é", true)
+}
+
+// A byte that is no UTF-8 is a letter that only `_` and a complement take.
+example {
+  let bad: [u8] = [0x61, 0xFF, 0x62]
+  says("a_b", bad, true)
+  says("a~(x)b", bad, true)
+  says("a.b", bad, false)
+  says("a[^x]b", bad, false)
+  says("a\\Wb", bad, false)
+  finds("_", bad, [0, 1, 1, 2, 2, 3])
+  // A cut sequence is as many letters as it has bytes.
+  let cut: [u8] = [0xE2, 0x84]
+  says("__", cut, true)
+}
+
+// The leftmost match, of those the longest, and the next one behind it.
+example {
+  finds("a+", "baaab", [1, 4])
+  finds("a*", "baaab", [0, 0, 1, 4, 4, 4, 5, 5])
+  finds("a|ab", "xab", [1, 3])
+  finds("ab|b", "abb", [0, 2, 2, 3])
+  finds("ab", "ababxab", [0, 2, 2, 4, 5, 7])
+  finds("b", "aab", [2, 3])
+  finds("ab+", "xxabbb", [2, 6])
+  finds("abc[de]", "abcf abce", [5, 9])
+  finds("", "ab", [0, 0, 1, 1, 2, 2])
+  finds("", "é", [0, 0, 2, 2])
+  finds("", "", [0, 0])
+  finds("a", "", [])
+  finds("é+", "xééy", [1, 5])
+  finds("a&b", "ab", [])
+}
+
+// Anchors and lookarounds.
+example {
+  finds("^a$", "a\nb\na", [0, 1, 4, 5])
+  finds("\\Aa|b\\z", "aab", [0, 1, 2, 3])
+  finds("\\Aa+\\z", "aaa", [0, 3])
+  finds("a\\Z", "a\na\n", [2, 3])
+  finds("foo$\\n^bar", "foo\nbar", [0, 7])
+  finds("^$", "a\n\nb", [2, 2])
+  finds("\\ba\\b", "a aa a", [0, 1, 5, 6])
+  finds("\\Ba", "a aa", [3, 4])
+  finds("\\b\\w*", "ab c", [0, 2, 2, 2, 3, 4, 4, 4])
+  finds("(?<=a)b+", "abbxb", [1, 3])
+  finds("(?<!a)b", "abcb", [3, 4])
+  finds("b(?=c)", "abcbd", [1, 2])
+  finds("a(?!b)", "abac", [2, 3])
+  finds("a(?=b)b", "ab", [0, 2])
+  finds("\\d+(?=px)", "12em 34px", [5, 7])
+  finds("(?<=author).*&.*and.*", "author: abc and def", [6, 19])
+  finds("(?<=ab).*&~(_*and_*)", "abxandy", [2, 5])
+  finds("(?<=a)x|(?<=b)y", "axbyay", [1, 2, 3, 4])
+  finds("(?<=^|,)\\d+(?=,|$)", "1,22,x3,4", [0, 1, 2, 4, 8, 9])
+  says("\\Aabc\\z", "abc", true)
+  says("(?<=a)b", "b", false)
+}
+
+// Each refusal of the reader says what and where.
+example {
+  refused("(ab", .unclosed_group, 0)
+  refused("ab)", .unopened_group, 2)
+  refused("[a", .unclosed_class, 0)
+  refused("x[z-a]", .range_backward, 2)
+  refused("[\\d-z]", .range_of_class, 1)
+  refused("[a-\\d]", .range_of_class, 1)
+  refused("[[:alpha:]]", .posix_class, 1)
+  refused("[a-z-[b-[c]]]", .nested_subtraction, 6)
+  refused("*a", .nothing_to_repeat, 0)
+  refused("a|+", .nothing_to_repeat, 2)
+  refused("^*", .nothing_to_repeat, 1)
+  refused("a**", .repeated_twice, 2)
+  refused("a*?", .lazy, 1)
+  refused("a++", .lazy, 1)
+  refused("a{3,1}", .repeat_order, 1)
+  refused("a{1001}", .repeat_large, 1)
+  refused("\\q", .escape, 0)
+  refused("\\x4g", .escape, 0)
+  refused("ab\\", .lone_escape, 2)
+  refused("(a)\\1", .backreference, 3)
+  refused("\\G", .previous_match, 0)
+  refused("(?>a)", .group_kind, 0)
+  refused("(?<a-b>x)", .group_kind, 0)
+  refused("(?x)a", .option, 0)
+  refused("~a", .complement, 0)
+  refused("\\p{Nothing}", .property_name, 0)
+  refused("\\pL", .property_name, 0)
+  let bad: [u8] = [0x61, 0xFF]
+  refused(bad, .utf8, 1)
+}
+
+// What anchors and lookarounds cannot do.
+example {
+  refused_for("(?=(?<=a)b)c", .condition_within)
+  refused_for("(?<=a(?=b))c", .condition_within)
+  refused_for("~(^a)", .condition_complement)
+  refused_for("(^a)+", .condition_repeated)
+  refused_for("(?:a$){2}", .condition_repeated)
+  refused_for("a(?=bb)b", .condition_middle)
+  refused_for("a(?<=xa)b", .condition_middle)
+}
+
+// ---- Trials of the limits
+
+// Each limit takes what stands at its bound and refuses what stands one behind it.
+example {
+  let long = stack([u8; PatternSyntax.most_spelling + 1])
+  for i in 0..length(long) { long[i] = 'a' }
+  refused(long, .long, PatternSyntax.most_spelling)
+  let groups = stack([u8; 2 * PatternSyntax.most_nesting + 3])
+  let most = PatternSyntax.most_nesting
+  for i in 0..most { groups[i] = '(' }
+  groups[most] = 'a'
+  for i in 0..most { groups[most + 1 + i] = ')' }
+  says(groups[0..2 * most + 1], "a", true)
+  for i in 0..length(groups) {
+    groups[i] = if i <= most then '(' else if i == most + 1 then 'a' else ')'
+  }
+  refused(groups, .deep, most)
+  says("x{1000}|y", "y", true)
+  refused("x{0,1001}", .repeat_large, 1)
+}
+
+// Seventeen alternatives of one shape, each with another letter in place of the `a`.
+const way_shape: [u8; 8] = "(?<=a)x|"
+
+// Sixteen branches are taken, and seventeen are not.
+example {
+  // Without the last `|`.
+  let spelling = stack([u8; 17 * 8 - 1])
+  for i in 0..length(spelling) {
+    spelling[i] = if i % 8 == 4 then u8('a' + i / 8) else way_shape[i % 8]
+  }
+  finds(spelling[0..16 * 8 - 1], "pxqx", [1, 2])
+  refused_for(spelling, .many_branches)
+}
+
+// Letters of two bytes, each another one, from U+0400 on.
+positional fn distinct(to: &[u8], count: u32) {
+  for i in 0..count {
+    to[u64(i) * 2] = sat(u8(0xD0 + i / 64)) else { return }
+    to[u64(i) * 2 + 1] = u8(0x80 + i % 64) else { return }
+  }
+}
+
+// Whether [spelling] is read, with room for few states.
+positional fn reads(spelling: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 8))
+  return p.read(spelling = spelling, from = &arena.source)
+}
+
+// With all the others, 255 letters of a pattern's own are 256 letters.
+example {
+  let spelling = stack([u8; 514])
+  distinct(spelling, 257)
+  reads(spelling[0..510])
+  refused_for(spelling[0..512], .many_letters)
+  refused_for(spelling, .many_sets)
+}
+
+// As many states as a pattern has made whole are enough for it, and one fewer are not. A search without room fails.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 256))
+  p.read(spelling = "a{20}b", from = &arena.source)
+  p.make_whole()
+  let states = p.store.states
+  arena.reset(0)
+  let q = stack(Pattern(state_limit = clamp(states, 2, PatternTerms.most_states)))
+  q.read(spelling = "a{20}b", from = &arena.source)
+  q.make_whole()
+  q.is_whole
+  arena.reset(0)
+  let r = stack(Pattern(state_limit = clamp(sat(states - 1), 2, PatternTerms.most_states)))
+  r.read(spelling = "a{20}b", from = &arena.source)
+  not r.make_whole()
+  r.fault == .many_states
+  arena.reset(0)
+  let t = stack(Pattern(state_limit = 8))
+  t.read(spelling = "a{20}b", from = &arena.source)
+  t.accepts("aaaaaaaaaaaaaaaaaaaab") == none
+  t.fault == .many_states
+  t.accepts("b") != none
+  arena.reset(0)
+  let u = stack(Pattern(state_limit = 64))
+  u.read(spelling = "a+b", from = &arena.source)
+  let s = stack(PatternTables.Search(text = "aab"))
+  u.next(&s) == .failed
+  u.fault == .no_room
+}
+
+// ---- Trials of replacing and of the table
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 64))
+  p.read(spelling = "\\d+", from = &arena.source)
+  let words = stack([u64; 128])
+  let out = stack(Lists.List(memory = stack([u8; 64])))
+  p.replace(text = "a1b22c", with = "[$0]$$", into = &out, room = words)
+  out.used() == "a[1]$b[22]$c"
+  p.count(text = "a1b22c", room = words) == 2
+  not p.replace(text = "a1", with = "$1", into = &out, room = words)
+  p.fault == .backreference
+  let small = stack(Lists.List(memory = stack([u8; 3])))
+  not p.replace(text = "a1b22c", with = "x", into = &small, room = words)
+  p.fault == .no_room
+  let line = stack(Texts.Writer(to = stack([u8; 64])))
+  p.write_replaced(text = "a1b22c", with = "[$0]$$", into = &line, room = words)
+  line.written() == "a[1]$b[22]$c"
+  let table = stack([u32; 1024])
+  p.write_table(table) == none
+  p.make_whole()
+  p.write_table(table) != none
+  PatternTables.accepts(table = table, text = "123") == true
+  PatternTables.accepts(table = table, text = "12a") == false
+  PatternTables.longest(table = table, text = "12a", from = 0, room = []) == .found(PatternTables.Match(
+        at = 0,
+        end = 2,
+      ))
+  PatternTables.longest(table = table, text = "a", from = 0, room = []) == .absent
+  let found = stack(PatternTables.Search(text = "a12b3", room = words))
+  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
+  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+  PatternTables.next(table = table, s = &found) == .absent
+  // A table that is cut short, or whose first word says another format, is not read.
+  PatternTables.accepts(table = table[0..200], text = "123") == none
+  PatternTables.longest(table = table[0..200], text = "123", from = 0, room = []) == .failed
+  table[0] = 0
+  PatternTables.accepts(table = table, text = "123") == none
+  p.longest(text = "a12", at = 1, room = words) == .found(PatternTables.Match(at = 1, end = 3))
+  p.first(text = "a12b3", from = 0, room = words) == .found(PatternTables.Match(at = 1, end = 3))
+  p.first(text = "abc", from = 0, room = words) == .absent
+}
+
+// A pattern whose runs go on far behind their matches still finds all of them in one pass, in just the room that
+// [room_for] says: without the notes this would read half a million letters. In the second pattern the runs come by
+// each place in three states, and the notes hold them all.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 64))
+  p.read(spelling = "a|a*b", from = &arena.source)
+  let text = stack([u8; 2000])
+  for i in 0..2000 { text[i] = 'a' }
+  let words = stack([u64; 256])
+  // 2 * 16 words of marks and 32 places of 64 states.
+  p.room_for(length = 1000) == 64
+  p.count(text = text[0..1000], room = words[0..64]) == 1000
+  p.count(text = text[0..1000], room = words[0..63]) == none
+  p.fault == .no_room
+  p.read(spelling = "a|(aaa)*b", from = &arena.source)
+  p.room_for(length = 2000) == 127
+  p.count(text = text, room = words[0..127]) == 2000
+}
+
+// A message about a limit says what the most is.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 8))
+  not p.read(spelling = "x{1001}", from = &arena.source)
+  p.message(stack([u8; 128])) == "byte 1: A count is too large, the most is 1000"
+  p.read(spelling = "a{20}b", from = &arena.source)
+  p.accepts("aaaaaaaaaaaaaaaaaaaab") == none
+  p.message(stack([u8; 128])) == "The pattern needs more states than the limit allows, the most is 8"
+}
+
+// The table of a pattern with anchors and lookarounds finds what the pattern finds.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 64))
+  p.read(spelling = "(?<=a)b+|c(?=dd)", from = &arena.source)
+  p.make_whole()
+  let table = stack([u32; 4096])
+  p.write_table(table) != none
+  let words = stack([u64; 64])
+  let found = stack(PatternTables.Search(text = "abbxcddab", room = words))
+  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
+  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 8, end = 9))
+  PatternTables.next(table = table, s = &found) == .absent
+  // Set back, it gives them again.
+  found.at = 4
+  PatternTables.next(table = table, s = &found) == .found(PatternTables.Match(at = 4, end = 5))
+}
+
+// ---- Trials against a plain reckoning
+
+// Writes a pattern that the bytes of [ops] choose into [w]: atoms, repetitions, complements, unions, intersections and
+// sequences, put together as on a stack. It takes no anchors and lookarounds, which do not stand in all of these.
+positional fn spell(ops: [u8], w: &Texts.Writer) {
+  // Where the pattern of each place of the stack lies in the writer, and how long it is.
+  let at = stack([u64; 8])
+  let long = stack([u64; 8])
+  var depth: u32 in 0..=8 = 0
+  for op in ops {
+    let way = op % 13
+    let from = w.used
+    if way < 5 or depth == 0 {
+      if depth >= 8 { continue }
+      w.write(if way == 0 then "a"
+          else if way == 1 then "b"
+          else if way == 2 then "_"
+          else if way == 3 then "[^a]"
+          else "()")
+      at[depth] = from
+      long[depth] = sat(w.used - from)
+      depth += 1
+      continue
+    }
+    let top = depth - 1
+    let top_at = at[top]
+    let top_end = sat(top_at + long[top])
+    if way < 9 or depth == 1 {
+      w.write(if way == 6 then "~(" else "(?:")
+      w.write(w.to[top_at..top_end] else "")
+      w.write(if way == 5 then ")*" else if way == 6 then ")" else if way == 7 then "){1,2}" else ")?")
+      at[top] = from
+      long[top] = sat(w.used - from)
+      continue
+    }
+    let under = depth - 2
+    let under_at = at[under]
+    let under_end = sat(under_at + long[under])
+    w.write("(?:")
+    w.write(w.to[under_at..under_end] else "")
+    w.write(if way == 9 then "|" else if way == 10 then "&" else "")
+    w.write(w.to[top_at..top_end] else "")
+    w.write(")")
+    at[under] = from
+    long[under] = sat(w.used - from)
+    depth = top
+  }
+  // What is left stands one behind the other.
+  let from = w.used
+  w.write("(?:")
+  for i in 0..depth {
+    let one = at[i]
+    w.write(w.to[one..one + long[i]] else "")
+  }
+  w.write(")")
+  // The whole stands at the front, so that the caller finds it.
+  let whole = w.to[from..w.used] else { return }
+  let n = length(whole)
+  for i in 0..n {
+    if not put_byte(w.to, i, whole[i]) { return }
+  }
+  w.used = min(n, length(w.to))
+}
+
+// Writes one byte where the caller knows more of the index than it has to.
+positional fn put_byte(to: &[u8], at: u64, value: u8) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+// The most nodes of a tree and the most letters of a text that the reckoning takes. A set of places is a mask.
+const most_reckoned: u32 = 192
+const most_read: u32 = 7
+const places: u32 = most_read + 1
+
+// The ends that [from], a mask of places, reaches through the node [kid].
+positional fn through(ends: [u32], kid: u32, from: u32) -> u32 {
+  var reached: u32 = 0
+  for j in 0..places {
+    if (from >> j) & 1 != 0 { reached = reached | (ends[kid * places + j] else 0) }
+  }
+  return reached
+}
+
+// Works out for each node of the tree of [spelling], which has no anchors and lookarounds, where a match that begins at
+// each place can end: by trying, over the same tree that the pattern is made of, without any term or state. The letters
+// of [text] are bytes of ASCII. Returns the node of the root.
+positional fn reckon(spelling: [u8], text: [u8], ends: &[u32], from: &Memory.Source) -> u32? {
+  let reader = stack(PatternSyntax.Reader(text = spelling))
+  if not reader.read(spelling = spelling, allows = .none, from = &from) { return none }
+  let n = u32(length(text))
+  if n > most_read or reader.tree.count > most_reckoned { return none }
+  var all_places: u32 = 0
+  for j in 0..=n { all_places = all_places | (1u32 << j) }
+  for k in 0..reader.tree.count {
+    let node = reader.tree.nodes[k] else { return none }
+    for i in 0..=n {
+      let here = 1u32 << i
+      var found: u32 = 0
+      match node.kind {
+        empty { found = here }
+        set {
+          let span = reader.pool.sets[node.a] else { return none }
+          let letter = text[i] else 0
+          if i < n and any(for r in 0..span.count {
+                let range = reader.pool.ranges[span.at + r] else PatternLetters.Range(1, 0)
+                range.low <= letter and range.high >= letter
+              }) {
+            found = 1u32 << (i + 1)
+          }
+        }
+        seq {
+          found = here
+          for c in 0..node.b {
+            let kid = reader.tree.kids[node.a + c] else { return none }
+            found = through(ends, kid, found)
+          }
+        }
+        alt, both {
+          let is_union = node.kind == .alt
+          found = if is_union then 0u32 else all_places
+          for c in 0..node.b {
+            let kid = reader.tree.kids[node.a + c] else { return none }
+            let own = ends[kid * places + i] else 0
+            found = if is_union then found | own else found & own
+          }
+        }
+        negated {
+          let own = ends[node.a * places + i] else 0
+          // All ends from here on that the child does not reach.
+          found = all_places & ~own & ~(here - 1)
+        }
+        loop, more {
+          var reached = here
+          for c in 0..node.b bound PatternSyntax.most_repeat { reached = through(ends, node.a, reached) }
+          found = reached
+          let further = if node.kind == .loop then sat(node.c - node.b) else places
+          for c in 0..further bound PatternSyntax.most_repeat {
+            reached = through(ends, node.a, reached)
+            found = found | reached
+          }
+        }
+        ahead, not_ahead, behind, not_behind, line_start, line_end, text_start, text_end, last_line_end, word_edge,
+            no_word_edge { return none }
+      }
+      ends[k * places + i] = found else { return none }
+    }
+  }
+  return reader.tree.root
+}
+
+// What stands in front of the two bodies of a trial, between them and behind them.
+const fronts: [[u8]] = ["", "^", "\\A", "(?<=a)", "(?<!b)", "\\b", "(?<=ab)"]
+const middles: [[u8]] = ["", "^", "$", "\\b", "\\B", "(?=a)", "(?<!b)"]
+const backs: [[u8]] = ["", "$", "\\z", "(?=a)", "(?!b)", "\\b", "(?=ab)", "(?!ab)"]
+
+// Whether the condition that is written as [form] holds at the place `at` of [text], by looking.
+positional fn condition_holds(form: [u8], text: [u8], at: u32) -> bool {
+  let before: u8 = if at == 0 then 0 else (text[at - 1] else 0)
+  let after = text[at] else 0
+  let two_before = at >= 2 and (text[at - 2] else 0) == 'a' and before == 'b'
+  let two_after = after == 'a' and (text[at + 1] else 0) == 'b'
+  let is_edge = (before == 'a' or before == 'b') != (after == 'a' or after == 'b')
+  return if form == "" then true
+      else if form == "^" then at == 0 or before == '\n'
+      else if form == "$" then at >= length(text) or after == '\n'
+      else if form == "\\A" then at == 0
+      else if form == "\\z" then at >= length(text)
+      else if form == "\\b" then is_edge
+      else if form == "\\B" then not is_edge
+      else if form == "(?<=a)" then before == 'a'
+      else if form == "(?<!b)" then before != 'b'
+      else if form == "(?<=ab)" then two_before
+      else if form == "(?=a)" then after == 'a'
+      else if form == "(?!b)" then after != 'b'
+      else if form == "(?=ab)" then two_after
+      else not two_after
+}
+
+// A pattern made whole, one made as it goes and the table of the first give what the reckoning gives, for whole texts
+// and for all matches: two random bodies with all operators, with anchors and lookarounds around and between them.
+property(
+  first_ops: [u8; 6],
+  second_ops: [u8; 6],
+  front: u32 in 0..7,
+  middle: u32 in 0..7,
+  back: u32 in 0..8,
+  letters: [u8; most_read],
+  n: u32 in 0..=most_read,
+) {
+  let text = stack([u8; most_read])
+  for i in 0..most_read { text[i] = if letters[i] % 3 == 0 then 'a' else if letters[i] % 3 == 1 then 'b' else '\n' }
+  let read = text[0..n]
+  let one = stack(Texts.Writer(to = stack([u8; 512])))
+  let two = stack(Texts.Writer(to = stack([u8; 512])))
+  spell(first_ops, &one)
+  spell(second_ops, &two)
+  let x = one.written() else { return true }
+  let y = two.written() else { return true }
+  let before = fronts[front]
+  let between = middles[middle]
+  let behind = backs[back]
+  let whole = stack(Texts.Writer(to = stack([u8; 1100])))
+  whole.write(before)
+  whole.write(x)
+  whole.write(between)
+  whole.write(y)
+  whole.write(behind)
+  let spelling = whole.written() else { return true }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  // Where each body can end from each place, by trying.
+  let first_ends = stack([u32; most_reckoned * places])
+  let second_ends = stack([u32; most_reckoned * places])
+  let first_root = reckon(x, read, first_ends, &arena.source) else { return true }
+  let second_root = reckon(y, read, second_ends, &arena.source) else { return true }
+  let wanted = stack([u32; places])
+  for s in 0..=n {
+    if not condition_holds(before, read, s) { continue }
+    let middle_at = first_ends[first_root * places + s] else 0
+    for k in 0..=n {
+      if (middle_at >> k) & 1 == 0 or not condition_holds(between, read, k) { continue }
+      let reached = second_ends[second_root * places + k] else 0
+      for e in 0..=n {
+        if (reached >> e) & 1 != 0 and condition_holds(behind, read, e) { wanted[s] = wanted[s] | (1u32 << e) }
+      }
+    }
+  }
+  arena.reset(0)
+  let p = stack(Pattern(allows = .ascii, state_limit = 512))
+  p.read(spelling = spelling, from = &arena.source)
+  let is_whole_match = (wanted[0] >> n) & 1 != 0
+  p.accepts(read) == is_whole_match
+  let words = stack([u64; 256])
+  // [longest] would write over the marks of the search in `words`, so it has room of its own.
+  let aside = stack([u64; 256])
+  // Once as it goes, and once whole.
+  for turn: u32 in 0..2 {
+    // A drawn pattern can have more states than this property lets it have: then there is no whole machine, and no
+    // table, to hold against the reckoning. Nothing but a limit may stop it, and how seldom one does is counted below.
+    if turn == 1 and not p.make_whole() { return p.fault == .many_states or p.fault == .many_terms }
+    let s = stack(PatternTables.Search(text = read, room = words))
+    var from: u32 = 0
+    for start in 0..=n {
+      let reached = wanted[start]
+      if start < from or reached == 0 { continue }
+      var end: u32 = start
+      for e in 0..=n { if (reached >> e) & 1 != 0 { end = e } }
+      p.next(&s) == .found(PatternTables.Match(at = start, end = end))
+      p.longest(text = read, at = start, room = aside) == .found(PatternTables.Match(at = start, end = end))
+      from = if end == start then start + 1 else end
+    }
+    p.next(&s) == .absent
+  }
+  // And the table: whole texts, the longest match at each place, and all matches.
+  let table = stack([u32; 32768])
+  p.write_table(table) != none
+  PatternTables.accepts(table = table, text = read) == is_whole_match
+  let t = stack(PatternTables.Search(text = read, room = words))
+  var from: u32 = 0
+  for start in 0..=n {
+    let reached = wanted[start]
+    var end: u32 = start
+    for e in 0..=n { if (reached >> e) & 1 != 0 { end = e } }
+    let want: PatternTables.Outcome = if reached == 0 then .absent
+        else .found(PatternTables.Match(at = start, end = end))
+    PatternTables.longest(table = table, text = read, from = start, room = aside) == want
+    if start < from or reached == 0 { continue }
+    PatternTables.next(table = table, s = &t) == want
+    from = if end == start then start + 1 else end
+  }
+  PatternTables.next(table = table, s = &t) == .absent
+}
+
+// Whether the pattern that the draw [seed] gives, drawn as for the property above, is made whole within the limits of
+// that property.
+positional fn is_made_whole(seed: u64) -> bool {
+  let ops = stack([u8; 12])
+  for i in 0..12 { ops[i] = u8(SplitMix64.at(seed = seed, index = i) >> 56) }
+  let one = stack(Texts.Writer(to = stack([u8; 512])))
+  let two = stack(Texts.Writer(to = stack([u8; 512])))
+  spell(ops[0..6], &one)
+  spell(ops[6..12], &two)
+  let pick = SplitMix64.at(seed = seed, index = 12)
+  let whole = stack(Texts.Writer(to = stack([u8; 1100])))
+  whole.write(fronts[pick % 7])
+  whole.write(one.written() else "")
+  whole.write(middles[(pick >> 8) % 7])
+  whole.write(two.written() else "")
+  whole.write(backs[(pick >> 16) % 8])
+  let spelling = whole.written() else { return false }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(allows = .ascii, state_limit = 512))
+  if not p.read(spelling = spelling, from = &arena.source) { return false }
+  return p.make_whole()
+}
+
+// The draws that the property skips are few: at most one in eight of these.
+example {
+  var beyond: u32 = 0
+  for seed: u64 in 0..128 { if not is_made_whole(seed) { beyond += 1 } }
+  beyond <= 16
+}
+
+// What stands around and between the two bodies of a law: [Law.open], [Law.between] and [Law.close] make its left side,
+// and [Law.other_open] and [Law.other_between] its right side.
+positional struct Law { open: [u8] between: [u8] close: [u8] other_open: [u8] other_between: [u8] }
+
+const law_forms: [Law] = [
+  ("~(~(", "))", "", "", ""),
+  ("", "&", "", "", ""),
+  ("", "|", "", "", ""),
+  ("", "|~(_*)", "", "", ""),
+  ("", "&_*", "", "", ""),
+  ("~(", "|", ")", "~(", ")&~("),
+  ("~(", "&", ")", "~(", ")|~(")
+]
+
+// The laws of the operators, on random patterns and texts: each pair has one language.
+property(first_ops: [u8; 6], second_ops: [u8; 6], law: u32 in 0..7, letters: [u8; 6], n: u32 in 0..=6) {
+  let text = stack([u8; 6])
+  for i in 0..6 { text[i] = if letters[i] % 3 == 0 then 'a' else if letters[i] % 3 == 1 then 'b' else 'c' }
+  let one = stack(Texts.Writer(to = stack([u8; 512])))
+  let two = stack(Texts.Writer(to = stack([u8; 512])))
+  spell(first_ops, &one)
+  spell(second_ops, &two)
+  let x = one.written() else { return true }
+  let y = two.written() else { return true }
+  let left = stack(Texts.Writer(to = stack([u8; 1100])))
+  let right = stack(Texts.Writer(to = stack([u8; 1100])))
+  let form = law_forms[law]
+  if law == 0 {
+    left.write(form.open)
+    left.write(x)
+    left.write(form.between)
+    right.write(x)
+  } else if law < 5 {
+    left.write(x)
+    left.write(form.between)
+    if law < 3 { left.write(x) }
+    right.write(x)
+  } else {
+    left.write(form.open)
+    left.write(x)
+    left.write(form.between)
+    left.write(y)
+    left.write(form.close)
+    right.write(form.other_open)
+    right.write(x)
+    right.write(form.other_between)
+    right.write(y)
+    right.write(")")
+  }
+  let a = left.written() else { return true }
+  let b = right.written() else { return true }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 128))
+  p.read(spelling = a, from = &arena.source)
+  let got = p.accepts(text[0..n]) else { return false }
+  let q = stack(Pattern(state_limit = 128))
+  q.read(spelling = b, from = &arena.source)
+  q.accepts(text[0..n]) == got
+}

@@ -19,6 +19,7 @@ import Lists
 import Lowered
 import Modules
 import Pages
+import Purposes
 import Supplies
 import Types
 import Versions
@@ -53,6 +54,7 @@ export positional fn begin(m: &Machine, types: &[Types.Table], others: &[Modules
   // A run that ends without a result says where.
   m.made.tells = true
   m.is_open = m.arena.open(by = &by, first = 1 << 20)
+  m.arena.count_as(u32(Purposes.Purpose.reading))
   m.functions = nowhere
 }
 

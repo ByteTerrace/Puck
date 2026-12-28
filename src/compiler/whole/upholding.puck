@@ -9,12 +9,16 @@
 /// A line that could never change any code is refused before that ([Replacing]), and so is one that holds only for what
 /// the type of a parameter promises beside its numbers.
 ///
+/// A line that holds can still make code worse. Its two sides are then weighed with the price model ([Weighed]), over
+/// cases that meet what stands behind `when`, and one whose right side is clearly worse is told.
+///
 /// Every limit counts steps or gates and never time, so any number of cores gives the same answer. The cost is that of
-/// the proofs, most of which are some thousand gates.
+/// the proofs, most of which are some thousand gates, and for each line that holds that of weighing it.
 raw module Upholding
 import Arenas
 import BitProofs
 import Claiming
+import Corners
 import Crews
 import Domains
 import Enrolling
@@ -27,6 +31,7 @@ import Merged
 import Modules
 import Pages
 import Pir
+import Purposes
 import Replacing
 import ReportPlaces
 import Reserves
@@ -37,6 +42,7 @@ import Steps
 import Supplies
 import Types
 import Versions
+import Weighed
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -80,6 +86,7 @@ export struct Claim {
   fit: Replacing.Verdict
   promised: u32                 // The name of that, as a run.
   input: Domains.Input
+  price: Weighed.Both = Weighed.Both()  /// What its two sides cost, if it holds.
 }
 
 // ---- What there is to decide
@@ -332,7 +339,8 @@ const most_claims: u32 = 1 << 20
 export positional fn key(home: u32, node: u32) -> u64 { return (u64(home) << 32) | u64(node) }
 
 /// How many lines with `=>` there are and what came of them, each once for all of its versions.
-export struct Found { proved: u32 = 0 tried: u32 = 0 wrong: u32 = 0 open: u32 = 0 idle: u32 = 0 }
+/// [dear] counts those of the proved and tried ones that are refused for their price.
+export struct Found { proved: u32 = 0 tried: u32 = 0 wrong: u32 = 0 open: u32 = 0 idle: u32 = 0 dear: u32 = 0 }
 
 /// Decides each line with `=>` of the modules of [p] that were asked, whose steps are [m], and tells of those that are
 /// wrong or that nothing shows to hold. Of a block that is one of [told_of] ([key]) it is told already what is wrong.
@@ -412,10 +420,20 @@ fn work_on(given: ptr) -> u32 {
   let is_open = own.work.open(by = &by, first = first_bytes)
       and own.stays.open(by = &by, first = first_bytes)
       and own.proof.open(by = &by, long = long_list)
+  if is_open {
+    own.work.count_as(u32(Purposes.Purpose.lines))
+    own.stays.count_as(u32(Purposes.Purpose.lines))
+    own.proof.count_as(u32(Purposes.Purpose.lines))
+  }
   var is_whole = is_open
   while is_whole bound most_claims {
     let one = &claims[atomic_add(u32, address(s.next), 1)] else { break }
-    is_whole = settle(&own, &m, rows, &one)
+    is_whole = settle(&own, &m, rows, &one) and price(&own, &by, &m, &one)
+  }
+  // What the last line of this core took would else stay until all cores are done. Only [Worker.stays] is read then.
+  if is_open {
+    own.work.close()
+    own.proof.close()
   }
   if not is_whole { atomic_exchange(u32, address(s.is_short), 1) }
   return 0
@@ -460,22 +478,30 @@ positional fn settle(own: &Worker, m: &Pir.Module, rows: &[u32], c: &Claim) -> b
   r.memory = work.zeros(c.inputs.bytes)
   r.base = frame_at
   if work.short or not r.open(from = &work.from) { return false }
+  // One list for the views of all calls, since a line can be tried with many thousand inputs.
+  let lent = stack(Lists.List(Spans.Span))
   if c.why.outcome == .differs {
     for input in stack([c.why.input, c.why.other]) {
       if input.count == 0 and length(c.places) != 0 { continue }
       put_input(&c, &stays, input.view(numbers.used()) else [])
       Framing.write(&c.inputs, &c.input, &r.memory)
       r.left = most_steps
-      if run(&r, &work, &c) != .fails { continue }
+      if run(&r, &work, &c, &lent) != .fails { continue }
       c.verdict = .wrong
       return not stays.short
     }
   }
-  return try_every(&r, &work, &stays, &c) and not stays.short
+  return try_every(&r, &work, &stays, &c, &lent) and not stays.short
 }
 
 // Tries [c] with every input that there is, if these are few enough.
-positional fn try_every(r: &Interpreter.Run, work: &Supplies.Supply, stays: &Supplies.Supply, c: &Claim) -> bool {
+positional fn try_every(
+  r: &Interpreter.Run,
+  work: &Supplies.Supply,
+  stays: &Supplies.Supply,
+  c: &Claim,
+  lent: &Lists.List(Spans.Span),
+) -> bool {
   let i = &c.inputs
   let all = Exhausting.every(&i, most_tried)
   if all == 0 { return true }
@@ -483,20 +509,20 @@ positional fn try_every(r: &Interpreter.Run, work: &Supplies.Supply, stays: &Sup
   for place in 0..min(all, most_tried) {
     if not Exhausting.nth(&i, &stays, place, &c.input) { continue }
     Framing.write(&i, &c.input, &r.memory)
-    let came = run(&r, &work, &c)
+    let came = run(&r, &work, &c, &lent)
     if came == .fails { c.verdict = .wrong }
     c.is_slow = came == .unknown
-    if came != .holds or work.short { return not work.short }
+    if (came != .holds and came != .unmet) or work.short { return not work.short }
   }
   c.verdict = .tried
   return true
 }
 
-// What a line came to for one input.
-enum Came { holds fails unknown }
+// What a line came to for one input. One for which what stands behind `when` does not hold is unmet.
+enum Came { holds unmet fails unknown }
 
-// Runs [c] with what lies in the frame of [r], with the steps that [r] has left.
-positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim) -> Came {
+// Runs [c] with what lies in the frame of [r], with the steps that [r] has left, and lists in [lent] what it may reach.
+positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim, lent: &Lists.List(Spans.Span)) -> Came {
   let i = &c.inputs
   // The one that has no condition says nothing of it.
   r.memory[ReportPlaces.asks_at] = 1 else { return .unknown }
@@ -504,19 +530,13 @@ positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim) -> Cam
   var count: u32 = 1
   for leaf in i.leaves.used() { count = sat(count + u32(leaf.type.lanes)) }
   let to = Interpreter.arguments(&r, count, &work.from) else { return .unknown }
-  let lent = stack(Lists.List(Spans.Span))
+  lent.clear()
   work.push(&lent, Spans.Span(at = 0, count = Domains.report_bytes))
   var at: u32 = 0
   for leaf in i.leaves.used() {
-    if leaf.points {
-      to[at] = u128(sat(r.base + leaf.at)) else { return .unknown }
-      work.push(&lent, Spans.Span(at = leaf.at, count = Framing.lent(&i, leaf, r.memory)))
-      at = (at + 1)
-      continue
-    }
-    let bytes = leaf.type.kind.bytes()
+    if leaf.points { work.push(&lent, Spans.Span(at = leaf.at, count = Framing.lent(&i, leaf, r.memory))) }
     for lane in 0..u32(leaf.type.lanes) {
-      to[at] = Views.read_number(r.memory, sat(leaf.at + (lane * bytes)), bytes, 0u128) else { return .unknown }
+      to[at] = register(&r, leaf, lane) else { return .unknown }
       at = (at + 1)
     }
   }
@@ -532,9 +552,84 @@ positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim) -> Cam
     Interpreter.unwind(&r, 0)
     return if stop == .tired or stop == .full or work.short then .unknown else .fails
   }
-  if (r.memory[ReportPlaces.asks_at] else 1) == 0 { return .holds }
+  if (r.memory[ReportPlaces.asks_at] else 1) == 0 { return .unmet }
   let is_same = r.memory[ReportPlaces.used_at] else unsaid
   return if is_same == unsaid then .unknown else if is_same == 1 then .holds else .fails
+}
+
+// What the register [lane] of [leaf] gets from the frame of [r].
+positional fn register(r: &Interpreter.Run, leaf: Domains.Leaf, lane: u32 in 0..256) -> u128? {
+  if leaf.points { return u128(r.base) + leaf.at }
+  let bytes = leaf.type.kind.bytes()
+  // A frame is a view of bytes, so where it is read can be past a `u32`, and then nothing is there.
+  let at = u64(leaf.at) + lane * bytes
+  return Views.read_number(r.memory[at..] else [], 0, bytes, 0u128)
+}
+
+// ---- What a line costs
+
+// Weighs the two sides of [c], if it holds and a use could ever take its right side. The answer hangs on the code alone:
+// the cases are all inputs where these are few, or those that [Corners] draws, in one order for everybody. Returns
+// `false` if there was too little memory for an answer that is the same anywhere.
+positional fn price(own: &Worker, by: &Pages.System, m: &Pir.Module, c: &Claim) -> bool {
+  if (c.verdict != .proved and c.verdict != .tried) or c.fit.is_left_out { return true }
+  own.work.reset(0)
+  let work = stack(Supplies.Supply)
+  work.open(&own.work.source)
+  let stays = stack(Supplies.Supply)
+  stays.open(&own.stays.source)
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = work.zeros(c.inputs.bytes)
+  r.base = frame_at
+  if work.short or not r.open(from = &work.from) { return false }
+  let lanes = stack(Lists.List(u128))
+  let cases = stack(Weighed.Cases(lanes = []))
+  draw_cases(&r, &work, &c, &lanes, &cases)
+  if work.short { return false }
+  cases.lanes = lanes.used()
+  c.price = Weighed.weigh(&by, &m, c.row, c.fit.lefts, c.fit.rights, &cases, &stays)
+  return c.price.state != .no_memory and not stays.short
+}
+
+// Puts into [to] the registers of up to [Weighed.most_cases] inputs of [c] that meet what stands behind `when`, and into
+// [cases] how many these are.
+positional fn draw_cases(
+  r: &Interpreter.Run,
+  work: &Supplies.Supply,
+  c: &Claim,
+  to: &Lists.List(u128),
+  cases: &Weighed.Cases,
+) {
+  let i = &c.inputs
+  let all = Exhausting.whole(&i, u64(Weighed.most_cases))
+  cases.is_all = all != 0
+  for leaf in i.leaves.used() { cases.each = sat(cases.each + u32(leaf.type.lanes)) }
+  let input = stack(Domains.Input)
+  let draws: u64 = if all != 0 then all else u64(Weighed.most_draws)
+  let lent = stack(Lists.List(Spans.Span))
+  // How many inputs took longer than a case may before one met the condition.
+  var late: u32 = 0
+  for place in 0..min(draws, u64(Weighed.most_draws)) {
+    if cases.count >= Weighed.most_cases or work.short { break }
+    // Code that is late for so many and in time for none is so for the rest.
+    if cases.count == 0 and late >= Weighed.enough_cases { break }
+    let is_made = if all != 0 then Exhausting.nth(&i, &work, place, &input)
+        else Corners.make(&i, &work, place, &input)
+    if not is_made { continue }
+    Framing.write(&i, &input, &r.memory)
+    r.left = Weighed.most_steps
+    let came = run(&r, &work, &c, &lent)
+    if came == .unknown { late = sat(late + 1) }
+    if came != .holds { continue }
+    for leaf in i.leaves.used() {
+      for lane in 0..u32(leaf.type.lanes) {
+        let value = register(&r, leaf, lane) else { return }
+        work.push(&to, value)
+      }
+    }
+    cases.count = sat(cases.count + 1)
+  }
 }
 
 // Has [Claim.input] be the input with the numbers [lanes], one for each of [Claim.places]. An item whose number cannot
@@ -600,7 +695,10 @@ positional fn tell(
       idle { found.idle = sat(found.idle + 1) }
       promised { found.idle = sat(found.idle + 1) }
     }
-    if rank(all[worst].verdict) < rank(.open) { continue }
+    if rank(all[worst].verdict) < rank(.open) {
+      tell_price(&room, &p, all, &all[k], &found)
+      continue
+    }
     let one = &all[worst]
     let is_told = any(for block in told_of { block == key(one.home, own.node) })
     if is_told and (one.verdict == .wrong or one.verdict == .open) { continue }
@@ -626,6 +724,69 @@ positional fn tell(
   }
 }
 
+const dear_line: [u8] = "The right side of this `=>` costs more than the left one\nnote: {a}\nhelp: Write the line with `==`, which tries it and changes no code."
+
+// Tells once of the line [of] that holds in all versions: the first version of [all] whose right side is clearly worse.
+// Where none is, but one could not be weighed, that is a fault of the compiler and says nothing against the line.
+positional fn tell_price(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  all: &[Claim],
+  of: &Claim,
+  found: &Found,
+) {
+  var unpriced = length(all)
+  for k in 0..length(all) {
+    let one = &all[k]
+    if not is_one(&one, &of) { continue }
+    if one.price.is_dear() {
+      found.dear = sat(found.dear + 1)
+      Sourcing.failed(&p, one.home, one.test.line, 1, .X011, dear_line, dearer(&room, &p, &one))
+      return
+    }
+    let is_known = one.price.state == .unasked or one.price.state == .priced
+    if not is_known and unpriced == length(all) { unpriced = k }
+  }
+  let one = &all[unpriced] else { return }
+  let at = Sourcing.place_of(&p, one.home, one.test.line, 0)
+  let what = why_unpriced(&room, one.price)
+  Sourcing.complain(
+    &p,
+    "puckc",
+    room.joined(["puckc bug weighing the line with `=>` at ", at, ": ", what, " Report a minimal program"]),
+  )
+}
+
+// Both prices of the version [c] of a line.
+positional fn dearer(room: &Supplies.Supply, p: &Sourcing.Program, c: &Claim) -> [u8] {
+  let text = stack(Lists.List(u8))
+  // It puts nothing where the function has no versions, which the words below go by.
+  let _ = add_version(&room, &p, &c, &text)
+  return room.joined([
+    if text.count == 0 then "The left side usually takes "
+        else room.joined(["For ", text.used(), " the left side usually takes "]),
+    Weighed.said(&room, c.price.left),
+    ", and the right side ",
+    Weighed.said(&room, c.price.right),
+    ". The right side may be worse by a quarter in each of the three."
+  ])
+}
+
+// Why a line could not be weighed.
+positional fn why_unpriced(room: &Supplies.Supply, of: Weighed.Both) -> [u8] {
+  let what: [u8] = match of.state {
+    bad_sides { "The code made of the two sides is not right. " }
+    bad_passes { "The code that the passes made of the two sides is not right. " }
+    unlinked { "The linker made no code of a side. " }
+    unpriced { "The price model has no price for an instruction of a side." }
+    long { "The price model runs a side for too many instructions to price it." }
+    unasked { "" }
+    priced { "" }
+    no_memory { "" }
+  }
+  return room.joined([what, of.why])
+}
+
 // Whether two are the same line, each in a version of its own.
 positional fn is_one(a: &Claim, b: &Claim) -> bool { return a.home == b.home and a.test.line == b.test.line }
 
@@ -642,25 +803,32 @@ positional fn rank(of: Verdict) -> u32 {
 
 // The versions of the line [of] that hold, or those that are open, such as "`u8`, `u16`". Nothing where there is one.
 positional fn versions(room: &Supplies.Supply, p: &Sourcing.Program, all: &[Claim], of: &Claim, holds: bool) -> [u8] {
-  let t = &Sourcing.table(&p)[0] else { return "" }
   let text = stack(Lists.List(u8))
   for k in 0..length(all) {
     let one = &all[k]
     if not is_one(&one, &of) or (one.verdict != .open) != holds or one.fit.is_left_out { continue }
-    let m = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { return "" }
-    let own = m.functions.get(one.test.function) else { return "" }
-    if own.given == 0 { return "" }
-    room.push_all(&text, if text.count == 0 then "`" else ", `")
-    let from = text.count
-    for type in t.types(own.given) {
-      if text.count != from { room.push_all(&text, ", ") }
-      let is = t.row(type).is
-      room.push_all(&text, if is.name != 0 then t.run(is.name) else is.kind.name())
-      if is.lanes > 1 { room.push_all(&text, room.joined(["x", room.decimal(is.lanes)])) }
-    }
-    room.push(&text, '`')
+    if not add_version(&room, &p, &one, &text) { return "" }
   }
   return text.used()
+}
+
+// Puts behind [text] the types of the version [c], such as "`u8`", behind a comma if something stands there. Returns
+// `false` where its function has no versions.
+positional fn add_version(room: &Supplies.Supply, p: &Sourcing.Program, c: &Claim, text: &Lists.List(u8)) -> bool {
+  let t = &Sourcing.table(&p)[0] else { return false }
+  let m = &(p.shown.get(c.home) else Modules.Shown(name = 0)).module[0] else { return false }
+  let own = m.functions.get(c.test.function) else { return false }
+  if own.given == 0 { return false }
+  room.push_all(&text, if text.count == 0 then "`" else ", `")
+  let from = text.count
+  for type in t.types(own.given) {
+    if text.count != from { room.push_all(&text, ", ") }
+    let is = t.row(type).is
+    room.push_all(&text, if is.name != 0 then t.run(is.name) else is.kind.name())
+    if is.lanes > 1 { room.push_all(&text, room.joined(["x", room.decimal(is.lanes)])) }
+  }
+  room.push(&text, '`')
+  return true
 }
 
 // The input for which [c] is wrong, as the author reads it.

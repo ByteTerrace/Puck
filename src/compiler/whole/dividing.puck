@@ -14,6 +14,7 @@ import Made
 import Modules
 import Pages
 import Establishing
+import Purposes
 import Recalling
 import Said
 import Spreading
@@ -55,6 +56,8 @@ fn prove_some(given: ptr) -> u32 {
   if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
     return 0
   }
+  hand.kept.count_as(u32(Purposes.Purpose.reading))
+  hand.work.count_as(u32(Purposes.Purpose.reading))
   let place = hand.kept.take(size(Writing.Writer))
   let room = hand.kept.take(size(Establishing.Provers))
   if place == null or room == null { return 0 }

@@ -12,6 +12,7 @@ import Linked
 import Lists
 import Pages
 import Pir
+import Purposes
 import Selection
 import Supplies
 import Targets
@@ -65,6 +66,7 @@ struct Shared {
 positional fn open(hand: &Hand, by: &Pages.System) -> bool {
   if hand.is_open { return true }
   if not Coding.open(&hand.bench, &by) or not hand.kept.open(by = &by, first = first_bytes) { return false }
+  hand.kept.count_as(u32(Purposes.Purpose.coding))
   hand.is_open = true
   return true
 }
@@ -76,6 +78,9 @@ export positional fn close(hand: &Hand) {
   hand.kept.close()
   hand.is_open = false
 }
+
+/// Gives back the texts of the last wave, once whoever asked for it has read them.
+export positional fn forgets(hand: &Hand) { if hand.is_open { hand.kept.reset_keeping(to = 0, spare = 0) } }
 
 fn work(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]

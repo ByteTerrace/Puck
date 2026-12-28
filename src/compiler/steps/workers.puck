@@ -20,6 +20,7 @@ import Pir
 import Proof
 import Proven
 import Prover
+import Purposes
 import Relied
 import SecretShapes
 import Secrecies
@@ -105,6 +106,7 @@ export positional fn open(
 ) -> bool {
   if not t.o.open(types, others, root, &by) { return false }
   if not t.w.l.c.arena.open(by = &by, first = first_bytes) or not Prover.open(&t.proof, &by) { return false }
+  t.w.l.c.arena.count_as(u32(Purposes.Purpose.steps))
   t.w.l.c.room.open(&t.w.l.c.arena.source)
   t.w.l.c.rows.open(&t.o.kept.source)
   t.w.desk.types = types

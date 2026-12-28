@@ -34,14 +34,15 @@ const group: u32 = 8
 const least_used = capacity / 2
 const last_start = least_used - group
 
-/// Returns the span appended between lengths [at] and [end]. Check the append's result separately. If the list shrank,
-/// this gives the same empty span at [at] as if nothing was appended. Test `end < at` to detect that case.
+/// Returns the span appended between lengths [at] and [end], which is empty at [at] if [end] is below it. Check the
+/// append's result separately. A list that shrank gives the same span as an append of nothing, so test `end < at` to
+/// detect that case.
 export fn between(at: u32, end: u32) -> Span { return Span(at = at, count = sat(end - at)) }
 
 workload(at: u32 in 0..=last_start, n: u32 in 0..=group) { between(at = at, end = at + n) }
 
-/// Returns the exclusive end for a loop over list positions. It stops at the largest `u32`, past the last possible
-/// element. A span that runs farther gives the same answer. Use [view] to check that the whole span fits.
+/// Returns the exclusive end of [span] for a loop over list positions, which is at most the largest `u32`, past the
+/// last possible element. A span that runs farther gives the same answer. Use [view] to check that the whole span fits.
 export fn end(span: Span) -> u32 { return sat(u32(past(span.at, span.count))) }
 
 workload(at: u32 in 0..=last_start, n: u32 in 0..=group) { end(span = Span(at = at, count = n)) }
@@ -67,7 +68,8 @@ workload(at: u32 in 0..=last_start, n: u32 in 0..=group, used: u32 in least_used
   view(span = Span(at = at, count = n), items = stack([u32; capacity])[0..used])
 }
 
-/// Returns a writable view with the same bounds check as [view]. Writes change [items] in place.
+/// Returns a writable view of all the elements, or `none` if either boundary lies beyond [items], as [view] does.
+/// Writes change [items] in place.
 export fn writable_view(span: Span, items: &[T]) -> &[T]? where T in any {
   return items[span.at..past(span.at, span.count)] else none
 }
@@ -89,9 +91,9 @@ workload(at: u32 in 0..=last_start, n: u32 in 1..=group, index: u32 in 0..group)
   get(Span(at = at, count = n), stack([u32; capacity]), min(index, n - 1))
 }
 
-/// Returns a span of [count] elements starting at relative index [from]. The result uses the same absolute positions as
-/// [span]. Returns `none` if the part goes past the end of [span] or the largest possible list. An empty part may start
-/// at either end. Use [view] to check the result against an actual list.
+/// Returns the span of [count] elements starting at relative index [from], or `none` if it goes past the end of [span]
+/// or the largest possible list. The result uses the same absolute positions as [span]. An empty part may start at
+/// either end. Use [view] to check the result against an actual list.
 export fn part(span: Span, from: u32, count: u32) -> Span? {
   let available = min(span.count, greatest(u32) - span.at)
   if past(from, count) > available { return none }
@@ -102,8 +104,8 @@ workload(at: u32 in 0..=last_start, from: u32 in 0..group, n: u32 in 1..=group) 
   part(span = Span(at = at, count = group), from = from, count = min(n, group - from))
 }
 
-/// Skips [count] elements. If you skip more than there are, the result is empty and its start advances by the full
-/// [count], even past the end. The start stops at the largest `u32`. Use [part] for an exact range.
+/// Returns [span] with its first [count] elements skipped, which is empty if it has no more than that. The start
+/// advances by the full [count], even past the end, and stops at the largest `u32`. Use [part] for an exact range.
 export fn drop_first(span: Span, count: u32) -> Span {
   return Span(at = sat(u32(past(span.at, count))), count = sat(span.count - count))
 }
@@ -209,4 +211,16 @@ example {
   let bytes = stack([1u8, 2, 3])
   if let _ = last.writable_view(&bytes) { return false }
   last.get(bytes, 2) == none and last.view(bytes) == none
+  // Empty spans at the start, at the end of a row and at the largest position.
+  Span().get(text, 0) == none and Span(at = 7).get(text, 0) == none
+  not Span(at = 7).contains(7) and not Span(at = greatest(u32)).contains(greatest(u32))
+  Span(at = 7).end() == 7 and Span(at = 7).drop_first(2) == Span(at = 9)
+  Span(at = 7).part(from = 0, count = 0) == Span(at = 7) and Span(at = 7).part(from = 0, count = 1) == none
+  word.part(from = 3, count = 0) == Span(at = 7)
+  between(at = 7, end = 7) == Span(at = 7) and between(at = greatest(u32), end = 0) == Span(at = greatest(u32))
+  // One element past the end of a row: no view, but the elements inside it can still be read.
+  let over = between(at = 4, end = 8)
+  over.view(text) == none and over.get(text, 2) == 'o' and over.get(text, 3) == none
+  // The farthest position a part can reach.
+  last.part(from = 0, count = 1) == Span(at = greatest(u32) - 1, count = 1)
 }
