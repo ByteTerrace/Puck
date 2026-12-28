@@ -8,6 +8,7 @@
 /// same of them can never be told apart by it. So the characters are cut into these classes, the minterms, and each
 /// class gets a small number, its letter ([Alphabet]). A machine then reads letters, and a set of letters is a mask.
 module PatternLetters
+import Arenas
 import Memory
 import Sorts
 import Spans
@@ -27,8 +28,8 @@ export const mask_words: u32 = most_letters / bits(u64)
 export const most_sets: u32 = 256
 
 /// How many ranges the sets of one pattern have together at most. `\w` has 817 ranges in Unicode 18.0.0, `\W` 818 and
-/// `\p{L}` 694, so this holds ten classes of that size. Each takes eight bytes of the source, whether it is used
-/// or not.
+/// `\p{L}` 694, so this holds ten classes of that size. Each takes eight bytes of the source, whether it is used or
+/// not.
 export const most_ranges: u32 = 8192
 
 /// The characters from [low] to [high], both among them.
@@ -42,8 +43,10 @@ export struct Draft {
   is_full: bool = false   /// Whether a range did not fit. Then the set lacks it.
 }
 
-/// Puts the characters from [low] to [high] into [to].
+/// Puts the characters from [low] to [high] into [to]. A range that ends before it begins holds no character, as
+/// `low..=high` holds none, so it adds nothing.
 export fn add(to: &Draft, low: u32, high: u32) {
+  if low > high { return }
   let n = to.count
   // The ranges from `from` up to `past` touch the new one or lie over it. The first of them is the first that does
   // not end more than one before it.
@@ -62,7 +65,7 @@ export fn add(to: &Draft, low: u32, high: u32) {
     if one.low > sat(end + 1) { break }
     start = min(start, one.low)
     end = max(end, one.high)
-    sat(past += 1)
+    past += 1
   }
   if past == from {
     // It joins none, so those behind it make room, the last one first.
@@ -72,11 +75,11 @@ export fn add(to: &Draft, low: u32, high: u32) {
     }
     var at = n
     while at > from bound greatest(u32) {
-      let before = range_at(to.ranges, sat(at - 1)) else { break }
+      let before = range_at(to.ranges, (at - 1)) else { break }
       if not put_range(to.ranges, at, before) { break }
-      sat(at -= 1)
+      at -= 1
     }
-    to.count = sat(n + 1)
+    to.count = (n + 1)
   } else {
     // All that it joins become one.
     let gone = sat(sat(past - from) - 1)
@@ -87,6 +90,18 @@ export fn add(to: &Draft, low: u32, high: u32) {
     to.count = sat(n - gone)
   }
   if not put_range(to.ranges, from, Range(start, end)) { to.is_full = true }
+}
+
+// A range that ends before it begins leaves a set as it was, also between ranges that it would have joined.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &draft, low = 9, high = 3)
+  draft.count == 0 and size_of(draft = draft) == 0
+  add(to = &draft, low = 1, high = 2)
+  add(to = &draft, low = 8, high = 9)
+  add(to = &draft, low = 7, high = 3)
+  draft.count == 2 and size_of(draft = draft) == 4
+  contains(draft = draft, c = 8) and not contains(draft = draft, c = 5) and not draft.is_full
 }
 
 // Reads and stores where the caller knows more of the index than it has to.
@@ -107,7 +122,7 @@ export fn contains(draft: Draft, c: u32) -> bool {
     if c < one.low {
       high = middle
     } else if c > one.high {
-      low = sat(middle + 1)
+      low = (middle + 1)
     } else {
       return true
     }
@@ -121,22 +136,22 @@ export fn clear(draft: &Draft) {
   draft.is_full = false
 }
 
-/// Makes [draft] the set of all characters that it lacks. A byte that is no UTF-8 is no character,
-/// and stays out. [spare] is room for as many ranges again.
+/// Makes [draft] the set of all characters that it lacks. A byte that is no UTF-8 is no character, and stays out.
+/// [spare] is room for as many ranges again.
 export fn negate(draft: &Draft, spare: &[Range]) {
   var next: u32 = 0
   var count: u32 = 0
   for i in 0..draft.count {
     let one = draft.ranges[i] else { return }
     if one.low > next and next < stray {
-      spare[count] = Range(next, min(sat(one.low - 1), stray - 1)) else { draft.is_full = true return }
-      sat(count += 1)
+      spare[count] = Range(next, min((one.low - 1), stray - 1)) else { draft.is_full = true return }
+      count += 1
     }
     next = max(next, sat(one.high + 1))
   }
   if next < stray {
     spare[count] = Range(next, stray - 1) else { draft.is_full = true return }
-    sat(count += 1)
+    count += 1
   }
   draft.count = 0
   for i in 0..count {
@@ -174,16 +189,18 @@ export fn open(pool: &Pool, from: &Memory.Source) -> bool {
   return true
 }
 
-/// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there
-/// already keeps its number.
+/// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there already keeps its
+/// number.
 export fn keep(pool: &Pool, draft: Draft) -> u32? {
   for i in 0..pool.count {
     let span = pool.sets[i] else { return none }
     if span.count == draft.count and all(for k in 0..draft.count {
-      let have = pool.ranges[sat(span.at + k)] else Range(1, 0)
-      let want = draft.ranges[k] else Range(2, 0)
-      have.low == want.low and have.high == want.high
-    }) { return i }
+          let have = pool.ranges[sat(span.at + k)] else Range(1, 0)
+          let want = draft.ranges[k] else Range(2, 0)
+          have.low == want.low and have.high == want.high
+        }) {
+      return i
+    }
   }
   let at = pool.used
   for k in 0..draft.count {
@@ -193,7 +210,7 @@ export fn keep(pool: &Pool, draft: Draft) -> u32? {
   let number = pool.count
   pool.sets[number] = Spans.Span(at = at, count = draft.count) else { return none }
   pool.used = sat(at + draft.count)
-  pool.count = sat(number + 1)
+  pool.count = (number + 1)
   return number
 }
 
@@ -218,8 +235,8 @@ export enum Cut: u8 {
   too_many = 2       /// There are more than [most_letters] letters.
 }
 
-/// Cuts the characters into the letters that the sets of [pool] tell apart, and works out the mask of each set, in
-/// room from [from].
+/// Cuts the characters into the letters that the sets of [pool] tell apart, and works out the mask of each set, in room
+/// from [from].
 export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   let most = sat(sat(pool.used * 2) + 2)
   let found = room([u32; most], &from) else { return .no_memory }
@@ -231,10 +248,10 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   for i in 0..pool.used {
     let one = pool.ranges[i] else { return .no_memory }
     found[given] = one.low else { return .no_memory }
-    sat(given += 1)
+    given += 1
     if one.high < stray {
-      found[given] = sat(one.high + 1) else { return .no_memory }
-      sat(given += 1)
+      found[given] = (one.high + 1) else { return .no_memory }
+      given += 1
     }
   }
   let items = &found[0..given] else { return .no_memory }
@@ -250,7 +267,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
     }
     if not put_word(starts, runs, next) { return .no_memory }
     last = next
-    sat(runs += 1)
+    runs += 1
   }
   // Which sets each run is in.
   let words: u32 = sat(pool.count + 63) / 64
@@ -266,7 +283,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
         if first > one.high { break }
         let at = u64(run) * width + s / 64
         signs[at] = signs[at] | (1u64 << (s % 64)) else { return .no_memory }
-        sat(run += 1)
+        run += 1
       }
     }
   }
@@ -290,7 +307,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       if letters >= most_letters { return .too_many }
       if not put_word(first_of, letters, run) { return .no_memory }
       if not put_letter(of_run, run, sat(u8(letters))) { return .too_many }
-      sat(letters += 1)
+      letters += 1
     }
   }
   let masks = room([u64; u64(max(pool.count, 1u32)) * mask_words], &from) else { return .no_memory }
@@ -339,4 +356,89 @@ positional fn run_of(starts: [u32], runs: u32, c: u32) -> u32 {
     if (starts[middle] else greatest(u32)) <= c { low = middle } else { high = middle }
   }
   return low
+}
+
+// Ranges that touch or lie over each other become one, in whatever order they come, and a set says what did not fit.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &draft, low = 5, high = 9)
+  add(to = &draft, low = 1, high = 2)
+  add(to = &draft, low = 10, high = 12)
+  draft.count == 2 and size_of(draft = draft) == 10
+  add(to = &draft, low = 3, high = 4)
+  draft.count == 1 and size_of(draft = draft) == 12
+  add(to = &draft, low = 14, high = 14)
+  draft.count == 2
+  add(to = &draft, low = 0, high = 20)
+  draft.count == 1 and size_of(draft = draft) == 21
+  add(to = &draft, low = 30, high = 30)
+  add(to = &draft, low = 40, high = 40)
+  add(to = &draft, low = 50, high = 50)
+  not draft.is_full
+  add(to = &draft, low = 60, high = 60)
+  draft.is_full and draft.count == 4 and not contains(draft = draft, c = 60)
+  clear(draft = &draft)
+  draft.count == 0 and not draft.is_full
+}
+
+// What a set lacks leaves out the letter of a byte that is no UTF-8, and lacks the set.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  let spare = stack([Range; 4])
+  add(to = &draft, low = 0, high = 9)
+  add(to = &draft, low = 'a', high = 'a')
+  negate(draft = &draft, spare = spare)
+  draft.count == 2 and size_of(draft = draft) == stray - 11
+  contains(draft = draft, c = 10) and not contains(draft = draft, c = 'a') and not contains(draft = draft, c = stray)
+  negate(draft = &draft, spare = spare)
+  size_of(draft = draft) == 11 and contains(draft = draft, c = 0) and contains(draft = draft, c = 'a')
+}
+
+// A set holds what was added to it, and its ranges stand in order without touching.
+property(lows: [u8; 6], widths: [u8; 6], c: u32 in 0..80) {
+  let draft = stack(Draft(ranges = stack([Range; 8])))
+  var wanted = false
+  for i in 0..6 {
+    let low = u32(lows[i] % 64)
+    let high = low + widths[i] % 8
+    add(to = &draft, low = low, high = high)
+    wanted = wanted or (c >= low and c <= high)
+  }
+  contains(draft = draft, c = c) == wanted
+  for i in 1..draft.count {
+    let one = draft.ranges[i - 1] else { return false }
+    let next = draft.ranges[i] else { return false }
+    sat(one.high + 1) < next.low
+  }
+}
+
+// Two sets, `[a-c]` and `[b-d]`, cut the characters into four letters: `a`, `b` with `c`, `d`, and all others, the
+// byte that is no UTF-8 among them.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let pool = stack(Pool())
+  open(pool = &pool, from = &arena.source)
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &draft, low = 'a', high = 'c')
+  keep(pool = &pool, draft = draft) == 0
+  keep(pool = &pool, draft = draft) == 0
+  clear(draft = &draft)
+  add(to = &draft, low = 'b', high = 'd')
+  keep(pool = &pool, draft = draft) == 1
+  pool.used == 2
+  let alphabet = stack(Alphabet(starts = [], of_run = [], of_ascii = [], masks = []))
+  cut(alphabet = &alphabet, pool = &pool, from = &arena.source) == .done
+  alphabet.letters == 4 and alphabet.runs == 6
+  let a = alphabet.of_ascii['a'] else 0
+  let b = alphabet.of_ascii['b'] else 0
+  let d = alphabet.of_ascii['d'] else 0
+  let other = alphabet.of_ascii['z'] else 0
+  b == (alphabet.of_ascii['c'] else 0)
+  a != b and b != d and a != d and other != a and other != b and other != d
+  (alphabet.of_ascii['A'] else 0) == other and (alphabet.of_run[5] else 0) == other
+  let first = alphabet.masks[0] else 0
+  let second = alphabet.masks[mask_words] else 0
+  first == (1u64 << (a % 64)) | (1u64 << (b % 64))
+  second == (1u64 << (b % 64)) | (1u64 << (d % 64))
 }

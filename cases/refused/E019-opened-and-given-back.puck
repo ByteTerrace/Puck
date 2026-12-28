@@ -1,5 +1,5 @@
-/// The other side of `cases/opened-and-given-back.puck`: an arena that is opened only on one way, what was taken since it
-/// was opened, and a copy of an arena, whose end is that of the one that it was made of.
+/// The other side of `cases/opened-and-given-back.puck`: an arena that is opened only on one way, what was taken since
+/// it was opened, and a copy of an arena, whose end is that of the one that it was made of.
 module GivenBackNotOpened
 import Arenas
 import Pages

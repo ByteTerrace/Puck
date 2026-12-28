@@ -16,10 +16,10 @@
 # of its cases, the text of its `workload` in spec/best.puck. A tool that is not in this repository, prices/measured, said them, compared the rows whose code and cases were still those, and listed the others as to be timed again. No number of 2026-12-20 came with its code: theirs is that of the commit that brought the number,
 # edf334bf4f for the Steam Machine, d3893347a6 and f0df832fae for the Deck. "-" stands where spec/best.puck has no function for the row.
 # "model" is what the price model says of that code, in cycles, for the Steam Machine and then for the Deck, or "-" where the compiler makes other code of the
-# function now: that has to be timed again. It prices a call as it was timed, waiting for the answer of the one before (`Costs.chained`), and `puckc ask Best.angles_cos
-# --code spec/best.puck` prints it behind its `workload`, with --isa upper for the Steam Machine. What the board and `puckc facts` say is of a call alone. Over the rows
-# whose code was still the same, the mean error of the model was 0.039 on the Steam Machine (9 rows) and 0.077 on the Deck (21), and that tool let it be no greater. Nothing checks that now. Whoever mends the
-# model writes the column anew. All numbers of the model are of 2026-12-24.
+# function now: that has to be timed again. It prices a call as it was timed, waiting for the answer of the one before. Over the rows whose code was still the same, the
+# mean error of the model was 0.039 on the Steam Machine (9 rows) and 0.077 on the Deck (21). The price model prices no call that waits now: `puckc ask` says the time of
+# a call by itself, and `puckc measure Best.angles_cos spec/best.puck` puts the model's cycles of such a call beside the clock, on a Zen 2 or a Zen 4 and for one row at a
+# time. What the board and `puckc facts` say is of a call alone. Whoever mends the model writes the column anew. All numbers of the model are of 2026-12-24.
 # function                      ours     best  ours  best               code               code  model  model  the best known
 Angles.cos                        50        -  54.4     -  f3c8447147e9.ed2c  f3c8447147e9.ed2c      -      -  as Angles.sin
 Angles.from_vector                 -        -   113   125             -       50f508a8a169.ed74      -      -  by hand, best.s: 65 slopes, one division and a series

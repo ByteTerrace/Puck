@@ -1,0 +1,450 @@
+/// Holds the `switch` that `Forks` makes of a chain of compares against the chain: both run in the interpreter with
+/// each number that the chain names, the ones beside it, the ends of the type and some that are drawn, and have to give
+/// the same.
+///
+/// The chains are drawn: numbers in a row, far apart or with gaps, from the least or up to the greatest of their type,
+/// arms that stand for one number, for two or for a stretch, several arms that give the same, and questions turned
+/// round.
+module ForkTrials
+import Arenas
+import Lists
+import Pir
+import Polishing
+import RunTrials
+import SplitMix64
+import Supplies
+
+// How the numbers of a chain lie.
+enum Lie: u8 {
+  dense = 0      // In a row from 0 on.
+  moved = 1      // In a row from any number on.
+  sparse = 2     // Anywhere.
+  gaps = 3       // Every third one.
+  one = 4        // Three at most, which all lead to the same arm.
+  least = 5      // In a row from the least number of the type on.
+  greatest = 6   // In a row up to the greatest one.
+  ends = 7       // Both, turn about.
+}
+
+// A type of the number that is asked for.
+struct Kind { name: [u8] wide: u32 in 8..=64 signed: bool }
+
+const kinds: [Kind] = [
+  Kind(name = "u8", wide = 8, signed = false),
+  Kind(name = "i8", wide = 8, signed = true),
+  Kind(name = "u16", wide = 16, signed = false),
+  Kind(name = "i16", wide = 16, signed = true),
+  Kind(name = "u32", wide = 32, signed = false),
+  Kind(name = "i32", wide = 32, signed = true),
+  Kind(name = "u64", wide = 64, signed = false),
+  Kind(name = "i64", wide = 64, signed = true)
+]
+
+const most_arms: u32 = 24
+
+// A chain that is drawn.
+struct Chain {
+  room: Supplies.Supply
+  text: Lists.List(u8)
+  chance: SplitMix64.Stream
+  kind: u32 in 0..8
+  numbers: [i128; most_arms]
+  count: u32 in 0..=most_arms
+}
+
+positional fn draw(c: &Chain, below: u32 in 1..) -> u32 in 0..below { return c.chance.next_below(below) }
+
+positional fn say(c: &Chain, text: [u8]) { c.room.push_all(&c.text, text) }
+
+// [text], the number [at] and [behind].
+positional fn say_at(c: &Chain, text: [u8], at: u32, behind: [u8]) {
+  say(&c, text)
+  c.room.push_number(&c.text, at)
+  say(&c, behind)
+}
+
+// The bits of a number in the type of [c], in the low ones of 64.
+positional fn low_bits(c: &Chain, number: i128) -> u64 {
+  let one = kinds[c.kind]
+  let all: u64 = wrap(number)
+  return all & (greatest(u64) >> (64 - one.wide))
+}
+
+// The number of the type of [c] that has the low bits of [number].
+positional fn in_type(c: &Chain, number: i128) -> i128 {
+  let one = kinds[c.kind]
+  let low = low_bits(&c, number)
+  if not one.signed or (low >> (one.wide - 1)) & 1 == 0 { return i128(low) }
+  return wrap(i128(low) - (1i128 << one.wide))
+}
+
+positional fn lowest(c: &Chain) -> i128 {
+  let one = kinds[c.kind]
+  return if one.signed then wrap(-(1i128 << (one.wide - 1))) else 0
+}
+
+positional fn highest(c: &Chain) -> i128 {
+  let one = kinds[c.kind]
+  return wrap((1i128 << (if one.signed then one.wide - 1 else one.wide)) - 1)
+}
+
+// `%name<at> = const T <number>`.
+positional fn constant(c: &Chain, name: [u8], at: u32, number: i128) {
+  say(&c, "%")
+  say(&c, name)
+  say_at(&c, "", at, " = const ")
+  say(&c, kinds[c.kind].name)
+  say(&c, " ")
+  c.room.push_number(&c.text, number)
+  say(&c, "\n")
+}
+
+// `%name<at> = op %left<at>, %right<at>`.
+positional fn two(c: &Chain, name: [u8], at: u32, op: [u8], first: [u8], second: [u8]) {
+  say(&c, "%")
+  say(&c, name)
+  say_at(&c, "", at, " = ")
+  say(&c, op)
+  say(&c, " ")
+  say(&c, first)
+  say(&c, ", ")
+  say(&c, second)
+  say(&c, "\n")
+}
+
+// The name `%name<at>`, in memory of [c].
+positional fn named(c: &Chain, name: [u8], at: u32) -> [u8] { return c.room.joined(["%", name, c.room.decimal(at)]) }
+
+positional fn pick_numbers(c: &Chain, lie: Lie) {
+  let from = in_type(&c, i128(c.chance.next()))
+  let low = lowest(&c)
+  let high = highest(&c)
+  for k in 0..most_arms {
+    let nth = i128(k)
+    let drawn = in_type(&c, i128(c.chance.next()))
+    let number: i128 = match lie {
+      dense { nth }
+      moved { wrap(from + nth) }
+      sparse { drawn }
+      gaps { wrap(from + 3 * nth) }
+      one { wrap(from + nth) }
+      least { wrap(low + nth) }
+      greatest { wrap(high - nth) }
+      ends { if k % 2 == 0 then wrap(low + nth / 2) else wrap(high - nth / 2) }
+    }
+    c.numbers[k] = in_type(&c, number)
+  }
+}
+
+// The question of the arm [at], as `%t<at>`. Returns whether the arm is what runs if it does not hold.
+positional fn question(c: &Chain, at: u32) -> bool {
+  let number = c.numbers[min(at, most_arms - 1)]
+  let asked = draw(&c, 8)
+  let c_ = named(&c, "c", at)
+  let d_ = named(&c, "d", at)
+  constant(&c, "c", at, number)
+  if asked == 0 {
+    // Two numbers for one arm.
+    constant(&c, "d", at, in_type(&c, wrap(number + 2)))
+    two(&c, "u", at, "eq", "%k", c_)
+    two(&c, "w", at, "eq", "%k", d_)
+    let u_ = named(&c, "u", at)
+    let w_ = named(&c, "w", at)
+    two(&c, "t", at, "or", u_, w_)
+    return false
+  }
+  if asked == 1 {
+    // A stretch.
+    let top = min(wrap(number + i128(draw(&c, 5))), highest(&c))
+    constant(&c, "d", at, top)
+    two(&c, "u", at, "ge", "%k", c_)
+    two(&c, "w", at, "le", "%k", d_)
+    let u_ = named(&c, "u", at)
+    let w_ = named(&c, "w", at)
+    two(&c, "t", at, "and", u_, w_)
+    return false
+  }
+  if asked == 2 {
+    two(&c, "t", at, "lt", "%k", c_)
+    return false
+  }
+  // The same question, the other way round.
+  let turned = asked == 3
+  two(&c, "t", at, if turned then "ne" else "eq", "%k", c_)
+  return turned
+}
+
+// What the arm [at] gives, as `%v<at>`: a number, or one that it works out. So many of them as [same] says give it.
+positional fn arm(c: &Chain, at: u32, same: u32 in 1..) {
+  let which = at % same
+  if which % 3 == 2 {
+    say_at(&c, "%m", at, " = const u32 ")
+    c.room.push_number(&c.text, which)
+    say(&c, "\n")
+    say_at(&c, "%v", at, " = add.wrap %x, ")
+    say_at(&c, "%m", at, "\n")
+  } else {
+    say_at(&c, "%v", at, " = const u32 ")
+    c.room.push_number(&c.text, u64(which) + 100)
+    say(&c, "\n")
+  }
+}
+
+// Writes the chain of [c] that [seed] says into [c.text], with numbers of the kind [kind] that lie as [lie] says.
+positional fn write(c: &Chain, kind: u32 in 0..8, lie: Lie, seed: u64) {
+  c.chance.seed = seed
+  c.kind = kind
+  let count: u32 = if lie == .one then 1 + draw(&c, 3) else 3 + draw(&c, 18)
+  c.count = min(count, most_arms)
+  pick_numbers(&c, lie)
+  let same: u32 = if lie == .one then 1 else 1 + draw(&c, 12)
+  say(&c, "module m\n\nfn @main(%k: ")
+  say(&c, kinds[kind].name)
+  say(&c, ", %x: u32) -> (u32) effect pure {\n%one = const u32 1\n")
+  var turned: u32 = 0
+  for at in 0..c.count {
+    let is_turned = question(&c, at)
+    say_at(&c, "%r", at, " = if ")
+    say_at(&c, "%t", at, " -> (u32) {\n")
+    if is_turned {
+      // What follows stands in the first side, and the arm in the second.
+      turned = turned | (1 << at)
+    } else {
+      arm(&c, at, max(same, 1))
+      say_at(&c, "yield %v", at, "\n} else {\n")
+    }
+  }
+  say_at(&c, "%r", c.count, " = add.wrap %x, %one\n")
+  var at = c.count
+  while at > 0 bound most_arms {
+    at -= 1
+    say_at(&c, "yield %r", at + 1, "\n")
+    if (turned >> at) & 1 != 0 {
+      say(&c, "} else {\n")
+      arm(&c, at, max(same, 1))
+      say_at(&c, "yield %v", at, "\n")
+    }
+    say(&c, "}\n")
+  }
+  say(&c, "return %r0\n}\n")
+}
+
+// So many numbers are tried against one chain: each that it names with those beside it, and these.
+const more_probes: u32 = 8
+const most_probes: u32 = 3 * most_arms + more_probes
+
+// The number that the probe [nth] asks with.
+positional fn probe(c: &Chain, nth: u32) -> i128 {
+  if nth < 3 * c.count {
+    let number = c.numbers[min(nth / 3, most_arms - 1)]
+    return in_type(&c, wrap(number + i128(nth % 3) - 1))
+  }
+  let other = sat(nth - 3 * c.count)
+  if other == 0 { return lowest(&c) }
+  if other == 1 { return highest(&c) }
+  if other == 2 { return 0 }
+  return in_type(&c, i128(c.chance.next()))
+}
+
+// Runs the first function of [m] with each probe, and puts what it gives into [to].
+positional fn probes(c: &Chain, m: &Pir.Module, seed: u64, from: &Arenas.Arena, to: &[u128; most_probes]) -> bool {
+  // The same numbers in both runs: the stream begins anew, since both its seed and its place in it say what comes.
+  c.chance = SplitMix64.Stream(seed = seed)
+  let memory = stack([u8; 16])
+  let made = stack(RunTrials.Ended)
+  let count = min(3 * c.count + more_probes, most_probes)
+  for nth in 0..count {
+    let mark = from.mark()
+    let number = probe(&c, nth)
+    let given = stack([low_bits(&c, number), 1000])
+    RunTrials.ran(&m, &memory, given, &from, &made)
+    from.reset(mark)
+    if made.how != .done or made.count != 1 { return false }
+    to[nth] = made.gives[0]
+  }
+  return true
+}
+
+// The chain that the inputs say, behind the passes of [stages]. [RunTrials.Came.silent] says that the chain itself did
+// not run to its end.
+positional fn tried(kind: u32 in 0..8, lie: Lie, seed: u64, stages: RunTrials.Stages) -> RunTrials.Came {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let c = stack(Chain)
+  c.room.open(&from.source)
+  write(&c, kind, lie, seed)
+  if c.room.short { return .unread }
+  let m = stack(Pir.Module)
+  let came = RunTrials.read(c.text.used(), &m, &from)
+  if came != .same { return came }
+  let right = stack([u128; most_probes])
+  if not probes(&c, &m, seed, &from, &right) { return .silent }
+  if not RunTrials.passed(&m, &from, Polishing.Order(), stages) { return .unpassed }
+  if not RunTrials.verifies(&m, &from) { return .broken }
+  let now = stack([u128; most_probes])
+  if not probes(&c, &m, seed, &from, &now) { return .astray }
+  for k in 0..most_probes { if now[k] != right[k] { return .other } }
+  return .same
+}
+
+// The pass alone, on the chain as it is written.
+property(kind: u32 in 0..8, lie: Lie, seed: u64) {
+  tried(kind, lie, seed, RunTrials.Stages(walks = false, pairs = false)) == .same
+}
+
+// And behind the walks, which make the chain plainer first, as a build does.
+property(kind: u32 in 0..8, lie: Lie, seed: u64) { tried(kind, lie, seed, RunTrials.Stages()) == .same }
+
+// How many `switch` steps the pass makes of a chain of [count] questions for numbers in a row. Each arm gives a
+// constant of its own: one that the question reads too would stand between the branches, which the pass does not join.
+positional fn switches(count: u32 in 1..=8) -> u32? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, "module m\n\nfn @main(%k: u32, %x: u32) -> (u32) effect pure {\n")
+  for k in 0..count {
+    room.push_all(&text, "%c")
+    room.push_number(&text, k)
+    room.push_all(&text, " = const u32 ")
+    room.push_number(&text, k)
+    room.push_all(&text, "\n%t")
+    room.push_number(&text, k)
+    room.push_all(&text, " = eq %k, %c")
+    room.push_number(&text, k)
+    room.push_all(&text, "\n%r")
+    room.push_number(&text, k)
+    room.push_all(&text, " = if %t")
+    room.push_number(&text, k)
+    room.push_all(&text, " -> (u32) {\n%n")
+    room.push_number(&text, k)
+    room.push_all(&text, " = const u32 ")
+    room.push_number(&text, k + 100)
+    room.push_all(&text, "\nyield %n")
+    room.push_number(&text, k)
+    room.push_all(&text, "\n} else {\n")
+  }
+  room.push_all(&text, "%r")
+  room.push_number(&text, count)
+  room.push_all(&text, " = add.wrap %x, %x\n")
+  var at: u32 = count
+  while at > 0 bound 8 {
+    room.push_all(&text, "yield %r")
+    room.push_number(&text, at)
+    room.push_all(&text, "\n}\n")
+    at = sat(at - 1)
+  }
+  room.push_all(&text, "return %r0\n}\n")
+  if room.short { return none }
+  let stages = RunTrials.Stages(walks = false, pairs = false)
+  return RunTrials.left_of(text.used(), .switch, Polishing.Order(), stages)
+}
+
+// From three questions on a chain becomes one jump, which `Forks` asks of any chain, so the comparisons above compare a
+// jump with the chain. Whether the jump goes through a table is chosen later, with the instructions.
+example {
+  switches(2) == 0
+  switches(3) == 1
+  switches(8) == 1
+}
+
+// Where the number is an element of a table, the two are one jump: the numbers 0 to 7 lead where their class does.
+const classes: [u8] = """
+module m
+
+table @kinds u8 [0, 1, 2, 1, 3, 0, 2, 3]
+
+fn @main(%k: u32, %x: u32) -> (u32) effect pure {
+  %j = prove %k, 0, 7
+  %i = lookup u8, @kinds, %j
+  %c0 = const u8 0
+  %c1 = const u8 1
+  %c2 = const u8 2
+  %a = eq %i, %c0
+  %r = if %a -> (u32) {
+    %n = const u32 10
+    yield %n
+  } else {
+    %b = eq %i, %c1
+    %s = if %b -> (u32) {
+      %o = add.wrap %x, %x
+      yield %o
+    } else {
+      %d = eq %i, %c2
+      %t = if %d -> (u32) {
+        %p = const u32 12
+        yield %p
+      } else {
+        yield %x
+      }
+      yield %t
+    }
+    yield %s
+  }
+  return %r
+}
+"""
+
+// And where it is what a chain in front gives.
+const composed: [u8] = """
+module m
+
+fn @main(%k: u32, %x: u32) -> (u32) effect pure {
+  %z = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %c0 = const u8 0
+  %c1 = const u8 1
+  %c2 = const u8 2
+  %c3 = const u8 3
+  %a = eq %k, %z
+  %j = if %a -> (u8) {
+    yield %c1
+  } else {
+    %b = eq %k, %one
+    %l = if %b -> (u8) {
+      yield %c2
+    } else {
+      %d = eq %k, %two
+      %n = if %d -> (u8) {
+        yield %c0
+      } else {
+        yield %c3
+      }
+      yield %n
+    }
+    yield %l
+  }
+  %e = eq %j, %c0
+  %r = if %e -> (u32) {
+    %p = const u32 10
+    yield %p
+  } else {
+    %g = eq %j, %c1
+    %s = if %g -> (u32) {
+      %q = add.wrap %x, %k
+      yield %q
+    } else {
+      %h = eq %j, %c2
+      %t = if %h -> (u32) {
+        %u = const u32 12
+        yield %u
+      } else {
+        yield %x
+      }
+      yield %t
+    }
+    yield %s
+  }
+  return %r
+}
+"""
+
+// Both of these with every number up to 7, which covers each arm, and behind the walks too.
+property(k: u32 in 0..8, x: u32, walks: bool) {
+  let stages = RunTrials.Stages(walks = walks, pairs = false)
+  let given = stack([u64(k), u64(x)])
+  RunTrials.held(classes, given, 0, Polishing.Order(), stages) == .same
+  RunTrials.held(composed, given, 0, Polishing.Order(), stages) == .same
+}

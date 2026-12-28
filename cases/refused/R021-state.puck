@@ -40,7 +40,7 @@ fn f(own: &State, k: u32 in 0..=9) {
     own.a = i
     own.b = 9 - i
   }
-// says R021 placeholder
+  // says R021 placeholder
 }
 tick { f(own = &state, k = 3) }
 

@@ -13,6 +13,7 @@ import Lists
 import Modules
 import Naming
 import Opening
+import Pir
 import Rooms
 import Texts
 import Typing
@@ -24,7 +25,19 @@ const nowhere: u32 = Core.nowhere
 // the declaration of a function, its body and the line stand around them.
 const most_levels: u32 = 104
 
-struct Open { at: u32 = 0 next: u32 = 0 kind: Grammar.SyntaxKind = .File level: u32 = 0 }
+// A node that is open where [nesting] stands. Of a block it has the line that the walk is in too.
+struct Open {
+  at: u32 = 0
+  next: u32 = 0
+  kind: Grammar.SyntaxKind = .File
+  level: u32 = 0
+  line: u32 = 0             // The line,
+  line_next: u32 = 0        // the node behind it,
+  is_leaving: bool = false  // whether it may leave, with lines behind it,
+  leaving: u32 = 0          // how many lines of the block so far do, this one included,
+  around: u32 = 0           // and how many of the blocks around it, in front of the line that the block stands in.
+  is_test: bool = false     // Whether each line of the block may end it, as a line of a test.
+}
 
 /// Enters all that the module [node] declares.
 export positional fn all(c: &Writing.Writer, node: u32) {
@@ -38,8 +51,9 @@ export positional fn all(c: &Writing.Writer, node: u32) {
   }
 }
 
-// Tells the first node of the module that stands too deep. Operators that follow each other and `else if` add no
-// level. Costs one walk over the nodes of the module.
+// Tells the first node of the module that stands too deep, or the first line that leaves behind too many others that
+// do. Operators that follow each other and `else if` add no level. Costs one walk over the nodes of the module, and for
+// each `return`, `break` and `continue` one look at what is open.
 positional fn nesting(c: &Writing.Writer, node: u32) {
   let open = stack(Lists.List(Open))
   for at in node..c.s.tree.node(node).next {
@@ -61,8 +75,55 @@ positional fn nesting(c: &Writing.Writer, node: u32) {
       )
       return
     }
-    c.s.work.push(&open, Open(at = at, next = next, kind = kind, level = level))
+    var one = Open(at = at, next = next, kind = kind, level = level)
+    if kind == .Block {
+      one.is_test = above.kind == .Example
+      for back in 0..open.count {
+        let outer = open.used()[open.count - 1 - back] else { break }
+        if outer.kind != .Block { continue }
+        one.around = sat(outer.around + sat(outer.leaving - (if outer.is_leaving then 1u32 else 0)))
+        break
+      }
+    }
+    var is_test_line = false
+    if above.kind == .Block {
+      if let block = &open.used()[sat(open.count - 1)] {
+        block.line = at
+        block.line_next = next
+        block.is_leaving = false
+        is_test_line = block.is_test
+      }
+    }
+    c.s.work.push(&open, one)
+    if is_test_line or kind == .Return or kind == .Break or kind == .Continue {
+      if not leaves(&c, &open, kind == .Break or kind == .Continue) { return }
+    }
   }
+}
+
+// Counts for each block in [open] the line that the walk is in as one that may leave it, if lines stand behind it:
+// down to the first loop for a `break` or a `continue`, as [in_loop] says, since no line around that is left. Returns
+// `false` and tells so where that is one line too many.
+positional fn leaves(c: &Writing.Writer, open: &Lists.List(Open), in_loop: bool) -> bool {
+  for back in 0..open.count {
+    let block = &open.used()[open.count - 1 - back] else { break }
+    if in_loop and (block.kind == .For or block.kind == .While) { break }
+    // The block that was just opened has no line yet.
+    if block.kind != .Block or block.line == 0 or block.is_leaving or block.line_next >= block.next { continue }
+    block.is_leaving = true
+    block.leaving = sat(block.leaving + 1)
+    if sat(block.around + block.leaving) > Pir.most_leaving {
+      c.s.tell(
+        .R013,
+        block.line,
+        "More than 1,000 lines that may leave stand one inside another\nhelp: Move part into a function.",
+        "",
+        "",
+      )
+      return false
+    }
+  }
+  return true
 }
 
 positional fn enter(c: &Writing.Writer, node: u32) {
@@ -322,6 +383,7 @@ export positional fn marks_of(c: &Writing.Writer, node: u32) -> Modules.Marks {
   var marks: Modules.Marks = .none
   if c.s.tree.is_exported(node) { marks = marks | .exported }
   if c.s.tree.is_positional(node) { marks = marks | .positional }
+  if c.s.tree.is_discrete(node) { marks = marks | .discrete }
   if c.s.tree.is_extra(node) { marks = marks | .extra }
   return marks
 }

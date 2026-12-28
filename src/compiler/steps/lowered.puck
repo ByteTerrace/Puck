@@ -78,6 +78,8 @@ export struct Lowered {
   widths: Widths.Widths     /// In how many bits each number is worked out.
   lacks: u32                /// The first step for which nothing here has code, or [nowhere],
   unproved: u32             /// and the first check that is asked where it runs since nobody proved it.
+  /// Whether a tail call of a cycle was met, which has no code until the cycle is merged into a loop.
+  is_unmerged: bool
   at: u32                   /// The step of the core that is written.
 }
 
@@ -90,15 +92,24 @@ export positional fn begin(
   heads: Modules.Heads,
   types: &[Types.Table],
 ) {
-  l.body = body
-  l.f = f
   l.heads = heads
   l.types = types
   l.constants = Lists.List(memory = [])
   l.pieces = Lists.List(memory = [])
   l.undone = Lists.List(memory = [])
   l.lacks = nowhere
+  l.is_unmerged = false
   l.unproved = nowhere
+  l.turns_to(body, f)
+  l.region = l.c.region(nowhere)
+  l.first = l.c.append(Pir.Step(op = .nothing), [], [], l.region)
+}
+
+/// Has [l] go on with the code [body] of the function [f], another function of the cycle that is written into one, in
+/// the region that it is in. Nothing stands for any value of that yet. [Lowered.facts] is what was proved of it.
+export positional fn turns_to(l: &Lowered, body: Core.Body, f: Modules.Function) {
+  l.body = body
+  l.f = f
   l.at = 0
   l.now = l.c.room.zeros(length(body.values))
   Views.fill(to = l.now, value = nowhere)
@@ -110,9 +121,7 @@ export positional fn begin(
   l.widths.facts = l.facts
   l.widths.result = f.gives
   // Of a walk that did not get to the end nothing counts, so every number is taken to be any number of its type.
-  l.widths.begin(l.c.room, types, body, if l.facts.is_whole then l.facts.ranges else [])
-  l.region = l.c.region(nowhere)
-  l.first = l.c.append(Pir.Step(op = .nothing), [], [], l.region)
+  l.widths.begin(l.c.room, l.types, body, if l.facts.is_whole then l.facts.ranges else [])
 }
 
 /// How many steps of which [unit] are the number 1 go into one of which [has] are. A formula that was made rightly
@@ -122,6 +131,9 @@ export positional fn ratio(l: &Lowered, unit: Edges.End, has: Edges.End) -> Edge
   if by.times(has) != unit { l.lack(l.at) }
   return by
 }
+
+/// What is said to stand where an operation would, of a tail call of a cycle that was not merged.
+export const unmerged_call: u32 = 255
 
 /// Notes that nothing here has code for the step [at].
 export positional fn lack(l: &Lowered, at: u32) { l.lacks = min(l.lacks, at) }

@@ -2,5 +2,5 @@
 module ALaneWithoutAFormula
 
 fn sum(b: fixed64 in -100..=100, w: unit64, u: unit64) -> fixed64 {
-  return b + abs((w, u)).y // says T001
+  return b + abs((w, u)).y  // says T001
 }

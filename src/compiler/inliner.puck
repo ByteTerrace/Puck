@@ -84,6 +84,7 @@ export enum Limit: u8 {
   /// steps of the function in a caller would say nothing of it: a key that the caller read as public bytes would be
   /// public there.
   secret = 15
+  discrete = 16        /// Its header says that it stays a function of its own ([Pir.Function.discrete]).
 }
 
 /// What the limits said of the calls of one function in another: how many went in at once, and how many of those that
@@ -224,9 +225,12 @@ export positional fn gather(
     let own = &all[one.name] else { return }
     own.row = k + 1
     own.params = length(body.params)
-    own.kept = said & .kept == .kept
+    // One that says `discrete` is called from anywhere: nothing is told to it of what its calls here hand over, so it
+    // computes with what it is given.
+    own.kept = said & .kept == .kept or one.discrete
     own.wide = is_wide(&body)
     own.bar = if said & .stays == .stays then .kept
+        else if one.discrete then .discrete
         else if one.depth != 0 then .recursive
         else if any(for s in body.steps { s.op == .stack }) then .buffers
         else if Hidden.is_signed(&m, one) then .secret
@@ -1353,6 +1357,8 @@ positional fn put_in(
 
 /// Puts the steps of [f] in the place of the step [at], which calls it. Returns `false` if [f] cannot be read.
 export positional fn put(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, at: u32) -> bool {
+  // Whatever chose it: no way leads the steps of such a function into a caller.
+  if f.discrete { return false }
   let body = stack(Pir.Body)
   if f.steps.count == 0 or not Pir.show(of = &m, function = f, to = &body) { return false }
   wrap(c.copies += 1)
@@ -1469,4 +1475,59 @@ example {
   }
   quiet[0] and not quiet[1]
   keys.wrong == 0
+}
+
+// Two functions of one step, of which one says `discrete`, and a caller of each.
+const small: [u8] = """
+module m
+
+fn @stays(%a: u64) -> (u64) effect pure discrete {
+  %b = add.wrap %a, %a
+  return %b
+}
+
+fn @goes(%a: u64) -> (u64) effect pure {
+  %b = add.wrap %a, %a
+  return %b
+}
+
+fn @of_stays(%a: u64) -> (u64) effect pure {
+  %b = call @stays(%a) -> (u64)
+  return %b
+}
+
+fn @of_goes(%a: u64) -> (u64) effect pure {
+  %b = call @goes(%a) -> (u64)
+  return %b
+}
+
+"""
+
+// The size that puts a function into every caller does not do so where its header keeps it a function of its own.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = small, to = &m, told = &told, from = &arena.source)
+  let cache = stack(BuildCaches.Cache)
+  cache.arena.over(stack([u8; 65536]))
+  cache.room.open(&cache.arena.source)
+  cache.is_open = true
+  cache.begin("x")
+  let keys = stack(CachedSteps.Keys)
+  keys.room.open(&arena.source)
+  keys.open(&m, &cache)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 19]))
+  c.room.open(&c.arena.source)
+  c.rows.open(&arena.source)
+  run(&c, stack(Edited.Written), &m, stack([.none, .none, .kept, .kept]), stack(Work), &keys, &cache)
+  not c.is_short()
+  let calls = stack([bool; 2])
+  for k in 0..2 {
+    let f = m.functions.get(u32(2 + k)) else Pir.Function()
+    calls[k] = any(for s in (f.steps.view(m.steps.used()) else []) { s.op == .call })
+  }
+  calls[0] and not calls[1]
 }

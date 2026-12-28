@@ -24,7 +24,7 @@ A [part of a function](../src/compiler/frames.puck) can have the frame, and code
 behind a jump another one than code in front of it. For Windows list the
 [stretches](../src/compiler/unwinding.puck) with a frame too, with their unwind data.
 Unwinding stops at the entry.
-The compiler [reads both tables back](../src/compiler/unwound.puck) for every instruction
+For x86-64 the compiler [reads both tables back](../src/compiler/unwound.puck) for every instruction
 that some way through a function leads to and refuses one whose tables name another frame than stands there.
 
 ## 2. ELF64 (x86-64 Linux)

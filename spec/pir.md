@@ -31,7 +31,10 @@ Write `module name` without braces, then push blocks, CPU items (§3.2)
 and functions. A push block has the form `push name size N { <off> <name>: <type> ... }`.
 A function starts with `fn @name(params) -> (results) effect <eff>`.
 Optional clauses follow in order, `stage` (with `local` for compute),
-`push`, `inbound`, `depth` with `calls`, and `takes`.
+`push`, `inbound`, `discrete`, `depth` with `calls`, and `takes`.
+
+A `discrete` function stays a function of its own: no pass puts its steps in the place of a call of it, so each call of
+it is a call on every back end. No pass rests it on what its calls hand over. A pass is free inside of it otherwise. A shader stage cannot be one (`PIR09`).
 
 Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
 A whole number of up to 64 bits may say what it is [at most](#functions-that-rest-on-what-they-say-of-their-parameters) (`PIR10`).
@@ -395,6 +398,12 @@ question lets only what is not 0 go round: a loop that takes one while some is l
 [Lanewise](../src/compiler/native/lanewise.puck) takes a `while` with a `bound` too, whose turns each ask whether they
 are one too many: it asks once in front of the loop whether the turns are within the bound, and has the loop as it was
 run where they are not, which ends the program in the turn that did so before.
+[Keeps](../src/compiler/passes/keeps.puck) takes the stores out too, behind all that splits loops over cores: the place
+is read once in front of the loop and written once behind it, and each `fault` of the loop has the store in front of it,
+so memory holds what it did. It does so where nothing else in the loop can meet the place, or else in a copy of the loop
+behind a question of whether the bytes are apart, which is made only where the lanes take it.
+[Guards](../src/compiler/passes/guards.puck) makes two loops of a small one that asks in each turn what no turn changes,
+and asks an inner loop's question once in front of both loops where the outer turns do nothing else.
 [Drains](../src/compiler/native/drains.puck) splits a loop that takes one of something in each turn where nothing is left:
 a copy does the turns that find some and asks nothing. A loop that counts its turns for a limit by its index stays whole.
 Lanewise takes a loop whose two counters close in on each other too, one up and one down by 1: it reckons in front
@@ -455,9 +464,33 @@ places that a source does not look at. LaneTrials holds it to that.
 `fn @f(…) -> (…) effect sim depth 200 counted calls 4097 { … }`:
 - `depth N counted`: runtime-tracked max open depth `N` across counted cycle members.
 - `depth N`: statically proved max open depth between counted calls.
-- `calls M`: max total cycle calls per external entry (drives [longest time](budget.md#2-the-plans-budget-section)).
+- `calls M`: max total cycle calls per external entry, tail calls included (drives [longest time](budget.md#2-the-plans-budget-section)).
 
 Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Depths](../src/compiler/depths.puck)); interpreter enforces them.
+
+**PIR has no tail call.** The [tail calls](lang.md#tail-calls) of a cycle arrive as turns of a loop, so no back end has
+any code for them. The core has no mark for them either: a `call` step is a tail call where
+[`Tailcalls.keeps`](../src/compiler/reader/tailcalls.puck) says `nothing` of it, in the body as it was read and in each
+version of it.
+
+A cycle is **merged** into one function with a loop when it has a tail call or is asked to be. The merging is made from
+the core, where the steps are made beside [Lowering](../src/compiler/steps/lowering.puck), and never on PIR. It takes
+any cycle, one without a tail call too:
+
+- The function's body is one loop. It carries a state number, which says what function of the cycle runs, and the
+  parameters, in slots that functions with parameters of the same type share. A tail call gives the state and the slots
+  their new values and takes the next turn. A parameter that every tail call passes on as it is stays a parameter of
+  the merged function and is not carried.
+- The merged function has a result slot for each result type of its functions. A function writes its own and leaves the
+  others zero.
+- A call that keeps its caller is a call of the merged function with the state number of the function that it means and
+  that function's arguments in their slots; the other slots are zero. The caller reads the slot of that function's
+  result.
+- Each function of the cycle that is called from outside it stays as a function that calls the merged one so.
+- A cycle of one function needs no state number.
+- `depth` counts the calls that stay calls. A tail call takes nothing from it and one from `calls`. A merged function
+  without a call of itself declares no `depth` and is no cycle here, and its loop has as its bound `calls`, or the
+  greatest value of a formula, or it is `unbounded` ([loops](#31-loops)).
 
 ### 3.12 One of many ways
 
@@ -477,24 +510,18 @@ number past the list runs the last region. So it needs no proof, and there is no
 regions: no place in the code is ever a value. A list has up to 65,519 numbers: with the last region that is as many as
 V8 and SpiderMonkey take in a `br_table`. `gpu` code has no `switch` (`PIR08`).
 
-Only [Crossroads](../src/compiler/crossroads.puck) makes one, behind all other passes over a function. The checker writes
+Only [Forks](../src/compiler/passes/forks.puck) makes one, behind all other passes over a function. The checker writes
 an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
 others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
-The pass reads off the branches which numbers lead to which arm. Between two constants that some branch compares with all
-answers are the same, so it hands such stretches down from branch to branch, each of which it goes through once. All
-branches of a search ask for one value, and the first that asks for another one ends it. Where that value is the element of
-a constant table, or what a search in front gives that has a constant at each end, as for arms out of order, and that
-nobody else reads, the list is that of the number behind it, composed entry by entry. A function in which a search comes to no table is made
-once more without the attempt, so its code is what it would be without this pass. The interpreter runs the branches, so
-each trial of machine code or of WebAssembly holds the switch against them, and `check --passes` has it run the switch of
-each target too.
+The pass reads off the branches which numbers lead to which arm, and hands stretches of numbers down from branch to
+branch. All branches of a search ask for one value, and the first that asks for another one ends it. Where that value is
+the element of a constant table, or what a search in front gives that has a constant at each end and that nobody else
+reads, the list is that of the number behind it, composed entry by entry. The interpreter runs the branches, so each
+trial of machine code or of WebAssembly holds the switch against them.
 
-**An unchecked jump rests on instructions alone.** A comparison stands in front of the table unless the instructions that
-are written for the number make it certain that it is in the list: the load of a `u8`, a move that cuts to 8, 16 or 32
-bits, a mask, or a shift by a constant. A `prove` does not, and no step does by itself. A `wrap` to `u8` is no instruction
-where a claim says that the number fits, and the register then has all that came. So it is
-[Selection](../src/compiler/selection.puck) that decides, by the operations and not by the steps. What a type promises can
-come from outside of the function:
+**A jump through a table has a comparison in front of it.** So a number outside of what its type says runs one of the
+arms, the last one of the list, and never leaves the function. What a type promises can come from outside of the
+function:
 
 | Where a tag or a ranged number comes from | What is checked there |
 |---|---|
@@ -506,7 +533,6 @@ come from outside of the function:
 | a parameter with a range or a relation | each call, by the verifier (`PIR14`) |
 | callers in foreign code or in another image | nothing |
 
-So a number outside of what its type says runs one of the arms, the last one of the list, and never leaves the function.
 What the head of a function says of a parameter so trims the table and spares no comparison, though each call is asked
 for it.
 
@@ -514,14 +540,13 @@ A call by the number of a function is the same step with a `call` in each region
 how deep it goes is known as of any call, short functions go into the caller, and `callptr` stays what only `node` code
 has.
 
-On x86-64 a `switch` is five instructions: the address of the table, the load of a distance, its subtraction
-and the jump, behind a comparison if the number is not known to be in the list. The table lies behind
-the code of its function ([executables](executables.md#1-the-image)) and has two bytes for each number, or four in a function
-of more than 64 KiB. The distances lead back from the table, so nobody who loads the code changes them. Eight-byte
-addresses would save the subtraction, for four times the first cache and a list of places that a loader has to mend.
-Bytes in front that say which distance it is would halve a large table for one load more, which cost more on both
-targets ([Crossroads](../src/compiler/crossroads.puck)); `puckc measure --ways bytes` makes them.
-WebAssembly has `br_table` ([modules](web.md#4-modules)).
+On x86-64 a `switch` is the comparison and five instructions: the address of the table, the load of a distance, its
+subtraction and the jump. The table lies behind the code of its function
+([executables](executables.md#1-the-image)) and has two bytes for each number, or four where a way lies further back
+than two say. The distances lead back from the table, so nobody who loads the code changes them. Eight-byte addresses
+would save the subtraction, for four times the first cache and a list of places that a loader has to mend. Where the
+list has few runs of equal ways, the processor halves them by comparisons in place of the table
+([the choice](../src/compiler/native/isel.puck)). WebAssembly has `br_table` ([modules](web.md#4-modules)).
 
 In a loop each arm that goes back to such a jump has one for itself, with all that runs before it, in place of a `jmp`
 ([ThreadedJumps](../src/compiler/threadedjumps.puck)). All of them read one table. Nothing of it is seen here: it is done

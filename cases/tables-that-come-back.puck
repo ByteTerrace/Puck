@@ -35,10 +35,10 @@ example {
 }
 
 // The table has the greater depth of the two, which is what each call has to be below.
-fn near(n: u32 in 0..=9) -> u32 depth n + 1 { return if n < 2 then 0 else walks[n % 2](n = n - 2) }
-fn far(n: u32 in 0..=9) -> u32 depth n + 2 { return if n == 0 then 0 else walks[n % 2](n = n - 1) }
+fn near(n: u32 in 0..=9) -> u32 depth n + 1 { return if n < 2 then 0 else wrap(walks[n % 2](n = n - 2) + 1) }
+fn far(n: u32 in 0..=9) -> u32 depth n + 2 { return if n == 0 then 0 else wrap(walks[n % 2](n = n - 1) + 1) }
 const walks: [fn(n: u32 in 0..=9) -> u32; 2] = [near, far]
-example { far(n = 9) == 0 and walks[1](n = 8) == 0 }
+example { far(n = 9) == 7 and walks[1](n = 8) == 6 }
 
 // All calls that a formula allows are there, however many of the table lie between them.
 fn grow(n: u32 in 0..=12) -> u32 depth n + 1 {

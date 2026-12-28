@@ -6,8 +6,14 @@
 /// somebody in the program calls it: a block of any sort, or the `tick`, the `begin` or an export of a world's module.
 /// Each is shown with what it was made for. `Integers.align_up'f83` names one of them.
 ///
+/// With `--arm64` the code is that of ARM64 for Linux ([Arm64Listing]), and else that of x86-64. A function on a cycle
+/// of calls that has a tail call only calls the loop into which the cycle was merged, which is named after one of its
+/// functions, as `even'loop` is. Its line says so, and that loop is shown too.
+///
 /// With a world among the files it is the code of the image of that, so a long loop is handed out to several cores
 /// ([Grains]), and the function of its turns is shown behind: `Rivers.go'steps1`.
+///
+/// Behind the code stands what a call costs, a line for each `workload` of the function ([Pricing]).
 raw module CodeShowing
 import CommandLines
 import Assembling
@@ -24,6 +30,7 @@ import Making
 import Modules
 import Pir
 import PirText
+import Pricing
 import Shell
 import Swaps
 import Systems
@@ -38,6 +45,7 @@ const guard: [u8] = "module begins\n\nfn @guard'begin(%start: ptr) -> (u32) effe
 export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let asked = CommandLines.operand(&typed, 0) else ""
   let upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
+  let arm64 = CommandLines.given(&typed, CommandLine.opt_arm64)
   let steps = CommandLines.given(&typed, CommandLine.opt_steps)
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 1, &paths)
@@ -65,10 +73,10 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
-  let which: Targets.Which = if upper then .x64_wide else .x64
+  let which: Targets.Which = if arm64 then .arm64 else if upper then .x64_wide else .x64
   let order = stack(Making.Order(
     target = which,
-    windows = Systems.own == .windows,
+    windows = not arm64 and Systems.own == .windows,
     polishes = true,
     examples = true,
     crew = Commands.deep_crew(&m),
@@ -84,6 +92,15 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   }
   let code = shown(&m, &h, order, asked, plain, upper, steps, any(for one in worlds.used() { not one.is_node }))
   Making.close(&h)
+  // The estimate is of the code of x86-64, which is not what `--arm64` shows.
+  if code == CommandLine.success and not steps and not arm64 {
+    let lines = stack(Lists.List(u8))
+    Pricing.said(&m, paths.used(), module, plain[dot + 1..] else "", &lines)
+    if lines.count != 0 {
+      Shell.say("Estimated Steam Deck time of a call (spec/budget.md, Reading an estimate):\n")
+      Shell.say(lines.used())
+    }
+  }
   return code
 }
 
@@ -121,6 +138,17 @@ positional fn shown(
     let own_name = m.room.copy(name)
     m.room.push(&names, own_name)
     if stays_apart(name, is_one) { m.room.push(&kept, own_name) }
+  }
+  // Of each of those that stands for a function of a merged cycle the loop that it calls, which is shown with it.
+  let loops = stack(Lists.List([u8]))
+  let found = names.count
+  for k in 0..found {
+    let name = names.get(k) else { break }
+    let called = m.room.copy(loop_of(&h, name))
+    m.room.push(&loops, called)
+    if called == "" or any(for had in names.used() { had == called }) { continue }
+    m.room.push(&names, called)
+    m.room.push(&kept, called)
   }
   if names.count == 0 {
     let why = "`. No block or world in these files calls it, so they have no copy of it. Name the file of a caller too"
@@ -164,7 +192,16 @@ positional fn shown(
       if not any(for c in name where c == '.' { true }) { p.write(plain[0..sat(length(plain) - length(own))] else "") }
       p.write(name)
       p.write(made_for(&m, &h, name))
-      p.write(if upper then " for the upper target (Zen 4): " else " for the baseline target (Zen 2): ")
+      if let nth = first_position(for had in names.used() where had == name) {
+        let called = loops.get(i64(nth)) else ""
+        if called != "" {
+          p.write(", a state of the loop ")
+          p.write(called)
+        }
+      }
+      p.write(if order.target == .arm64 then " for ARM64: "
+          else if upper then " for the upper target (Zen 4): "
+          else " for the baseline target (Zen 2): ")
       p.write_number(placed.bytes)
       p.write(" bytes\n")
       CodeMaps.show(&p, map, &h.program, placed)
@@ -194,6 +231,35 @@ positional fn steps_of(m: &Shell.Shell, all: [u8], name: [u8]) -> [u8] {
   let rest = all[from..] else ""
   let end = Texts.find(text = rest, part = "\n}\n") else { return rest }
   return rest[0..end + 3] else rest
+}
+
+// The loop of its cycle that the function [name] of the steps calls, or nothing where it stands for none. Only those
+// that stand for a function of a merged cycle call such a loop, beside the loop itself.
+positional fn loop_of(h: &Making.Making, name: [u8]) -> [u8] {
+  if is_loop(name) { return "" }
+  for one in h.steps.functions.used() {
+    if Pir.text(of = &h.steps, symbol = one.name) != name { continue }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &h.steps, function = one, to = &body) { return "" }
+    for step in body.steps {
+      if step.op != .call { continue }
+      let called = Pir.text(of = &h.steps, symbol = step.symbol)
+      if is_loop(called) { return called }
+    }
+  }
+  return ""
+}
+
+// Whether [name] is that of the merged function of a cycle. Sixteen digits can stand behind, which say for which
+// types and blocks it is.
+positional fn is_loop(name: [u8]) -> bool {
+  if (name[sat(length(name) - 5)..] else "") == "'loop" { return true }
+  return (name[sat(length(name) - 22)..sat(length(name) - 16)] else "") == "'loop'"
+}
+
+example {
+  is_loop("even'loop") and not is_loop("even") and not is_loop("even'loop'0'block1")
+  is_loop("settled'loop'0123456789abcdef")
 }
 
 // What the copy [name] was made for, such as ` (N = 128)`, or nothing for a function that leaves nothing open.

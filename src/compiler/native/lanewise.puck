@@ -156,6 +156,23 @@ export positional fn turns_at_once(c: &Edited.Code, at: u32) -> u32 {
   return if takes(&c, &p, at) and not p.needs_masks then p.lanes else 1
 }
 
+/// What [run] makes of a loop.
+export enum Widening: u8 {
+  stays = 0        /// It stays as it is.
+  blocks = 1       /// It runs in blocks on the processor that was asked about,
+  masked_only = 2  /// or only on one with masks, though that was not the one.
+}
+
+/// What [run] makes of the loop [at] on a processor that has masks if [masks]. As [run] does, it can move steps of the
+/// loop in front of it.
+export positional fn widening(c: &Edited.Code, at: u32, masks: bool, params: [Pir.Param]) -> Widening {
+  let p = stack(Plan)
+  p.masks = masks
+  p.params = params
+  if not takes(&c, &p, at) { return .stays }
+  return if is_masked(&p) or not p.needs_masks then .blocks else .masked_only
+}
+
 // Whether the blocks of the loop stand under masks.
 positional fn is_masked(p: &Plan) -> bool { return p.masks and not p.down and p.second == nowhere and not p.seeks }
 
@@ -1552,6 +1569,9 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     branch.other = rest
   }
   does(&c, &p, Pir.Step(op = .yield), again.used(), finished)
+  // `take` reads what stands for each value now. A pass that copied this loop noted its copy's values there, and the
+  // loop as it was must go on reading its own.
+  c.begin()
   c.take(at, c.place(at).after, rest)
   does(&c, &p, Pir.Step(op = .yield), results.used(), rest)
 }

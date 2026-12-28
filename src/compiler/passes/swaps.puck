@@ -64,8 +64,8 @@ const most_truths: u32 = 256
 // The addresses that each arena begins with.
 const first_bytes: u64 = 1 << 24
 
-/// What came of [polish]. With [Came.unweighed] a side could not be made or priced, which is a fault of the compiler.
-/// A side that only takes too long to price is none: its call stays.
+/// What came of [polish]. With [Came.unweighed] a side could not be made or priced, which is a fault of the compiler. A
+/// side that only takes too long to price is none: its call stays.
 export enum Came: u8 { done = 0 no_memory = 1 unweighed = 2 }
 
 /// The line that says that [count] calls stay where they are since a search came to a limit ([Polishing.Polish.kept]),

@@ -5,5 +5,5 @@ fn pass(v: T) -> T where T in any { return v }
 
 fn first(v: &[u8; 8]) -> u8 {
   let w = pass(v = v[2..6])
-  return w[0] // says R011
+  return w[0]  // says R011
 }

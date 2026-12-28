@@ -6,4 +6,4 @@ fn given(v: i64) -> i64 {
   for _ in 0..3 { all = all ^ 0 }
   return all
 }
-fn least() -> i64 { return wrap(made) } // says T039 placeholder "i64"
+fn least() -> i64 { return wrap(made) }  // says T039 placeholder "i64"

@@ -1,0 +1,351 @@
+/// Has a short loop of many turns take two turns in one, so that half as many jumps back are left (Dongarra and Hinds,
+/// Unrolling Loops in FORTRAN, 1979). Zen 2 takes one jump back in a cycle, so a turn of a few steps waits for its own
+/// jump.
+///
+/// A loop is taken if it has no condition, so that how often it turns is its bound, if that is even and at least
+/// [many], and if a turn costs no more than [short] and has no loop, call, buffer or `switch` in it. It counts its own
+/// turns then, two at a time. A turn still sees what the one before it stored, so no rule about memory is asked.
+///
+/// **Behind all that reads a loop.** It comes over the steps of one function just in front of the choosing of
+/// instructions, behind the passes of `Polishing` and behind what the processor has for loops (`Wider`). A doubled loop
+/// counts by two and has no index, so `Shares` could not split it over several cores and `Lanewise` could not run its
+/// turns side by side. Both have had their look by then, and neither comes again. A loop that `Lanewise` made blocks of
+/// is a loop like any other here, and takes two blocks in a turn where the same holds of it.
+///
+/// A loop of 8 turns that sets in each the bit of its number by a word of four bytes is written out whole, however long
+/// its turn: `Lanewise` had no use for it, and shorter ones were written out by `Rewriting` already.
+///
+/// Costs one walk over the steps of a function that has such a loop, and a look at the steps of another one.
+module Pairing
+import Arenas
+import Edited
+import Interpreter
+import Kinds
+import Pages
+import Pir
+import PirText
+import Purposes
+import Spans
+import Spreads
+import Supplies
+import Texts
+import Verifier
+
+const nowhere: u32 = Pir.nowhere
+const first_bytes: u64 = 1 << 20
+
+// What a turn may cost to be taken twice, by [Edited.cost], and how many turns a loop has at least. A longer turn waits
+// for its own steps and not for its jump, and a loop of fewer turns gains less than its code grows by.
+const short: u32 = 16
+const many: u32 = 16
+// As many turns as a vector of 32 bytes has lanes of four.
+const lanes_of_a_word: u32 = 8
+
+/// The room that the pass takes from one function to the next. What it shows of a function stands until the next one.
+export struct Bench {
+  code: Edited.Code
+  written: Edited.Written
+}
+
+/// Opens [t]. Returns `false` if the system gives no memory.
+export positional fn open(t: &Bench, by: &Pages.System) -> bool {
+  if not t.code.arena.open(by = &by, first = first_bytes) { return false }
+  t.code.arena.count_as(u32(Purposes.Purpose.coding))
+  return true
+}
+
+/// Gives back all memory.
+export positional fn close(t: &Bench) { t.code.arena.close() }
+
+/// Has the short loops of [body] take two turns in one. Returns `false` if there is no room, and leaves [body] as it
+/// was. [body] must not lie in the memory of [t].
+export positional fn run(t: &Bench, body: &Pir.Body) -> bool {
+  let is_asked = any(for step in body.steps {
+    step.op == .loop and (step.number >= many or step.number == lanes_of_a_word)
+  })
+  if not is_asked { return true }
+  let c = &t.code
+  Edited.renew(&c, &t.written)
+  c.room.open(&c.arena.source)
+  Edited.read(&c, &body)
+  pairs(&c)
+  if not c.changed { return not Edited.is_short(&c) }
+  if Edited.is_short(&c) or not Edited.write(&c, 0, &t.written) { return false }
+  body.steps = t.written.steps.used()
+  body.values = t.written.values.used()
+  body.regions = t.written.regions.used()
+  body.operands = t.written.operands.used()
+  body.numbers = c.numbers.used()
+  body.names = c.names.used()
+  return true
+}
+
+// Does so with all loops of [c], the inner ones first.
+positional fn pairs(c: &Edited.Code) {
+  c.copies = 0
+  for at in c.order(0) {
+    c.settle(at)
+    let step = c.step(at)
+    // One with a condition may end in any turn, also between the two.
+    if step.op != .loop or c.step(c.ends(step.region).last).traits & .optional == .optional { continue }
+    let turns = min(u64(max(step.number, 0)), nowhere)
+    let cost = cost_of_turn(&c, step.region) else { continue }
+    if cost <= short and turns >= many and turns % 2 == 0 {
+      pair(&c, at)
+    } else if turns == lanes_of_a_word and sets_bits(&c, step.region) {
+      write_out(&c, at, lanes_of_a_word)
+    }
+  }
+  // What a loop gave is read behind it.
+  if c.changed { for at in c.order(0) { c.settle(at) } }
+}
+
+// What a turn of the loop with the body [region] costs, or `none` for one that is not repeated. The machine code widens
+// whole numbers and adds to addresses for nothing. A vector counts by its lanes, for a loop over vectors takes as many
+// blocks in a turn as are worth it, but as one where it stands for a number.
+positional fn cost_of_turn(c: &Edited.Code, region: u32) -> u32? {
+  let has_marks = any(for at in c.order(region) { c.step(at).op == .lanes_marks })
+  var cost: u32 = 0
+  for at in c.order(region) {
+    let op = c.step(at).op
+    // A `switch` has more regions than a copy of a step takes along.
+    if op == .loop or op == .call or op == .call_pointer or op == .split or op == .stack or op == .switch {
+      return none
+    }
+    let widens = op == .convert and is_whole(c.type(c.result(at)).kind) and is_whole(c.type(c.read_at(at, 0)).kind)
+    let own = if op == .branch then 1 else if widens or op == .offset or op == .index then 0 else c.cost(at)
+    cost = sat(cost + (if has_marks then min(own, 1) else own))
+  }
+  return cost
+}
+
+positional fn is_whole(kind: Kinds.Kind) -> bool { return kind.is_integer() or kind == .bool }
+
+// Whether each turn of [region] sets the bit of its number by a word of four bytes. Eight of these fill the lanes of
+// a vector.
+positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
+  let index = c.params(region)[0] else { return false }
+  var sets = false
+  var reads = false
+  for at in c.order(region) {
+    let op = c.step(at).op
+    if op == .store { return false }
+    if op == .shift_left {
+      var by = c.read_at(at, 1)
+      while c.step(c.maker(by)).op == .prove or c.step(c.maker(by)).op == .convert bound 8 {
+        by = c.read_at(c.maker(by), 0)
+      }
+      if by == index { sets = true }
+    }
+    if op != .load { continue }
+    if c.type(c.result(at)).kind.bytes() != 4 { return false }
+    reads = true
+  }
+  return sets and reads
+}
+
+// How many parameters of the loop [step] count its turns.
+positional fn indexes(step: Pir.Step) -> u32 {
+  return if step.traits & .indexed == .indexed then 1 else 0
+}
+
+// Puts a turn of the loop [step] at the end of the region [to], with [given] for what it carries, and gives what the
+// next one gets.
+positional fn one_turn(
+  c: &Edited.Code,
+  step: Pir.Step,
+  to: u32,
+  index: u32,
+  given: Spans.Span,
+  tag: [u8],
+) -> Spans.Span {
+  c.begin()
+  wrap(c.copies += 1)
+  let params = c.params(step.region)
+  let first = indexes(step)
+  if first == 1 { c.set_now(params[0] else nowhere, index) }
+  for k in 0..given.count { c.set_now(params[k + first] else nowhere, c.listed(given)[k] else nowhere) }
+  let ends = c.ends(step.region)
+  if ends.first != ends.last { c.copy(ends.first, ends.last, to, tag, c.copies) }
+  let next = Spans.Span(at = c.operands.count, count = given.count)
+  for v in c.reads(ends.last) { c.room.push(&c.operands, c.now(v)) }
+  return next
+}
+
+// Writes out the [turns] turns of the loop [at] in its place.
+positional fn write_out(c: &Edited.Code, at: u32, turns: u32) {
+  let step = c.step(at)
+  let flat = c.region(at)
+  let like = c.params(step.region)[0] else nowhere
+  var given = step.operands
+  for k in 0..turns {
+    let index = if indexes(step) == 1 then number(&c, like, k, flat) else nowhere
+    given = one_turn(&c, step, flat, index, given, "^")
+  }
+  for k in 0..given.count { c.replace(c.give_at(at, k), c.listed(given)[k] else nowhere) }
+  c.splice(flat, at)
+  c.remove(at)
+}
+
+// Has the loop [at] run half as often, with two turns in one. It counts them itself then, two at a time.
+positional fn pair(c: &Edited.Code, at: u32) {
+  let step = c.step(at)
+  let made = c.region(at)
+  let first = indexes(step)
+  let params = (c.regions.get(step.region) else Pir.Region()).params
+  let index = c.params(step.region)[0] else nowhere
+  let carried = Spans.Span(at = wrap(params.at + first), count = step.operands.count)
+  let between = one_turn(&c, step, made, index, carried, "^t")
+  let odd = if first == 1 then plus(&c, index, 1, made) else nowhere
+  let after = one_turn(&c, step, made, odd, between, "^t")
+  let nexts = if first == 1 then behind(&c, plus(&c, index, 2, made), c.listed(after)) else after
+  let _ = c.append(c.step(c.ends(step.region).last), c.listed(nexts), c.no_values(), made)
+  c.set_params(made, c.listed(params))
+  if first == 1 {
+    let front = c.region(at)
+    let start = number(&c, index, 0, front)
+    c.splice(front, at)
+    c.set_reads(at, c.listed(behind(&c, start, c.reads(at))))
+    c.set_gives(at, c.listed(behind(&c, c.fresh(c.type(index), index, "^t", c.copies), c.gives(at))))
+  }
+  let row = &c.steps.used()[at] else { return }
+  row.region = made
+  row.number = step.number / 2
+  // What a `workload` counted of the turns is halved with them.
+  let runs = stack(Spreads.Runs)
+  runs.read(step)
+  runs.become((turns) { turns / 2 + turns % 2 })
+  row = runs.noted(row)
+  row.traits = step.traits & ~.indexed
+}
+
+// The list of [first] and then [rest].
+positional fn behind(c: &Edited.Code, first: u32, rest: [u32]) -> Spans.Span {
+  let at = c.room.put(&c.operands, first)
+  c.room.push_all(&c.operands, rest)
+  return Spans.between(at = at, end = c.operands.count)
+}
+
+// The constant [value] at the end of the region [to], named after [like].
+positional fn number(c: &Edited.Code, like: u32, value: u32, to: u32) -> u32 {
+  let type = Pir.single(kind = .u32)
+  wrap(c.copies += 1)
+  let made = c.fresh(type, like, "^c", c.copies)
+  let _ = c.append(Pir.Step(op = .constant, extra = c.lanes_of(value, type)), c.no_values(), [made], to)
+  return made
+}
+
+// [index] and [more] turns, at the end of the region [to].
+positional fn plus(c: &Edited.Code, index: u32, more: u32, to: u32) -> u32 {
+  let by = number(&c, index, more, to)
+  let sum = c.fresh(c.type(index), index, "^t", c.copies)
+  let _ = c.append(Pir.Step(op = .add), [index, by], [sum], to)
+  return sum
+}
+
+// ---- Trials
+
+// What the pass left of a function: how many loops, the bound of the last of them, how many loads, and whether it
+// gives and leaves in memory what it did before.
+struct Shape { loops: u32 = 0 turns: i64 = 0 loads: u32 = 0 is_alike: bool = false }
+
+const trial_base: u64 = 4096
+// A turn whose order counts, so that a turn taken twice or left out shows.
+const chain: [u8] = "    %d = add.wrap %s, %s\n    %t = xor %d, %v\n"
+
+// What the first function of [m] gives for the address of [memory] and [x].
+positional fn gave(m: &Pir.Module, memory: &[u8], x: u64, from: &Arenas.Arena) -> u128? {
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = memory
+  r.base = trial_base
+  r.left = 1 << 20
+  if not Interpreter.open(r = &r, from = &from.source) { return none }
+  let own = r.arguments(2, &from.source) else { return none }
+  own[0] = trial_base else { return none }
+  own[1] = x else { return none }
+  if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return none }
+  let gives = r.handed()
+  if length(gives) != 1 { return none }
+  return gives[0]
+}
+
+// A module with one function whose loop turns [turns] times over the words at its first argument, with [turn] for what
+// makes `%t` of the sum `%s` and the word `%v`.
+positional fn sample(room: &Supplies.Supply, turns: u32, turn: [u8]) -> [u8] {
+  return room.joined([
+    "module m\n\nfn @main(%a: ptr, %x: u32) -> (u32) effect sim {\n  %zero = const u32 0\n",
+    "  %all = loop %i bound ",
+    room.decimal(turns),
+    " carry(%s: u32 = %x) -> (u32) {\n",
+    "    %p = index %a, %i, 4\n    %v = load u32, %p + 0\n",
+    turn,
+    "    next %t\n  }\n  return %all\n}\n"
+  ])
+}
+
+positional fn tried(turns: u32, turn: [u8]) -> Shape? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let source = sample(&room, turns, turn)
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return none }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return none }
+  if not Pir.show(of = &m, function = f, to = &body) { return none }
+  c.read(&body)
+  let memory = stack([u8; 512])
+  for k: u32 in 0..512 { memory[k] = wrap(k * 37) }
+  let before: u128? = gave(&m, &memory, 5, &from)
+  pairs(&c)
+  let written = stack(Edited.Written)
+  if not c.write(0, &written) or c.is_short() { return none }
+  var shape = Shape()
+  for at in c.order(0) {
+    let step = c.step(at)
+    if step.op == .load { shape.loads = sat(shape.loads + 1) }
+    if step.op != .loop { continue }
+    shape.loops = sat(shape.loops + 1)
+    shape.turns = step.number
+  }
+  let now = stack(Pir.begin(of = &m))
+  written.put_into(&m, &c, &room)
+  Pir.finish(of = &m, function = &now)
+  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  if room.short or not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
+  let after: u128? = gave(&m, &memory, 5, &from)
+  let one = before else { return none }
+  let other = after else { return none }
+  shape.is_alike = one == other
+  return shape
+}
+
+example {
+  // 64 turns are 32 with two loads each.
+  let long = tried(64, chain) else { return false }
+  long.loops == 1 and long.turns == 32 and long.loads == 2 and long.is_alike
+  // Too few turns, and an odd number of them, stay as they are.
+  let few = tried(14, chain) else { return false }
+  few.turns == 14 and few.loads == 1 and few.is_alike
+  let odd = tried(63, chain) else { return false }
+  odd.turns == 63 and odd.loads == 1 and odd.is_alike
+}
+
+example {
+  // A loop of 8 turns that sets the bit of each is written out. The verifier asks a proof that a shift fits the word.
+  let bits = "    %one = const u32 1\n    %is = ne %v, %zero\n    %k = prove %i, 0, 7\n    %bit = shl.wrap %one, %k\n"
+  let gathers = "    %c = select %is, %bit, %zero\n    %t = or %s, %c\n"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 14]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let whole = tried(8, room.joined([bits, gathers])) else { return false }
+  whole.loops == 0 and whole.loads == 8 and whole.is_alike
+}

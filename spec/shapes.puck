@@ -222,8 +222,8 @@ workload(first: u32) {
 
 // A machine of 32 bits whose instructions are found by twelve bits, as those of an ARM7TDMI are: 4,096 numbers lead to 32
 // functions, some of which read and write the memory of the guest. That lies in the caches too, so the table that finds the
-// function takes room from it: `--ways bytes` has a byte for each number, which the compiler chooses, and `--ways flat`
-// a distance of two bytes.
+// function takes room from it: a table with a byte for each number takes less of it than one with a distance of two
+// bytes for each.
 struct Guest { registers: [u32; 16] carry: u32 in 0..=1 = 0 taken: u32 = 0 }
 
 struct Room { bytes: [u8; 65536] }
@@ -1202,8 +1202,8 @@ fn is_done(n: u64) -> bool {
 }
 
 /// Works long unless one of two things holds. The first one does in half of the runs and the second one never, so that
-/// half of the runs work: the jump on the second one is asked in the other half alone. With the call of [is_done] apart
-/// (`measure --apart unless_done is_done`) nothing but the last passes tells that.
+/// half of the runs work: the jump on the second one is asked in the other half alone. Where the call of [is_done]
+/// stays apart, nothing but the last passes tells that.
 export fn unless_done(n: u64) -> u64 {
   var x = n
   if n & 1 == 0 or is_done(n = n) {

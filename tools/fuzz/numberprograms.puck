@@ -237,7 +237,7 @@ export struct Program {
   h: u32
   number: u32                       // Of the function that is drawn, and whether it calls the one beside it.
   is_handed: bool
-  is_far: bool                      // Whether the examples call it through one that calls itself.
+  is_far: bool                      // Whether the examples call it through a `discrete` one.
   desk: WideNumbers.Desk
   body: Lists.List(u8)
   asks: Lists.List(u8)                // The examples.
@@ -344,7 +344,7 @@ positional fn draw_function(p: &Program, number: u32) {
     WideNumbers.write_name(&p.room, &p.sheet, " { flag: u32 word: ", p.type)
     p.room.push_all(&p.sheet, " }\n")
   }
-  write_head(&p, "fn f", number, false)
+  write_head(&p, "fn f", number)
   p.room.push_all(&p.sheet, " {\n  var z = x\n  var h: u32 = 0\n")
   if p.is_stored {
     WideNumbers.write_name(&p.room, &p.sheet, "  let row = stack([", p.type)
@@ -803,8 +803,8 @@ positional fn write_result(p: &Program, before: [u8], to: &Lists.List(u8)) {
   p.room.push_all(&to, if p.result == .z then "z" else if p.result == .h then "h" else "z == is_z and h == is_h")
 }
 
-// Writes the parameters of a function and what it returns. One that calls itself takes also how deep it is.
-positional fn write_head(p: &Program, before: [u8], number: u32, far: bool) {
+// Writes the parameters of a function and what it returns.
+positional fn write_head(p: &Program, before: [u8], number: u32) {
   p.room.push_all(&p.sheet, before)
   p.room.push_number(&p.sheet, number)
   WideNumbers.write_name(&p.room, &p.sheet, "(x: ", p.type)
@@ -817,7 +817,6 @@ positional fn write_head(p: &Program, before: [u8], number: u32, far: bool) {
     WideNumbers.write_name(&p.room, &p.sheet, ", is_z: ", p.type)
     p.room.push_all(&p.sheet, ", is_h: u32")
   }
-  if far { p.room.push_all(&p.sheet, ", deep: u32 in 0..2") }
   if p.result == .are_same {
     p.room.push_all(&p.sheet, ") -> bool")
   } else if p.result == .h {
@@ -827,17 +826,13 @@ positional fn write_head(p: &Program, before: [u8], number: u32, far: bool) {
   }
 }
 
-// Writes a function that calls itself once and then the function [number]. The compiler does not take such a one into
-// the example, where it would work out the answer from the literals and leave no code to try.
+// Writes a `discrete` function that calls the function [number]. The compiler does not take such a one into the
+// example, where it would work out the answer from the literals and leave no code to try.
 positional fn write_far(p: &Program, number: u32) {
   let names = if p.result == .are_same then "(x = x, y = y, n = n, m = m, is_z = is_z, is_h = is_h"
       else "(x = x, y = y, n = n, m = m"
-  write_head(&p, "fn far", number, true)
-  p.room.push_all(&p.sheet, " depth deep + 1 {\n  if deep > 0 { return ")
-  p.room.push_all(&p.sheet, "far")
-  p.room.push_number(&p.sheet, number)
-  p.room.push_all(&p.sheet, names)
-  p.room.push_all(&p.sheet, ", deep = deep - 1) }\n  return f")
+  write_head(&p, "discrete fn far", number)
+  p.room.push_all(&p.sheet, " {\n  return f")
   p.room.push_number(&p.sheet, number)
   p.room.push_all(&p.sheet, names)
   p.room.push_all(&p.sheet, ")\n}\n")
@@ -899,13 +894,13 @@ positional fn draw_call(p: &Program, number: u32) {
     write_state(&p, given_z)
     p.room.push_all(&p.asks, ", is_h = ")
     p.room.push_number(&p.asks, p.h)
-    p.room.push_all(&p.asks, if p.is_far then ", deep = 1)\n" else ")\n")
+    p.room.push_all(&p.asks, ")\n")
   } else if p.result == .h {
-    p.room.push_all(&p.asks, if p.is_far then ", deep = 1) == " else ") == ")
+    p.room.push_all(&p.asks, ") == ")
     p.room.push_number(&p.asks, p.h)
     p.room.push_all(&p.asks, "\n")
   } else {
-    p.room.push_all(&p.asks, if p.is_far then ", deep = 1) == " else ") == ")
+    p.room.push_all(&p.asks, ") == ")
     write_state(&p, given_z)
     p.room.push_all(&p.asks, "\n")
   }

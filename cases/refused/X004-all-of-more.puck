@@ -1,0 +1,9 @@
+// What a test tries where there are more inputs than are drawn, but few and quick: native code counts through all of
+// them behind the drawn ones. Each block here fails for one input alone, which its code does not name.
+module One_pair
+fn scatter(a: u8, b: u8) -> u32 { return wrap((u32(a) * 256 + u32(b)) * 2654435761) }
+property(a: u8, b: u8) { scatter(a = a, b = b) != 2509982718 }  // says X004 "`a = 173, b = 94`"
+
+module Signed
+fn joined(a: i16 in -200..200, b: i8) -> i32 { return i32(a) * 512 + i32(b) }
+property(a: i16 in -200..200, b: i8) { joined(a = a, b = b) != -59987 }  // says X004 "`a = -117, b = -83`"

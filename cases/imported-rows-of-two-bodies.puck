@@ -6,8 +6,12 @@ export struct Pair { left: u32 right: u32 }
 
 export const PAIRS: [Pair; 2] = [Pair(left = 23, right = 29), Pair(left = 31, right = 37)]
 
-export const TABLE: [Pair; 4] = [Pair(left = 2, right = 3), Pair(left = 5, right = 7), Pair(left = 11, right = 13),
-    Pair(left = 17, right = 19)]
+export const TABLE: [Pair; 4] = [
+  Pair(left = 2, right = 3),
+  Pair(left = 5, right = 7),
+  Pair(left = 11, right = 13),
+  Pair(left = 17, right = 19)
+]
 
 export fn twice(x: u32) -> u32 { return wrap(x * 2) }
 

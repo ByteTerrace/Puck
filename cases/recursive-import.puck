@@ -1,6 +1,6 @@
 module More
 
-export fn add(x: T, n: u32 in 0..=20) -> T depth n + 1 where T in u32, u64 {
+export fn add(x: T, n: u32 in 0..=20) -> T bound n + 1 where T in u32, u64 {
   if n == 0 { return x }
   return add(x = wrap(x + 1), n = n - 1)
 }

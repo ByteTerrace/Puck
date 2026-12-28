@@ -1,0 +1,21 @@
+raw module Headers
+
+fn down(n: u32 in 0..=9) -> u32 depth n + 1 {  // says E017 "so `depth` says nothing"
+  if n == 0 { return 0 }
+  return down(n = n - 1)
+}
+
+fn mixed(n: u32 in 0..=9) -> u32 depth 16 {  // says E017 "does not end its tail calls"
+  if n == 0 { return 0 }
+  if n == 1 { return mixed(n = 0) }
+  return wrap(1 + mixed(n = n - 1))
+}
+
+fn spun(n: u32) -> u32 depth 16 unbounded {  // says E017 "only for a cycle whose calls are all tail calls"
+  return wrap(1 + spun(n = n))
+}
+
+fn ways(n: u32 in 0..=9) -> u32 bound n + 1 {  // says E017 "calls its cycle twice"
+  if n == 0 { return 1 }
+  return wrap(ways(n = n - 1) + ways(n = n - 1))
+}

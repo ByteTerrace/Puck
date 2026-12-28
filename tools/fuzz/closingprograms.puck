@@ -293,7 +293,7 @@ positional fn write_step(p: &Program, s: Step, is_down: bool) {
 
 positional fn write_loop(p: &Program, number: u32, l: &Loop) {
   let to = &p.sheet
-  p.room.push_all(&to, "fn run")
+  p.room.push_all(&to, "discrete fn run")
   p.room.push_number(&to, number)
   p.room.push_all(&to, "(v: &[u")
   p.room.push_number(&to, p.bits)
@@ -305,10 +305,7 @@ positional fn write_loop(p: &Program, number: u32, l: &Loop) {
   p.room.push_number(&to, p.wide)
   p.room.push_all(&to, ", k: u")
   p.room.push_number(&to, p.bits)
-  p.room.push_all(&to, ", deep: u32 in 0..2) -> u64 depth deep + 1 {\n  if deep > 0 {\n")
-  p.room.push_all(&to, "    return run")
-  p.room.push_number(&to, number)
-  p.room.push_all(&to, "(v = &v, w = &w, from = from, end = end, k = k, deep = deep - 1)\n  }\n")
+  p.room.push_all(&to, ") -> u64 {\n")
   let than = if l.to_end then ">" else ">="
   for text in stack(["  if end ", than, " length(v) or end ", than, " length(w) { return 1 }\n"]) {
     p.room.push_all(&to, text)
@@ -402,11 +399,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.drawn.close(group)
     if is_last { break }
   }
-  p.room.push_all(&to, "  return o\n}\nfn far(o: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
-  p.room.push_all(
-    &to,
-    "  if deep > 0 { return far(o = o, deep = deep - 1) }\n  return all(o = o)\n}\nexample { far(o = 0, deep = 1) == 0 }\n",
-  )
+  p.room.push_all(&to, "  return o\n}\ndiscrete fn far(o: u32) -> u32 {\n")
+  p.room.push_all(&to, "  return all(o = o)\n}\nexample { far(o = 0) == 0 }\n")
 }
 
 positional fn draw_view(p: &Program, count: u32 in 0..=300, near: View) -> View {
@@ -465,7 +459,7 @@ positional fn draw_call(p: &Program, number: u32 in 1..=8) {
   put_number(&p, end)
   p.room.push_all(&to, ", k = ")
   put_number(&p, k)
-  p.room.push_all(&to, ", deep = 1) != ")
+  p.room.push_all(&to, ") != ")
   put_number(&p, run(&p, &l, stack([v, w]), from, end, k))
   p.room.push_all(&to, " { return ")
   p.room.push_number(&to, number)

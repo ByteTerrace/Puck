@@ -1,5 +1,5 @@
-/// A function that empties an arena only where it returns `false`. Who goes on for `true` has all that lay there, and was
-/// refused as if it were over (E019). It is said through a second function too.
+/// A function that empties an arena only where it returns `false`. Who goes on for `true` has all that lay there, and
+/// was refused as if it were over (E019). It is said through a second function too.
 module EndedForOneResult
 import Arenas
 

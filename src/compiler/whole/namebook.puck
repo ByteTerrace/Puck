@@ -121,8 +121,8 @@ export struct Book {
 
 // ---- The words of a command
 
-/// Puts the programs that the words of a command name into [to]: the file of `--root`, and as paths the operands
-/// behind the first [skip], with `--and` between programs.
+/// Puts the programs that the words of a command name into [to]: the file of `--root`, and as paths the operands behind
+/// the first [skip], with `--and` between programs.
 export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, skip: u64, to: &Scope) {
   let at = stack([0u64])
   let one = stack(CommandLines.Item)

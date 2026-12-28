@@ -30,6 +30,7 @@ import Guarding
 import Inspecting
 import Linked
 import Lists
+import Lowered
 import Merged
 import Merging
 import Modules
@@ -41,6 +42,7 @@ import Polishing
 import Printing
 import Purposes
 import Resources
+import Routines
 import Sha256
 import ShaderStages
 import Sourcing
@@ -87,6 +89,8 @@ export struct Order {
   /// Whether the steps go through the passes later ([polish]), which use the lines with `=>` of all modules as
   /// [polishes] does.
   lines: bool = false
+  /// Whether each proof looks whether a step back left all as it found it, as `check --scribble` has it.
+  checks_trials: bool = false
 }
 
 export struct Making {
@@ -186,6 +190,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1)
   // The passes use the lines with `=>` of every module that the program has, also of one that it only names.
   p.lines = order.polishes or order.lines
+  p.checks_trials = order.checks_trials
   if is_guarded(order) { Sourcing.needs(&p, Guarding.asker) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
@@ -200,6 +205,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.begun = true
   h.versions.crew = order.crew
   h.versions.tells = order.tells
+  h.versions.checks_trials = order.checks_trials
   asks(&h, order, &asked)
   if let dot = first_position(for c in order.also where c == '.') {
     let _ = asks_of(&h, order.also[0..dot], order.also[dot + 1..])
@@ -208,14 +214,27 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")
   }
   h.versions.make()
+  if h.versions.differed != 0 {
+    if let one = h.versions.all.get(h.versions.differed - 1) {
+      let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
+      return refuse(
+        &h,
+        h.room.joined(["puckc bug: the proof of `", name, "` did not find all as it was behind a step back"]),
+      )
+    }
+  }
   for one in h.versions.all.used() {
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
     let at = Sourcing.place_of(&h.program, one.home, one.node, 0)
     let op = h.room.decimal(one.op)
-    let line = h.room.joined(
-      ["puckc bug compiling `", name, "`. Report with a minimal program. Operation ", op, " at ", at],
-    )
+    let line = if one.op == Lowered.unmerged_call
+        then h.room.joined(
+          ["puckc bug compiling `", name, "`: a tail call of its cycle was not made a turn of a loop, at ", at],
+        )
+        else h.room.joined(
+          ["puckc bug compiling `", name, "`. Report with a minimal program. Operation ", op, " at ", at],
+        )
     return refuse(&h, line)
   }
   // Who reads the blocks of many modules goes on, and holds back those that lead to such a check ([Examining]).
@@ -461,6 +480,7 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is.
   Edited.own_rows(&h.versions.o.room, &h.steps)
   if not by_block(&h, begins(order), &by, &told) { return said(&h, "", &told) }
+  if order.polishes and not branched(&h, &told) { return false }
   let m = &h.linked
   if h.press.link_up(&h.steps, &h.program, &origins, &h.versions, begins(order), &h.cache, &by, &told, &m, &image) {
     return true
@@ -591,6 +611,17 @@ export positional fn entry_at(h: &Making, name: [u8]) -> Entry? {
   if row == 0 { return none }
   let one = &h.press.linked.functions.used()[row - 1] else { return none }
   return Entry(offset = one.offset, stack = one.stack)
+}
+
+/// Where the routine that a `reveal` calls ([Routines.reveal]) begins in the code of [program], or `none` where nothing
+/// calls it. [forgets_linked] takes this away too.
+export positional fn reveal_at(h: &Making) -> u32? {
+  if not h.pressed { return none }
+  let symbol = Pir.find(of = &h.linked, name = Routines.reveal) else { return none }
+  let row = Linked.entry(&h.press.linked.placed_at, symbol)
+  if row == 0 { return none }
+  let one = &h.press.linked.functions.used()[row - 1] else { return none }
+  return one.offset
 }
 
 /// Makes the steps of all that the asked module exports, for who links them into other code, as the shaders do with

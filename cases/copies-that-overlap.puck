@@ -18,14 +18,13 @@ fn mixed(a: S, c: S) -> u64 {
       + w.m7 * 10000000)
 }
 
-// It calls itself and so stays a call, which hands the structs on by their addresses.
-fn far(a: S, c: S, deep: u32 in 0..2) -> u64 depth deep + 1 {
-  if deep > 0 { return far(a = a, c = c, deep = deep - 1) }
+// It stays a call, which hands the structs on by their addresses.
+discrete fn far(a: S, c: S) -> u64 {
   return mixed(a = a, c = c)
 }
 
 example {
   let a = S(m0 = 1, m1 = 1, m2 = 1, m3 = 1, m4 = 1, m5 = 1, m6 = 1, m7 = 1)
   let c = S(m0 = 2, m1 = 2, m2 = 2, m3 = 2, m4 = 2, m5 = 2, m6 = 2, m7 = 2)
-  far(a = a, c = c, deep = 1) == 12121212
+  far(a = a, c = c) == 12121212
 }
