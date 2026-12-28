@@ -64,7 +64,8 @@ export struct Linker {
   bench: Coding.Bench
   crew: Crews.Crew               /// The threads, if somebody lends some.
   hands: &[Waves.Hand]
-  ahead: &[[u8]] = []            // By row of the module what [make_ahead] made of it, or nothing.
+  ahead: &[[u8]] = []            // By row of the module what [make_ahead] made of it, or nothing,
+  aside: Arenas.Arena            // and where those texts lie, apart so that they can go ([settle]).
   low: Lists.List(Linked.Piece)
   wide: Lists.List(Linked.Piece)
   low_at: Lists.List(u32)        // By symbol, from 1.
@@ -88,10 +89,18 @@ export positional fn open(l: &Linker, goal: Linked.Goal, by: &Pages.System) -> b
   return Coding.open(&l.bench, &by)
 }
 
-/// Gives back what [open] and [lend] took.
-export positional fn close(l: &Linker) {
+/// Gives back what only the making of code needs: the bench of [l], those of its cores, and the texts that they made
+/// ahead. It comes behind the last [link] of [l], which may not be asked again; what was placed stays.
+export positional fn settle(l: &Linker) {
   for k in 0..length(l.hands) { if let hand = &l.hands[k] { Waves.close(&hand) } }
   Coding.close(&l.bench)
+  l.ahead = []
+  l.aside.close()
+}
+
+/// Gives back what [open] and [lend] took.
+export positional fn close(l: &Linker) {
+  l.settle()
   l.scratch.close()
   l.arena.close()
 }
@@ -292,6 +301,11 @@ positional fn make_ahead(l: &Linker, m: &Pir.Module, cache: &BuildCaches.Cache, 
   }
   let ahead: &[[u8]] = l.room.zeros(m.functions.count)
   if l.room.short or jobs.count <= 1 { return }
+  // Without memory for the texts the waves make each function when it is asked for.
+  if not l.aside.open(by = &by, first = first_bytes) { return }
+  l.aside.count_as(u32(Purposes.Purpose.linking))
+  let texts = stack(Supplies.Supply)
+  texts.open(&l.aside.source)
   l.see(&m)
   let before = l.clock
   let began = Clocks.now(before)
@@ -300,9 +314,11 @@ positional fn make_ahead(l: &Linker, m: &Pir.Module, cache: &BuildCaches.Cache, 
   // The texts lie where the next wave writes its own.
   for k in 0..jobs.count {
     let job = jobs.get(k) else { break }
-    ahead[job.row] = l.room.copy(job.text) else { continue }
+    ahead[job.row] = texts.copy(job.text) else { continue }
   }
+  if texts.short { l.room.mark_short() }
   l.ahead = ahead
+  for k in 0..length(l.hands) { if let hand = &l.hands[k] { Waves.forgets(&hand) } }
 }
 
 // Lets the cores make all of [wave] that the store does not have.

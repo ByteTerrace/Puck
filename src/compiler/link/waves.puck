@@ -79,6 +79,9 @@ export positional fn close(hand: &Hand) {
   hand.is_open = false
 }
 
+/// Gives back the texts of the last wave, once whoever asked for it has read them.
+export positional fn forgets(hand: &Hand) { if hand.is_open { hand.kept.reset_keeping(to = 0, spare = 0) } }
+
 fn work(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]
   let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
