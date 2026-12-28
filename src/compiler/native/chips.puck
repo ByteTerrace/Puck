@@ -271,8 +271,6 @@ export const by_themselves: [Own] = [
   Own(chip = .arm64, op = .root, registers = long_sequences),
   Own(chip = .arm64, op = .shift_pair, registers = long_sequences),
   Own(chip = .arm64, op = .carryless, registers = long_sequences),
-  Own(chip = .arm64, op = .deposit, registers = long_sequences),
-  Own(chip = .arm64, op = .gather, registers = long_sequences),
   Own(
     chip = .arm64,
     op = .vector_unary,

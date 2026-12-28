@@ -345,8 +345,6 @@ export positional fn binary(
       let ins = Lir.Ins(op = .rotate, size = size, member = if op == .rotate_left then 0 else 1)
       s.make(ins, [a, b])
     }
-    deposit { s.make(Lir.Ins(op = .deposit, size = size), [a, b]) }
-    gather { s.make(Lir.Ins(op = .gather, size = size), [a, b]) }
     checksum { s.make(Lir.Ins(op = .checksum), [a, b]) }
     else {
       s.refuse(.shader)

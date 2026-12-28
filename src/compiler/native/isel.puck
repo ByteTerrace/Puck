@@ -8,6 +8,7 @@
 /// A comparison that only a branch or a choice reads is made where that is, and leaves its answer in the flags. An
 /// address that only loads and stores read stays in their operands.
 module Isel
+import Deposits
 import Hidden
 import Integers
 import IselCalls
@@ -1182,7 +1183,8 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
         rotate_right {
       w.operator(step)
     }
-    deposit, gather, checksum {
+    deposit, gather { s.set(value, [Deposits.chosen(&s, step)]) }
+    checksum {
       let kind = s.type_of(value).kind
       let x = s.leaf(a, 0)
       let y = s.leaf(b, 0)
@@ -1382,6 +1384,8 @@ export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
     }
   }
   IselRanges.work_out(&w.s)
+  s.never = []
+  s.asked = []
   w.plan_conditions()
   w.buffers(&m, kept)
   IselCalls.parameters(&s)
