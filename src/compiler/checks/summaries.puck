@@ -101,8 +101,11 @@ export const moved_alone: u32 = 0xF
 export const side: u64 = 0x600
 /// In place of the parameter with [outside]: what a block gives that the function was handed,
 export const given: u64 = 0xF
-/// or memory that the function took, by the number [inner].
+/// or memory that the function took, by the number [inner],
 export const site: u64 = 0xE
+
+/// or of what a block is handed, a buffer of the function, which is gone when that returns.
+export const buffer: u64 = 0xD
 
 /// The greatest number of such memory, which is the highest bits of a hash of what a caller can know of it.
 export const site_bits: u32 = 30
@@ -140,6 +143,9 @@ export positional fn on_holds(on: u64) -> bool { return on & 1 != 0 }
 
 /// Which side [Entry.rest] of the second is said for where that parameter holds, or where it does not.
 export positional fn side_of(holds: bool) -> u64 { return if holds then 0x200 else 0x400 }
+
+/// Whether [by], the second entry of [Verb.gives], is a buffer of the function.
+export positional fn is_buffer(by: Entry) -> bool { return by.rest & (outside | 0xF) == outside | buffer }
 
 /// Whether the sentence [of] says that nothing is put.
 export positional fn is_empty(of: Said) -> bool { return of.by.rest & ~side == 0 and of.by.outer == 0 }

@@ -3149,21 +3149,34 @@ positional fn say_taken(l: &Lifetimes, verb: Summaries.Verb, what: Summaries.Ent
   }
 }
 
+// Whether a caller knows one of the sources that the memory [base] was taken from, so that [say_taken] says something.
+positional fn is_from_known(l: &Lifetimes, base: Abodes.Abode) -> bool {
+  return any(for m in 0..size(&l, base.source) {
+    let kind = base_of(&l, member(&l, base.source, m)).kind
+    kind == .place or kind == .found
+  })
+}
+
 // The second entry of [Summaries.Verb.gives] for what the last run of a block gave.
 const given_last: u64 = Summaries.outside | Summaries.given | Summaries.fresh
 
 // Says that a block is handed as [what] one of the places [set]. Memory that the function took is no place for a caller,
-// who hears from where it is instead.
+// who hears from where it is instead. Of a buffer of this function, and of what is from a source that no caller knows, it
+// hears only that it is gone behind the call.
 positional fn say_lent(l: &Lifetimes, what: Summaries.Entry, set: u32) {
   var known = set
   for m in 0..size(&l, set) {
     let k = member(&l, set, m)
+    if k == outer { continue }
     let base = base_of(&l, k)
-    if k != outer and base.kind == .given and not is_run_over(&l, k) {
+    if is_local(&l, k, 3) or (base.kind == .room and not is_from_known(&l, base)) {
+      say(&l, .gives, what, Summaries.Entry(rest = Summaries.outside | Summaries.buffer))
+    }
+    if base.kind == .given and not is_run_over(&l, k) {
       known = SetPools.without(&l.sets, known, SetPools.one(k))
       say(&l, .gives, what, Summaries.Entry(rest = given_last))
     }
-    if k == outer or base.kind != .room { continue }
+    if base.kind != .room { continue }
     known = SetPools.without(&l.sets, known, SetPools.one(k))
     let fresh = if is_run_over(&l, k) then 0u64 else Summaries.fresh
     say_taken(&l, .gives, what, base, Summaries.took | fresh)
@@ -4389,6 +4402,10 @@ positional fn calls(
       }
       if Summaries.verb(row.what) != u32(Summaries.Verb.gives) { continue }
       let what = Summaries.Entry(outer = row.what.outer, rest = row.what.rest & 0xF)
+      if Summaries.is_buffer(row.by) {
+        say(&l, .gives, what, row.by)
+        continue
+      }
       let its = meant(&l, &types, &m, f, at, step, row.by, 0)
       if row.by.outer == 0 and row.by.rest == given_last {
         say(&l, .gives, what, row.by)
@@ -6680,6 +6697,37 @@ positional fn blocks(
       if base.kind == .local and base.root == at { fault(&l, Fault(why = .stored, at = at)) }
     }
   }
+  if is_kept_there(&l, &types, &facts, at, end) { fault(&l, Fault(why = .stored, at = at)) }
+}
+
+// Whether memory of this function shows behind the call [at], whose blocks go to before [end], what a block was lent. Where
+// it would lie anywhere else, the step that puts it there was told already.
+positional fn is_kept_there(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, at: u32, end: u32) -> bool {
+  // What a block made itself is there only if something from outside leads to it.
+  var led = empty
+  var is_more = true
+  while is_more bound greatest(u32) {
+    is_more = false
+    var key: u32 = 0
+    while true bound greatest(u32) {
+      let k = next_held(&l, &l.now, key) else { break }
+      key = sat(k + 1)
+      let own = abode(&l, k).base
+      let its = base_of(&l, k)
+      let is_inner = (its.kind == .local or its.kind == .room) and its.born >= at and its.born < end
+      if is_inner and not has(&l, led, own) { continue }
+      let set = holds_at(&l, &l.now, k)
+      let more = SetPools.without(&l.sets, bases_of(&l, set), led)
+      if more == empty or over_by(&l, &types, &facts, &l.now, k) != nowhere { continue }
+      for n in 0..size(&l, more) {
+        let one = abode(&l, member(&l, more, n))
+        if one.kind == .local and one.root == at and is_local(&l, k, 3) { return true }
+      }
+      led = both(&l, led, more)
+      is_more = true
+    }
+  }
+  return false
 }
 
 // What a function does with memory that it takes itself: it reads it behind a run, takes it for a run that it hands it
@@ -6908,7 +6956,7 @@ positional fn sum_of_blocks(l: &Lifetimes, step: Core.Step, changed: u32) -> u64
 }
 
 // Has the parameter [param] of a block, its [nth], lead to what the function [f] says that it hands to that, or for one
-// that says nothing to memory of its own.
+// of which not all is known, and that says nothing, to memory of its own.
 positional fn lend(
   l: &Lifetimes,
   types: &Types.Table,
@@ -6929,12 +6977,15 @@ positional fn lend(
         and Summaries.param(one.what) == nth
         and one.by.rest & Summaries.took == 0
   })
+  let is_all = is_said or (Summaries.is_read(rows) and Summaries.gaps(rows) == .none)
   for row in rows {
     let one = Summaries.said(row)
     if Summaries.verb(one.what) != u32(Summaries.Verb.gives) or Summaries.param(one.what) != nth { continue }
-    if one.by.rest & Summaries.took != 0 {
-      let its = SetPools.one(callees_own(&l, &types, &m, f, at, step, one.by, part_lent(one), false))
-      let set = if is_said then its else SetPools.with(&l.sets, its, lent)
+    let is_buffer = Summaries.is_buffer(one.by)
+    if is_buffer or one.by.rest & Summaries.took != 0 {
+      let its = if is_buffer then SetPools.one(lent)
+          else SetPools.one(callees_own(&l, &types, &m, f, at, step, one.by, part_lent(one), false))
+      let set = if is_all then its else SetPools.with(&l.sets, its, lent)
       flow(&l, param, set, empty)
       var atom = own.first
       while atom != nowhere bound greatest(u32) {
@@ -6960,7 +7011,7 @@ positional fn lend(
       atom = its.next
     }
   }
-  if is_said { return }
+  if is_all { return }
   flow(&l, param, SetPools.one(lent), empty)
 }
 
