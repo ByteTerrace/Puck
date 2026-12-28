@@ -117,6 +117,8 @@ positional fn add(
   made.defines = wrap(u32(length(defs)))
   made.uses = wrap(u32(length(uses)))
   made.statement = at(&c, n).statement
+  // It stands behind the body if that one does.
+  made.cold = at(&c, n).cold
   room.push_all(&c.args, defs)
   room.push_all(&c.args, uses)
   let there = room.put(&w.added, Added(ins = made))
