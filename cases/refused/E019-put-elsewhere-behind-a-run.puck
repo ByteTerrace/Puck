@@ -1,0 +1,69 @@
+// Beside `cases/put-elsewhere-behind-a-run.puck`: a run leaves a view in one member, and the function copies it from there
+// into another one. So it lies there for the next run, or behind the last one.
+module PutElsewhereBehindARun
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let made = room([u32; 2], &a.source) else { return [] }
+  made[0] = n
+  return made
+}
+
+fn copies_between(a: &Arenas.Arena, d: &Desk, do: fn()) {
+  do()
+  d.taken = d.other
+  do()
+  a.reset(0)
+}
+fn back_where_it_was(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  copies_between(a = &a, d = &d, do = () { d.other = d.taken })
+  return d.taken[0] else 1  // says E019
+}
+
+fn copies_behind(d: &Desk, do: fn()) {
+  do()
+  d.taken = d.other
+}
+fn taken_by_the_block(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = []
+  copies_behind(d = &d, do = () { d.other = some(a = &a, n = 4) })
+  a.reset(0)
+  return d.taken[0] else 1  // says E019
+}
+
+fn moves(d: &Desk, do: fn()) {
+  do()
+  let had = d.other
+  d.other = []
+  do()
+  d.taken = had
+}
+fn moved_from_there(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = []
+  moves(d = &d, do = () { d.other = some(a = &a, n = 4) })
+  a.reset(0)
+  return d.taken[0] else 1  // says E019
+}
+
+// Another function has the runs.
+fn hands_on(a: &Arenas.Arena, d: &Desk, do: fn()) { copies_between(a = &a, d = &d, do = do) }
+fn handed_on(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  hands_on(a = &a, d = &d, do = () { d.other = d.taken })
+  return d.taken[0] else 1  // says E019
+}
+
+fn runs_within(a: &Arenas.Arena, d: &Desk, do: fn()) { copies_between(a = &a, d = &d, do = () { do() }) }
+fn in_an_inner_block(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  runs_within(a = &a, d = &d, do = () { d.other = d.taken })
+  return d.taken[0] else 1  // says E019
+}

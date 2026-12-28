@@ -70,7 +70,10 @@ export positional fn takes_params(w: &Weaving.Loom) {
       w.l.c.room.push(&params, made)
       w.l.c.room.push(&own, made)
     }
-    if v != nowhere { Weaving.takes(&w.l, v, type, own.used()) }
+    if v != nowhere {
+      Weaving.takes(&w.l, v, type, own.used())
+      if not w.is_bare { Weaving.says_fixed(&w, v) }
+    }
   }
   takes_handed(&w, &params)
   if w.counts.depth != 0 {
@@ -106,7 +109,7 @@ positional fn takes_handed(w: &Weaving.Loom, params: &Lists.List(u32)) {
   for type in w.threads_ { w.l.c.room.push(&w.values, w.l.fresh(type)) }
   w.threads = Spans.between(at = from, end = w.values.count)
   w.l.c.room.push_all(&params, w.values.used()[at..] else [])
-  marks_handed(&w, sat(sat(params.count - w.values.count) + at), sat(from - at))
+  marks_handed(&w, (sat(params.count - w.values.count) + at), sat(from - at))
 }
 
 // Says which of the values that the function takes from the value [at] on are secrets: the [count] that the blocks read
@@ -164,7 +167,7 @@ export positional fn takes_block(w: &Weaving.Loom, region: u32) {
   for type in w.threads_ { w.l.c.room.push(&w.values, w.l.fresh(type)) }
   w.threads = Spans.between(at = from, end = w.values.count)
   w.l.c.room.push_all(&params, w.values.used()[from..] else [])
-  marks_handed(&w, sat(sat(params.count - w.values.count) + at), sat(from - at))
+  marks_handed(&w, (sat(params.count - w.values.count) + at), sat(from - at))
   w.l.c.set_params(w.l.region, params.used())
 }
 
@@ -174,7 +177,7 @@ positional fn takes_as(w: &Weaving.Loom, v: u32, params: &Lists.List(u32)) {
   Weaving.held_as(&w, v, &types)
   let own = stack(Lists.List(u32))
   for type in types.used() {
-    if w.secrets.is_secret(&w.l.body, v) { Weaving.veils(&w, sat(params.count + own.count)) }
+    if w.secrets.is_secret(&w.l.body, v) { Weaving.veils(&w, (params.count + own.count)) }
     w.l.c.room.push(&own, w.l.fresh(type))
   }
   let _ = Weaving.holds(&w, v, own.used(), 0)

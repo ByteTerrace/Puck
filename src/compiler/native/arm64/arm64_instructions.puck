@@ -812,7 +812,7 @@ export positional fn run_of(coded: u32, wide: bool) -> u64? {
   let turned = (coded >> run_immr) & 63
   let length_bits = (high << run_immr) | (~coded & 63)
   if length_bits == 0 or (high == 1 and not wide) { return none }
-  let level: u32 = sat(31 - lzcnt(length_bits))
+  let level: u32 = (31 - lzcnt(length_bits))
   if level == 0 { return none }
   let size: u32 = 1u32 << level
   let most = size - 1

@@ -1,8 +1,7 @@
-/// What each function of the program may do (`spec/pir.md` §4): what its own steps do, and what those do that it
-/// calls.
+/// What each function of the program may do (`spec/pir.md` §4): what its own steps do, and what those do that it calls.
 ///
-/// One walk over all steps, and then a list of the functions that have changed, each of which is told to its callers: at
-/// most a few times each, since there are few effects.
+/// One walk over all steps, and then a list of the functions that have changed, each of which is told to its callers:
+/// at most a few times each, since there are few effects.
 module Abilities
 import Effects
 import Lists

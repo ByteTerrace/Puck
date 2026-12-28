@@ -25,8 +25,8 @@ export struct Page {
 
 export struct Facts {
   pages: [Page] = []
-  /// The names in its code that can be modules. Those that only its tests have stand in [tests], and those in the
-  /// links of its comments in [links].
+  /// The names in its code that can be modules. Those that only its tests have stand in [tests], and those in the links
+  /// of its comments in [links].
   names: [[u8]] = []
   tests: [[u8]] = []
   links: [[u8]] = []
@@ -65,14 +65,17 @@ positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
     let whole = tree.node(id)
     if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
       let implements = if tree.own_name(id, 2) == "implements" then tree.own_name(id, 3) else ""
-      room.push(&pages, Page(
-        name = room.copy(tree.own_name(id, 1)),
-        implements = room.copy(implements),
-        is_interface = kind == .Interface,
-        is_plan = kind == .World or kind == .Node,
-        is_world = kind == .World,
-        node = id,
-      ))
+      room.push(
+        &pages,
+        Page(
+          name = room.copy(tree.own_name(id, 1)),
+          implements = room.copy(implements),
+          is_interface = kind == .Interface,
+          is_plan = kind == .World or kind == .Node,
+          is_world = kind == .World,
+          node = id,
+        ),
+      )
     }
     if kind == .Example { mark(sorts, whole, 2) }
     if kind == .Function {
@@ -93,7 +96,7 @@ positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
     if (tree.tokens.kinds[k] else .End) == .Name {
       if is_capital(text) { if sort == 2 { put_name(&room, &tests, text) } else { put_name(&room, &names, text) } }
     }
-    let is_file = (tree.tokens.kinds[k] else .End) == .String and k >= 2 and tree.tokens.text(sat(k - 2)) == "file"
+    let is_file = (tree.tokens.kinds[k] else .End) == .String and k >= 2 and tree.tokens.text((k - 2)) == "file"
     if is_file { put_name(&room, &beside, tree.tokens.value(k)) }
     if sort == 2 { continue }
     // Whether a token begins a line can say how it is read.
@@ -157,13 +160,13 @@ positional fn facts_of(source: [u8], room: &Supplies.Supply) -> Facts {
 }
 
 const text_of_example: [u8] = """
-  /// It leads to [Linked.there].
-  raw module Named implements Faces
-  import Near
-  const page: [u8] = file("page.txt")
-  fn own(a: Types.One) -> u32 { return Far.far(a) }
-  example { Tried.it() }
-  """
+/// It leads to [Linked.there].
+raw module Named implements Faces
+import Near
+const page: [u8] = file("page.txt")
+fn own(a: Types.One) -> u32 { return Far.far(a) }
+example { Tried.it() }
+"""
 
 example {
   let arena = stack(Arenas.Arena)

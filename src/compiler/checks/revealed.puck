@@ -385,16 +385,16 @@ positional fn note(
   var nth: u32 = 0
   for param in (f.params.view(m.params.used()) else []) {
     let own = nth
-    nth = sat(nth + 1)
+    nth = (nth + 1)
     if types.row(param.type).is.form == .behaviour { continue }
     let v = b.read(step, k)
-    k = sat(k + 1)
+    k = (k + 1)
     if v == nowhere or not can_hide(&types, param.type) { continue }
     var told = told_of(rows, own)
     if is_unknown { told = Told(param = own, itself = true, beyond = true) }
     if not told.itself and not told.beyond { continue }
     let of = origins(&r, &types, &m, &b, v, 0, told.beyond)
-    r.room.push(&r.shown, Shown(at = at, of = of, by = sat(k - 1)))
+    r.room.push(&r.shown, Shown(at = at, of = of, by = (k - 1)))
   }
 }
 
@@ -665,7 +665,7 @@ positional fn is_written_by(r: &Revealed, types: &Types.Table, m: &Modules.Modul
   for param in (f.params.view(m.params.used()) else []) {
     if types.row(param.type).is.form == .behaviour { continue }
     let v = b.read(step, k)
-    k = sat(k + 1)
+    k = (k + 1)
     if v == nowhere or not can_hide(&types, param.type) { continue }
     let type = SecretShapes.put_in(&types, param.type, given)
     if not SecretShapes.writes(&types, type) or SecretShapes.behind(&types, param.type, given) == 0 { continue }

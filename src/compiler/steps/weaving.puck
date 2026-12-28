@@ -492,14 +492,14 @@ positional fn goal(w: &Loom, from: u32, slots: &Lists.List(Pir.Type), to: u32, v
   for v in (values.view(w.values.used()) else []) {
     let type = w.l.c.type(v)
     var which: u32 = 0
-    while which < types.count and types.get(which) != type bound greatest(u32) { which = sat(which + 1) }
+    while which < types.count and types.get(which) != type bound greatest(u32) { which = (which + 1) }
     if which == types.count {
       w.l.c.room.push(&types, type)
       w.l.c.room.push(&next, 0)
     }
     // Goals do not meet, so what one has no use for another one can have.
     var place = next.get(which) else 0
-    while place < slots.count and slots.get(place) != type bound greatest(u32) { place = sat(place + 1) }
+    while place < slots.count and slots.get(place) != type bound greatest(u32) { place = (place + 1) }
     if place >= slots.count { place = w.l.c.room.put(&slots, type) }
     let _ = next.set(index = which, item = sat(place + 1))
     w.l.c.room.push(&at, place)
@@ -748,12 +748,34 @@ export positional fn says(w: &Loom, v: u32) {
   if x == nowhere or w.l.type_at(v) != 0 or w.l.words_in(v) != 0 { return }
   // Of an enum with a payload the prover knows which variant it is, and its one word holds the payload too.
   if w.l.plain(w.l.body.value(v).type).kind == .none { return }
+  // What only one variant holds is any number while the enum is another one.
+  if w.l.body.value(v).is_held { return }
   let type = w.l.c.type(x)
-  if not type.kind.is_integer() or type.lanes > 1 or type.kind.bytes() > 16 { return }
+  let is_whole = type.kind.is_integer() and type.lanes <= 1 and type.kind.bytes() <= 16
+  if not is_whole and (not type.kind.is_fixed() or w.l.body.value(v).unit != 0) { return }
   let range = w.l.range(v)
   let full = Bounds.full(type.kind)
   if not range.within(full) or full.within(range) { return }
   w.l.set(v, Counting.proved(&w.l, x, range))
+}
+
+/// The same of [v] and what is asked of it, for its fixed-point numbers alone: a parameter, a member that was read or
+/// what a call gave. Nothing in the steps says that a sum of such numbers stays within its type or how short the number
+/// under a root is, where the range of a whole number is asked for in front of each step that rests on it.
+export positional fn says_fixed(w: &Loom, v: u32) {
+  if is_fixed(&w, v) { says(&w, v) }
+  let whole = w.l.body.value(v)
+  var at = whole.first
+  while at != nowhere bound greatest(u32) {
+    let one = w.l.body.value(at)
+    if is_fixed(&w, at) and w.l.is_always(whole.type, one.nth) { says(&w, at) }
+    at = one.next
+  }
+}
+
+positional fn is_fixed(w: &Loom, v: u32) -> bool {
+  let x = w.l.now[v] else nowhere
+  return x != nowhere and w.l.type_at(v) == 0 and w.l.c.type(x).kind.is_fixed()
 }
 
 export positional fn brought_by(w: &Loom, at: u32) -> [u32] {
@@ -794,7 +816,7 @@ export positional fn close_loop(w: &Loom, at: u32, row: u32, begins: [u32], para
   let is_several = count > 2
   let truth = Pir.single(kind = .bool)
   let tag = Pir.single(kind = if count == 3 then .bool else .u32)
-  let ends = sat(slots.count + (if is_several then 1 else 0))
+  let ends = (slots.count + (if is_several then 1 else 0))
   let last = stack(Lists.List(u32))
   for n in own.exits..max(own.exits, w.exits.count) {
     let one = w.exits.get(n) else { break }
@@ -849,7 +871,7 @@ export positional fn close_loop(w: &Loom, at: u32, row: u32, begins: [u32], para
   cut(&w, own)
   let _ = ends
   return Closed(
-    goals = Spans.Span(at = sat(goals + 1), count = sat(count - 1)),
+    goals = Spans.Span(at = (goals + 1), count = sat(count - 1)),
     places = Spans.Span(at = made.at, count = if is_several then sat(slots.count - 1) else slots.count),
     which = if is_several then (w.values.get(i64(made.at) + slots.count - 1) else nowhere) else nowhere,
   )

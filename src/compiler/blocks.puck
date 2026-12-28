@@ -1101,7 +1101,7 @@ positional fn taken_whole(c: &Edited.Code, w: &Work, values: [u32], depth: u32) 
       let own = w.all[step.symbol] else Own()
       for part in ((if own.changes then own.parts else Spans.Span()).view(w.parts.used()) else []) {
         if next == from and part.count > 1 { count = part.count }
-        next = sat(next + part.count)
+        next = (next + part.count)
       }
     } else if step.op == .leave and w.out != 0 {
       count = u32(clamp(length(reads) - from, 0, 1 << 20))

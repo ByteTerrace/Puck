@@ -139,7 +139,7 @@ export positional fn begins_script(c: &Writing.Writer, at: u32, node: u32) -> bo
     d.is_dead = true
     return false
   }
-  c.script = sat(u32(nth))
+  c.script = u32(nth)
   c.can_restart = Scripting.starts_over(&c, own)
   let there = Stirring.member_of(&c, Scripting.whose(&c, own), own.field)
   c.script_at = there.value

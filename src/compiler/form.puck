@@ -171,11 +171,70 @@ positional fn comment(fm: &Formatter, op: Op, i: u32, from: u32) -> u32 {
   return end
 }
 
+// The byte behind the line of [text] in which the byte [at] lies.
+positional fn line_end(text: [u8], at: u64) -> u64 {
+  var end = at
+  while end < length(text) and text[end] != '\n' bound Views.most { end += 1 }
+  return end
+}
+
+// What the comment says that begins at the byte [at] of [text], without the spaces behind it.
+positional fn line_said(text: [u8], at: u64) -> [u8] {
+  var end = line_end(text, at)
+  while end > at and (text[end - 1] else 0) <= ' ' bound Views.most { end -= 1 }
+  return text[at..end] else ""
+}
+
+// Where the comment `///` begins that stands on the line of the token before [i], in what stands before [i], or `none`.
+positional fn note_at(fm: &Formatter, i: u32) -> u64? {
+  let text = fm.trivia(i)
+  var at: u64 = 0
+  while at < length(text) and text[at] != '\n' and text[at] != '/' bound Views.most { at += 1 }
+  if i == 0 or not is_doc(text[at..length(text)] else "") { return none }
+  return at
+}
+
+// The columns of its line in the source before the byte [at] of what stands before the token [i].
+positional fn source_column(fm: &Formatter, i: u32, at: u64) -> u32 {
+  let source = fm.tree.tokens.source
+  let here = sat(u64(fm.tree.tokens.gap(i)) + at)
+  var first = here
+  while first > 0 and (source[first - 1] else 0) != '\n' bound Views.most { first -= 1 }
+  return Utf8.count(bytes = source[first..here] else "")
+}
+
+// Where the line begins that goes on with the comment `///` after the token before [i], below the line of it that has
+// the byte [at] of what stands before [i], or `none`. It is a comment `///` on the next line, in the column of the
+// first.
+positional fn further(fm: &Formatter, i: u32, at: u64) -> u64? {
+  let note = fm.note_at(i) else { return none }
+  let column = fm.source_column(i, note)
+  let text = fm.trivia(i)
+  let first = sat(line_end(text, at) + 1)
+  var next = first
+  while next < length(text) and text[next] == ' ' bound Views.most { next += 1 }
+  if sat(next - first) != u64(column) or not is_doc(text[next..length(text)] else "") { return none }
+  return next
+}
+
+// Where in what stands before the token [i] the lines end that go on with the comment after the token before it, or 0
+// where none does. They are part of that comment and not of what comes next.
+positional fn past_further(fm: &Formatter, i: u32) -> u64 {
+  var at = fm.note_at(i) else { return 0 }
+  var past: u64 = 0
+  while true bound Views.most {
+    let next = fm.further(i, at) else { break }
+    at = next
+    past = line_end(fm.trivia(i), at)
+  }
+  return past
+}
+
 // Puts down the comments above the token [i]. An empty line before the first of them stays where [leads] says so, and
 // one after the last where [trails] does.
 positional fn above(fm: &Formatter, i: u32, leads: bool, trails: bool) {
   let text = fm.trivia(i)
-  var at: u32 = 0
+  var at: u32 = wrap(u32(fm.past_further(i)))
   // What stands on the line of the token before belongs to that one.
   while i > 0 and at < length(text) and text[at] != '\n' bound Views.most { at += 1 }
   var lines: u32 = 0
@@ -187,7 +246,7 @@ positional fn above(fm: &Formatter, i: u32, leads: bool, trails: bool) {
       any = true
       lines = 0
     } else {
-      if text[at] == '\n' { sat(lines += 1) }
+      if text[at] == '\n' { lines += 1 }
       at += 1
     }
   }
@@ -244,9 +303,11 @@ positional fn comma(fm: &Formatter, i: u32, leads: bool) {
 positional fn next_line(fm: &Formatter, i: u32) {
   fm.mark(.Break, true)
   var lines: u32 = 0
-  for byte in fm.trivia(i) {
+  let text = fm.trivia(i)
+  let rest = text[fm.past_further(i)..length(text)] else ""
+  for byte in rest {
     if byte == '/' and lines > 0 { break }
-    if byte == '\n' { sat(lines += 1) }
+    if byte == '\n' { lines += 1 }
   }
   if lines > 1 { fm.mark(.Blank, false) }
 }
@@ -629,7 +690,9 @@ positional fn new_line(fm: &Formatter) {
     // One more than the first token of the item that ends here, or 0.
     let item = fm.ends[note.wide] else 0
     let start = fm.starts[item - 1] else Start(0, 0, false, false)
-    if start.begun and is_doc(text) and fm.column + far + Utf8.count(bytes = text) > page {
+    if fm.goes_below(note) {
+      fm.hang(note, far)
+    } else if start.begun and is_doc(text) and fm.column + far + Utf8.count(bytes = text) > page {
       fm.move_up(text, start)
     } else {
       fm.spaces(far)
@@ -640,6 +703,61 @@ positional fn new_line(fm: &Formatter) {
   fm.line = fm.out.count
   fm.column = 0
   fm.written = false
+}
+
+// Whether the comment [one] stands after a token on its line and goes on below it.
+positional fn goes_below(fm: &Formatter, one: Doc) -> bool {
+  if fm.past_further(one.wide) == 0 { return false }
+  let note = fm.note_at(one.wide) else { return false }
+  return sat(u64(fm.tree.tokens.gap(one.wide)) + note) == u64(one.start)
+}
+
+// Writes the comment [one], which goes on below, where it stands, [far] columns behind its line, and all its lines in
+// that column. Where one of them does not fit on the page, the words of all of them are filled anew.
+positional fn hang(fm: &Formatter, one: Doc, far: u32) {
+  let column = sat(fm.column + far)
+  let text = fm.trivia(one.wide)
+  let note = fm.note_at(one.wide) else { return }
+  var short = sat(column + Utf8.count(bytes = fm.said(one))) <= page
+  var at = note
+  while true bound Views.most {
+    let next = fm.further(one.wide, at) else { break }
+    at = next
+    short = short and sat(column + Utf8.count(bytes = line_said(text, at))) <= page
+  }
+  fm.spaces(far)
+  if not short {
+    fm.bytes("///")
+    fm.filled = 3
+    fm.hangs = 0
+    fm.fill(fm.said(one), column)
+    fm.fill_below(one, column)
+    // [new_line] ends the last line.
+    if fm.filled == 0 { let _ = fm.out.pop() }
+    fm.filled = 0
+    fm.hangs = 0
+    return
+  }
+  fm.bytes(fm.said(one))
+  at = note
+  while true bound Views.most {
+    let next = fm.further(one.wide, at) else { break }
+    at = next
+    fm.byte('\n')
+    fm.spaces(column)
+    fm.bytes(line_said(text, at))
+  }
+}
+
+// Fills in the words of the lines that go on below the comment [one], in lines that begin [by] columns in.
+positional fn fill_below(fm: &Formatter, one: Doc, by: u32) {
+  let text = fm.trivia(one.wide)
+  var at = fm.note_at(one.wide) else { return }
+  while true bound Views.most {
+    let next = fm.further(one.wide, at) else { break }
+    at = next
+    fm.fill(line_said(text, at), by)
+  }
 }
 
 // Writes the comment `///` for which the line has no room above the item that ends there.
@@ -743,6 +861,8 @@ positional fn remark(fm: &Formatter, at: u32, by: u32) {
   fm.told = is_doc(text)
   if fm.told {
     fm.fill(text, by)
+    // One that stood after a token, such as after a comma that went, takes its further lines along.
+    if fm.goes_below(one) { fm.fill_below(one, by) }
     // The words of the next line go on where these end.
     let next = docs[at + 1] else { return }
     if next.op == .Remark and is_doc(fm.said(next)) { return }
@@ -966,6 +1086,16 @@ example {
   fmt_eq(
     "/// These are words that go on up to the end of the page, and there one of them stands before a dash, with more here now - and\n/// the rest.\nmodule M\n",
     "/// These are words that go on up to the end of the page, and there one of them stands before a dash, with more here\n/// now - and the rest.\nmodule M\n",
+  )
+}
+example {
+  // A comment after a token that goes on below it stays there, all its lines in its column.
+  let kept = "module M\nenum E {\n  a = 1    /// One\n           /// line.\n  b = 2\n}\n"
+  fmt_eq(kept, kept)
+  // Where one of its lines does not fit on the page, it is filled anew in that column.
+  fmt_eq(
+    "module M\nenum E {\n  a = 1    /// abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi\n           /// end.\n  b = 2\n}\n",
+    "module M\nenum E {\n  a = 1    /// abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi\n           /// abcdefghi end.\n  b = 2\n}\n",
   )
 }
 example {

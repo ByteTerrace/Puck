@@ -345,14 +345,14 @@ positional fn follow(k: &Walk, waiting: &[u32]) {
           targets[to] = true
           if open < length(waiting) {
             waiting[open] = k.at[to] else 0
-            sat(open += 1)
+            open += 1
           }
         }
       }
       if o.code == .jump or o.code == .leave or o.code == .fault or o.code == .last_way { break }
     }
     if open == 0 { break }
-    sat(open -= 1)
+    open -= 1
     from = waiting[open] else 0
   }
 }
@@ -470,7 +470,7 @@ export positional fn save_vector(k: &Walk, register: u8 in 0..16, disp: u32) {
   let n = &k.w.notes
   n.move(Notes.slot(rsp, wrap(i32(disp)), 2), Notes.register(16 + register), 0, false)
   let own = &n.body.used()[u64(n.body.count) - 1] else { return }
-  own = Assembler.stepped(own, k.steps.count, sat(k.steps.count + 1))
+  own = Assembler.stepped(own, k.steps.count, (k.steps.count + 1))
   n.supply.push(&k.steps, Unwinding.Step(does = .keeps, register = register, bytes = disp))
   k.prologue = n.here()
 }
@@ -499,7 +499,7 @@ positional fn enter(k: &Walk, part: u32) {
     if step.does == .room {
       k.touch_all(step.bytes)
       let bytes: i32 = sat(i32(step.bytes))
-      note = if k.parted then move_stack(sat(-bytes)) else with_number(with_subtract, rsp, bytes)
+      note = if k.parted then move_stack((-bytes)) else with_number(with_subtract, rsp, bytes)
     }
     k.step(note, part, nth, nth + 1)
   }
@@ -510,7 +510,7 @@ positional fn touch_all(k: &Walk, bytes: u32) {
   let n = &k.w.notes
   let steps = bytes / stride
   if steps <= most_touches {
-    for p in 0..steps { k.touch(rsp, sat(i32(-(i64(p) + 1) * stride))) }
+    for p in 0..steps { k.touch(rsp, i32(-(i64(p) + 1) * stride)) }
     return
   }
   let again = n.new_label()
@@ -534,7 +534,7 @@ positional fn touch_all(k: &Walk, bytes: u32) {
 // Gives the frame of [part] back: by an addition, if nobody asks for the flags behind it.
 positional fn give_back(k: &Walk, part: u32, adds: bool) {
   let steps = Unwinding.steps_of(k.steps.used(), part - 1 else 0)
-  var stands = sat(u32(length(steps)))
+  var stands = u32(length(steps))
   for j in 0..length(steps) {
     let nth = length(steps) - 1 - j
     let step = steps[nth]
@@ -667,7 +667,7 @@ positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
     let one = notes[i]
     let own = placed[i] else { break }
     // What is never run has the frame of what stands in front of it.
-    let here = if (before[i] else 0) == 0 then stands else sat((before[i] else 0) - 1)
+    let here = if (before[i] else 0) == 0 then stands else ((before[i] else 0) - 1)
     if one.what != .bind and (here != stands or (ended != 0 and i >= ended)) {
       let item = Unwinding.Change(
         at = own.at,
@@ -1142,7 +1142,6 @@ positional fn reload(k: &Walk, after: bool) {
 positional fn put_label(k: &Walk) {
   let n = &k.w.notes
   let o = k.w.o
-  if o.traits & .loops != .none { n.add(Assembler.Note(what = .align)) }
   if o.traits & .seldom != .none { n.mark(.seldom, 0) }
   // Where nothing goes any more, the registers and the flags stay what they were.
   if o.turns != 0 or (k.targets[o.number] else true) {

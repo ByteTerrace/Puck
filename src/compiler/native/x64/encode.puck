@@ -7,6 +7,7 @@
 module Encode
 import Allot
 import Assembler
+import Carries
 import Chips
 import EmitLong
 import Emitted
@@ -82,7 +83,7 @@ positional fn lay(s: &Leaves.Work, homes: &Allot.Homes, lends: bool, frame: &Sea
   if not frame.framed { return true }
   let all = Integers.align_up(x = sat(lowest + outgoing), to = 16) else greatest(u64)
   if all > 1 << 30 { return false }
-  frame.room = sat(u32(sat(all - pushed)))
+  frame.room = u32(sat(all - pushed))
   return true
 }
 
@@ -129,7 +130,7 @@ positional fn touch(w: &Seats.Work, bytes: u32) {
   let test = the_test
   if steps <= 8 {
     for p in 0..steps {
-      let m = Seats.Mem(base = Seats.rsp, disp = sat(i32(-(i64(p) + 1) * stride)))
+      let m = Seats.Mem(base = Seats.rsp, disp = i32(-(i64(p) + 1) * stride))
       Seats.into(&w, test, 4, m, Seats.rax)
     }
     return
@@ -156,13 +157,13 @@ positional fn enter(w: &Seats.Work, steps: &Lists.List(Unwinding.Step)) {
   for r: u8 in 0..16 {
     if (w.frame.saved >> r) & 1 == 0 { continue }
     w.n.supply.push(&steps, Unwinding.Step(register = r))
-    framing(&w, on_register("push", r), stands, sat(stands + 1))
-    stands = sat(stands + 1)
+    framing(&w, on_register("push", r), stands, (stands + 1))
+    stands = (stands + 1)
   }
   if w.frame.room != 0 {
     touch(&w, w.frame.room)
     w.n.supply.push(&steps, Unwinding.Step(does = .room, bytes = w.frame.room))
-    framing(&w, on_stack(5, w.frame.room), stands, sat(stands + 1))
+    framing(&w, on_stack(5, w.frame.room), stands, (stands + 1))
   }
 }
 
@@ -176,10 +177,10 @@ positional fn exit(w: &Seats.Work) {
 // Takes the frame down.
 positional fn undo(w: &Seats.Work) {
   // What stands: rbp and what it is, the registers, and the room.
-  var stands: u32 = sat(sat(2 + popcount(w.frame.saved)) + (if w.frame.room != 0 then 1 else 0))
+  var stands: u32 = ((2 + popcount(w.frame.saved)) + (if w.frame.room != 0 then 1 else 0))
   if w.frame.room != 0 {
-    framing(&w, on_stack(0, w.frame.room), stands, sat(stands - 1))
-    stands = sat(stands - 1)
+    framing(&w, on_stack(0, w.frame.room), stands, (stands - 1))
+    stands = (stands - 1)
   }
   for j: u8 in 0..16 {
     let r: u8 = 15 - j
@@ -298,59 +299,23 @@ positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   }
 }
 
-// ---- Carries
+// ---- The flags
 
-// Marks each carry that stays in the flag: no `setc` writes it out, and nothing reads it back. That is one that nobody
-// reads, one that the instruction behind it takes as its carry, and one that only the choices right behind it ask.
-positional fn chain(s: &Leaves.Work, direct: &[bool]) {
-  let reads: &[u32] = s.room.zeros(length(direct))
-  if s.room.short { return }
-  for k in 0..s.code.ins.count {
-    let i = s.code.ins.used()[k] else { break }
-    for one in s.code.used(i) {
-      if one.what != .value { continue }
-      let n = reads[one.value] else { continue }
-      reads[one.value] = sat(n + 1) else { continue }
-    }
-  }
-  for k in 0..s.code.ins.count {
-    let i = s.code.ins.used()[k] else { break }
-    if i.op != .overflows { continue }
-    let over = s.code.defined(i)[1] else { continue }
-    if over.what != .value { continue }
-    let asked = reads[over.value] else { continue }
-    // A product has no carry, and the flag of numbers with a sign is another.
-    if asked != 0 and (i.member == 7 or i.signed or not taken_behind(&s, k, over, asked)) { continue }
-    direct[over.value] = true else { continue }
-  }
+// Whether a carry is in a flag behind [i] too, where it was in front of it if it [is_held].
+positional fn holds_carry(c: &Lir.Code, i: Lir.Ins, is_held: bool) -> bool {
+  if i.op == .raise or i.op == .clear or any(for d in c.defined(i) { d.what == .flag }) { return true }
+  return is_held and (Carries.keeps(&c, i) or i.op == .label or i.op == .count_down)
 }
 
-// Whether all [asked] reads of [over], which the instruction at [at] gives, take it from the flag: the carry of the
-// instruction behind, or choices that follow one another and ask it and nothing else.
-positional fn taken_behind(s: &Leaves.Work, at: u32, over: Lir.Arg, asked: u32) -> bool {
-  let from = s.code.ins.used()[at] else { return false }
-  var found: u32 = 0
-  for k in at + 1..s.code.ins.count {
-    let next = s.code.ins.used()[k] else { break }
-    if next.cold != from.cold { break }
-    if next.op == .nothing { continue }
-    let uses = s.code.used(next)
-    if next.op == .overflows and found == 0 {
-      let carry = uses[2] else { return false }
-      return next.member != 7 and asked == 1 and is_same(carry, over)
-    }
-    if next.op != .select or (next.cond != .equal and next.cond != .unequal) { break }
-    let a = uses[0] else { return false }
-    let b = uses[1] else { return false }
-    if not is_same(a, over) or b.what != .number or b.number != 0 { break }
-    sat(found += 1)
+// Whether the notes of the part at hand from [from] on leave all flags alone.
+positional fn leave_flags(w: &Seats.Work, from: u32) -> bool {
+  for n in (w.n.last()[from..] else []) {
+    if n.what == .instruction and Assembler.effects(n).told != .kept { return false }
   }
-  return found == asked
+  return true
 }
 
-positional fn is_same(a: Lir.Arg, b: Lir.Arg) -> bool {
-  return a.what == b.what and a.value == b.value and a.past == b.past and a.number == b.number
-}
+// ---- What need not be written
 
 // Whether [i] asks the flags what [last], right in front of it, asked them. A choice and a truth value read what they
 // compare after what they define is written, so those lie elsewhere, and between the two stand moves alone.
@@ -363,7 +328,7 @@ positional fn asks_again(c: &Lir.Code, last: Lir.Ins, i: Lir.Ins) -> bool {
   for k in 0..2 {
     let a = before[k] else { return false }
     let b = now[k] else { return false }
-    if not is_same(a, b) { return false }
+    if not Lir.same(a, b) { return false }
   }
   return true
 }
@@ -539,10 +504,10 @@ positional fn write(w: &Seats.Work, s: &Leaves.Work, tables: &[Assembler.Table],
   let notes = w.n.body.used()
   // An instruction has 15 bytes at most, and the gap in front of a loop 63.
   var behind: u64 = 0
-  for one in tables { behind = sat(behind + sat(u64(Assembler.bytes_of(one)) + 4)) }
+  for one in tables { behind = (behind + (u64(Assembler.bytes_of(one)) + 4)) }
   to.placed = s.room.zeros(length(notes))
   to.labels = s.room.zeros(w.n.labels)
-  to.code = s.room.zeros(sat(64 * u64(length(notes)) + 64 + behind))
+  to.code = s.room.zeros((64 * u64(length(notes)) + 64 + behind))
   if s.room.short or w.n.supply.short { return false }
   to.made = Assembler.assemble(
     notes = notes,
@@ -646,7 +611,7 @@ positional fn finish(
     let bits: u64 = wrap(one.number)
     if one.what != .jump or one.row != Notes.table_way or bits & 0xFFFFFFFF != 0 { continue }
     let to = tables[one.disp] else { continue }
-    let jump = placed[sat(u64(k) - 1)] else { continue }
+    let jump = placed[(u64(k) - 1)] else { continue }
     let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
     w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
   }
@@ -665,7 +630,7 @@ positional fn finish(
     }
     // What stands behind the return runs with the whole frame.
     if whole != 0 and one.what == .instruction and one.row == ret {
-      if let next = placed[sat(u64(k) + 1)] {
+      if let next = placed[(u64(k) + 1)] {
         w.n.supply.push(&out.changes, Unwinding.Change(at = next.at, from = next.at, stands = whole))
       }
     }
@@ -719,11 +684,6 @@ positional fn attempt(
   w.n.vexed = not has_old or any(for one in s.code.regs.used() { one.bytes >= 32 })
   w.n.broad = any(for one in s.code.regs.used() { one.bytes == 64 })
   w.n.labels = s.code.labels
-  let direct: &[bool] = s.room.zeros(s.code.regs.count)
-  if s.room.short {
-    out.fault = .room
-    return true
-  }
   let row = Chips.row(s.chip)
   w.generals = Chips.set_of(row.generals)
   w.vectors = Chips.set_of(row.vectors)
@@ -732,14 +692,14 @@ positional fn attempt(
     out.fault = .room
     return true
   }
-  chain(&s, direct)
-  w.direct = direct
   let steps = stack(Lists.List(Unwinding.Step))
   enter(&w, &steps)
   if not w.n.vexed { Seats.bare(&w, the_zeroupper) }
   let first = w.n.here()
   var statement: u32 = 0
   var last = Lir.Ins()
+  // Whether a flag has the carry of a sum, in the body.
+  var is_held = false
   for k in 0..s.code.ins.count {
     let i = s.code.ins.used()[k] else { break }
     w.tested = asks_again(&s.code, last, i)
@@ -748,6 +708,7 @@ positional fn attempt(
     w.through = Stays.nowhere
     w.stays.begin(&s.code, &s.room, k, i)
     w.n.aside = i.cold
+    let begins = u32(min(length(w.n.last()), u64(greatest(u32))))
     if i.statement != statement {
       statement = i.statement
       w.n.mark(.begin, out.statements.count)
@@ -775,6 +736,12 @@ positional fn attempt(
       out.fault = .instruction
     }
     w.give_back()
+    if not i.cold {
+      if is_held and (Carries.keeps(&s.code, i) or i.op == .label) and not leave_flags(&w, begins) {
+        out.fault = .flags
+      }
+      is_held = holds_carry(&s.code, i, is_held)
+    }
     if i.op == .label { w.stays.bind(&s.room, i.label) }
     if i.op == .table {
       let ways: u32 = wrap(u32(i.number))

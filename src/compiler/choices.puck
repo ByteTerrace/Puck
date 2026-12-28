@@ -1157,7 +1157,7 @@ positional fn quotient(w: &Writer.Work) {
   for from: u8 in 0..3 {
     if (o.number >> from) & 1 != 0 or k >= o.defines { continue }
     w.give(k, if from == 0 then 0 else if from == 1 then 2 else Forms.temp)
-    sat(k += 1)
+    k += 1
   }
 }
 

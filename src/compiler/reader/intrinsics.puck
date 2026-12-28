@@ -39,8 +39,8 @@ import Writing
 
 const nowhere: u32 = Writing.nowhere
 
-/// By this name a module asks for the digest of the host's table that it was built for (`spec/abi.md` §5), which it
-/// holds against the table that it is given.
+// By this name a module asks for the digest of the host's table that it was built for (`spec/abi.md` §5), which it
+// holds against the table that it is given.
 const interface_digest_name: [u8] = "host_interface_hash"
 
 /// Whether [node] is an operation that can leave its type, or the name of what one gave, as a `sat` goes around it.
@@ -49,7 +49,7 @@ export positional fn saturates(c: &Writing.Writer, node: u32) -> bool {
   match c.s.kind(one) {
     Binary {
       let op = c.s.own(one)
-      return op == "+" or op == "-" or op == "*"
+      return op == "+" or op == "-" or op == "*" or op == "/"
     }
     Unary { return c.s.own(one) == "-" }
     Name { return c.draft.is_loose((c.draft.locals.get(c.draft.find(c.s.name(one, 0))) else Draft.Local()).value) }
@@ -141,10 +141,17 @@ export positional fn sign_type(c: &Writing.Writer, sign: u8) -> u32 {
       else 0
 }
 
-/// `stack(State)`: a state that begins as its fields say, and then as the `begin` of its module does.
+/// `stack(State)`: a state that begins as its fields say, and in a test then as the `begin` of its module does. Code of
+/// a module makes one of its own state alone, to try things on: nothing runs or saves it.
 export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Writing.Found {
-  if not c.is_test {
-    c.s.tell(.T026, node, "Only tests can create state\nhelp: Use a struct for local data.\nplaceholder: 0", "", "")
+  if not c.is_test and (c.is_constant or type != c.s.m.state) {
+    c.s.tell(
+      .T026,
+      node,
+      "Only tests can create this state\nhelp: Use a struct for local data.\nplaceholder: 0",
+      "",
+      "",
+    )
     return c.broken()
   }
   let d = &c.draft
@@ -153,6 +160,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   Keeping.begun(&c, at)
   var made = Settling.place(&c, at, type, true)
   made.is_made = true
+  if not c.is_test { return made }
   var begin: u32 = nowhere
   var inputs: u64 = 0
   if type == c.s.m.state {
@@ -337,7 +345,7 @@ export positional fn given(c: &Writing.Writer, state: &Invoked, given: Writing.F
   let own = Builtins.row(state.at)
   let k = state.count
   state.found[k] = given else { return }
-  state.count = sat(k + 1)
+  state.count = (k + 1)
   match own.does {
     wrap, sat { after_cut(&c, &state, given) }
     load, store, share, swap_if, claim, keep { given_addressed(&c, &state, k) }
@@ -430,6 +438,7 @@ positional fn next_cut(c: &Writing.Writer, state: &Invoked) -> u32 {
   let is_single = is_number and Operators.lanes_of(&c, state.want) == 1
   c.sense = Writing.Sense(cuts = cuts, is_low = cuts, unplaced = cuts and not is_single, meets = is_number and cuts)
   state.wants = if is_number and makes_whole(&c, one) then state.want else 0
+  if not cuts { c.sense.stops = Typing.ungrouped(&c.s, one) }
   return one
 }
 
@@ -514,13 +523,10 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let found = Settling.value(&c, settled, one)
   let is_whole = found.is == .value and Operators.kind_of(&c, found.type).is_integer()
   if becomes == .saturate and is_whole and not saturates(&c, one) {
-    let inner = Typing.ungrouped(&c.s, one)
     c.s.tell(
       .T019,
       node,
-      if c.s.kind(inner) == .Binary and c.s.own(inner) == "/"
-          then "Division cannot saturate\nhelp: Remove `sat` from this division."
-          else "`sat` needs one operation that can overflow\nhelp: Apply it to that operation.\nplaceholder: 0",
+      "`sat` needs one operation that can overflow\nhelp: Apply it to that operation.\nplaceholder: 0",
       "",
       "",
     )
@@ -534,15 +540,17 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
 
 // Whether the `wrap` [node], one way of a choice, works in the width of its operand [found] and not in that of the
 // place [want]. No way takes the width of a wider place. A way of an `if` takes that of no place: what it gives has to
-// fit where the choice goes.
+// fit where the choice goes. What stands in front of an `else` is no way of a choice: it is the value itself, and
+// works in the width of the place as it does without the `else`.
 positional fn is_own_width(c: &Writing.Writer, node: u32, found: Writing.Found, want: u32) -> bool {
   if c.way_placed != node or found.is != .value { return false }
   let from = Operators.kind_of(&c, found.type)
   let to = Operators.kind_of(&c, want)
   if not from.is_integer() or not to.is_integer() { return false }
-  if from.bytes() < to.bytes() { return true }
   var above = c.s.tree.parent(node)
   while above != 0 and c.s.kind(above) == .Group bound nowhere { above = c.s.tree.parent(above) }
+  if c.s.kind(above) == .Instead { return false }
+  if from.bytes() < to.bytes() { return true }
   return c.s.kind(above) == .Conditional and not Bounds.full(from).within(Bounds.full(to))
 }
 
@@ -1455,7 +1463,7 @@ export positional fn host_entry(c: &Writing.Writer, node: u32, callee: u32) -> u
     Naming.instead(&c.s, node, "\nplaceholder: 0")
     return nowhere
   }
-  return sat(u32(at))
+  return u32(at)
 }
 
 /// The parts that the entry [at] takes behind the value that it is asked on.

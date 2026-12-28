@@ -161,6 +161,49 @@ positional fn power_of(by: Edges.End) -> u32 in 0..256? {
   return u32(clamp(255 - i32(lzcnt(bits)), 0, 255))
 }
 
+// The number [by] times the value [of], which it is made of.
+struct Factored { of: u32 by: Edges.End }
+
+// Whether all that the number [v] can be has room in what stands for it. Of one that only a sum or a product reads the
+// low bits can stand there alone ([Widths]).
+positional fn stands_whole(l: &Lowered.Lowered, v: u32) -> bool {
+  return l.range(v).within(Bounds.full(l.class(v).kind))
+}
+
+// The most constants, one behind the other, of a product that [factored] takes apart.
+const most_factors = 4
+
+// The number [v] as a value times a constant above 0, if it is made so: a quotient of it by another constant leaves out
+// what both have in common, and so is one of a shorter number.
+positional fn factored(l: &Lowered.Lowered, v: u32) -> Factored {
+  var found = Factored(of = v, by = Edges.of(1))
+  for _ in 0..most_factors {
+    let from = l.body.maker(found.of)
+    if from.count != 1 { break }
+    var next = l.body.read(from, 0)
+    var times_ = Edges.End()
+    if from.op == .scale {
+      let by = factor(&l, from)
+      if by.is_turned or by.down != Edges.of(1) { break }
+      times_ = by.up
+    } else if from.op == .multiply {
+      let other = l.body.read(from, 1)
+      let is_first = l.range(next).is_one()
+      if not is_first and not l.range(other).is_one() { break }
+      let one = l.range(if is_first then next else other).low
+      if is_first { next = other }
+      times_ = one.times(l.ratio(l.unit(found.of), l.unit(l.body.read(from, 0)).times(l.unit(other))))
+    } else {
+      break
+    }
+    // One number that stands for each lane is no vector.
+    if not l.is_here(next) or not is_number(&l, next) or l.class(next).lanes != l.class(v).lanes { break }
+    if times_.near() <= 0 or times_.is_far() or not stands_whole(&l, next) { break }
+    found = Factored(of = next, by = found.by.times(times_))
+  }
+  return found
+}
+
 // ---- Numbers of several words
 
 // In how many words the step [own] works, or 0 where a processor has all of its numbers as one each.
@@ -197,9 +240,10 @@ positional fn words_for(l: &Lowered.Lowered, own: Core.Step) -> u32 {
     }
     round, round_wrap, to_nearest {
       if l.class(a).kind.is_float() { return 0 }
-      let unit = if own.op == .to_nearest then Edges.of(1) else l.unit(v)
-      let kind = l.kind_in(Widths.rounding(l.range(a), l.unit(a), unit), .i64)
-      return max(l.words_in(a), if kind.bytes() == 32 then 4 else 0)
+      let from = factored(&l, a)
+      let unit = (if own.op == .to_nearest then Edges.of(1) else l.unit(v)).times(from.by)
+      let kind = l.kind_in(Widths.rounding(l.range(from.of), l.unit(a), unit), .i64)
+      return max(l.words_in(from.of), if kind.bytes() == 32 then 4 else 0)
     }
     else { return 0 }
   }
@@ -354,8 +398,26 @@ positional fn lane_by_words(
       gives(&l, &made, LongNumbers.chosen(&l, cond, l.long_lane(b, lane, words), y))
     }
     round, round_wrap, to_nearest {
-      let to = if own.op == .to_nearest then Edges.of(1) else unit
-      let near_ = nearest_long(&l, l.long_lane(a, lane, words), l.unit(a), to)
+      let from = factored(&l, a)
+      let to = (if own.op == .to_nearest then Edges.of(1) else unit).times(from.by)
+      let all = limits(&l, own.type)
+      let is_stored_ = own.op == .round and all.within(Bounds.full(.i64))
+      if is_stored_ and power_of(l.unit(a).quotient(Divisors.common(l.unit(a), to))) == none {
+        let g = Divisors.common(l.unit(a), to)
+        let ratio = Ratio(
+          x = nowhere,
+          over = l.range(from.of),
+          up = to.quotient(g),
+          is_number = true,
+          by = Bounds.only(Edges.of(1)),
+          down = l.unit(a).quotient(g),
+        )
+        let x = l.long_lane(from.of, lane, words)
+        let is_near = l.unit(from.of).is_below(Edges.power(63))
+        gives(&l, &made, l.widened(ratio_of_words(&l, ratio, x, [], is_near, all), words))
+        return true
+      }
+      let near_ = nearest_long(&l, l.long_lane(from.of, lane, words), l.unit(a), to)
       gives(&l, &made, if own.op != .round then near_ else held_long(&l, near_, Bounds.any, true, limits(&l, own.type)))
     }
     to_floor {
@@ -564,7 +626,7 @@ export positional fn claimed(l: &Lowered.Lowered, x: u32, range: Bounds.Range, i
   if said.op == .prove
       and (traits == .none or said.traits & traits != .none)
       and (l.c.numbers.get(said.extra.at) else 0) == numbers[0]
-      and (l.c.numbers.get(sat(i64(said.extra.at) + 1)) else 0) == numbers[1] {
+      and (l.c.numbers.get((i64(said.extra.at) + 1)) else 0) == numbers[1] {
     return x
   }
   let extra = l.c.room.put_all(&l.c.numbers, numbers)
@@ -580,13 +642,18 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
   let by = l.range_here(b)
   let all = hull(&l, a, b)
   var type = holding(&l, all, a)
-  // The least number of a type over -1 is none of it, and what is left of it by -1 is worked out by the same step.
+  // The least number of a type over -1 is none of it, and what is left of it by -1 is worked out by the same step. What
+  // is known at this step can rule it out where the range of the number does not.
   let is_far = type.kind.is_signed()
       and by.low.near() <= -1
       and by.high.near() >= -1
-      and l.range(a).low.is_within(Bounds.full(type.kind).low)
-  if is_far and own.op == .remainder and type.kind.bytes() >= 8 and result.lanes <= 1 {
-    return l.into(left_of(&l, l.as_type(a, type), divisor(&l, b, type)), result)
+      and l.range_here(a).low.is_within(Bounds.full(type.kind).low)
+  // No processor divides numbers of 256 bits, and one of 128 takes far longer than one of 64: so the sizes are divided.
+  if is_far and type.kind.bytes() >= 8 and result.lanes <= 1 {
+    let x = l.as_type(a, type)
+    let y = divisor(&l, b, type)
+    if own.op == .remainder { return l.into(left_of(&l, x, y), result) }
+    return over_sizes(&l, x, y, result)
   }
   if is_far { type = holding(&l, all.join(Bounds.Range(low = l.range(a).low.more(-1), high = all.high)), a) }
   type.lanes = result.lanes
@@ -603,16 +670,36 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
   return l.into(l.both(own.op.machine(), .proved, near, y), result)
 }
 
+// The size of [x], a number with a sign that is below zero if [is_below]: one without a sign of as many bits has it, also
+// that of the least number.
+positional fn size_of(l: &Lowered.Lowered, x: u32, is_below: u32) -> u32 {
+  let type = l.c.type(x)
+  let size = l.chosen(is_below, l.both(.subtract, .wrap, l.zero(type), x), x)
+  return l.of_one(.wrap, size, Pir.single(kind = type.kind.unsigned_of()))
+}
+
+// The quotient of [x] by [y], two numbers of 64 or 128 bits with a sign, where the least number can stand over -1: that
+// of their sizes, in the type [result], and turned where one of the two is below zero. That type has the quotient, or
+// its low bits are all that is read.
+positional fn over_sizes(l: &Lowered.Lowered, x: u32, y: u32, result: Pir.Type) -> u32 {
+  let zero = l.zero(l.c.type(x))
+  let p = l.both(.less, .proved, x, zero)
+  let q = l.both(.less, .proved, y, zero)
+  let by = size_of(&l, y, q)
+  let some = claimed(&l, by, Bounds.full(l.c.type(by).kind), true)
+  let size = l.into(l.both(.divide, .proved, size_of(&l, x, p), some), result)
+  return l.chosen(l.both(.bits_xor, .proved, p, q), l.both(.subtract, .wrap, l.zero(result), size), size)
+}
+
 // What is left of [x] by [y], two numbers of 64 or 128 bits with a sign, where the least number stands beside -1: what is
 // left of their sizes, with the sign of [x].
 positional fn left_of(l: &Lowered.Lowered, x: u32, y: u32) -> u32 {
   let type = l.c.type(x)
-  let bare = Pir.single(kind = type.kind.unsigned_of())
   let zero = l.zero(type)
   let is_below = l.both(.less, .proved, x, zero)
-  let p = l.of_one(.wrap, l.chosen(is_below, l.both(.subtract, .wrap, zero, x), x), bare)
-  let q = l.of_one(.wrap, l.chosen(l.both(.less, .proved, y, zero), l.both(.subtract, .wrap, zero, y), y), bare)
-  let some = claimed(&l, q, Bounds.full(bare.kind), true)
+  let p = size_of(&l, x, is_below)
+  let q = size_of(&l, y, l.both(.less, .proved, y, zero))
+  let some = claimed(&l, q, Bounds.full(l.c.type(q).kind), true)
   let rest = l.of_one(.wrap, l.both(.remainder, .proved, p, some), type)
   return l.chosen(is_below, l.both(.subtract, .wrap, zero, rest), rest)
 }
@@ -804,7 +891,8 @@ positional fn saturated(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   if (maker.op == .add or maker.op == .subtract or maker.op == .multiply) and is_whole {
     let x = l.body.read(maker, 0)
     let y = l.body.read(maker, 1)
-    if l.range(x).within(Bounds.full(type.kind)) and l.range(y).within(Bounds.full(type.kind)) {
+    let are_here = l.is_here(x) and l.is_here(y)
+    if are_here and l.range(x).within(Bounds.full(type.kind)) and l.range(y).within(Bounds.full(type.kind)) {
       let p = widened(&l, l.as_type(x, broad(&l, x, type)), type)
       return l.both(maker.op.machine(), .saturate, p, l.as_type(y, broad(&l, y, type)))
     }
@@ -839,20 +927,22 @@ positional fn rounded(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
     let x = l.body.read(maker, 0)
     let y = l.body.read(maker, 1)
     let is_one = maker.op == .add or maker.op == .subtract or maker.op == .multiply
-    if is_one and l.class(x) == type and l.class(y) == type and l.unit(x) == l.unit(y) {
+    let are_here = l.is_here(x) and l.is_here(y)
+    if is_one and are_here and l.class(x) == type and l.class(y) == type and l.unit(x) == l.unit(y) {
       return l.both(maker.op.machine(), .proved, l.as_type(x, type), l.as_type(y, type))
     }
   }
-  let unit = l.unit(own.value)
+  let from = factored(&l, a)
+  let unit = l.unit(own.value).times(from.by)
   let has = l.unit(a)
   if type.lanes > 1 {
     let lanes = stack(Lists.List(u32))
     for k in 0..type.lanes {
-      l.c.room.push(&lanes, nearest(&l, own, a, l.lane_in(a, k), has, unit, Pir.lane(of = type), all))
+      l.c.room.push(&lanes, nearest(&l, own, from.of, l.lane_in(from.of, k), has, unit, Pir.lane(of = type), all))
     }
     return l.vector(lanes.used(), type)
   }
-  return nearest(&l, own, a, l.one(a), has, unit, type, all)
+  return nearest(&l, own, from.of, l.one(from.of), has, unit, type, all)
 }
 
 // The number [x], which counts steps of which [has] are 1, in those of which [unit] are, as a stored number of [type].
@@ -867,9 +957,19 @@ positional fn nearest(
   all: Bounds.Range,
 ) -> u32 {
   let steps = if l.c.type(x).kind.is_fixed() then l.steps_of(x) else x
+  if own.op == .round {
+    let g = Divisors.common(has, unit)
+    let ratio = Ratio(
+      x = steps,
+      over = l.range(a),
+      up = unit.quotient(g),
+      is_number = true,
+      by = Bounds.only(Edges.of(1)),
+      down = has.quotient(g),
+    )
+    if power_of(ratio.down) == none { if let held_ = nearest_ratio(&l, ratio, all) { return l.stored(held_, type) } }
+  }
   let made = divided_nearest(&l, steps, l.range(a), has, unit)
-  let ends = Bounds.Range(low = Edges.least, high = Edges.most)
-  let _ = ends
   let word = Pir.single(kind = .i64)
   if own.op == .round_wrap { return l.stored(l.resized_low(made, word), type) }
   if l.range(own.value).within(all) and fits_steps(&l, a, has, unit, all) { return l.stored(l.into(made, word), type) }
@@ -896,6 +996,10 @@ positional fn divided_nearest(
   let g = Divisors.common(has, unit)
   let up = unit.quotient(g)
   let down = has.quotient(g)
+  if power_of(down) == none {
+    let ratio = Ratio(x = x, over = range, up = up, is_number = true, by = Bounds.only(Edges.of(1)), down = down)
+    if let made = nearest_ratio(&l, ratio, Bounds.any) { return made }
+  }
   let type = Pir.single(kind = l.kind_in(Widths.rounding(range, has, unit), .i64))
   let n = times(&l, l.into(x, type), up)
   if down == Edges.of(1) { return n }
@@ -919,6 +1023,162 @@ positional fn divided_nearest(
   return l.both(.add, .wrap, q, l.chosen(is_up, by, l.zero(type)))
 }
 
+// The quotient [x] * [up] over [y] * [down]. [x] lies in [over], and [y], which is none for the number 1, in [by]
+// without 0. [up] and [down] are above 0 and have no divisor in common.
+struct Ratio {
+  x: u32
+  over: Bounds.Range
+  up: Edges.End
+  is_number: bool = false  // Whether [y] is the number 1.
+  y: u32 = nowhere
+  by: Bounds.Range
+  down: Edges.End
+}
+
+// The least and the greatest distance of a number of [range] from 0.
+positional fn sizes(range: Bounds.Range) -> Bounds.Range {
+  let low = range.low.size()
+  let high = range.high.size()
+  let is_around = range.low.near() <= 0 and range.high.near() >= 0
+  return Bounds.Range(low = if is_around then Edges.End() else low.lesser(high), high = low.greater(high))
+}
+
+// The size of the whole number [x], which lies in [range], as one of [type] without a sign.
+positional fn size_as(l: &Lowered.Lowered, x: u32, range: Bounds.Range, type: Pir.Type) -> u32 {
+  if range.low.near() >= 0 { return l.into(x, type) }
+  // Turned round it may need more bits than its own type has.
+  let is_long = type.kind.bytes() > l.c.type(x).kind.bytes()
+  let own = if is_long then l.into(x, Pir.single(kind = if type.kind.bytes() > 8 then .i128 else .i64)) else x
+  let zero = l.zero(l.c.type(own))
+  let turned = l.both(.subtract, .wrap, zero, own)
+  if range.high.near() <= 0 { return l.into(turned, type) }
+  return l.into(l.chosen(l.both(.less, .proved, own, zero), turned, own), type)
+}
+
+// In what a [Ratio] is worked out.
+struct Room {
+  kind: Kinds.Kind        // The type that has all the sizes.
+  low: Edges.End          // The least size of the dividend, and the greatest,
+  top: Edges.End
+  bottom: Bounds.Range    // and between which the divisor lies.
+  is_odd: bool            // Whether that is an odd constant,
+  more: Edges.End         // and half of it then, or 0.
+  highest: Edges.End      // The most that comes of it, rounded down.
+}
+
+// The room for [ratio] held to the ends [all], which have 0 between them, or `none` where the sizes of the two do not
+// stay within 128 bits, and those of the divisor within 127, or where [all] has numbers of the result that an `i64` has
+// not.
+positional fn room_for(ratio: Ratio, all: Bounds.Range) -> Room? {
+  let from = sizes(ratio.over)
+  let to = sizes(ratio.by.without(Edges.End()))
+  let top = from.high.times(ratio.up)
+  let bottom = Bounds.Range(low = to.low.greater(Edges.of(1)).times(ratio.down), high = to.high.times(ratio.down))
+  if top.is_far() or bottom.high.is_far() or bottom.high.is_below(bottom.low) { return none }
+  let is_odd = ratio.is_number and bottom.high.bits() & 1 != 0
+  let more = if is_odd then bottom.high.quotient(Edges.of(2)) else Edges.End()
+  let sized_ = size_kind(top.plus(more).greater(bottom.high)) else { return none }
+  if not bottom.high.is_below(Edges.power(127)) { return none }
+  // What is left is below the divisor, and twice that and 1 more is compared with it. Past 2^126 an `i128` has no room
+  // for that.
+  let is_past = sized_ == .i128 and Edges.power(126).is_below(bottom.high)
+  let kind: Kinds.Kind = if is_past then .u128 else sized_
+  let highest = top.plus(more).quotient(bottom.low)
+  if all.low.near() > 0 or all.high.near() < 0 { return none }
+  if not all.within(Bounds.full(.i64)) and not highest.is_below(Bounds.full(.i64).high) { return none }
+  return Room(
+    kind = kind,
+    low = from.low.times(ratio.up),
+    top = top,
+    bottom = bottom,
+    is_odd = is_odd,
+    more = more,
+    highest = highest,
+  )
+}
+
+// The whole number nearest to [ratio], of two the even one, held to the ends [all]: an `i64`, or `none` where there is no
+// [room_for] it.
+//
+// The sizes are divided, in the fewest bits that have all that they can be, and the sign comes back at the end. With
+// q and r for what the division gives and leaves, the next number is nearer if 2 * r and the lowest bit of q are more
+// than the divisor. An odd constant leaves no half: the quotient is that of the dividend and half the divisor.
+positional fn nearest_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range) -> u32? {
+  let word = Pir.single(kind = .u64)
+  let room = room_for(ratio, all) else { return none }
+  let bottom = room.bottom
+  let highest = room.highest
+  let is_number = ratio.is_number
+  let type = Pir.single(kind = room.kind)
+  let steps = times(&l, size_as(&l, ratio.x, ratio.over, type), ratio.up)
+  let n = proved(&l, steps, Bounds.Range(low = room.low, high = room.top))
+  let d = if is_number then l.number(type, ratio.down)
+      else claimed(&l, times(&l, size_as(&l, ratio.y, ratio.by, type), ratio.down), bottom, true)
+  let is_first = is_below_zero(&l, ratio.x, ratio.over)
+  let is_other = if is_number then l.truth(false) else is_below_zero(&l, ratio.y, ratio.by)
+  let is_turned = if l.known(is_other) == 0 then is_first
+      else if l.known(is_first) == 0 then is_other
+      else l.both(.bits_xor, .proved, is_first, is_other)
+  if room.is_odd {
+    let half = room.more
+    let q = l.both(.divide, .proved, if half == Edges.End() then n else l.both(.add, .wrap, n, l.number(type, half)), d)
+    return signed_within(&l, q, highest, is_turned, all)
+  }
+  let q = l.both(.divide, .proved, n, d)
+  // What is left is below the divisor, so its low word says it where the divisor has no more than that.
+  let is_short = bottom.high.is_below(Edges.power(63))
+  let rests = if is_short then word else type
+  let back = l.both(.multiply, .wrap, l.resized(q, rests), l.resized(d, rests))
+  let r = l.both(.subtract, .wrap, l.resized(n, rests), back)
+  let odd = l.both(.bits_and, .proved, l.resized(q, rests), l.constant(rests, 1))
+  let twice = l.both(.bits_or, .proved, l.both(.shift_left, .wrap, r, l.constant(rests, 1)), odd)
+  let is_up = l.both(.less, .proved, l.resized(d, rests), twice)
+  // Past the ends it does not matter what was left.
+  let size = short_size(&l, q, highest, all)
+  let made = l.both(.add, .wrap, size.of, l.into(is_up, word))
+  return signed_within(&l, made, size.most.more(1), is_turned, all)
+}
+
+// The type in which the sizes up to [highest] are divided, if one has them. The passes know more of an `i128` than of a
+// `u128`, whose numbers they do not count with.
+positional fn size_kind(highest: Edges.End) -> Kinds.Kind? {
+  for one in stack([Kinds.Kind.u64, .i128, .u128]) { if highest.is_within(Bounds.full(one).high) { return one } }
+  return none
+}
+
+// Whether [x], which lies in [range], is below zero.
+positional fn is_below_zero(l: &Lowered.Lowered, x: u32, range: Bounds.Range) -> u32 {
+  if range.low.near() >= 0 { return l.truth(false) }
+  if range.high.near() < 0 { return l.truth(true) }
+  return l.both(.less, .proved, x, l.zero(l.c.type(x)))
+}
+
+// A size in one word, and the most that it can be.
+struct Size { of: u32 most: Edges.End }
+
+// The size [q], which is at most [highest], in one word: one past all numbers of [all] stops at the farthest of these.
+positional fn short_size(l: &Lowered.Lowered, q: u32, highest: Edges.End, all: Bounds.Range) -> Size {
+  let word = Pir.single(kind = .u64)
+  let end = sizes(all.meet(Bounds.full(.i64))).high
+  if highest.is_within(end) { return Size(of = l.resized(q, word), most = highest) }
+  let type = l.c.type(q)
+  return Size(of = l.resized(l.both(.least, .proved, q, l.number(type, end)), word), most = end)
+}
+
+// The number of the size [q], which is at most [highest], below zero if it [is_turned], held to [all], as an `i64`.
+positional fn signed_within(l: &Lowered.Lowered, q: u32, highest: Edges.End, is_turned: u32, all: Bounds.Range) -> u32 {
+  let word = Pir.single(kind = .u64)
+  let size = short_size(&l, q, highest, all)
+  let ends = all.meet(Bounds.full(.i64))
+  var held_ = size.of
+  if ends.high.is_below(size.most) or ends.low.size().is_below(size.most) {
+    let end = l.chosen(is_turned, l.number(word, ends.low.size()), l.number(word, ends.high))
+    held_ = l.both(.least, .proved, size.of, end)
+  }
+  let made = l.into(held_, half_type)
+  return l.chosen(is_turned, l.both(.subtract, .wrap, l.zero(half_type), made), made)
+}
+
 // The nearest whole number of a formula, or the one below it.
 positional fn whole(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let result = l.class(own.value)
@@ -934,14 +1194,15 @@ positional fn whole(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
     let type = if has_all then result else Pir.vector(kind = .i64, lanes = result.lanes)
     return l.into(l.of_one(if own.op == .to_floor then .floor else .round, x, type), result)
   }
+  let part = if own.op == .to_nearest then factored(&l, a) else Factored(of = a, by = Edges.of(1))
   if from.lanes > 1 {
     let lanes = stack(Lists.List(u32))
     for k in 0..from.lanes {
-      l.c.room.push(&lanes, l.into(whole_one(&l, own, a, l.lane_in(a, k), has), Pir.lane(of = result)))
+      l.c.room.push(&lanes, l.into(whole_one(&l, own, part, l.lane_in(part.of, k), has), Pir.lane(of = result)))
     }
     return l.vector(lanes.used(), result)
   }
-  return l.into(whole_one(&l, own, a, l.one(a), has), result)
+  return l.into(whole_one(&l, own, part, l.one(part.of), has), result)
 }
 
 // The count [by] for a shift of [x] down, or one less than its bits: what is left behind these is the sign alone.
@@ -950,9 +1211,10 @@ positional fn last_bits(l: &Lowered.Lowered, x: u32, by: u32) -> u32 {
   return l.constant(type, min(by, max(type.kind.width(), 1) - 1))
 }
 
-positional fn whole_one(l: &Lowered.Lowered, own: Core.Step, a: u32, x: u32, has: Edges.End) -> u32 {
+positional fn whole_one(l: &Lowered.Lowered, own: Core.Step, part: Factored, x: u32, has: Edges.End) -> u32 {
   let from = if l.c.type(x).kind.is_fixed() then l.steps_of(x) else x
-  if own.op == .to_nearest { return divided_nearest(&l, from, l.range(a), has, Edges.of(1)) }
+  let a = part.of
+  if own.op == .to_nearest { return divided_nearest(&l, from, l.range(a), has, part.by) }
   if let by = power_of(has) {
     return if by == 0 then from else l.both(.shift_right, .proved, from, last_bits(&l, from, by))
   }
@@ -1011,10 +1273,19 @@ positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
 }
 
 positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
+  if own.operands.count > 2 { return parted_quotient(&l, own, a) }
   let type = l.class(own.value)
-  let is_plain = l.class(a) == type and l.class(b) == type and l.body.value(a).unit == 0 and l.body.value(b).unit == 0
+  let is_plain = l.class(a) == type
+      and l.class(b) == type
+      and l.body.value(a).unit == 0
+      and l.body.value(b).unit == 0
+      and not l.range(b).is_one()
   if type.kind.is_float() or (is_plain and type.kind == .fixed64) {
-    return l.both(.divide, .proved, l.as_type(a, type), divisor(&l, b, broad(&l, b, type)))
+    let x = l.as_type(a, type)
+    let held_ = l.range_here(a)
+    // The less the dividend can be, the shorter is the division.
+    let from = if type.kind.is_float() or Bounds.full(type.kind).within(held_) then x else proved(&l, x, held_)
+    return l.both(.divide, .proved, from, divisor(&l, b, broad(&l, b, type)))
   }
   if type.lanes > 1 {
     let lanes = stack(Lists.List(u32))
@@ -1027,16 +1298,142 @@ positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   return quotient_one(&l, own, a, b, 0, type)
 }
 
+// The quotient of [a] by a divisor that is a choice, whose parts stand behind it as operands: one to divide by, and
+// then for each constant the truth value that says that it is chosen, and the constant. A constant is a factor, so no
+// more than the one division by a stored number is made.
+positional fn parted_quotient(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
+  let type = l.class(own.value)
+  var made = quotient_one(&l, own, a, l.body.read(own, 2), 0, type)
+  var k: u32 = 3
+  while k < own.operands.count bound greatest(u32) {
+    let flag = l.as_type(l.body.read(own, k), Pir.single(kind = .bool))
+    let other = quotient_one(&l, own, a, l.body.read(own, (k + 1)), 0, type)
+    made = l.chosen(flag, other, made)
+    k = sat(k + 2)
+  }
+  return made
+}
+
 // The nearest step of [type] to the lane [lane] of [a] over that of [b], held to the ends of the type.
 positional fn quotient_one(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32, lane: u32, type: Pir.Type) -> u32 {
   // a / p over b / q is a * q over b * p.
-  let unit = l.unit(own.value)
-  let p = l.unit(a)
-  let q = l.unit(b).times(unit)
+  let from = factored(&l, a)
+  let to = factored(&l, b)
+  let all = limits(&l, own.type)
+  let known_ = l.range(to.of)
+  // A constant above 0 goes with the other numbers by which it is divided.
+  let is_number_ = known_.is_one() and known_.low.near() > 0
+  let p = l.unit(a).times(to.by).times(if is_number_ then known_.low else Edges.of(1))
+  let q = l.unit(b).times(l.unit(own.value)).times(from.by)
   let g = Divisors.common(p, q)
-  let n = times_long(&l, l.long_lane(a, lane, 4), q.quotient(g))
-  let made = quotient_long(&l, n, times_long(&l, l.long_lane(b, lane, 4), p.quotient(g)))
-  return l.narrowed(held_long(&l, made, Bounds.any, true, limits(&l, own.type)), type)
+  var ratio = Ratio(
+    x = nowhere,
+    over = l.range(from.of),
+    up = q.quotient(g),
+    is_number = is_number_,
+    by = if is_number_ then Bounds.only(Edges.of(1)) else if to.by == Edges.of(1) then l.range_here(b) else known_,
+    down = p.quotient(g),
+  )
+  if l.words_in(from.of) == 0 and l.words_in(to.of) == 0 {
+    ratio.x = steps_in(&l, from.of, lane)
+    if not is_number_ { ratio.y = steps_in(&l, to.of, lane) }
+    if let made = stored_quotient(&l, ratio, type) {
+      return if all == Bounds.full(type.kind) then made else l.into(near(&l, l.steps_of(made), half_type, all), type)
+    }
+    if let made = nearest_ratio(&l, ratio, all) { return counted_in(&l, made, type) }
+  }
+  let x = l.long_lane(from.of, lane, 4)
+  let y = if is_number_ then l.number_words(Edges.of(1), 4) else l.long_lane(to.of, lane, 4)
+  let is_near = l.unit(from.of).is_below(Edges.power(63)) and l.unit(to.of).is_below(Edges.power(63))
+  return counted_in(&l, ratio_of_words(&l, ratio, x, y, is_near, all), type)
+}
+
+// The whole number nearest to [ratio], held to the ends [all], as an `i64`, where [x] and [y] are its two numbers in words
+// with a sign. Both are worked out in 256 bits. But nearly every number is short, so the program asks as it runs whether
+// each of the two is one word, and divides these. Where they are not even [is_near] that, as numbers of `unit64`, whose
+// product has 124 bits behind the point, nothing asks. No secret is a fixed-point number (`SEC03`).
+positional fn ratio_of_words(
+  l: &Lowered.Lowered,
+  ratio: Ratio,
+  x: [u32],
+  y: [u32],
+  is_near: bool,
+  all: Bounds.Range,
+) -> u32 {
+  let full = Bounds.full(half_type.kind)
+  var short = ratio
+  short.over = ratio.over.meet(full)
+  short.by = ratio.by.meet(full)
+  let has_room = not short.over.is_empty() and not short.by.is_empty() and room_for(short, all) != none
+  if not is_near or not has_room { return far_ratio(&l, ratio, x, y, all) }
+  let zero = l.zero(Pir.single(kind = .u64))
+  let more = l.both(.bits_or, .proved, past_word(&l, x), if ratio.is_number then zero else past_word(&l, y))
+  let row = l.put(Pir.Step(op = .branch, answers = .mostly), stack([l.both(.equal, .proved, more, zero)]))
+  let outer = l.region
+  let first = l.c.region(row)
+  let other = l.c.region(row)
+  if let own = &l.c.steps.used()[row] {
+    own.region = first
+    own.other = other
+  }
+  l.region = first
+  short.x = proved(&l, l.narrowed(x, half_type), short.over)
+  if not ratio.is_number { short.y = claimed(&l, l.narrowed(y, half_type), short.by, true) }
+  let _ = l.put(Pir.Step(op = .yield), stack([short_ratio(&l, short, all)]))
+  l.region = other
+  let _ = l.put(Pir.Step(op = .yield), stack([far_ratio(&l, ratio, x, y, all)]))
+  l.region = outer
+  let made = l.fresh(half_type)
+  l.c.set_gives(row, stack([made]))
+  return made
+}
+
+// The same of one that there is [room_for].
+positional fn short_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range) -> u32 {
+  if let made = nearest_ratio(&l, ratio, all) { return made }
+  l.lack(l.at)
+  return l.zero(half_type)
+}
+
+// The same in 256 bits.
+positional fn far_ratio(l: &Lowered.Lowered, ratio: Ratio, x: [u32], y: [u32], all: Bounds.Range) -> u32 {
+  let n = times_long(&l, x, ratio.up)
+  let d = if ratio.is_number then l.number_words(ratio.down, 4) else times_long(&l, y, ratio.down)
+  return l.narrowed(held_long(&l, quotient_long(&l, n, d), Bounds.any, true, all), half_type)
+}
+
+// A word that is 0 if the number with a sign in the words [x] is that of the lowest one alone.
+positional fn past_word(l: &Lowered.Lowered, x: [u32]) -> u32 {
+  let word = Pir.single(kind = .u64)
+  let low = l.into(x[0] else l.zero(word), half_type)
+  let sign = l.into(l.both(.shift_right, .proved, low, l.constant(half_type, 63)), word)
+  var more = l.zero(word)
+  for one in x[min(length(x), 1)..] { more = l.both(.bits_or, .proved, more, l.both(.bits_xor, .proved, one, sign)) }
+  return more
+}
+
+const half_type: Pir.Type = Pir.Type(kind = .i64, lanes = 1)
+
+// The steps that the lane [lane] of [v] counts, or [v] where that is one number.
+positional fn steps_in(l: &Lowered.Lowered, v: u32, lane: u32) -> u32 {
+  let one = if l.class(v).lanes <= 1 then l.one(v) else l.lane_in(v, lane)
+  return if l.c.type(one).kind.is_fixed() then l.steps_of(one) else one
+}
+
+// The quotient [ratio] by one step of a processor, which divides one stored number of [type] by another, if it is that
+// of two such numbers. A quotient by a constant takes no division ([nearest_ratio]).
+positional fn stored_quotient(l: &Lowered.Lowered, ratio: Ratio, type: Pir.Type) -> u32? {
+  let full = Bounds.full(.fixed64)
+  let one = Edges.power(Kinds.fraction(of = type.kind))
+  if type.kind != .fixed64 or ratio.y == nowhere or ratio.up.rest(one) != Edges.End() { return none }
+  let up = ratio.up.quotient(one)
+  let over = Bounds.result(.multiply, ratio.over, Bounds.only(up))
+  let by = Bounds.result(.multiply, ratio.by, Bounds.only(ratio.down))
+  if not over.within(full) or not by.within(full) { return none }
+  let x = l.stored(times(&l, l.into(ratio.x, half_type), up), type)
+  let y = l.stored(times(&l, l.into(ratio.y, half_type), ratio.down), type)
+  // What is known stands in front of the division itself: a pass leaves it out in front of any other step.
+  return l.both(.divide, .proved, proved(&l, x, over), claimed(&l, y, by, true))
 }
 
 positional fn root(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
@@ -1060,14 +1457,34 @@ positional fn root(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
 // x + 1, and past the middle of them if q + r / d is more than x * x + x + 1 / 4.
 positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, type: Pir.Type) -> u32 {
   let unit = l.unit(own.value)
-  let square = unit.times(unit)
+  let from = factored(&l, a)
+  let square = unit.times(unit).times(from.by)
   let p = l.unit(a)
   let g = Divisors.common(square, p)
+  let up = square.quotient(g)
   let down = p.quotient(g)
   let long = Pir.single(kind = .u128)
   let half = Pir.single(kind = .i64)
   let limit = limits(&l, own.type)
-  let n = times_long(&l, l.long_lane(a, lane, 4), square.quotient(g))
+  // It is not below 0: that was asked in front of the step.
+  let range = (if from.of == a then l.range_here(a) else l.range(from.of)).meet(Bounds.from(Edges.End()))
+  let top = range.high.times(up)
+  let kind = size_kind(top) else .none
+  if kind != .none and down.is_below(Edges.power(61)) {
+    let size = Pir.single(kind = kind)
+    // A number that stands in words has only zeros above those of its size.
+    let part_ = if l.words_in(from.of) == 0 then l.into(steps_in(&l, from.of, lane), size)
+        else l.narrowed(l.long_lane(from.of, lane, 4), size)
+    let steps = times(&l, part_, up)
+    let all = Bounds.Range(low = range.low.times(up), high = top)
+    if down == Edges.of(1) {
+      return counted_in(&l, l.of_one(.root, proved(&l, l.into(steps, long), all), half), type)
+    }
+    let n = proved(&l, steps, all)
+    let made = root_of_quotient(&l, n, top, down)
+    return counted_in(&l, near(&l, made, half, limit), type)
+  }
+  let n = times_long(&l, l.long_lane(from.of, lane, 4), up)
   let is_whole = down == Edges.of(1)
   let d = l.number_words(down, 4)
   let whole = if is_whole then n else LongNumbers.divided(&l, n, d, false)
@@ -1089,6 +1506,31 @@ positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, t
   let is_there = l.both(.bits_and, .proved, l.both(.equal, .proved, q, middle), is_more)
   let is_up = l.both(.bits_or, .proved, l.both(.greater, .proved, q, middle), is_there)
   return counted_in(&l, near(&l, l.both(.add, .wrap, x, l.chosen(is_up, one, l.zero(long))), half, limit), type)
+}
+
+// The nearest whole number to the root of [n], which is at most [top], over [down], of two the even one, as a `u64`.
+//
+// The number nearest to the root of the whole part q of n / down is x with q from x * x - x + 1 to x * x + x. Only the
+// last of these leaves open whether the root lies past x + 1 / 2: it does if the rest over [down] is more than 1 / 4.
+positional fn root_of_quotient(l: &Lowered.Lowered, n: u32, top: Edges.End, down: Edges.End) -> u32 {
+  let word = Pir.single(kind = .u64)
+  let one = l.constant(word, 1)
+  let whole = l.both(.divide, .proved, n, l.number(l.c.type(n), down))
+  let q = proved(&l, l.into(whole, Pir.single(kind = .u128)), Bounds.Range(high = top.quotient(down)))
+  let x = l.into(l.of_one(.root, q, Pir.single(kind = .i64)), word)
+  // Both sides lie less than 2 to the power of 64 from each other, unless x stopped at the most that there is.
+  let low = l.resized(q, word)
+  let is_last = l.both(.equal, .proved, low, l.both(.add, .wrap, l.both(.multiply, .wrap, x, x), x))
+  let rest = l.both(.subtract, .wrap, l.resized(n, word), l.both(.multiply, .wrap, low, l.number(word, down)))
+  let four = l.both(.shift_left, .wrap, rest, l.constant(word, 2))
+  let is_more = l.both(
+    .less,
+    .proved,
+    l.number(word, down),
+    l.both(.bits_or, .proved, four, l.both(.bits_and, .proved, x, one)),
+  )
+  let is_up = l.both(.bits_and, .proved, is_last, is_more)
+  return l.both(.add, .wrap, x, l.into(is_up, word))
 }
 
 // The number of [type] that counts [x] steps. One that may lie past the ends of a fixed-point type is a whole number.
@@ -1281,7 +1723,7 @@ export struct Counted { x: u32 = nowhere v: u32 = nowhere range: Bounds.Range = 
 export positional fn part_of(l: &Lowered.Lowered, v: u32, lane: u32, times: i256) -> Counted {
   let is_long = l.words_in(v) > 0 or l.body.value(v).is == .constant
   if is_long and lane == 0 { return Counted(v = v, range = l.range(v), times = times) }
-  return Counted(x = if lane == 0 then l.one(v) else l.lane_in(v, sat(lane - 1)), range = l.range(v), times = times)
+  return Counted(x = if lane == 0 then l.one(v) else l.lane_in(v, (lane - 1)), range = l.range(v), times = times)
 }
 
 /// Whether the sum of [all] and [plus] is at most 0. What counts below zero goes to the other side, so that no part of

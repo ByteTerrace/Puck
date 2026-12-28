@@ -1,0 +1,21 @@
+// A call can take `&state` beside a block that uses no state.
+module Each
+state { n: u32 = 0 began: u32 = 0 }
+fn each(own: &State, do: fn(i: u32)) {
+  for i in 0..3 {
+    do(i = i)
+    wrap(own.n += 1)
+  }
+}
+begin { each(own = &state, do = (i) { let _ = i }) }
+tick {
+  var sum: u32 = 0
+  each(own = &state, do = (i) { sum = wrap(sum + i) })
+  began = sum
+}
+example {
+  let own = stack(State)
+  own.n == 3
+  tick(own = &own)
+  own.n == 6 and own.began == 3
+}

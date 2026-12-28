@@ -1,0 +1,14 @@
+// A function that takes a block has no code of its own, so a page has none to call: whoever calls it makes that from
+// its body.
+
+// puckc link --platform web --out-file out/own.wasm
+module AnExportedBlockIsLeftOutOfAPage
+export fn each(count: u32 in 0..=8, work: fn(i: u32)) { for i in 0..count { work(i = i) } }
+
+export fn total(count: u32 in 0..=8) -> u32 {
+  var sum: u32 = 0
+  each(count = count, work = (i) { sum = wrap(sum + i) })
+  return sum
+}
+
+example { total(count = 4) == 6 }

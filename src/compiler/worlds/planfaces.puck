@@ -140,7 +140,7 @@ positional fn worded(
   for nth in 0..times {
     for part in parts {
       for lane in 0..part.lanes {
-        let from = sat(sat(u64(nth) * stride) + sat(part.at + sat(u64(lane) * part.bytes)))
+        let from = sat((u64(nth) * stride) + (part.at + (u64(lane) * part.bytes)))
         var low: u64 = 0
         var high: u64 = 0
         for k in 0..min(part.bytes, size(u128)) {
@@ -172,7 +172,7 @@ export positional fn exports(s: &Subjects.Subject) -> [u32] {
     if (s.m.functions.get(k) else Modules.Function()).role == .tick { s.kept.push(&all, k) }
   }
   for k in 0..s.m.functions.count {
-    if is_shown(s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
+    if is_shown(&s, s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
   }
   // Those that answer other worlds stand behind what a module shows, in the order in which they were added.
   for k in 0..s.m.functions.count {
@@ -242,9 +242,9 @@ positional fn lay(
     var inner = row.is.of
     while s.row(inner).is.form == .array bound Desks.most_nested { inner = s.row(inner).is.of }
     var lanes: u64 = 0
-    for atom in table.atoms(inner) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
+    for atom in table.atoms(inner) { lanes += u64(max(s.row(atom).is.lanes, 1)) }
     // Of one value for all elements each has the same.
-    let is_each = run == 0 or length(bytes) <= sat(32 * lanes)
+    let is_each = run == 0 or length(bytes) <= (32 * lanes)
     let room = length(bytes) / max(row.is.count, 1)
     for nth in 0..row.is.count {
       let own = if is_each then run else s.run(bytes[nth * room..][0..room] else "")
@@ -299,7 +299,7 @@ positional fn lay(
   let bytes = s.text(run)
   for nth in 0..u32(max(row.is.lanes, 1)) {
     let lane = bytes[run_lane * nth..][0..size] else ""
-    Views.copy(to = to[sat(at + sat(nth * size))..] else to[0..0], from = lane) else { continue }
+    Views.copy(to = to[sat(at + (nth * size))..] else to[0..0], from = lane) else { continue }
   }
 }
 
@@ -307,8 +307,8 @@ positional fn lay(
 positional fn run_bytes(s: &Subjects.Subject, type: u32) -> u64 {
   let table = &s.desk.types[0] else { return 0 }
   var lanes: u64 = 0
-  for atom in table.atoms(type) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
-  return sat(lanes * run_lane)
+  for atom in table.atoms(type) { lanes += u64(max(s.row(atom).is.lanes, 1)) }
+  return (lanes * run_lane)
 }
 
 // ---- What a world gives
@@ -377,15 +377,25 @@ positional fn numbers_of(s: &Subjects.Subject, at: u32) -> [Interfaces.Lane] {
 // ---- Functions
 
 // Whether others call [one] itself, and no instance of it.
-positional fn is_shown(one: Modules.Function) -> bool {
+// Whether another image can call [one]. What only a card runs, what takes a block and what leaves something open has no
+// code of its own: whoever calls it makes that from its body. A module that implements an interface keeps what only a
+// card runs, so that it is refused: leaving it out would give its other functions other ordinals than the interface has.
+positional fn is_shown(s: &Subjects.Subject, one: Modules.Function) -> bool {
   return one.marks & .exported != .none
       and not Answering.answers(one)
       and one.marks & .imported == .none
+      and (one.marks & .shades == .none or s.m.implements != 0)
+      and one.opens == 0
       and one.whole == nowhere
       and one.first == nowhere
       and one.role != .tick
       and one.role != .script
       and one.role != .test
+      and not takes_block(&s, one)
+}
+
+positional fn takes_block(s: &Subjects.Subject, one: Modules.Function) -> bool {
+  return any(for param in (one.params.view(s.m.params.used()) else []) { s.row(param.type).is.form == .behaviour })
 }
 
 // The ordinal of the first function behind the `tick`, which a module has where it says one or scripts go on behind it.
@@ -398,7 +408,7 @@ positional fn behind_tick(s: &Subjects.Subject) -> u32 in 0..=1 {
 export positional fn ordinal_of(s: &Subjects.Subject, name: [u8]) -> u32? {
   var at: u32 = behind_tick(&s)
   for one in s.m.functions.used() {
-    if not is_shown(one) { continue }
+    if not is_shown(&s, one) { continue }
     if s.text(one.name) == name { return at }
     wrap(at += 1)
   }
@@ -408,12 +418,12 @@ export positional fn ordinal_of(s: &Subjects.Subject, name: [u8]) -> u32? {
 // The functions by their ordinals: the `tick` first.
 positional fn functions(s: &Subjects.Subject, f: &Face) {
   let ticks = behind_tick(&s)
-  let count = count(for one in s.m.functions.used() where is_shown(one))
-  let all: &[Interfaces.Function] = s.kept.zeros(sat(count + ticks))
+  let count = count(for one in s.m.functions.used() where is_shown(&s, one))
+  let all: &[Interfaces.Function] = s.kept.zeros((count + ticks))
   if ticks > 0 { if let first = &all[0] { ticking(&s, &f, &first) } }
   var at = ticks
   for one in s.m.functions.used() {
-    if not is_shown(one) { continue }
+    if not is_shown(&s, one) { continue }
     let row = &all[at] else { break }
     function(&s, &f, one, &row)
     wrap(at += 1)
@@ -441,8 +451,7 @@ positional fn function(s: &Subjects.Subject, f: &Face, of: Modules.Function, to:
   for k in 0..min(length(takes), length(params)) { takes[k] = crossing(&s, &f, params[k].type) }
   for k in 0..min(length(names), length(params)) { names[k] = s.text(params[k].name) }
   to.name = s.text(of.name)
-  // One that leaves types open has other numbers for each caller.
-  to.signature = if of.opens != 0 then "fn()->()" else signature(&s, of, params)
+  to.signature = signature(&s, of, params)
   to.takes = takes
   to.gives = crossing(&s, &f, of.gives)
   to.effect = u8(of.effect)
@@ -935,8 +944,8 @@ positional fn begins(s: &Subjects.Subject, part: Types.Part) -> u32 {
   }
   let table = &s.desk.types[0] else { return 1 }
   var lanes: u64 = 0
-  for atom in table.atoms(element) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
-  return if length(s.text(part.start)) > sat(run_lane * lanes) then 2 else 1
+  for atom in table.atoms(element) { lanes += u64(max(s.row(atom).is.lanes, 1)) }
+  return if length(s.text(part.start)) > (run_lane * lanes) then 2 else 1
 }
 
 positional fn members(s: &Subjects.Subject, f: &Face, run: u32) -> [Interfaces.Member] {

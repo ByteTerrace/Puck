@@ -1,0 +1,115 @@
+// A function sets a member in each turn of a loop, gives the memory back and runs its block. The block reads the member
+// and leaves nothing there that is over, so no later run finds it. The first one has read what is over all the same.
+module ReadAndClearedInABlock
+import Arenas
+
+struct Inner { taken: [u32] }
+struct Desk { taken: [u32] inner: Inner rows: [Inner; 2] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn wipe(d: &Desk) { d.taken = [] }
+
+fn in_turns(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) {
+  for _ in 0..n {
+    d.taken = room([u32; 2], &a.source) else []
+    a.reset(0)
+    do()
+  }
+  d.taken = []
+}
+fn cleared(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  in_turns(a = &a, d = &d, n = n, do = () {
+    sum = d.taken[0] else 1  // says E019
+    d.taken = []
+  })
+  return sum
+}
+fn set_from_another(a: &Arenas.Arena, b: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  in_turns(a = &a, d = &d, n = n, do = () {
+    sum = d.taken[0] else 1  // says E019
+    d.taken = some(a = &b)
+  })
+  return sum
+}
+fn cleared_by_a_call(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  in_turns(a = &a, d = &d, n = n, do = () {
+    sum = d.taken[0] else 1  // says E019
+    wipe(d = &d)
+  })
+  return sum
+}
+fn read_by_a_name(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  in_turns(a = &a, d = &d, n = n, do = () {
+    let mine = d.taken
+    d.taken = []
+    sum = mine[0] else 1  // says E019
+  })
+  return sum
+}
+
+// By a condition, in a loop within a loop, twice in a turn, back to a mark of the turn, and in a member of a member.
+fn while_so(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) {
+  var k: u32 = 0
+  while k < n bound 9 {
+    d.rows[1].taken = some(a = &a)
+    a.reset(0)
+    do()
+    wrap(k += 1)
+  }
+  d.rows[1].taken = []
+}
+fn of_a_row(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  while_so(a = &a, d = &d, n = n, do = () {
+    sum = d.rows[1].taken[0] else 1  // says E019
+    d.rows[1].taken = []
+  })
+  return sum
+}
+fn in_inner_turns(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) {
+  for _ in 0..n {
+    for _ in 0..n {
+      let m = a.mark()
+      d.inner.taken = some(a = &a)
+      a.reset(m)
+      do()
+      do()
+    }
+  }
+  d.inner.taken = []
+}
+fn of_a_member(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  in_inner_turns(a = &a, d = &d, n = n, do = () {
+    sum = d.inner.taken[0] else 1  // says E019
+    d.inner.taken = []
+  })
+  return sum
+}
+fn cleared_behind_each(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) {
+  for _ in 0..n {
+    d.taken = some(a = &a)
+    a.reset(0)
+    do()
+    d.taken = []
+  }
+}
+fn by_the_function_too(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  cleared_behind_each(a = &a, d = &d, n = n, do = () {
+    sum = d.taken[0] else 1  // says E019
+    d.taken = []
+  })
+  return sum
+}

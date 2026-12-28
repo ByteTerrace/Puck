@@ -135,7 +135,7 @@ positional fn place_of(head: [u8], name: [u8]) -> u32? {
   let r = stack(Texts.Cursor(rest = head))
   while r.rest != "" bound Views.most {
     if Texts.trimmed(r.read_part('\t')) == name { return nth }
-    sat(nth += 1)
+    nth += 1
   }
   return none
 }
@@ -411,7 +411,7 @@ positional fn say_apart(w: &Work, p: &Excerpts.Page, rows: Rows, found: &Fits.Fi
       p.write("` with `")
       p.write(column(&w, b + 1))
       p.write("`")
-      sat(told += 1)
+      told += 1
     }
   }
   p.write(if told == 0 then " one follows from several others.\n" else ".\n")

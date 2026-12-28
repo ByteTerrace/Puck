@@ -1,0 +1,94 @@
+/// Each turn of a loop, or each run of a block, reads a view, gives its memory back and sets it anew. So a later one
+/// never finds what lay there in front of the loop. The other side is `cases/refused/E019-may-be-left-in-a-loop.puck`.
+module SetAnewInALoop
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+
+fn in_turns(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  for i in 0..n {
+    sum = sat(sum + (was[0] else 0))
+    a.reset(0)
+    was = some(a = &a, n = i)
+  }
+  return sum
+}
+fn turns_within_turns(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  for _ in 0..n {
+    for k in 0..n {
+      a.reset(0)
+      was = some(a = &a, n = k)
+    }
+    sum = sat(sum + (was[0] else 0))
+  }
+  return sum
+}
+
+// The first turn alone lends what lay there in front of the loop.
+fn lends_the_first(a: &Arenas.Arena, n: u32, do: fn(x: [u32])) {
+  var v = some(a = &a, n = 4)
+  for _ in 0..n {
+    do(x = v)
+    v = []
+  }
+}
+fn gives_back(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  lends_the_first(a = &a, n = n, do = (x) {
+    sum = sat(sum + (x[0] else 0))
+    a.reset(0)
+  })
+  return sum
+}
+
+fn runs_twice(do: fn()) {
+  do()
+  do()
+}
+fn in_a_block(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a, n = 1)
+  runs_twice(do = () {
+    sum = sat(sum + (was[0] else 0))
+    a.reset(0)
+    was = some(a = &a, n = 7)
+  })
+  return sum
+}
+
+// A member that a called function sets anew.
+fn turns(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  var sum: u32 = 0
+  for i in 0..n {
+    sum = sat(sum + (d.taken[0] else 0))
+    a.reset(0)
+    d.taken = some(a = &a, n = i)
+  }
+  return sum
+}
+fn in_a_called_function(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  d.taken = some(a = &a, n = 5)
+  return turns(a = &a, d = &d, n = n)
+}
+
+example {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  in_turns(a = &a, n = 4) == 4
+  turns_within_turns(a = &a, n = 3) == 6
+  gives_back(a = &a, n = 3) == 4
+  in_a_block(a = &a) == 8
+  let d = stack(Desk)
+  in_a_called_function(a = &a, d = &d, n = 3) == 6
+}

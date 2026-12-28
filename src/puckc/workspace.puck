@@ -91,8 +91,8 @@ export positional fn text_at(m: &Shell.Shell, l: &Library, path: [u8]) -> [u8]? 
   return text
 }
 
-/// Puts the file that has the module [name] of the standard library behind [files], which has what
-/// was gathered, if it is not there. That module imports nothing.
+/// Puts the file that has the module [name] of the standard library behind [files], which has what was gathered, if it
+/// is not there. That module imports nothing.
 export positional fn add(m: &Shell.Shell, l: &Library, files: &Lists.List(Shell.Path), name: [u8]) {
   ask_for(&m, &l, [], &files, name)
 }

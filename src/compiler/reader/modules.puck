@@ -154,6 +154,8 @@ export struct Function {
   effect: Pir.Effect = .pure
   compares: u64 = 0         /// A bit for each open type whose values it compares or hashes,
   ranks: u64 = 0            /// and for each whose order it asks for.
+  again: u64 = 0            /// A bit for each of its blocks that it can run twice with the same values ([Reruns]),
+  unsure: u64 = 0           /// and of those each for which that is so only since the values are not known.
   depth: u32 = 0            /// How many calls can be open at once by its header, the greatest number for a sum, or 0,
   most_calls: u32 = 0       /// and how many there can be in all, or 0.
   falls: Spans.Span = Spans.Span()  /// The depth as a sum of its parameters, in [Module.terms], if it is one,
@@ -328,7 +330,7 @@ export struct Test {
 }
 
 /// What a function does with memory that it is handed.
-export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) }
+export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) below: u64x2 = u64x2(0) }
 
 /// Another module that this one names.
 export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere at: u32 = nowhere }

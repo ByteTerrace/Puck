@@ -1,0 +1,263 @@
+/// An `else` answers for a divisor that can be zero ("Failure" in spec/lang.md), also for one that is never anything
+/// else by its type or by what was asked before. Only a zero that is known as it is written is refused (`R002`). Behind
+/// the question nothing is left to divide by, and the compiler stopped.
+module ADivisorThatIsAlwaysZero
+
+fn by_u8(a: u8, z: u8 in 0..=0) -> u8 { return a / z else 24 }
+fn around_u8(a: u8, z: u8 in 0..=0) -> u8 { return 1 + a / z else 24 }
+fn rest_u8(a: u8, z: u8 in 0..=0) -> u8 { return a % z else 24 }
+example {
+  by_u8(a = 0, z = 0) == 24
+  around_u8(a = 0, z = 0) == 24
+  rest_u8(a = 0, z = 0) == 24
+  by_u8(a = 5, z = 0) == 24
+  around_u8(a = 5, z = 0) == 24
+  rest_u8(a = 5, z = 0) == 24
+  by_u8(a = least(u8), z = 0) == 24
+  around_u8(a = least(u8), z = 0) == 24
+  rest_u8(a = least(u8), z = 0) == 24
+  by_u8(a = greatest(u8), z = 0) == 24
+  around_u8(a = greatest(u8), z = 0) == 24
+  rest_u8(a = greatest(u8), z = 0) == 24
+}
+
+fn by_i8(a: i8, z: i8 in 0..=0) -> i8 { return a / z else 24 }
+fn around_i8(a: i8, z: i8 in 0..=0) -> i8 { return 1 + a / z else 24 }
+fn rest_i8(a: i8, z: i8 in 0..=0) -> i8 { return a % z else 24 }
+example {
+  by_i8(a = 0, z = 0) == 24
+  around_i8(a = 0, z = 0) == 24
+  rest_i8(a = 0, z = 0) == 24
+  by_i8(a = 5, z = 0) == 24
+  around_i8(a = 5, z = 0) == 24
+  rest_i8(a = 5, z = 0) == 24
+  by_i8(a = least(i8), z = 0) == 24
+  around_i8(a = least(i8), z = 0) == 24
+  rest_i8(a = least(i8), z = 0) == 24
+  by_i8(a = greatest(i8), z = 0) == 24
+  around_i8(a = greatest(i8), z = 0) == 24
+  rest_i8(a = greatest(i8), z = 0) == 24
+}
+
+fn by_u16(a: u16, z: u16 in 0..=0) -> u16 { return a / z else 24 }
+fn around_u16(a: u16, z: u16 in 0..=0) -> u16 { return 1 + a / z else 24 }
+fn rest_u16(a: u16, z: u16 in 0..=0) -> u16 { return a % z else 24 }
+example {
+  by_u16(a = 0, z = 0) == 24
+  around_u16(a = 0, z = 0) == 24
+  rest_u16(a = 0, z = 0) == 24
+  by_u16(a = 5, z = 0) == 24
+  around_u16(a = 5, z = 0) == 24
+  rest_u16(a = 5, z = 0) == 24
+  by_u16(a = least(u16), z = 0) == 24
+  around_u16(a = least(u16), z = 0) == 24
+  rest_u16(a = least(u16), z = 0) == 24
+  by_u16(a = greatest(u16), z = 0) == 24
+  around_u16(a = greatest(u16), z = 0) == 24
+  rest_u16(a = greatest(u16), z = 0) == 24
+}
+
+fn by_i16(a: i16, z: i16 in 0..=0) -> i16 { return a / z else 24 }
+fn around_i16(a: i16, z: i16 in 0..=0) -> i16 { return 1 + a / z else 24 }
+fn rest_i16(a: i16, z: i16 in 0..=0) -> i16 { return a % z else 24 }
+example {
+  by_i16(a = 0, z = 0) == 24
+  around_i16(a = 0, z = 0) == 24
+  rest_i16(a = 0, z = 0) == 24
+  by_i16(a = 5, z = 0) == 24
+  around_i16(a = 5, z = 0) == 24
+  rest_i16(a = 5, z = 0) == 24
+  by_i16(a = least(i16), z = 0) == 24
+  around_i16(a = least(i16), z = 0) == 24
+  rest_i16(a = least(i16), z = 0) == 24
+  by_i16(a = greatest(i16), z = 0) == 24
+  around_i16(a = greatest(i16), z = 0) == 24
+  rest_i16(a = greatest(i16), z = 0) == 24
+}
+
+fn by_u32(a: u32, z: u32 in 0..=0) -> u32 { return a / z else 24 }
+fn around_u32(a: u32, z: u32 in 0..=0) -> u32 { return 1 + a / z else 24 }
+fn rest_u32(a: u32, z: u32 in 0..=0) -> u32 { return a % z else 24 }
+example {
+  by_u32(a = 0, z = 0) == 24
+  around_u32(a = 0, z = 0) == 24
+  rest_u32(a = 0, z = 0) == 24
+  by_u32(a = 5, z = 0) == 24
+  around_u32(a = 5, z = 0) == 24
+  rest_u32(a = 5, z = 0) == 24
+  by_u32(a = least(u32), z = 0) == 24
+  around_u32(a = least(u32), z = 0) == 24
+  rest_u32(a = least(u32), z = 0) == 24
+  by_u32(a = greatest(u32), z = 0) == 24
+  around_u32(a = greatest(u32), z = 0) == 24
+  rest_u32(a = greatest(u32), z = 0) == 24
+}
+
+fn by_i32(a: i32, z: i32 in 0..=0) -> i32 { return a / z else 24 }
+fn around_i32(a: i32, z: i32 in 0..=0) -> i32 { return 1 + a / z else 24 }
+fn rest_i32(a: i32, z: i32 in 0..=0) -> i32 { return a % z else 24 }
+example {
+  by_i32(a = 0, z = 0) == 24
+  around_i32(a = 0, z = 0) == 24
+  rest_i32(a = 0, z = 0) == 24
+  by_i32(a = 5, z = 0) == 24
+  around_i32(a = 5, z = 0) == 24
+  rest_i32(a = 5, z = 0) == 24
+  by_i32(a = least(i32), z = 0) == 24
+  around_i32(a = least(i32), z = 0) == 24
+  rest_i32(a = least(i32), z = 0) == 24
+  by_i32(a = greatest(i32), z = 0) == 24
+  around_i32(a = greatest(i32), z = 0) == 24
+  rest_i32(a = greatest(i32), z = 0) == 24
+}
+
+fn by_u64(a: u64, z: u64 in 0..=0) -> u64 { return a / z else 24 }
+fn around_u64(a: u64, z: u64 in 0..=0) -> u64 { return 1 + a / z else 24 }
+fn rest_u64(a: u64, z: u64 in 0..=0) -> u64 { return a % z else 24 }
+example {
+  by_u64(a = 0, z = 0) == 24
+  around_u64(a = 0, z = 0) == 24
+  rest_u64(a = 0, z = 0) == 24
+  by_u64(a = 5, z = 0) == 24
+  around_u64(a = 5, z = 0) == 24
+  rest_u64(a = 5, z = 0) == 24
+  by_u64(a = least(u64), z = 0) == 24
+  around_u64(a = least(u64), z = 0) == 24
+  rest_u64(a = least(u64), z = 0) == 24
+  by_u64(a = greatest(u64), z = 0) == 24
+  around_u64(a = greatest(u64), z = 0) == 24
+  rest_u64(a = greatest(u64), z = 0) == 24
+}
+
+fn by_i64(a: i64, z: i64 in 0..=0) -> i64 { return a / z else 24 }
+fn around_i64(a: i64, z: i64 in 0..=0) -> i64 { return 1 + a / z else 24 }
+fn rest_i64(a: i64, z: i64 in 0..=0) -> i64 { return a % z else 24 }
+example {
+  by_i64(a = 0, z = 0) == 24
+  around_i64(a = 0, z = 0) == 24
+  rest_i64(a = 0, z = 0) == 24
+  by_i64(a = 5, z = 0) == 24
+  around_i64(a = 5, z = 0) == 24
+  rest_i64(a = 5, z = 0) == 24
+  by_i64(a = least(i64), z = 0) == 24
+  around_i64(a = least(i64), z = 0) == 24
+  rest_i64(a = least(i64), z = 0) == 24
+  by_i64(a = greatest(i64), z = 0) == 24
+  around_i64(a = greatest(i64), z = 0) == 24
+  rest_i64(a = greatest(i64), z = 0) == 24
+}
+
+fn by_u128(a: u128, z: u128 in 0..=0) -> u128 { return a / z else 24 }
+fn around_u128(a: u128, z: u128 in 0..=0) -> u128 { return 1 + a / z else 24 }
+fn rest_u128(a: u128, z: u128 in 0..=0) -> u128 { return a % z else 24 }
+example {
+  by_u128(a = 0, z = 0) == 24
+  around_u128(a = 0, z = 0) == 24
+  rest_u128(a = 0, z = 0) == 24
+  by_u128(a = 5, z = 0) == 24
+  around_u128(a = 5, z = 0) == 24
+  rest_u128(a = 5, z = 0) == 24
+  by_u128(a = least(u128), z = 0) == 24
+  around_u128(a = least(u128), z = 0) == 24
+  rest_u128(a = least(u128), z = 0) == 24
+  by_u128(a = greatest(u128), z = 0) == 24
+  around_u128(a = greatest(u128), z = 0) == 24
+  rest_u128(a = greatest(u128), z = 0) == 24
+}
+
+fn by_i128(a: i128, z: i128 in 0..=0) -> i128 { return a / z else 24 }
+fn around_i128(a: i128, z: i128 in 0..=0) -> i128 { return 1 + a / z else 24 }
+fn rest_i128(a: i128, z: i128 in 0..=0) -> i128 { return a % z else 24 }
+example {
+  by_i128(a = 0, z = 0) == 24
+  around_i128(a = 0, z = 0) == 24
+  rest_i128(a = 0, z = 0) == 24
+  by_i128(a = 5, z = 0) == 24
+  around_i128(a = 5, z = 0) == 24
+  rest_i128(a = 5, z = 0) == 24
+  by_i128(a = least(i128), z = 0) == 24
+  around_i128(a = least(i128), z = 0) == 24
+  rest_i128(a = least(i128), z = 0) == 24
+  by_i128(a = greatest(i128), z = 0) == 24
+  around_i128(a = greatest(i128), z = 0) == 24
+  rest_i128(a = greatest(i128), z = 0) == 24
+}
+
+fn by_u256(a: u256, z: u256 in 0..=0) -> u256 { return a / z else 24 }
+fn around_u256(a: u256, z: u256 in 0..=0) -> u256 { return 1 + a / z else 24 }
+fn rest_u256(a: u256, z: u256 in 0..=0) -> u256 { return a % z else 24 }
+example {
+  by_u256(a = 0, z = 0) == 24
+  around_u256(a = 0, z = 0) == 24
+  rest_u256(a = 0, z = 0) == 24
+  by_u256(a = 5, z = 0) == 24
+  around_u256(a = 5, z = 0) == 24
+  rest_u256(a = 5, z = 0) == 24
+  by_u256(a = least(u256), z = 0) == 24
+  around_u256(a = least(u256), z = 0) == 24
+  rest_u256(a = least(u256), z = 0) == 24
+  by_u256(a = greatest(u256), z = 0) == 24
+  around_u256(a = greatest(u256), z = 0) == 24
+  rest_u256(a = greatest(u256), z = 0) == 24
+}
+
+fn by_i256(a: i256, z: i256 in 0..=0) -> i256 { return a / z else 24 }
+fn around_i256(a: i256, z: i256 in 0..=0) -> i256 { return 1 + a / z else 24 }
+fn rest_i256(a: i256, z: i256 in 0..=0) -> i256 { return a % z else 24 }
+example {
+  by_i256(a = 0, z = 0) == 24
+  around_i256(a = 0, z = 0) == 24
+  rest_i256(a = 0, z = 0) == 24
+  by_i256(a = 5, z = 0) == 24
+  around_i256(a = 5, z = 0) == 24
+  rest_i256(a = 5, z = 0) == 24
+  by_i256(a = least(i256), z = 0) == 24
+  around_i256(a = least(i256), z = 0) == 24
+  rest_i256(a = least(i256), z = 0) == 24
+  by_i256(a = greatest(i256), z = 0) == 24
+  around_i256(a = greatest(i256), z = 0) == 24
+  rest_i256(a = greatest(i256), z = 0) == 24
+}
+
+fn by_fixed64(a: fixed64, z: fixed64 in 0..=0) -> fixed64 { return a / z else 24 }
+fn around_fixed64(a: fixed64, z: fixed64 in 0..=0) -> fixed64 { return 1 + a / z else 24 }
+example {
+  by_fixed64(a = 0, z = 0) == 24
+  around_fixed64(a = 0, z = 0) == 24
+  by_fixed64(a = 5, z = 0) == 24
+  around_fixed64(a = 5, z = 0) == 24
+  by_fixed64(a = least(fixed64), z = 0) == 24
+  around_fixed64(a = least(fixed64), z = 0) == 24
+  by_fixed64(a = greatest(fixed64), z = 0) == 24
+  around_fixed64(a = greatest(fixed64), z = 0) == 24
+}
+
+fn asked_before(a: i32, z: i32) -> i32 {
+  if z > 0 or z < 0 { return 1 }
+  return a / z else 24
+}
+fn first_of_two(a: i64, z: i64 in 0..=0, y: i64) -> i64 { return a / z + 8 / y else 24 }
+fn second_of_two(a: i64, z: i64 in 0..=0, y: i64) -> i64 { return 8 / y + a / z else 24 }
+fn chosen(a: i64, z: i64 in 0..=0, is_asked: bool) -> i64 { return if is_asked then (a / z else 24) else 2 }
+fn in_a_loop(a: i64, z: i64 in 0..=0) -> i64 {
+  var s: i64 = 0
+  for i in 0..4 {
+    let q = a / z else {
+      s = sat(s + i)
+      continue
+    }
+    s = sat(s + q)
+  }
+  return s
+}
+example {
+  asked_before(a = 5, z = 0) == 24
+  asked_before(a = 5, z = 3) == 1
+  first_of_two(a = 5, z = 0, y = 2) == 24
+  first_of_two(a = 5, z = 0, y = 0) == 24
+  second_of_two(a = 5, z = 0, y = 2) == 24
+  second_of_two(a = 5, z = 0, y = 0) == 24
+  chosen(a = 5, z = 0, is_asked = true) == 24
+  chosen(a = 5, z = 0, is_asked = false) == 2
+  in_a_loop(a = 5, z = 0) == 6
+}

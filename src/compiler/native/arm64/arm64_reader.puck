@@ -167,7 +167,7 @@ const vector_numbers = 150
 const lane_numbers = 110
 
 positional fn vector_name(name: [u8]) -> u8 {
-  for k in 0..length(vector_names) { if vector_names[k] == name { return sat(vector_numbers + k) } }
+  for k in 0..length(vector_names) { if vector_names[k] == name { return (vector_numbers + k) } }
   return 0
 }
 
@@ -859,7 +859,7 @@ positional fn float_whole(name: u8, a: u32) -> u32 {
     let one = grows or (away and half) or (even and more)
     return sign | (if one then one_bits else 0)
   }
-  let shift: u32 = sat(whole_from - exponent) & 31
+  let shift: u32 = (whole_from - exponent) & 31
   let mask: u32 = (1u32 << shift) - 1
   let rest = a & mask
   let cut_off = a & ~mask
@@ -898,8 +898,8 @@ positional fn float_to(name: u8, a: u32, wide: bool, signed: bool) -> u64 {
       return if negative and not signed then 0 else if negative then cut(wrap(0 - most), wide) else most
     }
     let fraction: u64 = u64(whole & fraction_mask) | hidden_bit
-    size_of = if exponent >= whole_from then fraction << (sat(exponent - whole_from) & 63)
-        else fraction >> (sat(whole_from - exponent) & 63)
+    size_of = if exponent >= whole_from then fraction << ((exponent - whole_from) & 63)
+        else fraction >> ((whole_from - exponent) & 63)
   }
   if negative {
     if not signed { return 0 }
@@ -1845,7 +1845,7 @@ export positional fn run(context: ptr) -> u32 {
       return 0
     }
     let word = load(u32, view_from_pointer([u8], ptr(s.pc), 4))
-    let ended = s.step(&c, sat(row - 1), word)
+    let ended = s.step(&c, (row - 1), word)
     if ended != returned {
       c.cause = ended
       c.at = s.pc

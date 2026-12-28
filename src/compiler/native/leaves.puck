@@ -67,8 +67,35 @@ export struct Work {
   pointers: bool               /// Whether a call goes through an address that has to wait in the frame.
   temp: bool                   /// Whether a vector is put together or taken apart in the frame.
   differs: bool                /// Whether the other target gets other code.
+  divisions: Lists.List(Division)  /// Those that run on each way to where the code is, the last one behind the others.
   erased: Lists.List(u32)      /// The buffers that zeros go over before the function returns.
   hidden: Lists.List(Operations.Hidden)  /// The secret bytes of the buffers, as their types declare them.
+}
+
+/// A number of one word, or of two.
+export struct Words { low: Lir.Arg = Lir.Arg() high: Lir.Arg = Lir.Arg() }
+
+/// A division of whole numbers that was written: of [a] by [b], both of [kind]. A processor gives the quotient and what
+/// it leaves at once. A quotient by products leaves the rest open.
+export struct Division {
+  kind: Kinds.Kind = .none
+  a: Words = Words()
+  b: Words = Words()
+  quotient: Words = Words()
+  rest: Words = Words()
+}
+
+// How many divisions back [divided] looks: a quotient and a rest of the same numbers mostly stand beside each other.
+const most_back: u32 = 16
+
+/// The division of [a] by [b], numbers of [kind], that ran before, if there is one near.
+export positional fn divided(s: &Work, kind: Kinds.Kind, a: Words, b: Words) -> Division? {
+  let count = s.divisions.count
+  for back in 0..min(count, most_back) {
+    let one = s.divisions.get(count - 1 - back) else { break }
+    if one.kind == kind and one.a == a and one.b == b { return one }
+  }
+  return none
 }
 
 /// Says why there is no code.
@@ -222,7 +249,7 @@ export positional fn moves(s: &Work, to: [Lir.Arg], from: [Lir.Arg]) {
 export positional fn extend(s: &Work, a: Lir.Arg, bytes: u32, signed: bool, size: u8) -> Lir.Arg {
   // A number stays one: a division by it takes no division instruction only while it is one.
   if a.what == .number and bytes >= 1 and bytes < 8 {
-    let mask = greatest(u64) >> (sat(64 - 8 * bytes) & 63)
+    let mask = greatest(u64) >> ((64 - 8 * bytes) & 63)
     let low = a.number & mask
     let is_below = signed and low > mask >> 1
     return Lir.number(if is_below then low | ~mask else low)

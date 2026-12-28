@@ -1,0 +1,26 @@
+// A struct that lies where it is made takes the elements of an array from a list, also where the whole state starts
+// over. The elements are all worked out before the first one is written.
+module Rows
+struct Pair { row: [u32; 2] grid: [[u8; 2]; 2] = 0 }
+state { row: [u32; 2] turns: u32 = 0 pairs: [Pair; 2] }
+tick {
+  if turns == 0 {
+    state = State(row = [1, 2], turns = 1)
+  } else {
+    state = State(row = [row[1], row[0]], turns = turns)
+    pairs[1] = Pair(row = [row[0], 7], grid = [[1, 2], [3, 4]])
+  }
+}
+fn made() -> u32 {
+  let pair = stack(Pair(row = [5, 6]))
+  return wrap(pair.row[0] * 10 + pair.row[1])
+}
+example {
+  made() == 56
+  let own = stack(State)
+  tick(own = &own)
+  own.row[0] == 1 and own.row[1] == 2 and own.turns == 1
+  tick(own = &own)
+  own.row[0] == 2 and own.row[1] == 1 and own.turns == 1
+  own.pairs[1].row[0] == 2 and own.pairs[1].row[1] == 7 and own.pairs[1].grid[1][0] == 3
+}

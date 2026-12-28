@@ -124,7 +124,7 @@ export positional fn add(to: &Lists.List(Operations.Operation), r: &Revision, o:
 export positional fn with(r: &Revision, o: Operations.Operation, uses: [Operations.Operand]) -> Operations.Operation {
   var made = o
   made.first = r.operands.count
-  made.uses = sat(u32(length(uses)))
+  made.uses = u32(length(uses))
   for k in 0..o.defines { r.put(Operations.Operand(value = r.define(o, k))) }
   for u in uses { r.put(u) }
   return made
@@ -147,7 +147,7 @@ export positional fn sweep(r: &Revision) {
   for i in 0..length(all) {
     if r.is_gone(i) { continue }
     if kept <= i { all[kept] = all[i] }
-    sat(kept += 1)
+    kept += 1
   }
   r.operations.truncate(kept)
 }
@@ -177,7 +177,7 @@ export positional fn is_signed(kind: Kinds.Kind) -> bool {
 export positional fn keep(r: &Revision, i: u32, wanted: fn(v: i32) -> bool) -> u32 {
   let o = r.at(i)
   var count: u32 = 0
-  for k in 0..o.defines { if wanted(v = r.define(o, k)) { sat(count += 1) } }
+  for k in 0..o.defines { if wanted(v = r.define(o, k)) { count += 1 } }
   if count == o.defines { return count }
   var made = o
   made.first = r.operands.count

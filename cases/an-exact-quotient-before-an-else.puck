@@ -1,0 +1,184 @@
+/// Before an `else` a quotient is exact like a sum or a product ("Exact width" in spec/lang.md): only what goes to the
+/// place has to fit. The least number by -1 is one more than its type has, and `0 - b / c` is that least number again.
+/// The quotient itself was asked to fit, and the `else` answered.
+module AnExactQuotientBeforeAnElse
+
+fn alone_i8(b: i8, c: i8) -> i8 { return b / c else 69 }
+fn less_i8(b: i8, c: i8) -> i8 { return 0 - b / c else 69 }
+fn under_i8(b: i8, c: i8) -> i8 { return b / c - 1 else 69 }
+example {
+  alone_i8(b = least(i8), c = -1) == 69
+  alone_i8(b = least(i8), c = 1) == least(i8)
+  alone_i8(b = least(i8) + 1, c = -1) == greatest(i8)
+  alone_i8(b = greatest(i8), c = -1) == least(i8) + 1
+  alone_i8(b = least(i8), c = least(i8)) == 1
+  alone_i8(b = 7, c = -2) == -3
+  alone_i8(b = 7, c = 0) == 69
+  less_i8(b = least(i8), c = -1) == least(i8)
+  less_i8(b = least(i8), c = 1) == 69
+  less_i8(b = least(i8), c = 2) == greatest(i8) / 2 + 1
+  less_i8(b = greatest(i8), c = 1) == least(i8) + 1
+  less_i8(b = -7, c = 2) == 3
+  less_i8(b = 7, c = 2) == -3
+  less_i8(b = 7, c = 0) == 69
+  under_i8(b = least(i8), c = -1) == greatest(i8)
+  under_i8(b = least(i8), c = 1) == 69
+  under_i8(b = -7, c = -2) == 2
+  under_i8(b = 7, c = 0) == 69
+}
+
+fn alone_i16(b: i16, c: i16) -> i16 { return b / c else 69 }
+fn less_i16(b: i16, c: i16) -> i16 { return 0 - b / c else 69 }
+fn under_i16(b: i16, c: i16) -> i16 { return b / c - 1 else 69 }
+example {
+  alone_i16(b = least(i16), c = -1) == 69
+  alone_i16(b = least(i16), c = 1) == least(i16)
+  alone_i16(b = least(i16) + 1, c = -1) == greatest(i16)
+  alone_i16(b = greatest(i16), c = -1) == least(i16) + 1
+  alone_i16(b = least(i16), c = least(i16)) == 1
+  alone_i16(b = 7, c = -2) == -3
+  alone_i16(b = 7, c = 0) == 69
+  less_i16(b = least(i16), c = -1) == least(i16)
+  less_i16(b = least(i16), c = 1) == 69
+  less_i16(b = least(i16), c = 2) == greatest(i16) / 2 + 1
+  less_i16(b = greatest(i16), c = 1) == least(i16) + 1
+  less_i16(b = -7, c = 2) == 3
+  less_i16(b = 7, c = 2) == -3
+  less_i16(b = 7, c = 0) == 69
+  under_i16(b = least(i16), c = -1) == greatest(i16)
+  under_i16(b = least(i16), c = 1) == 69
+  under_i16(b = -7, c = -2) == 2
+  under_i16(b = 7, c = 0) == 69
+}
+
+fn alone_i32(b: i32, c: i32) -> i32 { return b / c else 69 }
+fn less_i32(b: i32, c: i32) -> i32 { return 0 - b / c else 69 }
+fn under_i32(b: i32, c: i32) -> i32 { return b / c - 1 else 69 }
+example {
+  alone_i32(b = least(i32), c = -1) == 69
+  alone_i32(b = least(i32), c = 1) == least(i32)
+  alone_i32(b = least(i32) + 1, c = -1) == greatest(i32)
+  alone_i32(b = greatest(i32), c = -1) == least(i32) + 1
+  alone_i32(b = least(i32), c = least(i32)) == 1
+  alone_i32(b = 7, c = -2) == -3
+  alone_i32(b = 7, c = 0) == 69
+  less_i32(b = least(i32), c = -1) == least(i32)
+  less_i32(b = least(i32), c = 1) == 69
+  less_i32(b = least(i32), c = 2) == greatest(i32) / 2 + 1
+  less_i32(b = greatest(i32), c = 1) == least(i32) + 1
+  less_i32(b = -7, c = 2) == 3
+  less_i32(b = 7, c = 2) == -3
+  less_i32(b = 7, c = 0) == 69
+  under_i32(b = least(i32), c = -1) == greatest(i32)
+  under_i32(b = least(i32), c = 1) == 69
+  under_i32(b = -7, c = -2) == 2
+  under_i32(b = 7, c = 0) == 69
+}
+
+fn alone_i64(b: i64, c: i64) -> i64 { return b / c else 69 }
+fn less_i64(b: i64, c: i64) -> i64 { return 0 - b / c else 69 }
+fn under_i64(b: i64, c: i64) -> i64 { return b / c - 1 else 69 }
+example {
+  alone_i64(b = least(i64), c = -1) == 69
+  alone_i64(b = least(i64), c = 1) == least(i64)
+  alone_i64(b = least(i64) + 1, c = -1) == greatest(i64)
+  alone_i64(b = greatest(i64), c = -1) == least(i64) + 1
+  alone_i64(b = least(i64), c = least(i64)) == 1
+  alone_i64(b = 7, c = -2) == -3
+  alone_i64(b = 7, c = 0) == 69
+  less_i64(b = least(i64), c = -1) == least(i64)
+  less_i64(b = least(i64), c = 1) == 69
+  less_i64(b = least(i64), c = 2) == greatest(i64) / 2 + 1
+  less_i64(b = greatest(i64), c = 1) == least(i64) + 1
+  less_i64(b = -7, c = 2) == 3
+  less_i64(b = 7, c = 2) == -3
+  less_i64(b = 7, c = 0) == 69
+  under_i64(b = least(i64), c = -1) == greatest(i64)
+  under_i64(b = least(i64), c = 1) == 69
+  under_i64(b = -7, c = -2) == 2
+  under_i64(b = 7, c = 0) == 69
+}
+
+fn alone_i128(b: i128, c: i128) -> i128 { return b / c else 69 }
+fn less_i128(b: i128, c: i128) -> i128 { return 0 - b / c else 69 }
+fn under_i128(b: i128, c: i128) -> i128 { return b / c - 1 else 69 }
+example {
+  alone_i128(b = least(i128), c = -1) == 69
+  alone_i128(b = least(i128), c = 1) == least(i128)
+  alone_i128(b = least(i128) + 1, c = -1) == greatest(i128)
+  alone_i128(b = greatest(i128), c = -1) == least(i128) + 1
+  alone_i128(b = least(i128), c = least(i128)) == 1
+  alone_i128(b = 7, c = -2) == -3
+  alone_i128(b = 7, c = 0) == 69
+  less_i128(b = least(i128), c = -1) == least(i128)
+  less_i128(b = least(i128), c = 1) == 69
+  less_i128(b = least(i128), c = 2) == greatest(i128) / 2 + 1
+  less_i128(b = greatest(i128), c = 1) == least(i128) + 1
+  less_i128(b = -7, c = 2) == 3
+  less_i128(b = 7, c = 2) == -3
+  less_i128(b = 7, c = 0) == 69
+  under_i128(b = least(i128), c = -1) == greatest(i128)
+  under_i128(b = least(i128), c = 1) == 69
+  under_i128(b = -7, c = -2) == 2
+  under_i128(b = 7, c = 0) == 69
+}
+
+fn alone_i256(b: i256, c: i256) -> i256 { return b / c else 69 }
+fn less_i256(b: i256, c: i256) -> i256 { return 0 - b / c else 69 }
+fn under_i256(b: i256, c: i256) -> i256 { return b / c - 1 else 69 }
+example {
+  alone_i256(b = least(i256), c = -1) == 69
+  alone_i256(b = least(i256), c = 1) == least(i256)
+  alone_i256(b = least(i256) + 1, c = -1) == greatest(i256)
+  alone_i256(b = greatest(i256), c = -1) == least(i256) + 1
+  alone_i256(b = least(i256), c = least(i256)) == 1
+  alone_i256(b = 7, c = -2) == -3
+  alone_i256(b = 7, c = 0) == 69
+  less_i256(b = least(i256), c = -1) == least(i256)
+  less_i256(b = least(i256), c = 1) == 69
+  less_i256(b = least(i256), c = 2) == greatest(i256) / 2 + 1
+  less_i256(b = greatest(i256), c = 1) == least(i256) + 1
+  less_i256(b = -7, c = 2) == 3
+  less_i256(b = 7, c = 2) == -3
+  less_i256(b = 7, c = 0) == 69
+  under_i256(b = least(i256), c = -1) == greatest(i256)
+  under_i256(b = least(i256), c = 1) == 69
+  under_i256(b = -7, c = -2) == 2
+  under_i256(b = 7, c = 0) == 69
+}
+
+// The place can be wider than what is divided, or of another sign.
+fn wider(b: i32, c: i32) -> i64 { return b / c else 69 }
+fn unsigned(b: i64, c: i64) -> u64 { return u64(b / c) else 69 }
+fn again(b: i64, c: i64, d: i64) -> i64 { return b / c / d else 69 }
+fn shifted(b: i64, c: i64) -> i64 { return (b / c) >> 1 else 69 }
+fn picked(b: i64, c: i64) -> i64 { return min(b / c, 5) else 69 }
+// The bits of a number are those of its type, so there the quotient itself has to fit.
+fn in_bits(b: i64, c: i64) -> i64 { return (b / c) | 1 else 69 }
+fn named(b: i64, c: i64) -> i64 {
+  let q = b / c else { return 69 }
+  return q
+}
+fn assigned(b: i64, c: i64) -> i64 {
+  var q = b
+  q /= c else { return 69 }
+  return q
+}
+fn at(v: [u8], b: i64, c: i64) -> u8 { return v[b / c + least(i64)] else 69 }
+example {
+  wider(b = least(i32), c = -1) == 2147483648
+  unsigned(b = least(i64), c = -1) == 9223372036854775808
+  unsigned(b = 7, c = -1) == 69
+  again(b = least(i64), c = -1, d = -1) == least(i64)
+  again(b = least(i64), c = -1, d = 1) == 69
+  shifted(b = least(i64), c = -1) == 1i64 << 62
+  picked(b = least(i64), c = -1) == 5
+  in_bits(b = least(i64), c = -1) == 69
+  in_bits(b = 8, c = -2) == -3
+  named(b = least(i64), c = -1) == 69
+  named(b = 7, c = -2) == -3
+  assigned(b = least(i64), c = -1) == 69
+  assigned(b = 7, c = -2) == -3
+  at(v = "a", b = least(i64), c = -1) == 'a'
+  at(v = "a", b = 7, c = -1) == 69
+}

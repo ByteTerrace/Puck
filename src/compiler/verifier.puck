@@ -573,6 +573,13 @@ positional fn is_full(t: Pir.Type) -> bool {
   return kind.sort() == .unsigned and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32
 }
 
+// Whether [t] fills 32 bytes with whole numbers of either kind. The order of lanes does not hang on what a lane means,
+// so a step that only puts them in another order takes those with a sign too.
+positional fn is_row(t: Pir.Type) -> bool {
+  let kind = t.kind
+  return kind.is_integer() and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32
+}
+
 // Whether [t] is of the class that [letter] says, in the step.
 positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
   let class = Steps.Class(letter) else { return false }
@@ -606,7 +613,7 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
       (kind == .u8 or kind == .i16 or kind == .i32 or kind == .u32) and (t.lanes * kind.bytes() == 32 or t.is_broad())
     }
     full { is_full(t) }
-    filled { is_full(t) or t.is_broad() }
+    filled { is_full(t) or t.is_broad() or (c.step.op == .lanes_reversed and is_row(t)) }
     broad { t.is_broad() }
     words { t == Pir.vector(kind = .u64, lanes = 8) }
     mask { t.is_mask() }
@@ -1671,7 +1678,7 @@ positional fn check_switch(c: &Check) {
   var at = step.region
   while at != step.other and at != 0 and count <= Pir.most_ways bound Pir.most_ways {
     at = c.region_of(at).beside
-    sat(count += 1)
+    count += 1
   }
   c.x = count
   c.y = Pir.most_ways

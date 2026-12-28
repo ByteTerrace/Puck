@@ -155,7 +155,7 @@ export positional fn within(g: &Grounds, base: u32, path: u128) -> u32 {
   if number != next { return number }
   var at = sat(abode(&g, base).shape + 1)
   for k in 0..Abodes.steps(path) { at = sat(shape_at(&g, at, Abodes.step(path, k)) + 1) }
-  let one = Abodes.Abode(kind = abode(&g, base).kind, path = path, base = base, shape = sat(at - 1))
+  let one = Abodes.Abode(kind = abode(&g, base).kind, path = path, base = base, shape = (at - 1))
   let made = added(&g, one)
   return made
 }
@@ -212,7 +212,7 @@ positional fn new_shape(g: &Grounds, parent: u32, step: u32) -> u32 {
   g.room.push(&g.shapes, Shape(parent = parent, step = step))
   let own = g.shapes.count
   if parent != 0 {
-    if let around = &g.shapes.used()[sat(parent - 1)] {
+    if let around = &g.shapes.used()[(parent - 1)] {
       let beside = around.below
       around.below = own
       if let made = &g.shapes.used()[sat(own - 1)] { made.beside = beside }
@@ -248,7 +248,7 @@ export positional fn meet(g: &Grounds, k: u32) {
   one.is_met = true
   let there = &g.shapes.used()[one.shape] else { return }
   one.next = there.first
-  there.first = sat(k + 1)
+  there.first = (k + 1)
 }
 
 /// One more than the first place of which something was said that stands where the way to [k] is without its last [up]
@@ -269,15 +269,15 @@ export positional fn below(g: &Grounds, k: u32, to: &Lists.List(u32), room: &Sup
     let one = g.shapes.get(shape) else { break }
     var at = one.first
     while at != 0 bound greatest(u32) {
-      let own = sat(at - 1)
+      let own = (at - 1)
       if along(&g, own, k) != .apart { room.push(&to, own) }
       at = abode(&g, own).next
     }
     var next = one.below
     while next != 0 bound greatest(u32) {
-      let under = g.shapes.get(sat(next - 1)) else { break }
+      let under = g.shapes.get((next - 1)) else { break }
       // What a view there shows is other memory.
-      if under.step != Abodes.through { g.room.push(&g.todo, sat(next - 1)) }
+      if under.step != Abodes.through { g.room.push(&g.todo, (next - 1)) }
       next = under.beside
     }
   }

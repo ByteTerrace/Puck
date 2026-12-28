@@ -648,7 +648,9 @@ positional fn know(t: &Table, row: &Row) {
       }
       // Whoever says nothing of one means `none`.
       // By a size that is not known lie the bytes of what may be none of an open type.
-      startable | .begins | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
+      startable
+          | .begins
+          | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
           | when(of.has(.open), .packs)
     }
     record { t.know_record(&row) }
@@ -719,7 +721,7 @@ positional fn know_pool(t: &Table, row: &Row, of: Row) {
   let made = one.pool(slots = slots, makes = of.has(.peopled)) else { return }
   row.take(made.all)
   let number = Measures.numbered(slots = slots)
-  for at in stack([0, Measures.ages(slots = slots), number, made.first, sat(number + 8)]) { t.put(&t.offsets, at) }
+  for at in stack([0, Measures.ages(slots = slots), number, made.first, (number + 8)]) { t.put(&t.offsets, at) }
 }
 
 positional fn know_plain(t: &Table, row: &Row) -> Traits {
@@ -939,6 +941,30 @@ positional fn note_atoms(t: &Table, type: u32, own: [u32], others: [u32]) -> [u3
 export positional fn firsts(t: &Table, type: u32) -> [u32] {
   let _ = t.atoms(type)
   return t.types(t.noted(&t.firsts_of, type))
+}
+
+/// Whether the atom [nth] of a value of [type] is something that one variant of an enum holds, so that it counts only
+/// where the enum is that one. Which variant it is counts always.
+export positional fn is_held(t: &Table, type: u32, nth: u32) -> bool {
+  var of = type
+  var left = nth
+  for _ in 0..=2 * most_deep {
+    let is = t.row(of).is
+    if is.form == .choice { return left != 0 }
+    if is.form == .maybe {
+      if left == 0 { return false }
+      left -= 1
+      of = is.of
+      continue
+    }
+    if is.form != .record { return false }
+    let firsts = t.firsts(of)
+    var which: u64 = 0
+    for k in 0..length(firsts) { if firsts[k] <= left { which = k } }
+    left = sat(left - (firsts[which] else 0))
+    of = (t.parts(is.parts)[which] else Part()).type
+  }
+  return false
 }
 
 // What [list] has for [type]. Unlike the rows it moves as it grows, and it is filled in place, so it is read under the

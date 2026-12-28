@@ -110,7 +110,7 @@ positional fn spread(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], way: u3
         if to != 0 { n.supply.push(&w.waiting, to - 1) }
       }
       if not Notes.goes_on(own) { break }
-      sat(at += 1)
+      at += 1
     }
   }
 }
@@ -122,7 +122,7 @@ positional fn leads(w: &Work, notes: [Assembler.Note], from: u32, way: u32) -> b
   var steps: u32 = 0
   while steps < longest and at != way bound nowhere {
     let own = notes[at] else { return false }
-    if own.what != .bind and own.what != .align { steps += 1 }
+    if own.what != .bind { steps += 1 }
     if own.what == .jump and own.row == Notes.jump_always {
       let to = w.places[own.label] else 0
       if to == 0 or jumped == hops { return false }
@@ -131,7 +131,7 @@ positional fn leads(w: &Work, notes: [Assembler.Note], from: u32, way: u32) -> b
       continue
     }
     if not Notes.goes_on(own) { return false }
-    sat(at += 1)
+    at += 1
   }
   return at == way
 }
@@ -192,8 +192,8 @@ positional fn copy(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], at: u32, 
   while here != way bound nowhere {
     if w.parts.count - min(start, w.parts.count) >= longest { return false }
     let own = notes[here] else { return false }
-    if own.what == .bind or own.what == .align {
-      sat(here += 1)
+    if own.what == .bind {
+      here += 1
       continue
     }
     if own.what == .jump and own.row == Notes.jump_always {
@@ -207,7 +207,7 @@ positional fn copy(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], at: u32, 
     if own.frame != 0 or not Notes.goes_on(own) or (own.what == .jump and own.row == Notes.jump_near) { return false }
     if own.what != .jump or leads(&w, notes, here + 1, way) {
       n.supply.push(&w.parts, Part(from = here))
-      sat(here += 1)
+      here += 1
       continue
     }
     // The way back is the one that the condition sends there: the copy leaves on the other one.
@@ -225,7 +225,7 @@ positional fn copy(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], at: u32, 
     if own.what != .jump or own.row != Notes.table_way { return false }
     n.supply.push(&w.parts, Part(from = here))
     if not Notes.goes_on(own) { return true }
-    sat(here += 1)
+    here += 1
   }
   return false
 }
@@ -238,7 +238,7 @@ positional fn write(n: &Notes.Notes, w: &Work) {
   let notes = n.body.used()
   let count = u32(length(notes)) else { return }
   let made = stack(Lists.List(Assembler.Note))
-  n.supply.reserve(&made, sat(u64(count) + w.parts.count + n.labels))
+  n.supply.reserve(&made, (u64(count) + w.parts.count + n.labels))
   let now: &[u32] = n.supply.zeros(u64(count) + 1)
   // Where the marks and the addresses of each note begin in their lists, sorted by note.
   by_note(&n)

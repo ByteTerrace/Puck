@@ -93,7 +93,7 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
   let room = stack(Supplies.Supply)
   room.open(&from)
   let calls = stack(Lists.List(u32))
-  let firsts: &[u32] = room.zeros(sat(u64(count) + 1))
+  let firsts: &[u32] = room.zeros((u64(count) + 1))
   for k in 0..count {
     firsts[k] = calls.count else { break }
     note(&m, k, &room, &calls)
@@ -135,7 +135,7 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
       let all = of.callees(at)
       let nth = next[at] else 0
       if nth < length(all) {
-        next[at] = sat(nth + 1) else { return false }
+        next[at] = (nth + 1) else { return false }
         let to = all[nth]
         if (met[to] else 0) == 0 {
           path[deep] = at else { return false }

@@ -375,7 +375,7 @@ positional fn looks_up(w: &Weaving.Loom, own: Core.Step, a: u32) {
     let is_place = part.kind == .ptr
     let cell = if is_place then Pir.single(kind = .u32) else part
     for k in 0..max(u32(piece.type.lanes), 1) {
-      let at = sat(piece.at + sat(k * cell.kind.bytes()))
+      let at = sat(piece.at + (k * cell.kind.bytes()))
       let column = Weaving.Link(is = .table, number = own.number, other = sat(at + 1))
       w.l.c.room.push(&lanes, linked_by(&w, stack([index]), cell, column))
     }
@@ -419,7 +419,7 @@ positional fn hashed(w: &Weaving.Loom, v: u32, seed: u32) -> u32 {
     let bits = l.resized(x, word)
     if now != nowhere and filled + size <= 8 {
       now = l.both(.bits_or, .proved, now, l.both(.shift_left, .wrap, bits, l.constant(word, 8 * filled)))
-      filled = sat(filled + size)
+      filled = (filled + size)
       continue
     }
     if now != nowhere { hash = folded(&w, now, hash) }
@@ -637,7 +637,7 @@ positional fn plays(w: &Weaving.Loom, own: Core.Step, state: u32, nth: u32) {
   let l = &w.l
   let given: &[u32] = l.c.room.zeros(length(w.inputs))
   for k in 0..length(given) {
-    let v = l.body.read(own, sat(u32(k) + 2))
+    let v = l.body.read(own, (u32(k) + 2))
     let is_there = v != nowhere and l.body.value(v).is != .constant
     given[k] = if is_there then l.pointer(l.place_of(v)) else nowhere
   }

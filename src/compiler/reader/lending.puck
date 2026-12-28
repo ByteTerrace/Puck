@@ -43,14 +43,7 @@ export positional fn call(c: &Writing.Writer, node: u32, args: u32, led: u32) {
 }
 
 // Tells what the block [block] of the call may not do, and returns whether something is told.
-positional fn block_clashes(
-  c: &Writing.Writer,
-  node: u32,
-  args: u32,
-  led: u32,
-  block: u32,
-  lends: bool,
-) -> bool {
+positional fn block_clashes(c: &Writing.Writer, node: u32, args: u32, led: u32, block: u32, lends: bool) -> bool {
   if changes_members(&c, args, led, block) {
     c.s.tell(
       .T036,
@@ -117,10 +110,10 @@ positional fn is_alone(c: &Writing.Writer, node: u32) -> bool {
   if kind != .Let and kind != .Var and kind != .Assign { return false }
   let last = last_of(&c, line)
   if c.s.kind(last) != .Block { return at == last }
-  return at == c.s.part(line, sat(max(c.s.count(line), 2) - 2))
+  return at == c.s.part(line, (max(c.s.count(line), 2) - 2))
 }
 
-positional fn last_of(c: &Writing.Writer, node: u32) -> u32 { return c.s.part(node, sat(max(c.s.count(node), 1) - 1)) }
+positional fn last_of(c: &Writing.Writer, node: u32) -> u32 { return c.s.part(node, (max(c.s.count(node), 1) - 1)) }
 
 // Whether something in [block] names the state or a field of it.
 positional fn uses_state(c: &Writing.Writer, block: u32) -> bool {

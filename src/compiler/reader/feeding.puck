@@ -25,9 +25,7 @@ import Writing
 const nowhere: u32 = Core.nowhere
 
 /// Works out the types of all inputs. The types, the constants and the signatures of the module are known.
-export positional fn all(
-  c: &Writing.Writer,
-) {
+export positional fn all(c: &Writing.Writer) {
   for k in 0..c.s.m.inputs.count {
     let own = c.s.m.inputs.get(k) else { break }
     if own.node == nowhere { continue }
@@ -48,10 +46,7 @@ export positional fn all(
   }
 }
 
-positional fn typed(
-  c: &Writing.Writer,
-  own: &Modules.Input,
-) {
+positional fn typed(c: &Writing.Writer, own: &Modules.Input) {
   own.type = c.s.desk.unknown
   let node = c.s.first(own.node)
   if is_owner(&c, node) {
@@ -181,10 +176,7 @@ positional fn question(c: &Writing.Writer, node: u32) -> u32? {
 // ---- Numbers and data
 
 // Notes what the number [own] is where the world says nothing.
-positional fn begin(
-  c: &Writing.Writer,
-  own: &Modules.Input,
-) {
+positional fn begin(c: &Writing.Writer, own: &Modules.Input) {
   let is = c.s.row(own.type).is
   if is.kind.bytes() > 16 {
     cannot_come(&c, c.s.first(own.node))

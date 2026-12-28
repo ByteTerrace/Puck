@@ -56,8 +56,7 @@ export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32) -
   c.s.tell(
     .A003,
     node,
-    if could
-        then "{a} excludes zero\nnote: `room` fills with zeros.\nhelp: Use `{c}?` to start with `none`."
+    if could then "{a} excludes zero\nnote: `room` fills with zeros.\nhelp: Use `{c}?` to start with `none`."
         else "{a} excludes zero\nnote: `room` fills with zeros.\nhelp: Allow zero in each member.",
     c.s.kept.joined(["`", c.s.book.c, "`"]),
     "",
@@ -74,7 +73,8 @@ positional fn erases(c: &Writing.Writer, type: u32) -> bool depth Writing.most_n
   if is.form == .open { return is.marks & (.zeroed | .number) == .zeroed }
   if is.form == .array { return erases(&c, is.of) else false }
   // Zeros have to be a value of the struct: whoever reads it again learns what its `where` says.
-  return is.form == .record and c.s.row(type).traits & .has_zero != .none
+  return is.form == .record
+      and c.s.row(type).traits & .has_zero != .none
       and all(for one in c.s.parts(type) { erases(&c, one.type) else false })
 }
 
@@ -143,8 +143,7 @@ export positional fn no_type_there(c: &Writing.Writer, node: u32, one: u32) -> W
   c.s.tell(
     .T001,
     if one == nowhere then node else one,
-    if name == "size" then "`size` needs a type or a value in memory"
-        else "`{a}` needs a type here, as in `{a}(u32)`",
+    if name == "size" then "`size` needs a type or a value in memory" else "`{a}` needs a type here, as in `{a}(u32)`",
     name,
     "",
   )
@@ -194,13 +193,7 @@ export positional fn no_script(c: &Writing.Writer, node: u32) {
 
 /// Tells that [node] is no number that an arm can take.
 export positional fn no_arm_number(c: &Writing.Writer, node: u32) {
-  c.s.tell(
-    .T030,
-    node,
-    "`{}` is not a constant integer\nhelp: Use a constant or test the condition with `if`.",
-    "",
-    "",
-  )
+  c.s.tell(.T030, node, "`{}` is not a constant integer\nhelp: Use a constant or test the condition with `if`.", "", "")
 }
 
 /// Tells that the variant [name] holds nothing, for which [node] gives a value or a name.
@@ -219,17 +212,15 @@ export positional fn holds_nothing(c: &Writing.Writer, node: u32, name: [u8]) {
 export positional fn payload(c: &Writing.Writer, node: u32, args: u32) {
   if args == nowhere or c.s.count(args) == 0 {
     c.s.tell(
-      .T039, node, "This variant needs a value\nhelp: Give the variant its argument.\nplaceholder: {}(0)", "", ""
+      .T039,
+      node,
+      "This variant needs a value\nhelp: Give the variant its argument.\nplaceholder: {}(0)",
+      "",
+      "",
     )
     return
   }
-  c.s.tell(
-    .T039,
-    args,
-    "A variant takes one unnamed value\nhelp: Use a struct to group several values.",
-    "",
-    "",
-  )
+  c.s.tell(.T039, args, "A variant takes one unnamed value\nhelp: Use a struct to group several values.", "", "")
 }
 
 /// Whether a variant of the enum [type] has the number [number].

@@ -511,7 +511,7 @@ export positional fn has_count(c: &Writing.Writer, node: u32, args: u32, need: u
     c.s.kept.decimal(need),
   )
   if count > need {
-    c.s.book.more(c.s.tree.span(c.s.part(args, sat(need - 1))).end, end, "\nplaceholder: ")
+    c.s.book.more(c.s.tree.span(c.s.part(args, (need - 1))).end, end, "\nplaceholder: ")
   } else {
     c.s.book.more(end, end, if count == 0 then "\nplaceholder: 0" else "\nplaceholder: , 0")
   }
@@ -1221,14 +1221,26 @@ export positional fn claims(
       step.other = of
     }
   }
-  if f.falls.count != 0 and f.marks & .imported == .none {
-    // The depth of the call, which is less than that of its caller if both are on one cycle.
-    let operands = stack(Lists.List(u32))
-    for term in (f.falls.view(c.s.m.terms.used()) else []) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
-    let at = d.check(.falls, operands.used(), given, node, nowhere)
-    if let step = &d.steps.used()[at] { step.other = of }
-  }
+  falls(&c, f, of, taken, given, node)
   counted(&c, f, of, node)
+}
+
+/// Asks that the depth of the call [node] of [f], the function [of], is less than that of its caller if both are on one
+/// cycle. [Cycles] counts on it that this stands in front of each call of a function whose depth is a formula.
+export positional fn falls(
+  c: &Writing.Writer,
+  f: Modules.Function,
+  of: u32,
+  taken: [Writing.Taken],
+  given: u32,
+  node: u32,
+) {
+  if f.falls.count == 0 or f.marks & .imported != .none { return }
+  let d = &c.draft
+  let operands = stack(Lists.List(u32))
+  for term in (f.falls.view(c.s.m.terms.used()) else []) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
+  let at = d.check(.falls, operands.used(), given, node, nowhere)
+  if let step = &d.steps.used()[at] { step.other = of }
 }
 
 /// Asks whether [f], the function [of], can be called once more, if its calls are counted.
@@ -1439,6 +1451,41 @@ export positional fn hint(c: &Writing.Writer, node: u32) -> u32 {
   return if c.s.is_known(type) then type else 0
 }
 
+/// Gives the names of the `if let` that the choice [node] begins with the types that a look at it says, so that its
+/// first way can be asked for one. Returns how many names there were, for [Draft.forget_names].
+export positional fn names_for_hint(c: &Writing.Writer, node: u32) -> u32 {
+  return nested_names(&c, node) else c.draft.locals.count
+}
+
+positional fn nested_names(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+  let d = &c.draft
+  let names = d.locals.count
+  let head = c.s.first(node)
+  if c.s.kind(node) != .Conditional or c.s.kind(head) != .Let { return names }
+  let part = c.s.part(head, sat(c.s.count(head) - 1))
+  let group = c.s.child(head, .Bindings)
+  if group == nowhere {
+    let local = if c.s.kind(part) == .Name then d.find(c.s.name(part, 0)) else nowhere
+    var own = d.locals.get(local) else Draft.Local()
+    if local == nowhere or own.stands != .block {
+      var type = inner(&c, nested_hint(&c, part) else 0)
+      let is = c.s.row(type).is
+      if is.form == .maybe { type = is.of }
+      own = Draft.Local(type = if Typing.is_type(c.s.kind(c.s.first(head))) then 0 else type, stands = .value)
+    }
+    own.name = c.s.name(head, 1)
+    own.node = head
+    let _ = d.declare(own)
+    return names
+  }
+  let all = c.s.tree.node(group)
+  for token in all.first..max(all.first, all.end) {
+    if c.s.tree.tokens.token(token).kind != .Name { continue }
+    let _ = d.declare(Draft.Local(name = c.s.run(c.s.tree.tokens.text(token)), node = head, stands = .value))
+  }
+  return names
+}
+
 // The node of the value that the [arm] of a `match` gives, or [nowhere].
 positional fn value_of_arm(c: &Writing.Writer, arm: u32) -> u32 {
   let body = c.s.part(arm, sat(c.s.count(arm) - 1))
@@ -1490,7 +1537,12 @@ positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most
       if type == 0 { type = Operators.together(&c, a, b) }
       return Operators.bare(&c, type)
     }
-    Conditional { return either(&c, c.s.part(node, 1), c.s.part(node, 2)) else 0 }
+    Conditional {
+      let names = nested_names(&c, node) else c.draft.locals.count
+      let type = nested_hint(&c, c.s.part(node, 1)) else 0
+      c.draft.forget_names(names)
+      return if type != 0 then type else (nested_hint(&c, c.s.part(node, 2)) else 0)
+    }
     Instead {
       let type = nested_hint(&c, one) else 0
       let is = c.s.row(type).is
@@ -1553,11 +1605,6 @@ positional fn nested_lanes(c: &Writing.Writer, node: u32) -> u32 depth Desks.mos
     part = c.s.after(one, part)
   }
   return max(count, 1)
-}
-
-positional fn either(c: &Writing.Writer, a: u32, b: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
-  let type = nested_hint(&c, a) else 0
-  return if type != 0 then type else (nested_hint(&c, b) else 0)
 }
 
 // The struct behind the reference [type], or that itself.
@@ -1922,7 +1969,9 @@ positional fn nested_bare(c: &Writing.Writer, node: u32) -> Bare depth Desks.mos
       return if a == .no then .no else if a == .hangs or b != .number then .hangs else .number
     }
     Conditional {
+      let names = nested_names(&c, node) else c.draft.locals.count
       let a = nested_bare(&c, c.s.part(node, 1)) else .no
+      c.draft.forget_names(names)
       let b = nested_bare(&c, c.s.part(node, 2)) else .no
       // Beside one that a variable count shifts, the end of a type says it for both.
       let is_shifted = a == .hangs or b == .hangs

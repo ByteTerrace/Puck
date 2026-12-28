@@ -1,8 +1,12 @@
 /// `puckc ask <function> --code`: the machine code of a function under the lines that it was made of, as a program has
 /// it that calls it: behind the passes, with what was put into it.
 ///
-/// Of a function that takes values of any type there is code for each version that a `property`, an `example` or a
-/// `workload` of its module calls. `Integers.align_up'f83` names one of them.
+/// A function that leaves a type or a number open has no code of its own. There is a copy of it for each with which
+/// somebody in the program calls it: a block of any sort, or the `tick`, the `begin` or an export of a world's module.
+/// Each is shown with what it was made for. `Integers.align_up'f83` names one of them.
+///
+/// With a world among the files it is the code of the image of that, so a long loop is handed out to several cores
+/// ([Grains]), and the function of its turns is shown behind: `Rivers.go'steps1`.
 raw module CodeShowing
 import Assembling
 import Binaries
@@ -12,13 +16,17 @@ import CommandLine
 import Commands
 import Examining
 import Excerpts
+import Kinds
 import Lists
 import Making
+import Modules
 import Pir
+import PirText
 import Shell
 import Systems
 import Targets
 import Texts
+import Types
 import Usage
 
 // Where a program for the upper target begins, which asks for the processor. Nothing of it is shown.
@@ -28,15 +36,20 @@ const guard: [u8] = "module begins\n\nfn @guard'begin(%start: ptr) -> (u32) effe
 export positional fn show(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var asked: [u8] = ""
   var upper = false
+  var steps = false
   let paths = stack(Lists.List(Shell.Path))
   var at: u64 = 0
   while at < length(words) bound CommandLine.most_words {
     let one = words[at]
     at += 1
     if one.text == CommandLine.opt_code.word { continue }
+    if one.text == CommandLine.opt_steps.word {
+      steps = true
+      continue
+    }
     if one.text == CommandLine.opt_isa.word {
       upper = (words[at] else Shell.Path()).text == "upper"
-      at = sat(at + 1)
+      at = (at + 1)
     } else if (one.text[0..2] else "") == "--" {
       return Usage.unknown(command = "ask", option = one.text)
     } else if asked == "" {
@@ -60,7 +73,9 @@ export positional fn show(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     for file in library.used() {
       if Checkouts.has_module(m.read(file.text) else "", module) { m.room.push(&paths, file) }
     }
-    if paths.count == 0 { return Checkouts.refuse(first = "no module found for `", second = asked, third = "`. Name its file too") }
+    if paths.count == 0 {
+      return Checkouts.refuse(first = "no module found for `", second = asked, third = "`. Name its file too")
+    }
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
@@ -75,16 +90,35 @@ export positional fn show(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     examples = true,
     crew = Commands.deep_crew(&m),
     workloads = true,
+    callers = true,
     also = plain,
     tells = true,
   ))
-  let code = shown(&m, &h, order, asked, plain, upper)
+  // With a world among the files the code is that of its image, whose long loops several cores share.
+  let worlds = stack(Lists.List(Assembling.Named))
+  if not Assembling.worlds_of(&m, sources.used(), &worlds) {
+    return Checkouts.refuse(first = "out of memory", second = "", third = "")
+  }
+  let code = shown(&m, &h, order, asked, plain, upper, steps, any(for one in worlds.used() { not one.is_node }))
   Making.close(&h)
   return code
 }
 
-positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, asked: [u8], plain: [u8], upper: bool) -> u32 {
+positional fn shown(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  order: Making.Order,
+  asked: [u8],
+  plain: [u8],
+  upper: bool,
+  steps: bool,
+  shares: bool,
+) -> u32 {
   if not Making.steps(&h, order) {
+    Shell.say(h.program.messages.used())
+    return CommandLine.failed
+  }
+  if shares and not Making.share(&h, order.crew) {
     Shell.say(h.program.messages.used())
     return CommandLine.failed
   }
@@ -102,7 +136,7 @@ positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, ask
     if (is_one or is_version) and not is_block { m.room.push(&names, m.room.copy(name)) }
   }
   if names.count == 0 {
-    let why = "`. Nothing in its module calls a version of it, or it has none"
+    let why = "`. No block or world in these files calls it, so they have no copy of it. Name the file of a caller too"
     return Checkouts.refuse(first = "there is no code of `", second = asked, third = why)
   }
   let image = stack(Binaries.Image)
@@ -110,8 +144,19 @@ positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, ask
   let kept = stack(Lists.List([u8]))
   m.room.push_all(&kept, names.used())
   m.room.push(&kept, Making.runner)
-  if not Making.polish(&h, kept.used(), order.crew)
-      or not Making.append(&h, if upper then guard else "module begins\n", names.used())
+  if not Making.polish(&h, kept.used(), order.crew) {
+    Shell.say(h.program.messages.used())
+    return CommandLine.failed
+  }
+  if steps {
+    let text = stack(Lists.List(u8))
+    if not PirText.write(to = &text, of = &h.steps, from = &h.room.from) {
+      return Checkouts.refuse(first = "out of memory", second = "", third = "")
+    }
+    for name in names.used() { Shell.say(steps_of(&m, text.used(), name)) }
+    return CommandLine.success
+  }
+  if not Making.append(&h, if upper then guard else "module begins\n", names.used())
       or not Making.program(&h, order, &image) {
     Shell.say(h.program.messages.used())
     return CommandLine.failed
@@ -124,6 +169,7 @@ positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, ask
       if placed.name != name { continue }
       if not any(for c in name where c == '.' { true }) { p.write(plain[0..sat(length(plain) - length(own))] else "") }
       p.write(name)
+      p.write(made_for(&m, &h, name))
       p.write(if upper then " for the upper target (Zen 4): " else " for the baseline target (Zen 2): ")
       p.write_number(placed.bytes)
       p.write(" bytes\n")
@@ -134,4 +180,44 @@ positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, ask
   Shell.say(p.text.used())
   p.arena.close()
   return CommandLine.success
+}
+
+// The steps of the function [name] in the text [all] of a module, or nothing where it has none by that name.
+positional fn steps_of(m: &Shell.Shell, all: [u8], name: [u8]) -> [u8] {
+  let from = Texts.find(text = all, part = m.room.joined(["fn @", name, "("])) else { return "" }
+  let rest = all[from..] else ""
+  let end = Texts.find(text = rest, part = "\n}\n") else { return rest }
+  return rest[0..end + 3] else rest
+}
+
+// What the copy [name] was made for, such as ` (N = 128)`, or nothing for a function that leaves nothing open.
+positional fn made_for(m: &Shell.Shell, h: &Making.Making, name: [u8]) -> [u8] {
+  let types = &h.versions.o.types[0] else { return "" }
+  for one in h.versions.all.used() {
+    if one.given == 0 or Pir.text(of = &h.versions.o.m, symbol = one.symbol) != name { continue }
+    let home = &(h.program.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { continue }
+    let f = home.functions.get(one.function) else { continue }
+    let left_open = types.types(f.opens)
+    let given = types.types(one.given)
+    let said = stack(Lists.List(u8))
+    for k in 0..min(length(left_open), length(given)) {
+      let left = types.row(left_open[k]).is
+      let put = types.row(given[k]).is
+      m.room.push_all(&said, if k == 0 then " (" else ", ")
+      m.room.push_all(&said, types.run(left.name))
+      m.room.push_all(&said, " = ")
+      // A number that a type takes is its `count`.
+      if put.form == .measure {
+        m.room.push_all(&said, m.room.decimal(put.count))
+      } else if put.form == .plain {
+        m.room.push_all(&said, put.kind.name())
+        if put.lanes > 1 { m.room.push_all(&said, m.room.joined(["x", m.room.decimal(put.lanes)])) }
+      } else {
+        m.room.push_all(&said, if put.name != 0 then types.run(put.name) else "a type without a name")
+      }
+    }
+    if said.count != 0 { m.room.push(&said, ')') }
+    return said.used()
+  }
+  return ""
 }

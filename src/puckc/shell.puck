@@ -37,7 +37,7 @@ export struct Shell {
   verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.
   injects_cache_fault: bool
-  lessens: bool       /// Whether blocks are tried as on a processor with neither ISA 2 nor SHA instructions.
+  lessens: bool       /// Whether `check` takes the processor for one of ISA 1 without SHA instructions.
   tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
   tries_passes: bool  /// Whether the interpreter also runs what the passes make of the blocks.
   invites: bool       /// Whether blocks have the copies too that the price model puts in the place of calls.
@@ -142,8 +142,13 @@ export positional fn use_cache(m: &Shell, word: [u8]) {
 /// with the same cache, each with a NUL behind it.
 export positional fn held(m: &Shell) -> [u8] {
   let cores = if m.most == 0 then "" else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
+  return m.room.joined([cores, m.held_places()])
+}
+
+/// Those of them that say where it writes, for one whose own arguments say how many cores it has.
+export positional fn held_places(m: &Shell) -> [u8] {
   let within = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
-  return m.room.joined([cores, within, m.held_cache()])
+  return m.room.joined([within, m.held_cache()])
 }
 
 /// Those of them that are of the cache.
@@ -700,7 +705,7 @@ export positional fn sort_paths(m: &Shell, paths: &[Path]) {
 
 /// [path] from the root on, without `.` and `..`, with `/` between its parts.
 export positional fn whole(m: &Shell, path: [u8]) -> [u8] {
-  let to: &[u8] = m.room.zeros(sat(sat(length(m.here) + length(path)) + 2))
+  let to: &[u8] = m.room.zeros(((length(m.here) + length(path)) + 2))
   return Paths.whole(path = path, here = m.here, to = &to) else ""
 }
 

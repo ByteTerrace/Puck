@@ -49,8 +49,8 @@ export positional fn limit(c: &Writing.Writer, node: u32, other: u32) -> Limit {
   return Limit(count = count, other = other, is_there = true, node = node)
 }
 
-/// Begins what stands around a loop with the limit [own]. Past the last turn that is allowed the `else` runs, which finds
-/// the variables as they are then.
+/// Begins what stands around a loop with the limit [own]. Past the last turn that is allowed the `else` runs, which
+/// finds the variables as they are then.
 export positional fn begin_past(c: &Writing.Writer, own: Limit, node: u32) -> Past {
   if own.other == nowhere { return Past() }
   let d = &c.draft
@@ -130,7 +130,7 @@ export positional fn assigned(c: &Writing.Writer, node: u32) -> [u32] {
       continue
     }
     // All of its atoms go along, also those that no turn writes.
-    for k in 0..own.atoms { noted(&c, &all, sat(sat(local + 1) + k)) }
+    for k in 0..own.atoms { noted(&c, &all, sat((local + 1) + k)) }
   }
   return all.used()
 }
@@ -281,16 +281,12 @@ export positional fn gone_over(c: &Writing.Writer, parts: Each, found: Writing.F
     let count = d.number(long, Constants.count_of(&c, found))
     return Range(from = zero, until = count, type = long, found = found, over = .table, is_right = true)
   }
-  let own = if found.is == .constant then Constants.value_of(&c, found, parts.from) else found
+  // What shows them is read once, where the loop begins: the body, or a call in it, can put another view there.
+  let whole = if found.is == .constant then Constants.value_of(&c, found, parts.from) else found
+  let own = Indexing.taken(&c, whole, parts.from)
   if own.is == .place and c.s.row(own.type).is.form == .population {
     if c.s.row(c.s.row(own.type).is.of).is.form != .record and c.s.kind(parts.from) == .Unary {
-      c.s.tell(
-        .T048,
-        parts.from,
-        "These members have no writable fields\nhelp: Omit `&` to read them.",
-        "",
-        "",
-      )
+      c.s.tell(.T048, parts.from, "These members have no writable fields\nhelp: Omit `&` to read them.", "", "")
     }
     return Range(type = c.s.plain(.u32), found = own, over = .people, is_right = true)
   }
@@ -303,7 +299,8 @@ export positional fn gone_over(c: &Writing.Writer, parts: Each, found: Writing.F
   return Range(from = zero, until = all.count, type = long, found = own, over = .elements, is_right = true)
 }
 
-/// What the `for` over the numbers from [a] to [b] goes over, which were read as the type [said] if the source says one.
+/// What the `for` over the numbers from [a] to [b] goes over, which were read as the type [said] if the source says
+/// one.
 export positional fn numbers_over(
   c: &Writing.Writer,
   parts: Each,
@@ -396,8 +393,8 @@ positional fn too_short(c: &Writing.Writer, over: Range, own: Limit, node: u32) 
   )
 }
 
-/// Begins the turns of the `for` [node] over [over] with the limit [own], which carry [changed], and gives the names of a
-/// turn what that has. The body is read behind this.
+/// Begins the turns of the `for` [node] over [over] with the limit [own], which carry [changed], and gives the names of
+/// a turn what that has. The body is read behind this.
 export positional fn each_opens(
   c: &Writing.Writer,
   over: Range,

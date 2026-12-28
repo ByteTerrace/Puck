@@ -1,0 +1,12 @@
+// After `a == b` returns, `a < b` failing says that `a > b`.
+module Facts
+fn step(a: u32 in 0..4, b: u32 in 0..4) -> u32 {
+  if a == b { return 0 }
+  return if a < b then a + 1 else a - 1
+}
+example {
+  step(a = 0, b = 0) == 0
+  step(a = 0, b = 3) == 1
+  step(a = 3, b = 0) == 2
+}
+property(a: u32 in 0..4, b: u32 in 0..4) { let _ = step(a = a, b = b) }

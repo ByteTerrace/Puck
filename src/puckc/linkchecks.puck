@@ -103,7 +103,7 @@ positional fn check_page(m: &Shell.Shell, j: &Job, path: [u8], text: [u8]) {
   var is_block = false
   while length(r.rest) > 0 bound greatest(u32) {
     let line = r.read_part('\n')
-    number = sat(number + 1)
+    number = (number + 1)
     let own = Texts.trimmed(line)
     if is_source {
       if not Texts.starts_with(text = own, front = "//") { continue }
@@ -218,7 +218,7 @@ positional fn has_heading(text: [u8], name: [u8]) -> bool {
     if let count = nth {
       if own != name[0..dash] { continue }
       if count != 0 and before == count { return true }
-      before = sat(before + 1)
+      before = (before + 1)
     }
   }
   return false

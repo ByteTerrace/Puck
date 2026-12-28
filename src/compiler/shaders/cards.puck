@@ -821,7 +821,7 @@ positional fn take_stage(w: &Work, of: &Pir.Module, f: Pir.Function) {
   w.rows = g.supply.zeros(of.symbols.count)
   for k in 0..of.functions.count {
     let one = of.functions.get(k) else { break }
-    w.rows[one.name] = sat(k + 1) else { continue }
+    w.rows[one.name] = (k + 1) else { continue }
   }
   g.enter(g.new_block())
   w.begin(&of, f, 0)

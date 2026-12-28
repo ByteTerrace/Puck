@@ -25,6 +25,7 @@ import CardTarget
 import Crews
 import Deepening
 import Edited
+import Grains
 import Guarding
 import Inspecting
 import Linked
@@ -47,6 +48,7 @@ import Supplies
 import Targets
 import Texts
 import Trying
+import Types
 import Verifier
 import Versions
 import WebModules
@@ -68,12 +70,16 @@ export struct Order {
   /// Whether what is wrong in one module leaves the others to be made, those that do not name it. [steps] alone asks
   /// that, since a program has all of its modules or none.
   keeps_on: bool = false
-  wider: bool = false            /// Whether loops and copies of structs are widened ([Linked.Goal.wider]).
+  /// Whether the program only runs here, on a processor that was asked, so that one for ISA 2 needs no guard.
+  runs_here: bool = false
   /// The threads, none for one after the other. The lowering goes as deep as the constructs of a function, so they have
   /// the stacks of `Commands.deep_crew`, and without threads the caller's own has to be as deep.
   crew: Crews.Crew = Crews.Crew()
   /// Whether the `workload` blocks of all asked modules have code, for who times them ([Measuring]).
   workloads: bool = false
+  /// Whether blocks of every sort have code, and what a world calls of its module, for who asks which code there is
+  /// ([CodeShowing]): a function that leaves something open has code only for who calls it.
+  callers: bool = false
   also: [u8] = ""                /// Another function that gets code, as `Module.name`.
   tells: bool = false            /// Whether the steps say where they come from ([Edited.place_of]).
 }
@@ -99,6 +105,7 @@ export struct Making {
   recalled: [u8] = ""              // [reveals] of a program that the cache gave back.
   linked: Pir.Module               /// The steps of the program of [program], with what the linker needs beside.
   begun: bool
+  is_polished: bool                // Whether [steps] went through the passes.
   pressed: bool
   again: Edited.Code               // What [through_web] works in, which holds steps until [close].
   is_again: bool
@@ -153,7 +160,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.image = []
   let p = &h.program
   h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1)
-  if Targets.is_above(order.target) { Sourcing.needs(&p, Guarding.asker) }
+  if is_guarded(order) { Sourcing.needs(&p, Guarding.asker) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
   if p.wrong > 0 and not order.keeps_on { return false }
@@ -171,7 +178,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if let dot = first_position(for c in order.also where c == '.') {
     let _ = asks_of(&h, order.also[0..dot], order.also[dot + 1..])
   }
-  if Targets.is_above(order.target) and (asked.older == 0 or asked.newer == 0) {
+  if is_guarded(order) and (asked.older == 0 or asked.newer == 0) {
     return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")
   }
   h.versions.make()
@@ -278,7 +285,7 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push(&all, u8(order.target))
   for one in stack([
     order.windows, order.polishes, order.window, order.examples, order.is_library, order.shaders, order.keeps_on,
-    order.wider
+    order.callers, order.runs_here
   ]) {
     h.room.push(&all, u8(one))
   }
@@ -324,7 +331,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
   let row = Targets.row(order.target)
-  if order.examples or Targets.is_above(order.target) or deepens(order) {
+  if order.examples or is_guarded(order) or deepens(order) {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
@@ -345,6 +352,7 @@ positional fn made(h: &Making, order: Order) -> bool {
     let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
     let how = Polishing.Order(roots = asked_for, writes_over = true, crew = order.crew)
     if not Polishing.run(&h.steps, &h.versions.o.room, &by, how, &did) { return refuse(&h, no_memory) }
+    h.is_polished = true
     Polishing.forgets_code(&h.versions.o.m)
     if not verified(&h, &told) { return false }
     // The web takes its structs as they are, so what comes behind that for a processor comes here.
@@ -356,7 +364,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
     return refuse(&h, "no module declares an `entry` function")
   }
-  if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
+  if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.who = h.who
   // All steps are made: a program that runs no examples asks no body again.
@@ -382,8 +390,9 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.room)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
-  if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
+  if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
+  h.press.is_guarded = is_guarded(order)
   // The code that runs here is that of a file: what [made] does to the steps in front of the linker happens here too.
   // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is.
   Edited.own_rows(&h.versions.o.room, &h.steps)
@@ -393,6 +402,15 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
     return true
   }
   return said(&h, "", &told)
+}
+
+/// Has the long loops of [steps] run on several cores, as those of the code of a world do ([Grains]). In front of
+/// [polish]. [program] makes no image then: a program that runs here has nobody who shares its loops.
+export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
+  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  h.press.is_shown = true
+  if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew) { return refuse(&h, no_memory) }
+  return verified(&h, &told)
 }
 
 /// Has the steps of [steps] go through the passes as those of a shipped program do, where the functions [names] are
@@ -405,6 +423,7 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
   // Whoever tells of a failed block asks the versions for its code, so they keep theirs.
   let how = Polishing.Order(roots = roots.used(), crew = crew)
   if not Polishing.run(&h.steps, &h.versions.o.room, &system(&h)[0], how, &did) { return refuse(&h, no_memory) }
+  h.is_polished = true
   return verified(&h, &told)
 }
 
@@ -529,6 +548,9 @@ positional fn deepens(order: Order) -> bool {
   return not order.windows and Targets.row(order.target).way != .module
 }
 
+// Whether something runs first that asks for the processor ([Guarding]): in a program for ISA 2 that goes elsewhere.
+positional fn is_guarded(order: Order) -> bool { return Targets.is_above(order.target) and not order.runs_here }
+
 const no_memory: [u8] = "out of memory"
 
 positional fn refuse(h: &Making, what: [u8]) -> bool {
@@ -581,7 +603,7 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
     asks_stages(&h)
     asks_math(&h)
   }
-  if Targets.is_above(order.target) {
+  if is_guarded(order) {
     asked.older = asks_of(&h, Guarding.asker, Guarding.baseline)
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
   }
@@ -592,18 +614,33 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
       let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
       for test in m.tests.used() {
         // Each has a function of [Trying] around it, which calls its own.
-        if (test.sort == .workload) == order.workloads { let _ = h.versions.asked(k, test.function, 0) }
+        let is_asked = order.callers or (test.sort == .workload) == order.workloads
+        if is_asked { let _ = h.versions.asked(k, test.function, 0) }
       }
+      if order.callers { asks_world(&h, k, &m) }
     }
     return
   }
   let m = &(p.shown.get(root) else Modules.Shown(name = 0)).module[0] else { return }
   if not order.is_library { if let at = entry_of(&m) { let _ = h.versions.asked(root, at, 0) } }
   if Targets.row(order.target).way == .module or order.is_library {
+    let types = &Sourcing.table(&p)[0] else { return }
     for k in 0..m.functions.count {
       let f = m.functions.get(k) else { break }
-      if exported(f) { let _ = h.versions.asked(root, k, 0) }
+      if exported(&types, &m, f) { let _ = h.versions.asked(root, k, 0) }
     }
+  }
+}
+
+// Asks for what a world calls of the module [m], which is the unit [k]: its `tick`, its `begin` and, as those stand
+// beside them, its exports. A module without a `tick` is none of a world.
+positional fn asks_world(h: &Making, k: u32, m: &Modules.Module) {
+  if not any(for f in m.functions.used() { f.role == .tick and f.marks & .imported == .none }) { return }
+  let types = &Sourcing.table(&h.program)[0] else { return }
+  for n in 0..m.functions.count {
+    let f = m.functions.get(n) else { break }
+    let is_tick = (f.role == .tick or f.role == .begin) and f.marks & .imported == .none
+    if is_tick or exported(&types, &m, f) { let _ = h.versions.asked(k, n, 0) }
   }
 }
 
@@ -632,7 +669,7 @@ positional fn asks_math(h: &Making) {
     let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
     for n in 0..m.functions.count {
       let f = m.functions.get(n) else { break }
-      if exported(f) { let _ = h.versions.asked(k, n, 0) }
+      if exported(&types, &m, f) { let _ = h.versions.asked(k, n, 0) }
     }
   }
 }
@@ -661,13 +698,15 @@ positional fn asks_of(h: &Making, module: [u8], name: [u8]) -> u32 {
   return 0
 }
 
-// Whether others call the function [f] of the root module by its name.
-positional fn exported(f: Modules.Function) -> bool {
+// Whether others call the function [f] of [m] by its name. One that takes a block or leaves something open has no code
+// of its own: whoever calls it makes that from its body.
+positional fn exported(types: &Types.Table, m: &Modules.Module, f: Modules.Function) -> bool {
   return f.marks & .exported != .none
       and f.marks & (.imported | .shades) == .none
       and f.opens == 0
       and f.role == .plain
       and f.first == nowhere
+      and not any(for param in (f.params.view(m.params.used()) else []) { types.row(param.type).is.form == .behaviour })
 }
 
 // Puts behind the steps what [order] needs beside the program: the function that runs the examples, and the guard of
@@ -686,7 +725,7 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
     Deepening.put(&room, &text, Binaries.machine(Targets.row(order.target).chip).libc, first)
     first = Deepening.first
   }
-  if Targets.is_above(order.target) {
+  if is_guarded(order) {
     let older = Pir.text(of = &h.versions.o.m, symbol = asked.older)
     let newer = Pir.text(of = &h.versions.o.m, symbol = asked.newer)
     Guarding.put(&room, &text, order.windows, older, newer, first)
@@ -709,11 +748,11 @@ positional fn put_runner(h: &Making, tried: [[u8]], text: &Lists.List(u8)) {
   room.push_all(&text, "  %all.0 = const u32 0\n")
   var nth: u32 = 0
   for name in tried {
-    nth = sat(nth + 1)
+    nth = (nth + 1)
     let got: [u8] = room.decimal(nth)
     room.push_all(&text, room.joined(["  %new.", got, " = call @", clearer, "() -> (u32)\n"]))
     room.push_all(&text, room.joined(["  %got.", got, " = call @", name, "(%report) -> (u32)\n"]))
-    let before: [u8] = room.decimal(sat(nth - 1))
+    let before: [u8] = room.decimal((nth - 1))
     room.push_all(&text, room.joined(["  %all.", got, " = or %all.", before, ", %got.", got, "\n"]))
   }
   room.push_all(&text, "  return %all.")
@@ -745,10 +784,11 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
   // By symbol of the steps whether others call it, found once for all. The steps may number their names anew, so a
   // version is looked up by its name.
   let is_called: &[bool] = h.room.zeros(m.symbols.count)
+  let types = &Sourcing.table(&h.program)[0] else { return refuse(&h, no_memory) }
   for one in h.versions.all.used() {
     if one.home != root { continue }
     let of = shown.functions.get(one.function) else { continue }
-    if not exported(of) { continue }
+    if not exported(&types, &shown, of) { continue }
     let symbol = Pir.find(of = &m, name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)) else { continue }
     is_called[symbol] = true else { continue }
   }

@@ -289,6 +289,11 @@ export positional fn kind(w: &Widths, v: u32) -> Kinds.Kind? {
     for one in w.counters.used() { if one.value == v { return one.kind } }
   }
   if value.unit == 0 and not value.is_loose { return is.kind }
+  // A quotient and a root of `unit64` are rounded and held to the ends of it, however far the numbers would go.
+  if value.unit == 0 and is.kind.is_fixed() and value.is == .result {
+    let op = w.body.step(value.of).op
+    if op == .quotient or op == .root { return is.kind }
+  }
   let low = w.low(v)
   if low != .none { return low }
   // A number that is stored counts the steps of its type.

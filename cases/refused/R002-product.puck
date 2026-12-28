@@ -1,0 +1,9 @@
+// A divisor that is a product is 0 only where a factor is, and the message names one that may be.
+module Wrong
+fn both(a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
+  return a / (b * c)  // says R002 placeholder "The divisor `(b * c)` may be zero" "here `b`"
+}
+fn second(a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
+  if b == 0 { return 0 }
+  return a / (b * c)  // says R002 placeholder "here `c`, or handle the divisor with `else`"
+}

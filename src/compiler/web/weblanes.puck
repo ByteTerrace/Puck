@@ -1,8 +1,8 @@
 /// What the instructions of WebAssembly on vectors of 128 bits do, said on words: a vector is two of them, the low one
 /// first. [WebReader] calls these in the place of such an instruction, so that what it has to give stands here once
-/// more, and in another way than any processor works it out. Each has the name that [WebRules] has for its
-/// instruction. So do the few on words that PIR has no step for. The others are what these share. They are written as
-/// [WebHelps] says.
+/// more, and in another way than any processor works it out. Each has the name that [WebRules] has for its instruction.
+/// So do the few on words that PIR has no step for. The others are what these share. They are written as [WebHelps]
+/// says.
 module WebLanes
 import Texts
 import WebHelps

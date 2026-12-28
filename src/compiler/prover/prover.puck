@@ -45,7 +45,7 @@ import Whereabouts
 const nowhere: u32 = Core.nowhere
 
 // How many constructs can be open at once. The parser lets nothing stand deeper than 100 in each other.
-const most_deep: u32 = 2400
+const most_deep: u32 = Proof.most_deep
 
 /// Opens [k] for walks. Returns `false` if the system gives no memory.
 export positional fn open(k: &Proof.Knowledge, by: &Pages.System) -> bool {
@@ -109,6 +109,8 @@ export positional fn walk(
   k.c.is_checked = k.is_checked
   k.is_whole = false
   k.is_cut = false
+  k.is_cut_off = false
+  k.is_passed = false
   k.is_void = false
   k.body = body
   k.f = f
@@ -224,6 +226,12 @@ positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
   to.fails = k.fails.used()
   to.counted = k.counted_turns
   to.is_void = k.is_void
+  to.is_cut = k.is_cut
+  var cuts: Proven.Cuts = .none
+  if k.is_cut_off { cuts = cuts | .joined }
+  if k.r.is_spent { cuts = cuts | .spent }
+  if k.is_passed { cuts = cuts | .choices }
+  to.cuts = cuts
   // A list that did not grow lacks what was to come into it, and that can be the one check that fails.
   to.is_short = k.room.short or k.r.room.short or k.c.room.short
   to.is_whole = k.is_whole and not to.is_short
@@ -427,7 +435,9 @@ positional fn holds_types(k: &Proof.Knowledge, at: u32, own: Core.Step) {
 // number is stored by itself, so it stops there in the middle of a formula too: only a `sat` around it says so
 // (`spec/arithmetic.md` Â§1).
 positional fn goes_past(k: &Proof.Knowledge, own: Core.Step) {
-  if own.op == .check or own.op == .assume or own.op == .note or own.op == .nothing { return }
+  // A check that no `else` answers for is told by itself.
+  if own.op == .check and own.to == nowhere { return }
+  if own.op == .assume or own.op == .note or own.op == .nothing { return }
   // What a `sat` or a `wrap` of a fixed-point number becomes.
   if (own.op == .round or own.op == .round_wrap) and Proof.kind_of(&k, own.type) == .unit64 { return }
   for v in k.body.reads(own) {

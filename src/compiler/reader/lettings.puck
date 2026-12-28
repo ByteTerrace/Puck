@@ -11,6 +11,7 @@ import Designating
 import Rooms
 import Settling
 import Shading
+import Stirring
 import Types
 import Typing
 import Writing
@@ -52,7 +53,12 @@ export positional fn unset(c: &Writing.Writer, node: u32, type: u32) {
       "",
     )
   }
-  let own = Draft.Local(node = node, type = if type == 0 then c.s.desk.unknown else type, stands = .value, changes = true)
+  let own = Draft.Local(
+    node = node,
+    type = if type == 0 then c.s.desk.unknown else type,
+    stands = .value,
+    changes = true,
+  )
   let _ = Designating.declare(&c, own, token)
 }
 
@@ -173,7 +179,11 @@ export positional fn names(
   let kind = c.s.kind(part)
   // A member of a population that is found by its name is the exception: a name for it names that member.
   let is_named = any(for one in c.named.used() where one.there == own.value)
-  let is_taken = stays and not is_made and not is_named and c.s.kind(node) == .Let and type == 0
+  let is_taken = stays
+      and not is_made
+      and not is_named
+      and c.s.kind(node) == .Let
+      and type == 0
       and (kind == .Select or kind == .Element or kind == .Part)
   if own.is == .place and not is_copied and (is_borrowed or is_made or (stays and not is_taken)) {
     if changes {
@@ -210,7 +220,8 @@ export positional fn names(
   // What may be none is opened before a name is given to it, unless the name says that it may be.
   // An `if let` opens one layer of what it tests, and may name what still may be none.
   let above = c.s.kind(c.s.tree.parent(node))
-  let binds = (c.s.kind(node) == .Let or c.s.kind(node) == .Var) and above != .If and above != .While
+  let is_asked = above == .If or above == .Conditional or above == .While
+  let binds = (c.s.kind(node) == .Let or c.s.kind(node) == .Var) and not is_asked
   if binds and type == 0 and own.is == .value and c.s.row(own.type).is.form == .maybe {
     c.s.tell(
       .T032,
@@ -236,20 +247,15 @@ export positional fn names(
 
 /// `let (a, b) = e`: a name for each lane of the vector [found], or for each member of a struct. [part] is where it
 /// stands, and [bindings] where the names do.
-export positional fn splits(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  bindings: u32,
-  part: u32,
-  changes: bool,
-) {
+export positional fn splits(c: &Writing.Writer, found: Writing.Found, bindings: u32, part: u32, changes: bool) {
   let d = &c.draft
   var own = found
   let is = c.s.row(own.type).is
   let count = c.s.count(bindings)
   let lanes = Operators.lanes_of(&c, own.type)
   let parts = c.s.parts(own.type)
-  let has = if is.form == .record then u32(min(length(parts), 1 << 20)) else lanes
+  let has = if is.form == .record then u32(min(count(for one in parts where not Stirring.is_added(&c, one)), 1 << 20))
+      else lanes
   var is_right = own.is == .value and has > 1 and has == count
   if own.is != .broken and not is_right {
     c.s.tell(

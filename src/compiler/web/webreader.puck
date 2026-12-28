@@ -1359,7 +1359,7 @@ positional fn look(w: &Work, room: &Supplies.Supply, f: Function) {
         stamps[one] = stamp else { continue }
         room.push(&w.list, one)
         let _ = own.set(index = last, item = one)
-        last = sat(last + 1)
+        last = (last + 1)
       }
       own.truncate(last)
       let _ = w.writes.set(index = nth, item = Spans.between(at = at, end = w.list.count))

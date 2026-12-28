@@ -160,6 +160,7 @@ const lines = [
   "call t4 E8 >*! @n",
   "call m8 FF/2 >*! @n",
   "ret - C3 >! @n",
+  "clc - F8 >~ @n",
   "stc - F9 >~ @n",
   "int3 - CC >! @n",
   "ud1 r4,m4 0FB9 >! @n",

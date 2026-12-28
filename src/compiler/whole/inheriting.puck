@@ -1,5 +1,6 @@
 /// What a `migrate` owes the state that it takes over (`A002`): each field that is no array gets one value, at one
-/// stroke and outside loops, and each field that no state before gives has one here.
+/// stroke and outside loops, and each field that no state before gives has one here. Without a state before nobody
+/// knows which fields that are, and only the rest is told.
 ///
 ///     let _ = Inheriting.all(&s, before)      // [before] is the layout of the state of the worlds that run
 ///
@@ -32,6 +33,13 @@ export positional fn all(s: &Subjects.Subject, before: [u8]) -> bool {
 }
 
 positional fn one(s: &Subjects.Subject, node: u32, before: [u8]) -> bool {
+  let fields = s.parts(s.m.state)
+  let given: &[bool] = s.work.zeros(length(fields))
+  let w = Walk(fields = fields, looped = false)
+  let block = s.child(node, .Block)
+  if block == 0 or block == greatest(u32) { return true }
+  walk(&s, w, block, given)
+  if length(before) == 0 { return true }
   let after = stack(Lists.List(u8))
   if not Planfaces.layout(&s, &after) { return true }
   let derived = stack(Derivation.Derived)
@@ -41,13 +49,9 @@ positional fn one(s: &Subjects.Subject, node: u32, before: [u8]) -> bool {
     cuts = false,
     to = &derived,
     from = &s.work.from,
-  ) { return false }
-  let fields = s.parts(s.m.state)
-  let given: &[bool] = s.work.zeros(length(fields))
-  let w = Walk(fields = fields, looped = false)
-  let block = s.child(node, .Block)
-  if block == 0 or block == greatest(u32) { return true }
-  walk(&s, w, block, given)
+  ) {
+    return false
+  }
 
   // What is left open and gets nothing. An array needs no more than to be named.
   let r = stack(Readers.Reader)
@@ -69,7 +73,7 @@ positional fn one(s: &Subjects.Subject, node: u32, before: [u8]) -> bool {
     s.work.push(&names, '`')
     s.work.push_all(&names, name)
     s.work.push(&names, '`')
-    sat(count += 1)
+    count += 1
   }
   if count != 0 {
     s.tell(
@@ -84,7 +88,12 @@ positional fn one(s: &Subjects.Subject, node: u32, before: [u8]) -> bool {
 }
 
 // Goes through [node], and notes in [given] the fields that have a value on every way that leads behind it.
-positional fn walk(s: &Subjects.Subject, w: Walk, node: u32, given: &[bool]) depth Desks.most_nested bound greatest(u32) {
+positional fn walk(
+  s: &Subjects.Subject,
+  w: Walk,
+  node: u32,
+  given: &[bool],
+) depth Desks.most_nested bound greatest(u32) {
   let kind = s.kind(node)
   if kind == .Assign {
     assigned(&s, w, node, given)
@@ -96,18 +105,23 @@ positional fn walk(s: &Subjects.Subject, w: Walk, node: u32, given: &[bool]) dep
   }
   var inside = w
   if kind == .For or kind == .While { inside.looped = true }
-  for nth in 0..s.count(node) { walk(&s, inside, s.part(node, sat(u32(nth))), given) }
+  for nth in 0..s.count(node) { walk(&s, inside, s.part(node, u32(nth)), given) }
 }
 
 // The ways of an `if` or a `match`: what all of them give is given behind it.
-positional fn ways(s: &Subjects.Subject, w: Walk, node: u32, given: &[bool]) depth Desks.most_nested bound greatest(u32) {
+positional fn ways(
+  s: &Subjects.Subject,
+  w: Walk,
+  node: u32,
+  given: &[bool],
+) depth Desks.most_nested bound greatest(u32) {
   let is_if = s.kind(node) == .If
   let common: &[bool] = s.work.zeros(length(given))
   for i in 0..min(length(common), length(given)) { common[i] = true }
   var count: u32 = 0
   var is_complete = not is_if
   for nth in 0..s.count(node) {
-    let part = s.part(node, sat(u32(nth)))
+    let part = s.part(node, u32(nth))
     let kind = s.kind(part)
     let is_way = if is_if then kind == .Block or kind == .If else kind == .Arm
     if not is_way {
@@ -116,7 +130,7 @@ positional fn ways(s: &Subjects.Subject, w: Walk, node: u32, given: &[bool]) dep
     }
     // The second way of an `if` is its `else`.
     if is_if and count == 1 { is_complete = true }
-    sat(count += 1)
+    count += 1
     let own: &[bool] = s.work.zeros(length(given))
     for i in 0..min(length(own), length(given)) { own[i] = given[i] }
     walk(&s, w, part, own)
@@ -131,7 +145,9 @@ positional fn assigned(s: &Subjects.Subject, w: Walk, node: u32, given: &[bool])
   var target = s.first(node)
   while s.kind(target) == .Group and s.count(target) == 1 bound Views.most { target = s.first(target) }
   var root = target
-  while s.kind(root) == .Select or s.kind(root) == .Element or s.kind(root) == .Part
+  while s.kind(root) == .Select
+      or s.kind(root) == .Element
+      or s.kind(root) == .Part
       or (s.kind(root) == .Group and s.count(root) == 1) bound Views.most { root = s.first(root) }
   if s.kind(root) != .Name { return }
   let name = s.name(root, 0)

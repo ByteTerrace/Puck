@@ -25,6 +25,9 @@ export const held: u32 = 0x3000
 /// and by the value behind this.
 export const by_value: u32 = 0x4000
 
+/// Beside a step, that the way goes on behind the view that lies there.
+export const through_mark: u32 = 0x8000
+
 /// How many steps a path holds.
 export const path_steps: u32 = 8
 
@@ -78,10 +81,15 @@ export struct Abode {
   is_met: bool = false   /// Whether something was.
   /// Of a `room` whether something but the places that a call put it in may lead to it: a value, or a copy.
   is_seen: bool = false
+  is_lent: bool = false  /// Of a `room` whether the function that is called took it and hands it to its block.
 }
 
 /// Of [Abode.nth]: that it is there still where one way before this ended it and another one did not.
 export const still: u32 = 1u32 << 31
+
+/// Of [Abode.turn]: that it is what a run of a block finds ahead of the end of its memory, which the function that runs
+/// it ends between two runs.
+export const ahead: u32 = 1u32 << 31
 
 /// The step [nth] of [path], or 0 behind its end.
 export positional fn step(path: u128, nth: u32) -> u32 {

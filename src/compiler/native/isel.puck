@@ -46,7 +46,7 @@ export struct Work {
   tests: &[u32]        // By value how many branches, ends of loops and choices ask it.
 }
 
-/// Where the end of a region leads.
+// Where the end of a region leads.
 struct End {
   targets: Spans.Span = Spans.Span()  // What gets the values that it hands on, in the leaves.
   head: u32 = 0                       // For a loop: where it begins again,
@@ -194,7 +194,7 @@ positional fn reach(w: &Work, step: Pir.Step) {
   // An address inside of a buffer or a table is a number that needs no register.
   if made.index.what == .none and (base.what == .buffer or base.what == .symbol) {
     var same = base
-    same.past = wrap(i32(sat(i64(base.past) + made.disp)))
+    same.past = wrap(i32((i64(base.past) + made.disp)))
     s.set(value, [same])
     return
   }
@@ -361,14 +361,17 @@ positional fn operator(w: &Work, step: Pir.Step) {
       let x = w.pair(a, k)
       // A shift count can have a type of one word, of which each lane is one leaf.
       let y = if Leaves.is_pair(second) then w.pair(b, k) else IselWide.Pair(low = s.leaf(b, k), high = Lir.number(0))
-      let found = IselWide.binary(&s, step.op, step.mode, type.kind, x, y)
+      let divides = step.op == .divide or step.op == .remainder
+      let sizes = if divides then IselWide.Sizes(first = IselRanges.size_of(&s, a), second = IselRanges.size_of(&s, b))
+          else IselWide.Sizes()
+      let found = IselWide.binary(&s, step.op, step.mode, type.kind, x, y, sizes)
       s.room.push(&made, found.low)
       s.room.push(&made, found.high)
     } else if type.kind == .float32 {
       s.room.push(&made, IselFloats.binary(&s, step.op, s.leaf(a, k), s.leaf(b, k)))
     } else {
       let x = s.leaf(a, k)
-      let y = s.leaf(b, if Leaves.is_pair(second) then sat(2 * k) else k)
+      let y = s.leaf(b, if Leaves.is_pair(second) then (2 * k) else k)
       let reach = IselRanges.Reach(first = IselRanges.of(&s, a), second = IselRanges.of(&s, b))
       s.room.push(&made, IselWords.binary(&s, step.op, step.mode, type.kind, first, second, x, y, reach))
     }
@@ -387,7 +390,9 @@ positional fn operator_of_one(w: &Work, step: Pir.Step) {
   for k in 0..u32(max(type.lanes, 1)) {
     if step.op == .root and from == .u128 {
       // The root of a number of two words is one word.
-      s.room.push(&made, IselWide.root(&s, w.pair(a, k)))
+      let x = w.pair(a, k)
+      let size = IselRanges.size_of(&s, a) else IselRanges.Size()
+      s.room.push(&made, IselWords.nearest_root(&s, x.low, x.high, size.most))
     } else if Leaves.is_pair(from) {
       let found = IselWide.unary(&s, step.op, from, w.pair(a, k))
       s.room.push(&made, found.low)
@@ -395,7 +400,7 @@ positional fn operator_of_one(w: &Work, step: Pir.Step) {
     } else if from == .float32 {
       s.room.push(&made, IselFloats.unary(&s, step.op, s.leaf(a, k)))
     } else {
-      s.room.push(&made, IselWords.unary(&s, step.op, from, s.leaf(a, k)))
+      s.room.push(&made, IselWords.unary(&s, step.op, from, s.leaf(a, k), IselRanges.of(&s, a)))
     }
   }
   s.set(value, made.used())
@@ -457,8 +462,8 @@ positional fn clamped(w: &Work, step: Pir.Step) {
   let made = stack(Lists.List(Lir.Arg))
   for k in 0..u32(max(type.lanes, 1)) {
     if Leaves.is_pair(kind) {
-      let first = IselWide.binary(&s, .greatest, .proved, kind, w.pair(a, k), w.pair(low, k))
-      let found = IselWide.binary(&s, .least, .proved, kind, first, w.pair(high, k))
+      let first = IselWide.binary(&s, .greatest, .proved, kind, w.pair(a, k), w.pair(low, k), IselWide.Sizes())
+      let found = IselWide.binary(&s, .least, .proved, kind, first, w.pair(high, k), IselWide.Sizes())
       s.room.push(&made, found.low)
       s.room.push(&made, found.high)
     } else if kind == .float32 {
@@ -836,11 +841,13 @@ positional fn jump_when(
 positional fn way(w: &Work, m: &Pir.Module, number: u32, holds: bool, to: u32, at: End) depth deepest bound most_calls {
   let own = w.s.body.regions[number] else { return }
   let last = w.yield_of(number) else { return }
+  let divisions = w.s.divisions.count
   var k = own.first
   while k < last bound greatest(u32) {
     w.instruction(&m, k, at)
     k = w.s.body.after(k)
   }
+  w.s.divisions.truncate(divisions)
   let step = w.s.body.steps[last] else { return }
   w.jump_when(&m, w.s.body.reads(step)[0] else 0, holds, to, at)
 }
@@ -900,7 +907,7 @@ positional fn search(w: &Work, k: Lir.Arg, size: u8, runs: [Run]) {
   let waiting = stack(Lists.List(Stretch))
   s.room.push(&waiting, Stretch(high = wrap(u32(length(runs))), at = Lir.none_such))
   while waiting.count != 0 bound greatest(u32) {
-    let last: u32 = sat(waiting.count - 1)
+    let last: u32 = (waiting.count - 1)
     let one = waiting.used()[last] else { break }
     waiting.truncate(last)
     if one.at != Lir.none_such { s.code.bind(&s.room, one.at) }
@@ -1114,13 +1121,13 @@ positional fn goes_out(w: &Work, at: End, out: u32, to: [Lir.Arg], from: [Lir.Ar
     let count = length(s.leaves_of(value))
     if (s.uses[value] else 1) != 0 {
       for j in 0..count {
-        let place = to[sat(next + j)] else { break }
-        let had = from[sat(next + j)] else { break }
+        let place = to[(next + j)] else { break }
+        let had = from[(next + j)] else { break }
         s.room.push(&read, place)
         s.room.push(&made, had)
       }
     }
-    next = sat(next + count)
+    next = (next + count)
   }
   if read.count == 0 {
     s.code.bind(&s.room, out)
@@ -1144,11 +1151,14 @@ positional fn hand_on(w: &Work, step: Pir.Step, at: End) {
 
 positional fn region(w: &Work, m: &Pir.Module, number: u32, at: End) depth deepest bound most_calls {
   let own = w.s.body.regions[number] else { return }
+  let divisions = w.s.divisions.count
   var k = own.first
   while k < own.end bound greatest(u32) {
     w.instruction(&m, k, at)
     k = w.s.body.after(k)
   }
+  // Behind it nobody knows whether these ran.
+  w.s.divisions.truncate(divisions)
 }
 
 // ---- Steps

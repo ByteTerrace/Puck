@@ -79,7 +79,9 @@ positional fn rounded(of: u64 in 0..=1 << 40, to: u64 in 1..=1 << 20) -> u64 { r
 /// Lays [image] into memory that can run. Returns `none`, and tells why in [told], where that cannot be.
 export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Supply, told: &Texts.Writer) -> Spot? {
   let slots = stack(Binaries.Slots)
-  if not Binaries.bind(to = &slots, image = &image, folded = host.windows, from = &room.from, told = &told) { return none }
+  if not Binaries.bind(to = &slots, image = &image, folded = host.windows, from = &room.from, told = &told) {
+    return none
+  }
   let code: u64 = rounded(min(length(image.code), 1 << 32), page)
   let data: u64 = rounded(min(sat(code + length(image.constants)), 1 << 33), page)
   let imports: u64 = rounded(min(sat(data + u64(image.data)), 1 << 34), align)

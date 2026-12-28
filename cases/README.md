@@ -18,6 +18,9 @@ page fragments, have code `CASE` and a path without a byte range.
 core or as many as `--cores` says, and says what they found in the order of
 the files. The number changes the time and nothing else.
 
+`--platform web` runs the tests as WebAssembly beside the native trials, with a case as without one. What a case says
+is held against both: of the second, only a code that the first did not tell of that line counts.
+
 If `puckc` itself stops on a file, that file fails and the others are still
 checked:
 
@@ -78,6 +81,7 @@ them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
 such as `// puckc ask Boat.tick --code`: it has to end without an error and leave
 the program as it is. A command that has to fail says so behind it, with a
 text that it has to say, as in `// puckc link --platform windows --out-file out/each fails "it is a folder"`.
+A command works on one thread, unless its line says `--cores`.
 A command that writes has `--out out/own`: that stands for a folder which no other
 run of the cases has.
 

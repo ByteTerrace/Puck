@@ -62,7 +62,8 @@ export positional fn reads_owner(c: &Writing.Writer, node: u32) -> u32 {
 export positional fn begin(c: &Writing.Writer, node: u32) {
   c.ticks = nowhere
   let asks = any(for at in node..max(node, c.s.tree.node(node).next) {
-    is_tick(&c, at) or (c.s.kind(at) == .Select and c.s.tree.tokens.text(sat(c.s.tree.node(at).end - 1)) == "ticks_left")
+    is_tick(&c, at)
+        or (c.s.kind(at) == .Select and c.s.tree.tokens.text(sat(c.s.tree.node(at).end - 1)) == "ticks_left")
   })
   if not asks { return }
   let long = c.s.plain(.u64)
@@ -110,12 +111,6 @@ export positional fn matched(c: &Writing.Writer, args: u32, given: &[u32]) -> bo
     c.s.kept.push_all(&text, c.s.text(input.name))
   }
   c.s.kept.push(&text, ')')
-  c.s.tell(
-    .T018,
-    args,
-    "A test takes state first, then inputs in this order: `{a}`\nplaceholder: {a}",
-    text.used(),
-    "",
-  )
+  c.s.tell(.T018, args, "A test takes state first, then inputs in this order: `{a}`\nplaceholder: {a}", text.used(), "")
   return false
 }

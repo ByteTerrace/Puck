@@ -97,8 +97,8 @@ const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b",
 
 const world_files: [[u8]] = ["/install-a", "/install-b", "/round", state_name, process_name, "/sources", "/console"]
 
-/// The declaration [text] of the node of [system] with `Headless()` in place of its window, for a run without one.
-/// Says so if it has no line that is the window alone, and then the run has its window.
+/// The declaration [text] of the node of [system] with `Headless()` in place of its window, for a run without one. Says
+/// so if it has no line that is the window alone, and then the run has its window.
 export positional fn without_window(m: &Shell.Shell, text: [u8], system: Systems.System) -> [u8] {
   let line = m.room.joined(["\n  ", Systems.windows_of(system), "\n"])
   let to: [u8] = "\n  Headless()\n"
@@ -106,9 +106,9 @@ export positional fn without_window(m: &Shell.Shell, text: [u8], system: Systems
   var at: u64 = 0
   var is_found = false
   while at < length(text) bound greatest(u32) {
-    if (text[at..sat(at + length(line))] else "") == line {
+    if (text[at..(at + length(line))] else "") == line {
       m.room.push_all(&all, to)
-      at = sat(at + max(length(line), 1))
+      at = (at + max(length(line), 1))
       is_found = true
     } else {
       m.room.push(&all, text[at])
@@ -116,7 +116,11 @@ export positional fn without_window(m: &Shell.Shell, text: [u8], system: Systems
     }
   }
   if not is_found {
-    Shell.warn(m.room.joined(["puckc: the node has no line `", Systems.windows_of(system), "` to take its window from\n"]))
+    Shell.warn(m.room.joined([
+      "puckc: the node has no line `",
+      Systems.windows_of(system),
+      "` to take its window from\n"
+    ]))
   }
   return all.used()
 }
@@ -214,7 +218,7 @@ export positional fn worlds_in(root: [u8]) -> u64 {
   if let end = Texts.find(text = name, part = "-") {
     return sat(1 + (Texts.parse_u64(text = name[more + 1..end] else "") else 0))
   }
-  return sat(1 + u64(count(for c in name where c == '+')))
+  return (1 + u64(count(for c in name where c == '+')))
 }
 
 example {
@@ -343,16 +347,16 @@ export positional fn leave(m: &Shell.Shell) {
 /// In a store, the file in which the plans that the worlds are to take are named (`spec/abi.md` §5).
 export const plans_named: [u8] = "/edit"
 
-/// In a store, what the node says.
+// In a store, what the node says.
 const log_name: [u8] = "/log.txt"
 
-/// In a store, the folder of the saves and of what they are made of.
+// In a store, the folder of the saves and of what they are made of.
 const saves_below: [u8] = "/saves/"
 
-/// In a store, the number of the process of the host.
+// In a store, the number of the process of the host.
 const process_name: [u8] = "/process"
 
-/// In a store, what the worlds hold at the end of a run.
+// In a store, what the worlds hold at the end of a run.
 const state_name: [u8] = "/state.txt"
 
 /// The name of the host in a store, without what the names of programs end in.
@@ -651,8 +655,8 @@ export positional fn has_changed(m: &Shell.Shell, w: &Watch, paths: [Shell.Path]
 // of one processor at most, and a save waits for 5 ms at most where the files are few.
 export fn pause(spent: u64) -> u64 { return clamp(sat(spent * 10), 5000000, 100000000) }
 
-/// Reads the files that [o] gives the worlds and finds the machines that it names, into [o]. It comes before a store
-/// is taken: a misspelled input must not destroy a save with `--fresh`. Returns 0, or the exit code once it said why.
+/// Reads the files that [o] gives the worlds and finds the machines that it names, into [o]. It comes before a store is
+/// taken: a misspelled input must not destroy a save with `--fresh`. Returns 0, or the exit code once it said why.
 export positional fn take_inputs(m: &Shell.Shell, o: &Options) -> u32 {
   for i in 0..o.given.count {
     let one = &o.given.used()[i] else { break }
@@ -1014,7 +1018,7 @@ export positional fn read_options(
       m.room.push(&paths, Shell.Path(text = word))
       continue
     }
-    at = sat(at + 1)
+    at = (at + 1)
     let number = Texts.parse_u64(text = next) else 0
     if word == CommandLine.opt_out.word and next != "" {
       to.out = next
@@ -1199,7 +1203,7 @@ positional fn states_in(text: [u8]) -> u32 {
   if not r.read_head(&head) { return 0 }
   let step = stack(ReplayFiles.Step)
   var said: u32 = 0
-  while r.read_step(&step) bound greatest(u32) { if step.act == .holds { sat(said += 1) } }
+  while r.read_step(&step) bound greatest(u32) { if step.act == .holds { said += 1 } }
   return said
 }
 
@@ -1237,7 +1241,7 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, most: u32,
     let tick = Texts.nth_part(said, ' ', 2)
     let now = Texts.nth_part(said, ' ', 8)[0..32] else { continue }
     m.room.push_all(&told, m.room.joined(["held ", name, " ", tick, " ", now, "\n"]))
-    sat(come += 1)
+    come += 1
     if Texts.ends_with(text = said, end = "as that says") {
       wrap(same += 1)
       continue
@@ -1394,7 +1398,7 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
     if load(&m, m.room.hex(c.plan), p.objects, &plan, &layouts) != "" and digest_of(&m, bytes) == c.snapshot {
       let exports = plan.exports
       for one in exports {
-        let all = Holdings.arena_of(bytes)[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
+        let all = Holdings.arena_of(bytes)[one.offset..(u64(one.offset) + one.bytes)] else { continue }
         if one.key == "parting" { say_parting(until_zero(all)) }
         let at = first_position(for k in kept where k.name == one.key) else { continue }
         if (found[at] else false) {

@@ -27,7 +27,7 @@ const word_bytes: u64 = 65536
 const most_said: u64 = 40000
 const most_diagnostics: u32 = 200
 
-/// What [Command.code] is if the system did not start `puckc`.
+// What [Command.code] is if the system did not start `puckc`.
 const not_started: u32 = greatest(u32)
 
 /// A command, which is done on another thread.
@@ -300,7 +300,7 @@ positional fn put_diagnostics(m: &Shell.Shell, came: &Came, text: [u8]) -> [u8] 
       m.room.push_all(&found, m.room.joined([if count == 0 then "" else ",", line]))
       count += 1
     } else {
-      sat(untold += 1)
+      untold += 1
     }
   }
   m.room.push(&found, ']')

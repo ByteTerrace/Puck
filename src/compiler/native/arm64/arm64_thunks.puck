@@ -201,7 +201,7 @@ export fn make_inbound(s: &Conventions.Signature, called: u32, from: &Memory.Sou
     w.m.n.link(Arm64Instructions.begin(bl), .call, called, 0)
     w.m.add_number(sp, sp, area)
     for j in 0..4u32 {
-      let k: u32 = sat(3 - j)
+      let k: u32 = (3 - j)
       let start = w.m.here()
       w.m.i(
         ldp_d,

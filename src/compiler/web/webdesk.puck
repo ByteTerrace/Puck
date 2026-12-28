@@ -2,9 +2,9 @@
 ///
 /// A lane is one or two numbers of WebAssembly: an `i32` for up to 32 bits, with its sign or zeros above, an `i64` for
 /// 64 bits and an address, two of them for 128 bits with the low one first, and an `f32`. A vector is its lanes, but
-/// for one of 32 bytes ([is_packed]): that is two `v128`, for the loops that `Abreast` made of others work on those.
-/// Each number has a [Slot]: a local, or a constant, which has none. A step that only takes numbers apart or names them
-/// anew makes no code, but has the slots of its operands ([shares]).
+/// for one of 32 bytes ([is_packed]): that is two `v128`. Each number has a [Slot]: a local, or a constant, which has
+/// none. A step that only takes numbers apart or names them anew makes no code, but has the slots of its operands
+/// ([shares]).
 ///
 /// A local is free again after the last step that reads it, and the next value of its type takes it ([release]).
 module WebDesk
@@ -232,7 +232,7 @@ export positional fn get(w: &Work, slot: Slot) {
   } else if slot.type == .v128 and slot.number == 0 and slot.high == 0 {
     // A local that nobody writes, which takes two bytes and not eighteen.
     if w.empty_vector == 0 { w.empty_vector = sat(w.new_vector() + 1) }
-    w.get_local(sat(w.empty_vector - 1))
+    w.get_local((w.empty_vector - 1))
   } else if slot.type == .v128 {
     w.op(.v128_const)
     for half in stack([slot.number, slot.high]) { Supplies.push_bytes(&w.room, &w.code, half) }
@@ -320,7 +320,7 @@ positional fn new_vector(w: &Work) -> u32 {
 }
 
 export positional fn give_back(w: &Work, local: u32, type: WebBytes.Type) {
-  let own = if local < w.takes then local else (w.taken.get(sat(i64(local) - w.takes)) else nowhere)
+  let own = if local < w.takes then local else (w.taken.get((i64(local) - w.takes)) else nowhere)
   w.room.push(&w.free[nth_free(type)], own)
 }
 

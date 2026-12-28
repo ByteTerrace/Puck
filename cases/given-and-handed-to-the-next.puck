@@ -1,0 +1,55 @@
+/// A function hands what one run of its block gave to the next one, which reads that before it gives the memory back.
+/// The other side is `cases/refused/E019-given-and-handed-to-the-next.puck`.
+module GivenAndHandedToTheNext
+import Arenas
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn twice(do: fn(x: [u32]) -> [u32]) {
+  let v = do(x = [])
+  let _ = do(x = v)
+}
+fn read_ahead(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  twice(do = (x) {
+    sum = x[0] else 0
+    a.reset(0)
+    some(a = &a, n = sat(sum + 5))
+  })
+  return sum
+}
+fn turns(n: u32, do: fn(x: [u32]) -> [u32]) {
+  var v: [u32] = []
+  for _ in 0..n { v = do(x = v) }
+}
+fn in_turns(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  turns(n = n, do = (x) {
+    sum = x[0] else 0
+    a.reset(0)
+    some(a = &a, n = sat(sum + 1))
+  })
+  return sum
+}
+fn hands_on(do: fn(x: [u32]) -> [u32]) { twice(do = do) }
+fn behind_two(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  hands_on(do = (x) {
+    sum = x[0] else 0
+    a.reset(0)
+    some(a = &a, n = 6)
+  })
+  return sum
+}
+
+example {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  read_ahead(a = &a) == 5
+  in_turns(a = &a, n = 4) == 3
+  behind_two(a = &a) == 6
+}

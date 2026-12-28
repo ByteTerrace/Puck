@@ -13,6 +13,7 @@ import Lists
 import Maps
 import Modules
 import Pir
+import Proven
 import Spans
 import Subjects
 import Supplies
@@ -94,6 +95,9 @@ export struct Sense {
   /// The type of whole numbers that the place of a formula has, or 0: a `clamp(x)` in that is held to it, and a call of
   /// a function that leaves its type open gives it.
   ends: u32 = 0
+  /// The node of the quotient that a `sat` goes around, or nowhere. Of whole numbers it is worked out exactly, in lanes
+  /// too, so that the one past the type is there for `sat` to stop.
+  stops: u32 = nowhere
 }
 
 /// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place
@@ -151,7 +155,7 @@ export struct Counted { source: u32 = nowhere local: u32 = nowhere }
 export struct Named { there: u32 at: Found name: u32 }
 
 /// That the call by the step [step] of the function [function] does not show that it is less deep than that.
-export struct Loose { function: u32 = nowhere step: u32 = nowhere }
+export struct Loose { function: u32 = nowhere step: u32 = nowhere cuts: Proven.Cuts = .none }
 
 /// That the address [value] leads into a member of a population whose scripts are due no later than [row] says, the
 /// address of a tick ([Stirring]).

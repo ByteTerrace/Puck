@@ -309,12 +309,12 @@ positional fn joins(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, notes: &Su
       whole = body
       copies(&notes, whole, &body)
     }
-    sat(sizes.steps += length(body.steps))
-    sat(sizes.values += length(body.values))
-    sat(sizes.regions += length(body.regions))
-    sat(sizes.operands += length(body.operands))
-    sat(sizes.numbers += length(body.numbers))
-    sat(sizes.names += length(body.names))
+    sizes.steps += length(body.steps)
+    sizes.values += length(body.values)
+    sizes.regions += length(body.regions)
+    sizes.operands += length(body.operands)
+    sizes.numbers += length(body.numbers)
+    sizes.names += length(body.names)
   }
   if notes.short { return }
   if not d.order.writes_over { forgets_code(&m) }
@@ -446,6 +446,23 @@ positional fn finds(m: &Pir.Module, notes: &Supplies.Supply, callees: &[Scouting
   }
 }
 
+/// By the symbols of [m] whether a function has to do with a secret: it takes, gives or holds one, or calls one that
+/// does. Whoever takes a part of a function out into another one leaves these alone, since nothing is declared of the
+/// part.
+export positional fn secretive(m: &Pir.Module, notes: &Supplies.Supply) -> [bool] {
+  let all: &[bool] = notes.zeros(m.symbols.count)
+  let callees: &[Scouting.Callee] = notes.zeros(m.symbols.count)
+  finds(&m, &notes, callees, all)
+  // One round finds those that hold one, and the next those that call them.
+  for _ in 0..2 {
+    let had = notes.copy(all)
+    for f in m.functions.used() {
+      if holds_secrets(f.steps.view(m.steps.used()) else [], had) { Pools.note(&all, f.name, true) }
+    }
+  }
+  return all
+}
+
 // Puts the rows of all functions into [to], each behind those that it calls. One that is met while it is open calls
 // itself, and stays a call.
 positional fn orders(m: &Pir.Module, room: &Supplies.Supply, callees: [Scouting.Callee], to: &Lists.List(u32)) {
@@ -501,7 +518,9 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
   if is_taken(f, &body, d.has_secret) {
     h.told.functions = sat(h.told.functions + 1)
     // What a buffer of a function that went in opened is found by the second round.
-    for round in 0..2 + min(d.order.again, 6) {
+    // And one more behind a round in which a loop came to hand a place on ([Rewriting.Walker.hands]).
+    let rounds = 2 + min(d.order.again, 6)
+    for round in 0..rounds + 1 {
       let had = length(body.steps)
       // Behind the first round comes another one if a call went in.
       let did = goes(&d, &h, f, &body, round > 0 or d.order.again != 0)
@@ -520,10 +539,8 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
       }
       Pools.note(&d.is_new, at, true)
       if did == .done and round == 0 and d.order.again == 0 { break }
-      if round == 1 {
-        if length(body.steps) != had { h.told.changed = sat(h.told.changed + 1) }
-        if d.order.again == 0 { break }
-      }
+      if round == 1 and length(body.steps) != had { h.told.changed = sat(h.told.changed + 1) }
+      if round + 1 >= rounds and did != .handed { break }
     }
   } else {
     // What it holds is said in its own steps, and would be said nowhere in a caller.
@@ -533,7 +550,7 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
 }
 
 // What one walk of a function came to.
-enum Did: u8 { failed = 0 done = 1 more = 2 }
+enum Did: u8 { failed = 0 done = 1 more = 2 handed = 3 }
 
 // Walks through [f], whose code is [body], and has that be what comes of it. Where that fails it stays what it was.
 // That stays if [is_last] or if no call went in, and else only until the function is done.
@@ -565,7 +582,7 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last
     return .failed
   }
   body = made
-  return if w.took then .more else .done
+  return if w.took then .more else if w.hands then .handed else .done
 }
 
 // Has the function in the row [at] have the code [body], behind all that is there.
@@ -632,7 +649,7 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
       if other.row != 0 and not other.is_done and step.symbol != f.name { of.stays = true }
     }
     if not Scouting.takes_time(op) { continue }
-    of.size = sat(of.size + 1)
+    of.size = (of.size + 1)
     if op == .loop { of.has_loops = true }
     if op == .stack { sat(of.buffers += u64(max(step.number, 0))) }
     if op == .call or op == .call_pointer or op == .split { of.has_calls = true }

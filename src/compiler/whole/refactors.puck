@@ -163,7 +163,7 @@ export positional fn only(w: &Work, asked: [u8], marks: [bool], to: &Symbols.Nam
     if n.of == "" or n.member != "" or not is_meant(&w, &n, asked) { continue }
     // The overload of a shader has the same name.
     if count > 0 and n.page == to.page and n.of == to.of { continue }
-    sat(count += 1)
+    count += 1
     if count == 1 {
       to.page = n.page
       to.item = n.item
@@ -267,7 +267,7 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
   if last != nowhere { end = of.span(last).end }
   if (of.tokens.source[end] else ' ') == '\n' {
     // In front of the next line, since the last import may go with the end of its own.
-    put(&w, at, sat(end + 1), sat(end + 1), w.names.now.table.room.joined(["import ", name, "\n"]))
+    put(&w, at, (end + 1), (end + 1), w.names.now.table.room.joined(["import ", name, "\n"]))
     return
   }
   put(&w, at, end, end, w.names.now.table.room.joined(["\nimport ", name]))
@@ -310,19 +310,19 @@ export positional fn put_comments(w: &Work, module: [u8], home: [u8], names: [Sa
       while at < length(text) bound Views.most {
         let rest = text[at..]
         let found = Texts.find(text = rest, part = module) else { break }
-        let place = sat(at + found)
+        let place = (at + found)
         let start = behind(from, place)
         let before = if place == 0 then ' ' else text[place - 1]
-        let dot = sat(place + length(module))
+        let dot = (place + length(module))
         at = max(dot, at + 1)
         let is_whole = before != '.' and before != '[' and not Texts.is_name_byte(c = before)
         if not is_whole or (text[dot] else ' ') != '.' { continue }
-        let name = word_at(text, sat(dot + 1))
+        let name = word_at(text, (dot + 1))
         let one = first(for one in names where one.was == name) else { continue }
         let part = behind(start, length(module))
         if home != module { w.put_in(k, start, part, home) }
         if one.now == one.was { continue }
-        w.put_in(k, behind(part, 1), behind(part, sat(length(name) + 1)), one.now)
+        w.put_in(k, behind(part, 1), behind(part, (length(name) + 1)), one.now)
       }
     }
   }
@@ -366,7 +366,7 @@ export positional fn look_at_comments(w: &Work, of: u32, names: [Said]) {
           or Texts.starts_with(text = words, front = "//     ")
       for one in names {
         if not (is_code and says(words, one.was, " (&,![{")) and not says(words, one.was, "`") { continue }
-        let place = behind(tokens.gap(sat(u32(i))), sat(from + at))
+        let place = behind(tokens.gap(sat(u32(i))), (from + at))
         w.look_at(of, place, w.names.now.table.room.joined(["a comment names `", one.was, "`"]))
       }
     }

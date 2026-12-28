@@ -128,7 +128,7 @@ export positional fn read_scope(m: &Shell.Shell, command: [u8], words: [Shell.Pa
     at += 1
     if word == CommandLine.opt_root.word {
       to.root = (words[at] else Shell.Path()).text
-      at = sat(at + 1)
+      at = (at + 1)
       if to.root != "" { continue }
     } else if word == CommandLine.opt_and.word or (word[0..2] else "") != "--" {
       m.room.push(&to.paths, Shell.Path(text = word))
@@ -151,7 +151,7 @@ const launcher: [u8] = "src/launcher src/host/gates.puck src/host/faults.puck sr
 positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Listed)) -> bool {
   if length(words) > 0 {
     let paths = stack(Lists.List(Shell.Path))
-    for k in 0..sat(length(words) + 1) {
+    for k in 0..(length(words) + 1) {
       let word = (words[k] else Shell.Path(text = "--and"))
       if word.text != CommandLine.opt_and.word {
         m.room.push(&paths, word)
@@ -614,7 +614,7 @@ positional fn put_quoted(e: &Edition, text: [u8], to: &Lists.List(u8)) {
     let rest = text[at..]
     let end = first_position(for b in rest where not Texts.is_name_byte(c = b)) else length(rest)
     let word = rest[0..end] else ""
-    at = sat(at + end)
+    at = (at + end)
     if word == "" or had.find(word) != none { continue }
     let _ = had.number(word, &e.table.room.from)
     e.table.room.push_all(&to, word)

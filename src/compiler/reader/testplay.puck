@@ -27,15 +27,14 @@ export struct Tick {
   is_right: bool = false
 }
 
-/// Begins the call [node] with the arguments [args], which plays the function [at]. One that is not [Tick.is_right]
-/// has its arguments read for their mistakes.
+/// Begins the call [node] with the arguments [args], which plays the function [at]. One that is not [Tick.is_right] has
+/// its arguments read for their mistakes.
 export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32) -> Tick {
   let count = c.s.m.inputs.count
   let nodes: &[u32] = c.work.zeros(count)
   if not Playing.matched(&c, args, nodes) { return Tick() }
   let given: &[u32] = c.work.zeros(count + 2)
-  let type = if c.s.m.state == 0 then 0
-      else c.s.typed(Types.Type(form = .reference, marks = .writes, of = c.s.m.state))
+  let type = if c.s.m.state == 0 then 0 else c.s.typed(Types.Type(form = .reference, marks = .writes, of = c.s.m.state))
   return Tick(
     node = node,
     at = at,

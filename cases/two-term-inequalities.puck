@@ -1,0 +1,18 @@
+// After `r < b - r or r == b - r` returns, the other ways have room to round away from zero.
+module Halves
+fn nearest(a: i32, b: i32 in 1..) -> i32 {
+  let q = a / b
+  let r = abs(a % b)
+  if r < b - r or r == b - r { return q }
+  return if a < 0 then q - 1 else q + 1
+}
+example {
+  nearest(a = 7, b = 2) == 3
+  nearest(a = -7, b = 3) == -2
+  nearest(a = 8, b = 3) == 3
+  nearest(a = -8, b = 3) == -3
+  nearest(a = 2147483647, b = 1) == 2147483647
+  nearest(a = -2147483648, b = 1) == -2147483648
+  nearest(a = 2147483647, b = 2) == 1073741823
+}
+property(a: i32, b: i32 in 1..) { let _ = nearest(a = a, b = b) }

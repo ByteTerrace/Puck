@@ -207,6 +207,10 @@ export positional fn brings(w: &Weaving.Loom) {
   }
 }
 
+// How many calls [reads_at] can make for one value: one for each number that it is made of, of which a block of a
+// constant gives up to 65,536, and as many again for the values in between.
+const most_calls = 1 << 17
+
 // That the value [v] is made in the construct [of] and read behind it.
 export struct Brought { of: u32 = 0 v: u32 = 0 }
 
@@ -216,13 +220,15 @@ export struct Brought { of: u32 = 0 v: u32 = 0 }
 //
 //     while c < n bound 9 else { return 0 } { c += 1 }    // the value of the loop is there where it ends, and not where
 //     return c                                            // its limit is reached, though that stands between the two
+//
+// A call for each number of a value that is made of others, and each of those that it is made in.
 positional fn reads_at(
   w: &Weaving.Loom,
   leaves: &Leaves,
   at: u32,
   v: u32,
   to: &Lists.List(Brought),
-) depth 70 bound 4096 {
+) depth 70 bound most_calls {
   let own = w.l.body.value(v)
   if own.is == .none or own.is == .constant or own.is == .param or own.is == .unset { return }
   let maker = w.l.body.maker(v)
@@ -286,7 +292,7 @@ positional fn ends_soon(w: &Weaving.Loom, at: u32) -> bool {
     let own = w.l.body.step(next)
     if own.op == .leave or own.op == .answer { return true }
     if own.op != .make and own.op != .variant and own.op != .note { return false }
-    next = sat(next + 1)
+    next = (next + 1)
   }
   return false
 }
@@ -314,7 +320,7 @@ export positional fn asks(w: &Weaving.Loom) {
   var next: u32 = 0
   while next < d.fresh.count bound greatest(u32) {
     let v = d.fresh.get(next) else { break }
-    next = sat(next + 1)
+    next = (next + 1)
     let value = w.l.body.value(v)
     let taking = if value.is == .atom then value.of else v
     var link = d.heads[taking] else 0
@@ -465,7 +471,7 @@ export positional fn test_of(w: &Weaving.Loom, own: Core.Step) -> u32 {
     let step = w.l.body.step(at)
     if step.op == .branch { break }
     if not Core.is_quiet(step.op) or not Weaving.is_reached(&w, at) { return nowhere }
-    at = sat(at + 1)
+    at = (at + 1)
   }
   let step = w.l.body.step(at)
   if step.op != .branch { return nowhere }

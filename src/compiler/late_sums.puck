@@ -54,7 +54,7 @@ export positional fn run(r: &Revisions.Revision) {
       from = free
       let early = if late == sum.base then sum.index else sum.base
       Revisions.add(&all, &r, made_of(&r, o, free, early, -1, sum.past))
-      sat(free += 1)
+      free += 1
     }
     Revisions.add(&all, &r, made_of(&r, o, r.define(o, 0), from else sum.base, other, 0))
   }

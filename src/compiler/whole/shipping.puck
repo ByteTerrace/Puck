@@ -11,6 +11,7 @@ import Assembling
 import Checkouts
 import CommandLine
 import Commands
+import Crews
 import Examining
 import Lists
 import Making
@@ -69,7 +70,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
       asked.reveals = true
       continue
     }
-    at = sat(at + 1)
+    at = (at + 1)
     if word == CommandLine.opt_platform.word {
       asked.platform = next
     } else if word == CommandLine.opt_root.word {
@@ -117,13 +118,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
   if out == "" { out = Checkouts.name_of_entry(&m, files.used(), Systems.suffix_of(system)) }
   if h.who.product != "" { h.who.file = Paths.name_of(out) }
   if h.who.text == "" { h.who.text = h.who.version }
-  let target: Targets.Which = if system == .web then .web else if asked.upper then .x64_wide else .x64
-  let order = stack(Making.Order(
-    target = target,
-    windows = system == .windows,
-    window = asked.window,
-    crew = Commands.deep_crew(&m),
-  ))
+  let order = order_of(system, asked, Commands.deep_crew(&m))
   let is_made = Making.make(&h, order)
   Shell.say(h.program.messages.used())
   if not is_made { return wrong }
@@ -136,4 +131,20 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
   }
   if out == "" { return misuse("specify an output file with `--out-file`", "", "") }
   return Checkouts.put_program(&m, out, h.image)
+}
+
+// What [link] has made: a program as it ships, so its steps go through the passes.
+positional fn order_of(system: Systems.System, asked: Asked, crew: Crews.Crew) -> Making.Order {
+  let target: Targets.Which = if system == .web then .web else if asked.upper then .x64_wide else .x64
+  return Making.Order(
+    target = target,
+    windows = system == .windows,
+    polishes = true,
+    window = asked.window,
+    crew = crew,
+  )
+}
+
+example {
+  for system in stack([Systems.System.linux, .windows, .web]) { order_of(system, Asked(), Crews.Crew()).polishes }
 }

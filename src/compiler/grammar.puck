@@ -781,9 +781,23 @@ positional fn name(p: &Parser, what: [u8], sample: [u8]) {
   p.drop_name()
 }
 
+// Whether a `,` stands here with a fact behind it and not one more type of a list: a type is a name, and nothing joins
+// it to what follows.
+positional fn parts_fact(p: &Parser) -> bool {
+  if p.kind != .Comma { return false }
+  if p.next == .Number or p.next == .OpenParen { return true }
+  if p.next != .Name { return false }
+  let after = p.kind_at(wrap(p.at + 2))
+  return p.text(wrap(p.at + 1)) == "not"
+      or after == .OpenParen
+      or after == .OpenBracket
+      or after == .Dot
+      or precedence(kind = after, word = p.text(wrap(p.at + 2))) > 0
+}
+
 // Takes names with commas between them, each a node, up to a clause for another type. [called] says that `()` may follow
-// a name.
-positional fn names(p: &Parser, what: [u8], called: bool) {
+// a name, and [typed] that the names are types, whose list ends in front of a fact too.
+positional fn names(p: &Parser, what: [u8], called: bool, typed: bool) {
   while true bound Views.most {
     let one = p.mark()
     // `where B in u8, secret u8`: the second is the type whose numbers nothing may tell of.
@@ -795,7 +809,7 @@ positional fn names(p: &Parser, what: [u8], called: bool) {
     if hides { p.close(one, .SecretType) }
     p.drop_name()
     if called and not p.fresh and p.accept(.OpenParen) { p.need(.CloseParen) }
-    if p.constrains() or not p.accept(.Comma) { break }
+    if p.constrains() or (typed and p.parts_fact()) or not p.accept(.Comma) { break }
   }
 }
 
@@ -1041,7 +1055,7 @@ positional fn expression(p: &Parser) {
 positional fn nested_expression(p: &Parser) depth max_depth bound Views.most {
   let from = p.mark()
   if p.accept_word("if") {
-    p.expression()
+    if p.word == "let" { p.local(false) } else { p.expression() }
     p.then_else(from)
   } else {
     let _ = p.climb(1)
@@ -1460,10 +1474,25 @@ positional fn named_type(p: &Parser) {
   }
   // A number of lanes, or a type for each that the struct leaves open: `Box(3)`, `Maps.Map(Item, u32)`.
   if p.start == p.before and p.accept(.OpenParen) {
-    p.expression()
-    while p.accept(.Comma) bound Views.most { p.expression() }
+    p.type_argument()
+    while p.accept(.Comma) bound Views.most { p.type_argument() }
     p.need(.CloseParen)
   }
+}
+
+// Parses an argument of a type: a number of lanes, or a type. A range that stands behind it is told and taken.
+positional fn type_argument(p: &Parser) {
+  p.expression()
+  if p.word != "in" { return }
+  p.tell(
+    .S002,
+    p.start,
+    p.end,
+    "An argument of a type cannot have a range\nhelp: A range stands behind the type of a field, member, element, parameter, result or local. Give a struct a member such as `n: u8 in 0..4` and pass the struct.",
+    "",
+    "",
+  )
+  p.declared_range()
 }
 
 positional fn declared_range(p: &Parser) {
@@ -1784,7 +1813,7 @@ positional fn local(p: &Parser, answers: bool) {
   let all = p.mark()
   let splits = p.accept(.OpenParen)
   if splits {
-    p.names("a lane", false)
+    p.names("a lane", false, false)
     p.need(.CloseParen)
     p.close(all, .Bindings)
   } else {
@@ -2119,6 +2148,31 @@ positional fn clause(p: &Parser, word: [u8], kind: SyntaxKind) {
   }
 }
 
+// Parses the facts that a `where` says hold, if there are any. A `,` between two of them is told and read as `and`.
+positional fn holding(p: &Parser) {
+  let from = p.mark()
+  if not p.accept_word("where") { return }
+  p.facts(from)
+}
+
+// Parses the facts of a `where` whose node begins at [from], behind its first word.
+positional fn facts(p: &Parser, from: Mark) {
+  p.expression()
+  while p.kind == .Comma and p.next != .OpenBrace and p.next != .End bound Views.most {
+    p.tell(
+      .S002,
+      p.start,
+      p.end,
+      "Facts of a `where` are joined with `and`, not `,`\nhelp: Put `and` in the place of the `,`.\nfix:  and",
+      "",
+      "",
+    )
+    p.take()
+    p.expression()
+  }
+  p.close(from, .Fact)
+}
+
 // Parses what a function says that it gives back, if anything: `ends of since to`, or `ends of.source`.
 positional fn given_back(p: &Parser) {
   while p.word == "ends" and p.next == .Name bound Views.most {
@@ -2147,13 +2201,22 @@ positional fn wheres(p: &Parser) {
         if not p.accept(.Inclusive) { p.need_as(.Range, "..=") }
         p.expression()
       } else {
-        p.names("a type or type group", false)
+        p.names("a type or type group", false, true)
       }
       p.close(from, .Where)
       if not p.constrains() { break }
     }
+    // The list took no name that begins a fact, so a `,` can stand here still. A fact has a `where` of its own.
+    if p.parts_fact() {
+      let say = "A fact behind a type list takes its own `where`, not a `,`\nhelp: Write `where` there.\nfix:  where"
+      p.tell(.S002, p.start, p.end, say, "", "")
+      let from = p.mark()
+      p.take()
+      p.facts(from)
+      return
+    }
   }
-  p.clause("where", .Fact)
+  p.holding()
 }
 
 // Parses the names that a declaration had before.
@@ -2161,7 +2224,7 @@ positional fn lineage(p: &Parser, what: [u8], called: bool) {
   if p.word != "from" or p.next == .Colon or p.next == .Assign { return }
   let from = p.mark()
   p.take()
-  p.names(what, called)
+  p.names(what, called, false)
   p.close(from, .Lineage)
 }
 
@@ -2225,7 +2288,7 @@ positional fn fields(p: &Parser, from: Mark) {
     let one = p.mark()
     if p.word == "retired" and p.next == .Name {
       p.take()
-      p.names(if is_state then "a retired field" else "a retired member", false)
+      p.names(if is_state then "a retired field" else "a retired member", false, false)
       p.close(one, .Retired)
     } else if p.kind != .Name {
       p.stray_for(
@@ -2250,8 +2313,67 @@ positional fn fields(p: &Parser, from: Mark) {
   }
   p.need(.CloseBrace)
   // A struct may leave a type open.
-  if is_state { p.clause("where", .Fact) } else { p.wheres() }
+  if is_state { p.holding() } else { p.wheres() }
   p.close(from, if is_state then .State else .Struct)
+}
+
+// Whether the payload that begins here with a name has more than one value: a `,` stands in it, or a second name with its
+// type as the members of a `struct` have it, outside of all brackets.
+positional fn has_several(p: &Parser) -> bool {
+  var level: i32 = 0
+  for i in p.at..p.count {
+    wrap(level += opens(p.kind_at(i)))
+    if level < 0 { break }
+    if level == 0 and p.kind_at(i) == .Comma { return true }
+    let is_named = p.kind_at(i) == .Name and p.kind_at(wrap(i + 1)) == .Colon
+    if level == 0 and is_named and i > p.at { return true }
+  }
+  return false
+}
+
+// A payload has a type and no name, unlike a parameter. Takes one that is written with a name, up to its `)`. With one
+// value the edit drops the name. Several values are no payload, which no edit can mend: they need a `struct`.
+positional fn named_payload(p: &Parser) {
+  let variant = p.text(wrap(p.at - 2))
+  let written = p.text(p.at)
+  let start = p.start
+  let colon_end = p.token(wrap(p.at + 1)).end
+  if p.has_several() {
+    p.tell(
+      .S001,
+      start,
+      colon_end,
+      "A payload is one type and has no name, found `{}`\nhelp: Hold a `struct` of the values, as in `{a}(Name)`.",
+      variant,
+      "",
+    )
+  } else {
+    let type_at = p.token(wrap(p.at + 2)).start
+    p.tell(
+      .S001,
+      start,
+      colon_end,
+      "A payload has a type and no name, found `{}`\nhelp: A `match` names what it holds, as in `{a}({b})`.",
+      variant,
+      written,
+    )
+    p.book.more(start, type_at, "\nfix: ")
+  }
+  p.take()
+  p.take()
+  p.type_of(false)
+  if p.accept(.Assign) { p.expression() }
+  // The first value stands for the payload. The others are read, so that nothing in them is told again, and dropped.
+  let kept = p.made.count
+  while (p.accept(.Comma) or (p.kind == .Name and p.next == .Colon)) and p.kind != .CloseParen bound Views.most {
+    if p.kind == .Name and p.next == .Colon {
+      p.take()
+      p.take()
+    }
+    p.type_of(false)
+    if p.accept(.Assign) { p.expression() }
+  }
+  p.made.truncate(kept)
 }
 
 positional fn enumeration(p: &Parser, from: Mark) {
@@ -2272,8 +2394,12 @@ positional fn enumeration(p: &Parser, from: Mark) {
     let retired = p.next == .Name and p.accept_word("retired")
     p.name("the value", "value")
     if not retired and p.accept(.OpenParen) {
-      p.type_of(false)
-      if p.accept(.Assign) { p.expression() }
+      if p.kind == .Name and p.next == .Colon {
+        p.named_payload()
+      } else {
+        p.type_of(false)
+        if p.accept(.Assign) { p.expression() }
+      }
       p.need(.CloseParen)
     }
     if p.accept(.Assign) { p.expression() }
@@ -2551,7 +2677,7 @@ positional fn exportable(p: &Parser) {
     p.name("the script", "task")
     p.signature(false)
     p.lineage("the script's earlier name", false)
-    p.clause("where", .Fact)
+    p.holding()
     p.scripted = true
     p.block()
     p.scripted = false
@@ -2665,7 +2791,7 @@ positional fn module_block(p: &Parser) {
   if p.accept_word("implements") { p.name("the interface", "Os") }
   let takes = p.mark()
   if p.accept_word("takes") {
-    p.names("a raw module", false)
+    p.names("a raw module", false, false)
     p.close(takes, .Takes)
   }
   p.module_items()

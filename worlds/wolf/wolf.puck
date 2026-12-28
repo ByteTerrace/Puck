@@ -18,6 +18,7 @@ export const tufts: u32 = 32
 const toughness: u32 = 1500          // hits until it bursts
 const pull: fixed64 = 15             // what falls falls so fast
 const step: fixed64 = 0.0166666      // seconds in a tick
+const nearest: fixed64 = 0.1         // nothing counts as nearer, so that what divides by how far stays a number
 
 export enum Mood {
   hidden      /// it walks among the sheep
@@ -255,7 +256,7 @@ tick {
         let off = clamp(goal - p, -128, 128)
         let far = sqrt(off.x * off.x + off.y * off.y + off.z * off.z)
         let pull_in = min(0.05 + since[i] * 0.008, 0.6)
-        v = clamp(v + (off / max(far, 0.1) * 34 - v) * pull_in, -60, 60)
+        v = clamp(v + (off / max(far, nearest) * 34 - v) * pull_in, -60, 60)
         if far < 0.8 and mood != .gone {
           sat(struck += 1)
           last_hit = p

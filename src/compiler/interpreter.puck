@@ -275,7 +275,8 @@ export struct Run {
   seen: &[Seen]
   claims: &[Claim]
   asks_processor: bool         /// Whether a step asked something of the processor, which has no answer here.
-  meets_sha: bool              /// Whether a step ran that is an SHA instruction as machine code.
+  meets_sha: bool              /// Whether a step ran that is an SHA instruction as machine code,
+  meets_aes: bool              /// and whether one that is an AES instruction.
   /// For each step that calls through an address the row of the function that lay there, from 1, or [Pir.nowhere] where
   /// it was not always the same one. It has room if [seen] has.
   led: &[u32]
@@ -1651,7 +1652,7 @@ positional fn part(of: &[u8], at: u64, count: u64) -> &[u8]? {
 export positional fn go(r: &Run, from: &Memory.Source) -> Stop {
   var stop = Stop.none
   // Where stores are noted down, all of them go the other way.
-  let all = sat(u32(length(r.memory)))
+  let all = u32(length(r.memory))
   let part = r.lent[0] else Spans.Span(at = 0, count = all)
   let within = if length(r.times) != 0 then Spans.Span() else part
   let reached = within.writable_view(r.memory) else r.memory[0..0]
@@ -2051,6 +2052,7 @@ positional fn works(r: &Run) -> Stop {
     return .none
   }
   if step.op.within(.sha_rounds, .sha1_msg2) { r.meets_sha = true }
+  if step.op.within(.aes_round, .aes_inverse_mix) { r.meets_aes = true }
   var count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &c, proved = proved, to = &out)
   if count == 0 { count = Floats.evaluate(step = step, type = type, a = &a, b = &b, c = &c, to = &out) }
   if count == 0 { return .refused }
@@ -2141,6 +2143,7 @@ positional fn reaches(r: &Run) -> Stop {
       if not holds {
         if reads { own[0] = 0 }
       } else if not (if reads then r.reads(at, &row, &own) else r.writes(at, &row, own)) {
+        r.asked = at
         return .astray
       }
     }

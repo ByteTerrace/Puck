@@ -577,6 +577,14 @@ positional fn is_unset(l: &Lowered, v: u32) -> bool {
   return value.is == .unset or (value.is == .atom and l.body.value(value.of).is == .unset)
 }
 
+/// Whether something stands for the value [v] here. A block takes what its steps read and nothing else, so of a formula
+/// that is made around it the operands are not there. Who works from these asks first.
+export positional fn is_here(l: &Lowered, v: u32) -> bool {
+  if v == nowhere { return false }
+  if l.body.value(v).is == .constant or l.is_unset(v) { return true }
+  return (l.now[v] else nowhere) != nowhere or length(l.run_of(v)) > 0
+}
+
 /// The value [v], one number, in the type that it has ([class]).
 export positional fn one(l: &Lowered, v: u32) -> u32 {
   let value = l.body.value(v)
@@ -727,7 +735,7 @@ export positional fn read_spot(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
   let size = 8 * u32(spot.type.kind.bytes())
   for k in 0..spot.type.lanes {
     let all = sat(spot.bits + k * size)
-    let bits = l.bits_at(pieces, sat(spot.piece + all / 64), all % 64, spot.type.kind)
+    let bits = l.bits_at(pieces, (spot.piece + all / 64), all % 64, spot.type.kind)
     l.c.room.push(&lanes, l.from_bits(bits, spot.type.kind))
   }
   return l.vector(lanes.used(), spot.type)
@@ -739,7 +747,7 @@ positional fn bits_at(l: &Lowered, pieces: [u32], nth: u32, bits: u32, kind: Kin
   let type = l.c.type(word)
   if kind.bytes() == 16 {
     let wide = Pir.single(kind = .u128)
-    let high = l.both(.shift_left, .wrap, l.into(pieces[sat(nth + 1)] else word, wide), l.constant(wide, 64))
+    let high = l.both(.shift_left, .wrap, l.into(pieces[(nth + 1)] else word, wide), l.constant(wide, 64))
     return l.both(.bits_or, .proved, l.into(word, wide), high)
   }
   let moved = if bits == 0 then word else l.both(.shift_right, .proved, word, l.constant(type, bits))
@@ -803,7 +811,7 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
       let flag = to.count
       l.c.room.push(&to, Piece(type = Pir.single(kind = .bool), at = at))
       l.pieces_of(is.of, sat(at + row.room), &to)
-      for k in sat(flag + 1)..max(sat(flag + 1), to.count) {
+      for k in (flag + 1)..max((flag + 1), to.count) {
         let one = &to.used()[k] else { break }
         if one.flag == nowhere { one.flag = flag }
       }
@@ -907,6 +915,26 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
     return found
   }
   return found
+}
+
+/// Whether each value of the type [type] has the atom [nth]. The bits of what one variant of an enum holds, or a value
+/// that may be missing, are something else in another one.
+export positional fn is_always(l: &Lowered, type: u32, nth: u32) -> bool {
+  let types = &l.types[0] else { return false }
+  var of = type
+  var left = nth
+  for _ in 0..=2 * Types.most_deep {
+    let is = types.row(of).is
+    if is.form != .record { return is.form == .plain }
+    let parts = types.parts(is.parts)
+    let firsts = types.firsts(of)
+    var which: u64 = 0
+    for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+    let part = parts[which] else { return false }
+    left = sat(left - (firsts[which] else 0))
+    of = part.type
+  }
+  return false
 }
 
 // Goes [bytes] on: in memory, and in the words of an enum by as many bits.

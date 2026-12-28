@@ -1,0 +1,110 @@
+// Beside `cases/put-back-behind-a-block.puck`: a function puts a view somewhere behind its block, and it had that before.
+// The block gave back the memory, so what the function puts there is over.
+module PutBackBehindABlock
+import Arenas
+
+struct Desk { taken: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let made = room([u32; 2], &a.source) else { return [] }
+  made[0] = n
+  return made
+}
+
+fn restores(d: &Desk, do: fn()) {
+  let was = d.taken
+  do()
+  d.taken = was
+}
+fn put_back(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  restores(d = &d, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  return d.taken[0] else 1  // says E019
+}
+
+fn puts_it(d: &Desk, p: bool, v: [u32], do: fn()) {
+  do()
+  if p { d.taken = v }
+}
+fn handed_over(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  puts_it(d = &d, p = p, v = d.taken, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  return d.taken[0] else 1  // says E019
+}
+
+fn runs_on_one_way(d: &Desk, p: bool, do: fn()) {
+  let was = d.taken
+  if p { do() }
+  d.taken = was
+}
+fn on_one_way(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  runs_on_one_way(d = &d, p = p, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  return d.taken[0] else 1  // says E019
+}
+
+fn copies(d: &Desk, do: fn()) {
+  let was = stack(Desk)
+  was = d
+  do()
+  d = was
+}
+fn copied(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  copies(d = &d, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  return d.taken[0] else 1  // says E019
+}
+
+fn runs_in_turns(d: &Desk, do: fn()) {
+  let was = d.taken
+  for _ in 0..3 { do() }
+  d.taken = was
+}
+fn in_turns(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  runs_in_turns(d = &d, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  return d.taken[0] else 1  // says E019
+}
+
+// Another function has the runs.
+fn hands_on(d: &Desk, do: fn()) { restores(d = &d, do = do) }
+fn handed_on(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  hands_on(d = &d, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  return d.taken[0] else 1  // says E019
+}
+
+fn runs_within(d: &Desk, do: fn()) { restores(d = &d, do = () { do() }) }
+fn in_an_inner_block(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  runs_within(d = &d, do = () {
+    d.taken = []
+    a.reset(0)
+  })
+  return d.taken[0] else 1  // says E019
+}

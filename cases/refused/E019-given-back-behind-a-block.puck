@@ -1,0 +1,76 @@
+// A function runs a block and then gives back its arena, all of it or back to a mark from before. What the block took
+// meanwhile is over behind the call, by whatever name the caller has it.
+module GivenBackBehindABlock
+import Arenas
+
+struct Desk { taken: [u32] n: u32 }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn to_the_start(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn to_a_mark(a: &Arenas.Arena, do: fn()) {
+  let m = a.mark()
+  do()
+  a.reset(m)
+}
+fn with_a_view(a: &Arenas.Arena, do: fn(x: [u32])) {
+  let m = a.mark()
+  let own: [u32] = some(a = &a)
+  do(x = own)
+  a.reset(m)
+}
+fn twice(a: &Arenas.Arena, do: fn()) {
+  to_a_mark(a = &a, do = do)
+  to_a_mark(a = &a, do = do)
+}
+
+fn all_of_it(a: &Arenas.Arena) -> u32 {
+  var was: [u32] = []
+  to_the_start(a = &a, do = () { was = room([u32; 2], &a.source) else [] })
+  return was[0] else 0  // says E019
+}
+fn from_the_mark(a: &Arenas.Arena) -> u32 {
+  var was: [u32] = []
+  to_a_mark(a = &a, do = () { was = room([u32; 2], &a.source) else [] })
+  return was[0] else 0  // says E019
+}
+fn beside_a_view(a: &Arenas.Arena) -> u32 {
+  var was: [u32] = []
+  with_a_view(a = &a, do = (x) { was = room([u32; 2], &a.source) else [] })
+  return was[0] else 0  // says E019
+}
+fn by_a_call(a: &Arenas.Arena) -> u32 {
+  var was: [u32] = []
+  to_a_mark(a = &a, do = () { was = some(a = &a) })
+  return was[0] else 0  // says E019
+}
+fn handed_on(a: &Arenas.Arena) -> u32 {
+  var was: [u32] = []
+  twice(a = &a, do = () { was = some(a = &a) })
+  return was[0] else 0  // says E019
+}
+fn by_a_name_of_the_block(a: &Arenas.Arena) -> u32 {
+  var was: [u32] = []
+  to_a_mark(a = &a, do = () {
+    let own = some(a = &a)
+    was = own
+  })
+  return was[0] else 0  // says E019
+}
+fn in_a_field(a: &Arenas.Arena, d: &Desk) -> u32 {
+  to_a_mark(a = &a, do = () { d.taken = some(a = &a) })
+  return d.taken[0] else 0  // says E019
+}
+fn from_before(a: &Arenas.Arena) -> u32 {
+  var was: [u32] = some(a = &a)
+  to_the_start(a = &a, do = () { })
+  return was[0] else 0  // says E019
+}
+fn put_in_place(a: &Arenas.Arena, n: u32) -> u32 {
+  var was: [u32] = some(a = &a)
+  to_a_mark(a = &a, do = () { if n > 3 { was = some(a = &a) } })
+  return was[0] else 0  // says E019
+}

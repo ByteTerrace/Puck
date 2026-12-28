@@ -105,7 +105,7 @@ positional fn settled(
       break
     }
     if RuleDomains.verdict(&one.domain) == .whole {
-      sat(proved += 1)
+      proved += 1
       continue
     }
     let told = stack(Lists.List(u8))

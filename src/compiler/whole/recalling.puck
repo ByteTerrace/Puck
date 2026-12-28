@@ -15,6 +15,7 @@ import Core
 import Crews
 import Lists
 import Modules
+import Proven
 import Sha256
 import Subjects
 import Views
@@ -22,8 +23,8 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
-/// The store is one for all threads: whoever finds or puts in it while others read modules takes a turn. Without a
-/// gate nobody else is there.
+/// The store is one for all threads: whoever finds or puts in it while others read modules takes a turn. Without a gate
+/// nobody else is there.
 export struct Turn { crew: Crews.Crew = Crews.Crew() gate: &[Crews.Gate] = [] }
 
 export positional fn take(t: Turn) { if let gate = &t.gate[0] { Crews.hold(t.crew, &gate) } }
@@ -81,6 +82,8 @@ export positional fn stamp(
     put(&c, &said, u64(u8(f.effect)))
     put(&c, &said, f.compares)
     put(&c, &said, f.ranks)
+    put(&c, &said, f.again)
+    put(&c, &said, f.unsure)
     put(&c, &said, u64(f.keeps.count))
   }
   for row in c.s.m.kept.used() {
@@ -155,7 +158,14 @@ export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, o
     if (step.op == .divide or step.op == .remainder) and step.sort != 0 { return }
   }
   let noted = c.loose.used()[u64(from)..] else []
-  for one in noted { put(&c, &made, u64(one.step) | (1u64 << 32)) }
+  // Above the step stand a 1, which says that a call follows, and the limits that the search for its depth stopped at.
+  for one in noted {
+    var tag: u64 = 1
+    if one.cuts & .joined != .none { tag = tag | 0x100 }
+    if one.cuts & .spent != .none { tag = tag | 0x200 }
+    if one.cuts & .choices != .none { tag = tag | 0x400 }
+    put(&c, &made, u64(one.step) | (tag << 32))
+  }
   // A result with nothing in it is still one.
   put(&c, &made, 2u64 << 32)
   cache.put(name, made.used())
@@ -176,13 +186,18 @@ export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, of: [u
     if step.op != .loop { continue }
     let turns: u64 = Views.read_number(had, from, 8, 0u64)
     if let own = &c.s.m.core.steps.used()[nth] { own.other = wrap(u32(turns & 0xFFFFFFFF)) }
-    from = sat(from + 8)
+    from = (from + 8)
   }
   while u64(from) + 8 <= length(had) bound nowhere {
     let one: u64 = Views.read_number(had, from, 8, 0u64)
-    if one >> 32 != 1 { break }
-    c.s.kept.push(&c.loose, Writing.Loose(function = at, step = wrap(u32(one & 0xFFFFFFFF))))
-    from = sat(from + 8)
+    let tag = one >> 32
+    if tag & 0xFF != 1 { break }
+    var cuts: Proven.Cuts = .none
+    if tag & 0x100 != 0 { cuts = cuts | .joined }
+    if tag & 0x200 != 0 { cuts = cuts | .spent }
+    if tag & 0x400 != 0 { cuts = cuts | .choices }
+    c.s.kept.push(&c.loose, Writing.Loose(function = at, step = wrap(u32(one & 0xFFFFFFFF)), cuts = cuts))
+    from = (from + 8)
   }
   return true
 }

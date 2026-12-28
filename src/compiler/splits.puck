@@ -202,7 +202,7 @@ positional fn leave(w: &Work, r: &Revisions.Revision, part: u32, moved: [u32]) -
     let turns = (falls and not runs) or (not falls and (w.runs_in[x] else true))
     if turns {
       // Behind the last operation before it that goes on elsewhere.
-      while at > first and w.ways.at(sat(u32(i64(at) - 1))).falls bound Frames.nowhere { at -= 1 }
+      while at > first and w.ways.at(u32(i64(at) - 1)).falls bound Frames.nowhere { at -= 1 }
       if at <= first { return false }
     } else {
       w.runs_in[x] = true else { return false }
@@ -247,7 +247,7 @@ export positional fn run(r: &Revisions.Revision) {
   if not any(for o in r.operations.used() { o.code == .call }) { return }
   let w = stack(Work)
   if not show(&r, &w) { return }
-  w.values = sat(u32(length(r.shapes)))
+  w.values = u32(length(r.shapes))
   let _ = w.ways.find(false, &r.supply)
   if not w.ways.spares() or not w.live(&r) { return }
   // Each value that a call has to leave alone takes a register, of which so many can be told apart.
@@ -312,7 +312,7 @@ positional fn press(w: &Work, r: &Revisions.Revision) {
 export positional fn again(r: &Revisions.Revision, short: [bool]) -> bool {
   let w = stack(Work)
   if not show(&r, &w) { return false }
-  w.values = sat(u32(length(r.shapes)))
+  w.values = u32(length(r.shapes))
   if not w.live(&r) { return false }
   w.press(&r)
   if not w.ways.find(false, &r.supply) { return false }

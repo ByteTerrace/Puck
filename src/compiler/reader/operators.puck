@@ -28,6 +28,13 @@ const most_whole: i256 = (1 << 47) - 1
 // How many digits a decimal that is written in a formula has behind its point.
 const most_digits = 9
 
+// Up to here every whole number has a `float32` of its own: it keeps 24 bits. The words of [constant_in] name it too.
+const most_float_whole: i64 = 1 << 24
+
+// The bits of a `float32` without its sign, and what they are for the infinity that stands past its greatest number.
+const float_size: u32 = 0x7FFFFFFF
+const float_endless: u32 = 0x7F800000
+
 // ---- What a value is
 
 /// The kind of the numbers that a value of [type] is, or none for what is no number.
@@ -150,13 +157,13 @@ export positional fn float32_of(c: &Writing.Writer, number: Exacts.Number) -> u3
     steps = in_steps(&c, size, e)
   }
   let sign: u32 = if is_below then 1 << 31 else 0
-  if e > 104 { return sign | 0x7F800000 }
+  if e > 104 { return sign | float_endless }
   let count: u32 = clamp(r.end(steps).near(), 0, 1 << 24)
   // One below 2^23 has no leading bit to leave out: it is one of the least ones.
   if count < 1 << 23 { return sign | count }
   let more = u32(clamp(e + 150, 0, 255))
   let bits = (more << 23) + (count - (1 << 23))
-  return sign | min(bits, 0x7F800000)
+  return sign | min(bits, float_endless)
 }
 
 positional fn in_steps(c: &Writing.Writer, size: Exacts.Number, e: i32) -> Exacts.Number {
@@ -301,7 +308,7 @@ export positional fn outside(c: &Writing.Writer, type: u32, node: u32) {
   c.s.tell(
     .T002,
     node,
-    "`{}` is outside the range of `{a}`\nhelp: Choose a value in range or use a wider type.",
+    "`{}` is outside the range of `{a}`\nhelp: Choose a value in range or use a wider type.\nplaceholder: 0",
     Typing.told(&c.s, bare(&c, type)),
     "",
   )
@@ -347,7 +354,7 @@ fn digits_behind(text: [u8]) -> u32 {
     if byte == '.' {
       is_behind = true
     } else if is_behind and byte >= '0' and byte <= '9' {
-      count = sat(count + 1)
+      count = (count + 1)
     } else if is_behind and byte != '_' {
       break
     }
@@ -355,11 +362,39 @@ fn digits_behind(text: [u8]) -> u32 {
   return count
 }
 
+/// The constant [number], which stands at [node], as the nearest one of the `float32` [type], or tells that it has
+/// none: past the greatest number of the type lies only its infinity, and no number is written to mean that.
+export positional fn float_constant(c: &Writing.Writer, number: Exacts.Number, type: u32, node: u32) -> u32 {
+  let bits = float32_of(&c, number)
+  if bits & float_size == float_endless {
+    outside(&c, type, node)
+    return nowhere
+  }
+  return c.draft.number_in(type, Edges.of(bits), 0)
+}
+
 /// Has the constant [number], which stands at [node], be a value of [type], or tells why it is none.
 export positional fn constant_in(c: &Writing.Writer, number: Exacts.Number, type: u32, node: u32) -> u32 {
   let is = c.s.row(type).is
   let r = &c.s.m.exacts
-  if is.kind == .float32 { return constant(&c, number, type) }
+  if is.kind == .float32 {
+    // Without a word a whole number goes there only where each one has a `float32` of its own (`spec/lang.md`,
+    // Numbers), as a stored one does in [number_in]. `float32(..)` asks for the nearest one: [float_constant].
+    let most = r.whole(most_float_whole)
+    if r.is_whole(number) and (r.compare(number, most.negated()) < 0 or r.compare(number, most) > 0) {
+      c.s.tell(
+        .T002,
+        node,
+        if c.s.kind(node) == .Binary
+            then "A `float32` keeps every integer only up to 16777216, and here is a greater one\nhelp: `float32(...)` rounds it.\nplaceholder: 0"
+            else "A `float32` keeps every integer only up to 16777216, and here is a greater one\nhelp: `float32(...)` rounds it.\nsuggestion: float32({})",
+        "",
+        "",
+      )
+      return nowhere
+    }
+    return float_constant(&c, number, type, node)
+  }
   if is.kind.is_fixed() and not is_written(&c, node) and is_too_long(&c, node) { return nowhere }
   if is.kind.is_integer() and not r.is_whole(number) {
     c.s.tell(
@@ -420,7 +455,7 @@ export positional fn number_in(c: &Writing.Writer, found: Writing.Found, type: u
   if to.kind == .bool or to.kind == .ptr { return found.value }
   if to.kind == .float32 {
     if from.kind == .float32 { return found.value }
-    let limits = Bounds.between(-(1 << 24), 1 << 24)
+    let limits = Bounds.between(-most_float_whole, most_float_whole)
     beside(&c, found.value, limits, .float32, node)
     return c.draft.pure(Core.Step(op = .to_float, type = type), stack([found.value]))
   }
@@ -495,8 +530,7 @@ export positional fn apart(c: &Writing.Writer, a: u32, b: u32, node: u32) {
   c.s.tell(
     .T001,
     node,
-    if is_number
-        then "The operands have different types, `{a}` and `{b}`\nhelp: Convert one to match the other."
+    if is_number then "The operands have different types, `{a}` and `{b}`\nhelp: Convert one to match the other."
         else "The operands have different types, `{a}` and `{b}`",
     x,
     y,
@@ -524,12 +558,12 @@ positional fn called_for(c: &Writing.Writer, node: u32) {
   )
 }
 
-/// Tells that a value is needed at [node], where a call gives none: `T006` for an operand of an operator or of what
-/// the language has built in, else `T001`.
+/// Tells that a value is needed at [node], where a call gives none: `T006` for an operand of an operator or of what the
+/// language has built in, else `T001`.
 export positional fn no_result(c: &Writing.Writer, node: u32) {
   var above = c.s.tree.parent(node)
-  while above != 0 and (c.s.kind(above) == .Group or c.s.kind(above) == .Arguments or c.s.kind(above) == .Argument)
-      bound nowhere {
+  while above != 0
+      and (c.s.kind(above) == .Group or c.s.kind(above) == .Arguments or c.s.kind(above) == .Argument) bound nowhere {
     above = c.s.tree.parent(above)
   }
   let kind = c.s.kind(above)
@@ -686,13 +720,7 @@ export positional fn dropped(c: &Writing.Writer, found: Writing.Found, kind: Kin
 
 // What [op] makes of two numbers that are known, one of which is past what a range can say, or `none` if one is not
 // known. It has a type, and goes on with all its digits until a `wrap` or a `sat` takes it.
-positional fn of_known(
-  c: &Writing.Writer,
-  op: Core.Op,
-  a: Writing.Found,
-  b: Writing.Found,
-  y: u32,
-) -> Writing.Found? {
+positional fn of_known(c: &Writing.Writer, op: Core.Op, a: Writing.Found, b: Writing.Found, y: u32) -> Writing.Found? {
   let r = &c.s.m.exacts
   let p = exact_of(&c, a) else { return none }
   let q = exact_of(&c, b) else { return none }
@@ -769,13 +797,7 @@ positional fn of_constants(
 
 /// Tells that the divisor at [node] is zero.
 export positional fn zero(c: &Writing.Writer, node: u32) {
-  c.s.tell(
-    .R002,
-    node,
-    "The divisor may be zero\nhelp: Check for zero before dividing.\nplaceholder: 1",
-    "",
-    "",
-  )
+  c.s.tell(.R002, node, "The divisor may be zero\nhelp: Check for zero before dividing.\nplaceholder: 1", "", "")
 }
 
 // Whether [op] is one of whole numbers alone.
@@ -896,8 +918,11 @@ positional fn whole(
     // An `else` answers for one divisor that has a value: lanes are proved, and so is what is zero as it is written.
     let is_answered = lanes_of(&c, type) == 1 and (d.constant(second) else Edges.of(1)) != Edges.End()
     let _ = d.check(.nonzero, stack([second]), type, y, if is_answered then c.fails else nowhere)
-    // A comparison takes the exact quotient, so that the one past the type is a number like any other.
-    if kind_of(&c, type).is_signed() and op == .divide and not c.sense.compares {
+    // Whoever takes the quotient of two single numbers takes the exact one, so that the one past the type is a number
+    // like any other, and what is made of it is asked where it goes. Of lanes only a comparison does. Cards have no
+    // exact numbers. A `sat` around it takes the exact one too, and stops it at the end of the type.
+    let is_exact = c.sense.compares or (not c.shades and (lanes_of(&c, type) == 1 or c.sense.stops == node))
+    if kind_of(&c, type).is_signed() and op == .divide and not is_exact {
       let _ = d.check(.divides, stack([first, second]), type, node, c.fails)
     }
   }
@@ -1133,13 +1158,20 @@ positional fn fixed(
       apart(&c, a.type, b.type, node)
       return c.broken()
     }
-    // A variable divisor is rounded first.
-    let divisor = if kind_of(&c, b.type).is_fixed() then rounded(&c, other, bare(&c, b.type), y) else other
-    // A formula as a divisor is proved, as lanes are.
-    let is_answered = not b.is_formula and lanes_of(&c, b.type) == 1
+    // A formula as a divisor is not rounded: its quotient is rounded once, and it is zero only where it is exactly so.
+    // Of a stored number only a loose one still asks whether it fits.
+    let is_stored = kind_of(&c, b.type).is_fixed() and d.value(other).unit == 0
+    let divisor = if is_stored then rounded(&c, other, bare(&c, b.type), y) else other
+    // Lanes are proved: an `else` cannot answer for each of them.
+    let is_answered = lanes_of(&c, b.type) == 1
     let _ = d.check(.nonzero, stack([divisor]), bare(&c, b.type), y, if is_answered then c.fails else nowhere)
     let step = Core.Step(op = .quotient, type = type, node = node)
-    let made = d.pure(step, stack([one, divisor]))
+    let operands = stack(Lists.List(u32))
+    d.room.push(&operands, one)
+    d.room.push(&operands, divisor)
+    let is_single = kind_of(&c, type) == .fixed64 and kind_of(&c, b.type) == .fixed64 and lanes_of(&c, type) == 1
+    if is_single and not is_stored { takes_apart(&c, divisor, &operands) }
+    let made = d.pure(step, operands.used())
     return value(&c, made, type)
   }
   var found = if op == .multiply then formula(&c, .multiply, one, other, from.times(to), type)
@@ -1155,6 +1187,276 @@ positional fn is_of_constants(c: &Writing.Writer, node: u32) -> bool {
     if c.s.kind(at) == .Name and c.draft.find(c.s.name(at, 0)) != nowhere { return false }
   }
   return true
+}
+
+// ---- A divisor that is a choice
+
+// A `max`, a `min` or an `if` of stored numbers and a decimal such as 0.0001, which no step is, counts finer steps than
+// its type, and a quotient by the whole of it takes more than one word. But it is one of its parts: the quotient is that
+// by the stored number, which is one word, or that by the constant, which is a factor, and the two are the same number.
+// The divisor itself stays the second operand of the quotient, so that what is asked of it and what is proved of the
+// quotient are as for the whole. Behind it stand the operands that the division is made of: a stored number or a
+// constant to divide by, and then for each constant the truth value that says that it is chosen, and the constant.
+
+// How deep a choice within a choice is taken apart. A `clamp` is two. Each level can double the ways, and each way asks
+// a question while the program runs: past four, with sixteen ways, asking costs as much as the one wide division.
+const most_choices_deep: u32 = 4
+
+// What the ways of a divisor that are taken apart divide by where no constant of them is chosen.
+struct Parted {
+  stored: u32 = nowhere       // a stored number of the type, or nowhere where each way is a constant,
+  is_positive: bool = false   // whether that is above 0 whatever is chosen,
+  is_safe: bool = false       // and whether it is 0 only where the whole divisor is.
+}
+
+// Puts behind the operands [to] of a quotient by [by] what the division is made of, where [by] is a choice that counts
+// finer steps than its type and each of its parts is a stored number or a constant. Else it puts nothing.
+positional fn takes_apart(c: &Writing.Writer, by: u32, to: &Lists.List(u32)) {
+  let d = &c.draft
+  let type = bare(&c, d.type_of(by))
+  if d.unit(by) == Edges.power(kind_of(&c, type).fraction()) { return }
+  let pairs = stack(Lists.List(u32))
+  let made = parts_of(&c, by, type, 0, &pairs) else { return }
+  var count = pairs.count
+  if count == 0 { return }
+  var base = made.stored
+  if base == nowhere {
+    // Each way is a constant: the last one is what is divided by where no other is chosen.
+    base = pairs.get((count - 1)) else { return }
+    count = sat(count - 2)
+  } else if not made.is_positive and not made.is_safe {
+    // The division by the stored number is made also where a constant is chosen, and it may be 0 there. One step
+    // stands in for it then, and nobody reads what comes of that.
+    let zero = d.number_in(type, Edges.End(), 0)
+    let is_zero = d.pure(Core.Step(op = .equal, type = c.s.plain(.bool)), stack([base, zero]))
+    let least = d.number_in(type, Edges.of(1), 0)
+    base = d.pure(Core.Step(op = .select, type = type), stack([is_zero, least, base]))
+  }
+  d.room.push(&to, base)
+  for k in 0..count {
+    let one = pairs.get(k) else { return }
+    d.room.push(&to, one)
+  }
+}
+
+// What the divisor [v], or the part of it that [level] choices lead to, is divided by, or `none` where it cannot be
+// taken apart. Each constant that it can be goes to [pairs], behind the truth value that says that it is chosen. A
+// constant of 0 does not: where it is chosen the whole divisor is 0, which is asked in front of the quotient.
+positional fn parts_of(
+  c: &Writing.Writer,
+  v: u32,
+  type: u32,
+  level: u32,
+  pairs: &Lists.List(u32),
+) -> Parted? depth 8 bound 64 {
+  let d = &c.draft
+  let w = under(&c, v)
+  if let number = d.constant(w) {
+    if number != Edges.End() {
+      let r = &c.s.m.exacts
+      let exactly = in_formula(&c, r.divide(r.of(number), r.of(d.unit(w))), type)
+      d.room.push(&pairs, d.number(c.s.plain(.bool), 1))
+      d.room.push(&pairs, exactly)
+    }
+    return Parted()
+  }
+  let unit = Edges.power(kind_of(&c, type).fraction())
+  if d.unit(w) != unit {
+    if level >= most_choices_deep { return none }
+    let step = d.maker(w)
+    if step.op == .greatest or step.op == .least { return between(&c, step, type, level, &pairs) }
+    if step.op == .branch and step.flags & .choice != .none { return either_way(&c, w, type, level, &pairs) }
+    return none
+  }
+  let here = brought(&c, w, 0) else { return none }
+  if d.unit(here) != unit or kind_of(&c, d.type_of(here)) != .fixed64 { return none }
+  return Parted(stored = here)
+}
+
+// The parts of the `max` or the `min` [step]. Which of the two it takes is asked as it asks that itself, in the one
+// unit that both count. Of a stored number beside a constant the question is that of the stored number against the
+// first step that is not below the constant, or the last one that is not above it.
+positional fn between(c: &Writing.Writer, step: Core.Step, type: u32, level: u32, pairs: &Lists.List(u32)) -> Parted? {
+  let d = &c.draft
+  let p = d.operands.get(step.operands.at) else { return none }
+  let q = d.operands.get(i64(step.operands.at) + 1) else { return none }
+  let is_most = step.op == .greatest
+  let cond = takes_first(&c, is_most, p, q, type) else { return none }
+  let first = pairs.count
+  let a = parts_of(&c, p, type, sat(level + 1), &pairs) else { return none }
+  let middle = pairs.count
+  let b = parts_of(&c, q, type, sat(level + 1), &pairs) else { return none }
+  chosen_under(&c, &pairs, first, middle, cond)
+  let not_cond = d.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([cond]))
+  chosen_under(&c, &pairs, middle, pairs.count, not_cond)
+  if let made = bounded(&c, step.op, a, p, q, type) { return made }
+  if let made = bounded(&c, step.op, b, q, p, type) { return made }
+  return either(&c, cond, a, b, type)
+}
+
+// The stored number of the side [side], which [at] is, held to the constant on the other side, [beside], or `none`
+// where the side has no stored number or the other one is no constant. It is the number of the side wherever that is
+// taken and no constant of it is chosen, and it is seldom 0.
+positional fn bounded(c: &Writing.Writer, op: Core.Op, side: Parted, at: u32, beside: u32, type: u32) -> Parted? {
+  if side.stored == nowhere { return none }
+  let d = &c.draft
+  let unit = Edges.power(kind_of(&c, type).fraction())
+  let limit = limit_of(&c, under(&c, beside), unit, op == .greatest) else { return none }
+  let stored = d.pure(Core.Step(op = op, type = type), stack([side.stored, d.number_in(type, limit, 0)]))
+  let is_positive = limit.near() > 0 and (op == .greatest or side.is_positive)
+  let is_alone = d.unit(under(&c, at)) == unit
+  let is_safe = is_positive or (op == .least and limit.near() < 0) or (is_alone and limit != Edges.End())
+  return Parted(stored = stored, is_positive = is_positive, is_safe = is_safe)
+}
+
+// The constant [at] in steps of which [unit] are 1: the first one that is not below it if it [rounds_up], else the last
+// one that is not above it. `none` where [at] is no constant.
+positional fn limit_of(c: &Writing.Writer, at: u32, unit: Edges.End, rounds_up: bool) -> Edges.End? {
+  let number = c.draft.constant(at) else { return none }
+  let own = c.draft.unit(at)
+  let whole = number.times(unit)
+  if whole.is_far() or own == Edges.End() { return none }
+  let down = whole.quotient(own)
+  if whole.rest(own) == Edges.End() { return down }
+  if rounds_up and whole.near() > 0 { return down.more(1) }
+  if not rounds_up and whole.near() < 0 { return down.more(-1) }
+  return down
+}
+
+// The truth value that says that the `max` of [p] and [q], or the `min` if not [is_most], is [p]. Where both are it, it
+// does not matter which one is said.
+positional fn takes_first(c: &Writing.Writer, is_most: bool, p: u32, q: u32, type: u32) -> u32? {
+  let d = &c.draft
+  let unit = Edges.power(kind_of(&c, type).fraction())
+  let bool_type = c.s.plain(.bool)
+  let a = under(&c, p)
+  let b = under(&c, q)
+  let op: Core.Op = if is_most then .at_least else .at_most
+  if d.constant(b) != none and d.constant(a) == none and d.unit(a) == unit {
+    let x = brought(&c, a, 0) else { return none }
+    let limit = limit_of(&c, b, unit, is_most) else { return none }
+    return d.pure(Core.Step(op = op, type = bool_type), stack([x, d.number_in(type, limit, 0)]))
+  }
+  if d.constant(a) != none and d.constant(b) == none and d.unit(b) == unit {
+    // The constant is taken where the number does not pass it.
+    let x = brought(&c, b, 0) else { return none }
+    let limit = limit_of(&c, a, unit, not is_most) else { return none }
+    let other: Core.Op = if is_most then .at_most else .at_least
+    return d.pure(Core.Step(op = other, type = bool_type), stack([x, d.number_in(type, limit, 0)]))
+  }
+  let x = brought(&c, p, 0) else { return none }
+  let y = brought(&c, q, 0) else { return none }
+  return d.pure(Core.Step(op = op, type = bool_type), stack([x, y]))
+}
+
+// The parts of the `if` that gives [v]: what its two ways give, under its condition.
+positional fn either_way(c: &Writing.Writer, v: u32, type: u32, level: u32, pairs: &Lists.List(u32)) -> Parted? {
+  let d = &c.draft
+  let own = d.value(v)
+  let step = d.step(own.of)
+  let asked = d.operands.get(step.operands.at) else { return none }
+  let cond = brought(&c, asked, 0) else { return none }
+  let other = (d.regions.get(step.region) else Core.Region()).beside
+  if step.region == 0 or other == 0 { return none }
+  let p = given_in(&c, step.region, own.of, own.nth) else { return none }
+  let q = given_in(&c, other, own.of, own.nth) else { return none }
+  let first = pairs.count
+  let a = parts_of(&c, p, type, sat(level + 1), &pairs) else { return none }
+  let middle = pairs.count
+  let b = parts_of(&c, q, type, sat(level + 1), &pairs) else { return none }
+  chosen_under(&c, &pairs, first, middle, cond)
+  let not_cond = d.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([cond]))
+  chosen_under(&c, &pairs, middle, pairs.count, not_cond)
+  return either(&c, cond, a, b, type)
+}
+
+// What the way whose region is [region] gives as the number [nth] of the construct [at], where it leaves that at its
+// end.
+positional fn given_in(c: &Writing.Writer, region: u32, at: u32, nth: u32) -> u32? {
+  let d = &c.draft
+  let row = d.regions.get(region) else { return none }
+  if row.end <= row.first { return none }
+  let last = d.steps.get((row.end - 1)) else { return none }
+  if last.op != .leave or last.to != at { return none }
+  let given = d.operands.get(i64(last.operands.at) + nth) else { return none }
+  return given
+}
+
+// The stored number of the two sides of a choice of which [cond] takes the first.
+positional fn either(c: &Writing.Writer, cond: u32, a: Parted, b: Parted, type: u32) -> Parted {
+  if a.stored == nowhere { return Parted(stored = b.stored, is_positive = b.is_positive) }
+  if b.stored == nowhere or a.stored == b.stored {
+    return Parted(stored = a.stored, is_positive = a.is_positive)
+  }
+  let made = c.draft.pure(Core.Step(op = .select, type = type), stack([cond, a.stored, b.stored]))
+  return Parted(stored = made, is_positive = a.is_positive and b.is_positive)
+}
+
+// Has each constant of [pairs] from [from] up to [to] be chosen only where [cond] holds too.
+positional fn chosen_under(c: &Writing.Writer, pairs: &Lists.List(u32), from: u32, to: u32, cond: u32) {
+  let d = &c.draft
+  let bool_type = c.s.plain(.bool)
+  let yes = d.number(bool_type, 1)
+  var k = from
+  while k < to bound greatest(u32) {
+    let flag = pairs.get(k) else { break }
+    let both = if flag == yes then cond else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([flag, cond]))
+    let _ = pairs.set(index = k, item = both)
+    k = sat(k + 2)
+  }
+}
+
+// The value below the conversions of its unit that keep its number.
+positional fn under(c: &Writing.Writer, v: u32) -> u32 {
+  let d = &c.draft
+  var at = v
+  // Each level of a choice converts once, and what a way gives once more.
+  for _ in 0..16 {
+    let step = d.maker(at)
+    if step.op != .scale { break }
+    let from = d.operands.get(step.operands.at) else { break }
+    if d.number_at(step.number) != d.unit(at) or d.number_at(step.other) != d.unit(from) { break }
+    at = from
+  }
+  return at
+}
+
+// The value [v] where the code that is written now sees it. One that was worked out in a way of a choice is worked out
+// once more, if that takes steps alone that give the same number wherever they stand and that nothing has to be asked
+// in front of. Else `none`.
+positional fn brought(c: &Writing.Writer, v: u32, level: u32) -> u32? depth 17 bound 256 {
+  let d = &c.draft
+  let own = d.value(v)
+  if own.is == .constant or d.sees(own.region) { return v }
+  if own.is != .result or level >= 16 { return none }
+  let step = d.step(own.of)
+  if step.count != 1 or step.type != own.type or not is_repeatable(step.op) { return none }
+  if step.op == .load {
+    // A way that writes can have what is read here be another number afterwards.
+    let region = d.regions.get(own.region) else { return none }
+    for at in region.first..max(region.first, region.end) {
+      if Core.may_write((d.steps.get(at) else Core.Step()).op) { return none }
+    }
+  }
+  let all = stack(Lists.List(u32))
+  for k in 0..step.operands.count {
+    let one = d.operands.get(i64(step.operands.at) + k) else { return none }
+    let it = brought(&c, one, (level + 1)) else { return none }
+    d.room.push(&all, it)
+  }
+  var again = step
+  again.value = nowhere
+  again.count = 0
+  again.region = 0
+  return if step.op == .load then d.work(again, all.used()) else d.pure_in(again, all.used(), own.unit)
+}
+
+positional fn is_repeatable(op: Core.Op) -> bool {
+  return match op {
+    load, member, state, holder, scale, add, subtract, multiply, negate, absolute, least, greatest { true }
+    equal, unequal, less, at_most, greater, at_least, bits_and, bits_or, complement { true }
+    else { false }
+  }
 }
 
 /// The type [type] with numbers of [kind] in place of its own.
@@ -1185,14 +1487,7 @@ export positional fn vector_of(c: &Writing.Writer, all: [u32], type: u32) -> Wri
 }
 
 // The step [op] of a formula whose numbers count [unit] steps to 1.
-positional fn formula(
-  c: &Writing.Writer,
-  op: Core.Op,
-  a: u32,
-  b: u32,
-  unit: Edges.End,
-  type: u32,
-) -> Writing.Found {
+positional fn formula(c: &Writing.Writer, op: Core.Op, a: u32, b: u32, unit: Edges.End, type: u32) -> Writing.Found {
   if let known = steps_of(&c, op, a, b, unit) {
     // Two that are known make a third, exactly.
     let d = &c.draft
@@ -1283,7 +1578,7 @@ positional fn floating(
 
 positional fn in_float(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32, around: u32) -> u32 {
   if dropped(&c, found, kind_of(&c, type), node) { return nowhere }
-  if found.is == .exact { return constant(&c, found.exact, spread(&c, type, 1)) }
+  if found.is == .exact { return constant_in(&c, found.exact, spread(&c, type, 1), node) }
   let kind = kind_of(&c, found.type)
   let lanes = lanes_of(&c, found.type)
   if lanes != 1 and lanes != lanes_of(&c, type) {

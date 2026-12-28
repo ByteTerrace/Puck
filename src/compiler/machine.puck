@@ -132,7 +132,7 @@ export positional fn used(s: Step, f: &Function) -> [Operand] {
 export positional fn stacked(s: Step, f: &Function) -> u32 {
   let all = f.operands[s.first..u64(s.first) + s.defines + s.uses] else f.operands[0..0]
   var most: u32 = 0
-  for o in all { if o.slot >= calls and o.slot != nothing { most = max(most, sat(o.slot - calls + 1)) } }
+  for o in all { if o.slot >= calls and o.slot != nothing { most = max(most, (o.slot - calls + 1)) } }
   return most
 }
 

@@ -392,7 +392,7 @@ positional fn put_imports(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
     let gives = types_of(&room, &m, one.gives)
     if one.convention == .puck {
       p.take_function(&room, "m", room.decimal(slot), takes, gives)
-      slot = sat(slot + 1)
+      slot = (slot + 1)
     } else {
       let library = Pir.text(of = &m, symbol = one.library)
       p.take_function(&room, library, Pir.text(of = &m, symbol = one.symbol), takes, gives)
@@ -454,7 +454,7 @@ positional fn put_effect(all: &[WebFolds.Effect], at: u64, takes: u64, gives: u6
 positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], told: &Texts.Writer) -> bool {
   let room = &w.room
   let d = &p.desk
-  let in_all: u32 = sat(m.functions.count + length(d.helps))
+  let in_all: u32 = (m.functions.count + length(d.helps))
   room.push_leb(&w.functions, in_all)
   room.push_leb(&w.codes, in_all)
   w.frames = room.zeros(m.functions.count)

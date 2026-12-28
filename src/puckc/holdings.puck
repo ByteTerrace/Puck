@@ -43,7 +43,7 @@ export positional fn say(
     if one.key == "" { continue }
     let at = first_position(for it in layouts where it.name == one.layout) else { continue }
     let text = (layouts[at]).text
-    let block = arena[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
+    let block = arena[one.offset..(u64(one.offset) + one.bytes)] else { continue }
     if say_block(&m, one.key, text, block, &to, shows) { hides = true }
   }
   return hides
@@ -84,9 +84,9 @@ positional fn show(m: &Shell.Shell, text: [u8]) -> bool {
       lines = 0
       left_out = 0
     }
-    sat(lines += 1)
+    lines += 1
     if about.is_many and lines > most_lines {
-      sat(left_out += 1)
+      left_out += 1
       hides = true
       continue
     }

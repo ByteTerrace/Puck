@@ -151,7 +151,7 @@ positional fn schedule(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.
   } else if op == .sha_second {
     // The last two take the two that the first two made.
     for k in 0..4u32 {
-      sigma(&w, x13, if k < 2 then k + 6 else sat(k - 2), 17, 19, 10, lsr)
+      sigma(&w, x13, if k < 2 then k + 6 else (k - 2), 17, 19, 10, lsr)
       words_of(&w, add_r, k, k, x13)
     }
   } else if op == .sha1_msg1 {

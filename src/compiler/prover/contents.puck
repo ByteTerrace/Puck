@@ -225,7 +225,7 @@ export positional fn leaf(c: &Contents, at: u32, type: u32, nth: u32) -> u32 {
     for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
     let part = parts[which] else { break }
     left = sat(left - (firsts[which] else 0))
-    spot = c.member(spot, sat(u32(which)), part.type)
+    spot = c.member(spot, u32(which), part.type)
     of = part.type
   }
   let atoms = types.atoms(of)
@@ -349,8 +349,8 @@ export positional fn is_shared(c: &Contents, at: u32) -> bool { return c.is_raw 
 /// The atom that lies at the spot [at], or [Core.nowhere] where nobody knows one.
 export positional fn known(c: &Contents, at: u32) -> u32 { return if c.is_shared(at) then nowhere else c.seen(at) }
 
-/// The atom that this function read from the spot [at] or wrote to it last, unless it wrote something since that can lie
-/// there, or [Core.nowhere]. Where the spot [is_shared] another one can lie there by now.
+/// The atom that this function read from the spot [at] or wrote to it last, unless it wrote something since that can
+/// lie there, or [Core.nowhere]. Where the spot [is_shared] another one can lie there by now.
 export positional fn seen(c: &Contents, at: u32) -> u32 {
   var row = c.last.get(at) else nowhere
   while row != nowhere bound greatest(u32) {

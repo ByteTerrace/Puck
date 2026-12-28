@@ -1,11 +1,10 @@
-/// `puckc measure --judge`: which of two things takes fewer cycles, by several runs of `puckc measure --json` or
-/// `--decisions` and not by one.
+/// `puckc measure --judge`: which of two things takes fewer cycles, by several runs of `puckc measure --json` and not
+/// by one.
 ///
 /// A run is a process of its own. What differs from one to the next, such as the pages that the system gave, differs in
 /// no other way, so the runs are what is counted here and not the samples of one. A file is a run, or as many as it has
-/// lines of one row. Of each question, a row in one of its two loops,
-/// there are as many numbers for either side as there are runs, and [Samples.chance] says how often chance alone would
-/// have them as far apart.
+/// lines of one row. Of each question, a row in one of its two loops, there are as many numbers for either side as
+/// there are runs, and [Samples.chance] says how often chance alone would have them as far apart.
 ///
 /// Of a hundred questions about the same code five have a chance under 5 in 100. So no question is judged by itself:
 /// [Samples.certain] takes all of them together, and of those it lets pass no more than the share that somebody asked
@@ -38,23 +37,14 @@ const most_runs: u32 = CommandLine.judge_most_runs
 const least_cycles: fixed64 = 0.9
 const least_part: i64 = 100
 
-// What the lines of `--decisions` and of `--json` have that is asked for here. Each has only its own.
-struct Clock { alone: fixed64? = none waiting: fixed64? = none }
+// What a line of `--json` has that is asked for here.
 struct Loop { middle: fixed64? = none empty: fixed64? = none }
 struct Side { alone: Loop = Loop() waiting: Json.Perhaps(Loop) = Json.Perhaps(of = []) }
 
 struct Line {
   name: [u8] = ""
   sides: [Side] = []
-  module: [u8] = ""
-  function: [u8] = ""
-  block: [u8] = ""
-  target: [u8] = "" as "isa"
   unit: [u8] = ""
-  caller: [u8] = ""
-  callee: [u8] = ""
-  inside: Clock = Clock()
-  apart: Clock = Clock()
 }
 
 // What came of a question.
@@ -80,7 +70,6 @@ struct Question {
 struct Work {
   names: Names.Names
   readings: Lists.List(Reading)
-  is_decisions: bool   // Whether the lines have both sides, and else a file has one of them.
   is_rows: bool
   unit: [u8]           // What the numbers count, or nothing for cycles.
   runs: [u32; 2]       // How many runs the files read so far have, by the side that they are of,
@@ -131,17 +120,16 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       }
     }
   }
-  if w.is_rows == w.is_decisions or w.is_rows != has_other {
+  if not w.is_rows or not has_other {
     return Checkouts.refuse(
       first = if w.is_rows then "runs of `measure --json` need the runs of the other side behind --compare-runs"
-          else if w.is_decisions then "a run of `measure --decisions` has both sides, so --compare-runs takes none"
           else "nothing was timed in these runs",
       second = "",
       third = "",
     )
   }
   let runs = w.runs[0]
-  if runs < CommandLine.judge_least_runs or runs > most_runs or (has_other and w.runs[1] != runs) {
+  if runs < CommandLine.judge_least_runs or runs > most_runs or w.runs[1] != runs {
     return Checkouts.refuse(
       first = m.room.joined([
         CommandLine.opt_judge.word,
@@ -173,7 +161,7 @@ positional fn unit_of(thousandths: u64) -> unit64 in 0..=1 {
 
 // ---- What the runs say
 
-// Takes the lines of a file that [r] reads. Lines that have one side are of the side [side].
+// Takes the lines of a file that [r] reads, which are of the side [side]. Of each row the first of its sides is read.
 positional fn take(w: &Work, room: &Supplies.Supply, r: &Json.Reader, side: u32 in 0..2) -> bool {
   let from = w.runs[side]
   w.most = 1
@@ -181,18 +169,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, r: &Json.Reader, side: u32 
   while not r.is_done() bound Views.most {
     let line = stack(Line)
     if not JsonRooms.read_next_in(r = &r, to = &line, more = &room) { return false }
-    if line.caller != "" {
-      w.is_decisions = true
-      let name = room.joined([
-        line.module, ".", line.function, if line.block == "" then "" else " ", line.block, ": ", line.caller, " > ",
-        line.callee, if line.target == "" then "" else ", ", line.target
-      ])
-      for k in 0..2u32 {
-        let own = if k == 0 then line.inside else line.apart
-        w.note(&room, name, false, k, from, own.alone)
-        w.note(&room, name, true, k, from, own.waiting)
-      }
-    } else if let one = line.sides[0] {
+    if let one = line.sides[0] {
       w.is_rows = true
       if line.unit != "" { w.unit = room.copy(line.unit) }
       w.note(&room, line.name, false, side, from, net_of(one.alone))
@@ -278,6 +255,7 @@ positional fn verdict_of(first: i64, second: i64) -> Verdict {
 // ---- What is said
 
 const words_of: [[u8]; 4] = ["chance", "too little", "first", "second"]
+const side_names: [[u8]; 2] = ["the first", "the second"]
 
 positional fn cell(p: &Excerpts.Page, text: [u8], width: u32) { Columns.right(&p.room, &p.text, text, width) }
 
@@ -293,7 +271,7 @@ positional fn cycles_text(p: &Excerpts.Page, cycles: i64) -> [u8] { return steps
 positional fn parts(cycles: i64, of: i64 in 1..=1000) -> i64 {
   let whole = i128(cycles) * of
   let half = raw(fixed64(1)) / 2
-  return sat(i64((if whole < 0 then whole - half else whole + half) / raw(fixed64(1))))
+  return i64((if whole < 0 then whole - half else whole + half) / raw(fixed64(1)))
 }
 
 // By how much the second side is off the first, in tenths of a percent.
@@ -310,20 +288,17 @@ positional fn chance_text(p: &Excerpts.Page, chance: unit64) -> [u8] {
 }
 
 positional fn say(p: &Excerpts.Page, w: &Work, all: [Question], runs: u32, share: u64) {
-  let names = stack([[u8]; 2])
-  names[0] = if w.is_decisions then "inside" else "the first"
-  names[1] = if w.is_decisions then "apart" else "the second"
   let counts = stack([u32; 4])
   var whole: u32 = 0
   for one in all {
     if not one.is_whole { continue }
-    sat(whole += 1)
+    whole += 1
     sat(counts[u8(one.verdict)] += 1)
     if one.verdict != .first and one.verdict != .second { continue }
     if counts[2] + counts[3] == 1 {
       let counts_what = if w.unit == "" then "cycles a call" else w.unit
       Columns.put(&p.room, &p.text, p.room.joined([counts_what, ", and what takes less"]), 88)
-      for head in stack([names[0], names[1], "", "chance"]) { cell(&p, head, 11) }
+      for head in stack([side_names[0], side_names[1], "", "chance"]) { cell(&p, head, 11) }
       p.write("\n")
     }
     Columns.put(&p.room, &p.text, w.names.text(one.number), 88)
@@ -332,19 +307,16 @@ positional fn say(p: &Excerpts.Page, w: &Work, all: [Question], runs: u32, share
     cell(&p, apart_text(&p, one), 11)
     cell(&p, chance_text(&p, one.chance), 11)
     p.write("  ")
-    p.write(if one.verdict == .first then names[0] else names[1])
+    p.write(if one.verdict == .first then side_names[0] else side_names[1])
     p.write("\n")
   }
   if counts[2] + counts[3] != 0 { p.write("\n") }
   p.write_number(whole)
   p.write(" questions, each with a number for either side in ")
   p.write_number(runs)
-  p.write(if w.is_decisions then " runs. Inside" else " runs. The first")
-  p.write(" takes less in ")
+  p.write(" runs. The first takes less in ")
   p.write_number(counts[2])
-  p.write(" and ")
-  p.write(names[1])
-  p.write(" in ")
+  p.write(" and the second in ")
   p.write_number(counts[3])
   p.write(".\n")
   p.write_number(counts[1])
@@ -381,26 +353,46 @@ positional fn say_json(p: &Excerpts.Page, w: &Work, all: [Question]) {
 
 // ---- Trials
 
-// Three runs of three decisions: one that is far apart, one that is not and one that differs by too little, and a
+// Three runs a side of three rows: one that is far apart, one that is not and one that differs by too little, and a
 // fourth that a run has no number for.
-const runs_of: [[u8]] = [
+const first_runs: [[u8]] = [
   """
-  {"module":"M","function":"far","block":"","isa":"upper","caller":"f","callee":"g","limits":"","samples":7,"inside":{"alone":100.5,"waiting":null,"bytes":3},"apart":{"alone":120.25,"why":""}}
-  {"module":"M","function":"near","caller":"f","callee":"g","inside":{"alone":40},"apart":{"alone":44}}
-  {"module":"M","function":"less","caller":"f","callee":"g","inside":{"alone":10.5},"apart":{"alone":10}}
-  {"module":"M","function":"gone","caller":"f","callee":"g","inside":{"alone":10},"apart":{"alone":10}}
+  {"name":"far","sides":[{"alone":{"middle":100.5,"empty":0}}]}
+  {"name":"near","sides":[{"alone":{"middle":40,"empty":0}}]}
+  {"name":"less","sides":[{"alone":{"middle":10.5,"empty":0}}]}
+  {"name":"gone","sides":[{"alone":{"middle":10,"empty":0}}]}
   """,
   """
-  {"module":"M","function":"far","isa":"upper","caller":"f","callee":"g","inside":{"alone":101},"apart":{"alone":121}}
-  {"module":"M","function":"near","caller":"f","callee":"g","inside":{"alone":45},"apart":{"alone":43}}
-  {"module":"M","function":"less","caller":"f","callee":"g","inside":{"alone":10.51},"apart":{"alone":10}}
-  {"module":"M","function":"gone","caller":"f","callee":"g","inside":{"alone":10},"apart":{"alone":null}}
+  {"name":"far","sides":[{"alone":{"middle":101,"empty":0}}]}
+  {"name":"near","sides":[{"alone":{"middle":45,"empty":0}}]}
+  {"name":"less","sides":[{"alone":{"middle":10.51,"empty":0}}]}
+  {"name":"gone","sides":[{"alone":{"middle":10,"empty":0}}]}
   """,
   """
-  {"module":"M","function":"far","isa":"upper","caller":"f","callee":"g","inside":{"alone":100},"apart":{"alone":122}}
-  {"module":"M","function":"near","caller":"f","callee":"g","inside":{"alone":42},"apart":{"alone":46}}
-  {"module":"M","function":"less","caller":"f","callee":"g","inside":{"alone":10.5},"apart":{"alone":10.01}}
-  {"module":"M","function":"gone","caller":"f","callee":"g","inside":{"alone":10},"apart":{"alone":10}}
+  {"name":"far","sides":[{"alone":{"middle":100,"empty":0}}]}
+  {"name":"near","sides":[{"alone":{"middle":42,"empty":0}}]}
+  {"name":"less","sides":[{"alone":{"middle":10.5,"empty":0}}]}
+  {"name":"gone","sides":[{"alone":{"middle":10,"empty":0}}]}
+  """,
+]
+const second_runs: [[u8]] = [
+  """
+  {"name":"far","sides":[{"alone":{"middle":120.25,"empty":0}}]}
+  {"name":"near","sides":[{"alone":{"middle":44,"empty":0}}]}
+  {"name":"less","sides":[{"alone":{"middle":10,"empty":0}}]}
+  {"name":"gone","sides":[{"alone":{"middle":10,"empty":0}}]}
+  """,
+  """
+  {"name":"far","sides":[{"alone":{"middle":121,"empty":0}}]}
+  {"name":"near","sides":[{"alone":{"middle":43,"empty":0}}]}
+  {"name":"less","sides":[{"alone":{"middle":10,"empty":0}}]}
+  {"name":"gone","sides":[{"alone":{"middle":null,"empty":0}}]}
+  """,
+  """
+  {"name":"far","sides":[{"alone":{"middle":122,"empty":0}}]}
+  {"name":"near","sides":[{"alone":{"middle":46,"empty":0}}]}
+  {"name":"less","sides":[{"alone":{"middle":10.01,"empty":0}}]}
+  {"name":"gone","sides":[{"alone":{"middle":10,"empty":0}}]}
   """,
 ]
 
@@ -410,17 +402,21 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let w = stack(Work)
-  for run in 0..u32(length(runs_of)) {
-    let r = stack(Json.Reader(text = runs_of[run]))
+  for text in first_runs {
+    let r = stack(Json.Reader(text = text))
     w.take(&room, &r, 0)
   }
+  for text in second_runs {
+    let r = stack(Json.Reader(text = text))
+    w.take(&room, &r, 1)
+  }
   let all = w.judged(&room, 3, 0.05)
-  length(all) == 4 and w.is_decisions and not w.is_rows and not room.short
+  length(all) == 4 and w.is_rows and w.runs[0] == 3 and w.runs[1] == 3 and not room.short
   // The least chance is first, and what a run lacks is last.
-  w.names.text(all[0].number) == "M.less: f > g" and all[0].verdict == .small
-  w.names.text(all[1].number) == "M.far: f > g, upper" and all[1].verdict == .first and all[1].chance < 0.0001
-  w.names.text(all[2].number) == "M.near: f > g" and all[2].verdict == .open and all[2].chance > 0.2
-  w.names.text(all[3].number) == "M.gone: f > g" and not all[3].is_whole and all[3].verdict == .open
+  w.names.text(all[0].number) == "less" and all[0].verdict == .small
+  w.names.text(all[1].number) == "far" and all[1].verdict == .first and all[1].chance < 0.0001
+  w.names.text(all[2].number) == "near" and all[2].verdict == .open and all[2].chance > 0.2
+  w.names.text(all[3].number) == "gone" and not all[3].is_whole and all[3].verdict == .open
   all[1].first == raw(fixed64(100.5)) and all[1].second > raw(fixed64(121)) and all[1].second < raw(fixed64(121.1))
 }
 
@@ -441,7 +437,7 @@ example {
       w.take(&room, &r, side)
     }
   }
-  w.is_rows and not w.is_decisions and w.names.texts.count == 2 and w.readings.count == 8
+  w.is_rows and w.names.texts.count == 2 and w.readings.count == 8
   let all = w.judged(&room, 2, 0.05)
   length(all) == 2 and all[0].first == raw(fixed64(10.5)) and all[0].chance == 1 and all[1].first == raw(fixed64(16))
   w.names.text(all[1].number) == "A.b usual, waiting"

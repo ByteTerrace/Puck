@@ -1,0 +1,89 @@
+// What a function gives back behind its block is over behind the call, also what the outer one lent to its own block, and
+// what the block found there and handed on.
+module BehindTheInnerBlock
+import Arenas
+
+struct Desk { taken: [u32] n: u32 }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+fn lent(a: &Arenas.Arena, do: fn(v: [u32])) {
+  if let v = room([u32; 2], &a.source) { do(v = v) }
+  a.reset(0)
+}
+fn behind_the_inner(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  lent(a = &a, do = (v) {
+    lent(a = &a, do = (w) { sum = w[0] else 1 })
+    sum = v[0] else 1  // says E019
+  })
+  return sum
+}
+
+fn then_free(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn from_before(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  let was = room([u32; 2], &a.source) else []
+  then_free(a = &a, do = () { sum = was[0] else 1 })
+  return sum ^ (was[0] else 1)  // says E019
+}
+
+// From before the call: in a variable that the block may set, and in one that it hands on.
+fn of_a_variable(a: &Arenas.Arena, n: u32) -> u32 {
+  var was = some(a = &a)
+  lent(a = &a, do = (v) { if n > 3 { was = [] } })
+  return was[0] else 0  // says E019
+}
+fn handed_on(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var was: [u32] = []
+  d.taken = some(a = &a)
+  lent(a = &a, do = (v) { was = d.taken })
+  return was[0] else 0  // says E019
+}
+
+// The function reads behind its end what the block left, which is from before the call.
+fn reads_behind(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  do()
+  a.reset(0)
+  return d.taken[0] else 0
+}
+fn gets_behind(a: &Arenas.Arena, do: fn() -> [u32]) -> u32 {
+  let v = do()
+  a.reset(0)
+  return v[0] else 0
+}
+fn left_there(a: &Arenas.Arena, d: &Desk) -> u32 {
+  let was = some(a = &a)
+  return reads_behind(a = &a, d = &d, do = () { d.taken = was })  // says E019
+}
+fn given(a: &Arenas.Arena) -> u32 {
+  let was = some(a = &a)
+  return gets_behind(a = &a, do = () { was })  // says E019
+}
+
+// It gives back between two runs, or in each turn of a loop: that is not behind the last one.
+fn between(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+  do()
+}
+fn in_turns(a: &Arenas.Arena, n: u32, do: fn()) {
+  for _ in 0..n {
+    do()
+    a.reset(0)
+  }
+}
+fn read_between(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  let was = some(a = &a)
+  between(a = &a, do = () { sum = was[0] else 0 })  // says E019
+  return sum
+}
+fn read_in_turns(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let was = some(a = &a)
+  in_turns(a = &a, n = n, do = () { sum = was[0] else 0 })  // says E019
+  return sum
+}

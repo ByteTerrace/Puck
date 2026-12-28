@@ -1,5 +1,5 @@
-/// A `property` or an `identity` that takes a population, `property(of: &flock, id: flock.Id)`. Nothing can be drawn
-/// as the bytes of one, so that a list is drawn instead: the function takes a view of `T?`, or of `T` for members that
+/// A `property` or an `identity` that takes a population, `property(of: &flock, id: flock.Id)`. Nothing can be drawn as
+/// the bytes of one, so that a list is drawn instead: the function takes a view of `T?`, or of `T` for members that
 /// stay in memory, and for a name beside it the number of a slot. The block begins with code that adds the elements:
 /// the element at each place of the list is the member of that slot, and one that is `none` leaves its slot free, with
 /// a generation that was used. A name is the one that the first member of its slot had.
@@ -174,7 +174,7 @@ positional fn element(c: &Writing.Writer, first: u32, each: u32, nth: u32, node:
 positional fn payload(c: &Writing.Writer, found: Writing.Found, of: u32) -> Writing.Found {
   let d = &c.draft
   let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, sat(u32(k) + 1))) }
+  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, (u32(k) + 1))) }
   return Operators.value(&c, d.make(of, all.used()), of)
 }
 

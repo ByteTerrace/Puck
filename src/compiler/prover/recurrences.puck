@@ -56,7 +56,7 @@ export const most_trials: u32 = 12
 export const patient: u32 = 4
 
 // How many numbers in memory are followed from turn to turn, and how many guesses a loop has. Of others nothing is known
-// at the beginning of a turn.
+// at the beginning of a turn. Both are choices.
 const most_moving: u32 = 24
 const most_guesses: u32 = 24
 
