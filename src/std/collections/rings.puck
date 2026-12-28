@@ -158,10 +158,11 @@ workload(head: u32 in 0..samples, held: u32 in 0..=samples) {
 /// Adds the next [count] slots to the queue without copying. Fill that many slots of [unused] in order, first part then
 /// second. Returns `false` without changes if too few are free. It cannot check which slots you filled or undo writes
 /// through the views.
-export fn commit(of: &Ring(T), count: u32) -> bool where T in any {
-  let held = u64(of.count) + count
-  if held > length(of.memory) { return false }
-  of.count = held
+export fn commit(of: &Ring(T), count: u64) -> bool where T in any {
+  // The free slots in 32 bits: the difference itself would be compared with [count] in 128.
+  let free = u32(length(of.memory) - of.count)
+  if count > free { return false }
+  of.count = of.count + u32(count)
   return true
 }
 
@@ -177,6 +178,18 @@ example {
   length(ring.unused().first) == 1 and length(ring.unused().second) == 3
   ring.clear()
   length(ring.unused().first) == 4
+}
+
+// The lengths of the parts go in as they are, and any count can be asked for.
+example {
+  let ring = stack(Ring(memory = stack([u8; 4]), head = 3))
+  ring.commit(length(ring.unused().first)) and ring.count == 1
+  not ring.commit(greatest(u64)) and ring.count == 1
+  ring.commit(length(ring.unused().first)) and ring.count == 4
+  ring.drop_first(length(ring.used().first))
+  ring.count == 3 and ring.head == 0
+  ring.drop_first(greatest(u64))
+  ring.count == 0 and ring.head == 3
 }
 
 workload(held: u32 in 0..=samples - batch, n: u32 in 1..=batch) {
@@ -366,8 +379,8 @@ fn next_head(head: u32, count: u32 in 1.., capacity: u32) -> u64 where head <= c
 }
 
 /// Discards up to [count] oldest elements in constant time.
-export fn drop_first(from: &Ring(T), count: u32) where T in any {
-  let gone = min(count, from.count)
+export fn drop_first(from: &Ring(T), count: u64) where T in any {
+  let gone = u32(min(count, from.count))
   if gone == 0 { return }
   from.head = next_head(head = from.head, count = gone, capacity = length(from.memory))
   from.count = from.count - gone
@@ -484,7 +497,7 @@ property(steps: [u32; 64], capacity: u32 in 0..=9, start: u32 in 0..=9) {
       let filled = min(n, free)
       ring.commit(filled)
       for i in 0..filled { list.push(i) }
-      not ring.commit(greatest(u32))
+      not ring.commit(greatest(u32)) and not ring.commit(greatest(u64))
     } else if kind < 8 {
       same(ring.pop(), list.remove(0))
     } else if kind == 8 {
