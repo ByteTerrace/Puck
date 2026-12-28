@@ -276,7 +276,7 @@ positional fn put_note(room: &[u64], notes: Notes, branch: u32, state: u32, plac
 //
 // Each takes what a machine does as blocks: `step_on` and `step_back` read the letter that begins or ends at a place,
 // `advance` goes from a state by a letter, or gives `none` if the machine cannot, `take_up` gives the state of the
-// finder of a branch with its reversed body taken up, and `accepts` says whether a state accepts.
+// finder of a branch with its reversed body taken up, and `can_end` says whether a word can end in a state.
 
 // Sets a bit at each place in front of which the condition of [branch] holds.
 positional fn pass_behind(
@@ -286,12 +286,12 @@ positional fn pass_behind(
   base: u64,
   step_on: fn(from: u64) -> Step,
   advance: fn(state: u32, letter: u32) -> u32?,
-  accepts: fn(state: u32) -> bool,
+  can_end: fn(state: u32) -> bool,
 ) -> bool {
   var state = branch.behind
   var place: u64 = 0
   while true bound greatest(u32) {
-    put_bit(room, base, place, accepts(state = state))
+    put_bit(room, base, place, can_end(state = state))
     if place >= length(text) { break }
     let step = step_on(from = place)
     state = advance(state = state, letter = step.letter) else { return false }
@@ -314,18 +314,18 @@ positional fn pass_back(
   step_back: fn(to: u64) -> Step,
   advance: fn(state: u32, letter: u32) -> u32?,
   take_up: fn(state: u32, number: u32) -> u32?,
-  accepts: fn(state: u32) -> bool,
+  can_end: fn(state: u32) -> bool,
 ) -> bool {
   var finder = branch.finder
   var ahead = branch.ahead_back
   var place: u64 = length(text)
   while true bound greatest(u32) {
     if branch.has_ahead {
-      let holds = accepts(state = ahead)
+      let holds = can_end(state = ahead)
       put_bit(room, stops, place, holds)
       if holds { finder = take_up(state = finder, number = number) else { return false } }
     }
-    let begins = accepts(state = finder) and (not branch.has_behind or bit(room, starts, place))
+    let begins = can_end(state = finder) and (not branch.has_behind or bit(room, starts, place))
     put_bit(room, starts, place, begins)
     if place <= from { break }
     let step = step_back(to = place)
@@ -346,14 +346,14 @@ positional fn holds_ahead(
   settled: u64?,
   step_on: fn(from: u64) -> Step,
   advance: fn(state: u32, letter: u32) -> u32?,
-  accepts: fn(state: u32) -> bool,
+  can_end: fn(state: u32) -> bool,
 ) -> bool? {
   if not branch.has_ahead { return true }
   if let base = settled { return bit(room, base, place) }
-  if place >= length(text) { return accepts(state = branch.ahead) }
+  if place >= length(text) { return can_end(state = branch.ahead) }
   let step = step_on(from = place)
   let after = advance(state = branch.ahead, letter = step.letter) else { return none }
-  return accepts(state = after)
+  return can_end(state = after)
 }
 
 // A run forward from the start of a match: where the longest one ends, if one does.
@@ -372,15 +372,15 @@ positional fn run(
   notes: Notes,
   step_on: fn(from: u64) -> Step,
   advance: fn(state: u32, letter: u32) -> u32?,
-  accepts: fn(state: u32) -> bool,
+  can_end: fn(state: u32) -> bool,
 ) -> Run? {
   var state = branch.body
   var place = from
   var end: u64? = none
   var end_state = no_state
   while true bound greatest(u32) {
-    if accepts(state = state) {
-      let holds = holds_ahead(branch, text, place, room, settled, step_on, advance, accepts) else { return none }
+    if can_end(state = state) {
+      let holds = holds_ahead(branch, text, place, room, settled, step_on, advance, can_end) else { return none }
       if holds {
         end = place
         end_state = state
@@ -420,7 +420,7 @@ export positional fn whole_match(
   text: [u8],
   step_on: fn(from: u64) -> Step,
   advance: fn(state: u32, letter: u32) -> u32?,
-  accepts: fn(state: u32) -> bool,
+  can_end: fn(state: u32) -> bool,
 ) -> bool? {
   var state = whole
   var place: u64 = 0
@@ -429,7 +429,7 @@ export positional fn whole_match(
     state = advance(state = state, letter = step.letter) else { return none }
     place += max(step.width, 1u32)
   }
-  return accepts(state = state)
+  return can_end(state = state)
 }
 
 /// Returns the longest match of one of [branches] that begins at [from], or `absent` if none does, also where [from] is
@@ -443,7 +443,7 @@ export positional fn longest_match(
   step_on: fn(from: u64) -> Step,
   step_back: fn(to: u64) -> Step,
   advance: fn(state: u32, letter: u32) -> u32?,
-  accepts: fn(state: u32) -> bool,
+  can_end: fn(state: u32) -> bool,
 ) -> Outcome {
   if from > length(text) or boundary(text, from) != from { return .absent }
   let words = words_of_places(length(text))
@@ -459,7 +459,7 @@ export positional fn longest_match(
         state = advance(state = state, letter = step.letter) else { return .failed }
         place = sat(place + max(step.width, 1u32))
       }
-      if not accepts(state = state) { continue }
+      if not can_end(state = state) { continue }
     }
     var settled: u64? = none
     if branch.has_ahead and not branch.ahead_local {
@@ -468,7 +468,7 @@ export positional fn longest_match(
       var ahead = branch.ahead_back
       var place = length(text)
       while true bound greatest(u32) {
-        put_bit(room, words, place, accepts(state = ahead))
+        put_bit(room, words, place, can_end(state = ahead))
         if place <= from { break }
         let step = step_back(to = place)
         ahead = advance(state = ahead, letter = step.letter) else { return .failed }
@@ -476,7 +476,7 @@ export positional fn longest_match(
       }
       settled = words
     }
-    let ran = run(b, branch, text, from, room, settled, Notes(), step_on, advance, accepts) else { return .failed }
+    let ran = run(b, branch, text, from, room, settled, Notes(), step_on, advance, can_end) else { return .failed }
     if let reached = ran.end { end = max(end else reached, reached) }
   }
   let found = end else { return .absent }
@@ -494,7 +494,7 @@ export positional fn next_match(
   step_back: fn(to: u64) -> Step,
   advance: fn(state: u32, letter: u32) -> u32?,
   take_up: fn(state: u32, number: u32) -> u32?,
-  accepts: fn(state: u32) -> bool,
+  can_end: fn(state: u32) -> bool,
 ) -> Outcome {
   if s.at > length(s.text) { return .absent }
   let count = u32(length(branches))
@@ -506,11 +506,11 @@ export positional fn next_match(
       let branch = branch_in(branches, b) else { return .failed }
       let starts = starts_of(&s, b)
       if branch.has_behind {
-        let done = pass_behind(branch, s.text, s.room, starts, step_on, advance, accepts)
+        let done = pass_behind(branch, s.text, s.room, starts, step_on, advance, can_end)
         if not done { return .failed }
       }
       let done = pass_back(b, branch, s.text, s.at, s.room, starts, ends_of(&s, b), step_back, advance, take_up,
-          accepts)
+          can_end)
       if not done { return .failed }
     }
     s.marked = s.at
@@ -524,7 +524,7 @@ export positional fn next_match(
     if not bit(s.room, starts_of(&s, b), start) { continue }
     let branch = branch_in(branches, b) else { return .failed }
     let settled: u64? = if branch.has_ahead then ends_of(&s, b) else none
-    let ran = run(b, branch, s.text, start, s.room, settled, s.notes, step_on, advance, accepts) else { return .failed }
+    let ran = run(b, branch, s.text, start, s.room, settled, s.notes, step_on, advance, can_end) else { return .failed }
     if let reached = ran.end { end = max(end else reached, reached) }
   }
   // Each mark is the start of a match.
