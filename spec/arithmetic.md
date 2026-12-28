@@ -173,14 +173,14 @@ The table describes individual operations. See [wide lowering](pir.md#35-integer
 
 Ordinary `add`, `sub` and `mul` require proof that the exact result fits
 `[MIN, MAX]` (`R001`). `wrap` reduces modulo 2^w and `sat` saturates to
-`[MIN, MAX]`. At the signed minimum, `sat(-x)` and `sat(abs(x))` give
-`MAX` and wrapping gives `MIN`. Source `<<` keeps the low bits. PIR writes
+`[MIN, MAX]`. At the signed minimum, `sat(-x)`, `sat(abs(x))` and `sat(x / -1)` give
+`MAX`, and `wrap(-x)` and `wrap(abs(x))` give `MIN`. Source `<<` keeps the low bits. PIR writes
 it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 
 | Operation | Result |
 |---|---|
 | `neg a`, `abs a` | exact `-a` and `abs(a)` on signed integers, proved in range (`R001` on `MIN`) |
-| `div a b`, `rem a b` | Quotient toward zero and `a - div(a, b) × b`. Reject zero divisors (`R002`) and signed `MIN / -1` (`R003`). See [GPU remainder](pir.md#6-lowering-to-spir-v). |
+| `div a b`, `rem a b` | Quotient toward zero and `a - div(a, b) × b`. Reject zero divisors (`R002`) and signed `MIN / -1` (`R003`) outside of `sat`. See [GPU remainder](pir.md#6-lowering-to-spir-v). |
 | `min a b`, `max a b`, `clamp x lo hi` | smaller, larger, and `min(max(x, lo), hi)`. The compiler proves `lo ≤ hi` (`R006`). |
 | `and or xor not` | bitwise (or logical on `bool`) |
 | `shl.wrap a n`, `shr a n` | Keep the low `w` bits after a left shift. Right shifts extend the sign for signed integers and fill with zeros otherwise. Prove `0 ≤ n < w` (`R004`). |

@@ -143,6 +143,7 @@ export positional fn failed(
   }
   needless(&s, &body, &facts, is_several, f.role == .test)
   finer_divisors(&s, &body, &facts)
+  if not is_several { idle_stops(&s, &body, &facts) }
 }
 
 /// Notes at each refusal from the mistake [from] on at which limits, [cuts], the search for what is known stopped, so
@@ -302,6 +303,38 @@ positional fn is_told(body: &Core.Body, facts: &Proven.Facts, v: u32) -> bool {
   return any(for one in facts.fails where not one.is_hole {
     body.step(one.step).asks == .fits and body.read(body.step(one.step), 0) == v
   })
+}
+
+// Tells each `sat` of the source around a whole number that fits its type whatever it is. A quotient does so but for
+// the least number of a type with a sign by -1.
+positional fn idle_stops(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts) {
+  let steps = body.steps
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if own.op != .saturate or not facts.is_reached(sat(u32(at))) { continue }
+    let node = own.node
+    if s.kind(node) != .Invoke or s.word(node, 0) != "sat" { continue }
+    let a = body.read(own, 0)
+    let kind = s.row(own.type).is.kind
+    if not kind.is_integer() or not s.row(body.value(a).type).is.kind.is_integer() { continue }
+    let range = facts.ranges[a] else { continue }
+    if range.is_empty() or not range.within(Bounds.full(kind)) { continue }
+    let argument = s.first(s.part(node, 1))
+    let around = s.tree.parent(node)
+    // `sat(x += e)` is a statement, and `x += e` is one without it. In an expression brackets may have to stay.
+    let is_statement = s.kind(around) == .Assign and s.first(around) == node
+    let inner = s.kind(s.first(argument))
+    s.tell(
+      .T019,
+      node,
+      if not is_statement and (inner == .Binary or inner == .Unary)
+          then "This never leaves its type\nhelp: Leave out `sat`.\nplaceholder: ({a})"
+          else "This never leaves its type\nhelp: Leave out `sat`.\nplaceholder: {a}",
+      s.tree.text_of(argument),
+      "",
+    )
+    Said.soften(&s.book)
+  }
 }
 
 // Tells each division that is of more than one word only because a decimal in its divisor is no binary fraction, at

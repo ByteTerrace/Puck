@@ -95,6 +95,9 @@ export struct Sense {
   /// The type of whole numbers that the place of a formula has, or 0: a `clamp(x)` in that is held to it, and a call of
   /// a function that leaves its type open gives it.
   ends: u32 = 0
+  /// The node of the quotient that a `sat` goes around, or nowhere. Of whole numbers it is worked out exactly, in lanes
+  /// too, so that the one past the type is there for `sat` to stop.
+  stops: u32 = nowhere
 }
 
 /// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place
