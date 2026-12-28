@@ -469,7 +469,7 @@ it returns. Off a cycle the stack is bounded in any case, and nothing is promise
 - `unbounded`, in the place of `bound`, says that the calls need not end. Only node code says it, and only of a cycle
   whose calls are all tail calls.
 
-A circle of calls on which no function states a `depth` is a promise that all of its calls are tail calls. One that
+A circle of calls of which no function states `depth` is a promise that all of its calls are tail calls. One that
 keeps its caller is refused (`E021`), which says what keeps it: `bound` alone states no depth. So a cycle whose calls
 are all tail calls states `bound` or `unbounded`, and no `depth`, which would say nothing (`E017`).
 
