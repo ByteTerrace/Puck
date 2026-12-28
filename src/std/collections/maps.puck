@@ -67,6 +67,15 @@ export fn used(of: &Map(K, V)) -> [Entry(K, V)] where K in any, V in any { retur
 /// Returns how many keys the map holds.
 export fn count(of: &Map(K, V)) -> u32 where K in any, V in any { return of.entries.count }
 
+/// Returns whether the map holds no key.
+export fn is_empty(of: &Map(K, V)) -> bool where K in any, V in any { return of.entries.count == 0 }
+
+/// Returns how many keys the map can hold in its present storage. The entry list or [Indexes.capacity] of the slots can
+/// set the limit. [Growable] raises it as keys come.
+export fn capacity(of: &Map(K, V)) -> u32 where K in any, V in any {
+  return u32(min(length(of.entries.memory), u64(Indexes.capacity(slots = of.index.slots))))
+}
+
 /// Returns the zero-based position of [key] in [used], or `none` if absent. Removal can change positions.
 export fn place_of(of: &Map(K, V), key: K) -> u32? where K in any, V in any {
   let entries = of.entries.used()
@@ -88,7 +97,100 @@ export fn get(of: &Map(K, V), key: K) -> V? where K in any, V in any {
 /// Stores [value] under [key], returning `false` without changes if a new key cannot fit. Existing keys keep their
 /// position even when full. New keys go last.
 export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in any {
-  return into.update(key = key, first = value, next = (_) { value })
+  let before = into.entries.count
+  let at = into.find_or_put(key = key, first = value) else { return false }
+  // A new entry already holds [value].
+  return at >= before or into.set_at(at = at, value = value)
+}
+
+/// Appends [key] with [value] if the map does not hold [key]. Returns `true` for a new key, `false` for one that was
+/// there, whose value stays, or `none` if a new key cannot fit. Only a new key changes the map.
+export fn put_if_absent(into: &Map(K, V), key: K, value: V) -> bool? where K in any, V in any {
+  let before = into.entries.count
+  let at = into.find_or_put(key = key, first = value) else { return none }
+  return at == before
+}
+
+/// Replaces the value of the entry at position [at] in [used], as [place_of] and [find_or_put] give it. Returns `false`
+/// without changes if no entry is there.
+export fn set_at(of: &Map(K, V), at: u32, value: V) -> bool where K in any, V in any {
+  let entries = of.entries.used()
+  entries[at].value = value else { return false }
+  return true
+}
+
+// A map without storage answers every question and refuses every new key.
+example {
+  let map = stack(Map(u32, u32))
+  map.is_empty() and map.count() == 0 and map.capacity() == 0 and length(map.used()) == 0
+  map.place_of(1) == none and not map.contains(1) and map.get(1) == none
+  not map.put(key = 1, value = 2)
+  not map.update(key = 1, first = 2, next = (n) { n })
+  map.find_or_put(key = 1, first = 2) == none
+  map.put_if_absent(key = 1, value = 2) == none
+  not map.set_at(at = 0, value = 2)
+  map.remove(1) == none and map.swap_remove(1) == none
+  map.remove_where((_) { true }) == 0
+  map.clear()
+  map.is_empty() and map.index.count == 0
+}
+
+// A full map still changes the keys that it holds. The entry list is full first, then the index.
+example {
+  for way in 0..2u32 {
+    let is_list_first = way == 0
+    let limit: u32 = if is_list_first then 2 else 3
+    let map = stack(Map(u32, u32))
+    map.entries = Lists.List(memory = &stack([Entry(u32, u32); 8])[0..if is_list_first then 2 else 8])
+    map.index.slots = &stack([u64; 8])[0..if is_list_first then 8 else 4]
+    map.capacity() == limit and map.is_empty()
+    for i in 0..limit { map.put_if_absent(key = i, value = i) == true }
+    not map.is_empty()
+    not map.put(key = limit, value = 9)
+    map.find_or_put(key = limit, first = 9) == none
+    map.put_if_absent(key = limit, value = 9) == none
+    var calls: u32 = 0
+    let is_updated = map.update(key = limit, first = 9, next = (n) {
+      wrap(calls += 1)
+      n
+    })
+    not is_updated and calls == 0
+    map.put(key = 0, value = 10)
+    map.update(key = 0, first = 9, next = (n) { wrap(n + 1) })
+    map.find_or_put(key = 0, first = 9) == 0
+    map.put_if_absent(key = 0, value = 9) == false
+    map.get(0) == 11
+    map.set_at(at = 1, value = 21) and map.get(1) == 21
+    not map.set_at(at = limit, value = 9)
+    map.count() == limit and map.index.count == limit and not map.contains(limit)
+  }
+}
+
+struct Tagged { kind: u32 = 7 at: u32 = 0 }
+
+// Values that are views, and keys and values whose defaults are not all zeros.
+example {
+  let texts = stack(Map(u32, [u8]))
+  texts.entries = Lists.List(memory = stack([Entry(u32, [u8]); 4]))
+  texts.index.slots = stack([u64; 8])
+  texts.put(key = 1, value = "one") and texts.put(key = 2, value = "two")
+  texts.put(key = 1, value = "uno")
+  texts.put_if_absent(key = 2, value = "dos") == false
+  (texts.get(1) else "") == "uno" and (texts.get(2) else "") == "two" and (texts.get(3) else "-") == "-"
+  (texts.swap_remove(1) else "") == "uno"
+  (texts.get(2) else "") == "two" and texts.count() == 1
+
+  let tags = stack(Map(Tagged, Tagged))
+  tags.entries = Lists.List(memory = stack([Entry(Tagged, Tagged); 4]))
+  tags.index.slots = stack([u64; 8])
+  tags.put(key = Tagged(), value = Tagged(at = 1))
+  tags.put(key = Tagged(kind = 0), value = Tagged(at = 2))
+  tags.count() == 2
+  let own = tags.get(Tagged()) else { return false }
+  own.kind == 7 and own.at == 1
+  let other = tags.get(Tagged(kind = 0)) else { return false }
+  other.kind == 7 and other.at == 2
+  not tags.contains(Tagged(at = 1))
 }
 
 /// Updates [key] by applying [next] to its value or to [first], returning `false` if a new entry cannot fit. Starting
