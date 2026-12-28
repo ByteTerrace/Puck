@@ -61,6 +61,7 @@ export struct Arm {
   region: u32 = 0                     /// What runs in it, or 0 for nothing,
   gives: Spans.Span = Spans.Span()    /// the values that it hands on, in [Finder.outs],
   set: Spans.Span = Spans.Span()      /// and the numbers that lead here, in [Finder.pieces].
+  share: fixed64 = -1                 /// How often a run goes here, from 0 to 1, or less than 0 where nobody counted.
 }
 
 /// Branches that are written as one step. Its ways stand in [Finder.arms], the one for all other numbers last.
@@ -69,10 +70,16 @@ export struct Fork {
   low: i128 in -edge..=edge = 0       /// the least one that the list has,
   list: Spans.Span = Spans.Span()     /// for each from there on its way, in [Finder.list],
   arms: Spans.Span = Spans.Span()
+  wrong: u16 = 0                      /// How often nobody foresees which way it goes, as [Pir.Step.wrong] says it.
 }
 
 /// A branch that is still to be gone through: the numbers that get there, and what its side hands on.
-export struct Task { step: u32 = 0 set: Spans.Span = Spans.Span() gives: Spans.Span = Spans.Span() }
+export struct Task {
+  step: u32 = 0
+  set: Spans.Span = Spans.Span()
+  gives: Spans.Span = Spans.Span()
+  share: fixed64 = 1   /// How often a run comes to it, as [Arm.share] says it.
+}
 /// Numbers and the arm that they lead to.
 export struct Owned { low: i128 in -edge..=edge = 0 high: i128 in -edge..=edge = 0 arm: u32 = 0 }
 
@@ -422,6 +429,7 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
   let given = Spans.between(at = outs, end = f.outs.count)
   f.room.push(&f.tasks, Task(step = root, set = Spans.Span(at = 0, count = 1), gives = given))
   var asked: u32 = 0
+  var missed: fixed64 = 0
   while f.tasks.count > 0 bound greatest(u32) {
     let task = f.tasks.pop() else { break }
     let one = f.step_at(task.step)
@@ -432,17 +440,19 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
       break
     }
     let no = without(&f, all, yes)
+    missed = clamp(missed + missed_at(one, task.share), 0, 1)
     for side in 0..2 {
       let r = if side == 0 then one.region else one.other
       let set = both(&f, task.set, if side == 0 then yes else no)
       // No number gets there.
       if set.count == 0 { continue }
       let gives = handed(&f, task.step, r, task.gives)
+      let share = side_share(one, side == 0, task.share)
       let next = if asked < most_questions then goes_on(&f, r, subject, all) else nowhere
       if next != nowhere {
-        f.room.push(&f.tasks, Task(step = next, set = set, gives = gives))
+        f.room.push(&f.tasks, Task(step = next, set = set, gives = gives, share = share))
       } else {
-        f.room.push(&f.arms, Arm(region = r, gives = gives, set = set))
+        f.room.push(&f.arms, Arm(region = r, gives = gives, set = set, share = share))
       }
     }
   }
@@ -450,6 +460,7 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
     if let fork = listed(&f, arms, all) {
       let row = stack(fork)
       row.index = index
+      row.wrong = switch_wrong(&f, row.arms, missed)
       compose(&f, &m, &row)
       f.room.push(&f.forks, row)
       Pools.note(&f.fork_of, root, f.forks.count)
@@ -461,6 +472,40 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
   Pools.note(&f.times, index, sat((f.times[index] else 1) - 1))
   f.arms.truncate(arms)
   f.outs.truncate(outs)
+}
+
+// ---- What a `workload` counted
+
+// How often a run goes to one side of the branch [step], to which it comes in [share] of its runs: to where it holds if
+// [holds]. Less than 0 where nobody counted that branch or one in front of it.
+positional fn side_share(step: Pir.Step, holds: bool, share: fixed64) -> fixed64 {
+  if share < 0 or step.mean < 1 { return -1 }
+  let held: fixed64 = clamp(step.mean - 1, 0, 1)
+  return clamp(share * (if holds then held else 1 - held), 0, 1)
+}
+
+// The part of all runs in which the branch [step] is not foreseen, to which a run comes in [share] of them.
+positional fn missed_at(step: Pir.Step, share: fixed64) -> fixed64 {
+  if share < 0 or step.wrong == 0 { return 0 }
+  return clamp(share * clamp(fixed64(step.wrong - 1) / 65534, 0, 1), 0, 1)
+}
+
+// How often a jump through a table for the arms [arms] is guessed wrong, as [Pir.Step.wrong] says it: as often as one
+// of the branches was not foreseen, [missed], and no more often than the run goes another way than the most usual one.
+// 0 where nobody counted an arm.
+positional fn switch_wrong(f: &Finder, arms: Spans.Span, missed: fixed64) -> u16 {
+  var usual: fixed64 = -1
+  for k in 0..arms.count { usual = max(usual, (f.arms.get(i64(arms.at) + k) else Arm()).share) }
+  if usual < 0 { return 0 }
+  let lost: fixed64 = clamp(min(missed, 1 - usual), 0, 1)
+  return u16(clamp(floor(lost * 65534), 0, 65534)) + 1
+}
+
+example {
+  let branch = Pir.Step(op = .branch, wrong = 6554, mean = 1.25)
+  side_share(branch, true, 1) == 0.25 and side_share(branch, false, 0.5) == 0.375
+  side_share(Pir.Step(op = .branch), true, 1) < 0
+  missed_at(branch, 0) == 0 and missed_at(Pir.Step(op = .branch, mean = 1.25), 1) == 0
 }
 
 // Makes the list of the arms from [first] on, by the numbers that lead to each, if it is not too long.
@@ -805,12 +850,15 @@ positional fn fork(
   for way in (Spans.view(span = of.list, items = f.list.used()) else []) { f.room.push(&to.numbers, way) }
   row.extra = Spans.between(at = list, end = to.numbers.count)
   row.results = values(&f, &to, root.results, here, r)
+  row.wrong = of.wrong
   f.room.push(&to.steps, row)
   var last: u32 = 0
   for k in 0..of.arms.count {
     let arm = f.arms.get(i64(of.arms.at) + k) else { return false }
     let mine = to.regions.count
-    f.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = here, parent = r))
+    // An arm that nobody counted says 0, and else its share in parts of 2^31 and one more.
+    let often: u32 = if arm.share < 0 then 0 else (u32(clamp(raw(arm.share), 0, 65536)) << 15) + 1
+    f.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = here, parent = r, often = often))
     joins(&to, here, last, mine)
     last = mine
     if arm.region != 0 { let _ = inside(&f, &to, arm.region, mine, false) else { return false } }

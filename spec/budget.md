@@ -57,40 +57,32 @@ the deepest call chain, including saved registers and return addresses.
 The composer allows 8 MiB for an unresolved system call. Frame recording
 counts five operations per pass.
 
-Costs estimates emitted instructions
-with L1 hits, averaged over dispatch alignments. Longest includes rare
-paths and full quotient widths. Usual uses branch and loop estimates.
-See [Cores](../src/compiler/cores.puck)
-for clocks and branch penalties.
+`puckc ask <Module.function>` says what a call costs on a Steam Deck (Zen 2), usually and at the longest, one line
+for each `workload` of the function, and `--code` says it behind the code. It builds the module for that, as code of the
+baseline target for Windows whatever asks, so that a price is the same everywhere. A function that leaves a type or a
+number open, a shader, and code that the passes cannot make from the module's file have no line.
+
+The estimate is of emitted instructions with L1 hits, averaged over dispatch alignments. Longest includes rare paths and
+full quotient widths. Usual uses branch and loop estimates. See [Cores](../src/compiler/cores.puck) for clocks and
+branch penalties.
 
 An estimate cannot predict data-dependent store dependencies. Repeated
 updates to one table entry can serialize a loop that runs quickly on
 distinct entries. Compare [measured loops](loops.txt) before relying on
 the estimate.
 
-`puckc ask` runs at most 2^26 instructions of a function and what it calls
-through the model for each question. Beyond that, as for most functions of
-the compiler, it says so and gives the time without what the function calls.
+The model runs at most 2^26 instructions of a function and what it calls for one time. Beyond that, as for most
+functions of the compiler, `ask` says that no time is known. Where a loop has no limit that anybody knows, the time is
+that of 100 elements and of 10 turns of a loop that its data ends, and the line says so. A line that says `guess` has
+loops that nobody counted. A function that calls itself has `depth not known` for its usual time, and its longest has
+all that the limit allows.
 
-For an unknown loop length, the estimate
-compares 100, 200 and 300 elements, or 25,600, 51,200 and 76,800 where a turn
-takes more than one. A loop that its data ends has 10 and 20 turns.
-`each` gives the slope per element.
-`at 100 each` describes nested loops without a constant slope.
-`no limit known` gives no duration. Foreign calls include only call overhead.
-A function that calls itself takes as many calls as its workload makes. Without
-one, `depth not known` stands for its usual time, and its longest has all that
-the limit allows.
+A [workload](lang.md#what-a-function-usually-gets) says how usual calls go: how often each branch holds and how often
+a processor does not foresee it, the turns of each loop, the bits of the quotients and the arms of a `match`. The cases
+are drawn by the name of the block, run in the interpreter over the steps that the passes leave, and counted there
+([Pricing](../src/compiler/whole/pricing.puck)): 1,000 accepted calls in at most 2,000 draws, and no clock is read. Only
+who asks a price or measures runs a `workload` this way. A build does not, and its code hangs on no case.
 
-A [workload](lang.md#what-a-function-usually-gets) supplies branch shares, loop
-counts and quotient widths. Of a loop it also supplies how its turns
-[spread](../src/compiler/spreads.puck), for the branches that a pass makes on
-their number, such as whether they fill a block. The estimator
-needs 1,000 accepted calls in at most 2,000 seeded draws.
-Each time has a mark behind its two times: `-` where
-the usual one was counted, `guess` for loops that nobody counted, there or in
-what is called, and `depth` for such calls. `/guess` behind it says so of the
-longest time.
 ## 3. The CPU need
 
 At a switch from A to B, the old state and its snapshots must survive until

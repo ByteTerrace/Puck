@@ -168,9 +168,8 @@ them: those come behind, in front of the choosing of instructions, and show in `
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.
 
-Compiler and node estimates reuse one time for calls with the same arguments
-across callers. The build cache keeps estimates until the function or a
-callee changes. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
+Of a function that code of a processor can call, `ask` says what a call costs on a Steam Deck, for which it builds the
+module. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
 
 ## Measuring
 
@@ -193,6 +192,10 @@ that wait for their mask.
 `Supplies.push_all` and `Views.fill` with, 1,024 in a row in the order of a run over `src/std`. The cases of a block are
 taken in a new order, so a drawn length is guessed wrong far more often than in a program, where every second call has
 the length of the one before. The lengths came from a compiler whose three functions also wrote theirs down.
+
+With one `workload` to time, on a Zen 2 or a Zen 4, the code that is timed is made with what its cases did, and the
+price model's cycles of that code stand below the row, each with the clock over it. So the model is checked wherever a
+machine measures. With several rows no case has a say in the code and no model price is printed.
 
 Probing puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The

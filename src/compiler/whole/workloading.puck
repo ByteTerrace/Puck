@@ -9,9 +9,11 @@ import Framing
 import Lists
 import Memory
 import Pir
+import PirText
 import Sha256
 import Spans
 import Supplies
+import Texts
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -316,11 +318,37 @@ export positional fn gather(
 /// Runs the function [f] of [m] for all cases of [from], and puts into [took] the steps of each. Returns how many did
 /// not come to their end, or `none` if the system gives no memory.
 export positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: &Cases, took: &[u64]) -> u32? {
+  let nothing: &[Interpreter.Seen] = r.zeros(0)
+  return replayed(&m, &r, f, &from, &took, nothing)
+}
+
+/// Runs the function [f] of [m] for all cases of [from], and adds to [seen], which has a [Interpreter.Seen] for each
+/// step of [m], what its steps did ([Interpreter.note]). Returns how many did not come to their end, or `none` if the
+/// system gives no memory. What is counted hangs on [m] and the cases alone, and never on a clock.
+export positional fn count(
+  m: &Pir.Module,
+  r: &Supplies.Supply,
+  f: u32,
+  from: &Cases,
+  seen: &[Interpreter.Seen],
+) -> u32? {
+  let nothing: &[u64] = r.zeros(0)
+  return replayed(&m, &r, f, &from, nothing, seen)
+}
+
+positional fn replayed(
+  m: &Pir.Module,
+  r: &Supplies.Supply,
+  f: u32,
+  from: &Cases,
+  took: &[u64],
+  seen: &[Interpreter.Seen],
+) -> u32? {
   let run = stack(Interpreter.Run)
   // A case has a constant where it lay when the case was drawn. In [m] another one can lie there, or none.
   put_behind(&r, &m, from.data, &run.module)
   run.base = base
-  run.weight = 1
+  run.seen = seen
   let there: &[u64] = r.zeros(from.functions.count)
   for k in 0..length(there) {
     let symbol = Pir.find(of = &m, name = from.functions.get(k) else "") else { continue }
@@ -333,30 +361,66 @@ export positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: 
   run.memory = &frame
   if not run.open(from = &r.from) { return none }
   var broken: u32 = 0
-  var next: u32 = 0
-  for k in 0..from.stacks.count {
-    let open = from.stacks.used()[k] else { break }
-    let room = run.stack_on(wrap(u32(length(open))), &r.from) else { return none }
-    for n in 0..length(open) { room[n] = open[n] else { break } }
-    let args = run.arguments(from.count, &r.from) else { return none }
-    for n in 0..from.count { args[n] = from.given.get(wrap(k * from.count + n)) else 0 else { break } }
-    while next < from.pointed.count bound nowhere {
-      let one = from.pointed.get(next) else { break }
-      if one.of != k { break }
-      next += 1
-      let address = there[one.nth] else { continue }
-      if one.is_given {
-        args[one.at] = address else { continue }
-      } else {
-        Views.write_number(&room, one.at, 8, address)
+  // Where a module keeps state in a cell, a call finds what earlier ones left there: then each case runs once before it
+  // is counted.
+  for pass: u32 in 0..2 {
+    if pass == 0 and (length(seen) == 0 or m.cells.count == 0) { continue }
+    run.weight = if pass == 0 then 0 else 1
+    var next: u32 = 0
+    for k in 0..from.stacks.count {
+      let open = from.stacks.used()[k] else { break }
+      let room = run.stack_on(wrap(u32(length(open))), &r.from) else { return none }
+      for n in 0..length(open) { room[n] = open[n] else { break } }
+      let args = run.arguments(from.count, &r.from) else { return none }
+      for n in 0..from.count { args[n] = from.given.get(wrap(k * from.count + n)) else 0 else { break } }
+      while next < from.pointed.count bound nowhere {
+        let one = from.pointed.get(next) else { break }
+        if one.of != k { break }
+        next += 1
+        let address = there[one.nth] else { continue }
+        if one.is_given {
+          args[one.at] = address else { continue }
+        } else {
+          Views.write_number(&room, one.at, 8, address)
+        }
       }
+      run.left = most_steps
+      var stop = run.enter(f, &r.from)
+      if stop == .none { stop = run.go(&r.from) }
+      if pass == 1 and k < length(took) { took[k] = sat(most_steps - run.left) }
+      if pass == 1 and stop != .done { broken += 1 }
+      run.unwind(0)
     }
-    run.left = most_steps
-    var stop = run.enter(f, &r.from)
-    if stop == .none { stop = run.go(&r.from) }
-    if k < length(took) { took[k] = sat(most_steps - run.left) }
-    if stop != .done { broken += 1 }
-    run.unwind(0)
   }
   return broken
+}
+
+// A comparison that holds for one case in a hundred says so in its step.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let text = """
+  module m
+
+  fn @is_last(%x: u32) -> (bool) effect pure {
+    %k = const u32 99
+    %is = eq %x, %k
+    return %is
+  }
+  """
+  PirText.read(source = text, to = &m, told = &told, from = &arena.source)
+  let drawn = stack(Cases)
+  drawn.count = 1
+  for k in 0..100 {
+    room.push(&drawn.given, u128(k))
+    room.push(&drawn.stacks, "")
+  }
+  let seen: &[Interpreter.Seen] = room.zeros(m.steps.count)
+  count(&m, &room, 0, &drawn, seen) == 0
+  Interpreter.note(&m, seen)
+  any(for one in m.steps.used() { one.op == .equal and raw(one.mean) == 65536 + 655 })
 }
