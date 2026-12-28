@@ -50,6 +50,59 @@ export const failed_in: u32 = 2
 // Out of the function, or of the block.
 export const away: u32 = nowhere - 1
 
+// ---- The loop of a cycle of calls
+
+/// In place of the step of the loop into which a cycle of calls is merged, which no step of a core is.
+export const merged_loop: u32 = 1 << 29
+
+/// Where a tail call of such a cycle goes: the next turn of that loop.
+export const jumped: u32 = sorts * merged_loop + again_in
+
+/// A place for a value that the functions of a merged cycle take or give. Functions share it where their values are of
+/// one type and say the same of secrets.
+export struct Slot {
+  type: Pir.Type = Pir.Type()
+  secret: bool = false
+  hidden: u32 = 0          /// The type behind the address, if some of that is secret, or 0.
+  reads: bool = false
+  is_carried: bool = false  /// Whether a tail call hands on another value than it has, so that the loop carries it.
+}
+
+/// Where the values of one function of a merged cycle lie: the slot of each that it takes, without the counts and what
+/// its blocks change, and of each that it gives, without that either. Both are runs of [Looped.places].
+export struct Member { takes: Spans.Span = Spans.Span() gives: Spans.Span = Spans.Span() }
+
+/// A branch of the loop that asks for the state, around which the loop goes on.
+export struct Arm { row: u32 = nowhere around: u32 = 0 kept: u32 = 0 }
+
+/// What is known of the cycle that is merged into the function that is written (`spec/pir.md` §3.11). `Workers` sets it.
+export struct Looped {
+  is_on: bool                    /// Whether what is written is an arm of the loop.
+  member: u32                    /// Which function of the cycle is written, or called by a wrapper.
+  members: Lists.List(Member)
+  places: Lists.List(u32)
+  slots: Lists.List(Slot)        /// Those of what is taken,
+  results: Lists.List(Slot)      /// and those of what is given.
+  now: Lists.List(u32)           /// What stands for each slot of what is taken, in an arm.
+  arms: Lists.List(Arm)
+  targets: &[u32]                /// Of each step of the body, one more than the function of the cycle that it calls,
+  jumps: &[bool]                 /// and whether it is a tail call, or the count in front of one.
+  read: Core.Body                /// The body as it was read, which says what a tail call is,
+  read_gives: u32                /// and the result type of its function there.
+  state: u32                     /// The value that says which function of the cycle runs.
+  row: u32                       // The loop, the region around it and its own,
+  around: u32
+  inner: u32
+  kept: u32
+  begins: Spans.Span             // what it begins with and what it has for that in a turn, in [Loom.values],
+  params: Spans.Span
+  given_changed: Spans.Span      // and what blocks change, as the function takes it and as a turn begins with it.
+  turn_changed: Spans.Span
+}
+
+/// Whether the step [at] of the body that is written is a tail call that is a turn of the loop, or the count before it.
+export positional fn is_jump(w: &Loom, at: u32) -> bool { return w.looped.is_on and (w.looped.jumps[at] else false) }
+
 /// That a way leaves the join that is open: the step that ends its region, or none for the region in which the join
 /// began, where it goes, and with which values. The question at the end of a turn goes either of two ways: on [if_so],
 /// and else to [other].
@@ -184,6 +237,7 @@ export struct Loom {
   scripts: [Modules.Script]  /// and its scripts.
   module: [u8]              /// What the module is called.
   stage: Shots.Stage        /// Of a function of shaders what its pass says, and what it has read of the snapshot.
+  looped: Looped
 }
 
 /// A loop whose turn is written.

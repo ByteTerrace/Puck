@@ -92,8 +92,6 @@ export positional fn begin(
   heads: Modules.Heads,
   types: &[Types.Table],
 ) {
-  l.body = body
-  l.f = f
   l.heads = heads
   l.types = types
   l.constants = Lists.List(memory = [])
@@ -102,6 +100,16 @@ export positional fn begin(
   l.lacks = nowhere
   l.is_unmerged = false
   l.unproved = nowhere
+  l.turns_to(body, f)
+  l.region = l.c.region(nowhere)
+  l.first = l.c.append(Pir.Step(op = .nothing), [], [], l.region)
+}
+
+/// Has [l] go on with the code [body] of the function [f], another function of the cycle that is written into one, in
+/// the region that it is in. Nothing stands for any value of that yet. [Lowered.facts] is what was proved of it.
+export positional fn turns_to(l: &Lowered, body: Core.Body, f: Modules.Function) {
+  l.body = body
+  l.f = f
   l.at = 0
   l.now = l.c.room.zeros(length(body.values))
   Views.fill(to = l.now, value = nowhere)
@@ -113,9 +121,7 @@ export positional fn begin(
   l.widths.facts = l.facts
   l.widths.result = f.gives
   // Of a walk that did not get to the end nothing counts, so every number is taken to be any number of its type.
-  l.widths.begin(l.c.room, types, body, if l.facts.is_whole then l.facts.ranges else [])
-  l.region = l.c.region(nowhere)
-  l.first = l.c.append(Pir.Step(op = .nothing), [], [], l.region)
+  l.widths.begin(l.c.room, l.types, body, if l.facts.is_whole then l.facts.ranges else [])
 }
 
 /// How many steps of which [unit] are the number 1 go into one of which [has] are. A formula that was made rightly
