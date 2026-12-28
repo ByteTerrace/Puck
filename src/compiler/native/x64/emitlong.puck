@@ -644,7 +644,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = defs[0] else { return true }
       let word = uses[1] else { return true }
       let to = EmitWords.begun(&w, d, uses[0], [word])
-      w.read(the_crc32, 8, to, word)
+      // `crc32` has no form that takes a number, so a word that is one goes through a register.
+      if word.what == .number { w.pair(the_crc32, 8, to, w.held(word)) } else { w.read(the_crc32, 8, to, word) }
       w.put(d, to)
     }
     deposit, gather {

@@ -46,18 +46,9 @@ export positional fn written_order(c: &Writing.Writer, taken: [Writing.Taken]) -
   let all = stack(Lists.List(u64))
   for k in 0..length(taken) { if taken[k].node != nowhere { c.work.push(&all, k) } }
   let made = all.used()
-  // Nearly all are in order, and there are few.
-  for k in 1..length(made) {
-    var at = k
-    while at > 0 bound nowhere {
-      let one = made[at] else { break }
-      let other = made[at - 1] else { break }
-      if (taken[other] else Writing.Taken()).node <= (taken[one] else Writing.Taken()).node { break }
-      made[at] = other else { break }
-      made[at - 1] = one else { break }
-      at -= 1
-    }
-  }
+  c.work.sort(items = made, less = (a, b) {
+    (taken[a] else Writing.Taken()).node < (taken[b] else Writing.Taken()).node
+  })
   return made
 }
 

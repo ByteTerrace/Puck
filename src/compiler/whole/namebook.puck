@@ -29,6 +29,7 @@ import Commands
 import Crews
 import Files
 import Grammar
+import Graphs
 import KeptFiles
 import Lists
 import NameTable
@@ -491,15 +492,9 @@ positional fn open_store(b: &Book, m: &Shell.Shell) {
 
 // Marks the sources [first] of the program [g] and all that these lead to.
 positional fn spread(e: &Edition, g: &Group, first: [u32], marks: &[bool]) {
-  let open = stack(Lists.List(u32))
-  e.table.room.push_all(&open, first)
-  while open.count > 0 bound nowhere {
-    let at = open.pop() else { break }
-    let is_had = marks[at] else true
-    if is_had { continue }
-    marks[at] = true else { continue }
-    e.table.room.push_all(&open, ((g.leads[at] else Spans.Span()).view(g.ways.used()) else []))
-  }
+  for at in first { marks[at] = true else { continue } }
+  let graph = stack(Graphs.Graph(ways = g.leads, ends = g.ways.used()))
+  if not Graphs.spread(of = &graph, marks = marks, from = &e.table.room.from) { e.table.room.mark_short() }
 }
 
 // What a stamp has of the source [at] for those that lead to it: what it declares, and how many before it have the names

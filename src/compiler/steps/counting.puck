@@ -275,7 +275,14 @@ positional fn together(l: &Lowered.Lowered, all: [u32]) -> u32 {
 positional fn times_long(l: &Lowered.Lowered, x: [u32], by: Edges.End) -> [u32] {
   if by == Edges.of(1) { return x }
   if let shift = power_of(by) { return LongNumbers.shifted(&l, x, shift, true, false) }
-  return LongNumbers.product(&l, x, l.number_words(by, u32(min(length(x), LongNumbers.most))))
+  let words = u32(min(length(x), LongNumbers.most))
+  // Whole words of twos are shifted in behind the product, so that the words which they leave at 0 are known to be.
+  let twos = u32(min(tzcnt(by.bits()), 255))
+  if twos >= 64 {
+    let odd = LongNumbers.product(&l, x, l.number_words(by.quotient(Edges.power(twos)), words))
+    return LongNumbers.shifted(&l, odd, twos, true, false)
+  }
+  return LongNumbers.product(&l, x, l.number_words(by, words))
 }
 
 // Has code for the step [own], which works in so many [words], or returns `false` for one that is none of these. The lanes
@@ -1261,7 +1268,9 @@ positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
     let all = Bounds.result(.multiply, l.range(a), Bounds.only(by.up))
     type = Pir.vector(kind = l.kind_in(all.join(Bounds.only(by.down)), .i64), lanes = result.lanes)
   }
-  var x = times(&l, l.as_type(a, type), by.up)
+  // One number that stands for each lane is made a vector of `type` before anything is done to it: in its own shorter
+  // type a shift would drop bits, and a sum of lanes cannot be made of it.
+  var x = times(&l, widened(&l, l.as_type(a, broad(&l, a, type)), type), by.up)
   if by.down != Edges.of(1) {
     x = l.both(.divide, .proved, x, l.number(Pir.lane(of = type), by.down))
     x = l.into(x, whole)

@@ -369,17 +369,7 @@ positional fn list_led(w: &Refactors.Work, v: &Move, to: &Lists.List(Led)) {
     w.names.now.table.room.push(&to, Led(of = r, x = x, item = item, bytes = sat(span.end - span.start)))
   }
   let order = to.used()
-  for i in 1..length(order) {
-    var j = i
-    while j > 0 bound greatest(u32) {
-      let one = order[j]
-      let before = order[j - 1]
-      if one.bytes >= before.bytes { break }
-      order[j] = before
-      order[j - 1] = one
-      j -= 1
-    }
-  }
+  w.names.now.table.room.sort(items = order, less = (a, b) { a.bytes < b.bytes })
 }
 
 // `x.f(...)` finds `f` beside the type of `x`. Where only one of the two moves, the call names the module of `f`.
