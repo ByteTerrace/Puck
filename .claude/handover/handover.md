@@ -32,6 +32,8 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
 - `worlds/suite-350ad83873.json`: tests/rivals by landings 107, 113, 114 and 115 for both ISAs. The table made of it is on `rivals-linux`.
 - `worlds/suite-d52f7824a3.json`, `worlds/back-d52f7824a3.json`: landing 117 against 115, the suite and eight worlds for both ISAs, by `worlds/back.py`. map_miss of 512 takes
   0.93 to 0.96 of the time and map_find of 32768 0.87 to 0.96; list_append of 16KiB takes 1.08 to 1.11, with the loop of `Bytes.copy` without its pad. No world moves beyond its spread.
+- `worlds/divide-333aff54bc.json`: P25 (333aff54bc, `borrows` with landing 118) against landing 117, the rows of the big integers, C++ beside big_divide, and the loop of
+  `BigIntegers.divide` at eight places of a line by `worlds/divplaces.py`. big_divide of 4096 and 16384 bits takes 0.58 to 0.62 of the time, at each place 0.60 to 0.64.
 - `worlds/loopheads.py`: the heads of short loops, told from other labels that a jump goes back to by following the jumps. A return or a `ud1` between
   a head and its jump back does not say that there is no loop: a stop in a loop is jumped over.
 - `worlds/place.py`: which functions of two linked programs differ in their code, their pads and their place in a line, and which short loops cross
