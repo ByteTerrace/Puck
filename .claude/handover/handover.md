@@ -74,6 +74,12 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    Landing 89 (1716fd5b), 2026-12-27: the native images of all 18 worlds and the suite's program are those of 87, byte for byte,
    by `puckc build` and in the store of a run. Only the code tables of moon differ, in `counted`, by 32 bytes; it ran
    again, `worlds/rows-47b68f915b-moon.json`, and is no slower. So the rows of 87 stand for 89, and those of the suite at 80.
+   The 32 bytes come with landing 89 and not 88. No table grows: `counted` is the stack that the world is counted with
+   (`spec/budget.md` §2), and `Orbit.step` counts 32 more, 16 for each of its two last `i64(...) else { return false }`.
+   With `wrap` in place of these two, 88 and 89 count alike (3,424 and 7,279).
+   The two states of `list_pop`, counted by `rivals/poploop.py` and `rivals/popsum.py`, in `run_pop` alone, 89, thread 2, 5 runs a set:
+   8.0 cycles a turn slow, 3.3 to 3.9 fast, and both have 11 instructions, 8 operations, 3 loads, 1 store and 1.00 forwarded
+   load a turn, and no refused forwarding, wrong branch or resync. `perf list` has no machine clears for Zen 2.
    Before a series, compare: `puckc build worlds/<name> --out <folder>` and `diff -rq --exclude=cache` of two folders.
    Puck beside C# (JIT), 2026-12-27, programs of cecb1a389e: the table is in tests/rivals/README.md on `rivals-deck`, the six
    outputs, the two of `--quick` and the clock of each run are in `rivals/`, by `rivals/rivals.py`. No C++ and no Native AOT:
