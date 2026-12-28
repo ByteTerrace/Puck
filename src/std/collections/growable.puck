@@ -781,8 +781,18 @@ export fn free_map(of: &Maps.Map(K, V), from: &Memory.Source) ends of where K in
 /// As in [Sets.add], only insertion changes the keys.
 export fn add(to: &Sets.Set(K), key: K, from: &Memory.Source) -> bool? where K in zeroed {
   if let is_new = to.add(key) { return is_new }
+  return add_grown(to = &to, key = key, from = &from)
+}
+
+// [Sets.add] has found no [key] and no room for it, so it goes in without another search. The key is taken back if the
+// index refuses it, so that the list and the index always hold the same keys.
+fn add_grown(to: &Sets.Set(K), key: K, from: &Memory.Source) -> bool? where K in zeroed {
   if not reserve_one_more(of = &to.keys, index = &to.index, from = &from) { return none }
-  return to.add(key)
+  let at: u32 in 0..=Indexes.most = to.keys.count else { return none }
+  if not to.keys.push(key) { return none }
+  if to.index.insert_new(hash = (seed) { hash(key, seed) }, number = at) { return true }
+  to.keys.truncate(at)
+  return none
 }
 
 /// Returns both set allocations to [from], removing all keys and capacity but preserving the index seed.
@@ -836,7 +846,7 @@ property(seed: u64, steps: u32 in 0..=400, bytes: u32 in 0..=16384) {
     } else {
       not held[key] and bytes < 16384
     }
-    set.count() == count(for one in held where one)
+    set.count() == count(for one in held where one) and set.index.count == set.count()
   }
   for key in 0..200u32 { set.contains(key) == held[key] }
 }
