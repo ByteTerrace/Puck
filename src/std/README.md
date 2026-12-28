@@ -208,8 +208,10 @@ Which of two neighbours to take:
   faster ones, and so is `sort_by_key` for keys with an ID each in rows of their own. If the
   checker cannot prove that the elements fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
-- [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
-  [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
+- [Grids](collections/grids.puck) for sets of cells on a grid: what is connected, near or in line. A `Grid(19, 19)` is
+  a board of up to 128 by 128 cells that lies in saved state. A `Shape` is laid out as the program runs, for any size,
+  holes, hexagons and wrapping edges. On an 8×8 grid in a `u64` the module also gives what is seen along rows, columns
+  and diagonals.
 - For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
