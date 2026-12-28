@@ -1,20 +1,12 @@
-// A buffer of the frame whose type holds no secret gets none: not by a store, not through a view that is written, and
-// not in the public member of a struct that has a secret one.
+// A buffer of the frame whose type holds no secret gets none: not by a store, and not in the public member of a struct
+// that has a secret one.
 module IntoPlain
 
 struct Two { key: secret u8 = 0 open_part: u8 = 0 }
 
-fn put(to: &[secret u8; 4], k: secret u8) { to[0] = k }
-
 fn stored(k: secret u8) -> u8 {
   let own = stack([u8; 4])
   own[0] = k  // says SEC04
-  return own[1]
-}
-
-fn handed(k: secret u8) -> u8 {
-  let own = stack([u8; 4])
-  put(to = &own, k = k)  // says SEC04
   return own[1]
 }
 

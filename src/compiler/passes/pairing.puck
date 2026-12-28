@@ -335,8 +335,8 @@ example {
 }
 
 example {
-  // A loop of 8 turns that sets the bit of each is written out.
-  let bits = "    %one = const u32 1\n    %is = ne %v, %zero\n    %bit = shl.wrap %one, %i\n"
+  // A loop of 8 turns that sets the bit of each is written out. The verifier asks a proof that a shift fits the word.
+  let bits = "    %one = const u32 1\n    %is = ne %v, %zero\n    %k = prove %i, 0, 7\n    %bit = shl.wrap %one, %k\n"
   let gathers = "    %c = select %is, %bit, %zero\n    %t = or %s, %c\n"
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1 << 14]))

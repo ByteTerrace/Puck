@@ -828,8 +828,8 @@ positional fn fork(
 
 // ---- Trials
 
-// The constant that the one `switch` of [to] hands on for the number [k] of its operand, if that is a parameter and no
-// element of a table is loaded any more.
+// The constant that the one `switch` of [to] hands on for the number [k] of its operand, if that is a parameter, or
+// what is proved of one, and no element of a table is loaded any more.
 positional fn handed_on(to: &Pourings.Rows, k: u32) -> u128? {
   var found = nowhere
   for at in 0..to.steps.count {
@@ -840,7 +840,13 @@ positional fn handed_on(to: &Pourings.Rows, k: u32) -> u128? {
     found = at
   }
   let switch_ = to.steps.get(found) else { return none }
-  let by = to.operands.get(switch_.operands.at) else { return none }
+  var by = to.operands.get(switch_.operands.at) else { return none }
+  let made = (to.values.get(by) else Pir.Value()).step
+  if made != nowhere {
+    let proof = to.steps.get(made) else { return none }
+    if proof.op != .prove { return none }
+    by = to.operands.get(proof.operands.at) else { return none }
+  }
   if (to.values.get(by) else Pir.Value()).step != nowhere { return none }
   var count: u32 = 0
   var region = switch_.region
@@ -895,7 +901,7 @@ example {
   room.open(&from.source)
   let source = room.joined([
     "module m\ntable @kinds u8 [0, 1, 2, 1, 3, 0, 2, 3]\n",
-    "fn @f(%x: u32 in 0 to 7) -> (u32) effect pure {\n  %k = lookup u8, @kinds, %x\n",
+    "fn @f(%x: u32) -> (u32) effect pure {\n  %i = prove %x, 0, 7\n  %k = lookup u8, @kinds, %i\n",
     "  %c0 = const u8 0\n  %c1 = const u8 1\n  %c2 = const u8 2\n  %a = eq %k, %c0\n",
     "  %r = if %a -> (u32) {\n    %n = const u32 10\n    yield %n\n  } else {\n    %b = eq %k, %c1\n",
     "    %s = if %b -> (u32) {\n      %o = const u32 11\n      yield %o\n    } else {\n",

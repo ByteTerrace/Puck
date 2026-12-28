@@ -11,7 +11,10 @@ fn marks(to: &[u8], at: u32 in 0..4, x: u8) { if at < length(to) { to[at] = to[a
 fn counts(to: &[u8], at: u32 in 0..4) { if at < length(to) { to[at] = wrap(to[at] + 1) } }
 fn sets(to: &[u64], at: u32 in 0..4, n: u32 in 0..64) { if at < length(to) { to[at] = to[at] | (1u64 << n) } }
 
-fn low_byte(a: &[u32], k: u32 in 0..4) -> u8 { return if k < length(a) then wrap(a[k]) else 0 }
+fn low_byte(a: &[u32], k: u32 in 0..4) -> u8 {
+  if k >= length(a) { return 0 }
+  return wrap(a[k])
+}
 fn bits_at(a: &[u64], k: u32 in 0..4) -> u32 { return if k < length(a) then popcount(a[k]) else 0 }
 fn folded(crc: u32, a: &[u64], k: u32 in 0..4) -> u32 { return if k < length(a) then crc32(crc, a[k]) else crc }
 fn picked(a: &[u64], k: u32 in 0..4, x: u64, y: u64) -> u64 {

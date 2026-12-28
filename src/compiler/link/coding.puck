@@ -471,7 +471,8 @@ example {
   often(4, vex, places_bits, .x64) == 0
 }
 
-// A branch, and a loop that divides in each turn.
+// A branch, and a loop that divides in each turn. It has fewer turns than one that [Pairing] takes, whose room the
+// bench of an example does not open.
 const counted_places: [u8] = """
 module m
 
@@ -483,7 +484,7 @@ fn @places(%a: u64, %d: u64, %p: ptr) -> () effect sim {
     store %a, %p + 0
     yield
   }
-  %i.2 = loop bound 100 carry(%i: u64 = %zero) -> (u64) {
+  %i.2 = loop bound 12 carry(%i: u64 = %zero) -> (u64) {
     %q = div %a, %d
     store %q, %p + 8
     %i.1 = add.wrap %i, %one

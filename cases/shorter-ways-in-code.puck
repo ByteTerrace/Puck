@@ -11,9 +11,12 @@ fn counted_beyond(a: u64, b: u64, n: u64) -> u64 { return wrap(n + u64(a >= b)) 
 fn taken(a: u64, b: u64, n: u64) -> u64 { return wrap(n - u64(a > b)) }
 fn over(a: u64, b: u64) -> u64 { return if a > b then 1 else 2 }
 fn shifted(x: u64, n: u32) -> u64 { return x >> (n & 63) }
-fn size(x: i64) -> i64 { return max(x, wrap(0 - x)) }
-fn turned(a: &[u32], k: u32 in 0..4) -> u32 { return if k < length(a) then swap_bytes(a[k]) else 0 }
-fn keep_turned(a: &[u64], k: u32 in 0..4, x: u64) { if k < length(a) { a[k] = swap_bytes(x) } }
+fn size(x: i64) -> i64 {
+  let opposite: i64 = wrap(0 - x)
+  return max(x, opposite)
+}
+fn turned(a: &[u32], k: u32 in 0..4) -> u32 { return if k < length(a) then bswap(a[k]) else 0 }
+fn keep_turned(a: &[u64], k: u32 in 0..4, x: u64) { if k < length(a) { a[k] = bswap(x) } }
 
 example {
   within(x = 3, y = 4, r = 6)
