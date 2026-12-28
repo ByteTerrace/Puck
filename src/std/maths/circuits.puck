@@ -253,7 +253,8 @@ export positional fn chosen(c: &Circuit, by: u32, a: Spans.Span, b: Spans.Span) 
   return since(&c, from)
 }
 
-/// Adds [a], [b] and the carry bit [carry], discarding overflow beyond the width of [a].
+/// Adds [a], [b] and the carry bit [carry], discarding overflow beyond the width of [a]. A shorter [b] extends with
+/// zeros.
 export positional fn sum(c: &Circuit, a: Spans.Span, b: Spans.Span, carry: u32) -> Spans.Span {
   let from = c.bits.count
   var more = carry
@@ -269,10 +270,22 @@ export positional fn sum(c: &Circuit, a: Spans.Span, b: Spans.Span, carry: u32) 
   return since(&c, from)
 }
 
-/// Returns the low `a.count` bits of `a - b`, wrapping on underflow. Use [wide] to match widths before subtraction.
-/// Subtraction inverts the bits of [b] before adding one, so a shorter [b] would leave the high bits uninverted.
+/// Returns the low `a.count` bits of `a - b`, wrapping on underflow. A shorter [b] is an unsigned number and extends
+/// with zeros, and bits of a longer [b] beyond the width of [a] have no effect. Use [wide] first to extend a signed
+/// [b].
 export positional fn difference(c: &Circuit, a: Spans.Span, b: Spans.Span) -> Spans.Span {
-  return sum(&c, a, opposite(&c, b), yes)
+  // The bits are inverted at the width of [a]: a bit that [b] lacks is a zero, which has to become a one.
+  return sum(&c, a, opposite(&c, wide(&c, b, a.count, false)), yes)
+}
+
+example {
+  let c = stack(Circuit)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 200000]))
+  c.room.open(&arena.source)
+  begin(&c, 1000)
+  let a = number(&c, 200, 8)
+  known(&c, difference(&c, a, number(&c, 1, 4))) == 199 and known(&c, difference(&c, a, number(&c, 257, 12))) == 199
 }
 
 /// Returns the circuit bit for `a < b`, treating [a] and [b] as unsigned unless [signed] selects two's complement.

@@ -1,5 +1,5 @@
-// Calls of a block with one value draw its word once where only one of them runs, and calls with other values draw
-// other words.
+// Calls of a block with one value draw its word once where only one of them runs, as two ways of one choice or two
+// conditions that cannot both hold, and calls with other values draw other words.
 module Sea
 random sea
 random sand
@@ -7,6 +7,9 @@ random shell
 random kelp
 random reef
 random tide
+random pine
+random fern
+random moss
 state { n: u32 = 0 far: bool = false }
 fn either(far: bool, do: fn(i: u32 in 0..8)) { if far { do(i = 1) } else { do(i = 1) } }
 fn early(far: bool, do: fn(i: u32 in 0..8)) {
@@ -23,6 +26,18 @@ fn first(far: bool, do: fn(i: u32 in 0..8)) {
       break
     }
   }
+}
+fn negated(far: bool, do: fn(i: u32 in 0..8)) {
+  if far { do(i = 1) }
+  if not far { do(i = 1) }
+}
+fn compared(at: u32, do: fn(i: u32 in 0..8)) {
+  if at < 4 { do(i = 6) }
+  if at >= 4 { do(i = 6) }
+}
+fn nested(far: bool, deep: bool, do: fn(i: u32 in 0..8)) {
+  if far { if deep { do(i = 7) } }
+  if not far { do(i = 7) }
 }
 fn apart(do: fn(i: u32 in 0..8)) {
   do(i = 4)
@@ -42,6 +57,9 @@ tick {
   apart(do = (i) { n = random_at(kelp, i) })
   once(do = (i) { n = random_at(reef, i) })
   halves(do = (i, j) { n = random_at(tide, 2 * i + j) })
+  negated(far = far, do = (i) { n = random_at(pine, i) })
+  compared(at = n, do = (i) { n = random_at(fern, i) })
+  nested(far = far, deep = n == 0, do = (i) { n = random_at(moss, i) })
 }
 module Counted
 random sea

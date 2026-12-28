@@ -47,6 +47,7 @@ import Supplies
 import Targets
 import Texts
 import Trying
+import Types
 import Verifier
 import Versions
 import WebModules
@@ -613,21 +614,23 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
   let m = &(p.shown.get(root) else Modules.Shown(name = 0)).module[0] else { return }
   if not order.is_library { if let at = entry_of(&m) { let _ = h.versions.asked(root, at, 0) } }
   if Targets.row(order.target).way == .module or order.is_library {
+    let types = &Sourcing.table(&p)[0] else { return }
     for k in 0..m.functions.count {
       let f = m.functions.get(k) else { break }
-      if exported(f) { let _ = h.versions.asked(root, k, 0) }
+      if exported(&types, &m, f) { let _ = h.versions.asked(root, k, 0) }
     }
   }
 }
 
 // Asks for what a world calls of the module [m], which is the unit [k]: its `tick`, its `begin` and, as those stand
-// beside them, its exports. A module without a `tick` is none of a world, and what it exports can take a block.
+// beside them, its exports. A module without a `tick` is none of a world.
 positional fn asks_world(h: &Making, k: u32, m: &Modules.Module) {
   if not any(for f in m.functions.used() { f.role == .tick and f.marks & .imported == .none }) { return }
+  let types = &Sourcing.table(&h.program)[0] else { return }
   for n in 0..m.functions.count {
     let f = m.functions.get(n) else { break }
     let is_tick = (f.role == .tick or f.role == .begin) and f.marks & .imported == .none
-    if is_tick or exported(f) { let _ = h.versions.asked(k, n, 0) }
+    if is_tick or exported(&types, &m, f) { let _ = h.versions.asked(k, n, 0) }
   }
 }
 
@@ -656,7 +659,7 @@ positional fn asks_math(h: &Making) {
     let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
     for n in 0..m.functions.count {
       let f = m.functions.get(n) else { break }
-      if exported(f) { let _ = h.versions.asked(k, n, 0) }
+      if exported(&types, &m, f) { let _ = h.versions.asked(k, n, 0) }
     }
   }
 }
@@ -685,13 +688,15 @@ positional fn asks_of(h: &Making, module: [u8], name: [u8]) -> u32 {
   return 0
 }
 
-// Whether others call the function [f] of the root module by its name.
-positional fn exported(f: Modules.Function) -> bool {
+// Whether others call the function [f] of [m] by its name. One that takes a block or leaves something open has no code
+// of its own: whoever calls it makes that from its body.
+positional fn exported(types: &Types.Table, m: &Modules.Module, f: Modules.Function) -> bool {
   return f.marks & .exported != .none
       and f.marks & (.imported | .shades) == .none
       and f.opens == 0
       and f.role == .plain
       and f.first == nowhere
+      and not any(for param in (f.params.view(m.params.used()) else []) { types.row(param.type).is.form == .behaviour })
 }
 
 // Puts behind the steps what [order] needs beside the program: the function that runs the examples, and the guard of
@@ -769,10 +774,11 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
   // By symbol of the steps whether others call it, found once for all. The steps may number their names anew, so a
   // version is looked up by its name.
   let is_called: &[bool] = h.room.zeros(m.symbols.count)
+  let types = &Sourcing.table(&h.program)[0] else { return refuse(&h, no_memory) }
   for one in h.versions.all.used() {
     if one.home != root { continue }
     let of = shown.functions.get(one.function) else { continue }
-    if not exported(of) { continue }
+    if not exported(&types, &shown, of) { continue }
     let symbol = Pir.find(of = &m, name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)) else { continue }
     is_called[symbol] = true else { continue }
   }

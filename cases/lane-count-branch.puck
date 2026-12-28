@@ -1,0 +1,42 @@
+// Each number of lanes reads its own way of an `if` that only asks for that number, so a way may take a lane that
+// another number of lanes does not have.
+module Lanes
+fn last(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  if N == 3 { return v.z }
+  return v.y
+}
+fn last2(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  if N == 2 { return v.y }
+  return v.z
+}
+fn picked(v: fixed64xN) -> fixed64 where N in 2..=3 { return if N > 2 then v.z else v.y }
+fn summed(v: fixed64xN) -> fixed64 where N in 2..=4 {
+  var t = v.x + v.y
+  if N >= 3 { t += v.z }
+  if N == 4 and not (N < 4) { t += v.w }
+  return t
+}
+fn loops(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  var t = v.x
+  for i in 0..2 {
+    if N == 3 {
+      t += v.z
+      continue
+    }
+    t += v.y
+  }
+  return t
+}
+example {
+  last(v = (1fixed64, 2)) == 2
+  last(v = (1fixed64, 2, 3)) == 3
+  last2(v = (1fixed64, 2)) == 2
+  last2(v = (1fixed64, 2, 3)) == 3
+  picked(v = (1fixed64, 2)) == 2
+  picked(v = (1fixed64, 2, 3)) == 3
+  summed(v = (1fixed64, 2)) == 3
+  summed(v = (1fixed64, 2, 3)) == 6
+  summed(v = (1fixed64, 2, 3, 4)) == 10
+  loops(v = (1fixed64, 2)) == 5
+  loops(v = (1fixed64, 2, 3)) == 7
+}

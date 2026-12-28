@@ -1,0 +1,214 @@
+/// A formula that a `wrap` takes into a longer type and that a store takes as it is stands in the code once, by its low
+/// bits: -6 is a great number there. What the checker proved of the number is not said of those bits.
+module Stored
+
+fn read(p: i16 in -9..=9, q: i16 in -9..=9, row: &[i16; 1]) -> u32 {
+  let h: u64 = wrap(u64(p + q))
+  row[0] = p + q
+  if row[0] < 0 { return 1 }
+  return if h == 3 then 2 else 3
+}
+
+fn handed(p: i16 in -9..=9, q: i16 in -9..=9, row: &[i16; 1]) -> u64 {
+  let h: u64 = wrap(u64(p + q))
+  row[0] = p + q
+  return h
+}
+
+example {
+  let row = stack([i16; 1])
+  read(p = -5, q = -1, row = row) == 1
+  read(p = 5, q = -2, row = row) == 2
+  read(p = 5, q = 2, row = row) == 3
+  handed(p = -5, q = -1, row = row) == greatest(u64) - 5
+}
+
+// How the store or a question behind it sees the number that the bits belong to: below zero is 1000 more.
+fn sign(x: T) -> u64 where T in i8, i16, i32 { return if x < 0 then 1000 else 0 }
+
+// Each gives the bits of `p + q`, and 1000 more where that is below zero.
+fn wrap_first(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let h: u64 = wrap(u64(p + q))
+  row[0] = p + q
+  return wrap(h + sign(x = row[0]))
+}
+fn store_first(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  row[0] = p + q
+  let h: u64 = wrap(u64(p + q))
+  return wrap(h + sign(x = row[0]))
+}
+fn named(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let s: T = p + q
+  let h: u64 = wrap(u64(s))
+  row[0] = s
+  return wrap(h + sign(x = row[0]))
+}
+fn named_behind(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let h: u64 = wrap(u64(p + q))
+  let s: T = p + q
+  row[0] = s
+  return wrap(h + sign(x = s))
+}
+fn turned(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let h: u64 = wrap(u64(p + q))
+  row[0] = q + p
+  return wrap(h + sign(x = row[0]))
+}
+fn wrapped_twice(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let h: u64 = wrap(u64(p + q))
+  row[0] = wrap(p + q)
+  return wrap(h + sign(x = row[0]))
+}
+fn nearest(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let h: u64 = wrap(u64(p + q))
+  row[0] = sat(p + q)
+  return wrap(h + sign(x = row[0]))
+}
+fn converted(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let h: u64 = wrap(u64(p + q))
+  let long: i64 = p + q
+  row[0] = T(p + q)
+  return wrap(h + sign(x = row[0]) + (if long < 0 then 0 else 0u64))
+}
+fn asked(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let h: u64 = wrap(u64(p + q))
+  row[0] = p + q
+  return wrap(h + (if p + q < 0 then 1000u64 else 0))
+}
+fn questioned(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let h: u64 = wrap(u64(p + q))
+  let had: u64 = u64(p + q) else 77
+  row[0] = p + q
+  return wrap(h + (if had == 77 then 1000u64 else 0))
+}
+
+// The same in `u32`, whose bits `u64` has all of.
+fn half(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u32 where T in i8, i16, i32 {
+  let h: u32 = wrap(u32(p + q))
+  row[0] = p + q
+  return wrap(h + u32(sign(x = row[0])))
+}
+fn half_behind(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u32 where T in i8, i16, i32 {
+  row[0] = p + q
+  let h: u32 = wrap(u32(p + q))
+  return wrap(h + u32(sign(x = row[0])))
+}
+fn both(p: T in -9..=9, q: T in -9..=9, row: &[T; 1]) -> u64 where T in i8, i16, i32 {
+  let h: u32 = wrap(u32(p + q))
+  let long: u64 = wrap(u64(p + q))
+  row[0] = p + q
+  return wrap(long + sign(x = row[0]) + (if h == wrap(u32(long)) then 0 else 1u64))
+}
+
+// Differences, products, opposites, moved numbers and bits, of which each gives its low bits by low bits too.
+fn others(p: T in -9..=9, q: T in -9..=9, row: &[T; 5]) -> bool where T in i8, i16, i32 {
+  let a: u64 = wrap(u64(p - q))
+  let b: u64 = wrap(u64(p * q))
+  let c: u64 = wrap(u64(-p))
+  let d: u64 = wrap(u64(p ^ q))
+  let e: u64 = wrap(u64(if p > q then p + 1 else q - 1))
+  row[0] = p - q
+  row[1] = p * q
+  row[2] = -p
+  row[3] = p ^ q
+  row[4] = if p > q then p + 1 else q - 1
+  let long = stack([a, b, c, d, e])
+  return all(for i in 0..5 { long[i] == wrap(u64(i64(row[i]))) and (long[i] >= 1 << 63) == (row[i] < 0) })
+}
+
+fn holds(p: T in -9..=9, q: T in -9..=9) -> bool where T in i8, i16, i32 {
+  let row = stack([T; 1])
+  let whole = i64(p) + i64(q)
+  let due: u64 = wrap(u64(whole) + (if whole < 0 then 1000 else 0))
+  let short: u32 = wrap(u32(due))
+  let made = stack([
+    wrap_first(p = p, q = q, row = row),
+    store_first(p = p, q = q, row = row),
+    named(p = p, q = q, row = row),
+    named_behind(p = p, q = q, row = row),
+    turned(p = p, q = q, row = row),
+    wrapped_twice(p = p, q = q, row = row),
+    nearest(p = p, q = q, row = row),
+    converted(p = p, q = q, row = row),
+    asked(p = p, q = q, row = row),
+    questioned(p = p, q = q, row = row),
+    both(p = p, q = q, row = row)
+  ])
+  let halves = half(p = p, q = q, row = row) == short and half_behind(p = p, q = q, row = row) == short
+  let more = stack([T; 5])
+  return halves and row[0] == whole and all(for one in made { one == due }) and others(p = p, q = q, row = more)
+}
+
+example {
+  for p in -9..=9 {
+    for q in -9..=9 {
+      holds(p = i8(p), q = i8(q))
+      holds(p = i16(p), q = i16(q))
+      holds(p = i32(p), q = i32(q))
+    }
+  }
+}
+
+// Other formulas, into a member and an element, with other questions behind them.
+struct Member { a: i16 = 0 }
+
+fn quotients(p: i16 in -100..=100, by: i16 in 1..=9, d: &Member, row: &[i16; 4], k: u32 in 0..=3) -> bool {
+  let a: u32 = wrap(u32(p / 7))
+  let b: u64 = wrap(u64(p / by))
+  let c: u64 = wrap(u64(p >> 1))
+  d.a = p / 7
+  row[k] = p / by
+  let is_least = d.a >= -3 and row[k] >= -3
+  row[k ^ 1] = p >> 1
+  return a == wrap(u32(i64(d.a)))
+      and b == wrap(u64(i64(row[k])))
+      and c == wrap(u64(i64(row[k ^ 1])))
+      and is_least == (p > -28 and i64(p) > -4 * i64(by))
+      and max(row[k ^ 1], -5) == max(i64(p >> 1), -5)
+}
+
+fn chosen(p: i8 in -100..=100, q: i8 in -100..=100, row: &[i8; 3]) -> bool {
+  let a: u16 = wrap(u16(abs(p) - 90))
+  let b: u32 = wrap(u32(min(p, q) - 2))
+  let c: u64 = wrap(u64(max(p, q) - 3))
+  row[0] = abs(p) - 90
+  row[1] = min(p, q) + -2
+  row[2] = max(p, q) - 3
+  let has = u8(row[0]) else 200
+  return a == wrap(u16(i64(row[0])))
+      and b == wrap(u32(i64(row[1])))
+      and c == wrap(u64(i64(row[2])))
+      and has == (if abs(i64(p)) < 90 then 200 else abs(i64(p)) - 90)
+      and row[1] == min(i64(p), i64(q)) - 2
+      and row[2] == max(i64(p), i64(q)) - 3
+}
+
+// How many turns a loop makes to a number that was stored.
+fn turns(p: i32 in -9..=9, q: i32 in -9..=9, row: &[i32; 1]) -> u64 {
+  let h: u64 = wrap(u64(p * 2 + q))
+  row[0] = p * 2 + q
+  var n: u64 = 0
+  for i in 0..clamp(row[0], -30, 30) { wrap(n += u64(i) + 1) }
+  return wrap(h * 1000 + n)
+}
+
+fn sums(p: i32 in -9..=9, q: i32 in -9..=9) -> u64 {
+  let whole = i64(p) * 2 + q
+  return wrap(u64(whole) * 1000 + u64(if whole > 0 then whole * (whole + 1) / 2 else 0))
+}
+
+example {
+  let d = stack(Member)
+  let row = stack([i16; 4])
+  for p in -100..=100 {
+    for by in 1..=9 { quotients(p = i16(p), by = i16(by), d = &d, row = row, k = u32(by) & 3) }
+  }
+  let short = stack([i8; 3])
+  for p in -100..=100 {
+    for q in -8..=8 { chosen(p = i8(p), q = i8(q * 12), row = short) }
+  }
+  let long = stack([i32; 1])
+  for p in -9..=9 {
+    for q in -9..=9 { turns(p = p, q = q, row = long) == sums(p = p, q = q) }
+  }
+}

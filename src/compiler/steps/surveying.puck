@@ -207,6 +207,10 @@ export positional fn brings(w: &Weaving.Loom) {
   }
 }
 
+// How many calls [reads_at] can make for one value: one for each number that it is made of, of which a block of a
+// constant gives up to 65,536, and as many again for the values in between.
+const most_calls = 1 << 17
+
 // That the value [v] is made in the construct [of] and read behind it.
 export struct Brought { of: u32 = 0 v: u32 = 0 }
 
@@ -216,13 +220,15 @@ export struct Brought { of: u32 = 0 v: u32 = 0 }
 //
 //     while c < n bound 9 else { return 0 } { c += 1 }    // the value of the loop is there where it ends, and not where
 //     return c                                            // its limit is reached, though that stands between the two
+//
+// A call for each number of a value that is made of others, and each of those that it is made in.
 positional fn reads_at(
   w: &Weaving.Loom,
   leaves: &Leaves,
   at: u32,
   v: u32,
   to: &Lists.List(Brought),
-) depth 70 bound 4096 {
+) depth 70 bound most_calls {
   let own = w.l.body.value(v)
   if own.is == .none or own.is == .constant or own.is == .param or own.is == .unset { return }
   let maker = w.l.body.maker(v)

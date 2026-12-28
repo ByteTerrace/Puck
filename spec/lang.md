@@ -226,7 +226,7 @@ them](../cases/least-of-several.puck), and what is above a `max` is above each.
 Where a condition cannot hold by what is known of its numbers, nothing gets
 behind it. No range, index, count or divisor [has to be proved
 there](../cases/where-nothing-gets.puck), and what a way that nothing takes
-would give does not count behind it. Types are checked as anywhere. Such a condition
+would give does not count behind it. Types are checked as anywhere, but for [a count of lanes](#functions-for-several-types). Such a condition
 is no mistake, since a type or a constant can decide it. The variant of an enum
 is no number: each arm of a `match` over one is checked.
 
@@ -501,6 +501,11 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 {
 
 Arguments and expected result determine `N` (arguments must agree); inside, `N` is a bare integer.
 A struct can take just a lane parameter, as in `Box(3)`.
+An `if` whose condition only compares `N` with numbers, by comparisons that `and`, `or` and `not` may join, is settled for
+each number of lanes, and [only the way that it takes is read](../cases/lane-count-branch.puck) for that number:
+`if N == 3 { return v.z }` stands for two lanes too. Where the way that is taken leaves, what stands behind the `if` is
+not read either, unless the other way ends with `return` as well. Where all numbers of lanes answer alike, both ways are
+read, so that each line is checked for one of them.
 `N` counts lanes where a type is written with it, as `TxN`, or in a function whose `where` allows no more than `1..=4`
 and leaves nothing else open. Otherwise it is [a number that a type takes](#a-number-that-a-type-takes).
 Shader overloads may have their own lanes (`fn unit(v: float32xN) -> float32xN? where N in 2..=4`).
@@ -1067,6 +1072,9 @@ by length and contents, as on its own. Ordered vector comparisons need
 Constant tables accept nested lists, fixed-length byte strings and
 comprehensions. In a typed constant a block yields the last expression
 on each path. Untyped constants refuse blocks (`T022`).
+For an array the block ends with a view of as many elements, such as that of a `stack` array which it, or a function that
+it hands the array to, [has filled in any order](../cases/constants-filled-by-a-function.puck). Such a block gives at
+most 65,536 numbers, those of arrays within arrays counted one by one (`T016`).
 
 ```puck
 const squares: [u32; 4] = [for i in 0..4 {
@@ -1134,8 +1142,9 @@ Within a block the checker rejects possible index collisions (`R019`).
 It tracks linear combinations of constants and loop counters, treating
 block parameters as counters and ignoring conditions. A block that its callee can [run twice with the same
 values](../cases/refused/R019-a-block-run-twice.puck) draws each of its indexes twice: by two calls with one value, or in
-turns of a loop that do not change it. A way that leaves, and two ways of one choice, [run it
-once](../cases/draws-in-blocks-that-run-once.puck). Indices `4 * i + k`
+turns of a loop that do not change it. A way that leaves, two ways of one choice, and ways of
+`if`s whose conditions cannot both hold (a truth value and its `not`, or a comparison of numbers and its opposite)
+[run it once](../cases/draws-in-blocks-that-run-once.puck). Indices `4 * i + k`
 with `k in 0..4` share a Philox block, as do four aligned sequential draws. In examples and properties,
 `begin` uses tick 1 and successive ticks start at 1.
 

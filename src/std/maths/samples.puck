@@ -14,15 +14,14 @@ const past_each_end: u32 = draws * (100 - inside_percent) / 200
 // This leaves room in 256 bits for both samples and the factor of two in [chance].
 const longest_row: u32 = 1 << 20
 
-/// Returns the median of [sorted] (the average of the middle pair for an even count), or zero for an empty sample.
-/// Supply values in ascending order. For middle values `a` and `b`, the result is `a/2 + b/2 + (a%2 + b%2)/2` using
-/// integer division toward zero. This avoids overflow but can round either way for mixed signs. For example, −1 and 4
-/// give 2, while −4 and 1 give −2.
+/// Returns the median of [sorted], or zero for an empty sample. Supply values in ascending order. For an even count it
+/// is the mean of the middle pair, rounded toward zero as `/` rounds, so a mean of 0.5 gives 0 and one of −1.5 gives
+/// −1. No pair of values overflows.
 export fn middle(sorted: [i64]) -> i64 {
   let n = length(sorted)
   let high = sorted[n / 2] else { return 0 }
   let low = sorted[sat(n - 1) / 2]
-  return sat(sat(low / 2 + high / 2) + (low % 2 + high % 2) / 2)
+  return i64((i128(low) + high) / 2)
 }
 
 /// An inclusive interval from [low] to [high], in the units of the sample.
@@ -84,6 +83,11 @@ export fn interval(sorted: [i64], seed: u64, work: &[u32]) -> Interval {
 example {
   middle(sorted = stack([1i64, 2, 9])) == 2 and middle(sorted = stack([1i64, 4])) == 2
   middle(sorted = stack([-3i64, -1])) == -2
+  // A mean between two numbers goes toward zero, whichever signs the two have.
+  middle(sorted = stack([-1i64, 2])) == 0 and middle(sorted = stack([-2i64, 1])) == 0
+  middle(sorted = stack([-1i64, 4])) == 1 and middle(sorted = stack([-4i64, 1])) == -1
+  middle(sorted = stack([greatest(i64), greatest(i64)])) == greatest(i64)
+  middle(sorted = stack([least(i64), least(i64)])) == least(i64)
   let work = stack([u32; 64])
   let ramp = stack([i64; 32])
   for i in 0..32 { ramp[i] = 10 * i }
@@ -95,6 +99,11 @@ example {
   interval(sorted = ramp, seed = 1, work = &work[0..8]) == Interval(low = 0, high = 310)
   let same = stack([i64; 16])
   interval(sorted = same, seed = 7, work = &work) == Interval()
+}
+
+// The middle of two values is their exact mean, rounded as `/` rounds.
+property(a: i64, b: i64) {
+  middle(sorted = stack([min(a, b), max(a, b)])) == (i128(a) + b) / 2
 }
 
 // The fractional bits of a `unit64`.
@@ -135,9 +144,11 @@ export fn chance(a: [i64], b: [i64]) -> unit64 in 0..=1 {
     middle = middle + term
     term = ((min(term, always) * min(inside, always)) >> unit_bits) * (2 * k - 1) / (2 * k)
   }
-  // The maximum sum grows as √n and exceeds 1,000 at the sample limit, even though the central area is at most 1.
-  // Each factor has 62 fractional bits. Multiply in 256 bits to keep the full sum until the square root scales it
-  // down. Underestimating the central area would inflate the tail probability.
+  // Each factor has 62 fractional bits. `middle` starts at 1 and can grow as √n, past 1,000 at the sample limit, so it
+  // enters the product whole: holding it to [always] would underestimate the central area and inflate the tail
+  // probability. The product never passes 2^124, which is 1 with 124 fractional bits: `inside` is at most 1 − root², so
+  // even the endless series of these terms adds up to at most 1 / root, and every step rounds down. The checker bounds
+  // each factor without regard to the other, which allows a product of more than 128 bits, so it is taken in 256.
   let area = u128(min((u256(middle) * u256(min(root, always))) >> unit_bits, u256(always)))
   return unit_from_raw(i64(sat(always - area)))
 }
