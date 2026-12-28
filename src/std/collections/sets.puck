@@ -106,8 +106,8 @@ export fn add_hashed(to: &Set(K), key: K, hash: fn(seed: u64) -> u64) -> bool? w
   let keys = to.keys.used()
   let at = to.keys.count
   if at >= length(to.keys.memory) {
-    let found = to.index.find(hash = hash, same = (n) { is_key(keys = keys, at = n, key = key) })
-    return if found != none then false else none
+    let is_held = to.index.find(hash = hash, same = (n) { is_key(keys = keys, at = n, key = key) }) != none
+    return if is_held then false else none
   }
   let index = &to.index
   let place = index.find_or_insert(hash = hash, number = at, same = (n) {
@@ -303,8 +303,8 @@ export fn difference_with(from: &Set(K), other: &Set(K)) -> u32 where K in any {
   return from.remove_where((it) { other.contains(it) })
 }
 
-// Two sets of keys below [tried_keys], held against their bits. [b] is at times any set, a part of [a], more than [a],
-// [a] itself or apart from [a], and [c] holds the keys of [a] in the opposite order.
+// Two sets of keys below [tried_keys], held against their bits. `b` is at times any set, a part of `a`, more than `a`,
+// `a` itself or apart from `a`, and `c` holds the keys of `a` in the opposite order.
 property(one: u32, two: u32, kind: u32 in 0..5, start: u32 in 0..tried_keys, seed: u64) {
   let every: u32 = (1 << tried_keys) - 1
   let in_a = one & every
