@@ -107,6 +107,8 @@ fn search(slots: [u64], hash: u64, same: fn(number: u32) -> bool) -> Slot? {
 /// Returns the number for the requested key, or `none` if absent. Compute [hash] with the supplied seed. [same] checks
 /// the actual key for candidates whose high 32 hash bits match.
 export fn find(of: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32) -> bool) -> u32? {
+  // Hashing a long key and reading a cold slot both cost more than this test.
+  if of.count == 0 { return none }
   let slot = search(slots = of.slots, hash = hash(seed = of.seed), same = same) else { return none }
   if slot.word == 0 { return none }
   return number_of(word = slot.word)
@@ -135,6 +137,9 @@ export fn find_or_insert(
   same: fn(number: u32) -> bool,
 ) -> u32? {
   let slots = into.slots
+  // Only a power of two above one can hold a key, so other slots answer before the key is hashed.
+  let mask: u64 = length(slots) - 1 else { return none }
+  if mask == 0 or length(slots) & mask != 0 { return none }
   let own = hash(seed = into.seed)
   let slot = search(slots = slots, hash = own, same = same) else { return none }
   if slot.word != 0 { return number_of(word = slot.word) }
@@ -212,6 +217,7 @@ workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in blo
 /// [remove_and_shift] for an ordered list removal, or [renumber] afterwards if the last item fills the gap. Removal can
 /// scan to the end of the run of occupied slots.
 export fn remove(from: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32) -> bool) -> u32? {
+  if from.count == 0 { return none }
   let slots = from.slots
   let slot = search(slots = slots, hash = hash(seed = from.seed), same = same) else { return none }
   if slot.word == 0 { return none }
@@ -236,6 +242,7 @@ export fn remove(from: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32)
 /// Changes a key's number from [from] to [to]. Returns `false` without changes if [hash] and [from] do not match a
 /// slot. Supply the hash of the key that moved and an unused destination number.
 export fn renumber(of: &Index, hash: fn(seed: u64) -> u64, from: u32, to: u32 in 0..=most) -> bool {
+  if of.count == 0 { return false }
   let slots = of.slots
   let slot = search(slots = slots, hash = hash(seed = of.seed), same = (n) { n == from }) else { return false }
   if slot.word == 0 { return false }
@@ -270,6 +277,8 @@ export fn remove_and_shift(
   hash_at: fn(number: u32, seed: u64) -> u64 = none,
 ) -> u32? {
   let gap = from.remove(hash = hash, same = same) else { return none }
+  // No number is left to lower.
+  if from.count == 0 { return gap }
   if let rule = hash_at {
     let last = from.count
     // One random cache line per lookup against a sequential pass over all lines.
@@ -309,27 +318,31 @@ export fn move_into(of: &Index, memory: &[u64]) -> bool {
 }
 
 /// Does what [move_into] does, for [memory] that is zero already, as what `room` gives is, and so writes it only once.
-/// Slots that are not zero stay in the table as if they held keys.
+/// Slots that are not zero stay in the table as if they held keys. If they leave too little room for the keys, returns
+/// `false` and keeps the old slots, with [memory] partly written.
 export fn move_into_zeroed(of: &Index, memory: &[u64]) -> bool {
   if not of.can_move(memory) or not of.rehash(memory) { return false }
   of.slots = memory
   return true
 }
 
-// Puts every word of [of] into [memory], which is zero and has room for all.
-fn rehash(of: &Index, memory: &[u64]) -> bool {
-  let mask: u64 = length(memory) - 1 else { return false }
-  // There is room for every word. Probe only for zero, with no hash or key comparison and no fallible store.
-  for word in of.slots {
-    if word == 0 { continue }
-    let first = home(hash = word, slots = memory)
-    for i in first..first + length(memory) {
-      let at = i & mask
-      if memory[at] == 0 {
-        memory[at] = word
-        break
-      }
+// Stores [word] in the first empty slot from its home on, comparing no key. Returns `false` if no slot is empty.
+fn place_word(slots: &[u64], word: u64) -> bool {
+  let mask: u64 = length(slots) - 1 else { return false }
+  let first = home(hash = word, slots = slots)
+  for i in first..first + length(slots) {
+    if slots[i & mask] == 0 {
+      slots[i & mask] = word
+      return true
     }
+  }
+  return false
+}
+
+// Puts every word of [of] into [memory]. It fails only for [memory] that was not zero.
+fn rehash(of: &Index, memory: &[u64]) -> bool {
+  for word in of.slots {
+    if word != 0 and not place_word(slots = memory, word = word) { return false }
   }
   return true
 }
@@ -476,7 +489,7 @@ property(seed: u64) {
   index.seed == seed and index.count == 0 and all(for word in original { word == 0 })
 }
 
-// With a stale count, even a failed removal or shrink used to overwrite the caller's storage.
+// A stale count must not let a failed removal or shrink overwrite the caller's storage.
 example {
   let index = stack(Index(slots = stack([u64; 4])))
   let copy = stack(Index(slots = index.slots))
@@ -594,6 +607,72 @@ property(seed: u64) {
   index.move_into(dirty) and copy.move_into_zeroed(clean)
   dirty == clean and copy.count == 6
   not copy.move_into_zeroed(stack([u64; 4]))
+}
+
+// Slots that are not zero leave less room than [capacity] says. A key that finds no slot must fail the move.
+example {
+  let index = stack(Index(slots = stack([u64; 4])))
+  for i in 0..3u32 { index.find_or_insert(hash = (_) { 0 }, number = i, same = (k) { k == i }) == i }
+  let old = index.slots
+  let dirty = stack([7u64, 8, 0, 9])
+  not index.move_into_zeroed(dirty)
+  index.slots == old and index.count == 3
+  for i in 0..3u32 { index.find(hash = (_) { 0 }, same = (k) { k == i }) == i }
+}
+
+// Slots that hold nothing, or cannot hold anything, answer before the key is hashed.
+example {
+  let memory = stack([u64; 8])
+  var calls = 0
+  for n in stack([0u32, 1, 3]) {
+    let index = stack(Index(slots = &memory[0..n] else { return false }))
+    index.find_or_insert(hash = (_) {
+      wrap(calls += 1)
+      0
+    }, number = 0, same = (_) { true }) == none
+    index.find_or_insert_text(text = "key", number = 0, same = (_) { true }) == none
+  }
+  // One index was never filled and one is cleared.
+  let index = stack(Index(slots = memory))
+  for round in 0..2u32 {
+    index.find(hash = (_) {
+      wrap(calls += 1)
+      0
+    }, same = (_) { true }) == none
+    index.remove(hash = (_) {
+      wrap(calls += 1)
+      0
+    }, same = (_) { true }) == none
+    index.remove_and_shift(hash = (_) {
+      wrap(calls += 1)
+      0
+    }, same = (_) { true }) == none
+    not index.renumber(hash = (_) {
+      wrap(calls += 1)
+      0
+    }, from = 0, to = 1)
+    index.find_text(text = "key", same = (_) { true }) == none
+    if round == 0 {
+      index.find_or_insert_text(text = "key", number = 0, same = (_) { true }) == 0
+      index.clear()
+    }
+  }
+  calls == 0 and index.count == 0 and all(for word in memory { word == 0 })
+}
+
+// Removing the only key leaves nothing to shift, with a rule for the hashes and without one.
+example {
+  let index = stack(Index(slots = stack([u64; 4])))
+  var calls = 0
+  index.find_or_insert(hash = (_) { 0 }, number = 0, same = (_) { true }) == 0
+  index.remove_and_shift(hash = (_) { 0 }, same = (_) { true }) == 0
+  index.count == 0 and all(for word in index.slots { word == 0 })
+  index.find_or_insert(hash = (_) { 0 }, number = 0, same = (_) { true }) == 0
+  index.remove_and_shift(hash = (_) { 0 }, same = (_) { true }, hash_at = (_, _) {
+    wrap(calls += 1)
+    0
+  }) == 0
+  calls == 0 and index.count == 0 and all(for word in index.slots { word == 0 })
 }
 
 // These different strings have the same stored hash fragment at seed zero.
