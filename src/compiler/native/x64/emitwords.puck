@@ -92,13 +92,16 @@ positional fn is_in_flag(a: Lir.Arg) -> bool {
   return a.what == .flag
 }
 
-// The memory that [i] takes an operand from, whose uses are the other operand, the base and the index.
-positional fn taken(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> Seats.Mem {
+/// The memory that [i] takes an operand from, whose last two uses are the base and the index.
+export positional fn taken(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> Seats.Mem {
   let uses = c.used(i)
-  return w.place(uses[1] else Lir.Arg(), uses[2] else Lir.Arg(), i.scale, i.disp)
+  let count = length(uses)
+  let base = uses[sat(count - 2)] else Lir.Arg()
+  return w.place(base, uses[sat(count - 1)] else Lir.Arg(), i.scale, i.disp)
 }
 
-positional fn names(m: Seats.Mem, register: u8) -> bool { return m.base == register or m.index == register }
+/// Whether the address [m] is made of [register].
+export positional fn names(m: Seats.Mem, register: u8) -> bool { return m.base == register or m.index == register }
 
 // The sum, difference, product and the bits of a word and one in memory.
 positional fn with_memory(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
@@ -110,6 +113,42 @@ positional fn with_memory(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if names(m, to) { to = w.scratch() }
   w.get(to, first)
   w.memory(if i.op == .multiply then the_imul else alu_row(i.member), i.size, to, m)
+  w.put(d, to)
+}
+
+// A change in memory: what lies at u0 + u1 and u2 make what is written back there.
+positional fn update(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let uses = c.used(i)
+  let base = uses[0] else { return }
+  let index = uses[1] else { return }
+  let other = uses[2] else { return }
+  let m = w.place(base, index, i.scale, i.disp)
+  let at = w.spot(other)
+  if at.at == .number and (i.bytes < 8 or Notes.is_small(at.number)) {
+    var number = at.number
+    if i.bytes < 8 { number = number & (greatest(u64) >> ((64 - 8 * u32(i.bytes)) & 63)) }
+    w.into_number(alu_row(i.member), i.bytes, m, wrap(number))
+    return
+  }
+  w.into(alu_row(i.member), i.bytes, m, w.held(other))
+}
+
+// A choice of which one value lies in memory. `cmovcc` reads that whether it moves it or not.
+positional fn choose_memory(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let other = uses[2] else { return }
+  let asked = uses[0] else { return }
+  let in_flag = is_in_flag(asked)
+  if not w.tested and not in_flag { flags(&w, &c, i) }
+  let m = taken(&w, &c, i)
+  var to = w.target_over(d, other)
+  if names(m, to) { to = w.scratch() }
+  w.get(to, other)
+  var cond: Notes.Condition = if not in_flag then i.cond else if i.cond == .unequal then .below else .above_or_equal
+  // [Lir.Ins.takes] says which of the two lies in memory: where it is the second, the first one is there already.
+  if i.takes == Operands.second_in_memory { cond = Notes.other(cond) }
+  w.memory(condition("cmovo", cond), 8, to, m)
   w.put(d, to)
 }
 
@@ -499,6 +538,14 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 
 positional fn count(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
+  if i.takes != 0 {
+    let m = taken(&w, &c, i)
+    let to = w.target(d)
+    let counted = if i.member == 0 then "popcnt" else if i.member == 1 then "lzcnt" else "tzcnt"
+    w.memory(Seats.named(counted), i.size, to, m)
+    w.put(d, to)
+    return
+  }
   let a = c.used(i)[0] else { return }
   if i.member == 3 {
     let to = w.target_over(d, a)
@@ -676,7 +723,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       answer(&w, to, i.cond)
       w.put(d, to)
     }
-    select { choose(&w, &c, i) }
+    select { if i.takes != 0 { choose_memory(&w, &c, i) } else { choose(&w, &c, i) } }
+    update { update(&w, &c, i) }
     load { load(&w, &c, i) }
     store { store(&w, &c, i) }
     address {

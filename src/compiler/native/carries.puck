@@ -218,7 +218,8 @@ positional fn hands_on(w: &Work, c: &Lir.Code, n: u32) {
       last = k
       break
     }
-    if next.op == .select and next.tests == 0 and (next.cond == .equal or next.cond == .unequal) {
+    let is_choice = next.op == .select and next.tests == 0 and next.takes == 0
+    if is_choice and (next.cond == .equal or next.cond == .unequal) {
       let b = use(&c, next, 1)
       if not is_value(use(&c, next, 0), over.value) or b.what != .number or b.number != 0 { return }
       if is_value(use(&c, next, 2), over.value) or is_value(use(&c, next, 3), over.value) { return }

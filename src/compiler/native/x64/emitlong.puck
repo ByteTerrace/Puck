@@ -646,6 +646,17 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     checksum {
       let d = defs[0] else { return true }
       let word = uses[1] else { return true }
+      if i.takes != 0 {
+        // The word lies in memory, and the uses behind the checksum are its address.
+        let m = EmitWords.taken(&w, &c, i)
+        let so_far = uses[0] else { return true }
+        var to = w.target_over(d, so_far)
+        if EmitWords.names(m, to) { to = w.scratch() }
+        w.get(to, so_far)
+        w.memory(the_crc32, 8, to, m)
+        w.put(d, to)
+        return true
+      }
       let to = EmitWords.begun(&w, d, uses[0], [word])
       // `crc32` has no form that takes a number, so a word that is one goes through a register.
       if word.what == .number { w.pair(the_crc32, 8, to, w.held(word)) } else { w.read(the_crc32, 8, to, word) }

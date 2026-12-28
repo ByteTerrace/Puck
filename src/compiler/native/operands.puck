@@ -2,8 +2,11 @@
 /// reads what that gives. It takes no register then, and two instructions are one. Between the two stands at most what
 /// writes no memory and neither the address nor the value, within a few instructions, so the bytes are the same.
 ///
-/// What it does to an instruction: its uses become the operand that stays in a register or is a number, the base and
-/// the index, and [Lir.Ins.takes] says which of the two operands lies in memory.
+/// What it does to an instruction: its uses become those that stay in a register or are numbers, then the base and the
+/// index, and [Lir.Ins.takes] says which operand lies in memory.
+///
+/// A load, a sum and a store back to where it came from are one change in memory ([Lir.Op.update]), and a load of which
+/// a conversion keeps the low bytes reads those alone.
 ///
 /// Costs two walks over the instructions.
 module Operands
@@ -17,6 +20,9 @@ export const second_in_memory: u8 = 1
 /// or the first, which a comparison alone can have: it writes neither.
 export const first_in_memory: u8 = 2
 
+// How many operands stay beside the one in memory, at most: a choice keeps what it compares and the other value.
+const most_kept: u32 = 3
+
 // The members of the family of add whose two operands can change places: add, or, and, xor.
 positional fn commutes(i: Lir.Ins) -> bool {
   return i.op == .multiply or (i.op == .alu and (i.member == 0 or i.member == 1 or i.member == 4 or i.member == 6))
@@ -24,6 +30,21 @@ positional fn commutes(i: Lir.Ins) -> bool {
 
 // Which operand of [i] is the value [v], so that it can be read from memory: a place of [Lir.Ins.takes], or 0.
 positional fn takes(c: &Lir.Code, i: Lir.Ins, v: u32) -> u8 {
+  // `crc32` has its word as the second operand, and a count of bits its only one. `bswap` is no count: a load with its
+  // bytes turned is an instruction of its own.
+  if i.op == .checksum or (i.op == .count and i.member != 3) {
+    let word = c.used(i)[if i.op == .checksum then 1 else 0] else { return 0 }
+    return if word.what == .value and word.value == v then second_in_memory else 0
+  }
+  // `cmovcc` reads its memory whether it moves or not, which the load in front of it did too. What is compared stays in
+  // registers.
+  if i.op == .select {
+    let uses = c.used(i)
+    let yes = uses[2] else { return 0 }
+    let no = uses[3] else { return 0 }
+    if yes.what == .value and yes.value == v { return first_in_memory }
+    return if no.what == .value and no.value == v then second_in_memory else 0
+  }
   if i.op != .alu and i.op != .multiply and i.op != .compare { return 0 }
   // `test` and `bt` read their operands from registers.
   if i.tests != 0 { return 0 }
@@ -49,6 +70,7 @@ positional fn lets_by(i: Lir.Ins) -> bool {
       true
     }
     load { i.order == 0 }
+    bits, checksum, wide { true }
     else { false }
   }
 }
@@ -83,12 +105,137 @@ positional fn is_alike(c: &Lir.Code, at: u32, other: Lir.Arg) -> bool {
   return asks.op == .jcc and (asks.cond == .equal or asks.cond == .unequal) and next.op != .jcc
 }
 
+// Whether the load [load] reads just the bytes that the store [store] writes.
+positional fn is_same_place(c: &Lir.Code, load: Lir.Ins, store: Lir.Ins) -> bool {
+  if load.op != .load or load.order != 0 or load.bytes != store.bytes { return false }
+  if load.scale != store.scale or load.disp != store.disp { return false }
+  let from = c.used(load)
+  let to = c.used(store)
+  return all(for k in 0..2 { Lir.same(from[k] else Lir.Arg(), to[k] else Lir.Arg()) })
+}
+
+// Whether a load at [from] can move down to [to], and what else is read there is still what it was behind [since]:
+// nothing between writes memory or a part of the address, and nothing behind [since] writes [other].
+positional fn holds_still(c: &Lir.Code, from: u32, since: u32, to: u32, other: Lir.Arg) -> bool {
+  let load = c.ins.used()[from] else { return false }
+  let address = c.used(load)
+  for at in sat(from + 1)..to {
+    let i = c.ins.used()[at] else { return false }
+    if i.cold != load.cold or not lets_by(i) { return false }
+    for made in c.defined(i) {
+      if made.what != .value { continue }
+      if any(for one in address { Lir.same(one, made) }) { return false }
+      if at > since and Lir.same(made, other) { return false }
+    }
+  }
+  return true
+}
+
+// Whether [v] is a general value that one instruction writes and one reads.
+positional fn is_passed(c: &Lir.Code, reads: &[u32], writes: &[u32], v: Lir.Arg) -> bool {
+  if v.what != .value or (c.regs.used()[v.value] else Lir.Reg()).vector { return false }
+  return (reads[v.value] else 0) == 1 and (writes[v.value] else 0) == 1
+}
+
+// Has the store at [n] be a change in memory, if it writes back what a sum, a difference or the bits of what lay there
+// give. In memory the sum has the bytes of the store, and its low bytes hang on the low bytes of its operands alone, so
+// also a sum of a wider number that is cut to them does. Two bytes are left as they are: with a number such a form
+// stalls the decoder of Intel (Intel Optimization Manual, the length-changing prefix).
+//
+// It comes before the instructions on single bits: `bts`, `btr` and `btc` in memory with a register change bits outside
+// of the word, so they would leave the load and the store by themselves.
+positional fn update(c: &Lir.Code, room: &Supplies.Supply, reads: &[u32], writes: &[u32], n: u32) {
+  let store = c.ins.used()[n] else { return }
+  if store.op != .store or store.order != 0 or store.bytes == 2 or store.bytes > 8 { return }
+  var value = c.used(store)[2] else { return }
+  if not is_passed(&c, reads, writes, value) { return }
+  var k = BitOps.maker(&c, n, value) else { return }
+  var cut = Lir.none_such
+  let narrows = c.ins.used()[k] else { return }
+  if narrows.op == .extend and narrows.number >= i64(store.bytes) {
+    value = c.used(narrows)[0] else { return }
+    if not is_passed(&c, reads, writes, value) { return }
+    cut = k
+    k = BitOps.maker(&c, k, value) else { return }
+  }
+  let sum = c.ins.used()[k] else { return }
+  if sum.op != .alu or sum.takes != 0 or sum.size < store.bytes { return }
+  let turns = sum.member == 0 or sum.member == 1 or sum.member == 4 or sum.member == 6
+  if not turns and sum.member != 5 { return }
+  for slot in 0..(if turns then 2u32 else 1) {
+    let got = c.used(sum)[slot] else { return }
+    let other = c.used(sum)[1 - slot] else { return }
+    if not is_passed(&c, reads, writes, got) { continue }
+    let from = BitOps.maker(&c, k, got) else { continue }
+    let load = c.ins.used()[from] else { continue }
+    if not is_same_place(&c, load, store) or not holds_still(&c, from, k, n, other) { continue }
+    var next = store
+    next.op = .update
+    next.member = sum.member
+    next.first = c.args.count
+    let base = c.used(store)[0] else { return }
+    let index = c.used(store)[1] else { return }
+    let _ = room.put(&c.args, base)
+    let _ = room.put(&c.args, index)
+    let _ = room.put(&c.args, other)
+    if room.short { return }
+    c.ins.used()[n] = next else { return }
+    for gone in stack([from, k, cut]) {
+      let had = c.ins.used()[gone] else { continue }
+      c.ins.used()[gone] = Lir.Ins(cold = had.cold, statement = had.statement) else { continue }
+    }
+    return
+  }
+}
+
+// Has the conversion at [at], which alone reads what the load at [n] gives and keeps its low bytes, be a load of those:
+// the lowest byte of a word lies first.
+positional fn narrows_load(c: &Lir.Code, room: &Supplies.Supply, n: u32, at: u32) -> bool {
+  let load = c.ins.used()[n] else { return false }
+  let i = c.ins.used()[at] else { return false }
+  if i.op != .extend or i.number > i64(load.bytes) { return false }
+  if i.number != 1 and i.number != 2 and i.number != 4 and i.number != 8 { return false }
+  var next = load
+  next.bytes = wrap(u8(i.number))
+  // All bytes of a word of 8 are read as they are. What a narrower one is extended with follows from the conversion.
+  next.signed = i.signed and i.number < 8
+  next.first = c.args.count
+  let result = c.defined(i)[0] else { return false }
+  let base = c.used(load)[0] else { return false }
+  let index = c.used(load)[1] else { return false }
+  let _ = room.put(&c.args, result)
+  let _ = room.put(&c.args, base)
+  let _ = room.put(&c.args, index)
+  if room.short { return false }
+  c.ins.used()[at] = next else { return false }
+  c.ins.used()[n] = Lir.Ins(cold = load.cold, statement = load.statement) else { return false }
+  return true
+}
+
 /// Takes the loads of [c] into the instructions that read them. The instructions on single bits are chosen first
 /// ([BitOps]), since they read registers.
 export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
-  BitOps.take(&c, &room)
   let reads: &[u32] = room.zeros(c.regs.count)
+  let writes: &[u32] = room.zeros(c.regs.count)
   if room.short { return }
+  for n in 0..c.ins.count {
+    let i = c.ins.used()[n] else { break }
+    for one in c.used(i) {
+      if one.what != .value { continue }
+      let had = reads[one.value] else { continue }
+      reads[one.value] = sat(had + 1) else { continue }
+    }
+    for one in c.defined(i) {
+      if one.what != .value { continue }
+      let had = writes[one.value] else { continue }
+      writes[one.value] = sat(had + 1) else { continue }
+    }
+  }
+  for n in 0..c.ins.count { update(&c, &room, reads, writes, n) }
+  BitOps.take(&c, &room)
+  // What both took away reads nothing now, so it is counted again.
+  if room.short { return }
+  for k in 0..length(reads) { reads[k] = 0 }
   for n in 0..c.ins.count {
     let i = c.ins.used()[n] else { break }
     for one in c.used(i) {
@@ -105,17 +252,25 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
     if (c.regs.used()[got.value] else Lir.Reg()).vector { continue }
     let at = reader(&c, n, got.value)
     if at == 0 { continue }
+    if narrows_load(&c, &room, n, at) { continue }
     var next = c.ins.used()[at] else { break }
     if next.takes != 0 { continue }
     let which = takes(&c, next, got.value)
     if which == 0 { continue }
-    let uses = c.used(next)
-    let a = uses[0] else { continue }
-    let b = uses[1] else { continue }
-    let other = if a.what == .value and a.value == got.value then b else a
-    if load.bytes != next.size {
-      // No comparison here is one of two bytes.
-      if load.bytes == 2 or load.bytes > next.size or which != first_in_memory or not is_alike(&c, at, other) {
+    // What stays: the other operands, in their order.
+    let kept = stack([Lir.Arg; most_kept])
+    var stayed: u32 = 0
+    for one in c.used(next) {
+      if one.what == .value and one.value == got.value { continue }
+      kept[stayed] = one else { break }
+      stayed = sat(stayed + 1)
+    }
+    // A choice moves words of 8 whatever the size of what it compares, and so does a checksum read one.
+    let wants: u8 = if next.op == .select or next.op == .checksum then 8 else next.size
+    if load.bytes != wants {
+      // No comparison here is one of two bytes. A count of bits reads as many bytes as it works on.
+      if next.op != .compare or load.bytes == 2 or load.bytes > next.size or which != first_in_memory
+          or not is_alike(&c, at, kept[0]) {
         continue
       }
       next.size = load.bytes
@@ -125,12 +280,12 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
     let index = address[1] else { continue }
     let result = if next.defines == 1 then (c.defined(next)[0] else Lir.Arg()) else Lir.Arg()
     next.first = c.args.count
-    next.uses = 3
+    next.uses = sat(stayed + 2)
     next.takes = which
     next.scale = load.scale
     next.disp = load.disp
     if next.defines == 1 { let _ = room.put(&c.args, result) }
-    let _ = room.put(&c.args, other)
+    for k in 0..stayed { let _ = room.put(&c.args, kept[k] else Lir.Arg()) }
     let _ = room.put(&c.args, base)
     let _ = room.put(&c.args, index)
     if room.short { return }

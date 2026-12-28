@@ -114,6 +114,9 @@ export enum Op: u8 {
   count_down = 74      /// d = u0 - 1, and the flags say whether that is 0. The carry flag stays.
   /// d = u0 and u1 by the [Bit] that [Ins.member] says, by one instruction of x86-64 ([BitOps]).
   bits = 75
+  /// Writes to u0 + u1 * [Ins.scale] + [Ins.disp] what [Op.alu] by [Ins.member] makes of the [Ins.bytes] there and u2:
+  /// `add [m], x` of x86-64 ([Operands]).
+  update = 76
 }
 
 /// What an [Op.bits] does.
@@ -319,7 +322,7 @@ positional fn only_gives(i: Ins) -> bool {
         vector_order, vector_beside, mask_compare, mask_choose, bits { return true }
     label, jump, jcc, compare, moves, params, leave, call, store, divide, divide_long, float_compare, fixed_divide,
         zero_bytes, atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store, raise, clear,
-        count_down { return false }
+        count_down, update { return false }
   }
 }
 

@@ -40,8 +40,8 @@ positional fn makes(c: &Lir.Code, i: Lir.Ins, v: Lir.Arg) -> bool {
   return any(for d in c.defined(i) { Lir.same(d, v) })
 }
 
-// The instruction in front of the one at [n] that writes [v], in the same straight line.
-positional fn maker(c: &Lir.Code, n: u32, v: Lir.Arg) -> u32? {
+/// The instruction in front of the one at [n] that writes [v], in the same straight line and at most [reach] back.
+export positional fn maker(c: &Lir.Code, n: u32, v: Lir.Arg) -> u32? {
   if v.what != .value { return none }
   let cold = at(&c, n).cold
   for back in 1..=reach {
