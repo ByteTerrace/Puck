@@ -799,7 +799,7 @@ positional fn plain_leb(number: u64, to: &Lists.List(u8)) {
   for _ in 0..most_groups {
     let low = u8(rest % 128)
     rest = rest / 128
-    to.push(if rest == 0 then low else low + 128)
+    let _ = to.push(if rest == 0 then low else low + 128)
     if rest == 0 { break }
   }
 }
@@ -811,7 +811,7 @@ positional fn plain_signed_leb(number: i64, to: &Lists.List(u8)) {
     let low = u8(rest & 127)
     rest = rest >> 7
     let is_last = (rest == 0 and low < 64) or (rest == -1 and low >= 64)
-    to.push(if is_last then low else low + 128)
+    let _ = to.push(if is_last then low else low + 128)
     if is_last { break }
   }
 }
