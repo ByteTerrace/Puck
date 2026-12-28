@@ -581,8 +581,13 @@ positional fn block(c: &Edited.Code, p: &Plan, turn: u32, mask: u32, acc: [u32],
       if role == .lane or role == .mask { stands(&p, r, lanes_for(&c, &p, a)) }
     } else if op == .load or op == .store {
       let address = if op == .load then a else b
-      let there = element(&c, &p, p.base[address] else 0, turn, region)
-      let past = sat((p.plus[address] else 0) + step.number)
+      var there = element(&c, &p, p.base[address] else 0, turn, region)
+      var past = sat((p.plus[address] else 0) + step.number)
+      // A load and a store take only bytes behind their address, so one in front of it gets an address of its own.
+      if past < 0 {
+        there = put(&c, &p, Pir.Step(op = .offset, number = past), [there], Pir.single(kind = .ptr), region)
+        past = 0
+      }
       if op == .load {
         let type = Pir.vector(kind = c.type(r).kind, lanes = lanes)
         var row = Pir.Step(op = .load, traits = step.traits & .loose, number = past)
@@ -1160,6 +1165,25 @@ property(how: u32 in 0..20, nth: u32 in 0..8, masks: bool, limit: u32 in 1..=40,
   let source = loop_of(&room, kinds[nth], "u64", .limited, limit, turn_of(&room, how, nth, 0))
   let came = tries(source, masks, 1200, 0, turns)
   came == (if not has_way(how, nth, masks) then Trial.refused else if turns > limit then .stopped else .same)
+}
+
+// A loop that goes down and takes the element below its counter, as `j -= 1  sum += v[j]` does: the block reads in
+// front of the address that the counter gives.
+const below_the_counter: [u8] = """
+    %j = add.wrap %i, %less
+    %p = index %a, %j, 4
+    %v = load u32, %p + 0
+    %s.2 = add.wrap %s, %v
+
+"""
+
+property(masks: bool, first: u64 in 0..=3, turns: u32 in 1..=120) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = loop_of(&room, "u32", "u64", .down, 1, below_the_counter)
+  tries(source, masks, 1200, first + turns, first) == .same
 }
 
 // So does the number of an element that has fewer bits than an address.
