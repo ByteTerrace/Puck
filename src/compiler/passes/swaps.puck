@@ -36,6 +36,7 @@ import Edited
 import Evaluator
 import Facts
 import Inliner
+import Kinds
 import Lists
 import Merged
 import Pages
@@ -85,9 +86,17 @@ export positional fn said(came: Came) -> [u8] {
 }
 
 // A line that can be used: the row of the function that has its code, the step there that makes its left side, the
-// values that are the same on both sides, and the one that says whether what stands behind `when` holds. One that
-// [is_even] has as many calls on both sides.
-struct Line { row: u32 root: u32 lefts: [u32] = [] rights: [u32] = [] asks: u32 = nowhere is_even: bool = false }
+// values that are the same on both sides, the steps that are calls on the left one, and the value that says whether what
+// stands behind `when` holds. One that [is_even] has as many calls on both sides.
+struct Line {
+  row: u32
+  root: u32
+  lefts: [u32] = []
+  rights: [u32] = []
+  calls: [u32] = []
+  asks: u32 = nowhere
+  is_even: bool = false
+}
 
 // What was found out of a line for what was known at a place.
 struct Memo { row: u32 known: [Weighed.Given] = [] both: Weighed.Both = Weighed.Both() }
@@ -196,6 +205,7 @@ positional fn read_lines(d: &Desk, room: &Supplies.Supply, m: &Pir.Module, body:
       root = maker(&body, first),
       lefts = room.copy(verdict.lefts),
       rights = room.copy(verdict.rights),
+      calls = room.copy(verdict.calls),
       asks = verdict.asks,
       is_even = verdict.is_even,
     )
@@ -388,14 +398,22 @@ positional fn stands(
   // A function that comes to call itself this way would not end.
   if any(for one in adds.used() { leads(&c.room, &d, &m, one, name) }) { return false }
   learn(&c, &here, at)
-  if not keeps_types(&c, &here, &body, &meant) { return false }
+  if not keeps_types(&c, &d, &m, &here, &body, line, &meant) { return false }
   if line.asks == nowhere { return true }
   return holds(&c, &here, &body, line.asks, true, at, &meant) else false
 }
 
 // Whether each value that stands for a parameter of the line is one that the type of that parameter allows, which the
-// line was shown for. A range that a function on the left side asks for is claimed of the value that it is handed.
-positional fn keeps_types(c: &Edited.Code, here: &Here, body: &Pir.Body, meant: &Lists.List(Meant)) -> bool {
+// line was shown for: by its number or its range, or since a function on the left side asks for that of it anyway.
+positional fn keeps_types(
+  c: &Edited.Code,
+  d: &Desk,
+  m: &Pir.Module,
+  here: &Here,
+  body: &Pir.Body,
+  line: Line,
+  meant: &Lists.List(Meant),
+) -> bool {
   for k in 0..u32(length(body.params)) {
     let param = body.params[k] else { break }
     let to = first(for one in meant.used() where one.of == k { one.to }) else nowhere
@@ -405,16 +423,45 @@ positional fn keeps_types(c: &Edited.Code, here: &Here, body: &Pir.Body, meant: 
     if not param.ends.is_said { continue }
     let type = c.type(to)
     if type.lanes != 1 { return false }
-    let full = Bounds.whole(type) else { return false }
-    let need = Bounds.between(
-      Evaluator.number(type.kind, param.ends.low),
-      Evaluator.number(type.kind, param.ends.high),
-    )
-    if full.within(need) { continue }
+    let need = ends_of(type.kind, param.ends)
+    if Bounds.full(type.kind).within(need) or is_asked(&d, &m, &body, line.calls, k, type.kind, need) { continue }
     let range = here.facts.range(&c, to)
+    // Of a number that is no whole one only a constant has a range here, and nothing has an empty one.
     if range.is_empty() or not range.within(need) { return false }
   }
   return true
+}
+
+// The numbers from the first to the last of [ends], of the kind [kind].
+positional fn ends_of(kind: Kinds.Kind, ends: Pir.Ends) -> Bounds.Range {
+  return Bounds.between(Evaluator.number(kind, ends.low), Evaluator.number(kind, ends.high))
+}
+
+// Whether one of the [calls] on the left side of the line with the code [body] hands the parameter [k] of the line to a
+// function that takes no other numbers than those in [need]. Where the code calls that, this is proved of the value.
+positional fn is_asked(
+  d: &Desk,
+  m: &Pir.Module,
+  body: &Pir.Body,
+  calls: [u32],
+  k: u32,
+  kind: Kinds.Kind,
+  need: Bounds.Range,
+) -> bool {
+  for call in calls {
+    let step = body.steps[call] else { continue }
+    let row = d.rows[step.symbol] else 0
+    let f = m.functions.get(wrap(row - 1)) else { continue }
+    let params = f.params.view(m.params.used()) else []
+    let reads = Pir.reads(of = &body, step = step)
+    for n in 0..length(reads) {
+      let read = reads[n] else { break }
+      let param = params[n] else { break }
+      if Replacing.plain(&body, read) != k or not param.ends.is_said { continue }
+      if ends_of(kind, param.ends).within(need) { return true }
+    }
+  }
+  return false
 }
 
 // Puts the right side of [line] before the step [at], and takes that out. Returns `false` where nothing here can make it.
