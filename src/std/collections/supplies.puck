@@ -368,32 +368,57 @@ export positional fn push_bytes(of: &Supply, to: &Lists.List(u8), item: T) where
   of.push_all(&to, bytes)
 }
 
-/// Puts so many of [with] behind [to] that its length is a multiple of [step].
+/// Puts so many of [with] behind [to] that its length is a multiple of [step]. A shortage appends none of them.
 export positional fn fill_to(of: &Supply, to: &Lists.List(u8), step: u32 in 1.., with: u8) {
   let over = to.count % step
   if over == 0 { return }
-  for _ in over..step { of.push(&to, with) }
+  let pad = u64(step - over)
+  of.reserve(&to, to.count + pad)
+  let own = to
+  let free = own.memory[own.count..own.count + pad] else { return }
+  to = Lists.List(memory = own.memory, count = own.count + pad)
+  if with == 0 { Views.clear(of = free) } else { Views.fill(to = free, value = with) }
 }
 
 /// Appends [number] to [to] in minimal unsigned LEB128 encoding for [Readers.leb]. Each byte carries seven data bits,
-/// least significant group first. A shortage can leave a partial encoding.
+/// least significant group first. A shortage appends none of them.
 export positional fn push_leb(of: &Supply, to: &Lists.List(u8), number: u64) {
-  var rest = number
-  while rest >= goes_on bound most_groups {
-    of.push(&to, u8(rest & group_mask) | goes_on)
-    rest = rest >> group_bits
+  // One byte goes in whole without a buffer.
+  if number < goes_on {
+    of.push(&to, u8(number))
+    return
   }
-  of.push(&to, u8(rest & group_mask))
+  let bytes = stack([u8; most_groups])
+  var rest = number
+  var n: u32 in 1..=most_groups = 1
+  for k in 0..most_groups - 1 {
+    if rest < goes_on { break }
+    bytes[k] = u8(rest & group_mask) | goes_on
+    rest = rest >> group_bits
+    n = k + 2
+  }
+  bytes[n - 1] = u8(rest & group_mask)
+  of.push_all(&to, bytes[0..n])
 }
+
 /// Appends [number] to [to] in minimal signed LEB128 encoding for [Readers.signed_leb]. The final seven-bit group
-/// includes the sign. A shortage can leave a partial encoding.
+/// includes the sign. A shortage appends none of the bytes.
 export positional fn push_signed_leb(of: &Supply, to: &Lists.List(u8), number: i64) {
-  var rest = number
-  while rest < least_one_byte or rest > most_one_byte bound most_groups {
-    of.push(&to, u8(rest & group_mask) | goes_on)
-    rest = rest >> group_bits
+  if number >= least_one_byte and number <= most_one_byte {
+    of.push(&to, u8(number & group_mask))
+    return
   }
-  of.push(&to, u8(rest & group_mask))
+  let bytes = stack([u8; most_groups])
+  var rest = number
+  var n: u32 in 1..=most_groups = 1
+  for k in 0..most_groups - 1 {
+    if rest >= least_one_byte and rest <= most_one_byte { break }
+    bytes[k] = u8(rest & group_mask) | goes_on
+    rest = rest >> group_bits
+    n = k + 2
+  }
+  bytes[n - 1] = u8(rest & group_mask)
+  of.push_all(&to, bytes[0..n])
 }
 
 property(number: u64, shift: u32 in 0..64) {
