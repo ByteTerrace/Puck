@@ -1,5 +1,5 @@
-/// The product of two words without carries is two words wide, and code that reads the low one alone takes only that one
-/// out of its vector register.
+/// The product of two words without carries is two words wide, and code that reads the low one alone takes only that
+/// one out of its vector register.
 // puckc check --passes
 module ProductsWithoutCarries
 

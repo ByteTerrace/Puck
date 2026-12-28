@@ -175,7 +175,8 @@ positional fn carryless(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.pair(movq, 8, low, Seats.xmm14)
   w.put(defs[0] else Lir.Arg(), low)
   // The high word takes a `pextrq` of its own, two micro-operations, and a register, so it is taken out only where
-  // somebody reads it: [Lir.drop_unread] has left nothing in its place otherwise. A checksum folds by the low word alone.
+  // somebody reads it: [Lir.drop_unread] has left nothing in its place otherwise. A checksum folds by the low word
+  // alone.
   if (defs[1] else Lir.Arg()).what != .value { return }
   let high = w.target(defs[1] else Lir.Arg())
   w.pair_with(the_pextrq, 8, high, Seats.xmm14, 1)
