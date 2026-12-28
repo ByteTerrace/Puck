@@ -19,6 +19,8 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
   0.951 of the time of 77, `moonbreaker` 0.71, `court` 0.87, `undermoon` and `pinball` 0.90. None is slower beyond its spread.
 - `worlds/rows-3ab9eca5fa.json`, on 3.9.10: `old`, `new` (landing 80) and `own` (landing 87): 0.977 and 0.978 for an instant. Landing 87 is
   as fast as 80, with the same number of instructions in each world.
+- Landing 89 (47b68f915b) was not timed: `puckc build` by 87 and by 89 gives the same objects for each of the 18 worlds, for both ISAs, so
+  the own ticks of 87 are its own ticks. The program of the suite in `rivals/` is that of landing 80 but for one byte, the limit of a loop.
 - `worlds/cores-c0c9575683.json` and `cores-ccbc769728.json`: `wilds` and `ambertide` on all cores and on one, by the old compiler and by landings
   72 and 77. `worlds/cores.py` makes them.
 - `worlds/rows-ae5c37cc75.json`: the same for the compiler of ae5c37cc75, made by itself with `--polish`: 1.37, 1.58, 0.83.
