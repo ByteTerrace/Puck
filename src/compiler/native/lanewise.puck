@@ -18,8 +18,8 @@
 ///
 /// A loop that looks for the first turn in which something holds, and ends there, is taken as far as its blocks find
 /// nothing: `first(for c in text where c == b)`. A block compares all its lanes at once and goes on to the next where
-/// none of them is the one. Where one is, the loop as it was goes on from the first turn of that block and finds it
-/// within a block's turns. Nothing is stored in such a loop, and a turn that does not find it changes nothing but the
+/// none of them is the one. Where one is, the loop as it was goes on from the turn that the lowest mark of the block
+/// names, and ends in it. Nothing is stored in such a loop, and a turn that does not find it changes nothing but the
 /// counter. The blocks read elements behind the one that ends the loop, which the turns never reach; they lie in front
 /// of the end that the loop counts to, and what the checker proved of a row that the counter goes through holds for
 /// every turn up to that end, whatever lies in memory. For that the questions ask only about what the turn loads, never
@@ -74,9 +74,18 @@ struct Sum { nth: u32 = 0 op: Pir.Op = .add step: u32 = 0 other: u32 = 0 }
 // Two addresses whose bytes have to be apart.
 struct Pair { x: u32 = 0 y: u32 = 0 x_down: bool = false y_down: bool = false }
 
-// One question of a loop that looks for something: the branch [asks], the way of it that asks the next question, or
-// [nowhere], and whether the loop goes on to its next turn on each of the other ways.
-struct Question { asks: u32 = nowhere inner: u32 = nowhere yes_goes: bool = false no_goes: bool = false }
+// One question of a loop that looks for something: the truth value [cond] that it asks, the branch [asks] that goes by
+// it, the way of that branch that asks the next question, or [nowhere], and whether the loop goes on to its next turn
+// on each of the other ways. The last question may have no branch: then steps choose by it (`select`), [asks] is
+// [nowhere], and the ways are what they choose. The lanes of a question are made of the steps in front of [stop].
+struct Question {
+  asks: u32 = nowhere
+  cond: u32 = nowhere
+  stop: u32 = nowhere
+  inner: u32 = nowhere
+  yes_goes: bool = false
+  no_goes: bool = false
+}
 
 // So many questions a turn may ask one in the other: `x[i] == a and y[i] == b and ..`.
 const most_questions: u32 = 4
@@ -440,19 +449,28 @@ positional fn find_seek(c: &Edited.Code, p: &Plan) {
     let yes = c.step(asked).region
     let no = c.step(asked).other
     var inner = nowhere
+    var chooses = Question()
     for side in stack([yes, no]) {
-      if any(for one in c.own(side) { c.step(one).region != 0 }) {
-        if inner != nowhere {
-          p.questions.clear()
-          return
-        }
-        inner = side
-      } else if any(for one in c.own(side) { c.step(one).op != .yield and not Edited.is_expression(c.step(one).op) }) {
+      let is_asking = any(for one in c.own(side) { c.step(one).region != 0 })
+      let is_plain = all(for one in c.own(side) { c.step(one).op == .yield or Edited.is_expression(c.step(one).op) })
+      if not is_asking and is_plain { continue }
+      if inner != nowhere {
+        p.questions.clear()
+        return
+      }
+      inner = side
+      if is_asking { continue }
+      // A way that loads and then only chooses asks by its choices.
+      chooses = choice_of(&c, side) else {
         p.questions.clear()
         return
       }
     }
-    c.room.push(&p.questions, Question(asks = asked, inner = inner))
+    c.room.push(&p.questions, Question(asks = asked, cond = c.read_at(asked, 0), stop = asked, inner = inner))
+    if chooses.cond != nowhere {
+      c.room.push(&p.questions, chooses)
+      break
+    }
     if inner == nowhere { break }
     region = inner
   }
@@ -466,9 +484,33 @@ positional fn find_seek(c: &Edited.Code, p: &Plan) {
   p.seeks = true
 }
 
-// The way that the question [depth] goes where its answer is [holds].
+// The question of the way [side], which asks no branch: all its choices choose by one truth value, which is made in it,
+// and behind what makes that stand only numbers.
+positional fn choice_of(c: &Edited.Code, side: u32) -> Question? {
+  var cond = nowhere
+  for one in c.own(side) {
+    if c.step(one).op != .select { continue }
+    let asked = c.read_at(one, 0)
+    if cond != nowhere and cond != asked { return none }
+    cond = asked
+  }
+  if cond == nowhere { return none }
+  let maker = c.maker(cond)
+  if maker == nowhere or c.place(maker).region != side { return none }
+  let stop = c.place(maker).after
+  let last = c.ends(side).last
+  var at = stop
+  while at != last and at != nowhere bound nowhere {
+    if not Edited.is_expression(c.step(at).op) { return none }
+    at = c.place(at).after
+  }
+  return Question(cond = cond, stop = stop)
+}
+
+// The way that the question [depth] goes where its answer is [holds], or [nowhere] for one that only chooses.
 positional fn way_of(c: &Edited.Code, p: &Plan, depth: u32, holds: bool) -> u32 {
   let asks = (p.questions.get(depth) else Question()).asks
+  if asks == nowhere { return nowhere }
   return if holds then c.step(asks).region else c.step(asks).other
 }
 
@@ -479,6 +521,15 @@ positional fn on_way(c: &Edited.Code, p: &Plan, depth: u32, holds: bool, v: u32)
   for j in 0..p.questions.count {
     if j > depth { break }
     let q = p.questions.get(j) else { break }
+    if q.asks == nowhere {
+      // What a choice by it chooses, and a choice among what that chose.
+      for _ in 0..2 {
+        let made = c.maker(now)
+        if made == nowhere or c.step(made).op != .select or c.read_at(made, 0) != q.cond { break }
+        now = c.read_at(made, if holds then 1 else 2)
+      }
+      break
+    }
     let nth = Edited.place_in(c.gives(q.asks), now)
     if nth == nowhere { break }
     now = c.end_read(if j == depth then way_of(&c, &p, depth, holds) else q.inner, nth)
@@ -499,7 +550,7 @@ positional fn holds_on(c: &Edited.Code, p: &Plan, depth: u32, holds: bool, v: u3
   let maker = c.maker(v)
   for j in 0..p.questions.count {
     if j > depth { break }
-    let asked = c.read_at((p.questions.get(j) else Question()).asks, 0)
+    let asked = (p.questions.get(j) else Question()).cond
     let no = is_denied(&c, &p, depth, holds, j)
     if v == asked {
       if not no { return true }
@@ -569,9 +620,7 @@ positional fn goes_by(c: &Edited.Code, p: &Plan, depth: u32, holds: bool) -> Goi
     let other = if c.read_at(joins, 0) == param then c.read_at(joins, 1) else c.read_at(joins, 0)
     if c.read_at(joins, 0) != param and c.read_at(joins, 1) != param { return none }
     let is_no = any(for j in 0..p.questions.count {
-      j <= depth
-          and other == c.read_at((p.questions.get(j) else Question()).asks, 0)
-          and is_denied(&c, &p, depth, holds, j)
+      j <= depth and other == (p.questions.get(j) else Question()).cond and is_denied(&c, &p, depth, holds, j)
     })
     if not is_no { return none }
   }
@@ -589,7 +638,7 @@ positional fn seeks_on(c: &Edited.Code, p: &Plan) -> bool {
   for depth in 0..p.questions.count {
     for holds in stack([true, false]) {
       let q = p.questions.get(depth) else { return false }
-      if way_of(&c, &p, depth, holds) == q.inner { continue }
+      if q.asks != nowhere and way_of(&c, &p, depth, holds) == q.inner { continue }
       let going = goes_by(&c, &p, depth, holds) else {
         ends = true
         continue
@@ -683,28 +732,35 @@ positional fn seek(c: &Edited.Code, p: &Plan) {
     row.region = yes
     row.other = no
   }
+  // The blocks hand on how many turns are past, and give the marks of the last one as well.
   let out = fresh(&c, long)
+  let hit = fresh(&c, half)
   let most = sat(loop_.number / i64(p.lanes) + 1)
-  let blocks = c.append(Pir.Step(op = .loop, traits = .ends, mark = mark, number = most), [zero], [out], yes)
+  let blocks = c.append(
+    Pir.Step(op = .loop, traits = .ends, mark = mark, number = most),
+    [zero, no_marks],
+    [out, hit],
+    yes,
+  )
   let inner = c.region(blocks)
   if let made = &c.steps.used()[blocks] { made.region = inner }
   let past = fresh(&c, long)
-  c.set_params(inner, [past])
+  c.set_params(inner, [past, fresh(&c, half)])
   let turn = two(&c, &p, .add, start, past, long, inner)
   // The lanes in front of each question, also of one that the turn asks only behind another: every lane is read.
   for depth in 0..p.questions.count {
     let q = p.questions.get(depth) else { break }
     let from = if depth == 0 then p.body else (p.questions.get(depth - 1) else Question()).inner
-    block(&c, &p, from, q.asks, turn, nowhere, nowhere, c.no_values(), inner)
+    block(&c, &p, from, q.stop, turn, nowhere, nowhere, c.no_values(), inner)
   }
   // From the innermost question outward: which lanes end the loop.
   var ends = Ending(is_none = true)
   for back in 0..p.questions.count {
     let depth = p.questions.count - 1 - back
     let q = p.questions.get(depth) else { break }
-    let marks = lanes_for(&c, &p, c.read_at(q.asks, 0))
-    let is_yes_inner = q.inner != nowhere and q.inner == c.step(q.asks).region
-    let is_no_inner = q.inner != nowhere and q.inner == c.step(q.asks).other
+    let marks = lanes_for(&c, &p, q.cond)
+    let is_yes_inner = q.asks != nowhere and q.inner != nowhere and q.inner == c.step(q.asks).region
+    let is_no_inner = q.asks != nowhere and q.inner != nowhere and q.inner == c.step(q.asks).other
     let on_yes = if is_yes_inner then ends else Ending(is_none = q.yes_goes, is_all = not q.yes_goes)
     let on_no = if is_no_inner then ends else Ending(is_none = q.no_goes, is_all = not q.no_goes)
     ends = ending(&c, &p, marks, on_yes, on_no, inner)
@@ -714,13 +770,17 @@ positional fn seek(c: &Edited.Code, p: &Plan) {
   let next = two(&c, &p, .add, past, lanes, long, inner)
   let is_more = two(&c, &p, .less, next, full, truth, inner)
   let more = two(&c, &p, .bits_and, goes_on, is_more, truth, inner)
-  // A block that has one is where the loop as it was begins.
   let kept = put(&c, &p, Pir.Step(op = .select), [goes_on, next, past], long, inner)
-  does(&c, &p, Pir.Step(op = .next, traits = .optional), [kept, more], inner)
+  does(&c, &p, Pir.Step(op = .next, traits = .optional), [kept, found, more], inner)
 
+  // The loop as it was begins at the turn that ends it, which the lowest mark of the last block names: the turns of
+  // that block in front of it change nothing but the counter either. Without a mark it does the turns that are left.
   let gives = stack(Lists.List(u32))
   for k in 0..carried { c.room.push(&gives, starts.get(k) else nowhere) }
-  let reached = two(&c, &p, .add, start, out, long, yes)
+  let is_hit = two(&c, &p, .unequal, hit, no_marks, truth, yes)
+  let below = as_type(&c, &p, put(&c, &p, Pir.Step(op = .trailing_zeros), [hit], half, yes), long, yes)
+  let skip = put(&c, &p, Pir.Step(op = .select), [is_hit, below, zero], long, yes)
+  let reached = two(&c, &p, .add, two(&c, &p, .add, start, out, long, yes), skip, long, yes)
   let _ = gives.set(index = p.place, item = as_type(&c, &p, reached, counted, yes))
   does(&c, &p, Pir.Step(op = .yield), gives.used(), yes)
   does(&c, &p, Pir.Step(op = .yield), starts.used(), no)
@@ -780,7 +840,8 @@ positional fn classifies(c: &Edited.Code, p: &Plan) -> bool {
   // numbers, which were held when it was found.
   let levels: u32 = if p.seeks then p.questions.count else 1
   for depth in 0..levels {
-    let asked = if p.seeks then (p.questions.get(depth) else Question()).asks else nowhere
+    let of = if p.seeks then (p.questions.get(depth) else Question()) else Question()
+    let asked = of.stop
     let region = if depth == 0 then p.body else (p.questions.get(depth - 1) else Question()).inner
     var at = c.ends(region).first
     let last = c.ends(region).last
@@ -791,7 +852,7 @@ positional fn classifies(c: &Edited.Code, p: &Plan) -> bool {
       }
       at = c.place(at).after
     }
-    if asked != nowhere and role_of(&p, c.read_at(asked, 0)) != .mask { return false }
+    if of.cond != nowhere and role_of(&p, of.cond) != .mask { return false }
   }
   if p.seeks and any(for one in p.accesses.used() { one.stores }) { return false }
   return p.accesses.count != 0 and all(for one in p.sums.used() { is_operand(&c, &p, one.other) })
@@ -1761,7 +1822,8 @@ property(nth: u32 in 0..8, masks: bool, behind: i64 in -80..=80, first: u64 in 0
 
 // A loop that looks through a row of the unsigned kind [wide] for the first element whose low [bits] bits are [key],
 // or are not if [other]. If [two], the element of a second row at the same place has to be so as well, and the question
-// whether more turns come stands in front of both; if [joined] too, it is asked again together with the second.
+// whether more turns come stands in front of both; if [joined] too, it is asked again together with the second, and if
+// [chosen] the second asks no branch.
 positional fn seeking_of(
   room: &Supplies.Supply,
   wide: u32 in 0..4,
@@ -1770,6 +1832,7 @@ positional fn seeking_of(
   other: bool,
   two: bool,
   joined: bool,
+  chosen: bool,
 ) -> [u8] {
   let kind = kinds[wide * 2]
   let bytes: [u8] = room.decimal(1u32 << wide)
@@ -1803,9 +1866,21 @@ positional fn seeking_of(
       "    %hit.2 = or %hit, %c\n    next %i.2, %at.2, %hit.2 while %more\n", tail
     ])
   }
+  let opposite: [u8] = if other then "eq" else "ne"
+  if chosen {
+    // The second question asks no branch: steps choose by it.
+    return room.joined([
+      head, "    %n = add %i, %one\n    %m = lt %n, %until\n    %c = eq %x, %key\n",
+      "    %i.2, %at.2, %hit.2, %more = if %c -> (u64, u64, bool, bool) {\n", "      %q = index %b, %i, ", bytes,
+      "\n      %w = load ", kind, ", %q + 0\n      %y = and %w, %mask\n", "      %d = ", asks, " %y, %key\n",
+      "      %i.4 = select %d, %zero, %n\n      %at.4 = select %d, %i, %at\n", "      %e = ", opposite,
+      " %y, %key\n      %more.4 = and %m, %e\n      %hit.4 = or %hit, %d\n",
+      "      yield %i.4, %at.4, %hit.4, %more.4\n", "    } else {\n      yield %n, %at, %hit, %m\n    }\n",
+      "    next %i.2, %at.2, %hit.2 while %more\n", tail
+    ])
+  }
   if joined {
     // Whether more turns come is asked together with the opposite of the second question, behind it.
-    let opposite: [u8] = if other then "eq" else "ne"
     return room.joined([
       head, "    %n = add %i, %one\n    %m = lt %n, %until\n    %c = eq %x, %key\n",
       "    %i.2, %at.2, %hit.2, %more = if %c -> (u64, u64, bool, bool) {\n", "      %q = index %b, %i, ", bytes,
@@ -1833,7 +1908,7 @@ property(
   bits: u32 in 1..=7,
   key: u32 in 0..=127,
   other: bool,
-  form: u32 in 0..3,
+  form: u32 in 0..4,
   masks: bool,
   first: u64 in 0..=3,
   turns: u32 in 1..=250,
@@ -1843,6 +1918,6 @@ property(
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let count = min(turns, 250 >> wide)
-  let source = seeking_of(&room, wide, bits, key & ((1u32 << bits) - 1), other, form != 0, form == 2)
+  let source = seeking_of(&room, wide, bits, key & ((1u32 << bits) - 1), other, form != 0, form == 2, form == 3)
   tries(source, masks, 1200, first, first + count) == .same
 }

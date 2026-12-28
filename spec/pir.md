@@ -400,9 +400,9 @@ a copy does the turns that find some and asks nothing. A loop that counts its tu
 Lanewise takes a loop whose two counters close in on each other too, one up and one down by 1: it reckons in front
 of the loop how many turns that is, and goes through the row from both ends.
 And it takes a loop that looks for the first turn in which something holds and ends there, as `first(for ..)` is: a
-block of turns compares all its lanes, and the loop as it was finds the place in the first block that has one. Such a
-loop stores nothing, and its questions ask whether what the turn loads is some number or is not, never about the
-counter. The blocks read elements of the row behind the place, up to where the loop counts to.
+block of turns compares all its lanes, and the loop as it was begins at the turn that the lowest mark of the first
+block with one names. Such a loop stores nothing, and its questions ask whether what the turn loads is some number or
+is not, never about the counter; the last of them may be one that steps only choose by. The blocks read elements of the row behind the place, up to where the loop counts to.
 [Sidewise](../src/compiler/native/sidewise.puck) does `and`, `or` and `xor` of the four words of a number of 256 bits
 in one step: one read of each row, the operator on vectors of four words, and one write.
 
