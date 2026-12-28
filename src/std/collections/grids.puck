@@ -1583,11 +1583,19 @@ fn longest_ray(direction: u32 in 0..most_directions, rows: u64 in 1..=most_side,
   return along - 1
 }
 
-// The cells that rays from [sources] reach, one step of [distance] at a time, through the cells of [open]. The caller
-// masks the result as it masked [open]. This is a Kogge-Stone fill: each stage doubles the steps that are crossed, and
-// one last step reaches the first blocker. The stages stand one by one, so that a board whose sides are known has just
-// those that its longest ray of [run] steps needs, without a loop.
-fn rays(sources: T, open: T, distance: i32 in -most_step..=most_step, run: u64) -> T where T in u64, u128 {
+// The cells that rays from [sources] in [direction] reach through the cells of [open], on a board that fits in `T`. The
+// caller masks the result as it masked [open]. This is a Kogge-Stone fill: each stage doubles the steps that are
+// crossed, and one last step reaches the first blocker. The stages stand one by one, without a loop. [of] gives only
+// the sides, as in [arrivals_of]: a square board has the same longest ray in every direction, so that its code can
+// leave out the stages that none of its rays needs.
+fn rays(
+  sources: T,
+  open: T,
+  of: Grid(R, C),
+  direction: u32 in 0..most_directions,
+) -> T where T in u64, u128, R in 1..=most_side, C in 1..=most_side {
+  let distance = step_distance(direction = direction, columns = C)
+  let run = longest_ray(direction = direction, rows = R, columns = C)
   var reached = sources
   var free = open
   if run > 1 {
@@ -1704,13 +1712,11 @@ export fn trace_grid(
 ) where R in 1..=most_side, C in 1..=most_side {
   if direction >= most_directions { return }
   let right_by = column_steps[direction]
-  let distance = step_distance(direction = direction, columns = C)
-  let run = longest_ray(direction = direction, rows = R, columns = C)
   if R * C <= word {
     let sources: u64 = number(of = of.words)
     let blockers: u64 = number(of = taken.words)
     let mask: u64 = wrap(arrivals_of(of = of, right_by = right_by))
-    let reached = rays(sources = sources, open = ~blockers & mask, distance = distance, run = run)
+    let reached = rays(sources = sources, open = ~blockers & mask, of = of, direction = direction)
     add_number(to = to.words, cells = reached & mask)
     return
   }
@@ -1718,7 +1724,7 @@ export fn trace_grid(
     let sources: u128 = number(of = of.words)
     let blockers: u128 = number(of = taken.words)
     let mask: u128 = arrivals_of(of = of, right_by = right_by)
-    let reached = rays(sources = sources, open = ~blockers & mask, distance = distance, run = run)
+    let reached = rays(sources = sources, open = ~blockers & mask, of = of, direction = direction)
     add_number(to = to.words, cells = reached & mask)
     return
   }
@@ -1728,6 +1734,8 @@ export fn trace_grid(
   arrivals_words(to = arriving, rows = R, columns = C, right_by = right_by)
   for i in 0..length(reached) { reached[i] = word_at(cells = of.words, at = i) }
   for i in 0..min(length(open), length(arriving)) { open[i] = ~word_at(cells = taken.words, at = i) & arriving[i] }
+  let distance = step_distance(direction = direction, columns = C)
+  let run = longest_ray(direction = direction, rows = R, columns = C)
   for stage in 0..most_stages {
     let steps = 1u64 << stage
     if run <= steps { break }
