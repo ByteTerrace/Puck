@@ -266,7 +266,12 @@ Exception: `Packed.widen` coalesces four adjacent `u32`/`u64` loads/stores used 
 Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first (WideIntegers).
 `clmul`, `crc32`, `bits.deposit`, and `bits.extract` work in every non-`gpu` effect. `mul.wide`, `add.carry`, `sub.borrow`, and `mul.carry` work in every effect, `gpu` included.
 The checker makes a sum, a difference or a product of one word with an `else` of the last three, and a sum or a difference of two words of two steps (Carries).
-On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), `Deposits.lower` emits plain ops for constant masks or a branchless loop for dynamic masks.
+On ISA 2, `bits.deposit` and `bits.extract` are `pdep` and `pext`. ISA 1 (Zen 2, where these are microcode) and ARM64 get
+other instructions ([Deposits](../src/compiler/native/deposits.puck)). A mask that is a constant becomes the shortest of
+several [plans](../src/compiler/native/bitplans.puck) of shifts, masks and a product, by which bits the operand can have and
+which bits of the result are read. Any other mask becomes a loop with one turn for each set bit and no branch in it.
+`bytes.pack`, `lanes.squeeze` and `lanes.spread` keep to this too, and take the same time for all numbers. The encoder refuses
+`pdep` and `pext` in code for ISA 1.
 On ISA 2, `Packed.tabulate` emits internal `%x = bits.table T, t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors. Preserve carry `bool` across flag-clobbering ops.
 
 ### 3.6 Steps not every processor has

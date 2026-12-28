@@ -5,6 +5,7 @@
 /// What no processor has as one instruction is done lane by lane in general registers, which costs a few instructions a
 /// lane and nothing more.
 module IselLanes
+import Deposits
 import Features
 import IselFloats
 import IselRanges
@@ -549,13 +550,6 @@ positional fn joins_lanes(s: &Leaves.Work, value: u32, a: u32, member: u8) {
   s.set(value, [found])
 }
 
-// The bytes of the word [x] whose bit of [bits] is set, side by side from the lowest.
-positional fn packed_bytes(s: &Leaves.Work, x: Lir.Arg, bits: Lir.Arg) -> Lir.Arg {
-  let spread = s.make(Lir.Ins(op = .deposit), [bits, Lir.number(0x0101010101010101)])
-  let all_ = s.make(Lir.Ins(op = .multiply), [spread, Lir.number(255)])
-  return s.make(Lir.Ins(op = .gather), [x, all_])
-}
-
 // The same lane by lane, for a vector that is not one register of 32 bytes or whose lanes are smaller than 4 bytes.
 // Each lane is chosen among all that can land there, without a branch, since [bits] may be a secret: it costs the
 // square of the lanes, of which there are 32 at most.
@@ -597,11 +591,11 @@ positional fn squeezes(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
   var mask = s.leaf(bits, 0)
   if h.width == 8 {
     // Each word is two lanes of 4 bytes, so each bit is two.
-    let apart = s.make(Lir.Ins(op = .deposit), [mask, Lir.number(0x55)])
+    let apart = Deposits.placed(&s, true, 8, mask, Lir.number(0x55), Deposits.bits_of(&s, bits), greatest(u64))
     mask = s.make(Lir.Ins(op = .multiply), [apart, Lir.number(3)])
   }
   mask = s.alu(4, 8, mask, Lir.number(255))
-  let places = packed_bytes(&s, Lir.number(0x0706050403020100), mask)
+  let places = Deposits.bytes_chosen(&s, Lir.number(0x0706050403020100), mask, 255)
   let count = s.make(Lir.Ins(op = .count, member = 0), [mask])
   let narrow = s.make_vector(Lir.Ins(op = .to_vector, size = 16), 16, [places])
   let index = made(&s, said(.vector_unary, .lanes_widened, 1, false, 32, 4), 32, [narrow])
@@ -835,11 +829,16 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
       let x = stack(Lists.List(Lir.Arg))
       lanes_of(&s, a, &x)
       let out = stack(Lists.List(Lir.Arg))
-      for one in x.used() { s.room.push(&out, s.make(Lir.Ins(op = .deposit), [one, Lir.number(0x5555555555555555)])) }
+      for one in x.used() {
+        s.room.push(
+          &out,
+          Deposits.placed(&s, true, 8, one, Lir.number(0x5555555555555555), greatest(u64), greatest(u64)),
+        )
+      }
       build(&s, value, out.used())
     }
     lanes_squeeze { if not packs(&s, value, a, b) { squeezes(&s, value, a, b) } }
-    bytes_pack { s.set(value, [packed_bytes(&s, s.leaf(a, 0), s.leaf(b, 0))]) }
+    bytes_pack { s.set(value, [Deposits.bytes_chosen(&s, s.leaf(a, 0), s.leaf(b, 0), Deposits.bits_of(&s, b))]) }
     lanes_first {
       // As many low bits as the count says. A shift by 64 would be one by 0.
       let count = s.whole(s.leaf(a, 0), of.kind)
