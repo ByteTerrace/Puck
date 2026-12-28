@@ -1,0 +1,2089 @@
+/// Quotients and roots of fixed-point numbers of each type, of numbers of which nothing is known and of some that lie
+/// between ends. How wide one is worked out hangs on what is known, so the ends lie where that changes: where the
+/// dividend, moved up by the bits behind the point, still has 32, 64 or 128 bits and just no more, and where the
+/// quotient still has room in one word. What must come out is told by products and differences of 256 bits, without a
+/// division or a root.
+module QuotientsAndRootsOfFixedNumbers
+
+const far: i256 = 1 << 180
+
+// Whether [q] is the whole number that is nearest to n / d, of two the even one, or the end of all numbers from [low]
+// to [high] past which that lies.
+positional fn is_near(n: i256 in -far..=far, d: i256 in -far..=far, q: i64, low: i64, high: i64) -> bool {
+  if d == 0 { return false }
+  let size = abs(d)
+  let twice = 2 * ((if d < 0 then -n else n) - size * q)
+  if twice > size or (twice == size and q & 1 != 0) { return q == high }
+  if twice < -size or (twice == -size and q & 1 != 0) { return q == low }
+  return true
+}
+
+// The same for the root of n / d. Between two whole numbers q and q + 1 lies (2 * q + 1) / 2, whose square is compared.
+positional fn is_root(n: i256 in 0..=far, d: i256 in 1..=1 << 80, q: i64, high: i64) -> bool {
+  if q < 0 { return false }
+  let above = (i256(q) * 2 + 1) * (i256(q) * 2 + 1) * d
+  let below = if q == 0 then -1 else (i256(q) * 2 - 1) * (i256(q) * 2 - 1) * d
+  if n * 4 > above or (n * 4 == above and q & 1 != 0) { return q == high }
+  return n * 4 > below or (n * 4 == below and q & 1 == 0)
+}
+
+const most: i64 = greatest(i64)
+const most_32: i64 = greatest(i32)
+
+positional fn near(n: i256 in -far..=far, d: i256 in -far..=far, q: fixed64) -> bool {
+  return is_near(n, d, raw(q), -most, most)
+}
+positional fn near_unit(n: i256 in -far..=far, d: i256 in -far..=far, q: unit64) -> bool {
+  return is_near(n, d, raw(q), least(i64), most)
+}
+positional fn root(n: i256 in 0..=far, d: i256 in 1..=1 << 80, q: fixed64) -> bool {
+  return is_root(n, d, raw(q), most)
+}
+
+positional fn over_0(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(65535) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(65535) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_1(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-65535)..=from_raw(65535) = clamp(a)
+  let z: fixed64 in from_raw(-65535)..=from_raw(65535) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_2(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(65536) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(65536) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_3(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-65536)..=from_raw(65536) = clamp(a)
+  let z: fixed64 in from_raw(-65536)..=from_raw(65536) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_4(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-4294967296)..=from_raw(4294967296) = clamp(a)
+  let z: fixed64 in from_raw(-4294967296)..=from_raw(4294967296) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_5(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(70368744177663) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(70368744177663) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_6(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-70368744177664)..=from_raw(70368744177664) = clamp(a)
+  let z: fixed64 in from_raw(-70368744177664)..=from_raw(70368744177664) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_7(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-140737488355327)..=from_raw(140737488355327) = clamp(a)
+  let z: fixed64 in from_raw(-140737488355327)..=from_raw(140737488355327) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_8(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(140737488355328) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(140737488355328) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_9(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-140737488355328)..=from_raw(140737488355328) = clamp(a)
+  let z: fixed64 in from_raw(-140737488355328)..=from_raw(140737488355328) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_10(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(281474976710655) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(281474976710655) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_11(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-281474976710656)..=from_raw(281474976710656) = clamp(a)
+  let z: fixed64 in from_raw(-281474976710656)..=from_raw(281474976710656) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_12(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-281474976710656)..=from_raw(-1) = clamp(a)
+  let z: fixed64 in from_raw(-281474976710656)..=from_raw(-1) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_13(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-36028797018963968)..=from_raw(36028797018963968) = clamp(a)
+  let z: fixed64 in from_raw(-36028797018963968)..=from_raw(36028797018963968) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_14(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(9223372036854775807) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(9223372036854775807) = clamp(c)
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn over_15(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let x = a
+  let z = c
+  let n = i256(raw(x)) << 16
+  let less = (i256(raw(x)) - raw(z)) << 16
+  let both = i256(raw(x)) * raw(z)
+  let d0: fixed64 in from_raw(1)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d0), x / d0) { return false }
+  if not near(less, raw(d0), (x - z) / d0) { return false }
+  if not near(both, raw(d0), x * z / d0) { return false }
+  let d1: fixed64 in from_raw(16384)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d1), x / d1) { return false }
+  if not near(less, raw(d1), (x - z) / d1) { return false }
+  if not near(both, raw(d1), x * z / d1) { return false }
+  let d2: fixed64 in from_raw(32767)..=from_raw(32769) = clamp(b)
+  if not near(n, raw(d2), x / d2) { return false }
+  if not near(less, raw(d2), (x - z) / d2) { return false }
+  if not near(both, raw(d2), x * z / d2) { return false }
+  let d3: fixed64 in from_raw(32768)..=from_raw(65536) = clamp(b)
+  if not near(n, raw(d3), x / d3) { return false }
+  if not near(less, raw(d3), (x - z) / d3) { return false }
+  if not near(both, raw(d3), x * z / d3) { return false }
+  let d4: fixed64 in from_raw(32768)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d4), x / d4) { return false }
+  if not near(less, raw(d4), (x - z) / d4) { return false }
+  if not near(both, raw(d4), x * z / d4) { return false }
+  let d5: fixed64 in from_raw(65536)..=from_raw(2147483648) = clamp(b)
+  if not near(n, raw(d5), x / d5) { return false }
+  if not near(less, raw(d5), (x - z) / d5) { return false }
+  if not near(both, raw(d5), x * z / d5) { return false }
+  let d6: fixed64 in from_raw(1)..=from_raw(4294967295) = clamp(b)
+  if not near(n, raw(d6), x / d6) { return false }
+  if not near(less, raw(d6), (x - z) / d6) { return false }
+  if not near(both, raw(d6), x * z / d6) { return false }
+  let d7: fixed64 in from_raw(1)..=from_raw(4294967296) = clamp(b)
+  if not near(n, raw(d7), x / d7) { return false }
+  if not near(less, raw(d7), (x - z) / d7) { return false }
+  if not near(both, raw(d7), x * z / d7) { return false }
+  let d8: fixed64 in from_raw(-65536)..=from_raw(-16384) = clamp(b)
+  if not near(n, raw(d8), x / d8) { return false }
+  if not near(less, raw(d8), (x - z) / d8) { return false }
+  if not near(both, raw(d8), x * z / d8) { return false }
+  let d9: fixed64 in from_raw(-9223372036854775807)..=from_raw(-32768) = clamp(b)
+  if not near(n, raw(d9), x / d9) { return false }
+  if not near(less, raw(d9), (x - z) / d9) { return false }
+  if not near(both, raw(d9), x * z / d9) { return false }
+  let d10: fixed64 in from_raw(1)..=from_raw(9223372036854775807) = clamp(b)
+  if not near(n, raw(d10), x / d10) { return false }
+  if not near(less, raw(d10), (x - z) / d10) { return false }
+  if not near(both, raw(d10), x * z / d10) { return false }
+  let d11 = b
+  if d11 == 0 { return true }
+  if not near(n, raw(d11), x / d11) { return false }
+  if not near(less, raw(d11), (x - z) / d11) { return false }
+  if not near(both, raw(d11), x * z / d11) { return false }
+  return true
+}
+
+positional fn by_number_0(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(65535) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(65535) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_1(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-65535)..=from_raw(65535) = clamp(a)
+  let z: fixed64 in from_raw(-65535)..=from_raw(65535) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_2(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(65536) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(65536) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_3(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-65536)..=from_raw(65536) = clamp(a)
+  let z: fixed64 in from_raw(-65536)..=from_raw(65536) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_4(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-4294967296)..=from_raw(4294967296) = clamp(a)
+  let z: fixed64 in from_raw(-4294967296)..=from_raw(4294967296) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_5(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(70368744177663) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(70368744177663) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_6(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-70368744177664)..=from_raw(70368744177664) = clamp(a)
+  let z: fixed64 in from_raw(-70368744177664)..=from_raw(70368744177664) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_7(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-140737488355327)..=from_raw(140737488355327) = clamp(a)
+  let z: fixed64 in from_raw(-140737488355327)..=from_raw(140737488355327) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_8(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(140737488355328) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(140737488355328) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_9(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-140737488355328)..=from_raw(140737488355328) = clamp(a)
+  let z: fixed64 in from_raw(-140737488355328)..=from_raw(140737488355328) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_10(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(281474976710655) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(281474976710655) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_11(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-281474976710656)..=from_raw(281474976710656) = clamp(a)
+  let z: fixed64 in from_raw(-281474976710656)..=from_raw(281474976710656) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_12(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-281474976710656)..=from_raw(-1) = clamp(a)
+  let z: fixed64 in from_raw(-281474976710656)..=from_raw(-1) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_13(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(-36028797018963968)..=from_raw(36028797018963968) = clamp(a)
+  let z: fixed64 in from_raw(-36028797018963968)..=from_raw(36028797018963968) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_14(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(9223372036854775807) = clamp(a)
+  let z: fixed64 in from_raw(0)..=from_raw(9223372036854775807) = clamp(c)
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn by_number_15(a: fixed64, c: fixed64) -> bool {
+  let x = a
+  let z = c
+  let n = i256(raw(x))
+  let both = i256(raw(x)) * raw(z)
+  if not near(n * 1, 3, x / 3) { return false }
+  if not near(both * 1, i256(3) << 16, x * z / 3) { return false }
+  if not near((n + raw(z)) * 1, 3, (x + z) / 3) { return false }
+  if not near(n * 1, 7, x / 7) { return false }
+  if not near(both * 1, i256(7) << 16, x * z / 7) { return false }
+  if not near((n + raw(z)) * 1, 7, (x + z) / 7) { return false }
+  if not near(n * 1, -3, x / -3) { return false }
+  if not near(both * 1, i256(-3) << 16, x * z / -3) { return false }
+  if not near((n + raw(z)) * 1, -3, (x + z) / -3) { return false }
+  if not near(n * 1, 10, x / 10) { return false }
+  if not near(both * 1, i256(10) << 16, x * z / 10) { return false }
+  if not near((n + raw(z)) * 1, 10, (x + z) / 10) { return false }
+  if not near(n * 10, 7, x / 0.7) { return false }
+  if not near(both * 10, i256(7) << 16, x * z / 0.7) { return false }
+  if not near((n + raw(z)) * 10, 7, (x + z) / 0.7) { return false }
+  if not near(n * 10, 1, x / 0.1) { return false }
+  if not near(both * 10, i256(1) << 16, x * z / 0.1) { return false }
+  if not near((n + raw(z)) * 10, 1, (x + z) / 0.1) { return false }
+  if not near(n * 1, 60, x / 60) { return false }
+  if not near(both * 1, i256(60) << 16, x * z / 60) { return false }
+  if not near((n + raw(z)) * 1, 60, (x + z) / 60) { return false }
+  if not near(n * 1, 65536, x / 65536) { return false }
+  if not near(both * 1, i256(65536) << 16, x * z / 65536) { return false }
+  if not near((n + raw(z)) * 1, 65536, (x + z) / 65536) { return false }
+  if not near(n * 1, 12, x / 12) { return false }
+  if not near(both * 1, i256(12) << 16, x * z / 12) { return false }
+  if not near((n + raw(z)) * 1, 12, (x + z) / 12) { return false }
+  if not near(n * 10, -3, x / -0.3) { return false }
+  if not near(both * 10, i256(-3) << 16, x * z / -0.3) { return false }
+  if not near((n + raw(z)) * 10, -3, (x + z) / -0.3) { return false }
+  if not near(n * 1, 1000000007, x / 1000000007) { return false }
+  if not near(both * 1, i256(1000000007) << 16, x * z / 1000000007) { return false }
+  if not near((n + raw(z)) * 1, 1000000007, (x + z) / 1000000007) { return false }
+  if not near(both << 14, 3 << 16, x * z * 16384 / 3) { return false }
+  if not near((both * 5) << 1, 7 << 16, x * 2 * z * 5 / 7) { return false }
+  return true
+}
+
+positional fn of_short(a: fixed32, b: fixed32, c: fixed32) -> bool {
+  let x = fixed64(a)
+  let y = fixed64(b)
+  let z = fixed64(c)
+  if y == 0 { return true }
+  let n = i256(raw(x)) << 16
+  let q = fixed32(x / y)
+  if not is_near(n, raw(y), raw(fixed64(q)), -most_32, most_32) { return false }
+  if not near(n, raw(y), x / y) or not near(i256(raw(x)) * raw(z), raw(y), x * z / y) { return false }
+  if not near(i256(raw(x)) + raw(z), 3, (x + z) / 3) { return false }
+  return y < 0 or is_root(i256(max(raw(y), 0)) << 16, 1, raw(sqrt(y)), most)
+}
+
+positional fn of_units(u: unit64, w: unit64, x: fixed64, y: fixed64) -> bool {
+  let n = i256(raw(u)) << 62
+  if w != 0 and not near_unit(n, raw(w), sat(u / w)) { return false }
+  if x != 0 and not near(i256(raw(y)) * raw(u), i256(raw(x)) << 46, y * u / x) { return false }
+  if not near_unit(i256(raw(u)) + raw(w), 3, sat((u + w) / 3)) { return false }
+  if not near_unit(i256(raw(u)) * raw(w), i256(5) << 62, sat(u * w / 5)) { return false }
+  let half: unit64 in 0.5..=1 = clamp(w)
+  if not near_unit(n, raw(half), sat(u / half)) { return false }
+  let short: fixed64 in 0.5..=16 = clamp(x)
+  let part: fixed64 in -64..=64 = clamp(y)
+  if not near(i256(raw(part)) * raw(u), i256(raw(short)) << 46, part * u / short) { return false }
+  return true
+}
+
+positional fn of_vectors(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  let v: fixed64x2 in -4096..=4096 = clamp((a, c))
+  let p: fixed64x2 in -4096..=4096 = clamp((c, b))
+  let s: fixed64 in 0..=0.75 = clamp(b)
+  let gap: fixed64 in 0.05..=256 = clamp(b)
+  let one = v + (p - v) / (1 - s)
+  let n = v / gap
+  let by = i256(65536) - raw(s)
+  return near(((i256(raw(p.x)) - raw(v.x)) << 16) + raw(v.x) * by, by, one.x)
+      and near(((i256(raw(p.y)) - raw(v.y)) << 16) + raw(v.y) * by, by, one.y)
+      and near(i256(raw(v.x)) << 16, raw(gap), n.x)
+      and near(i256(raw(v.y)) << 16, raw(gap), n.y)
+}
+
+positional fn roots_0(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(1048576) = clamp(a)
+  let z: fixed64 in from_raw(-1048576)..=from_raw(1048576) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_1(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(16777215) = clamp(a)
+  let z: fixed64 in from_raw(-16777215)..=from_raw(16777215) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_2(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(16777216) = clamp(a)
+  let z: fixed64 in from_raw(-16777216)..=from_raw(16777216) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_3(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(33554431) = clamp(a)
+  let z: fixed64 in from_raw(-33554431)..=from_raw(33554431) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_4(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(33554432) = clamp(a)
+  let z: fixed64 in from_raw(-33554432)..=from_raw(33554432) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_5(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(2147483647) = clamp(a)
+  let z: fixed64 in from_raw(-2147483647)..=from_raw(2147483647) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_6(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(2147483648) = clamp(a)
+  let z: fixed64 in from_raw(-2147483648)..=from_raw(2147483648) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_7(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(4294967296) = clamp(a)
+  let z: fixed64 in from_raw(-4294967296)..=from_raw(4294967296) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_8(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(17179869184) = clamp(a)
+  let z: fixed64 in from_raw(-17179869184)..=from_raw(17179869184) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_9(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(17179869185) = clamp(a)
+  let z: fixed64 in from_raw(-17179869185)..=from_raw(17179869185) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_10(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(140737488355328) = clamp(a)
+  let z: fixed64 in from_raw(-140737488355328)..=from_raw(140737488355328) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_11(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(562949953421312) = clamp(a)
+  let z: fixed64 in from_raw(-562949953421312)..=from_raw(562949953421312) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_12(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(1125899906842624) = clamp(a)
+  let z: fixed64 in from_raw(-1125899906842624)..=from_raw(1125899906842624) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_13(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(1048576)..=from_raw(2251799813685248) = clamp(a)
+  let z: fixed64 in from_raw(-2251799813685248)..=from_raw(2251799813685248) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  if not root(square * n, 65536, sqrt(x * x * x)) { return false }
+  return true
+}
+
+positional fn roots_14(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(4611686018427387904) = clamp(a)
+  let z: fixed64 in from_raw(-4611686018427387904)..=from_raw(4611686018427387904) = clamp(c)
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  return true
+}
+
+positional fn roots_15(a: fixed64, c: fixed64) -> bool {
+  let x: fixed64 in from_raw(0)..=from_raw(9223372036854775807) = clamp(a)
+  let z = c
+  let n = i256(raw(x))
+  let m = i256(raw(z))
+  let square = n * n
+  let sum_ = square + m * m
+  if not root(n << 16, 1, sqrt(x)) { return false }
+  if not root(sum_, 1, sqrt(x * x + z * z)) { return false }
+  if not root(n << 16, 3, sqrt(x / 3)) { return false }
+  if not root(sum_ * 10, 7, sqrt((x * x + z * z) / 0.7)) { return false }
+  if not root(n << 19, 1, sqrt(x / 0.125)) { return false }
+  return true
+}
+
+positional fn roots_of_others(u: unit64, w: unit64) -> bool {
+  if u < 0 or w < 0 { return true }
+  let d: unit64 in 0..=0.5 = clamp(w)
+  return is_root(i256(raw(u)) << 62, 1, raw(sat(sqrt(u))), most)
+      and is_root(i256(raw(d)) << 62, 1, raw(sat(sqrt(d))), most)
+      and is_root(i256(raw(u)) * raw(u) + i256(raw(w)) * raw(w), 1, raw(sat(sqrt(u * u + w * w))), most)
+      and is_root(i256(raw(d)) * raw(d) + i256(raw(d)) * raw(d), 1, raw(sat(sqrt(d * d + d * d))), most)
+}
+
+positional fn of_whole(a: fixed64, b: fixed64, c: fixed64) -> bool {
+  return over_0(a, b, c)
+      and over_1(a, b, c)
+      and over_2(a, b, c)
+      and over_3(a, b, c)
+      and over_4(a, b, c)
+      and over_5(a, b, c)
+      and over_6(a, b, c)
+      and over_7(a, b, c)
+      and over_8(a, b, c)
+      and over_9(a, b, c)
+      and over_10(a, b, c)
+      and over_11(a, b, c)
+      and over_12(a, b, c)
+      and over_13(a, b, c)
+      and over_14(a, b, c)
+      and over_15(a, b, c)
+      and by_number_0(a, c)
+      and by_number_1(a, c)
+      and by_number_2(a, c)
+      and by_number_3(a, c)
+      and by_number_4(a, c)
+      and by_number_5(a, c)
+      and by_number_6(a, c)
+      and by_number_7(a, c)
+      and by_number_8(a, c)
+      and by_number_9(a, c)
+      and by_number_10(a, c)
+      and by_number_11(a, c)
+      and by_number_12(a, c)
+      and by_number_13(a, c)
+      and by_number_14(a, c)
+      and by_number_15(a, c)
+      and roots_0(a, c)
+      and roots_1(a, c)
+      and roots_2(a, c)
+      and roots_3(a, c)
+      and roots_4(a, c)
+      and roots_5(a, c)
+      and roots_6(a, c)
+      and roots_7(a, c)
+      and roots_8(a, c)
+      and roots_9(a, c)
+      and roots_10(a, c)
+      and roots_11(a, c)
+      and roots_12(a, c)
+      and roots_13(a, c)
+      and roots_14(a, c)
+      and roots_15(a, c)
+      and of_vectors(a, b, c)
+}
+
+property(a: fixed64, b: fixed64, c: fixed64) { of_whole(a, b, c) }
+
+// The same with fewer bits, as many as a drawn number says, so that all of the ends are met from both sides.
+property(a: i64, b: i64, c: i64, x: u32 in 0..=62, y: u32 in 0..=62, z: u32 in 0..=62) {
+  of_whole(from_raw(a >> x), from_raw(b >> y), from_raw(c >> z))
+}
+
+// A dividend that is a multiple of half the divisor, or one step beside it.
+property(q: i32, b: i32, y: u32 in 0..=30, beside: i64 in -1..=1, c: i64, z: u32 in 0..=62) {
+  let by = i64(b) >> y
+  let steps: i64 in -most..=most - 1 = clamp((i128(by) * (2 * i128(q) + 1)) >> 17)
+  let near_: fixed64 = from_raw(steps + beside)
+  let d: fixed64 = from_raw(by)
+  over_15(near_, d, from_raw(c >> z)) and over_9(near_, d, from_raw(c >> z)) and over_4(near_, d, from_raw(c >> z))
+}
+
+// A square, or one step beside it.
+property(q: i64, x: u32 in 0..=62, beside: i64 in -1..=1) {
+  let side = abs(i128(q >> x))
+  let steps: i64 = clamp(((side * side) >> 16) + beside, 0, most)
+  let a: fixed64 = from_raw(steps)
+  let b: fixed64 = from_raw(clamp(side, 0, most))
+  roots_0(a, b)
+      and roots_1(a, b)
+      and roots_2(a, b)
+      and roots_3(a, b)
+      and roots_4(a, b)
+      and roots_5(a, b)
+      and roots_6(a, b)
+      and roots_7(a, b)
+      and roots_8(a, b)
+      and roots_9(a, b)
+      and roots_10(a, b)
+      and roots_11(a, b)
+      and roots_12(a, b)
+      and roots_13(a, b)
+      and roots_14(a, b)
+      and roots_15(a, b)
+}
+
+property(a: fixed32, b: fixed32, c: fixed32) { of_short(a, b, c) }
+property(a: i32, b: i32, c: i32, x: u32 in 0..=30, y: u32 in 0..=30, z: u32 in 0..=30) {
+  let p: fixed64 = from_raw(a >> x)
+  let q: fixed64 = from_raw(b >> y)
+  let r: fixed64 = from_raw(c >> z)
+  of_short(fixed32(p), fixed32(q), fixed32(r))
+}
+property(u: unit64, w: unit64, x: fixed64, y: fixed64) { of_units(u, w, x, y) and roots_of_others(u, w) }
+property(u: i64, w: i64, x: i64, a: u32 in 0..=62, b: u32 in 0..=62, c: u32 in 0..=62) {
+  let p = unit_from_raw(u >> a)
+  let q = unit_from_raw(w >> b)
+  of_units(p, q, from_raw(x >> c), from_raw(u >> c)) and roots_of_others(p, q)
+}
+
+// Where the ends lie, and one step on either side.
+const places: [i64] = [
+  -9223372036854775807, -9223372036854775806, -36028797018963969, -36028797018963968, -36028797018963967,
+  -281474976710657, -281474976710656, -281474976710655, -140737488355329, -140737488355328, -140737488355327,
+  -140737488355326, -70368744177665, -70368744177664, -70368744177663, -4294967297, -4294967296, -4294967295, -65537,
+  -65536, -65535, -65534, -32769, -32768, -32767, -16385, -16384, -16383, -2, -1, 0, 1, 2, 3, 16383, 16384, 16385,
+  32766, 32767, 32768, 32769, 32770, 65534, 65535, 65536, 65537, 1048575, 1048576, 1048577, 16777214, 16777215,
+  16777216, 16777217, 33554430, 33554431, 33554432, 33554433, 2147483646, 2147483647, 2147483648, 2147483649,
+  4294967294, 4294967295, 4294967296, 4294967297, 17179869183, 17179869184, 17179869185, 17179869186, 70368744177662,
+  70368744177663, 70368744177664, 70368744177665, 140737488355326, 140737488355327, 140737488355328, 140737488355329,
+  281474976710654, 281474976710655, 281474976710656, 281474976710657, 562949953421311, 562949953421312, 562949953421313,
+  1125899906842623, 1125899906842624, 1125899906842625, 2251799813685247, 2251799813685248, 2251799813685249,
+  36028797018963967, 36028797018963968, 36028797018963969, 4611686018427387903, 4611686018427387904,
+  4611686018427387905, 9223372036854775806, 9223372036854775807
+]
+
+example {
+  all(for a in places {
+    all(for b in places { of_whole(from_raw(a), from_raw(b), from_raw(a)) and of_whole(from_raw(a), from_raw(b), 1) })
+  })
+}
