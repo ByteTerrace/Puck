@@ -152,3 +152,46 @@ fn read_by_a_name(a: &Arenas.Arena) -> u32 {
   d.taken = some(a = &a)
   return answered_to_a_name(a = &a, d = &d, do = (v) { v })  // says E019
 }
+
+// The same where the desk is one that a caller handed in.
+fn the_emptied_member_behind_of_a_caller(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  moved_out_and_lent_the_member(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn emptied_in_a_call_of_a_caller(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  emptied_by_another(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn held_in_a_third_of_a_caller(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  by_a_third(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}
+
+fn stored_where_it_was_of_a_caller(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  back_into_taken(d = &d, do = (v) { v })
+  a.reset(0)
+  return d.taken[0] else 1  // says E019
+}
+
+// Of the two that the function may put there, one is in its name and one is what the block gives.
+fn one_of_the_two(d: &Desk, q: bool, do: fn(v: [u32]) -> [u32]) {
+  let had = d.taken
+  d.taken = []
+  d.other = if q then had else do(v = d.third)
+}
+fn either(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, q: bool) -> u32 {
+  d.taken = some(a = &a)
+  d.third = some(a = &b)
+  one_of_the_two(d = &d, q = q, do = (v) { v })
+  a.reset(0)
+  return d.other[0] else 1  // says E019
+}

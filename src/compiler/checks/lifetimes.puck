@@ -5398,6 +5398,37 @@ positional fn is_around(l: &Lifetimes, a: u32, b: u32) -> bool {
   return one.base == other.base and Abodes.along(one.path, other.path) == .sure
 }
 
+// Ends what each view in the struct of [type] at [path] in the memory [base] shows, by the step [by].
+positional fn end_views(
+  l: &Lifetimes,
+  types: &Types.Table,
+  base: u32,
+  path: u128,
+  type: u32,
+  left: u32,
+  by: u32,
+) depth 5 bound greatest(u32) {
+  if left == 0 or types.row(type).is.form != .record { return }
+  let parts = types.parts(types.row(type).is.parts)
+  for nth in 0..u32(length(parts)) {
+    let its = parts[nth].type
+    if Givers.is_source(&types, its) { continue }
+    let way = Abodes.joined(path, Abodes.pushed(0, min(nth + 1, Abodes.last_member)))
+    if types.row(its).is.form == .record {
+      end_views(&l, &types, base, way, its, left - 1, by)
+      continue
+    }
+    if types.row(its).traits & .holds_view == .none { continue }
+    let shown = lies_in(&l, &types, &l.now, within(&l, base, way), true)
+    for n in 0..size(&l, shown) {
+      let k = member(&l, shown, n)
+      let one = base_of(&l, k)
+      if k == outer or one.is_sum { continue }
+      if one.kind == .room or one.kind == .found or one.kind == .place { finish(&l, SetPools.one(k), by) }
+    }
+  }
+}
+
 // Gives back what a callee does at the places `of`, from the mark on that [by] says.
 positional fn ends(
   l: &Lifetimes,
@@ -5427,6 +5458,16 @@ positional fn ends(
   }
   let taken = if own == empty then empty else give_back(&l, &types, &facts, own, at, mark, 0, false)
   l.now.ended = SetPools.without(&l.sets, l.now.ended, SetPools.without(&l.sets, own, ended_before))
+  // `ends of` ends what the views in `of` show, also beside a source of its own, which [give_back] ends. What has no
+  // source gives that back with [spend]. It is said of one struct that is known alone, and of no caller of this function.
+  if mark == nowhere and since == 0 and what.rest & Summaries.shown == 0 and is_single(all_of) {
+    let k = first_of(&l, all_of)
+    let place = abode(&l, k)
+    let type = Abodes.type_at(&types, base_of(&l, k).type, place.path)
+    if is_one(&l, k) and type != 0 and Givers.has_source(&types, type) and not Givers.is_source(&types, type) {
+      end_views(&l, &types, place.base, place.path, type, most_nested, at)
+    }
+  }
   if of == empty { return taken }
   // Of a mark that the function was handed only its callers know what lay there before.
   var gone = give_back(&l, &types, &facts, of, at, mark, 0, mark == nowhere and since == 0)
@@ -7732,7 +7773,16 @@ positional fn meant_since(
   l.now.holds = at_call.holds
   let was = meant(&l, &types, &m, f, at, step, by, more)
   l.now.holds = holds
-  return both(&l, made, was)
+  // What is there still on one way is the same memory. Where the state at hand has it so, that says which runs find it,
+  // and the one from the call, which another block may have given back since, is not added beside it.
+  let from = l.desk.count
+  for n in 0..size(&l, made) {
+    let k = member(&l, made, n)
+    let one = abode(&l, k)
+    if k != outer { l.room.push(&l.desk, within(&l, first_made(&l, one.base), one.path)) }
+  }
+  let has_now = gathered(&l, from)
+  return both(&l, made, without_found(&l, was, has_now))
 }
 
 // Has the parameters of the block [block] lead to what the function hands to it in its last run, all but the last
