@@ -135,8 +135,8 @@ example {
   list.count == 64
 }
 
-// Keep the slow path separate with [push]'s argument order so the fast path needs no register saves or values live
-// across a call.
+// Growing is apart from [push], which asks the source for nothing while there is room. The parameters are in the order
+// of [push].
 fn push_grown(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
   return reserve(of = &to, least = to.count + 1, from = &from) and to.push(item)
 }
@@ -346,7 +346,8 @@ workload(head: u32 in 0..events, held: u32 in 0..=events, item: u32) {
   push_ring(to = &ring, item = item, from = &arena.source)
 }
 
-// Keep allocation off the path with a free slot. After a failed resize the original block is intact.
+// Growing is apart from [push_ring], which asks the source for nothing while a slot is free. After a failed resize the
+// original block is intact.
 fn push_ring_grown(to: &Rings.Ring(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
   return reserve_ring(of = &to, least = u64(to.count) + 1, from = &from) and to.push(item)
 }
