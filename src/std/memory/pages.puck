@@ -122,6 +122,9 @@ export struct System {
   at_refusal: Reserved
   /// What [Arenas] have committed ([count_committed]).
   committed: Committed
+  /// Whether [count_committed] counts. Nobody counts what nobody will read: every core that commits memory would write
+  /// the same few words. Set it before the first arena opens.
+  counts: bool = false
   /// How many requests [Arenas] had no memory for. Who asks in many places, and goes on without it here and there,
   /// finds out at the end whether something can be missing.
   lacks: u64 = 0
@@ -191,6 +194,7 @@ export fn unnote(by: &System, kind: u32 in 0..kinds, bytes: u64) {
 
 /// Counts [bytes] more as committed under the number [kind].
 export fn count_committed(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  if not by.counts { return }
   let now = wrap(atomic_add(u64, address(by.committed.now[kind]), bytes) + bytes)
   // One atomic add while the highest stands. What is read without one can only be too low, and [raise] looks again.
   if now > by.committed.highest[kind] { raise(at = address(by.committed.highest[kind]), to = now) }
@@ -198,11 +202,13 @@ export fn count_committed(by: &System, kind: u32 in 0..kinds, bytes: u64) {
 
 /// Takes back [bytes] of what [count_committed] counted under the number [kind].
 export fn count_given_back(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  if not by.counts { return }
   let _ = atomic_add(u64, address(by.committed.now[kind]), wrap(0 - bytes))
 }
 
 example {
   let s = stack(System)
+  s.counts = true
   s.count_committed(kind = 2, bytes = 131072)
   s.count_given_back(kind = 2, bytes = 65536)
   s.count_committed(kind = 2, bytes = 4096)

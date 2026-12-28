@@ -59,12 +59,14 @@ export struct Shell {
 export fn open(m: &Shell, start: ptr) -> bool {
   Os.open_memory(to = &m.system)
   let word = stack([u8; 1024])
+  // Ahead of every arena, so that what is given back was counted when it was taken.
+  let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
+  m.tells_memory = map == "1"
+  m.system.counts = m.tells_memory
   let number = Os.variable(name = "PUCK_HASHES", to = &word) else ""
   m.system.secret = Texts.parse_u64(text = number) else 0
   let guard = Os.variable(name = "PUCK_GUARD", to = &word) else ""
   if guard == "1" and not Arenas.guard(by = &m.system) { return false }
-  let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
-  m.tells_memory = map == "1"
   m.use_cache(Os.variable(name = "PUCK_CACHE", to = &word) else "")
   let processor = Os.variable(name = "PUCK_PROCESSOR", to = &word) else ""
   m.lessens = processor == "least"
