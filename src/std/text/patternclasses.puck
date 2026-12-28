@@ -449,8 +449,8 @@ struct Surveyed {
 }
 
 // Writes for each block of [to] what the spans of [first] and [second] say of it. Spans of one code point have bits of
-// their own each, so they are put together by `|`. Returns how many blocks are covered in part, or `none` if there is no
-// room.
+// their own each, so they are put together by `|`. Returns how many blocks are covered in part, or `none` if there is
+// no room.
 positional fn survey(to: &[Surveyed], first: [u64], second: [u64]) -> u32? {
   var mixed: u32 in 0..=most_mixed = 0
   for list in 0..2 {
