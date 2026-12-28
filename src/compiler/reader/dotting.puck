@@ -13,6 +13,7 @@ import Designating
 import Scripting
 import Settling
 import Stirring
+import Subjects
 import Types
 import Typing
 import Waiting
@@ -207,6 +208,20 @@ export positional fn end_nobody(c: &Writing.Writer, at: u32) {
   let _ = d.close(at, [])
 }
 
+// The place that an assignment writes, if [node] is that or what it lies in.
+positional fn written_to(s: &Subjects.Subject, node: u32) -> u32? {
+  var at = node
+  while true bound greatest(u32) {
+    let parent = s.tree.parent(at)
+    if s.first(parent) != at { return none }
+    let kind = s.kind(parent)
+    if kind == .Assign or (kind == .Binary and s.tree.adds(s.tree.parent(parent))) { return at }
+    if kind != .Select and kind != .Element and kind != .Part and kind != .Group { return none }
+    at = parent
+  }
+  return none
+}
+
 /// The state before, which `migrate` reads as `old`.
 export positional fn earlier(c: &Writing.Writer, node: u32) -> Writing.Found {
   let role = (c.s.m.functions.get(c.function) else Modules.Function()).role
@@ -214,8 +229,12 @@ export positional fn earlier(c: &Writing.Writer, node: u32) -> Writing.Found {
     Naming.unknown_name(&c, c.s.first(node), "old")
     return c.broken()
   }
-  // Without the state before nobody knows its fields, and nothing is told of them.
-  if c.older == 0 { return c.broken() }
+  // Without the state before nobody knows its fields, and nothing is told of them but that they are not written.
+  if c.older == 0 {
+    c.s.lacks_before = true
+    if let to = written_to(&c.s, node) { Naming.cannot_write(&c, to, Writing.Found(is = .place)) }
+    return c.broken()
+  }
   let d = &c.draft
   let there = d.pure(Core.Step(op = .state, type = d.place_type(c.older, false), number = 1), [])
   return member(&c, Settling.place(&c, there, c.older, false), node)
@@ -268,7 +287,10 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
     if what.means == .type or what.means == .kind {
       let is = c.s.row(want).is
       // Only where the type was there before this word is read: elsewhere it can be the word that gives it.
-      if what.means == .type and is_behind(&c, node) and is.form == .choice and is.marks & .optional == .none
+      if what.means == .type
+          and is_behind(&c, node)
+          and is.form == .choice
+          and is.marks & .optional == .none
           and (c.s.m.declared.get(what.at) else Modules.Declared()).type == want {
         c.s.tell(
           .T037,
@@ -313,7 +335,9 @@ export positional fn behind(c: &Writing.Writer, node: u32, found: Writing.Found)
   if found.is == .broken { return found }
   if found.is == .constant and Constants.is_table(&c, found) { return no_member(&c, node, found) }
   return member(
-    &c, Settling.led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found), node
+    &c,
+    Settling.led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found),
+    node,
   )
 }
 

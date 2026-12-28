@@ -254,7 +254,7 @@ export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
         new = 0
       }
       let node = &nodes[at - 1] else { return none }
-      let ends = of.leads(sat(at - 1))
+      let ends = of.leads((at - 1))
       if node.next < length(ends) {
         let end = ends[node.next]
         node.next = node.next + 1

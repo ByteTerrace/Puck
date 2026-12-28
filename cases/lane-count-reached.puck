@@ -1,0 +1,30 @@
+// A way of a function over lanes counts as reached where some number of lanes that the `where` allows takes it, also
+// one that no call has: the way for four lanes reads a lane that only they have, and `uncalled` is called with two.
+module Reached
+fn last(v: fixed64xN) -> fixed64 where N in 2..=4 {
+  if N == 4 {
+    return v.w
+  } else if N == 3 {
+    return v.z
+  } else {
+    return v.y
+  }
+}
+fn uncalled(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  if N == 3 { return v.z }
+  return v.y
+}
+fn in_a_value(v: fixed64xN, k: u32) -> fixed64 where N in 2..=4 {
+  return match k {
+    0 { if N == 4 { v.w } else { v.x } }
+    else { v.y }
+  }
+}
+example {
+  last(v = (1fixed64, 2)) == 2
+  last(v = (1fixed64, 2, 3)) == 3
+  last(v = (1fixed64, 2, 3, 4)) == 4
+  uncalled(v = (1fixed64, 2)) == 2
+  in_a_value(v = (1fixed64, 2), k = 0) == 1
+  in_a_value(v = (1fixed64, 2, 3, 4), k = 0) == 4
+}

@@ -342,7 +342,7 @@ positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
   let count = c.ins.count
   let had: &[Lir.Ins] = room.copy(c.ins.used())
   let refs: &[u32] = room.zeros(c.labels)
-  let now: &[u32] = room.zeros(sat(u64(count) + 1))
+  let now: &[u32] = room.zeros((u64(count) + 1))
   if room.short { return }
   for i in had { if i.op == .jump or i.op == .jcc { counts(&refs, i.label) } }
   for at in c.ways.used() { counts(&refs, at) }

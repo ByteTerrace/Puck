@@ -311,7 +311,7 @@ positional fn part(m: &Shell.Shell, v: &Book, at: u32, heads: bool) -> [u8] {
   // Of two pages with one name the first is meant.
   for page in facts.pages {
     let run = v.names.find(page.name) else { continue }
-    let _ = p.word(sat(u32(count(for home in homes_of(&v, run) where home.is_own and home.source < at))))
+    let _ = p.word(u32(count(for home in homes_of(&v, run) where home.is_own and home.source < at)))
   }
   if not heads {
     let folder = Paths.folder_of((v.sources[at] else Assembling.Source()).path)
@@ -526,7 +526,7 @@ enum Change: u8 {
 // Where the source [k] of [count] stands, of which the last two have one name.
 positional fn place_after(change: Change, k: u64, count: u64) -> u64 {
   let first_twin = sat(count - 2)
-  if k >= first_twin { return if change != .swapped then k else if k == first_twin then sat(k + 1) else first_twin }
+  if k >= first_twin { return if change != .swapped then k else if k == first_twin then (k + 1) else first_twin }
   return if change == .turned then sat(first_twin - 1 - k) else k
 }
 
@@ -673,14 +673,14 @@ positional fn go(p: &Pens.Pen, one: &Verdict, room: &Supplies.Supply) {
   one.counts.identities = p.word(one.counts.identities)
   one.outside = p.digest(one.outside)
   let had = one.remarks
-  let count = p.word(sat(u32(length(had))))
+  let count = p.word(u32(length(had)))
   let all = stack(Lists.List(Remark))
   for k in 0..count {
     let own = stack(had[k] else Remark(said = Said.Mistake(start = 0, end = 0, code = .T032)))
     pass_bytes(&p, address(own.said), u32(size(Said.Mistake)))
-    let edits: &[Said.Edit] = room.zeros(p.word(sat(u32(length(own.edits)))))
+    let edits: &[Said.Edit] = room.zeros(p.word(u32(length(own.edits))))
     for n in 0..length(edits) { edits[n] = own.edits[n] else Said.Edit(0, 0, Said.Run(), .placeholder) }
-    pass_bytes(&p, address(edits), sat(u32(size(Said.Edit) * length(edits))))
+    pass_bytes(&p, address(edits), u32(size(Said.Edit) * length(edits)))
     let words = p.long_text(own.words)
     if not p.is_whole() { break }
     room.push(&all, Remark(said = own.said, edits = edits, words = room.copy(words)))
@@ -805,7 +805,7 @@ positional fn takes(m: &Shell.Shell, v: &Book, at: u32, now: Learned) {
 positional fn learned_words(m: &Shell.Shell, v: &Book, one: Learned) -> [u32] {
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
-  let _ = p.word(sat(u32(length(one.all))))
+  let _ = p.word(u32(length(one.all)))
   for lie in one.all {
     let _ = p.string(v.names.text(lie.home))
     let _ = p.string(lie.said)

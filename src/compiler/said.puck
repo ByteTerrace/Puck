@@ -46,6 +46,7 @@ export enum Code: u8 {
   X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 BUD07 = 175
   SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
   SEC09 = 184 E020 = 185 T051 = 186 T052 = 187
+  T053 = 188
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -300,7 +301,7 @@ example {
 
 /// Whether [code] is only a remark: a module with it is right, and its program is made.
 export positional fn is_remark(code: Code) -> bool {
-  return code == .E018 or code == .T043 or code == .T052 or code == .X005
+  return code == .E018 or code == .T043 or code == .T052 or code == .T053 or code == .X005
 }
 
 const code_names: [[u8]] = [
@@ -492,6 +493,7 @@ const code_names: [[u8]] = [
   "E020",
   "T051",
   "T052",
+  "T053",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -505,7 +507,10 @@ const rules: [[u8]; Code] = [
   A003 = "Supply a default for a state field, flag or array element if its type provides none.",
   A004 = "Use zero or a list of elements for an array default and a constant of the declared type elsewhere.",
   A005 = "Use `break` and `continue` only inside a loop.",
-  A006 = "A statement cannot run if every path to it ends in `return`, `break` or `continue`.",
+  A006 = """
+  path: A statement cannot run if every path to it ends in `return`, `break` or `continue`.
+  lanes: In a function over lanes, some number of lanes that the `where` allows reaches each line.
+  """,
   A007 = "Return a result on every path through a function with a result type or a graphics stage.",
   A008 = "Give each binding a type or an initial value.",
   A010 = """
@@ -756,6 +761,7 @@ const rules: [[u8]; Code] = [
   state: A field of the state does not say how many of its bits are used, but a member of a struct in it does.
   """,
   T052 = "What an `else` stands behind can succeed for some value, or only what the `else` does is needed.",
+  T053 = "A decimal in a divisor that no step of its type is makes the divisor finer, and the division longer.",
   X001 = """
   order: Put `property` and `example` in any order before `workload`.
   owner: Tests follow a function, `tick` or `begin`.

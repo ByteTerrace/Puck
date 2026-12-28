@@ -165,27 +165,27 @@ fn quoted(to: &[u16], from: u64, word: [u16]) -> u64? {
   var at = from
   if not is_plain {
     to[at] = '"' else { return none }
-    sat(at += 1)
+    at += 1
   }
   var slashes: u32 = 0
   for c in word {
     if c == '"' {
       for _ in 0..=slashes bound Startup.longest else { return none } {
         to[at] = '\\' else { return none }
-        sat(at += 1)
+        at += 1
       }
     }
     to[at] = c else { return none }
-    sat(at += 1)
-    slashes = if c == '\\' then sat(slashes + 1) else 0
+    at += 1
+    slashes = if c == '\\' then (slashes + 1) else 0
   }
   if is_plain { return at }
   for _ in 0..slashes bound Startup.longest else { return none } {
     to[at] = '\\' else { return none }
-    sat(at += 1)
+    at += 1
   }
   to[at] = '"' else { return none }
-  return sat(at + 1)
+  return (at + 1)
 }
 
 // Two words of these signs come back as they were, with [Startup.split] as the C library.
@@ -334,7 +334,7 @@ fn begun(
   for one in what.words {
     if at.code != 0 { return at.code }
     line[at.value] = ' ' else { return too_long }
-    at = put_word(line = &line, from = sat(at.value + 1), word = one, room = &word)
+    at = put_word(line = &line, from = (at.value + 1), word = one, room = &word)
   }
   if at.code != 0 { return at.code }
   line[at.value] = '\0' else { return too_long }
@@ -485,7 +485,7 @@ export fn end_all(running: &Services.Running) -> u32 {
   var waited: u32 = 0
   while code == 0 and count_in(job = job) != 0 bound last_wait {
     if waited == last_wait { code = is_late }
-    waited = sat(waited + 1)
+    waited = (waited + 1)
     Startup.pause(milliseconds = 1)
   }
   return code

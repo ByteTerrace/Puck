@@ -1,11 +1,10 @@
-/// `puckc measure --judge`: which of two things takes fewer cycles, by several runs of `puckc measure --json` and not by
-/// one.
+/// `puckc measure --judge`: which of two things takes fewer cycles, by several runs of `puckc measure --json` and not
+/// by one.
 ///
 /// A run is a process of its own. What differs from one to the next, such as the pages that the system gave, differs in
 /// no other way, so the runs are what is counted here and not the samples of one. A file is a run, or as many as it has
-/// lines of one row. Of each question, a row in one of its two loops,
-/// there are as many numbers for either side as there are runs, and [Samples.chance] says how often chance alone would
-/// have them as far apart.
+/// lines of one row. Of each question, a row in one of its two loops, there are as many numbers for either side as
+/// there are runs, and [Samples.chance] says how often chance alone would have them as far apart.
 ///
 /// Of a hundred questions about the same code five have a chance under 5 in 100. So no question is judged by itself:
 /// [Samples.certain] takes all of them together, and of those it lets pass no more than the share that somebody asked
@@ -272,7 +271,7 @@ positional fn cycles_text(p: &Excerpts.Page, cycles: i64) -> [u8] { return steps
 positional fn parts(cycles: i64, of: i64 in 1..=1000) -> i64 {
   let whole = i128(cycles) * of
   let half = raw(fixed64(1)) / 2
-  return sat(i64((if whole < 0 then whole - half else whole + half) / raw(fixed64(1))))
+  return i64((if whole < 0 then whole - half else whole + half) / raw(fixed64(1)))
 }
 
 // By how much the second side is off the first, in tenths of a percent.
@@ -293,7 +292,7 @@ positional fn say(p: &Excerpts.Page, w: &Work, all: [Question], runs: u32, share
   var whole: u32 = 0
   for one in all {
     if not one.is_whole { continue }
-    sat(whole += 1)
+    whole += 1
     sat(counts[u8(one.verdict)] += 1)
     if one.verdict != .first and one.verdict != .second { continue }
     if counts[2] + counts[3] == 1 {

@@ -10,8 +10,8 @@ import Arenas
 import Lists
 import Supplies
 
-/// The places of a move by numbers of the caller: two places are the same if their numbers are. [from] is 0 for what
-/// no move writes, such as a number.
+/// The places of a move by numbers of the caller: two places are the same if their numbers are. [from] is 0 for what no
+/// move writes, such as a number.
 export struct Pair { to: u64 = 0 from: u64 = 0 }
 
 /// One move of the order that was found. With [ring] other than 0 the next [ring] moves, from this one on, are a ring:
@@ -116,8 +116,13 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let acts = stack(Lists.List(Act))
-  let pairs = stack([Pair(to = 2, from = 1), Pair(to = 3, from = 2), Pair(to = 4, from = 1), Pair(to = 5, from = 6),
-      Pair(to = 6, from = 5)])
+  let pairs = stack([
+    Pair(to = 2, from = 1),
+    Pair(to = 3, from = 2),
+    Pair(to = 4, from = 1),
+    Pair(to = 5, from = 6),
+    Pair(to = 6, from = 5)
+  ])
   order(pairs, &room, &acts)
   let all = acts.used()
   length(all) == 5 and all[0].move == 1 and all[1].move == 0 and all[2].move == 2

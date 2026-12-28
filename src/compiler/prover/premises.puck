@@ -355,7 +355,7 @@ positional fn from_ways(
   while region != 0 bound greatest(u32) {
     let one = k.body.regions[region] else { return }
     // Only the last step of a region leaves it here, as a choice of values has it.
-    let last = k.body.step(sat(max(one.end, 1) - 1))
+    let last = k.body.step((max(one.end, 1) - 1))
     if last.op != .leave or last.to != value.of { return }
     for at in one.first..max(one.first, max(one.end, 1) - 1) {
       let other = k.body.step(at)

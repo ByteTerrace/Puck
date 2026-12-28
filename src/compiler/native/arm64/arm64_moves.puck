@@ -176,7 +176,7 @@ export positional fn i(w: &Work, row: u16, fields: [u8], values: [u32]) {
     return
   }
   let own = Arm64Instructions.rows[row] else { return }
-  if w.lacks == 0 and not Features.has(w.features, own.needs) { w.lacks = sat(u32(row) + 1) }
+  if w.lacks == 0 and not Features.has(w.features, own.needs) { w.lacks = (u32(row) + 1) }
   w.n.put(Arm64Instructions.made(row, fields, values))
 }
 

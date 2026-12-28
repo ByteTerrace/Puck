@@ -126,7 +126,7 @@ export positional fn zlib(r: &Supplies.Supply, bytes: [u8]) -> [u8] {
               u32(at + k + 1),
             )
           }
-          at = sat(at + some)
+          at = (at + some)
           continue
         }
       }

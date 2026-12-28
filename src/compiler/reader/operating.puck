@@ -20,9 +20,9 @@ import Written
 
 const nowhere: u32 = Writing.nowhere
 
-export positional fn truth(
-  c: &Writing.Writer, at: u32
-) -> Writing.Found { return Operators.value(&c, at, c.s.plain(.bool)) }
+export positional fn truth(c: &Writing.Writer, at: u32) -> Writing.Found {
+  return Operators.value(&c, at, c.s.plain(.bool))
+}
 
 /// The other truth value than [at].
 export positional fn opposite(c: &Writing.Writer, at: u32) -> u32 {
@@ -151,7 +151,11 @@ export positional fn of_flags(
   }
   if op != .bits_and and op != .bits_or and op != .bits_xor {
     c.s.tell(
-      .T006, node, "Flags are joined with `|`, `&` and `^`\nhelp: Convert them to a number to calculate.", "", ""
+      .T006,
+      node,
+      "Flags are joined with `|`, `&` and `^`\nhelp: Convert them to a number to calculate.",
+      "",
+      "",
     )
     return c.broken()
   }
@@ -300,9 +304,7 @@ export positional fn root_of(c: &Writing.Writer, node: u32) -> Modules.Meaning {
 
 /// Tells that no reference leads to what [node] takes or stands before.
 export positional fn no_reference(c: &Writing.Writer, node: u32) -> Writing.Found {
-  c.s.tell(
-    .T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", ""
-  )
+  c.s.tell(.T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", "")
   return c.broken()
 }
 
@@ -351,9 +353,7 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
 
 // Tells that the `&` at [node] shows no struct that lies in memory.
 positional fn no_struct(c: &Writing.Writer, node: u32) -> Writing.Found {
-  c.s.tell(
-    .T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", ""
-  )
+  c.s.tell(.T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", "")
   return c.broken()
 }
 
@@ -760,9 +760,7 @@ export positional fn asks_none(c: &Writing.Writer, node: u32) -> u32 {
 /// whether that lives. Its parts are the population and the number.
 export positional fn asks_member(c: &Writing.Writer, op: Core.Op, node: u32) -> bool {
   let one = Typing.ungrouped(&c.s, node)
-  return c.s.kind(one) == .Element
-      and (op == .equal or op == .unequal)
-      and Calling.is_population(&c, c.s.first(one))
+  return c.s.kind(one) == .Element and (op == .equal or op == .unequal) and Calling.is_population(&c, c.s.first(one))
 }
 
 /// Whether the member [id] of [people] is there, or is not for `==`.

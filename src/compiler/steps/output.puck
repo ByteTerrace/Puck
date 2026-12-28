@@ -14,7 +14,8 @@ import Supplies
 import Types
 
 export struct Output {
-  kept: Reserves.Reserve    /// Its lists grow in turns. A long one has a range of addresses to itself and leaves nothing behind.
+  /// Its lists grow in turns. A long one has a range of addresses to itself and leaves nothing behind.
+  kept: Reserves.Reserve
   room: Supplies.Supply     /// What lasts as long as the program.
   work: Arenas.Arena
   now: Supplies.Supply      /// What lasts as long as one function.

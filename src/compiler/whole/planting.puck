@@ -44,14 +44,14 @@ const copied: [u8] = "planted_"
 
 struct Options { only: [u8] = "" all: bool = false }
 
-/// Where a mistake ended.
+// Where a mistake ended.
 enum End: u8 {
-  refused = 0      /// The checker refuses it.
-  same = 1         /// The code is as it was.
-  unreached = 2    /// No block reaches it.
+  refused = 0      // The checker refuses it.
+  same = 1         // The code is as it was.
+  unreached = 2    // No block reaches it.
   noticed = 3
-  unnoticed = 4    /// [Case.shown] says what shows it.
-  undecided = 5    /// Nothing shows it: no input that was tried, or none can be drawn ([Case.hidden]).
+  unnoticed = 4    // [Case.shown] says what shows it.
+  undecided = 5    // Nothing shows it: no input that was tried, or none can be drawn ([Case.hidden]).
 }
 
 struct Case { mistake: Mistakes.Mistake = Mistakes.Mistake() how: End = .refused shown: [u8] = "" hidden: bool = false }
@@ -148,7 +148,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for k in 0..first.program.units.count {
     let unit = first.program.units.get(k) else { break }
     if not unit.is_asked { continue }
-    sat(modules += 1)
+    modules += 1
     let tally = told.units[k] else Examining.Tally()
     if tally.examples == 0 and tally.properties == 0 and tally.identities == 0 {
       // It is told when the memory of the modules is given back.
@@ -416,7 +416,7 @@ positional fn try_one(room: &Supplies.Supply, d: &Desk, by: &Pages.System, one: 
   for item in home..max(home, tree.node(home).next) {
     if tree.kind(item) != .Function or not Mistakes.names(&tree, item, name) { continue }
     if asked == most_users or one.how == .unnoticed { break }
-    sat(asked += 1)
+    asked += 1
     asks(&room, &d, &by, &tree, item, Swap(name = name), copy, &one)
   }
 }
@@ -571,7 +571,7 @@ positional fn element_of(type: [u8]) -> [u8] {
   var depth: u32 = 0
   for k in 0..length(inner) {
     let c = inner[k]
-    if c == '[' or c == '(' { sat(depth += 1) }
+    if c == '[' or c == '(' { depth += 1 }
     if depth == 0 and (c == ']' or c == ';') { return inner[0..k] }
     if c == ']' or c == ')' { sat(depth -= 1) }
   }
@@ -630,8 +630,8 @@ positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: boo
       item = one.mistake.item
       more = 0
     }
-    sat(more += 1)
-    sat(found += 1)
+    more += 1
+    found += 1
     if rest_of(all, more) != 0 { continue }
     write_place(&p, from, one.mistake.start)
     p.write("nobody notices ")

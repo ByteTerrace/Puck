@@ -198,8 +198,7 @@ positional fn named_by(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
   let is_callee = kind == .Name and c.s.kind(around) == .Invoke and c.s.first(around) == node
   let what = if is_callee then c.s.called(c.s.run(text)) else c.s.declared(c.s.run(text))
   // A method can have the name of a parameter or a local, which is what a name that nobody calls means then.
-  if what.means == .function and kind == .Name and not is_callee
-      and is_own(&c, node_of(&c, item), node, text) {
+  if what.means == .function and kind == .Name and not is_callee and is_own(&c, node_of(&c, item), node, text) {
     return
   }
   // `flock.Id` hangs on how many members there can be, and not on what they are.
@@ -297,7 +296,9 @@ positional fn runs(c: &Writing.Writer, node: u32) -> bool {
   if c.s.kind(whole) != .Argument { return false }
   let call = c.s.tree.parent(c.s.tree.parent(whole))
   let callee = c.s.first(call)
-  return c.s.kind(call) == .Invoke and c.s.kind(callee) == .Name and c.s.declared(c.s.name(callee, 0)).means == .function
+  return c.s.kind(call) == .Invoke
+      and c.s.kind(callee) == .Name
+      and c.s.declared(c.s.name(callee, 0)).means == .function
 }
 
 // Whether [node] stands in the clause of a struct or a state that says something of its members.

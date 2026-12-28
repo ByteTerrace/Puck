@@ -225,7 +225,7 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: 
       let weight = 1u64 << (3 * min(l.depth[i] else 0, deepest))
       for d in s.defined(&f) {
         BitWords.remove(from = live, number = d.value)
-        l.begin(d.value, sat(2 * i + 1), weight, &supply)
+        l.begin(d.value, (2 * i + 1), weight, &supply)
       }
       if s.what == .call {
         let stacked = s.stacked(&f)
@@ -234,7 +234,7 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: 
       for u in s.used(&f) {
         if u.value == Machine.nothing { continue }
         hold(live, u.value)
-        l.read(u.value, sat(2 * start), sat(2 * i + 1), weight, &supply)
+        l.read(u.value, sat(2 * start), (2 * i + 1), weight, &supply)
       }
     }
   }

@@ -1,0 +1,16 @@
+/// A second sum of one step between two steps of a first one, in the `else` of a check, which stands behind the body.
+/// The register for the word that is 0 has to be 0 there.
+module ASumBetweenTheStepsOfAnother
+const row: [u64; 4] = [4, 1, 5, 9]
+fn g(a: u64, at: u32) -> u64 {
+  let one = row[at] else {
+    let low = add_carry(a = a, b = a, carry = false)
+    let other = add_carry(a = a, b = 0, carry = false)
+    let high = add_carry(a = other.sum, b = 0, carry = low.carry)
+    return high.sum
+  }
+  return one
+}
+example { g(a = 0, at = 12) == 0 }
+example { g(a = 3, at = 12) == 3 }
+example { g(a = 1 << 63, at = 12) == (1 << 63) + 1 }

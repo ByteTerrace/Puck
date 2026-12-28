@@ -43,13 +43,16 @@ export positional fn place(c: &Writing.Writer) {
   for k in 0..count {
     let f = c.s.m.functions.get(k) else { break }
     if f.role != .plain or f.asker == 0 or f.marks & .imported != .none or f.marks & .exported == .none { continue }
-    if f.state == .broken or f.first != nowhere or f.whole != nowhere { continue }
+    if f.state == .broken or f.first != nowhere or f.whole != nowhere or not Enquiring.is_askable(&c.s, f, 1) {
+      continue
+    }
     row(&c, k, 0)
   }
   for n in 0..c.s.m.scripts.count {
     let script = c.s.m.scripts.get(n) else { break }
     let f = c.s.m.functions.get(script.function) else { continue }
     if f.marks & .exported == .none or f.state == .broken or script.type == 0 { continue }
+    if script.led != nowhere or not Enquiring.is_askable(&c.s, f, 0) { continue }
     row(&c, script.function, c.s.plain(.bool))
   }
 }
@@ -64,7 +67,7 @@ positional fn row(c: &Writing.Writer, to: u32, gives: u32) {
   param(&c, "question", address, target.node)
   param(&c, "answer", address, target.node)
   // Nobody proves what a question says. The node numbers those who ask within the range that the function says.
-  let asker = if target.asker == 0 then c.s.plain(.u32) else c.s.param_of(target, sat(target.asker - 1)).type
+  let asker = if target.asker == 0 then c.s.plain(.u32) else c.s.param_of(target, (target.asker - 1)).type
   param(&c, Enquiring.word, asker, target.node)
   let made = Modules.Function(
     name = c.s.run(c.s.kept.joined([c.s.text(target.name), suffix])),
@@ -88,12 +91,12 @@ positional fn param(c: &Writing.Writer, name: [u8], type: u32, node: u32) {
 
 // What the code of a function that answers is made of.
 struct Asked {
-  own: u32            /// The address of the state,
-  question: u32       /// of what the question says,
-  answer: u32         /// and of where the answer goes,
-  who: u32            /// and the number of who asks.
-  to: u32             /// The function that is asked for,
-  record: u32         /// and the type of the input by which it is.
+  own: u32            // The address of the state,
+  question: u32       // of what the question says,
+  answer: u32         // and of where the answer goes,
+  who: u32            // and the number of who asks.
+  to: u32             // The function that is asked for,
+  record: u32         // and the type of the input by which it is.
   node: u32
 }
 
@@ -129,7 +132,7 @@ export positional fn write(c: &Writing.Writer, at: u32) {
     node = f.node,
   )
   if let nth = first_position(for one in c.s.m.scripts.used() where one.function == f.chooses) {
-    run(&c, asked, sat(u32(nth)))
+    run(&c, asked, u32(nth))
   } else {
     answer(&c, asked)
   }
@@ -167,7 +170,7 @@ positional fn said(c: &Writing.Writer, a: Asked, first: u32, to: &Lists.List(u32
     let name = c.s.param_of(f, nth).name
     let at = first_position(for one in parts where one.name == name) else { continue }
     let start = c.draft.pure(at_struct, stack([a.question, c.draft.number(long, i64(room))]))
-    let member = Stirring.member_of(&c, there(&c, start, type, false), sat(u32(at)))
+    let member = Stirring.member_of(&c, there(&c, start, type, false), u32(at))
     c.draft.room.push(&to, Settling.load(&c, member, a.node).value)
   }
 }

@@ -64,7 +64,7 @@ positional fn settle(d: &Document, own: u32, has_child: bool, pending: &Pending,
       return
     }
   }
-  room.push(&d.nodes, Node(text = text, end = sat(d.nodes.count + 1)))
+  room.push(&d.nodes, Node(text = text, end = (d.nodes.count + 1)))
 }
 
 // Reads the `name="value"` pairs in [tag] to [d]. Returns `false` for anything else there.
@@ -221,14 +221,14 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
     }
     let place = d.nodes.count
     let first = d.attributes.count
-    let stop = if is_empty then sat(end - 1) else end
+    let stop = if is_empty then (end - 1) else end
     if not read_attributes(&d, rest[size..min(stop, length(rest))] else "", &room) { return false }
     room.push(
       &d.nodes,
       Node(
         name = bare(name),
         attributes = Spans.between(at = first, end = d.attributes.count),
-        end = if is_empty then sat(place + 1) else 0,
+        end = if is_empty then (place + 1) else 0,
       ),
     )
     if room.short { return false }

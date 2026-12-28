@@ -105,7 +105,7 @@ positional fn variant(a: &Area, type: u32, nth: u32) -> Layouts.Variant {
   of.open_variants(text = a.layout.text, r = &r)
   let made = stack(Layouts.Variant)
   if nth >= r.entries() { return made }
-  for _ in 0..sat(nth + 1) { Layouts.next_variant(r = &r, form = of.form, to = &made) }
+  for _ in 0..(nth + 1) { Layouts.next_variant(r = &r, form = of.form, to = &made) }
   return made
 }
 
@@ -261,7 +261,7 @@ export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found
     let rest = name[at..]
     let of = type_at(&a, l.type)
     let first = rest[0]
-    let close = find_byte(name, ']', sat(at + 1))
+    let close = find_byte(name, ']', (at + 1))
     if of.kind == .pool {
       let m = &l.member
       m.is_there = true
@@ -272,7 +272,7 @@ export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found
       if first != '[' or close == length(name) {
         return refuse(&r, &to, ["Give a member such as `", prefix, "[0]`, or ask for `", prefix, ".count`."])
       }
-      if not find_member(&r, &a, prefix, name[sat(at + 1)..close] else "", &to) { return false }
+      if not find_member(&r, &a, prefix, name[(at + 1)..close] else "", &to) { return false }
       l.type = of.of
       l.at = slot_at(&a, &m)
       at = sat(close + 1)
@@ -280,7 +280,7 @@ export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found
     }
     if first == '[' {
       if of.kind != .array { return refuse(&r, &to, ["`", prefix, "` is not an array. Remove the index."]) }
-      let index = number(name[sat(at + 1)..close] else "") else {
+      let index = number(name[(at + 1)..close] else "") else {
         return refuse(&r, &to, ["Give an integer index after `", prefix, "`, for example `", prefix, "[0]`."])
       }
       if index >= of.count {
@@ -293,7 +293,7 @@ export positional fn find(r: &Supplies.Supply, map: &Map, name: [u8], to: &Found
       continue
     }
     if first != '.' { return refuse(&r, &to, ["Expected a member or index after `", prefix, "`."]) }
-    let start = sat(at + 1)
+    let start = (at + 1)
     at = min(find_byte(name, '.', start), find_byte(name, '[', start))
     let word = name[start..at] else ""
     if of.kind == .vector and length(word) == 1 {
@@ -595,7 +595,7 @@ positional fn number_text(r: &Supplies.Supply, kind: Kinds.Kind, bits: u256) -> 
   let to = stack(Lists.List(u8))
   let digits: u32 = 8 * kind.bytes()
   // The sign goes on in the higher bits.
-  let is_low = kind.is_signed() and digits > 0 and (bits >> min(sat(digits - 1), 255)) & 1 != 0
+  let is_low = kind.is_signed() and digits > 0 and (bits >> min((digits - 1), 255)) & 1 != 0
   let number = if is_low and digits < 256 then bits | (~0u256 << min(digits, 255)) else bits
   Spelling.write_number(&r, &to, kind, number)
   return to.used()

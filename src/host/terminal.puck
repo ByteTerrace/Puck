@@ -333,7 +333,7 @@ fn remember(text: [u8], newline: bool) {
   }
   let ends = n > 0 and text[n - 1] == '\n'
   if e.unfinished {
-    let part = text[0..if ends and not newline then sat(n - 1) else n] else { return }
+    let part = text[0..if ends and not newline then (n - 1) else n] else { return }
     e.line_used = append(to = &e.line, used = e.line_used, text = part)
     e.unfinished = not ends and not newline
   }

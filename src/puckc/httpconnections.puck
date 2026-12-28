@@ -203,7 +203,7 @@ export positional fn read_body(c: &Connection, room: &Supplies.Supply, count: u6
     let part = c.read_body_part(count - at) else { return none }
     let to = &made[at..at + length(part)] else { return none }
     Views.copy(to = to, from = part)
-    sat(at += length(part))
+    at += length(part)
   }
   return made
 }

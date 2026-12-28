@@ -212,7 +212,7 @@ positional fn give_back(w: &ArmPlaces.Work) {
     let low = size % page
     var from = w.m.here()
     if low != 0 and size >= page {
-      w.m.add_number(sp, sp, sat(size - low))
+      w.m.add_number(sp, sp, (size - low))
       from = w.m.here()
       w.m.add_number(sp, sp, low)
     } else {
@@ -376,7 +376,7 @@ positional fn extended(w: &ArmPlaces.Work, d: u32, n: u32, bytes: u32, signed: b
     w.m.move(d, n)
     return
   }
-  let last: u32 = sat(8 * bytes - 1)
+  let last: u32 = (8 * bytes - 1)
   if signed {
     let text = if wide(size) then "sbfm Xd,Xn,#r,#s" else "sbfm Wd,Wn,#r,#s"
     w.m.by_name(text, "dnrs", [d, n, 0, min(last, 31)])
@@ -411,7 +411,7 @@ positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8
   if base.what == .buffer {
     let start = w.frame.buffers[base.value] else 0
     from = fp
-    past = sat(past + start + base.past)
+    past = (past + start + base.past)
   } else {
     from = w.real(base, x16)
   }
@@ -726,7 +726,7 @@ positional fn fixed_multiply(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.i(extr, "dnms", [5, 3, 2, bits])
   // It does not fit where the bits above the result are not all its sign.
   w.m.shift_right(6, 3, 63, true)
-  w.m.shift_right(7, 3, sat(bits - 1), true)
+  w.m.shift_right(7, 3, (bits - 1), true)
   w.m.set_number(8, most)
   w.m.rrr(eor_r, true, 8, 8, 6)
   w.m.compare(true, 7, 6)
@@ -749,7 +749,7 @@ positional fn fixed_divide(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.i(csneg, "fdnmc", [1, 12, 10, 10, Arm64Moves.pl])
   let over = w.m.n.new_label()
   let done = w.m.n.new_label()
-  w.m.shift_right(1, 9, sat(64 - bits), false)
+  w.m.shift_right(1, 9, (64 - bits), false)
   w.m.shift_left(0, 9, bits)
   w.m.compare(true, 1, 12)
   w.m.jump_if(Arm64Moves.hs, over)
@@ -1306,7 +1306,7 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 // Writes what stands behind the body: `udf #2` is the fault of division (§4).
 positional fn end(w: &ArmPlaces.Work) {
   if w.division == 0 { return }
-  w.m.n.bind(sat(w.division - 1))
+  w.m.n.bind((w.division - 1))
   w.m.by_name("udf #i", "i", [2])
 }
 

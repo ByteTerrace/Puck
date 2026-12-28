@@ -297,7 +297,7 @@ positional fn in_next_line(text: [u8], at: u64) -> u64 {
   let block = text[at..][0..33] else { return 0 }
   if block[0] != ',' { return 0 }
   let others = positions(for b in block[1..33] where look_up(blanks, b & 15) != b)
-  return if others == 0 then 0 else sat(at + 1 + tzcnt(others))
+  return if others == 0 then 0 else (at + 1 + tzcnt(others))
 }
 
 // The same for what stands apart from the value before it, or is wrong, in what [closes] ends.
@@ -521,7 +521,7 @@ export struct Escaped { scalar: u32 in 0..Utf8.scalar_end = 0 end: u64 = 0 }
 /// Reads the escape that begins with the `\` at [at].
 export positional fn escape(r: &Reader, at: u64) -> Escaped {
   let c = r.text[at + 1] else { return Escaped(end = stop(&r, .ended, length(r.text))) }
-  let behind = sat(at + 2)
+  let behind = (at + 2)
   if c != 'u' {
     let meant: u8 = match c {
       '"', '\\', '/' { c }
@@ -535,15 +535,15 @@ export positional fn escape(r: &Reader, at: u64) -> Escaped {
     return Escaped(scalar = meant, end = behind)
   }
   let first = four_digits(r.text, behind) else { return Escaped(end = stop(&r, .escape, at)) }
-  if not Utf8.is_surrogate(first) { return Escaped(scalar = first, end = sat(at + 6)) }
+  if not Utf8.is_surrogate(first) { return Escaped(scalar = first, end = (at + 6)) }
   // The first half has to be one, and the second one to follow.
   let mark = r.text[at + 6..at + 8] else ""
-  let second = four_digits(r.text, sat(at + 8)) else 0
+  let second = four_digits(r.text, (at + 8)) else 0
   if first >= Utf16.seconds or mark != "\\u" or second < Utf16.seconds or second >= Utf16.seconds_end {
-    if r.allows & .halves != .none { return Escaped(scalar = Utf8.replacement, end = sat(at + 6)) }
+    if r.allows & .halves != .none { return Escaped(scalar = Utf8.replacement, end = (at + 6)) }
     return Escaped(end = stop(&r, .surrogate, at))
   }
-  return Escaped(scalar = Utf16.joined(high = first, low = second), end = sat(at + 12))
+  return Escaped(scalar = Utf16.joined(high = first, low = second), end = (at + 12))
 }
 
 // A letter behind the slash, or a character by its number.
@@ -640,7 +640,7 @@ positional fn stops_in(word: u64) -> u64 {
 export positional fn past_word(r: &Reader, at: u64, word: u64, n: u32 in 1..=8) -> u64 {
   let eight = r.text[at..][0..8] else { return 0 }
   if (load(u64, eight) ^ word) << (64 - 8 * n) != 0 { return 0 }
-  return behind_colon(&r, sat(at + n))
+  return behind_colon(&r, (at + n))
 }
 
 // A name that is mostly the one that is expected.
@@ -655,14 +655,14 @@ workload(turn: u32 in 0..10) {
 export positional fn past_words(r: &Reader, at: u64, first: u64, last: u64, n: u32 in 9..=16) -> u64 {
   let all = r.text[at..][0..16] else { return 0 }
   if load(u64, all) != first or load(u64, all[n - 8..]) != last { return 0 }
-  return behind_colon(&r, sat(at + n))
+  return behind_colon(&r, (at + n))
 }
 
 /// Does that for one of any length, which begins with [first].
 export positional fn past_long(r: &Reader, at: u64, first: u64, front: [u8]) -> u64 {
   let eight = r.text[at..][0..8] else { return 0 }
   if load(u64, eight) != first or (r.text[at..at + length(front)] else "") != front { return 0 }
-  return behind_colon(&r, sat(at + length(front)))
+  return behind_colon(&r, (at + length(front)))
 }
 
 workload(seed: u64) {
@@ -709,11 +709,11 @@ export positional fn read_whole(r: &Reader, at: u64) -> Whole {
   if let eight = text[first..][0..8] {
     let word = load(u64, eight)
     let n = ByteWords.place_of(~AsciiWords.marks_of_digits(word) & ByteWords.eight_times(ByteWords.top))
-    let c = byte(&r, sat(first + n))
+    let c = byte(&r, (first + n))
     let is_plain = c != '.' and c | 0x20 != 'e' and (n == 1 or eight[0] != '0')
     if n > 0 and n < 8 and is_plain {
       let size = AsciiWords.eight_digits(AsciiWords.behind_zeros(word, n)) else 0
-      return Whole(size = size, is_negative = is_negative, end = sat(first + n))
+      return Whole(size = size, is_negative = is_negative, end = (first + n))
     }
   }
   var size: u64 = 0
@@ -1450,7 +1450,7 @@ workload(n: u32 in 0..=20, seed: u64) {
 // The end of the value at [at] if that is short, and else of what of it can be shown.
 positional fn end_of(text: [u8], at: u64) -> u64 where result >= at {
   let c = text[at] else { return at }
-  if c == '"' { return max(sat(text_end(text, sat(at + 1)) + 1), at) }
+  if c == '"' { return max((text_end(text, (at + 1)) + 1), at) }
   if c == '{' or c == '[' { return at + 1 }
   let rest = text[at..]
   return at
@@ -1983,11 +1983,11 @@ export positional fn next(of: &Items) -> bool {
   at = blanks_end(text, at + 1)
   if of.is_object {
     if (text[at] else 0) != '"' { return false }
-    let end = text_end(text, sat(at + 1))
+    let end = text_end(text, (at + 1))
     of.name = text[at + 1..end] else ""
-    at = blanks_end(text, sat(end + 1))
+    at = blanks_end(text, (end + 1))
     if (text[at] else 0) != ':' { return false }
-    at = blanks_end(text, sat(at + 1))
+    at = blanks_end(text, (at + 1))
   }
   if (text[at] else ']') == ']' { return false }
   of.value = Value(text = text, at = at)
@@ -2835,7 +2835,7 @@ property(seed: u64, first: u32 in 0..=60, second: u32 in 0..=60) {
     at = sat(at + n)
     Texts.trimmed(text[begun..at] else "") == (values[found] else "")
     begun = at
-    found = sat(found + 1)
+    found = (found + 1)
   }
   found == 7
 }

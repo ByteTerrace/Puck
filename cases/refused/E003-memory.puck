@@ -1,0 +1,32 @@
+// A card has no memory of a frame, and a function that a processor can run too has its tables in memory.
+module Framed
+fn heavy(x: float32) -> float32 {
+  let all = stack([x, x])
+  return all[1]
+}
+pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (heavy(x = 1.0), 0, 0, 1) }  // says E003 placeholder "memory of `stack`"
+  draw 3
+}
+
+module Within
+pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 {
+    let all = stack([float32; 2])  // says E003 placeholder "memory of `stack`"
+    all[0] = 1.0
+    (all[0], 0, 0, 1)
+  }
+  draw 3
+}
+
+module Tabled
+const shades: [float32; 3] = [1.0, 2.0, 3.0]
+fn heavy(i: u32 in 0..3) -> float32 { return shades[i] }
+fn heavier(i: u32 in 0..3) -> float32 { return heavy(i = i) }
+pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (heavier(i = 1), 0, 0, 1) }  // says E003 placeholder "a constant table that a called function reads"
+  draw 3
+}

@@ -18,11 +18,11 @@ import Pools
 import Scouting
 
 const nowhere: u32 = Pir.nowhere
-/// Of a larger buffer it is not noted which bytes are written. A block of the frame for a struct is smaller, and an
-/// array that is written whole by steps without a loop too. It is cleared as before.
+// Of a larger buffer it is not noted which bytes are written. A block of the frame for a struct is smaller, and an
+// array that is written whole by steps without a loop too. It is cleared as before.
 const most_bytes: u32 = 4096
 const per_word: u32 = 64
-/// How many bytes one instruction clears. Zeros that are left stand alone where that takes no more instructions.
+// How many bytes one instruction clears. Zeros that are left stand alone where that takes no more instructions.
 const bytes_at_once: u32 = 32
 // The most regions from one outwards, and the most that [follow] goes into one another.
 const most_outwards: u32 = 65536
@@ -179,7 +179,7 @@ positional fn settle(p: &Pools.Pool, room: &Room) {
     var at: u32 in 0..=most_bytes = 0
     while at < room.bytes bound most_bytes {
       let size = gap(&room, at)
-      if size != 0 { sat(left += 1) }
+      if size != 0 { left += 1 }
       at = min(at + max(size, 1), most_bytes)
     }
     if left != 0 {

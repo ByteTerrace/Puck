@@ -1,0 +1,60 @@
+// Beside `cases/whole-written-behind-a-run.puck`: the member that is read had what is over, or a run moved that there, also
+// where it lies in a row of which nobody knows the element.
+module WholeWrittenBehindARun
+import Arenas
+
+struct Desk { taken: [u32] more: [u32] }
+struct Shelf { rows: [[u32]; 3] more: [u32] = [] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn clears(d: &Desk, p: bool, do: fn()) {
+  if p { d = Desk(taken = [], more = []) }
+  do()
+}
+fn ends(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  clears(d = &d, p = p, do = () {
+    a.reset(0)
+    do()
+  })
+}
+fn reads_the_same(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.taken = some(a = &a)
+  ends(a = &a, d = &d, p = p, do = () { })
+  return d.taken[0] else 7  // says E019
+}
+fn moved_by_a_run(a: &Arenas.Arena, d: &Desk, p: bool) -> u32 {
+  d.more = []
+  d.taken = some(a = &a)
+  ends(a = &a, d = &d, p = p, do = () { d.more = d.taken })
+  return d.more[0] else 7  // says E019
+}
+
+fn clears_behind(d: &Shelf, do: fn()) {
+  do()
+  d = Shelf()
+}
+fn read_in_the_block(a: &Arenas.Arena, d: &Shelf, k: u32) -> u32 {
+  var sum: u32 = 0
+  d.rows[k] = some(a = &a) else { return 0 }
+  clears_behind(d = &d, do = () {
+    a.reset(0)
+    sum = d.rows[1][0] else 1  // says E019
+  })
+  return sum
+}
+fn puts_at(d: &Shelf, k: u32, v: [u32], do: fn()) {
+  d = Shelf()
+  d.rows[k] = v else { return }
+  do()
+  d = Shelf()
+}
+fn read_what_was_put(a: &Arenas.Arena, d: &Shelf, k: u32) -> u32 {
+  var sum: u32 = 0
+  puts_at(d = &d, k = k, v = some(a = &a), do = () {
+    a.reset(0)
+    sum = d.rows[1][0] else 1  // says E019
+  })
+  return sum
+}

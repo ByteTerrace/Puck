@@ -648,7 +648,9 @@ positional fn know(t: &Table, row: &Row) {
       }
       // Whoever says nothing of one means `none`.
       // By a size that is not known lie the bytes of what may be none of an open type.
-      startable | .begins | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
+      startable
+          | .begins
+          | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
           | when(of.has(.open), .packs)
     }
     record { t.know_record(&row) }
@@ -719,7 +721,7 @@ positional fn know_pool(t: &Table, row: &Row, of: Row) {
   let made = one.pool(slots = slots, makes = of.has(.peopled)) else { return }
   row.take(made.all)
   let number = Measures.numbered(slots = slots)
-  for at in stack([0, Measures.ages(slots = slots), number, made.first, sat(number + 8)]) { t.put(&t.offsets, at) }
+  for at in stack([0, Measures.ages(slots = slots), number, made.first, (number + 8)]) { t.put(&t.offsets, at) }
 }
 
 positional fn know_plain(t: &Table, row: &Row) -> Traits {

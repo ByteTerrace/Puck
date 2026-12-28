@@ -95,7 +95,7 @@ export positional fn find(c: &Writing.Writer, nth: u32) {
     }
   }
   let count = sat(c.rests.count - waits)
-  for k in 0..count { keep(&c, own.node, scope, sat(waits + k)) }
+  for k in 0..count { keep(&c, own.node, scope, (waits + k)) }
   // Only what it keeps somewhere asks for the type of a variable.
   for k in scope..max(scope, c.scopes.count) {
     let name = c.scopes.get(k) else { break }
@@ -593,7 +593,7 @@ positional fn said(c: &Writing.Writer, node: u32) -> [u8] {
 /// The number of the place where the script [own] stands while it waits at [node], or 0 if nothing can go on there.
 export positional fn number(c: &Writing.Writer, own: Modules.Script, node: u32) -> u32 {
   let nth = first_position(for one in (own.waits.view(c.rests.used()) else []) where one.node == node) else { return 0 }
-  return sat(first_wait + u32(nth))
+  return (first_wait + u32(nth))
 }
 
 /// The `wait` [nth] of the script [own].

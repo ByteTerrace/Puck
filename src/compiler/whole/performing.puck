@@ -44,11 +44,13 @@ struct Made {
 // What the thread of the host runs. Only a function of this module has an address here.
 fn host_thread(given: ptr) -> u32 { return Stores.play(given = given) }
 
-/// What a run says with `--json` beside the answers of its console: that it plays in the [store], and whether one of its
-/// worlds goes on from its save there, that the worlds got
-/// an edit of the sources, or not, what the run [told] of each world at its end, a line for each, and with which exit
-/// [code] it ends.
-struct Event { event: [u8] store: [u8] = "" goes_on: bool? = none applied: bool? = none told: [u8] = "" code: u32? = none }
+// What a run says with `--json` beside the answers of its console: that it plays in the [store], and whether one of its
+// worlds goes on from its save there, that the worlds got
+// an edit of the sources, or not, what the run [told] of each world at its end, a line for each, and with which exit
+// [code] it ends.
+struct Event {
+  event: [u8] store: [u8] = "" goes_on: bool? = none applied: bool? = none told: [u8] = "" code: u32? = none
+}
 
 positional fn tell(m: &Shell.Shell, o: &Stores.Options, one: Event) {
   if not o.json { return }
@@ -80,7 +82,9 @@ foreign puck {
 }
 
 /// What a [Stores.Watcher] gets of a run that has ended.
-export struct Run { sources: [Shell.Path] headless: bool home: [u8] root: [u8] objects: [u8] host: [u8] through: Stores.Through }
+export struct Run {
+  sources: [Shell.Path] headless: bool home: [u8] root: [u8] objects: [u8] host: [u8] through: Stores.Through
+}
 
 positional fn play_reading(
   m: &Shell.Shell,
@@ -203,7 +207,7 @@ positional fn declared(
   for one in to.used() {
     let _ = pen.flag(one.is_node)
     let _ = pen.long_text(one.name)
-    let _ = pen.word(sat(u32(length(one.exports))))
+    let _ = pen.word(u32(length(one.exports)))
     for each in one.exports { let _ = pen.long_text(each) }
   }
   if pen.is_whole() { Standing.keep(&s, key, pen.text.used(), 0) }
@@ -268,10 +272,8 @@ positional fn planned(
   to: &Assembling.Planned,
 ) -> bool {
   let words = stack([
-    one.name,
-    if asked.is_web then "web" else if asked.is_windows then "windows" else "linux",
-    if asked.through == .web then "web" else if asked.through == .wide then "wide" else "",
-    asked.out,
+    one.name, if asked.is_web then "web" else if asked.is_windows then "windows" else "linux",
+    if asked.through == .web then "web" else if asked.through == .wide then "wide" else "", asked.out
   ])
   let key = Standing.key(&m, "plan", words, sources)
   if takes_again(&m, &s, key, one, &asked, folder, &to) { return true }
@@ -418,12 +420,7 @@ positional fn prepared(
 }
 
 // The names of the worlds of [paths] in order, which the store is called by.
-positional fn names_of(
-  m: &Shell.Shell,
-  s: &Standing.Store,
-  paths: [Shell.Path],
-  to: &Lists.List(Shell.Path),
-) -> bool {
+positional fn names_of(m: &Shell.Shell, s: &Standing.Store, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> bool {
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths, &sources) { return false }
   let names = stack(Lists.List(Assembling.Named))
@@ -484,11 +481,7 @@ positional fn play_in(
   if (o.console or o.json) and reads { Shell.turn_aside() }
   let home = Checkouts.home(&m)
   if home == "" {
-    return Checkouts.refuse(
-      first = "`run` needs a checkout to build the host and node",
-      second = "",
-      third = "",
-    )
+    return Checkouts.refuse(first = "`run` needs a checkout to build the host and node", second = "", third = "")
   }
   let names = stack(Lists.List(Shell.Path))
   Standing.open(&m, o.out, &s)
@@ -525,7 +518,11 @@ positional fn play_in(
   Standing.put(&m, &s)
   if s.is_wrong { return CommandLine.failed }
   if s.injects {
-    return Checkouts.refuse(first = "nothing was cached of these worlds, so no byte of it was changed", second = "", third = "")
+    return Checkouts.refuse(
+      first = "nothing was cached of these worlds, so no byte of it was changed",
+      second = "",
+      third = "",
+    )
   }
   m.lap("the host")
   let released = Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), Systems.own)

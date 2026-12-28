@@ -703,7 +703,7 @@ positional fn ways(s: &Scribe, step: &Pir.Step) {
     while s.is_writing
         and count + u64(times) < all.count
         and row(&s.module.numbers, own, wrap(all.at + count + times), 0) == first bound greatest(u32) {
-      sat(times += 1)
+      times += 1
     }
     let which = s.number(wrap(u32(first)))
     if s.has(" x ", times > 1) { times = s.whole(times, 1, Pir.most_ways) }

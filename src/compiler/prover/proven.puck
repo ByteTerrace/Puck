@@ -41,6 +41,10 @@ export struct Shortfall {
   has_room: bool = false              /// and whether any number at all could be as it says.
   /// Of a check that a wider type would have the same low bits, the step that cuts the number.
   cut: u32 = greatest(u32)
+  /// Of a check that a divisor is not 0, where it is made of a product: the step of that product, and which of its two
+  /// factors may be 0.
+  product: u32 = greatest(u32)
+  factor: u32 in 0..=1 = 0
   /// Of a check of a `wait` by seconds, between which numbers the ticks a second are.
   third: Bounds.Range = Bounds.any
   /// Whether nobody asked what the step needs: a number that may lie outside of its type is stored or handed over. That

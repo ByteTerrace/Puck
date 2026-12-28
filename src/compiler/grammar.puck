@@ -2317,13 +2317,16 @@ positional fn fields(p: &Parser, from: Mark) {
   p.close(from, if is_state then .State else .Struct)
 }
 
-// Whether a `,` stands in the payload that begins here, outside of all brackets in it.
+// Whether the payload that begins here with a name has more than one value: a `,` stands in it, or a second name with its
+// type as the members of a `struct` have it, outside of all brackets.
 positional fn has_several(p: &Parser) -> bool {
   var level: i32 = 0
   for i in p.at..p.count {
     wrap(level += opens(p.kind_at(i)))
     if level < 0 { break }
     if level == 0 and p.kind_at(i) == .Comma { return true }
+    let is_named = p.kind_at(i) == .Name and p.kind_at(wrap(i + 1)) == .Colon
+    if level == 0 and is_named and i > p.at { return true }
   }
   return false
 }
@@ -2362,7 +2365,7 @@ positional fn named_payload(p: &Parser) {
   if p.accept(.Assign) { p.expression() }
   // The first value stands for the payload. The others are read, so that nothing in them is told again, and dropped.
   let kept = p.made.count
-  while p.accept(.Comma) and p.kind != .CloseParen bound Views.most {
+  while (p.accept(.Comma) or (p.kind == .Name and p.next == .Colon)) and p.kind != .CloseParen bound Views.most {
     if p.kind == .Name and p.next == .Colon {
       p.take()
       p.take()

@@ -80,7 +80,7 @@ fn told(units: [u16], to: &[u8]) -> Services.Answer {
     let next = units[at + 1] else 0
     let is_pair = unit >= Utf16.firsts and unit < Utf16.seconds and next >= Utf16.seconds and next < Utf16.seconds_end
     let some = Utf16.to_name(units = units[at..at + (if is_pair then 2 else 1)] else [], to = one) else ""
-    sat(bytes += length(some))
+    bytes += length(some)
     at += if is_pair then 2 else 1
   }
   return Services.Answer(value = bytes)
@@ -124,24 +124,24 @@ export fn split(line: [u16], from: u64, to: &[u16; longest], next: &[u64; 1]) ->
     var slashes: u64 = 0
     while from != 0 and (line[at] else 'x') == '\\' bound longest {
       slashes += 1
-      sat(at += 1)
+      at += 1
     }
     let c = line[at] else 0
     for _ in 0..(if c == '"' then slashes / 2 else slashes) bound longest {
       to[n] = '\\' else { return none }
-      sat(n += 1)
+      n += 1
     }
     if at >= length(line) or (is_blank(c) and not quoted) { break }
-    sat(at += 1)
+    at += 1
     if c == '"' and slashes % 2 == 0 {
       if from == 0 or not quoted or (line[at] else 'x') != '"' {
         quoted = not quoted
         continue
       }
-      sat(at += 1)
+      at += 1
     }
     to[n] = c else { return none }
-    sat(n += 1)
+    n += 1
   }
   next[0] = max(at, 1)
   return to[0..n]
@@ -159,9 +159,9 @@ fn words_of(line: [u8], to: &[u8; 64]) -> [u8] {
   for _ in 0..16 {
     let word = split(line = all, from = next[0], to = room, next = next) else { break }
     let text = Utf16.to_utf8(units = word, to = &to[n..]) else { return "" }
-    sat(n += length(text))
+    n += length(text)
     to[n] = '|' else { return "" }
-    sat(n += 1)
+    n += 1
   }
   return to[0..n]
 }

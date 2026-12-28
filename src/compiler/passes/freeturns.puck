@@ -101,7 +101,11 @@ export struct Loop {
 export positional fn is_inside(l: &Loop, c: &Edited.Code, value: u32) -> bool {
   let maker = c.maker(value)
   if maker != nowhere { return c.within(maker, l.body) }
-  return any(for one in c.params(l.body) { one == value })
+  if any(for one in c.params(l.body) { one == value }) { return true }
+  // What a loop or a branch within the turn hands on is the turn's own too, and another number in each: taken for one
+  // that no turn changes, the count of an inner loop that goes down fell out, and its turns looked free.
+  let owner = handed_by(&c, value)
+  return owner != nowhere and c.within(owner, l.body)
 }
 
 // The loop that hands [value] to its turns, or [Pir.nowhere].
@@ -274,7 +278,7 @@ positional fn add_value(c: &Edited.Code, l: &Loop, line: &Line, value: u32, by: 
         let number: i128? = Facts.constant(&c, y)
         if step.op == .add or step.op == .subtract {
           let sign: i256 = if step.op == .add then 1 else -1
-          let less = Bounds.exactly(sat(sign * (number else 0)))
+          let less = Bounds.exactly((sign * (number else 0)))
           let claim = if number == none then everything else Bounds.result(.subtract, one.claim, less)
           c.room.push(&open, Part(value = x, by = one.by, claim = claim))
           c.room.push(&open, Part(value = y, by = sat(one.by * sign), claim = everything))

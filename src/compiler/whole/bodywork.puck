@@ -2,6 +2,7 @@
 module Bodywork
 import Answering
 import Bodies
+import Branches
 import Core
 import Dispatching
 import JsonCode
@@ -49,7 +50,10 @@ export positional fn written(c: &Writing.Writer, at: u32) {
   match f.role {
     tick { Bodies.whole_tick(&c, block) }
     script { Bodies.script(&c, at, block) }
-    else { Bodies.block(&c, block) }
+    else {
+      Bodies.block(&c, block)
+      Branches.tells_unreached(&c, at, block)
+    }
   }
   let d = &c.draft
   if not d.is_dead {
