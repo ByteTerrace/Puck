@@ -158,7 +158,8 @@ export struct State {
   /// Which steps can have run a block last, with [never] where none may have, or no step where nobody follows that. A
   /// loop stands for those in its turns before, so that a step runs only once behind each way that names it.
   ran_by: u32 = never
-  passed: u32 = 0        /// what was over where a way handed it on as the value of a construct.
+  /// what was over where a way handed it on as the value of a construct, or all that a block did.
+  passed: u32 = 0
   pick: u32 = nowhere    /// The reference to one of several that was written through last ([Lifetimes.before]).
   is_reached: bool = false
 }
@@ -4651,9 +4652,7 @@ positional fn plain(
           continue
         }
         hand(&l, &types, wrap(to.value + to.count - step.operands.count + k), v)
-        if v != nowhere {
-          l.now.passed = both(&l, l.now.passed, over_now(&l, &types, &facts, leads(&l, &types, v)))
-        }
+        if v != nowhere { l.now.passed = both(&l, l.now.passed, leads(&l, &types, v)) }
       }
     }
     check {
@@ -5086,7 +5085,8 @@ positional fn blocks(
           if of == empty or Summaries.verb(Summaries.said(rows[k]).what) != u32(Summaries.Verb.ends) { continue }
           let _ = give_back(&l, &types, &facts, of, at, at, end, false)
         }
-        passed = both(&l, passed, l.now.passed)
+        // The run handed that on, and the function may have given it back since.
+        passed = both(&l, passed, over_now(&l, &types, &facts, l.now.passed))
         let _ = join(&l, &types, &facts, &behind_all, &l.now)
         for k in 0..count {
           let row = Summaries.said(rows[k])
