@@ -7,6 +7,10 @@
 /// sums, `and`, `or`, `xor`, least and greatest over all turns. Where the processor has AVX-512, comparisons and
 /// choices too.
 ///
+/// A loop whose counter goes down by 1 is taken too. Its rows are read and written from their ends: a block takes the
+/// elements below the one of its first turn and puts the lanes in the order of the turns. Such a loop gets no masks, on
+/// either processor: a mask says which turns are left, and those would be the lanes that lie last in memory.
+///
 /// With AVX-512 each block of turns is under a mask of the lanes that still have a turn, so the last one needs no loop
 /// of its own, and a lane that the mask leaves out neither reads nor writes. Without it the loop as it was does the
 /// turns that are left, and only loops that carry their counter are taken.
@@ -61,6 +65,7 @@ struct Plan {
   place: u32            // its place among what is carried, or [nowhere] for the index of the loop,
   until: u32            // and what it goes up to, or [nowhere] for a loop that turns as often as its bound says.
   wraps: bool           // Whether it may go on from the end of its type to 0.
+  down: bool            // Whether it goes down by one each turn, so that the rows are gone through from their ends.
   limit: i64            // The turn that ends the program (`while .. bound`), counted from 0, or -1 for a loop without.
   limit_asks: u32       // The step that asks whether a turn is that one, and the branch to the `fault`. No block has the
   limit_ends: u32       // two: a question in front lets only a loop of fewer turns come to the blocks.
@@ -93,7 +98,7 @@ export positional fn run(c: &Edited.Code, masks: bool) -> bool {
     if c.room.short { break }
     if not takes(&c, &p, at) { continue }
     differs = true
-    if masks or not p.needs_masks { widen(&c, &p) }
+    if is_masked(&p) or not p.needs_masks { widen(&c, &p) }
   }
   return differs
 }
@@ -103,6 +108,20 @@ export positional fn run(c: &Edited.Code, masks: bool) -> bool {
 export positional fn turns_at_once(c: &Edited.Code, at: u32) -> u32 {
   let p = stack(Plan)
   return if takes(&c, &p, at) and not p.needs_masks then p.lanes else 1
+}
+
+// Whether the blocks of the loop stand under masks.
+positional fn is_masked(p: &Plan) -> bool { return p.masks and not p.down }
+
+// [v] without what is only proved of it.
+positional fn unproved(c: &Edited.Code, v: u32) -> u32 {
+  var here = v
+  for _ in 0..8 {
+    let maker = c.maker(here)
+    if maker == nowhere or c.step(maker).op != .prove { break }
+    here = c.read_at(maker, 0)
+  }
+  return here
 }
 
 // ---- What the loop is
@@ -170,6 +189,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.width = 0
   p.needs_masks = false
   p.wraps = false
+  p.down = false
   p.accesses.clear()
   p.sums.clear()
   p.apart.clear()
@@ -232,23 +252,31 @@ positional fn counts(c: &Edited.Code, p: &Plan) -> bool {
   let cond = c.read_at(last, carried)
   if cond == nowhere or not is_inside(&c, &p, cond) or (p.uses[cond] else 0) != 1 { return false }
   let asks = c.maker(cond)
-  if asks == nowhere or (c.step(asks).op != .less and c.step(asks).op != .unequal) { return false }
+  if asks == nowhere { return false }
   let after = c.read_at(asks, 0)
   p.until = c.read_at(asks, 1)
   if is_inside(&c, &p, p.until) or not is_inside(&c, &p, after) { return false }
   let adds = c.maker(after)
   if adds == nowhere or c.step(adds).op != .add { return false }
-  if (number_of(&c, c.read_at(adds, 1)) else 0) != 1 { return false }
   p.counter = c.read_at(adds, 0)
   p.wraps = c.step(adds).mode == .wrap
   let type = c.type(p.counter)
   if type.lanes != 1 or type.kind.sort() != .unsigned or (type.kind.bytes() != 4 and type.kind.bytes() != 8) {
     return false
   }
+  // One less is the greatest number of the type more, where that wraps.
+  let by = number_of(&c, c.read_at(adds, 1)) else 0
+  let one_less: u128 = if type.kind.bytes() == 8 then greatest(u64) else greatest(u32)
+  p.down = by == one_less and p.wraps
+  if by != 1 and not p.down { return false }
+  let how = c.step(asks).op
+  // Up to a number the loop goes on while it is below, down to one while it is above. Either way it may ask whether it
+  // is there.
+  if how != .unequal and how != (if p.down then Pir.Op.greater else .less) { return false }
   let params = c.carried(at)
   p.place = nowhere
   for k in 0..carried {
-    if (params[k] else nowhere) == p.counter and c.read_at(last, k) == after { p.place = k }
+    if (params[k] else nowhere) == p.counter and unproved(&c, c.read_at(last, k)) == after { p.place = k }
   }
   let is_indexed = c.step(at).traits & .indexed == .indexed
   if p.place == nowhere and not (is_indexed and (c.params(p.body)[0] else nowhere) == p.counter) { return false }
@@ -257,6 +285,7 @@ positional fn counts(c: &Edited.Code, p: &Plan) -> bool {
   let index = c.params(p.body)[0] else nowhere
   let reads_index = is_indexed and (p.uses[index] else 1) > (if p.limit >= 0 then 1u32 else 0)
   if p.place == nowhere or reads_index { p.needs_masks = true }
+  if p.down and p.needs_masks { return false }
   p.role[p.counter] = u8(rank(Role.counted)) else { return false }
   p.role[cond] = u8(rank(Role.asks)) else { return false }
   return true
@@ -298,7 +327,7 @@ positional fn fits_lane(c: &Edited.Code, p: &Plan, v: u32) -> bool {
   let bytes: u32 = type.kind.bytes()
   if p.width == 0 {
     p.width = min(bytes, 8)
-    p.lanes = clamp((if p.masks then 64u32 else 32u32) / max(bytes, 1), 1, 64)
+    p.lanes = clamp((if is_masked(&p) then 64u32 else 32u32) / max(bytes, 1), 1, 64)
   }
   return bytes == p.width
 }
@@ -343,9 +372,15 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   }
   if op == .add and role_of(&p, a) == .counted {
     let more = number_of(&c, b) else { return false }
-    if more > most_step { return false }
     // Addresses count in 64 bits, where a number that was cut in fewer would go on.
     if step.mode != .proved and (step.mode != .wrap or c.type(r).kind.bytes() < 8) { return false }
+    // A number near the end of 64 bits is one that is taken away.
+    if step.mode == .wrap and more > most_step and more <= greatest(u64) {
+      let less: u128 = (greatest(u64) - more) + 1
+      if less > most_step { return false }
+      return gives_role(&p, r, .counted, 0, sat((p.plus[a] else 0) - i64(less)))
+    }
+    if more > most_step { return false }
     return gives_role(&p, r, .counted, 0, sat((p.plus[a] else 0) + i64(more)))
   }
   if op == .index {
@@ -427,7 +462,8 @@ positional fn is_free(c: &Edited.Code, p: &Plan) -> bool {
         continue
       }
       if OwnBuffers.is_apart(&c, &known, one.base, other.base) { continue }
-      if one.plus < 0 or other.plus < 0 { return false }
+      // The bytes of a row that goes down are reckoned from its lowest element, wherever the turns begin in it.
+      if not p.down and (one.plus < 0 or other.plus < 0) { return false }
       if any(for had in p.apart.used() { had.x == one.base and had.y == other.base }) { continue }
       c.room.push(&p.apart, Pair(x = one.base, y = other.base))
     }
@@ -557,9 +593,12 @@ positional fn block(c: &Edited.Code, p: &Plan, turn: u32, mask: u32, acc: [u32],
           row.op = .load_lanes
           got = put(&c, &p, row, [there, mask], type, region)
         }
+        // The element of the first turn lies last in a row that goes down.
+        if p.down { got = put(&c, &p, Pir.Step(op = .lanes_reversed), [got], type, region) }
         stands(&p, r, got)
       } else {
-        let value = lanes_for(&c, &p, a)
+        var value = lanes_for(&c, &p, a)
+        if p.down { value = put(&c, &p, Pir.Step(op = .lanes_reversed), [value], c.type(value), region) }
         var row = Pir.Step(op = .store, traits = step.traits & .loose, number = past)
         if mask == nowhere {
           does(&c, &p, row, [value, there], region)
@@ -633,8 +672,10 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     turns = word(&c, &p, wrap(u64(loop_.number)))
   } else {
     let until = as_type(&c, &p, p.until, long, nowhere)
-    let is_ahead = two(&c, &p, .less, start, until, truth, nowhere)
-    let span = two(&c, &p, .subtract, until, start, long, nowhere)
+    let from = if p.down then until else start
+    let to = if p.down then start else until
+    let is_ahead = two(&c, &p, .less, from, to, truth, nowhere)
+    let span = two(&c, &p, .subtract, to, from, long, nowhere)
     let one = word(&c, &p, 1)
     turns = put(&c, &p, Pir.Step(op = .select), [is_ahead, span, one], long, nowhere)
     // From a number that is not below the last one a counter gets there by way of 0, which no block does.
@@ -642,12 +683,13 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
   }
   let lanes = word(&c, &p, u64(p.lanes))
   var full = turns
-  if not p.masks {
-    let down = word(&c, &p, wrap(~(u64(p.lanes) - 1)))
-    full = two(&c, &p, .bits_and, turns, down, long, nowhere)
+  let masked = is_masked(&p)
+  if not masked {
+    let whole = word(&c, &p, wrap(~(u64(p.lanes) - 1)))
+    full = two(&c, &p, .bits_and, turns, whole, long, nowhere)
   }
 
-  if not p.masks {
+  if not masked {
     let is_long = two(&c, &p, .at_least, turns, lanes, truth, nowhere)
     may = if may == nowhere then is_long else two(&c, &p, .bits_and, may, is_long, truth, nowhere)
   }
@@ -664,10 +706,36 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
       let reads = stack(Lists.List(u32))
       for base in stack([pair.x, pair.y]) {
         var most: i64 = 0
-        for one_ in p.accesses.used() { if one_.base == base { most = max(most, one_.plus) } }
-        c.room.push(&reads, element(&c, &p, base, start, nowhere))
-        let behind = word(&c, &p, wrap(u64(most)))
-        c.room.push(&reads, two(&c, &p, .add, bytes, behind, long, nowhere))
+        var least: i64 = 0
+        for one_ in p.accesses.used() {
+          if one_.base == base {
+            most = max(most, one_.plus)
+            least = min(least, one_.plus)
+          }
+        }
+        if p.down {
+          // The lowest element is that of the last turn, and the lowest byte may lie in front of an element.
+          let last = two(
+            &c,
+            &p,
+            .subtract,
+            start,
+            two(&c, &p, .subtract, turns, word(&c, &p, 1), long, nowhere),
+            long,
+            nowhere,
+          )
+          let lowest = element(&c, &p, base, last, nowhere)
+          c.room.push(
+            &reads,
+            put(&c, &p, Pir.Step(op = .offset, number = least), [lowest], Pir.single(kind = .ptr), nowhere),
+          )
+          let behind = word(&c, &p, wrap(u64(sat(most - least))))
+          c.room.push(&reads, two(&c, &p, .add, bytes, behind, long, nowhere))
+        } else {
+          c.room.push(&reads, element(&c, &p, base, start, nowhere))
+          let behind = word(&c, &p, wrap(u64(most)))
+          c.room.push(&reads, two(&c, &p, .add, bytes, behind, long, nowhere))
+        }
       }
       let is_apart = put(&c, &p, Pir.Step(op = .disjoint), reads.used(), truth, nowhere)
       may = two(&c, &p, .bits_and, may, is_apart, truth, nowhere)
@@ -710,9 +778,14 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
   for v in begins.used() { c.room.push(&params, fresh(&c, c.type(v))) }
   c.set_params(inner, params.used())
   let past = params.get(0) else nowhere
-  let turn = two(&c, &p, .add, start, past, long, inner)
+  var turn = two(&c, &p, .add, start, past, long, inner)
+  if p.down {
+    // The lowest element of a block is that of its last turn.
+    let behind = two(&c, &p, .add, past, word(&c, &p, u64(p.lanes) - 1), long, inner)
+    turn = two(&c, &p, .subtract, start, behind, long, inner)
+  }
   var mask = nowhere
-  if p.masks {
+  if masked {
     let left = two(&c, &p, .subtract, turns, past, long, inner)
     let some = two(&c, &p, .least, left, lanes, long, inner)
     let count = as_type(&c, &p, some, Pir.single(kind = .u32), inner)
@@ -733,7 +806,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
   let gives = stack(Lists.List(u32))
   for k in 0..carried { c.room.push(&gives, starts.get(k) else nowhere) }
   if p.place != nowhere {
-    let reached = two(&c, &p, .add, start, full, long, yes)
+    let reached = two(&c, &p, if p.down then Pir.Op.subtract else .add, start, full, long, yes)
     let _ = gives.set(index = p.place, item = as_type(&c, &p, reached, counted, yes))
   }
   for k in 0..p.sums.count {
@@ -748,7 +821,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     let _ = gives.set(index = sum.nth, item = total)
   }
   var all_done = nowhere
-  if p.masks {
+  if masked {
     all_done = number(&c, &p, truth, 1, yes)
   } else {
     all_done = two(&c, &p, .equal, full, turns, truth, yes)
@@ -883,6 +956,7 @@ enum Goes: u8 {
   unequal_and_wraps = 3
   fixed = 4          // From 0 on, as often as its bound says, by its index.
   limited = 5        // As [less], and a turn that is one more than the bound says ends the program (`while .. bound`).
+  down = 6           // From the third argument down by one, as long as its number is not the fourth.
 }
 
 // A loop over rows of [kind] whose [turn] gives `%s.2` for the sum `%s`, counted by a number of [counter]. It turns
@@ -907,6 +981,8 @@ positional fn loop_of(room: &Supplies.Supply, kind: [u8], counter: [u8], goes: G
   let ends: [u8] = if is_limited then "    %over = eq %n, %most\n    if %over {\n      fault %a\n      yield\n    }\n"
       else ""
   let tail: [u8] = if is_bound then "    next %s.2\n  }\n"
+      else if goes == .down
+      then "    %i.2 = add.wrap %i, %less\n    %more = ne %i.2, %y\n    next %i.2, %s.2 while %more\n  }\n"
       else room.joined([
         "    %i.2 = add", if wraps then ".wrap" else "", " %i, %one\n    %more = ", asks,
         " %i.2, %y\n    next %i.2, %s.2 while %more\n  }\n"
@@ -916,9 +992,10 @@ positional fn loop_of(room: &Supplies.Supply, kind: [u8], counter: [u8], goes: G
     "  %zero = const u64 0\n",
     if counter == "u64" then "  %x = or %first, %zero\n  %y = or %until, %zero\n"
         else "  %x = wrap u32, %first\n  %y = wrap u32, %until\n", "  %begins = load ", kind,
-    ", %a + 1024\n  %one = const ", counter, " 1\n  %five = const ", counter, " 5\n", "  %few = const ", kind, " 3\n",
-    head, "%s: ", kind, " = %begins) -> (", if is_bound then "" else counter, if is_bound then "" else ", ", kind,
-    ") {\n", ends, turn, tail, "  return %s.3, ", if is_bound then "%y" else "%i.3", "\n}\n"
+    ", %a + 1024\n  %one = const ", counter, " 1\n  %five = const ", counter, " 5\n", "  %less = const ", counter,
+    if counter == "u64" then " 18446744073709551615\n" else " 4294967295\n", "  %few = const ", kind, " 3\n", head,
+    "%s: ", kind, " = %begins) -> (", if is_bound then "" else counter, if is_bound then "" else ", ", kind, ") {\n",
+    ends, turn, tail, "  return %s.3, ", if is_bound then "%y" else "%i.3", "\n}\n"
   ])
 }
 
@@ -1000,14 +1077,18 @@ positional fn tried(
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let source = loop_of(&room, kinds[nth], "u64", goes, max(turns, 1), turn_of(&room, how, nth, ahead))
+  // A loop that goes down begins at the end of what one that goes up ends at.
+  if goes == .down { return tries(source, masks, b, wrap(first + turns), first) }
   return tries(source, masks, b, if goes == .fixed then 0 else first, wrap(first + turns))
 }
 
 // Each turn over each kind, with rows that lie apart.
 property(how: u32 in 0..20, nth: u32 in 0..8, goes: Goes, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=140) {
   // A counter that has to meet a number begins below it.
-  let least: u32 = if goes == .unequal or goes == .unequal_and_wraps then 1 else 0
-  let is_taken = has_way(how, nth, masks) and (masks or goes != .fixed)
+  let least: u32 = if goes == .unequal or goes == .unequal_and_wraps or goes == .down then 1 else 0
+  // One that goes down gets no masks, on either processor.
+  let is_taken = if goes == .down then has_way(how, nth, false)
+      else has_way(how, nth, masks) and (masks or goes != .fixed)
   let came = tried(how, nth, goes, masks, 1200, 0, first, max(min(turns, 560 >> (nth / 2)), least))
   came == (if is_taken then Trial.same else .refused)
 }
@@ -1022,6 +1103,20 @@ property(
   turns: u32 in 1..=64,
 ) {
   let came = tried(how, nth, .less, masks, wrap(u32(trial_row + behind)), ahead, 0, turns)
+  came == .same or came == .refused
+}
+
+// The same for a loop that goes down its rows: a turn then reads what a turn before it wrote behind it.
+property(
+  how: u32 in 0..20,
+  nth: u32 in 0..8,
+  masks: bool,
+  behind: i64 in -80..=80,
+  ahead: u32 in 0..4,
+  first: u64 in 0..=3,
+  turns: u32 in 1..=64,
+) {
+  let came = tried(how, nth, .down, masks, wrap(u32(trial_row + behind)), ahead, first, turns)
   came == .same or came == .refused
 }
 
