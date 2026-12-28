@@ -1,231 +1,246 @@
 /// UUIDs of RFC 9562 (2024): 128 bits that name something without asking anybody. Windows calls one a GUID.
 ///
-///     let id = Uuids.version_4(random) else { return false }    // 16 random bytes
+///     let id = Uuids.version_4(random)                          // 16 random bytes
 ///     Uuids.write(id, &text)                                    // f81d4fae-7dec-41d0-8765-00a0c91e6bf6
 ///     let same = Uuids.read(text) else { return false }
+///
+/// A UUID is a `u128`, the number that its 16 bytes are with the first one highest (sections 4 and 6.11). So `<`,
+/// `min`, `max`, `clamp`, `==`, `hash`, maps and sets take it as it is, in the order of its bytes and of its text. `0`
+/// is the Nil UUID (section 5.9, the `GUID_NULL` of Windows), `00000000-0000-0000-0000-000000000000`, which memory of
+/// zeros holds, and `greatest(u128)` is the Max UUID (section 5.10), `ffffffff-ffff-ffff-ffff-ffffffffffff`. Neither is
+/// of any version. Where there may be no UUID, say `u128?`.
 ///
 /// This makes a UUID of random bits and has none of its own. Where these come from says what the UUID is good for:
 ///
 /// - One that nobody may guess, or that no two machines may make alike, takes the random bytes of the system, such as
-///   `Surroundings.random`: one call for a whole row, and no UUID at all if it fails. `Jobs.new_uuid` does so.
+///   `Surroundings.random`: one call for a whole row. `Jobs.new_uuid` does so, and takes none from a source of zeros.
 /// - One in a simulation, where every machine has to make the same, takes a `random` source of the world or a
 ///   [SplitMix64.Stream]. Whoever knows the seed knows all of these.
 ///
-/// A UUID begins as [empty], which names nothing and which nobody makes. It is of version 4 like all that are made
-/// here, so whoever takes no other version takes it too: `00000000-0000-4000-8000-000000000000`.
-///
-/// `==`, `hash`, maps and sets take a UUID as it is. Nothing here takes memory: whoever asks gives the room.
+/// Nothing here takes memory: whoever asks gives the room.
 module Uuids
 import SplitMix64
 import Texts
-
-/// A UUID of any version, as the bits in which it differs from [empty]: those of the first eight bytes, with the first
-/// one lowest, and of the others. So memory that is all zeros is [empty], and nothing has to begin with a value.
-export struct Uuid { front: u64 = 0 back: u64 = 0 }
-
-// Where the version stands in [Uuid.front], in the upper half of the byte 6, and the variant in [Uuid.back], in the two
-// upper bits of the byte 8 (sections 4.1 and 4.2).
-const version_place: u32 = 6 * bits(u8) + 4
-const version_mask: u64 = 0xF << version_place
-const variant_mask: u64 = 0xC0
-
-// The bytes of [empty]: version 4, the variant of the RFC, and else zeros.
-const front_of_empty: u64 = 4 << version_place
-const back_of_empty: u64 = 0x80
-
-/// The first of version 4, which names nothing. Each UUID is this one until it gets a value.
-export const empty: Uuid = Uuid()
-
-/// The last of version 4: `ffffffff-ffff-4fff-bfff-ffffffffffff`.
-export const last: Uuid = Uuid(front = ~version_mask, back = ~variant_mask)
+import Views
 
 /// How many bytes a UUID has, and how many its text.
 export const size_of_bytes: u32 = 16
 export const size_of_text: u32 = 36
 
-// How many the blocks try over rows.
-const most_tried: u32 = 20
-
-// Half of the bytes.
+// Half of the bytes, and of the bits.
 const half: u32 = size_of_bytes / 2
+const half_bits: u32 = bits(u64)
 
-/// Whether [of] is [empty]. The loops of the language ask a row, as in `any(for it in row { it.is_empty() })`.
-export positional fn is_empty(of: Uuid) -> bool { return of.front | of.back == 0 }
+// Where the version stands in the upper half of the number, in the upper half of the byte 6, and the variant in the
+// lower half, in the two upper bits of the byte 8 (sections 4.1 and 4.2).
+const version_place: u32 = 12
+const version_mask: u64 = 0xF << version_place
+const variant_place: u32 = 62
+const variant_mask: u64 = 3 << variant_place
 
-identity(of: Uuid) { is_empty(of) == (of == empty) }
+// What stands there for random bits (section 5.4) and for the variant of the RFC.
+const random_version: u64 = 4
+const rfc_variant: u64 = 2
 
-example {
-  // What nobody wrote is empty.
-  let row = stack([Uuid; 3])
-  all(for it in row { it.is_empty() }) and empty.is_empty() and not last.is_empty()
-  row[1] = last
-  count(for it in row where it.is_empty()) == 2
-}
+// How many the blocks try over rows, and how many bytes more than a row needs they hand over.
+const most_tried: u32 = 20
+const most_spare: u32 = 5
 
-workload(front: u64, back: u64) { is_empty(Uuid(front = front, back = back)) }
+// A byte that no text of a UUID has.
+const untouched: u8 = '#'
+
+// The upper and the lower half of [of]: its first eight bytes and its last eight, each with the first one highest.
+positional fn upper(of: u128) -> u64 { return u64(of >> half_bits) }
+positional fn lower(of: u128) -> u64 { return wrap(u64(of)) }
+positional fn joined(high: u64, low: u64) -> u128 { return (u128(high) << half_bits) | low }
 
 // ---- Bytes
 
-/// The UUID with the 16 [bytes], in the order of the RFC.
-export positional fn of_bytes(bytes: [u8; size_of_bytes]) -> Uuid {
-  return Uuid(front = load(u64, bytes) ^ front_of_empty, back = load(u64, bytes[half..]) ^ back_of_empty)
+/// Returns the UUID with the 16 [bytes], in the order of the RFC: the first one is the highest of the number.
+export positional fn of_bytes(bytes: [u8; size_of_bytes]) -> u128 {
+  return joined(bswap(load(u64, bytes)), bswap(load(u64, bytes[half..])))
 }
 
-/// Writes the 16 bytes of [of] to [to], in the order of the RFC.
-export positional fn put_bytes(of: Uuid, to: &[u8; size_of_bytes]) {
-  store(u64, to, of.front ^ front_of_empty)
-  store(u64, to[half..], of.back ^ back_of_empty)
+workload(seed: u64) {
+  let bytes = stack([u8; size_of_bytes])
+  draw(&bytes, seed)
+  of_bytes(bytes)
 }
 
-property(of: Uuid, bytes: [u8; size_of_bytes]) {
+/// Writes the 16 bytes of [of] to [to], in the order of the RFC: the highest of the number is the first one.
+export positional fn put_bytes(of: u128, to: &[u8; size_of_bytes]) {
+  store(u64, to, bswap(upper(of)))
+  store(u64, to[half..], bswap(lower(of)))
+}
+
+property(of: u128, bytes: [u8; size_of_bytes]) {
   let own = stack([u8; size_of_bytes])
   put_bytes(of_bytes(bytes), &own)
   own[..] == bytes
   put_bytes(of, &own)
   of_bytes(own) == of
+  for i in 0..size_of_bytes { own[i] == wrap(u8(of >> (bits(u8) * (size_of_bytes - 1 - i)))) }
 }
 
 example {
   let bytes = stack([u8; size_of_bytes])
-  put_bytes(empty, &bytes)
-  all(for i in 0..size_of_bytes { bytes[i] == (if i == 6 then 0x40 else if i == half then 0x80 else 0) })
-  put_bytes(last, &bytes)
-  all(for i in 0..size_of_bytes { bytes[i] == (if i == 6 then 0x4F else if i == half then 0xBF else 0xFF) })
+  put_bytes(greatest(u128), &bytes)
+  all(for b in bytes { b == 0xFF }) and of_bytes(bytes) == greatest(u128)
+  put_bytes(0, &bytes)
+  all(for b in bytes { b == 0 }) and of_bytes(bytes) == 0
+  bytes[0] = 1
+  of_bytes(bytes) == 1 << 120
 }
 
-/// Whether [a] comes before [b], by their first byte that differs (section 6.11). Their texts have the same order.
-export positional fn is_less(a: Uuid, b: Uuid) -> bool { return weight(a) < weight(b) }
-
+// The order of the numbers is that of the bytes from the first one on, and that of the texts.
 property(one: [u8; size_of_bytes], other: [u8; size_of_bytes], same: u32 in 0..=size_of_bytes) {
   let two = stack([u8; size_of_bytes])
   for i in 0..size_of_bytes { two[i] = if i < same then one[i] else other[i] }
   let place = first(for i in 0..size_of_bytes where one[i] != two[i] { i }) else 0
-  is_less(of_bytes(one), of_bytes(two)) == (one[place] < two[place])
-}
-
-example { is_less(empty, last) and not is_less(last, empty) and not is_less(empty, empty) }
-
-workload(front: u64, back: u64, other: u64) {
-  is_less(Uuid(front = front, back = back), Uuid(front = other, back = front))
-}
-
-// The bytes as one number, of which the first one weighs most.
-positional fn weight(of: Uuid) -> u128 {
-  return (u128(bswap(of.front ^ front_of_empty)) << bits(u64)) | bswap(of.back ^ back_of_empty)
+  let a = of_bytes(one)
+  let b = of_bytes(two)
+  (a < b) == (one[place] < two[place])
+  let first_text = stack([u8; size_of_text])
+  let second_text = stack([u8; size_of_text])
+  (a < b) == Views.is_less(a = write(a, &first_text), b = write(b, &second_text))
 }
 
 // ---- Version 4
 
-/// The UUID of version 4 (section 5.4) of 16 [random] bytes, of which it takes all bits but the six for the version and
-/// the variant. It is `none` if these 122 are zeros: chance does not give that, and a source that is broken does.
-export positional fn version_4(random: [u8; size_of_bytes]) -> Uuid? {
-  return version_4_of(load(u64, random), load(u64, random[half..]))
+/// Returns the UUID of version 4 (section 5.4) with the random numbers [high] and [low] as its upper and lower 64 bits,
+/// of which it takes all but the six for the version and the variant.
+export positional fn version_4_of(high: u64, low: u64) -> u128 {
+  return joined(
+    (high & ~version_mask) | (random_version << version_place),
+    (low & ~variant_mask) | (rfc_variant << variant_place),
+  )
 }
 
-/// Does the same with two random numbers, as a [SplitMix64.Stream] has them.
-export positional fn version_4_of(front: u64, back: u64) -> Uuid? {
-  // The six bits are those of [empty], and no others are set there, so that the rest differs from it as it is.
-  let made = Uuid(front = front & ~version_mask, back = back & ~variant_mask)
-  if made.is_empty() { return none }
-  return made
+workload(high: u64, low: u64) { version_4_of(high, low) }
+
+/// Returns the UUID of version 4 (section 5.4) of 16 [random] bytes, which become its bytes in their order but for the
+/// six bits of the version and the variant.
+export positional fn version_4(random: [u8; size_of_bytes]) -> u128 {
+  return version_4_of(bswap(load(u64, random)), bswap(load(u64, random[half..])))
 }
 
 property(random: [u8; size_of_bytes]) {
-  let made = version_4(random) else {
-    // Only the six bits can be set there.
-    return all(for i in 0..size_of_bytes {
-      random[i] & (if i == 6 then 0x0F else if i == half then 0x3F else 0xFF) == 0
-    })
-  }
+  let made = version_4(random)
   let bytes = stack([u8; size_of_bytes])
   put_bytes(made, &bytes)
-  is_version_4(made) and version(made) == 4 and not made.is_empty() and not is_less(last, made)
+  is_version_4(made) and version(made) == 4
   for i in 0..size_of_bytes {
     let own = if i == 6 then 0xF0 else if i == half then 0xC0 else 0
     let set = if i == 6 then 0x40 else if i == half then 0x80 else 0
     bytes[i] == ((random[i] & ~own) | set)
   }
+  made == version_4_of(upper(of_bytes(random)), lower(of_bytes(random)))
 }
 
+// The first and the last of version 4.
 example {
+  let to = stack([u8; size_of_text])
   let random = stack([u8; size_of_bytes])
-  version_4(random) == none
+  write(version_4(random), &to) == "00000000-0000-4000-8000-000000000000"
+  write(version_4_of(0, 0), &to) == "00000000-0000-4000-8000-000000000000"
+  write(version_4_of(greatest(u64), greatest(u64)), &to) == "ffffffff-ffff-4fff-bfff-ffffffffffff"
   // The six bits alone make no other one.
   random[6] = 0xF0
   random[8] = 0xC0
-  version_4(random) == none
+  version_4(random) == version_4_of(0, 0)
   random[15] = 1
-  (version_4(random) else empty) == Uuid(back = 1 << 56)
+  version_4(random) == version_4_of(0, 1)
 }
-
-workload(front: u64, back: u64) { version_4_of(front, back) }
 
 // Random bytes for the workloads.
 positional fn draw(to: &[u8], seed: u64) {
   for i in 0..length(to) / half { store(u64, to[half * i..], SplitMix64.at(seed = seed, index = i)) }
 }
 
-// Does that, but for what stands there if it returns `false`.
-positional fn put_all(to: &[Uuid], random: [u8]) -> bool {
+/// Makes a UUID of version 4 in each place of [to], as [version_4] does, of 16 bytes each from the front of [random],
+/// and returns `true`; if [random] has fewer bytes than that, it returns `false` and writes nothing.
+export positional fn version_4_all(to: &[u128], random: [u8]) -> bool {
   let all = random[0..size_of_bytes * length(to)] else { return false }
-  // Nothing but the two masks, so that lanes do it. Whether one is empty is asked of all behind that.
   for i in 0..length(to) {
-    let front = load(u64, all[size_of_bytes * i..]) & ~version_mask
-    let back = load(u64, all[size_of_bytes * i + half..]) & ~variant_mask
-    to[i] = Uuid(front = front, back = back)
+    let first = bswap(load(u64, all[size_of_bytes * i..]))
+    to[i] = version_4_of(first, bswap(load(u64, all[size_of_bytes * i + half..])))
   }
-  return not any(for it in to { it.is_empty() })
+  return true
 }
 
-/// Makes a UUID of version 4 in each place of [to], as [version_4] does, of 16 bytes each of [random], and returns
-/// `true`. If [random] has too few bytes, or if one would be `none`, it returns `false` and all of [to] are [empty].
-export positional fn version_4_all(to: &[Uuid], random: [u8]) -> bool {
-  let is_whole = put_all(&to, random)
-  if not is_whole { for i in 0..length(to) { to[i] = empty } }
-  return is_whole
-}
-
-// Each as the one of its bytes, for every length. With one that would be empty, or too few bytes, there is none.
-property(random: [u8; size_of_bytes * most_tried], n: u32 in 0..=most_tried, broken: u32 in 0..2 * most_tried) {
-  let bytes = stack([u8; size_of_bytes * most_tried])
-  for i in 0..length(bytes) { bytes[i] = if i / size_of_bytes == broken then 0 else random[i] | 1 }
-  let row = stack([Uuid; most_tried])
-  for i in 0..most_tried { row[i] = last }
-  let is_whole = version_4_all(&row[0..n], bytes)
-  is_whole == (broken >= n)
+// Each as the one of its bytes, for every length, with bytes left over or without. Too few bytes change nothing.
+property(
+  random: [u8; size_of_bytes * most_tried + most_spare],
+  n: u32 in 0..=most_tried,
+  spare: u32 in 0..=most_spare,
+) {
+  let row = stack([u128; most_tried])
+  for i in 0..most_tried { row[i] = greatest(u128) }
+  version_4_all(&row[0..n], random[0..size_of_bytes * n + spare])
   for i in 0..most_tried {
-    let own = if not is_whole then empty else (version_4(bytes[size_of_bytes * i..][0..size_of_bytes]) else empty)
-    row[i] == (if i < n then own else last)
-    not is_whole or i >= n or (row[i] != empty and is_version_4(row[i]))
+    row[i] == (if i < n then version_4(random[size_of_bytes * i..][0..size_of_bytes]) else greatest(u128))
   }
-  n == 0 or not version_4_all(&row[0..n], bytes[0..size_of_bytes * n - 1])
+  for i in 0..most_tried { row[i] = greatest(u128) }
+  n == 0 or not version_4_all(&row[0..n], random[0..size_of_bytes * n - 1])
+  all(for it in row { it == greatest(u128) })
 }
 
 workload one(seed: u64) {
   let random = stack([u8; size_of_bytes])
   draw(&random, seed)
-  version_4_all(stack([Uuid; 1]), random)
+  version_4_all(stack([u128; 1]), random)
 }
 workload row(seed: u64) {
   let random = stack([u8; 16 * size_of_bytes])
   draw(&random, seed)
-  version_4_all(stack([Uuid; 16]), random)
+  version_4_all(stack([u128; 16]), random)
 }
 workload long(seed: u64) {
   let random = stack([u8; 4096 * size_of_bytes])
   draw(&random, seed)
-  version_4_all(stack([Uuid; 4096]), random)
+  version_4_all(stack([u128; 4096]), random)
 }
 
-/// The version of [of], which says how it was made: 4 for random bits.
-export positional fn version(of: Uuid) -> u32 in 0..16 { return ((of.front ^ front_of_empty) >> version_place) & 0xF }
+/// Returns the version of [of], which says how it was made: 4 for random bits. It is the upper half of the byte 6
+/// whatever the variant is, so 0 for the Nil UUID and 15 for the Max UUID.
+export positional fn version(of: u128) -> u32 in 0..16 { return (upper(of) >> version_place) & 0xF }
 
-/// Whether [of] is of version 4 and of the variant of the RFC, as [empty] and all that are made here.
-export positional fn is_version_4(of: Uuid) -> bool {
-  return of.front & version_mask == 0 and of.back & variant_mask == 0
+/// Returns `true` if [of] is of version 4 and of the variant of the RFC, as all that are made here, so not for the Nil
+/// and the Max UUID.
+export positional fn is_version_4(of: u128) -> bool {
+  // Both are zero where they are as asked, so one question does for the two.
+  return (((upper(of) >> version_place) & 0xF) ^ random_version) | ((lower(of) >> variant_place) ^ rfc_variant) == 0
 }
 
-example { is_version_4(empty) and is_version_4(last) and version(last) == 4 }
+// Both by the bytes, for any UUID and for each version beside each variant in its place.
+property(of: u128, kind: u32 in 0..16, variant: u8 in 0..4) {
+  let bytes = stack([u8; size_of_bytes])
+  put_bytes(of, &bytes)
+  version(of) == bytes[6] >> 4
+  is_version_4(of) == (bytes[6] >> 4 == 4 and bytes[half] >> 6 == 2)
+  bytes[6] = (bytes[6] & 0x0F) | u8(kind << 4)
+  bytes[half] = (bytes[half] & 0x3F) | (variant << 6)
+  let made = of_bytes(bytes)
+  version(made) == kind
+  is_version_4(made) == (kind == 4 and variant == 2)
+}
+
+// Every version with every variant, and the two that are of none.
+example {
+  let bytes = stack([u8; size_of_bytes])
+  for kind in 0..16u32 {
+    for variant in 0..4u32 {
+      bytes[6] = u8(kind << 4)
+      bytes[half] = u8(variant << 6)
+      let of = of_bytes(bytes)
+      version(of) == kind and is_version_4(of) == (kind == 4 and variant == 2)
+    }
+  }
+  version(0) == 0 and not is_version_4(0)
+  version(greatest(u128)) == 15 and not is_version_4(greatest(u128))
+}
+
+workload(high: u64, low: u64) { is_version_4(joined(high, low)) }
 
 // ---- Text
 
@@ -240,6 +255,7 @@ const back_hyphens: u64 = back_places * '-'
 const ones: u64 = greatest(u64) / greatest(u8)
 const top: u64 = 1 << (bits(u8) - 1)
 const tops: u64 = ones << (bits(u8) - 1)
+const sevens: u64 = ~tops
 const nibbles_of_bytes: u64 = ones * 0xF
 const bytes_of_quarters: u64 = 0x00FF00FF00FF00FF
 const quarters_of_halves: u64 = 0x0000FFFF0000FFFF
@@ -249,10 +265,11 @@ const whole: u64 = greatest(u64)
 // What makes a letter a small one, and how far above 9 a small `a` stands behind the digits.
 const small: u64 = ones * ('a' - 'A')
 
-// Four bytes of [of] in each lane, as they stand in the RFC.
-positional fn apart(of: Uuid) -> u64x4 {
-  let own: u64x4 = (of.front & low_half, of.front >> 32, of.back & low_half, of.back >> 32)
-  return own ^ (front_of_empty & low_half, front_of_empty >> 32, back_of_empty & low_half, back_of_empty >> 32)
+// Four bytes of [of] in each lane, as they stand in the RFC: the first one lowest.
+positional fn apart(of: u128) -> u64x4 {
+  let front = bswap(upper(of))
+  let back = bswap(lower(of))
+  return (front & low_half, front >> 32, back & low_half, back >> 32)
 }
 
 // The eight digits of the four bytes in each lane, the first one lowest.
@@ -267,20 +284,19 @@ positional fn digits_of(bytes: u64x4) -> u64x4 {
 }
 
 /// Writes the text of [of] to [to], in small letters, and returns it.
-export positional fn write(of: Uuid, to: &[u8; size_of_text]) -> [u8] {
-  // The last twelve digits stand right so. The others move from there in numbers, since a lane by itself takes longer to
-  // get out of its register.
-  store(u64x4, to[4..], digits_of(apart(of)))
-  let first = load(u64, to[4..])
-  let second = load(u64, to[12..])
-  let third: u64 = load(u32, to[20..])
-  store(u64, to, first)
+export positional fn write(of: u128, to: &[u8; size_of_text]) -> [u8] {
+  let digits = digits_of(apart(of))
+  // The last twelve digits stand right so, four bytes in. The words in front of them come out of the lanes and not
+  // back out of [to]: a word read from where a wider one was just written waits until that has left the processor.
+  store(u64x4, to[4..], digits)
+  let second = digits.y
+  store(u64, to, digits.x)
   store(u64, to[8..], front_hyphens | ((second & low_half) << 8) | ((second >> 32) << 48))
-  store(u64, to[16..], back_hyphens | (second >> 48) | (third << 24))
+  store(u64, to[16..], back_hyphens | (second >> 48) | ((digits.z & low_half) << 24))
   return to
 }
 
-property(of: Uuid) {
+property(of: u128) {
   let bytes = stack([u8; size_of_bytes])
   put_bytes(of, &bytes)
   let text = write(of, &stack([u8; size_of_text]))
@@ -299,41 +315,55 @@ property(of: Uuid) {
 
 example {
   let to = stack([u8; size_of_text])
-  write(empty, &to) == "00000000-0000-4000-8000-000000000000"
-  write(last, &to) == "ffffffff-ffff-4fff-bfff-ffffffffffff"
+  write(0, &to) == "00000000-0000-0000-0000-000000000000"
+  write(greatest(u128), &to) == "ffffffff-ffff-ffff-ffff-ffffffffffff"
+  write(0x0123456789abcdeffedcba9876543210, &to) == "01234567-89ab-cdef-fedc-ba9876543210"
 }
 
-workload(front: u64, back: u64) { write(Uuid(front = front, back = back), &stack([u8; size_of_text])) }
+workload(high: u64, low: u64) { write(joined(high, low), &stack([u8; size_of_text])) }
 
 // UUIDs for the blocks, of any version.
-positional fn draw_row(to: &[Uuid], seed: u64) {
+positional fn draw_row(to: &[u128], seed: u64) {
   for i in 0..length(to) {
-    let front = SplitMix64.at(seed = seed, index = 2 * i)
-    to[i] = Uuid(front = front, back = SplitMix64.at(seed = seed, index = 2 * i + 1))
+    to[i] = joined(SplitMix64.at(seed = seed, index = 2 * i), SplitMix64.at(seed = seed, index = 2 * i + 1))
   }
 }
 
-/// Writes the text of each of [row] to [to], one right behind the other. Returns `false`, and writes nothing, if [to]
-/// has fewer than 36 bytes for each.
-export positional fn write_all(row: [Uuid], to: &[u8]) -> bool {
+/// Writes the text of each of [row] to the front of [to], one right behind the other, and returns `true`; if [to] has
+/// fewer than 36 bytes for each, it returns `false` and writes nothing.
+export positional fn write_all(row: [u128], to: &[u8]) -> bool {
   let all = &to[0..size_of_text * length(row)] else { return false }
   for i in 0..length(row) { let _ = write(row[i], &all[size_of_text * i..][0..size_of_text]) }
   return true
 }
 
+// Each as the text of one, for every length, into room for more. Nothing goes behind them, and nothing into too little.
+property(seed: u64, n: u32 in 0..=most_tried) {
+  let row = stack([u128; most_tried])
+  draw_row(&row, seed)
+  let text = stack([u8; size_of_text * most_tried + size_of_text])
+  for i in 0..length(text) { text[i] = untouched }
+  write_all(row[0..n], &text)
+  for i in 0..n { text[size_of_text * i..][0..size_of_text] == write(row[i], &stack([u8; size_of_text])) }
+  all(for b in text[size_of_text * n..] { b == untouched })
+  for i in 0..length(text) { text[i] = untouched }
+  n == 0 or not write_all(row[0..n], &text[0..size_of_text * n - 1])
+  all(for b in text { b == untouched })
+}
+
 workload row(seed: u64) {
-  let some = stack([Uuid; 16])
+  let some = stack([u128; 16])
   draw_row(&some, seed)
   write_all(some, &stack([u8; 16 * size_of_text]))
 }
 workload long(seed: u64) {
-  let some = stack([Uuid; 4096])
+  let some = stack([u128; 4096])
   draw_row(&some, seed)
   write_all(some, &stack([u8; 4096 * size_of_text]))
 }
 
 // The UUID of a text that is long enough.
-positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
+positional fn read_one(text: [u8; size_of_text]) -> u128? {
   // Five looks at the text, each a byte further on. In each some digits stand where their lane has them.
   let straight = load(u64x4, text)
   let all = (straight & (whole, 0, 0, 0))
@@ -345,43 +375,42 @@ positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
       & (0, front_places * greatest(u8), back_places * greatest(u8), 0)
   // A sum reaches the highest bit of a byte from the first digit or letter on, and the other one behind the last. The
   // highest bits of the text are out of the way, so nothing goes from one byte to the next.
-  let seven = all & ~u64x4(tops)
+  let seven = all & sevens
   let letters = seven | small
   let is_digit = wrap(seven + ones * (top - '0')) & ~wrap(seven + ones * ((top - 1) - '9'))
   let is_letter = wrap(letters + ones * (top - 'a')) & ~wrap(letters + ones * ((top - 1) - 'f'))
-  // What is left is zeros where all is well. The lanes go together before one of them leaves its register.
-  // A wrong hyphen and a wrong digit can set the same bit, so the two are joined and not added: a sum would take
-  // both away.
+  // What is left is zeros where all is well. A wrong hyphen and a wrong digit can set the same bit, so the two are
+  // joined and not added: a sum would take both away.
   let bad = ((((is_digit | is_letter) & ~all) & tops) ^ tops) | wrong
-  let two_bad = bad | (bad.z, bad.w, bad.x, bad.y)
-  let any_bad = two_bad | (two_bad.y, two_bad.x, two_bad.w, two_bad.z)
-  if any_bad.x != 0 { return none }
+  if bad != u64x4(0) { return none }
   // The lower half of a digit is its number, and that of a letter lacks 9 to it.
   let more = (seven >> 6) & ones
   let nibbles = (seven & nibbles_of_bytes) + (more | (more << 3))
   let two = ((nibbles << 4) | (nibbles >> 8)) & bytes_of_quarters
   let four = (two | (two >> 8)) & quarters_of_halves
-  // Four bytes in each lane, of which neighbours go together.
+  // Four bytes in the lower half of each lane, the first one lowest, and so the first of the eight of two lanes. What
+  // lies above them in a lane is what the halving left there.
   let bytes = four | (four >> 16)
-  let above = bytes << 32
-  let made = (bytes & (low_half, 0, low_half, 0)) | (above.y, above.x, above.w, above.z)
-  return Uuid(front = made.x ^ front_of_empty, back = made.z ^ back_of_empty)
+  let front = (bytes.x & low_half) | (bytes.y << 32)
+  return joined(bswap(front), bswap((bytes.z & low_half) | (bytes.w << 32)))
 }
 
-/// The UUID that [text] is, of any version, or `none` for anything but 36 bytes with a hyphen behind the digits 8, 12,
-/// 16 and 20. A letter can be a small or a capital one. Whoever wants one of version 4 alone asks [is_version_4].
-export positional fn read(text: [u8]) -> Uuid? {
+/// Returns the UUID that [text] is, of any version, or `none` for anything but 36 bytes with a hyphen behind the digits
+/// 8, 12, 16 and 20. A letter can be a small or a capital one. Whoever wants one of version 4 alone asks
+/// [is_version_4].
+export positional fn read(text: [u8]) -> u128? {
   let own = text[0..size_of_text] else { return none }
   if length(text) != size_of_text { return none }
   return read_one(own)
 }
 
 // There and back in letters of either size, and with any byte anywhere.
-property(of: Uuid, capitals: u64, at: u32 in 0..size_of_text, c: u8) {
+property(of: u128, capitals: u64, at: u32 in 0..size_of_text, c: u8) {
   let text = stack([u8; size_of_text])
   let _ = write(of, &text)
   for i in 0..size_of_text { if text[i] >= 'a' and (capitals >> i) & 1 == 1 { text[i] = text[i] - ('a' - 'A') } }
-  (read(text) else empty) == of and read(text) != none
+  let back = read(text) else { return false }
+  back == of
   let was = text[at]
   text[at] = c
   let is_hyphen = any(for place in hyphens { at == place })
@@ -393,7 +422,7 @@ property(of: Uuid, capitals: u64, at: u32 in 0..size_of_text, c: u8) {
 
 // Two mistakes that set the same bit of a lane: a byte in the place of a hyphen that differs from it in the top bit
 // alone, and any byte in any other place.
-property(of: Uuid, place: u32 in 0..4, other: u32 in 0..size_of_text, c: u8) {
+property(of: u128, place: u32 in 0..4, other: u32 in 0..size_of_text, c: u8) {
   let text = stack([u8; size_of_text])
   let _ = write(of, &text)
   let at = hyphens[place] else { return }
@@ -402,7 +431,7 @@ property(of: Uuid, place: u32 in 0..4, other: u32 in 0..size_of_text, c: u8) {
   read(text) == none
 }
 
-// The examples of the RFC (appendix A), the end of version 4, and what is none.
+// The examples of the RFC (appendix A), the two that are of no version, and what is none.
 example {
   let to = stack([u8; size_of_text])
   let versions = stack([1u32, 3, 4, 5, 6, 7])
@@ -416,28 +445,27 @@ example {
   ])
   for i in 0..6 {
     let of = read(texts[i]) else { return false }
-    of.version() == versions[i] and of.is_version_4() == (i == 2) and write(of, &to) == texts[i]
+    version(of) == versions[i] and is_version_4(of) == (i == 2) and write(of, &to) == texts[i]
   }
-  (read("00000000-0000-4000-8000-000000000000") else last) == empty
-  (read("FFFFFFFF-FFFF-4FFF-BFFF-FFFFFFFFFFFF") else empty) == last
-  // Zeros alone are a value as any other, of no version.
-  let zeros = read("00000000-0000-0000-0000-000000000000") else { return false }
-  not zeros.is_empty() and not zeros.is_version_4() and zeros.version() == 0
-  write(zeros, &to) == "00000000-0000-0000-0000-000000000000"
+  let nil = read("00000000-0000-0000-0000-000000000000") else { return false }
+  let max = read("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF") else { return false }
+  nil == 0 and max == greatest(u128)
+  (read("919108f7-52d1-4320-9bac-f847db4148a8") else 0) == 0x919108f752d143209bacf847db4148a8
   read("") == none and read("919108f7-52d1-4320-9bac-f847db4148a80") == none
   read("919108f752d143209bacf847db4148a8") == none and read("{919108f7-52d1-4320-9bac-f847db4148a}") == none
   read("919108f7-52d1-4320-9bac_f847db4148a8") == none and read("919108f7052d1-4320-9bac-f847db4148a8") == none
 }
 
-workload(front: u64, back: u64) {
+workload(high: u64, low: u64) {
   let text = stack([u8; size_of_text])
-  let _ = write(Uuid(front = front, back = back), &text)
+  let _ = write(joined(high, low), &text)
   read(text)
 }
 
 /// Reads the texts of 36 bytes each that stand one right behind the other in [text], as [read] does, to the front of
-/// [to]. Returns how many: fewer than [to] has places if [text] ends first or if the next one is none.
-export positional fn read_all(text: [u8], to: &[Uuid]) -> u64 {
+/// [to], and returns how many: it stops where [to] is full, where [text] has no 36 bytes left, or at the first that is
+/// none, and writes nothing from there on.
+export positional fn read_all(text: [u8], to: &[u128]) -> u64 in 0..=length(to) {
   for i in 0..length(to) {
     let one = text[size_of_text * i..][0..size_of_text] else { return i }
     to[i] = read_one(one) else { return i }
@@ -445,34 +473,48 @@ export positional fn read_all(text: [u8], to: &[Uuid]) -> u64 {
   return length(to)
 }
 
-// Rows of every length do what one does, and stop where a text is none.
-property(seed: u64, n: u32 in 0..=most_tried, broken: u32 in 0..2 * most_tried, less: u32 in 0..=size_of_text) {
-  let row = stack([Uuid; most_tried])
-  let back = stack([Uuid; most_tried])
+// Rows of every length do what one does. They stop where the room ends or a text is none, and what lies behind that in
+// the room stays as it was.
+property(
+  seed: u64,
+  n: u32 in 0..=most_tried,
+  places: u32 in 0..=most_tried,
+  broken: u32 in 0..2 * most_tried,
+  less: u32 in 0..=size_of_text,
+) {
+  let row = stack([u128; most_tried])
+  let back = stack([u128; most_tried])
   draw_row(&row, seed)
   let text = stack([u8; size_of_text * most_tried])
   let some = &text[0..size_of_text * n]
   write_all(row[0..n], &some)
-  for i in 0..n { some[size_of_text * i..][0..size_of_text] == write(row[i], &stack([u8; size_of_text])) }
-  // Nothing goes behind them, and nothing into too little room.
-  all(for b in text[size_of_text * n..] { b == 0 })
-  n == 0 or not write_all(row[0..n], &text[0..size_of_text * n - 1])
-  read_all(some, &back) == n
-  for i in 0..most_tried { back[i] == (if i < n then row[i] else empty) }
+  for i in 0..most_tried { back[i] = greatest(u128) }
+  let taken = read_all(some, &back)
+  // What it returns counts places and texts, so a caller takes both without asking.
+  taken == n and taken * size_of_text == length(some) and length(back[0..taken]) == n
+  for i in 0..most_tried { back[i] == (if i < n then row[i] else greatest(u128)) }
+  // Room for fewer than there are.
+  for i in 0..most_tried { back[i] = greatest(u128) }
+  read_all(some, &back[0..places]) == min(n, places)
+  for i in 0..most_tried { back[i] == (if i < min(n, places) then row[i] else greatest(u128)) }
+  // A text that is cut short.
   read_all(text[0..sat(size_of_text * n - less)], &back) == (if less == 0 then n else sat(n - 1))
+  // A letter that is no digit.
+  for i in 0..most_tried { back[i] = greatest(u128) }
   if broken < n { text[size_of_text * broken + less % size_of_text] = 'g' else { return false } }
   read_all(some, &back) == min(broken, n)
+  for i in 0..most_tried { back[i] == (if i < min(broken, n) then row[i] else greatest(u128)) }
 }
 
 workload row(seed: u64) {
-  let some = stack([Uuid; 16])
+  let some = stack([u128; 16])
   let text = stack([u8; 16 * size_of_text])
   draw_row(&some, seed)
   let _ = write_all(some, &text)
   read_all(text, &some)
 }
 workload long(seed: u64) {
-  let some = stack([Uuid; 4096])
+  let some = stack([u128; 4096])
   let text = stack([u8; 4096 * size_of_text])
   draw_row(&some, seed)
   let _ = write_all(some, &text)
@@ -481,22 +523,20 @@ workload long(seed: u64) {
 
 // ---- Windows
 
-/// [of] as a GUID lies in the memory of Windows, for a constant whose address a function there gets. Its first three
-/// fields are numbers of 32, 16 and 16 bits with the lowest byte first, and the last eight bytes stand as in the RFC.
-export positional fn in_windows(of: Uuid) -> u32x4 {
-  let front = of.front ^ front_of_empty
-  let back = of.back ^ back_of_empty
-  // The bytes of both numbers of 16 bits trade places, and so the numbers do when all four bytes are turned.
-  let first = bswap(wrap(u32(front)))
-  let fields = rotl(bswap(u32(front >> 32)), 16)
-  return (first, fields, wrap(u32(back)), u32(back >> 32))
+/// Returns [of] as a GUID lies in the memory of Windows, for a constant whose address a function there gets: its first
+/// three fields are numbers of 32, 16 and 16 bits with the lowest byte first, and the last eight bytes stand as in the
+/// RFC.
+export positional fn in_windows(of: u128) -> u32x4 {
+  // The number has the fields as numbers already: the first one whole, and the two of 16 bits trade places in memory.
+  let front = upper(of)
+  let back = bswap(lower(of))
+  return (u32(front >> 32), rotl(wrap(u32(front)), 16), wrap(u32(back)), u32(back >> 32))
 }
 
-/// The number [i] of [in_windows] for the UUID that [text] is, so that a table of four has an address to hand over:
+/// Returns the number [i] of [in_windows] for the UUID that [text] is, so that a table of four has an address to hand
+/// over; for a [text] that is no UUID the compiler refuses such a constant, and code that runs ends the program.
 ///
 ///     const render_id: [u32; 4] = [for i in 0..4 { Uuids.guid("f294acfc-3146-4483-a7bf-addca7c260e2", i) }]
-///
-/// The compiler refuses such a constant for a [text] that is no UUID. In code that runs it ends the program.
 export positional fn guid(text: [u8], i: u32 in 0..4) -> u32 {
   let of = read(text) else {
     text_is_no_uuid()
@@ -508,20 +548,25 @@ export positional fn guid(text: [u8], i: u32 in 0..4) -> u32 {
 // Ends the program with a fault that has this name, for which a loop past its bound is the only way.
 fn text_is_no_uuid() { while true bound 1 { } }
 
-/// The UUID that lies so in the memory of Windows.
-export positional fn of_windows(guid: u32x4) -> Uuid {
-  let front = bswap(guid.x) | (u64(bswap(rotl(guid.y, 16))) << 32)
-  let back = guid.z | (u64(guid.w) << 32)
-  return Uuid(front = front ^ front_of_empty, back = back ^ back_of_empty)
+/// Returns the UUID that lies so in the memory of Windows.
+export positional fn of_windows(guid: u32x4) -> u128 {
+  return joined((u64(guid.x) << 32) | rotl(guid.y, 16), bswap(guid.z | (u64(guid.w) << 32)))
 }
 
-identity(of: Uuid) { of_windows(in_windows(of)) == of }
+identity(of: u128) { of_windows(in_windows(of)) == of }
 
 property(guid: u32x4) {
-  in_windows(of_windows(guid)) == guid
-  let to = stack([u8; size_of_text])
+  let of = of_windows(guid)
+  in_windows(of) == guid
+  // Each word by the bytes: three numbers with the first byte highest, and eight bytes as they stand.
+  let bytes = stack([u8; size_of_bytes])
+  put_bytes(of, &bytes)
+  guid.x == (u32(bytes[0]) << 24) | (u32(bytes[1]) << 16) | (u32(bytes[2]) << 8) | bytes[3]
+  guid.y == (u32(bytes[6]) << 24) | (u32(bytes[7]) << 16) | (u32(bytes[4]) << 8) | bytes[5]
+  guid.z == load(u32, bytes[half..])
+  guid.w == load(u32, bytes[half + 4..])
   // The digits of each field are those of its number.
-  let text = write(of_windows(guid), &to)
+  let text = write(of, &stack([u8; size_of_text]))
   Texts.parse_hexadecimal(text = text[0..8] else "") == guid.x
   Texts.parse_hexadecimal(text = text[9..13] else "") == guid.y & 0xFFFF
   Texts.parse_hexadecimal(text = text[14..18] else "") == guid.y >> 16
@@ -531,7 +576,12 @@ example {
   // `CLSID_MMDeviceEnumerator` and `GUID_DEVINTERFACE_HID`, which is of version 1, as the headers of Windows have them.
   let enumerator = read("BCDE0395-E52F-467C-8E3D-C4579291692E") else { return false }
   let class = read("4D1E55B2-F16F-11CF-88CB-001111000030") else { return false }
-  in_windows(enumerator) == (0xBCDE0395u32, 0x467CE52F, 0x57C43D8E, 0x2E699192) and enumerator.is_version_4()
-  in_windows(class) == (0x4D1E55B2u32, 0x11CFF16F, 0x1100CB88, 0x30000011) and class.version() == 1
+  in_windows(enumerator) == (0xBCDE0395u32, 0x467CE52F, 0x57C43D8E, 0x2E699192) and is_version_4(enumerator)
+  in_windows(class) == (0x4D1E55B2u32, 0x11CFF16F, 0x1100CB88, 0x30000011) and version(class) == 1
   all(for i in 0..4u32 { guid("4d1e55b2-f16f-11cf-88cb-001111000030", i) == in_windows(class)[i] })
+  // `GUID_NULL` and the Max UUID.
+  in_windows(0) == (0u32, 0, 0, 0) and of_windows((0u32, 0, 0, 0)) == 0
+  let ones_only = greatest(u32)
+  in_windows(greatest(u128)) == (ones_only, ones_only, ones_only, ones_only)
+  of_windows((ones_only, ones_only, ones_only, ones_only)) == greatest(u128)
 }
