@@ -149,7 +149,12 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     say_unjudged(&m, &v, asked)
     let told = stack(Examining.Told)
     if code == 0 and not tried_again(&m, sources.used(), asked, host, &told) { code = wrong }
-    if code == 0 and not asked.json { praise(&v, round.ran, coded, asked.tries, told.cut) }
+    let untried = Examining.untried_words(&m.room, round.untried)
+    if code == 0 and not asked.json {
+      praise(&v, round.ran, coded, asked.tries, told.cut, untried)
+    } else if untried != "" {
+      tell(m.room.joined([untried, ".\n"]), asked.json)
+    }
     break
   }
   if not is_done {
@@ -165,8 +170,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 // reading, and by then all is known that could bring back more.
 const most_readings: u32 = 3
 
-// What came of one reading: the exit code, and the blocks that ran.
-struct Round { code: u32 = 0 ran: Verdicts.Counts = Verdicts.Counts() }
+// What came of one reading: the exit code, the blocks that ran, and those of them that have no run as machine code.
+struct Round { code: u32 = 0 ran: Verdicts.Counts = Verdicts.Counts() untried: Examining.Untried = Examining.Untried() }
 
 // Checks the sources that [v] asks for, says what is wrong with them, and has [v] keep what is right. Returns `false`,
 // and says nothing, if another one has to be checked with them after all.
@@ -215,6 +220,7 @@ positional fn reading(
     if not is_right or not hold { round.code = wrong }
   }
   round.ran = Verdicts.Counts(examples = told.examples, properties = told.properties, identities = told.identities)
+  round.untried = told.untried
   // They lie in memory of the program.
   told.units = []
   Worldmaking.close(&w)
@@ -300,7 +306,8 @@ positional fn keep_all(m: &Shell.Shell, v: &Verdicts.Book, h: &Making.Making, to
     for k in 0..p.units.count {
       if v.units.get(k) != at { continue }
       let own = told.units[k] else Examining.Tally()
-      if not Sourcing.is_sound(&p, k) or own.asks { is_right = false }
+      // What is kept says nothing of a block without its run as machine code, so the next check would not either.
+      if not Sourcing.is_sound(&p, k) or own.asks or own.untried { is_right = false }
       made.examples = sat(made.examples + own.examples)
       made.properties = sat(made.properties + own.properties)
       made.identities = sat(made.identities + own.identities)
@@ -347,8 +354,15 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
 }
 
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
-// processor runs the blocks as machine code too.
-positional fn praise(v: &Verdicts.Book, ran: Verdicts.Counts, coded: bool, tries: Examining.Tries, cut: u32) {
+// processor runs the blocks as machine code too, and [untried] says which of them it did not, or nothing.
+positional fn praise(
+  v: &Verdicts.Book,
+  ran: Verdicts.Counts,
+  coded: bool,
+  tries: Examining.Tries,
+  cut: u32,
+  untried: [u8],
+) {
   let told = stack(ran)
   for at in 0..u32(min(length(v.how), greatest(u32))) {
     if Verdicts.how_of(&v, at) != .known { continue }
@@ -372,11 +386,18 @@ positional fn praise(v: &Verdicts.Book, ran: Verdicts.Counts, coded: bool, tries
     if told.properties > 0 and told.identities > 0 { Shell.say(" and ") }
     if told.identities > 0 { count_of(told.identities, "`identity`", "`identity` blocks") }
   }
-  Shell.say(if coded then ". All ran in the interpreter and as native code" else ". All ran only in the interpreter")
+  Shell.say(if not coded then ". All ran only in the interpreter"
+      else if untried == "" then ". All ran in the interpreter and as native code"
+      else ". All ran in the interpreter")
   if tries.passes { Shell.say(", and so did what the passes make of them") }
   if tries.web and coded { Shell.say(if tries.passes then ", also as WebAssembly" else ", and as WebAssembly") }
   if tries.arm64 != "" { Shell.say(", and as ARM64 code by the program that `--arm64` names") }
   Shell.say(".")
+  if untried != "" {
+    Shell.say(" ")
+    Shell.say(untried)
+    Shell.say(", and the others ran as native code too.")
+  }
   if tries.scribbles {
     Shell.say(" The memory below the stack was overwritten behind each instruction")
     if cut != 0 {

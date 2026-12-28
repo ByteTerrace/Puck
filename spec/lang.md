@@ -1670,6 +1670,10 @@ Machine trials run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
 
+The interpreter runs the instructions of SHA and AES on every processor. A block that meets one which the processor
+of the check lacks is not run as machine code there, and `check` says how many blocks were not and for want of what.
+Such a file is checked again each time.
+
 A block may reach only what it is given. The interpreter stops where it leaves a view. Machine code runs
 each input with a view or an array twice: these end where pages end that nothing lies behind, and then begin
 where nothing lies in front of them. An access one byte outside is a fault there, also where it changes no

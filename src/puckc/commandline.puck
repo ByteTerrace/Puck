@@ -580,7 +580,7 @@ export const verbs: [Verb] = [
     name = verb_link,
     operands = "[<path>...]",
     summary = "Link one entry module and its dependencies into a program.",
-    details = "Choose a platform. Defaults to the entry name with the platform suffix and baseline code. An upper program refuses processors without ISA 2. Product, company and version go together on Windows only.",
+    details = "Choose a platform. The code goes through the passes. Defaults to the entry name with the platform suffix and baseline code. An upper program refuses processors without ISA 2. Product, company and version go together on Windows only.",
   ),
   Verb(
     name = verb_cache,

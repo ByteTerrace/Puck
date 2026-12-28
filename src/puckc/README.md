@@ -554,23 +554,20 @@ A module can put into a struct of another module what ends with a part of that s
 file wrong that does not name it. Each file has what it learned of the types of others beside its verdict, and a
 verdict holds only among the same ones.
 
-A file with something wrong is never cached, and one whose blocks read the counter of the processor is checked each time, as
-are cases. `--cache-report` names the files that have to be checked. `--cache-verify` checks all of them, and ends with 1 where the
+A file with something wrong is never cached, and one whose blocks read the counter of the processor, or meet an
+[instruction that it lacks](../../spec/lang.md#documentation), is checked each time, as are cases. `--cache-report` names the files that have to be checked. `--cache-verify` checks all of them, and ends with 1 where the
 cache says something else.
 
 With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. There a block that
 asks first whether they are there runs as machine code, and one that runs them all the same is left to the interpreter. Their results are
 cached apart from those of the processor as it is, by the same key.
 
-The prover and what tries blocks are [parts of puckc](../compiler/own_code.puck): the linker puts a digest of the code
-that each reaches into the program. So a new puckc proves and tries again only what the change can matter for. `link`
-lists with `--cache-report` which modules each digest is of.
-
-Which compiler a puckc is, for all else that it caches, the linker puts there too: the digest of the whole program as it
-is without that. No command reads its own file for it, since `puckc seed` can put another puckc in that place while one
-starts, and what the old one caches would then count as made by the new one. So a copy, a link to it and one that was
-moved aside are the same compiler. A file that somebody changes after the link still takes itself for what was linked,
-so change the sources and link again instead.
+Which compiler a puckc is, for all that it caches, [the linker puts into it](../compiler/own_code.puck): the digest of
+the whole program as it is without that. So a new puckc makes, proves and tries everything again. No command reads its
+own file for it, since `puckc seed` can put another puckc in that place while one starts, and what the old one caches
+would then count as made by the new one. So a copy, a link to it and one that was moved aside are the same compiler. A
+file that somebody changes after the link still takes itself for what was linked, so change the sources and link again
+instead.
 A puckc that was linked by one without this knows no name for itself. It caches nothing, takes nothing that others cached,
 and `check --each` does not start. What it links knows itself.
 
