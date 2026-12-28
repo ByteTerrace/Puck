@@ -3,7 +3,8 @@
 ///
 /// It takes a loop that goes up by 1 to a number that does not change, or that turns by its index as often as its bound
 /// says, whose turn runs straight through: loads and stores of whole numbers of one width, each at the number of the
-/// turn behind an address that does not change, the operators on those that have an instruction for each width, and
+/// turn behind an address that does not change, the operators on those that have an instruction for each width,
+/// `popcount` of numbers of eight bytes, and
 /// sums, `and`, `or`, `xor`, least and greatest over all turns. Where the processor has AVX-512, comparisons and
 /// choices too.
 ///
@@ -1056,6 +1057,10 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     c.room.push(&p.accesses, Access(base = p.base[address] else 0, plus = plus, stores = op == .store, down = down))
     return op == .store or gives_role(&p, r, .lane, 0, 0)
   }
+  // The set bits of each word of a vector are counted together, and those of no narrower lane.
+  if op == .count_ones {
+    return p.width == 8 and role_of(&p, a) == .lane and fits_lane(&c, &p, r) and gives_role(&p, r, .lane, 0, 0)
+  }
   if any(for one in p.sums.used() { one.step == at }) {
     return fits_lane(&c, &p, r) and gives_role(&p, r, .lane, 0, 0)
   }
@@ -1327,6 +1332,8 @@ positional fn block(
         made = put(&c, &p, row, [lanes_for(&c, &p, a), yes, no], type, region)
       } else if op == .complement {
         made = put(&c, &p, row, [lanes_for(&c, &p, a)], type, region)
+      } else if op == .count_ones {
+        made = put(&c, &p, Pir.Step(op = .lanes_ones), [lanes_for(&c, &p, a)], type, region)
       } else if op == .shift_left or op == .shift_right {
         // The count stays one number, which the instruction has in itself.
         made = put(&c, &p, row, [lanes_for(&c, &p, a), b], type, region)
@@ -1928,6 +1935,32 @@ property(masks: bool, first: u64 in 0..=3, turns: u32 in 1..=120) {
   room.open(&from.source)
   let source = loop_of(&room, "u32", "u64", .down, 1, below_the_counter)
   tries(source, masks, 1200, first + turns, first) == .same
+}
+
+// The set bits of what two rows have in common, added up: each lane counts those of its own word, and the lanes are
+// put together behind the blocks. Over every length from no turn to some blocks and what is left of one.
+const ones_in_both: [u8] = """
+    %p = index %a, %i, 8
+    %v = load u64, %p + 0
+    %q = index %b, %i, 8
+    %w = load u64, %q + 0
+    %x = and %v, %w
+    %t = popcount %x
+    %s.2 = add.wrap %s, %t
+
+"""
+
+property(goes: Goes, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=70) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let least: u32 = if goes == .unequal or goes == .unequal_and_wraps or goes == .down then 1 else 0
+  let count = max(turns, least)
+  let source = loop_of(&room, "u64", "u64", goes, max(count, 1), ones_in_both)
+  let came = if goes == .down then tries(source, masks, 1200, wrap(first + count), first)
+      else tries(source, masks, 1200, if goes == .fixed then 0 else first, wrap(first + count))
+  came == (if goes == .fixed and not masks then Trial.refused else .same)
 }
 
 // So does the number of an element that has fewer bits than an address.
