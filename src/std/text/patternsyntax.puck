@@ -10,7 +10,6 @@ module PatternSyntax
 import Memory
 import PatternClasses
 import PatternLetters
-import Spans
 import Utf8
 
 // ---- Limits
@@ -342,7 +341,7 @@ positional fn close(r: &Reader) -> u32 {
   if r.depth == 0 { return 0 }
   let frame = r.frames[r.depth - 1] else { return 0 }
   let made = gather(&r, .alt, frame.alts, frame.at)
-  r.depth -= 1
+  r.depth = sat(r.depth - 1)
   r.case_folds = frame.case_folds
   r.dot_all = frame.dot_all
   return match frame.group {

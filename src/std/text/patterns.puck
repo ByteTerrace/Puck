@@ -1205,6 +1205,7 @@ export fn count(p: &Pattern, text: [u8], room: &[u64]) -> u64? {
       failed { return none }
     }
   }
+  return none
 }
 
 /// Returns the longest match that begins at [at], or `absent` if none does, also where [at] is within a letter. [room]
@@ -1498,6 +1499,7 @@ positional fn finds(spelling: [u8], text: [u8], want: [u64]) -> bool {
       failed { return false }
     }
   }
+  return false
 }
 
 // Whether reading [spelling] is refused with [fault] at [at].
@@ -1758,24 +1760,28 @@ example {
   p.read(spelling = "a{20}b", from = &arena.source)
   p.make_whole()
   let states = p.store.states
-  p.state_limit = clamp(states, 2, PatternTerms.most_states)
-  p.read(spelling = "a{20}b", from = &arena.source)
-  p.make_whole()
-  p.is_whole
-  p.state_limit = clamp(sat(states - 1), 2, PatternTerms.most_states)
-  p.read(spelling = "a{20}b", from = &arena.source)
-  not p.make_whole()
-  p.fault == .many_states
-  p.state_limit = 8
-  p.read(spelling = "a{20}b", from = &arena.source)
-  p.accepts("aaaaaaaaaaaaaaaaaaaab") == none
-  p.fault == .many_states
-  p.accepts("b") != none
-  p.state_limit = 256
-  p.read(spelling = "a+b", from = &arena.source)
+  arena.reset(0)
+  let q = stack(Pattern(state_limit = clamp(states, 2, PatternTerms.most_states)))
+  q.read(spelling = "a{20}b", from = &arena.source)
+  q.make_whole()
+  q.is_whole
+  arena.reset(0)
+  let r = stack(Pattern(state_limit = clamp(sat(states - 1), 2, PatternTerms.most_states)))
+  r.read(spelling = "a{20}b", from = &arena.source)
+  not r.make_whole()
+  r.fault == .many_states
+  arena.reset(0)
+  let t = stack(Pattern(state_limit = 8))
+  t.read(spelling = "a{20}b", from = &arena.source)
+  t.accepts("aaaaaaaaaaaaaaaaaaaab") == none
+  t.fault == .many_states
+  t.accepts("b") != none
+  arena.reset(0)
+  let u = stack(Pattern(state_limit = 64))
+  u.read(spelling = "a+b", from = &arena.source)
   let s = stack(Search(text = "aab"))
-  p.next(&s) == .failed
-  p.fault == .no_room
+  u.next(&s) == .failed
+  u.fault == .no_room
 }
 
 // ---- Trials of replacing and of the table
@@ -1941,7 +1947,7 @@ positional fn reckon(spelling: [u8], text: [u8], ends: &[u32], from: &Memory.Sou
         negated {
           let own = ends[sat(sat(node.a * places) + i)] else 0
           // All ends from here on that the child does not reach.
-          found = all_places & ~own & ~(here - 1)
+          found = all_places & ~own & ~sat(here - 1)
         }
         loop, more {
           var reached = here
@@ -2106,10 +2112,10 @@ property(first_ops: [u8; 6], second_ops: [u8; 6], law: u32 in 0..7, letters: [u8
   let b = right.written() else { return true }
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; trial_room]))
-  let p = stack(Pattern(state_limit = 512))
+  let p = stack(Pattern(state_limit = 128))
   p.read(spelling = a, from = &arena.source)
   let got = p.accepts(text[0..n]) else { return false }
-  arena.reset(0)
-  p.read(spelling = b, from = &arena.source)
-  p.accepts(text[0..n]) == got
+  let q = stack(Pattern(state_limit = 128))
+  q.read(spelling = b, from = &arena.source)
+  q.accepts(text[0..n]) == got
 }
