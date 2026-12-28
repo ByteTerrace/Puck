@@ -92,7 +92,22 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    The two states of `list_pop`, counted by `rivals/poploop.py` and `rivals/popsum.py`, in `run_pop` alone, 89, thread 2, 5 runs a set:
    8.0 cycles a turn slow, 3.3 to 3.9 fast, and both have 11 instructions, 8 operations, 3 loads, 1 store and 1.00 forwarded
    load a turn, and no refused forwarding, wrong branch or resync. `perf list` has no machine clears for Zen 2.
-   Before a series, compare: `puckc build worlds/<name> --out <folder>` and `diff -rq --exclude=cache` of two folders.
+   Landing 107 (28713c7b), 2026-12-28: `run_pop` keeps its count in a register, and the slow state is gone, 0 of 305 tenths of a
+   second (`rivals/popstates.py`). 1MiB takes 0.58 ns, 16KiB 0.66 (`rivals/list_pop-4d1d70047d.txt`).
+   The suite, 94, 104 and C# in turn: `rivals/puck94-*`, `puck104-*`, `csharp104-*`, `runs-104.json`, read by `rivals/suite3.py`. 102 and
+   104 make the same program, and 107 differs from it in `run_pop` alone (`rivals/fdiff.py`).
+   Landing 100 (28d90734), 2026-12-28, `worlds/cores-9fd2a7c8c4.txt`: cells is back at 1.01 of 93, `Cells.evolve` at 6.9 to 7.9 us a
+   tick. ambertide on one core is 1.5% slower than by 99. The worlds that split are even with 99 on all cores (`-split.txt`).
+   `ranges` 1024 against 100, eight worlds on the clock and flat out by `worlds/clocked.py`: `worlds/clocked-ranges-1024.txt`. cells takes
+   0.54 on all cores, no world is slower beyond its spread. Landed with 107 and measured again, `worlds/cores-4d1d70047d.txt`: the same.
+   `worth_waking` 8 for 4 makes wilds 1.05 on the clock and 1.15 flat out, five turns, `worlds/clocked-wake-8-wilds.txt`. Called off.
+   The host comes from the checkout in which `run` runs, not from `puckc`: give `clocked.py` and `played.py` `<name=puckc@checkout>`.
+   Split loops on the clock, call by call, by `worlds/played.py`: `worlds/played-9fd2a7c8c4.txt`. Wilds.tick wins on Zen 2, 68.6 us for 83.2,
+   and loses on Zen 4. Tides.go_on loses on both, 36.4 for 27.8. On Zen 2 a split breaks even near 70 to 80 us of a whole loop there.
+   On the clock a cellar or a voyage of harbor can begin a tick late, and the states behind it are then others. That is an
+   input that came later (`spec/input.md`, a question that starts a world), and a replay gives the same. Flat out it does not occur.
+   `puckc build` leaves the passes out. To compare the code of two compilers, compare what `run` stores, or its images in memory
+   (`worlds/images.py`).
    Puck beside C# (JIT), 2026-12-27, programs of cecb1a389e: the table is in tests/rivals/README.md on `rivals-deck`, the six
    outputs, the two of `--quick` and the clock of each run are in `rivals/`, by `rivals/rivals.py`. No C++ and no Native AOT:
    the Deck has neither clang nor gcc. The worktree is .worktrees/rivals-deck. `puck-*` was linked without the passes, and

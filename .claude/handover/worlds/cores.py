@@ -7,6 +7,7 @@ W=os.path.abspath(os.environ.get('FROM','.worktrees/cmp-ae5c')); C=os.path.abspa
 P=({} if os.environ.get('OLD')=='0' else {'old':W+'/bootstrap/seed/puckc-tools'})|{a.split('=')[0]:os.path.abspath(a.split('=')[1]) for a in sys.argv[3:]}; CORE=2; HZ=os.sysconf('SC_CLK_TCK'); STEP=0.2 # seconds between two looks
 TICKS={'wilds':36000,'ambertide':18000}
 if 'WORLDS' in os.environ: TICKS={a.split('=')[0]:int(a.split('=')[1]) for a in os.environ['WORLDS'].split()}
+WAYS=os.environ.get('WAYS','unpinned pinned').split() # WAYS=pinned runs on thread 2 alone
 os.makedirs(C,exist_ok=True)
 def read(p): return open(p).read().strip()
 def state():
@@ -60,16 +61,16 @@ R={'before':state()}; print(R['before'],flush=True)
 for w in TICKS:
     d={'n':TICKS[w]}
     for t in range(T):
-        for way in ('unpinned','pinned'):
+        for way in WAYS:
             for by in P:
                 time.sleep(3); d.setdefault(by+'-'+way,[]).append(run(w,by,way)); R[w]=d; json.dump(R,open(C+'cores.json','w'))
-    h=d[next(iter(P))+'-pinned'][0]['hold']; print(w,TICKS[w],'agree' if h and all(x['hold']==h for k in d if k!='n' for x in d[k]) else 'DIFFER',h)
+    h=d[next(iter(P))+'-'+WAYS[-1]][0]['hold']; print(w,TICKS[w],'agree' if h and all(x['hold']==h for k in d if k!='n' for x in d[k]) else 'DIFFER',h)
     for k in d:
         if k=='n': continue
         v=d[k]; f=lambda n:[x[n] for x in v]
         print(' ',k,'instant',f('instant'),'own',[round(x) for x in f('own')],'ghz',['%.2f'%x for x in f('ghz')],'seen',['%.2f'%(x or 0) for x in f('seen_ghz')],'cores used %.2f'%st.median(f('used')),'machine %.2f'%st.median(f('machine')),'\n    threads',[(round(x['share'],2),x['on']) for x in v[0]['threads'] if x['share']>0.02],v[0]['names'],'\n    loops',v[0]['loops'] or 'no line',flush=True)
     names=list(P)
-    for way in ('unpinned','pinned'):
+    for way in WAYS:
         for i,one in enumerate(names):
             for two in names[i+1:]:
                 z=[b['instant']/a['instant'] for a,b in zip(d[one+'-'+way],d[two+'-'+way])]
