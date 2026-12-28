@@ -76,6 +76,7 @@ export struct Unit {
   is_known: bool = false  /// Whether an earlier command compiled it and found nothing wrong ([Verdicts]),
   is_along: bool = false  /// and whether it is read all the same, for what it learns of the types of others.
   is_interface: bool = false
+  closes: bool = false    /// Whether a cycle was told of it. A module that it names was not read in front of it then.
   /// By the number of a function whether a value in its code is a secret, as the checks of secrets find it over core.
   secret: &[bool] = []
   stamp: [u8] = ""        /// [Reading.Read.stamp].
@@ -723,6 +724,7 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     if at != nowhere and at != k {
       if unit.is_asked and (p.units.get(at) else Unit()).state == 1 {
         cycle(&p, k, id, at)
+        unit.closes = true
       }
       if not plan(&p, &names, at, sat(deep + 1)) { return false }
       need(&p, &needs, at)
@@ -913,7 +915,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
         others = seen,
         here = k,
         proves = unit.is_asked and not p.skims,
-        is_wrong = length(file.mistakes) > 0,
+        is_wrong = length(file.mistakes) > 0 or unit.closes,
         crew = wave.inner,
         derived = unit.derived,
         derived_types = unit.types,

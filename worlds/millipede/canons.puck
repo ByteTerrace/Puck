@@ -1,0 +1,112 @@
+/// How the sleepers sing after a strum: they know the tune of the train by heart, and each has a manner of its own to
+/// give it back.
+module Canons
+import Cars
+
+/// What a singer makes of a tune.
+export enum Manner {
+  after                                          /// The same once more,
+  back                                           /// from its end to its beginning,
+  upside                                         /// with what is high low and what is low high,
+  later(u32 in 1..=3)                        /// begun at another note,
+  climbs(u32 in 1..=3)                     /// a step higher with each note,
+  halves(bool)                         /// or only every other note.
+}
+/// The manner of each singer.
+export const manners: [Manner; 8] = [
+  .after,
+  .back,
+  .upside,
+  .later(2),
+  .climbs(1),
+  .halves(true),
+  .later(3),
+  .climbs(3)
+]
+
+/// So many steps has a chord.
+export const steps: u32 = 4
+/// So many notes a tune can have.
+export const longest: u32 = 16
+
+/// A tune as somebody remembers it.
+export struct Score {
+  notes: [u32 in 0..Cars.kinds; N]
+  count: u32 in 0..=N = 0
+} where N in 1..=longest
+
+/// Adds a note, if there is room for it.
+export positional fn write(score: &Score(N), kind: u32 in 0..Cars.kinds) -> bool where N in 1..=longest {
+  let count = score.count
+  if count >= N { return false }
+  score.notes[count] = kind
+  score.count = count + 1
+  return true
+}
+
+/// The same place from the other end.
+export positional fn turned(at: u32, count: u32) -> u32 { return if at < count then count - 1 - at else at }
+identity(at: u32 in 0..256, count: u32 in 0..256) { turned(turned(at, count), count) => at }
+
+/// The same step from the other end of the chord.
+export positional fn mirrored(step: u32 in 0..steps) -> u32 in 0..steps { return steps - 1 - step }
+identity(step: u32 in 0..steps) { mirrored(mirrored(step)) => step }
+
+/// A place so many places farther, round and round.
+export positional fn moved(
+  at: u32 in 0..longest,
+  by: u32 in 0..longest,
+  count: u32 in 1..=longest,
+) -> u32 in 0..longest {
+  return (at + by) % count
+}
+identity(at: u32 in 0..longest, by: u32 in 0..longest, count: u32 in 1..=longest) {
+  moved(at, 0, count) => at when at < count
+  moved(moved(at, by % count, count), (count - by % count) % count, count) == at when at < count
+}
+
+/// One note of a singer: which car it is of, and which step of the chord it has.
+export struct Note { kind: u32 in 0..Cars.kinds step: u32 in 0..steps }
+
+/// The note [at] of what a singer makes of a tune in a chord, or `none` for a rest.
+export positional fn sung(
+  score: &Score(N),
+  manner: Manner,
+  at: u32 in 0..longest,
+  chord: u32 in 0..steps,
+) -> Note? where N in 1..=longest {
+  let count = score.count
+  if count == 0 or at >= count { return none }
+  let place: u32 = match manner {
+    back { turned(at, count) }
+    later(by) { moved(at, by, count) }
+    halves(is_first) {
+      if (at % 2 == 0) != is_first { return none }
+      at
+    }
+    after, upside, climbs { at }
+  }
+  if place >= N { return none }
+  let step: u32 in 0..steps = match manner {
+    upside { mirrored(chord) }
+    climbs(each) { (chord + at * each) % steps }
+    after, back, later, halves { chord }
+  }
+  return Note(kind = score.notes[place], step = step)
+}
+
+// Each manner but the last sings all notes of the tune, whatever it is, and none sings one that is not in it.
+property(words: [u8; 6], count: u32 in 1..=6, who: u32 in 0..8, chord: u32 in 0..steps) {
+  let score = stack(Score(8))
+  for i in 0..count { let _ = write(&score, u32(words[i]) % Cars.kinds) }
+  var of_tune: u32 = 0
+  var of_song: u32 = 0
+  var rests: u32 = 0
+  for at in 0..longest {
+    if at < count { wrap(of_tune += 1 << (score.notes[at % 8] * 3)) }
+    if let note = sung(&score, manners[who], at, chord) { wrap(of_song += 1 << (note.kind * 3)) } else { rests += 1 }
+  }
+  let is_half = match manners[who] { halves { true } else { false } }
+  is_half or (of_tune == of_song and rests == longest - count)
+  not is_half or rests == longest - (count + 1) / 2
+}

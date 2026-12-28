@@ -1,15 +1,15 @@
-/// A train without rails on a small moon. Each car has a motor in every wheel, and each wheel steers for itself, so all
-/// cars go exactly where the first one went. Out in the dunes stand cars that somebody lost. Touch the coupler of one
-/// with either end of the train and it goes along.
+/// You drive a song over a moon that sleeps. A train without rails, with a motor in every wheel, goes from one lost car
+/// to the next. Each of them wakes as the train comes by, trots to the tail and couples there. A light runs along the
+/// train and each car plays its note, so the order in which they came is the tune: it stands in the sky as an aurora,
+/// and it wakes the land beside the way in the colours of the cars.
 ///
-/// The stick steers and drives: up is on, down is back. The lowest button (Space) has the train hop, car by car. The
-/// right one (Enter) hands the wheel to the other end of the train. The shoulders (Shift) choose a coupler, and the
-/// left button (Q) lets go there. The upper one (E) changes the view. The triggers (Z, C) crouch, and stand on tiptoe.
-/// The screen says each of these once it is good for something, until somebody did it.
+/// The stick steers and drives: up is on, and down is back, which plays the tune backwards. The lowest button (Space)
+/// is a strum: the cars leap one behind the other, each with its note. The left button (Q) lets go of the last car,
+/// which comes along again when the train is back later. The upper one (E) changes the view.
 ///
-/// The train is an instrument: see [Tune]. The arches in the desert know three notes each: have those three cars pass
-/// below, one right behind the other, and the arch opens. Once all are open, an aurora comes in the colours that they
-/// wanted. Whoever does nothing for a while sees it played.
+/// Eight sleepers lie buried in the hills, each with a phrase of some notes that shines on its back and in the sky
+/// above it. Who plays that near by wakes it. It gets up, walks around, and has a part of its own in the music from
+/// then on. Once all are awake, they come along.
 ///
 /// [Convoy] has the cars and how they move, [Land] what they find, [Trail] what they leave, and [Pilot] who drives if
 /// nobody does. Here all of that comes together in a tick.
@@ -17,6 +17,7 @@ module Millipede
 import Camera
 import Cars
 import Convoy
+import Dunes
 import Flat
 import Gamepads
 import Land
@@ -24,6 +25,7 @@ import Pcg32
 import Pilot
 import Trail
 import Tune
+import Waves
 
 input pad: Gamepads.Gamepad
 
@@ -33,33 +35,47 @@ const rate = 60
 /// So many ticks without a touch, and the train drives itself: 45 seconds, in which somebody can look around.
 export const patience: u32 = 45 * rate
 
-export enum Said: u32 { nothing = 0 coupled = 1 parted = 2 bumped = 3 opened = 4 hopped = 5 turned = 6 boarded = 7 }
-/// What happened, and in which tick. [kind] is that of a car that was coupled.
-export struct Event { what: Said = .nothing kind: Cars.Kind = .head at: u32 = 0 }
-/// A tick can hop, part, turn, meet something, open an arch and take somebody aboard. So none of its events is lost.
-export const events_most: u32 = 8
-
-/// What the screen says about the controls. The first ones say what to look for, and the others each a button.
-export enum Hint: u32 {
-  nothing = 0
-  itself = 1
-  find = 2
-  arch = 3
-  hop = 4
-  view = 5
-  turn = 6
-  choose = 7
-  part = 8
-  stand = 9
+export enum Said: u32 {
+  nothing = 0 coupled = 1 parted = 2 bumped = 3 woke = 4 strummed = 5 called = 6 boarded = 7 landed = 8
 }
-const hints: u32 = 10
+/// What happened, and in which tick. [kind] is that of a car that it happened to.
+export struct Event { what: Said = .nothing kind: Cars.Kind = .head at: u32 = 0 }
+/// More than one thing can happen in a tick, and none of them is lost.
+export const events_most: u32 = 16
+
+/// What the head writes on the ground in front of it.
+export enum Hint: u32 { nothing = 0 drive = 1 strum = 2 part = 3 back = 4 view = 5 }
+const hints: u32 = 6
+
+/// Where a lantern is on its way.
+export enum Flight {
+  rises                                          /// It comes up out of the train,
+  leads                                          /// flies ahead of it to a sleeper and stays above that,
+  joins                                          /// or goes up into the sky, as the sleeper is awake.
+}
+/// A small light with the emblem of a car. All that fly together are the phrase of a sleeper, and show the way to it.
+export struct Lantern {
+  off: fixed64x2 = (0, 0)                        /// Where it is, from the head of the train,
+  high: fixed64 = 0                              /// and its height.
+  kind: Cars.Kind = .head
+  place: u32 in 0..Land.phrase_most = 0          /// The note of the phrase that it is.
+  goal: u32 in 0..Land.sleepers_most = 0         /// Whose phrase that is.
+  does: Flight = .rises
+  age: u32 = 0
+}
+/// Two phrases, as one can come while the last one still goes up.
+export const lanterns_most: u32 = 2 * Land.phrase_most
 
 export state {
+  lanterns: [Lantern; ..=lanterns_most]
+  is_led: bool = false                           /// Whether any are there.
+  hatches_in: u32 = 0                            /// In so many ticks new ones come, or never if it is 0.
   ticks: u32 = 0
   train: Convoy.Train
   land: Land.Land
   trail: Trail.Trail
   tune: Tune.Tune
+  waves: Waves.Sheet(Waves.across)
   camera: Camera.Camera
   pilot: Pilot.Pilot
   /// So long nobody touched anything. It begins as a train that drives itself.
@@ -69,6 +85,7 @@ export state {
   odometer: fixed64 = 0
   by_hand: fixed64 = 0                           /// How much of that somebody drove.
   hint: Hint = .nothing
+  last_hint: Hint = .nothing
   hinted: u32 = 0                                /// How long that stands there.
   knows: [bool; hints]                           /// What was done once needs no hint again.
 }
@@ -85,101 +102,108 @@ fn bump(own: &State) {
   own.say(what = .bumped, kind = .head)
 }
 
-// What the end meets that goes ahead now: a coupler, a side, or a pillar.
+const rolls_aside: fixed64 = 0.15        // metres in a tick
+// What the end meets that goes ahead now: the side of the train, or a sleeper.
 fn meet(own: &State) {
   let train = &own.train
-  let speed = train.cars[train.order[0]].speed
+  let speed = Convoy.pace(&train)
   if abs(speed) < 0.05 { return }
-  let at_front = speed > 0
-  let e = Convoy.end_car(&train, at_front)
-  let out = Convoy.out_of(&train, at_front)
+  let is_on = speed > 0
+  let e = if is_on then train.order[0] else Convoy.tail(&train)
+  let out = Convoy.end_way(&train, is_on)
   let nose = train.cars[e].at + out * Cars.tip(train.cars[e].kind)
-  for c in 0..Convoy.most {
-    let off = train.cars[c].at - nose
-    if abs(off.x) > 12 or abs(off.y) > 12 { continue }
-    if train.cars[c].is_coupled {
-      // The train can run into its own side, but its neighbours are no obstacle.
-      var place: u32 = 0
-      for i in 0..train.count { if train.order[i] == c { place = i } }
-      let away = if at_front then place else train.count - 1 - min(place, train.count - 1)
-      if away >= 3 and Convoy.is_in(&train, c, nose + out * 0.6) { own.bump() return }
-      continue
-    }
-    let straight = Flat.dot(train.cars[c].way, out)
-    let near = train.cars[c].at - train.cars[c].way * (if straight >= 0 then 1 else -1) * Cars.tip(train.cars[c].kind)
-    if abs(straight) > 0.76 and Flat.long(near - nose) < 1.9 and not train.cars[c].is_shy {
-      if Convoy.couple(&train, c, at_front) {
-        own.camera.shake = clamp(own.camera.shake + 0.3)
-        own.say(what = .coupled, kind = own.train.cars[c].kind)
-        return
+  // The train may cross itself: whoever is in the way of another car leaps over it. That is no note of the tune.
+  for i in 0..train.count {
+    let c = train.order[i]
+    let end = train.cars[c].at + Convoy.way_on(&train, c) * Cars.tip(train.cars[c].kind)
+    for j in i + 3..train.count {
+      let other = train.order[j]
+      if train.cars[other].is_up or train.cars[other].hop_in > 0 { continue }
+      if Convoy.is_in(&train, other, end) or Convoy.is_in(&train, other, train.cars[c].at) {
+        train.cars[other].hop = Convoy.hop_ticks
+        train.cars[other].is_up = true
       }
     }
-    if Convoy.is_in(&train, c, nose + out * 0.6) and Flat.dot(off, out) > 0 { own.bump() return }
   }
-  for i in 0..Land.arches_most {
-    for side in 0..2 {
-      let foot = own.land.arches[i].at + Flat.right(own.land.arches[i].way) * (if side == 0 then 8 else -8)
-      let off = foot - nose
-      if abs(off.x) < 6 and abs(off.y) < 6 and Flat.long(off) < 4.2 and Flat.dot(off, out) > 0 { own.bump() return }
+  for i in 0..Land.sleepers_most {
+    if own.land.sleepers[i].is_awake { continue }
+    let off = own.land.sleepers[i].at - nose
+    if abs(off.x) < 20 and abs(off.y) < 20 and Flat.long(off) < 13 and Flat.dot(off, out) > 0 {
+      // It rolls aside in its sleep, so nobody is held up for long.
+      let side: fixed64 = if Flat.dot(off, Flat.right(out)) < 0 then -1 else 1
+      own.land.sleepers[i].at = own.land.sleepers[i].at + (Flat.right(out) * side + out * 0.3) * rolls_aside
+      own.bump()
+      return
     }
   }
 }
 
 fn part(own: &State) -> bool {
-  let is_done = Convoy.part(&own.train, own.train.pick)
+  let is_done = Convoy.part(&own.train)
   if is_done { own.say(what = .parted, kind = .head) }
   return is_done
 }
-fn turn_about(own: &State) {
-  own.train.is_ahead = not own.train.is_ahead
-  own.train.bend = 0
-  own.trail.is_rut_new = true
-  own.say(what = .turned, kind = .head)
+
+// The lost cars, each on its own.
+fn heel(own: &State) {
+  let ears = Convoy.how_many(&own.train, .ear)
+  for c in 1..Convoy.most {
+    if own.train.cars[c].mood == .coupled { continue }
+    let kind = own.train.cars[c].kind
+    // With an ear the train hears from afar whoever is missing in the tune.
+    let calls: fixed64 = if ears > 0 and own.land.asks == kind then 90 else 0
+    let did = Convoy.heel(&own.train, c, calls)
+    if did == .woke { own.say(what = .called, kind = kind) }
+    if did == .coupled {
+      own.land.lonely = 0
+      own.camera.shake = clamp(own.camera.shake + 0.2)
+      own.say(what = .coupled, kind = kind)
+    }
+  }
 }
 
 // The state keeps the pilot, the tune and the camera apart in its columns, so only what has all of it can refer to them.
 fn drive_itself(own: &State) -> Pilot.Hand { return Pilot.drive(&own.pilot, &own.land, &own.train, own.ticks) }
-fn play(own: &State) { Tune.play(&own.tune, &own.train) }
-fn film(own: &State, stick: fixed64x2 in -1..=1) { Camera.film(&own.camera, &own.train, stick) }
+fn play(own: &State, leapt: u32?) { Tune.play(&own.tune, &own.train, leapt) }
+fn film(own: &State, stick: fixed64x2 in -1..=1) { Camera.film(&own.camera, &own.train, stick, own.quiet) }
 
 // Whether a hint is good for something now.
+// Whether the nearest sleeper is a deep one that hears the train, and that has all of its phrase.
+positional fn is_strum_due(own: &State) -> bool {
+  let one = &own.land.sleepers[min(own.land.sought else 0, Land.sleepers_most - 1)]
+  return one.is_deep and one.is_near and own.land.fit == one.count
+}
 positional fn is_apt(own: &State, hint: Hint) -> bool {
-  let open = own.land.open
   let count = own.train.count
   return match hint {
     nothing { false }
-    itself { false }
-    find { count == 1 }
-    arch { count >= 3 and open < Land.arches_most }
-    hop { own.by_hand > 15 }
-    view { own.by_hand > 60 }
-    turn { count > 1 and open > 0 }
-    choose { count > 2 and open > 0 }
-    // Not before the first arch: that wants the cars together.
-    part { count > 1 and open > 0 and (own.knows[u32(Hint.choose)] or count == 2) }
-    stand { open > 0 and own.by_hand > 200 }
+    drive { own.by_hand < 5 }
+    strum { is_strum_due(&own) or (own.by_hand > 40 and count > 1) }
+    part { count > 4 and own.land.awake > 1 and own.by_hand > 40 }
+    back { count > 3 and own.land.awake > 1 and own.by_hand > 40 }
+    view { own.by_hand > 700 }
   }
 }
 
-const one_hint: u32 = 12 * rate
+const one_hint: u32 = 7 * rate
 // One hint at a time. If nobody follows it, the next one has its turn after a while.
 fn advise(own: &State) {
-  if own.quiet >= patience {
-    own.hint = .itself
+  sat(own.hinted += 1)
+  // Whoever strummed once may not know that it is what helps here.
+  if is_strum_due(&own) { own.knows[u32(Hint.strum)] = false }
+  let now = own.hint
+  if now != .nothing and not own.knows[u32(now)] and is_apt(&own, now) and own.hinted < one_hint { return }
+  if now != .nothing { own.hint = .nothing own.hinted = 0 return }
+  if own.hinted < 4 * rate and own.ticks > 60 { return }
+  for k in 1..hints {
+    let next = Hint(k)
+    if own.knows[k] or not is_apt(&own, next) { continue }
+    // The one that was there last waits until the others had their turn.
+    if next == own.last_hint and own.hinted < 40 * rate { continue }
+    own.hint = next
+    own.last_hint = next
     own.hinted = 0
     return
-  }
-  sat(own.hinted += 1)
-  let now = own.hint
-  if not own.knows[u32(now)] and is_apt(&own, now) and own.hinted < one_hint { return }
-  own.hint = .nothing
-  own.hinted = 0
-  for k in 1..=hints {
-    let next = Hint((u32(now) + k) % hints)
-    if not own.knows[u32(next)] and is_apt(&own, next) {
-      own.hint = next
-      return
-    }
   }
 }
 
@@ -193,28 +217,22 @@ begin {
 
 tick {
   sat(ticks += 1)
-  if train.picked > 0 { train.picked -= 1 }
-  let is_touched = pad.push != (0, 0)
-      or pad.pressed != .none
-      or pad.left_trigger > 0.1
-      or pad.right_trigger > 0.1
-      or pad.right_stick != (0, 0)
+  let is_touched = pad.push != (0, 0) or pad.pressed != .none or pad.right_stick != (0, 0)
   quiet = if is_touched then 0 else sat(quiet + 1)
   var hand = Pilot.Hand(
     push = pad.push,
-    turns = Gamepads.is_pressed(gamepad = pad, some = .east),
-    hops = Gamepads.is_pressed(gamepad = pad, some = .south),
+    strums = Gamepads.is_pressed(gamepad = pad, some = .south),
     parts = Gamepads.is_pressed(gamepad = pad, some = .west),
   )
   let is_somebody = quiet < patience
   if not is_somebody { hand = drive_itself(own = &state) }
-  if hand.turns {
-    turn_about(own = &state)
-    if is_somebody { knows[u32(Hint.turn)] = true }
-  }
-  if hand.hops {
-    if Convoy.hop(&train) { say(own = &state, what = .hopped, kind = .head) }
-    if is_somebody { knows[u32(Hint.hop)] = true }
+  if hand.strums {
+    if Convoy.strum(&train) {
+      say(own = &state, what = .strummed, kind = .head)
+      Land.conduct(&land, &train)
+      hatches_in = 20
+    }
+    if is_somebody { knows[u32(Hint.strum)] = true }
   }
   if hand.parts {
     let is_done = part(own = &state)
@@ -224,39 +242,31 @@ tick {
     camera.view = (camera.view + 1) % Camera.views_most
     knows[u32(Hint.view)] = true
   }
-  let to_right = Gamepads.is_pressed(gamepad = pad, some = .right_shoulder)
-  if to_right or Gamepads.is_pressed(gamepad = pad, some = .left_shoulder) {
-    Convoy.choose(&train, to_right)
-    knows[u32(Hint.choose)] = true
-  }
-  if pad.left_trigger > 0.5 or pad.right_trigger > 0.5 { knows[u32(Hint.stand)] = true }
-  if land.open > 0 { knows[u32(Hint.arch)] = true }
-  if train.count > 1 { knows[u32(Hint.find)] = true }
+  if is_somebody and by_hand > 5 { knows[u32(Hint.drive)] = true }
+  if is_somebody and Convoy.pace(&train) < -2 { knows[u32(Hint.back)] = true }
 
   train.pull = if abs(hand.push.y) < 0.12 then 0 else clamp(-hand.push.y, -1, 1)
-  train.stance = clamp(train.stance + (pad.right_trigger - pad.left_trigger - train.stance) * 0.12)
   Convoy.roll_on(&train, train.pull)
   meet(own = &state)
   Convoy.steer(&train, hand.push.x)
+  heel(own = &state)
   Convoy.tend(&train)
+  Waves.flow(&waves, train.cars[train.order[train.count / 2]].at)
   let fleas = Convoy.how_many(&train, .flea)
   let pull = train.pull
-  let is_ahead = train.is_ahead
+  var leapt: u32? = none
   for i in 0..train.count {
     let c = train.order[i]
     let car = &train.cars[c]
-    let was = car.at
     let was_way = car.way
     Convoy.seat(&train, c)
-    if let which = Land.listen(&land, &train, c, was) {
-      let a = min(which, Land.arches_most - 1)
-      say(own = &state, what = .opened, kind = .head)
-      camera.shake = 1
-      Trail.sparkle(&trail, (land.arches[a].at.x, land.arches[a].at.y, land.arches[a].high + 11), ticks)
-    }
     if train.cars[c].hop_in > 0 {
       train.cars[c].hop_in -= 1
-      if train.cars[c].hop_in == 0 { train.cars[c].hop = 9 }
+      if train.cars[c].hop_in == 0 {
+        train.cars[c].hop = Convoy.hop_ticks
+        train.cars[c].is_up = true
+        leapt = c
+      }
     }
     let near_flea = fleas > 0
         and ((i > 0 and train.cars[train.order[i - 1]].kind == .flea)
@@ -265,16 +275,15 @@ tick {
     // What the bend that it is in does: it leans out of it.
     let turned: fixed64 = cross(was_way, train.cars[c].way) * rate
     // Whether its own front looks where the train leads, and how fast it goes there.
-    let along: fixed64 = if train.cars[c].is_turned == is_ahead then -1 else 1
+    let along: fixed64 = if train.cars[c].is_turned then -1 else 1
     let own_speed: fixed64 = train.cars[c].speed * (if train.cars[c].is_turned then -1 else 1)
     let sideways: fixed64 in -9..=9 = clamp(turned * own_speed)
     let seed = train.seed
-    let stance = train.stance
     Convoy.ride(
       car = &train.cars[c],
       seed = seed,
-      stance = stance,
-      leap = if near_flea then 3.6 else 2.4,
+      waves = &waves,
+      leap = if near_flea then 3.8 else 2.6,
       lean = sideways * 0.9,
       nod = pull * along * 0.35,
     )
@@ -288,23 +297,15 @@ tick {
     train.cars[c].swashes = goes
     train.cars[c].swash = clamp(train.cars[c].swash + goes / rate, -0.6, 0.6)
     train.cars[c].awake = 240
+    come_down(&state, c)
   }
   for c in 0..Convoy.most {
     train.cars[c].lit = clamp(train.cars[c].lit * 0.9)
-    if train.cars[c].is_coupled or train.cars[c].awake == 0 { continue }
+    if train.cars[c].mood == .coupled or train.cars[c].awake == 0 { continue }
     train.cars[c].awake -= 1
     let seed = train.seed
-    Convoy.ride(car = &train.cars[c], seed = seed, stance = 0, leap = 0, lean = 0, nod = 0)
-    for k in 0..6 { train.cars[c].wheels[k].spins = 0 }
-  }
-  // Who was let go can be coupled again once the train is away.
-  let front = train.cars[train.order[0]].at
-  let back = train.cars[train.order[train.count - 1]].at
-  for c in 1..Convoy.most {
-    if not train.cars[c].is_shy { continue }
-    if Flat.long(train.cars[c].at - front) > 19 and Flat.long(train.cars[c].at - back) > 19 {
-      train.cars[c].is_shy = false
-    }
+    Convoy.ride(car = &train.cars[c], seed = seed, waves = &waves, leap = 2, lean = 0, nod = 0)
+    if train.cars[c].mood != .comes { for k in 0..6 { train.cars[c].wheels[k].spins = 0 } }
   }
 
   let went = abs(train.cars[train.order[0]].speed) / rate
@@ -312,14 +313,147 @@ tick {
   if is_somebody { by_hand = by_hand + went }
   if Land.board(&land, &train, ticks) { say(own = &state, what = .boarded, kind = .bunks) }
   Land.come_round(&land, &train, ticks)
+  Land.walk(&land, &train, camera.side < 0, tune.notes / 16 % 4)
+  // The car whose note a sleeper sings lights up, and the sand shakes under the singer.
+  if let note = land.sung {
+    let c = train.order[min(
+      first_position(for c in train.order[0..train.count] where u32(train.cars[c].kind) == note.kind) else 0,
+      Convoy.longest - 1,
+    )]
+    train.cars[c].lit = 1
+    Waves.strike(&waves, land.sleepers[land.soloist].at, 1.4)
+  }
+  lead(own = &state)
+  // Where a sleeper comes down, its colour spreads.
+  if let which = land.lands {
+    let one = min(which, Land.sleepers_most - 1)
+    Trail.wake(&trail, land.sleepers[one].wants[one % 2], land.sleepers[one].at, 15, ticks)
+    Waves.strike(&waves, land.sleepers[one].at, 2)
+    camera.shake = clamp(camera.shake + 0.25)
+    say(own = &state, what = .landed, kind = .bunks)
+  }
   Land.light_up(&land)
+  land.heard = none
+  Land.hum(&land, &train, ticks)
   if ticks % 16 == 1 { Land.sniff(&land, &train) }
-  play(own = &state)
-  Trail.garden(&trail, &train, ticks)
+  Land.arrange(&land, &train)
+  Land.ring(&land, &train, ticks)
+  play(own = &state, leapt = leapt)
+  if tune.sung != none { sound_out(own = &state) }
+  write_down(own = &state)
+  Trail.settle(&trail, ticks)
   Trail.smoke(&trail, &train, ticks)
   Trail.track(&trail, &train)
   film(own = &state, stick = pad.right_stick)
   advise(own = &state)
+}
+
+// A car that leapt comes down, and the land around it wakes. With water in the train that splashes twice as far.
+positional fn come_down(own: &State, c: u32 in 0..Convoy.most) {
+  let car = &own.train.cars[c]
+  if not car.is_up or car.hop > 0 or car.rise > 0 { return }
+  if car.wheels[0].load < 14 and car.wheels[2].load < 14 { return }
+  car.is_up = false
+  Waves.strike(&own.waves, car.at, 1.8)
+  let reach: fixed64 = if Convoy.how_many(&own.train, .slosh) > 0 then 18 else 9
+  Trail.wake(&own.trail, u32(car.kind), car.at, reach, own.ticks)
+  own.say(what = .landed, kind = car.kind)
+}
+
+// The train writes down what it plays: behind the last car the land takes the colour of the note that sounds. With a
+// garden among the cars the line is twice as wide.
+fn write_down(own: &State) {
+  if own.ticks % 6 != 0 or abs(Convoy.pace(&own.train)) < 1 { return }
+  let reach: fixed64 = if Convoy.how_many(&own.train, .fernery) > 0 then 6 else 3
+  let at = own.train.cars[Convoy.tail(&own.train)].at
+  Trail.wake(&own.trail, u32(own.train.cars[own.tune.singer].kind), at, reach, own.ticks)
+}
+
+// What a lantern does with its life. It leads for as long as its sleeper sleeps, but not for ever: whoever wants to see
+// it again strums again.
+script shine(id: lanterns.Id, lantern: &Lantern) {
+  wait 1 seconds
+  lantern.does = .leads
+  until 90 seconds {
+    wait until land.sleepers[lantern.goal].is_awake or land.sought != lantern.goal
+  }
+  lantern.does = .joins
+  wait 2 seconds
+  lanterns.remove(id)
+}
+
+// Lets the phrase of the sleeper that is to wake next fly out of the train.
+fn hatch(own: &State) {
+  let which = own.land.sought else { return }
+  let goal = min(which, Land.sleepers_most - 1)
+  if any(for l in own.lanterns where l.goal == goal and l.does != .joins) { return }
+  let from = &own.train.cars[0]
+  let count = own.land.sleepers[goal].count
+  for k in 0..count {
+    let kind = Cars.Kind(own.land.sleepers[goal].wants[k])
+    let new = Lantern(high = from.high + 2, kind = kind, place = k, goal = goal)
+    let id = own.lanterns.add(new) else { return }
+    own.lanterns[id].shine()
+  }
+}
+
+// One tick of the lanterns. They fly side by side, as one reads them from the train.
+fn lead(own: &State) {
+  if own.hatches_in > 0 {
+    own.hatches_in -= 1
+    if own.hatches_in == 0 { hatch(own = &own) }
+  }
+  own.is_led = own.lanterns.count > 0
+  let head = own.train.cars[0].at
+  let high = own.train.cars[0].high
+  for (_, one) in &own.lanterns {
+    sat(one.age += 1)
+    let sleeper = &own.land.sleepers[one.goal]
+    let off = sleeper.at - head
+    let far = Flat.long(off)
+    let way = Flat.unit(off)
+    // Between the train and the sleeper, but never so far ahead that one loses sight of them.
+    let ahead: fixed64 = min(far, 60)
+    let beside: fixed64 = (fixed64(one.place) - fixed64(sleeper.count - 1) / 2) * 6.5
+    let spot = way * ahead + Flat.right(way) * beside
+    let sways: fixed64 = fixed64((own.ticks + one.place * 23) % 128) / 64 - 1
+    let up: fixed64 = match one.does {
+      rises { high + 9 }
+      leads { max(Dunes.hills(own.train.seed, head + spot) + 11, high + 5) }
+      joins { one.high + 40 }
+    }
+    one.off = one.off + (spot - one.off) * 0.06
+    one.high = one.high + (up + abs(sways) * 1.5 - one.high) * 0.06
+  }
+}
+
+// What comes of a note: the land hears it, and who sleeps there.
+fn sound_out(own: &State) {
+  let c = own.tune.singer
+  Waves.strike(&own.waves, own.train.cars[c].at, if own.train.cars[c].kind == .slosh then 1.6 else 0.9)
+  if let which = Land.listen(&own.land, &own.train, c, own.tune.is_strum) {
+    let one = min(which, Land.sleepers_most - 1)
+    own.land.lonely = 0
+    own.land.quiet = 0
+    own.say(what = .woke, kind = Cars.Kind(own.land.sleepers[one].wants[0]))
+    own.camera.shake = 1
+    // By then it is known whom to wake next.
+    own.hatches_in = 150
+    for k in 0..own.land.sleepers[one].count {
+      Trail.wake(
+        &own.trail,
+        own.land.sleepers[one].wants[k],
+        own.land.sleepers[one].at,
+        60 - fixed64(k) * 11,
+        own.ticks,
+      )
+    }
+    Trail.sparkle(
+      &own.trail,
+      (own.land.sleepers[one].at.x, own.land.sleepers[one].at.y, own.land.sleepers[one].high + 14),
+      own.ticks,
+    )
+  }
 }
 
 positional fn cross(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.y - a.y * b.x }
@@ -329,7 +463,7 @@ positional fn cross(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.y - 
 /// How things are, in a few numbers.
 export struct Report {
   count: u32
-  open: u32
+  awake: u32
   asleep: u32
   known: u32
   pace: fixed64
@@ -341,7 +475,7 @@ export fn report(own: &State, who: asker in 0..2) -> Report {
   let _ = who
   return Report(
     count = own.train.count,
-    open = own.land.open,
+    awake = own.land.awake,
     asleep = own.land.asleep,
     known = count(for c in 0..Convoy.most where own.train.cars[c].is_known),
     pace = Convoy.pace(&own.train),
@@ -364,21 +498,25 @@ export fn give(own: &State, who: asker in 0..2, kind: u32 in 1..=8) -> bool {
   let _ = who
   let train = &own.train
   for c in 1..Convoy.most {
-    if u32(train.cars[c].kind) != kind or train.cars[c].is_coupled or train.count >= Convoy.longest { continue }
-    let e = Convoy.end_car(&train, false)
-    let out = Convoy.end_way(&train, false)
+    if u32(train.cars[c].kind) != kind or train.cars[c].mood == .coupled or train.count >= Convoy.longest { continue }
+    let e = Convoy.tail(&train)
+    let back = Convoy.end_way(&train, false)
     let k = train.cars[c].kind
-    Convoy.put(&train, c, train.cars[e].at + out * Convoy.between_cars(train.cars[e].kind, k), -out, k)
-    return Convoy.couple(&train, c, false)
+    Convoy.put(&train, c, train.cars[e].at + back * Convoy.between_cars(train.cars[e].kind, k), -back, k)
+    return Convoy.couple(&train, c)
   }
   return false
 }
 
-/// Opens all arches, for whoever wants to see the aurora at once.
-export fn open_all(own: &State, who: asker in 0..2) {
+/// Wakes a sleeper, or with [which] 8 all of them, for whoever wants to see that at once.
+export fn rouse(own: &State, who: asker in 0..2, which: u32 in 0..=8) {
   let _ = who
-  for i in 0..Land.arches_most { own.land.arches[i].is_open = true }
-  own.land.open = Land.arches_most
+  for i in 0..Land.sleepers_most {
+    if (which == i or which == 8) and not own.land.sleepers[i].is_awake {
+      own.land.sleepers[i].is_awake = true
+      own.land.awake = min(own.land.awake + 1, Land.sleepers_most)
+    }
+  }
 }
 
 world millipede {
@@ -386,12 +524,11 @@ world millipede {
   seat gamepad
   Millipede(pad = gamepad)
   Sights(game = Millipede)
-  Signs(game = Millipede)
   Musicbox(game = Millipede)
   export sound = Musicbox.sound
   export report = Millipede.report
   export show = Millipede.show
   export give = Millipede.give
-  export open_all = Millipede.open_all
+  export rouse = Millipede.rouse
   budget { cpu 8 MiB, gpu 32 MiB }
 }

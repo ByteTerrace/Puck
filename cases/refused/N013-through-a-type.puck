@@ -1,0 +1,14 @@
+// What a cycle leaves unread has no types and no constants either, and nothing more is told of that, nor in a module
+// that uses both.
+module Rooms
+export struct Room { door: Doors.Door = Doors.Door() }
+export const rooms: u32 = 3
+module Doors
+export struct Door { leads: u32 = 0 }
+// says N013 no edit "Use of `Rooms` in `Doors` closes a cycle"
+export fn is_last(room: u32) -> bool { return room + 1 == Rooms.rooms }
+// says N013 no edit "Use of `Rooms` in `Doors` closes a cycle"
+export fn of_a_room(room: Rooms.Room) -> u32 { return room.door.leads }
+module Halls
+export fn ends(room: u32) -> bool { return Doors.is_last(room = room) }
+export fn leads(room: Rooms.Room) -> u32 { return Doors.of_a_room(room = room) }

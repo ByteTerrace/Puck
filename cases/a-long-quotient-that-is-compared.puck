@@ -1,0 +1,23 @@
+/// A quotient of two numbers of 256 bits has one bit more than they have, so what compares it has five words. Code of
+/// the passes took four of them for the whole number.
+module ALongQuotientThatIsCompared
+
+fn below(a: i256, b: i256 in ..=-1) -> bool { return a / b < 0 }
+
+fn above(a: i256, b: i256 in ..=-1) -> bool { return a / b > 0 }
+
+fn least_by(b: i256 in ..=-2) -> bool { return least(i256) / b > 0 }
+
+example { below(a = 9, b = -2) }
+example { not below(a = -9, b = -2) }
+example { not below(a = 0, b = -2) }
+example { not below(a = 1, b = -2) }
+example { below(a = greatest(i256), b = -1) }
+example { not below(a = least(i256) + 1, b = -1) }
+example { above(a = -9, b = -2) }
+example { not above(a = 9, b = -2) }
+example { above(a = least(i256), b = least(i256)) }
+example { least_by(b = -2) }
+example { least_by(b = least(i256)) }
+
+property(a: i64, b: i64 in ..=-1) { below(a = a, b = b) == (a >= -b) }

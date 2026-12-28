@@ -74,11 +74,16 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   raw(fixed64(n)) >> a => i64(n) << (16 - a) when a >= 1 and a <= 16 and bits(n) <= 32
   x * a => x << log(a) when power(a)
   x / a => x >> log(a) when power(a) and unsigned(x)
+  x / a => x >> log(a) when power(a) and low(x) >= 0 and bits(x) <= 64
   x % a => x % -a when a < 0
   x % a => x & (a - 1) when power(a) and unsigned(x)
-  x % a => x - x / a * a when a != 0 and bits(x) <= 64
+  x % a => x & (a - 1) when power(a) and low(x) >= 0 and bits(x) <= 64
+  // From what is less than twice the divisor that goes away once or not at all, for which no product is needed.
+  x % a => x - x / a * a when a != 0 and bits(x) <= 64 and (low(x) < 0 or high(x) >= 2 * a)
   x % a == 0 => (x & (a - 1)) == 0 when once and power(a)
   x % a != 0 => (x & (a - 1)) != 0 when once and power(a)
+  x % a == 0 => x - x / a * a == 0 when once and a != 0 and bits(x) <= 64
+  x % a != 0 => x - x / a * a != 0 when once and a != 0 and bits(x) <= 64
   x - ((x / a) << b) == 0 => (x & (a - 1)) == 0 when once and a == 1 << b
   x - ((x / a) << b) != 0 => (x & (a - 1)) != 0 when once and a == 1 << b
   // What is a multiple of `a` gives one of the first numbers when it is multiplied with the inverse of the odd part of

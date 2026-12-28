@@ -1,0 +1,12 @@
+/// Whether a quotient of 256 bits is there is asked of both numbers in their words: the least one by -1 has no place.
+/// The question took each for one piece, and the compiler stopped.
+module ALongQuotientWithAnElse
+
+fn quotient(a: i256, b: i256) -> i256 { return a / b else 7 }
+
+example { quotient(a = 9, b = -2) == -4 }
+example { quotient(a = 9, b = 0) == 7 }
+example { quotient(a = least(i256), b = -1) == 7 }
+example { quotient(a = least(i256), b = 1) == least(i256) }
+example { quotient(a = least(i256) + 1, b = -1) == greatest(i256) }
+example { quotient(a = -1, b = -1) == 1 }
