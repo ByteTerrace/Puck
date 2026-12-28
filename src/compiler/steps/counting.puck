@@ -622,10 +622,13 @@ positional fn divisor(l: &Lowered.Lowered, v: u32, type: Pir.Type) -> u32 {
 /// The number [x], which lies in [range] and is not zero if it [is_some].
 export positional fn claimed(l: &Lowered.Lowered, x: u32, range: Bounds.Range, is_some: bool) -> u32 {
   let type = l.c.type(x)
+  // The check in front of a divisor that is always 0 lets nothing through, and what stands behind it has to be right all
+  // the same.
+  if is_some and l.known(x) == 0 { return l.constant(type, 1) }
   if l.known(x) != none or l.c.step(l.c.maker(x)).op == .constant { return x }
   let full = Bounds.full(type.kind)
   let near = range.meet(full)
-  if near.is_empty() { return x }
+  if near.is_empty() { return if is_some then l.constant(type, 1) else x }
   let numbers = stack([Bounds.bits(type.kind, near.low.near()), Bounds.bits(type.kind, near.high.near())])
   let traits: Pir.Traits = if is_some and near.low.near() <= 0 and near.high.near() >= 0 then .nonzero else .none
   // What just said the same says it still.

@@ -44,3 +44,23 @@ example { left_at_once(x = 2, n = 0) == 0 }
 example { left_within(x = 2, n = 1) == 7 }
 example { goes_on(x = 2, n = 1) == 7 }
 example { goes_on(x = 2, n = 2) == 1 }
+
+module Divisors
+
+// The quotient of `s` is never reached, which is found out by the way that `t` took and not by the code.
+fn rest_of_rest(a: i64) -> i64 {
+  if a != 0 { return 1 }
+  let t: i64 = 1 / a else 77
+  let s: i64 = t % t else 1
+  return a % s else 3
+}
+
+fn no_bit(a: u32) -> u32 {
+  let z = a & 0
+  let t = 1 / z else 77
+  return 9 / (t & 2) else 3
+}
+
+example { rest_of_rest(a = 0) == 3 }
+example { rest_of_rest(a = 5) == 1 }
+example { no_bit(a = 1) == 3 }
