@@ -13,6 +13,10 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
   1.26 and 1.25 for an instant. In this file alone `own` is another compiler and not other sources.
 - `worlds/rows-9bbee579ce.json`, on 3.9.10: `old`, `new` (landing 66) and `own` (landing 71) in one series, all on the sources of
   ae5c37cc75: 1.251 and 1.084 for an instant, 1.509 and 1.298 for the own tick. Landing 71 takes 0.867 of the time of 66.
+- `worlds/rows-ccbc769728.json`, on 3.9.10: `old`, `new` (landing 71) and `own` (landing 77): 1.084 and 1.029 for an instant. Landing 77 takes
+  0.949 of the time of 71, by `wilds` and `ambertide`, which take 0.64; the other 16 lie between 0.97 and 1.03.
+- `worlds/cores-c0c9575683.json` and `cores-ccbc769728.json`: `wilds` and `ambertide` on all cores and on one, by the old compiler and by landings
+  72 and 77. `worlds/cores.py` makes them.
 - `worlds/rows-ae5c37cc75.json`: the same for the compiler of ae5c37cc75, made by itself with `--polish`: 1.37, 1.58, 0.83.
 - `worlds/worlds.py` makes the runs, in about 12 minutes. It wants the worktrees `.worktrees/cmp-ae5c` (ae5c37cc75, whose
   `bootstrap/seed/puckc-tools` is the old compiler, sha256 cc5df420) and `.worktrees/l61` (68f38e19c6), both detached.
