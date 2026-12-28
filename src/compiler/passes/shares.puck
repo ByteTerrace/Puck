@@ -1133,13 +1133,17 @@ positional fn in_place(
   let others = stack(Lists.List(u32))
   for v in results.used() { c.room.push(&others, fresh(&c, &w, c.type(v))) }
   c.set_gives(x.at, others.used())
-  act(&c, &w, Pir.Step(op = .branch, answers = .mostly), [goes], results.used(), front)
+  // The loop as it was is the first way, and the ranges stand behind the function. A way that stands behind counts for
+  // nothing where registers are given out, and that has to be the one that runs once for all turns: its stores and its
+  // call. The other one is a loop, which needs its values in registers for each turn.
+  let stays = put(&c, &w, Pir.Step(op = .complement), [goes], Pir.single(kind = .bool), front)
+  act(&c, &w, Pir.Step(op = .branch, answers = .apart), [stays], results.used(), front)
   let branch = c.ends(front).last
   let side = c.region(branch)
   let other = c.region(branch)
   if let row = &c.steps.used()[branch] {
-    row.region = side
-    row.other = other
+    row.region = other
+    row.other = side
   }
   c.splice(front, x.at)
   c.remove(x.at)
