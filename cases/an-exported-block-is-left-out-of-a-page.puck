@@ -11,4 +11,4 @@ export fn total(count: u32 in 0..=8) -> u32 {
   return sum
 }
 
-example { total(4) == 6 }
+example { total(count = 4) == 6 }

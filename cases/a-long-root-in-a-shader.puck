@@ -5,8 +5,8 @@ state { a: u64 = 9 }
 export fn root(a: u64) -> u64 { return wrap(isqrt((u128(a) << 64) | 1)) }
 
 example {
-  root(9) == 3 << 32
-  root(greatest(u64)) == greatest(u64)
+  root(a = 9) == 3 << 32
+  root(a = greatest(u64)) == greatest(u64)
 }
 
 pass p: compute(1) {
