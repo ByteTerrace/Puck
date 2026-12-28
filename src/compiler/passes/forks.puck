@@ -850,13 +850,15 @@ positional fn handed_on(to: &Pourings.Rows, k: u32) -> u128? {
   }
   var way: u32 = sat(count - 1)
   if k < switch_.extra.count {
-    let listed_ = to.numbers.get(sat(switch_.extra.at + k)) else { return none }
+    let nth: u32 = sat(switch_.extra.at + k)
+    let listed_ = to.numbers.get(nth) else { return none }
     way = u32(listed_ & 0xFFFF)
   }
   region = switch_.region
   for _ in 0..way { region = (to.regions.get(region) else Pir.Region()).beside }
   let arm = to.regions.get(region) else { return none }
-  let ended = to.steps.get(sat(arm.end - 1)) else { return none }
+  let last: u32 = sat(arm.end - 1)
+  let ended = to.steps.get(last) else { return none }
   let value = to.operands.get(ended.operands.at) else { return none }
   let maker_ = to.values.get(value) else { return none }
   let constant = to.steps.get(maker_.step) else { return none }
