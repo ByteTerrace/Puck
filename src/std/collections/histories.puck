@@ -81,8 +81,8 @@ export fn tick_of(of: History(T, N), back: u32) -> u32? where T in any, N in 1..
   return of.ticks[at]
 }
 
-/// Returns how many places before the newest the last entry of the tick [tick] is. If that tick has none, it is that of
-/// the nearest tick before it, which [tick_of] tells apart. Returns `none` if there never was one, and if it went.
+/// Returns how many places before the newest the last entry of the tick [tick] or else of the nearest tick before it
+/// is, and `none` if there never was such an entry or it went. [tick_of] tells the two ticks apart.
 ///
 /// With an entry for each tick this is one look, and else a binary search. It counts on ticks that never go back. If
 /// they do, it finds some entry that is not past [tick], and it may miss one. Call [drop_from] first where time runs
@@ -111,9 +111,10 @@ export fn back_of(of: History(T, N), tick: u32) -> u32? where T in any, N in 1..
   return from
 }
 
-/// Returns the last entry of the tick [tick], or if that has none, of the nearest tick before it: how things stood
-/// then. It is the entry at [back_of]. Returns `none` if there never was one, and if it went. What happened in just
-/// that tick is [of_tick].
+/// Returns the last entry of the tick [tick] or else of the nearest tick before it, and `none` if there never was such
+/// an entry or it went.
+///
+/// This is how things stood then. It is the entry at [back_of]. What happened in just that tick is [of_tick].
 export fn at_tick(of: History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
   let back = of.back_of(tick) else { return none }
   return of.last(back)
