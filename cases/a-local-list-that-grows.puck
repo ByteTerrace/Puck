@@ -1,0 +1,157 @@
+/// Loops that fill lists of their own function, whose count and place stay in registers. What asks for room stands
+/// behind the function, and a turn goes on with what it hands back: a list that moved, a list as it was, or none. The
+/// memory can say no at any turn.
+module ALocalListThatGrows
+
+import Arenas
+import Growable
+import Lists
+import Memory
+
+const most: u32 = 70
+
+struct Pair { left: u64 right: u32 }
+
+struct Told { sum: u64 = 0 turns: u32 = 0 }
+
+fn numbers(from: &Memory.Source, seed: u64, n: u32) -> Told {
+  let list = stack(Lists.List(u64))
+  var turns: u32 = 0
+  for i in 0..n {
+    if not Growable.push(to = &list, item = wrap(seed * (2 * u64(i) + 1)), from = &from) { break }
+    turns = i + 1
+  }
+  var sum: u64 = 0
+  for x in list.used() { sum = wrap(sum * 31 + x) }
+  return Told(sum = sum, turns = turns)
+}
+
+// Each value goes to one of two lists, as its lowest bit says, and an element of one is written in two parts.
+fn parted(from: &Memory.Source, seed: u64, n: u32) -> Told {
+  let odd = stack(Lists.List(Pair))
+  let even = stack(Lists.List(u32))
+  var turns: u32 = 0
+  for i in 0..n {
+    let x = wrap(seed * (2 * u64(i) + 1)) >> 7
+    let went = if x % 2 == 1 then Growable.push(to = &odd, item = Pair(left = x, right = i), from = &from)
+        else Growable.push(to = &even, item = i, from = &from)
+    if not went { break }
+    turns = i + 1
+  }
+  var sum: u64 = 0
+  for i in 0..odd.count {
+    let one = odd.get(i) else { break }
+    sum = wrap(sum * 31 + one.left + one.right)
+  }
+  for i in even.used() { sum = wrap(sum * 37 + i) }
+  return Told(sum = sum, turns = turns)
+}
+
+// Asks first whether there is no room.
+fn full_first(from: &Memory.Source, seed: u64, n: u32) -> Told {
+  var all: &[u64] = []
+  var count: u64 = 0
+  var turns: u32 = 0
+  for i in 0..n {
+    let x = wrap(seed ^ i)
+    if count >= length(all) {
+      let more = room([u64; max(length(all) * 2, 2)], &from, all) else { break }
+      all = more
+      all[count] = x else { break }
+    } else {
+      all[count] = x
+    }
+    count = wrap(count + 1)
+    turns = i + 1
+  }
+  var sum: u64 = 0
+  for k in 0..min(count, length(all)) { sum = wrap(sum * 31 + all[k]) }
+  return Told(sum = sum, turns = turns)
+}
+
+struct Held { all: &[u64] = [] count: u64 = 0 }
+
+// Asks first too, and tells whether it went, which the loop below asks at once.
+fn put(to: &Held, x: u64, from: &Memory.Source) -> bool {
+  if to.count == length(to.all) {
+    let more = room([u64; max(length(to.all) * 2, 2)], &from, to.all) else { return false }
+    to.all = more
+    to.all[to.count] = x else { return false }
+    to.count = wrap(to.count + 1)
+    return x != 5
+  }
+  to.all[to.count] = x else { return false }
+  to.count = wrap(to.count + 1)
+  return x != 6
+}
+
+fn asked_at_once(from: &Memory.Source, seed: u64, n: u32) -> Told {
+  let held = stack(Held)
+  var turns: u32 = 0
+  for i in 0..n {
+    if not put(to = &held, x = wrap(seed + i), from = &from) { break }
+    turns = i + 1
+  }
+  var sum: u64 = 0
+  for k in 0..min(turns, held.count) { sum = wrap(sum * 31 + (held.all[k] else 0)) }
+  return Told(sum = sum, turns = turns)
+}
+
+property(seed: u64 in 0..=8, n: u32 in 0..=most, bytes: u64 in 0..=2400) {
+  let buffer = stack([u8; 2400])
+  let arena = stack(Arenas.Arena)
+  arena.over(&buffer[0..bytes])
+  let told = asked_at_once(from = &arena.source, seed = seed, n = n)
+  // The first value that is refused, or [n].
+  var ends: u32 = n
+  for i in 0..n {
+    let was_full = i == 0 or i == 2 or i == 4 or i == 8 or i == 16 or i == 32 or i == 64
+    if seed + i == (if was_full then 5u64 else 6) {
+      ends = i
+      break
+    }
+  }
+  told.turns == ends or (told.turns < ends and bytes < 2400)
+  var sum: u64 = 0
+  for i in 0..told.turns { sum = wrap(sum * 31 + (seed + i)) }
+  told.sum == sum
+}
+
+property(seed: u64, n: u32 in 0..=most, bytes: u64 in 0..=1600) {
+  let buffer = stack([u8; 1600])
+  let arena = stack(Arenas.Arena)
+  arena.over(&buffer[0..bytes])
+  let told = numbers(from = &arena.source, seed = seed, n = n)
+  told.turns == n or bytes < 1600
+  var sum: u64 = 0
+  for i in 0..told.turns { sum = wrap(sum * 31 + wrap(seed * (2 * u64(i) + 1))) }
+  told.sum == sum
+}
+
+property(seed: u64, n: u32 in 0..=most, bytes: u64 in 0..=6000) {
+  let buffer = stack([u8; 6000])
+  let arena = stack(Arenas.Arena)
+  arena.over(&buffer[0..bytes])
+  let told = parted(from = &arena.source, seed = seed, n = n)
+  told.turns == n or bytes < 6000
+  var sum: u64 = 0
+  for i in 0..told.turns {
+    let x = wrap(seed * (2 * u64(i) + 1)) >> 7
+    if x % 2 == 1 { sum = wrap(sum * 31 + x + i) }
+  }
+  for i in 0..told.turns {
+    if (wrap(seed * (2 * u64(i) + 1)) >> 7) % 2 == 0 { sum = wrap(sum * 37 + i) }
+  }
+  told.sum == sum
+}
+
+property(seed: u64, n: u32 in 0..=most, bytes: u64 in 0..=2400) {
+  let buffer = stack([u8; 2400])
+  let arena = stack(Arenas.Arena)
+  arena.over(&buffer[0..bytes])
+  let told = full_first(from = &arena.source, seed = seed, n = n)
+  told.turns == n or bytes < 2400
+  var sum: u64 = 0
+  for i in 0..told.turns { sum = wrap(sum * 31 + (seed ^ i)) }
+  told.sum == sum
+}
