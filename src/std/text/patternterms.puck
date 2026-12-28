@@ -15,6 +15,7 @@
 /// language if the state behind it holds the empty word. Since the form of the terms takes the order and the doubles
 /// out of unions, only finitely many of them can be reached.
 module PatternTerms
+import Arenas
 import Memory
 
 /// How many states a machine can have at most. A table takes four bytes for each state and letter.
@@ -137,6 +138,45 @@ export positional fn open(
   s.all_words = more(&s, s.any_letter, 0)
   let _ = state_of(&s, nothing)
   return s.full == .no
+}
+
+/// How much a store holds at one moment, for [cut_back].
+export struct Extent { terms: u32 parts: u32 states: u32 }
+
+/// Returns how much [s] holds now.
+export positional fn extent(s: &Store) -> Extent {
+  return Extent(terms = s.count, parts = s.part_count, states = s.states)
+}
+
+/// Takes out of [s] every term and state that was made since [extent] gave [to], and the steps that lead to those
+/// states, so that the room is free again. The terms and states of before stay as they are. [Store.full] is `.no` then.
+export positional fn cut_back(s: &Store, to: Extent) {
+  // A later term took a slot that was free, and linear probing moves no entry, so emptying those slots gives back the
+  // table of slots as it was.
+  let buckets = s.buckets
+  for i in 0..length(buckets) { if buckets[i] > to.terms { buckets[i] = 0 } }
+  for state in to.states..s.states bound greatest(u32) {
+    let t = s.term_of[state] else { break }
+    if t >= to.terms { continue }
+    let one = term(&s, t)
+    s.terms[t] = Term(kind = one.kind, a = one.a, b = one.b, c = one.c, nullable = one.nullable) else { break }
+  }
+  // A step is the state behind it and one more, so it leads to a later state where it is above `to.states`.
+  let next = s.next
+  let kept = u64(to.states) * s.letters
+  for i in 0..u64(s.states) * s.letters bound greatest(u32) {
+    let step = next[i] else { break }
+    if i >= kept or step > to.states { next[i] = 0 else { break } }
+  }
+  let mirrored = s.mirrored
+  for t in 0..s.count bound greatest(u32) {
+    let reverse = mirrored[t] else { break }
+    if t >= to.terms or reverse > to.terms { mirrored[t] = 0 else { break } }
+  }
+  s.count = to.terms
+  s.part_count = to.parts
+  s.states = to.states
+  s.full = .no
 }
 
 /// Returns the term [t].
@@ -365,6 +405,8 @@ export positional fn more(s: &Store, body: u32, low: u32) -> u32 {
   let least = if inner.nullable then 0u32 else low
   if least == 0 {
     if inner.kind == .more and inner.b == 0 { return body }
+    // The body of a `?` that [loop_of] made holds no empty word and is no repetition without a least count, so
+    // nothing is left to take out of it.
     if inner.kind == .loop and inner.b == 0 and inner.c == 1 { return intern(&s, .more, inner.a, 0, 0, 0) }
   }
   return intern(&s, .more, body, least, 0, 0)
@@ -377,7 +419,8 @@ export positional fn loop_of(s: &Store, body: u32, low: u32, high: u32) -> u32 {
   if body == empty_word { return empty_word }
   let inner = term(&s, body)
   let least = if inner.nullable then 0u32 else low
-  if least == 1 and high == 1 { return body }
+  // Once or not at all is once, where the body is one word at least or holds the empty word already.
+  if high == 1 and (low == 1 or inner.nullable) { return body }
   if inner.kind == .more and inner.b == 0 { return body }
   return intern(&s, .loop, body, least, high, 0)
 }
@@ -971,4 +1014,120 @@ export positional fn step(s: &Store, state: u32, letter: u32) -> u32? {
   let found = state_of(&s, t) else { return none }
   s.next[at] = sat(found + 1) else { return none }
   return found
+}
+
+// The term of the one letter [letter], below 64, for a trial.
+positional fn only(s: &Store, letter: u32) -> u32 {
+  let mask = stack([u64; words])
+  mask[0] = 1u64 << (letter % 64)
+  mask_of(&s, mask, 0)
+  return letters_of(&s)
+}
+
+// A repetition that says no more than its body is that body.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let s = stack(Store)
+  open(&s, 3, 256, 64, &arena.source)
+  let a = only(&s, 0)
+  let once_or_not = loop_of(&s, a, 0, 1)
+  once_or_not != a and is_nullable(&s, once_or_not)
+  loop_of(&s, once_or_not, 0, 1) == once_or_not
+  loop_of(&s, once_or_not, 1, 1) == once_or_not
+  loop_of(&s, a, 1, 1) == a
+  more(&s, once_or_not, 0) == more(&s, a, 0)
+  s.full == .no
+}
+
+// Unions and intersections are one form, whatever the order, and two complements cancel.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let s = stack(Store)
+  open(&s, 3, 256, 64, &arena.source)
+  let a = only(&s, 0)
+  let b = only(&s, 1)
+  let ab = chain(&s, a, b)
+  let ba = chain(&s, b, a)
+  chain(&s, empty_word, a) == a and chain(&s, a, empty_word) == a
+  chain(&s, nothing, a) == nothing and chain(&s, a, nothing) == nothing
+  either_of(&s, ab, ba) == either_of(&s, ba, ab)
+  either_of(&s, ab, ab) == ab and either_of(&s, ab, nothing) == ab
+  term(&s, either_of(&s, a, b)).kind == .letters
+  both_of(&s, a, b) == nothing
+  negated(&s, negated(&s, ab)) == ab
+  either_of(&s, ab, negated(&s, ab)) == s.all_words
+  both_of(&s, ab, negated(&s, ab)) == nothing
+  chain(&s, more(&s, a, 0), more(&s, a, 0)) == more(&s, a, 0)
+  s.full == .no
+}
+
+// A derivative is what may follow a letter, a state is made once, and a term read from its end is the reversed one.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let s = stack(Store)
+  open(&s, 3, 256, 64, &arena.source)
+  let a = only(&s, 0)
+  let b = only(&s, 1)
+  let c = only(&s, 2)
+  let ab = chain(&s, a, b)
+  derivative(&s, ab, 0) == b and derivative(&s, ab, 1) == nothing
+  derivative(&s, negated(&s, a), 0) == negated(&s, empty_word)
+  let state = state_of(&s, ab) else { return false }
+  state_of(&s, ab) == state
+  let next = step(&s, state, 0) else { return false }
+  state_of(&s, b) == next and not accepting(&s, next)
+  let last = step(&s, next, 1) else { return false }
+  accepting(&s, last) and step(&s, next, 0) == 0
+  reversed(&s, ab) == chain(&s, b, a)
+  reversed(&s, chain(&s, a, chain(&s, b, c))) == chain(&s, c, chain(&s, b, a))
+  s.full == .no
+}
+
+// Whether the term [t] holds the word of [letters], by one derivative for each.
+positional fn holds_word(s: &Store, t: u32, letters: [u8]) -> bool {
+  var at = t
+  for letter in letters { at = derivative(&s, at, letter) }
+  return is_nullable(&s, at)
+}
+
+// For terms that the bytes of [ops] put together, the reversed term holds the reversed words, and the complement holds
+// the others.
+property(ops: [u8; 8], drawn: [u8; 4], n: u32 in 0..=4) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let s = stack(Store)
+  open(&s, 3, 4096, 64, &arena.source)
+  var t = empty_word
+  var aside = only(&s, 0)
+  for op in ops {
+    let letter = only(&s, op / 7 % 3)
+    let way = op % 7
+    if way == 0 {
+      t = chain(&s, t, letter)
+    } else if way == 1 {
+      t = either_of(&s, t, aside)
+    } else if way == 2 {
+      t = both_of(&s, t, aside)
+    } else if way == 3 {
+      t = negated(&s, t)
+    } else if way == 4 {
+      t = more(&s, t, 0)
+    } else if way == 5 {
+      t = loop_of(&s, t, 0, 2)
+    } else {
+      aside = t
+      t = letter
+    }
+  }
+  let forward = stack([u8; 4])
+  let back = stack([u8; 4])
+  for i in 0..4 { forward[i] = drawn[i] % 3 }
+  for i in 0..n { back[i] = forward[sat(n - sat(i + 1))] else 0 }
+  let held = holds_word(&s, t, forward[0..n])
+  holds_word(&s, reversed(&s, t), back[0..n]) == held
+  holds_word(&s, negated(&s, t), forward[0..n]) != held
+  s.full == .no
 }

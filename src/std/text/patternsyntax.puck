@@ -36,7 +36,7 @@ export flags Allows: u32 {
   ignore_case = 2    /// Case does not count, as behind `(?i)`: simple case folding, see [PatternClasses].
 }
 
-/// What is wrong with a pattern.
+/// What is wrong with a pattern, or with a call that matches by one.
 export enum Fault: u8 {
   none = 0
   long = 1                  /// The text has more than [most_spelling] bytes.
@@ -57,10 +57,10 @@ export enum Fault: u8 {
   repeat_large = 16         /// A number of `{m,n}` is above [most_repeat].
   escape = 17               /// This escape means nothing.
   lone_escape = 18          /// The text ends with `\`.
-  backreference = 19        /// `\1`, `\k` or `\0`: there are no captures.
+  backreference = 19        /// `\1`, `\k` or `\0`, also in a class: there are no captures and no octal escapes.
   previous_match = 20       /// `\G` is not taken.
   group_kind = 21           /// A kind of group that is not taken, such as `(?>` or `(?(`.
-  option = 22               /// An option other than `i`, `s`, `m` and `n`.
+  option = 22               /// An option other than `i`, `s`, `m` and `n`, or `m` taken away.
   complement = 23           /// A `~` has no `(` behind it. A `~` itself is written `\~`.
   property_name = 24        /// `\p` or `\P` is not followed by a name in braces that [PatternClasses] knows.
   many_sets = 25            /// The sets of characters are too many or too large.
@@ -74,6 +74,9 @@ export enum Fault: u8 {
   many_states = 33          /// It needs more states than the machine may have.
   no_room = 34              /// The room of a search, or the list of a replacement, is too small.
   after_subtraction = 35    /// Something stands behind a class that is taken away.
+  not_read = 36             /// A call needs a pattern that was read, and none was.
+  not_whole = 37            /// A table is asked of a pattern whose states are not all made.
+  capture = 38              /// A replacement names a capture, such as `$1`, `$&` or `${x}`.
 }
 
 const said: [[u8]; Fault] = [
@@ -113,6 +116,9 @@ const said: [[u8]; Fault] = [
   many_states = "The pattern needs more states than the limit allows",
   no_room = "The room for the search or its result is too small",
   after_subtraction = "A class that is taken away has to stand last",
+  not_read = "No pattern has been read",
+  not_whole = "A table takes a pattern whose states are all made",
+  capture = "A replacement has no capture to name: `$0` is the match and `$$` a `$`",
 ]
 
 /// Returns what [fault] says in words, without a place. Of a limit that was passed it says no number: see [limit_of].
@@ -702,7 +708,7 @@ positional fn escape(r: &Reader, at: u64) {
       anchor(&r, if c == 'b' then .word_edge else .no_word_edge, words, at)
     } else if c == 'G' {
       stop(&r, .previous_match, at)
-    } else if c == 'k' or (c >= '0' and c <= '9') {
+    } else if names_capture(c) {
       stop(&r, .backreference, at)
     } else {
       stop(&r, .escape, at)
@@ -721,9 +727,12 @@ positional fn member(r: &Reader) -> Escaped {
   if e.kind != .other or r.fault != .none { return e }
   // In a class `\b` is the backspace.
   if e.letter == 'b' { return Escaped(kind = .letter, letter = 0x08) }
-  stop(&r, .escape, at)
+  stop(&r, if names_capture(e.letter) then .backreference else .escape, at)
   return e
 }
+
+// Whether `\` and the letter [c] would name a capture, or a character by its octal number.
+positional fn names_capture(c: u32) -> bool { return c == 'k' or (c >= '0' and c <= '9') }
 
 // Reads the members of the class that begins at [opened], up to its `]` or to a class that it takes away, into the set
 // that is put together. Returns whether one is taken away.
@@ -841,12 +850,15 @@ positional fn open_group(r: &Reader, at: u64) {
     while r.at < length(r.text) and byte(&r, r.at) != ')' bound most_spelling { r.at = sat(r.at + 1) }
     if r.at >= length(r.text) { stop(&r, .unclosed_group, at) }
     r.at = sat(r.at + 1)
-  } else if kind == '-' or (kind >= 'a' and kind <= 'z') {
+  } else if kind == '-' or (kind >= 'a' and kind <= 'z') or is_option_in_capitals(kind) {
     options(&r, at)
   } else {
     stop(&r, .group_kind, at)
   }
 }
+
+// Whether [c] is the letter of an option of .NET as a capital, which .NET takes and this reader refuses as an option.
+positional fn is_option_in_capitals(c: u8) -> bool { return c == 'I' or c == 'M' or c == 'N' or c == 'S' or c == 'X' }
 
 positional fn group_name(r: &Reader, at: u64, end: u8) {
   r.at = sat(r.at + 2)
@@ -863,7 +875,8 @@ positional fn group_name(r: &Reader, at: u64, end: u8) {
   push_frame(&r, .plain, at)
 }
 
-// `(?i)` sets an option up to the end of the group around it, and `(?i:...)` for what stands in it.
+// `(?i)` sets an option up to the end of the group around it, and `(?i:...)` for what stands in it. `m` and `n` change
+// nothing, on or, for `n`, off: `^` and `$` are those of lines and no group captures whatever is said.
 positional fn options(r: &Reader, at: u64) {
   r.at = sat(r.at + 1)
   var is_on = true
@@ -891,7 +904,6 @@ positional fn options(r: &Reader, at: u64) {
     } else if c == 's' {
       dot_all = is_on
     } else if c != 'n' and not (c == 'm' and is_on) {
-      // The anchors `^` and `$` are those of lines whatever is said, and no group captures.
       stop(&r, if c == '(' or c == '>' then .group_kind else .option, at)
       return
     }

@@ -14,10 +14,15 @@
 /// | `\w` | `\p{Alphabetic}`, `\p{M}`, `\p{Nd}`, `\p{Pc}` and `\p{Join_Control}` together |
 ///
 /// `\p{..}` takes a general category by its short or long name (`L`, `Letter`, `Lu`, `Uppercase_Letter`), also behind
-/// `gc=` or `General_Category=`; `Alphabetic`, `White_Space`, `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by
-/// its name, also behind `sc=` or `Script=`; and a block behind `In`, `blk=` or `Block=`. Names are compared as UAX #44
-/// has it, so case, spaces, `-` and `_` do not count; a `is` in front is not left out. A script is the property `Script`,
-/// not `Script_Extensions`.
+/// `gc=` or `General_Category=`, which take nothing else, and `L&` for `LC`; `Alphabetic`, `White_Space`,
+/// `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by its name, also behind `sc=` or `Script=`; and a block
+/// behind `In`, `blk=` or `Block=`. `Unknown` is the script of the code points that have none, and `No_Block` the block
+/// of those in none. Names are compared as UAX #44 has it, so case, spaces, `-` and `_` do not count; a `is` in front
+/// is not left out.
+///
+/// Left out: the four letters of ISO 15924 for a script (`Latn`, `Grek`, `Zyyy`, `Zinh`, `Zzzz`), the other short names
+/// that `PropertyValueAliases.txt` gives scripts and blocks, the property `Script_Extensions`, for a script is the
+/// property `Script`, and every other property of the database.
 ///
 /// Two letters differ only in case if the simple case folding of `CaseFolding.txt` (status C and S) gives one for both.
 /// The full folding (F), which changes the length of a text, is not done, nor that of the Turkic languages (T).
@@ -36,6 +41,9 @@
 /// [table_bytes] that are reserved. Blocks of 256 make this smallest: with 128 the first stage would need two bytes
 /// for each entry. The byte has the general category in its low five bits and three properties that are no category
 /// above them. So a class of these is a mask ([digit], [space], [word]), and `\p{L}` is five of its bits.
+///
+/// Scripts and blocks are not in that byte: they are one table of ranges with their names, made from their files in the
+/// same way.
 module PatternClasses
 import PatternLetters
 import Texts
@@ -60,7 +68,8 @@ struct Line {
   what: What = .blank
   low: u32 = 0
   high: u32 = 0
-  rest: [u8] = ""      // What stands behind the first `;`, without the comment and the blanks around it.
+  rest: [u8] = ""      // What stands behind the first `;`, without the comment and the blanks around it,
+  from: u64 = 0        // and the place in the text where that begins.
   next: u64 = 0        // Where the next line begins.
 }
 
@@ -137,7 +146,7 @@ positional fn line_at(text: [u8], at: u64) -> Line {
   let semicolon = past_blanks(text, after, last)
   if semicolon >= last or (text[semicolon] else 0) != ';' or high < low.value { return Line(what = .bad, next = next) }
   let from = past_blanks(text, sat(semicolon + 1), last)
-  return Line(what = .entry, low = low.value, high = high, rest = text[from..last] else "", next = next)
+  return Line(what = .entry, low = low.value, high = high, rest = text[from..last] else "", from = from, next = next)
 }
 
 /// Returns the number of the first line of [text] that is not blank, not a comment and not `code; ...` or
@@ -239,11 +248,15 @@ export const word: u64 = alphabetic | marks | nd | pc | join_control
 // Every category but `Cn`.
 const assigned: u64 = (1 << 30) - 2
 
-// The groups of categories, by their short and long names.
+// A set of the table by its short and long names.
 struct Group { short: [u8] long: [u8] mask: u64 }
-const groups: [Group] = [
+
+// The values of `General_Category` beside the categories themselves: the groups, and the other names that
+// `PropertyValueAliases.txt` gives a value (`punct`, `digit`, `cntrl`, `Combining_Mark`).
+const category_groups: [Group] = [
   Group(short = "L", long = "Letter", mask = letters),
   Group(short = "LC", long = "Cased_Letter", mask = lu | ll | lt),
+  Group(short = "L&", long = "Cased_Letter", mask = lu | ll | lt),
   Group(short = "M", long = "Mark", mask = marks),
   Group(short = "M", long = "Combining_Mark", mask = marks),
   Group(short = "N", long = "Number", mask = nd | nl | no),
@@ -254,6 +267,10 @@ const groups: [Group] = [
   Group(short = "C", long = "Other", mask = 1 | cc | cf | co | cs),
   Group(short = "digit", long = "Decimal_Number", mask = nd),
   Group(short = "cntrl", long = "Control", mask = cc),
+]
+
+// The properties that are no `General_Category`, so that `gc=` does not take them.
+const properties: [Group] = [
   Group(short = "Alpha", long = "Alphabetic", mask = alphabetic),
   Group(short = "WSpace", long = "White_Space", mask = white_space),
   Group(short = "space", long = "White_Space", mask = white_space),
@@ -284,6 +301,8 @@ const part_bytes: u64 = 65536
 const category_parts: u32 = 5
 const property_parts: u32 = 3
 const folding_parts: u32 = 2
+const script_parts: u32 = 4
+const block_parts: u32 = 1
 const most_part: u32 = 2048
 
 // Where the first line that begins at the place [from] or behind it begins.
@@ -809,18 +828,68 @@ export fn next_case(c: u32) -> u32? {
   return none
 }
 
+// A set of so few ranges and letters is closed by looking up each of its letters, which takes some twelve steps each,
+// and a larger one by going once over the folding, which takes some 3,000.
+const most_few_ranges: u32 = 16
+const most_few_letters: u32 = 128
+
 /// Puts beside each letter of [to] the letters that differ from it in case alone.
 export fn close_cases(to: &PatternLetters.Draft) {
+  if to.count <= most_few_ranges and PatternLetters.size_of(draft = to) <= most_few_letters {
+    // The ranges as they are now, since the set grows below them.
+    let own = stack([PatternLetters.Range; most_few_ranges])
+    let count = to.count
+    for i in 0..count { own[i] = to.ranges[i] else { return } }
+    for i in 0..count {
+      let one = own[i] else { return }
+      for c in one.low..=one.high bound most_few_letters { add_alike(&to, c) }
+    }
+    return
+  }
   for i in 0..most_folds {
     let entry = folds[i]
     if entry == 0 { break }
     let code = u32((entry >> code_bits) & code_mask)
-    if not PatternLetters.contains(draft = to, c = code) { continue }
-    var other = u32(entry & code_mask)
-    while other != code bound most_alike {
-      PatternLetters.add(to = &to, low = other, high = other)
-      other = next_case(c = other) else code
+    if PatternLetters.contains(draft = to, c = code) { add_alike(&to, code) }
+  }
+}
+
+// Puts beside the code point [c] in [to] the letters that differ from it in case alone.
+positional fn add_alike(to: &PatternLetters.Draft, c: u32) {
+  var other = next_case(c = c) else c
+  var turns: u32 = 0
+  while other != c and turns < most_alike bound most_alike {
+    PatternLetters.add(to = &to, low = other, high = other)
+    other = next_case(c = other) else c
+    turns = sat(turns + 1)
+  }
+}
+
+// A few letters, and a set that holds them among more than are looked up one by one, give the same other cases.
+example {
+  let few = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 64])))
+  PatternLetters.add(to = &few, low = 'k', high = 'k')
+  close_cases(to = &few)
+  PatternLetters.size_of(draft = few) == 3
+  PatternLetters.contains(draft = few, c = 'K') and PatternLetters.contains(draft = few, c = 0x212A)
+  let many = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  PatternLetters.add(to = &many, low = 0x41, high = 0x240)
+  close_cases(to = &many)
+  let parts = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  for at: u32 in 0..8 {
+    let part = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 128])))
+    PatternLetters.add(to = &part, low = 0x41 + at * 64, high = 0x80 + at * 64)
+    close_cases(to = &part)
+    for i in 0..part.count {
+      let one = part.ranges[i] else { return false }
+      PatternLetters.add(to = &parts, low = one.low, high = one.high)
     }
+  }
+  parts.count == many.count and not many.is_full
+  PatternLetters.size_of(draft = parts) == PatternLetters.size_of(draft = many)
+  for i in 0..many.count {
+    let one = many.ranges[i] else { return false }
+    PatternLetters.contains(draft = parts, c = one.low) and PatternLetters.contains(draft = parts, c = one.high)
   }
 }
 
@@ -832,6 +901,213 @@ export fn close_ascii_cases(to: &PatternLetters.Draft) {
     if PatternLetters.contains(draft = to, c = upper) { PatternLetters.add(to = &to, low = lower, high = lower) }
     if PatternLetters.contains(draft = to, c = lower) { PatternLetters.add(to = &to, low = upper, high = upper) }
   }
+}
+
+// ---- Scripts and blocks
+//
+// The lines of `Scripts.txt` and `Blocks.txt` become one table: the ranges of the scripts in the order of their code
+// points and those of the blocks behind them, each with the number of its name, and the names one behind the other. A
+// binary carries that table and not the two files, and a name is looked up in it without reading a line.
+
+// A range of the table in one number: its first code point on top, so that sorting puts ranges in the order of their
+// code points, its last one below that and a number below both. While a file is read the number is the place in the
+// file where the name stands, and in the table it is the number of the name. The place takes 18 bits, so a file can
+// have 256 KiB, and `Scripts.txt` has 191.
+const low_shift: u32 = 39
+const high_shift: u32 = 18
+const number_mask: u64 = (1 << high_shift) - 1
+
+positional fn listed_of(low: u32, high: u32, number: u64) -> u64 {
+  return ((u64(low) & code_mask) << low_shift) | ((u64(high) & code_mask) << high_shift) | (number & number_mask)
+}
+
+positional fn low_of(range: u64) -> u32 { return u32((range >> low_shift) & code_mask) }
+
+positional fn high_of(range: u64) -> u32 { return u32((range >> high_shift) & code_mask) }
+
+// Puts the range of each line of the part [part] of [text], a file of scripts or of blocks, into [to] with the place of
+// its name. Returns how many there are, or `none` if a line cannot be read, names at a place past what a range can say
+// or finds no room.
+positional fn gather_listed(to: &[u64], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
+  var count: u32 = 0
+  while at < end bound greatest(u32) {
+    let line = line_at(text, at)
+    at = line.next
+    if line.what == .blank { continue }
+    if line.what == .bad or line.from > number_mask { return none }
+    to[count] = listed_of(line.low, line.high, line.from) else { return none }
+    count = sat(count + 1)
+  }
+  return count
+}
+
+// The name that stands at [from] of [text]: up to a comment or the end of the line, without the blanks behind it.
+positional fn name_at(text: [u8], from: u64) -> [u8] {
+  let comment = place_in(text, from, length(text), '#')
+  let end = place_in(text, from, comment, '\n')
+  return text[from..before_blanks(text, from, end)] else ""
+}
+
+example {
+  name_at("0000; Basic Latin\r\n0080; x", 6) == "Basic Latin"
+  name_at("0041..005A ; Latin # L& [26]\n", 13) == "Latin"
+}
+
+// Room in the table for the ranges, the names and the bytes of the names: Unicode 18.0.0 has 999 ranges of scripts and
+// 353 of blocks, 530 names and 6,722 bytes of them. A file that has more fails the trial that counts them.
+const most_listed: u32 = 1536
+const most_names: u32 = 640
+const most_name_bytes: u32 = 8192
+// Room for the lines of one file while they are put in order: `Scripts.txt` has 2,321.
+const most_lines: u32 = 4096
+
+struct Listing {
+  ranges: [u64; most_listed] = 0
+  count: u32 = 0
+  script_ranges: u32 = 0       // How many of `ranges` are those of scripts. The others are those of blocks.
+  begins: [u32; most_names + 1] = 0   // Where each name begins in `letters`, and where the last one ends.
+  names: u32 = 0
+  script_names: u32 = 0        // How many of the names are those of scripts.
+  letters: [u8; most_name_bytes] = 0
+}
+
+// Whether the name of the number [n] of [of] is [name], byte by byte.
+positional fn is_listed(of: &Listing, n: u32, name: [u8]) -> bool {
+  let begin = of.begins[n] else { return false }
+  let end = of.begins[sat(n + 1)] else { return false }
+  if u64(end) != sat(u64(begin) + length(name)) { return false }
+  for i in 0..length(name) { if (of.letters[sat(u64(begin) + i)] else 0) != name[i] { return false } }
+  return true
+}
+
+// The number of the name [name] among those of [to] from [first] on, which is put behind them if it is not there, or
+// `none` if there is no room for it.
+positional fn number_of_name(to: &Listing, first: u32, name: [u8]) -> u32? {
+  for n in first..to.names { if is_listed(&to, n, name) { return n } }
+  let n = to.names
+  let begin = to.begins[n] else { return none }
+  for i in 0..length(name) { to.letters[sat(u64(begin) + i)] = name[i] else { return none } }
+  to.begins[sat(n + 1)] = sat(u32(sat(u64(begin) + length(name)))) else { return none }
+  to.names = sat(n + 1)
+  return n
+}
+
+// Puts the ranges of one file [text], whose lines [lines] holds as [gather_listed] gave them, behind those of [to].
+// Ranges of one name that touch become one. Returns `false` if there is no room.
+positional fn add_file(to: &Listing, lines: &[u64], text: [u8]) -> bool {
+  order(lines)
+  let first_name = to.names
+  let first_range = to.count
+  var number: u32 = 0
+  for one in lines {
+    let name = name_at(text, one & number_mask)
+    let at = to.count
+    // Ranges that follow each other mostly have one name, so that one is asked first.
+    if at == first_range or not is_listed(&to, number, name) {
+      number = number_of_name(&to, first_name, name) else { return false }
+    }
+    let low = low_of(one)
+    let high = high_of(one)
+    if at > first_range {
+      let before = to.ranges[sat(at - 1)] else { return false }
+      if before & number_mask == u64(number) and sat(high_of(before) + 1) == low {
+        to.ranges[sat(at - 1)] = listed_of(low_of(before), high, u64(number)) else { return false }
+        continue
+      }
+    }
+    to.ranges[at] = listed_of(low, high, u64(number)) else { return false }
+    to.count = sat(at + 1)
+  }
+  return true
+}
+
+const script_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, script_file, 0)
+  made
+}
+const script_part_1: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, script_file, 1)
+  made
+}
+const script_part_2: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, script_file, 2)
+  made
+}
+const script_part_3: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, script_file, 3)
+  made
+}
+const block_part_0: [u64; most_part] = {
+  let made = stack([u64; most_part])
+  let _ = gather_listed(made, block_file, 0)
+  made
+}
+
+// Makes the table in [to] from the parts of the two files. Returns `false` if there is no room.
+positional fn build_listing(to: &Listing) -> bool {
+  let lines = stack([u64; most_lines])
+  var count: u32 = 0
+  count = append(lines, count, script_part_0)
+  count = append(lines, count, script_part_1)
+  count = append(lines, count, script_part_2)
+  count = append(lines, count, script_part_3)
+  let scripts = &lines[0..count] else { return false }
+  if not add_file(&to, scripts, script_file) { return false }
+  to.script_ranges = to.count
+  to.script_names = to.names
+  count = append(lines, 0, block_part_0)
+  let blocks = &lines[0..count] else { return false }
+  return add_file(&to, blocks, block_file)
+}
+
+const listed: Listing = {
+  let made = stack(Listing)
+  let _ = build_listing(&made)
+  made
+}
+
+// Puts into [to] the code points that none of the ranges from [first] up to before [end] of the table holds. Those are
+// the ranges of one file, in the order of their code points.
+positional fn add_gaps(to: &PatternLetters.Draft, first: u32, end: u32) {
+  var next: u32 = 0
+  for i in first..end {
+    let range = listed.ranges[i] else { break }
+    let low = low_of(range)
+    if low > next { PatternLetters.add(to = &to, low = next, high = sat(low - 1)) }
+    next = sat(high_of(range) + 1)
+  }
+  if next < code_points { PatternLetters.add(to = &to, low = next, high = code_points - 1) }
+}
+
+// Puts the code points of the script [name], or with [is_block] of the block of that name, into [to], or returns
+// `false` if no script or block is called so. `Unknown` is the script, and `No_Block` the block, of what no line of the
+// file names.
+positional fn add_listed(to: &PatternLetters.Draft, name: [u8], is_block: bool) -> bool {
+  let first_name: u32 = if is_block then listed.script_names else 0
+  let end_name = if is_block then listed.names else listed.script_names
+  let first_range: u32 = if is_block then listed.script_ranges else 0
+  let end_range = if is_block then listed.count else listed.script_ranges
+  if is_name(name, if is_block then "No_Block" else "Unknown") {
+    add_gaps(&to, first_range, end_range)
+    return true
+  }
+  for n in first_name..end_name {
+    let begin = listed.begins[n] else { return false }
+    let end = listed.begins[sat(n + 1)] else { return false }
+    if not is_name(name, listed.letters[begin..end] else "") { continue }
+    for i in first_range..end_range {
+      let range = listed.ranges[i] else { break }
+      if range & number_mask == u64(n) { PatternLetters.add(to = &to, low = low_of(range), high = high_of(range)) }
+    }
+    return true
+  }
+  return false
 }
 
 // ---- Classes by name
@@ -900,36 +1176,39 @@ example {
   not is_name("Lu", "Ll") and not is_name("L", "Lu") and not is_name("", "L") and is_name("_", "")
 }
 
-// Puts the general category or group of categories or property that is called [name] into [to], or returns `false`.
-positional fn add_property(to: &PatternLetters.Draft, name: [u8]) -> bool {
+// The place behind the `In` that [name] begins with, as [is_name] reads it, or `none` if it does not begin so.
+positional fn behind_in(name: [u8]) -> u64? {
+  let first = past_separators(name, 0)
+  let second = past_separators(name, sat(first + 1))
+  if Texts.lowercase(c = name[first] else 0) != 'i' or Texts.lowercase(c = name[second] else 0) != 'n' { return none }
+  return sat(second + 1)
+}
+
+example {
+  behind_in("InThai") == 2 and behind_in("_ In-Thai") == 4 and behind_in("i_nThai") == 3
+  behind_in("Thai") == none and behind_in("I") == none and behind_in("") == none
+}
+
+// Puts the value of `General_Category` that is called [name] into [to], or returns `false`.
+positional fn add_category(to: &PatternLetters.Draft, name: [u8]) -> bool {
   for i in 0..categories {
     if is_name(name, short_names[i]) or is_name(name, long_names[i]) {
       add_set(to = &to, mask = 1u64 << i)
       return true
     }
   }
-  for group in groups {
+  return add_group(&to, category_groups, name)
+}
+
+// Puts the set of [of] that is called [name] into [to], or returns `false`.
+positional fn add_group(to: &PatternLetters.Draft, of: [Group], name: [u8]) -> bool {
+  for group in of {
     if is_name(name, group.short) or is_name(name, group.long) {
       add_set(to = &to, mask = group.mask)
       return true
     }
   }
   return false
-}
-
-// Puts the code points that the lines of [text] give the name [name] into [to], or returns `false` if none does.
-positional fn add_listed(to: &PatternLetters.Draft, text: [u8], name: [u8]) -> bool {
-  var at: u64 = 0
-  var found = false
-  while at < length(text) bound greatest(u32) {
-    let line = line_at(text, at)
-    at = line.next
-    if line.what == .entry and is_name(line.rest, name) {
-      PatternLetters.add(to = &to, low = line.low, high = line.high)
-      found = true
-    }
-  }
-  return found
 }
 
 /// Puts into [to] the code points that `\p{name}` names, as the head of this module says, or returns `false` if no such
@@ -939,12 +1218,12 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
   if equals < length(name) {
     let property = name[0..equals]
     let value = from_on(name, sat(equals + 1))
-    if is_name(property, "gc") or is_name(property, "General_Category") { return add_property(&to, value) }
-    if is_name(property, "sc") or is_name(property, "Script") { return add_listed(&to, script_file, value) }
-    if is_name(property, "blk") or is_name(property, "Block") { return add_listed(&to, block_file, value) }
+    if is_name(property, "gc") or is_name(property, "General_Category") { return add_category(&to, value) }
+    if is_name(property, "sc") or is_name(property, "Script") { return add_listed(&to, value, false) }
+    if is_name(property, "blk") or is_name(property, "Block") { return add_listed(&to, value, true) }
     return false
   }
-  if add_property(&to, name) { return true }
+  if add_category(&to, name) or add_group(&to, properties, name) { return true }
   if is_name(name, "Any") {
     PatternLetters.add(to = &to, low = 0, high = code_points - 1)
     return true
@@ -953,9 +1232,66 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
     PatternLetters.add(to = &to, low = 0, high = 0x7F)
     return true
   }
-  if add_listed(&to, script_file, name) { return true }
-  let front = name[0..2] else { return false }
-  return is_name(front, "In") and add_listed(&to, block_file, from_on(name, 2))
+  if add_listed(&to, name, false) { return true }
+  let block = behind_in(name) else { return false }
+  return add_listed(&to, from_on(name, block), true)
+}
+
+// The names of scripts and blocks, with the separators that UAX #44 leaves out anywhere in them.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  add_named(to = &draft, name = " InBasicLatin")
+  add_named(to = &draft, name = "_InBasicLatin")
+  add_named(to = &draft, name = "-in_basic-latin ")
+  add_named(to = &draft, name = "I n Basic Latin")
+  PatternLetters.size_of(draft = draft) == 128
+  add_named(to = &draft, name = " s c = Gr_eek ")
+  add_named(to = &draft, name = "_Script=Greek")
+  add_named(to = &draft, name = "b-lk= Basic_Latin")
+  add_named(to = &draft, name = "Block =basic-latin")
+  not add_named(to = &draft, name = "Basic_Latin")
+}
+
+// The code points that have no script or no block are a class of their own, and `L&` is `LC`.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Script=Unknown")
+  PatternLetters.contains(draft = draft, c = 0x2FE0) and PatternLetters.contains(draft = draft, c = 0x10FFFF)
+  not PatternLetters.contains(draft = draft, c = 0x41) and not draft.is_full
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "Block=No_Block")
+  PatternLetters.contains(draft = draft, c = 0x2FE0) and PatternLetters.contains(draft = draft, c = 0x2FEF)
+  not PatternLetters.contains(draft = draft, c = 0x2FF0) and not PatternLetters.contains(draft = draft, c = 0x10FFFF)
+  not PatternLetters.contains(draft = draft, c = 0) and not draft.is_full
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "L&")
+  PatternLetters.contains(draft = draft, c = 0x41) and PatternLetters.contains(draft = draft, c = 0x1C5)
+  not PatternLetters.contains(draft = draft, c = 0x4E00)
+  not add_named(to = &draft, name = "Latn")
+  not add_named(to = &draft, name = "sc=Zzzz")
+  not add_named(to = &draft, name = "No_Block")
+  not add_named(to = &draft, name = "sc=No_Block")
+}
+
+// `gc=` takes the values of `General_Category` and no property beside them.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  add_named(to = &draft, name = "gc=L")
+  add_named(to = &draft, name = "gc=Cased_Letter")
+  add_named(to = &draft, name = "General_Category=Nd")
+  add_named(to = &draft, name = "gc=punct")
+  add_named(to = &draft, name = "gc=digit")
+  add_named(to = &draft, name = "gc=cntrl")
+  add_named(to = &draft, name = "gc=Combining_Mark")
+  not add_named(to = &draft, name = "gc=White_Space")
+  not add_named(to = &draft, name = "gc=space")
+  not add_named(to = &draft, name = "gc=Alphabetic")
+  not add_named(to = &draft, name = "gc=Join_Control")
+  not add_named(to = &draft, name = "gc=Assigned")
+  not add_named(to = &draft, name = "gc=Any")
+  not add_named(to = &draft, name = "gc=ASCII")
+  add_named(to = &draft, name = "White_Space")
+  add_named(to = &draft, name = "Assigned")
 }
 
 // ---- Trials
@@ -970,6 +1306,8 @@ example {
   length(category_file) <= u64(category_parts) * part_bytes
   length(property_file) <= u64(property_parts) * part_bytes
   length(folding_file) <= u64(folding_parts) * part_bytes
+  length(script_file) <= u64(script_parts) * part_bytes and length(block_file) <= u64(block_parts) * part_bytes
+  length(script_file) <= number_mask and length(block_file) <= number_mask
   let spans = stack([u64; most_part])
   var categorized: u32 = 0
   for part in 0..category_parts {
@@ -989,6 +1327,17 @@ example {
     folding = sat(folding + given)
   }
   folding == 1533
+  var scripted: u32 = 0
+  for part in 0..script_parts {
+    let given = gather_listed(spans, script_file, part) else { return false }
+    scripted = sat(scripted + given)
+  }
+  scripted == 2321
+  gather_listed(spans, block_file, 0) == 353
+  let table = stack(Listing)
+  build_listing(&table)
+  table.script_ranges == 999 and table.count == 1352
+  table.script_names == 177 and table.names == 530
   let blocks = stack([Surveyed; block_count])
   let covered = survey(blocks, category_spans, property_spans) else { return false }
   covered > 100 and covered <= most_mixed
