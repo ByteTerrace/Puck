@@ -239,6 +239,18 @@ export fn remove(from: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32)
   return number_of(word = slot.word)
 }
 
+workload small(seed: u64, pick: u32x2, hit: bool) {
+  let index = stack(Index(slots = stack([u64; small]), seed = seed))
+  let key = draw_numbers(of = &index, pick = pick, hit = hit) else { return }
+  remove(from = &index, hash = (s) { hash(key, s) }, same = (n) { n == key })
+}
+
+workload large(seed: u64, pick: u32x2, hit: bool) {
+  let index = stack(Index(slots = stack([u64; large]), seed = seed))
+  let key = draw_numbers(of = &index, pick = pick, hit = hit) else { return }
+  remove(from = &index, hash = (s) { hash(key, s) }, same = (n) { n == key })
+}
+
 /// Changes a key's number from [from] to [to]. Returns `false` without changes if [hash] and [from] do not match a
 /// slot. Supply the hash of the key that moved and an unused destination number.
 export fn renumber(of: &Index, hash: fn(seed: u64) -> u64, from: u32, to: u32 in 0..=most) -> bool {
@@ -248,6 +260,18 @@ export fn renumber(of: &Index, hash: fn(seed: u64) -> u64, from: u32, to: u32 in
   if slot.word == 0 { return false }
   slots[slot.at] = word_of(hash = slot.word, number = to) else { return false }
   return true
+}
+
+workload small(seed: u64, pick: u32x2, hit: bool) {
+  let index = stack(Index(slots = stack([u64; small]), seed = seed))
+  let key = draw_numbers(of = &index, pick = pick, hit = hit) else { return }
+  renumber(of = &index, hash = (s) { hash(key, s) }, from = key, to = most)
+}
+
+workload large(seed: u64, pick: u32x2, hit: bool) {
+  let index = stack(Index(slots = stack([u64; large]), seed = seed))
+  let key = draw_numbers(of = &index, pick = pick, hit = hit) else { return }
+  renumber(of = &index, hash = (s) { hash(key, s) }, from = key, to = most)
 }
 
 // The number at [gap] has gone. A stored number plus one compares in the same order, and zero stays zero.
@@ -297,11 +321,37 @@ export fn remove_and_shift(
   return gap
 }
 
+// Any key goes, and one pass over the slots lowers the numbers.
+workload scan(seed: u64, pick: u32x2, hit: bool) {
+  let index = stack(Index(slots = stack([u64; large]), seed = seed))
+  let key = draw_numbers(of = &index, pick = pick, hit = hit) else { return }
+  remove_and_shift(from = &index, hash = (s) { hash(key, s) }, same = (n) { n == key })
+}
+
+// A key near the end goes, and the few behind it are each looked up.
+workload suffix(seed: u64, pick: u32x2, back: u32 in 0..64) {
+  let index = stack(Index(slots = stack([u64; large]), seed = seed))
+  if draw_numbers(of = &index, pick = pick, hit = true) == none { return }
+  let key = sat(index.count - 1 - back)
+  remove_and_shift(
+    from = &index,
+    hash = (s) { hash(key, s) },
+    same = (n) { n == key },
+    hash_at = (n, s) { hash(n, s) },
+  )
+}
+
 /// Removes all numbers in one pass over the slots, retaining capacity and seed.
 export fn clear(of: &Index) {
   let slots = of.slots
   for i in 0..length(slots) { slots[i] = 0 }
   of.count = 0
+}
+
+workload(seed: u64, pick: u32x2) {
+  let index = stack(Index(slots = stack([u64; large]), seed = seed))
+  if draw_numbers(of = &index, pick = pick, hit = true) == none { return }
+  clear(of = &index)
 }
 
 /// Rebuilds the index in nonoverlapping [memory], returning `false` if the storage cannot hold it. Failure leaves both
@@ -317,6 +367,18 @@ export fn move_into(of: &Index, memory: &[u64]) -> bool {
   return true
 }
 
+workload small(seed: u64, pick: u32x2) {
+  let index = stack(Index(slots = stack([u64; small]), seed = seed))
+  if draw_numbers(of = &index, pick = pick, hit = true) == none { return }
+  move_into(of = &index, memory = stack([u64; 2 * small]))
+}
+
+workload large(seed: u64, pick: u32x2) {
+  let index = stack(Index(slots = stack([u64; large]), seed = seed))
+  if draw_numbers(of = &index, pick = pick, hit = true) == none { return }
+  move_into(of = &index, memory = stack([u64; 2 * large]))
+}
+
 /// Does what [move_into] does, for [memory] that is zero already, as what `room` gives is, and so writes it only once.
 /// Slots that are not zero stay in the table as if they held keys. If they leave too little room for the keys, returns
 /// `false` and keeps the old slots, with [memory] partly written.
@@ -324,6 +386,18 @@ export fn move_into_zeroed(of: &Index, memory: &[u64]) -> bool {
   if not of.can_move(memory) or not of.rehash(memory) { return false }
   of.slots = memory
   return true
+}
+
+workload small(seed: u64, pick: u32x2) {
+  let index = stack(Index(slots = stack([u64; small]), seed = seed))
+  if draw_numbers(of = &index, pick = pick, hit = true) == none { return }
+  move_into_zeroed(of = &index, memory = stack([u64; 2 * small]))
+}
+
+workload large(seed: u64, pick: u32x2) {
+  let index = stack(Index(slots = stack([u64; large]), seed = seed))
+  if draw_numbers(of = &index, pick = pick, hit = true) == none { return }
+  move_into_zeroed(of = &index, memory = stack([u64; 2 * large]))
 }
 
 // Stores [word] in the first empty slot from its home on, comparing no key. Returns `false` if no slot is empty.
@@ -519,8 +593,8 @@ example {
 // One flag per possible key would lose order. Keep a plain row of keys instead, searching it from the front.
 // Favor insertions so that even the largest table fills. Numbers in the index are positions in the row.
 const tried: u32 = 16
-enum Action { add remove swap }
-const actions: [Action] = [.add, .add, .add, .add, .remove, .swap]
+enum Action { add remove scan swap }
+const actions: [Action] = [.add, .add, .add, .add, .add, .remove, .scan, .swap]
 
 // Distinct fragments, one fragment for all keys or three runs that meet across slot zero.
 fn model_hash(n: u32, kind: u32, seed: u64) -> u64 {
@@ -558,20 +632,32 @@ property(steps: [u32x2; 64], seed: u64, power: u32 in 0..=tzcnt(tried), kind: u3
         used += 1
       }
     } else {
-      let gone: u32? = if action == .remove
-          then index.remove_and_shift(
+      // Both ordered removals shift the row, `scan` without a rule for the hashes.
+      let gone: u32? = match action {
+        .remove {
+          index.remove_and_shift(
             hash = (s) { model_hash(n = key, kind = kind, seed = s) },
             same = (n) { (row[n] else tried) == key },
             hash_at = (n, s) { model_hash(n = row[n] else tried, kind = kind, seed = s) },
           )
-          else index.remove(
+        }
+        .scan {
+          index.remove_and_shift(
             hash = (s) { model_hash(n = key, kind = kind, seed = s) },
             same = (n) { (row[n] else tried) == key },
           )
+        }
+        else {
+          index.remove(
+            hash = (s) { model_hash(n = key, kind = kind, seed = s) },
+            same = (n) { (row[n] else tried) == key },
+          )
+        }
+      }
       (gone else used) == was
       if was < used {
         let last = used - 1
-        if action == .remove {
+        if action != .swap {
           for i in was..last { row[i] = row[i + 1] }
         } else if was < last {
           row[was] = row[last]
@@ -695,14 +781,4 @@ example {
     let key = texts[i]
     index.find_text(text = key, same = (n) { (texts[n] else "") == key }) == i
   }
-}
-
-// Hashing through an open type must produce the same packed words as hashing the concrete type.
-fn of_key(key: T, seed: u64) -> u64 where T in any { return hash(key, seed) }
-
-property(key: u128, seed: u64) {
-  let low = MulCrc.fold_word(wrap(u64(key)), seed)
-  let both = MulCrc.fold_word(u64(key >> 64), low)
-  hash(key, seed) == both and of_key(key = key, seed = seed) == both
-  hash(wrap(u64(key))) == MulCrc.fold_word(wrap(u64(key)), 0)
 }

@@ -1,0 +1,13 @@
+/// The built-in `hash` of a key of two words folds them one after the other, as [MulCrc.fold_word] does, and through an
+/// open type it gives what it gives of the type itself.
+module HashOfWideKeys
+import MulCrc
+
+fn of_key(key: T, seed: u64) -> u64 where T in any { return hash(key, seed) }
+
+property(key: u128, seed: u64) {
+  let low = MulCrc.fold_word(wrap(u64(key)), seed)
+  let both = MulCrc.fold_word(u64(key >> 64), low)
+  hash(key, seed) == both and of_key(key = key, seed = seed) == both
+  hash(wrap(u64(key))) == MulCrc.fold_word(wrap(u64(key)), 0)
+}
