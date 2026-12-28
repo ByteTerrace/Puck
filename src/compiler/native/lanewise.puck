@@ -11,6 +11,11 @@
 /// elements below the one of its first turn and puts the lanes in the order of the turns. Such a loop gets no masks, on
 /// either processor: a mask says which turns are left, and those would be the lanes that lie last in memory.
 ///
+/// So is a loop with two counters that close in on each other, as one that turns a row round has: `i += 1  j -= 1`, as
+/// long as the first and some more is below the second. How many turns that is, half of what lies between them, is
+/// reckoned in front of the loop. The rows by the first counter go up and those by the second go down, and where both
+/// are one row, its two stretches have to be apart as two rows are, which is asked in front.
+///
 /// With AVX-512 each block of turns is under a mask of the lanes that still have a turn, so the last one needs no loop
 /// of its own, and a lane that the mask leaves out neither reads nor writes. Without it the loop as it was does the
 /// turns that are left, and only loops that carry their counter are taken.
@@ -50,13 +55,14 @@ enum Role: u8 {
 }
 
 // A load or store: at [plus] bytes behind the element of the turn at [base].
-struct Access { base: u32 = 0 plus: i64 = 0 stores: bool = false }
+// It goes [down] where the turns take the row from its end.
+struct Access { base: u32 = 0 plus: i64 = 0 stores: bool = false down: bool = false }
 
 // What is carried and gathered over all turns: the [nth] value, by [op], in the step [step].
 struct Sum { nth: u32 = 0 op: Pir.Op = .add step: u32 = 0 other: u32 = 0 }
 
 // Two addresses whose bytes have to be apart.
-struct Pair { x: u32 = 0 y: u32 = 0 }
+struct Pair { x: u32 = 0 y: u32 = 0 x_down: bool = false y_down: bool = false }
 
 struct Plan {
   loop_: u32
@@ -66,6 +72,11 @@ struct Plan {
   until: u32            // and what it goes up to, or [nowhere] for a loop that turns as often as its bound says.
   wraps: bool           // Whether it may go on from the end of its type to 0.
   down: bool            // Whether it goes down by one each turn, so that the rows are gone through from their ends.
+  second: u32           // A second counter, which goes down by one each turn while the first goes up (`i += 1  j -= 1`),
+  second_place: u32     // and its place among what is carried, or [nowhere] for a loop with one counter. Such a loop
+  ahead: i64            // goes on while the first and [ahead] more is below the second and [behind] more.
+  behind: i64
+  falls: &[bool]        // By value: whether it counts with the second counter, or is an address by it.
   limit: i64            // The turn that ends the program (`while .. bound`), counted from 0, or -1 for a loop without.
   limit_asks: u32       // The step that asks whether a turn is that one, and the branch to the `fault`. No block has the
   limit_ends: u32       // two: a question in front lets only a loop of fewer turns come to the blocks.
@@ -111,7 +122,7 @@ export positional fn turns_at_once(c: &Edited.Code, at: u32) -> u32 {
 }
 
 // Whether the blocks of the loop stand under masks.
-positional fn is_masked(p: &Plan) -> bool { return p.masks and not p.down }
+positional fn is_masked(p: &Plan) -> bool { return p.masks and not p.down and p.second == nowhere }
 
 // [v] without what is only proved of it.
 positional fn unproved(c: &Edited.Code, v: u32) -> u32 {
@@ -190,6 +201,9 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.needs_masks = false
   p.wraps = false
   p.down = false
+  p.second = nowhere
+  p.second_place = nowhere
+  p.falls = c.room.zeros(c.values.count)
   p.accesses.clear()
   p.sums.clear()
   p.apart.clear()
@@ -255,7 +269,8 @@ positional fn counts(c: &Edited.Code, p: &Plan) -> bool {
   if asks == nowhere { return false }
   let after = c.read_at(asks, 0)
   p.until = c.read_at(asks, 1)
-  if is_inside(&c, &p, p.until) or not is_inside(&c, &p, after) { return false }
+  if is_inside(&c, &p, p.until) { return closes(&c, &p, cond, asks) }
+  if not is_inside(&c, &p, after) { return false }
   let adds = c.maker(after)
   if adds == nowhere or c.step(adds).op != .add { return false }
   p.counter = c.read_at(adds, 0)
@@ -291,13 +306,96 @@ positional fn counts(c: &Edited.Code, p: &Plan) -> bool {
   return true
 }
 
+// A carried value and so much more, where only numbers were added to it on the way.
+struct Line { of: u32 = nowhere plus: i64 = 0 }
+
+// What [v] is made of.
+positional fn line_of(c: &Edited.Code, v: u32) -> Line {
+  var found = Line(of = v)
+  for _ in 0..8 {
+    let maker = c.maker(found.of)
+    if maker == nowhere { break }
+    let step = c.step(maker)
+    if step.op == .prove {
+      found.of = c.read_at(maker, 0)
+      continue
+    }
+    if step.op != .add { break }
+    // Addresses count in 64 bits, where a number that was cut in fewer would go on.
+    if step.mode != .proved and (step.mode != .wrap or c.type(found.of).kind.bytes() < 8) { break }
+    let more = number_of(&c, c.read_at(maker, 1)) else { break }
+    if more <= most_step {
+      found.plus = sat(found.plus + i64(more))
+    } else if step.mode == .wrap and more <= greatest(u64) {
+      // A number near the end of 64 bits is one that is taken away.
+      let less: u128 = (greatest(u64) - more) + 1
+      if less > most_step { break }
+      found.plus = sat(found.plus - i64(less))
+    } else {
+      break
+    }
+    found.of = c.read_at(maker, 0)
+  }
+  return found
+}
+
+// Finds the two counters of a loop that goes on while one that goes up is below one that goes down: `asks` is that
+// question and [cond] its answer. The turns then are half of what lies between the two, which is known in front.
+positional fn closes(c: &Edited.Code, p: &Plan, cond: u32, asks: u32) -> bool {
+  if c.step(asks).op != .less { return false }
+  let up = line_of(&c, c.read_at(asks, 0))
+  let down = line_of(&c, c.read_at(asks, 1))
+  let at = p.loop_
+  let last = c.ends(p.body).last
+  let params = c.carried(at)
+  var first = nowhere
+  var second = nowhere
+  for k in 0..c.step(at).operands.count {
+    let param = params[k] else nowhere
+    let next = line_of(&c, c.read_at(last, k))
+    if next.of != param { continue }
+    if param == up.of and next.plus == 1 { first = k }
+    if param == down.of and next.plus == -1 { second = k }
+  }
+  if first == nowhere or second == nowhere { return false }
+  for counter in stack([up.of, down.of]) { if c.type(counter) != Pir.single(kind = .u64) { return false } }
+  // Such a loop goes on behind its blocks with both counters, and gets no masks.
+  let is_indexed = c.step(at).traits & .indexed == .indexed
+  let index = c.params(p.body)[0] else nowhere
+  if is_indexed and (p.uses[index] else 1) > (if p.limit >= 0 then 1u32 else 0) { return false }
+  p.counter = up.of
+  p.place = first
+  p.second = down.of
+  p.second_place = second
+  p.ahead = up.plus
+  p.behind = down.plus
+  p.until = nowhere
+  p.wraps = false
+  p.role[p.counter] = u8(rank(Role.counted)) else { return false }
+  p.role[p.second] = u8(rank(Role.counted)) else { return false }
+  p.falls[p.second] = true else { return false }
+  p.role[cond] = u8(rank(Role.asks)) else { return false }
+  return true
+}
+
+// Has what the step [at] makes of a value that counts with the second counter count with it too.
+positional fn falls_with(c: &Edited.Code, p: &Plan, at: u32) {
+  let op = c.step(at).op
+  let r = c.result(at)
+  if r == nowhere { return }
+  let from = if op == .index then c.read_at(at, 1)
+      else if op == .prove or op == .convert or op == .add or op == .offset then c.read_at(at, 0)
+      else nowhere
+  if from != nowhere and (p.falls[from] else false) { p.falls[r] = true else { return } }
+}
+
 // Notes all else that the loop carries, which has to be gathered over the turns.
 positional fn gathers(c: &Edited.Code, p: &Plan) -> bool {
   let at = p.loop_
   let carried = c.step(at).operands.count
   let last = c.ends(p.body).last
   for k in 0..carried {
-    if k == p.place { continue }
+    if k == p.place or k == p.second_place { continue }
     let param = c.carried(at)[k] else nowhere
     let next = c.read_at(last, k)
     if not is_inside(&c, &p, next) or (p.uses[param] else 0) != 1 or (p.uses[next] else 0) != 1 { return false }
@@ -343,7 +441,10 @@ positional fn classifies(c: &Edited.Code, p: &Plan) -> bool {
   var at = c.ends(p.body).first
   let last = c.ends(p.body).last
   while at != last and at != nowhere bound nowhere {
-    if at != p.limit_asks and at != p.limit_ends and not classify(&c, &p, at) { return false }
+    if at != p.limit_asks and at != p.limit_ends {
+      if not classify(&c, &p, at) { return false }
+      falls_with(&c, &p, at)
+    }
     at = c.place(at).after
   }
   return p.accesses.count != 0 and all(for one in p.sums.used() { is_operand(&c, &p, one.other) })
@@ -401,7 +502,8 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     let maker = stride_of(&c, address)
     if maker != i64(p.width) { return false }
     let plus = sat((p.plus[address] else 0) + step.number)
-    c.room.push(&p.accesses, Access(base = p.base[address] else 0, plus = plus, stores = op == .store))
+    let down = p.down or (p.falls[address] else false)
+    c.room.push(&p.accesses, Access(base = p.base[address] else 0, plus = plus, stores = op == .store, down = down))
     return op == .store or gives_role(&p, r, .lane, 0, 0)
   }
   if any(for one in p.sums.used() { one.step == at }) {
@@ -457,15 +559,20 @@ positional fn is_free(c: &Edited.Code, p: &Plan) -> bool {
   for one in all {
     if not one.stores { continue }
     for other in all {
-      if other.base == one.base {
+      if other.base == one.base and other.down == one.down {
         if other.plus != one.plus { return false }
         continue
       }
-      if OwnBuffers.is_apart(&c, &known, one.base, other.base) { continue }
+      // One row that is gone through from both ends is two stretches of it, which have to be apart as two rows are.
+      if other.base != one.base and OwnBuffers.is_apart(&c, &known, one.base, other.base) { continue }
       // The bytes of a row that goes down are reckoned from its lowest element, wherever the turns begin in it.
-      if not p.down and (one.plus < 0 or other.plus < 0) { return false }
-      if any(for had in p.apart.used() { had.x == one.base and had.y == other.base }) { continue }
-      c.room.push(&p.apart, Pair(x = one.base, y = other.base))
+      if (not one.down and one.plus < 0) or (not other.down and other.plus < 0) { return false }
+      if any(for had in p.apart.used() {
+        had.x == one.base and had.y == other.base and had.x_down == one.down and had.y_down == other.down
+      }) {
+        continue
+      }
+      c.room.push(&p.apart, Pair(x = one.base, y = other.base, x_down = one.down, y_down = other.down))
     }
   }
   return p.apart.count <= 8
@@ -558,7 +665,7 @@ positional fn element(c: &Edited.Code, p: &Plan, base: u32, nth: u32, region: u3
 }
 
 // Writes the steps of one block, whose first turn is [turn], into [region], under [mask] where that is one.
-positional fn block(c: &Edited.Code, p: &Plan, turn: u32, mask: u32, acc: [u32], region: u32) {
+positional fn block(c: &Edited.Code, p: &Plan, turn: u32, fall: u32, mask: u32, acc: [u32], region: u32) {
   let lanes = u8(p.lanes)
   let truth = Pir.vector(kind = .bool, lanes = lanes)
   var at = c.ends(p.body).first
@@ -581,7 +688,10 @@ positional fn block(c: &Edited.Code, p: &Plan, turn: u32, mask: u32, acc: [u32],
       if role == .lane or role == .mask { stands(&p, r, lanes_for(&c, &p, a)) }
     } else if op == .load or op == .store {
       let address = if op == .load then a else b
-      var there = element(&c, &p, p.base[address] else 0, turn, region)
+      // A row by the second counter begins at the lowest element of the block, which [fall] is.
+      let falls = p.falls[address] else false
+      let turned = p.down or falls
+      var there = element(&c, &p, p.base[address] else 0, if falls then fall else turn, region)
       var past = sat((p.plus[address] else 0) + step.number)
       // A load and a store take only bytes behind their address, so one in front of it gets an address of its own.
       if past < 0 {
@@ -599,11 +709,11 @@ positional fn block(c: &Edited.Code, p: &Plan, turn: u32, mask: u32, acc: [u32],
           got = put(&c, &p, row, [there, mask], type, region)
         }
         // The element of the first turn lies last in a row that goes down.
-        if p.down { got = put(&c, &p, Pir.Step(op = .lanes_reversed), [got], type, region) }
+        if turned { got = put(&c, &p, Pir.Step(op = .lanes_reversed), [got], type, region) }
         stands(&p, r, got)
       } else {
         var value = lanes_for(&c, &p, a)
-        if p.down { value = put(&c, &p, Pir.Step(op = .lanes_reversed), [value], c.type(value), region) }
+        if turned { value = put(&c, &p, Pir.Step(op = .lanes_reversed), [value], c.type(value), region) }
         var row = Pir.Step(op = .store, traits = step.traits & .loose, number = past)
         if mask == nowhere {
           does(&c, &p, row, [value, there], region)
@@ -673,7 +783,21 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
   var turns = nowhere
   // Whether the blocks may run, or [nowhere] for always.
   var may = nowhere
-  if p.until == nowhere {
+  var start2 = nowhere
+  if p.second != nowhere {
+    start2 = as_type(&c, &p, starts.get(p.second_place) else nowhere, long, nowhere)
+    // The turn `t` goes on while the first counter and [Plan.ahead] more, which is `t` more by then, is below the second
+    // and [Plan.behind] more, which is `t` less: for half of what lies between the two, and the loop always takes one.
+    let low = two(&c, &p, .add, start, word(&c, &p, wrap(u64(p.ahead))), long, nowhere)
+    let high = two(&c, &p, .add, start2, word(&c, &p, wrap(u64(p.behind))), long, nowhere)
+    let is_ahead = two(&c, &p, .less, low, high, truth, nowhere)
+    let between = two(&c, &p, .subtract, high, low, long, nowhere)
+    let one = word(&c, &p, 1)
+    let rounded = two(&c, &p, .add, between, one, long, nowhere)
+    let half = put(&c, &p, Pir.Step(op = .shift_right), [rounded, one], long, nowhere)
+    let more = two(&c, &p, .add, half, one, long, nowhere)
+    turns = put(&c, &p, Pir.Step(op = .select), [is_ahead, more, one], long, nowhere)
+  } else if p.until == nowhere {
     turns = word(&c, &p, wrap(u64(loop_.number)))
   } else {
     let until = as_type(&c, &p, p.until, long, nowhere)
@@ -709,26 +833,25 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     let bytes = two(&c, &p, .multiply, turns, size, long, nowhere)
     for pair in p.apart.used() {
       let reads = stack(Lists.List(u32))
-      for base in stack([pair.x, pair.y]) {
+      let bases = stack([pair.x, pair.y])
+      let downs = stack([pair.x_down, pair.y_down])
+      for side in 0..2 {
+        let base = bases[side]
+        let down = downs[side]
         var most: i64 = 0
         var least: i64 = 0
         for one_ in p.accesses.used() {
-          if one_.base == base {
+          if one_.base == base and one_.down == down {
             most = max(most, one_.plus)
             least = min(least, one_.plus)
           }
         }
-        if p.down {
-          // The lowest element is that of the last turn, and the lowest byte may lie in front of an element.
-          let last = two(
-            &c,
-            &p,
-            .subtract,
-            start,
-            two(&c, &p, .subtract, turns, word(&c, &p, 1), long, nowhere),
-            long,
-            nowhere,
-          )
+        if down {
+          // The lowest element is that of the last turn, and the lowest byte may lie in front of an element. What
+          // counts it down begins at the second counter, or at the only one.
+          let top = if p.second == nowhere then start else start2
+          let before = two(&c, &p, .subtract, turns, word(&c, &p, 1), long, nowhere)
+          let last = two(&c, &p, .subtract, top, before, long, nowhere)
           let lowest = element(&c, &p, base, last, nowhere)
           c.room.push(
             &reads,
@@ -797,7 +920,13 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     let type = Pir.vector(kind = .bool, lanes = u8(p.lanes))
     mask = put(&c, &p, Pir.Step(op = .lanes_first), [count], type, inner)
   }
-  block(&c, &p, turn, mask, params.used()[1..] else c.no_values(), inner)
+  var fall = nowhere
+  if p.second != nowhere {
+    // The lowest element that the second counter has in a block is that of its last turn.
+    let behind = two(&c, &p, .add, past, word(&c, &p, u64(p.lanes) - 1), long, inner)
+    fall = two(&c, &p, .subtract, start2, behind, long, inner)
+  }
+  block(&c, &p, turn, fall, mask, params.used()[1..] else c.no_values(), inner)
   let next = two(&c, &p, .add, past, lanes, long, inner)
   let more = two(&c, &p, .less, next, full, truth, inner)
   let goes = stack(Lists.List(u32))
@@ -813,6 +942,10 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
   if p.place != nowhere {
     let reached = two(&c, &p, if p.down then Pir.Op.subtract else .add, start, full, long, yes)
     let _ = gives.set(index = p.place, item = as_type(&c, &p, reached, counted, yes))
+  }
+  if p.second != nowhere {
+    let reached = two(&c, &p, .subtract, start2, full, long, yes)
+    let _ = gives.set(index = p.second_place, item = as_type(&c, &p, reached, c.type(p.second), yes))
   }
   for k in 0..p.sums.count {
     let sum = p.sums.get(k) else Sum()
@@ -1204,4 +1337,46 @@ property(masks: bool, before: u32 in 1..=64) {
   let source = loop_of(&room, "u32", "u32", .less, 1, behind_the_end)
   let came = tries(source, masks, 1200, wrap(0 - before), greatest(u32))
   came == .same or came == .refused
+}
+
+// A loop with a counter that goes up from the third argument and one that goes down from the fourth, as long as the
+// first and 2 more is below the second: each turn takes the element of the first counter from the row at `%a` and the
+// one below the second counter from that row, or from the row at `%b` if not [same], and writes each where the other
+// was. It gives where both counters end.
+positional fn closing_of(room: &Supplies.Supply, nth: u32 in 0..8, same: bool) -> [u8] {
+  let kind = kinds[nth]
+  let bytes: [u8] = room.decimal(1u32 << (nth / 2))
+  let other: [u8] = if same then "%a" else "%b"
+  return room.joined([
+    "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u64, u64) effect sim {\n",
+    "  %one = const u64 1\n  %two = const u64 2\n  %less = const u64 18446744073709551615\n",
+    "  %i.3, %j.3 = loop bound 4096 ends carry(%i: u64 = %first, %j: u64 = %until) -> (u64, u64) {\n",
+    "    %p = index %a, %i, ", bytes, "\n    %v = load ", kind, ", %p + 0\n",
+    "    %j.2 = add.wrap %j, %less\n    %q = index ", other, ", %j.2, ", bytes, "\n    %w = load ", kind, ", %q + 0\n",
+    "    store %w, %p + 0\n    store %v, %q + 0\n",
+    "    %i.2 = add %i, %one\n    %u = add %i, %two\n    %more = lt %u, %j.2\n",
+    "    next %i.2, %j.2 while %more\n  }\n  return %i.3, %j.3\n}\n"
+  ])
+}
+
+// A row that is turned round from both ends, for each kind and length: every element lands where its opposite was, the
+// middle one of an odd row stays, and both counters end where turn after turn leaves them.
+property(nth: u32 in 0..8, masks: bool, first: u64 in 0..=3, turns: u32 in 1..=150) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let count = min(turns, 150 >> (nth / 2))
+  tries(closing_of(&room, nth, true), masks, 1200, first, first + count) == .same
+}
+
+// The second counter goes down another row, which lies anywhere around the first: then a turn may read what one before
+// it wrote, and the loop as it was has to run.
+property(nth: u32 in 0..8, masks: bool, behind: i64 in -80..=80, first: u64 in 0..=3, turns: u32 in 1..=60) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let count = min(turns, 150 >> (nth / 2))
+  tries(closing_of(&room, nth, false), masks, wrap(u32(trial_row + behind)), first, first + count) == .same
 }

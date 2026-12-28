@@ -392,7 +392,8 @@ loop leaves in memory what the turns before it stored, and what reads the place 
 are one too many: it asks once in front of the loop whether the turns are within the bound, and has the loop as it was
 run where they are not, which ends the program in the turn that did so before.
 Drains splits a loop that takes one of something in each turn where nothing is left.
-Closings counts the turns of a loop whose two indexes close in on each other.
+Lanewise takes a loop whose two counters close in on each other too, one up and one down by 1: it reckons in front
+of the loop how many turns that is, and goes through the row from both ends.
 [Sidewise](../src/compiler/native/sidewise.puck) does `and`, `or` and `xor` of the four words of a number of 256 bits
 in one step: one read of each row, the operator on vectors of four words, and one write.
 
