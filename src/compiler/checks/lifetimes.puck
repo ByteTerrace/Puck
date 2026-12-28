@@ -2696,6 +2696,12 @@ positional fn is_put_again(l: &Lifetimes, gone: &Lists.List(u32), nth: u32, s: &
   return SetPools.common(&l.sets, there, gone.get(nth * gone_words + 1) else 0) != empty
 }
 
+// Whether a walk for the place [nth] of [gone] begins with all that lies there in [s].
+positional fn is_left_whole(l: &Lifetimes, s: &State, gone: &Lists.List(u32), nth: u32) -> bool {
+  let had = holds_at(&l, &s, gone.get(nth * gone_words) else 0)
+  return without_found(&l, had, gone.get(nth * gone_words + 1) else 0) == had
+}
+
 // Takes out of [gone] what lies at its place [nth] now.
 positional fn spare_put_again(l: &Lifetimes, gone: &Lists.List(u32), nth: u32) {
   let there = holds_at(&l, &l.now, gone.get(nth * gone_words) else 0)
@@ -7070,9 +7076,24 @@ positional fn blocks(
   if early.is_lent { l.answer = several }
   // The function wrote over what was over in those places, ahead of the last run or behind it. What a run puts there
   // that does not find it there any more lies there behind the call. Of two places nobody knows which one it writes over
-  // first, so that a run can take from one what the other had. So each has a walk of its own.
+  // first, so that a run can take from one what the other had. So each has a walk of its own. A place of which that takes
+  // nothing from what a run begins with has the same beginning as each other such one, so one walk does for all of them.
+  var is_walked = false
   for nth in 0..gone_there.count / gone_words {
     if not is_put_again(&l, &gone_there, nth, &behind_all) { continue }
+    let is_whole = is_left_whole(&l, &entry_state, &gone_there, nth)
+    if is_whole and is_walked { continue }
+    // The places that this walk is for.
+    let these = stack(Lists.List(u32))
+    l.room.push(&these, nth)
+    if is_whole {
+      is_walked = true
+      for other in sat(nth + 1)..gone_there.count / gone_words {
+        if is_put_again(&l, &gone_there, other, &behind_all) and is_left_whole(&l, &entry_state, &gone_there, other) {
+          l.room.push(&these, other)
+        }
+      }
+    }
     // What the blocks gave is what all runs did, and not this one alone.
     let kept = stack(Lists.List(u32))
     keep_given(&l, step, &kept)
@@ -7100,7 +7121,7 @@ positional fn blocks(
       walk_region(&l, &types, &m, others, region, &facts)
       if l.now.is_reached {
         end_ahead(&l, step, block, changed, &early, empty)
-        spare_put_again(&l, &gone_there, nth)
+        for one in these.used() { spare_put_again(&l, &gone_there, one) }
       }
       region = block.beside
     }
