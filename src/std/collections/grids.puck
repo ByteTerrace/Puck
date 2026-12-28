@@ -1237,24 +1237,25 @@ export fn difference_with(from: &Grid(R, C), other: Grid(R, C)) where R in 1..=m
   BitWords.difference_with(from = from.words, other = other.words)
 }
 
-// Bits 0, [stride], twice [stride] and so on of a word, and none for a stride of 0, which no board has.
-fn repeated(stride: u32 in 0..=most_side) -> u64 {
-  var mask: u64 = 0
+// Bits 0, [stride], twice [stride] and so on of two words, and none for a stride of 0, which no board has.
+fn repeated(stride: u32 in 0..=most_side) -> u128 {
+  var mask: u128 = 0
   if stride == 0 { return mask }
   var at: u32 = 0
-  while at < word bound word {
-    mask = mask | (1u64 << at)
+  while at < 2 * word bound 2 * word {
+    mask = mask | (1u128 << at)
     at += stride
   }
   return mask
 }
 
-const every_nth: [u64; most_side + 1] = [for stride in 0..=most_side { repeated(stride = stride) }]
+const every_nth: [u128; most_side + 1] = [for stride in 0..=most_side { repeated(stride = stride) }]
 
 // The bits of word [at] that are cells of [column], on a board of [columns].
 fn column_bits(columns: u64 in 1..=most_side, column: u64 in 0..most_side, at: u64 in 0..=BitWords.most_words) -> u64 {
   let first = wrap(column + columns - word * at % columns) % columns
-  return if first < word then wrap(every_nth[columns] << first) else 0
+  let low: u64 = wrap(every_nth[columns])
+  return if first < word then wrap(low << first) else 0
 }
 
 // The cells of word [at] that a step of [right_by] columns can arrive at, on a board of [rows] by [columns]: those of
@@ -1272,11 +1273,14 @@ fn arrivals(rows: u64 in 1..=most_side, columns: u64 in 1..=most_side, right_by:
   return mask
 }
 
-// [arrivals] for a board of at most two words, as one number.
-fn arrivals_pair(rows: u64 in 1..=most_side, columns: u64 in 1..=most_side, right_by: i32 in -1..=1) -> u128 {
-  let low = arrivals(rows = rows, columns = columns, right_by = right_by, at = 0)
-  let high = arrivals(rows = rows, columns = columns, right_by = right_by, at = 1)
-  return (u128(high) << word) | low
+// What [arrivals] gives for a board of at most two words, as one number, worked out with no division. [of] gives only
+// the sides: each size of board has code of its own, in which only [right_by] is not a constant.
+fn arrivals_of(of: Grid(R, C), right_by: i32 in -1..=1) -> u128 where R in 1..=most_side, C in 1..=most_side {
+  let spare = 2 * word - min(R * C, 2 * word)
+  let row_starts = every_nth[C]
+  let barred: u128 = if right_by > 0 then row_starts
+      else (if right_by < 0 then wrap(row_starts << (C - 1)) else 0)
+  return (greatest(u128) >> spare) & ~barred
 }
 
 /// Replaces the set with the cells of the board that are not in it.
@@ -1329,28 +1333,42 @@ fn slid(cells: T, distance: i32 in -most_jump..=most_jump) -> T where T in u64, 
   return if distance < 0 then cells >> by else wrap(cells << by)
 }
 
-// The cells one step in [direction] from [cells], on a board that fits in `T`.
+// The cells one step in [direction] from [cells], on a board that fits in `T`. [of] gives only the sides, as in
+// [arrivals_of].
 fn one_step(
   cells: T,
-  rows: u64 in 1..=most_side,
-  columns: u64 in 1..=most_side,
+  of: Grid(R, C),
   direction: u32 in 0..most_directions,
-) -> T where T in u64, u128 {
-  let mask: T = wrap(arrivals_pair(rows = rows, columns = columns, right_by = column_steps[direction]))
-  return slid(cells = cells, distance = step_distance(direction = direction, columns = columns)) & mask
+) -> T where T in u64, u128, R in 1..=most_side, C in 1..=most_side {
+  let mask: T = wrap(arrivals_of(of = of, right_by = column_steps[direction]))
+  return slid(cells = cells, distance = step_distance(direction = direction, columns = C)) & mask
 }
 
-// The cells one step from [cells] in any of the first [directions].
+// [cells] moved [by] bit places toward higher cell numbers, or toward lower ones. By the width of `T` or more, nothing
+// is left.
+fn moved_up(cells: T, by: u64) -> T where T in u64, u128 { return if by < bits(T) then wrap(cells << by) else 0 }
+fn moved_down(cells: T, by: u64) -> T where T in u64, u128 { return if by < bits(T) then cells >> by else 0 }
+
+// The cells one step from [cells] in any of the first [directions], each of which has its line here, so that the
+// distances and the masks are constants. [of] gives only the sides, as in [arrivals_of].
 fn around(
   cells: T,
-  rows: u64 in 1..=most_side,
-  columns: u64 in 1..=most_side,
+  of: Grid(R, C),
   directions: u32 in 0..=most_directions,
-) -> T where T in u64, u128 {
+) -> T where T in u64, u128, R in 1..=most_side, C in 1..=most_side {
+  // Where a step can end: one with no step along a row, one toward higher columns and one toward lower columns.
+  let straight: T = wrap(arrivals_of(of = of, right_by = 0))
+  let after_first: T = wrap(arrivals_of(of = of, right_by = 1))
+  let before_last: T = wrap(arrivals_of(of = of, right_by = -1))
   var found: T = 0
-  for direction in 0..directions {
-    found = found | one_step(cells = cells, rows = rows, columns = columns, direction = direction)
-  }
+  if directions > right { found = found | (moved_up(cells = cells, by = 1) & after_first) }
+  if directions > left { found = found | (moved_down(cells = cells, by = 1) & before_last) }
+  if directions > down { found = found | (moved_up(cells = cells, by = C) & straight) }
+  if directions > up { found = found | (moved_down(cells = cells, by = C) & straight) }
+  if directions > down_left { found = found | (moved_up(cells = cells, by = C - 1) & before_last) }
+  if directions > up_right { found = found | (moved_down(cells = cells, by = C - 1) & after_first) }
+  if directions > down_right { found = found | (moved_up(cells = cells, by = C + 1) & after_first) }
+  if directions > up_left { found = found | (moved_down(cells = cells, by = C + 1) & before_last) }
   return found
 }
 
@@ -1434,12 +1452,12 @@ export fn shift_grid(of: Grid(R, C), to: &Grid(R, C), direction: u32) where R in
   if direction >= most_directions { return }
   if R * C <= word {
     let cells: u64 = number(of = of.words)
-    add_number(to = to.words, cells = one_step(cells = cells, rows = R, columns = C, direction = direction))
+    add_number(to = to.words, cells = one_step(cells = cells, of = of, direction = direction))
     return
   }
   if R * C <= 2 * word {
     let cells: u128 = number(of = of.words)
-    add_number(to = to.words, cells = one_step(cells = cells, rows = R, columns = C, direction = direction))
+    add_number(to = to.words, cells = one_step(cells = cells, of = of, direction = direction))
     return
   }
   let right_by = column_steps[direction]
@@ -1508,12 +1526,12 @@ export fn expand_grid(
 ) where R in 1..=most_side, C in 1..=most_side {
   if R * C <= word {
     let cells: u64 = number(of = of.words)
-    add_number(to = to.words, cells = cells | around(cells = cells, rows = R, columns = C, directions = directions))
+    add_number(to = to.words, cells = cells | around(cells = cells, of = of, directions = directions))
     return
   }
   if R * C <= 2 * word {
     let cells: u128 = number(of = of.words)
-    add_number(to = to.words, cells = cells | around(cells = cells, rows = R, columns = C, directions = directions))
+    add_number(to = to.words, cells = cells | around(cells = cells, of = of, directions = directions))
     return
   }
   to.union_with(of)
@@ -1687,7 +1705,7 @@ export fn trace_grid(
   if R * C <= word {
     let sources: u64 = number(of = of.words)
     let blockers: u64 = number(of = taken.words)
-    let mask = arrivals(rows = R, columns = C, right_by = right_by, at = 0)
+    let mask: u64 = wrap(arrivals_of(of = of, right_by = right_by))
     let reached = rays(sources = sources, open = ~blockers & mask, distance = distance, run = run)
     add_number(to = to.words, cells = reached & mask)
     return
@@ -1695,7 +1713,7 @@ export fn trace_grid(
   if R * C <= 2 * word {
     let sources: u128 = number(of = of.words)
     let blockers: u128 = number(of = taken.words)
-    let mask = arrivals_pair(rows = R, columns = C, right_by = right_by)
+    let mask: u128 = arrivals_of(of = of, right_by = right_by)
     let reached = rays(sources = sources, open = ~blockers & mask, distance = distance, run = run)
     add_number(to = to.words, cells = reached & mask)
     return
@@ -1893,15 +1911,14 @@ workload go(seed: u64) {
 // [cells] with all that steps in the first [directions] reach through [through], on a board that fits in `T`.
 fn flooded_number(
   cells: T,
-  through: T,
-  rows: u64 in 1..=most_side,
-  columns: u64 in 1..=most_side,
+  through: Grid(R, C),
   directions: u32 in 0..=most_directions,
-) -> T where T in u64, u128 {
+) -> T where T in u64, u128, R in 1..=most_side, C in 1..=most_side {
+  let open: T = number(of = through.words)
   var reached = cells
   // Each nonfinal pass adds at least one cell of the board.
   for _ in 0..bits(T) {
-    let found = around(cells = reached, rows = rows, columns = columns, directions = directions) & through
+    let found = around(cells = reached, of = through, directions = directions) & open
     let next = reached | found
     if next == reached { break }
     reached = next
@@ -1952,15 +1969,13 @@ export fn flood_grid(
 ) where R in 1..=most_side, C in 1..=most_side {
   if R * C <= word {
     let start: u64 = number(of = cells.words)
-    let allowed: u64 = number(of = through.words)
-    let reached = flooded_number(cells = start, through = allowed, rows = R, columns = C, directions = directions)
+    let reached = flooded_number(cells = start, through = through, directions = directions)
     add_number(to = cells.words, cells = reached)
     return
   }
   if R * C <= 2 * word {
     let start: u128 = number(of = cells.words)
-    let allowed: u128 = number(of = through.words)
-    let reached = flooded_number(cells = start, through = allowed, rows = R, columns = C, directions = directions)
+    let reached = flooded_number(cells = start, through = through, directions = directions)
     add_number(to = cells.words, cells = reached)
     return
   }
