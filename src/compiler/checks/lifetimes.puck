@@ -5958,14 +5958,15 @@ positional fn blocks(
     let param = Summaries.param(what)
     fault(&l, Fault(why = .inside, at = at, by = at, callee = step.number, param = param))
   }
+  // What the function took is found by its number again, whatever the blocks called.
+  l.serial = sat(l.serial + 1)
+  for one in sites.used() { put_site(&l, Site(serial = l.serial, own = one.own, number = one.number)) }
   // What the function gives it found before it wrote there itself.
   gives_behind(&l, &types, &m, at, step, f, rows, held, ways)
   for n in 0..size(&l, late) { revive(&l, member(&l, late, n)) }
   put_behind(&l, &types, &behind, &gone_there)
   // What the blocks give lies where the function puts it.
   if l.given != empty {
-    l.serial = sat(l.serial + 1)
-    for one in sites.used() { put_site(&l, Site(serial = l.serial, own = one.own, number = one.number)) }
     puts(&l, &types, &m, at, step, f, rows, 0, side_at(&l, &types, &m, f, step, rows), Ended(), false, &facts)
   }
   l.now.ended_in_runs = both(&l, l.now.ended_in_runs, around_ended)
