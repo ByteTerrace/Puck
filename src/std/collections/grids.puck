@@ -145,6 +145,73 @@ export fn cell(of: Rectangle, row: u32 in 0..longest_side, column: u32 in 0..lon
   return row * of.columns + column
 }
 
+/// Returns the row of [cell]. A number past the last cell gives a row past the last one.
+export fn row_of(of: Rectangle, cell: u32) -> u32 { return cell / of.columns }
+
+/// Returns the column of [cell].
+export fn column_of(of: Rectangle, cell: u32) -> u32 { return cell % of.columns }
+
+/// Returns whether the rectangle has a cell at [row] and [column].
+export fn in_bounds(of: Rectangle, row: u32, column: u32) -> bool { return row < of.rows and column < of.columns }
+
+example {
+  let map = Rectangle(rows = 9, columns = 19)
+  map.row_of(72) == 3 and map.column_of(72) == 15 and map.cell(row = 3, column = 15) == 72
+  map.row_of(171) == 9
+  map.in_bounds(row = 8, column = 18) and not map.in_bounds(row = 9, column = 0)
+  not map.in_bounds(row = 0, column = 19)
+}
+
+/// Returns how many words a set of the rectangle's cells takes.
+export fn words_for(rectangle: Rectangle) -> u32 {
+  return u32(BitWords.words_for(count = rectangle.rows * rectangle.columns))
+}
+
+// The number of shift records that [lay_out] writes for each direction: one without wrapping, four when both axes wrap
+// and there are diagonals to cross a corner, and two otherwise.
+fn shifts_for(rectangle: Rectangle) -> u32 in 1..=most_crossings {
+  if not (rectangle.joins_rows or rectangle.joins_columns) { return 1 }
+  let both = rectangle.joins_rows and rectangle.joins_columns
+  return if both and rectangle.directions > sides then most_crossings else 2
+}
+
+/// Returns how many words of memory [lay_out] takes for [rectangle].
+export fn memory_for(rectangle: Rectangle) -> u32 {
+  let words = words_for(rectangle)
+  return words + rectangle.directions * shifts_for(rectangle) * (words + 1)
+}
+
+// Each shape takes just the memory that [memory_for] says, and its sets have [words_for] words.
+property(by: Drawn) {
+  let rectangle = Rectangle(
+    rows = by.rows,
+    columns = by.columns,
+    directions = by.directions,
+    joins_rows = by.joins_rows,
+    joins_columns = by.joins_columns,
+  )
+  let needed = memory_for(rectangle)
+  let memory = stack([u64; tried_memory])
+  let exact = &memory[0..needed] else { return false }
+  let short = &memory[0..sat(needed - 1)] else { return false }
+  let shape = stack(Shape)
+  not shape.lay_out(rectangle = rectangle, memory = short)
+  shape.lay_out(rectangle = rectangle, memory = exact)
+  length(shape.cells) == words_for(rectangle)
+}
+
+// The square that bounds a hexagonal board of [radius] steps.
+fn around_hexagon(radius: u32 in 0..longest_side / 2) -> Rectangle {
+  let side = 2 * radius + 1
+  return Rectangle(rows = side, columns = side, directions = 6)
+}
+
+/// Returns how many words of memory [lay_out_hexagon] takes for [radius].
+export fn hexagon_memory(radius: u32 in 0..longest_side / 2) -> u32 { return memory_for(around_hexagon(radius)) }
+
+// A radius of 5 bounds 121 cells in two words, with six directions of three words each.
+example { hexagon_memory(5) == 20 and memory_for(board) == board_words + 4 * (board_words + 1) }
+
 // Half-open interval of destination rows or columns from [first] up to [past].
 struct Span { first: u32 in 0..=longest_side past: u32 in 0..=longest_side }
 
@@ -156,16 +223,13 @@ fn span(size: u32 in 1..=longest_side, step: i32 in -1..=1, joined: bool) -> Spa
 }
 
 /// Builds a shape for [rectangle] in [memory], returning `false` without changes if the buffer is too short. Keep the
-/// buffer alive for the shape's lifetime. Allocate `words + directions * shifts * (words + 1)` words of 64 bits. Round
-/// the cell count up to whole words. Use one shift without wrapping, four when both axes wrap and there are more than
-/// four directions, and two otherwise.
+/// buffer alive for the shape's lifetime. [memory_for] says how many words of 64 bits it takes.
 export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
   let (rows, columns) = (rectangle.rows, rectangle.columns)
   let (joins_rows, joins_columns) = (rectangle.joins_rows, rectangle.joins_columns)
   let count = rows * columns
   let words = BitWords.words_for(count = count)
-  let each: u32 in 1..=most_crossings = if not (joins_rows or joins_columns) then 1
-      else (if joins_rows and joins_columns and rectangle.directions > sides then most_crossings else 2)
+  let each = shifts_for(rectangle)
   let cells = &memory[0..words] else { return false }
   let shifts = &memory[words..words + rectangle.directions * each * (words + 1)] else { return false }
   for i in 0..words { cells[i] = 0 }
@@ -220,9 +284,7 @@ fn leave_out_landings(of: &Shape) {
 /// the shape borrows [memory] and a short buffer returns `false` without changes.
 export fn lay_out_hexagon(of: &Shape, radius: u32 in 0..longest_side / 2, memory: &[u64]) -> bool {
   let side = 2 * radius + 1
-  if not of.lay_out(rectangle = Rectangle(rows = side, columns = side, directions = 6), memory = memory) {
-    return false
-  }
+  if not of.lay_out(rectangle = around_hexagon(radius), memory = memory) { return false }
   let cells = of.cells
   for i in 0..length(cells) { cells[i] = 0 }
   for row in 0..side {
