@@ -1,5 +1,6 @@
 /// Weighs the two sides of a line `left => right` of an `identity`: what each costs by the price model ([Costs]), as
-/// code of its own for the baseline target.
+/// code of its own for the baseline target. `Upholding` asks where a line is written, over cases ([weigh]), and
+/// `Swaps` where one fits, with what is known there ([weigh_use]).
 ///
 ///     let both = Weighed.weigh(&by, &m, row, lefts, rights, cases)
 ///     if both.is_dear() { ... }
@@ -101,6 +102,16 @@ export struct Both {
 /// to an input.
 export struct Cases { lanes: [u128] each: u32 = 0 count: u32 = 0 is_all: bool = false }
 
+/// What is known of one number that a side gets where a line is used.
+export enum Knows: u8 {
+  nothing = 0
+  range = 1    /// It lies from the first to the last of two numbers.
+  number = 2   /// Each of its lanes has its number.
+}
+
+/// That for one parameter of a side, with the bits of these numbers in its type.
+export struct Given { knows: Knows = .nothing numbers: [u128] = [] }
+
 // ---- What comes of it
 
 positional fn is_over(is: u64, than: u64, least: u64) -> bool {
@@ -130,6 +141,26 @@ example {
   is_dear(Both(left = left, right = endless, state = .priced))
   not is_dear(Both(left = endless, right = left, state = .priced))
   not is_dear(Both(left = endless, right = endless, state = .priced))
+}
+
+/// Whether the right side costs less where a line is used: usually, or as much and in no more bytes. A side with a
+/// limit costs less than one without. Without a price, or a limit for the right side, nothing says that it costs less.
+export positional fn pays(b: Both) -> bool {
+  if b.state != .priced or b.right.usual == greatest(u64) { return false }
+  return b.right.usual < b.left.usual or (b.right.usual == b.left.usual and b.right.bytes <= b.left.bytes)
+}
+
+example {
+  let left = Weight(usual = 900, longest = 900, bytes = 20)
+  pays(Both(left = left, right = left, state = .priced))
+  not pays(Both(left = left, right = Weight(usual = 901, longest = 900, bytes = 20), state = .priced))
+  not pays(Both(left = left, right = Weight(usual = 900, longest = 900, bytes = 21), state = .priced))
+  pays(Both(left = left, right = Weight(usual = 899, longest = 9000, bytes = 90), state = .priced))
+  not pays(Both(left = left, right = left, state = .unpriced))
+  let endless = Weight(usual = greatest(u64), longest = greatest(u64), bytes = 20)
+  pays(Both(left = endless, right = left, state = .priced))
+  not pays(Both(left = left, right = endless, state = .priced))
+  not pays(Both(left = endless, right = endless, state = .priced))
 }
 
 /// [of] in words: "0.90 ns, at most 1.20 ns, in 24 bytes".
@@ -279,8 +310,16 @@ example {
 
 // Puts a function behind those of [m] that takes what the `identity` of the function [of] does, but for its report, and
 // gives [values] of that. Those are made of steps that give numbers and do nothing else, and of choices and loops with
-// all that stands in them, as `Replacing` takes no other sides. Returns its name, the name of [of] with [tag] behind it, or 0.
-positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, values: [u32], tag: [u8]) -> u32 {
+// all that stands in them, as `Replacing` takes no other sides. A parameter of which something is [known] is that in its
+// steps. Returns its name, the name of [of] with [tag] behind it, or 0.
+positional fn put_side(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  of: Pir.Function,
+  values: [u32],
+  known: [Given],
+  tag: [u8],
+) -> u32 {
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = of, to = &body) { return 0 }
   // The rows of [m] go on in other memory while they are written.
@@ -339,6 +378,8 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
   // Where each step and region stands in the new function. A region goes along if its step does.
   let moved: &[u32] = r.zeros(length(steps))
   var next: u32 = 0
+  // What is known of the parameters stands in front of all steps.
+  for k in 0..count { if (known[k] else Given()).knows != .nothing { next = sat(next + 1) } }
   for at in 0..length(steps) {
     let is_read = read[at] else false
     if not is_read { continue }
@@ -387,6 +428,19 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
         often = before.often,
       ),
     )
+  }
+  for k in 0..count {
+    let one = known[k] else Given()
+    if one.knows == .nothing { continue }
+    let type = (types[k] else Pir.Value()).type
+    let own: u32 = wrap(m.steps.count - f.steps.at)
+    let was = now[k] else { return 0 }
+    let value = put_value(&r, &m, &f, type, own, 0)
+    let op: Pir.Op = if one.knows == .number then .constant else .prove
+    let row = Pir.Step(op = op, extra = put_numbers(&r, &m, &f, one.numbers))
+    let taken = stack([was])
+    put_step(&r, &m, &f, row, taken[0..if op == .constant then 0 else 1], Spans.Span(at = value, count = 1))
+    now[k] = value else { return 0 }
   }
   let reads = stack(Lists.List(u32))
   for at in 0..length(steps) {
@@ -491,6 +545,7 @@ positional fn work(
   row: u32,
   lefts: [u32],
   rights: [u32],
+  known: [Given],
   cases: &Cases,
   to: &Both,
 ) -> State {
@@ -511,8 +566,8 @@ positional fn work(
   Edited.own_names(&r, &m)
   let own = row_of(&m, of.name)
   let line = m.functions.get(wrap(own - 1)) else { return .bad_sides }
-  let one = put_side(&r, &m, line, lefts, "'left")
-  let other = put_side(&r, &m, line, rights, "'right")
+  let one = put_side(&r, &m, line, lefts, known, "'left")
+  let other = put_side(&r, &m, line, rights, known, "'right")
   if one == 0 or other == 0 { return if r.short then .no_memory else .bad_sides }
   roots.count = 0
   r.push(&roots, one)
@@ -585,9 +640,37 @@ export positional fn weigh(
   cases: &Cases,
   keeps: &Supplies.Supply,
 ) -> Both {
+  return weighs(&by, &m, row, lefts, rights, [], &cases, &keeps)
+}
+
+/// The same where a line is used, with what is [known] there of each parameter. No cases are drawn for that: each way of
+/// a branch counts alike, and each loop to its limit.
+export positional fn weigh_use(
+  by: &Pages.System,
+  m: &Pir.Module,
+  row: u32,
+  lefts: [u32],
+  rights: [u32],
+  known: [Given],
+  keeps: &Supplies.Supply,
+) -> Both {
+  let cases = stack(Cases(lanes = []))
+  return weighs(&by, &m, row, lefts, rights, known, &cases, &keeps)
+}
+
+positional fn weighs(
+  by: &Pages.System,
+  m: &Pir.Module,
+  row: u32,
+  lefts: [u32],
+  rights: [u32],
+  known: [Given],
+  cases: &Cases,
+  keeps: &Supplies.Supply,
+) -> Both {
   let made = stack(Both)
   let b = stack(Bench)
-  made.state = if open(&b, &by) then work(&b, &by, &m, row, lefts, rights, &cases, &made) else .no_memory
+  made.state = if open(&b, &by) then work(&b, &by, &m, row, lefts, rights, known, &cases, &made) else .no_memory
   made.why = keeps.copy(made.why)
   if b.room.short or b.code.is_short() { made.state = .no_memory }
   close_bench(&b)

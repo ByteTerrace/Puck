@@ -1,0 +1,1195 @@
+/// Puts the right side of a line `left => right` of an `identity` in the place of its left one wherever a call fits
+/// (`spec/lang.md`, "What the arrow changes"), and then has the passes go over the program ([polish]).
+///
+/// **Where.** In front of [Polishing] and not in it, over all functions, one after the other. Behind its walk nobody sees
+/// any more what was called, since functions go into their callers there, and it leaves out the code of the lines,
+/// which nobody calls. What a right side calls goes into its caller like any other call. [Weighed] makes the two sides
+/// that it prices with those passes, so they cannot import this module. Who splits loops before the passes ([swap_all])
+/// does this in front of that, since that leaves the code of the lines out too.
+///
+/// **Only what was shown.** Only the lines of a function with [Pir.Function.holds] are used, which `Upholding` sets
+/// for those that hold for all inputs. What stands behind `when`, and what the types of the parameters of the line
+/// say, has to be known where the left side stands: from its numbers, from the ranges of its values, or since an `if`
+/// around it or in front of it asked the same. Where that cannot be shown, the call stays.
+///
+/// **What a program does stays the same**, not only what it works out. [Replacing] takes only the lines of which every
+/// function on both sides works with values alone, does not call itself, has a limit for each loop and has no step
+/// that can end the program. So no caller can tell whether such a function ran, and nothing that is told or written
+/// changes its order. Only the time differs.
+///
+/// **Nothing of a line stays behind.** The code of a line's two sides is there to be read here. What was made for it
+/// alone ([swap_all]) goes behind that, in front of the passes: they would count a call from there as one more caller.
+///
+/// **It ends.** Each swap takes at least one call out of a function and puts in no more than it takes. Where it takes
+/// more than it puts in, the number of calls falls. Where it takes as many, all calls of the left side go, among them
+/// that of the function which the line stands behind, and each that comes stands above that in the module or in a
+/// module that is imported (`X011` asks that of the line itself). So the calls of a function, counted by where their
+/// functions stand, fall with each swap in an order that has no endless way down, whatever lines of whatever modules
+/// make a circle. A right side that calls what leads back to the function that is changed is never taken.
+///
+/// **Only where it pays.** [Weighed] prices the two sides with the numbers and ranges that are known at the place of
+/// use, once for each line and each such knowledge.
+///
+/// The answer hangs on the code alone, so it is the same on every machine: the functions are gone over in their order
+/// on one thread.
+raw module Swaps
+import Arenas
+import Bounds
+import Edited
+import Evaluator
+import Facts
+import Inliner
+import Kinds
+import Lists
+import Merged
+import Pages
+import Pir
+import Polishing
+import Replacing
+import Spans
+import Supplies
+import Weighed
+
+const nowhere: u32 = Pir.nowhere
+
+// How deep the steps of one side can stand in each other. A line that a person writes has a handful. Where one has more,
+// the call is kept: no work of the program is lost by that.
+const deepest: u32 = 16
+// More than so many steps are not looked at for one question about one side: far more than a side has. A question that
+// comes to it is answered with no, so the call is kept and nothing is lost.
+const most_looked: u32 = 4096
+// How much is learned from the conditions around one place. Code with more `if`s around and in front of a place than
+// that keeps the call where it needs one of those that are left: less is known there, and nothing is lost.
+const most_truths: u32 = 256
+// The addresses that each arena begins with.
+const first_bytes: u64 = 1 << 24
+
+/// What came of [polish]. With [Came.unweighed] a side could not be made or priced, which is a fault of the compiler.
+export enum Came: u8 { done = 0 no_memory = 1 unweighed = 2 }
+
+/// Does [swap_all] with [aside], and then what [Polishing.run] does with [order]. All that lasts gets its memory from
+/// [rows].
+export positional fn polish(
+  m: &Pir.Module,
+  rows: &Supplies.Supply,
+  by: &Pages.System,
+  aside: [u32],
+  order: Polishing.Order,
+  did: &Polishing.Polish,
+) -> Came {
+  let came = swap_all(&m, &rows, &by, aside, order.roots, order.writes_over, &did)
+  if came != .done { return came }
+  return if Polishing.run(&m, &rows, &by, order, &did) then .done else .no_memory
+}
+
+/// What to say of [Came], which is not [Came.done].
+export positional fn said(came: Came) -> [u8] {
+  return if came == .unweighed
+      then "puckc bug weighing a line with `=>` where it is used. Report with a minimal program"
+      else "out of memory optimizing code"
+}
+
+// A line that can be used: the row of the function that has its code, the step there that makes its left side, the
+// values that are the same on both sides, and the value that says whether what stands behind `when` holds. One that
+// [is_even] has as many calls on both sides.
+struct Line {
+  row: u32
+  root: u32
+  lefts: [u32] = []
+  rights: [u32] = []
+  asks: u32 = nowhere
+  is_even: bool = false
+}
+
+// What was found out of a line for what was known at a place.
+struct Memo { row: u32 known: [Weighed.Given] = [] both: Weighed.Both = Weighed.Both() }
+
+// What lasts for all functions.
+struct Desk {
+  lines: Lists.List(Line)
+  known: Replacing.Known    // What the functions do.
+  rows: &[u32]              // [Merged.by_symbol].
+  starts: &[bool]           // Whether the left side of a line calls the function, by its symbol.
+  memos: Lists.List(Memo)
+  by: &[Pages.System]
+  is_unweighed: bool
+  cut: Cut                  // Of the call that is being looked at.
+  kept: u32                 // How many calls stay since a search came to its limit ([Polishing.Polish.kept]).
+}
+
+// Whether a search came to one of the limits above, so that a call stays where a line may well fit.
+struct Cut { is_hit: bool }
+
+// What a search says that came to its limit, where it says whether something is so: no.
+positional fn gives_up(cut: &Cut) -> bool {
+  cut.is_hit = true
+  return false
+}
+
+// The same where it says which value something is: none.
+positional fn gives_none(cut: &Cut) -> u32 {
+  cut.is_hit = true
+  return nowhere
+}
+
+// What a value of a line is in the code.
+struct Meant { of: u32 to: u32 }
+
+// That a value is a number, or is not.
+struct Truth { of: u32 number: u128 holds: bool }
+
+// What is known in the function that is changed.
+struct Here { params: [Pir.Param] = [] facts: Facts.Facts truths: Lists.List(Truth) is_ready: bool }
+
+/// The first half of [polish] alone, for who takes a module apart before it: it uses the lines in all functions of [m],
+/// and then takes out of [m] what was made for the lines alone. [aside] has the symbols of the functions that
+/// `Upholding.ask_lines` had made. Those that neither [roots] nor another function of [m] reaches by then go, with
+/// what only they name. [did] counts in [Polishing.Polish.kept] the calls that stay since a limit was reached.
+///
+/// Where [writes_over] is not set, [m] gets code of its own before anything is written, since others read the code
+/// that it shares with them.
+export positional fn swap_all(
+  m: &Pir.Module,
+  rows: &Supplies.Supply,
+  by: &Pages.System,
+  aside: [u32],
+  roots: [u32],
+  writes_over: bool,
+  did: &Polishing.Polish,
+) -> Came {
+  let has_holds = any(for f in m.functions.used() { f.holds })
+  if not has_holds and length(aside) == 0 { return .done }
+  let stays = stack(Arenas.Arena)
+  if not stays.open(by = &by, first = first_bytes) { return .no_memory }
+  let c = stack(Edited.Code)
+  if not c.arena.open(by = &by, first = first_bytes) {
+    stays.close()
+    return .no_memory
+  }
+  c.room.open(&c.arena.source)
+  c.rows.open(&rows.from)
+  let room = stack(Supplies.Supply)
+  room.open(&stays.source)
+  let d = stack(Desk)
+  d.by = view_from_pointer(&[Pages.System], address(by), 1)
+  var came: Came = .done
+  if has_holds { came = all_functions(&d, &c, &room, &m, &rows, writes_over) }
+  did.kept = sat(did.kept + d.kept)
+  // The code of the lines goes here, in front of the passes: they count the callers of each function, and one that only
+  // a line calls would keep a function from going into the single caller that the program has for it.
+  if came == .done and length(aside) != 0 and not Merged.drop_aside(&c, &m, aside, roots) { came = .no_memory }
+  c.arena.close()
+  stays.close()
+  return came
+}
+
+positional fn all_functions(
+  d: &Desk,
+  c: &Edited.Code,
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  rows: &Supplies.Supply,
+  writes_over: bool,
+) -> Came {
+  d.rows = Merged.by_symbol(&room, &m)
+  d.starts = room.zeros(m.symbols.count)
+  if room.short { return .no_memory }
+  Replacing.begin(&d.known, &room, &m, d.rows)
+  let body = stack(Pir.Body)
+  read_lines(&d, &room, &m, &body)
+  if room.short { return .no_memory }
+  if d.lines.count == 0 { return .done }
+  let secret = Polishing.secretive(&m, &room)
+  if room.short { return .no_memory }
+  var is_own = writes_over
+  let written = stack(Edited.Written)
+  for k in 0..m.functions.count {
+    let one = m.functions.get(k) else { break }
+    // What a line holds is its two sides, which have to stay what they are. The others are those that the passes
+    // leave as they are.
+    if one.holds or one.stage != .none or one.effect == .gpu or one.takes.count != 0 { continue }
+    if (secret[one.name] else true) or not Pir.show(of = &m, function = one, to = &body) { continue }
+    if not any(for s in body.steps { s.op == .call and (d.starts[s.symbol] else false) }) { continue }
+    c.renew(&written)
+    c.read(&body)
+    if not swap(&c, &d, &m, one.name, body.params) { continue }
+    if d.is_unweighed { return .unweighed }
+    drop_unread(&c, &d, &room)
+    if not is_own {
+      Edited.own_rows(&rows, &m)
+      is_own = true
+      if rows.short { return .no_memory }
+    }
+    Inliner.write(&c, &written, &m, k)
+    d.known.sees(&m)
+    if c.is_short() or room.short { return .no_memory }
+  }
+  if d.is_unweighed { return .unweighed }
+  return if c.is_short() or room.short then .no_memory else .done
+}
+
+// ---- The lines
+
+positional fn read_lines(d: &Desk, room: &Supplies.Supply, m: &Pir.Module, body: &Pir.Body) {
+  for k in 0..m.functions.count {
+    let one = m.functions.get(k) else { break }
+    if not one.holds { continue }
+    let verdict = Replacing.judge(&d.known, &room, k)
+    if verdict.why != .none or verdict.is_left_out or length(verdict.lefts) == 0 { continue }
+    if not Pir.show(of = &m, function = one, to = &body) { continue }
+    let first = verdict.lefts[0] else { continue }
+    let line = Line(
+      row = k,
+      root = maker(&body, first),
+      lefts = room.copy(verdict.lefts),
+      rights = room.copy(verdict.rights),
+      asks = verdict.asks,
+      is_even = verdict.is_even,
+    )
+    room.push(&d.lines, line)
+    for call in verdict.calls {
+      let step = body.steps[call] else { continue }
+      d.starts[step.symbol] = true else { continue }
+    }
+  }
+}
+
+positional fn shown(m: &Pir.Module, row: u32, to: &Pir.Body) -> bool {
+  let one = m.functions.get(row) else { return false }
+  return Pir.show(of = &m, function = one, to = &to)
+}
+
+// Whether [step] only says something of its first operand: between which numbers it lies, or how much lies behind it.
+positional fn only_says(step: Pir.Step) -> bool {
+  if step.op == .prove or step.op == .reveal { return true }
+  return step.op == .offset and step.number == 0 and step.extra.count == 0 and (step.holds != 0 or step.shape != 0)
+}
+
+// The step that makes [value] in [body], or [nowhere] for a parameter.
+positional fn maker(body: &Pir.Body, value: u32) -> u32 {
+  return (body.values[Replacing.plain(&body, value)] else Pir.Value(step = nowhere)).step
+}
+
+positional fn step_of(body: &Pir.Body, value: u32) -> Pir.Step {
+  return body.steps[(body.values[value] else Pir.Value(step = nowhere)).step] else Pir.Step()
+}
+
+// Which result of the step that makes it [value] is.
+positional fn place_of(body: &Pir.Body, value: u32) -> u32 { return wrap(value - step_of(&body, value).results.at) }
+
+positional fn type_in(body: &Pir.Body, value: u32) -> Pir.Type { return (body.values[value] else Pir.Value()).type }
+
+// The number that [value] is in [body], if that is a constant of one lane.
+positional fn number_in(body: &Pir.Body, value: u32) -> u128? {
+  let step = step_of(&body, Replacing.plain(&body, value))
+  if step.op != .constant or step.extra.count != 1 { return none }
+  return body.numbers[step.extra.at] else 0
+}
+
+// What the region [region] of [body] hands on as its result [nth].
+positional fn ended(body: &Pir.Body, region: u32, nth: u32) -> u32 {
+  let own = body.regions[region] else { return nowhere }
+  if region == 0 { return nowhere }
+  var at = own.first
+  var last = nowhere
+  while at < own.end bound nowhere {
+    last = at
+    at = Pir.after(of = &body, at = at)
+  }
+  return Pir.reads(of = &body, step = body.steps[last] else Pir.Step())[nth] else nowhere
+}
+
+// ---- One function
+
+// Uses the lines in the function [name] that [c] has, until none fits any more that pays. Returns whether one did.
+positional fn swap(
+  c: &Edited.Code,
+  d: &Desk,
+  m: &Pir.Module,
+  name: u32,
+  params: [Pir.Param],
+) -> bool {
+  let body = stack(Pir.Body)
+  let here = stack(Here)
+  here.params = params
+  let meant = stack(Lists.List(Meant))
+  var found = false
+  var again = true
+  // The calls that stay since a search came to its limit, as the last turn met them: that one sees every call.
+  var kept: u32 = 0
+  // Each turn but the last one swaps once, and the head of the module says why there are no endless swaps.
+  while again and not c.room.short bound nowhere {
+    again = false
+    kept = 0
+    for at in c.order(0) {
+      c.settle(at)
+      if again { continue }
+      let op = c.step(at).op
+      var is_cut = false
+      for k in 0..d.lines.count {
+        let line = d.lines.get(k) else { break }
+        if again or not shown(&m, line.row, &body) { continue }
+        let root = body.steps[line.root] else { continue }
+        if root.op != op or root.symbol != c.step(at).symbol { continue }
+        d.cut.is_hit = false
+        if not stands(&c, &d, &m, &here, &body, line, at, name, &meant) {
+          is_cut = is_cut or d.cut.is_hit
+          continue
+        }
+        if not pays(&c, &d, &m, &here, &body, line, at, &meant) { continue }
+        if not put(&c, &body, line, at, &meant, &d.cut) {
+          is_cut = is_cut or d.cut.is_hit
+          continue
+        }
+        here.is_ready = false
+        again = true
+        found = true
+      }
+      if is_cut and not again { kept = sat(kept + 1) }
+    }
+  }
+  d.kept = sat(d.kept + kept)
+  if not found { return false }
+  for at in c.order(0) { c.settle(at) }
+  // A right side can have an arm that is dead here, and so can what reads its result.
+  c.settle_claims()
+  return true
+}
+
+// Whether the right side of [line] costs less than the left one at the step [at], or as much in no more bytes, with the
+// constants and the ranges that its parameters have there by [meant].
+positional fn pays(
+  c: &Edited.Code,
+  d: &Desk,
+  m: &Pir.Module,
+  here: &Here,
+  body: &Pir.Body,
+  line: Line,
+  at: u32,
+  meant: &Lists.List(Meant),
+) -> bool {
+  let known = stack(Lists.List(Weighed.Given))
+  // The last parameter of the code of a line is where it reports, which no side takes.
+  for k in 0..sat(u32(length(body.params)) - 1) {
+    let to = first(for one in meant.used() where one.of == k { one.to }) else nowhere
+    c.room.push(&known, if to == nowhere then Weighed.Given() else known_of(&c, &here, to))
+  }
+  for memo in d.memos.used() {
+    if memo.row == line.row and is_alike(memo.known, known.used()) { return Weighed.pays(memo.both) }
+  }
+  let by = &d.by[0] else { return false }
+  let both = Weighed.weigh_use(&by, &m, line.row, line.lefts, line.rights, known.used(), &c.rows)
+  if both.state != .priced {
+    d.is_unweighed = true
+    return false
+  }
+  // It stays behind the function, so it lies with what does.
+  let own: &[Weighed.Given] = c.rows.zeros(known.count)
+  for k in 0..length(own) {
+    let one = known.used()[k] else { break }
+    own[k] = Weighed.Given(knows = one.knows, numbers = c.rows.copy(one.numbers))
+  }
+  c.rows.push(&d.memos, Memo(row = line.row, known = own, both = both))
+  return Weighed.pays(both)
+}
+
+positional fn is_alike(a: [Weighed.Given], b: [Weighed.Given]) -> bool {
+  if length(a) != length(b) { return false }
+  return not any(for k in 0..length(a) { a[k].knows != b[k].knows or not are_same(a[k].numbers, b[k].numbers) })
+}
+
+// What is known of [value]: its numbers, or between which two it lies if its type can have others.
+positional fn known_of(c: &Edited.Code, here: &Here, value: u32) -> Weighed.Given {
+  let step = c.step(c.maker(plain_here(&c, value)))
+  if step.op == .constant {
+    return Weighed.Given(knows = .number, numbers = c.room.copy(step.extra.view(c.numbers.used()) else []))
+  }
+  let type = c.type(value)
+  if not Facts.is_word(type) { return Weighed.Given() }
+  let range = here.facts.range(&c, value)
+  let full = Bounds.whole(type) else { return Weighed.Given() }
+  if range.is_empty() or full.within(range) { return Weighed.Given() }
+  let ends = stack([Bounds.bits(type.kind, range.low.near()), Bounds.bits(type.kind, range.high.near())])
+  return Weighed.Given(knows = .range, numbers = c.room.copy(ends))
+}
+
+// Whether the step [at] is the left side of [line] and its right side can take its place. What the parameters of the
+// line stand for is in [meant] then.
+positional fn stands(
+  c: &Edited.Code,
+  d: &Desk,
+  m: &Pir.Module,
+  here: &Here,
+  body: &Pir.Body,
+  line: Line,
+  at: u32,
+  name: u32,
+  meant: &Lists.List(Meant),
+) -> bool {
+  meant.count = 0
+  for one in line.lefts {
+    let nth = place_of(&body, one)
+    let is_so = fits(&c, &body, one, c.give_at(at, nth), &meant, &d.cut) else gives_up(&d.cut)
+    if not is_so { return false }
+  }
+  let adds = stack(Lists.List(u32))
+  // What of the left side the right one reads again, which therefore stays.
+  let reused = stack(Lists.List(u32))
+  for one in line.rights {
+    let is_there = added(&c.room, &body, one, &meant, &adds, &reused, &d.cut) else gives_up(&d.cut)
+    if not is_there { return false }
+  }
+  // What the left side has may be read elsewhere, and then stays too.
+  let calls = leaving(&c, &d, &body, &meant, reused.used(), at)
+  let all = calls.x
+  let goes = calls.y
+  // The head of the module has why this ends.
+  if not (adds.count < goes or (adds.count == goes and goes == all and line.is_even)) { return false }
+  // A function that comes to call itself this way would not end.
+  if any(for one in adds.used() { leads(&c.room, &d, &m, one, name) }) { return false }
+  learn(&c, &here, at, &d.cut)
+  if not keeps_types(&c, &here, &body, &meant) { return false }
+  if line.asks == nowhere { return true }
+  return holds(&c, &here, &body, line.asks, true, at, &meant, &d.cut) else gives_up(&d.cut)
+}
+
+// Whether each value that stands for a parameter of the line lies where a use has to show that it does, by its number or
+// its range. The parameters say which and where (`Upholding` puts it there): what else their types say is asked by a
+// call of the left side anyway, or else the line has no mark.
+positional fn keeps_types(c: &Edited.Code, here: &Here, body: &Pir.Body, meant: &Lists.List(Meant)) -> bool {
+  for k in 0..u32(length(body.params)) {
+    let param = body.params[k] else { break }
+    if not param.ends.is_said { continue }
+    let to = first(for one in meant.used() where one.of == k { one.to }) else nowhere
+    if to == nowhere { continue }
+    let type = c.type(to)
+    if type.lanes != 1 { return false }
+    let need = ends_of(type.kind, param.ends)
+    let range = here.facts.range(&c, to)
+    // Of a number that is no whole one only a constant has a range here. Nothing known is an empty one or the whole of
+    // its type, and neither shows anything.
+    if range.is_empty() or not range.within(need) { return false }
+  }
+  return true
+}
+
+// The numbers from the first to the last of [ends], of the kind [kind].
+positional fn ends_of(kind: Kinds.Kind, ends: Pir.Ends) -> Bounds.Range {
+  return Bounds.between(Evaluator.number(kind, ends.low), Evaluator.number(kind, ends.high))
+}
+
+// Puts the right side of [line] before the step [at], and takes that out. Returns `false` where nothing here can make it.
+positional fn put(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  line: Line,
+  at: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> bool {
+  let now = stack(Lists.List(u32))
+  for one in line.rights { c.room.push(&now, made(&c, &body, one, at, &meant, &cut) else gives_none(&cut)) }
+  if any(for v in now.used() { v == nowhere }) { return false }
+  for k in 0..length(line.lefts) {
+    let left = line.lefts[k] else { break }
+    let nth = place_of(&body, left)
+    c.replace(c.give_at(at, nth), now.get(k) else nowhere)
+  }
+  c.remove(at)
+  return true
+}
+
+positional fn plain_here(c: &Edited.Code, value: u32) -> u32 {
+  var now = c.stand(value)
+  while c.maker(now) != nowhere and only_says(c.step(c.maker(now))) bound nowhere {
+    now = c.stand(c.read_at(c.maker(now), 0))
+  }
+  return now
+}
+
+// Whether the two steps do the same with their operands.
+positional fn does_same(a: Pir.Step, b: Pir.Step) -> bool {
+  return a.op == b.op
+      and a.mode == b.mode
+      and a.symbol == b.symbol
+      and a.member == b.member
+      and a.shape == b.shape
+      and a.number == b.number
+      and a.region == 0
+      and b.region == 0
+      and a.results.count == b.results.count
+      and a.operands.count == b.operands.count
+}
+
+// Whether [value] in the code is what [side] says. Notes in [meant] what the values of that side stand for.
+positional fn fits(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  side: u32,
+  value: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> bool depth deepest bound most_looked {
+  let from = Replacing.plain(&body, side)
+  let had = first(for one in meant.used() where one.of == from { one.to }) else nowhere
+  if had != nowhere { return is_same(&c, had, value, &cut) else gives_up(&cut) }
+  if c.type(value) != type_in(&body, from) { return false }
+  let row = maker(&body, from)
+  let step = body.steps[row] else {
+    c.room.push(&meant, Meant(of = from, to = c.stand(value)))
+    return true
+  }
+  let there = plain_here(&c, value)
+  let at = c.maker(there)
+  if at == nowhere { return false }
+  let own = c.step(at)
+  if step.op == .constant {
+    if own.op != .constant { return false }
+    return are_same(step.extra.view(body.numbers) else [], own.extra.view(c.numbers.used()) else [])
+  }
+  let nth = place_of(&body, from)
+  if not does_same(step, own) or c.give_at(at, nth) != there or step.extra.count + own.extra.count != 0 { return false }
+  let parts = Pir.reads(of = &body, step = step)
+  let mark = meant.count
+  for turn in 0..2 {
+    if turn == 1 and (not step.op.trades() or length(parts) != 2) { break }
+    var same = true
+    for k in 0..length(parts) {
+      if not same { break }
+      let part = parts[k] else { break }
+      let other = c.read_at(at, u32(if turn == 1 then length(parts) - 1 - k else k))
+      same = fits(&c, &body, part, other, &meant, &cut) else gives_up(&cut)
+    }
+    if same {
+      c.room.push(&meant, Meant(of = from, to = there))
+      return true
+    }
+    meant.truncate(mark)
+  }
+  return false
+}
+
+positional fn are_same(a: [u128], b: [u128]) -> bool {
+  return length(a) == length(b) and not any(for k in 0..length(a) { a[k] != b[k] })
+}
+
+// Whether two values of the code are the same: one value, or the same steps with the same numbers.
+positional fn is_same(c: &Edited.Code, a: u32, b: u32, cut: &Cut) -> bool depth deepest bound most_looked {
+  let x = plain_here(&c, a)
+  let y = plain_here(&c, b)
+  if x == y { return true }
+  if c.type(x) != c.type(y) or c.maker(x) == nowhere or c.maker(y) == nowhere { return false }
+  let one = c.step(c.maker(x))
+  let two = c.step(c.maker(y))
+  if one.op == .constant and two.op == .constant {
+    return are_same(one.extra.view(c.numbers.used()) else [], two.extra.view(c.numbers.used()) else [])
+  }
+  if not does_same(one, two) or not Edited.is_expression(one.op) or one.extra.count + two.extra.count != 0 {
+    return false
+  }
+  if Edited.place_in(c.gives(c.maker(x)), x) != Edited.place_in(c.gives(c.maker(y)), y) { return false }
+  for k in 0..one.operands.count {
+    let same = is_same(&c, c.read_at(c.maker(x), k), c.read_at(c.maker(y), k), &cut) else gives_up(&cut)
+    if not same { return false }
+  }
+  return true
+}
+
+// The same for two values of a line.
+positional fn is_twin(body: &Pir.Body, a: u32, b: u32, cut: &Cut) -> bool depth deepest bound most_looked {
+  let x = Replacing.plain(&body, a)
+  let y = Replacing.plain(&body, b)
+  if x == y { return true }
+  if maker(&body, x) == nowhere or maker(&body, y) == nowhere { return false }
+  let one = step_of(&body, x)
+  let two = step_of(&body, y)
+  if not does_same(one, two) or place_of(&body, x) != place_of(&body, y) { return false }
+  if type_in(&body, x) != type_in(&body, y) { return false }
+  if one.op == .constant {
+    return are_same(one.extra.view(body.numbers) else [], two.extra.view(body.numbers) else [])
+  }
+  if one.extra.count + two.extra.count != 0 { return false }
+  let parts = Pir.reads(of = &body, step = one)
+  let others = Pir.reads(of = &body, step = two)
+  for k in 0..length(parts) {
+    let part = parts[k] else { break }
+    let same = is_twin(&body, part, others[k] else nowhere, &cut) else gives_up(&cut)
+    if not same { return false }
+  }
+  return true
+}
+
+// What [side] is in the code by now, or [nowhere]. The left side can have the same call.
+positional fn standing(body: &Pir.Body, side: u32, meant: &Lists.List(Meant), cut: &Cut) -> u32 {
+  for one in meant.used() { if one.of == side { return one.to } }
+  for one in meant.used() {
+    let is_one = is_twin(&body, one.of, side, &cut) else gives_up(&cut)
+    if is_one { return one.to }
+  }
+  return nowhere
+}
+
+// Puts the functions that [side] calls beside what stands there already behind [to], and behind [reused] what it reads
+// of that. Returns `false` if nothing here can make it.
+positional fn added(
+  room: &Supplies.Supply,
+  body: &Pir.Body,
+  side: u32,
+  meant: &Lists.List(Meant),
+  to: &Lists.List(u32),
+  reused: &Lists.List(u32),
+  cut: &Cut,
+) -> bool depth deepest bound most_looked {
+  let from = Replacing.plain(&body, side)
+  let had = standing(&body, from, &meant, &cut)
+  if had != nowhere {
+    room.push(&reused, had)
+    return true
+  }
+  if maker(&body, from) == nowhere { return false }
+  let step = step_of(&body, from)
+  // A choice among many has regions that [made] does not copy.
+  if step.op == .switch { return false }
+  if step.op == .call { room.push(&to, step.symbol) }
+  let reads = stack(Lists.List(u32))
+  room.push_all(&reads, Pir.reads(of = &body, step = step))
+  if step.region != 0 and not within(&room, &body, step, &reads, &to) { return false }
+  for part in reads.used() {
+    let is_there = added(&room, &body, part, &meant, &to, &reused, &cut) else gives_up(&cut)
+    if not is_there { return false }
+  }
+  return true
+}
+
+// Puts what the regions of [step] read and do not make behind [reads], and the functions that they call behind [calls].
+// Returns `false` for a choice among many, which [made] does not copy. [Replacing] has seen that all of them only give
+// numbers.
+positional fn within(
+  room: &Supplies.Supply,
+  body: &Pir.Body,
+  step: Pir.Step,
+  reads: &Lists.List(u32),
+  calls: &Lists.List(u32),
+) -> bool {
+  for region in stack([step.region, step.other]) {
+    let own = if region == 0 then Pir.Region() else (body.regions[region] else Pir.Region())
+    for at in own.first..max(own.first, own.end) {
+      let one = body.steps[at] else { return false }
+      if one.op == .switch { return false }
+      if one.op == .call { room.push(&calls, one.symbol) }
+      for v in Pir.reads(of = &body, step = one) {
+        let value = body.values[v] else { return false }
+        // What a loop carries belongs to a region and has no step.
+        let is_own = if value.step == nowhere then value.region != 0
+            else value.step >= own.first and value.step < own.end
+        if not is_own { room.push(&reads, v) }
+      }
+    }
+  }
+  return true
+}
+
+// Puts what [side] says before the step [at], and returns its value, or [nowhere] where nothing here can make it.
+positional fn made(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  side: u32,
+  at: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> u32 depth deepest bound most_looked {
+  let from = Replacing.plain(&body, side)
+  let had = standing(&body, from, &meant, &cut)
+  if had != nowhere { return had }
+  if maker(&body, from) == nowhere { return nowhere }
+  let step = step_of(&body, from)
+  if step.op == .switch { return nowhere }
+  if step.region != 0 {
+    // What its regions read stands in front of it.
+    let around = stack(Lists.List(u32))
+    if not within(&c.room, &body, step, &around, &stack(Lists.List(u32))) { return nowhere }
+    for part in around.used() {
+      if any(for one in meant.used() { one.of == part }) { continue }
+      let now = made(&c, &body, part, at, &meant, &cut) else gives_none(&cut)
+      if now == nowhere { return nowhere }
+      // [copy] looks for just this value, and the left side may have had the same one under another number.
+      let own = said_again(&c, &body, part, now, at, &meant, &cut) else gives_none(&cut)
+      if own == nowhere { return nowhere }
+      c.room.push(&meant, Meant(of = part, to = own))
+    }
+  }
+  let reads = stack(Lists.List(u32))
+  for part in Pir.reads(of = &body, step = step) {
+    let now = made(&c, &body, part, at, &meant, &cut) else gives_none(&cut)
+    if now == nowhere { return nowhere }
+    let own = said_again(&c, &body, part, now, at, &meant, &cut) else gives_none(&cut)
+    if own == nowhere { return nowhere }
+    c.room.push(&reads, own)
+  }
+  let gives = stack(Lists.List(u32))
+  let like = c.result(at)
+  for k in 0..step.results.count {
+    let value = c.fresh(type_in(&body, wrap(step.results.at + k)), like, ".same", 0)
+    c.room.push(&gives, value)
+    c.room.push(&meant, Meant(of = wrap(step.results.at + k), to = value))
+  }
+  let now = c.add(bare(&c, &body, step, c.step(at).mark), reads.used(), gives.used(), at)
+  if step.region != 0 {
+    let is_copied = copy(&c, &body, step, now, &meant, &cut) else gives_up(&cut)
+    if not is_copied { return nowhere }
+  }
+  return gives.get(place_of(&body, from)) else nowhere
+}
+
+// The [step] of a line as it stands in the code, with the [mark] there, and without its regions.
+positional fn bare(c: &Edited.Code, body: &Pir.Body, step: Pir.Step, mark: u32) -> Pir.Step {
+  var row = step
+  row.mark = mark
+  row.extra = Spans.Span()
+  row.region = 0
+  row.other = 0
+  if step.op == .constant or step.op == .prove {
+    row.extra = c.room.put_all(&c.numbers, step.extra.view(body.numbers) else [])
+  }
+  return row
+}
+
+// Gives the step [now] in the code the regions of the [step] of a line. All that they read and do not make stands in
+// [meant].
+positional fn copy(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  step: Pir.Step,
+  now: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> bool depth deepest bound most_looked {
+  let regions = stack([step.region, step.other])
+  for k in 0..2 {
+    let number = regions[k] else { break }
+    if number == 0 { continue }
+    let own = body.regions[number] else { return false }
+    let to = c.region(now)
+    // What is made in there is known nowhere else.
+    let before = meant.count
+    let params = stack(Lists.List(u32))
+    for nth in 0..own.params.count { c.room.push(&params, twin(&c, &body, wrap(own.params.at + nth), now, &meant)) }
+    c.set_params(to, params.used())
+    var at = own.first
+    while at < own.end bound nowhere {
+      let one = body.steps[at] else { return false }
+      let reads = stack(Lists.List(u32))
+      for v in Pir.reads(of = &body, step = one) {
+        c.room.push(&reads, first(for had in meant.used() where had.of == v { had.to }) else nowhere)
+      }
+      let gives = stack(Lists.List(u32))
+      for nth in 0..one.results.count { c.room.push(&gives, twin(&c, &body, wrap(one.results.at + nth), now, &meant)) }
+      let added_step = c.append(bare(&c, &body, one, c.step(now).mark), reads.used(), gives.used(), to)
+      if one.region != 0 {
+        let is_copied = copy(&c, &body, one, added_step, &meant, &cut) else gives_up(&cut)
+        if not is_copied { return false }
+      }
+      at = Pir.after(of = &body, at = at)
+    }
+    meant.truncate(before)
+    if let row = &c.steps.used()[now] { if k == 0 { row.region = to } else { row.other = to } }
+  }
+  return true
+}
+
+// A value of the code for the one [of] of a line, named like what the step [now] gives.
+positional fn twin(c: &Edited.Code, body: &Pir.Body, of: u32, now: u32, meant: &Lists.List(Meant)) -> u32 {
+  let value = c.fresh(type_in(&body, of), c.result(now), ".same", 0)
+  c.room.push(&meant, Meant(of = of, to = value))
+  return value
+}
+
+// [now], which is what [part] of a line is without what was said of it, with those steps before the step [at] again, or
+// [nowhere] where nothing here can make another value that they name.
+// A table is read at an index that is proved to lie in it, and a number is divided by one that is proved not to be
+// zero: what the line proved of its own values holds wherever the line is used and this runs, since its conditions hold
+// there. What stands where nothing runs [swap] settles at the end.
+positional fn said_again(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  part: u32,
+  now: u32,
+  at: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> u32 depth deepest bound most_looked {
+  let step = step_of(&body, part)
+  if not only_says(step) { return now }
+  let all = Pir.reads(of = &body, step = step)
+  let inner = all[0] else { return now }
+  let below = said_again(&c, &body, inner, now, at, &meant, &cut) else gives_none(&cut)
+  // What it is at most, or what counts what lies behind it.
+  var other = nowhere
+  if length(all) == 2 {
+    let second = all[1] else { return nowhere }
+    other = made(&c, &body, second, at, &meant, &cut) else gives_none(&cut)
+  }
+  if below == nowhere or (length(all) == 2 and other == nowhere) { return nowhere }
+  let value = c.fresh(type_in(&body, part), below, ".same", 0)
+  var row = step
+  row.mark = c.step(at).mark
+  row.extra = c.room.put_all(&c.numbers, step.extra.view(body.numbers) else [])
+  let reads = stack([below, other])
+  let _ = c.add(row, reads[0..if length(all) == 2 then 2 else 1], stack([value]), at)
+  return value
+}
+
+// ---- What goes
+
+// Which steps nobody reads if the step [without] is taken out: they give only numbers. The values in [reused] are read.
+positional fn unread(
+  c: &Edited.Code,
+  d: &Desk,
+  room: &Supplies.Supply,
+  without: u32,
+  reused: [u32],
+) -> &[bool] {
+  let read: &[bool] = c.room.zeros(c.values.count)
+  let gone: &[bool] = c.room.zeros(c.steps.count)
+  for v in reused { read[c.stand(v)] = true else { continue } }
+  let order = c.order(0)
+  for k in 0..length(order) {
+    let at = order[length(order) - 1 - k] else { break }
+    let step = c.step(at)
+    let is_read = any(for v in c.gives(at) { (read[v] else true) })
+    let is_quiet = if step.op == .call
+        then step.extra.count == 0 and Replacing.does_of(&d.known, &room, step.symbol) == .nothing
+        else Edited.is_expression(step.op)
+    if at == without or (not is_read and is_quiet) {
+      gone[at] = true else { break }
+      continue
+    }
+    for v in c.reads(at) { read[c.stand(v)] = true else { continue } }
+  }
+  return gone
+}
+
+// How many calls the left side in [meant] has, as the first number, and how many of them go with the step [at].
+positional fn leaving(
+  c: &Edited.Code,
+  d: &Desk,
+  body: &Pir.Body,
+  meant: &Lists.List(Meant),
+  reused: [u32],
+  at: u32,
+) -> u32x2 {
+  let gone = unread(&c, &d, &c.room, at, reused)
+  let met: &[bool] = c.room.zeros(c.steps.count)
+  var all: u32 = 0
+  var goes: u32 = 0
+  for one in meant.used() {
+    if maker(&body, one.of) == nowhere or step_of(&body, Replacing.plain(&body, one.of)).op != .call { continue }
+    let own = c.maker(plain_here(&c, one.to))
+    let was = met[own] else true
+    if was { continue }
+    met[own] = true else { continue }
+    all = sat(all + 1)
+    let is_unread = gone[own] else false
+    if is_unread { goes = sat(goes + 1) }
+  }
+  let counts: u32x2 = (all, goes)
+  return counts
+}
+
+positional fn drop_unread(c: &Edited.Code, d: &Desk, room: &Supplies.Supply) {
+  let gone = unread(&c, &d, &room, nowhere, [])
+  for at in c.order(0) {
+    let is_unread = gone[at] else false
+    if is_unread { c.remove(at) }
+  }
+}
+
+// Whether the function [from] is [to], or calls it.
+positional fn leads(room: &Supplies.Supply, d: &Desk, m: &Pir.Module, from: u32, to: u32) -> bool {
+  let met: &[bool] = room.zeros(m.symbols.count)
+  let open = stack(Lists.List(u32))
+  let body = stack(Pir.Body)
+  room.push(&open, from)
+  while open.count != 0 bound nowhere {
+    let symbol = open.pop() else { break }
+    if symbol == to { return true }
+    let was = met[symbol] else true
+    let row = d.rows[symbol] else 0
+    if was or row == 0 or not shown(&m, wrap(row - 1), &body) { continue }
+    met[symbol] = true else { continue }
+    for s in body.steps { if s.op == .call { room.push(&open, s.symbol) } }
+  }
+  return false
+}
+
+// ---- What has to hold
+
+// Whether the region [region] of the code ends the function or the program, so that what stands behind its branch runs
+// only if it was not taken.
+positional fn leaves(c: &Edited.Code, region: u32) -> bool {
+  if region == 0 { return false }
+  var at = c.ends(region).first
+  while at != nowhere bound nowhere {
+    let op = c.step(at).op
+    if op == .leave or op == .fault { return true }
+    at = c.place(at).after
+  }
+  return false
+}
+
+// Finds what is known at the step [at]: what the conditions around it and the `if`s in front of it that leave say, and
+// what follows from these.
+positional fn learn(c: &Edited.Code, here: &Here, at: u32, cut: &Cut) {
+  let f = &here.facts
+  if not here.is_ready {
+    f.about.count = 0
+    f.always.count = 0
+    f.known.count = 0
+    f.tops = 0
+    f.reach(c.values.count, &c.room)
+    f.begin(&c, here.params)
+    for one in c.order(0) { follow(&c, &f, one) }
+    here.is_ready = true
+  }
+  // What the types of the parameters say of how these lie to each other holds everywhere.
+  f.known.count = 0
+  for one in f.always.used() { c.room.push(&f.known, one) }
+  let to = &here.truths
+  to.count = 0
+  var inner = at
+  while inner != nowhere bound nowhere {
+    var before = c.place(inner).before
+    while before != nowhere bound nowhere {
+      let step = c.step(before)
+      if step.op == .branch {
+        let first_leaves = leaves(&c, step.region)
+        if first_leaves != leaves(&c, step.other) {
+          let number: u128 = if first_leaves then 0 else 1
+          c.room.push(&to, Truth(of = c.read_at(before, 0), number = number, holds = true))
+        }
+      }
+      before = c.place(before).before
+    }
+    let region = c.place(inner).region
+    if region == 0 { break }
+    let owner = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
+    if owner == nowhere { break }
+    let step = c.step(owner)
+    if step.op == .branch {
+      let number: u128 = if region == step.region then 1 else 0
+      c.room.push(&to, Truth(of = c.read_at(owner, 0), number = number, holds = true))
+    }
+    inner = owner
+  }
+  var next: u32 = 0
+  while next < to.count and next < most_truths bound most_truths {
+    var one = to.get(next) else { break }
+    one.of = plain_here(&c, one.of)
+    let _ = to.set(index = next, item = one)
+    next = sat(next + 1)
+    follows(&c, one, &to)
+    if is_truth(&c, one.of) { f.learn(&c, one.of, (one.number == 1) == one.holds) }
+  }
+  // Less is known here than there is to know, which only matters if the call stays.
+  if next < to.count { cut.is_hit = true }
+}
+
+positional fn follow(c: &Edited.Code, f: &Facts.Facts, at: u32) {
+  if let range = f.followed(&c, at) { f.lies(&c, c.result(at), range) }
+  f.describe(&c, at)
+}
+
+positional fn is_truth(c: &Edited.Code, value: u32) -> bool {
+  let type = c.type(value)
+  return type.kind == .bool and type.lanes == 1
+}
+
+positional fn number_of(c: &Edited.Code, value: u32) -> u128? {
+  let step = c.step(c.maker(plain_here(&c, value)))
+  if step.op != .constant or step.extra.count != 1 { return none }
+  return c.numbers.get(step.extra.at)
+}
+
+// Puts what follows from [one] behind [to].
+positional fn follows(c: &Edited.Code, one: Truth, to: &Lists.List(Truth)) {
+  let at = c.maker(one.of)
+  if at == nowhere { return }
+  let step = c.step(at)
+  let x = c.read_at(at, 0)
+  let y = c.read_at(at, 1)
+  if step.op == .branch and step.other != 0 {
+    // A side that gives another number was not taken.
+    let nth = Edited.place_in(c.gives(at), one.of)
+    let a = c.end_read(step.region, nth)
+    let b = c.end_read(step.other, nth)
+    if let number = number_of(&c, a) {
+      if (number == one.number) != one.holds {
+        c.room.push(&to, Truth(of = x, number = 0, holds = true))
+        c.room.push(&to, Truth(of = b, number = one.number, holds = one.holds))
+      }
+    }
+    if let number = number_of(&c, b) {
+      if (number == one.number) != one.holds {
+        c.room.push(&to, Truth(of = x, number = 1, holds = true))
+        c.room.push(&to, Truth(of = a, number = one.number, holds = one.holds))
+      }
+    }
+  }
+  if not is_truth(&c, one.of) { return }
+  let is_held = (one.number == 1) == one.holds
+  if step.op == .complement { c.room.push(&to, Truth(of = x, number = if is_held then 0 else 1, holds = true)) }
+  if (step.op == .bits_and and is_held) or (step.op == .bits_or and not is_held) {
+    c.room.push(&to, Truth(of = x, number = if is_held then 1 else 0, holds = true))
+    c.room.push(&to, Truth(of = y, number = if is_held then 1 else 0, holds = true))
+  }
+  if step.op == .equal or step.op == .unequal {
+    let same = (step.op == .equal) == is_held
+    if let number = number_of(&c, y) { c.room.push(&to, Truth(of = x, number = number, holds = same)) }
+    if let number = number_of(&c, x) { c.room.push(&to, Truth(of = y, number = number, holds = same)) }
+  }
+}
+
+// Whether it is known at the step [at] that the condition [value] of a line holds, or that it does not if not [wanted].
+positional fn holds(
+  c: &Edited.Code,
+  here: &Here,
+  body: &Pir.Body,
+  value: u32,
+  wanted: bool,
+  at: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> bool depth deepest bound most_looked {
+  let from = Replacing.plain(&body, value)
+  if let number = number_in(&body, from) { return (number != 0) == wanted }
+  let mark = meant.count
+  for one in here.truths.used() {
+    if not is_truth(&c, one.of) { continue }
+    let same = fits(&c, &body, from, one.of, &meant, &cut) else gives_up(&cut)
+    meant.truncate(mark)
+    if same and ((one.number == 1) == one.holds) == wanted { return true }
+  }
+  if maker(&body, from) == nowhere { return false }
+  let step = step_of(&body, from)
+  let reads = Pir.reads(of = &body, step = step)
+  let x = reads[0] else { return false }
+  let y = reads[1] else x
+  if step.op == .complement { return holds(&c, &here, &body, x, not wanted, at, &meant, &cut) else gives_up(&cut) }
+  if step.op == .bits_and or step.op == .bits_or {
+    let one = holds(&c, &here, &body, x, wanted, at, &meant, &cut) else gives_up(&cut)
+    let two = holds(&c, &here, &body, y, wanted, at, &meant, &cut) else gives_up(&cut)
+    return if (step.op == .bits_and) == wanted then one and two else one or two
+  }
+  if step.op == .branch and step.other != 0 {
+    let nth = place_of(&body, from)
+    let a = holds(&c, &here, &body, ended(&body, step.region, nth), wanted, at, &meant, &cut) else gives_up(&cut)
+    let b = holds(&c, &here, &body, ended(&body, step.other, nth), wanted, at, &meant, &cut) else gives_up(&cut)
+    if a and b { return true }
+    if a { return holds(&c, &here, &body, x, true, at, &meant, &cut) else gives_up(&cut) }
+    return b and (holds(&c, &here, &body, x, false, at, &meant, &cut) else gives_up(&cut))
+  }
+  if not step.op.is_comparison() { return false }
+  if let number = worked_out(&c, &body, from, at, &meant, &cut) { return (number != 0) == wanted }
+  return compares(&c, &here, &body, if wanted then step.op else step.op.opposite(), x, y, at, &meant, &cut)
+}
+
+// The number that [value] of a line is at the step [at], if numbers alone make it there, of whatever types.
+positional fn worked_out(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  value: u32,
+  at: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> u128? {
+  let mark = meant.count
+  let steps = c.steps.count
+  let own = made(&c, &body, value, at, &meant, &cut) else gives_none(&cut)
+  meant.truncate(mark)
+  c.begin()
+  for k in steps..c.steps.count { c.work_out(k) }
+  var number: u128? = none
+  if own != nowhere {
+    let known = c.known(own)
+    if length(known) == 1 { number = known[0] else { return none } }
+  }
+  for k in steps..c.steps.count { c.remove(k) }
+  return number
+}
+
+// Whether [x] of a line lies to [y] as [op] says, by what the code asked or by what its numbers can be.
+positional fn compares(
+  c: &Edited.Code,
+  here: &Here,
+  body: &Pir.Body,
+  op: Pir.Op,
+  x: u32,
+  y: u32,
+  at: u32,
+  meant: &Lists.List(Meant),
+  cut: &Cut,
+) -> bool {
+  let mark = meant.count
+  let number: u128? = number_in(&body, y)
+  for one in here.truths.used() {
+    // That it is this number, or another.
+    if let own = number {
+      if (op == .equal or op == .unequal) and (one.holds or one.number == own) {
+        let same = fits(&c, &body, x, one.of, &meant, &cut) else gives_up(&cut)
+        meant.truncate(mark)
+        if same and ((one.number == own) == one.holds) == (op == .equal) { return true }
+      }
+    }
+    let asked = c.step(c.maker(one.of))
+    if not is_truth(&c, one.of) or not asked.op.is_comparison() { continue }
+    let says = if (one.number == 1) == one.holds then asked.op else asked.op.opposite()
+    let a = c.read_at(c.maker(one.of), 0)
+    let b = c.read_at(c.maker(one.of), 1)
+    for turn in 0..2 {
+      if (if turn == 0 then says else says.mirrored()) != op { continue }
+      let is_first = fits(&c, &body, x, if turn == 0 then a else b, &meant, &cut) else gives_up(&cut)
+      let is_second = is_first and (fits(&c, &body, y, if turn == 0 then b else a, &meant, &cut) else gives_up(&cut))
+      meant.truncate(mark)
+      if is_second { return true }
+    }
+  }
+  // Both sides are worked out here as far as that goes, and their steps are gone again behind that.
+  let steps = c.steps.count
+  let a = made(&c, &body, x, at, &meant, &cut) else gives_none(&cut)
+  let b = made(&c, &body, y, at, &meant, &cut) else gives_none(&cut)
+  meant.truncate(mark)
+  let f = &here.facts
+  f.reach(c.values.count, &c.room)
+  c.begin()
+  for k in steps..c.steps.count {
+    c.work_out(k)
+    let value = c.result(k)
+    // What a line claims of a number can rest on the condition that is asked here, so it is not taken as known: the
+    // number is what it is without the claim.
+    if c.step(k).op == .prove { f.lies(&c, value, f.range(&c, c.read_at(k, 0))) } else { follow(&c, &f, k) }
+    let known = c.known(value)
+    if length(known) == 1 {
+      let bits = known[0] else { continue }
+      f.lies(&c, value, Bounds.exactly(Evaluator.number(c.type(value).kind, bits)))
+    }
+  }
+  var is_so = false
+  if a != nowhere and b != nowhere and Facts.is_word(c.type(a)) and Facts.is_word(c.type(b)) {
+    is_so = lies(op, f.range(&c, a), f.range(&c, b))
+        or (f.decided(op, f.term(&c, a), f.term(&c, b), not c.type(a).kind.is_signed()) else false)
+  }
+  for k in steps..c.steps.count { c.remove(k) }
+  return is_so
+}
+
+// Whether all numbers in [a] lie to all in [b] as [op] says.
+positional fn lies(op: Pir.Op, a: Bounds.Range, b: Bounds.Range) -> bool {
+  if a.is_empty() or b.is_empty() { return false }
+  if op == .less { return a.high.is_below(b.low) }
+  if op == .at_most { return a.high.is_within(b.low) }
+  if op == .greater { return b.high.is_below(a.low) }
+  if op == .at_least { return b.high.is_within(a.low) }
+  if op == .equal { return a.low == a.high and b.low == b.high and a.low == b.low }
+  let zero = Bounds.exactly(0)
+  return a.meet(b).is_empty() or (a.excludes_zero() and b == zero) or (b.excludes_zero() and a == zero)
+}

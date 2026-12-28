@@ -46,10 +46,12 @@ import ShaderStages
 import Sourcing
 import Summaries
 import Supplies
+import Swaps
 import Targets
 import Texts
 import Trying
 import Types
+import Upholding
 import Verifier
 import Versions
 import WebModules
@@ -83,6 +85,9 @@ export struct Order {
   callers: bool = false
   also: [u8] = ""                /// Another function that gets code, as `Module.name`.
   tells: bool = false            /// Whether the steps say where they come from ([Edited.place_of]).
+  /// Whether the steps go through the passes later ([polish]), which use the lines with `=>` of all modules as
+  /// [polishes] does.
+  lines: bool = false
 }
 
 export struct Making {
@@ -116,6 +121,9 @@ export struct Making {
   begun: bool
   is_polished: bool                // Whether [steps] went through the passes.
   pressed: bool
+  decided: bool                    // Whether the functions of the lines with `=>` that hold are marked in [steps].
+  aside: [u32] = []                // The symbols of the functions that were made for the lines alone.
+  kept_calls: u32 = 0              /// The calls that a line may fit and that stay since `Swaps` came to a limit.
   again: Edited.Code               // What [through_web] works in, which holds steps until [close].
   is_again: bool
 }
@@ -173,6 +181,8 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.image = []
   let p = &h.program
   h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1)
+  // The passes use the lines with `=>` of every module that the program has, also of one that it only names.
+  p.lines = order.polishes or order.lines
   if is_guarded(order) { Sourcing.needs(&p, Guarding.asker) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
@@ -207,6 +217,9 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   }
   // Who reads the blocks of many modules goes on, and holds back those that lead to such a check ([Examining]).
   if not all_proved(&h) and not order.keeps_on { return false }
+  // Behind the proofs of the program: what the two sides of a line call is in it only where one of them is taken, and
+  // [Replacing] takes no side that can end the program.
+  if p.lines { h.aside = Upholding.ask_lines(&h.room, &h.program, &h.versions) }
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
   }
@@ -252,6 +265,23 @@ export positional fn steps(h: &Making, order: Order) -> bool {
   // What [Trying] could not draw it has told already.
   if h.program.wrong > before { return false }
   return said(&h, "puckc bug reading generated tests. Report with the smallest failing program. ", &told)
+}
+
+/// Decides which lines with `=>` hold ([Upholding]), tells of those of the asked modules that do not, and marks the
+/// functions of those that do in [steps], without which the passes use none. It comes behind [steps] and in front of
+/// [polish]. Of a block that is one of [told_of] it is told already what is wrong.
+export positional fn uphold(h: &Making, room: &Supplies.Supply, told_of: [u64], crew: Crews.Crew) -> Upholding.Found {
+  h.decided = true
+  return Upholding.uphold(&room, &h.program, &h.versions, &h.steps, told_of, crew, &system(&h)[0])
+}
+
+// Does [uphold] where nobody did and the lines are read. Returns `false` if one of them is wrong, which is told.
+positional fn lines_hold(h: &Making, crew: Crews.Crew) -> bool {
+  if h.decided or not h.program.lines { return true }
+  let before = h.program.wrong
+  let _ = uphold(&h, &h.room, [], crew)
+  Sourcing.settle(&h.program)
+  return h.program.wrong == before
 }
 
 // Holds the steps to their rules behind a pass.
@@ -372,8 +402,10 @@ positional fn made(h: &Making, order: Order) -> bool {
     // The page calls what a module exports too.
     let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
     let how = Polishing.Order(roots = asked_for, writes_over = true, crew = order.crew)
+    if not lines_hold(&h, order.crew) { return false }
     let before = census(&h.steps)
-    if not Polishing.run(&h.steps, &h.versions.o.room, &by, how, &did) { return refuse(&h, no_memory) }
+    let came = Swaps.polish(&h.steps, &h.versions.o.room, &by, h.aside, how, &did)
+    if came != .done { return refuse(&h, Swaps.said(came)) }
     if h.counts_rows { count_rows(&h, before) }
     h.is_polished = true
     Polishing.forgets_code(&h.versions.o.m)
@@ -438,6 +470,12 @@ export positional fn forgets_linked(h: &Making) {
 export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   h.press.is_shown = true
+  // The split leaves out the code of the lines, so they are used in front of it.
+  if not lines_hold(&h, crew) { return false }
+  let did = stack(Polishing.Polish)
+  let came = Swaps.swap_all(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, [], false, &did)
+  h.kept_calls = sat(h.kept_calls + did.kept)
+  if came != .done { return refuse(&h, Swaps.said(came)) }
   if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew) { return refuse(&h, no_memory) }
   return verified(&h, &told)
 }
@@ -451,7 +489,10 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
   let did = stack(Polishing.Polish)
   // Whoever tells of a failed block asks the versions for its code, so they keep theirs.
   let how = Polishing.Order(roots = roots.used(), crew = crew)
-  if not Polishing.run(&h.steps, &h.versions.o.room, &system(&h)[0], how, &did) { return refuse(&h, no_memory) }
+  if not lines_hold(&h, crew) { return false }
+  let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
+  h.kept_calls = sat(h.kept_calls + did.kept)
+  if came != .done { return refuse(&h, Swaps.said(came)) }
   h.is_polished = true
   return verified(&h, &told)
 }

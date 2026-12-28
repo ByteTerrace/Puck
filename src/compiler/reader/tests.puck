@@ -81,6 +81,9 @@ positional fn test(c: &Writing.Writer, own: &Owner, node: u32) {
       else if word == "property" then .property
       else if word == "identity" then .identity
       else .workload
+  // Who only makes a program needs the lines with `=>`. The function of the whole block is made too, since that
+  // holds the lines to what one has to be.
+  if c.lines_only and sort != .identity { return }
   if sort == .workload {
     timed(&c, &own, node)
   } else if own.workloads > 0 {
