@@ -14,7 +14,7 @@
 /// | `\w` | `\p{Alphabetic}`, `\p{M}`, `\p{Nd}`, `\p{Pc}` and `\p{Join_Control}` together |
 ///
 /// `\p{..}` takes a general category by its short or long name (`L`, `Letter`, `Lu`, `Uppercase_Letter`), also behind
-/// `gc=` or `General_Category=`; `Alphabetic`, `White_Space`, `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by
+/// `gc=` or `General_Category=`, which take nothing else; `Alphabetic`, `White_Space`, `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by
 /// its name, also behind `sc=` or `Script=`; and a block behind `In`, `blk=` or `Block=`. Names are compared as UAX #44
 /// has it, so case, spaces, `-` and `_` do not count; a `is` in front is not left out. A script is the property `Script`,
 /// not `Script_Extensions`.
@@ -239,9 +239,12 @@ export const word: u64 = alphabetic | marks | nd | pc | join_control
 // Every category but `Cn`.
 const assigned: u64 = (1 << 30) - 2
 
-// The groups of categories, by their short and long names.
+// A set of the table by its short and long names.
 struct Group { short: [u8] long: [u8] mask: u64 }
-const groups: [Group] = [
+
+// The values of `General_Category` beside the categories themselves: the groups, and the other names that
+// `PropertyValueAliases.txt` gives a value (`punct`, `digit`, `cntrl`, `Combining_Mark`).
+const category_groups: [Group] = [
   Group(short = "L", long = "Letter", mask = letters),
   Group(short = "LC", long = "Cased_Letter", mask = lu | ll | lt),
   Group(short = "M", long = "Mark", mask = marks),
@@ -254,6 +257,10 @@ const groups: [Group] = [
   Group(short = "C", long = "Other", mask = 1 | cc | cf | co | cs),
   Group(short = "digit", long = "Decimal_Number", mask = nd),
   Group(short = "cntrl", long = "Control", mask = cc),
+]
+
+// The properties that are no `General_Category`, so that `gc=` does not take them.
+const properties: [Group] = [
   Group(short = "Alpha", long = "Alphabetic", mask = alphabetic),
   Group(short = "WSpace", long = "White_Space", mask = white_space),
   Group(short = "space", long = "White_Space", mask = white_space),
@@ -900,15 +907,20 @@ example {
   not is_name("Lu", "Ll") and not is_name("L", "Lu") and not is_name("", "L") and is_name("_", "")
 }
 
-// Puts the general category or group of categories or property that is called [name] into [to], or returns `false`.
-positional fn add_property(to: &PatternLetters.Draft, name: [u8]) -> bool {
+// Puts the value of `General_Category` that is called [name] into [to], or returns `false`.
+positional fn add_category(to: &PatternLetters.Draft, name: [u8]) -> bool {
   for i in 0..categories {
     if is_name(name, short_names[i]) or is_name(name, long_names[i]) {
       add_set(to = &to, mask = 1u64 << i)
       return true
     }
   }
-  for group in groups {
+  return add_group(&to, category_groups, name)
+}
+
+// Puts the set of [of] that is called [name] into [to], or returns `false`.
+positional fn add_group(to: &PatternLetters.Draft, of: [Group], name: [u8]) -> bool {
+  for group in of {
     if is_name(name, group.short) or is_name(name, group.long) {
       add_set(to = &to, mask = group.mask)
       return true
@@ -939,12 +951,12 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
   if equals < length(name) {
     let property = name[0..equals]
     let value = from_on(name, sat(equals + 1))
-    if is_name(property, "gc") or is_name(property, "General_Category") { return add_property(&to, value) }
+    if is_name(property, "gc") or is_name(property, "General_Category") { return add_category(&to, value) }
     if is_name(property, "sc") or is_name(property, "Script") { return add_listed(&to, script_file, value) }
     if is_name(property, "blk") or is_name(property, "Block") { return add_listed(&to, block_file, value) }
     return false
   }
-  if add_property(&to, name) { return true }
+  if add_category(&to, name) or add_group(&to, properties, name) { return true }
   if is_name(name, "Any") {
     PatternLetters.add(to = &to, low = 0, high = code_points - 1)
     return true
@@ -956,6 +968,27 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
   if add_listed(&to, script_file, name) { return true }
   let front = name[0..2] else { return false }
   return is_name(front, "In") and add_listed(&to, block_file, from_on(name, 2))
+}
+
+// `gc=` takes the values of `General_Category` and no property beside them.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
+  add_named(to = &draft, name = "gc=L")
+  add_named(to = &draft, name = "gc=Cased_Letter")
+  add_named(to = &draft, name = "General_Category=Nd")
+  add_named(to = &draft, name = "gc=punct")
+  add_named(to = &draft, name = "gc=digit")
+  add_named(to = &draft, name = "gc=cntrl")
+  add_named(to = &draft, name = "gc=Combining_Mark")
+  not add_named(to = &draft, name = "gc=White_Space")
+  not add_named(to = &draft, name = "gc=space")
+  not add_named(to = &draft, name = "gc=Alphabetic")
+  not add_named(to = &draft, name = "gc=Join_Control")
+  not add_named(to = &draft, name = "gc=Assigned")
+  not add_named(to = &draft, name = "gc=Any")
+  not add_named(to = &draft, name = "gc=ASCII")
+  add_named(to = &draft, name = "White_Space")
+  add_named(to = &draft, name = "Assigned")
 }
 
 // ---- Trials
