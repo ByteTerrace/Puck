@@ -127,6 +127,32 @@ example {
   names.index.seed == 0
 }
 
+workload names(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in size(u16)..=name_bytes) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  intern(&table, query, &arena.source)
+}
+
+workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in block_bytes + 1..=longest) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  intern(&table, query, &arena.source)
+}
+
 /// Returns the number for [text] as [intern] does, but keeps a copy of a new text, so [text] may change or go away
 /// afterwards. The copy comes from [from] and only for a text that the table does not hold. An empty text takes none.
 /// Returns `none` if [from] has no room for the copy or for the table, which gives the copy back and preserves all name
@@ -204,10 +230,62 @@ example {
   for k in 0..8 { names.find(letters[k..k + 1]) == k }
 }
 
+workload names(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in size(u16)..=name_bytes) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  intern_copy(&table, query, &arena.source)
+}
+
+workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in block_bytes + 1..=longest) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  intern_copy(&table, query, &arena.source)
+}
+
 /// Returns the number for [text], or `none` without inserting it.
 export positional fn find(n: &Interner, text: [u8]) -> u32? {
   let texts = n.texts.used()
   return n.index.find_text(text = text, same = (k) { same_text(texts = texts, at = k, text = text) })
+}
+
+workload names(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in size(u16)..=name_bytes) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  find(&table, query)
+}
+
+workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in block_bytes + 1..=longest) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * longest]))
+  let table = stack(Interner)
+  table.texts = Lists.List(memory = stack([[u8]; large]))
+  table.index.slots = &stack([u64; large])[0..if big then large else small]
+  table.index.seed = seed
+  let query = &stack([u8; longest])[0..width]
+  let bytes = stack([u8; longest * large])
+  fill(of = &table, bytes = bytes, query = query, from = &arena.source, pick = pick, hit = hit)
+  find(&table, query)
 }
 
 /// Returns the stored byte view for [number], or `none` for a number that the table has not given. An interned empty
@@ -293,4 +371,34 @@ property(steps: [u8x2; 64], seed: u64) {
       names.contains(own) == (place < model.count)
     }
   }
+}
+
+// ---- Workload inputs
+
+// Slot counts of a table in two lines and of one that fills many. Short names fit in two word loads, records span at
+// least two 32-byte blocks.
+const small: u32 = 16
+const large: u32 = 1024
+const name_bytes: u32 = 12
+const block_bytes: u32 = 32
+const longest: u32 = 3 * block_bytes
+
+// Gives [of], which has its storage, from half of what its slots hold up to all but one, so that a new text makes
+// nothing grow. The texts lie in [bytes], have one length and a common start, and differ in a number at the end.
+// [query] becomes one of them, or one that is not there.
+fn fill(of: &Interner, bytes: &[u8], query: &[u8], from: &Memory.Source, pick: u32x2, hit: bool) -> bool {
+  let limit = of.index.capacity()
+  let low = limit / 2
+  let n: u32 in 1..large = low + pick.x % (limit - low) else { return false }
+  let width = length(query)
+  let tail = width - size(u16) else { return false }
+  for i in 0..n {
+    let key = &bytes[i * width..(i + 1) * width] else { return false }
+    let end = &key[tail..] else { return false }
+    store(u16, end, i) else { return false }
+    if of.intern(key, &from) == none { return false }
+  }
+  let wanted: u32 in 0..large = if hit then pick.y % n else n
+  store(u16, query[tail..], wanted)
+  return true
 }
