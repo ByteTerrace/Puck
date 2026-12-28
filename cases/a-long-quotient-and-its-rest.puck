@@ -1,0 +1,34 @@
+/// `a / b` and `a % b` of the same two long numbers divide once: the loop that takes a turn for each bit gives the
+/// quotient and what is left, and the second division reads it. The numbers are built from a quotient and a rest, so
+/// each result is known by hand.
+// puckc check --passes
+module ALongQuotientAndItsRest
+
+positional fn is_divided(x: u256, y: u256, q: u256, r: u256) -> bool {
+  if y == 0 { return false }
+  let quotient = x / y
+  let rest = x % y
+  return quotient == q and rest == r
+}
+
+// By a divisor of more than 128 bits, and by one of a word, where neither number is long.
+property(d: u64 in 1..=9, k: u64 in 0..=1000000) {
+  let long: u256 = (1 << 130) + u256(d)
+  let short: u256 = u256(d) + 7
+  let q: u256 = u256(k) + 1
+  is_divided(long * q + 7, long, q, 7) and is_divided(short * q + 7, short, q, 7)
+}
+
+// With a sign the quotient goes toward zero, and what is left has the sign of what is divided.
+positional fn is_divided_signed(x: i256, y: i256, q: i256, r: i256) -> bool {
+  if y <= 0 { return false }
+  let quotient = x / y
+  let rest = x % y
+  return quotient == q and rest == r
+}
+
+property(d: u64 in 1..=9, k: u64 in 0..=1000000) {
+  let y: i256 = (1 << 130) + i256(d)
+  let q: i256 = i256(k) + 1
+  is_divided_signed(y * q + 7, y, q, 7) and is_divided_signed(-(y * q + 7), y, -q, -7)
+}

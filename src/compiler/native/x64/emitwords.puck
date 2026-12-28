@@ -7,6 +7,7 @@ import Instructions
 import Lir
 import Notes
 import Operands
+import Operations
 import Seats
 import Stays
 
@@ -17,6 +18,15 @@ const most: u64 = 0x7FFFFFFFFFFFFFFF
 const the_adcx: Instructions.Named = Seats.named("adcx")
 const the_add: Instructions.Named = Seats.named("add")
 const the_adox: Instructions.Named = Seats.named("adox")
+const the_andn: Instructions.Named = Seats.named("andn")
+const the_bextr: Instructions.Named = Seats.named("bextr")
+const the_blsi: Instructions.Named = Seats.named("blsi")
+const the_blsmsk: Instructions.Named = Seats.named("blsmsk")
+const the_blsr: Instructions.Named = Seats.named("blsr")
+const the_btc: Instructions.Named = Seats.named("btc")
+const the_btr: Instructions.Named = Seats.named("btr")
+const the_bts: Instructions.Named = Seats.named("bts")
+const the_bzhi: Instructions.Named = Seats.named("bzhi")
 const the_bswap: Instructions.Named = Seats.named("bswap")
 const the_bt: Instructions.Named = Seats.named("bt")
 const the_clc: Instructions.Named = Seats.named("clc")
@@ -25,6 +35,7 @@ const the_imul: Instructions.Named = Seats.named("imul")
 const the_jmp: Instructions.Named = Seats.named("jmp")
 const the_lea: Instructions.Named = Seats.named("lea")
 const the_mov: Instructions.Named = Seats.named("mov")
+const the_movbe: Instructions.Named = Seats.named("movbe")
 const the_mul: Instructions.Named = Seats.named("mul")
 const the_neg: Instructions.Named = Seats.named("neg")
 const the_rorx: Instructions.Named = Seats.named("rorx")
@@ -83,13 +94,16 @@ positional fn is_in_flag(a: Lir.Arg) -> bool {
   return a.what == .flag
 }
 
-// The memory that [i] takes an operand from, whose uses are the other operand, the base and the index.
-positional fn taken(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> Seats.Mem {
+/// The memory that [i] takes an operand from, whose last two uses are the base and the index.
+export positional fn taken(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> Seats.Mem {
   let uses = c.used(i)
-  return w.place(uses[1] else Lir.Arg(), uses[2] else Lir.Arg(), i.scale, i.disp)
+  let count = length(uses)
+  let base = uses[sat(count - 2)] else Lir.Arg()
+  return w.place(base, uses[sat(count - 1)] else Lir.Arg(), i.scale, i.disp)
 }
 
-positional fn names(m: Seats.Mem, register: u8) -> bool { return m.base == register or m.index == register }
+/// Whether the address [m] is made of [register].
+export positional fn names(m: Seats.Mem, register: u8) -> bool { return m.base == register or m.index == register }
 
 // The sum, difference, product and the bits of a word and one in memory.
 positional fn with_memory(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
@@ -101,6 +115,42 @@ positional fn with_memory(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if names(m, to) { to = w.scratch() }
   w.get(to, first)
   w.memory(if i.op == .multiply then the_imul else alu_row(i.member), i.size, to, m)
+  w.put(d, to)
+}
+
+// A change in memory: what lies at u0 + u1 and u2 make what is written back there.
+positional fn update(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let uses = c.used(i)
+  let base = uses[0] else { return }
+  let index = uses[1] else { return }
+  let other = uses[2] else { return }
+  let m = w.place(base, index, i.scale, i.disp)
+  let at = w.spot(other)
+  if at.at == .number and (i.bytes < 8 or Notes.is_small(at.number)) {
+    var number = at.number
+    if i.bytes < 8 { number = number & (greatest(u64) >> ((64 - 8 * u32(i.bytes)) & 63)) }
+    w.into_number(alu_row(i.member), i.bytes, m, wrap(number))
+    return
+  }
+  w.into(alu_row(i.member), i.bytes, m, w.held(other))
+}
+
+// A choice of which one value lies in memory. `cmovcc` reads that whether it moves it or not.
+positional fn choose_memory(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let other = uses[2] else { return }
+  let asked = uses[0] else { return }
+  let in_flag = is_in_flag(asked)
+  if not w.tested and not in_flag { flags(&w, &c, i) }
+  let m = taken(&w, &c, i)
+  var to = w.target_over(d, other)
+  if names(m, to) { to = w.scratch() }
+  w.get(to, other)
+  var cond: Notes.Condition = if not in_flag then i.cond else if i.cond == .unequal then .below else .above_or_equal
+  // [Lir.Ins.takes] says which of the two lies in memory: where it is the second, the first one is there already.
+  if i.takes == Operands.second_in_memory { cond = Notes.other(cond) }
+  w.memory(condition("cmovo", cond), 8, to, m)
   w.put(d, to)
 }
 
@@ -122,8 +172,9 @@ positional fn memory_flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
 }
 
-// The jump through a table: the distance of each way back from the table stands there in 4 bytes. r10 takes that
-// and r11 the address.
+// The jump through a table: the distance of each way back from the table stands there in 2 bytes, which halves what
+// the table takes of the first cache. `Encode` has it read 4 where a way lies further back than 2 say, and knows the
+// load by the label of its note. r10 takes the distance and r11 the address.
 positional fn table(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let which = w.held_in(c.used(i)[0] else Lir.Arg(), Seats.r10)
   w.n.reach_table(i.label)
@@ -136,13 +187,26 @@ positional fn table(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     base = Instructions.no_register,
     index = Instructions.no_register,
   ))
-  w.memory(the_mov, 4, Seats.r10, Seats.Mem(base = Seats.r11, index = which, scale = 4))
+  // movzx r10d, word ptr [r11 + 2*which]
+  w.n.add(Assembler.Note(
+    label = u32(Notes.Reads.distances),
+    row = Notes.reading(2, false),
+    size = 2,
+    a = Seats.r10,
+    b = Assembler.memory,
+    count = 2,
+    base = Seats.r11,
+    index = which,
+    scale = 2,
+  ))
   w.pair(alu_row(5), 8, Seats.r11, Seats.r10)
   w.one(the_jmp, 8, Seats.r11)
+  if i.told != Lir.uncounted { w.n.mark(.missed, i.told) }
   let ways: u32 = wrap(u32(i.number))
   for k in 0..ways {
     let label = c.ways.get(i64(i.disp) + k) else { return }
-    w.n.may_go(label, i.label, k, 0, sat(k + 1) == ways)
+    let often = c.often.get(i64(i.disp) + k) else Operations.unknown
+    w.n.may_go(label, i.label, k, often, sat(k + 1) == ways)
   }
 }
 
@@ -305,11 +369,106 @@ positional fn extend(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.put(d, to)
 }
 
+// The flags of `u0 & u1`, or those that have bit u1 of u0 in the carry. `bt` with a register takes the bit's number
+// modulo the size, and of a word in memory would read any word there, so both work on registers.
+positional fn tested(w: &Seats.Work, i: Lir.Ins, a: Lir.Arg, b: Lir.Arg) {
+  let register = w.held(a)
+  let number: i64 = wrap(b.number)
+  if i.tests == 2 {
+    if b.what == .number {
+      w.with(the_bt, i.size, register, number)
+    } else {
+      w.pair(the_bt, i.size, register, w.held(b))
+    }
+    return
+  }
+  // A mask that 4 bytes hold asks the same of the lower half of 8, where 8 would give it the sign of its bit 31.
+  if b.what == .number and b.number <= 0xFFFFFFFF {
+    w.with(the_test, 4, register, number)
+    return
+  }
+  w.pair(the_test, i.size, register, w.held(b))
+}
+
+// The instruction of [Lir.Bit] that [i] says.
+positional fn single(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let a = uses[0] else { return }
+  let b = uses[1] else { return }
+  if i.member == u8(Lir.Bit.counting) {
+    let other = uses[2] else { return }
+    let to = begun(&w, d, a, [b, other])
+    // The operands are in registers before the comparison: the moves leave the flags alone behind it.
+    let left = w.held(b)
+    w.read(alu_row(7), i.bytes, left, other)
+    // `adc n, 0` and `sbb n, -1` add the carry and its opposite, `sbb n, 0` and `adc n, -1` take them away.
+    let by_carry = (i.number == 0) == (i.cond == .below)
+    let number: i64 = if i.cond == .below then 0 else -1
+    w.with(alu_row(if by_carry then 2 else 3), i.size, to, number)
+    w.put(d, to)
+    return
+  }
+  if i.member == u8(Lir.Bit.rounding) {
+    let places: i64 = wrap(b.number & 63)
+    let half = (1u64 << u32((places - 1) & 63)) - 1
+    // A number of more than 31 bits takes a register, which is loaded in front of the bit's way into the carry.
+    let big = if Notes.is_small(half) then no_register else w.held(Lir.number(half))
+    let to = begun(&w, d, a, [])
+    w.with(the_bt, 8, to, places)
+    if big == no_register {
+      let number: i64 = wrap(half)
+      w.with(alu_row(2), 8, to, number)
+    } else {
+      w.pair(alu_row(2), 8, to, big)
+    }
+    w.put(d, to)
+    return
+  }
+  if i.member >= u8(Lir.Bit.set) {
+    // These change the register that they read.
+    let to = begun(&w, d, a, [b])
+    let row = if i.member == u8(Lir.Bit.set) then the_bts
+        else if i.member == u8(Lir.Bit.clear) then the_btr
+        else the_btc
+    if b.what == .number {
+      let number: i64 = wrap(b.number)
+      w.with(row, i.size, to, number)
+    } else {
+      w.pair(row, i.size, to, w.held(b))
+    }
+    w.put(d, to)
+    return
+  }
+  let from = w.held(a)
+  if i.member <= u8(Lir.Bit.up_to_lowest) {
+    let to = w.target_over(d, a)
+    let row = if i.member == u8(Lir.Bit.clear_lowest) then the_blsr
+        else if i.member == u8(Lir.Bit.lowest) then the_blsi
+        else the_blsmsk
+    w.pair(row, i.size, to, from)
+    w.put(d, to)
+    return
+  }
+  let other = w.held(b)
+  let to = w.target_over(d, a)
+  if i.member == u8(Lir.Bit.without) {
+    w.three(the_andn, i.size, to, from, other)
+  } else {
+    w.three(if i.member == u8(Lir.Bit.low) then the_bzhi else the_bextr, i.size, to, from, other)
+  }
+  w.put(d, to)
+}
+
 // The flags of the two first operands.
 positional fn flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let a = uses[0] else { return }
   let b = uses[1] else { return }
+  if i.tests != 0 {
+    tested(&w, i, a, b)
+    return
+  }
   let at = w.spot(a)
   if Notes.is_slot(at) and not is_near(&w, a) {
     // It takes no register where it lies.
@@ -384,7 +543,9 @@ positional fn load(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     return
   }
   let to = w.target(d)
-  if i.bytes >= 8 {
+  if i.member == 1 {
+    w.memory(the_movbe, i.bytes, to, m)
+  } else if i.bytes >= 8 {
     w.memory(the_mov, 8, to, m)
   } else {
     let row = Notes.reading(i.bytes, i.signed)
@@ -412,6 +573,10 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.into(Seats.named(name), max(i.bytes, 4), m, from)
     return
   }
+  if i.member == 1 {
+    w.into(the_movbe, i.bytes, m, w.held(value))
+    return
+  }
   let row = the_mov
   if at.at == .number and i.bytes != 2 and (i.bytes < 8 or Notes.is_small(at.number)) {
     var number = at.number
@@ -424,6 +589,14 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 
 positional fn count(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
+  if i.takes != 0 {
+    let m = taken(&w, &c, i)
+    let to = w.target(d)
+    let counted = if i.member == 0 then "popcnt" else if i.member == 1 then "lzcnt" else "tzcnt"
+    w.memory(Seats.named(counted), i.size, to, m)
+    w.put(d, to)
+    return
+  }
   let a = c.used(i)[0] else { return }
   if i.member == 3 {
     let to = w.target_over(d, a)
@@ -571,9 +744,16 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
   match i.op {
     nothing { }
     table { table(&w, &c, i) }
-    label { w.n.bind(i.label, wrap(i.number)) }
+    label {
+      if i.told != Lir.uncounted { w.n.mark(.usual, i.told) }
+      w.n.bind(i.label, wrap(i.number))
+    }
     jump { w.n.jump(i.label) }
-    jcc { w.n.jump_if_so(i.cond, i.label) }
+    jcc {
+      if i.guessed { w.n.mark(.guessed, 0) }
+      if i.told != Lir.uncounted { w.n.mark(.taken, i.told) }
+      w.n.jump_if_so(i.cond, i.label)
+    }
     compare { if i.takes != 0 { memory_flags(&w, &c, i) } else { flags(&w, &c, i) } }
     alu, multiply { if i.takes != 0 { with_memory(&w, &c, i) } else { two_operands(&w, &c, i) } }
     negate, invert {
@@ -584,6 +764,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.put(d, to)
     }
     shift { shift(&w, &c, i) }
+    bits { single(&w, &c, i) }
     rotate { rotate(&w, &c, i) }
     extend { extend(&w, &c, i) }
     step {
@@ -600,7 +781,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       answer(&w, to, i.cond)
       w.put(d, to)
     }
-    select { choose(&w, &c, i) }
+    select { if i.takes != 0 { choose_memory(&w, &c, i) } else { choose(&w, &c, i) } }
+    update { update(&w, &c, i) }
     load { load(&w, &c, i) }
     store { store(&w, &c, i) }
     address {

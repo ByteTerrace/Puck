@@ -23,10 +23,12 @@ import Lists
 import Memory
 import Notes
 import Operations
+import Readback
 import Reused
 import Seats
 import Stays
 import Tails
+import Tallying
 import ThreadedJumps
 import Unwinding
 import X64Needs
@@ -322,7 +324,7 @@ positional fn leave_flags(w: &Seats.Work, from: u32) -> bool {
 positional fn asks_again(c: &Lir.Code, last: Lir.Ins, i: Lir.Ins) -> bool {
   if last.op != .select and last.op != .set { return false }
   if i.op != .select and i.op != .set { return false }
-  if last.size != i.size or last.cold != i.cold { return false }
+  if last.size != i.size or last.cold != i.cold or last.tests != i.tests { return false }
   let before = c.used(last)
   let now = c.used(i)
   for k in 0..2 {
@@ -477,6 +479,37 @@ positional fn tidy(w: &Seats.Work, homes: &Allot.Homes, first: u32) {
   let _ = ThreadedJumps.run(&n, first)
 }
 
+// Has all tables of [tables] say each distance in 4 bytes, and the loads of [notes] that read them read so many. One
+// table that is too far would be enough to change its own alone, and code of more than 64 KiB is rare enough not to.
+positional fn lengthen(notes: &[Assembler.Note], tables: &[Assembler.Table]) {
+  for k in 0..length(tables) { tables[k].is_long = true }
+  for k in 0..length(notes) {
+    let one = notes[k]
+    if one.what != .instruction or one.label != u32(Notes.Reads.distances) { continue }
+    notes[k].row = Notes.mov
+    notes[k].size = 4
+    notes[k].scale = 4
+  }
+}
+
+// movzx eax, word ptr [rcx + 2*rax] becomes mov eax, dword ptr [rcx + 4*rax].
+example {
+  let notes = stack([
+    Assembler.Note(
+      label = u32(Notes.Reads.distances),
+      row = Notes.reading(2, false),
+      size = 2,
+      b = Assembler.memory,
+      count = 2,
+      base = 1,
+      scale = 2,
+    )
+  ])
+  let tables = stack([Assembler.Table(ways = [], arms = 3)])
+  lengthen(notes, tables)
+  tables[0].is_long and notes[0].row == Notes.mov and notes[0].size == 4 and notes[0].scale == 4
+}
+
 // The tables behind the code, by their numbers.
 positional fn tables_of(s: &Leaves.Work) -> &[Assembler.Table] {
   let tables: &[Assembler.Table] = s.room.zeros(s.code.tables)
@@ -486,7 +519,7 @@ positional fn tables_of(s: &Leaves.Work) -> &[Assembler.Table] {
     let count: u32 = wrap(u32(i.number))
     let ways: &[u32] = s.room.zeros(count)
     for j in 0..length(ways) { ways[j] = wrap(u32(j)) }
-    tables[i.label] = Assembler.Table(ways = ways, arms = count, is_long = true) else { break }
+    tables[i.label] = Assembler.Table(ways = ways, arms = count) else { break }
   }
   return tables
 }
@@ -529,13 +562,26 @@ positional fn finish(
   out: &Emitted.Code,
 ) {
   w.n.gather()
+  // [ThreadedJumps] asks of each table whether its jump stands once, and leaves alone a table of which nothing is said.
+  // No code asks for one jump.
+  let said: &[Operations.Table] = w.n.supply.zeros(s.code.tables)
+  w.n.tables = said
   tidy(&w, &homes, first)
   let tables = tables_of(&s)
   let done = stack(Written)
   var fits = write(&w, &s, tables, &done)
+  // Two bytes say each distance, unless a way lies further back than they reach.
+  if fits and done.made.is_far {
+    lengthen(w.n.body.used(), tables)
+    fits = write(&w, &s, tables, &done)
+  }
   // Now it is known which jumps are no shorter than the end that they go to.
   if fits and done.made.wrong == 0 and Jumps.copy_ends(&w.n, first, done.placed) {
     fits = write(&w, &s, tables, &done)
+    if fits and done.made.is_far {
+      lengthen(w.n.body.used(), tables)
+      fits = write(&w, &s, tables, &done)
+    }
   }
   if not fits {
     out.fault = .room
@@ -562,7 +608,18 @@ positional fn finish(
   for k in 0..w.n.marks.count {
     let mark = w.n.marks.used()[k] else { break }
     let at = (placed[mark.note] else end).at
-    w.n.supply.push(&out.told, Emitted.Told(at = at, mark = mark.mark, number = mark.number))
+    var what = mark.mark
+    var number = mark.number
+    if what == .untaken {
+      what = .taken
+      number = Tallying.turned_round(number)
+    }
+    // A copy of a loop's way says the place in the code that it stands for, not the label.
+    if what == .again {
+      let bound_ = done.labels[mark.number] else { continue }
+      number = (placed[bound_] else end).at
+    }
+    w.n.supply.push(&out.told, Emitted.Told(at = at, mark = what, number = number))
   }
   for o in w.n.outside.used() {
     let p = placed[o.note] else { continue }
@@ -605,15 +662,24 @@ positional fn finish(
       w.n.supply.push(&out.told, Emitted.Told(at = at, mark = .reaches, number = one.buffer - 1))
     }
   }
-  // Which jump goes through which table, for who reads the bytes.
+  // Which jump goes through which table, for who reads the bytes, and how often to which way.
+  var jump = end
   for k in 1..length(notes) {
     let one = notes[k]
+    if one.what != .jump or one.row != Notes.table_way { continue }
     let bits: u64 = wrap(one.number)
-    if one.what != .jump or one.row != Notes.table_way or bits & 0xFFFFFFFF != 0 { continue }
-    let to = tables[one.disp] else { continue }
-    let jump = placed[(u64(k) - 1)] else { continue }
-    let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
-    w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
+    if bits & 0xFFFFFFFF == 0 {
+      // The first way of a jump stands behind it.
+      let to = tables[one.disp] else { continue }
+      jump = placed[(u64(k) - 1)] else { continue }
+      let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
+      w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
+    }
+    if bits >> 32 > Operations.always { continue }
+    let bound_ = done.labels[one.label] else { continue }
+    let there = placed[bound_] else end
+    let number = u64(there.at) | ((bits >> 32) << 32)
+    w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .often, number = number))
   }
   out.steps = steps
   let whole: u8 = u8(min(steps.count, 15))
@@ -636,7 +702,26 @@ positional fn finish(
     }
   }
   out.frame = if w.frame.framed then 16 + 8 * u64(popcount(w.frame.saved)) + w.frame.room else 8
-  if w.n.supply.short { out.fault = .room }
+  if w.n.supply.short {
+    out.fault = .room
+    return
+  }
+  // What the tables will say is held against the code, in every build: a wrong one shows only where something stops
+  // inside the function, which no trial of the code does.
+  let found = Readback.read(
+    notes,
+    placed,
+    w.n.labels,
+    out.steps.used(),
+    out.changes.used(),
+    out.bytes,
+    &w.n.supply,
+  )
+  if found.fault != .none {
+    out.fault = found.fault
+    out.at = found.at
+    out.missing = found.name
+  }
 }
 
 /// Makes the code of the function in [s], whose values have the places [homes], into [out]. [outside] says whether code
@@ -735,6 +820,7 @@ positional fn attempt(
         and not EmitVector.emit(&w, &s.code, i) {
       out.fault = .instruction
     }
+    Tallying.widths(&w.n, &s.code, i, begins)
     w.give_back()
     if not i.cold {
       if is_held and (Carries.keeps(&s.code, i) or i.op == .label) and not leave_flags(&w, begins) {

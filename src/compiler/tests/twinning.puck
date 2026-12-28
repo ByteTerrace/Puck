@@ -1,0 +1,346 @@
+/// Compares two runs of one piece of machine code that differ in their secrets alone. Somebody ran each of them one
+/// instruction at a time and wrote down, for each instruction, its address and what the general registers held in front
+/// of it ([Faults.record]). Code that keeps a secret runs the same instructions in both, reaches memory at the same
+/// addresses, and gives every instruction whose time depends on its operands the same operands. Whoever measures time
+/// or watches which memory is touched then learns nothing of the secret.
+///
+///     let found = Twinning.compare(code, first, second)
+///     if found.what != .nothing { Twinning.write(&room, &to, code, found, name, begins) }
+///
+/// This tries what the checks for secrets prove, of the steps (`Secrecy`) and of the bytes (`Lastcheck`): it sees only
+/// the two runs that it is given, and so it can show a fault of those checks, and never that there is none. It reads the
+/// instructions of x86-64.
+///
+/// A `reveal` in the code is a call of a routine of its own (`Routines.reveal`). What it is given is public from there
+/// on, by the word of the author. Where the two runs reveal different numbers they may go on differently, so nothing
+/// behind that is compared. The same holds behind a `reveal` of a view: the recording has its address and not its
+/// bytes.
+///
+/// The recording has no memory and no vector registers. So of an instruction whose time depends on its operands only
+/// those in general registers are compared, and one that takes them from memory, a vector or a mask is not looked at.
+///
+/// The cost is that of reading each instruction of a run once.
+module Twinning
+import Arenas
+import Faults
+import Instructions
+import Listing
+import Lists
+import Supplies
+
+/// The words that one instruction takes in a recording ([Faults.record_bytes]): its address, and then what the
+/// registers rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi and r8 to r15 held in front of it, in the order of their numbers in
+/// machine code.
+export const record_words: u32 = 17
+
+// Where rcx, the stack pointer and rdi, the first argument of a function, stand in the words of an instruction.
+const count_register: u32 = 2
+const stack_pointer: u32 = 5
+const first_given: u32 = 8
+// No memory that a program can reach lies below this address, on Windows and on Linux. A number that a `reveal` is
+// given can be the address of a view from here on.
+const least_address: u64 = 65536
+
+/// How two runs differ.
+export enum Differs: u8 {
+  nothing = 0
+  way = 1          /// They go on at different instructions: a jump, a call or a return went by a secret.
+  address = 2      /// An instruction reads or writes memory at another address in each of them.
+  operand = 3      /// An instruction whose time depends on its operands has others in each of them.
+}
+
+/// What came of comparing two runs.
+export struct Found {
+  what: Differs = .nothing
+  /// The address of the instruction that shows it. For [Differs.way] that is the last one that both runs have.
+  at: u64 = 0
+  compared: u64 = 0        /// How many instructions of the two runs were compared,
+  /// and how many of these are of the code itself. Where that is none, the comparison says nothing of the code.
+  inside: u64 = 0
+  /// Whether that ended at a `reveal`, behind which the code itself may run differently.
+  revealed: bool = false
+}
+
+/// The code that two runs are of: its bytes, the address at which they lie, and the address of the routine that a
+/// `reveal` calls, or 0 where the code has none. An instruction outside of the bytes is one of whoever ran the code,
+/// and only its address is compared.
+export struct Code { bytes: [u8] base: u64 reveal: u64 = 0 }
+
+const pushes: u128 = Instructions.letters("push")
+const pops: u128 = Instructions.letters("pop")
+const returns: u128 = Instructions.letters("ret")
+// Two that name memory and touch none: one works out an address, and the other fills room between instructions.
+const address_of: u128 = Instructions.letters("lea")
+const filler: u128 = Instructions.letters("nop")
+
+// The address of the memory that [i] names, by what the registers hold in [words].
+positional fn named(i: Instructions.Step, words: [u64]) -> u64 {
+  let base = words[1 + u32(i.base & 15)] else 0
+  let index: u64 = if i.index == Instructions.no_register then 0 else (words[1 + u32(i.index & 15)] else 0)
+  return wrap(wrap(base + wrap(index * i.scale)) + wrap(u64(i.disp)))
+}
+
+// Whether [i] reaches the same memory in both runs. Memory beside the code lies where the code does, which is the same
+// place in both.
+positional fn same_memory(i: Instructions.Step, a: [u64], b: [u64]) -> bool {
+  let name = Instructions.name(of = i)
+  let on_stack = name == pushes or name == pops or name == returns or Instructions.is_call(of = i)
+  if on_stack and (a[stack_pointer] else 0) != (b[stack_pointer] else 0) { return false }
+  if not i.memory or i.base == Instructions.no_register or name == address_of or name == filler { return true }
+  return named(i, a) == named(i, b)
+}
+
+// The low bytes of a general register that an instruction of [i] works on.
+positional fn worked_on(i: Instructions.Step, word: u64) -> u64 {
+  let bytes: u32 = if i.size == 1 or i.size == 2 or i.size == 4 or i.size == 8 then i.size
+      else if i.size == 0 and not i.wide then 4
+      else 8
+  return if bytes >= 8 then word else word & ((1u64 << (8 * bytes)) - 1)
+}
+
+// Whether [i] takes the same time in both runs, as far as the general registers say: one whose time does not depend on
+// its operands always does, but for a shift by `cl`, which can take another time for a count of zero
+// ([Instructions.timing]).
+positional fn same_operands(i: Instructions.Step, a: [u64], b: [u64]) -> bool {
+  let row = Instructions.rows[i.row] else { return true }
+  let counts = any(for k in 0..4 { (row.operands >> (16 * k)) & 0xFF == 'c' })
+  if counts and (a[count_register] else 0) & 0xFF != (b[count_register] else 0) & 0xFF { return false }
+  let timing = Instructions.timing(of = i)
+  if timing == .listed or timing == .kin or timing == .none { return true }
+  let reads = Instructions.uses(of = i).reads
+  for number in 0..16u32 {
+    if (reads >> number) & 1 == 0 { continue }
+    if worked_on(i, a[1 + number] else 0) != worked_on(i, b[1 + number] else 0) { return false }
+  }
+  return true
+}
+
+/// Compares the runs [first] and [second] of [code], each with [record_words] words for each of its instructions. The
+/// first difference is what it tells of.
+export positional fn compare(code: Code, first: [u64], second: [u64]) -> Found {
+  var found = Found()
+  let count = min(length(first), length(second)) / record_words
+  var last: u64 = 0
+  for k in 0..count {
+    let a = first[k * record_words..(k + 1) * record_words] else { break }
+    let b = second[k * record_words..(k + 1) * record_words] else { break }
+    let at = a[0]
+    if at != b[0] {
+      found.what = .way
+      found.at = if k == 0 then at else last
+      return found
+    }
+    last = at
+    found.compared = k + 1
+    if code.reveal != 0 and at == code.reveal {
+      let shown = a[first_given]
+      if shown != b[first_given] or shown >= least_address {
+        found.revealed = true
+        return found
+      }
+      continue
+    }
+    let offset: u64 = at - code.base else { continue }
+    if offset >= length(code.bytes) or offset > greatest(u32) { continue }
+    // What the table does not have is left to the check of the bytes, which refuses it in a function with secrets.
+    let i = Instructions.read(code.bytes, wrap(u32(offset))) else { continue }
+    wrap(found.inside += 1)
+    if not same_memory(i, a, b) {
+      found.what = .address
+      found.at = at
+      return found
+    }
+    if not same_operands(i, a, b) {
+      found.what = .operand
+      found.at = at
+      return found
+    }
+  }
+  // One of them ended where the other went on.
+  if length(first) / record_words != length(second) / record_words {
+    found.what = .way
+    found.at = last
+  }
+  return found
+}
+
+/// Writes behind [to] what [found] is, in words for an author: the instruction as a listing has it, where it stands,
+/// and how the two runs differ there. [name] is the function whose code has the instruction, which begins at the byte
+/// [begins] of [code], or nothing for an instruction of whoever ran the code.
+export positional fn write(
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  code: Code,
+  found: Found,
+  name: [u8],
+  begins: u32,
+) {
+  if found.what == .nothing { return }
+  if found.what == .way { r.push_all(&to, "behind ") }
+  let offset: u64 = sat(found.at - code.base)
+  let read: Instructions.Step? = if found.at < code.base or offset > greatest(u32) then none
+      else Instructions.read(code.bytes, wrap(u32(offset)))
+  if let i = read {
+    r.push(&to, '`')
+    Listing.write(r = &r, to = &to, i = i, origin = begins, name = "")
+    r.push(&to, '`')
+  } else {
+    r.push_all(&to, "an instruction")
+  }
+  if name == "" {
+    r.push_all(&to, " of whoever runs the block")
+  } else {
+    let past: u64 = sat(offset - begins)
+    r.push_all(&to, " at byte ")
+    r.push_all(&to, r.decimal(past))
+    r.push_all(&to, " of `")
+    r.push_all(&to, name)
+    r.push(&to, '`')
+  }
+  r.push_all(&to, match found.what {
+    nothing { "" }
+    way { " the two runs go on at different instructions" }
+    address { " reads or writes memory at another address in each run" }
+    operand { " takes a time that depends on its operands, and these differ between the two runs" }
+  })
+}
+
+// Has the instruction [k] of the run [to] lie at [at], with these registers in front of it.
+positional fn put(to: &[u64], k: u32, at: u64, registers: [u64; 16]) {
+  let from = k * record_words
+  to[from] = at else { return }
+  for number in 0..16u32 { to[from + 1 + number] = registers[number] else { return } }
+}
+
+// `mov rax, [rdi + 8*rsi]`, `div rcx`, `jne` over the next, `push rbx`, `ret`, the routine of a `reveal`, two that name
+// memory at `[r8 + 8]` and do not touch it, and a shift by `cl`.
+const sample: [u8] = [
+  0x48, 0x8B, 0x04, 0xF7,                     // 0: `mov rax, [rdi + 8*rsi]`
+  0x48, 0xF7, 0xF1,                           // 4: div rcx
+  0x75, 0x01,                                 // 7: jne 10
+  0x53,                                       // 9: push rbx
+  0xC3,                                       // 10: ret
+  0x48, 0x89, 0xF8,                           // 11: mov rax, rdi
+  0xC3,                                       // 14: ret
+  0x49, 0x8D, 0x40, 0x08,                     // 15: `lea rax, [r8 + 8]`
+  0x41, 0x0F, 0x1F, 0x40, 0x08,               // 19: `nop dword ptr [r8 + 8]`
+  0x48, 0xD3, 0xE0                            // 24: shl rax, cl
+]
+
+// What [write] says of a difference in what `div` divides.
+const divided: [u8] = "`div rcx` at byte 4 of `Top.f` takes a time that depends on its operands, and these differ between the two runs"
+
+// Two runs of the first three instructions with the same registers but for [changed], which holds [one] in the first
+// run and [other] in the second, and then the instruction at the byte [next] in the second run.
+positional fn differ(changed: u32 in 0..16, one: u64, other: u64, next: u64 in 0..16) -> Found {
+  let base: u64 = 1 << 32
+  let first = stack([u64; 4 * record_words])
+  let second = stack([u64; 4 * record_words])
+  let held = stack([u64; 16])
+  held[4] = 1 << 20
+  held[7] = 1 << 21
+  for k in 0..4u32 {
+    let at: u64 = if k == 0 then 0 else if k == 1 then 4 else if k == 2 then 7 else 10
+    held[changed] = one
+    put(&first, k, base + at, held)
+    held[changed] = other
+    put(&second, k, base + (if k == 3 then next else at), held)
+  }
+  return compare(Code(bytes = sample, base = base, reveal = base + 11), first, second)
+}
+
+// Whether [found] is the difference [what] at [at], with [compared] instructions compared.
+positional fn is_found(found: Found, what: Differs, at: u64, compared: u64) -> bool {
+  return found.what == what and found.at == at and found.compared == compared
+}
+
+example {
+  let base: u64 = 1 << 32
+  u64(8 * record_words) == Faults.record_bytes
+  // The same in both, and all of it is of the code.
+  is_found(differ(0, 5, 5, 10), .nothing, 0, 4)
+  differ(0, 5, 5, 10).inside == 4
+  // rax and rdx are what `div` divides, and rcx what it divides by. The move reads none of them.
+  is_found(differ(0, 5, 6, 10), .operand, base + 4, 2)
+  is_found(differ(1, 5, 6, 10), .operand, base + 4, 2)
+  // rsi is the index of the move, and rbx only what a `push` would take.
+  is_found(differ(6, 5, 6, 10), .address, base, 1)
+  is_found(differ(3, 5, 6, 10), .nothing, 0, 4)
+  // The jump is taken in one run and not in the other.
+  is_found(differ(3, 5, 5, 9), .way, base + 7, 3)
+  // A return finds its address on the stack.
+  differ(4, 1 << 20, 1 << 19, 10).what == .address
+}
+
+// Behind a `reveal` of two numbers that differ nothing is compared, and behind one of what may be an address.
+example {
+  let base: u64 = 1 << 32
+  let first = stack([u64; 3 * record_words])
+  let second = stack([u64; 3 * record_words])
+  let held = stack([u64; 16])
+  for shown in stack([u64(1), 0, 1 << 21]) {
+    for k in 0..3u32 {
+      let at: u64 = if k == 0 then 11 else if k == 1 then 14 else 4
+      held[7] = 1
+      held[0] = 8
+      put(&first, k, base + at, held)
+      held[7] = shown
+      held[0] = if k == 2 then 9 else 8
+      put(&second, k, base + at, held)
+    }
+    let found = compare(Code(bytes = sample, base = base, reveal = base + 11), first, second)
+    if shown == 1 {
+      is_found(found, .operand, base + 4, 3)
+    } else {
+      found.what == .nothing and found.compared == 1 and found.revealed
+    }
+  }
+  // The same number as an address.
+  for k in 0..3u32 {
+    held[7] = 1 << 21
+    put(&first, k, base + 11, held)
+  }
+  let same = compare(Code(bytes = sample, base = base, reveal = base + 11), first, first)
+  same.what == .nothing and same.compared == 1 and same.revealed
+  // A comparison of the routine of a `reveal` alone says nothing of the code.
+  same.inside == 0
+  // One run that ends before the other.
+  compare(Code(bytes = sample, base = base), first[0..record_words], first).what == .way
+  // An address that is worked out and not used can be a secret, and so can one that only fills room. A move from
+  // there cannot.
+  for k in 0..3u32 {
+    let at: u64 = if k == 0 then 15 else if k == 1 then 19 else 0
+    held[8] = 64
+    held[7] = 64
+    put(&first, k, base + at, held)
+    held[8] = 128
+    put(&second, k, base + at, held)
+  }
+  is_found(compare(Code(bytes = sample, base = base), first, second), .nothing, 0, 3)
+  held[7] = 128
+  put(&second, 2, base, held)
+  is_found(compare(Code(bytes = sample, base = base), first, second), .address, base, 3)
+  // What a shift works on can differ, and its count cannot: only the low byte of rcx is that.
+  held[0] = 1
+  held[1] = 0x103
+  put(&first, 2, base + 24, held)
+  held[0] = 2
+  held[1] = 0x203
+  put(&second, 2, base + 24, held)
+  is_found(compare(Code(bytes = sample, base = base), first, second), .nothing, 0, 3)
+  held[1] = 0x204
+  put(&second, 2, base + 24, held)
+  is_found(compare(Code(bytes = sample, base = base), first, second), .operand, base + 24, 3)
+}
+
+// The words name the instruction, the function and how the runs differ.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let to = stack(Lists.List(u8))
+  let base: u64 = 1 << 32
+  write(&r, &to, Code(bytes = sample, base = base), Found(what = .operand, at = base + 4), "Top.f", 0)
+  to.used() == divided
+}

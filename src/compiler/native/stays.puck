@@ -304,8 +304,18 @@ export positional fn pick(s: &Stays, of: u64) -> u8 {
   return best
 }
 
-/// The registers among [of] that [lend] can take.
-export positional fn can_lend(s: &Stays, of: u64) -> u64 { return if s.borrowed >= most_lent then 0 else of & ~s.busy }
+/// The registers among [of] that [lend] can take: among those that can be had, since a register that the function
+/// would have to save and does not holds what the caller left there.
+export positional fn can_lend(s: &Stays, of: u64) -> u64 {
+  return if s.borrowed >= most_lent then 0 else of & s.usable & ~s.busy
+}
+
+example {
+  let s = stack(Stays)
+  s.usable = 0x7
+  s.busy = 0x1
+  s.can_lend(0xf) == 0x6
+}
 
 /// Lends a register among [of] whose value has nothing to do with the instruction at hand, or gives none. The value has
 /// to wait in the frame until [give_back] names the register.

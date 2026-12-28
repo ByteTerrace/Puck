@@ -43,6 +43,8 @@ export struct Ended {
   address: u64
   steps: u64
   is_cut: bool
+  /// Room for `steps` instructions of `Faults.record_bytes` each, or null. The host writes down there those that run
+  /// one at a time, and says in `recorded` how many.
   records: ptr
   recorded: u64
   /// How long the call may take, or one turn of it where it counts them ([Effort.Effort.test_seconds]).

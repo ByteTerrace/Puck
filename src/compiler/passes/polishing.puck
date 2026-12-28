@@ -616,7 +616,7 @@ export positional fn ways(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.Sys
     let body = stack(Pir.Body)
     if not Pir.show(of = &m, function = one, to = &body) or not is_taken(one, &body, has_secret) { continue }
     f.room.open(&arena.source)
-    if Forks.run(&f, body, &to) {
+    if Forks.run(&f, &m, body, &to) {
       body.steps = to.steps.used()
       body.values = to.values.used()
       body.regions = to.regions.used()

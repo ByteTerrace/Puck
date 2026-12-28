@@ -1,0 +1,194 @@
+/// What a `workload` or the runs of a rule counted in the steps of PIR ([Pir.Step.mean], [Pir.Step.wrong]), carried to
+/// the instructions that are made of them ([Lir.Ins.told]) and to the marks in the notes that the price model reads
+/// ([Costs]). Selection asks what each step counted, and the encoder marks the instruction that it writes for it.
+module Tallying
+import Arenas
+import Assembler
+import Instructions
+import Lir
+import Notes
+import Operations
+import Pir
+
+/// How often a condition holds, in parts of [Operations.always], and how often a processor does not foresee it
+/// ([Pir.Step.wrong]).
+export struct Odds { holds: u32 = Operations.unknown wrong: u16 = 0 }
+
+const deepest: u32 = 1024
+const most_calls: u32 = greatest(u32)
+
+// The bits that the quotient of a division usually has where nobody counted them: of 4 bytes, of 8, and of two words by
+// one. With the bits of both operands anywhere, it has about a sixth of the width. The last one is what the divisions
+// of std had on a Steam Deck.
+const usual_half: u64 = 5
+const usual_word: u64 = 10
+const usual_long: u64 = 32
+
+// The instructions whose time hangs on the numbers: those that divide, and those that move bits under a mask.
+const divides: [Instructions.Named] = [named("div"), named("idiv")]
+const moves_bits: [Instructions.Named] = [named("pdep"), named("pext")]
+
+positional fn named(name: [u8]) -> Instructions.Named {
+  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
+}
+
+/// How often the operand of [step], a branch or what gives a part of one, held.
+export positional fn odds_of(step: Pir.Step) -> Odds {
+  let mean = raw(step.mean)
+  if mean <= 0 { return Odds(wrong = step.wrong) }
+  return Odds(holds = u32(clamp(mean - 65536, 0, 65536) << 15), wrong = step.wrong)
+}
+
+example {
+  odds_of(Pir.Step(wrong = 101, mean = 1.25)) == Odds(holds = Operations.always / 4, wrong = 101)
+  odds_of(Pir.Step()).holds == Operations.unknown
+}
+
+/// The odds of what does not hold where [of] does.
+export positional fn turned(of: Odds) -> Odds {
+  if of.holds == Operations.unknown { return of }
+  return Odds(holds = sat(Operations.always - of.holds), wrong = of.wrong)
+}
+
+/// The odds of [value], a part of a condition in [body]: those that were counted for the step that makes it, or else
+/// [whole].
+export positional fn held(body: &Pir.Body, value: u32, whole: Odds) -> Odds depth deepest bound most_calls {
+  let made = body.values[value] else { return whole }
+  let step = body.steps[made.step] else { return whole }
+  // What a branch counted is how often its condition held, and not what it gives.
+  if step.op == .branch { return whole }
+  let own = if step.op == .complement then turned(held(&body, body.reads(step)[0] else 0, Odds())) else odds_of(step)
+  return if own.holds == Operations.unknown then whole else own
+}
+
+positional fn rarer(share: u32) -> u32 { return min(share, sat(Operations.always - share)) }
+
+/// The odds of the second operand of an `and` or an `or` for the times that the first one leaves it open. [whole] are
+/// those of both together, [first] and [second] those of each by itself.
+export positional fn left_open(op: Pir.Op, whole: Odds, first: Odds, second: Odds) -> Odds {
+  if whole.holds == Operations.unknown or first.holds == Operations.unknown { return Odds() }
+  let open: u32 = if op == .bits_and then first.holds else sat(Operations.always - first.holds)
+  let both: u32 = if op == .bits_and then min(whole.holds, first.holds) else sat(whole.holds - first.holds)
+  if open == 0 { return Odds(holds = whole.holds) }
+  let made = u32(min(u64(both) * Operations.always / open, Operations.always))
+  // It is as hard to foresee as for all times, by how often it goes the rarer way.
+  let all = if second.holds == Operations.unknown then 0u32 else rarer(second.holds)
+  if second.wrong == 0 or all == 0 { return Odds(holds = made) }
+  let missed: u64 = u64(second.wrong - 1) * rarer(made) / all
+  return Odds(holds = made, wrong = u16(min(missed, 65534) + 1))
+}
+
+example {
+  let half = Operations.always / 2
+  let part = Operations.always / 4
+  left_open(.bits_or, Odds(holds = half + part), Odds(holds = half), Odds()).holds == half
+  left_open(.bits_and, Odds(holds = part), Odds(holds = half), Odds()).holds == half
+  left_open(.bits_or, Odds(), Odds(holds = half), Odds()) == Odds()
+  left_open(.bits_and, Odds(holds = part), Odds(holds = half), Odds(holds = part, wrong = 101)).wrong == 201
+}
+
+/// What is told of a jump ([Lir.Ins.told]) that is taken where a condition of the odds [of] is [holds].
+export positional fn jump(of: Odds, holds: bool) -> u64 {
+  if of.holds == Operations.unknown { return Lir.uncounted }
+  let goes: u32 = if holds then of.holds else sat(Operations.always - of.holds)
+  return (u64(of.wrong) << 32) | u64(goes)
+}
+
+example {
+  let quarter = Odds(holds = Operations.always / 4, wrong = 7)
+  jump(quarter, true) == (7 << 32) | (1 << 29)
+  jump(quarter, false) == (7 << 32) | (3 << 29)
+  jump(Odds(), true) == Lir.uncounted
+}
+
+/// What [Jumps] turned round is taken as often as it was not before: the number of [Notes.Mark.untaken] as that of
+/// [Notes.Mark.taken].
+export positional fn turned_round(number: u64) -> u64 {
+  return ((number >> 32) << 32) | sat(u64(Operations.always) - (number & 0xFFFFFFFF))
+}
+
+example { turned_round((7 << 32) | (1 << 29)) == (7 << 32) | (3 << 29) }
+
+/// What is told of the label of the loop [step]: its mean turns, with 16 fractional bits.
+export positional fn turns(step: Pir.Step) -> u64 {
+  let mean = raw(step.mean)
+  if mean <= 0 { return Lir.uncounted }
+  return (u64(step.wrong) << 32) | u64(clamp(mean - 65536, 0, 0xFFFFFFFE))
+}
+
+example {
+  turns(Pir.Step(op = .loop, wrong = 3, mean = 11)) == (3 << 32) | (10 << 16)
+  turns(Pir.Step(op = .loop)) == Lir.uncounted
+}
+
+/// What is told of the loop that clears the part of a buffer in use, of which [step] counted the blocks of 16 bytes:
+/// the mean turns, of which each clears 8 bytes.
+export positional fn blocks(step: Pir.Step) -> u64 {
+  let mean = raw(step.mean)
+  if mean <= 0 { return Lir.uncounted }
+  return u64(clamp(mean - 65536, 0, 0x7FFFFFFF)) * 2
+}
+
+/// What is told of the jump through the table of the switch [step]: how often nobody foresees where it goes.
+export positional fn missed(step: Pir.Step) -> u64 {
+  return if step.wrong == 0 then Lir.uncounted else u64(step.wrong)
+}
+
+/// Puts into the divisions and the instructions that move bits among those of [c] from [from] on, which [step] made,
+/// how many bits it counted: of a quotient, or set ones of a mask. A division by a constant multiplies and has none.
+export positional fn measured(c: &Lir.Code, step: Pir.Step, from: u32) {
+  let counts = step.op == .divide or step.op == .remainder or step.op == .deposit or step.op == .gather
+  if not counts { return }
+  let bits: i64 = clamp(raw(step.mean) >> 16, 1, 129) - 1
+  if bits <= 0 { return }
+  for k in from..c.ins.count {
+    let one = &c.ins.used()[k] else { break }
+    if one.op == .divide or one.op == .divide_long or one.op == .fixed_divide or one.op == .deposit
+        or one.op == .gather {
+      one.told = u64(bits)
+    }
+  }
+}
+
+// How many bits the time of the instruction of [i] hangs on, which moves bits under a mask where [is_moved].
+positional fn width_of(c: &Lir.Code, i: Lir.Ins, is_moved: bool) -> u64 {
+  if is_moved {
+    let mask = c.used(i)[1] else Lir.Arg()
+    if mask.what == .number { return u64(popcount(mask.number)) }
+  }
+  if i.told != Lir.uncounted { return i.told }
+  if is_moved { return if i.size == 8 then 32 else 16 }
+  if i.op == .divide { return if i.size == 8 then usual_word else usual_half }
+  return usual_long
+}
+
+/// Marks each instruction among the notes of [i], which begin at [from] of those that [n] adds to now, whose time hangs
+/// on the numbers ([Notes.Mark.width]).
+export positional fn widths(n: &Notes.Notes, c: &Lir.Code, i: Lir.Ins, from: u32) {
+  let count = u32(min(length(n.last()), u64(greatest(u32))))
+  for k in from..count {
+    let one = n.last()[k] else { break }
+    if one.what != .instruction { continue }
+    let is_divide = any(for x in divides { x.row == one.row and x.member == one.member })
+    let is_moved = any(for x in moves_bits { x.row == one.row and x.member == one.member })
+    if not is_divide and not is_moved { continue }
+    let note = if n.aside then k | Notes.behind else k
+    n.supply.push(&n.marks, Notes.Said(note = note, mark = .width, number = width_of(&c, i, is_moved)))
+  }
+}
+
+// A division of 8 bytes of which nobody counted anything has a quotient of 10 bits, and one that was counted its own.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  let c = stack(Lir.Code)
+  let div = named("div")
+  n.add(Assembler.Note(what = .instruction, row = div.row, member = div.member, size = 8))
+  widths(&n, &c, Lir.Ins(op = .divide), 0)
+  widths(&n, &c, Lir.Ins(op = .divide, told = 7), 0)
+  n.marks.count == 2
+  (n.marks.used()[0] else Notes.Said(note = 0, mark = .end, number = 0)).number == 10
+  (n.marks.used()[1] else Notes.Said(note = 0, mark = .end, number = 0)).number == 7
+}

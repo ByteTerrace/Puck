@@ -511,14 +511,16 @@ turns under a mask. It needs a processor that has it, and says so on another one
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and then runs the first instructions of each block one at a time and overwrites that memory behind
-each. It is for changes of the compiler, and takes a few µs for each instruction.
+each. It is for changes of the compiler, and takes a few µs for each instruction. Where it makes that code it also has
+each proof look whether going back from a guess left all that it knows as it was, and one that did not is a fault of
+`puckc`.
 
 What `--passes`, `--isa upper`, `--scribble` and `--platform web` find is not kept, so they try every block each time. The check in front
 of them still takes from the cache what it knows.
 
-A `property` whose parameters have secrets is run in that way by every `check`, [twice for each of its first four
-inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have to be the same.
-That takes as long for each instruction, and nothing for a block without secrets.
+A `property` whose parameters have secrets is run in that way by every `check` that runs x86-64 code, [twice for each
+of its first four inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have
+to be the same. That takes as long for each instruction, and nothing for a block without secrets.
 
 ## Random hands
 
