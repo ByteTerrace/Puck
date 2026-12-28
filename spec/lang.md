@@ -1060,6 +1060,9 @@ by length and contents, as on its own. Ordered vector comparisons need
 Constant tables accept nested lists, fixed-length byte strings and
 comprehensions. In a typed constant a block yields the last expression
 on each path. Untyped constants refuse blocks (`T022`).
+For an array the block ends with a view of as many elements, such as that of a `stack` array which it, or a function that
+it hands the array to, [has filled in any order](../cases/constants-filled-by-a-function.puck). Such a block gives at
+most 65,536 numbers, those of arrays within arrays counted one by one (`T016`).
 
 ```puck
 const squares: [u32; 4] = [for i in 0..4 {
