@@ -1,0 +1,59 @@
+/// Numbers of 256 bits that a loop compares row by row: the four words of each are read as one, and the answers are
+/// those of the numbers themselves, also where the high words are the same and a low one decides.
+// puckc check --passes
+module LongNumbersComparedInRows
+
+fn lower(a: [u256], b: [u256]) -> u32 {
+  var count: u32 = 0
+  for i in 0..min(length(a), length(b)) { if a[i] < b[i] { count = wrap(count + 1) } }
+  return count
+}
+
+fn alike(a: [u256], b: [u256]) -> u32 {
+  var count: u32 = 0
+  for i in 0..min(length(a), length(b)) { if a[i] == b[i] { count = wrap(count + 1) } }
+  return count
+}
+
+fn unlike(a: [u256], b: [u256]) -> u32 {
+  var count: u32 = 0
+  for i in 0..min(length(a), length(b)) { if a[i] != b[i] { count = wrap(count + 1) } }
+  return count
+}
+
+// A number of the four words, the lowest first.
+fn of_words(w0: u64, w1: u64, w2: u64, w3: u64) -> u256 {
+  return u256(w0) | (u256(w1) << 64) | (u256(w2) << 128) | (u256(w3) << 192)
+}
+
+fn one(holds: bool) -> u32 { return if holds then 1 else 0 }
+
+// Words of few values, so that many pairs agree in their high words.
+property(
+  a0: u64 in 0..=2,
+  a1: u64 in 0..=2,
+  a2: u64 in 0..=1,
+  a3: u64 in 0..=1,
+  b0: u64 in 0..=2,
+  b1: u64 in 0..=2,
+  b2: u64 in 0..=1,
+  b3: u64 in 0..=1,
+) {
+  let a = of_words(w0 = a0, w1 = a1, w2 = a2, w3 = a3)
+  let b = of_words(w0 = b0, w1 = b1, w2 = b2, w3 = b3)
+  let first = stack([a, b, a])
+  let second = stack([b, a, a])
+  lower(a = first, b = second) == one(holds = a < b) + one(holds = b < a)
+      and alike(a = first, b = second) == 1 + 2 * one(holds = a == b)
+      and unlike(a = first, b = second) == 2 * one(holds = a != b)
+}
+
+// Words at the ends of their type, where a word that is read with a sign would say the opposite.
+property(a: u256, b: u256, top: bool) {
+  let high: u256 = if top then 1u256 << 255 else 0
+  let x = a | high
+  let first = stack([x, b])
+  let second = stack([b, x])
+  lower(a = first, b = second) == one(holds = x < b) + one(holds = b < x)
+      and alike(a = first, b = second) == 2 * one(holds = x == b)
+}

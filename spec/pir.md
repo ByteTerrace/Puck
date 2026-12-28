@@ -255,7 +255,8 @@ both are a `mov`, whose loads and stores keep this order by themselves (Intel SD
 `load loose` and `store loose` read and write the members of a struct that is read or written whole, or the words of a `u256` or `i256`. No other thread
 has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them,
 and [`Rewriting`](../src/compiler/passes/rewriting.puck) leaves out those that find or leave what is known to be there.
-`FourWords` reads the four words of a `u256` as one vector where a loop compares them.
+[FourWords](../src/compiler/native/fourwords.puck) reads the four words of a `u256` as one vector where a loop compares
+two such numbers that both lie in rows.
 Signal between threads by a word of its own, never by a member of a struct that is assigned whole or by a number of 256 bits.
 `gap 3` behind the address says that no member has the next three bytes. A copy may take them along where the read and the
 write both say so, and a write may put zeros there.

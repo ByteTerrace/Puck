@@ -2,7 +2,8 @@
 /// choosing of instructions: loops run as many turns at once as a register has lanes ([Lanewise]), and then structs are
 /// copied and cleared in pieces as large as a register ([StructCopies]). Both take 64 bytes where the processor has
 /// AVX-512. In front of the copies, `and`, `or` and `xor` of the four words of a long number become one step
-/// ([Sidewise]). In between, the addresses of elements that a loop goes through go on by themselves ([Paces]).
+/// ([Sidewise]), and two such numbers that a loop compares are read as two vectors ([FourWords]). In between, the
+/// addresses of elements that a loop goes through go on by themselves ([Paces]).
 ///
 /// A function that has to do with secrets is left as it is. Nothing here makes a jump or an address of a value, but
 /// pieces are wider than what the source says is secret, and the last check on bytes would have to follow them.
@@ -12,6 +13,7 @@
 module Wider
 import Edited
 import Features
+import FourWords
 import Lanewise
 import Paces
 import Pages
@@ -55,7 +57,9 @@ export positional fn run(
   let paces = Paces.may_run(&body)
   // A vector that a source makes of four words can be one read, where nothing is stored too.
   let vectors = widens and any(for step in body.steps { step.op == .vector })
-  if not stores and not turns and not paces and not vectors { return true }
+  // Numbers of four words that a loop compares, in code of a node too: there only loose words are read as one.
+  let loops = widens and any(for step in body.steps { step.op == .loop })
+  if not stores and not loops and not paces and not vectors { return true }
   let c = &t.code
   Edited.renew(&c, &t.written)
   c.room.open(&c.arena.source)
@@ -64,6 +68,8 @@ export positional fn run(
   if turns and Lanewise.run(&c, widest == 64) { t.differs = true }
   if paces { let _ = Paces.run(&c) }
   // Both processors get the same of it: a number of 256 bits fills a register of 32 bytes.
+  // In front of what joins words: it reads the words of a comparison as they were loaded.
+  if loops { FourWords.run(&c, f.effect == .node) }
   if stores or vectors { let _ = Sidewise.run(&c, f.effect == .node) }
   if stores and StructCopies.run(&c, f.effect == .node, widest) { t.differs = true }
   if Edited.is_short(&c) or not Edited.write(&c, 0, &t.written) { return false }
