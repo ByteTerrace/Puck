@@ -97,8 +97,8 @@ example {
   all(for i in 0..size_of_bytes { bytes[i] == (if i == 6 then 0x4F else if i == half then 0xBF else 0xFF) })
 }
 
-/// Tests whether [a] precedes [b] at the first differing RFC byte (section 6.11). Lowercase texts from [write] sort in
-/// the same order.
+/// Tests whether [a] precedes [b] at the first differing RFC byte (RFC 9562, section 6.11). Lowercase texts from
+/// [write] sort in the same order.
 export positional fn is_less(a: Uuid, b: Uuid) -> bool { return weight(a) < weight(b) }
 
 property(one: [u8; size_of_bytes], other: [u8; size_of_bytes], same: u32 in 0..=size_of_bytes) {

@@ -24,7 +24,7 @@ export const one_log: i64 = 1 << log_bits
 // The factors that [exp2] multiplies are below 1, so they can use all 64 bits for the fraction: 1.0 would be 2^64.
 const factor_bits = bits(u64)
 
-// Upper limit on the exponent accepted by [pow].
+// Chosen upper limit on the exponent accepted by [pow].
 const most_power = 64
 // The logarithm of 2^-64, a quarter of a step of a `unit64`. [exp2] rounds it and everything below it to 0.
 const lowest: i64 = -(unit_bits + 2) * one_log

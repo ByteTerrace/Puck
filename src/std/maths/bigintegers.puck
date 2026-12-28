@@ -1214,8 +1214,9 @@ workload words_64(seed: u64, by: u64 in 1..word_bits, n: u64 in 64..=64) {
 //
 // With k groups left, the low step in k + 1 words is T^k/B^(k+1) = r^k/B units. For a batch starting at word i below
 // the cutoff j in [add_upper], the skipped part of y is below B^(j−i). The batch of x is below B^(i+4) including its
-// offset, so the omitted product is below B^(j+4), one step above the four guard words. At most 65 batches plus
-// truncation cost less than 66 r^k/B, below 1/B for k >= 8. At m = 4 only truncation contributes, below r^4/B.
+// offset, so the omitted product is below B^(j+4), one step above the four guard words. At most 15 skipped batches (at
+// m = 64) plus truncation cost less than 16 r^k/B, below 1/B for k >= 8. At m = 4 only truncation contributes, below
+// r^4/B.
 //
 // Each lower half inherits the excess in the same units. The initial product and at most three splits lose less than
 // 4/B in total. Dropping one word after each group at a leaf loses less than (r + r² + …)/B < 2/B. For an upper half,
@@ -1400,7 +1401,7 @@ positional fn write_shown(text: [u8], out: &[u8]) -> u64? {
 positional fn write_parts(a: [u64], out: &[u8]) -> u64? {
   var n: u64 in 0..=most_words = min(length(a), most_words)
   // A group holds less than a word (10^19 < 2^64), so n words can need more than n groups. Even 20 digits per word plus
-  // up to [longest_power] groups of leading padding fit in 2n groups for n > 64.
+  // up to [longest_power] + 1 groups of leading padding fit in 2n groups for n > 64.
   let text = stack([u8; 2 * digits * n])
   var end = length(text)
   let rest = stack([u64; most_words])

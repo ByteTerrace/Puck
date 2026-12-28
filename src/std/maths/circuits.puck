@@ -194,8 +194,8 @@ export positional fn inputs(c: &Circuit, count: u32) -> Spans.Span {
   return since(&c, from)
 }
 
-/// Resizes [word] to [count] bits, discarding high bits or extending with zeros. If [signed] is true, extension copies
-/// the original sign bit. An empty word extends with zeros.
+/// Resizes [word] to [count] bits, discarding high bits or extending with zeros, or with the sign bit if [signed] is
+/// true. An empty word extends with zeros.
 export positional fn wide(c: &Circuit, word: Spans.Span, count: u32, signed: bool) -> Spans.Span {
   if count <= word.count { return part(word, 0, count) }
   let from = c.bits.count
