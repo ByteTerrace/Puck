@@ -11,3 +11,7 @@ const folded = code(a = Key(value = 1))
 const through_callback = pass(item = Key(value = 2))
 // says T011 "Key"
 const handed = take(key = Key(value = 3), read = code)
+// says T011 "Key"
+struct Default { tag: u64 = code(a = Key(value = 4)) }
+// says T011 "Key"
+state { tag: u64 = code(a = Key(value = 5)) }

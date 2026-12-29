@@ -10,6 +10,7 @@ export struct without { x: u32 }
 
 module Storage
 import Keys
+import Maps
 import Plain
 struct Box { item: T } where T in any
 struct Pair { value: u32 hint: u32 }
@@ -23,6 +24,8 @@ fn without(item: T) -> T where T in any { return item }
 example {
   let items = stack([Keys.Key; 2])
   let one = Keys.Key(7, 1)
+  let values = stack(Maps.Map(u32, Keys.Key))
+  not values.contains(1)
   let box: Box(Keys.Key) = Box(item = without(item = one))
   items[1] = box.item
   let pair = Pair(value = 7, hint = 1)

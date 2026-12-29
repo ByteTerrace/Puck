@@ -714,7 +714,10 @@ example {
 example {
   let set = stack(Set(4096))
   set.add(70) and set.add(4095)
+  let empty = stack(Set(4096))
+  not set.equal(&empty)
   set.clear()
+  set.words != empty.words and set.equal(&empty)
   set.is_empty() and set.first() == none and set.last() == none and set.count() == 0
   set.add(71) and set.add(3000)
   set.first() == 71 and set.next(71) == 3000 and set.next(3000) == none

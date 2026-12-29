@@ -6,6 +6,7 @@ export struct Pair { left: A right: B } where A in any, B in any
 export fn nested(a: Pair(A, B)) -> u64 where A in any, B in any { return code(a = a) }
 
 module Uses
+import Maps
 import Queries
 struct Key without == { value: u32 }
 enum Result { empty some(Key) }
@@ -31,4 +32,6 @@ const entry: fn(a: Key) -> u64 = Queries.code
 example {
   let k = Key(value = 1)
   Queries.same(a = k, b = k)  // says T011 "Key"
+  let keys = stack(Maps.Map(Key, u32))
+  not keys.contains(k)  // says T011 "Key"
 }
