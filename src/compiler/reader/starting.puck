@@ -22,6 +22,7 @@ export positional fn begin(c: &Writing.Writer, at: u32, f: Modules.Function) {
   c.is_expression = false
   c.function = at
   c.untils.clear()
+  c.walks.clear()
   c.makings.clear()
   c.homes.clear()
   c.named.clear()

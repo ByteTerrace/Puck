@@ -542,9 +542,13 @@ positional fn each(c: &Writing.Writer, node: u32) {
   let names = c.draft.locals.count
   if parts.body != nowhere and Pauses.waits_in(&c, parts.body) {
     let waiter = stack(Pauses.Waiter)
-    // One over a population cannot wait, which is told, and is written as one that does not.
+    // One over a population or over a view cannot wait, which is told, and is written as one that does not.
     if Pauses.begins_each(&c, &waiter, over, parts, node, own) {
+      if waiter.is_walk { Pauses.asks_again(&c, &waiter, gone_over(&c, parts)) }
+      Pauses.opens_each(&c, &waiter, parts)
       block(&c, parts.body)
+      Pauses.ends_turn(&c, &waiter)
+      if waiter.is_walk and not c.draft.is_dead { Pauses.asks_again(&c, &waiter, gone_over(&c, parts)) }
       Pauses.ends_each(&c, &waiter)
       past(&c, waiter.past, waiter.limit)
       c.fails = fails
@@ -918,13 +922,31 @@ positional fn wait(c: &Writing.Writer, node: u32) {
   if not Pauses.begins_wait(&c, &rest, node) { return }
   let lasts = if rest.asks then nowhere else lasting(&c, node)
   if not Pauses.waits(&c, &rest, lasts) { return }
+  // From the outermost one in: a loop over elements is asked again before what stands in it.
+  var walked: u32 = 0
   for k in 0..c.untils.count {
+    walked = walks_again(&c, walked, k)
     let one = c.untils.get(k) else { break }
     Pauses.leaves_until(&c, one, is_over(&c, one.node))
   }
+  let _ = walks_again(&c, walked, c.untils.count)
   Pauses.wakes(&c, &rest)
   let asked = if rest.asks then condition(&c, c.s.first(node)) else nowhere
   Pauses.ends_wait(&c, &rest, asked)
+}
+
+// Has the loops over elements from [next] on that no more than [untils] `until`s stand around read again, and returns
+// the first that more stand around.
+positional fn walks_again(c: &Writing.Writer, next: u32, untils: u32) -> u32 {
+  var at = next
+  while at < c.walks.count bound nowhere {
+    let walk = c.walks.get(at) else { break }
+    if walk.untils > untils or c.draft.is_dead { break }
+    let parts = Turnings.parts_of(&c, walk.node)
+    Pauses.reads_again(&c, walk, parts, gone_over(&c, parts))
+    wrap(at += 1)
+  }
+  return at
 }
 
 // `until staggered { } else { }`.

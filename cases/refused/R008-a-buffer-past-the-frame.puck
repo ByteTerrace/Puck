@@ -1,0 +1,21 @@
+/// No one buffer of `stack(..)` takes more than 1 MiB, where the source says its length and where the code works it out.
+module Frames
+const many: u32 = 3000000
+struct Pair { a: u32 b: u64 }
+export fn said() -> u64 {
+  let b = stack([u8; 1073741824])  // says R008 "may exceed 1048576 bytes", "1048576 elements fit"
+  return length(b)
+}
+export fn rows() -> u64 {
+  let b = stack([Pair; many])  // says R008 "65536 elements fit"
+  return length(b)
+}
+export fn worked(n: u32 in 0..=3000000) -> u64 {
+  let b = stack([u8; n])  // says R008 "may exceed 1048576 bytes"
+  return length(b)
+}
+/// As many bytes as fit are allowed.
+export fn full() -> u64 {
+  let b = stack([Pair; 65536])
+  return length(b)
+}

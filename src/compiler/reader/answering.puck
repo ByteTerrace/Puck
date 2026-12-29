@@ -113,6 +113,7 @@ export positional fn write(c: &Writing.Writer, at: u32) {
   c.draws = false
   c.shades = false
   c.untils.clear()
+  c.walks.clear()
   c.makings.clear()
   c.homes.clear()
   c.named.clear()
