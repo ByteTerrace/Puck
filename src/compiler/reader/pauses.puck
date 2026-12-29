@@ -160,15 +160,21 @@ export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool
     }
     wrap(part += 1)
   }
-  // What names the struct is there each time.
+  drops(&c, kept.used())
+  Chances.rests(&c)
+  return true
+}
+
+// Has each variable that [kept] does not name stand for nothing: the script can have gone on since it got its value,
+// and the state did not keep it. What names the struct is there each time.
+positional fn drops(c: &Writing.Writer, kept: [u32]) {
+  let d = &c.draft
   for k in c.entry_names..max(c.entry_names, d.locals.count) {
     let local = d.locals.get(k) else { break }
-    let is_kept = any(for it in kept.used() { it == k or it == local.of })
+    let is_kept = any(for it in kept { it == k or it == local.of })
     if local.is_gone or local.stands != .value or local.atoms != 0 or is_kept or local.value == nowhere { continue }
     d.set(k, nowhere)
   }
-  Chances.rests(&c)
-  return true
 }
 
 /// Behind a `wait`: goes on behind the `until` [one] if that is over, as [asked] says, in the tick in which the script
@@ -401,6 +407,9 @@ export positional fn while_begins(c: &Writing.Writer, node: u32) -> Turnings.Whi
   if own.is_free { Scripting.needless(&c, second) }
   if not own.is_there and passes(&c, body) { Scripting.no_wait(&c, node, body) }
   if not passes(&c, body) or not own.is_there { own = Turnings.Limit(is_free = true, is_there = true) }
+  // A turn behind the first one can come behind a `wait`, and so can what stands behind the loop. So what no `wait` in
+  // it keeps is gone from here on: nothing reads it, and a way out of what stands around would hand it on.
+  drops(&c, Turnings.assigned(&c, node))
   let fails = c.fails
   let past = Turnings.begin_past(&c, own, node)
   c.fails = nowhere
@@ -480,6 +489,8 @@ export positional fn begins_each(
   d.room.push_all(&changed, Turnings.assigned(&c, node))
   if over.over == .numbers { Turnings.noted(&c, &changed, state.i) }
   if state.end != nowhere { Turnings.noted(&c, &changed, state.end) }
+  // As for a `while` ([while_begins]).
+  drops(&c, changed.used())
   let ends_each = not passes(&c, parts.body)
   let flags: Core.Traits = if own.is_there and not ends_each then .limited else .none
   if not own.is_there and not ends_each {

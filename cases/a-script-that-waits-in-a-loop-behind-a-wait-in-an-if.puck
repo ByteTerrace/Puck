@@ -1,0 +1,47 @@
+// A loop in which a script waits can turn again, and end, behind a `wait`, where a variable that no `wait` in it keeps
+// is gone. So it is gone behind the loop on every way, and the way out of the `if` around hands on no value of it.
+module Told
+export state { x: u32 = 1 n: u32 = 0 done: u32 = 0 }
+script first() {
+  let v: u32 = x
+  if x == 1 {
+    wait 1
+    n = v
+    while x == 4 { wait 2 }
+  }
+  done = 1
+}
+script each() {
+  let v: u32 = x
+  if x == 1 {
+    wait 1
+    n = v
+    for i in 0..n { wait 2 }
+  }
+  done = 2
+}
+tick { if not first.running { first() } }
+
+// The loop takes no turn.
+example {
+  first()
+  wait 3
+  n == 1 and done == 1 and not first.running
+}
+// It takes two, and ends behind a `wait`.
+example {
+  x = 1
+  first()
+  wait 2
+  x = 4
+  wait 3
+  x == 4 and done == 0
+  x = 0
+  wait 4
+  done == 1
+}
+example {
+  each()
+  wait 8
+  done == 2 and not each.running
+}

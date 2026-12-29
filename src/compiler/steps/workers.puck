@@ -54,7 +54,8 @@ export struct Version {
   veiled: u64 = 0
   symbol: u32 = 0           /// What it is called, in the program, or for one that a worker was asked for in that.
   lacks: u32 = nowhere      /// The first step of its core that has no code, or [nowhere],
-  op: u32 = 0               /// and what that does,
+  op: Core.Op = .nothing    /// and what that does,
+  is_unmerged: bool = false  /// Whether that is a tail call of its cycle that was not made a turn of a loop.
   node: u32 = 0             /// and the node of the source that it comes from.
   unproved: u32 = nowhere   /// The node of a check in it that ends the program if it fails, since nobody proved it.
   is_state: bool = false    /// Whether it only calls the loop into which it was merged, with its state.
@@ -66,7 +67,8 @@ export struct Unit {
   functions: Spans.Span = Spans.Span()
   externals: Spans.Span = Spans.Span()
   lacks: u32 = nowhere
-  op: u32 = 0
+  op: Core.Op = .nothing
+  is_unmerged: bool = false
   node: u32 = 0
   unproved: u32 = nowhere
   is_state: bool = false
@@ -229,7 +231,7 @@ positional fn ends(t: &Worker) {
   unit.externals = Spans.between(at = unit.externals.at, end = t.o.m.externals.count)
 }
 
-positional fn lacking(t: &Worker, step: u32, op: u32, node: u32) {
+positional fn lacking(t: &Worker, step: u32, op: Core.Op, node: u32) {
   let unit = &t.units.used()[t.current] else { return }
   if unit.lacks != nowhere { return }
   unit.lacks = step
@@ -659,8 +661,8 @@ positional fn writes(
 positional fn reports(t: &Worker, one: Version) {
   if t.w.l.lacks != nowhere {
     let step = t.w.l.body.step(t.w.l.lacks)
-    let op = if t.w.l.is_unmerged then Lowered.unmerged_call else u32(rank(step.op))
-    lacking(&t, t.w.l.lacks, op, step.node)
+    lacking(&t, t.w.l.lacks, step.op, step.node)
+    if let unit = &t.units.used()[t.current] { unit.is_unmerged = t.w.l.is_unmerged }
   }
   // The code of a constant runs before its proof, which tells of what it asks.
   if t.w.l.unproved != nowhere and one.function != nowhere {
