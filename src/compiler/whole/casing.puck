@@ -623,14 +623,7 @@ export positional fn together(
 // where the copy differs from the file `NAME.after.puck` then. Each is made by a process, as it is for an author, so
 // that a fault in it is told of this case. The copy lies under [folder], which nobody else has: what the process
 // caches of it would be of no use to anyone, so it caches nothing.
-positional fn edit(
-  m: &Shell.Shell,
-  folder: [u8],
-  path: [u8],
-  text: [u8],
-  marked: [u8],
-  to: &Lists.List(u8),
-) {
+positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked: [u8], to: &Lists.List(u8)) {
   let copy = m.room.joined([folder, "/edited/", Paths.name_of(path)])
   let log = m.room.joined([copy, ".txt"])
   let asked = stack(Lists.List([u8]))

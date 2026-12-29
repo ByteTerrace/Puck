@@ -1,7 +1,7 @@
 /// What a linked program of Linux does where it stops itself, at a `fault`, past a `bound` or past a `depth`: it writes
-/// the line of [StopWords.line] to standard error and ends with [StopWords.exit_code]. `puckc link` calls [hear_stops] in
-/// front of `entry`. A program that hears faults itself, as the host does, adds its action later and calls this one for
-/// what is not its own.
+/// the line of [StopWords.line] to standard error and ends with [StopWords.exit_code]. `puckc link` calls [hear_stops]
+/// in front of `entry`. A program that hears faults itself, as the host does, adds its action later and calls this one
+/// for what is not its own.
 raw module Stops
 import Bytes
 import StopWords

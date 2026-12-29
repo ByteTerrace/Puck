@@ -1,3 +1,3 @@
 module IdsLoaded
 id Value: u32
-fn f(of: [u8; 4]) { let _ = load(Value, of) } // says T031 "an id"
+fn f(of: [u8; 4]) { let _ = load(Value, of) }  // says T031 "an id"

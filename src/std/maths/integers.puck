@@ -40,10 +40,11 @@ identity(a: T, b: T in 1..) {
   floor_divide(a = a, b = b) == a >> tzcnt(b) when bits(T) > 128 and b & (b - 1) == 0
 }
 
-// For nonnegative dividends, truncation already rounds down.
+// For nonnegative dividends, truncation already rounds down. A use cannot be asked for the range of a number of more
+// than 64 bits, so from there on these lines are tests.
 identity(a: T in 0.., b: T in 1..) {
-  floor_divide(a = a, b = b) => a / b when bits(T) <= 128
-  floor_divide(a = a, b = b) == a / b when bits(T) > 128
+  floor_divide(a = a, b = b) => a / b when bits(T) <= 64
+  floor_divide(a = a, b = b) == a / b when bits(T) > 64
 }
 
 /// Divides signed or unsigned [a] by a power of two [b], rounding to nearest with ties to even. Pass the divisor
@@ -123,8 +124,8 @@ identity(a: T, b: T in 1..) {
 }
 
 identity(a: T in 0.., b: T in 1..) {
-  floor_modulo(a = a, b = b) => a % b when bits(T) <= 128
-  floor_modulo(a = a, b = b) == a % b when bits(T) > 128
+  floor_modulo(a = a, b = b) => a % b when bits(T) <= 64
+  floor_modulo(a = a, b = b) == a % b when bits(T) > 64
 }
 
 // Gallery model, not recorded: once per tick, a world converts its clock in seconds to the time of a day that lasts

@@ -2186,9 +2186,11 @@ The compiler uses a line before it puts functions into each other, and only wher
   that can end the program, such as a loop with a `bound` that it could reach.
 - What stands behind `when`, and what the types of the parameters say, is known at that
   place: by its numbers, by the ranges of its values, or since an `if`
-  around it, or one in front of it that returns, asked the same. A range that a function on the left side asks for
-  anyway needs no proof. A line that ties one parameter to another is not used, nor one with a limit of a type that no
-  range says, such as the variants of an enum, unless a function on the left side asks for it.
+  around it, or one in front of it that returns, asked the same. Where a function on the left side
+  takes a parameter as it is, or a member of a struct without a `where`, its type has been asked there and needs no
+  proof, and nothing is asked of a number that the left side does not hand over. A line that ties one parameter to
+  another is refused (`X011`), as is one with another limit that no range says, such as that of a vector or of a number
+  of more than 64 bits.
 - More calls go than come, or as many where the line has as many on both sides. What the
   left side worked out may be read elsewhere, and then stays.
 - The right side calls no function that leads back to the one that is changed.
@@ -2201,7 +2203,7 @@ The compiler uses a line before it puts functions into each other, and only wher
   says what a side costs the call stays as well.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
-for it. Shaders are not changed, and neither is a function that holds a [secret](secrets.md).
+for it: also one that holds and whose limits no use can show. Shaders are not changed, and neither is a function that holds a [secret](secrets.md).
 
 A program uses the lines of every module that it has, also of one that it only names. Such a line is
 decided there too, and nothing is told of it: that is for whoever checks its module.
