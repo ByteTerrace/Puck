@@ -6,8 +6,8 @@
 ///                [--version-text <text>]
 ///
 /// The program and the code of its functions are kept in the shared cache folder, or in `cache` beside what is written
-/// ([Packs]): the same sources give the same program again without being read further. With `--cache-report` a line says of each part
-/// of the compiler that the program has which modules its digest is of, and lines for why each is one.
+/// ([Packs]): the same sources give the same program again without being read further. With `--cache-report` a line says
+/// of each part of the compiler that the program has which modules its digest is of, and lines for why each is one.
 raw module Shipping
 import CommandLines
 import Assembling
