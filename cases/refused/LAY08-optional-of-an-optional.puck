@@ -1,0 +1,18 @@
+// A `T??` is carried where both `?` keep their patterns, also into a wider range and with a variant more. A `?` more is
+// the author's: the number that was `none` would be the one that says the `T?` inside holds none.
+module Deepened
+
+enum Way: u8 { north = 1 south = 2 west = 3 }
+
+state {
+  a: bool??
+  b: u32 in 1..=20??
+  c: Way??
+  z: bool??
+}
+
+world Bay {
+  rate 60
+  Deepened()  // says LAY08 by compose "changed from `bool?` to `bool??`", "`z` is declared here"
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

@@ -776,7 +776,8 @@ export positional fn stored(
   if is.form == .maybe {
     let from = c.s.row(own.type).is
     if own.is == .value and own.type == type { return own.value }
-    if own.is == .value and from.form == .maybe {
+    // A value that is itself of what may be none here is there, whatever it holds: a `T?` where a `T??` is due.
+    if own.is == .value and from.form == .maybe and not goes_to(&c, own.type, is.of) {
       if goes_to(&c, from.of, is.of) { return retyped(&c, own.value, type) }
       Operators.mismatch(&c, own, type, node)
       return nowhere

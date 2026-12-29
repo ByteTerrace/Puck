@@ -47,12 +47,12 @@ known only when the code runs has the pattern too, and an enum can get variants.
 by its underlying type. [Measures](../src/std/contracts/measures.puck) says these from the bits of the ends. A stored
 number is the pattern or a value of `T` (`LAY10`).
 
-**Spare patterns.** A whole number with a range, a `bool` and a payload-free enum have a counted run of patterns that are
-none of their values, claimed in one order: 0 if it is no value, then from the width's extreme (all bits set without a
-sign, the least number with one) towards the other end, up to the first number that is a value, and past 0 where that was
-claimed first. Each `?` claims the next one. So `none` of `T?` is the first pattern of the table, and `T??`, which is
-the answer of a [script](lang.md#scripts) that gives a `T?`, is that same number, whose outer `none` is the second
-pattern and whose `some(none)` is the first, and so on while there is one:
+**Spare patterns.** A whole number with a range, a `bool`, a payload-free enum and a declared id have a counted run of
+patterns that are none of their values, claimed in one order: 0 if it is no value, then from the width's extreme (all
+bits set without a sign, the least number with one) towards the other end, up to the first number that is a value, and
+past 0 where that was claimed first. Each `?` claims the next one. So `none` of `T?` is the first pattern of the table,
+and [`T??`](lang.md#failure) is that same number, whose outer `none` is the second pattern and whose `some(none)` is the
+first, and so on while there is one:
 
 | Type | `none` | `some(none)` | A value |
 |---|---|---|---|

@@ -1,0 +1,149 @@
+/// `T??` is one number of the size of `T` where `T` has two patterns to spare: the outer `none` is the second one and
+/// the `none` of the `T?` inside is the first. Neither pattern takes a value that lies beside it, fresh memory holds the
+/// outer one, and a `T` with less to spare keeps a tag.
+// puckc check --passes
+// puckc ask OptionalOfOptional.is_outer --code prints "cmp {..}, -2"
+// puckc build
+module OptionalOfOptional
+
+// 0 is a value of `Way`, so it has 253 numbers to spare, 3 to 255. `Step` has no variant 0, which is claimed first.
+enum Way: u8 { still = 0 north = 1 south = 2 }
+enum Step: u8 { up = 1 down = 2 }
+
+struct Marks { truth: bool?? digit: u32 in 1..=9?? way: Way?? step: Step?? near: u8 in 0..=253?? }
+
+struct Held { truth: bool?? digit: u32 in 1..=9?? way: Way?? }
+
+fn is_outer(x: bool??) -> bool { return x == none }
+
+// The `none` inside, as the one that is there and holds none.
+fn empty_truth() -> bool?? {
+  let inner: bool? = none
+  return inner
+}
+
+fn empty_digit() -> u32 in 1..=9?? {
+  let inner: u32 in 1..=9? = none
+  return inner
+}
+
+fn empty_way() -> Way?? {
+  let inner: Way? = none
+  return inner
+}
+
+// 0 where it is none, 1 where it is there and holds none, and else 2 and more for the value.
+fn told_truth(x: bool??) -> u32 {
+  if let one = x {
+    if let value = one { return if value then 3 else 2 }
+    return 1
+  }
+  return 0
+}
+
+fn told_near(x: u8 in 0..=253??) -> u32 {
+  if let one = x {
+    if let value = one { return 2 + u32(value) }
+    return 1
+  }
+  return 0
+}
+
+fn kept_truth(x: bool??) -> u32 {
+  let kept = stack([bool??; 1])
+  kept[0] = x
+  return told_truth(x = kept[0])
+}
+
+fn kept_near(x: u8 in 0..=253??) -> u32 {
+  let kept = stack([u8 in 0..=253??; 1])
+  kept[0] = x
+  return told_near(x = kept[0])
+}
+
+example {
+  is_outer(x = none) and not is_outer(x = empty_truth()) and not is_outer(x = true)
+  kept_truth(x = none) == 0 and kept_truth(x = empty_truth()) == 1
+  kept_truth(x = false) == 2 and kept_truth(x = true) == 3
+  kept_near(x = none) == 0 and kept_near(x = 0) == 2 and kept_near(x = 253) == 255
+}
+
+property(a: u8 in 0..=253) {
+  kept_near(x = a) == 2 + u32(a)
+}
+
+// What is there and holds none is not none, for each way a `T` has its patterns.
+fn told_apart() -> u32 {
+  var found: u32 = 0
+  if empty_truth() != none { found = found + 1 }
+  if empty_digit() != none { found = found + 1 }
+  if empty_way() != none { found = found + 1 }
+  if empty_truth() == empty_truth() { found = found + 1 }
+  if empty_digit() == empty_digit() { found = found + 1 }
+  if empty_way() == empty_way() { found = found + 1 }
+  return found
+}
+
+example {
+  told_apart() == 6
+}
+
+fn fresh() -> u32 {
+  let marks = stack(Marks)
+  let ways = stack([Way??; 2])
+  var found: u32 = 0
+  if marks.truth == none { found = found + 1 }
+  if marks.digit == none { found = found + 1 }
+  if marks.way == none { found = found + 1 }
+  if marks.step == none { found = found + 1 }
+  if marks.near == none { found = found + 1 }
+  if ways[1] == none { found = found + 1 }
+  return found
+}
+
+example {
+  fresh() == 6
+  size([bool??; 1]) == 1
+  size([Way?; 1]) == 1
+  size([Way??; 1]) == 1
+  size([Step??; 1]) == 1
+  size([u32 in 1..=9??; 1]) == 4
+  size([u8 in 0..=253??; 1]) == 1
+  size(Marks) == 12
+}
+
+// One pattern to spare holds one `?`, and none holds none.
+example {
+  size([u8 in 0..=254?; 1]) == 1
+  size([u8 in 0..=254??; 1]) == 2
+  size([u8 in 0..=255?; 1]) == 2
+  size([u8 in 0..=255??; 1]) == 4
+}
+
+state { held: Held turns: u32 = 0 }
+
+tick {
+  if turns == 0 {
+    let way: Way? = Way.south
+    held.truth = empty_truth()
+    held.digit = 9
+    held.way = way
+  }
+  turns = wrap(turns + 1)
+}
+
+fn over_a_tick() -> u32 {
+  let own = stack(State)
+  var found: u32 = 0
+  if own.held.truth == none and own.held.digit == none and own.held.way == none { found = 1 }
+  tick(own = &own)
+  tick(own = &own)
+  if told_truth(x = own.held.truth) == 1 { found = found + 10 }
+  if let one = own.held.digit { if (one else 0) == 9 { found = found + 100 } }
+  if let one = own.held.way { if let way = one { if way == .south { found = found + 1000 } } }
+  return found
+}
+
+example {
+  over_a_tick() == 1111
+}

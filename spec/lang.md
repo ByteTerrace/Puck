@@ -1708,11 +1708,17 @@ without payloads or an id), `T?` is one number of the size and alignment of `T`,
 `size([u32 in 0..9?; 4])` is 16. A value is stored as itself. `none` is 0 where 0 is no value of `T`, and else a pattern
 that the width fixes: all bits set for a number without a sign, a `bool` and an enum over such a number, and the least
 number for one with a sign. A `T` that uses that pattern too keeps a tag beside the value, as every other `T?` does and
-that of a secret ([layout](layout.md#2-sizes-and-alignment)). The [answer](#scripts) of a script that gives such a `T?`
-is a `T??`, which no source writes: it is the same one number while there is another pattern to spare. `x == none` is
-one compare. So a range from 1 costs nothing to start: write `u32 in 1..=n?` for an index that may be missing and
-counts from 1. A number that is a position and counts from 0, such as `u32 in 0..n?`, is `0xFFFFFFFF` where there is
-none.
+that of a secret ([layout](layout.md#2-sizes-and-alignment)). `x == none` is one compare. So a range from 1 costs
+nothing to start: write `u32 in 1..=n?` for an index that may be missing and counts from 1. A number that is a position
+and counts from 0, such as `u32 in 0..n?`, is `0xFFFFFFFF` where there is none.
+
+**An optional of an optional.** `T??` is none, or there with a `T?` that is none or holds a value. Source writes it, and
+it arises where a type that is left open is itself a `T?`, as in the [answer](#scripts) of a script that gives one.
+`none` is the outer one. A value of `T?` where a `T??` is due is there, whatever it holds, so
+`let inner: u32? = none` and `let both: u32?? = inner` make the one that is there and holds none. `if let` takes off one
+`?`. `T??` is one number of the size of `T` where `T` has two patterns to spare, and so on for each further `?`; past
+that the outer `?` keeps a tag ([layout](layout.md#2-sizes-and-alignment)). `?` upon `?` counts towards the types that
+may stand in each other (`R013`).
 
 **Fresh memory holds the start value of its type.** A `T?` whose `none` is not 0 does not start as zeros, and neither
 does what holds one: a struct, an array, or an enum in its variant numbered 0. The compiler writes `none` into the
