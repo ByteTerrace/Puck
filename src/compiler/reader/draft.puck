@@ -225,12 +225,6 @@ export positional fn unit(d: &Draft, at: u32) -> Edges.End {
   return if is.form == .plain and is.kind.is_fixed() then Edges.power(is.kind.fraction()) else Edges.of(1)
 }
 
-/// Has the value [at] count steps of which the number [unit] of the function says how many are 1, or those of its type
-/// for 0.
-export positional fn set_unit(d: &Draft, at: u32, unit: u32) {
-  if let one = &d.values.used()[at] { one.unit = unit }
-}
-
 // Whether the number of the value [at] may lie outside of the type [type].
 positional fn leaves(d: &Draft, at: u32, type: u32) -> bool {
   let own = d.value(at)

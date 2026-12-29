@@ -16,7 +16,7 @@ import Notes
 import Pens
 import Pir
 import PirText
-import Selection
+import CodeNames
 import Sha256
 import Supplies
 import Targets
@@ -31,7 +31,7 @@ import Unwinding
 export positional fn key_of(
   keys: &CachedCode.Keys,
   m: &Pir.Module,
-  names: [Selection.Entry],
+  names: [CodeNames.Entry],
   f: Pir.Function,
   goal: Linked.Goal,
   which: Targets.Which,
@@ -84,7 +84,7 @@ positional fn pass(p: &Pens.Pen, it: &Linked.Fresh) {
     link.at = p.word(one.at)
     link.next = p.word(one.next)
     link.past = wrap(i32(p.word(wrap(u32(one.past)))))
-    link.sort = Selection.Sort(p.byte(u8(one.sort))) else .function
+    link.sort = CodeNames.Sort(p.byte(u8(one.sort))) else .function
     link.called = p.flag(one.called)
     link.kind = u8(p.byte(one.kind) & 0xFF)
     link.name = p.string(one.name)
@@ -158,7 +158,7 @@ positional fn key_in_twins(room: &Supplies.Supply, row: u32) -> [u8] {
   let keys = stack(CachedCode.Keys)
   keys.begin(&m, &room)
   let f = m.functions.get(row) else { return "" }
-  return key_of(&keys, &m, Selection.index(&room, &m), f, Linked.Goal(), .x64, &room)
+  return key_of(&keys, &m, CodeNames.index(&room, &m), f, Linked.Goal(), .x64, &room)
 }
 
 // Kept code names what it calls by text. With one key for both, `second` got the code of `first` and called `one`.

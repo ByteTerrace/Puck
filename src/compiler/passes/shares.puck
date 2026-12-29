@@ -45,8 +45,6 @@ export const range: u64 = 5000000
 // on both processors (cells: 74.0 to 40.1 us on Zen 2, 39.5 to 19.9 on Zen 4, on all cores), while no world is slower
 // beyond its spread, on the clock or flat out.
 const ranges: u64 = 1024
-/// A loop that takes this or more has ranges of the fewest turns, so that the rest of its time changes nothing.
-export const plenty: u64 = ranges * range
 // A loop that allows more turns than this has a limit that says nothing, such as the greatest length of a view.
 const most: u64 = 1 << 20
 // What a loop takes that is only tried: enough, so that a range has some turns.
@@ -64,7 +62,7 @@ const most_ways: u32 = 64
 
 /// A long loop that can be split, before it is known whether that is worth it: the step [at] of [function], which turns
 /// [most] times. [name] is the function of its turns, and [time] what all of them take on one core in picoseconds, or
-/// anything from [plenty] on if that is more.
+/// more than any loop needs if that is more.
 export struct Trial { function: u32 at: u32 most: u64 name: u32 time: u64 = 0 }
 
 // How a loop counts its turns: with its own index if [counter] is [nowhere], else with the carried value of that

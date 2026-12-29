@@ -23,8 +23,6 @@ import Supplies
 import BigIntegers
 import Writing
 
-const nowhere: u32 = Core.nowhere
-
 // The addresses that each arena of a core begins with.
 const first_bytes: u64 = 1 << 24
 

@@ -18,7 +18,6 @@ import Edges
 import Lists
 import Modules
 import Naming
-import Operators
 import Sha256
 import Spans
 import Types
@@ -607,6 +606,3 @@ export positional fn number(c: &Writing.Writer, own: Modules.Script, node: u32) 
 export positional fn stand_at(c: &Writing.Writer, own: Modules.Script, nth: u32) -> Writing.Stand {
   return c.rests.get(i64(own.waits.at) + i64(nth) - i64(first_wait)) else Writing.Stand()
 }
-
-/// The type of one number that [type] is, as a loop counts in.
-export positional fn bare(c: &Writing.Writer, type: u32) -> u32 { return Operators.bare(&c, type) }

@@ -90,9 +90,6 @@ export positional fn code(m: &Machine, body: &Core.Body, type: u32) -> u32? {
 /// The name of the table with the bytes of the run [run].
 export positional fn text(m: &Machine, run: u32) -> u32 { return m.made.text_table(run) }
 
-/// The name of the table that the constant [row] of the module that is checked is.
-export positional fn table(m: &Machine, row: u32) -> u32 { return m.made.table(m.made.o.root, row, 0) }
-
 /// Has all functions and tables that were made by now be there for the next run, which takes nothing yet. Returns
 /// `false` if there is no memory.
 export positional fn readies(m: &Machine) -> bool {
@@ -109,19 +106,6 @@ export positional fn readies(m: &Machine) -> bool {
   m.functions = own.functions.count
   m.tables = own.tables.count
   return true
-}
-
-/// The address of the table [name] for the next run.
-export positional fn address(m: &Machine, name: u32) -> u64 { return m.run.addresses[name] else 0 }
-
-/// Hands the next run a value of [type], which lies in memory as [bytes].
-export positional fn hands(m: &Machine, type: u32, bytes: [u8]) {
-  for one in pieces(&m, type) {
-    let size = max(one.type.kind.bytes(), 1)
-    for k in 0..max(one.type.lanes, 1) {
-      m.room.push(&m.handed, Views.read_number(bytes, sat(one.at + k * size), size, 0u128))
-    }
-  }
 }
 
 positional fn pieces(m: &Machine, type: u32) -> [Lowered.Piece] {

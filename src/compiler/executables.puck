@@ -3,27 +3,15 @@
 /// and the module Pe the one that Windows starts.
 ///
 /// Both files are the same few parts under other names, so both writers go the same way. They bind the imports, which
-/// gives each function of the system one slot ([bind]). Then they write the whole file to a [Tape], twice: first to one
-/// with no room, which only counts, so that the second time everything knows where everything else lies. Last they give
-/// the code its addresses ([settle]).
+/// gives each function of the system one slot ([Binaries.bind]). Then they write the whole file to a [Tape], twice:
+/// first to one with no room, which only counts, so that the second time everything knows where everything else lies.
+/// Last they give the code its addresses ([settle]).
 module Executables
-import Growable
-import Indexes
 import Integers
-import Memory
 import Spans
 import Texts
 import Unwinding
 import Views
-
-/// The most functions that a program can have.
-export const most_functions: u32 = 1 << 24
-
-/// The most functions of the system that a program can call.
-export const most_imports: u32 = 1 << 20
-
-/// The most bytes that a program can take in memory: code reaches everything with a signed distance of 32 bits.
-export const most_bytes: u64 = 2147479551
 
 /// A function in the code, which spans the bytes from [begin] on.
 export struct Function {
@@ -71,13 +59,6 @@ export struct Image {
   fixups: [Fixup]
 }
 
-/// Returns the text that [span] names, or an empty one if it leaves the pool.
-export fn text(of: &Image, span: Spans.Span) -> [u8] {
-  return span.view(of.texts) else ""
-}
-
-// ---- What is not known before it is written
-
 /// Bytes written one after the other. What does not fit in [to] is counted and not written, so a tape with no room says
 /// how much a second one needs.
 export struct Tape {
@@ -114,7 +95,7 @@ export fn patch(t: &Tape, at: u64 in 0..=far, value: i64, count: u32 in 0..=8) {
   t.used = used
 }
 
-/// The furthest place that anything here says. No file reaches it, since [most_bytes] is far less.
+/// The furthest place that anything here says. No file reaches it, since a program is far smaller.
 export const far: u64 = 1 << 40
 
 /// Returns [x] rounded up to a multiple of [to], or [far] if that is less.
@@ -174,87 +155,6 @@ example {
   not is_name(name = "")
   not is_name(name = "a b")
 }
-
-/// Gives each function of the system one slot, however often it is imported. Windows reads the name of a library
-/// without regard to capitals ([folded]) and looks for a function in its library alone. Linux looks for a name in all
-/// libraries, so there it can stand for one function only.
-///
-/// Returns `false` for an import that no file can hold and for too much of anything, which it tells to [told], and if
-/// [from] has no room.
-export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, told: &Texts.Writer) -> bool {
-  let given = image.imports
-  let n = length(given)
-  if n > most_imports or length(image.functions) > most_functions {
-    too_large(told = &told)
-    return false
-  }
-  let known = stack(Indexes.Index)
-  if not Growable.reserve_numbers(of = &known, least = n, from = &from) { return false }
-  let of = room([u32; n], &from) else { return false }
-  let imports = room([Import; n], &from) else { return false }
-  let homes = room([u32; n], &from) else { return false }
-  let places = room([u64; n], &from) else { return false }
-  let libraries = room([Spans.Span; n], &from) else { return false }
-  var count: u32 = 0
-  var named: u32 = 0
-  for i in 0..n {
-    let import = given[i]
-    let library = image.text(import.library)
-    let symbol = image.text(import.symbol)
-    let version = image.text(import.version)
-    if not (is_name(name = library) and is_name(name = symbol) and (version == "" or is_name(name = version))) {
-      told.write("EXE03 Import `")
-      told.write(library)
-      told.write("` `")
-      told.write(symbol)
-      told.write(
-        "` needs names of printable ASCII characters without spaces, and a version, if any, such as `GLIBC_2.34`",
-      )
-      return false
-    }
-    // A program names few libraries.
-    let home = first_position(for it in libraries[0..named] where same_name(
-      a = image.text(it),
-      b = library,
-      folded = folded,
-    ))
-        else named
-    if home == named {
-      libraries[named] = import.library
-      named += 1
-    }
-    let slot = known.find_or_insert_text(text = symbol, number = count, same = (k) {
-      image.text((imports[k] else import).symbol) == symbol and (not folded or (homes[k] else home) == home)
-    }) else { return false }
-    if slot == count {
-      imports[count] = import
-      homes[count] = home
-      count += 1
-    } else if not folded
-        and ((homes[slot] else home) != home or image.text((imports[slot] else import).version) != version) {
-      told.write("EXE04 `")
-      told.write(symbol)
-      told.write("` is imported from two libraries or in two versions, and Linux binds a name once. Import it one way.")
-      return false
-    }
-    of[i] = slot
-  }
-  to = Slots(
-    of = &of,
-    imports = &imports[0..count],
-    library = &homes[0..count],
-    places = &places[0..count],
-    libraries = &libraries[0..named],
-  )
-  return true
-}
-
-/// Tells that the program is too large for a file.
-export fn too_large(told: &Texts.Writer) {
-  told.write("EXE09 The program is too large: its code reaches no further than 2147479551 bytes")
-}
-
-// ---- The addresses in the code
 
 /// Where the sections of a program lie, counted from where it is loaded.
 export struct Places {

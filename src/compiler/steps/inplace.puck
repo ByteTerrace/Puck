@@ -15,7 +15,7 @@
 module InPlace
 import Blocks
 import Edited
-import Inliner
+import PutBack
 import Lists
 import Pir
 import StructCopies
@@ -142,7 +142,7 @@ export positional fn finish(
     let had = c.steps.count
     if not holds_secret(&c, &w, f.name) { let _ = StructCopies.run(&c, f.effect == .node, piece) }
     if changes or c.steps.count != had {
-      Inliner.write(&c, &made, &m, k)
+      PutBack.write(&c, &made, &m, k)
       c.tidy(&m, false)
     }
   }

@@ -447,13 +447,6 @@ export positional fn tail(w: &Loom, row: u32) {
 // Nothing gets to the end of the region that is written.
 export positional fn dead(w: &Loom) { exits(&w, Exit()) }
 
-// The types of [values], behind those of [Loom.types].
-positional fn typed(w: &Loom, values: Spans.Span) -> Spans.Span {
-  let at = w.types.count
-  for v in (values.view(w.values.used()) else []) { w.l.c.room.push(&w.types, w.l.c.type(v)) }
-  return Spans.between(at = at, end = w.types.count)
-}
-
 // Gives each goal of the join that is open a place for each of its values. The first places can be those of a loop,
 // for what it carries.
 export positional fn close(w: &Loom) -> Closed {

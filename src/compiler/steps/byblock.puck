@@ -12,11 +12,8 @@
 /// One walk over all steps, and then the walks of [Blocks] and [InPlace] over each function that they change.
 module ByBlock
 import Blocks
-import BuildCaches
-import CachedSteps
 import Edited
 import InPlace
-import Inliner
 import Lists
 import Pages
 import Pir
@@ -88,13 +85,11 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
   c.room.open(&c.arena.source)
   c.rows.open(&from.from)
   c.hold(&m)
-  // Nothing of it is taken from an earlier build.
-  let cache = stack(BuildCaches.Cache)
   let made = stack(Edited.Written)
   let work = stack(Blocks.Work)
   let straight = stack(Lists.List(InPlace.Straight))
   InPlace.find(&c, &made, &m, rows, &from, &straight)
-  Blocks.run(&c, &made, &m, stays, &work, &stack(Inliner.Work), &stack(CachedSteps.Keys), &cache)
+  Blocks.run(&c, &made, &m, stays, &work)
   InPlace.finish(&c, &made, &m, &work, straight.used())
   let is_done = not c.is_short()
   c.arena.close()

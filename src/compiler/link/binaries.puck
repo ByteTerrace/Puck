@@ -26,8 +26,6 @@ import Texts
 import Unwinding
 import Views
 
-const nowhere: u32 = Pir.nowhere
-
 /// What the files of a processor say of it.
 export struct Machine {
   pe: u16 = 0                  /// IMAGE_FILE_MACHINE of a PE file (PE Format, "Machine Types"),

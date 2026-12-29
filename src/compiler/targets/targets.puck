@@ -16,10 +16,10 @@ import Carries
 import CardTarget
 import Chips
 import Conventions
-import Emitter
 import Emitted
 import Encode
 import Features
+import Handmade
 import Isel
 import KnownWays
 import Leaves
@@ -31,11 +31,10 @@ import Pages
 import Pir
 import Processors
 import Routines
-import Selection
+import CodeNames
 import Supplies
 import Texts
 import Thunks
-import WebTarget
 
 /// Which target.
 export enum Which: u8 {
@@ -91,7 +90,7 @@ export positional fn is_above(which: Which) -> bool {
 export positional fn prepare(
   which: Which,
   w: &Isel.Work,
-  names: [Selection.Entry],
+  names: [CodeNames.Entry],
   platform: Pir.Convention,
   executable: bool,
 ) {
@@ -105,17 +104,16 @@ export positional fn prepare(
 
 /// Makes the code of the function that [w] shows, for the processor in [w], into [out]. [Leaves.Work] has the body, the
 /// names and the room. The caller says in [Leaves.Work.hides] whether the function has to do with secrets: then each
-/// buffer of its frame is erased before it returns. [kept] are steps whose buffers are erased beside. [outside] says
-/// whether code of others calls the function. What is wrong stands in [w] and in [out].
+/// buffer of its frame is erased before it returns. [outside] says whether code of others calls the function. What is
+/// wrong stands in [w] and in [out].
 export positional fn compile(
   w: &Isel.Work,
   m: &Pir.Module,
-  kept: [u32],
   outside: bool,
   from: &Memory.Source,
   out: &Emitted.Code,
 ) {
-  w.choose(&m, kept)
+  w.choose(&m)
   let s = &w.s
   if s.fault != .none { return }
   Lir.drop_unread(&s.code, &s.room)
@@ -137,21 +135,6 @@ export positional fn compile(
     x64 { Encode.encode(&s, &homes, &lives, outside, &from, &out) }
     arm64 { ArmEncode.encode(&s, &homes, outside, &from, &out) }
   }
-}
-
-/// Makes the code of all of [m] for [Which.web], which has no code of one function by itself: a module of WebAssembly
-/// with the functions [exports] for others, in [made] ([WebTarget.write]). Returns `false`, and tells why, where there
-/// is no code for it.
-export positional fn assembled(
-  room: &Supplies.Supply,
-  by: &Pages.System,
-  m: &Pir.Module,
-  exports: [WebTarget.Export],
-  order: WebTarget.Order,
-  told: &Texts.Writer,
-  made: &WebTarget.Made,
-) -> bool {
-  return WebTarget.write(&room, &by, &m, exports, order, &told, &made)
 }
 
 /// Makes the shader of the stage [stage] of [m] for [Which.shader], in [made] ([CardTarget.write]). Returns `false`,
@@ -187,7 +170,7 @@ export positional fn aim(kind: u8, own: &[u8], by: i64, at: u64) -> bool where l
 export positional fn routine(which: Which, name: [u8], called: u32, from: &Memory.Source, out: &Emitted.Code) {
   match row(which).chip {
     x64 {
-      let made = stack(Emitter.Made)
+      let made = stack(Handmade.Code)
       Routines.make(name = name, called = called, made = &made, from = &from)
       taken(&made, &from, &out)
     }
@@ -199,7 +182,7 @@ export positional fn routine(which: Which, name: [u8], called: u32, from: &Memor
 export positional fn outbound(which: Which, s: &Conventions.Signature, from: &Memory.Source, out: &Emitted.Code) {
   match row(which).chip {
     x64 {
-      let made = stack(Emitter.Made)
+      let made = stack(Handmade.Code)
       Thunks.make_outbound(s = &s, made = &made, from = &from)
       taken(&made, &from, &out)
     }
@@ -218,7 +201,7 @@ export positional fn inbound(
 ) {
   match row(which).chip {
     x64 {
-      let made = stack(Emitter.Made)
+      let made = stack(Handmade.Code)
       Thunks.make_inbound(s = &s, called = called, made = &made, from = &from)
       taken(&made, &from, &out)
     }
@@ -243,7 +226,7 @@ export positional fn start(
         out.fault = .instruction
         return
       }
-      let made = stack(Emitter.Made)
+      let made = stack(Handmade.Code)
       Thunks.make_start(windows = windows, entry = entry, exit = exit, made = &made, from = &from)
       taken(&made, &from, &out)
     }
@@ -292,12 +275,10 @@ export positional fn veneer(which: Which, symbol: u32, from: &Memory.Source, out
   out.fault = if supply.short then .room else .none
 }
 
-// What the old modules of x86-64 made, as [Emitted.Code] has it. A fault of theirs other than these two is a note or a
-// move that does not fit.
-positional fn taken(made: &Emitter.Made, from: &Memory.Source, out: &Emitted.Code) {
-  let code = &made.code
+// What was written by hand, as [Emitted.Code] has it. A fault other than a shortage is a note or a move that does not fit.
+positional fn taken(code: &Handmade.Code, from: &Memory.Source, out: &Emitted.Code) {
   if code.fault != .none {
-    out.fault = if code.fault == .room then .room else if code.fault == .frame then .frame else .instruction
+    out.fault = if code.fault == .room then .room else .instruction
     return
   }
   let room = stack(Supplies.Supply)

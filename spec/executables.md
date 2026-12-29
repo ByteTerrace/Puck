@@ -20,8 +20,7 @@ and versions. ELF requires one library and version per symbol.
 List functions in code order with offsets, sizes, names and their call frames of DWARF:
 where the frame changes, how far above `rsp` or `rbp` that of the caller begins, and
 where each saved register lies. A function without such a place leaves `rsp` alone.
-A [part of a function](../src/compiler/frames.puck) can have the frame, and code
-behind a jump another one than code in front of it. For Windows list the
+Code behind a jump can have another number of the frame's steps than code in front of it. For Windows list the
 [stretches](../src/compiler/unwinding.puck) with a frame too, with their unwind data.
 Unwinding stops at the entry.
 For x86-64 the compiler [reads both tables back](../src/compiler/unwound.puck) for every instruction

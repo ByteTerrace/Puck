@@ -10,8 +10,7 @@
 /// Out of a loop and for numbers in registers the differences stay: they have the answer sooner. In code of a node only
 /// words that are loose ([Pir.Traits]) are read as one.
 ///
-/// `if x < y { n += 1 }` made `n + 1` and chose. The comparison says by its carry whether to add 1, so it is added
-/// ([Flags]).
+/// `if x < y { n += 1 }` made `n + 1` and chose. The comparison says by its carry whether to add 1, so it is added.
 module FourWords
 import Edited
 import Pir

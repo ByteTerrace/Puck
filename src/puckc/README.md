@@ -426,7 +426,7 @@ for code:
 | `rename` | `folder`, `name`, `to`, `root`, `paths`, `wait_ms` | [Renames](#renaming) in all files or none. |
 | `edit` | `folder`, `edits`, `root`, `paths`, `wait_ms` | [Replaces, adds and removes](#editing-by-name) declarations by name, in all files or none, and checks them. |
 | `ask` | `folder`, `name`, `root`, `paths`, `source`, `code`, `called`, `isa`, `wait_ms` | Tells what a name is, what uses it and what it costs. With `source`, shows its text and the code that `edit` takes. |
-| `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `invited`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
+| `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
 | `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
 
 Each call says the `folder` that it works in, so one server is enough for all worktrees. A command
@@ -766,25 +766,23 @@ gone. Where only the body of a function is another one, the files that use it ar
   compare structurally. Hoist work across a guard only if its proofs
   still hold. Before selecting a shared continuation for the second
   branch, clear the first branch’s deferred values and addresses.
-  A path goes past the tests it [answers](../compiler/shortcuts.puck), but never
-  past a loop’s head: a loop entered further in would have two.
+  A jump goes on behind the question whose [answer it knows](../compiler/native/knownways.puck), but leads into no loop
+  but at its first instruction.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
 - **Constants.** Restrict constant folding to
   simulation calls. Node code can query the processor.
 - **Several cores.** Split runs before inlining, so the
-  function of a range is inlined, priced and cached like any other. A pass that
+  function of a range is inlined and cached like any other. A pass that
   follows it may not assume that a `stack` buffer is untouched by a call that
   does not get its address: the context hands addresses on.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
-  when it cannot wrap. Views may overlap. Preserve [load order](../compiler/joins.puck)
-  and the width of each read, but for the vector lanes that
-  packed.puck reads or writes as one access
+  when it cannot wrap. Views may overlap. Preserve load order and the width of each read
   ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte
   the program does not. Only `lookup` proves a read stays in an
   immutable table.
 - **Allocation.** A result can reuse a dying operand’s register, and so can
-  a register that a [form](../compiler/forms.puck) takes for itself. Check
+  a register that an instruction takes for itself. Check
   every operand and address still to be read before overwriting it.
   Include implicit writes to `rdx`. Check displacements after adding the
   frame offset and for each word of a multiword operand.

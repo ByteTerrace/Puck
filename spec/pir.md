@@ -347,7 +347,7 @@ extern @Sums.mix puck "Sums" "mix" (ptr 32 hides [secret u8, 32], ptr 1 hides se
 
 Nothing else in the steps says what is a secret: [Secrecy](../src/compiler/secrecy.puck) follows it from these marks
 through the steps as they are, behind each pass. So a function that takes or gives a secret stays a call
-([Inliner](../src/compiler/inliner.puck)) and keeps its parameters as they are ([Blocks](../src/compiler/blocks.puck)),
+([Polishing](../src/compiler/passes/polishing.puck)) and keeps its parameters as they are ([Blocks](../src/compiler/blocks.puck)),
 and its key in the store of kept code has the marks.
 
 ### 3.8 Types left open

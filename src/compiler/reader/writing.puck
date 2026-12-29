@@ -107,12 +107,6 @@ export struct Taken { node: u32 = nowhere value: u32 = nowhere found: Found = Fo
 /// A struct whose members are worked out, and which only a place can take: a value for each, or what fills an array.
 export struct Making { type: u32 = 0 taken: &[Taken] = [] }
 
-/// What the place of an expression asks of it.
-export struct Want {
-  type: u32 = 0             /// The type that is due there, or 0.
-  is_place: bool = false    /// Whether what it gives is stored there, and not worked on.
-}
-
 /// What `break` and `continue` are about: a `break` leaves [step], and a `continue` begins the next turn of [turn].
 export struct Around { step: u32 = nowhere turn: u32 = nowhere is_block: bool = false }
 
