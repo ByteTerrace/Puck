@@ -492,12 +492,19 @@ export fn line(to: &[u8; line_room], fault: &Call) -> [u8] {
   return w.shortened()
 }
 
-// Returns whether the words are those of a `fault`, which say all there is to say: "Mill.tick faults: ...". The words
-// of a cycle of calls begin with a module and a colon.
+// Returns whether the words say all there is to say: those of a `fault`, "Mill.tick faults: ...", and those of a cycle
+// of calls, which begin with its module and a colon, "Mill: down -> down: more than 8 calls deep (`depth 8`)".
 positional fn says(name: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = name))
   let first = r.read_until(' ') else { return false }
-  return (first[sat(length(first) - 1)] else ':') != ':' and r.consume_prefix("faults: ")
+  return (first[sat(length(first) - 1)] else ' ') == ':' or r.consume_prefix("faults: ")
+}
+
+example {
+  says("Cart.wheel faults: the wheel is broken")
+  says("Mill: down -> down: more than 8 calls deep (`depth 8`)")
+  not says("Mill.tick loop 2")
+  not says("Dice.tick draws sea")
 }
 
 // Returns whether the compiler named a draw ("Dice.tick draws sea") and not a loop ("Mill.tick loop 2").
