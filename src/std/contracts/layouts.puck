@@ -45,6 +45,7 @@ export enum Kind: u32 {
   float16 = 13 float32 = 14 fixed64 = 10 fixed32 = 11 snorm16 = 12 vector = 16 array = 17 record = 18 pool = 19
   handle = 20
   named = 24           /// enum or flag set
+  id = 30              /// the id of a table (`spec/lang.md`, Ids): a number from 1, and the name of its type
 }
 /// What a type of the kind [Kind.named] is.
 export enum Form: u8 {
@@ -58,7 +59,7 @@ export enum Form: u8 {
 export enum Fault: u32 {
   none = 0
   cut = 1              /// it ends within a record
-  magic = 2            /// it does not begin as a descriptor of version 3 does
+  magic = 2            /// it does not begin as a descriptor of version 4 does
   order = 3            /// a type names one that does not stand before it
   kind = 4             /// a type that a state cannot have
   size = 5             /// a count or a size that does not fit its type
@@ -97,9 +98,9 @@ const deepest: u32 = 16
 // The bytes of a key, at most (`spec/layout.md` §5).
 const longest_key: u32 = 64
 
-// The words of a descriptor (`spec/layout.md` §4). It begins with "PUCKLAY" and the version, 3, lowest byte first, and
+// The words of a descriptor (`spec/layout.md` §4). It begins with "PUCKLAY" and the version, 4, lowest byte first, and
 // then has the rule of a state.
-const first_word: u64 = 0x0359414c4b435550
+const first_word: u64 = 0x0459414c4b435550
 const state_rule: u32 = 1
 /// What stands in place of a [Kind] for a number with bounds, whose own kind is in the next byte, and for a struct with
 /// facts.
@@ -290,6 +291,7 @@ fn pattern_of(types: [Type], text: [u8], of: Type) -> u128? {
     return Measures.range_none(bytes = bytes, signed = signed, low = low_bits(low), high = low_bits(high))
   }
   if of.kind == .truth { return Measures.truth_none() }
+  if of.kind == .id { return 0 }                   // No id is 0.
   if of.kind != .named or of.held or of.folded or of.form == .flags or of.form == .optional { return none }
   let under = types[of.of] else { return none }
   let signed = Measures.is_signed(kind = u32(under.kind))
@@ -452,6 +454,20 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
       one.bytes = tagged.all.bytes
     }
     return if one.depth > deepest then .deep else .none
+  }
+  if one.kind == .id {
+    // The type of its number, whose range leaves out 0, and its name, by which a migration tells it from others.
+    one.of = r.word()
+    r.skip_string()
+    if one.of >= i { return .order }
+    let of = &types[one.of]
+    let is_unsigned = of.kind == .n8 or of.kind == .n16 or of.kind == .n32
+    if not is_unsigned or of.bounds == 0 or of.zeros { return .kind }
+    one.count = 0
+    one.bytes = of.bytes
+    one.align = of.align
+    one.zeros = false
+    return .none
   }
   if one.kind == .handle {
     r.skip_string()
@@ -828,7 +844,7 @@ export fn mistake(types: [Type], text: [u8], block: [u8], w: &Walk) -> Mistake {
       let from = value[wrap(lane * part.bytes)..] else { return w.here(.size) }
       let number = from[0..if part.held then 1 else part.bytes] else { return w.here(.size) }
       let why = if part.folded then unfit_folded(types = types, text = text, part = part, number = number)
-          else unfit(text = text, part = part, number = number)
+          else unfit(types = types, text = text, part = part, number = number)
       if why != .none {
         let found = w.here(why)
         return Mistake(why = why, at = wrap(found.at + lane * part.bytes), levels = found.levels)
@@ -890,7 +906,7 @@ fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
   let pattern = none_pattern(types = types, text = text, part = part) else { return .size }
   if low_bits(number) == pattern { return .none }
   let inner = types[part.of] else { return .size }
-  return unfit(text = text, part = inner, number = number)
+  return unfit(types = types, text = text, part = inner, number = number)
 }
 
 /// Returns the bits that stand for `none` in [part], a `T?` of one number ([Type.folded]) of the descriptor [text] with
@@ -924,7 +940,7 @@ export fn fold(types: [Type], text: [u8], part: Type, value: u128?, stored: &[u8
     if number & all != number { return .number }
     store(u128, own, number)
     let inner = types[part.of] else { return .size }
-    let why = unfit(text = text, part = inner, number = own[0..bytes])
+    let why = unfit(types = types, text = text, part = inner, number = own[0..bytes])
     if why != .none { return why }
     if number == pattern { return .bounds }
   } else {
@@ -1024,8 +1040,16 @@ example {
   unfold(types = types, text = text, part = types[2], stored = stored) == none
 }
 
-// Why [number] is no value of [part], a type of the descriptor [text] that is a number.
-fn unfit(text: [u8], part: Type, number: [u8]) -> Wrong {
+// Why [number] is no value of [part], a type of the descriptor [text] with the types [types] that is a number or an id,
+// which is held to the range of its number.
+fn unfit(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
+  if part.kind != .id { return unfit_number(text = text, part = part, number = number) }
+  let of = types[part.of] else { return .size }
+  return unfit_number(text = text, part = of, number = number)
+}
+
+// The same for a [part] that is a number.
+fn unfit_number(text: [u8], part: Type, number: [u8]) -> Wrong {
   if not Measures.allowed(kind = u32(part.kind), number = number) { return .number }
   if part.kind == .named and not is_name(text = text, one = part, value = number) { return .variant }
   if part.bounds == 0 { return .none }
@@ -1061,7 +1085,7 @@ fn is_name(text: [u8], one: Type, value: [u8]) -> bool {
 // A struct with the member `a`, a pool with one slot for a `u32`: 32 bytes, with the generation at 8, the number at 16
 // and the slot at 24.
 const lone_pool: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 32, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 32, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
   6, 0, 0, 0, 19, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
@@ -1082,7 +1106,7 @@ property(at: u32 in 0..32, byte: u8 in 1..=255) {
 
 // A struct with `a: [u32; 3]` and `b: bool`: 16 bytes, of which the last three belong to nothing.
 const words_and_truth: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
   6, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 2, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0
 ]
@@ -1103,7 +1127,7 @@ property(at: u32 in 0..16, byte: u8 in 1..=255) {
 // A struct of 8 bytes whose members are each a `T?` of one number: `a: u32 in 1..=9?`, `b: u8 in 0..=10?`, `c: bool?`,
 // `d: i8 in -9..=-3?` and `w: Way?` of an enum of a byte with the numbers 0 and 1.
 const folded_members: [u8] = [
-  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 3, 1, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 12, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 26, 6,
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 4, 1, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 12, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 26, 6,
   0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 2, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e',
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 2, 0, 0, 0, 10, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
@@ -1150,7 +1174,7 @@ property(byte: u8) {
 // A struct of `a: bool?`, `b: u32 in 0..=256?` and `c: Word?`, where `enum Word { taken full shut early }`: 12 bytes,
 // with `b` at 4 and `c` at 8. Each of the three is one number.
 const three_folded: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 12, 0, 0, 0, 4, 0, 0, 0, 8, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 12, 0, 0, 0, 4, 0, 0, 0, 8, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0,
   1, 0, 0, 0,  // 0: `bool`
   2, 0, 0, 0,  // 1: `u8`
   26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,  // 2: `u32 in 0..=256`

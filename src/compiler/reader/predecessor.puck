@@ -1,5 +1,6 @@
 /// The state that `migrate` reads as `old`. All that is known of it is its descriptor (`spec/layout.md` §4), so its
-/// structs and enums have no name of their own ([Successors.name]), and nothing says what they begin with.
+/// structs and enums have no name of their own ([Successors.name]), and nothing says what they begin with. An id type
+/// has the name and the module that the descriptor says, and nobody is named behind its `with`.
 module Predecessor
 import Edges
 import Successors
@@ -59,10 +60,24 @@ positional fn type(s: &Subjects.Subject, l: Layouts.Layout, nth: u32, known: [u3
     let name = s.run(r.string())
     return name_type(&s, name, r.word())
   }
+  if one.kind == .id { return identity(&s, l, one) }
   if one.kind == .record { return record(&s, l, one, known) }
   if one.kind == .named { return choice(&s, l, one, known) }
   if one.kind == .pool { return 0 }
   return if one.bounds == 0 then s.plain(kind(one)) else limited(&s, l, one, 1)
+}
+
+// The id type that the layout [l] says at [one], whose name there is `Module.Name`.
+positional fn identity(s: &Subjects.Subject, l: Layouts.Layout, one: Layouts.Type) -> u32 {
+  let r = stack(Readers.Reader)
+  r.open(l.text[one.from..] else "")
+  let _ = r.word()                               // The type of its number.
+  let text = r.string()
+  let point = first_position(for c in text where c == '.') else { return 0 }
+  let of = l.types[one.of] else { return 0 }
+  let ends = l.text[of.bounds..] else ""
+  let most: u32 = clamp(end(kind(of), ends[of.bytes..2 * u64(of.bytes)] else "").near(), 1, greatest(u32))
+  return s.id_of(s.run(text[point + 1..]), s.run(text[0..point]), kind(of), most, s.list_of([]))
 }
 
 positional fn kind(of: Layouts.Type) -> Kinds.Kind { return Kinds.Kind(wrap(u8(u32(of.kind)))) else .none }

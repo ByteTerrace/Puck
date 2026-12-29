@@ -1363,7 +1363,21 @@ whichever id fills `I`, so generic structs, parameters and views hold it as any 
 `I.named(number = n)` and `v.number`, a `u32` there, and then each call with an id whose declaration does not name the
 module of the function is refused (`T055`), also through other generic functions.
 
-Ids are not kept in state yet, and do not cross from one world to another or into a file (`T056`).
+A state keeps ids as it keeps their numbers: in a field, a struct, an array or a population, and `Id?` is 0 where it is
+`none`. An id in a state means something only beside the state of the table that gave it. The checker does not prove
+that the two are kept together.
+
+Between worlds an id stands in an export, an input, a question and an answer. Both sides have to name the same id type,
+by its module, its name and its number: a port that brings another is refused (`T009`). JSON carries none, since who
+reads it would make one of a number (`T056`), and bytes are not read as one (`T031`).
+
+An [edit](#2-migration) carries an id into its own type, also where that now counts to more, is stored in more bytes or
+became `Id?`. Into another id type or a plain number, from a plain number, and into a lower greatest number it does not,
+since the number would name another row (`LAY08`), also for local play, which holds no id into a range. An id type is
+known by the names of its module and itself, so a new name of either makes it another. A `migrate` does such a change
+through a function that the module of the ids exports, since `named` is private to it. That function takes the
+old value as it is where the type of its name still counts no less and is stored in as many bytes. Of any old id `rank`
+gives the number. No module behind `with` converts an old id: the state does not say which were named.
 
 ### Populations
 

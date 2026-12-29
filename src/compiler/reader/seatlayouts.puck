@@ -82,6 +82,12 @@ positional fn place(c: &Writing.Writer, told: &Told, of: u32) -> u32 depth Desks
     made.form = .array
     made.of = place(&c, &told, is.of) else 0
     made.count = is.count
+  } else if is.form == .record and is.marks & .id != .none {
+    made.form = .id
+    made.home = c.s.text(is.home)
+    made.name = c.s.text(is.name)
+    made.kind = u8(c.s.row((c.s.parts(of)[0] else Types.Part()).type).is.kind)
+    made.count = is.count
   } else if is.form == .record {
     made.form = .record
     made.home = c.s.text(if is.home == 0 then c.s.m.name else is.home)

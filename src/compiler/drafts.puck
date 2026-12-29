@@ -306,6 +306,7 @@ positional fn one(
     d.put(of.count)
     return d.done(.handle, 0, all)
   }
+  if of.form == .id { return d.id_type(of, all) }
   if of.form == .named {
     d.enumeration(types, of, made, whole)
     return d.done(.named, 0, all)
@@ -322,6 +323,26 @@ positional fn one(
     members[i] = Member(name = m.name, was = m.was, of = part)
   }
   return d.whole_record(members, of.gone, of.facts)
+}
+
+// Writes the type of the number of the id type [of], which counts from 1, and behind it the id type by its name
+// (`spec/layout.md` §4). No fact of a struct names an id, so the part is no number of a kind.
+positional fn id_type(d: &Draft, of: Interfaces.Type, all: Measures.Extent) -> Part {
+  let width = Measures.width(kind = of.kind)
+  let ends = stack([u8; 8])
+  store(u32, ends, 1)
+  store(u32, ends[4..], of.count)
+  d.put(Layouts.bounded_kind | (of.kind << 8))
+  let _ = d.pen.raw_bytes(ends[0..min(width, 4)])
+  let _ = d.pen.raw_bytes(ends[4..4 + min(width, 4)])
+  let number = d.done(Layouts.Kind(of.kind) else .none, of.kind, Measures.number(kind = of.kind))
+  d.put_kind(.id)
+  d.put(number.number)
+  let _ = d.pen.half(clamp(length(of.home) + 1 + length(of.name)))
+  let _ = d.pen.raw_bytes(of.home)
+  let _ = d.pen.raw_bytes(".")
+  let _ = d.pen.raw_bytes(of.name)
+  return d.done(.id, 0, all)
 }
 
 positional fn enumeration(d: &Draft, types: [Interfaces.Type], of: Interfaces.Type, made: [Part], whole: Part) {

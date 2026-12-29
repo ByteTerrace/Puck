@@ -83,20 +83,9 @@ positional fn id_type(c: &Writing.Writer, node: u32, name: u32) -> u32 {
     return 0
   }
   let greatest_one: u32 = clamp(limits.high.near(), 1, greatest(u32))
-  let types = &c.s.desk.types[0] else { return 0 }
-  let number = types.enter_whole(is.kind, 1, greatest_one)
-  let parts = types.enter_parts([Types.Part(name = c.s.run("number"), type = number)])
   let converters = stack(Lists.List(u32))
   for k in 1..c.s.count(node) { c.s.work.push(&converters, c.s.name(c.s.part(node, wrap(u32(k))), 0)) }
-  return c.s.typed(Types.Type(
-    form = .record,
-    marks = .id,
-    count = greatest_one,
-    name = name,
-    home = c.s.m.name,
-    parts = parts,
-    called = c.s.list_of(converters.used()),
-  ))
+  return c.s.id_of(name, c.s.m.name, is.kind, greatest_one, c.s.list_of(converters.used()))
 }
 
 // ---- Structs
@@ -383,7 +372,7 @@ positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
   let parts = stack(Lists.List(Types.Part))
   // Scripts without a `state` stand for one that declares nothing.
   if c.s.kind(node) != .State {
-    if not Scripting.members(&c, 0, node, &parts) or not keeps_no_id(&c, node, parts.used()) { return 0 }
+    if not Scripting.members(&c, 0, node, &parts) { return 0 }
     let types = &c.s.desk.types[0] else { return 0 }
     return c.s.typed(Types.Type(
       form = .record,
@@ -404,7 +393,6 @@ positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
     part = c.s.after(node, part)
   }
   if not Scripting.members(&c, 0, node, &parts) { return 0 }
-  if not keeps_no_id(&c, node, parts.used()) { return 0 }
   let fact = c.s.child(node, .Fact)
   if fact != nowhere and c.s.m.is_raw {
     c.s.tell(
@@ -417,20 +405,6 @@ positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
     return 0
   }
   return entered(&c, own, own.name, parts.used(), .state)
-}
-
-// Whether no member of the state of [node], which are [parts], holds an id: the description of a state has no place
-// for one. The field of the source that does is told, or else [node], for what a script keeps.
-positional fn keeps_no_id(c: &Writing.Writer, node: u32, parts: [Types.Part]) -> bool {
-  let at = first_position(for one in parts where c.s.row(one.type).traits & .holds_id != .none) else { return true }
-  var found = node
-  var part = c.s.first(node)
-  while part != nowhere bound nowhere {
-    if c.s.kind(part) == .Field and c.s.name(part, 0) == (parts[at] else Types.Part()).name { found = part }
-    part = c.s.after(node, part)
-  }
-  c.s.id_not_kept(found, "kept in state")
-  return false
 }
 
 // Tells what the field [node] of the state cannot be. A world has to know what it begins with, so where its type does

@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 23]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 24]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -61,6 +61,8 @@ export enum Form: u32 {
   /// a number that types take: [Type.count], or what the operation [Type.kind] makes of the two in [Type.given]
   measure = 27
   amount = 28          /// one that a declaration leaves open, from [Type.low] to [Type.high]
+  /// the id of a table: a number of the kind [Type.kind] from 1 to [Type.count], of the type [Type.name] of [Type.home]
+  id = 29
 }
 
 /// The mark of a record whose values are written by the order of its members, without their names.
@@ -322,6 +324,7 @@ export positional fn is_given(types: [Type], at: u32) -> bool {
 export positional fn none_of(types: [Type], at: u32) -> u128? {
   let of = types[at] else { return none }
   let bytes: u32 in 1..=16 = of.bytes else { return none }
+  if of.form == .id { return 0 }                   // No id is 0.
   if of.form == .number {
     let is_plain = of.kind == truth and of.count <= 1 and of.marks & (is_secret | follows) == 0
     return if is_plain then Measures.truth_none() else none
@@ -388,7 +391,7 @@ export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> b
   match one.form {
     array, table, reference, view, optional, population { return is_same(types, one.of, others, other.of) }
     none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, entry, open, given,
-        zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked, measure, amount {
+        zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked, measure, amount, id {
       return true
     }
   }
@@ -444,7 +447,7 @@ export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth deepe
       say(&p, of.name)
     }
     measure { say(&p, count) }
-    record, begun, asking, given, named, member {
+    record, begun, asking, given, named, member, id {
       if of.home != "" { say_two(&p, of.home, ".") }
       say(&p, of.name)
       if of.form == .member { say(&p, ".Id") }
@@ -614,6 +617,11 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
     entry {
       put_number(&p, &to, half_long, 1)
       t.holds = .loose
+    }
+    id {
+      // No id is 0, so zeros are none.
+      put_number(&p, &to, t.kind, 1)
+      t.zero = false
     }
     member {
       // The place, how often that was given, and the number of the population.
@@ -860,6 +868,12 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.of = p.word(it.of)
       it.home = p.string(it.home)
       it.name = p.string(it.name)
+      it.count = p.word(it.count)
+    }
+    id {
+      it.home = p.string(it.home)
+      it.name = p.string(it.name)
+      it.kind = p.byte(it.kind)
       it.count = p.word(it.count)
     }
     member {

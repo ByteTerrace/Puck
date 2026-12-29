@@ -469,6 +469,8 @@ positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory
   if of.kind == .handle {
     return r.joined([r.decimal(word_at(memory, at)), ":", r.decimal(word_at(memory, wrap(at + 4)))])
   }
+  // An id is shown as its number.
+  if of.kind == .id { return value_of(&r, &a, of.of, at, memory) }
   if of.kind == .record or of.kind == .array or of.kind == .vector {
     let all = stack(Lists.List(u8))
     r.push_all(&all, if of.kind == .record then "{" else if of.kind == .array then "[" else "(")
@@ -553,6 +555,14 @@ positional fn range_of(a: &Area, of: Layouts.Type) -> [u8] {
   return a.layout.text[from..from + 2 * u64(of.bytes)] else ""
 }
 
+// The name of the id type [of] of the layout of [a], as `Module.Name`.
+positional fn name_of(a: &Area, of: Layouts.Type) -> [u8] {
+  let r = stack(Readers.Reader)
+  r.open(a.layout.text[of.from..] else "")
+  let _ = r.word()                               // The type of its number.
+  return r.string()
+}
+
 positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bound nowhere {
   let one = type_at(&a, x)
   let two = type_at(&b, y)
@@ -565,6 +575,10 @@ positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bou
     let there = Layouts.none_pattern(types = b.layout.types, text = b.layout.text, part = two) else 0
     if here != there { return false }
     if range_of(&a, type_at(&a, one.of)) != range_of(&b, type_at(&b, two.of)) { return false }
+  }
+  // Two id types with another name are not alike, whatever their numbers.
+  if one.kind == .id {
+    return name_of(&a, one) == name_of(&b, two) and are_alike(&a, one.of, &b, two.of)
   }
   if one.kind == .array or one.kind == .vector or one.kind == .pool { return are_alike(&a, one.of, &b, two.of) }
   if one.kind == .record {

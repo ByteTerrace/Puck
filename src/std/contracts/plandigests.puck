@@ -7,7 +7,7 @@ module PlanDigests
 import Sha256
 
 /// The first bytes of a plan: "PUCKPLN" and the number of the order of its bytes.
-export const magic: [u8] = "PUCKPLN\u{5}"
+export const magic: [u8] = "PUCKPLN\u{6}"
 // Where in a plan the kind and the system stand, then the sizes of its sections, and where the first section begins.
 const kind_at: u64 = 8
 const sizes_at: u64 = 16
@@ -80,7 +80,7 @@ fn add_word(h: &Sha256.Hasher(u8), word: u32) {
 
 // A plan of three bytes of rules, a history that is the digest of the plan before, and two bytes of what is shown
 // (`spec/plan.md` §3).
-const tried_plan: [u8] = "PUCKPLN\u{5}\u{1}\0\0\0\0\0\0\0\u{3}\0\0\0\u{20}\0\0\0\u{2}\0\0\0\0\0\0\0abcBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBxy"
+const tried_plan: [u8] = "PUCKPLN\u{6}\u{1}\0\0\0\0\0\0\0\u{3}\0\0\0\u{20}\0\0\0\u{2}\0\0\0\0\0\0\0abcBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBxy"
 
 fn is_digest(of: [u8], got: [u8]) -> bool {
   let digest = stack([u8; Sha256.digest_bytes])
@@ -96,7 +96,7 @@ example {
   presentation(plan = tried_plan, out = got)
   is_digest(of = "puck.present.v1\0xy", got = got)
   before(plan = tried_plan) == "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
-  before(plan = "PUCKPLN\u{4}") == ""
+  before(plan = "PUCKPLN\u{5}") == ""
 }
 
 // The arena digest of `spec/plan.md` §4, of an arena with one block.

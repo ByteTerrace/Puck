@@ -25,7 +25,7 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | struct | members in declaration order at `round(previous end, member alignment)`, size `round(end, alignment)` | largest member alignment (1 if empty) |
 | `pool<T, N>` (state format only) | [§3](#3-pools-handles-generations) | `max(8, a)` |
 | `handle<pool>` (state format only) | 16 (`u32 index`, `u32 generation`, `u64 number`) | 8 |
-| [`id`](lang.md#ids) and `id?` (in no state format) | 1, 2 or 4: the number from 1 | the same |
+| [`id`](lang.md#ids) (state only) | 1, 2 or 4: the number from 1 | the same |
 | optional value `T?` of one number with a bit pattern to spare (state only) | that of `T` | that of `T` |
 | enum with payloads or any other optional value `T?` (state only) | below | below |
 | payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
@@ -102,7 +102,7 @@ removed range (`nullh`) so they cannot revive on regrowth.
 
 ```
 off  size  field
-0    8     magic 50 55 43 4B 4C 41 59 03 ("PUCKLAY", version 3; LAY02)
+0    8     magic 50 55 43 4B 4C 41 59 04 ("PUCKLAY", version 4; LAY02)
 8    4     rule: 1 state, 2 gpu
 12   4     size of the block
 16   4     alignment of the block
@@ -128,6 +128,9 @@ Each type record begins with `u8 kind` and three zero bytes except for kinds 26 
   in offset order. Require `plus + Σ(value(at) × times) ≤ 0` (`LAY10`).
   Use raw steps for fixed point. With no facts use kind 18.
 - `20` `handle`: `str pool` (its field), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
+- `30` [id](lang.md#ids): `u32 element`, `str name`. The element is `u8`, `u16` or `u32` with a range from 1 to the
+  greatest number of the id type (`LAY04`), and `name` is `Module.Name`. The id takes the size and alignment of its
+  element, and no number outside that range is one (`LAY10`). `T?` of it is one number with `none` as 0.
 - `24` enum, flag set or optional value has `u32 element` (type index for `u8` through `i64`), then
   `u32 form` (0 enum, 1 flag set, 2 enum with payloads, 3 `T?`). Implicit numbers
   count from zero in declaration order as `u8`.
@@ -220,6 +223,9 @@ way to the value. A field that the world's source declares is shown too.
 - Widen integers through 256 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
+- An id is carried only into an id of the same name, whose range holds the old one, and whose element is the same or
+  wider. Every other change of an id, to or from a number too, requires an authored migration (`LAY08`), also for local
+  play: a number held into a range would name another row. `none` of an `Id?` stays `none`.
 - Migrate only live members, starting from the new defaults. A new part
   that excludes zero needs a default. Handles follow pool renames.
 - A pool inside the member of another keeps its members only as they are.
@@ -276,6 +282,7 @@ Seats must start as zeros (§2).
 - A flag set admits every underlying integer. An enum requires a live or retired number.
   Validate its payload and treat the remaining space as padding.
 - A `T?` of one number (§2) is the pattern of its `none`, or a value that `T` admits.
+- An id is a number from 1 to the greatest of its type.
 - A bit that an array does not use can be 1, since code can write it. No restore is refused for it.
 - Enforce §7’s zeros, including padding inside live slots and the four bytes
   between the generations of a pool and its number where `N` is odd.

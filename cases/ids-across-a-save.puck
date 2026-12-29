@@ -1,0 +1,58 @@
+// An id and an `Id?` of a state are kept from tick to tick, and `ids-across-a-save.before.puck` hands them on to this
+// program. `kept`, the rows and the member of the pool are of the type that they were, so the edit carries them as they
+// lie. `moved` changes from one id type to another, which only the module of the ids can say: its function does it in
+// `migrate`.
+module Marks
+export id Step: u16
+export id Move: u16
+
+/// The step behind [step], or the first one.
+export fn after(step: Step?) -> Step? {
+  let one = step else { return Step.named(number = 1) }
+  return Step.named(number = u32(one.number) + 1)
+}
+
+/// The move that has the number of [step].
+export fn move_of(step: Step?) -> Move? {
+  let one = step else { return none }
+  return Move.named(number = one.number)
+}
+
+module Ledger
+import Marks
+
+struct Entry { step: Marks.Step? count: u32 = 0 }
+
+state {
+  kept: Marks.Step?
+  moved: Marks.Move?
+  rows: [Marks.Step?; 3]
+  entries: [Entry; ..=4]
+}
+
+migrate {
+  moved = Marks.move_of(step = old.moved)
+}
+
+tick {
+  rows[0] = kept
+  kept = Marks.after(step = kept)
+  moved = Marks.move_of(step = kept)
+}
+
+example {
+  let own = stack(State)
+  own.kept == none
+  tick(own = &own)
+  tick(own = &own)
+  let got = own.kept else { return false }
+  let before = own.rows[0] else { return false }
+  let moved_to = own.moved else { return false }
+  rank(got) == 2 and rank(before) == 1 and rank(moved_to) == 2 and own.rows[1] == none
+}
+
+world Bay {
+  rate 60
+  Ledger()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

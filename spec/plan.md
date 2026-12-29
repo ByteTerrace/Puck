@@ -48,7 +48,7 @@ Bodies travel into callers unless the module is raw, implements an interface, ha
 cell or calls code whose body cannot travel. Those of a raw module that exports a function which
 [leaves something open](lang.md#a-type-left-open) travel into raw modules.
 
-[PUCKIFC v23](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v24](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
@@ -190,7 +190,7 @@ was put in the place of its call.
 
 ```
 off      size  field
-0        8     magic 50 55 43 4B 50 4C 4E 05 ("PUCKPLN", version 5; PLN02)
+0        8     magic 50 55 43 4B 50 4C 4E 06 ("PUCKPLN", version 6; PLN02)
 8        4     kind: 1 world plan, 2 node plan (PLN03)
 12       4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
 16       4     rules section size R

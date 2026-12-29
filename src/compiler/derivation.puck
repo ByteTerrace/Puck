@@ -108,7 +108,7 @@ struct Type {
   all: [Part] = []       // All variants, those that live first.
   retired: [[u8]] = []   // The keys that a struct retired.
   start: [u8] = ""       // What a member of a pool begins as.
-  name: [u8] = ""        // The key of the pool of a handle.
+  name: [u8] = ""        // The key of the pool of a handle, or the name of an id type.
   pools: u32 = 0         // The number of the pools in it ([pools_of]), or 0 if there is none.
   facts: [u8] = ""       // What a struct says of its members, as the descriptor does.
 }
@@ -222,10 +222,13 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     s.record = record
     s.r.open(record)
     s.r.skip(4)
-    let has_of = one.kind == .named or one.kind == .vector or one.kind == .array or one.kind == .pool
+    let is_id = one.kind == .id
+    let has_of = is_id or one.kind == .named or one.kind == .vector or one.kind == .array or one.kind == .pool
     let of = if has_of then s.next_type() else nothing
     let under = w.type(of)
-    let whole = Kinds.Kind(u32(one.kind)) else under.whole
+    let counted = Kinds.Kind(u32(one.kind)) else under.whole
+    // An id is no number: no step for numbers takes it, and no range of it is held.
+    let whole: Kinds.Kind = if is_id then .none else counted
     let to = stack(Type(
       kind = one.kind,
       bytes = one.bytes,
@@ -249,7 +252,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
     if one.kind == .array and under.pools != 0 {
       to.pools = w.pools_of(Pools(by = .array, first = under.pools, second = one.count))
     }
-    if one.kind == .handle { to.name = s.r.string() }
+    if one.kind == .handle or is_id { to.name = s.r.string() }
     if one.kind == .pool {
       s.r.skip(4)
       to.start = w.begun(s.r.long_text(), under.bytes)
@@ -306,7 +309,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
 
 // A state with one u32 field x. The table keeps the descriptor that gave it the type.
 const one_field: [u8] = [
-  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 3, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0,  // Size and alignment are four.
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 4, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0,  // Size and alignment are four.
   2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,  // Two types, root 1, no default runs.
   6, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0,  // u32, then a record with one member.
   1, 0, 'x', 1, 0, 'x', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -522,6 +525,90 @@ example {
   carries(more, few, false, stack([0xffu8]), after, &told) == .lay07
 }
 
+// A state of one field `n` of the id type [name], counted to [most] in a number of [kind], as it is or as a `T?`.
+positional fn layout_of_id(name: [u8], kind: Layouts.Kind, most: u32, maybe: bool, from: &Memory.Source) -> [u8] {
+  let types = room([Interfaces.Type; 1], &from) else { return "" }
+  types[0].form = .id
+  types[0].home = "Bay"
+  types[0].name = name
+  types[0].kind = u32(kind)
+  types[0].count = most
+  let all = Measures.number(kind = u32(kind)) else { return "" }
+  types[0].bytes = all.bytes
+  types[0].align = all.align
+  let d = stack(Drafts.Draft)
+  d.begin(&from)
+  var of = Drafts.Part()
+  if maybe {
+    let tag = d.number(.n8)
+    let inner = d.type(types, 0)
+    of = d.optional(tag, inner, "", false, true)
+  } else {
+    of = d.type(types, 0)
+  }
+  let members = room([Drafts.Member; 1], &from) else { return "" }
+  members[0] = Drafts.Member(name = "n", of = of)
+  let whole = d.record(members)
+  let image = room([u8; 16], &from) else { return "" }
+  if not maybe { store(u32, image, 1) }
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), image[0..min(whole.bytes, 16)], &from)
+  return if d.is_whole() and made.fault == .none then made.text else ""
+}
+
+// Carries the state [before] over from the layout [a] to the layout [b], as [carries] does.
+positional fn takes_over(a: [u8], b: [u8], cuts: bool, before: [u8], after: &[u8]) -> Came {
+  if length(a) == 0 or length(b) == 0 { return .failed }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let derived = stack(Derived)
+  let done = derive(
+    before = stack([Block(key = "", at = 0, migrates = false, layout = a)]),
+    after = stack([Block(key = "", at = 0, migrates = false, layout = b)]),
+    cuts = cuts,
+    to = &derived,
+    from = &arena.source,
+  )
+  if not done { return .failed }
+  if let code = derived.refused { return if code == .LAY07 then .lay07 else .lay08 }
+  let steps = derived.program.used()
+  let program = stack([u8; 2048])
+  store(u32, program, derived.steps)
+  Views.copy(to = program[4..], from = steps) else { return .failed }
+  let whole = program[0..4 + length(steps)] else { return .failed }
+  let told = stack(Texts.Writer)
+  let ran = Migrations.run(program = whole, before = before, after = after, told = &told, rest = (_, _, _) { false })
+  return if ran then .carried else .failed
+}
+
+// An id is carried into its own type, also with more numbers, a wider one or a `?` more. Into another id type, a plain
+// number, a lower greatest number or without its `?` it is not, in an author's own run neither.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let ship = layout_of_id("Ship", .n8, 64, false, &arena.source)
+  let may = layout_of_id("Ship", .n8, 64, true, &arena.source)
+  let wide = layout_of_id("Ship", .n16, 300, true, &arena.source)
+  let two = stack([7u8, 7])
+  let one = stack([7u8])
+  takes_over(ship, may, false, stack([9u8]), one) == .carried and one[0] == 9
+  takes_over(may, may, false, stack([0u8]), one) == .carried and one[0] == 0
+  takes_over(ship, layout_of_id("Ship", .n8, 100, false, &arena.source), false, stack([64u8]), one) == .carried
+      and one[0] == 64
+  takes_over(may, wide, false, stack([0u8]), two) == .carried and two == stack([0u8, 0])
+  takes_over(may, wide, false, stack([9u8]), two) == .carried and two == stack([9u8, 0])
+  takes_over(ship, layout_of_id("Dock", .n8, 64, false, &arena.source), false, stack([9u8]), one) == .lay08
+  takes_over(may, layout_of_id("Dock", .n8, 64, true, &arena.source), true, stack([9u8]), one) == .lay08
+  takes_over(may, ship, true, stack([9u8]), one) == .lay08
+  takes_over(may, layout_of_id("Ship", .n8, 32, true, &arena.source), true, stack([9u8]), one) == .lay08
+  let number = layout_of(Sample(kind = .n8, low = 1, high = 64), &arena.source)
+  takes_over(ship, number, true, stack([9u8]), one) == .lay08
+  takes_over(number, ship, true, stack([9u8]), one) == .lay08
+  let may_number = layout_of(Sample(kind = .n8, low = 1, high = 64, held = .folded), &arena.source)
+  takes_over(may, may_number, true, stack([9u8]), one) == .lay08
+  takes_over(may_number, may, true, stack([9u8]), one) == .lay08
+}
+
 // The number of [pools]: two types have the same one only if they hold the same pools in the same order.
 positional fn pools_of(w: &Work, pools: Pools) -> u32 {
   let at = Growable.find_or_put(into = &w.pools, key = pools, first = true, from = &w.supply.from) else {
@@ -689,6 +776,7 @@ positional fn type_text(w: &Work, t: u32) -> [u8] depth 40 bound Views.most {
     return if one.bounds == "" then name else w.said("$ in $", [name, w.range(one)])
   }
   if one.kind == .handle { return w.said("$.Id", [one.name]) }
+  if one.kind == .id { return one.name }
   if one.kind == .array or one.kind == .pool {
     let used = if one.says_bits then w.said(" bits $", [w.number(one.used, .u64)]) else ""
     return w.said(if one.kind == .pool then "[$; ..=$]" else "[$; $]$", [w.type_text(one.of), count, used])
@@ -989,7 +1077,9 @@ positional fn value(w: &Work, o: Value, n: Value) -> bool depth deep bound Views
     w.copy(o, 0, n, 0, now.bytes)
     return true
   }
-  if was.kind == .array and now.kind == .array and (was.says_bits or now.says_bits) {
+  if (was.kind == .id and now.form != .optional) or (now.kind == .id and was.form != .optional) {
+    if w.ids_over(o, was, n, now) { return true }
+  } else if was.kind == .array and now.kind == .array and (was.says_bits or now.says_bits) {
     // Each bit has a number, which goes by the size of an element.
     if was.of == now.of { return w.bits(o, was, n, now) }
   } else if was.kind == .array and now.kind == .array {
@@ -1028,6 +1118,19 @@ positional fn stuck(w: &Work, o: Value, n: Value) -> bool {
     "Field `&` changed from `$` to `$`, which cannot be migrated automatically\nhelp: Keep the type or add a `migrate` block.",
     [w.type_text(o.of), w.type_text(n.of)],
   )
+}
+
+// ---- Ids
+
+// Carries an id over, which only an id type of the same name does, with no lower greatest number and no narrower one: a
+// number of another id type, or a plain one, would name another row. Returns `false` where it is not that, so nothing
+// is held into a range either.
+positional fn ids_over(w: &Work, o: Value, q: Type, n: Value, p: Type) -> bool {
+  if q.kind != .id or p.kind != .id or q.name != p.name { return false }
+  let was = w.type(q.of)
+  let now = w.type(p.of)
+  if not holds_all(was, now) { return false }
+  return w.numbers(o, was, n, now, 1)
 }
 
 // ---- Optional values
@@ -1086,6 +1189,7 @@ positional fn optional(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bo
 // Carries the value at [o], of the type [q], to [n], where one of the type [p] lies, as `T` is carried. Returns `false`
 // where no step can, or if the edit is refused.
 positional fn payload_over(w: &Work, o: Value, q: Type, n: Value, p: Type) -> bool {
+  if q.kind == .id or p.kind == .id { return w.ids_over(o, q, n, p) }
   if q.form == .names and p.form == .names { return w.names(o, q, n, p) }
   return q.lanes == 1 and p.lanes == 1 and w.numbers(o, q, n, p, 1)
 }
@@ -1115,6 +1219,8 @@ positional fn folded_over(
   now_none: u128,
 ) -> bool {
   if w.to.refused != none { return false }
+  // `none` of an id is 0 in every width, so it goes over with the number.
+  if q.kind == .id or p.kind == .id { return was_none == now_none and w.ids_over(o, q, n, p) }
   if q.form == .names and p.form == .names { return w.variants_over(o, q, was_none, n, p, now_none) }
   if q.lanes != 1 or p.lanes != 1 { return false }
   let from = q.whole
@@ -1208,7 +1314,7 @@ positional fn is_pool_of(w: &Work, now: [u8], was: [u8]) -> bool {
 
 // Whether a change of an element takes steps that no single one for all elements can stand for.
 positional fn changes(was: Type, now: Type) -> bool {
-  if now.form == .optional { return true }
+  if now.form == .optional or (was.kind == .id and now.kind == .id) { return true }
   return was.kind == now.kind and (was.kind == .record or (was.kind == .named and was.lanes + now.lanes == 0))
 }
 

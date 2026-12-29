@@ -25,11 +25,12 @@ const record: u32 = u32(Layouts.Kind.record)
 const pool: u32 = u32(Layouts.Kind.pool)
 const handle: u32 = u32(Layouts.Kind.handle)
 const named: u32 = u32(Layouts.Kind.named)
+const identity: u32 = u32(Layouts.Kind.id)
 const bounded: u32 = Layouts.bounded_kind
 const factual: u32 = Layouts.factual_kind
 const nothing: u32 = Layouts.nothing
-// The first bytes, of version 3, and how many stand before the first type record.
-const magic: [u8] = "PUCKLAY\u{3}"
+// The first bytes, of version 4, and how many stand before the first type record.
+const magic: [u8] = "PUCKLAY\u{4}"
 const head: u32 = 32
 // Where the size of the block stands there, and the number of types.
 const bytes_at: u32 = 12
@@ -48,7 +49,7 @@ const often: u32 = 1 << 31
 export enum Fault: u32 {
   none = 0
   cut = 1              /// it ends within a record
-  magic = 2            /// it does not begin as a descriptor of version 3 does
+  magic = 2            /// it does not begin as a descriptor of version 4 does
   order = 3            /// a type names one that does not stand before it
   kind = 4             /// a type that its rule or its place does not allow
   size = 5             /// a count, a size, a start value or a fact that does not fit its type
@@ -83,6 +84,7 @@ export struct Known {
   used: u32 = 0        /// how many it names
   makes: bool = false  /// whether a pool lies in it
   limited: bool = false  /// whether it is a number with a range of its own
+  counts: bool = false   /// whether it is a number without a sign that counts from 1, as the number of an id does
   folds: bool = false    /// whether `T?` of it is one number (`spec/layout.md` §2)
 }
 
@@ -304,6 +306,8 @@ positional fn one_type(s: &Work) -> Known {
         or not Measures.ordered(a = low, b = high, signed = Measures.is_signed(kind = one.kind)) {
       s.refuse(.kind)
     }
+    let is_stored = one.kind == 2 or one.kind == 4 or one.kind == 6
+    one.counts = is_stored and low_bits(low) == 1
     let is_integer = (one.kind >= 2 and one.kind <= 9) or one.kind == 22 or one.kind == 23
     let bytes: u32 in 1..=16 = one.all.bytes else { return one }
     let signed = Measures.is_signed(kind = one.kind)
@@ -318,7 +322,8 @@ positional fn one_type(s: &Work) -> Known {
   // An array says how many bits of its last element are used.
   let used = if kind == array then tag >> Layouts.used_shift else 0
   if tag != kind | (used << Layouts.used_shift) { s.refuse(.form) }
-  if s.gpu and (kind == pool or kind == handle or kind == named or kind == factual or used != 0) { s.refuse(.kind) }
+  let is_state_only = kind == pool or kind == handle or kind == named or kind == factual or kind == identity
+  if s.gpu and (is_state_only or used != 0) { s.refuse(.kind) }
   if kind == vector or kind == array or kind == pool {
     one.of = s.carry_type()
     one.count = s.carry_word()
@@ -341,6 +346,14 @@ positional fn one_type(s: &Work) -> Known {
       one.all = taken(all = laid.all)
       one.makes = true
     }
+  } else if kind == identity {
+    // The type of its number, and the name of the id type, `Module.Name`.
+    one.of = s.carry_type()
+    let of = s.known_at(one.of)
+    let name = s.carry_string()
+    if not of.counts or name == "" { s.refuse(.kind) }
+    one.all = of.all
+    one.folds = true
   } else if kind == handle {
     let _ = s.carry_string()
     one.count = s.carry_word()
@@ -839,7 +852,7 @@ const drafted: [u8] = [
   'a', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 const described: [u8] = [
-  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 3, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 2, 0,
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 4, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 2, 0,
   0, 0, 6, 0, 0, 0, 17, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 2, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 4, 0, 0, 0, 1, 0,
   0, 128, 3, 0, 0, 0, 4, 0, 0, 0, 5
@@ -940,4 +953,36 @@ example {
   b.folded and b.bytes == 1 and c.folded and c.bytes == 1
   d.folded and d.bytes == 1 and w.folded and w.bytes == 1
   not e.folded and e.bytes == 8 and e.align == 8
+}
+
+// A struct with one member of the id type `Bay.Ship`, which counts to 64 in a byte.
+const id_member: [u8] = [
+  26, 2, 0, 0, 1, 64,                                    // 0: `u8 in 1..=64`
+  30, 0, 0, 0, 0, 0, 0, 0, 8, 0, 'B', 'a', 'y', '.', 'S', 'h', 'i', 'p',  // 1: the id type
+  18, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 2: the struct
+]
+
+// An id is laid out as its number, and read with the name of its type. A byte of it is a value from 1 to 64: 0 is no id.
+property(byte: u8) {
+  let room = stack(Room)
+  room.known = stack([Known; 4])
+  room.index = stack([u32; 4])
+  room.levels = stack([Level; 4])
+  room.slots = stack([u64; 8])
+  room.keys = stack([u64; 8])
+  room.uses = stack([u32; 8])
+  let out = stack([u8; 128])
+  let bytes = write(rule = 1, count = 3, draft = id_member, image = "", room = &room, out = out) else { return false }
+  let text = out[0..bytes] else { return false }
+  let l = stack(Layouts.Layout)
+  l.open(types = stack([Layouts.Type; 8]), text = text) == .none
+  l.bytes == 1
+  let of = l.types[1] else { return false }
+  of.kind == .id and of.bytes == 1 and not of.zeros
+  let r = stack(Readers.Reader)
+  r.open(l.text[of.from + 4..] else "")
+  r.string() == "Bay.Ship"
+  let block = stack([u8; 1])
+  block[0] = byte
+  l.holds(block) == (byte >= 1 and byte <= 64)
 }
