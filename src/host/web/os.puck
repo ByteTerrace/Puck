@@ -641,6 +641,12 @@ export fn thread_cycles() -> u64 { return 0 }
 /// Nor its moves.
 export fn thread_moves() -> u64 { return 0 }
 
+/// Nor the instructions of a program that it starts.
+export fn count_started() -> u64 { return 0 }
+
+/// There is no count to end.
+export fn instructions_of(counter: u64) -> u64? { return none }
+
 /// Nor anything else.
 export fn open_counter(kind: u32, event: u64) -> ptr { return null }
 

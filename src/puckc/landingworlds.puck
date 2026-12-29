@@ -1,5 +1,11 @@
 /// The groups of a landing that go through the worlds of the checkout: they play each on one core and on eight, check
 /// it, and make the images and the composition that a page has of it.
+///
+/// `worlds-counted` plays each for 60 ticks and for 3660, three times each. The difference of the two leaves out what
+/// the node takes to start, which is far more than a tick of a small world, and has a minute of play in it. Three runs,
+/// of which the least counts, since what the node does by the clock only adds: at landing 140, runs of one build with 7
+/// to 74 billion instructions lay within 0.03 percent of each other, but one of `shoal` was 0.28 percent above the
+/// others and some of `moon` 0.13.
 raw module LandingWorlds
 import LandingRuns
 import Landings
@@ -29,6 +35,42 @@ positional fn code_of(m: &Shell.Shell, one: LandingRuns.Job) -> [u8] {
   return if one.ran then m.room.decimal(one.code) else "?"
 }
 
+// The ticks that a world plays to be held to its digests.
+const first_ticks: u32 = 60
+
+// The run of the world [name] for [ticks] ticks with seed 7 on [cores] cores, which keeps its state in the folder [out]
+// of the landing and writes what it says to the file [log] there.
+positional fn run_of(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  name: [u8],
+  ticks: u32,
+  cores: [u8],
+  out: [u8],
+  log: [u8],
+) -> LandingRuns.Job {
+  let all = LandingRuns.words(
+    &m,
+    [
+      "run",
+      m.room.joined(["worlds/", name]),
+      "--fresh",
+      "--headless",
+      "--ticks",
+      m.room.decimal(ticks),
+      "--seed",
+      "7",
+      "--cores",
+      cores,
+      "--cache-at",
+      of.cache,
+      "--out",
+      of.in_folder(&m, out)
+    ],
+  )
+  return LandingRuns.job(&m, all, of.in_folder(&m, log))
+}
+
 // Plays each world for 60 ticks on [cores] cores, [beside] at a time, into the folder [folder] of the landing, and
 // keeps a line for each in the file [result]: its name, its exit code and the digests of what it holds. Returns how
 // many ran.
@@ -46,17 +88,8 @@ positional fn play(
   let jobs = stack(Lists.List(LandingRuns.Job))
   for one in worlds.used() {
     let name = Paths.name_of(one.text)
-    let world = m.room.joined(["worlds/", name])
-    let out = of.in_folder(&m, m.room.joined([folder, "/", name]))
-    let all = LandingRuns.words(
-      &m,
-      [
-        "run", world, "--fresh", "--headless", "--ticks", "60", "--seed", "7", "--cores", cores, "--cache-at", of.cache,
-        "--out", out
-      ],
-    )
-    let log = of.in_folder(&m, m.room.joined([folder, "-", name, ".txt"]))
-    m.room.push(&jobs, LandingRuns.job(&m, all, log))
+    let log = m.room.joined([folder, "-", name, ".txt"])
+    m.room.push(&jobs, run_of(&m, &of, name, first_ticks, cores, m.room.joined([folder, "/", name]), log))
   }
   LandingRuns.run_beside(&m, of.program, &jobs.used(), beside)
   let lines = stack(Lists.List(u8))
@@ -190,6 +223,112 @@ export positional fn on_eight_cores(m: &Shell.Shell, of: &LandingRuns.Setup, t: 
     t.tells_bad(&m, ["1 core and 8 cores differ:", other_worlds(&m, one, eight)])
   }
   t.compared(&m, good)
+}
+
+// The ticks whose instructions are counted: a minute of a world that has 60 in a second. A run of [first_ticks] and one
+// of so many more have the same start, which their difference leaves out.
+const counted_ticks: u32 = 3600
+// What a run does by the clock beside its ticks only adds to a count, so the least of some is nearest to the ticks.
+const runs_counted: u32 = 3
+
+// The least count of the runs [done] of one world, [from] and each one that is [step] behind it, or `none` if one has
+// none.
+positional fn least_of(done: [LandingRuns.Job], from: u64, step: u64) -> u64? {
+  var least = greatest(u64)
+  for nth in 0..runs_counted {
+    let one = done[from + step * nth] else { return none }
+    let count = one.instructions else { return none }
+    least = min(least, count)
+  }
+  return least
+}
+
+/// `worlds-counted`: the instructions that a tick of each world takes on one core, by the processor's own count, held
+/// against the landing before. The time of a run says as much only on a machine that does nothing else.
+export positional fn instructions_counted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let worlds = stack(Lists.List(Shell.Path))
+  if not worlds_of(&m, &of, &t, &worlds) { return }
+  let names = worlds.used()
+  // The first round builds what the cache of the landing lacks, so that no count has a build in it. Then the short runs
+  // and the long ones alternate.
+  let rounds = stack(Lists.List(LandingRuns.Job))
+  for round in 0..=2 * runs_counted {
+    let jobs = stack(Lists.List(LandingRuns.Job))
+    let ticks = if round != 0 and round % 2 == 0 then first_ticks + counted_ticks else first_ticks
+    for world in names {
+      let place = m.room.joined(["counted/", Paths.name_of(world.text)])
+      let log = m.room.joined([place, "-", m.room.decimal(round), ".txt"])
+      var one = run_of(&m, &of, Paths.name_of(world.text), ticks, "1", place, log)
+      one.counts = round != 0
+      m.room.push(&jobs, one)
+    }
+    LandingRuns.run_beside(&m, of.program, &jobs.used(), 2)
+    m.room.push_all(&rounds, jobs.used())
+  }
+  let done = rounds.used()
+  let each = length(names)
+  let lines = stack(Lists.List(u8))
+  let failed = stack(Lists.List(u8))
+  let missing = stack(Lists.List(u8))
+  var counted: u64 = 0
+  for k in 0..each {
+    let name = Paths.name_of(names[k].text)
+    if not all(for round in 0..=2 * runs_counted {
+      let one = done[round * each + k] else LandingRuns.Job()
+      one.ran and one.code == 0
+    }) {
+      m.room.push_all(&failed, m.room.joined([" ", name]))
+      m.room.push_all(&lines, m.room.joined([name, " ", m.room.decimal(counted_ticks), " none\n"]))
+      continue
+    }
+    let held = stack(Lists.List(u8))
+    Landings.put_holds(&m.room, of.text_in(&m, m.room.joined(["counted/", name, "-2.txt"])), &held)
+    var count: [u8] = "none"
+    if let start = least_of(done, each + k, 2 * each) {
+      if let whole = least_of(done, 2 * each + k, 2 * each) {
+        count = m.room.decimal(sat(whole - start) / counted_ticks)
+        wrap(counted += 1)
+      }
+    }
+    if count == "none" { m.room.push_all(&missing, m.room.joined([" ", name])) }
+    m.room.push_all(
+      &lines,
+      m.room.joined([name, " ", m.room.decimal(counted_ticks), " ", count, " ", held.used(), "\n"]),
+    )
+  }
+  if failed.count != 0 { t.tells_bad(&m, ["not all runs ended with 0 of:", failed.used()]) }
+  let file: [u8] = "worlds-counted.txt"
+  let before: [u8]? = m.read(of.in_baseline(&m, file))
+  // Where the runs themselves failed the counter is not what is missing.
+  if counted == 0 and failed.count == 0 {
+    if (before else Landings.no_counter) != Landings.no_counter {
+      t.tells_bad(&m, ["no counter here, and t", of.before, " has counts"])
+    }
+    t.keeps_file(&m, &of, file, Landings.no_counter)
+    if of.moved != "" { t.tells(&m, ["`--moved` answers nothing here"]) }
+    t.nothing_to_compare(&m, ["no counter here"])
+    return
+  }
+  if missing.count != 0 { t.tells_bad(&m, ["not counted:", missing.used()]) }
+  let earlier = before else Landings.no_counter
+  if earlier == Landings.no_counter {
+    if before == none {
+      t.no_baseline(&m, &of, "the instructions of the worlds", file)
+    } else {
+      t.tells(&m, ["t", of.before, " had no counter: kept"])
+    }
+    if of.moved != "" { t.tells(&m, ["`--moved` answers nothing: there is no count before"]) }
+    t.keeps_file(&m, &of, file, lines.used())
+    t.compared(&m, counted)
+    return
+  }
+  let found = stack(Landings.Moves)
+  Landings.put_moves(&m.room, earlier, lines.used(), of.before, of.moved, &found)
+  t.keeps_file(&m, &of, file, found.kept.used())
+  if found.more.count != 0 { t.tells_bad(&m, [found.more.used()]) }
+  if found.told.count != 0 { t.tells(&m, [found.told.used()]) }
+  t.tells(&m, [m.room.decimal(found.both), " worlds held against t", of.before])
+  t.compared(&m, found.both)
 }
 
 /// `worlds-check`: a check of each world, whose failures have to be among those that are known.

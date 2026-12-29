@@ -18,6 +18,8 @@ export struct Setup {
   cache: [u8] = ""     /// The build cache of the worlds and the passes.
   seeds_by: [u8] = ""  /// The compiler that makes the first seed.
   keeps: [u8] = ""     /// Why `states` writes what it expects anew, or nothing for not.
+  /// Why worlds take more instructions than before: a line `<world>=<why>` for each that is answered.
+  moved: [u8] = ""
   chosen: u32 = 0      /// The groups, a bit for each ([Landings.bit_of]).
   is_partial: bool = false  /// Whether not all groups were asked for. Such a landing is nobody's baseline.
 }
@@ -152,8 +154,16 @@ export positional fn run_seed(of: &Setup, m: &Shell.Shell, t: &Tally, all: [u8],
 }
 
 /// A program that runs beside others: its arguments, the file for what it says with a NUL behind it, or nothing for the
-/// streams of this process, and once it ran its exit code.
-export struct Job { arguments: [u8] = "" log: [u8] = "" ran: bool = false code: u32 = 0 }
+/// streams of this process, and once it ran its exit code. Where it asks for that ([Job.counts]) it has the
+/// instructions too that the program took, or `none` where the system counts none.
+export struct Job {
+  arguments: [u8] = ""
+  log: [u8] = ""
+  counts: bool = false
+  ran: bool = false
+  code: u32 = 0
+  instructions: u64? = none
+}
 
 /// The job with [arguments], which writes what it says to the file [log], made anew.
 export positional fn job(m: &Shell.Shell, arguments: [u8], log: [u8]) -> Job {
@@ -175,20 +185,15 @@ fn follow(given: ptr) -> u32 {
     let nth = atomic_add(u32, address(r.next), 1)
     if nth >= r.count { break }
     let one = &jobs[nth] else { break }
-    if one.log == "" {
-      if let code = Os.run_program(path = address(r.program), arguments = one.arguments) {
-        one.code = code
-        one.ran = true
-      }
-    } else {
-      let log = Os.open_append(path = address(one.log))
-      if log == 0 { continue }
-      if let code = Os.run_program_into(path = address(r.program), arguments = one.arguments, to = log) {
-        one.code = code
-        one.ran = true
-      }
-      Os.close(file = log)
+    let log = if one.log == "" then 0 else Os.open_append(path = address(one.log))
+    if one.log != "" and log == 0 { continue }
+    let counter = if one.counts then Os.count_started() else 0
+    if let code = Os.run_program_into(path = address(r.program), arguments = one.arguments, to = log) {
+      one.code = code
+      one.ran = true
     }
+    if counter != 0 { one.instructions = Os.instructions_of(counter = counter) }
+    if log != 0 { Os.close(file = log) }
   }
   let _ = atomic_add(u32, address(r.ended), 1)
   Os.wake(at = address(r.ended), count = 1)

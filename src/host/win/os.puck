@@ -1762,6 +1762,13 @@ export fn thread_cycles() -> u64 {
 /// for a thread, as on Windows.
 export fn thread_moves() -> u64 { return 0 }
 
+/// Counts nothing, and returns 0: Windows gives the counters of the processor only to a trace of the whole system,
+/// which takes an administrator.
+export fn count_started() -> u64 { return 0 }
+
+/// There is no count to end.
+export fn instructions_of(counter: u64) -> u64? { return none }
+
 /// Has the processor count an event for this thread, or gives null: Windows lets no program read such a counter by
 /// itself.
 export fn open_counter(kind: u32, event: u64) -> ptr { return null }
