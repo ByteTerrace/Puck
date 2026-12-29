@@ -1,0 +1,5 @@
+// The index of a draw is the whole sum, also where the type of its parts does not have it.
+module ADrawAtASum
+random sea
+state { near: u16 = 65535 got: u32 = 0 }
+tick { got = random_at(sea, near + near) }
