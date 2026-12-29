@@ -288,8 +288,11 @@ positional fn lay(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, 
         counter = region.params.at
         let from = range_of(&s, &body, &facts, region.owner, body.read(around, 0))
         let until = range_of(&s, &body, &facts, region.owner, body.read(around, sat(around.operands.count - 1)))
+        let high = until.high.more(i256(around.sort) - 1)
+        // Clipping both ends to one number could make repeated draws look unique.
+        if from.low.near() < -longest or high.near() > longest { return }
         first = clamp(from.low.near(), -longest, longest)
-        last = (i128(clamp(until.high.near(), -longest, longest)) - 1)
+        last = clamp(high.near(), -longest, longest)
       } else {
         // Its turns have no number, and only that there can be two counts.
         let most = Proven.turns(&facts, region.owner) else 2

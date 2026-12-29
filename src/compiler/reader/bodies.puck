@@ -16,6 +16,7 @@ import Constants
 import Core
 import Dotting
 import Draft
+import Edges
 import Exits
 import Expressing
 import Gathering
@@ -1613,38 +1614,56 @@ positional fn listed(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> W
   return Written.list(&c, &state)
 }
 
+/// The numbers of a loop in a constant table. Keep the first number itself because each element can begin a new draft.
+export struct ListedRange { first: Edges.End type: u32 count: u32 }
+
+/// Counts the turns that give elements to a constant table. Reports a nonconstant end or a range too long for a table
+/// and returns `none` in either case.
+export positional fn listed_range(c: &Writing.Writer, parts: Turnings.Each) -> ListedRange? {
+  if parts.until == nowhere {
+    c.s.tell(.T048, parts.from, "A loop needs a range, a list or a population\nplaceholder: 0..0", "", "")
+    return none
+  }
+  let over = gone_over(&c, parts)
+  if not over.is_right { return none }
+  let first = c.draft.constant(over.from) else {
+    c.s.kept.push(&c.s.unsure, Modules.Doubt(node = parts.from))
+    return none
+  }
+  let end = c.draft.constant(over.until) else {
+    c.s.kept.push(&c.s.unsure, Modules.Doubt(node = parts.until))
+    return none
+  }
+  let many = end.minus(first).more(if parts.is_inclusive then 1 else 0)
+  if many.near() > Constants.most {
+    c.s.tell(
+      .T016,
+      parts.until,
+      "A table holds at most {a} elements\nhelp: Shorten the range.",
+      c.s.kept.decimal(Constants.most),
+      "",
+    )
+    return none
+  }
+  return ListedRange(first = first, type = over.type, count = clamp(many.near(), 0, Constants.most))
+}
+
 // `for i in 0..6 { .. }` in a list of a constant: gives the list the element of each turn, and returns how many. What
 // is not known here is told by whoever works the constant out.
 positional fn listed_turns(c: &Writing.Writer, state: &Written.Listed, node: u32) -> u32 {
   let parts = parts_of(&c, node)
   let d = &c.draft
-  if parts.until == nowhere {
-    c.s.tell(.T048, parts.from, "A loop needs a range, a list or a population\nplaceholder: 0..0", "", "")
+  let over = listed_range(&c, parts) else {
     state.is_right = false
     return 0
   }
-  let first = index(&c, parts.from)
-  let second = index(&c, parts.until)
-  let a = d.constant(first) else {
-    c.s.kept.push(&c.s.unsure, Modules.Doubt(node = parts.from))
-    state.is_right = false
-    return 0
-  }
-  let b = d.constant(second) else {
-    c.s.kept.push(&c.s.unsure, Modules.Doubt(node = parts.until))
-    state.is_right = false
-    return 0
-  }
-  let low = clamp(a.near(), 0, greatest(u32))
-  let high = clamp(b.near(), 0, greatest(u32)) + (if parts.is_inclusive then 1 else 0)
   let body = parts.body
   let is_one = c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value
   let last = if is_one then c.s.first(c.s.first(body)) else body
-  var many: u32 = 0
-  for i in low..max(low, high) bound Constants.most {
+  for i in 0..over.count {
     let names = d.locals.count
-    let counter = d.number(c.s.plain(.u32), i)
-    let own = Draft.Local(node = node, type = c.s.plain(.u32), stands = .value, value = counter, counts = true)
+    let counter = d.number_in(over.type, over.first.more(i), 0)
+    let own = Draft.Local(node = node, type = over.type, stands = .value, value = counter, counts = true)
     let _ = Designating.declare(&c, own, parts.names)
     var given = Writing.Found()
     if is_one {
@@ -1655,9 +1674,8 @@ positional fn listed_turns(c: &Writing.Writer, state: &Written.Listed, node: u32
     }
     Written.element_given(&c, &state, last, given)
     d.end_names(names)
-    wrap(many += 1)
   }
-  return many
+  return over.count
 }
 
 positional fn members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_said: bool) -> Writing.Found {

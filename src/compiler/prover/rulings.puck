@@ -241,7 +241,8 @@ positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bo
       return f.cycle == 0 or (f.cycle != nowhere and f.cycle != k.f.cycle)
     }
     falls { return is_less_deep(&k, own) }
-    trips { return Bounding.is_most(&k, a, greatest(u32)) }
+    // The distance can be small where subtracting the limit from a sum would go below least(i256).
+    trips { return Bounding.fits(&k, a, Bounds.up_to(Edges.of(own.number))) }
     lasts { return Bounding.is_most(&k, a, greatest(u32)) and Bounding.is_least(&k, b, 1) }
     whole_steps { return missed(&k, own, a, b) == .nothing }
     // No numbers say these.
@@ -558,7 +559,7 @@ positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
     }
     positive { Bounding.is_from(&k, a, 0) }
     given, holds { Premises.holds(&k, a, true) }
-    trips { Bounding.is_to(&k, a, greatest(u32)) }
+    trips { Bounding.is_to(&k, a, own.number) }
     claim {
       let f = k.heads.functions[own.other] else { return }
       let claim = k.heads.claims[i64(f.claims.at) + own.number] else { return }

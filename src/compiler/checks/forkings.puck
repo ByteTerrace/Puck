@@ -264,15 +264,19 @@ export positional fn work(to: &Forkings, types: &Types.Table, body: &Core.Body, 
 // Notes the step that asks for another turn of the loop [at], if that has one turn and no more.
 positional fn once(to: &Forkings, body: &Core.Body, at: u32, step: Core.Step) {
   if step.flags & .counts == .none { return }
-  let from = Nosmaller.number(&body, body.read(step, 0)) else { return }
-  let until = Nosmaller.number(&body, body.read(step, sat(step.operands.count - 1))) else { return }
-  if until - from != 1 { return }
+  let from = body.value(body.read(step, 0))
+  let until = body.value(body.read(step, sat(step.operands.count - 1)))
+  if from.is != .constant or until.is != .constant { return }
+  let first = body.numbers[from.of] else { return }
+  let end = body.numbers[until.of] else { return }
+  if end.minus(first).more(step.sort).near() != 1 { return }
   let head = body.regions[step.region] else { return }
   for k in head.first..min(head.end, sat(head.first + 4)) {
     let one = body.step(k)
     if one.op != .branch { continue }
     let asks = body.maker(body.read(one, 0))
-    if asks.op == .less and body.read(asks, 0) == head.params.at { to.once[at] = k else { return } }
+    let test: Core.Op = if step.sort == Core.inclusive then .at_most else .less
+    if asks.op == test and body.read(asks, 0) == head.params.at { to.once[at] = k else { return } }
     return
   }
 }

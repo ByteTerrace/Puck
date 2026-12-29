@@ -257,6 +257,7 @@ export struct Head {
   row: u32 = nowhere
   index: u32 = nowhere      // The value that counts its turns.
   test: u32 = nowhere       // The branch that asks whether it turns again, if it is asked at the end.
+  past: u32 = nowhere       // The number past an inclusive end, only where that fits.
 }
 
 // Puts behind [to] the type of each parameter of [f] with the types [given] put into it, or 0 for a function.

@@ -21,6 +21,7 @@ import Core
 import Counting
 import Edges
 import Edited
+import LongNumbers
 import Proven
 import Invoking
 import Lists
@@ -632,6 +633,7 @@ positional fn answers(w: &Weaving.Loom, own: Core.Step) depth Weaving.most_deep 
 
 // Writes the construct [at], and returns whether what comes behind it is written too.
 positional fn construct(w: &Weaving.Loom, at: u32, own: Core.Step) -> bool depth Weaving.most_deep bound greatest(u32) {
+  if own.op == .branch and own.flags & .made != .none and last_turn(&w, own) { return true }
   let begins = stack(Lists.List(u32))
   if own.op == .loop {
     let params = Weaving.region(&w, own.region).params
@@ -1213,6 +1215,17 @@ positional fn turns(
   let kept = w.l.undone.count
   let threads = w.threads
   let has_index = w.indexed[at] else false
+  // Keep the comparison of the next number with a stop outside the loop where that stop fits.
+  // This is the form the passes on loops, including lanes, look for.
+  var past = nowhere
+  if own.sort == Core.inclusive {
+    let last = w.l.body.read(own, sat(own.operands.count - 1))
+    let type = w.l.class(region.params.at)
+    let end = w.l.facts.range_at(at, last) else w.l.range(last)
+    if type.kind.bytes() <= 16 and end.high.is_below(Bounds.full(type.kind).high) {
+      past = w.l.both(.add, .proved, w.l.as_type(last, type), w.l.constant(type, 1))
+    }
+  }
   let row = w.l.put(Pir.Step(op = .loop, traits = if has_index then .indexed else .none), begins)
   Weaving.enters(&w, row, false, kept)
   let inner = w.l.region
@@ -1221,7 +1234,9 @@ positional fn turns(
   let index = if has_index then w.l.fresh(Pir.single(kind = .u32)) else nowhere
   let next = Weaving.binds_all(&w, region.params, params.used())
   w.threads = w.l.c.room.put_all(&w.values, params.used()[next..] else [])
-  w.l.c.room.push(&w.heads, Weaving.Head(step = at, row = row, index = index, test = test))
+  // An inclusive loop already asks before the step. Its head guards only the first turn.
+  let repeat = if own.sort == Core.inclusive then nowhere else test
+  w.l.c.room.push(&w.heads, Weaving.Head(step = at, row = row, index = index, test = repeat, past = past))
   Weaving.begin_join(&w, true)
   says_carried(&w, region.params)
   if test == nowhere {
@@ -1260,7 +1275,7 @@ positional fn bounds(w: &Weaving.Loom, at: u32, own: Core.Step, row: u32, turns_
   } else if own.flags & .counts != .none {
     let from = w.l.range(w.l.body.read(own, 0))
     let until = w.l.range(w.l.body.read(own, sat(own.operands.count - 1)))
-    most = clamp(until.high.minus(from.low).near(), 1, 1 << 32)
+    most = clamp(until.high.minus(from.low).more(own.sort).near(), 1, 1 << 32)
   } else {
     // One in a script that waits in each turn never gets to the next one here. One without an end has no number.
     // A way of a turn that does not wait (`continue`) begins the next one here. Its `for` was asked to take no more
@@ -1276,6 +1291,99 @@ positional fn bounds(w: &Weaving.Loom, at: u32, own: Core.Step, row: u32, turns_
   let step = &w.l.c.steps.used()[row] else { return }
   step.number = most
   step.traits = step.traits | .ends
+}
+
+// Put the two ways at the end of an inclusive turn into one conditional jump. Only the way back reads the next
+// number. Where the last number can be the greatest, its unused successor may wrap and the test reads this number.
+positional fn last_turn(w: &Weaving.Loom, own: Core.Step) -> bool {
+  if not Weaving.join(&w).is_loop { return false }
+  let head = w.heads.last() else { return false }
+  let l = &w.l
+  let loop_ = l.body.step(head.step)
+  if loop_.sort != Core.inclusive { return false }
+  let params = Weaving.region_of(&w, head.step).params
+  let cond_step = l.body.maker(l.body.read(own, 0))
+  let last = l.body.read(loop_, sat(loop_.operands.count - 1))
+  if cond_step.op != .less or l.body.read(cond_step, 0) != params.at or l.body.read(cond_step, 1) != last {
+    return false
+  }
+  let first = Weaving.region(&w, own.region)
+  if first.beside == 0 { return false }
+  let other = Weaving.region(&w, first.beside)
+  if first.first >= first.end or other.first >= other.end or other.first + 1 != other.end { return false }
+  if not Weaving.is_reached(&w, first.first) or not Weaving.is_reached(&w, other.first) { return false }
+  let off = l.body.step(other.first)
+  let back = first.end - 1
+  let on = l.body.step(back)
+  if off.op != .leave or off.to != head.step or on.op != .again or on.to != head.step { return false }
+  let stepped = l.body.read(on, 0)
+  let add = l.body.maker(stepped)
+  let inc = l.body.value(l.body.read(add, 1))
+  if add.op != .add
+      or l.body.read(add, 0) != params.at
+      or inc.is != .constant
+      or (l.body.numbers[inc.of] else Edges.End()) != Edges.of(1) {
+    return false
+  }
+  // A check that stays to be asked, or any step that makes a value for the next turn, must stay on its way.
+  for k in first.first..back {
+    let s = l.body.step(k)
+    if s.op == .add and s.value == stepped { continue }
+    if s.op == .check and s.asks == .fits and s.to == nowhere and not is_left_open(&w, k, s) { continue }
+    return false
+  }
+  let type = l.class(params.at)
+  let begins = stack(Lists.List(u32))
+  var cond = l.one(l.body.read(own, 0))
+  if type.kind.bytes() == 32 {
+    let words = l.words_in(params.at)
+    let one = l.number_words(Edges.of(1), words)
+    l.c.room.push_all(&begins, LongNumbers.sum(&l, l.long(params.at, words), one, false))
+  } else {
+    let mode: Pir.Mode = if head.past == nowhere then .wrap else .proved
+    let next = l.both(.add, mode, l.one(params.at), l.constant(type, 1))
+    if head.past != nowhere { cond = l.both(.less, .proved, next, head.past) }
+    l.c.room.push(&begins, next)
+  }
+  l.at = back
+  for nth in 1..max(params.count, 1) { Weaving.hands(&w, l.body.read(on, nth), sat(params.at + nth), &begins) }
+  let kept = l.undone.count
+  let others = stack(Lists.List(u32))
+  l.at = other.first
+  let _ = goal_with(&w, off, &others)
+  let ends = leave_goal(&w, head.step, &others)
+  l.ends(kept)
+  Weaving.exits(
+    &w,
+    Weaving.Exit(
+      to = Weaving.sorts * min(head.step, 1 << 29) + Weaving.again_in,
+      values = l.c.room.put_all(&w.values, begins.used()),
+      if_so = cond,
+      other = ends,
+      others = l.c.room.put_all(&w.values, others.used()),
+    ),
+  )
+  return true
+}
+
+// Follows short leaving steps behind the construct [at], putting what the last one hands on into [others].
+positional fn leave_goal(w: &Weaving.Loom, at: u32, others: &Lists.List(u32)) -> u32 {
+  var ends = Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it
+  var one = at
+  for _ in 0..8 {
+    if not Weaving.goes_soon(&w, one) or not Weaving.is_nested(&w, one) { break }
+    // What comes behind only says where the way goes, so the question leads there at once.
+    let there = stack(Lists.List(u32))
+    w.l.c.room.push_all(&there, others.used())
+    Weaving.binds_early(&w, one, there.used())
+    others.clear()
+    var next = Weaving.behind(&w, one)
+    while w.l.body.step(next).op != .leave and w.l.body.step(next).op != .answer bound 8 { next = sat(next + 1) }
+    ends = goal_with(&w, w.l.body.step(next), &others)
+    if ends == Weaving.away { break }
+    one = w.l.body.step(next).to
+  }
+  return ends
 }
 
 // Begins the next turn with what the step [own] hands on.
@@ -1311,21 +1419,7 @@ positional fn begins_again(w: &Weaving.Loom, at: u32, begins: [u32]) depth Weavi
   let off = Surveying.off_of(&w, head.test)
   for nth in 0..target.count { Weaving.hands(&w, w.l.body.read(off, nth), sat(target.value + nth), &others) }
   for v in Weaving.brought_by(&w, at) { Weaving.hands(&w, v, v, &others) }
-  var ends = Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it
-  var one = at
-  for _ in 0..8 {
-    if not Weaving.goes_soon(&w, one) or not Weaving.is_nested(&w, one) { break }
-    // What comes behind only says where the way goes, so the question leads there at once.
-    let there = stack(Lists.List(u32))
-    w.l.c.room.push_all(&there, others.used())
-    Weaving.binds_early(&w, one, there.used())
-    others.clear()
-    var next = Weaving.behind(&w, one)
-    while w.l.body.step(next).op != .leave and w.l.body.step(next).op != .answer bound 8 { next = sat(next + 1) }
-    ends = goal_with(&w, w.l.body.step(next), &others)
-    if ends == Weaving.away { break }
-    one = w.l.body.step(next).to
-  }
+  let ends = leave_goal(&w, at, &others)
   Weaving.exits(
     &w,
     Weaving.Exit(

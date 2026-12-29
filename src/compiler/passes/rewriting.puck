@@ -1280,12 +1280,15 @@ positional fn longer(p: &Pools.Pool, had: Spans.Span, more: [u32]) -> Spans.Span
 
 // ---- Loops
 
-// What a number that a loop carries does in each turn: it grows by [by], or shrinks by it, and another turn comes as
-// long as it is still on this side of [end].
-/// What a number that a loop carries does.
-///
-/// With [is_exact] another turn comes for every number but [end], so that it has to be met.
-export struct Count { by: i128 in 1..=1 << 62 = 1 end: u32 = nowhere is_up: bool = true is_exact: bool = false }
+/// How a loop counts, up or down by [by]. With [inclusive] it tests the current number against [end], otherwise the
+/// next. With [is_exact] it goes on until it meets that number.
+export struct Count {
+  by: i128 in 1..=1 << 62 = 1
+  end: u32 = nowhere
+  is_up: bool = true
+  is_exact: bool = false
+  inclusive: bool = false
+}
 
 // [v] without what only gives it another type or a claim.
 positional fn core(g: &Frame, v: u32) -> u32 {
@@ -1318,21 +1321,33 @@ positional fn outside(g: &Frame, v: u32, r: u32) -> u32 {
 
 // How the parameter [param] of the loop [r], which is [next] in the next turn, counts, if it does.
 positional fn counts(w: &Walker, g: &Frame, r: u32, param: u32, next: u32, until: u32) -> Count? {
-  let sum = maker(&g, core(&g, next))
+  let own = core(&g, next)
+  let sum = maker(&g, own)
   let reads = Pir.reads(of = &g.body, step = sum)
-  if (sum.op != .add and sum.op != .subtract) or sum.mode != .proved { return none }
-  if core(&g, reads[0] else nowhere) != param { return none }
+  if sum.op != .add and sum.op != .subtract { return none }
+  let from = reads[0] else { return none }
+  if core(&g, from) != param { return none }
   let by_node = outside(&g, reads[1] else nowhere, r)
   if by_node == nowhere { return none }
   let by = w.p.value(by_node) else { return none }
   if by == 0 or by > 1 << 62 or by < -(1 << 62) { return none }
-  let is_up = (by > 0) == (sum.op == .add)
-  let size = clamp(abs(by), 1, 1 << 62)
   let ask = maker(&g, until)
   let sides = Pir.reads(of = &g.body, step = ask)
   let a = sides[0] else { return none }
   let b = sides[1] else { return none }
-  let own = core(&g, next)
+  // Testing the counter itself leaves before a wrapped successor can be used. For != this needs
+  // a start no higher than the end, which [limits] and [turns_of] check. No conversion may intervene.
+  if sum.op == .add
+      and by == 1
+      and next == own
+      and from == param
+      and a == param
+      and (ask.op == .less or ask.op == .unequal) {
+    return Count(end = b, is_exact = ask.op == .unequal, inclusive = true)
+  }
+  if sum.mode != .proved { return none }
+  let is_up = (by > 0) == (sum.op == .add)
+  let size = clamp(abs(by), 1, 1 << 62)
   if ask.op == .unequal {
     if core(&g, a) == own { return Count(by = size, end = b, is_up = is_up, is_exact = true) }
     if core(&g, b) == own { return Count(by = size, end = a, is_up = is_up, is_exact = true) }
@@ -1935,27 +1950,29 @@ positional fn limits(w: &Walker, g: &Frame, r: u32, n: u32, start: u32, by: Coun
   let from = p.node(start).range
   if not all.is_known or not from.is_known { return }
   let end = outside(&g, by.end, r)
+  let test: Pir.Op = if by.inclusive then .at_most else .less
   // One that may miss its end is only known to stop there if it begins on this side and goes by ones.
   if by.is_exact {
     if end == nowhere or by.by != 1 or p.type(end) != type { return }
-    let is_before = if by.is_up then Folds.two(&p, .less, .proved, bool_type, start, end)
-        else Folds.two(&p, .less, .proved, bool_type, end, start)
+    let is_before = if by.is_up then Folds.two(&p, test, .proved, bool_type, start, end)
+        else Folds.two(&p, test, .proved, bool_type, end, start)
     if not p.is_truth(is_before, true) { return }
   }
   let ends = if end != nowhere then p.node(end).range else Pools.full((g.body.values[by.end] else Pir.Value()).type)
   if not ends.is_known { return }
   if by.is_up {
-    p.limit(n, Pools.Range(is_known = true, low = from.low, high = max(from.high, sat(ends.high - 1))))
+    let last = if by.inclusive then ends.high else sat(ends.high - 1)
+    p.limit(n, Pools.Range(is_known = true, low = from.low, high = max(from.high, last)))
   } else {
     p.limit(n, Pools.Range(is_known = true, low = min(from.low, sat(ends.low + 1)), high = from.high))
   }
   // The end is on the other side in every turn if it is in the first one.
   if end == nowhere or p.type(end) != type { return }
-  let first = if by.is_up then Folds.two(&p, .less, .proved, bool_type, start, end)
-      else Folds.two(&p, .less, .proved, bool_type, end, start)
+  let first = if by.is_up then Folds.two(&p, test, .proved, bool_type, start, end)
+      else Folds.two(&p, test, .proved, bool_type, end, start)
   if not p.is_truth(first, true) { return }
-  let each = if by.is_up then Folds.two(&p, .less, .proved, bool_type, n, end)
-      else Folds.two(&p, .less, .proved, bool_type, end, n)
+  let each = if by.is_up then Folds.two(&p, test, .proved, bool_type, n, end)
+      else Folds.two(&p, test, .proved, bool_type, end, n)
   p.learns(each, true)
 }
 
@@ -1986,10 +2003,10 @@ positional fn turns_of(
     let far: i128 = to - from else { return 0 }
     let way = if by.is_up then far else sat(-far)
     // One that passes its end goes on.
-    if by.is_exact and (way <= 0 or way % by.by != 0) { return 0 }
+    if by.is_exact and (way < 0 or (way == 0 and not by.inclusive) or way % by.by != 0) { return 0 }
     if way <= 0 { return 1 }
     if way > 1 << 64 { return 0 }
-    let all = (way + by.by - 1) / by.by
+    let all = (way + by.by - 1) / by.by + (if by.inclusive then 1 else 0)
     return if most > 0 then min(all, most) else all
   }
   return 0
