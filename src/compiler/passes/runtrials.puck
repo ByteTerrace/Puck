@@ -89,8 +89,8 @@ example {
   stops(claims_no_zero, [0]) == .refused
   stops(claims_an_order, [4, 5]) == .done
   stops(claims_an_order, [5, 5]) == .refused
-  stops(claims_of_two_words, [2, 0]) == .done
-  stops(claims_of_two_words, [2, 1]) == .refused
+  stops(claims_of_two_words, [2]) == .done
+  stops(claims_of_two_words, [3]) == .refused
 }
 
 const claims_a_range: [u8] = """
