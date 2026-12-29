@@ -131,10 +131,19 @@ and [player transfers](#ports).
 
 Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](arithmetic.md#2-fixed-point), structs, enums, and flag sets.
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
-Arrays, views, structs and enums stand in each other up to 64 deep, a number among them (`R013`).
-Statements and expressions nest up to 100 deep (`R013`). A line may leave its block with a `return`, a `break` or a
-`continue`, and a line of a test ends the test where it fails. In front of a line, in its block and in the blocks around
-it, stand [at most 1,000 such lines](../cases/refused/R013-lines-that-leave.puck) that have lines behind them (`R013`).
+A program stays within these limits (`R013`), and the message names the one that it passed:
+
+- A type is at most [64 types deep](../cases/refused/R013-deep-types.puck). Arrays, views, structs and enums stand in
+  each other, and the number at the bottom counts as one, so `[[u8; 2]; 3]` is 3 deep. All that walks through a type
+  counts on this.
+- [Statements and expressions](../cases/refused/R013-nesting.puck) stand at most 100 one inside another. A block, a
+  statement and an operand inside another each count one, while `a + b + c` and `else if` add none. Each walk over a
+  program goes a call deeper for each, and has its stack for so many.
+- At most 1,000 lines that may leave their block stand one behind another. A line may leave if it has a `return`, a
+  `break` or a `continue` in it, and every line of a test may. Those that count for a line are the ones in front of it
+  in its block and in the blocks around it, and itself, that have lines behind them: the compiled code puts what follows
+  each of them one level deeper. [One too many](../cases/refused/R013-lines-that-leave.puck) is mended by moving a run of
+  them into a function.
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
@@ -1256,7 +1265,7 @@ A node entry must list in `takes` each `raw` module whose code it runs, by any c
 
 ### Memory and processors
 
-- `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each, at most 64 in a function, `R013`; entire x86-64 frame must fit signed 32-bit bytes).
+- `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each; entire x86-64 frame must fit signed 32-bit bytes).
 - `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`. It has 64 bytes, and what a function reads, writes or shows [from that address](../cases/refused/E020-cells.puck) ends within them (`E020`). Of an address that comes from a parameter, a `var` or memory the checker does not know this.
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, `atomic_and(u64, p, x)`, `atomic_or(u64, p, x)`, `atomic_xor(u64, p, x)` and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` change a `u32` or a `u64` in one step for all threads and give what was there. See [PIR atomics](pir.md#34-words-that-threads-share).
 - `load_acquire(u32, p)` reads and `store_release(u32, p, x)` writes a word that threads share: an aligned `u8`, `u16`, `u32` or `u64`, or an enum or flags stored in one (`T024`). **Plain loads and stores have no order for another thread**, on any processor: two stores can be seen in either order, and two loads can be done in either order. An aligned word of up to 8 bytes is read and written as one, and that is all. Order comes from these two and from the atomic steps alone. A writer fills its data with plain stores and then says so with `store_release` of one word; a reader that finds this with `load_acquire` sees the data behind it. [PIR](pir.md#34-words-that-threads-share) has what each step promises: to write one word and then look at another that a second thread writes, take an atomic step and then `load_acquire`, on both sides. A plain load can come too early even behind an atomic step. Both are `raw` only and make the function `node`.
@@ -1417,7 +1426,8 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - One instance runs at a time. The wait point, deadline and live locals
   contribute to the state hash and survive saves and replay. Those locals need declared types (`A013`) and
   cannot hold views or references. State proofs expire across a wait.
-  Loop bounds count iterations per tick. A script has at most 254 waits (`R013`). Only scripts wait (`E015`),
+  Loop bounds count iterations per tick. A script has at most 254 waits, since which one it stands at is one byte of
+  the state (`R013`). Only scripts wait (`E015`),
   outside callees, `else`, population loops and handed blocks.
 - Edits match waits by text excluding numbers and by occurrence order.
   Changing duration keeps the deadline. See [script migration](layout.md#7-zeroing-and-what-migrations-derive)
@@ -1918,7 +1928,9 @@ and has to hold for [every input](#what-the-arrow-changes).
 A condition stands behind `when`, at the end of the line, and both sides can rely
 on it. A limit on one parameter belongs into its type, as in `to: T in 1..`.
 
-Each version of the function is tried as a `property` is, but not that for `float32`.
+Each version of the function is tried as a `property` is, but not that for `float32`. One `identity` has at most 16
+lines with `when`, since a test notes for each whether its condition ever held (`R013`). A function can have several
+`identity` blocks.
 
 - Both sides must have the same value for each input that meets the condition (`X004`).
   At least 32 inputs must meet it, or one where all that there are were tried.

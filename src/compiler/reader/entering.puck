@@ -21,9 +21,11 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
-// How deep a node can stand below its module: statements and expressions nest up to 100 deep (spec/lang.md), and
-// the declaration of a function, its body and the line stand around them.
-const most_levels: u32 = 104
+// Statements and expressions nest up to so deep (spec/lang.md): each walk over a program goes a call deeper for each
+// level, and has its stack for so many.
+const deepest: u32 = 100
+// How deep a node can stand below its module: the declaration of a function, its body and the line stand around those.
+const most_levels: u32 = deepest + 4
 
 // A node that is open where [nesting] stands. Of a block it has the line that the walk is in too.
 struct Open {
@@ -66,10 +68,11 @@ positional fn nesting(c: &Writing.Writer, node: u32) {
             or ((kind == .If or kind == .Conditional) and next == above.next))
     let level = if is_chain then above.level else sat(above.level + 1)
     if level > most_levels {
+      c.s.book.number = deepest
       c.s.tell(
         .R013,
         at,
-        "Nesting exceeds 100 levels\nnote: Blocks and expressions count.\nhelp: Move part into a function.",
+        "More than {number} statements and expressions stand one inside another here\nnote: A block, a statement and an operand inside another each count one, and `a + b + c` or `else if` add none. Each walk over a program goes a call deeper for each, with stack for so many.\nhelp: Give an inner part a name with `let`, or move it into a function.",
         "",
         "",
       )
@@ -113,10 +116,11 @@ positional fn leaves(c: &Writing.Writer, open: &Lists.List(Open), in_loop: bool)
     block.is_leaving = true
     block.leaving = sat(block.leaving + 1)
     if sat(block.around + block.leaving) > Pir.most_leaving {
+      c.s.book.number = Pir.most_leaving
       c.s.tell(
         .R013,
         block.line,
-        "More than 1,000 lines that may leave stand one inside another\nhelp: Move part into a function.",
+        "This is one more than the {number} lines that may leave their block and can stand one behind another\nnote: Counted are the lines with a `return`, a `break`, a `continue` or a condition of a test that have lines behind them, in this block and in the blocks around it. The compiled code puts what follows each of them one level deeper.\nhelp: Move a run of these lines into a function of its own, or write them as one `match` or a table.",
         "",
         "",
       )

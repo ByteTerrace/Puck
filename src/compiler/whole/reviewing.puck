@@ -156,7 +156,8 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     if code == 0 and not tried_again(&m, sources.used(), asked, host, &told) { code = wrong }
     let untried = Examining.untried_words(&m.room, round.untried)
     let unended = Examining.unended_words(&m.room, round.unended)
-    let unread = Examining.unread_words(&m.room, told.unread)
+    let seconds = asked.tries.effort.test_seconds
+    let unread = Examining.unread_words(&m.room, told.unread, told.unread_at, seconds)
     if code == 0 and not asked.json {
       praise(&m, &v, round.ran, coded, asked.tries, told.cut, untried, unended, unread)
     } else {
@@ -319,6 +320,8 @@ positional fn read_again(m: &Shell.Shell, sources: [Assembling.Source], asked: A
   let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
   if not holds { say(&m, &h.program, asked.json) }
   told.unread = found.unread
+  // Their places lie in memory of the program, which goes now.
+  told.unread_at = m.room.copy(found.unread_at)
   Making.close(&h)
   return holds
 }
@@ -422,6 +425,18 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
   }
 }
 
+// How the report of a check in which nothing failed begins. [unread] says which blocks the ARM64 reader did not finish,
+// or nothing: of those it cannot be said that all checks passed. Like a block that another part of a check does not
+// judge, one of these leaves the exit code at 0.
+positional fn opening(unread: [u8]) -> [u8] {
+  return if unread == "" then "All checks passed." else "No check failed, but not every block was held."
+}
+
+example {
+  opening("") == "All checks passed."
+  opening("1 block was not held") == "No check failed, but not every block was held."
+}
+
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
 // processor runs the blocks as machine code too, [untried] says which of them it did not, or nothing, [unended] which
 // of them nothing ran to their end, or nothing, and [unread] which the ARM64 reader did not finish, or nothing.
@@ -448,7 +463,7 @@ positional fn praise(
     told.twice = sat(told.twice + one.twice)
     told.twice_cut = sat(told.twice_cut + one.twice_cut)
   }
-  Shell.say("All checks passed.")
+  Shell.say(opening(unread))
   if told.examples == 0 and told.properties == 0 and told.identities == 0 {
     Shell.say(" No tests to run.\n")
     return

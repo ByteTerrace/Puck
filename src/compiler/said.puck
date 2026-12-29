@@ -610,7 +610,7 @@ const rules: [[u8]; Code] = [
   R009 = "A counted loop that can exceed 4294967295 iterations needs an explicit `bound`.",
   R011 = "Indices, slices and the bytes read by `load` or written by `store` must fit in the view.",
   R012 = "A slice must start at or before its exclusive end.",
-  R013 = "Split complex expressions into smaller parts and give intermediate results names and types.",
+  R013 = "The compiler has limits on how deep and how long what one writes can be, and the message says which one is passed, what it is and what to split.",
   R014 = "The argument to `sqrt` must be nonnegative.",
   R015 = "A declared range must contain at least one value and include every value assigned to it.",
   R016 = "Exact fixed-point formulas have a 256-bit limit and decimals allow at most nine fractional digits.",
@@ -697,7 +697,7 @@ const rules: [[u8]; Code] = [
   table: The list of a constant table by an enum names the variant of each element, so that the order of the variants says nothing; any other list has no names.
   """,
   T034 = "A `u64x4` operation must support four lanes together or two independent pairs.",
-  T035 = "Ranges apply to integers and fixed-point numbers, and a parameter bound must match the result type.",
+  T035 = "A range goes on integers and fixed-point numbers, its ends are numbers known when the program is built, and a parameter that ends the range of a result has the type of the result.",
   T036 = "Passing `&state` requires a `state` block and a call in its own statement.",
   T037 = "Use `.name` when the enum type is known and `Enum.name` when it is unknown.",
   T038 = "Converting between an enum and an integer requires a numbered enum.",

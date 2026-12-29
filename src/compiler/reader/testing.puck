@@ -72,7 +72,13 @@ export positional fn condition(c: &Writing.Writer, nth: u32, holds: u32, node: u
   if c.test.line != nowhere { return }
   if nth >= most_conditions {
     c.s.book.number = most_conditions
-    c.s.tell(.R013, node, "An `identity` takes at most {number} lines with `when`\nhelp: Split the identity.", "", "")
+    c.s.tell(
+      .R013,
+      node,
+      "This is line {a} with `when` of this `identity`, which can have {number}\nnote: A test notes for each such line whether its condition ever held, and has room for so many.\nhelp: Move this line and those behind it into a second `identity` of the same function.",
+      c.s.kept.decimal(nth + 1),
+      "",
+    )
     return
   }
   write(&c, open(&c, holds), conditions_at + nth)

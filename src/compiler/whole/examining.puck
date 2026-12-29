@@ -22,8 +22,9 @@
 ///
 /// A block that takes secrets says with them what its code may not tell. So the machine code for x86-64 of its first
 /// inputs runs twice more, one instruction at a time, with other secrets the second time, and the two runs have to be
-/// the same ([Twinning]). [Told.twice] counts the blocks for which that ran, of [Told.hidden]; where it did not, as in
-/// the interpreter, as WebAssembly and where no instruction can run alone, nothing says that they passed.
+/// the same ([Twinning]). [Told.twice] counts the blocks for which that ran, of [Told.hidden], whether or not the two
+/// runs were the same; where it did not, as for a block that fails before, in the interpreter, as WebAssembly and where
+/// no instruction can run alone, nothing says that they passed.
 ///
 /// The cost is that of reading the program, of each block the steps that it runs, and for machine code that of linking
 /// the program once. Each instruction that runs alone takes some µs.
@@ -173,28 +174,58 @@ example {
 }
 
 /// What says that the ARM64 reader did not finish blocks. [Eaching] looks for it in what each of its programs says.
-export const unread_here: [u8] = " not run to an end as ARM64 code"
+export const unread_here: [u8] = " not held as ARM64 code"
 
-/// Says in [room] that the ARM64 reader did not finish [count] blocks ([Told.unread]), or nothing for none.
-export positional fn unread_words(room: &Supplies.Supply, count: u32) -> [u8] {
+// So many blocks that the reader did not finish are named. Of more the number says how many.
+const most_named: u32 = 5
+
+/// Says in [room] that the ARM64 reader did not finish [count] blocks ([Told.unread]), of which [at] names the first as
+/// `file:line`, each in the [seconds] that one input of a block may take, or nothing for none.
+export positional fn unread_words(room: &Supplies.Supply, count: u32, at: [u8], seconds: u32) -> [u8] {
   if count == 0 { return "" }
+  let more: [u8] = if count <= most_named then "" else room.joined([" and ", room.decimal(count - most_named), " more"])
   return room.joined([
     room.decimal(count),
     if count == 1 then " block was" else " blocks were",
     unread_here,
-    ", which takes `puckc` longer than they may take"
+    ", at ",
+    at,
+    more,
+    ": the reader of `puckc` runs some hundred instructions for each one of the code, and did not finish in the ",
+    room.decimal(seconds),
+    " seconds that one input may take, or the ",
+    room.decimal(Trapping.most_block_seconds),
+    " that all inputs of a block may"
   ])
+}
+
+// Counts a block that the reader did not finish, which stands at [at], and names it among the first.
+positional fn count_unread(room: &Supplies.Supply, told: &Told, at: [u8]) {
+  told.unread = sat(told.unread + 1)
+  if told.unread > most_named { return }
+  told.unread_at = if told.unread == 1 then at else room.joined([told.unread_at, ", ", at])
 }
 
 example {
   let m = stack(Shell.Shell)
   m.arena.over(stack([u8; 1 << 12]))
   m.room.open(&m.arena.source)
-  unread_words(&m.room, 0) == ""
-  unread_words(
-    &m.room,
-    1,
-  ) == "1 block was not run to an end as ARM64 code, which takes `puckc` longer than they may take"
+  unread_words(&m.room, 0, "", 10) == ""
+  unread_words(&m.room, 1, "a.puck:3", 10) == m.room.joined([
+        "1 block was not held as ARM64 code, at a.puck:3: the reader of `puckc` runs some hundred instructions for ",
+        "each one of the code, and did not finish in the 10 seconds that one input may take, or the 1800 that all ",
+        "inputs of a block may",
+      ])
+  let told = stack(Told)
+  count_unread(&m.room, &told, "b.puck:9")
+  count_unread(&m.room, &told, "b.puck:9")
+  count_unread(&m.room, &told, "b.puck:9")
+  count_unread(&m.room, &told, "b.puck:9")
+  count_unread(&m.room, &told, "b.puck:9")
+  count_unread(&m.room, &told, "b.puck:9")
+  count_unread(&m.room, &told, "b.puck:9")
+  told.unread == 7 and told.unread_at == "b.puck:9, b.puck:9, b.puck:9, b.puck:9, b.puck:9"
+  Texts.find(text = unread_words(&m.room, told.unread, told.unread_at, 10), part = "b.puck:9 and 2 more: ") != none
 }
 
 /// Says in [room] how many blocks [unended] counts, which nothing tried to their end, and for want of what, or nothing
@@ -280,7 +311,8 @@ export struct Told {
   hidden: u32 = 0          /// How many of the blocks take secrets,
   twice: u32 = 0           /// how many of these ran twice as machine code, with other secrets the second time,
   twice_cut: u32 = 0       /// and of how many of them a run had more instructions than are written down.
-  unread: u32 = 0          /// Those that the ARM64 reader did not run to their end in the time that they may take.
+  unread: u32 = 0          /// Those that the ARM64 reader did not run to their end in the time that they may take,
+  unread_at: [u8] = ""     /// and where the first of these stand, in memory of the program.
 }
 
 /// What says that blocks which take secrets did not run twice. [Eaching] looks for it too.
@@ -295,7 +327,9 @@ export positional fn unpaired_words(room: &Supplies.Supply, hidden: u32, twice: 
     room.decimal(hidden - twice),
     " of ",
     room.decimal(hidden),
-    if hidden == 1 then " block that takes secrets" else " blocks that take secrets"
+    if hidden == 1 then " block that takes secrets" else " blocks that take secrets",
+    ", so nothing says that secrets are kept there. It runs for a block that holds as x86-64 code, where the processor ",
+    "and the system can run one instruction at a time"
   ])
 }
 
@@ -308,7 +342,11 @@ example {
     &m.room,
     2,
     0,
-  ) == "The check of two runs with other secrets did not run for 2 of 2 blocks that take secrets"
+  ) == m.room.joined([
+        "The check of two runs with other secrets did not run for 2 of 2 blocks that take secrets, so nothing says ",
+        "that secrets are kept there. It runs for a block that holds as x86-64 code, where the processor and the ",
+        "system can run one instruction at a time",
+      ])
 }
 
 /// How many blocks a unit has, and whether one of them asks a counter of the processor, so that it can come to
@@ -967,6 +1005,14 @@ positional fn run_all(
   }
 }
 
+// Whether two runs of the block with other secrets ran: those that differ, or of which the second fails, ran too.
+positional fn ran_twice(got: Ran) -> bool { return got.twice or got.differs or got.fails_other }
+
+example {
+  ran_twice(Ran(twice = true)) and ran_twice(Ran(differs = true))
+  ran_twice(Ran(fails_other = true)) and not ran_twice(Ran())
+}
+
 // What came of a block as machine code.
 struct Ran {
   way: Hosting.Way = .returned
@@ -1543,7 +1589,7 @@ positional fn run_coded(
       let got = results[k] else { break }
       let one = all[k] else { break }
       if got.is_cut { told.cut = sat(told.cut + 1) }
-      if got.twice {
+      if ran_twice(got) {
         told.twice = sat(told.twice + 1)
         if got.twice_cut { told.twice_cut = sat(told.twice_cut + 1) }
         if let own = &told.units[one.version.home] {
@@ -1572,7 +1618,7 @@ positional fn run_coded(
       }
       // The reader takes some hundred times as long, so a block that it does not finish says nothing of the block.
       if tries.reads and (got.way == .endless or got.way == .overdue) {
-        told.unread = sat(told.unread + 1)
+        count_unread(&h.program.room, &told, Sourcing.place_of(&h.program, one.version.home, one.test.node, 0))
         continue
       }
       told.failed = sat(told.failed + 1)
