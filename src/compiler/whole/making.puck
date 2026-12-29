@@ -590,11 +590,25 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
 /// The steps have to say where they come from ([Order.tells]).
 export positional fn arm(h: &Making) -> bool {
   let by = &system(&h)[0]
+  return arm_steps(&h.steps, &h.program, &h.versions.o.room, &by) or refuse(&h, no_memory)
+}
+
+/// The same for the steps [m] of the program [p], with memory from [by] for the work ([Arming.arm]).
+export positional fn arm_steps(
+  m: &Pir.Module,
+  p: &Sourcing.Program,
+  room: &Supplies.Supply,
+  by: &Pages.System,
+) -> bool {
+  let marks = stack(Lists.List(u32))
+  Arming.marks(&m, &room, &marks)
+  let spots = stack(Lists.List(Settlements.Spot))
+  for mark in marks.used() { room.push(&spots, Sourcing.spot_of(&p, mark)) }
   let c = stack(Edited.Code)
-  if not c.arena.open(by = &by, first = first_bytes) { return refuse(&h, no_memory) }
-  let is_armed = Arming.arm(&h.steps, &h.versions.o.room, &c, (mark) { Sourcing.spot_of(&h.program, mark) })
+  if not c.arena.open(by = &by, first = first_bytes) { return false }
+  let is_armed = Arming.arm(&m, &room, &c, marks.used(), spots.used())
   c.arena.close()
-  return is_armed or refuse(&h, no_memory)
+  return is_armed
 }
 
 /// The list of the claims that were settled on the way to the steps [m] ([Settlements.listed]), with the places that

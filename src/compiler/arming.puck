@@ -8,20 +8,43 @@
 /// call of the fault and its words for each settled claim, and a table for each line that claims.
 module Arming
 import Edited
+import Lists
 import Merged
 import Pir
 import PutBack
 import Settlements
 import Supplies
 
-/// Arms the steps of [m], whose marks [spot] places, and changes the code of a function in [c], whose arena is the
-/// caller's. [m] gets code of its own, since others may read what it shares with them. Returns `false` if there is too
-/// little memory.
+/// Puts behind [to] each mark of a claim of [m], and of a number that stands where one was settled, each once and from
+/// the least. Who calls [arm] says for each where it stands.
+export positional fn marks(m: &Pir.Module, room: &Supplies.Supply, to: &Lists.List(u32)) {
+  let all = stack(Lists.List(u32))
+  for f in m.functions.used() {
+    for step in (f.steps.view(m.steps.used()) else []) { if is_armed(step) { room.push(&all, step.mark) } }
+  }
+  let order = all.used()
+  room.sort(items = order, less = (a, b) { a < b })
+  var before: u32? = none
+  for mark in order {
+    if mark != before { room.push(&to, mark) }
+    before = mark
+  }
+}
+
+// Whether [step] claims, or stands where a claim was settled.
+positional fn is_armed(step: Pir.Step) -> bool {
+  return step.op == .prove or (step.op == .constant and step.number == Pir.settled_constant)
+}
+
+/// Arms the steps of [m], and changes the code of a function in [c], whose arena is the caller's. [spots] says where
+/// each mark of [sorted] stands ([marks]); a mark that is not among them stands nowhere that is known. [m] gets code of
+/// its own, since others may read what it shares with them. Returns `false` if there is too little memory.
 export positional fn arm(
   m: &Pir.Module,
   room: &Supplies.Supply,
   c: &Edited.Code,
-  spot: fn(mark: u32) -> Settlements.Spot,
+  sorted: [u32],
+  spots: [Settlements.Spot],
 ) -> bool {
   Edited.own_rows(&room, &m)
   let plain = table(&m, &room, Settlements.words_name, Settlements.words)
@@ -38,7 +61,7 @@ export positional fn arm(
       let step = &m.steps.used()[u64(f.steps.at) + n] else { break }
       if step.op == .constant and step.number == Pir.settled_constant { is_settled = true }
       if step.op != .prove { continue }
-      step.symbol = words_of(&m, &room, &places, plain, spot(step.mark))
+      step.symbol = words_of(&m, &room, &places, plain, spot_of(sorted, spots, step.mark))
     }
     if not is_settled { continue }
     let body = stack(Pir.Body)
@@ -50,12 +73,24 @@ export positional fn arm(
     for at in c.order(0) {
       let step = c.step(at)
       if step.op != .constant or step.number != Pir.settled_constant { continue }
-      c.traps(words_of(&m, &room, &places, plain, spot(step.mark)), at)
+      c.traps(words_of(&m, &room, &places, plain, spot_of(sorted, spots, step.mark)), at)
     }
     PutBack.write(&c, &written, &m, k)
     is_short = is_short or c.is_short()
   }
   return not is_short and not room.short
+}
+
+// The spot of [mark] among [spots], by the place of the mark in [sorted].
+positional fn spot_of(sorted: [u32], spots: [Settlements.Spot], mark: u32) -> Settlements.Spot {
+  var low: u64 = 0
+  var high = length(sorted)
+  while low < high bound 64 {
+    let middle = low + (high - low) / 2
+    if (sorted[middle] else mark) < mark { low = middle + 1 } else { high = middle }
+  }
+  if (sorted[low] else 0) != mark { return Settlements.Spot() }
+  return spots[low] else Settlements.Spot()
 }
 
 // The table with the words of a claim that stands at [spot], or [plain] for one that stands nowhere that is known.

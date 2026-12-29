@@ -194,12 +194,12 @@ positional fn bears_out(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: 
 // Whether [n] is a known number that with [less] more is above the known number [top], where there is one.
 positional fn breaks_order(p: &Pools.Pool, n: u32, top: u32, less: i64) -> bool {
   if top == nowhere { return false }
-  let bound = p.stand(top)
-  if p.type(bound).kind.is_float() or not p.is_constant(bound) { return false }
+  let other = p.stand(top)
+  if p.type(other).kind.is_float() or not p.is_constant(other) { return false }
   let x = p.lanes(n)[0] else { return false }
-  let y = p.lanes(bound)[0] else { return false }
+  let y = p.lanes(other)[0] else { return false }
   let value: i128 = Evaluator.number(p.type(n).kind, x) else { return false }
-  let most: i128 = Evaluator.number(p.type(bound).kind, y) else { return false }
+  let most: i128 = Evaluator.number(p.type(other).kind, y) else { return false }
   return sat(value + i128(less)) > most
 }
 
@@ -1315,7 +1315,6 @@ export positional fn below(p: &Pools.Pool, n: u32, top: u32, less: i64) -> u32 {
   like.op = .prove
   like.type = one.type
   like.is_pinned = true
-  like.symbol = words
   like.number = less
   like.range = own
   return p.ask(&like, [n, top], [Evaluator.bits(kind, own.low), Evaluator.bits(kind, own.high)])
@@ -1323,7 +1322,10 @@ export positional fn below(p: &Pools.Pool, n: u32, top: u32, less: i64) -> u32 {
 
 /// The claim that [n] lies between two numbers, also where that is known: a division asks for it in writing.
 export positional fn claimed(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: bool) -> u32 {
-  let made = claim(&p, n, low, high, nonzero, nowhere, 0)
+  // Nothing walks here that could put a fault where this stands, so none is left owing for the next walk.
+  let owed = p.owes
+  let made = claim(&p, n, low, high, nonzero, nowhere, 0, p.mark, 0)
+  p.owes = owed
   let has = p.node(made)
   if has.op == .prove or has.op == .constant { return made }
   let like = stack(Pools.Node)

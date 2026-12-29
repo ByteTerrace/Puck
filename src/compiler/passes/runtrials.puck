@@ -14,7 +14,6 @@ import Pir
 import PirText
 import Polishing
 import Pourings
-import Settlements
 import SplitMix64
 import Supplies
 import Texts
@@ -132,7 +131,7 @@ positional fn behind(source: [u8], is_checked: bool, given: [u64]) -> (u32, Inte
     room.open(&from.source)
     let c = stack(Edited.Code)
     c.arena.over(stack([u8; 1 << 17]))
-    if not Arming.arm(&m, &room, &c, (_) { Settlements.Spot() }) { return (0, Interpreter.Stop.unknown) }
+    if not Arming.arm(&m, &room, &c, [], []) { return (0, Interpreter.Stop.unknown) }
   }
   if not passed(&m, &from, Polishing.Order(), Stages()) or not verifies(&m, &from) {
     return (0, Interpreter.Stop.unknown)

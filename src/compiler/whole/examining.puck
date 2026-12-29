@@ -744,9 +744,9 @@ export positional fn begin(
     keeps_on = true,
     runs_here = true,
     crew = crew,
+    tells = true,
     lines = any(for way in ways { polishes(host, tries_of(asked, way)) }),
     checks_trials = any(for way in ways { tries_of(asked, way).scribbles }),
-    tells = true,
   )
   if not Making.steps(&h, order) { return false }
   // The code that runs here is made the checked way, so a settled side that a block gets to stops it.

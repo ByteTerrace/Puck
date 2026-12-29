@@ -48,7 +48,7 @@ positional fn is_same(a: Pir.Settled, b: Pir.Settled) -> bool {
 export struct Spot { unit: u32 = 0 path: [u8] = "" source: [u8] = "" at: u64 = 0 }
 
 // The bytes at which the lines of a unit end.
-struct Ends { unit: u32 = 0 at: [u64] = [] }
+export struct Ends { unit: u32 = 0 at: [u64] = [] }
 
 /// The units whose lines were counted, so that each is counted once however many claims stand in it.
 export struct Places { units: Lists.List(Ends) }
@@ -127,7 +127,7 @@ export positional fn listed(m: &Pir.Module, room: &Supplies.Supply, place: fn(ma
   let all = stack(Lists.List([u8]))
   for one in m.settled.used() {
     let line = stack(Lists.List(u8))
-    put_line(&room, &line, one, Pir.text(of = &m, symbol = one.function), place(one.mark))
+    put_line(&room, &line, one, Pir.text(of = &m, symbol = one.function), place(mark = one.mark))
     room.push(&all, line.used())
   }
   return once(&room, all.used())

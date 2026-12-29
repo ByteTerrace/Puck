@@ -24,7 +24,6 @@
 /// each module of the world and for each different row of numbers.
 raw module Worldmaking
 import Arenas
-import Arming
 import Blueprints
 import ByBlock
 import BuildCaches
@@ -42,6 +41,7 @@ import Inspecting
 import Interfaces
 import Linked
 import Lists
+import Making
 import Merged
 import Merging
 import Modimage
@@ -1348,16 +1348,6 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   return is_right
 }
 
-// Has the code of the steps [m] be made the checked way ([Arming.arm]).
-positional fn arms(w: &Maker, m: &Pir.Module) -> bool {
-  let by = &system(&w)[0]
-  let c = stack(Edited.Code)
-  if not c.arena.open(by = &by, first = first_bytes) { return false }
-  let is_armed = Arming.arm(&m, &w.room, &c, (mark) { Sourcing.spot_of(&w.program, mark) })
-  c.arena.close()
-  return is_armed
-}
-
 // Adds the claims that were settled in the steps [m] of a module to [Maker.settled].
 positional fn lists_settled(w: &Maker, m: &Pir.Module, order: Order) {
   let made = Settlements.listed(&m, &w.room, (_) { "" })
@@ -1458,7 +1448,9 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   }
   // Counted before the passes, so a world is as deep with them as without ([WorldStacks]).
   if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
-  if order.checked and not arms(&w, &m) { return refuse(&w, sheet.name, no_memory) }
+  if order.checked and not Making.arm_steps(&m, &w.program, &w.room, &system(&w)[0]) {
+    return refuse(&w, sheet.name, no_memory)
+  }
   if order.polishes {
     let before = w.program.wrong
     let _ = Upholding.uphold(&w.room, &w.program, &v, &m, [], order.crew, &system(&w)[0])
