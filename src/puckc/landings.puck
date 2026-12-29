@@ -364,20 +364,6 @@ example {
   allowed.ok and allowed.words == "none: no case is new"
 }
 
-/// Returns whether two files that were to be read hold the same. One that could not be read holds the same as none,
-/// also as another that could not.
-export positional fn same_read(one: [u8]?, other: [u8]?) -> bool {
-  let first = one else { return false }
-  let second = other else { return false }
-  return first == second
-}
-
-example {
-  let unread: [u8]? = none
-  same_read("a", "a") and not same_read("a", "b")
-  not same_read(unread, unread) and not same_read(unread, "") and not same_read("", unread)
-}
-
 /// Returns whether a check of one program, which ended with [code] and said [said], broke off: it ends with 0 or 1, and
 /// another end is told as `puckc bug` or with a code of PIR.
 export positional fn broke_off(code: u32, said: [u8]) -> bool {

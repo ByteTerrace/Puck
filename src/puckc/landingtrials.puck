@@ -413,12 +413,11 @@ export positional fn every_state(m: &Shell.Shell, of: &LandingRuns.Setup, t: &La
   }
   let code = of.run_seed(&m, &t, all.used(), "states.txt") else { return }
   if of.keeps != "" {
-    let written = of.git_says(
+    if let files = of.git_says(
       &m,
       ["status", "--porcelain", "--", "worlds", "spec/states.txt"],
       of.in_folder(&m, ".status/written"),
-    )
-    if let files = written {
+    ) {
       t.tells(&m, ["written: ", m.room.decimal(entries_in(files)), " files of worlds and spec/states.txt"])
     } else {
       t.tells_bad(&m, ["Git does not say what `states` wrote"])
