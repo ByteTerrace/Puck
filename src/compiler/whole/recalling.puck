@@ -301,7 +301,7 @@ positional fn put_constant(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), at
   put_hashes(&c, &all, hash(own, first_seed), hash(own, second_seed))
   put_text(&c, &all, c.s.text(had.name))
   for type in stack([had.type, had.shown, had.by]) { put_text(&c, &all, type_digest(&c, &r, type)) }
-  var heads = c.s.m.heads(c.s.others)
+  let heads = stack(c.s.m.heads(c.s.others))
   for number in Modules.numbers_of(&heads, had) {
     put_hashes(&c, &all, hash(number, first_seed), hash(number, second_seed))
   }
