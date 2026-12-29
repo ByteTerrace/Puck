@@ -846,7 +846,9 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
         let is_asked = order.callers or (test.sort == .workload) == order.workloads
         if is_asked { let _ = h.versions.asked(k, test.function, 0) }
       }
-      if order.callers { asks_world(&h, k, &m) }
+      // A check makes what a world has of each module too, whether a block calls it or not: a program that passes does
+      // not stop the compiler when a world is made of it.
+      if order.callers or not order.workloads { asks_world(&h, k, &m) }
     }
     return
   }

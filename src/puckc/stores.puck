@@ -155,6 +155,10 @@ const most_front: u64 = 14
 
 const most_digest: u64 = 12
 
+/// How many bytes the longest path of a store has behind the folder of `--out`: `/run/`, the name of the store
+/// ([store_of]) and the deepest path in it.
+export const deepest_below_out: u64 = length("/run/") + most_name + Installs.deepest
+
 /// The folder under [out] where the worlds with the names [worlds] play, which are in order. It is called by all of
 /// them, or where that is long by the first one, how many come behind it and a digest of all: the system takes no path
 /// of any length, and this one stays short however many they are.
@@ -188,6 +192,8 @@ example {
   for k in 0..200 { many[k] = Shell.Path(text = "lighthouse_of_the_north") }
   let name = store_of(&room, "out", many)
   length(name) <= 8 + most_name
+  // A level that grows, or a longer name, takes from the room that the folder of `--out` has.
+  deepest_below_out == 176
   (name[0..27] else "") == "out/run/lighthouse_of_+199-"
   // One more or less is another store.
   store_of(&room, "out", many[1..]) != name

@@ -597,6 +597,9 @@ chain of questions, which the processor runs as a jump through a table. So where
 leave, and the processor the blocks as they are written. With `--platform web` they run as WebAssembly as the passes leave
 them too. It is for changes of the compiler, and before a merge.
 
+`check` also makes what a world has of each module with a `tick`: that, its `begin` and its exports, also where no block
+calls them. A program that passes does not stop the compiler when a world is made of it.
+
 That machine code is of ISA 1. With `--isa upper` it is of ISA 2, whose registers are twice as wide and whose loops take
 turns under a mask. It needs a processor that has it, and says so on another one.
 

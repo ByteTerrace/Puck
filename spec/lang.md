@@ -1508,7 +1508,9 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   cannot hold views or references. State proofs expire across a wait.
   Loop bounds count iterations per tick. A script has at most 254 waits, since which one it stands at is one byte of
   the state (`R013`). Only scripts wait (`E015`),
-  outside callees, `else`, population loops and handed blocks.
+  outside callees, `else`, population loops and handed blocks. A `for` that waits counts numbers: one over a view,
+  a table or an array is refused (`E015`), since what it goes over cannot be kept. Its counter, also one written `_`,
+  and where it ends are kept as locals are.
 - Edits match waits by text excluding numbers and by occurrence order.
   Changing duration keeps the deadline. See [script migration](layout.md#7-zeroing-and-what-migrations-derive)
   for incompatible edits and explicit stops such as `migrate { knock.stop() }`.

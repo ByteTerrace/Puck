@@ -931,6 +931,17 @@ export positional fn no_place(c: &Writing.Writer, node: u32) {
   )
 }
 
+/// Tells that the loop [node] waits and goes over elements, which no `wait` can keep.
+export positional fn no_elements(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .E015,
+    node,
+    "A loop over elements cannot wait\nnote: What it goes over cannot be kept across a `wait`.\nhelp: Count the positions, as in `for i in 0..length(list)`, and read the element in the body.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
 /// Tells that the word [said] is not needed for a loop that waits in each turn.
 export positional fn needless(c: &Writing.Writer, said: u32) {
   c.s.tell(.R009, said, "This loop waits on every iteration and needs no bound\nfix: ", "", "")

@@ -354,6 +354,30 @@ example {
   tape_name(&m, "w/marks", "w/marks/late/night.replay") == "marks/late/night.replay"
 }
 
+// Why a run of a replay did not play, or nothing for one that did: it ended with [code], handed on the states [held] and
+// said [told]. A run that ends badly and came to no `holds` compared nothing, so it says nothing against what the
+// replay says.
+positional fn unplayed(code: u32, held: [u8], told: [u8]) -> [u8] {
+  if code == 0 or held != "" { return "" }
+  let rest = stack(Texts.Cursor(rest = told))
+  var last: [u8] = ""
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = Texts.trimmed(rest.read_part('\n'))
+    if line != "" { last = line }
+  }
+  if last == "" { return "the run ended and said nothing" }
+  return if Texts.starts_with(text = last, front = "puckc: ") then (last[7..] else "") else last
+}
+
+example {
+  unplayed(1, "", "puckc: paths under `a` exceed the system limit\n") == "paths under `a` exceed the system limit"
+  unplayed(1, "", "seed 7\nthe world stopped\r\n\n") == "the world stopped"
+  unplayed(3, "", "") == "the run ended and said nothing"
+  // One that came to a state, and one that ended well, was played.
+  unplayed(1, "held 1 a\n", "puckc: after tick 1") == ""
+  unplayed(0, "", "seed 7\n") == ""
+}
+
 // Holds the runs of the replay [file], which are the jobs of [pool] from [first] on, one for each of [ways], to what it
 // says.
 positional fn play_replay(
@@ -378,7 +402,12 @@ positional fn play_replay(
     let held = Stores.lines_of(&m, told.used(), "held ")
     if n == 0 { native = held }
     // 1 is also what a run gives whose replay says something else, which `--keep` is for.
-    if held == native and (code == 0 or (keep and code == 1 and held != "")) { continue }
+    let why = unplayed(code, held, told.used())
+    if why != "" {
+      is_same = wrong.add(&m, [m.shown(file), " could not be played", replayed_form(n).said, ": ", why])
+      continue
+    }
+    if held == native and (code == 0 or (keep and code == 1)) { continue }
     is_same = wrong.add(&m, [m.shown(file), " does not come to what it says", replayed_form(n).said])
   }
   if not is_same { return false }

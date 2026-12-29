@@ -153,7 +153,8 @@ positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
   let base = m.room.joined([home.main, "/.worktrees"])
   let path = m.room.joined([base, "/", name])
   // Git checks that `$GIT_DIR` leaves 40 bytes under `PATH_MAX` (`setup.c`), and creates the branch before checking.
-  let limit = min(Shell.longest, Os.longest_path)
+  // Its `PATH_MAX` on Windows is 260, with the NUL, though this program takes longer paths.
+  let limit = if Os.system == "win" then 259 else min(Shell.longest, Os.longest_path)
   let private = m.room.joined([home.common, "/worktrees/", Paths.name_of(name)])
   if length(path) + length("/.git") > limit or length(private) + 40 > limit {
     return Checkouts.refuse(first = "worktree path too long: ", second = path, third = "")

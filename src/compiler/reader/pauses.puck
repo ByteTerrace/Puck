@@ -424,8 +424,8 @@ export struct Waiter {
 }
 
 /// Begins the `for` [node] over [over] in which the script waits, with the limit [own]. What it counts and where that
-/// ends are variables that the state keeps. The body is read behind this. A loop over a population cannot wait, which
-/// is told, and returns false.
+/// ends are variables that the state keeps. The body is read behind this. Only a loop that counts numbers can wait:
+/// what another goes over cannot be kept across the `wait`. That is told, and returns false.
 export positional fn begins_each(
   c: &Writing.Writer,
   state: &Waiter,
@@ -434,8 +434,8 @@ export positional fn begins_each(
   node: u32,
   own: Turnings.Limit,
 ) -> bool {
-  if over.is_right and over.over == .people {
-    Scripting.no_place(&c, node)
+  if over.is_right and over.over != .numbers {
+    if over.over == .people { Scripting.no_place(&c, node) } else { Scripting.no_elements(&c, node) }
     return false
   }
   let d = &c.draft
@@ -446,17 +446,16 @@ export positional fn begins_each(
   state.type = type
   state.is_counted = over.is_right and over.over == .numbers
   let first = if over.is_right then over.from else d.number(type, 0)
-  state.i = Designating.declare(
-    &c,
-    Draft.Local(
-      node = node,
-      type = if state.is_counted then type else c.s.desk.unknown,
-      stands = if state.is_counted then .value else .nothing,
-      value = first,
-      counts = true,
-    ),
-    parts.names,
+  let counter = Draft.Local(
+    name = Waiting.counter_of(&c, node),
+    node = node,
+    type = if state.is_counted then type else c.s.desk.unknown,
+    stands = if state.is_counted then .value else .nothing,
+    value = first,
+    counts = true,
   )
+  // The state keeps the counter also where the source does not name it.
+  state.i = if c.s.word(node, 1) == "_" then d.declare(counter) else Designating.declare(&c, counter, parts.names)
   if not over.is_right and not d.is_dead { c.s.missed(node) }
   state.until = if over.is_right then over.until else d.unknown_value(type)
   // The end that the source says is the last number where the loop reaches it.
