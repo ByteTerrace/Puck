@@ -1774,7 +1774,7 @@ With the module and the function in front, as in `Cart.wheel faults: the wheel i
   ([a linked program](executables.md#4-a-program-that-stops-itself)). In a world it is a
   [fault of the tick](input.md), and in a test the test fails with the words.
 - While the compiler works out a constant it refuses the constant (`A016`), with the words, the function where the
-  `fault` stands and the calls by which it was reached. A table or a call in a constant that can refuse it runs, also
+  `fault` stands and the calls from the constant to it. A table or a call in a constant that can refuse it runs, also
   where the value of the constant is known without it.
 - A shader cannot fault (`E003`).
 
