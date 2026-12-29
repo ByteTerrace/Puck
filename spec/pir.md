@@ -133,7 +133,7 @@ Only [executables](executables.md) can import OS symbols directly. An
 `lookup` reads a proved table index. `index %p, %i, s` computes
 `%p + %i × s` modulo 2⁶⁴ with `s ≥ 1`. `stack N[, %u]` reserves `N` bytes
 at 16-byte alignment and clears all or the first `%u` bytes. `fault %p`
-uses `ud1` with a zero-terminated location string.
+uses `ud1` with zero-terminated words that say where the program stops and why.
 
 World code converts pointers to `u64` for overlap checks. Conversion back,
 cell and function addresses, atomics and indirect `callptr` calls require

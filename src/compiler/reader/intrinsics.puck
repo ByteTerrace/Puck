@@ -44,6 +44,10 @@ const nowhere: u32 = Writing.nowhere
 // holds against the table that it is given.
 const interface_digest_name: [u8] = "host_interface_hash"
 
+// The most bytes that a `fault` tells, with the name of the function in front of its text. A node keeps as many of why a
+// world stopped (`fault_text` of the scheduler), and a host reads as many of a message ([Faults]).
+const most_told = 256
+
 /// Whether [node] is an operation that can leave its type, or the name of what one gave, as a `sat` goes around it.
 export positional fn saturates(c: &Writing.Writer, node: u32) -> bool {
   let one = Typing.ungrouped(&c.s, node)
@@ -292,6 +296,7 @@ export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32, w
   }
   match own.does {
     stack { begins_room(&c, &state) }
+    fail { begins_fault(&c, &state) }
     grant { begins_grant(&c, &state) }
     length, size { begins_measure(&c, &state) }
     end, bits { begins_end(&c, &state) }
@@ -396,6 +401,71 @@ export positional fn ends(c: &Writing.Writer, state: &Invoked) -> Writing.Found 
     pack { packed(&c, &state) }
     else { ends_values(&c, &state) }
   }
+}
+
+// ---- `fault(..)`
+
+// The call is all of it: its text is written out and is no value that runs. So a program that does not get here pays for
+// the branch alone, and the words lie in its data. A number in the text would have to be formatted where the program
+// stops, which the trap has no room for.
+positional fn begins_fault(c: &Writing.Writer, state: &Invoked) {
+  if not Calling.has_count(&c, state.node, state.args, 1) {
+    is_all(&state, c.broken())
+    return
+  }
+  let one = Typing.ungrouped(&c.s, argument(&c, &state, 0))
+  if c.s.kind(one) != .Text {
+    c.s.tell(
+      .T001,
+      one,
+      "`fault` takes a text that is written out\nhelp: Write the words between quotes.\nplaceholder: \"\"",
+      "",
+      "",
+    )
+    is_all(&state, c.broken())
+    return
+  }
+  if c.shades {
+    c.s.tell(.E003, state.node, "A shader cannot fault\nhelp: Give a colour that shows it, or `discard`.", "", "")
+    is_all(&state, c.broken())
+    return
+  }
+  let made = faulted(&c, state.node, one, state.want)
+  is_all(&state, made)
+}
+
+// What stands where the call [node] ends the program with the text [one], and a [want] is due: a value of that type that
+// nothing gets to, or nothing where no type is due.
+positional fn faulted(c: &Writing.Writer, node: u32, one: u32, want: u32) -> Writing.Found {
+  let words = c.s.tree.tokens.value(c.s.tree.node(one).first)
+  if any(for letter in words { letter < ' ' }) {
+    c.s.tell(.T001, one, "A `fault` tells one line\nhelp: Remove the control characters.\nplaceholder: \"\"", "", "")
+    return c.broken()
+  }
+  let module = c.s.text(c.s.m.name)
+  var sentence = c.s.kept.joined([module, " faults: ", words, "\0"])
+  if let f = c.s.m.functions.get(c.function) {
+    sentence = c.s.kept.joined([module, ".", c.s.text(f.name), " faults: ", words, "\0"])
+  }
+  if length(sentence) > most_told + 1 {
+    c.s.book.number = sat(u32(length(sentence) - 1))
+    c.s.tell(
+      .R008,
+      one,
+      "`fault` tells at most 256 bytes with the name of its function, and this takes {number}\nhelp: Shorten the text.",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  let d = &c.draft
+  let says = c.s.run(sentence)
+  if want == 0 or want == c.s.desk.unknown {
+    d.stop(Core.Step(op = .fault, number = says, node = node), [])
+    return Writing.Found(is = .nothing)
+  }
+  let value = d.fails(Core.Step(op = .fault, type = want, number = says, node = node))
+  return Operators.value(&c, value, want)
 }
 
 // ---- Ends and widths

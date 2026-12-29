@@ -1604,6 +1604,14 @@ export positional fn stack_on(r: &Run, count: u32, from: &Memory.Source) -> &[u8
 /// How many calls are open.
 export positional fn open_calls(r: &Run) -> u32 { return r.frames.count }
 
+/// The function of the open call [nth], the outermost being 0, or `none` past the last one.
+export positional fn open_function(r: &Run, nth: u32) -> u32? {
+  // The last one goes on in [Run.now], and its row can be of the function that it began with.
+  if u64(nth) + 1 == r.frames.count { return r.now.function }
+  let one = r.frames.get(nth) else { return none }
+  return one.function
+}
+
 /// Where the open call stands: its function, and the [Pir.Step.mark] of its step.
 export struct Standing { function: u32 mark: u32 = 0 }
 

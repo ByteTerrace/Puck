@@ -1002,6 +1002,14 @@ export positional fn stop(d: &Draft, step: Core.Step, operands: [u32]) {
   d.is_dead = true
 }
 
+/// Ends the program by [step], and returns what stands for the value of its type where one is due: nothing gets to what
+/// reads it.
+export positional fn fails(d: &Draft, step: Core.Step) -> u32 {
+  let value = d.work(step, [])
+  d.is_dead = true
+  return value
+}
+
 /// Ends the construct [at], all regions of which are written, and returns the values that it gives, of [types]. Behind
 /// it each variable stands for what the ways out of it agree on, or for a value of its own. Where one way alone leads
 /// out of it, what stands behind it goes on with the values of that.

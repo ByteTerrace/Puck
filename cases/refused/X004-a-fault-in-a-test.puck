@@ -1,0 +1,13 @@
+// A test that reaches a `fault` fails, and says its words and where it stands.
+module Turnstile
+fn fee(coins: u32 in 0..=9) -> u32 {
+  if coins == 0 { fault("a turn needs a coin") }
+  return coins - 1
+}
+example { fee(coins = 0) == 0 }  // says X004 "Turnstile.fee faults: a turn needs a coin"
+
+module Counter
+fn left(coins: u32 in 0..=9) -> u32 {
+  return if coins != 0 then coins - 1 else fault("the counter is empty")
+}
+property(coins: u32 in 0..=9) { left(coins = coins) < 9 }  // says X004 "Counter.left faults: the counter is empty"

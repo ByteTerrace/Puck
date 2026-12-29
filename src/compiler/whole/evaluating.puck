@@ -43,13 +43,16 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
     let row = rows[k] else 0
     let is_there = row != 0 and m.readies() and m.runs(row - 1) and gives(&m, &c, one.type, &c.s.answered)
     if not is_there { c.s.answered.truncate(first) }
+    var said = Refusal()
+    if not is_there and row != 0 { said = refusal(&m, &c) }
     c.s.kept.push(
       &c.s.answers,
       Subjects.Answer(
         is_there = is_there,
         follows = m.is_open and m.follows(),
         is_refused = row != 0 and m.halt.function == nowhere and (m.halt.stop == .refused or m.halt.stop == .fault),
-        why = if is_there or row == 0 then "" else why(&m, &c),
+        why = if is_there or row == 0 then "" else if said.words != "" then said.where_ else why(&m, &c),
+        says = said.words,
         check = if m.halt.home == c.s.here then m.halt.node else 0,
         numbers = Spans.between(at = first, end = c.s.answered.count),
       ),
@@ -70,6 +73,39 @@ positional fn name_of(c: &Writing.Writer, halt: Machines.Halt) -> [u8] {
   let module = &there.module[0] else { return "" }
   let own = module.functions.get(halt.function) else { return "" }
   return c.s.work.joined([c.s.text(there.name), ".", c.s.text(own.name)])
+}
+
+// What a `fault` said that ended a run: its words between quotes, and where it stands.
+struct Refusal { words: [u8] = "" where_: [u8] = "" }
+
+// The most calls that are named of those by which a `fault` was reached.
+const most_named: u32 = 8
+
+const faults_word: [u8] = " faults: "
+
+// What the last run said, if a `fault` of the source ended it, and nothing for every other end.
+positional fn refusal(m: &Machines.Machine, c: &Writing.Writer) -> Refusal {
+  if m.halt.stop != .fault { return Refusal() }
+  let text = stack(Lists.List(u8))
+  m.words(&c.s.work, &text)
+  let all = c.s.kept.joined([text.used()])
+  let at = Texts.find(text = all, part = faults_word) else { return Refusal() }
+  let calls = stack(Lists.List(Machines.Halt))
+  m.calls(&c.s.work, &calls)
+  var by: [u8] = ""
+  for k in 0..min(calls.count, most_named) {
+    let one = calls.get(k) else { break }
+    let before: [u8] = if k == 0 then ", reached by `" else " -> `"
+    by = c.s.kept.joined([by, before, name_of(&c, one), "`"])
+  }
+  if calls.count > most_named {
+    let digits = stack([u8; Texts.longest_number])
+    by = c.s.kept.joined([by, " and ", Texts.decimal(u64(calls.count - most_named), digits), " calls further in"])
+  }
+  return Refusal(
+    words = c.s.kept.joined(["\"", all[at + length(faults_word)..] else "", "\""]),
+    where_ = c.s.kept.joined(["`fault` stands in `", all[0..at] else "", "`", by]),
+  )
 }
 
 // What ended the last run, and where.

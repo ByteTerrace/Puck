@@ -171,6 +171,12 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
       if next == 0 { is_right = false } else { type = next }
     }
   }
+  // Each way has left for good, as where each ends in a `fault`: what stands for the value is read by nobody.
+  if is_right and count == 0 {
+    let _ = d.close(at, [])
+    if want == 0 { return Writing.Found(is = .nothing) }
+    return Operators.value(&c, d.fails(Core.Step(op = .fault, type = want, node = node)), want)
+  }
   if is_right and count > 0 and type == 0 and is_exact { type = type_of_numbers(&c, ways, want, node) }
   if is_right and want == 0 and c.s.row(type).is.form == .view and not as_long(&c, ways, node) { is_right = false }
   if not is_right or type == 0 {

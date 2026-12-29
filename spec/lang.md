@@ -1136,6 +1136,9 @@ See [arithmetic](arithmetic.md) for numeric results, including
 
 `add_carry` and `sub_borrow` take `a`, `b` and a boolean `carry` or `borrow`.
 
+`fault("the wheel is gone")` [ends the program with its words](#failure). It stands where a value of any type is due
+and gives none, and on a line of its own.
+
 `hash(x)` returns a deterministic `u64` for [open types](#a-type-left-open)
 without views. It ignores struct padding. `hash(x, seed)` overrides the
 zero seed with any `u64`. For bytes use [MulCrc.hash](../src/std/hashing/mul_crc.puck).
@@ -1643,6 +1646,29 @@ A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is d
 can also give a view or a floating-point number that may be missing, as in `-> [T]?`, which its caller opens at once. Compare directly with `none` or compare a call with a value, as in
 `previous_prime(n = 3) == 2`. Both sides run, in written order, also where the call gives `none`.
 Unwrap before `match` (`T032`).
+
+`fault("words")` says that a program cannot go on, and why:
+
+```puck
+let wheel = wheels[i] else { fault("there is no wheel there") }
+return if wheel.is_whole then wheel else fault("the wheel is broken")
+```
+
+Nothing behind it is reached. No value is asked for there, what its condition rules out is known behind it, and a
+statement behind it on the same way is refused (`A006`). Where a type is due it is of that type. Where none is due, as
+in `let x = fault("..")`, there is no value to name.
+
+The words are written out between quotes, on one line. A name or a value cannot stand there: the words lie in the data
+of the program, and a `fault` costs no more where it is not reached than the other ways in which a program stops.
+With the module and the function in front, as in `Cart.wheel faults: the wheel is broken`, they take at most 256 bytes
+(`R008`).
+
+- While a program runs it ends it as a loop past its `bound` does, and what is told has the words. In a world it is a
+  [fault of the tick](input.md), and in a test the test fails with the words.
+- While the compiler works out a constant it refuses the constant (`A016`), with the words, the function where the
+  `fault` stands and the calls by which it was reached. A table or a call in a constant that can refuse it runs, also
+  where the value of the constant is known without it.
+- A shader cannot fault (`E003`).
 
 ### Proofs and lifetimes
 
