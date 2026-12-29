@@ -455,7 +455,7 @@ export positional fn each_ends(c: &Writing.Writer, turns: &For) {
 }
 
 /// The element at the position [i] of what the `for` with the [parts] goes over, as [over] found it: a value, or the
-/// place of a row. One that holds an array stays where it is and is told, and is [Writing.Broken].
+/// place of a row. One that holds an array stays where it is, which is told, and nothing is given for it.
 export positional fn element_of(c: &Writing.Writer, over: Range, parts: Each, i: u32) -> Writing.Found {
   let d = &c.draft
   if over.over == .table { return Constants.element(&c, over.found, parts.from, i) }
