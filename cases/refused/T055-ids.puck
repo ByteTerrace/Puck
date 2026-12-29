@@ -1,0 +1,26 @@
+// Only the declaring module and those it names behind `with` convert an id.
+module Owner
+export id Value: u32
+
+module Makes
+import Owner
+fn f() -> Owner.Value? { return Owner.Value.named(number = 1) } // says T055 "Only `Owner` and the modules it names"
+
+module Reads
+import Owner
+fn f(a: Owner.Value) -> u32 { return a.number } // says T055 "Only `Owner` and the modules it names"
+
+module Builds
+import Owner
+fn f() -> Owner.Value { return Owner.Value(number = 1) } // says T055 "Only `Owner` and the modules it names"
+
+module Open
+import Owner
+fn number_of(one: I) -> u32 where I in id { return one.number }
+fn f(a: Owner.Value) -> u32 { return number_of(one = a) } // says T055 "`Value` does not name `Open`"
+
+module Through
+import Owner
+fn number_of(one: I) -> u32 where I in id { return one.number }
+fn twice(one: I) -> u32 where I in id { return number_of(one = one) }
+fn f(a: Owner.Value) -> u32 { return twice(one = a) } // says T055 "`Value` does not name `Through`"

@@ -1,0 +1,7 @@
+module Values
+export id Value: u32 with Printer
+
+module Printer
+import Values
+
+export fn place(of: Values.Value) -> u32 { return of.number }

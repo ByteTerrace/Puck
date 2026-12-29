@@ -1,0 +1,4 @@
+module Board
+id Card: u32
+
+state { held: Card? } // says T056

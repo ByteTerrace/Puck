@@ -1,0 +1,95 @@
+// A module declares ids and keeps a table of them by hand: rows are pushed, got, walked and compared. A module that
+// the declaration names converts them in code that leaves the id type open.
+module Values
+
+/// Names a value, one of 8 at most.
+export id Value: u32 in 1..=8 with Shelves
+
+/// Names a step, in 2 bytes.
+export id Step: u16 with Shelves
+
+const most: u32 = 8
+
+struct Table { worth: [u32; most] count: u32 in 0..=most = 0 }
+
+// Each holds nothing but an optional id, so that its size is that of the id.
+struct Kept { one: Value? }
+struct Small { one: Step? }
+struct Holder { one: Value? other: u32 = 0 }
+
+fn push(to: &Table, worth: u32) -> Value? {
+  if to.count >= most { return none }
+  to.worth[to.count] = worth
+  to.count += 1
+  return Value.named(number = to.count)
+}
+
+fn worth_of(of: Table, id: Value) -> u32? {
+  if id.number > of.count { return none }
+  return of.worth[id.number - 1]
+}
+
+fn total(of: Table) -> u32 {
+  var all_worth: u32 = 0
+  for k in 0..of.count {
+    let one = Value.named(number = k + 1) else { break }
+    all_worth = sat(all_worth + (worth_of(of = of, id = one) else 0))
+  }
+  return all_worth
+}
+
+example {
+  let table = stack(Table)
+  let early = push(to = &table, worth = 5) else { return false }
+  let late = push(to = &table, worth = 7) else { return false }
+  early != late
+  early == early
+  rank(early) == 1 and rank(late) == 2
+  hash(early) != hash(late)
+  hash(early) == hash(early)
+  late.number == 2
+  worth_of(of = table, id = late) == 7
+  total(of = table) == 12
+  Value.named(number = 0) == none
+  Value.named(number = 9) == none
+  Value.named(number = 8) != none
+  // `Value?` is the one number of the id, and `none` is 0, which zeros are.
+  size(Value) == 4 and size(Kept) == 4 and size(Small) == 2 and size(Holder) == 8
+  let held = stack(Holder)
+  held.one == none
+  held.one = late
+  held.one == late
+  held.one != early
+  let got = held.one else { return false }
+  got == late
+  let several = stack([Value?; 3])
+  several[1] = early
+  several[0] == none and several[1] == early and several[2] == none
+}
+
+module Shelves
+import Values
+
+fn same(a: I, b: I) -> bool where I in id { return a == b }
+
+fn number_of(one: I) -> u32 where I in id { return one.number }
+
+fn made(number: u32) -> I? where I in id { return I.named(number = number) }
+
+// Another function for several types that converts through the two above.
+fn again(one: I) -> I? where I in id { return made(number = number_of(one = one)) }
+
+example {
+  let late: Values.Value? = made(number = 2)
+  let value = late else { return false }
+  number_of(one = value) == 2
+  let back = again(one = value) else { return false }
+  same(a = back, b = value)
+  let above: Values.Value? = made(number = 9)
+  above == none
+  let small: Values.Step? = made(number = 3)
+  let step = small else { return false }
+  number_of(one = step) == 3 and rank(step) == 3 and step.number == 3
+  let past: Values.Step? = made(number = 70000)
+  past == none
+}
