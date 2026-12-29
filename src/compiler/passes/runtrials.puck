@@ -69,6 +69,66 @@ export positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64], from: &Are
   }
 }
 
+// How the run of the source [source] with the numbers [given] ends.
+positional fn stops(source: [u8], given: [u64]) -> Interpreter.Stop {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  if read(source, &m, &from) != .same { return .unknown }
+  let made = stack(Ended)
+  ran(&m, stack([u8; trial_bytes]), given, &from, &made)
+  return made.how
+}
+
+// The passes settle a claim that a constant breaks to a number of the claim, since nothing gets there (`Folds.claim`).
+// Where the claim is wrong that is silent, so a run of the source has to stop at a claim that does not hold.
+example {
+  stops(claims_a_range, [2]) == .done
+  stops(claims_a_range, [3]) == .refused
+  stops(claims_no_zero, [1]) == .done
+  stops(claims_no_zero, [0]) == .refused
+  stops(claims_an_order, [4, 5]) == .done
+  stops(claims_an_order, [5, 5]) == .refused
+  stops(claims_of_two_words, [2]) == .done
+  stops(claims_of_two_words, [3]) == .refused
+}
+
+const claims_a_range: [u8] = """
+module m
+
+fn @main(%a: u32) -> (u32) effect pure {
+  %b = prove %a, 0, 2
+  return %b
+}
+"""
+
+const claims_no_zero: [u8] = """
+module m
+
+fn @main(%a: u64) -> (u64) effect pure {
+  %b = prove %a, 0, 9, nonzero
+  return %b
+}
+"""
+
+const claims_an_order: [u8] = """
+module m
+
+fn @main(%a: u32, %c: u32) -> (u32) effect pure {
+  %b = prove %a, 0, 9 at most %c less 1
+  return %b
+}
+"""
+
+const claims_of_two_words: [u8] = """
+module m
+
+fn @main(%a: u128) -> (u128) effect pure {
+  %b = prove %a, 0, 2
+  return %b
+}
+"""
+
 /// Reads [source] into [m] and verifies it.
 export positional fn read(source: [u8], m: &Pir.Module, from: &Arenas.Arena) -> Came {
   let told = stack(Texts.Writer(to = stack([u8; 256])))

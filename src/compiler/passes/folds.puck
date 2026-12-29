@@ -206,6 +206,16 @@ export positional fn claim(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzer
   // the constant bears out says nothing beside it. So no claim stays over a constant, of any width and in every lane.
   if not type.kind.is_float() and p.is_constant(value) {
     if bears_out(&p, value, low, high, nonzero) { return value }
+    for lane in p.lanes(value) {
+      let is = Evaluator.number(type.kind, lane)
+      if is >= Evaluator.number(type.kind, low)
+          and is <= Evaluator.number(type.kind, high)
+          and (not nonzero or is != 0) {
+        continue
+      }
+      p.settles_over(Pools.Settled(kind = type.kind, low = low, high = high, given = lane))
+      break
+    }
     let bits = if nonzero and Evaluator.number(type.kind, low) == 0 then Evaluator.bits(type.kind, 1) else low
     let lanes = stack([u128; Evaluator.most_lanes])
     let count = max(min(u32(type.lanes), Evaluator.most_lanes), 1)

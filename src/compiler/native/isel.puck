@@ -201,6 +201,14 @@ positional fn stride(s: &Leaves.Work, index: Lir.Arg, each: u64) -> Strided {
 
 positional fn fits_disp(n: i64) -> bool { return n >= -(1 << 30) and n <= 1 << 30 }
 
+// Whether [a], an address of a symbol without an index, is one of its bytes or its beginning.
+positional fn lies_in(s: &Leaves.Work, a: Address) -> bool {
+  let at = i64(a.base.past) + i64(a.disp)
+  if at == 0 { return true }
+  let symbol = s.symbols.used()[a.base.value] else { return false }
+  return at > 0 and at < i64(symbol.bytes)
+}
+
 // Makes the address of the step [step], an `offset` or an `index`.
 positional fn reach(w: &Work, step: Pir.Step) {
   let s = &w.s
@@ -234,6 +242,13 @@ positional fn reach(w: &Work, step: Pir.Step) {
   } else {
     let base = s.make(Lir.Ins(op = .address, scale = made.scale, disp = made.disp), [made.base, made.index])
     made = Address(base = s.alu(0, 8, base, Lir.number(wrap(past))))
+  }
+  // An address of a symbol is written as a place in the program, and there is one for the bytes of the symbol alone.
+  // `index` counts modulo 2^64, so a side that nothing takes can name a place before them or far behind them: that
+  // address is a number like any other and is worked out in a register.
+  if made.base.what == .symbol and made.index.what == .none and not lies_in(&s, made) {
+    let base = s.make(Lir.Ins(op = .address), [made.base, Lir.Arg()])
+    made = Address(base = s.alu(0, 8, base, Lir.number(wrap(i64(made.disp)))))
   }
   if w.waits(value) {
     let at = s.room.put(&w.forms, made)

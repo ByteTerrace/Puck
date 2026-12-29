@@ -423,6 +423,11 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
   }
   let instead: i128? = where_none_gets(&p, one)
   if let number = instead {
+    let ends = one.extra.view(p.numbers.used()) else []
+    let has = p.each(p.stand(p.listed(one.kids)[0] else 0))
+    let given = Evaluator.bits(one.type.kind, has.low)
+    let claim = Pools.Settled(kind = one.type.kind, low = ends[0] else 0, high = ends[1] else 0, given = given)
+    p.settles_over(claim)
     row.op = .constant
     row.traits = .none
     row.number = 0

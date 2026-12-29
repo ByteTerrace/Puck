@@ -156,6 +156,9 @@ leave such a claim in an arm that is dead there, as `y` = 0 does in
 `if y != 0 then x / y else x`. Later passes trust claims without looking at the
 condition, so the pass turns a `prove` of a constant that breaks it, of any width and in every lane, into a constant
 within its bounds, or into 1 for a claim of nonzero whose lower bound is zero ([Folds](../src/compiler/passes/folds.puck)).
+`puckc ask --steps` lists each claim that the passes settled, behind the steps of the function whose walk did. A claim
+that is wrong would be settled in the same way, so a run of the steps as they are written stops at a claim that does not
+hold, and tests run them before any pass.
 
 - Fixed-point `sqrt` needs a nonnegative operand.
 - Integer and fixed-point divisors must be nonzero. For signed `div` and
