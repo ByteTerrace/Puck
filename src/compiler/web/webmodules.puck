@@ -426,8 +426,8 @@ positional fn read_code(
   let callers = stack(Graphs.Graph)
   let stacks: &[bool] = room.zeros(w.functions.count)
   for k in 0..length(stacks) { stacks[k] = (w.functions.get(k) else WebReader.Function()).stacks }
-  let is_told = callers.join(edges = w.edges.used(), count = w.functions.count, from = &room.from)
-      and callers.spread(marks = &stacks, from = &room.from)
+  let is_told = callers.build(edges = w.edges.used(), count = w.functions.count, from = &room.from)
+      and callers.mark_reachable(marks = &stacks, from = &room.from)
   if not is_told { room.mark_short() }
   for k in 0..length(stacks) { if let own = &w.functions.used()[k] { own.stacks = stacks[k] } }
   if w.refusal != "" { return }

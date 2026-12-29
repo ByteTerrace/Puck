@@ -544,7 +544,7 @@ positional fn open_store(b: &Book, m: &Shell.Shell) {
 positional fn spread(e: &Edition, g: &Group, first: [u32], marks: &[bool]) {
   for at in first { marks[at] = true else { continue } }
   let graph = stack(Graphs.Graph(ways = g.leads, ends = g.ways.used()))
-  if not Graphs.spread(of = &graph, marks = marks, from = &e.table.room.from) { e.table.room.mark_short() }
+  if not Graphs.mark_reachable(of = &graph, marks = marks, from = &e.table.room.from) { e.table.room.mark_short() }
 }
 
 // What a stamp has of the source [at] for those that lead to it: what it declares, and how many before it have the names

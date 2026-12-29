@@ -299,7 +299,7 @@ positional fn mark(all: [u32], marks: &[bool]) { for at in all { marks[at] = tru
 // Marks all that the sources of [marks] lead to by their code, and all that those lead to.
 positional fn spread(m: &Shell.Shell, v: &Book, marks: &[bool]) {
   let graph = stack(Graphs.Graph(ways = v.by_code, ends = v.ways.used()))
-  if not Graphs.spread(of = &graph, marks = marks, from = &m.room.from) { m.room.mark_short() }
+  if not Graphs.mark_reachable(of = &graph, marks = marks, from = &m.room.from) { m.room.mark_short() }
 }
 
 positional fn is_plan(v: &Book, at: u32) -> bool {
