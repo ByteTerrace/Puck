@@ -461,7 +461,7 @@ positional fn agrees(r: &Run, what: [u8], folder: [u8], text: [u8]) {
   hold(&r, "  and `--cache-verify` agrees", again.code == 0, again.text)
 }
 
-// Runs a world of [first] for a tick, then has [second] take over its state.
+// Runs a world of [first] for a tick, then has [moved_world] take over its state.
 positional fn moves(r: &Run, folder: [u8], first: [u8]) -> Result {
   let m = &r.program
   let name = m.room.joined([folder, "/moved.puck"])

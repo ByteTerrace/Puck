@@ -14,7 +14,7 @@ script written() {
 }
 script called() {
   // says E015 "A loop cannot wait over an expression with a call"
-  for _ in items[0..least(sum, 2u32)] { wait 1 tick }
+  for _ in items[0..min(sum, 2u32)] { wait 1 tick }
 }
 script reference() {
   for boat in boats {

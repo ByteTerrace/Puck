@@ -36,23 +36,23 @@ fn kept(s: S) -> S {
 example {
   rowed(n = 0) == written()
   rowed(n = 1) == S(m = none)
-  written() == kept(S())
-  kept(written()) == written()
-  emptied(n = 1) == kept(S())
+  written() == kept(s = S())
+  kept(s = written()) == written()
+  emptied(n = 1) == kept(s = S())
   emptied(n = 1) == rowed(n = 1)
   not (written() != rowed(n = 1))
   Wide(at = 1, s = written()) == Wide(at = 1, s = rowed(n = 1))
   hash(written()) == hash(rowed(n = 1))
-  hash(emptied(n = 1)) == hash(kept(S()))
+  hash(emptied(n = 1)) == hash(kept(s = S()))
 }
 
 // What is there still counts.
 example {
   rowed(n = 0) != S(m = P())
-  S(m = P(x = 0)) != kept(S(m = P()))
-  S(m = P(yes = false)) != kept(S(m = P()))
+  S(m = P(x = 0)) != kept(s = S(m = P()))
+  S(m = P(yes = false)) != kept(s = S(m = P()))
   emptied(n = 0) != emptied(n = 1)
-  emptied(n = 0) == kept(emptied(n = 0))
+  emptied(n = 0) == kept(s = emptied(n = 0))
   Wide(at = 1, s = written()) != Wide(at = 2, s = rowed(n = 1))
 }
 
@@ -75,11 +75,11 @@ fn kept_o(o: O) -> O {
 }
 
 example {
-  O(q = none) == kept_o(O())
-  O(q = Q(p = none, n = 3)) == kept_o(O(q = Q(p = none, n = 3)))
-  O(q = Q(p = none, n = 3)) != kept_o(O(q = Q(p = none, n = 4)))
-  O(q = Q()) != kept_o(O())
-  hash(O(q = none)) == hash(kept_o(O()))
+  O(q = none) == kept_o(o = O())
+  O(q = Q(p = none, n = 3)) == kept_o(o = O(q = Q(p = none, n = 3)))
+  O(q = Q(p = none, n = 3)) != kept_o(o = O(q = Q(p = none, n = 4)))
+  O(q = Q()) != kept_o(o = O())
+  hash(O(q = none)) == hash(kept_o(o = O()))
 }
 
 // `none` of an optional of an optional, and the one that is there and holds none.
@@ -95,9 +95,9 @@ fn holding_none() -> R {
 }
 
 example {
-  R(x = none) == kept_r(R())
-  holding_none() == kept_r(holding_none())
-  holding_none() != kept_r(R())
+  R(x = none) == kept_r(r = R())
+  holding_none() == kept_r(r = holding_none())
+  holding_none() != kept_r(r = R())
 }
 
 // A variant that holds something, in an enum that is missing.
@@ -108,8 +108,8 @@ fn kept_u(u: U) -> U {
 }
 
 example {
-  U(e = none) == kept_u(U())
-  U(e = .empty) != kept_u(U())
-  U(e = .full(P())) != kept_u(U())
-  hash(U(e = none)) == hash(kept_u(U()))
+  U(e = none) == kept_u(u = U())
+  U(e = .empty) != kept_u(u = U())
+  U(e = .full(P())) != kept_u(u = U())
+  hash(U(e = none)) == hash(kept_u(u = U()))
 }

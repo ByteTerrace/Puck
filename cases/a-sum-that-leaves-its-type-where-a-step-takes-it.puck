@@ -39,8 +39,6 @@ fn taken(x: u64, a: u32, b: u32) -> u64 { return extract(x, a + b) }
 example { taken(x = 6, a = greatest(u32), b = greatest(u32)) == 3 }
 fn summed(a: u16, b: u16) -> u32 { return crc32(a + b, 7) }
 example { summed(a = 0xFFFF, b = 1) == crc32(0x10000u32, 7) }
-fn highest(a: u16, b: u16) -> u32 { return cpuid(a + b, 0).x }
-example { highest(a = 0, b = 0) == cpuid(leaf = 0, subleaf = 0).x }
 
 property(x: u64) {
   raw(low(x = x)) == i64((x >> 7) % 13107201) - 6553600

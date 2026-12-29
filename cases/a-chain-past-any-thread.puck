@@ -8,7 +8,7 @@ fn sink(n: u32) -> u32 depth 4096 {
   let b = stack([u8; 1048576])
   b[n % 1048576] = 1
   if n == 0 { return u32(b[n % 1048576]) }
-  let below = sink(n - 1)
+  let below = sink(n = n - 1)
   return wrap(below + u32(b[n % 1048575 + 1]))
 }
-entry(start: ptr) -> u32 { return sink(if start == null then 1 else 2) }
+entry(start: ptr) -> u32 { return sink(n = if start == null then 1 else 2) }
