@@ -93,89 +93,103 @@ export fn add(to: &Draft, low: u32, high: u32) {
   if not put_range(to.ranges, from, Range(start, end)) { to.is_full = true }
 }
 
-/// Puts the letters of [items] into [to], as [add] puts each of them, where they are in order, though they may repeat.
-/// [add] moves each range behind a letter that lies among the ranges, so many letters out of order cost the square of
-/// the set. Here the ranges and the letters are merged in one pass: the ranges go to the back of the room first, so the
-/// merge writes only where it has read already. It needs room for the ranges and the letters together, and where that
-/// is short [Draft.is_full] says so, as [add] does.
-export fn add_letters(to: &Draft, items: [u32]) {
+/// Where a set stands while ranges are put into it in the order of their first characters, from [begin_rising] to
+/// [end_rising].
+export struct Rising {
+  next: u64 = 0              // The ranges that the set had and that are not read yet lie from here to the end of room.
+  out: u64 = 0               // How many ranges are written at the front. Never more than `next`, nor as many with
+  last: Range? = none        // this one, which is not written yet, since a range that comes can still join it.
+  from: u32 = 0              // The first character of the range that was put in last.
+}
+
+/// Begins to put ranges into [to] in the order of their first characters, with [add_rising], and ends with
+/// [end_rising]. It goes once over the set, whereas [add] moves what lies behind a range each time, which for a set put
+/// into a set is the square of them. The set is the one that [add] would make, and full where that would be. In
+/// between, [to] is no set.
+export fn begin_rising(to: &Draft) -> Rising {
   let n = u64(to.count)
-  let m = length(items)
-  if n + m > length(to.ranges) {
+  let room = length(to.ranges)
+  // The ranges go to the back of the room, the last one first, so that what comes is written where it was read.
+  for k in 0..n {
+    let one = range_at(to.ranges, sat(n - 1 - k)) else { break }
+    if not put_range(to.ranges, sat(room - 1 - k), one) { break }
+  }
+  return Rising(next = sat(room - n))
+}
+
+/// Puts the characters from [low] to [high] into the set of [at], as [add] does. A range that begins before the one
+/// that was put in last is refused, and [Draft.is_full] says that the set lacks it.
+export fn add_rising(to: &Draft, at: &Rising, low: u32, high: u32) {
+  if low > high { return }
+  // What lies before it may be written already, so it would come to stand behind ranges that follow it.
+  if low < at.from {
     to.is_full = true
     return
   }
-  for k in 0..n {
-    let one = range_at(to.ranges, (n - 1 - k)) else {
-      to.is_full = true
-      return
-    }
-    if not put_range(to.ranges, (m + n - 1 - k), one) {
-      to.is_full = true
-      return
-    }
-  }
-  // The next range that is not merged yet is at `from`, in [m, m + n); the next letter is `at`, and `out` is how many
-  // ranges are written at the front. A written range is behind every range not yet read.
-  var from = m
-  var at: u64 = 0
-  var out: u32 = 0
-  var last = Range(0, 0)
-  var has_last = false
-  while from < m + n or at < m bound greatest(u32) {
-    var from_ranges = false
-    if from < m + n {
-      if at >= m {
-        from_ranges = true
-      } else {
-        let one = range_at(to.ranges, from) else {
-          to.is_full = true
-          return
-        }
-        let letter = items[at] else {
-          to.is_full = true
-          return
-        }
-        from_ranges = one.low <= letter
-      }
-    }
-    var next = Range(0, 0)
-    if from_ranges {
-      next = range_at(to.ranges, from) else {
-        to.is_full = true
-        return
-      }
-      from += 1
-    } else {
-      let letter = items[at] else {
-        to.is_full = true
-        return
-      }
-      next = Range(letter, letter)
-      at += 1
-    }
-    if has_last and next.low <= sat(last.high + 1) {
-      last.high = max(last.high, next.high)
-    } else {
-      if has_last {
-        if not put_range(to.ranges, u64(out), last) {
-          to.is_full = true
-          return
-        }
-        out = sat(out + 1)
-      }
-      last = next
-      has_last = true
+  at.from = low
+  // Those of the set that begin before it come first.
+  while at.next < length(to.ranges) bound greatest(u32) {
+    let one = range_at(to.ranges, at.next) else { break }
+    if one.low > low { break }
+    at.next = sat(at.next + 1)
+    if not joins(&at, one) {
+      write_last(&to, &at)
+      at.last = one
     }
   }
-  if has_last {
-    if not put_range(to.ranges, u64(out), last) {
-      to.is_full = true
-      return
-    }
-    out = sat(out + 1)
+  // Those that it reaches become part of it.
+  var end = high
+  while at.next < length(to.ranges) bound greatest(u32) {
+    let one = range_at(to.ranges, at.next) else { break }
+    if one.low > sat(end + 1) { break }
+    end = max(end, one.high)
+    at.next = sat(at.next + 1)
   }
-  to.count = out
+  let made = Range(low, end)
+  if joins(&at, made) { return }
+  if at.out + (if at.last == none then 0 else 1) >= at.next {
+    to.is_full = true
+    return
+  }
+  write_last(&to, &at)
+  at.last = made
+}
+
+/// Ends what [begin_rising] began: [to] is a set again, and [at] is used up.
+export fn end_rising(to: &Draft, at: &Rising) {
+  write_last(&to, &at)
+  at.last = none
+  for k in at.next..length(to.ranges) {
+    let one = range_at(to.ranges, k) else { break }
+    if not put_range(to.ranges, at.out, one) { break }
+    at.out = sat(at.out + 1)
+  }
+  to.count = sat(u32(at.out))
+}
+
+// Makes [one] part of the range that is not written yet, if it touches that or lies over it.
+positional fn joins(at: &Rising, one: Range) -> bool {
+  let last = at.last else { return false }
+  if one.low > sat(last.high + 1) { return false }
+  at.last = Range(last.low, max(last.high, one.high))
+  return true
+}
+
+positional fn write_last(to: &Draft, at: &Rising) {
+  let last = at.last else { return }
+  if not put_range(to.ranges, at.out, last) {
+    to.is_full = true
+    return
+  }
+  at.out = sat(at.out + 1)
+}
+
+/// Puts the letters of [items] into [to], as [add] puts each of them, where they are in order, though they may repeat.
+/// It goes once over the set, as [begin_rising] says.
+export fn add_letters(to: &Draft, items: [u32]) {
+  let at = stack(begin_rising(to = &to))
+  for letter in items { add_rising(to = &to, at = &at, low = letter, high = letter) }
+  end_rising(to = &to, at = &at)
 }
 
 // Letters in order, among ranges and touching them, come out as [add] would put them, and a set without room says so.
@@ -191,7 +205,50 @@ example {
   let small = stack(Draft(ranges = stack([Range; 2])))
   add(to = &small, low = 5, high = 5)
   add_letters(to = &small, items = [1, 9])
-  small.is_full and small.count == 1
+  small.is_full and small.count == 2
+  // What joins a range of a full set takes no room.
+  let full = stack(Draft(ranges = stack([Range; 2])))
+  add(to = &full, low = 5, high = 5)
+  add(to = &full, low = 9, high = 9)
+  add_letters(to = &full, items = [4, 6, 10])
+  not full.is_full and full.count == 2 and size_of(draft = full) == 5
+  // A range that begins before the one in front of it is left out, and the set says that it lacks it.
+  let back = stack(Draft(ranges = stack([Range; 4])))
+  let at = stack(begin_rising(to = &back))
+  add_rising(to = &back, at = &at, low = 9, high = 9)
+  add_rising(to = &back, at = &at, low = 2, high = 2)
+  end_rising(to = &back, at = &at)
+  back.is_full and back.count == 1 and contains(draft = back, c = 9)
+}
+
+// Ranges put in rising order make the set that [add] makes of them one by one, and are too many where they are too many
+// for that.
+property(olds: [u8; 4], old_widths: [u8; 4], lows: [u8; 4], widths: [u8; 4], size: u32 in 0..=8) {
+  let one = stack(Draft(ranges = stack([Range; 8])))
+  let other = stack(Draft(ranges = stack([Range; 8])))
+  one.ranges = one.ranges[0..size] else { return false }
+  other.ranges = other.ranges[0..size] else { return false }
+  for i in 0..4 {
+    let low = u32(olds[i] % 64)
+    add(to = &one, low = low, high = low + old_widths[i] % 8)
+    add(to = &other, low = low, high = low + old_widths[i] % 8)
+  }
+  if one.is_full { return true }
+  let at = stack(begin_rising(to = &other))
+  var low: u32 = 0
+  for i in 0..4 {
+    sat(low += lows[i] % 24)
+    add(to = &one, low = low, high = sat(low + widths[i] % 24))
+    add_rising(to = &other, at = &at, low = low, high = sat(low + widths[i] % 24))
+  }
+  end_rising(to = &other, at = &at)
+  if one.is_full or other.is_full { return one.is_full == other.is_full }
+  if one.count != other.count { return false }
+  for i in 0..one.count {
+    let have = other.ranges[i] else { return false }
+    let want = one.ranges[i] else { return false }
+    have.low == want.low and have.high == want.high
+  }
 }
 
 // A range that ends before it begins leaves a set as it was, also between ranges that it would have joined.

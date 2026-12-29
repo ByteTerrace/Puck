@@ -702,13 +702,36 @@ positional fn escaped(r: &Reader, at: u64) -> Escaped {
   return Escaped(kind = .other, letter = c)
 }
 
-// Puts every range of [from] into [to], which says so if one did not fit, there or here.
+// Puts every range of [from] into [to], which says so if one did not fit, there or here. The two have rooms of their
+// own: the ranges of [to] are moved within its room while those of [from] are read. The ranges of a set stand in order,
+// so they go into [to] in one pass over it.
 positional fn add_all(to: &PatternLetters.Draft, from: PatternLetters.Draft) {
+  let at = stack(PatternLetters.begin_rising(to = &to))
   for i in 0..from.count {
     let one = from.ranges[i] else { break }
-    PatternLetters.add(to = &to, low = one.low, high = one.high)
+    PatternLetters.add_rising(to = &to, at = &at, low = one.low, high = one.high)
   }
+  PatternLetters.end_rising(to = &to, at = &at)
   if from.is_full { to.is_full = true }
+}
+
+// What the set held is there beside what is put into it, ranges that touch are one, and a set that lacks a range says so,
+// also where only the one that was put in lacked it.
+example {
+  let to = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 4])))
+  let from = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 4])))
+  PatternLetters.add(to = &to, low = 10, high = 12)
+  PatternLetters.add(to = &to, low = 30, high = 30)
+  PatternLetters.add(to = &from, low = 1, high = 2)
+  PatternLetters.add(to = &from, low = 13, high = 14)
+  PatternLetters.add(to = &from, low = 40, high = 40)
+  add_all(&to, from)
+  to.count == 4 and not to.is_full and PatternLetters.size_of(draft = to) == 9
+  PatternLetters.contains(draft = to, c = 1) and PatternLetters.contains(draft = to, c = 14)
+  PatternLetters.contains(draft = to, c = 30) and PatternLetters.contains(draft = to, c = 40)
+  from.is_full = true
+  add_all(&to, from)
+  to.is_full and to.count == 4
 }
 
 // Puts what the class of [e] holds into [to], or returns `false` for a name that is not known.

@@ -782,6 +782,7 @@ export fn add_set(to: &PatternLetters.Draft, mask: u64) {
   }
   // Where the run of code points of the set that goes on began.
   var start: u32? = none
+  let at_set = stack(PatternLetters.begin_rising(to = &to))
   for b in 0..block_count {
     let block = u32(block_of[b])
     let how = holds[block]
@@ -790,7 +791,7 @@ export fn add_set(to: &PatternLetters.Draft, mask: u64) {
       if start == none { start = first }
     } else if how == .none_of {
       if let low = start {
-        PatternLetters.add(to = &to, low = low, high = (first - 1))
+        PatternLetters.add_rising(to = &to, at = &at_set, low = low, high = (first - 1))
         start = none
       }
     } else {
@@ -803,13 +804,14 @@ export fn add_set(to: &PatternLetters.Draft, mask: u64) {
         if (inside[v / 64] >> (v % 64)) & 1 != 0 {
           if start == none { start = first + at }
         } else if let low = start {
-          PatternLetters.add(to = &to, low = low, high = sat(first + at - 1))
+          PatternLetters.add_rising(to = &to, at = &at_set, low = low, high = sat(first + at - 1))
           start = none
         }
       }
     }
   }
-  if let low = start { PatternLetters.add(to = &to, low = low, high = code_points - 1) }
+  if let low = start { PatternLetters.add_rising(to = &to, at = &at_set, low = low, high = code_points - 1) }
+  PatternLetters.end_rising(to = &to, at = &at_set)
 }
 
 // ---- Case
@@ -1299,13 +1301,15 @@ const block_ranges: [u64; most_block_ranges] = {
 // code points.
 positional fn add_gaps(to: &PatternLetters.Draft, ranges: [u64], count: u32) {
   var next: u32 = 0
+  let at = stack(PatternLetters.begin_rising(to = &to))
   for i in 0..count {
     let range = ranges[i] else { break }
     let low = low_of(range)
-    if low > next { PatternLetters.add(to = &to, low = next, high = (low - 1)) }
+    if low > next { PatternLetters.add_rising(to = &to, at = &at, low = next, high = (low - 1)) }
     next = sat(high_of(range) + 1)
   }
-  if next < code_points { PatternLetters.add(to = &to, low = next, high = code_points - 1) }
+  if next < code_points { PatternLetters.add_rising(to = &to, at = &at, low = next, high = code_points - 1) }
+  PatternLetters.end_rising(to = &to, at = &at)
 }
 
 // Puts into [to] the code points that [ranges] give the name [name], one of those that [begins] and [spelled] hold, or
@@ -1327,10 +1331,13 @@ positional fn add_of(
     let begin = begins[n] else { return false }
     let end = begins[sat(n + 1)] else { return false }
     if not is_name(name, spelled[begin..end] else "") { continue }
+    let at = stack(PatternLetters.begin_rising(to = &to))
     for i in 0..count {
       let range = ranges[i] else { break }
-      if range & number_mask == u64(n) { PatternLetters.add(to = &to, low = low_of(range), high = high_of(range)) }
+      if range & number_mask != u64(n) { continue }
+      PatternLetters.add_rising(to = &to, at = &at, low = low_of(range), high = high_of(range))
     }
+    PatternLetters.end_rising(to = &to, at = &at)
     return true
   }
   return false
