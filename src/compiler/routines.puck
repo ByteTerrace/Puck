@@ -7,6 +7,7 @@
 module Routines
 import Arenas
 import Assembly
+import Handmade
 import Memory
 
 // The product of rsi:rdi and rcx:rdx, or the most that 128 bits hold. It is too large if both high words count, if what
