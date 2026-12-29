@@ -478,6 +478,7 @@ export positional fn go_along(w: &Refactors.Work, every: [Symbols.Name], targets
       if Texts.find(text = text, part = "//") == none { continue }
       let code: &[u8] = room.zeros(length(text))
       mask(text, code)
+      let seen: [u8] = code
       let from = tokens.gap(sat(u32(i)))
       var next: u64 = 0
       while next < length(code) bound Views.most {
@@ -486,7 +487,7 @@ export positional fn go_along(w: &Refactors.Work, every: [Symbols.Name], targets
         while Texts.is_name_byte(c = code[end] else ' ') bound Views.most { sat(end += 1) }
         next = max(end, sat(at + 1))
         if end == at { continue }
-        let word = code[at..end] else ""
+        let word = seen[at..end] else ""
         var n = Views.partition_point(items = sorted, before = (it) { Views.is_less(a = it.was, b = word) })
         if (sorted[n] else Target()).was != word { continue }
         let start: u32 = sat(from + u32(min(at, greatest(u32))))
