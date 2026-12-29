@@ -110,6 +110,8 @@ fn command(start: ptr) -> u32 {
   try_once(&r)
   try_shared(&r)
   try_known(&r)
+  try_learned(&r)
+  try_one_way(&r)
   try_unsettled(&r)
   try_link(&r)
   try_recall(&r)
@@ -416,6 +418,117 @@ positional fn try_known(r: &Run) {
   let words_of_change = stack(["change", "Asking.is_any", "(own: &Listing.State, extra: u32 = 3)", path(&r, "known")])
   let said = result_of(&r, words_of_change)
   hold(&r, "  and where only that module is changed", said.code == 0, said.text)
+}
+
+// ---- What one source learns of the types of another
+
+const shelf: [u8] = """
+raw module Shelf
+import Arenas
+import Supplies
+export struct Rows { arena: Arenas.Arena room: Supplies.Supply }
+
+"""
+
+// The reading of this one learns that the room of a [shelf] lies in its arena.
+const filler: [u8] = """
+raw module Filler
+import Shelf
+fn is_filled() -> bool {
+  let own = stack(Shelf.Rows)
+  own.arena.over(stack([u8; 256]))
+  own.room.open(&own.arena.source)
+  return not own.room.short
+}
+
+"""
+
+const reader: [u8] = """
+raw module Reader
+import Shelf
+fn first(own: &Shelf.Rows) -> u32 {
+  let all: &[u32] = own.room.zeros(2)
+  let had = all[0] else 0
+  own.arena.reset(0)
+  return had
+}
+
+"""
+
+// The reader does not name the filler, and still it is wrong or right by what that says of the shelf.
+positional fn try_learned(r: &Run) {
+  let room = &r.program.room
+  let words = stack(["check", path(&r, "learned"), "--cache-at", path(&r, "learned/kept"), "--cache-report"])
+  let late = edited(&r, reader, "  return had", "  return all[0] else had")
+  let empty: [u8] = "raw module Filler\n"
+  write(&r, "learned/shelf.puck", shelf)
+  write(&r, "learned/filler.puck", filler)
+  write(&r, "learned/reader.puck", reader)
+  says(&r, "three modules pass of which one learns of another", words, true, "3 files to check")
+  let other = edited(&r, filler, "u8; 256", "u8; 512")
+  write(&r, "learned/filler.puck", other)
+  says(&r, "  and where that one learns the same once more the others are known", words, true, "2 known as right")
+  let one = said_of(&r, words)
+  let is_known = Texts.find(text = one.text, part = "0 files to check") != none
+  hold(&r, "  and all of them the next time", is_known, one.text)
+  write(&r, "learned/filler.puck", empty)
+  write(&r, "learned/reader.puck", late)
+  says(&r, "a view that is read late passes while nobody says what it lies in", words, true, "All checks passed")
+  write(&r, "learned/filler.puck", room.joined([filler, "fn more() -> u32 { return 1 }\n"]))
+  says(&r, "  and is told as soon as another module does", words, false, "error E019")
+  says(&r, "  and told again", words, false, "error E019")
+  write(&r, "learned/filler.puck", edited(&r, filler, "return not", "return x + not"))
+  let _ = said_of(&r, words)
+  write(&r, "learned/filler.puck", edited(&r, filler, "u8; 256", "u8; 1024"))
+  says(&r, "  and behind a mistake in that one", words, false, "error E019")
+  write(&r, "learned/filler.puck", room.joined([empty, "fn less() -> u32 { return 1 }\n"]))
+  says(&r, "  and it passes once nobody does", words, true, "All checks passed")
+}
+
+// ---- What did not run both ways
+
+// The interpreter gives the first of them up, and a landing holds the list of such blocks against the one before.
+const long: [u8] = """
+module Long
+fn turned(n: u32) -> u32 {
+  var x: u32 = 1
+  for i in 0..n { x = x * 5 % 65521 + i % 2 }
+  return x
+}
+example { turned(n = 6000000) > 0 }
+example { turned(n = 0) == 1 }
+
+"""
+
+// The lines of [text] that begin with "one way: ".
+positional fn one_way_lines(r: &Run, text: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let rest = stack(Texts.Cursor(rest = text))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if not Texts.starts_with(text = line, front = "one way: ") { continue }
+    r.program.room.push_all(&all, line)
+    r.program.room.push(&all, '\n')
+  }
+  return all.used()
+}
+
+positional fn try_one_way(r: &Run) {
+  let room = &r.program.room
+  let words = stack(["check", path(&r, "ways"), "--cache-at", path(&r, "ways/kept"), "--passes", "--one-way"])
+  let count: [u8] = "not run both ways"
+  write(&r, "ways/long.puck", long)
+  let cold = said_of(&r, words)
+  let first = one_way_lines(&r, cold.text)
+  hold(&r, "a block that the interpreter gives up is listed", cold.code == 0 and first != "", cold.text)
+  says(&r, "  and counted", words, true, count)
+  let warm = said_of(&r, words)
+  let is_same = warm.code == 0 and one_way_lines(&r, warm.text) == first
+  hold(&r, "  and the list is the same where what came of it is known", is_same, warm.text)
+  write(&r, "ways/long.puck", room.joined([long, "fn other() -> u32 { return 1 }\n"]))
+  let edited_one = said_of(&r, words)
+  let is_kept = edited_one.code == 0 and one_way_lines(&r, edited_one.text) == first
+  hold(&r, "  and behind an edit of something else", is_kept, edited_one.text)
 }
 
 struct Result { code: u32 = 1 text: [u8] = "" }
