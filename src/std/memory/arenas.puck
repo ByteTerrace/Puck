@@ -247,6 +247,18 @@ export fn move(of: &Arena, to: &Arena) {
   of = empty
 }
 
+example {
+  let one = stack(Arena)
+  one.over(stack([u8; 64]))
+  let at = one.take(16)
+  let two = stack(Arena)
+  one.move(to = &two)
+  not one.is_open() and one.take(16) == null
+  two.source.of == address(two) and two.in_use() == 16
+  let more = room([u8; 16], &two.source) else { return false }
+  address(more) == at + 16 and two.in_use() == 32
+}
+
 /// Opens [of] over a zeroed buffer supplied by the caller. [room] must stay valid until [close]. Allocation starts at
 /// the first 16-byte boundary and stops at the end of the buffer. The arena stays closed if even the alignment padding
 /// does not fit.
@@ -259,6 +271,13 @@ export fn over(of: &Arena, room: &[u8]) ends of {
     of.start(base = at + skip, bytes = length(room) - skip)
     of.ready = of.most
   }
+}
+
+// Any alignment of the buffer, and lengths from one block to a page.
+workload(skip: u32 in 0..16, bytes: u32 in 16..=4096) {
+  let block = stack([u8; 4112])
+  let arena = stack(Arena)
+  over(of = &arena, room = block[skip..skip + bytes])
 }
 
 // [open] and [over] both need a fresh [Arena.source] that points back to [of].
@@ -684,6 +703,15 @@ export fn reset_keeping(of: &Arena, to: u64, spare: u64) ends of since to {
   of.rewind(to = max(to - of.below, if of.ranges > 1 then head else 0), spare = spare)
 }
 
+// Scratch of up to 4 KB that is given back whole.
+workload(bytes: u32 in 1..=4096) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  let mark = arena.mark()
+  let _ = arena.take(bytes)
+  reset_keeping(of = &arena, to = mark, spare = kept)
+}
+
 // Gives back all ranges but the last, in which nothing stays either.
 fn keep_last(of: &Arena) {
   let by = &Pages.System(of.by)
@@ -943,6 +971,14 @@ example {
   arena.holds(at = one, bytes = 16) and not arena.holds(at = two, bytes = 1)
   arena.close()
   not arena.holds(at = one, bytes = 1) and arena.holds(at = one, bytes = 0)
+}
+
+// One range, and addresses on both sides of its mark.
+workload(offset: u64 in 0..=1024, bytes: u64 in 1..=64) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 1024]))
+  let block = arena.take(512)
+  holds(of = &arena, at = block + offset, bytes = bytes)
 }
 
 /// Returns the committed byte count for [of] or the usable buffer size for an arena opened with [over].
