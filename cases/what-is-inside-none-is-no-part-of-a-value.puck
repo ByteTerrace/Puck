@@ -1,6 +1,6 @@
 /// Two values that are equal are so however each came to have `none` in it: out of memory, where all that is not there
-/// is zeros, or out of the code, where a member that is a `T?` of one number is the pattern of its `none`, which of each
-/// member of [P] is not 0.
+/// is zeros, or out of the code, where a member that is a `T?` of one number is the pattern of its `none`, which of
+/// each member of [P] is not 0.
 module WhatIsInsideNoneIsNoPartOfAValue
 
 enum Way: u8 { north = 0 south = 1 }
