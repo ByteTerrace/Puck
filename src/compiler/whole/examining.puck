@@ -2174,7 +2174,9 @@ positional fn run_coded(
       let one = all[k] else { break }
       if got.is_run and not got.is_known {
         let kept: [u32] = if is_held(got) then words_of_ran(&room, got) else []
-        for key in stack([keys[k] else "", written[k] else ""]) { note_run(&h, &keeper, one, key, kept) }
+        let made = keys[k] else ""
+        let other = written[k] else ""
+        for key in stack([made, other]) { note_run(&h, &keeper, one, key, kept) }
       }
       if got.is_cut { told.cut = sat(told.cut + 1) }
       if ran_twice(got) {

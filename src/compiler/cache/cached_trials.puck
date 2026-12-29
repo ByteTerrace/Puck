@@ -149,8 +149,8 @@ export positional fn of_steps(k: &Keeper, m: &Pir.Module, roots: [u32], own: [u3
 /// none. [begin_steps] has to have gone before, with the same [m].
 export positional fn of_written(k: &Keeper, m: &Pir.Module, roots: [u32], own: [u32], frames: [u8]) -> [u8] {
   if not k.is_on() { return "" }
-  let writer = (k.book[0] else { return "" }).writer
-  return if writer == "" then "" else k.walked(&m, .web, writer, roots, own, frames)
+  let book = &k.book[0] else { return "" }
+  return if book.writer == "" then "" else k.walked(&m, .web, book.writer, roots, own, frames)
 }
 
 positional fn walked(
@@ -322,8 +322,8 @@ export positional fn find(k: &Keeper, key: [u8]) -> [u32]? {
   return had
 }
 
-/// Of the two keys of one run, the one under which something is known, or [first] where under neither is. Either can
-/// be nothing.
+/// Of the two keys of one run, the one under which something is known, or [first] where under neither is. Either can be
+/// nothing.
 export positional fn which(k: &Keeper, first: [u8], second: [u8]) -> [u8] {
   let own = &k.book[0] else { return first }
   if second == "" or not k.is_on() { return first }
@@ -481,16 +481,17 @@ example {
 
 // The second key of the function `f` of [first_sample] in the book [book], whose writer is [writer].
 positional fn written_key(room: &Supplies.Supply, book: &[Book], writer: [u8]) -> [u8] {
+  let one = &book[0] else { return "unread" }
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   if not PirText.read(source = first_sample, to = &m, told = &told, from = &room.from) { return "unread" }
-  book[0].writer = writer
+  one.writer = writer
   let k = stack(Keeper)
   k.open(&book, Effort.Effort(), &room)
   k.begin_steps(&m)
   let symbol = Pir.find(of = &m, name = "f") else { return "unread" }
   let key = room.copy(k.of_written(&m, stack([symbol]), stack([1u32]), ""))
-  book[0].writer = ""
+  one.writer = ""
   return key
 }
 
