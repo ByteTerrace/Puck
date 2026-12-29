@@ -27,7 +27,12 @@ struct Search {
 
 /// The files of the program that begins in the file [root], with those of [folders] that it needs, or `none` once this
 /// said what is not there. For a program of [system] the folders of other systems give way ([of_system]).
-export positional fn files(m: &Shell.Shell, root: [u8], folders: [Shell.Path], system: Systems.System?) -> [Shell.Path]? {
+export positional fn files(
+  m: &Shell.Shell,
+  root: [u8],
+  folders: [Shell.Path],
+  system: Systems.System?,
+) -> [Shell.Path]? {
   let s = stack(Search)
   let first = m.whole(root)
   if not Shell.is_file(first) { return missing(root) }
@@ -83,11 +88,13 @@ export positional fn of_system(m: &Shell.Shell, chosen: Systems.System, files: &
     let file = files.get(k) else { continue }
     let above = above_other(file.text, chosen)
     if above != "" and any(for one in pages.used() where one.file == k {
-      any(for other in pages.used() where other.name == one.name {
-        let path = (files.get(other.file) else Shell.Path()).text
-        Texts.starts_with(text = path, front = above) and above_other(path, chosen) == ""
-      })
-    }) { continue }
+          any(for other in pages.used() where other.name == one.name {
+            let path = (files.get(other.file) else Shell.Path()).text
+            Texts.starts_with(text = path, front = above) and above_other(path, chosen) == ""
+          })
+        }) {
+      continue
+    }
     m.room.push(&kept, file)
   }
   files.count = 0
@@ -102,7 +109,7 @@ positional fn above_other(path: [u8], chosen: Systems.System) -> [u8] {
     let name = Paths.name_of(folder)
     for system in stack([Systems.System.windows, .linux, .web]) {
       if name != Systems.name_of(system) { continue }
-      return if system == chosen then "" else path[0..sat(length(folder) - length(name))] else ""
+      return if system == chosen then "" else (path[0..sat(length(folder) - length(name))] else "")
     }
     folder = Paths.folder_of(folder)
   }
