@@ -120,8 +120,8 @@ export flags Traits: u8 {
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
   /// thread has to do with what it reads and writes while it runs, as none has while that function does.
   quiet = 64
-  /// The [Op.branch] is an `if`, an `and` or an `or` that the source wrote, and no question of a `match` or one that the
-  /// compiler made. [Forks] leaves such a question in front of a `match` where it is.
+  /// The [Op.branch] is an `if`, an `and` or an `or` that the source wrote, and no question of a `match` or one that
+  /// the compiler made. [Forks] leaves such a question in front of a `match` where it is.
   written = 128
 }
 

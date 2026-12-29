@@ -438,8 +438,8 @@ export positional fn report_of(said: [u8]) -> [u8] {
   return ""
 }
 
-/// Puts behind [to] each block that [said], what `check --one-way` said, lists as not run both ways, a line each: [front],
-/// the way, `: ` and which block.
+/// Puts behind [to] each block that [said], what `check --one-way` said, lists as not run both ways, a line each:
+/// [front], the way, `: ` and which block.
 export positional fn put_apart(room: &Supplies.Supply, said: [u8], front: [u8], to: &Lists.List(u8)) {
   let r = stack(Texts.Cursor(rest = said))
   while r.rest != "" bound greatest(u32) {
@@ -498,7 +498,8 @@ positional fn count_ways(room: &Supplies.Supply, text: [u8], is_before: bool, wa
     let line = r.read_part('\n')
     if line == "" { continue }
     let name = Texts.nth_part(line, ':', 0)
-    let at: u32 = if let had = first_position(for it in ways.used() where it.name == name) then wrap(had) else ways.count
+    let at: u32 = if let had = first_position(for it in ways.used() where it.name == name) then wrap(had)
+        else ways.count
     if at == ways.count { room.push(&ways, Way(name = name)) }
     let one = &ways.used()[at] else { continue }
     if is_before { one.before = sat(one.before + 1) } else { one.now = sat(one.now + 1) }
@@ -506,8 +507,8 @@ positional fn count_ways(room: &Supplies.Supply, text: [u8], is_before: bool, wa
 }
 
 /// Holds [now], the blocks that did not run both ways ([put_apart]), against [before], those of the landing before,
-/// where that kept them ([has_before]); [file] is where [now] is kept. Puts behind [bad] a line that names the ones that
-/// it did not have, and behind [notes] how many there are of each way, beside how many there were.
+/// where that kept them ([has_before]); [file] is where [now] is kept. Puts behind [bad] a line that names the ones
+/// that it did not have, and behind [notes] how many there are of each way, beside how many there were.
 export positional fn judge_apart(
   room: &Supplies.Supply,
   before: [u8],
@@ -854,9 +855,9 @@ positional fn had_in(text: [u8], one: Told, front: [u8]) -> Had {
   return had
 }
 
-/// Holds the failing programs under the folder [front] that [now] tells of against those of [before], both what
-/// `check --each` said: puts the names of those that fail [anew] behind that list, of those that say something [other]
-/// behind that one, and of those that fail no longer behind [gone], each with a blank in front.
+/// Holds the failing programs under the folder [front] that [now] tells of against those of [before], both what `check
+/// --each` said: puts the names of those that fail [anew] behind that list, of those that say something [other] behind
+/// that one, and of those that fail no longer behind [gone], each with a blank in front.
 export positional fn changes(
   room: &Supplies.Supply,
   before: [u8],
@@ -1001,8 +1002,8 @@ example {
   more.used() == "a\nb\n"
 }
 
-/// Puts each line of the manifest [text] behind [to] as its digest, a blank and its path. A digest and a path stand with
-/// two blanks between them, or with a blank and a `*`, as some write what they read as bytes.
+/// Puts each line of the manifest [text] behind [to] as its digest, a blank and its path. A digest and a path stand
+/// with two blanks between them, or with a blank and a `*`, as some write what they read as bytes.
 export positional fn put_manifest(room: &Supplies.Supply, text: [u8], to: &Lists.List(u8)) {
   let r = stack(Texts.Cursor(rest = text))
   while r.rest != "" bound greatest(u32) {

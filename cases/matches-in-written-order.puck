@@ -9,8 +9,8 @@
 // puckc ask MatchesInWrittenOrder.seven --code --isa upper prints "jmp r"
 // puckc ask MatchesInWrittenOrder.behind --code prints "cmp {..}, 200"
 // puckc ask MatchesInWrittenOrder.behind --code prints 8 times "jmp r"
-/// The two forms of a `match` by its count of runs: the written order below 12 outside a loop and below 7 in one, and
-/// a table from there on. And an `if` for one number in front of a `match` over the same value, which stays in front.
+/// The two forms of a `match` by its count of runs: the written order below 12 outside a loop and below 7 in one, and a
+/// table from there on. And an `if` for one number in front of a `match` over the same value, which stays in front.
 /// Each result is said a second time, by an array.
 module MatchesInWrittenOrder
 
@@ -50,9 +50,7 @@ fn twelve(k: u32, a: u32, b: u32) -> u32 {
 }
 
 property(k: u32, near: u32 in 0..=12, a: u32, b: u32) {
-  let all = stack([
-    a ^ b, wrap(a * b), a / (b | 1), a & b, a % (b | 1), a | b, a / 7, ~b, a >> 3, b / 11, a % 13
-  ])
+  let all = stack([a ^ b, wrap(a * b), a / (b | 1), a & b, a % (b | 1), a | b, a / 7, ~b, a >> 3, b / 11, a % 13])
   for one in stack([k, near, greatest(u32)]) {
     let rest = wrap(a - b)
     eleven(k = one, a = a, b = b) == (if one < 10 then (all[one] else rest) else rest)

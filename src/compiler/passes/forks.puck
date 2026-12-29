@@ -85,7 +85,8 @@ export struct Fork {
   list: Spans.Span = Spans.Span()     /// for each from there on its way, in [Finder.list],
   arms: Spans.Span = Spans.Span()
   wrong: u16 = 0                      /// How often nobody foresees which way it goes, as [Pir.Step.wrong] says it.
-  early: Spans.Span = Spans.Span()    /// The steps between its questions that are written ahead of it, in [Finder.early].
+  /// The steps between its questions that are written ahead of it, in [Finder.early].
+  early: Spans.Span = Spans.Span()
 }
 
 /// A branch that is still to be gone through: the numbers that get there, and what its side hands on.

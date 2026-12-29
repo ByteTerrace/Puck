@@ -628,13 +628,7 @@ positional fn explained(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns
 
 // Holds the cases of `explain --check` that fail, in what it [said] as it ended with [code], against those of the
 // landing before: one that fails anew or says something else is wrong, and one that fails no longer is told.
-positional fn held_failures(
-  m: &Shell.Shell,
-  of: &LandingRuns.Setup,
-  t: &LandingRuns.Tally,
-  code: u32,
-  said: [u8],
-) {
+positional fn held_failures(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, code: u32, said: [u8]) {
   if code > 1 { t.tells_bad(&m, ["exit ", m.room.decimal(code)]) }
   let plain = stack(Lists.List(u8))
   Landings.put_plain(&m.room, said, &plain)
