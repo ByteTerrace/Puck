@@ -1,155 +1,160 @@
 # Puck style standard
 
-Write for any programmer, from an intelligent high school student who knows basic programming to an experienced engineer
-from any language. Use one consistent voice across documentation, comments, diagnostics, tool output and commits, with
-active voice, present tense and American English.
+Write for any programmer, from an intelligent high school student who knows the basics to an engineer from any
+language. Use active voice, present tense and American English everywhere, from comments to commits.
 
 ## Keep every fact and every reason
 
-This rule comes before all others. When you reword a text, list what the old one says, then check that the new one still
-says each item: every condition, number, exception, unit and reason. "X, because Y" and "X, so Y" must not become "X", or
-two sentences without the link between them. If two facts belong together, keep the word that joins them (`because`,
-`so`, `unless`, `only if`, `at most once per ...`). If you do not understand a clause, keep it and ask.
-If the text disagrees with the code, do not reword it: report a bug.
+This rule comes first. List the original conditions, numbers, units, exceptions, effects and reasons. Point to each
+in the revision. Keep the links between them, including “because”, “so”, “unless”, “only if” and “at most once per”.
+Cut words only if every item survives, including special cases. If you cannot explain a clause, keep it and ask.
+Check the promise against the code. Report disagreements and preserve the intended contract.
 
-- Before (`src/std/collections/queues.puck:112`): `// The count first, so that nothing has to outlive the loop. It is no element, so a source in this queue reads the same.`
-- Wrong: `// Update the count first. The count is not an element.` Both reasons are gone.
-- After: `// Update the count first so that no value has to stay alive past the loop. The count is not an element, so [items] still reads the same values even if it is a view of this queue.`
+In the examples, join wrapped comment lines with a space and omit the repeated comment marker.
 
-Shorter is better only when nothing is lost. A special case that a caller can meet always stays.
+- Before (`src/std/collections/queues.puck:112–113`) `// The count first, so that nothing has to outlive the loop. It is no element, so a source in this queue reads the same.`
+- Wrong `// Update the count first. The count is not an element.` Both reasons disappear.
+- After `// Update the count first so no value needs to stay live past the loop. The count is separate from the elements, so updating it leaves [items] unchanged even if it views this queue. Overlapping reads can still see earlier element writes.`
 
 ## Vocabulary
 
-Use established programming terms in their accepted meanings; invent none. The table lists the words found most often.
-The rule holds for every other word like them. Distinguish `bytes` from `elements`, `ticks`
-from `frames`, and loop `iterations` from game `turns`.
+Use the established term for what the code counts, tests or changes.
+Distinguish bytes from elements, ticks from frames and loop iterations from game turns.
+Apply each replacement only in the stated sense. Keep literal names, commands and case markers such as `// says`.
 
-| Replace in prose | Use instead | Replace in prose | Use instead |
+| In prose | Use in this sense | In prose | Use in this sense |
 |---|---|---|---|
-| `turn` / `turns` (loop) | `iteration` / `iterations` | `way` / `choice` | `branch`, `path`, `case` / `conditional` |
-| `behind` (order/offset) | `after`, `following`, `at offset` | `whole number` / `truth value` | `integer` / `boolean` |
-| `in front of` | `before` | `letter` (in text) | `character` or `byte` |
-| `lies` / `stands` (located) | `is`, `is stored`, `appears` | `mistake` / `mend` | `diagnostic`, `error` / `fix` |
-| `says` / `tells` | `declares`, `reports`, `prints` | `room` (general prose) | `space`, `capacity`, `memory`, `buffer` |
-| `gives` / `given back` | `returns` / `freed`, `released` | `stretch` / `meets` / `apart` | `live range` / `overlaps` / `disjoint` |
-| `asks` / `question` | `checks`, `tests` / `condition`, `query` | `left open` / `work out` / `hangs on` | `generic`, `unresolved` / `compute` / `depends on` |
-| `step` (IR) | `instruction` | `trial` / `anew` / `held against` | `test` / `again`, `rebuilt` / `compared against` |
+| `turn`, `turns` of a loop | iteration, iterations | `way`, `choice` in control flow | path or branch, conditional or selection |
+| `behind` in a sequence or address | after, at a byte offset of … from … (for bytes) | `in front of` in a sequence | before |
+| `whole number`, `truth value` as types | integer, boolean | `letter` as a unit of text | byte, code point or character as appropriate. Keep “letter” for alphabetic characters. |
+| `lies`, `stands` at a location | is, appears, is stored | `mistake`, `mend` | error for the defect, diagnostic for the report, fix for the correction |
+| `says`, `tells` | declares in source, reports a result, prints text | `room` for storage | space, capacity, memory or buffer. Keep `room` for the built-in or a place in a game. |
+| `gives` a result, `given back` (resource) | returns a result, released | `stretch`, `meets`, `apart` in liveness analysis | segment of a live range, overlaps, disjoint |
+| `asks`, `question` | tests, condition for a branch. Use request or question for a port call. | `left open` | generic for a type parameter, unresolved for a pending decision |
+| `work out`, `hangs on` | compute, depends on | `step` in intermediate code | instruction when it denotes one. Keep `step` for the named operation. |
+| `trial` in testing, `anew` | test run, again (rebuilt only for a rebuild) | `held against` in a comparison | compared with |
 
-Keep these Puck terms because each names a Puck concept (use `` `room` `` only for the allocator keyword). Use them as
-they are in code comments and in the reference, which defines each once. Where text leaves the code (commit messages,
-tool output, messages to players), prefer the plain words: "can never stop the program", not "can never fault".
+Keep the following terms in their Puck senses. For players, describe the effect. A fault during a world tick stops that
+world at its last completed tick. Other worlds continue.
 
-| Puck term | Meaning | Puck term | Meaning |
+| Term | Meaning | Term | Meaning |
 |---|---|---|---|
-| `world` | Isolated simulation with its own state and tick rate. | `population` | Fixed-capacity state collection (`[T; ..=N]`) that can run scripts. |
-| `node` | Host program that owns memory pools, OS access, and worlds. | `seat` / `port` | Player input slot (`seat`) / request boundary to a world (`port`). |
-| `tick` | One deterministic simulation step, distinct from a rendered `frame`. | `fault` | Runtime abort from a failed check, iteration limit, or `fault`. |
-| `script` | State-machine routine that can `wait` across ticks. | `lane` | One element slot of a SIMD vector (use `vectorize`, not "run in lanes"). |
-| `view` | Non-owning slice (`[T]` or `&[T]`) into an array or buffer. | `cell` | 64-byte raw atomic storage block (`cell`). |
+| `world` | Simulation with its own state, tick rate and budget. Worlds share no mutable state. | `population` | Fixed-capacity collection `[T; ..=N]` with IDs for live members. Local populations and inner populations cannot run member scripts. |
+| `node` | System-specific program that manages pools, devices and worlds. | `seat` | Named world input for commands. A seat can have several player places or carry data such as datagrams. |
+| `tick` | One deterministic simulation step with sealed input. | `port` | World input that samples another world's export or requests a call to an exported function. |
+| `script` | Module routine that can suspend across ticks with `wait`. | `fault` | Failure that interrupts execution, for example an explicit `fault` or an exceeded loop bound. Without protection the process exits. |
+| `view` | Non-owning access to elements, read-only (`[T]`) or writable (`&[T]`), also with fixed length. | `lane` | One component of a vector. A loop can process several iterations in parallel across lanes. |
+| `cell` | Writable 64-byte block aligned to 64 bytes. The host zeroes it at mapping and owns it until unmapping. | | |
 
-- Before (`src/compiler/native/allot.puck:1`): `/// Gives each value of [Lir] code a place: a register, or a slot of the frame.`
-- After: `/// Assigns each [Lir] value to a CPU register or a stack-frame slot.`
+- Before (`src/compiler/native/allot.puck:1`) `/// Gives each value of [Lir] code a place: a register, or a slot of the frame.`
+- After `/// The register allocator assigns each live [Lir] value to a CPU register or a stack frame slot.`
 
 ## Doc comments
 
-1. **First sentence.** `puckc ask` displays only the first sentence in module listings, so it must stand alone in
-   present tense, end with a period, and never start by repeating the item's name. (Choice: no repeated symbol name and
-   no fragments—the signature appears directly above in `puckc ask`, a verb or complete sentence is easier for
-   beginners to scan, and one rule fits `snake_case` functions and `PascalCase` types alike.) Start functions with a
-   third-person singular verb (`Returns`, `Removes`, `Appends`; `Returns whether...` for booleans), start modules and
-   types with a complete sentence (`A hash set stores...`), and state what fields, variants, and constants hold.
-   - Before (`src/compiler/passes/guards.puck:74-75`): `/// Makes two loops of each small one of [c] without another in it that asks something in each turn whose answer no turn changes. Nothing is asked in either then, and what stands in front of them asks once. Returns whether there was one.`
-   - After: `/// Splits each small innermost loop in [c] whose condition does not change across iterations into two loops guarded by one test before both, returning whether any loop changed. Neither copy re-tests the condition.`
+Use `///` for modules, exports, interface functions and exported members, variants and state fields.
+Make the first sentence stand alone. Can a caller choose the operation from its signature and that sentence?
+`puckc ask Module` shows the module comment and lists exports with signatures and summaries. For each summary
+it joins ordinary wrapped lines. The first remaining newline or period followed by a space ends the summary.
+If neither occurs, it shows the whole comment. Avoid abbreviations that cut the summary short.
 
-2. **Body and examples.** Write follow-up details in short paragraphs rather than fixed `Errors:` or `Panics:` headings
-   (Puck reports failure with `bool`/`T?`, so plain paragraphs avoid empty headings). Document units, rounding, special
-   values, capacity, side effects, and failure conditions; omit internal algorithms. Say when a result is `none` or
-   `false`, and what is unchanged then. Before you finish a new comment, try the smallest inputs against it: an empty
-   view, a count of 0, both ends equal, the greatest number. If the result surprises, say so in the comment. Link names in scope as `[name]`
-   and quote code in backticks (`spec/lang.md#documentation`). Put runnable `example` and `property` blocks next to
-   code instead of snippets on every public item (checked tests stay accurate; add an indented snippet in `///` only on
-   modules or non-obvious APIs).
-   - Before (`src/compiler/reader/addressing.puck:231-233`): ``/// Tells `E020` at [node] if a cell begins at the address [at], or so many bytes before it, and [bytes] of [type] go past its end. Only an address of which this function shows that is known: one that it was given, or read, can be any.``
-   - After: ``/// Reports `E020` at [node] if [bytes] bytes of [type] starting at [at] extend past the 64-byte cell containing [at], returning `true` when reported. Checks only addresses traced to a local cell; parameters and loaded pointers are treated as unknown.``
+End with a period. Avoid opening with the name already in the signature.
+Start function summaries with a third-person verb (`Returns`, `Removes`, `Appends`, `Returns whether` for predicates).
+Give modules and types a complete sentence. Say what each field, variant or constant represents.
+
+- Before (`src/compiler/passes/guards.puck:76–77`) `/// Makes two loops of each small one of [c] without another in it that asks something in each turn whose answer no turn changes. Nothing is asked in either then, and what stands in front of them asks once. Returns whether there was one.`
+- After `/// Splits each eligible small innermost loop in [c] into two copies by testing a loop-invariant condition once before the loop instead of on each iteration. Neither copy repeats that test. Returns whether it split any loop.`
+
+Use short paragraphs for details. Include units, rounding, special values, capacity, side effects and failure
+conditions where they apply. Say when a call returns `none` or `false` and what changes or stays unchanged.
+Describe any fault. Keep implementation details that callers need. Try an empty view, zero, equal endpoints and
+the largest legal input. State the result at each boundary where it changes.
+
+Link names in scope as `[name]` or `[Module.name]` in either kind of comment. Backticks and a following `(`
+suppress resolution. In `///`, link or backtick names containing `_` unless all capitals.
+Put runnable `example` and `property` blocks beside the code. Add an indented snippet to a module or operation
+when the reader needs to see how to call it.
+
+- Before (`src/compiler/reader/addressing.puck:231–233`) ``/// Tells `E020` at [node] if a cell begins at the address [at], or so many bytes before it, and [bytes] of [type] go past its end. Only an address of which this function shows that is known: one that it was given, or read, can be any.``
+- After ``/// Reports `E020` at [node] and returns `true` if it traces [at] to a cell and the byte offset plus [bytes] for [type] exceeds 64. It recognizes the cell address or the address of its first element, directly or through up to 15 constant offsets. Returns `false` otherwise, including for parameters, loaded addresses and incomplete traces.``
 
 ## Implementation comments
 
-Use `//` only to explain **why** a bound, ordering, invariant, or workaround is required, including the short proof or
-counterexample that prevents someone from undoing it. Delete comments that restate the code (`// Lines of text.` above
-`struct Lines { text: [u8] }` in `src/compiler/passes/polishing.puck:69`), and move caller-facing guarantees to `///`.
+Use `//` to explain why a bound, ordering, invariant or workaround matters. Keep the short proof or counterexample
+that prevents someone from undoing it. Put caller guarantees in `///`. Delete restatements such as
+`// Lines of text.` above `struct Lines { text: [u8] }` in `src/compiler/passes/polishing.puck:72–73`.
 
-- Before (`src/compiler/passes/freeturns.puck:118-119`): `// What a loop or a branch within the turn hands on is the turn's own too, and another number in each: taken for one that no turn changes, the count of an inner loop that goes down fell out, and its turns looked free.`
-- After: `// Values carried by an inner loop or branch vary per outer iteration; treating them as constant across iterations canceled out a decrementing inner counter and falsely marked the outer loop independent.`
+- Before (`src/compiler/passes/freeturns.puck:105–106`) `// What a loop or a branch within the turn hands on is the turn's own too, and another number in each: taken for one that no turn changes, the count of an inner loop that goes down fell out, and its turns looked free.`
+- After `// Parameters of nested loops and branches belong to the outer iteration and can vary between iterations. Treating them as invariant dropped a decreasing inner counter from the analysis and made dependent outer iterations look independent.`
 
 ## Messages
 
-1. **Diagnostic structure.**
-   - **Summary line (`problem`)**: Name the operation, object, and mismatch on **one line with no final period**,
-     starting with a capital letter unless it begins with backticked code. (Kept from `spec/words.md`; `cases` compare
-     message text and sentence case reads naturally after `: ` for beginners.) Quote code in backticks; use the
-     author's names, exact ranges, and units. Never put a fix in the summary.
-   - **`note:`**: Evidence, context, and facts as complete sentences ending with a period. A missing proof states
-     `cannot prove`, even when a counterexample looks plausible.
-   - **`help:`**: One actionable imperative sentence ending with a period. Do not ask questions (`Did you mean ...?`
-     changes to ``Use `...` instead.``; direct instructions tell beginners what to do, and existing `"Did you mean"`
-     cases must update with the change).
-   - Before (`src/compiler/reader/cycles.puck:699`): `` "`{a}` keeps its caller, since it does more behind the call of `{b}`\nnote: Without a `depth` every call is a tail call.\nhelp: Give back what the call gives, or add `depth`." ``
-   - After: `` "`{a}` cannot tail-call `{b}` because work runs after the call\nnote: Every recursive call without `depth` must be a tail call.\nhelp: Return the result of `{b}` directly, or add a `depth` limit." ``
-   - Before (`src/compiler/reader/conforming.puck:67`): `` "Unknown interface `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}" ``
-   - After: `` "Unknown interface `{a}`\nhelp: Use `{b}` instead.\nsuggestion: {b}" ``
+- **Problem (`problem`).** Name the operation, object and mismatch on one line without a final period. Start with a capital
+  letter unless code comes first. Quote code in backticks. Use the author's names, exact ranges and units.
+- **`note:`** Give evidence or context in complete sentences ending with periods. Say “cannot prove” for a missing
+  proof, even when a counterexample looks plausible.
+- **`help:`** Put the next action or choice here. Use one imperative sentence ending with a period.
+  Keep uncertainty explicit when a spelling match only suggests what the author meant.
 
-2. **Edits** (kept from `spec/words.md`; `cases` and `--fix` depend on these exact tiers). The author decides
-   permissions, overflow policy, and data loss (never `fix`).
+- Before (`src/compiler/reader/cycles.puck:699`) ``"`{a}` keeps its caller, since it does more behind the call of `{b}`\nnote: Without a `depth` every call is a tail call.\nhelp: Give back what the call gives, or add `depth`."``
+- After ``"`{a}` must keep its frame because it has work after calling `{b}`\nnote: Every call on a cycle without `depth` must be a tail call.\nhelp: Return the result of `{b}` directly, or add a `depth` limit."``
+- Before (`src/compiler/reader/conforming.puck:67`) ``"Unknown interface `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}"``
+- After ``"Cannot implement unknown interface `{a}`\nhelp: Use `{b}` if you meant that interface.\nsuggestion: {b}"``
 
-   | Edit (`src/compiler/said.puck`) | Promise |
-   |---|---|
-   | `fix` | Preserves meaning and qualifies for automatic application (`--fix`). |
-   | `suggestion` | May change behavior; the author chooses. |
-   | `placeholder` | Illustrates a possible edit in JSON only. |
+**Edits.** Leave permissions, overflow policy and data loss to the author. Never mark those choices `fix`.
 
-3. **Tool output (`puckc`).** Prefix errors with `puckc: ` followed by a lowercase clause naming the failed action,
-   target, and cause without dialect. Keep command help in active present tense. If a check could not finish, say so and
-   give the count and the names.
-   - Before (`src/puckc/overwriting.puck:71-73`): ``"puckc: No files changed: these lie outside of `" ... "`, where alone this may write:\n"``
-   - After: ``"puckc: no files changed: these paths are outside the allowed output directory `" ... "`:\n"``
+| Edit | Promise |
+|---|---|
+| `fix` | Preserves meaning and qualifies for `puckc check --fix`. |
+| `suggestion` | May change behavior. The author chooses. |
+| `placeholder` | Illustrates an edit. JSON includes it. Plain diagnostic output omits the edit. |
 
-4. **Player messages.** Tell players what happened to their game and saves, and what to do next, in plain everyday
-   sentences. Put error codes, file paths, and technical details in the log.
-   - Before (`src/host/installs.puck:741`): `"Another version of Puck has played here. Nothing was changed.\nStart the game with that Puck.\n"`
-   - After: `"This save folder was written by a different version of Puck. Your saves were not changed.\nStart the game with that version.\n"`
+The least trusted edit sets the level for the group. `--fix` skips files with `// says` and can skip conflicting edits.
+The case directive `// edits mend it` can try all three levels, including placeholders.
+`// says` matches diagnostics by file, start line and code. It checks the edit level or `no edit` only when specified.
+Each quoted fragment must occur in the problem, note, help or text for another location. Update affected expectations
+when changing a message. Check punctuation yourself unless a case explicitly tests it.
+
+**Tool output.** Start new `puckc` error messages with `puckc:` followed by a space and a lowercase clause naming the failed action,
+target and cause. Keep command help active and in the present tense. Report unfinished checks as failures.
+Give the count and names of unchecked items when known. Say what remains unknown.
+
+- Before (`src/puckc/overwriting.puck:71–73`) ``Shell.warn("puckc: No files changed: these lie outside of `")``, `Shell.warn(m.within)`, ``Shell.warn("`, where alone this may write:\n")``
+- After ``Shell.warn("puckc: no files changed because these paths fall outside the only directory where this command may write, `")``, `Shell.warn(m.within)`, ``Shell.warn("`:\n")``
+
+**Player messages.** Say what happened to the game and saves and what to do next. Put codes and technical
+details in the log. Include paths when players need them to recover their files.
+
+- Before (`src/host/installs.puck:741`) `"Another version of Puck has played here. Nothing was changed.\nStart the game with that Puck.\n"`
+- After `"Another version of Puck wrote files here. This attempt changed nothing.\nStart the game with that version.\n"`
 
 ## Naming
 
-Follow the conventions established in `src/std/collections`:
+See `src/std/collections` for `Lists`, `Maps`, `Sets`, `Queues` and how `Queues.get` documents invalid indices.
 
-- **Modules and types**: `PascalCase` nouns. Use plural names for collection modules (`Lists`, `Maps`, `Sets`, `Queues`)
-  and singular names for their primary types (`List`, `Map`, `Set`, `Queue`).
-- **Functions**: `snake_case`. Use imperative verbs for actions (`push`, `pop`, `remove`, `swap_remove`,
-  `remove_where`, `clear`, `reserve`), `from_`/`to_` for conversions, and nouns without `get_` for cheap accessors
-  (`count`, `capacity`, `used`, `first`, `last`), reserving `get` for keyed or indexed lookup returning `T?`. Avoid
-  non-standard abbreviations.
-- **Parameters**: `snake_case`, chosen to read naturally at named call sites (`to`, `from`, `of`, `into`, `index`,
-  `key`, `value`, `item`, `count`, `predicate`).
-- **Booleans**: Use `is_`, `has_`, `can_`, or a third-person singular verb (`is_empty`, `is_subset`, `can_undo`,
-  `contains`, `intersects`) on functions, fields, and locals. Avoid bare ambiguous adjectives or dialect verbs (`open`,
-  `sound`, `turns`, `writes`, `lies`).
-- Before (`src/compiler/facts.puck:96`): `fn lies(f: &Facts, c: &Edited.Code, value: u32, range: Bounds.Range)`
-- After: `fn set_range(of: &Facts, code: &Edited.Code, value: u32, range: Bounds.Range)`
+- Use `PascalCase` nouns for types and modules. Pair plural collection modules with singular types (`Queues.Queue`).
+- Use `snake_case` for functions and parameters. Use imperative verbs for actions (`push`, `remove_where`, `reserve`),
+  `from_` or `to_` for conversions and nouns for accessors (`count`, `capacity`, `first`). Reserve `get` for indexed
+  or keyed lookup returning `T?`. Name parameters for their roles in calls (`to`, `from`, `of`, `index`, `key`, `item`).
+- Name predicates and boolean fields and locals with `is_`, `has_`, `can_` or a third-person verb (`contains`,
+  `intersects`). Keep action verbs when a boolean reports success, as in `Queues.push`.
+
+- Before (`src/compiler/facts.puck:96`) `export positional fn lies(f: &Facts, c: &Edited.Code, value: u32, range: Bounds.Range)`
+- After `export positional fn set_range(facts: &Facts, code: &Edited.Code, value: u32, range: Bounds.Range)`
 
 ## Commit messages
 
-Write a one-line **subject** in imperative mood (`Fix ...`, `Add ...`, `Vectorize ...`), aiming for 50 characters (max
-72), with no final period and an optional `area: ` prefix (`native: `, `collections: `, `puckc: `). (Choice: imperative
-mood matches Git and forces a concrete verb stating what applying the commit does.) For any non-trivial change, add a
-blank line and a **body**: describe the current problem in present tense, then what the change does and why, and name a case that
-fails without it. The body of a landing also says what was verified, what still fails, and what was not run.
+Write a one-line imperative subject naming the action (`Fix`, `Add`, `Vectorize`). Aim for 50 characters and
+use at most 72 including any `area: ` prefix. Omit the final period. For nontrivial changes, leave a blank line and
+describe the problem, change and reason. Name a case that fails without it. For landings, report passes, failures and omissions.
 
-- Before (`git log` `7e03dc39df`, `src/compiler/native/knownways.puck`): `A jump past a question at the end of a turn takes the step of the counter along, so a short loop asks once, and leaves it out only where the way surely leaves the loop`
-- After:
+- Before (`git show 7e03dc39df`, `src/compiler/native/knownways.puck`) `A jump past a question at the end of a turn takes the step of the counter along, so a short loop asks once, and leaves it out only where the way surely leaves the loop`
+- After
   ```text
-  native: carry counter update when jumping past loop-end test
+  native: Carry the counter update past the loop test
 
-  A jump past the loop-end condition currently drops the counter increment,
-  forcing short loops to test twice. Carry the increment across the jump and
-  omit it only on paths guaranteed to exit the loop.
+  A counter update blocks a jump past a loop-end test whose result
+  we already know. Carry the update with the jump so a short loop
+  tests once. Omit the update only on a proven exit from the loop.
+  In meets(false, false), the continuing path must update the
+  counter and jump to the loop head. The exit path skips the update.
   ```
