@@ -187,7 +187,7 @@ was put in the place of its call.
 
 ```
 off      size  field
-0        8     magic 50 55 43 4B 50 4C 4E 04 ("PUCKPLN", version 4; PLN02)
+0        8     magic 50 55 43 4B 50 4C 4E 05 ("PUCKPLN", version 5; PLN02)
 8        4     kind: 1 world plan, 2 node plan (PLN03)
 12       4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
 16       4     rules section size R
