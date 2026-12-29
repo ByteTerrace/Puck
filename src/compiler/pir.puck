@@ -631,6 +631,34 @@ export struct Shape {
   secret: bool = false  /// Whether the one value is a secret, where the shape says how secrets lie ([Param.hides]).
 }
 
+/// The [Step.number] of a constant that stands where a claim was settled ([Settled]).
+export const settled_constant: i64 = 1
+
+/// Who settled a claim that a value breaks.
+export enum By: u8 {
+  fold = 0      /// A walk of the passes.
+  lowering = 1  /// A copy of code that is written for one of its ways.
+  swapping = 2  /// The right side of a line with `=>` that was put where the left one stood.
+  weighing = 3  /// A side of such a line in the copy that only its price is asked of.
+}
+
+/// A claim that was settled: a value was found to be none that it allows, so nothing gets to where it stands, and a
+/// number that it allows took the place of what it claims ([Settlements.settle]).
+export struct Settled {
+  function: u32 = 0       /// The function in whose code it stood, in [Module.symbols].
+  mark: u32 = 0           /// The [Step.mark] of the step that claimed.
+  by: By = .fold
+  kind: Kinds.Kind = .none
+  nonzero: bool = false
+  bounded: bool = false   /// Whether it says too that the value and [less] more are at most another one.
+  less: i64 = 0
+  low: u128 = 0           /// The bits of the least number that it allows,
+  high: u128 = 0          /// and of the greatest.
+  given: u128 = 0         /// The bits of the number that breaks it, or of the least that is known,
+  given_high: u128 = 0    /// and of the greatest where [is_ranged].
+  is_ranged: bool = false
+}
+
 /// Where a step comes from: a step of what the module was made of, by a number that only who gave it reads.
 export struct Mark {
   step: u32 = 0
@@ -667,6 +695,7 @@ export struct Module {
   fillers: Lists.List(Filler)
   names: Lists.List(u8)          /// The bytes of the names of values.
   marks: Lists.List(Mark)        /// Where steps come from, if anyone asks. The first stands for nowhere.
+  settled: Lists.List(Settled)   /// The claims that were settled on the way to the code that it has now.
 }
 
 /// The code of one function, to read. The numbers in it count from the beginning of these views.

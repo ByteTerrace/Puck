@@ -24,6 +24,7 @@
 /// each module of the world and for each different row of numbers.
 raw module Worldmaking
 import Arenas
+import Arming
 import Blueprints
 import ByBlock
 import BuildCaches
@@ -57,6 +58,7 @@ import Purposes
 import Referents
 import Relied
 import Said
+import Settlements
 import Sha256
 import SourceDigests
 import Sourcing
@@ -106,6 +108,7 @@ export struct Order {
   polishes: bool = false     /// Whether the steps go through the passes ([Polishing]).
   maps: bool = false         /// Whether [Maker.maps] gets where the code of each image comes from.
   keeps_steps: bool = false  /// Whether the steps of each module are kept as text in [Maker.steps].
+  checked: bool = false      /// Whether the code is made the checked way ([Arming.arm]).
 }
 
 /// A function that a world has run: [name] of the module of the unit [unit], which the digest of its source begins
@@ -173,6 +176,10 @@ export struct Maker {
   blocks: u64                    // How many blocks the running plan has.
   kept_calls: u32                /// The calls of all modules that stay since `Swaps` came to a limit.
   untaken: [u8]                  /// The functions that the passes could not finish ([Polishing.Polish.untaken]).
+  /// The claims that were settled in the code of the modules ([Settlements.listed]), without their places, and with
+  /// them where [Order.checked] has the sources say them.
+  settled: [u8]
+  listed: [u8]
 }
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
@@ -1334,11 +1341,35 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let types = Sourcing.table(&w.program)
   if not versions.begin(types, w.program.shown.used(), k, &by) { return refuse(&w, sheet.name, no_memory) }
   versions.crew = order.crew
-  versions.tells = order.keeps_steps or order.maps
+  versions.tells = order.keeps_steps or order.maps or order.checked
   w.maps_code = order.maps
   let is_right = imaged(&w, &versions, k, order, &sheet)
   versions.close()
   return is_right
+}
+
+// Has the code of the steps [m] be made the checked way ([Arming.arm]).
+positional fn arms(w: &Maker, m: &Pir.Module) -> bool {
+  let by = &system(&w)[0]
+  let c = stack(Edited.Code)
+  if not c.arena.open(by = &by, first = first_bytes) { return false }
+  let is_armed = Arming.arm(&m, &w.room, &c, (mark) { Sourcing.spot_of(&w.program, mark) })
+  c.arena.close()
+  return is_armed
+}
+
+// Adds the claims that were settled in the steps [m] of a module to [Maker.settled].
+positional fn lists_settled(w: &Maker, m: &Pir.Module, order: Order) {
+  let made = Settlements.listed(&m, &w.room, (_) { "" })
+  w.settled = Settlements.sorted(&w.room, w.room.joined([w.settled, made]))
+  if not order.checked { return }
+  let places = stack(Settlements.Places)
+  let placed = Settlements.listed(
+    &m,
+    &w.room,
+    (mark) { Settlements.placed(&w.room, &places, Sourcing.spot_of(&w.program, mark)) },
+  )
+  w.listed = Settlements.sorted(&w.room, w.room.joined([w.listed, placed]))
 }
 
 positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, sheet: &Composing.Sheet) -> bool {
@@ -1427,6 +1458,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   }
   // Counted before the passes, so a world is as deep with them as without ([WorldStacks]).
   if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
+  if order.checked and not arms(&w, &m) { return refuse(&w, sheet.name, no_memory) }
   if order.polishes {
     let before = w.program.wrong
     let _ = Upholding.uphold(&w.room, &w.program, &v, &m, [], order.crew, &system(&w)[0])
@@ -1450,6 +1482,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
       return refuse(&w, sheet.name, line)
     }
   }
+  lists_settled(&w, &m, order)
   let row = Targets.row(order.target)
   // Holds the steps that go to WebAssembly, for as long as an image is made of them.
   let again = stack(Edited.Code)

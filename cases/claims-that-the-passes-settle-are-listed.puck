@@ -2,9 +2,9 @@
 /// the claim wrong, code that runs would go with it. So the passes keep each one, and `puckc ask --steps` lists them
 /// behind the steps of the function whose walk settled them. Here [f1] goes into [g] with a `q` of 1, so the side that
 /// indexes by `q - 2` stands there with all the bits of a word for its index.
-// puckc ask ClaimsThatThePassesSettle.g --steps prints "g: the passes settled 1 claim that a value breaks:"
-// puckc ask ClaimsThatThePassesSettle.g --steps prints "a claim of 0..=2 is settled over 18446744073709551615"
-// puckc ask ClaimsThatThePassesSettle.f1 --steps lacks "the passes settled"
+// puckc ask ClaimsThatThePassesSettle.g --steps prints "settled: g "
+// puckc ask ClaimsThatThePassesSettle.g --steps prints " 0..=2 over 18446744073709551615 by fold"
+// puckc ask ClaimsThatThePassesSettle.f1 --steps lacks "settled: "
 module ClaimsThatThePassesSettle
 
 const table: [u8; 4] = [10, 11, 12, 13]

@@ -28,6 +28,7 @@ import Making
 import Polishing
 import ReaderHosting
 import Rooting
+import Settlements
 import Shell
 import Sourcing
 import Supplies
@@ -74,6 +75,7 @@ struct Asked {
   fix: bool = false
   json: bool = false
   unjudged: bool = false
+  settled: bool = false
   one_way: bool = false
   update: bool = false
   root: [u8] = ""
@@ -92,6 +94,7 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   asked.json = CommandLines.given(&typed, CommandLine.opt_json)
   asked.unjudged = CommandLines.given(&typed, CommandLine.opt_unjudged)
   asked.one_way = CommandLines.given(&typed, CommandLine.opt_one_way)
+  asked.settled = CommandLines.given(&typed, CommandLine.opt_settled)
   asked.update = CommandLines.given(&typed, CommandLine.opt_update_cases)
   asked.root = CommandLines.value(&typed, CommandLine.opt_root) else ""
   asked.worker = CommandLines.value(&typed, CommandLine.opt_worker) else ""
@@ -158,6 +161,10 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     }
     is_case = is_case or Expectations.speaks(comments)
   }
+  if is_case and asked.settled {
+    let first: [u8] = "`--settled` lists the claims of one program, and a case is one by itself: check it without"
+    return Checkouts.refuse(first = first, second = "", third = "")
+  }
   if is_case {
     return Casing.together(&m, sources.used(), asked.json, asked.tries)
   }
@@ -180,7 +187,8 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   // With both ISAs the usual way is the plain one's, as without `--isa`.
   if (asked.tries.upper and not asked.tries.both) or asked.tries.scribbles { m.room.push(&ways, .plain) }
   Examining.ways_of(&m.room, asked.tries, &ways)
-  v.asks_all = ways.count > 1
+  // A list of claims is of all that the command makes code of, so it takes no verdict for that.
+  v.asks_all = ways.count > 1 or asked.settled
   var code: u32 = 0
   var is_done = false
   var is_settled = true
@@ -240,6 +248,7 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     if asked.one_way and round.apart != "" { tell(round.apart, asked.json) }
     if told.stays != 0 { tell(Swaps.kept_line(&m.room, told.stays), asked.json) }
     if told.untaken != "" { tell(Polishing.untaken_words(&m.room, told.untaken), asked.json) }
+    say_settled(&m, &v, told.settled, asked)
     break
   }
   if not is_done {
@@ -286,7 +295,7 @@ struct Round {
 }
 
 // What the ways of a check tell beside what is wrong (`Examining.Told`), in memory of the command.
-struct More { cut: u32 = 0 stays: u32 = 0 untaken: [u8] = "" unread: Examining.Named = Examining.Named() }
+struct More { cut: u32 = 0 stays: u32 = 0 untaken: [u8] = "" settled: [u8] = "" unread: Examining.Named = Examining.Named() }
 
 // Checks the sources that [v] asks for, runs their blocks in each of [ways], says what is wrong with them, and has [v]
 // keep what is right. The ways behind the first one run where that found nothing wrong. Returns `false`, and says
@@ -325,7 +334,7 @@ positional fn reading(
   s.known = TrialBooks.of(&m)
   let has_begun = Examining.begin(&s, &h, crew, &told, host, &m.system, asked.tries, ways)
   if has_begun { let _ = Examining.go(&s, &h, crew, &told, host, &m.system, ways[0] else .plain) }
-  Verdicts.learns(&m, &v, &h)
+  Verdicts.learns(&m, &v, &h, told.settled)
   holds_still = Verdicts.still_hold(&m, &v)
   add(&m, &round.more, told)
   round.partial = Examining.one_way_words(&m.room, told, h.program.effort.test_steps)
@@ -409,6 +418,7 @@ positional fn add(m: &Shell.Shell, to: &More, told: Examining.Told) {
   // Each way has the passes go over the same calls and functions, so they are not added.
   to.stays = max(to.stays, told.stays)
   if to.untaken == "" { to.untaken = m.room.copy(told.untaken) }
+  if told.settled != "" { to.settled = Settlements.sorted(&m.room, m.room.joined([to.settled, told.settled])) }
   to.unread.count = sat(to.unread.count + told.unread.count)
   if to.unread.at == "" { to.unread.at = m.room.copy(told.unread.at) }
 }
@@ -653,6 +663,21 @@ positional fn praise(
     Shell.say(".")
   }
   Shell.say("\n")
+}
+
+// Says how many claims were settled where code was made, and with `--settled` which: those of this command, [made], and
+// those that the sources which it did not check said when they were.
+positional fn say_settled(m: &Shell.Shell, v: &Verdicts.Book, made: [u8], asked: Asked) {
+  let lines = stack(Lists.List(u8))
+  m.room.push_all(&lines, made)
+  for one in v.lies { m.room.push_all(&lines, one.settled) }
+  let all = Settlements.sorted(&m.room, lines.used())
+  if asked.settled {
+    if all != "" { tell(all, asked.json) }
+    return
+  }
+  let words = Settlements.count_words(&m.room, all)
+  if words != "" { tell(words, asked.json) }
 }
 
 // Says how many functions the memory check did not follow to their end, and with `--unjudged` which. Nothing else would

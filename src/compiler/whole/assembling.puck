@@ -27,6 +27,7 @@ import PlanDigests
 import Polishing
 import Processors
 import Sha256
+import Settlements
 import Shell
 import Sourcing
 import Stores
@@ -52,6 +53,8 @@ export struct Asked {
   is_store: bool = false
   through: Worldmaking.Through = .nothing  /// Whether the images of a world go through WebAssembly.
   cache: [u8] = ""       /// The folder of the build cache ([Shell.cache_in]), or nothing for none.
+  /// Whether the code is made the checked way ([Arming.arm]), and the claims that were settled are listed.
+  checked: bool = false
 }
 
 /// A world or a node of the asked sources.
@@ -137,6 +140,7 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     Shell.warn(Sourcing.unjudged_line(&w.program, &w.room))
     Shell.warn(Swaps.kept_line(&w.room, w.kept_calls))
     Shell.warn(Polishing.untaken_words(&w.room, w.untaken))
+    Shell.warn(Settlements.count_words(&w.room, w.settled))
     say_modules(&m, w.said.used())
     for laid in w.made.layouts { is_made = is_made and put(&m, folder, laid.text) != "" }
     for image in w.images.used() { is_made = is_made and put(&m, folder, image.bytes) != "" }
@@ -355,7 +359,9 @@ export positional fn start(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [
   order.crew = Commands.deep_crew(&m)
   order.through = asked.through
   // What plays is made as fast as it can be.
-  order.polishes = asked.is_store
+  // The checked way stops at what the passes settle too, so they run.
+  order.polishes = asked.is_store or asked.checked
+  order.checked = asked.checked
   // Who ships a world has to say what becomes of a state that no longer fits.
   order.cuts = asked.is_store
   resume(&m, name, &asked, folder, &order)
@@ -391,7 +397,9 @@ export positional fn made(
   if is_made {
     let unjudged = Sourcing.unjudged_line(&w.program, &w.room)
     let kept = Swaps.kept_line(&w.room, w.kept_calls)
-    to.warned = m.room.joined([unjudged, kept, Polishing.untaken_words(&w.room, w.untaken)])
+    let settled = Settlements.count_words(&w.room, w.settled)
+    let listed: [u8] = if asked.checked then w.listed else ""
+    to.warned = m.room.joined([unjudged, kept, Polishing.untaken_words(&w.room, w.untaken), listed, settled])
     Shell.warn(to.warned)
   }
   if is_made and not asked.is_store { say_modules(&m, w.said.used()) }

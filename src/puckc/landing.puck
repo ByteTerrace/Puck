@@ -147,6 +147,12 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
     m.room.push_all(&answers, m.room.joined([answer, "\n"]))
   }
   of.moved = answers.used()
+  let reasons = stack(Lists.List(u8))
+  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_answers_settled) {
+    let answer = CommandLines.nth_value(&typed, CommandLine.opt_answers_settled, nth) else ""
+    m.room.push_all(&reasons, m.room.joined([answer, "\n"]))
+  }
+  of.answered = reasons.used()
   of.chosen = chosen
   of.is_partial = times != 0
   return true
@@ -172,6 +178,10 @@ positional fn part_words(
   for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_moved) {
     m.room.push(&to, "--moved")
     m.room.push(&to, CommandLines.nth_value(&typed, CommandLine.opt_moved, nth) else "")
+  }
+  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_answers_settled) {
+    m.room.push(&to, "--settled")
+    m.room.push(&to, CommandLines.nth_value(&typed, CommandLine.opt_answers_settled, nth) else "")
   }
 }
 
@@ -424,6 +434,9 @@ positional fn seeded(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Ta
     t.tells_bad(&m, ["THE SEED DOES NOT RUN"])
     return
   }
+  let listed = stack(Lists.List(u8))
+  Landings.put_settled(&m.room, of.text_in(&m, "seed2.txt"), "seed, ", &listed)
+  LandingRuns.holds_settled(&t, &m, &of, "settled-seed.txt", listed.used())
   t.tells(&m, ["alike the second time"])
   t.compared(&m, 2)
 }
@@ -492,6 +505,31 @@ positional fn lone_check(
   let apart = stack(Lists.List(u8))
   if not passes_check(&m, &of, &t, all, m.room.joined([name, ".txt"]), praise, "", kept, &apart) { return }
   hold_apart(&m, &of, &t, kept, apart.used())
+}
+
+// Keeps in the file [kept] the settled claims that the check with the file [log] listed, each behind [front], or where
+// it did not pass, and so may not have listed all, those that the landing before kept with that front. Puts them behind
+// [to].
+positional fn put_listed(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  log: [u8],
+  front: [u8],
+  kept: [u8],
+  to: &Lists.List(u8),
+) {
+  let said = of.text_in(&m, log)
+  if Landings.report_of(said) != "" {
+    Landings.put_settled(&m.room, said, front, &to)
+    return
+  }
+  let lines = stack(Texts.Cursor(rest = m.read(of.in_baseline(&m, kept)) else ""))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if line == "" or not Texts.starts_with(text = line, front = front) { continue }
+    m.room.push_all(&to, line)
+    m.room.push(&to, '\n')
+  }
 }
 
 // Runs the check with the words [all] into the file [log] and judges it ([judge_check]). Returns `false` if it did not
@@ -581,7 +619,13 @@ positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns
   }
   if one == .scribble { LandingRuns.put_word(&m, &all, "--scribble") }
   let name = Landings.rows[one].name
+  if one == .own { LandingRuns.put_word(&m, &all, "--settled") }
   lone_check(&m, &of, &t, all.used(), name, m.room.joined([name, "-apart.txt"]), praise)
+  if one != .own { return }
+  let listed = stack(Lists.List(u8))
+  let kept = "settled-own.txt"
+  put_listed(&m, &of, m.room.joined([name, ".txt"]), "puckc, ", kept, &listed)
+  LandingRuns.holds_settled(&t, &m, &of, kept, listed.used())
 }
 
 // So many cores each program of `programs` has, so that several are checked at a time and each still runs its blocks
@@ -593,12 +637,13 @@ const program_cores: u32 = 2
 positional fn other_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let kept = "programs-apart.txt"
   let apart = stack(Lists.List(u8))
+  let listed = stack(Lists.List(u8))
   let pool = stack(Apart.Pool)
   pool.open(&m)
   for which in Systems.programs {
     if which == .puckc { continue }
     let word = Systems.program_word(which)
-    let words = stack(["check", "--program", word, "--one-way"])
+    let words = stack(["check", "--program", word, "--one-way", "--settled"])
     pool.hand(&m, words, of.in_folder(&m, m.room.joined(["program-", word, ".txt"])), program_cores, none)
   }
   var number: u32 = 0
@@ -609,11 +654,13 @@ positional fn other_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
     if not pool.until_over(&m, number) { break }
     let log = m.room.joined(["program-", word, ".txt"])
     judge_check(&m, &of, &t, pool.exit_of(number), log, "", m.room.joined([word, ", "]), kept, &apart)
+    put_listed(&m, &of, log, m.room.joined([word, ", "]), "settled-programs.txt", &listed)
     number = sat(number + 1)
     wrap(count += 1)
   }
   if not pool.finish(&m) { t.tells_bad(&m, ["not every program was checked"]) }
   hold_apart(&m, &of, &t, kept, apart.used())
+  LandingRuns.holds_settled(&t, &m, &of, "settled-programs.txt", listed.used())
   t.compared(&m, count)
 }
 

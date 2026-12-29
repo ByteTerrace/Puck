@@ -528,6 +528,12 @@ list only has this noted. One that ran both ways for all its inputs before and d
 is no fault, since how many inputs the interpreter finishes moves with every change of code. `explain` holds the cases
 that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
 
+A landing holds the [settled claims](../../spec/pir.md#33-proved-facts) too: those of the compiler's own build (`seed`),
+of `check --program puckc` (`own`), of each other program (`programs`) and of each world (`worlds-check`, which also runs
+each world with `run --checked`, so that one which gets to the side of a settled claim stops). Each is held by its
+function, claim, number and who settled it, without where it stands. A new one is `BAD` until
+`--settled <function>=<why>` says why its side is dead, and one that is gone is noted.
+
 `worlds-counted` has the processor count the instructions of each world's ticks on one core, in three runs of a minute.
 A world that takes 1 percent more a tick than in the landing before is `BAD` and named with both numbers, until
 `--moved <world>=<why>` says why it does: the reason is kept beside its count. One that takes less is told. Where the

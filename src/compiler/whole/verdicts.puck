@@ -6,7 +6,7 @@
 ///     Verdicts.decide(&m, &v)                   // [Book.how] says of each source whether it has to be checked.
 ///     Verdicts.hand_over(&m, &v, &h)
 ///     .. a check of [h] ..
-///     Verdicts.learns(&m, &v, &h)       // What it learned of all that it read,
+///     Verdicts.learns(&m, &v, &h, s)    // What it learned of all that it read,
 ///     Verdicts.keep(&m, &v, &h.program, at, counts)     // and which it found right.
 ///     if Verdicts.still_hold(&m, &v) { .. } else { .. once more .. }
 ///     Verdicts.close(&m, &v)
@@ -148,6 +148,8 @@ export struct Learned {
   before: [Lie] = []
   unjudged: u32 = 0
   names: [u8] = ""
+  /// The claims that were settled where code of the source was made ([Settlements.listed]).
+  settled: [u8] = ""
 }
 
 /// Such a sentence, and the name in [Book.names] of the module of the type, or `none` where no source has a page of
@@ -440,7 +442,9 @@ positional fn learned_of(m: &Shell.Shell, v: &Book, words: [u32]) -> Learned {
   }
   let unjudged = p.word(0)
   let names = m.room.copy(p.long_text(""))
-  return if p.is_whole() then Learned(is_known = true, all = all.used(), unjudged = unjudged, names = names)
+  let settled = m.room.copy(p.long_text(""))
+  return if p.is_whole()
+      then Learned(is_known = true, all = all.used(), unjudged = unjudged, names = names, settled = settled)
       else Learned()
 }
 
@@ -824,8 +828,25 @@ positional fn read_trees(m: &Shell.Shell, v: &Book) {
   for one in unread.used() { v.trees[one.at] = one.file else { break } }
 }
 
-/// Takes in what the program of [h] learned of its sources, once it is read.
-export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
+// Puts behind [to] each line of the list [settled] whose claim stands in the file [path], and with [is_first] each
+// whose claim stands nowhere that is known.
+positional fn put_settled(m: &Shell.Shell, to: &Lists.List(u8), settled: [u8], path: [u8], is_first: bool) {
+  let front = m.room.joined([path, ":"])
+  let r = stack(Texts.Cursor(rest = settled))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if line == "" { continue }
+    let place = Texts.nth_part(line, ' ', 2)
+    if not Texts.starts_with(text = place, front = front) and not (is_first and place == "-") { continue }
+    m.room.push_all(&to, line)
+    m.room.push(&to, '\n')
+  }
+}
+
+/// Takes in what the program of [h] learned of its sources, once it is read, with the claims [settled] on the way to
+/// its code.
+export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making, settled: [u8]) {
+  var is_first = true
   let p = &h.program
   let said = stack(Lists.List(Sourcing.Foreign))
   for at in 0..count_of(&v) {
@@ -834,6 +855,7 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
     said.truncate(0)
     let names = stack(Lists.List(u8))
     var unjudged: u32 = 0
+    let own = stack(Lists.List(u8))
     var is_right = true
     var is_read = true
     for k in 0..p.units.count {
@@ -845,6 +867,8 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       if not Sourcing.is_sound(&p, k) { is_right = false }
       Sourcing.learned_of_others(&p, k, &m.room, &said)
       unjudged = sat(unjudged + Making.halves_of(&h, k, &names))
+      put_settled(&m, &own, settled, (p.units.get(k) else Sourcing.Unit()).path, is_first)
+      is_first = false
     }
     // One that nothing leads to after all says nothing, and one with a mistake, or that names a module with one, says
     // only a part. What is known of its code holds all the same: the mistake can be in a test, which [lie_key] leaves
@@ -858,6 +882,10 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       before = (v.lies[at] else Learned()).before,
       unjudged = unjudged,
       names = m.room.copy(names.used()),
+      // A source that is only named keeps what it said when it was checked: its code here is that of its callers.
+      settled = if how_of(&v, at) != .asked and (v.lies[at] else Learned()).is_known
+          then (v.lies[at] else Learned()).settled
+          else m.room.copy(own.used()),
     )
     if is_right and v.is_on and v.keeps { takes(&m, &v, at, now) }
     v.lies[at] = now else { break }
@@ -901,6 +929,7 @@ positional fn learned_words(m: &Shell.Shell, v: &Book, one: Learned) -> [u32] {
   }
   let _ = p.word(one.unjudged)
   let _ = p.long_text(one.names)
+  let _ = p.long_text(one.settled)
   return if p.is_whole() then words_of(&m.room, p.text.used()) else []
 }
 
