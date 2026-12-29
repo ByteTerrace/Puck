@@ -1163,7 +1163,7 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
     }
     if let from = CommandLines.value(&parsed, opt_devices) {
       if not GamepadSources.read(text = from, to = &stack(GamepadSources.Source)) {
-        return refused("give `none` or a name of 1 to 127 bytes to", opt_devices.name)
+        return refused(GamepadSources.wanted, opt_devices.name)
       }
       // A run without a window has no gamepad, and a page has those that its browser gives it.
       if CommandLines.given(&parsed, opt_headless) { return conflict(opt_devices, opt_headless) }

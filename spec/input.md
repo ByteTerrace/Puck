@@ -371,7 +371,8 @@ taken, so that each is there once, and what may be written to one that Steam has
 A [replay](#10-replays) can play all devices. Nothing that somebody does at the machine is heard then.
 
 What starts a program tells it which gamepads its window takes, and nothing in the environment does.
-`--devices none|<name>` of `puckc run` goes to the host under the same name
+`--devices none|<name>` of `puckc run` and of the [launcher](release.md#4-the-install-record-and-the-launcher) goes to
+the host under the same name
 ([host](../src/host/hostprogram.puck)), the host puts it into the [boot record](abi.md#1-the-puck-abi) as
 [`GamepadSources.Source`](../src/std/input/gamepadsources.puck), and the node hands that to the window.
 

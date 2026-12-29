@@ -8,6 +8,9 @@ import Views
 /// bytes, and this leaves more than half of them for what lies below it.
 export const name_most = 127
 
+/// What refuses a word that [read] does not take, before the name of the option.
+export const wanted: [u8] = "give `none` or a name of 1 to 127 bytes to"
+
 export enum Kind: u32 { machine = 0 nothing = 1 stand = 2 }
 
 /// What a window was told, as the boot record has it. All zeros are the gamepads of the machine.
