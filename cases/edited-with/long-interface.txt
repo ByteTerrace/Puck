@@ -1,0 +1,4 @@
+=== add to Long
+export struct Most { a: Four b: Four c: Four d: Four e: Four f: Four g: Four h: Four }
+/// The first number of [all].
+export fn first_of_most(all: Most) -> u32 { return all.a.a.a.a.a }

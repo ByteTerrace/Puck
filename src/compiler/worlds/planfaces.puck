@@ -41,6 +41,27 @@ export enum Unwritten: u8 {
   fault = 1            /// of the compiler: what it wrote is no interface or layout
 }
 
+/// What is told of a module whose interface, or with [is_state] the layout of its state, [why] kept from being written.
+/// Whoever goes on without it composes a world that has no such module, and loses what it saved.
+export positional fn unwritten(why: Unwritten, is_state: bool) -> [u8] {
+  if why == .no_room {
+    return if is_state then "its state layout could not be written: memory ran out, or a name or a text is too long"
+        else "its interface could not be written: memory ran out, or a name or a text in it is longer than 65535 bytes"
+  }
+  return if is_state then "its state layout could not be written: no layout has what its state says, or puckc has a bug"
+      else "its interface could not be written. This is a puckc bug: report it with the source of the module"
+}
+
+example {
+  unwritten(
+    .fault,
+    false,
+  ) == "its interface could not be written. This is a puckc bug: report it with the source of the module"
+  unwritten(.no_room, false) != unwritten(.fault, false)
+  unwritten(.no_room, true) != unwritten(.no_room, false)
+  unwritten(.fault, true) != unwritten(.no_room, true)
+}
+
 /// Writes the interface of the module that [s] read to [to]. Returns why, where it could not.
 export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwritten? {
   let f = stack(Face)
