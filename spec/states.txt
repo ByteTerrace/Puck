@@ -1,8 +1,8 @@
-# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.
+# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is. Where several worlds have one name, one line says one digest over all of them and how many they are: `puckc states --keep` writes this.
 ambertide tick 36000 holds c2cbb6383d407342ae68433eee96fd7e
 balance tick 36000 holds 9df214aab16a1fefddeba7bd374882f3
 boats tick 36000 holds fac67f3e7c9cbdd41294fc9c4b4e6cc8
-cellar tick 11629 holds e1a317c12fb7bdd2185539e6048dd7ae
+cellar tick 11653 holds 058e5b3718cdabc7b0ecd23729a7070d over 8 worlds
 cells tick 36000 holds 0eae6642127fb62f71cb6a6aa298802f
 court tick 36000 holds 48dc4a566bfdcd42defc36bc69cc464e
 east tick 36000 holds 203fe19e46d72cd122e15c3109b50838
@@ -24,7 +24,7 @@ tide tick 18000 holds ef735f3621cac45a0412a7b3ee525f1a
 twin tick 36000 holds ecb5c66b5e8cdc7c31d6d39878793d81
 undermoon tick 36000 holds 212768b43fa362fbb3d491ab06b4d383
 undertow tick 36000 holds fc06714d14b10da4f74c89afa62ed23b
-voyage tick 24 holds 8fa2f5254bb1f47e7f5c74eb8c4088a7
+voyage tick 145 holds a35e8c0d93b6d0e58f06d089f088af82 over 8 worlds
 warden tick 6000 holds 344a1132f2dec97a3f5b757417d37df5
 west tick 36000 holds ff0350c189b7e00339034f16fa38ab2e
 wilds tick 36000 holds c32080ca90ba9aac726f428d7d46ebed
