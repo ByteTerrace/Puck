@@ -336,6 +336,11 @@ positional fn try_unsettled(r: &Run) {
   let _ = Verdicts.check(&m, r.puckc, doubts, folder, &v)
   let is_bug = v.code == 1 and v.word == "" and Texts.find(text = v.said, part = bug) != none
   hold(&r, "  right sources end with 1 there too", is_bug, v.said)
+  // Who reads the result alone has to see it as well, and before the praise.
+  let result = result_of(&r, stack(["check", folder, "--cache-at", kept, "--cache-unsettled"]))
+  let place = Texts.find(text = result.text, part = bug) else greatest(u32)
+  let praise = Texts.find(text = result.text, part = "All checks passed") else 0
+  hold(&r, "  and the result says so in front of the praise", result.code == 1 and place < praise, result.text)
   hold(&r, "  and with 0 once nothing is doubted", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
 }
 
