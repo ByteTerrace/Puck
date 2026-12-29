@@ -8,7 +8,13 @@
 /// that import it. A module that ran code to make a constant, and a function whose result a type can take, keep their
 /// bodies in the stamp, since declarations hang on them.
 ///
-/// It costs one digest for each function, of its own text and 100 bytes.
+/// Functions of one module can have one text: the stages of two passes, a function and the one that answers for it, the
+/// functions that the elements of one table choose. So the key says which of them it is, by its name, its marks and its
+/// place among the versions. Of what the bodies of others say, a proof reads one more thing, which the stamp has not:
+/// whether a counted call goes to a function on the same cycle of calls. A `migrate` reads a state that no source here
+/// holds, so it has no key.
+///
+/// It costs one digest for each function, of its own text and 100 bytes, and for one on a cycle a walk of its code.
 module Recalling
 import BuildCaches
 import Core
@@ -135,7 +141,7 @@ export positional fn key(c: &Writing.Writer, what: [u8], of: [u8], at: u32) -> [
   // would answer for the first of them. A function that was made for the types of a table's element has the text of the
   // one it was made from and no place among its versions, so under a key one would answer for another.
   if f.node == nowhere or (f.first != nowhere and f.role != .chosen) or length(of) == 0 { return "" }
-  if f.marks & .closed != .none { return "" }
+  if f.marks & .closed != .none or f.role == .migrate { return "" }
   let span = c.s.tree.span(f.node)
   let source = c.s.tree.tokens.source
   let all = stack(Lists.List(u8))
@@ -152,6 +158,20 @@ export positional fn key(c: &Writing.Writer, what: [u8], of: [u8], at: u32) -> [
     }
   }
   put(&c, &all, nth)
+  // No name holds a zero, so it says where this one ends.
+  c.s.kept.push_all(&all, c.s.text(f.name))
+  c.s.kept.push(&all, 0)
+  // Audits mark a function that a shader calls, which the body of its caller says and no stamp has.
+  put(&c, &all, u64(u32(f.marks)))
+  if f.cycle != 0 {
+    let steps = f.code.steps
+    for k in 0..steps.count {
+      let step = c.s.m.core.steps.used()[u64(steps.at) + k] else { break }
+      if step.op != .check or step.asks != .calls { continue }
+      let other = c.s.m.functions.get(step.number) else { continue }
+      put(&c, &all, if other.cycle == f.cycle then 1u64 else 0u64)
+    }
+  }
   digest(&c, &all, source[span.start..span.end] else "")
   // A key of a store is a digest, and one that is longer would keep the whole pack from being written.
   return hashed(&c, all.used())
