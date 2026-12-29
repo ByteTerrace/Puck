@@ -58,7 +58,7 @@ export positional fn finds_reads(k: &Proof.Knowledge) {
   }
   let is_quiet: &[bool] = k.room.zeros(length(k.body.operands))
   for at in 0..u32(min(length(k.body.steps), nowhere)) {
-    let own = k.body.steps[at]
+    let own = k.body.steps[at] else { break }
     let quiet = if own.op == .leave then own.operands.count else if own.op == .branch then 1 else 0
     for nth in 0..min(quiet, own.operands.count) {
       let place: u64 = u64(own.operands.at) + u64(nth)
