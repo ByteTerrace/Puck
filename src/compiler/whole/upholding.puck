@@ -15,7 +15,7 @@
 /// The functions of the lines that hold get [Pir.Function.holds], without which `Swaps` takes nothing from them. A line
 /// holds for what the types of its parameters allow, and its code says nothing of these: nobody calls it, so its head
 /// asks for nothing. So the parameters of such a function get the ranges that a use has to show ([limits_uses]), and a
-/// line with a limit that no range says gets no mark.
+/// line with a limit that no range says is refused, since no use could take it.
 ///
 /// A program uses the lines of the modules that it only names too ([ask_lines]). Of those only what holds is found out:
 /// whoever asks for such a module is told what is wrong with it, and one of its lines that nothing shows to hold
@@ -101,7 +101,7 @@ export struct Claim {
   price: Weighed.Both = Weighed.Both()  /// What its two sides cost, if it holds.
   is_along: bool = false        /// Whether its module is only named: then nothing is weighed or told of it.
   bounds: [Bounded] = []        /// The values whose range a use has to show,
-  is_unshown: bool = false      /// and whether one has a limit that no range says, so that no use can show it.
+  unshown: [u8] = ""            /// and why no use can show what the line asks for, or nothing where one can.
 }
 
 /// The value [param] among those that the code of a line takes lies from [low] to [high], in the bits of its type.
@@ -144,7 +144,7 @@ positional fn list(
         made.promised = name
       }
       if made.verdict != .idle and not made.fit.is_left_out {
-        made.is_unshown = not limits_uses(&room, &p, &v, &m, &made)
+        made.unshown = limits_uses(&room, &p, &v, &m, &made)
       }
       room.push(&to, made)
     }
@@ -200,86 +200,84 @@ positional fn promised(
 }
 
 // Says in [c] what a use has to show of the values that the line takes, beside what stands behind its `when`: the range
-// of each that has fewer numbers than its type holds and that no call of the left side asks for anyway. Returns `false`
-// where a range does not say it, as for the variants of an enum or a `where`: whatever is not known here keeps the
-// call.
+// of each that the left side hands over, that has fewer numbers than its type holds and that no call of the left side
+// asks for anyway. Returns why no use can show what is needed, where a range does not say it, or nothing: whatever is
+// not known here keeps the call.
 positional fn limits_uses(
   room: &Supplies.Supply,
   p: &Sourcing.Program,
   v: &Versions.Versions,
   m: &Pir.Module,
   c: &Claim,
-) -> bool {
-  let own = &(p.shown.get(c.home) else Modules.Shown(name = 0)).module[0] else { return false }
-  let f = own.functions.get(c.test.function) else { return false }
+) -> [u8] {
+  let unread: [u8] = "Its code cannot be read."
+  let own = &(p.shown.get(c.home) else Modules.Shown(name = 0)).module[0] else { return unread }
+  let f = own.functions.get(c.test.function) else { return unread }
   let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = m.functions.get(c.row) else Pir.Function(), to = &body) { return false }
+  if not Pir.show(of = &m, function = m.functions.get(c.row) else Pir.Function(), to = &body) { return unread }
   let l = stack(Lowered.Lowered)
   l.types = Sourcing.table(&p)
   l.c.room.open(&room.from)
+  let t = &Sourcing.table(&p)[0] else { return unread }
   // What ties one parameter to another is not asked at a use.
   for fact in c.inputs.facts.used() {
     let names = fact.names.view(c.inputs.names.used()) else []
     let lead = names[0] else { continue }
     let owner = (c.inputs.items.get(lead.item) else Domains.Item()).owner
-    if any(for name in names { (c.inputs.items.get(name.item) else Domains.Item()).owner != owner }) { return false }
+    if any(for name in names { (c.inputs.items.get(name.item) else Domains.Item()).owner != owner }) {
+      return "It ties one parameter to another, which is not asked at a use."
+    }
   }
   let bounds = stack(Lists.List(Bounded))
+  let asked: &[bool] = room.zeros(length(body.params))
   var at: u32 = 0
   for k in 0..max(f.params.count, 1) - 1 {
-    let param = own.params.get(wrap(f.params.at + k)) else { return false }
+    let param = own.params.get(wrap(f.params.at + k)) else { return unread }
     let from = at
     at = sat(at + numbers_of(&l, param.type))
-    // A call of the left side that takes all of it asks all that its type says.
-    if is_asked(&l, &p, &v, &m, &body, c.fit.calls, param.type, from) { continue }
+    let is_marked = mark_asked(&l, &p, &v, &m, &body, c.fit.calls, param.type, from, asked) else false
+    if not is_marked { return unread }
     let items = c.inputs.items.used()
     for nth in from..at {
-      let leaf = c.inputs.leaves.get(nth) else { return false }
+      // What a call of the left side takes as it is has been asked all that its type says, and no use has a number
+      // for what the left side does not hand over.
+      let is_handed_over = c.fit.handed[nth] else false
+      if (asked[nth] else false) or not is_handed_over { continue }
+      let leaf = c.inputs.leaves.get(nth) else { return unread }
       // Nothing says at a use what lies behind an address.
-      if leaf.points { return false }
+      if leaf.points {
+        return room.joined(["`", t.run(param.name), "` leads to memory, and nothing says at a use what lies there."])
+      }
       let width = leaf.type.kind.bytes()
       let end = sat(leaf.at + width * u32(leaf.type.lanes))
       for one in items {
         if one.many or one.at >= end or sat(one.at + u32(one.kind.bytes())) <= leaf.at { continue }
-        // A fact ties numbers to each other.
-        if one.facts != 0 or one.partial or one.closed { return false }
-        let nones = stack(Lists.List(u256))
-        let _ = folded_around(items, one, &room, &nones)
-        if nones.count == 0 and not is_limited(one) { continue }
+        // A fact ties numbers to each other, and a `?` or a variant says more than a range.
+        if one.facts != 0 or one.partial or one.closed or one.tag != nowhere {
+          return room.joined(["The type of `", t.run(param.name), "` says more than the range of a number."])
+        }
+        if not is_limited(one) { continue }
         let kind = leaf.type.kind
         let is_word = leaf.type.lanes == 1
             and width <= 8
             and u32(one.kind.bytes()) == width
             and (kind.is_integer() or kind.is_fixed() or kind == .bool)
-        if not is_word { return false }
-        let all = all_of(kind = one.kind)
-        var low: u64 = wrap(one.low & all)
-        var high: u64 = wrap((one.low + one.span) & all)
-        // What the code takes is a value or the pattern of a `none`. One range says all of these only where each
-        // pattern stands right beside what the range holds by then: a wider one would let a use hand over what is no
-        // value. The outermost is nearest to the values, and behind it in the list are those further in.
-        var is_whole = false
-        for around in 0..nones.count {
-          let pattern = nones.used()[sat(nones.count - 1 - around)] else { break }
-          let past = (u256(high) + 1) & all
-          if past == u256(low) {
-            is_whole = true
-          } else if past == pattern {
-            high = wrap(pattern)
-          } else if low != 0 and u256(low) - 1 == pattern {
-            low = wrap(pattern)
-          } else {
-            return false
-          }
+        if not is_word {
+          return room.joined([
+            "`",
+            t.run(param.name),
+            "` has a range that no use can be asked for, as that of a vector or of a number of more than 64 bits."
+          ])
         }
-        // The last pattern can close the last gap, which no further turn would see.
-        if is_whole or (u256(high) + 1) & all == u256(low) { continue }
+        let all = all_of(kind = one.kind)
+        let low: u64 = wrap(one.low & all)
+        let high: u64 = wrap((one.low + one.span) & all)
         room.push(&bounds, Bounded(param = nth, low = low, high = high))
       }
     }
   }
   c.bounds = bounds.used()
-  return true
+  return ""
 }
 
 // Puts behind [nones] the pattern of `none` of each `?` of a `T?` that is one number around the item [of] of [items],
@@ -337,9 +335,11 @@ positional fn is_limited(one: Domains.Item) -> bool {
   return not one.kind.is_fixed() or one.span + 1 < all
 }
 
-// Whether a call among [calls] takes the value of [type] that begins at [at] among the parameters of the line, or for a
-// struct without a `where` calls take each member of it: then the type has been asked where the code calls them.
-positional fn is_asked(
+// Marks in [asked] the values of the type [type], which begin at [at] among the parameters of the line, that a call
+// among [calls] takes as they are: all of them, or those of each member of a struct without a `where` that one takes.
+// Their types have been asked where the code calls these. Returns `false` where types stand deeper in each other than
+// any may.
+positional fn mark_asked(
   l: &Lowered.Lowered,
   p: &Sourcing.Program,
   v: &Versions.Versions,
@@ -348,16 +348,20 @@ positional fn is_asked(
   calls: [u32],
   type: u32,
   at: u32,
+  asked: &[bool],
 ) -> bool depth Types.most_deep bound nowhere {
   let count = numbers_of(&l, type)
-  if any(for call in calls { is_handed(&l, &p, &v, &m, &body, call, type, at, count) }) { return true }
+  if any(for call in calls { is_handed(&l, &p, &v, &m, &body, call, type, at, count) }) {
+    for k in at..sat(at + count) { asked[k] = true else { break } }
+    return true
+  }
   let is = Lowered.row(&l, type).is
-  if is.form != .record or is.facts != 0 or count == 0 { return false }
+  if is.form != .record or is.facts != 0 { return true }
   let t = &Sourcing.table(&p)[0] else { return false }
   var next = at
   for part in t.parts(is.parts) {
-    let is_sure = is_asked(&l, &p, &v, &m, &body, calls, part.type, next) else false
-    if not is_sure { return false }
+    let is_done = mark_asked(&l, &p, &v, &m, &body, calls, part.type, next, asked) else false
+    if not is_done { return false }
     next = sat(next + numbers_of(&l, part.type))
   }
   return true
@@ -960,7 +964,7 @@ positional fn tell(
     // A line has one answer for all versions of its function. One that costs more where it is written is refused, so
     // nobody uses it either.
     let is_taken = is_right and not any(for n in k..length(all) {
-          is_one(&all[n], &all[k]) and (all[n].price.is_dear() or all[n].is_unshown)
+          is_one(&all[n], &all[k]) and (all[n].price.is_dear() or length(all[n].unshown) != 0)
         })
     if is_taken {
       for n in k..length(all) {
@@ -970,6 +974,20 @@ positional fn tell(
       }
     }
     if is_along { continue }
+    var stuck: [u8] = ""
+    var is_dear = false
+    for n in k..length(all) {
+      if not is_one(&all[n], &all[k]) { continue }
+      if all[n].price.is_dear() { is_dear = true }
+      if length(all[n].unshown) != 0 { stuck = all[n].unshown }
+    }
+    // A line that holds and that no use could take would else pass for one that is used.
+    if is_right and not is_dear and stuck != "" {
+      found.idle = sat(found.idle + 1)
+      let note = room.joined(["The line holds, but no use can take it: ", stuck])
+      Sourcing.failed(&p, all[k].home, own.line, 1, .X011, idle_line, note)
+      continue
+    }
     match all[worst].verdict {
       proved { found.proved = sat(found.proved + 1) }
       tried { found.tried = sat(found.tried + 1) }

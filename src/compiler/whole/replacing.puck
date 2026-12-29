@@ -51,6 +51,8 @@ export struct Verdict {
   /// The values of the line that have to be the same, those of its left side and those of its right one, pair by pair.
   lefts: [u32] = []
   rights: [u32] = []
+  /// Which parameters of the line's code its left side hands over, by their places.
+  handed: [bool] = []
 }
 
 /// What was found of the functions of a module.
@@ -222,6 +224,7 @@ positional fn settle(k: &Known, room: &Supplies.Supply, body: &Pir.Body, pairs: 
     calls = own.used(),
     lefts = lefts.used(),
     rights = rights.used(),
+    handed = handed,
   )
 }
 
