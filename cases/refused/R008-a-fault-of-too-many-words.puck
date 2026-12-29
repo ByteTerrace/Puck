@@ -2,6 +2,6 @@
 module Wordy
 fn gone(is_gone: bool) {
   if is_gone {
-    fault("far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words and more")
-  }  // says R008 "at most 256 bytes"
+    fault("far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words far too many words and more")  // says R008 "at most 256 bytes"
+  }
 }
