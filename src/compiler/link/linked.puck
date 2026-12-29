@@ -92,11 +92,11 @@ export struct Piece {
   points: bool
 }
 
-/// Puts behind [to] all of the made code of the function [one] but its names and the lines of the source that it is
-/// of: what it begins on, its frame, where what seldom runs begins, its bytes and how many of them are code, how each
-/// place of them leads to what it names, and the bytes of its constants. The pair `of[2 * k]`, `of[2 * k + 1]` is what
-/// the caller has the place `k` stand for, so two functions that name the same put the same. A caller that says the
-/// names by itself hands nothing.
+/// Puts behind [to] all of the made code of the function [one] but its names and the lines of the source that it is of:
+/// what it begins on, its frame, where what seldom runs begins, its bytes and how many of them are code, how each place
+/// of them leads to what it names, and the bytes of its constants. The pair `of[2 * k]`, `of[2 * k + 1]` is what the
+/// caller has the place `k` stand for, so two functions that name the same put the same. A caller that says the names
+/// by itself hands nothing.
 ///
 /// It is the one text of made code: the linker tells by it which versions came out the same, and the digests of the
 /// parts of the compiler and the keys of the runs of blocks are taken of it.
