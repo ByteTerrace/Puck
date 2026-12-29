@@ -192,8 +192,8 @@ export struct Row {
   /// stored as itself. `none` for every other type.
   none: u128? = none
   /// How many patterns of its width a number, an enum without payloads or a declared id type leaves to what is around
-  /// it, which claims them in the order of [Measures.spares]; a `T?` that is one number has claimed one of them. A `T??`
-  /// and an enum with payloads could take further ones in place of a tag. Both keep their tag, as every other type does.
+  /// it, which claims them in the order of [Measures.spare_at]; each `?` of a `T?` that is one number has claimed one of
+  /// them.
   spare: u32 = 0
   /// Where the parts of a struct or a population lie in it ([Measures.place]), and where the numbers of any type do, a
   /// u32 for each. An array is one number, whatever it holds.
@@ -744,9 +744,9 @@ positional fn know(t: &Table, row: &Row) {
   if it.form == .plain or it.form == .choice or is_declared_id(row) { row.spare = t.spares_of(row) }
 }
 
-// The pattern of `none` where `T?` of the type [of] is one number: a whole number with a range, a `bool`, or an enum
-// without payloads, and an id type, declared or left open. A secret keeps the tag, since whether it is there is public
-// and its number is not.
+// The pattern of `none` where `T?` of the type [of] is one number: a whole number with a range, a `bool`, an enum
+// without payloads, an id type, declared or left open, or a `T?` of one of these that has a pattern left. A secret keeps
+// the tag, since whether it is there is public and its number is not.
 positional fn none_of(t: &Table, of: Row) -> u128? {
   let it = of.is
   // No id is 0.
@@ -754,6 +754,26 @@ positional fn none_of(t: &Table, of: Row) -> u128? {
   if of.traits & (.hides | .leads) != .none { return none }
   let bytes: u32 in 1..=16 = of.bytes else { return none }
   let signed = it.kind.is_signed()
+  if it.form == .maybe {
+    if of.spare == 0 { return none }
+    // The patterns are those of the number inside all of them: each `?` takes the next one.
+    var inner = of
+    var around = of
+    var layers: u32 = 0
+    for _ in 0..most_deep {
+      if around.is.form != .maybe { break }
+      inner = around
+      around = t.row(around.is.of)
+      wrap(layers += 1)
+    }
+    // Its first `?` took 0 where 0 is no value of it.
+    return Measures.spare_at(
+      bytes = bytes,
+      signed = around.is.kind.is_signed(),
+      has_zero = (inner.none else 0) != 0,
+      nth = layers,
+    )
+  }
   if it.form == .choice {
     if it.marks & (.set | .optional) != .none or of.traits & .holds != .none { return none }
     let taken = t.taken_by(of, bytes)
@@ -788,20 +808,17 @@ positional fn taken_by(t: &Table, of: Row, bytes: u32 in 1..=16) -> Numbers {
     found.nearest = u128(max(length(listed), 1) - 1) & all
     return found
   }
-  // The distance from the extreme towards the other end of the type.
-  var near = all
+  // It begins at the other end of the type from the extreme.
+  var near: u128 = if signed then wrap(end - 1) & all else 0
   for run in stack([it.parts, it.retired]) {
     for one in t.parts(run) {
       let bits = t.bits_of(one.number) & all
       found.has_zero = found.has_zero or bits == 0
       found.has_extreme = found.has_extreme or bits == end
-      let away: u128 = wrap(if signed then bits - end else end - bits) & all
-      if away <= near {
-        near = away
-        found.nearest = bits
-      }
+      near = Measures.nearer(bytes = bytes, signed = signed, a = near, b = bits)
     }
   }
+  found.nearest = near
   return found
 }
 
@@ -823,13 +840,7 @@ positional fn spares_of(t: &Table, row: Row) -> u32 {
   // 0 and 1 are the values of a `bool`.
   if it.kind == .bool { return Measures.spares(bytes = 1, signed = false, has_zero = true, nearest = 1) }
   if not Kinds.is_integer(of = it.kind) or it.low == 0 { return 0 }
-  let all = Measures.mask(bytes = bytes)
-  let low = t.bits_of(it.low) & all
-  let high = t.bits_of(it.high) & all
-  let below: u128 = wrap(0 - low)
-  let span: u128 = wrap(high - low)
-  let has_zero = below & all <= span & all
-  return Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = if signed then low else high)
+  return Measures.range_spares(bytes = bytes, signed = signed, low = t.bits_of(it.low), high = t.bits_of(it.high))
 }
 
 // The low 128 bits of the whole number in the run [number].

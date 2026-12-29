@@ -229,13 +229,24 @@ export positional fn lays(
     }
     return next
   }
-  if let pattern = row.none {
-    // Its two numbers make one: the value itself, or the pattern of `none`.
-    let flag = numbers[min(next, greatest(u32))] else Edges.End()
-    let value = numbers[min(sat(next + 1), greatest(u32))] else Edges.End()
-    let size = min(row.bytes, 16)
-    puts(&image, at, size, if flag == Edges.End() then Edges.of(i256(pattern)) else value)
-    return sat(next + 2)
+  if row.none != none {
+    // For each `?` whether something is there, and then what is there, make one: the value itself, or the pattern of
+    // `none` of the outermost `?` that has nothing.
+    var of = type
+    var empty: u128? = none
+    var layers: u64 = 0
+    for _ in 0..Types.most_deep {
+      let one = t.row(of)
+      if one.is.form != .maybe { break }
+      let flag = numbers[min(sat(next + layers), greatest(u32))] else Edges.End()
+      if empty == none and flag == Edges.End() { empty = one.none }
+      layers = sat(layers + 1)
+      of = one.is.of
+    }
+    let value = numbers[min(sat(next + layers), greatest(u32))] else Edges.End()
+    let made = if empty == none then value else Edges.of(i256(empty else 0))
+    puts(&image, at, min(row.bytes, 16), made)
+    return sat(next + numbers_in(&t, type))
   }
   if is.form == .maybe {
     let flag = numbers[min(next, greatest(u32))] else Edges.End()

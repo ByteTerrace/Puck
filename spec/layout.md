@@ -47,9 +47,24 @@ known only when the code runs has the pattern too, and an enum can get variants.
 by its underlying type. [Measures](../src/std/contracts/measures.puck) says these from the bits of the ends. A stored
 number is the pattern or a value of `T` (`LAY10`).
 
+**Spare patterns.** A whole number with a range, a `bool` and a payload-free enum have a counted run of patterns that are
+none of their values, claimed in one order: 0 if it is no value, then from the width's extreme (all bits set without a
+sign, the least number with one) towards the other end, up to the first number that is a value, and past 0 where that was
+claimed first. Each `?` claims the next one. So `none` of `T?` is the first pattern of the table, and `T??`, which is
+the answer of a [script](lang.md#scripts) that gives a `T?`, is that same number, whose outer `none` is the second
+pattern and whose `some(none)` is the first, and so on while there is one:
+
+| Type | `none` | `some(none)` | A value |
+|---|---|---|---|
+| `bool??` (1 byte) | `0xFE` | `0xFF` | 0 `false`, 1 `true` |
+| `(u32 in 1..=9)??` (4 bytes) | `0xFFFFFFFF` | 0 | itself |
+| `(i8 in -5..=5)??` (1 byte) | `0x81` (-127) | `0x80` (-128) | itself |
+
+The second pattern is not always fixed by the width: a range that comes to hold 0 moves both.
+
 Every other `T` keeps a tag, and so does a secret, since whether it is there is public and its number is not: a whole
 number without a range, a fixed-point or floating-point number, a number of 256 bits, a vector, a struct, a flag set, an
-enum with payloads, `T??`, and the numbers that the table says.
+enum with payloads, a `T?` that has a tag or that has no pattern left, and the numbers that the table says.
 
 **Fresh memory holds the start value of its type.** A type *starts as zeros* if all bytes zero are what a member that
 was never given a value begins with. A `T?` of one number whose `none` is not 0 does not, and neither does what holds
@@ -239,6 +254,8 @@ way to the value. A field that the world's source declares is shown too.
   written where the old one said it (`some_or` of the [program](plan.md#7-migration-programs)). The payload follows the
   rules above for `T`, so a range that does not hold the old one requires an authored migration (`LAY08`), and local
   play clamps the values and leaves `none` as it is. A new member of a `T?` begins with its `none`.
+- A `T??` that is one number is copied where each `?` keeps its pattern and the number inside can hold what it held.
+  Every other edit into it, out of it or of it, also from `T?` to `T??`, requires an authored migration (`LAY08`).
 - Match live and retired variants by key or alias, ignoring numbers.
   Several may map to one. A missing variant gives `LAY07`. Initialize
   the new payload, then migrate the old one recursively unless its key

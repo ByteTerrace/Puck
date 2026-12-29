@@ -290,8 +290,8 @@ positional fn spots(
     // A `T?` that is one number has no byte that says whether it is there, and its value lies where it does.
     r.push(&to, flag(type, if row.none == none then at else Domains.nowhere, tag, named))
     spots(&i, &r, &t, &to, is.of, sat(at + row.room), own, 1)
-    // The value of one that is stored so is the item behind that.
-    if let pattern = row.none { if let value = &to.used()[sat(own + 1)] { value.pattern = pattern } }
+    // The flag of one that is stored so says which pattern is its `none`. A `T?` around a `T?` has one of each.
+    if let pattern = row.none { if let item = &to.used()[own] { item.pattern = pattern } }
     return
   }
   atom(&i, &r, to.count)

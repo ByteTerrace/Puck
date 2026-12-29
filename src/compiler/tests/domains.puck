@@ -6,8 +6,8 @@
 /// holds with and without a sign.
 ///
 /// A `T?` that is one number (`spec/layout.md` §2) is two items here: whether it is there, which has no byte in a
-/// frame, and behind it the value, which lies there as itself, or as [Item.pattern] where there is none. So it is
-/// drawn, counted and made smaller as each other `T?` is.
+/// frame, and behind it the value, which lies there as itself, or as the flag's [Item.pattern] where there is none. So
+/// it is drawn, counted and made smaller as each other `T?` is.
 module Domains
 import Emptied
 import Kinds
@@ -60,7 +60,7 @@ export struct Item {
   element: Spans.Span = Spans.Span()  /// In [Inputs.inner].
   length_at: u32 = 0       /// Where the length lies,
   stride: u32 = 0          /// and how many bytes each element takes.
-  /// Of the value of a `T?` that is one number the bits that say `none` in its place ([Types.Row.none]).
+  /// Of the flag of a `T?` that is one number the bits that say `none` in the place of its value ([Types.Row.none]).
   pattern: u128? = none
 }
 
