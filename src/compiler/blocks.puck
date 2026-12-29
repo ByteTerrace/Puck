@@ -112,6 +112,11 @@ export struct Aim { block: u32 = 0 at: u32 = 0 }
 // Values that were put into a block.
 export struct Built { values: Spans.Span block: u32 region: u32 }
 
+// Where a way from a step to the start of the function goes on: all regions from [low] to [high] by their numbers
+// ([number_regions]) are within what it has come to, and whether a step there that was not within the one before stands
+// on another side of a branch.
+struct Level { low: u32 = 0 high: u32 = 0 apart: bool = false }
+
 // Values that lie beside each other: so many, in how many bytes, and how many registers they would take.
 struct Found { block: u32 = 0 at: u32 = 0 count: u32 = 0 bytes: u32 = 0 words: u32 = 0 }
 
@@ -140,6 +145,15 @@ export struct Work {
   ended: &[u32]                 // For each step that ends a side of a branch, how many calls were before it.
   calling: &[bool]              // For each step with regions, whether a call stands in them.
   calls: u32
+  // The regions as they nest, by numbers ([number_regions]): of each region its own and the last of those within it, and
+  // of each step with regions the first and the last of those in them.
+  region_first: &[u32]
+  region_last: &[u32]
+  step_first: &[u32]
+  step_last: &[u32]
+  behind: Lists.List(u32)       // For each step, in which [asked] it was found behind the step of [mark_behind].
+  beyond: &[u32]                // The same for each region, by its number.
+  asked: u32
   area: u32                     // The value that has the address of all blocks of the frame.
   out: u32                      // The block that the caller gives, or 0.
 }
@@ -291,6 +305,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   if not hides { Regions.choose(&c) }
   Unused.remove(&c)
   if not hides { for region in 0..c.regions.count { divide(&c, region) } }
+  number_regions(&c, &w)
   w.homes = c.room.zeros(c.values.count)
   w.aims = c.room.zeros(c.values.count)
   w.others = c.room.zeros(c.values.count)
@@ -306,6 +321,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   Emptied.empty(&w.spots, false)
   Emptied.empty(&w.flows, false)
   Emptied.empty(&w.turns, false)
+  Emptied.empty(&w.behind, false)
   w.calls = 0
   w.out = 0
   w.area = c.fresh(Pir.single(kind = .ptr), nowhere, "blocks", 0)
@@ -1186,6 +1202,7 @@ positional fn is_there(c: &Edited.Code, w: &Work, found: Found, count: u32, at: 
 positional fn elsewhere(c: &Edited.Code, w: &Work, number: u32, at: u32) -> u32 {
   let open = stack(Lists.List(u32))
   c.room.push(&open, number)
+  let ways = stack(Lists.List(Level))
   var sum: u32 = 0
   while open.count != 0 bound nowhere {
     let last = open.pop() else { break }
@@ -1200,7 +1217,8 @@ positional fn elsewhere(c: &Edited.Code, w: &Work, number: u32, at: u32) -> u32 
         let step = w.readers[k] else { break }
         let is_passed = w.passed[step] else true
         if is_passed { continue }
-        if not is_apart(&c, at, step) { return 0 }
+        if ways.count == 0 { rise(&c, &w, at, &ways) }
+        if not is_apart(ways.used(), number_at(&c, &w, step)) { return 0 }
         wrap(sum += 1)
       }
     }
@@ -1208,28 +1226,115 @@ positional fn elsewhere(c: &Edited.Code, w: &Work, number: u32, at: u32) -> u32 
   return sum
 }
 
-// Whether no way goes through both [one] and [two], since they stand on two sides of a branch.
-positional fn is_apart(c: &Edited.Code, one: u32, two: u32) -> bool {
+// ---- How the regions nest
+
+// Numbers the regions, each before those within it, so that these follow it without a gap, and so do the regions of
+// one step with all within them. The numbers hold while no region is added and no step with one is moved or taken out:
+// [divide] is the last of this pass to do that, and [make] numbers each function anew behind it.
+positional fn number_regions(c: &Edited.Code, w: &Work) {
+  w.region_first = c.room.zeros(c.regions.count)
+  w.region_last = c.room.zeros(c.regions.count)
+  w.step_first = c.room.zeros(c.steps.count)
+  w.step_last = c.room.zeros(c.steps.count)
+  w.beyond = c.room.zeros(c.regions.count)
+  let open = stack(Lists.List(u32))
+  let met = stack(Lists.List(u32))
+  c.room.push(&open, 0)
+  while open.count != 0 bound nowhere {
+    let region = open.pop() else { break }
+    w.region_first[region] = met.count else { break }
+    w.region_last[region] = met.count else { break }
+    c.room.push(&met, region)
+    var at = c.ends(region).first
+    while at != nowhere bound nowhere {
+      let step = c.step(at)
+      var inner = step.region
+      while inner != 0 bound nowhere {
+        c.room.push(&open, inner)
+        inner = Pir.next_region(step, inner, c.regions.get(inner) else Pir.Region())
+      }
+      at = c.place(at).after
+    }
+  }
+  // From the last number back, so that all within a region is counted before it is.
+  for k in 0..met.count {
+    let region = met.get(wrap(met.count - 1 - k)) else { break }
+    let above = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
+    if above == nowhere { continue }
+    let around = c.place(above).region
+    let last = w.region_last[region] else 0
+    w.region_last[around] = max(w.region_last[around], last) else { continue }
+    w.step_last[above] = max(w.step_last[above], last) else { continue }
+    let first = w.region_first[region] else { continue }
+    w.step_first[above] = first else { continue }
+  }
+}
+
+// The number of the region that the step [at] stands in, or [nowhere] for one that was taken out.
+positional fn number_at(c: &Edited.Code, w: &Work, at: u32) -> u32 {
+  return w.region_first[c.place(at).region] else nowhere
+}
+
+// Whether the region [number] is one of the step [above], or within one.
+positional fn stands_under(w: &Work, number: u32, above: u32) -> bool {
+  return number >= (w.step_first[above] else nowhere) and number <= (w.step_last[above] else 0)
+}
+
+// Puts the way from the step [one] to the start of the function behind [to]: each region that it goes through, and the
+// step that it belongs to.
+positional fn rise(c: &Edited.Code, w: &Work, one: u32, to: &Lists.List(Level)) {
   var here = one
   while here != nowhere bound nowhere {
     let region = c.place(here).region
     let above = owner(&c, here)
-    if above == nowhere { return false }
-    if c.within(two, region) { return false }
-    if stands_under(&c, two, above) { return c.step(above).op == .branch }
+    if above == nowhere { return }
+    c.room.push(&to, Level(low = w.region_first[region] else nowhere, high = w.region_last[region] else 0))
+    let sides = Level(
+      low = w.step_first[above] else nowhere,
+      high = w.step_last[above] else 0,
+      apart = c.step(above).op == .branch,
+    )
+    c.room.push(&to, sides)
     here = above
   }
-  return false
 }
 
-// Whether the step [at] stands in a region of [above].
-positional fn stands_under(c: &Edited.Code, at: u32, above: u32) -> bool {
-  var here = owner(&c, at)
+// Whether no way goes through both the step of [ways] ([rise]) and one in the region [number], since they stand on two
+// sides of a branch. Each level holds the one before, so the first that holds [number] is found by halves.
+positional fn is_apart(ways: [Level], number: u32) -> bool {
+  var low: u32 = 0
+  var high = wrap(u32(length(ways)))
+  while low < high bound 64 {
+    let middle = wrap(low + wrap(high - low) / 2)
+    let one = ways[middle] else { break }
+    if number >= one.low and number <= one.high { high = middle } else { low = wrap(middle + 1) }
+  }
+  return (ways[low] else Level()).apart
+}
+
+// Notes all that the code has further on than the step [first], in its region or in one around, for [comes_behind].
+positional fn mark_behind(c: &Edited.Code, w: &Work, first: u32) {
+  wrap(w.asked += 1)
+  while w.behind.count < c.steps.count and not c.room.short bound nowhere { c.room.push(&w.behind, 0) }
+  var here = first
   while here != nowhere bound nowhere {
-    if here == above { return true }
+    var next = c.place(here).after
+    while next != nowhere bound nowhere {
+      let _ = w.behind.set(index = next, item = w.asked)
+      if c.step(next).region != 0 {
+        // No region has the number [nowhere], so the end behind the last one loses none where it stops there.
+        let end: u32 = sat((w.step_last[next] else 0) + 1)
+        for k in (w.step_first[next] else nowhere)..end { w.beyond[k] = w.asked else { break } }
+      }
+      next = c.place(next).after
+    }
     here = owner(&c, here)
   }
-  return false
+}
+
+// Whether the code has the step [at] further on than the one that [mark_behind] was last asked of.
+positional fn comes_behind(c: &Edited.Code, w: &Work, at: u32) -> bool {
+  return (w.behind.get(at) else 0) == w.asked or (w.beyond[number_at(&c, &w, at)] else 0) == w.asked
 }
 
 // ---- Structs that loops carry
@@ -1489,6 +1594,10 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
   let body = block(&w, to).body
   // The regions whose first write was looked at: a later write in one of them says nothing more.
   let sides = stack(Lists.List(u32))
+  // The uses of [into], by where they stand in the list of uses: they are the same for every side.
+  let theirs = stack(Lists.List(u32))
+  var is_listed = false
+  let ways = stack(Lists.List(Level))
   for j in 0..length(uses) {
     if whole(&w, uses[j].block).block != root { continue }
     let first = uses[j].step
@@ -1503,20 +1612,130 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
       here = owner(&c, here)
       if here != nowhere and c.step(here).op == .loop { around = here }
     }
-    for k in 0..length(uses) {
-      if not leads_to(&c, &w, uses[k].block, to) { continue }
+    if not is_listed {
+      is_listed = true
+      for k in 0..length(uses) { if leads_to(&c, &w, uses[k].block, to) { c.room.push(&theirs, wrap(u32(k))) } }
+    }
+    ways.count = 0
+    rise(&c, &w, first, &ways)
+    var is_marked = false
+    for k in theirs.used() {
+      let step = (uses[k] else Use(step = nowhere, block = 0)).step
+      let stands = number_at(&c, &w, step)
       // The uses stand in the order in which they were noted: a call reads what it was given before all that fills
       // its later arguments.
-      if k > j and not is_apart(&c, first, uses[k].step) { return false }
-      if k < j and comes_behind(&c, first, uses[k].step) { return false }
-      if around != nowhere and here != nowhere and stands_under(&c, uses[k].step, around) { return false }
+      if u64(k) > j and not is_apart(ways.used(), stands) { return false }
+      if u64(k) < j {
+        if not is_marked {
+          mark_behind(&c, &w, first)
+          is_marked = true
+        }
+        if comes_behind(&c, &w, step) { return false }
+      }
+      if around != nowhere and here != nowhere and stands_under(&w, stands, around) { return false }
     }
   }
   return true
 }
 
-// Whether the code has the step [at] further on than the step [first], in the same region or in one around.
-positional fn comes_behind(c: &Edited.Code, first: u32, at: u32) -> bool {
+// [number_at], [is_apart] and [comes_behind] answer as walks up the regions do: a region is within another exactly where
+// its number lies in the other's range, and a step that is put in later stands in a region that was numbered.
+property(tree: [u8], added: [u8], uses: [u8], at: u8, body: u8) {
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  c.room.open(&c.arena.source)
+  drawn_code(&c, tree)
+  let w = stack(Work)
+  number_regions(&c, &w)
+  // The pass puts steps in behind the numbering.
+  for k in 0..min(length(added), 8) {
+    let spot = added[k] else { break }
+    let next = u32(spot) % c.steps.count else { break }
+    let _ = c.add(Pir.Step(op = .store), [], [], next)
+  }
+  let count = c.steps.count
+  if count == 0 { return true }
+  for one in 0..count {
+    let ways = stack(Lists.List(Level))
+    rise(&c, &w, one, &ways)
+    mark_behind(&c, &w, one)
+    for two in 0..count {
+      is_apart(ways.used(), number_at(&c, &w, two)) == walked_apart(&c, one, two)
+      comes_behind(&c, &w, two) == walked_behind(&c, one, two)
+    }
+  }
+  // A block to be written anew, one that may lie in it, and a part of the second.
+  let region = u32(body) % c.regions.count else { return true }
+  c.room.push(&w.blocks, Block())
+  c.room.push(&w.blocks, Block(body = region))
+  c.room.push(&w.blocks, Block(inside = 2))
+  for k in 0..min(length(uses), 8) {
+    let one = uses[k] else { break }
+    let step = u32(one & 63) % count else { break }
+    c.room.push(&w.uses, Use(step = step, block = u32(one >> 6) % 3 + 1))
+  }
+  let step = u32(at) % count else { return true }
+  is_late(&c, &w, 1, 2, step) == walked_late(&c, &w, 1, 2, step)
+}
+
+// Code for the property above, one step for each byte of [tree]: a branch, a loop, a switch or a plain step in the region
+// that is open, or the end of that one.
+positional fn drawn_code(c: &Edited.Code, tree: [u8]) {
+  var open = c.region(nowhere)
+  for k in 0..min(length(tree), 32) {
+    let one = tree[k] else { break }
+    let kind = one % 6
+    if kind == 0 {
+      let around = c.regions.get(open) else { break }
+      if around.owner == nowhere { continue }
+      let next = Pir.next_region(c.step(around.owner), open, around)
+      open = if next != 0 then next else c.place(around.owner).region
+      continue
+    }
+    let op: Pir.Op = if kind == 1 then .branch else if kind == 2 then .loop else if kind == 3 then .switch else .store
+    let made = c.append(Pir.Step(op = op), [], [], open)
+    if kind > 3 { continue }
+    let first = c.region(made)
+    var last: u32 = 0
+    if kind == 1 { last = c.region(made) }
+    if kind == 3 {
+      let second = c.region(made)
+      last = c.region(made)
+      if let row = &c.regions.used()[first] { row.beside = second }
+      if let row = &c.regions.used()[second] { row.beside = last }
+    }
+    let row = &c.steps.used()[made] else { break }
+    row.region = first
+    row.other = last
+    open = first
+  }
+}
+
+// [is_apart] by walking up the regions, which the property above holds it against.
+positional fn walked_apart(c: &Edited.Code, one: u32, two: u32) -> bool {
+  var here = one
+  while here != nowhere bound nowhere {
+    let region = c.place(here).region
+    let above = owner(&c, here)
+    if above == nowhere { return false }
+    if c.within(two, region) { return false }
+    if walked_under(&c, two, above) { return c.step(above).op == .branch }
+    here = above
+  }
+  return false
+}
+
+positional fn walked_under(c: &Edited.Code, at: u32, above: u32) -> bool {
+  var here = owner(&c, at)
+  while here != nowhere bound nowhere {
+    if here == above { return true }
+    here = owner(&c, here)
+  }
+  return false
+}
+
+// The same for [comes_behind].
+positional fn walked_behind(c: &Edited.Code, first: u32, at: u32) -> bool {
   var here = first
   while here != nowhere bound nowhere {
     var there = at
@@ -1532,6 +1751,43 @@ positional fn comes_behind(c: &Edited.Code, first: u32, at: u32) -> bool {
     here = owner(&c, here)
   }
   return false
+}
+
+// The same for [is_late].
+positional fn walked_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32) -> bool {
+  let root = whole(&w, number).block
+  let to = whole(&w, into).block
+  let own = block(&w, root)
+  if own.goes_on or not is_over(&c, &w, root, at) { return false }
+  var here = at
+  while c.place(here).region != own.region bound nowhere {
+    here = owner(&c, here)
+    if here == nowhere or c.step(here).op == .loop { return false }
+  }
+  let uses = w.uses.used()
+  let body = block(&w, to).body
+  let sides = stack(Lists.List(u32))
+  for j in 0..length(uses) {
+    if whole(&w, uses[j].block).block != root { continue }
+    let first = uses[j].step
+    let side = c.place(first).region
+    if any(for had in sides.used() { had == side }) { continue }
+    c.room.push(&sides, side)
+    if not is_over(&c, &w, to, first) { return false }
+    var around = nowhere
+    here = first
+    while here != nowhere and c.place(here).region != body bound nowhere {
+      here = owner(&c, here)
+      if here != nowhere and c.step(here).op == .loop { around = here }
+    }
+    for k in 0..length(uses) {
+      if not leads_to(&c, &w, uses[k].block, to) { continue }
+      if k > j and not walked_apart(&c, first, uses[k].step) { return false }
+      if k < j and walked_behind(&c, first, uses[k].step) { return false }
+      if around != nowhere and here != nowhere and walked_under(&c, uses[k].step, around) { return false }
+    }
+  }
+  return true
 }
 
 // How many of [values], from the first on, one call gives, or one side of a branch, [depth] branches further in.
