@@ -143,10 +143,18 @@ positional fn keeps(
 ) -> bool? {
   if not Callorder.has_code(&m, at) { return false }
   let f = m.functions.get(at) else { return false }
-  let body = stack(Core.Body)
-  if not Core.show(&m.core, f.code, &body) { return false }
   let room = stack(Supplies.Supply)
   room.open(&from)
+  // What the code that is there does says nothing of what the whole of it does.
+  if f.is_wrong {
+    let lost = stack(Lists.List(Modules.Kept))
+    room.push(&lost, Summaries.read_row(.unread, true, false))
+    let is_new = says(&m, at, lost.used(), &keep, &room)
+    if room.short { return none }
+    return is_new
+  }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return false }
   let l = stack(Lifetimes.Lifetimes)
   l.effort = effort
   if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return none }
@@ -273,11 +281,14 @@ export positional fn function(
   is_secret[0] = s.holds
   if not SecrecyTells.check(&s, &types, &m, others, at, &body, &tree, &book, &from) { return false }
   Comparables.check(&types, &m, &body, &tree, &book)
-  // A module that stopped has no summaries, so nothing is known of what its functions keep. It is refused anyway.
-  if m.stops != 0 { return true }
+  // A module that stopped has no summaries, so nothing is known of what its functions keep. It is refused anyway. And
+  // of a function that lacks a part of its code nothing is said but that.
+  if m.stops != 0 or f.is_wrong { return true }
   let l = stack(Lifetimes.Lifetimes)
   l.effort = effort
   if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return false }
-  LifetimeTells.tell(&l, &types, &m, at, &tree, &book)
+  // What this walk found where it did not know what a call does may not be so. The function is named as one that was
+  // not judged ([halves]).
+  if l.gaps & .unread == .none { LifetimeTells.tell(&l, &types, &m, at, &tree, &book) }
   return true
 }

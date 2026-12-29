@@ -138,7 +138,8 @@ export struct Function {
   role: Role = .plain
   marks: Marks = .none
   state: State = .unknown   /// How far its code is.
-  is_wrong: bool = false    /// Whether a mistake in its code was told, so that nobody runs it.
+  /// Whether a mistake took a part of its code, or a proof of it failed, so that nobody runs it.
+  is_wrong: bool = false
   params: Spans.Span = Spans.Span()  /// In [Module.params].
   gives: u32 = 0            /// The type of its result, or 0,
   said: u32 = 0             /// and that of which its claims speak where types were put in for what it leaves open.
@@ -380,7 +381,8 @@ export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere
 export struct Module {
   name: u32
   is_raw: bool
-  is_broken: bool           /// Whether something in it is wrong, so that others may miss what it would show.
+  is_broken: bool           /// Whether something in it is wrong, so that others may miss what it would show,
+  lacks_text: bool          /// and whether its source could not be read whole, so that parts of it may be missing.
   stops: u32                /// What went wrong in the compiler itself, as a run, or 0,
   stops_at: u32             /// and at which node.
   implements: u32           /// The interface that it implements, or 0,

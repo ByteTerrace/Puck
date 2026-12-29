@@ -183,6 +183,8 @@ export struct Writer {
   fails: u32                /// The [Core.Op.attempt] whose `else` stands for what fails here, or [nowhere].
   /// The one that a member which is gone goes to, where its script is started, stopped or asked: nobody runs then.
   nobody: u32
+  kept_whole: u32           /// How many told mistakes took nothing from the code (`Standalones.leaves_unused`).
+  lost_default: bool        /// Whether a default of the struct that is declared could not be worked out.
   missed: u32               /// The node of the last member that goes there, or [nowhere].
   named: Lists.List(Named)  /// The members of populations whose places were looked up by their names.
   around: Lists.List(Around)

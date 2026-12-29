@@ -4720,15 +4720,14 @@ positional fn calls(
   let count = u32(min(length(all), greatest(u32)))
   expires(&l, &types, &m, at, step, f)
   // In a cycle of calls one whose code was not read yet does nothing so far: what it says comes with the next round.
-  if not Summaries.is_read(all) and f.code.regions.count == 0 {
-    if Summaries.is_stopped(others, f) {
-      // Its module has mistakes of its own, which are told, and nobody read what it does.
-      l.gaps = l.gaps | .unread
-      if step.count > 0 { flow(&l, step.value, SetPools.one(outer), empty) }
-      return
-    }
-    unknown(&l, &types, &m, at, step, f)
+  let is_unread = not Summaries.is_read(all) and f.code.regions.count == 0
+  // Something has mistakes, which are told, and nobody can say what the callee does.
+  if Summaries.is_lost(all) or (is_unread and Summaries.is_stopped(others, f)) {
+    l.gaps = l.gaps | .unread
+    if step.count > 0 { flow(&l, step.value, SetPools.one(outer), empty) }
+    return
   }
+  if is_unread { unknown(&l, &types, &m, at, step, f) }
   // What it reads of what it is handed is judged by what lies there now, and what it moves or gives back is what lay
   // there before it wrote anything: of each sentence the places that it speaks of.
   let places = frame(&l, count)
@@ -4983,6 +4982,7 @@ positional fn rows_at(
   facts: &Summaries.Shapes,
 ) -> [Modules.Kept] {
   let all = Summaries.rows(&m, others, step.number)
+  if Summaries.is_lost(all) { return all }
   let twins = twins_at(&l, &types, &m, step, f, all)
   if length(twins) == 0 { return all }
   var key: u64 = 0
@@ -5038,7 +5038,8 @@ positional fn walk_joined(
     l.room.mark_short()
     return made
   }
-  if inner.gaps != .none { l.gaps = l.gaps | .deep }
+  // What it could not know the caller does not know either.
+  if inner.gaps != .none { l.gaps = l.gaps | .deep | (inner.gaps & .unread) }
   let rows = stack(Lists.List(Modules.Kept))
   l.room.push(&rows, Summaries.read_row(inner.gaps, inner.runs_again, inner.leaving.has_run))
   Summaries.put_said(&types, &home, own, inner.said.used(), &rows, &l.room)

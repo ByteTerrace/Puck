@@ -50,7 +50,9 @@ export flags Gaps: u8 {
   turns = 2        /// A loop was still finding more when it was left.
   deep = 4         /// A caller cannot name what lies as deep as something that is read, put or given back, or in
   /// so late a parameter.
-  unread = 8       /// It calls a function of a module that has mistakes, whose summaries nobody worked out.
+  /// A part of its code is missing, or of the code of a function that it calls, since something has mistakes: nobody
+  /// can say what it does.
+  unread = 8
   work = 16        /// It takes so much work that it was left before its end ([Lifetimes]).
 }
 
@@ -306,6 +308,10 @@ export positional fn gaps(all: [Modules.Kept]) -> Gaps {
   for one in all { if verb(said(one).what) == u32(Verb.read) { made = made | Gaps(u8(said(one).by.rest & 0xFF)) } }
   return made
 }
+
+/// Whether nobody can say what the function that says [all] does ([Gaps.unread]). Whoever rests something on that
+/// says nothing of it.
+export positional fn is_lost(all: [Modules.Kept]) -> bool { return gaps(all) & .unread != .none }
 
 /// Whether the module of [f], one of [others], has mistakes, so that nobody worked out what its functions do.
 export positional fn is_stopped(others: &[Modules.Shown], f: Modules.Function) -> bool {

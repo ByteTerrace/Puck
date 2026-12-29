@@ -142,10 +142,18 @@ export struct Program {
   faulty: Lists.List([u8])  /// The paths of the sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
   again: bool              // Whether the tests of a module asked for something to be written.
+  unjudged: Unjudged       // The functions of which the memory check could say nothing, since of mistakes.
   jobs: Lists.List(Job)    // The modules to read, in the order of [order].
   done: u32                // How many of [jobs] are read.
   readers: &[Reader] = []  // What each thread reads with. What its modules name lies there, so they stay open.
 }
+
+/// The functions that were not judged since what they call has mistakes: how many, the first of them by name, and the
+/// modules with mistakes that the modules of these functions see.
+export struct Unjudged { count: u32 = 0 names: Lists.List(u8) blamed: Lists.List(u32) }
+
+// How many of those functions are named.
+const most_named: u32 = 5
 
 /// One module to read: those whose stamps it takes in, all of which are read before it, those that it sees, and how
 /// long
@@ -495,6 +503,8 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   let lies: &[u8] = p.room.zeros(Sha256.digest_bytes)
   if let out = &lies[0..Sha256.digest_bytes] { Sha256.hash(data = told_lies, out = out) }
   // The checks go the way of the reading, which worked out the summaries.
+  let none = stack(Unjudged)
+  p.unjudged = none
   for n in 0..p.order.count {
     if not check(&p, p.order.get(n) else nowhere, lies, crew, &by) {
       complain(&p, "puckc", "the system gives no memory for the checks")
@@ -1348,6 +1358,8 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
   let m = &c.s.m
   var is_whole = true
   if unit.is_asked and not p.skims and not m.is_broken and m.stops == 0 {
+    // Ahead of the checks, since a mistake that these find in this module is not one that hid anything from them.
+    notes_unjudged(&p, k, &m)
     is_whole = vets(&p, k, lies, crew, &by)
   }
   let book = &c.s.book
@@ -1525,6 +1537,60 @@ positional fn judge(p: &Program) {
     p.sound[k] = is_right else { continue }
   }
   tell_left_out(&p)
+  tell_unjudged(&p)
+}
+
+// Notes the functions of the unit [k], whose module is [m], of which the memory check can say nothing since what they
+// call has mistakes ([Summaries.is_lost]).
+positional fn notes_unjudged(p: &Program, k: u32, m: &Modules.Module) {
+  let t = &table(&p)[0] else { return }
+  let lost = stack(Lists.List(u32))
+  Auditing.halves(&m, &lost, &p.room)
+  var is_any = false
+  for n in lost.used() {
+    let f = m.functions.get(n) else { continue }
+    if not Summaries.is_lost(f.keeps.view(m.kept.used()) else []) { continue }
+    is_any = true
+    if p.unjudged.count < most_named {
+      let front: [u8] = if p.unjudged.count == 0 then "" else ", "
+      p.room.push_all(&p.unjudged.names, p.room.joined([front, t.run(m.name), ".", t.run(f.name)]))
+    }
+    p.unjudged.count = sat(p.unjudged.count + 1)
+  }
+  if not is_any { return }
+  let marks: &[bool] = p.room.zeros(p.units.count)
+  looked_into(&p, k, marks)
+  for at in 0..p.units.count {
+    if not (marks[at] else false) or at == k or any(for had in p.unjudged.blamed.used() { had == at }) { continue }
+    let other = &(p.shown.get(at) else Modules.Shown(name = 0)).module[0] else { continue }
+    if other.is_broken { p.room.push(&p.unjudged.blamed, at) }
+  }
+}
+
+// Says in one line which functions were not judged for memory since what they call has mistakes, which are told. It
+// counts as no further mistake.
+positional fn tell_unjudged(p: &Program) {
+  let count = p.unjudged.count
+  if count == 0 { return }
+  let t = &table(&p)[0] else { return }
+  p.room.push_all(&p.messages, "puckc: ")
+  p.room.push_number(&p.messages, count)
+  p.room.push_all(&p.messages, if count == 1 then " function was" else " functions were")
+  p.room.push_all(&p.messages, untold)
+  p.room.push_all(&p.messages, ", since there are mistakes in ")
+  var is_first = true
+  for at in p.unjudged.blamed.used() {
+    let unit = p.units.get(at) else { continue }
+    p.room.push_all(&p.messages, if is_first then "`" else ", `")
+    p.room.push_all(&p.messages, t.run(unit.name))
+    p.room.push(&p.messages, '`')
+    is_first = false
+  }
+  if is_first { p.room.push_all(&p.messages, "what they call") }
+  p.room.push_all(&p.messages, ": ")
+  p.room.push_all(&p.messages, p.unjudged.names.used())
+  if count > most_named { p.room.push_all(&p.messages, " and more") }
+  p.room.push(&p.messages, '\n')
 }
 
 // Says which of the modules that were asked for have nothing tried although they have no mistake of their own: one that

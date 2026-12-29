@@ -152,6 +152,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.desk.unknown = c.s.typed(Types.Type(form = .special, name = c.s.run("unknown")))
   c.s.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name
   c.s.m.is_broken = given.is_wrong
+  c.s.m.lacks_text = given.is_wrong
   c.s.see(given.others)
   c.s.speak()
   let node = given.node
