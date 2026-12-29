@@ -442,7 +442,10 @@ fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth l
 A call is a **tail call** where the function does nothing behind it but give back what it gave. It can be the value of a
 `return`, the last thing that a function without a result does, or either of these through an arm of `if` or `match`,
 the right side of `and` or `or`, or an `else` in front of the call. A name in between changes nothing: `let r = f()`
-with `return r` behind it is a tail call. Four things keep the caller, so that a call is none:
+with `return r` behind it is a tail call, and parentheses change nothing either. What decides is what the source writes:
+an operator other than `and` and `or`, a conversion or a built-in around the result keeps the caller, also one that
+leaves the number as it is, as in `f() + 0`, `f() * 1`, `wrap(f())` and `u32(f())` of a `u32`. Four things keep the
+caller, so that a call is none:
 
 - Something is done with the result: it is computed with, stored, wrapped in `wrap` or `sat`, made into a `T?`, or the
   callee's result type is not the caller's. A range within the caller's is no difference.

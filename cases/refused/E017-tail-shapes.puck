@@ -1,0 +1,47 @@
+// Each of these calls is a tail call: nothing is written around it but parentheses, a name, an arm or the right side
+// of `or` and `and`. So no call stays open.
+module TailShapes
+
+fn returned(n: u32 in 0..=9) -> u32 depth n + 1 {  // says E017 "so `depth` says nothing"
+  if n == 0 { return 7 }
+  return returned(n = n - 1)
+}
+
+fn grouped(n: u32 in 0..=9) -> u32 depth n + 1 {  // says E017 "so `depth` says nothing"
+  if n == 0 { return 7 }
+  return (grouped(n = n - 1))
+}
+
+fn named(n: u32 in 0..=9) -> u32 depth n + 1 {  // says E017 "so `depth` says nothing"
+  if n == 0 { return 7 }
+  let r = named(n = n - 1)
+  return r
+}
+
+fn chosen(n: u32 in 0..=9) -> u32 depth n + 1 {  // says E017 "so `depth` says nothing"
+  if n == 0 { return 7 }
+  return if n == 1 then 7 else chosen(n = n - 1)
+}
+
+fn chosen_in_brackets(n: u32 in 0..=9) -> u32 depth n + 1 {  // says E017 "so `depth` says nothing"
+  if n == 0 { return 7 }
+  return (if n == 1 then 7 else chosen_in_brackets(n = n - 1))
+}
+
+fn matched(n: u32 in 0..=9) -> u32 depth n + 1 {  // says E017 "so `depth` says nothing"
+  if n == 0 { return 7 }
+  return match n {
+    1 { 7 }
+    else { matched(n = n - 1) }
+  }
+}
+
+fn either(n: u32 in 0..=9) -> bool depth n + 1 {  // says E017 "so `depth` says nothing"
+  if n == 0 { return true }
+  return n == 1 or either(n = n - 1)
+}
+
+fn both(n: u32 in 0..=9) -> bool depth n + 1 {  // says E017 "so `depth` says nothing"
+  if n == 0 { return true }
+  return n != 1 and both(n = n - 1)
+}
