@@ -47,7 +47,7 @@ export positional fn leaves(l: &Lowered.Lowered, type: u32, to: &Lists.List(Pir.
 /// Whether a value of [type] is a `T?` that says beside what it holds whether it is there, and not by its one number.
 export positional fn is_flagged(l: &Lowered.Lowered, type: u32) -> bool {
   let row = l.row(type)
-  return row.is.form == .maybe and row.gap == none
+  return row.is.form == .maybe and row.none == none
 }
 
 /// Whether a value of [type] is an address and a length.

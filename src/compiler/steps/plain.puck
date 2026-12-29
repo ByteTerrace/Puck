@@ -156,6 +156,16 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       )
       hides(&w, made, l.type_at(own.value))
       l.sets(own.value, made)
+      // The room is zeros, and no step begins it.
+      let zero = l.zero(word)
+      Storing.begins_each(
+        &l,
+        Lowered.Place(base = made),
+        l.type_at(own.value),
+        zero,
+        l.as_type(a, word),
+        clamp(l.range_here(a).high.near(), 0, 1 << 32),
+      )
     }
     begin {
       // Room is zeros where it is made, and so where the step behind that begins with it. What begins anew is not.
@@ -581,6 +591,10 @@ positional fn rooms(l: &Lowered.Lowered, own: Core.Step) {
   l.c.room.push(&reads, bytes)
   let made = l.give(Pir.Step(op = .call_pointer), reads.used(), pointer)
   let is_there = l.both(.unequal, .proved, l.of_one(.convert, made, word), l.zero(word))
+  // A source gives zeros, which do not say every start value.
+  let had_count = if had == nowhere then l.zero(word) else l.as_type(l.body.read(own, 3), word)
+  let most: u64 = clamp(l.range(count).high.near(), 0, 1 << 32)
+  Storing.begins_given(&l, Lowered.Place(base = made), l.row(view).is.of, had_count, n, is_there, most)
   l.set_run(own.value, stack([is_there, made, n]))
 }
 

@@ -47,9 +47,9 @@ export struct Spot {
   bits: u32 = 0             /// and how many bits lie in front of it there.
   at: u32 = 0               /// How many bytes behind the beginning of the value it lies in memory.
   in_words: bool = false    /// Whether it is a part of the words of an enum.
-  /// Where the atom is one of a `T?` that is one number ([Types.Row.gap]): that number leaves [type], and the atom is
-  /// worked out of it, whether it is there for [is_flag] and else the value, of the type [gives].
-  gap: u128? = none
+  /// Where the atom is one of a `T?` that is one number ([Types.Row.none]): the pattern of `none`, as its bits. The atom
+  /// is whether the number of [type] is another one for [is_flag], and else that number as a value of the type [gives].
+  pattern: u128? = none
   is_flag: bool = false
   gives: Pir.Type = Pir.Type()
 }
@@ -376,6 +376,8 @@ export positional fn of_one(l: &Lowered, op: Pir.Op, a: u32, type: Pir.Type) -> 
 export positional fn chosen(l: &Lowered, cond: u32, yes: u32, no: u32) -> u32 {
   if yes == no { return yes }
   if let bits = l.known(cond) { return if bits != 0 then yes else no }
+  // Where it is [no] the second is no other one, as of a `T?` that is one number and is put together again.
+  if let had = l.compared(cond, no) { if had == yes and l.c.type(yes).kind.is_integer() { return yes } }
   return l.give(Pir.Step(op = .select), stack([cond, yes, no]), l.c.type(yes))
 }
 
@@ -745,14 +747,17 @@ export positional fn read_spot(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
 
 /// The atom at [spot], of which [x] is what was taken from the pieces or read from memory there.
 export positional fn opened(l: &Lowered, x: u32, spot: Spot) -> u32 {
-  let gap = spot.gap else { return x }
-  let type = l.c.type(x)
-  if spot.is_flag { return l.both(.unequal, .proved, x, l.zero(type)) }
-  let moved = if gap == 0 then x else l.both(.add, .wrap, x, l.gap_in(gap, spot.type.kind, type))
-  return l.into(moved, spot.gives)
+  let pattern = spot.pattern else { return x }
+  if spot.is_flag { return l.both(.unequal, .proved, x, l.pattern_in(pattern, spot.type.kind, l.c.type(x))) }
+  return l.into(x, spot.gives)
 }
 
-/// The type in the code of the one number that `T?` of the type [of] is, where it is one ([Types.Row.gap]).
+/// The constant of [type] that is the [pattern] of `none` of the `T?` of the type [optional] that is one number.
+export positional fn none_in(l: &Lowered, optional: u32, pattern: u128, type: Pir.Type) -> u32 {
+  return l.pattern_in(pattern, l.sole_kind(l.row(optional).is.of), type)
+}
+
+/// The type in the code of the one number that `T?` of the type [of] is, where it is one ([Types.Row.none]).
 export positional fn sole(l: &Lowered, of: u32) -> Pir.Type {
   return l.carded(Pir.single(kind = l.sole_kind(of)))
 }
@@ -763,22 +768,43 @@ positional fn sole_kind(l: &Lowered, of: u32) -> Kinds.Kind {
   return if kind == .bool then .u8 else kind
 }
 
-// The constant [gap], a number of the width of [kind], in the type [type], which a card has wider.
-positional fn gap_in(l: &Lowered, gap: u128, kind: Kinds.Kind, type: Pir.Type) -> u32 {
+// The constant [pattern], a number of the width of [kind], in the type [type], which a card has wider.
+positional fn pattern_in(l: &Lowered, pattern: u128, kind: Kinds.Kind, type: Pir.Type) -> u32 {
   let own = lane_mask(kind)
-  let is_below = kind.is_signed() and gap > own >> 1
-  let whole = if is_below then gap | (own ^ greatest(u128)) else gap
+  let is_below = kind.is_signed() and pattern > own >> 1
+  let whole = if is_below then pattern | (own ^ greatest(u128)) else pattern
   return l.constant(type, whole & lane_mask(type.kind))
 }
 
-/// The number that `T?` of the type [of] is for whether it is there, the atom [flag], and what it is, the atom [value].
+/// The number that `T?` of the type [of] is for whether it is there, the atom [flag], and what it is, the atom [value]:
+/// the value itself, or the pattern of `none`.
 export positional fn folds(l: &Lowered, type: u32, of: u32, flag: u32, value: u32) -> u32 {
-  let gap = l.row(type).gap else { return nowhere }
+  let pattern = l.row(type).none else { return nowhere }
   let sole = l.sole(of)
   let own = l.as_type(value, l.plain(of))
-  let x = l.into(own, sole)
-  let moved = if gap == 0 then x else l.both(.subtract, .wrap, x, l.gap_in(gap, l.sole_kind(of), sole))
-  return l.chosen(l.as_type(flag, Pir.single(kind = .bool)), moved, l.zero(sole))
+  let there = l.as_type(flag, Pir.single(kind = .bool))
+  let empty = l.pattern_in(pattern, l.sole_kind(of), sole)
+  // A `bool` that was taken apart is put together again from the byte that it was.
+  if let had = l.taken_apart(there, own, empty) { return had }
+  return l.chosen(there, l.into(own, sole), empty)
+}
+
+// The number of which [there] says that it is not [empty] and [value] that it is not 0, if the two are so made.
+positional fn taken_apart(l: &Lowered, there: u32, value: u32, empty: u32) -> u32? {
+  let had = l.compared(there, empty) else { return none }
+  let zero = l.zero(l.c.type(had))
+  let same = l.compared(value, zero) else { return none }
+  return if same == had then had else none
+}
+
+// What [test] holds against [other], if it says that the two are not the same.
+positional fn compared(l: &Lowered, test: u32, other: u32) -> u32? {
+  let step = l.c.step(l.c.maker(test))
+  if step.op != .unequal { return none }
+  let operands = l.c.listed(step.operands)
+  let first = operands[0] else { return none }
+  let second = operands[1] else { return none }
+  return if second == other then first else none
 }
 
 // The same without the working out.
@@ -868,7 +894,7 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
       return
     }
     maybe {
-      if row.gap != none {
+      if row.none != none {
         let own = l.sole(is.of)
         let kind = l.sole_kind(is.of)
         let is_wider = l.is_carded() and kind.bytes() < own.kind.bytes()
@@ -948,8 +974,8 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
       continue
     }
     if is.form == .maybe {
-      if let gap = row.gap {
-        found.gap = gap
+      if let pattern = row.none {
+        found.pattern = pattern
         found.is_flag = left == 0
         found.type = l.sole(is.of)
         found.gives = if left == 0 then Pir.single(kind = .bool) else l.plain(is.of)
@@ -1086,7 +1112,7 @@ positional fn gathers(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Li
     l.gathers_one(type, atoms, &at, &to)
     return
   }
-  if is.form == .maybe and row.gap != none {
+  if is.form == .maybe and row.none != none {
     // Its two atoms make its one number.
     let flag = atoms[at.at] else { return }
     let value = atoms[sat(at.at + 1)] else { return }
