@@ -17,10 +17,6 @@
 /// Linux with `src/host/linux` and `--platform linux`:
 ///
 ///     puckc link tests/losstrials src/puckc/httpconnections.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/losstrials.exe
-///
-/// `src/channel` links with `src/compiler`, `src/node/plans.puck`, `src/node/refusals.puck`, `src/node/players.puck`,
-/// `src/puckc/httpconnections.puck`, `src/host/channeldownloads.puck`, `src/host/release.puck`, `src/host/gates.puck`,
-/// `src/host/faults.puck`, `src/host/store` and the folder of the system.
 raw module LossTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, HttpConnections, LossTrials, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
