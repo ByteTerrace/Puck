@@ -2,7 +2,9 @@
 /// and what the table at the end says. `puckc land` runs them. Nothing here runs a program or reads a file, so the
 /// rules are tried without a landing.
 ///
-/// A group is `ok` only if it said how much it compared, and that was more than nothing: one that ends early, or finds
+/// A group is `ok` only if it compared something, held all of it against what it is held against, and nothing that it
+/// looked at fails or stays unjudged. With something that does, as it did before, it is `known` and its line names it,
+/// and with something that had nothing to be held against it is `unheld` ([Verdict]). One that ends early, or finds
 /// nothing to look at, is `BAD`. So is a group that did not run.
 module Landings
 import Arenas
@@ -344,27 +346,68 @@ example {
 
 // ---- Verdicts
 
-/// What a group came to: whether it is `ok`, and the words behind that.
-export struct Judgement { ok: bool = false words: [u8] = "" }
+/// The word of a group in its row and in the table, the worse the higher.
+export enum Verdict: u8 {
+  ok = 0      /// Nothing that it looked at fails or stays unjudged, and all of it was held.
+  /// Something fails or stays unjudged and did before, or did where nothing says otherwise. Its line names it.
+  known = 1
+  unheld = 2  /// Something had nothing to be held against, or nothing could be compared: the line says what.
+  bad = 3     /// Something is wrong.
+}
 
-/// Judges a group by the lines [bad] that it told of what is wrong, by [done], what it compared, which only one that
-/// ran to its end has ([has_done]), and by its [notes]. [done] is a number in digits, or `none: ` and why there was
-/// nothing that could be compared, which only a group says whose rule allows that.
-export positional fn judge(room: &Supplies.Supply, bad: [u8], has_done: bool, done: [u8], notes: [u8]) -> Judgement {
+/// The word of [verdict].
+export positional fn word_of(verdict: Verdict) -> [u8] {
+  return match verdict { ok { "ok" } known { "known" } unheld { "unheld" } bad { "BAD" } }
+}
+
+/// The verdict with the word [word], and `bad` for any other.
+export positional fn verdict_of(word: [u8]) -> Verdict {
+  for one in stack([Verdict.ok, .known, .unheld]) { if word_of(one) == word { return one } }
+  return .bad
+}
+
+example {
+  verdict_of("ok") == .ok and verdict_of("known") == .known and verdict_of("unheld") == .unheld
+  verdict_of("BAD") == .bad and verdict_of("") == .bad
+}
+
+/// What a group found, a line for each thing: what is wrong, what had nothing to be held against, what fails or stays
+/// unjudged without being wrong, and what is only told beside.
+export struct Findings {
+  bad: Lists.List(u8)
+  unheld: Lists.List(u8)
+  open: Lists.List(u8)
+  notes: Lists.List(u8)
+}
+
+/// What a group came to, and the words behind that.
+export struct Judgement { verdict: Verdict = .bad words: [u8] = "" }
+
+/// Judges a group by what it [found] and by [done], what it compared, which only one that ran to its end has
+/// ([has_done]). [done] is a number in digits, or `none: ` and why there was nothing that could be compared, which only
+/// a group says whose rule allows that.
+export positional fn judge(room: &Supplies.Supply, found: &Findings, has_done: bool, done: [u8]) -> Judgement {
   let words = stack(Lists.List(u8))
-  put_lines(&room, &words, bad)
-  var ok = words.count == 0
-  if ok and not has_done {
+  put_lines(&room, &words, found.bad.used())
+  var is_bad = words.count != 0
+  if not is_bad and not has_done {
     room.push_all(&words, "ended without a verdict")
-    ok = false
+    is_bad = true
   }
-  if ok and done == "0" {
+  if not is_bad and done == "0" {
     room.push_all(&words, "compared nothing")
-    ok = false
+    is_bad = true
   }
-  if Texts.starts_with(text = done, front = "none: ") { put_lines(&room, &words, done) }
-  put_lines(&room, &words, notes)
-  return Judgement(ok = ok, words = words.used())
+  let is_none = Texts.starts_with(text = done, front = "none: ")
+  if is_none { put_lines(&room, &words, done) }
+  put_lines(&room, &words, found.unheld.used())
+  put_lines(&room, &words, found.open.used())
+  put_lines(&room, &words, found.notes.used())
+  let verdict: Verdict = if is_bad then .bad
+      else if is_none or found.unheld.count != 0 then .unheld
+      else if found.open.count != 0 then .known
+      else .ok
+  return Judgement(verdict = verdict, words = words.used())
 }
 
 // Puts each line of [text] behind [to], with `; ` between it and what is there.
@@ -378,21 +421,33 @@ positional fn put_lines(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8])
   }
 }
 
+// Each verdict is the only one that its findings make: what is wrong stands over what was not held, and that over what
+// fails as before. A group that compared nothing is `ok` in no case.
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 4096]))
+  arena.over(stack([u8; 8192]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let good = judge(&room, "", true, "12", "a note\n")
-  good.ok and good.words == "a note"
-  let wrong = judge(&room, "one\ntwo\n", true, "12", "")
-  not wrong.ok and wrong.words == "one; two"
-  let cut = judge(&room, "", false, "", "")
-  not cut.ok and cut.words == "ended without a verdict"
-  let empty = judge(&room, "", true, "0", "")
-  not empty.ok and empty.words == "compared nothing"
-  let allowed = judge(&room, "", true, "none: no case is new", "")
-  allowed.ok and allowed.words == "none: no case is new"
+  let good = stack(Findings)
+  room.push_all(&good.notes, "a note\n")
+  let held = judge(&room, &good, true, "12")
+  held.verdict == .ok and held.words == "a note"
+  let cut = judge(&room, &good, false, "")
+  cut.verdict == .bad and cut.words == "ended without a verdict; a note"
+  let empty = judge(&room, &good, true, "0")
+  empty.verdict == .bad and empty.words == "compared nothing; a note"
+  let allowed = judge(&room, &good, true, "none: no case is new")
+  allowed.verdict == .unheld and allowed.words == "none: no case is new; a note"
+  let found = stack(Findings)
+  room.push_all(&found.open, "1 fails: a\n")
+  let known = judge(&room, &found, true, "12")
+  known.verdict == .known and known.words == "1 fails: a"
+  room.push_all(&found.unheld, "no list\n")
+  let unheld = judge(&room, &found, true, "12")
+  unheld.verdict == .unheld and unheld.words == "no list; 1 fails: a"
+  room.push_all(&found.bad, "one\ntwo\n")
+  let wrong = judge(&room, &found, true, "12")
+  wrong.verdict == .bad and wrong.words == "one; two; no list; 1 fails: a"
 }
 
 /// Returns whether a check of one program, which ended with [code] and said [said], broke off: it ends with 0 or 1, and
@@ -518,8 +573,8 @@ example {
   lines.used() == "channel, in part: As native code: a.puck g property\n"
 }
 
-// So many of the blocks that are new among those that run one way only are named in a verdict. The file has all.
-const most_apart_named: u32 = 10
+// So many of a list that runs into the hundreds are named in a verdict. The file has all.
+const most_named: u32 = 10
 
 // How many lines of one way a landing has and had, where a way is what stands in front of `: `.
 struct Way { name: [u8] = "" now: u32 = 0 before: u32 = 0 }
@@ -568,19 +623,156 @@ positional fn put_named_blocks(room: &Supplies.Supply, lines: [u8], to: &Lists.L
   }
 }
 
-// Puts the first [most_apart_named] of [lines] behind [to], and how many more there are.
-positional fn put_named(room: &Supplies.Supply, lines: [u8], to: &Lists.List(u8)) {
+// Puts the first [most] of [lines] behind [to], with `, ` between them, and how many more there are.
+positional fn put_named(room: &Supplies.Supply, lines: [u8], most: u32, to: &Lists.List(u8)) {
   let r = stack(Texts.Cursor(rest = lines))
   var n: u32 = 0
   while r.rest != "" bound greatest(u32) {
     let line = r.read_part('\n')
-    if n < most_apart_named {
+    if n < most {
       if n != 0 { room.push_all(&to, ", ") }
       room.push_all(&to, line)
     }
     n = sat(n + 1)
   }
-  if n > most_apart_named { room.push_all(&to, room.joined([" and ", room.decimal(n - most_apart_named), " more"])) }
+  if n > most { room.push_all(&to, room.joined([" and ", room.decimal(n - most), " more"])) }
+}
+
+// Puts each of [lines] behind [to] once, without blanks around it, in the order of its bytes.
+positional fn put_distinct(room: &Supplies.Supply, lines: [u8], to: &Lists.List(u8)) {
+  let all = stack(Lists.List(Entry))
+  sorted_lines(&room, lines, &all)
+  var last: [u8] = ""
+  for one in all.used() {
+    if one.text == last { continue }
+    last = one.text
+    room.push_all(&to, one.text)
+    room.push(&to, '\n')
+  }
+}
+
+// How many lines [text] has that are not blank.
+positional fn count_lines(text: [u8]) -> u64 {
+  let r = stack(Texts.Cursor(rest = text))
+  var n: u64 = 0
+  while r.rest != "" bound greatest(u32) {
+    if r.read_part('\n') != "" { wrap(n += 1) }
+  }
+  return n
+}
+
+// Puts behind [to] a line that says how many [lines] there are, [what] they are and the first [most] of them, and
+// behind those [file], where all of them are, if that is a name. Puts nothing where there is none.
+positional fn put_list(room: &Supplies.Supply, lines: [u8], what: [u8], most: u32, file: [u8], to: &Lists.List(u8)) {
+  let n = count_lines(lines)
+  if n == 0 { return }
+  room.push_all(&to, room.joined([room.decimal(n), what, ": "]))
+  put_named(&room, lines, most, &to)
+  if file != "" { room.push_all(&to, room.joined([" (", file, ")"])) }
+  room.push(&to, '\n')
+}
+
+/// Puts behind [to] a line that says how many [lines] there are, [what] they are, and names all of them. Puts nothing
+/// where there is none. It is for what fails: each failure is named.
+export positional fn put_all_named(room: &Supplies.Supply, lines: [u8], what: [u8], to: &Lists.List(u8)) {
+  put_list(&room, lines, what, greatest(u32), "", &to)
+}
+
+/// Puts behind [to] how many programs under the folder [front] fail in [said], what `check --each` said, and all their
+/// names, each once, however often it is told of.
+export positional fn put_failing(room: &Supplies.Supply, said: [u8], front: [u8], to: &Lists.List(u8)) {
+  let heads = stack(Lists.List(u8))
+  put_heads(&room, said, front, &heads)
+  let names = stack(Lists.List(u8))
+  put_distinct(&room, heads.used(), &names)
+  put_all_named(&room, names.used(), " failing", &to)
+}
+
+/// Puts behind [to], behind [front], how many functions [said], what a `check` of one program said, says were not
+/// judged whole for memory. Puts nothing where it says none. It does not name them: a check does that only with
+/// `--unjudged`.
+export positional fn put_untold(room: &Supplies.Supply, said: [u8], front: [u8], to: &Lists.List(u8)) {
+  let line = line_with(said, Sourcing.untold)
+  if line == "" { return }
+  let end: u64 = first_position(for c in line where c == ':') else length(line)
+  room.push_all(&to, room.joined([front, line[0..min(end, length(line))], "\n"]))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let said = room.joined(["2 functions were", Sourcing.untold, " (2 took more work): x\nAll checks passed.\n"])
+  let told = stack(Lists.List(u8))
+  put_untold(&room, said, "w, ", &told)
+  told.used() == "w, 2 functions were not judged whole for memory\n"
+  told.clear()
+  put_untold(&room, "All checks passed.\n", "w, ", &told)
+  told.count == 0
+}
+
+// What stands in a line of the summary of `check --each` that counts programs with something in them that was not
+// judged. The line about wishes says `of them is a wish` or `of them are wishes`.
+const some_with: [[u8]] = [" of them has ", " of them have "]
+// And in the one about lines of cases that could not run, behind which each of them stands with two blanks in front.
+const cases_unrun: [u8] = " lines of cases were not run here"
+
+/// Puts behind [to] what the summary of [said], what `check --each` said, counts as not judged: each such line up to
+/// its first `.`, `:` or, for the lines of cases that did not run, up to their count and those cases by name. What it
+/// says of one program stands behind two blanks and counts for none of them.
+export positional fn put_unrun(room: &Supplies.Supply, said: [u8], to: &Lists.List(u8)) {
+  let r = stack(Texts.Cursor(rest = said))
+  var is_listing = false
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if is_listing and Texts.starts_with(text = line, front = "  ") {
+      room.push_all(&to, room.joined(["not run: ", Texts.trimmed(line), "\n"]))
+      continue
+    }
+    is_listing = false
+    if line == "" or not Texts.is_digit(c = line[0] else 0) { continue }
+    if let at = Texts.find(text = line, part = cases_unrun) {
+      room.push_all(&to, room.joined([line[0..min(at + length(cases_unrun), length(line))], "\n"]))
+      is_listing = true
+      continue
+    }
+    if not any(for part in some_with { Texts.find(text = line, part = part) != none }) { continue }
+    let end: u64 = first_position(for c in line where c == '.' or c == ':') else length(line)
+    room.push_all(&to, line[0..min(end, length(line))])
+    room.push(&to, '\n')
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let said = room.joined([
+    "cases/b.puck:\n  3 of them have a mistake.\ncases/a.puck:\n  x\n2 of 9 programs say or do otherwise.\n",
+    "3 of them are wishes (`missing/`), refused as said there.\n",
+    "1 of them has functions that were not judged whole for memory: a use can stand untold. x\n",
+    "2 of them have blocks that were not run both ways. `puckc check <file>` names them.\n",
+    "1 lines of cases were not run here, since no instruction can run alone. Nothing says that they hold:\n",
+    "  cases/c.puck: // puckc run .\n",
+  ])
+  let failing = stack(Lists.List(u8))
+  put_failing(&room, said, "cases/", &failing)
+  failing.used() == "2 failing: cases/a.puck, cases/b.puck\n"
+  let unrun = stack(Lists.List(u8))
+  put_unrun(&room, said, &unrun)
+  unrun.used() == room.joined([
+        "1 of them has functions that were not judged whole for memory\n",
+        "2 of them have blocks that were not run both ways\n",
+        "1 lines of cases were not run here\n",
+        "not run: cases/c.puck: // puckc run .\n",
+      ])
+  // Nothing fails and nothing is left out: there is no line, and no `known`.
+  let none_left = stack(Lists.List(u8))
+  put_failing(&room, "All 9 programs say and do what they should.\n", "cases/", &none_left)
+  put_unrun(&room, "All 9 programs say and do what they should.\n", &none_left)
+  none_left.count == 0
 }
 
 // Puts behind [notes] how many lines [now] has of each way, followed by [what], beside how many [before] had.
@@ -601,20 +793,40 @@ positional fn put_counts(
   }
 }
 
+// Puts behind [open] what stays unjudged of the lines [one] of blocks that did not run both ways and [part] of those
+// that did in part: how many blocks of each kind, by name, whatever the ways and programs that they are listed for.
+positional fn put_unjudged_blocks(room: &Supplies.Supply, one: [u8], part: [u8], file: [u8], open: &Lists.List(u8)) {
+  let kinds: [[[u8]]] = [stack([one, " blocks by name not run both ways"]), stack([part, " run both ways in part"])]
+  for kind in kinds {
+    let blocks = stack(Lists.List(u8))
+    let r = stack(Texts.Cursor(rest = kind[0] else ""))
+    while r.rest != "" bound greatest(u32) {
+      let line = r.read_part('\n')
+      // What stands in front of the first `: ` is the program and the way.
+      let at = Texts.find(text = line, part = ": ") else { continue }
+      room.push_all(&blocks, line[min(at + 2, length(line))..])
+      room.push(&blocks, '\n')
+    }
+    let names = stack(Lists.List(u8))
+    put_distinct(&room, blocks.used(), &names)
+    put_list(&room, names.used(), kind[1] else "", most_named, file, &open)
+  }
+}
+
 /// Holds [now], the blocks that did not run both ways or did in part ([put_apart]), against [before], those of the
-/// landing before, where that kept them ([has_before]); [file] is where [now] is kept. Puts behind [bad] a line that
-/// names the ones that did not run both ways and did before, all or in part, or are new, and behind [notes] how many
-/// there are of each way and kind, beside how many there were, and the names of those that ran both ways for all of
-/// their inputs before and do for some now. These are told and no more, since how far the interpreter comes moves with
-/// every change of code.
+/// landing before, where that kept them ([has_before]); [file] is where [now] is kept. In [found] it puts what is
+/// wrong: the blocks that did not run both ways and did before, all or in part, or are new. As unheld that there is no
+/// list before. As open the blocks of each kind that there are now, by name. And as notes how many lines there are of
+/// each way and kind, beside how many there were, and the names of those that ran both ways for all of their inputs
+/// before and do for some now. These are told and no more, since how far the interpreter comes moves with every change
+/// of code.
 export positional fn judge_apart(
   room: &Supplies.Supply,
   before: [u8],
   has_before: bool,
   now: [u8],
   file: [u8],
-  bad: &Lists.List(u8),
-  notes: &Lists.List(u8),
+  found: &Findings,
 ) {
   let one = stack(Lists.List(u8))
   let part = stack(Lists.List(u8))
@@ -622,10 +834,11 @@ export positional fn judge_apart(
   let one_before = stack(Lists.List(u8))
   let part_before = stack(Lists.List(u8))
   split_apart(&room, before, &one_before, &part_before)
-  put_counts(&room, one.used(), one_before.used(), has_before, " not run both ways", &notes)
-  put_counts(&room, part.used(), part_before.used(), has_before, " run both ways in part", &notes)
+  put_counts(&room, one.used(), one_before.used(), has_before, " not run both ways", &found.notes)
+  put_counts(&room, part.used(), part_before.used(), has_before, " run both ways in part", &found.notes)
+  put_unjudged_blocks(&room, one.used(), part.used(), file, &found.open)
   if not has_before {
-    room.push_all(&notes, "no count of blocks not run both ways was kept before: kept\n")
+    room.push_all(&found.unheld, "no list of blocks not run both ways was kept before: kept\n")
     return
   }
   // What ran in part before, or ran no longer in one way alone, can be in part now.
@@ -637,64 +850,72 @@ export positional fn judge_apart(
   let fallen = stack(Lists.List(u8))
   put_surplus(&room, part.used(), was_apart.used(), &fallen)
   if fallen.count != 0 {
-    room.push_all(&notes, "run both ways in part, and did for all inputs before or are new: ")
-    put_named(&room, fallen.used(), &notes)
-    room.push_all(&notes, room.joined([" (", file, ")\n"]))
+    room.push_all(&found.notes, "run both ways in part, and did for all inputs before or are new: ")
+    put_named(&room, fallen.used(), most_named, &found.notes)
+    room.push_all(&found.notes, room.joined([" (", file, ")\n"]))
   }
   let anew = stack(Lists.List(u8))
   put_surplus(&room, one.used(), one_before.used(), &anew)
   if anew.count == 0 { return }
-  room.push_all(&bad, "not run both ways, and were before or are new: ")
-  put_named(&room, anew.used(), &bad)
-  room.push_all(&bad, room.joined([" (", file, ")\n"]))
+  room.push_all(&found.bad, "not run both ways, and were before or are new: ")
+  put_named(&room, anew.used(), most_named, &found.bad)
+  room.push_all(&found.bad, room.joined([" (", file, ")\n"]))
 }
 
 // The same blocks as before are no fault, in whatever order, and one fewer is none. One more is, also a second of the
-// same name, and so is another one in the place of one.
+// same name, and so is another one in the place of one. Those that there are stay named in every case, once each.
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 16384]))
+  arena.over(stack([u8; 32768]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let bad = stack(Lists.List(u8))
-  let notes = stack(Lists.List(u8))
-  judge_apart(&room, "w: a\nw: b\n", true, "w: b\nw: a\n", "f", &bad, &notes)
-  bad.count == 0 and notes.used() == "w: 2 not run both ways, before 2\n"
-  notes.clear()
-  judge_apart(&room, "w: a\nw: b\n", true, "w: a\n", "f", &bad, &notes)
-  bad.count == 0 and notes.used() == "w: 1 not run both ways, before 2\n"
-  judge_apart(&room, "w: a\n", true, "w: a\nw: a\nv: a\n", "f", &bad, &notes)
-  bad.used() == "not run both ways, and were before or are new: w: a, v: a (f)\n"
-  bad.clear()
-  judge_apart(&room, "w: a\n", true, "w: c\n", "f", &bad, &notes)
-  bad.used() == "not run both ways, and were before or are new: w: c (f)\n"
-  bad.clear()
-  notes.clear()
-  judge_apart(&room, "", false, "w: c\n", "f", &bad, &notes)
-  bad.count == 0
-  notes.used() == "w: 1 not run both ways\nno count of blocks not run both ways was kept before: kept\n"
+  let same = stack(Findings)
+  judge_apart(&room, "w: a\nw: b\n", true, "w: b\nw: a\n", "f", &same)
+  same.bad.count == 0 and same.unheld.count == 0 and same.notes.used() == "w: 2 not run both ways, before 2\n"
+  same.open.used() == "2 blocks by name not run both ways: a, b (f)\n"
+  let fewer = stack(Findings)
+  judge_apart(&room, "w: a\nw: b\n", true, "w: a\n", "f", &fewer)
+  fewer.bad.count == 0 and fewer.notes.used() == "w: 1 not run both ways, before 2\n"
+  let more = stack(Findings)
+  judge_apart(&room, "w: a\n", true, "w: a\nw: a\nv: a\n", "f", &more)
+  more.bad.used() == "not run both ways, and were before or are new: w: a, v: a (f)\n"
+  more.open.used() == "1 blocks by name not run both ways: a (f)\n"
+  let other = stack(Findings)
+  judge_apart(&room, "w: a\n", true, "w: c\n", "f", &other)
+  other.bad.used() == "not run both ways, and were before or are new: w: c (f)\n"
+  let fresh = stack(Findings)
+  judge_apart(&room, "", false, "w: c\n", "f", &fresh)
+  fresh.bad.count == 0 and fresh.unheld.used() == "no list of blocks not run both ways was kept before: kept\n"
+  fresh.notes.used() == "w: 1 not run both ways\n"
+  // Where every block ran every way there is nothing open.
+  let none_left = stack(Findings)
+  judge_apart(&room, "w: a\n", true, "", "f", &none_left)
+  none_left.open.count == 0 and none_left.unheld.count == 0
 }
 
-// From one way to in part is no fault and is not named, from both ways for all to in part is named and no fault, and
-// from in part to one way is one.
+// From one way to in part is no fault and is not named as new, from both ways for all to in part is noted and no fault,
+// and from in part to one way is one.
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 16384]))
+  arena.over(stack([u8; 32768]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let bad = stack(Lists.List(u8))
-  let notes = stack(Lists.List(u8))
   let were = "w: a property for its steps\nw: b property for its stack\n"
-  judge_apart(&room, were, true, "w: a property for its steps\nin part: w: b property\n", "f", &bad, &notes)
-  bad.count == 0
-  notes.used() == "w: 1 not run both ways, before 2\nw: 1 run both ways in part, before 0\n"
-  notes.clear()
-  judge_apart(&room, "in part: w: b\n", true, "in part: w: b\nin part: w: c\n", "f", &bad, &notes)
-  bad.count == 0
-  Texts.find(text = notes.used(), part = "for all inputs before or are new: w: c (f)\n") != none
-  notes.clear()
-  judge_apart(&room, "in part: w: b\n", true, "w: b\n", "f", &bad, &notes)
-  bad.used() == "not run both ways, and were before or are new: w: b (f)\n"
+  let found = stack(Findings)
+  judge_apart(&room, were, true, "w: a property for its steps\nin part: w: b property\n", "f", &found)
+  found.bad.count == 0
+  found.notes.used() == "w: 1 not run both ways, before 2\nw: 1 run both ways in part, before 0\n"
+  found.open.used() == room.joined([
+        "1 blocks by name not run both ways: a property for its steps (f)\n",
+        "1 run both ways in part: b property (f)\n",
+      ])
+  let next = stack(Findings)
+  judge_apart(&room, "in part: w: b\n", true, "in part: w: b\nin part: w: c\n", "f", &next)
+  next.bad.count == 0
+  Texts.find(text = next.notes.used(), part = "for all inputs before or are new: w: c (f)\n") != none
+  let worse = stack(Findings)
+  judge_apart(&room, "in part: w: b\n", true, "w: b\n", "f", &worse)
+  worse.bad.used() == "not run both ways, and were before or are new: w: b (f)\n"
 }
 
 // ---- The functions that the memory check did not judge whole
@@ -712,16 +933,6 @@ positional fn is_unjudged_line(line: [u8]) -> bool {
       and reason != ""
       and rest == ""
       and all(for c in reason { c >= '0' and c <= '9' })
-}
-
-// How many lines [text] has that are not blank.
-positional fn count_lines(text: [u8]) -> u64 {
-  let r = stack(Texts.Cursor(rest = text))
-  var n: u64 = 0
-  while r.rest != "" bound greatest(u32) {
-    if r.read_part('\n') != "" { wrap(n += 1) }
-  }
-  return n
 }
 
 /// Puts behind [to] the name of each function that [said], what the check of `--unjudged` said, lists as not judged
@@ -775,60 +986,60 @@ example {
 
 /// Holds [now], the functions that the memory check did not judge whole ([put_unjudged]), against [before], those of
 /// the landing before, where that kept them ([has_before]); [file] is where [now] is kept. A function that [before]
-/// does not have makes a line of [bad], named. One that left [before] is noted, and so is how many there are.
+/// does not have is wrong, named. Those that there are now are open, and one that left [before] is noted. Without a
+/// list before nothing is held.
 export positional fn judge_unjudged(
   room: &Supplies.Supply,
   before: [u8],
   has_before: bool,
   now: [u8],
   file: [u8],
-  bad: &Lists.List(u8),
-  notes: &Lists.List(u8),
+  found: &Findings,
 ) {
-  let now_count = room.decimal(count_lines(now))
+  put_list(&room, now, " functions not judged whole for memory", most_named, file, &found.open)
   if not has_before {
-    room.push_all(&notes, room.joined([now_count, " not judged whole, and no list of them was kept before: kept ("]))
-    room.push_all(&notes, room.joined([file, ")\n"]))
+    room.push_all(&found.unheld, "no list of the functions not judged whole was kept before: kept\n")
     return
   }
-  room.push_all(&notes, room.joined([now_count, " not judged whole, before ", room.decimal(count_lines(before))]))
-  room.push_all(&notes, room.joined([" (", file, ")\n"]))
+  let now_count = room.decimal(count_lines(now))
+  room.push_all(&found.notes, room.joined([now_count, " not judged whole, before "]))
+  room.push_all(&found.notes, room.joined([room.decimal(count_lines(before)), " (", file, ")\n"]))
   let left = stack(Lists.List(u8))
   put_surplus(&room, before, now, &left)
   if left.count != 0 {
-    room.push_all(&notes, "no longer not judged whole: ")
-    put_named(&room, left.used(), &notes)
-    room.push_all(&notes, room.joined([" (", file, ")\n"]))
+    room.push_all(&found.notes, "no longer not judged whole: ")
+    put_named(&room, left.used(), most_named, &found.notes)
+    room.push_all(&found.notes, room.joined([" (", file, ")\n"]))
   }
   let anew = stack(Lists.List(u8))
   put_surplus(&room, now, before, &anew)
   if anew.count == 0 { return }
-  room.push_all(&bad, "not judged whole for memory, and were not before: ")
-  put_named(&room, anew.used(), &bad)
-  room.push_all(&bad, room.joined([" (", file, ")\n"]))
+  room.push_all(&found.bad, "not judged whole for memory, and were not before: ")
+  put_named(&room, anew.used(), most_named, &found.bad)
+  room.push_all(&found.bad, room.joined([" (", file, ")\n"]))
 }
 
-// A function that the landing before did not have is named, one that left is noted, the same ones are no fault, and a
-// landing before with no list only has this noted.
+// A function that the landing before did not have is named, one that left is noted, the same ones are no fault and stay
+// named, and without a list before nothing is held.
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 16384]))
+  arena.over(stack([u8; 32768]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let bad = stack(Lists.List(u8))
-  let notes = stack(Lists.List(u8))
-  judge_unjudged(&room, "a.f\nb.g\n", true, "b.g\na.f\n", "f", &bad, &notes)
-  bad.count == 0 and notes.used() == "2 not judged whole, before 2 (f)\n"
-  notes.clear()
-  judge_unjudged(&room, "a.f\n", true, "a.f\nc.h\n", "f", &bad, &notes)
-  bad.used() == "not judged whole for memory, and were not before: c.h (f)\n"
-  bad.clear()
-  notes.clear()
-  judge_unjudged(&room, "a.f\nb.g\n", true, "a.f\n", "f", &bad, &notes)
-  bad.count == 0 and Texts.find(text = notes.used(), part = "no longer not judged whole: b.g (f)\n") != none
-  notes.clear()
-  judge_unjudged(&room, "", false, "a.f\n", "f", &bad, &notes)
-  bad.count == 0 and notes.used() == "1 not judged whole, and no list of them was kept before: kept (f)\n"
+  let same = stack(Findings)
+  judge_unjudged(&room, "a.f\nb.g\n", true, "b.g\na.f\n", "f", &same)
+  same.bad.count == 0 and same.notes.used() == "2 not judged whole, before 2 (f)\n"
+  same.open.used() == "2 functions not judged whole for memory: b.g, a.f (f)\n"
+  let more = stack(Findings)
+  judge_unjudged(&room, "a.f\n", true, "a.f\nc.h\n", "f", &more)
+  more.bad.used() == "not judged whole for memory, and were not before: c.h (f)\n"
+  let fewer = stack(Findings)
+  judge_unjudged(&room, "a.f\nb.g\n", true, "a.f\n", "f", &fewer)
+  fewer.bad.count == 0
+  Texts.find(text = fewer.notes.used(), part = "no longer not judged whole: b.g (f)\n") != none
+  let fresh = stack(Findings)
+  judge_unjudged(&room, "", false, "a.f\n", "f", &fresh)
+  fresh.bad.count == 0 and fresh.unheld.count != 0 and fresh.notes.count == 0
 }
 
 // The list that `own` keeps is what the row says it keeps, so that the next landing has it.
@@ -838,26 +1049,27 @@ example {
 
 // ---- The table
 
-/// A group in the table: whether it ran at all, whether it is `ok` and how many seconds it took.
-export struct Line { name: [u8] = "" ran: bool = false ok: bool = false seconds: u64 = 0 }
+/// A group in the table: whether it ran at all, its verdict and how many seconds it took.
+export struct Line { name: [u8] = "" ran: bool = false verdict: Verdict = .bad seconds: u64 = 0 }
 
-// The widths of the columns: the longest name with a blank behind it, `BAD` and a blank, and the digits of the seconds.
+// The widths of the columns: the longest name with a blank behind it, and the longest word of a verdict with one.
 const name_width: u32 = 15
-const verdict_width: u32 = 4
+const verdict_width: u32 = 7
 
 /// Puts the table of [lines] and the [total] seconds of the landing behind [to]. Returns the exit code of the landing:
-/// 0 if it has a group and every one ran and is `ok`, else 1.
+/// 0 if it has a group and every one ran and none is `BAD`, else 1: what fails as before, or had nothing to be held
+/// against, does not fail a landing, and its word says so.
 export positional fn table(room: &Supplies.Supply, lines: [Line], total: u64, to: &Lists.List(u8)) -> u32 {
   var is_good = length(lines) != 0
   for one in lines {
     put_padded(&room, &to, one.name, name_width)
-    put_padded(&room, &to, if not one.ran then "BAD" else if one.ok then "ok" else "BAD", verdict_width)
+    put_padded(&room, &to, word_of(if one.ran then one.verdict else .bad), verdict_width)
     if one.ran {
       room.push_all(&to, room.joined([" ", room.decimal(one.seconds), " s\n"]))
     } else {
       room.push_all(&to, " did not run\n")
     }
-    is_good = is_good and one.ran and one.ok
+    is_good = is_good and one.ran and one.verdict != .bad
   }
   put_padded(&room, &to, "total", name_width + verdict_width)
   room.push_all(&to, room.joined([" ", room.decimal(total), " s\n"]))
@@ -875,14 +1087,22 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let text = stack(Lists.List(u8))
-  let good = table(&room, [Line(name = "seed", ran = true, ok = true, seconds = 7)], 9, &text)
-  good == 0 and text.used() == "seed           ok   7 s\ntotal               9 s\n"
+  let good = table(&room, [Line(name = "seed", ran = true, verdict = .ok, seconds = 7)], 9, &text)
+  good == 0 and text.used() == "seed           ok      7 s\ntotal                  9 s\n"
   let other = stack(Lists.List(u8))
-  let lines: [Line] = [Line(name = "seed", ran = true, ok = true), Line(name = "own")]
+  let lines: [Line] = [Line(name = "seed", ran = true, verdict = .ok), Line(name = "own")]
   table(&room, lines, 9, &other) == 1
-  Texts.find(text = other.used(), part = "own            BAD  did not run\n") != none
+  Texts.find(text = other.used(), part = "own            BAD     did not run\n") != none
   table(&room, [Line(name = "own", ran = true)], 1, &other) == 1
   table(&room, [], 1, &other) == 1
+  // What fails as before and what was not held have words of their own, and fail no landing.
+  let open = stack(Lists.List(u8))
+  let both: [Line] = [
+    Line(name = "cases", ran = true, verdict = .known),
+    Line(name = "lanes", ran = true, verdict = .unheld)
+  ]
+  table(&room, both, 1, &open) == 0
+  Texts.find(text = open.used(), part = "cases          known   0 s\nlanes          unheld  0 s\n") != none
 }
 
 // ---- The files that a check takes
@@ -1424,8 +1644,9 @@ const moved_from: u64 = 1
 /// What the counts of two landings say.
 export struct Moves {
   more: Lists.List(u8)   /// Each world that takes 1 percent more without a reason, with both numbers, one in a line.
-  /// The other worlds that moved so far, each world that cannot be compared, and each reason for nothing.
+  /// The other worlds that moved so far, each world that is gone, and each reason for nothing.
   told: Lists.List(u8)
+  unheld: Lists.List(u8)  /// Each world that has no two counts of the same ticks to be compared.
   kept: Lists.List(u8)   /// The lines of now, with the reasons of those that moved.
   both: u64 = 0          /// How many worlds were compared.
 }
@@ -1458,7 +1679,9 @@ export positional fn put_moves(
     room.push(&to.kept, '\n')
     if move.is_compared { sat(to.both += 1) }
     if move.said == "" { continue }
-    if move.is_more and why == "" {
+    if not move.is_compared {
+      room.push_all(&to.unheld, room.joined([move.said, "\n"]))
+    } else if move.is_more and why == "" {
       room.push_all(&to.more, room.joined([move.said, "\n"]))
     } else {
       room.push_all(&to.told, room.joined([move.said, if why == "" then "" else ": ", why, "\n"]))
@@ -1558,7 +1781,8 @@ example {
   next.both == 4 and next.more.count == 0 and next.told.count == 0
 }
 
-// A world that takes less is told, from the first hundredth on, and so is each that has no two counts of the same ticks.
+// A world that takes less is told, from the first hundredth on, and each that has no two counts of the same ticks is
+// not held.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
@@ -1569,14 +1793,13 @@ example {
   let now: [u8] = "a 9 990 x\nb 9 1009 x\nc 9 none x\nd 9 5 x\nf 9 6 x\ng 9 5 x\nh 9 none x\ni 9 1010 x\n"
   put_moves(&room, before, now, "1", "", &told)
   told.both == 3 and told.more.used() == "i 9 1000 -> 1010 x1.010\n"
-  told.told.used() == room.joined([
-        "a 9 1000 -> 990 x0.990\n",
+  told.told.used() == "a 9 1000 -> 990 x0.990\ne was in t1 and is not here\n"
+  told.unheld.used() == room.joined([
         "c has no count here and one in t1\n",
         "d has no count in t1\n",
         "f has no count in t1\n",
         "g was counted for 8 ticks in t1, not 9\n",
         "h has no count here and none in t1\n",
-        "e was in t1 and is not here\n",
       ])
 }
 
@@ -1686,11 +1909,12 @@ example {
   not put_case(&room, "cases/h.txt", &one)
 }
 
-/// Puts the path of each case that [text], what `check --each` said, tells of behind [to], one in a line.
-export positional fn put_heads(room: &Supplies.Supply, text: [u8], to: &Lists.List(u8)) {
+/// Puts the path of each program under the folder that [front] names with its `/` that [text], what `check --each`
+/// said, tells of behind [to], one in a line.
+export positional fn put_heads(room: &Supplies.Supply, text: [u8], front: [u8], to: &Lists.List(u8)) {
   let r = stack(Texts.Cursor(rest = text))
   while true bound greatest(u32) {
-    let one = next_told(&r, "cases/")
+    let one = next_told(&r, front)
     if one.head == "" { break }
     room.push_all(&to, one.head)
     room.push(&to, '\n')

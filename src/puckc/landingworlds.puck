@@ -249,6 +249,7 @@ export positional fn loops_counted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
   for one in worlds.used() { m.room.push(&programs, m.room.joined(["worlds/", Paths.name_of(one.text)])) }
   let before = m.read(of.in_baseline(&m, "lanes.txt")) else ""
   let lines = stack(Lists.List(u8))
+  let fresh = stack(Lists.List(u8))
   var counted: u64 = 0
   for k in 0..programs.count {
     let program = programs.get(k) else { break }
@@ -266,7 +267,11 @@ export positional fn loops_counted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
     }
     wrap(counted += now.all)
     m.room.push_all(&lines, m.room.joined([program, " ", first, "\n"]))
-    let was = loops_said(line_for(before, program)) else { continue }
+    let was = loops_said(line_for(before, program)) else {
+      // With no list at all that is said once, of all of them.
+      if before != "" { m.room.push_all(&fresh, m.room.joined([program, "\n"])) }
+      continue
+    }
     if has_lost(was, now) {
       t.tells_bad(&m, [program, ": ", first, ", and in t", of.before, " ", line_for(before, program)])
     } else if was.goes != now.goes or was.all != now.all {
@@ -275,6 +280,7 @@ export positional fn loops_counted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
   }
   t.keeps_file(&m, &of, "lanes.txt", lines.used())
   if before == "" { t.no_baseline(&m, &of, "the loops in lanes", "lanes.txt") }
+  Landings.put_all_named(&m.room, fresh.used(), m.room.joined([" with no count in t", of.before]), &t.found.unheld)
   t.compared(&m, counted)
 }
 
@@ -395,7 +401,7 @@ export positional fn instructions_counted(m: &Shell.Shell, of: &LandingRuns.Setu
     if before == none {
       t.no_baseline(&m, &of, "the instructions of the worlds", file)
     } else {
-      t.tells(&m, ["t", of.before, " had no counter: kept"])
+      t.tells_unheld(&m, ["t", of.before, " had no counter: kept"])
     }
     if of.moved != "" { t.tells(&m, ["`--moved` answers nothing: there is no count before"]) }
     t.keeps_file(&m, &of, file, lines.used())
@@ -407,6 +413,7 @@ export positional fn instructions_counted(m: &Shell.Shell, of: &LandingRuns.Setu
   t.keeps_file(&m, &of, file, found.kept.used())
   if found.more.count != 0 { t.tells_bad(&m, [found.more.used()]) }
   if found.told.count != 0 { t.tells(&m, [found.told.used()]) }
+  if found.unheld.count != 0 { t.tells_unheld(&m, [found.unheld.used()]) }
   t.tells(&m, [m.room.decimal(found.both), " worlds held against t", of.before])
   t.compared(&m, found.both)
 }
@@ -435,6 +442,7 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
     let said = of.text_in(&m, m.room.joined(["checks/", name, ".txt"]))
     if one.ran { wrap(ran += 1) }
     Landings.put_apart(&m.room, said, m.room.joined([name, ", "]), &apart)
+    Landings.put_untold(&m.room, said, m.room.joined([name, ", "]), &t.found.open)
     if one.ran and one.code == 0 {
       let why = Landings.not_passed(&m.room, said, "")
       if why != "" { t.tells_bad(&m, [name, ": exit 0, and it ", why]) }
@@ -458,15 +466,7 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
   t.keeps_file(&m, &of, "check-failures.txt", failures.used())
   t.keeps_file(&m, &of, "worlds-apart.txt", apart.used())
   let apart_before: [u8]? = m.read(of.in_baseline(&m, "worlds-apart.txt"))
-  Landings.judge_apart(
-    &m.room,
-    apart_before else "",
-    apart_before != none,
-    apart.used(),
-    "worlds-apart.txt",
-    &t.bad,
-    &t.notes,
-  )
+  Landings.judge_apart(&m.room, apart_before else "", apart_before != none, apart.used(), "worlds-apart.txt", &t.found)
   let known = m.read(m.room.joined([of.home, "/out/known-world-checks.txt"])) else ""
   let new_ones = stack(Lists.List(u8))
   let gone = stack(Lists.List(u8))
@@ -474,6 +474,7 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
   Landings.put_surplus(&m.room, known, failures.used(), &gone)
   if new_ones.count != 0 { t.tells_bad(&m, ["new failures (check-failures.txt): ", new_ones.used()]) }
   if gone.count != 0 { t.tells(&m, ["known failures that pass now: ", gone.used()]) }
+  Landings.put_all_named(&m.room, failures.used(), " failures of worlds", &t.found.open)
   t.tells(&m, [m.room.decimal(ran), " checked"])
   t.compared(&m, ran)
 }
@@ -519,7 +520,7 @@ export positional fn web_images(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Lan
         t.tells_bad(&m, ["no image any more: ", file])
       }
     }
-    if new_ones.count != 0 { t.tells(&m, ["no image before:", new_ones.used()]) }
+    if new_ones.count != 0 { t.tells_unheld(&m, ["no image before:", new_ones.used()]) }
     let changed: [u8] = if differ.count == 0 then " none" else differ.used()
     t.tells(&m, [m.room.decimal(images.count), " linked; differ from t", of.before, ":", changed])
   } else {
@@ -542,7 +543,7 @@ positional fn tell_twins(m: &Shell.Shell, t: &LandingRuns.Tally, images: [Image]
       if j < k { is_first = false }
       m.room.push_all(&alike, m.room.joined([" ", other.name]))
     }
-    if is_first and alike.count != 0 { t.tells(&m, ["BLIND to these, alike: ", one.name, alike.used()]) }
+    if is_first and alike.count != 0 { t.tells_open(&m, ["BLIND to these, alike: ", one.name, alike.used()]) }
   }
 }
 
@@ -596,6 +597,7 @@ export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
   }
   LandingRuns.run_beside(&m, of.program, &jobs.used(), 2)
   let differ = stack(Lists.List(u8))
+  let new_ones = stack(Lists.List(u8))
   var made: u64 = 0
   var held: u64 = 0
   let done = jobs.used()
@@ -615,7 +617,10 @@ export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
     wrap(made += 1)
     let file = m.room.joined(["compose/", name, ".manifest"])
     t.keeps_file(&m, &of, file, manifest)
-    let before = m.read(of.in_baseline(&m, file)) else { continue }
+    let before = m.read(of.in_baseline(&m, file)) else {
+      m.room.push_all(&new_ones, m.room.joined([" ", name]))
+      continue
+    }
     wrap(held += 1)
     if not is_same_manifest(&m, before, manifest) { m.room.push_all(&differ, m.room.joined([" ", name])) }
   }
@@ -631,6 +636,7 @@ export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
       }
     }
     if held == 0 { t.tells_bad(&m, ["compared no world"]) }
+    if new_ones.count != 0 { t.tells_unheld(&m, ["not composed before:", new_ones.used()]) }
     let changed: [u8] = if differ.count == 0 then " none" else differ.used()
     t.tells(&m, [m.room.decimal(held), " compared; differ from t", of.before, ":", changed])
   } else {

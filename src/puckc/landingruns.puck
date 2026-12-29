@@ -26,23 +26,28 @@ export struct Setup {
 
 /// What one group found.
 export struct Tally {
-  bad: Lists.List(u8)    /// A line for each thing that is wrong.
-  notes: Lists.List(u8)  /// A line for each thing that is told beside.
+  found: Landings.Findings  /// A line for each thing that it found, by kind.
   done: [u8] = ""        /// What it compared ([Landings.judge]),
   is_done: bool = false  /// once it came to its end.
 }
 
-/// Has the group tell that [parts] is wrong.
-export positional fn tells_bad(t: &Tally, m: &Shell.Shell, parts: [[u8]]) {
-  m.room.push_all(&t.bad, m.room.joined(parts))
-  m.room.push(&t.bad, '\n')
+// Puts [parts] behind [to] as one line.
+positional fn put_line(m: &Shell.Shell, to: &Lists.List(u8), parts: [[u8]]) {
+  m.room.push_all(&to, m.room.joined(parts))
+  m.room.push(&to, '\n')
 }
 
+/// Has the group tell that [parts] is wrong.
+export positional fn tells_bad(t: &Tally, m: &Shell.Shell, parts: [[u8]]) { put_line(&m, &t.found.bad, parts) }
+
 /// Has the group tell [parts] beside its verdict.
-export positional fn tells(t: &Tally, m: &Shell.Shell, parts: [[u8]]) {
-  m.room.push_all(&t.notes, m.room.joined(parts))
-  m.room.push(&t.notes, '\n')
-}
+export positional fn tells(t: &Tally, m: &Shell.Shell, parts: [[u8]]) { put_line(&m, &t.found.notes, parts) }
+
+/// Has the group tell that [parts] fails or stays unjudged and is not wrong by that: it is `known`.
+export positional fn tells_open(t: &Tally, m: &Shell.Shell, parts: [[u8]]) { put_line(&m, &t.found.open, parts) }
+
+/// Has the group tell that [parts] had nothing to be held against: it is `unheld`.
+export positional fn tells_unheld(t: &Tally, m: &Shell.Shell, parts: [[u8]]) { put_line(&m, &t.found.unheld, parts) }
 
 /// Ends the group, which compared [count] things. With none it is `BAD`.
 export positional fn compared(t: &Tally, m: &Shell.Shell, count: u64) {
@@ -73,10 +78,15 @@ export positional fn baseline_must_have(of: &Setup, m: &Shell.Shell, name: [u8])
   return Landings.must_have(m.read(landed) else "", Shell.is_file(landed), is_whole, name)
 }
 
-/// Tells that the landing before kept no [what], under the name [name]: `BAD` where it has to have it.
+/// Tells that the landing before kept no [what], under the name [name]: `BAD` where it has to have it, and else the
+/// group is `unheld`.
 export positional fn no_baseline(t: &Tally, m: &Shell.Shell, of: &Setup, what: [u8], name: [u8]) {
   let said: [[u8]] = ["no baseline for ", what, " in t", of.before]
-  if of.baseline_must_have(&m, name) { t.tells_bad(&m, said) } else { t.tells(&m, [m.room.joined(said), ": kept"]) }
+  if of.baseline_must_have(&m, name) {
+    t.tells_bad(&m, said)
+  } else {
+    t.tells_unheld(&m, [m.room.joined(said), ": kept"])
+  }
 }
 
 /// Holds the file [name] of the landing against that of the landing before, which have to be the same, whole. [what]

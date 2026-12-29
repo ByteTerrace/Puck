@@ -1,8 +1,8 @@
 /// `puckc land <N>`: what a landing runs, with the same code on every system (`src/puckc/README.md`, "Landing").
 ///
 /// The groups are [Landings.rows]. Each runs `puckc` itself, or another program, keeps what it made in `out/t<N>`,
-/// holds it against `out/t<M>`, the landing before, and says `ok` or `BAD` with why. The command ends with 1 if one is
-/// `BAD`.
+/// holds it against `out/t<M>`, the landing before, and says `ok`, `known`, `unheld` or `BAD` ([Landings.Verdict]) with
+/// why. The command ends with 1 if one is `BAD`.
 ///
 /// First the seed, alone, since it decides its threads. The seed that it made then does all the rest, so a landing runs
 /// the groups that the sources at hand declare. Each group is a process of its own, which keeps what it finds apart
@@ -324,7 +324,7 @@ positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup) -> u32 {
       Landings.Line(
         name = name,
         ran = row != "",
-        ok = Texts.nth_part(first, ' ', 0) == "ok",
+        verdict = Landings.verdict_of(Texts.nth_part(first, ' ', 0)),
         seconds = Texts.parse_u64(text = Texts.nth_part(first, ' ', 1)) else 0,
       ),
     )
@@ -337,7 +337,7 @@ positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup) -> u32 {
   return code
 }
 
-// Runs the group [one], says its verdict and writes its row. Returns whether it is `ok`.
+// Runs the group [one], says its verdict and writes its row. Returns whether it is not `BAD`.
 positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.Group) -> bool extra {
   let name = Landings.rows[one].name
   let began = Os.now_ns()
@@ -346,14 +346,14 @@ positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.G
   if not m.write(at, "BAD 0\nended without a verdict\n", false) { return Checkouts.cannot(&m, "write", at) == 0 }
   let t = stack(LandingRuns.Tally)
   perform(&m, &of, &t, one)
-  let found = Landings.judge(&m.room, t.bad.used(), t.is_done, t.done, t.notes.used())
+  let found = Landings.judge(&m.room, &t.found, t.is_done, t.done)
   let seconds = m.room.decimal(sat(Os.now_ns() - began) / 1000000000)
-  let verdict: [u8] = if found.ok then "ok" else "BAD"
+  let verdict = Landings.word_of(found.verdict)
   let row = m.room.joined([verdict, " ", seconds, "\n", found.words, "\n"])
   if not m.write(at, row, false) { return Checkouts.cannot(&m, "write", at) == 0 }
   let gap: [u8] = if found.words == "" then "" else " "
   Shell.say(m.room.joined([name, ": ", verdict, gap, found.words, " [", seconds, " s]\n"]))
-  return found.ok
+  return found.verdict != .bad
 }
 
 // ---- The groups
@@ -464,6 +464,8 @@ positional fn cased(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tal
   if anew.count != 0 { t.tells_bad(&m, ["newly failing:", anew.used()]) }
   if other.count != 0 { t.tells_bad(&m, ["says something else:", other.used()]) }
   if gone.count != 0 { t.tells(&m, ["no longer failing:", gone.used()]) }
+  Landings.put_failing(&m.room, now, "cases/", &t.found.open)
+  Landings.put_unrun(&m.room, now, &t.found.open)
   t.tells(&m, [m.room.decimal(total), " programs, t", of.before, " had ", m.room.decimal(had)])
   t.compared(&m, total)
 }
@@ -539,6 +541,7 @@ positional fn judge_check(
     why = Landings.not_passed(&m.room, said, praise)
   }
   if why != "" { t.tells_bad(&m, [why, " (", log, ")"]) }
+  Landings.put_untold(&m.room, said, front, &t.found.open)
   let before: [u8] = m.read(of.in_baseline(&m, kept)) else ""
   let had = stack(Lists.List(u8))
   if why != "" {
@@ -563,7 +566,7 @@ positional fn judge_check(
 positional fn hold_apart(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, kept: [u8], now: [u8]) {
   t.keeps_file(&m, &of, kept, now)
   let before: [u8]? = m.read(of.in_baseline(&m, kept))
-  Landings.judge_apart(&m.room, before else "", before != none, now, kept, &t.bad, &t.notes)
+  Landings.judge_apart(&m.room, before else "", before != none, now, kept, &t.found)
 }
 
 // The check of the program that `puckc` is, for the group [one]: plain for `own`; through the passes and as
@@ -599,7 +602,7 @@ positional fn own_unjudged(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingR
   let passed = Landings.report_of(said) != ""
   if passed and whole {
     t.keeps_file(&m, &of, file, now.used())
-    Landings.judge_unjudged(&m.room, before else "", before != none, now.used(), file, &t.bad, &t.notes)
+    Landings.judge_unjudged(&m.room, before else "", before != none, now.used(), file, &t.found)
     return
   }
   if passed { t.tells_bad(&m, ["the functions not judged whole do not come to the number that says so (", log, ")"]) }
@@ -716,6 +719,8 @@ positional fn held_failures(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landing
     t.no_baseline(&m, &of, "explain", kept)
     if code != 0 { t.tells(&m, ["exit ", m.room.decimal(code), ", read explain.txt"]) }
   }
+  Landings.put_failing(&m.room, plain.used(), "explain/", &t.found.open)
+  Landings.put_unrun(&m.room, plain.used(), &t.found.open)
   t.tells(&m, [m.room.decimal(total), " programs"])
   t.compared(&m, total)
 }

@@ -538,19 +538,26 @@ the earlier of the table first. What they say comes in the order of the table. `
 side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t140-only`, which is
 nobody's baseline.
 
+Beside `ok` and `BAD` a group has two words of its own. `known`: nothing is wrong that was not before, and something
+fails or stays unjudged. Its line says how much of each kind and names it: every failure, and of the blocks and functions
+that are not judged the first ten, with the file that has all. Where a `check` only counts what it did not judge, the
+line says that count: `check --each` for `cases`, `passes` and `explain`, and each other check for the functions that
+were not judged whole for memory, which only `own` asks for by name. `unheld`: something had nothing to be held against,
+such as a list that the landing before did not keep, or nothing could be compared. Neither fails the landing.
+
 A group that runs a `check` passes it where that ends with 0 and reports either `All checks passed.` or
 `No check failed, but not every block ran every way.`. It asks with `--one-way` for the list of the blocks that did not
 run both in the interpreter and as machine code, which names each by its file, function, kind and why, and also for
 those that ran both ways for some of their inputs only, and keeps both. A block that did not run both ways and that the
 landing before did not have among those, or one more of a name, makes the group `BAD`; a landing before that kept no
-list only has this noted. One that ran both ways for all its inputs before and does for some now is noted by name and
+list is `unheld`. One that ran both ways for all its inputs before and does for some now is noted by name and
 is no fault, since how many inputs the interpreter finishes moves with every change of code. `explain` holds the cases
 that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
 
 `own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
 names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is
-named; one that left the list is noted, so the list can only shrink. A landing before that kept no list only has this
-noted. Where the check does not pass, the list of the landing before is kept as it was.
+named; one that left the list is noted, so the list can only shrink. A landing before that kept no list leaves the
+group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
 
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
 lanes. A program with fewer loops in lanes and more that stay than in the landing before is `BAD`.
@@ -560,10 +567,11 @@ A world that takes 1 percent more a tick than in the landing before is `BAD` and
 `--moved <world>=<why>` says why it does: the reason is kept beside its count. One that takes less is told. Where the
 state is another too the line says so and is judged the same. It needs no quiet machine, and it says nothing of time.
 Linux gives the count to every user unless `kernel.perf_event_paranoid` is above 2. Windows gives it to no program
-without an administrator, so there the group says `no counter here` and holds nothing.
+without an administrator, so there the group says `no counter here`, holds nothing and is `unheld`.
 
-Each group says `name: ok` or `name: BAD why` and how long it took. A group that compared nothing, ended without a
-verdict or did not run is `BAD`. The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
+Each group says `name:`, its word, what there is to say and how long it took. A group that compared nothing is `BAD`,
+or `unheld` where its rule lets it have nothing to compare, and one that ended without a verdict or did not run is `BAD`.
+The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
 
 The folder of a landing is what the next one is held against:
 
@@ -577,7 +585,7 @@ The folder of a landing is what the next one is held against:
 All of that is looked for before anything is removed. A commit that is no ancestor of HEAD, or a file that `landed` names
 and that is not there, is `NO BASELINE`, and nothing changes. A folder without `landed` needs `commit` and
 `cases-new.txt`, and with a file `by-land` its seed and what its groups compare. A group that `landed` does not name keeps
-its first result and says so.
+its first result and is `unheld`.
 
 Each group writes what the programs said to files of the landing, and the words of a verdict say where to look. Some
 groups read files of the checkout that Git does not have:

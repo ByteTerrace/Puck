@@ -109,10 +109,11 @@ export positional fn through_passes(m: &Shell.Shell, of: &LandingRuns.Setup, t: 
   let count = m.room.decimal(programs.count)
   if code != 0 or (Landings.programs_of(said) else 0) != programs.count or not Landings.says_all_passed(said) {
     let heads = stack(Lists.List(u8))
-    Landings.put_heads(&m.room, said, &heads)
+    Landings.put_heads(&m.room, said, "cases/", &heads)
     t.tells_bad(&m, ["exit ", m.room.decimal(code), " (passes.txt): ", heads.used(), Landings.last_line(said)])
     return
   }
+  Landings.put_unrun(&m.room, said, &t.found.open)
   t.tells(&m, [count, " programs"])
   t.compared(&m, programs.count)
 }
@@ -151,7 +152,7 @@ export positional fn under_old_seed(m: &Shell.Shell, of: &LandingRuns.Setup, t: 
     return
   }
   let heads = stack(Lists.List(u8))
-  Landings.put_heads(&m.room, said, &heads)
+  Landings.put_heads(&m.room, said, "cases/", &heads)
   let passing = stack(Lists.List(u8))
   Landings.put_surplus(&m.room, list, heads.used(), &passing)
   let names: [u8] = if passing.count == 0 then "none" else passing.used()
@@ -284,8 +285,20 @@ positional fn stem_of(path: [u8]) -> [u8] {
   return name[0..sat(length(name) - 5)]
 }
 
-// What the folders of programs came to in all.
-struct Held { folders: u64 = 0 programs: u64 = 0 wrong: u64 = 0 right: u64 = 0 stops: u64 = 0 }
+// What the folders of programs came to in all, with a line for each program that is answered otherwise than its mark
+// says, or that stops the compiler.
+struct Held {
+  folders: u64 = 0
+  programs: u64 = 0
+  wrong: Lists.List(u8)  // Wrong ones that are taken.
+  right: Lists.List(u8)  // Right ones that are refused.
+  stops: Lists.List(u8)
+}
+
+// Whether [answers], those of a check, have a fault of the compiler among them.
+positional fn is_stop(answers: [u8]) -> bool {
+  return Texts.find(text = answers, part = "puckc bug") != none or Texts.find(text = answers, part = "PIR") != none
+}
 
 // Checks each program of the folder [folder] and holds what is said of them against the landing before.
 positional fn hold_folder(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, folder: [u8], to: &Held) {
@@ -309,11 +322,10 @@ positional fn hold_folder(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRu
     if said == "" { t.tells_bad(&m, [name, "/", stem_of(one.text), ": no answer"]) }
     m.room.push_all(&lines, m.room.joined([mark, " ", stem_of(one.text), "  puckc", Shell.suffix, "=", said, "\n"]))
     wrap(to.programs += 1)
-    if is_wrong and Texts.find(text = said, part = "All checks") != none { wrap(to.wrong += 1) }
-    if is_right and Texts.find(text = said, part = "error") != none { wrap(to.right += 1) }
-    if Texts.find(text = said, part = "puckc bug") != none or Texts.find(text = said, part = "PIR") != none {
-      wrap(to.stops += 1)
-    }
+    let which = m.room.joined([name, "/", stem_of(one.text), "\n"])
+    if is_wrong and Texts.find(text = said, part = "All checks") != none { m.room.push_all(&to.wrong, which) }
+    if is_right and Texts.find(text = said, part = "error") != none { m.room.push_all(&to.right, which) }
+    if is_stop(said) { m.room.push_all(&to.stops, which) }
   }
   let file = m.room.joined(["hold-", name, ".txt"])
   t.keeps_file(&m, &of, file, lines.used())
@@ -328,7 +340,7 @@ export positional fn held_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
     t.tells_bad(&m, ["no folder under out/held"])
   }
   m.sort_paths(&folders.used())
-  let all = stack(Held())
+  let all = stack(Held)
   let names = stack(Lists.List(u8))
   for one in folders.used() {
     hold_folder(&m, &of, &t, one.text, &all)
@@ -347,21 +359,10 @@ export positional fn held_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
       t.tells_bad(&m, [file, " was held before, not now"])
     }
   }
-  t.tells(
-    &m,
-    [
-      m.room.decimal(all.programs),
-      " programs in ",
-      m.room.decimal(all.folders),
-      " folders: ",
-      m.room.decimal(all.wrong),
-      " wrong taken, ",
-      m.room.decimal(all.right),
-      " right refused, ",
-      m.room.decimal(all.stops),
-      " stops"
-    ],
-  )
+  t.tells(&m, [m.room.decimal(all.programs), " programs in ", m.room.decimal(all.folders), " folders"])
+  Landings.put_all_named(&m.room, all.wrong.used(), " wrong programs taken", &t.found.open)
+  Landings.put_all_named(&m.room, all.right.used(), " right programs refused", &t.found.open)
+  Landings.put_all_named(&m.room, all.stops.used(), " programs stop the compiler", &t.found.open)
   t.compared(&m, all.programs)
 }
 
@@ -382,6 +383,7 @@ export positional fn reproductions(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
   sources_in(&m, &t, m.room.joined([of.home, "/out/reproductions"]), &files)
   if files.count == 0 { t.tells_bad(&m, ["no program in out/reproductions"]) }
   let lines = stack(Lists.List(u8))
+  let stops = stack(Lists.List(u8))
   for one in files.used() {
     let name = Paths.name_of(one.text)
     var answer = Landings.first_answer(&m.room, said_of(&m, &of, &t, one.text, ".status/reproduced.txt"))
@@ -389,6 +391,7 @@ export positional fn reproductions(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
       t.tells_bad(&m, [name, ": no answer"])
       answer = "NO ANSWER"
     }
+    if is_stop(answer) { m.room.push_all(&stops, m.room.joined([name, "\n"])) }
     m.room.push_all(&lines, m.room.joined([name, " ", answer, "\n"]))
   }
   let now = lines.used()
@@ -406,6 +409,8 @@ export positional fn reproductions(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
     Landings.put_surplus(&m.room, names_of(&m, now), names_of(&m, before), &added)
     if added.count != 0 { t.tells(&m, ["new: ", added.used()]) }
   }
+  Landings.put_all_named(&m.room, stops.used(), " programs stop the compiler", &t.found.open)
+  t.tells(&m, [m.room.decimal(files.count), " programs"])
   t.compared(&m, files.count)
 }
 
@@ -451,6 +456,7 @@ export positional fn every_state(m: &Shell.Shell, of: &LandingRuns.Setup, t: &La
   let new_ones = stack(Lists.List(u8))
   Landings.put_surplus(&m.room, short.used(), known, &new_ones)
   if new_ones.count != 0 { t.tells_bad(&m, ["not known: ", new_ones.used()]) }
+  Landings.put_all_named(&m.room, short.used(), " lines in short", &t.found.open)
   if not Landings.states_ended(code, said) {
     t.tells_bad(&m, ["ended with ", m.room.decimal(code), " before it came to its end (states.txt)"])
   }
