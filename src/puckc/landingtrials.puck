@@ -246,11 +246,12 @@ positional fn sources_in(m: &Shell.Shell, t: &LandingRuns.Tally, folder: [u8], t
   m.sort_paths(&to.used())
 }
 
-// What a check of the program at [path] says.
-positional fn said_of(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, path: [u8]) -> [u8] {
+// What a check of the program at [path] says. It goes through the file [into] of the landing, which is the group's own:
+// the groups run side by side, and two that wrote one file read each other's words or none.
+positional fn said_of(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, path: [u8], into: [u8]) -> [u8] {
   let all = LandingRuns.words(&m, ["check", "--cores", "1", m.shown(path)])
-  let code = of.run_seed(&m, &t, all, ".status/single.txt") else { return "" }
-  let said = of.text_in(&m, ".status/single.txt")
+  let code = of.run_seed(&m, &t, all, into) else { return "" }
+  let said = of.text_in(&m, into)
   if Landings.broke_off(code, said) {
     t.tells_bad(&m, ["the check of ", m.shown(path), " ended with ", m.room.decimal(code)])
   }
@@ -283,7 +284,7 @@ positional fn hold_folder(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRu
       t.tells_bad(&m, [name, "/", stem_of(one.text), ": its first line says neither wrong nor right"])
     }
     let answers = stack(Lists.List(u8))
-    Landings.put_answers(&m.room, said_of(&m, &of, &t, one.text), &answers)
+    Landings.put_answers(&m.room, said_of(&m, &of, &t, one.text, ".status/held.txt"), &answers)
     let said = answers.used()
     if said == "" { t.tells_bad(&m, [name, "/", stem_of(one.text), ": no answer"]) }
     m.room.push_all(&lines, m.room.joined([mark, " ", stem_of(one.text), "  puckc", Shell.suffix, "=", said, "\n"]))
@@ -363,7 +364,7 @@ export positional fn reproductions(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
   let lines = stack(Lists.List(u8))
   for one in files.used() {
     let name = Paths.name_of(one.text)
-    var answer = Landings.first_answer(&m.room, said_of(&m, &of, &t, one.text))
+    var answer = Landings.first_answer(&m.room, said_of(&m, &of, &t, one.text, ".status/reproduced.txt"))
     if answer == "" {
       t.tells_bad(&m, [name, ": no answer"])
       answer = "NO ANSWER"
