@@ -1319,6 +1319,8 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     let all = stack(Lists.List(u8))
     p.room.push_all(&all, unit.stamp)
     p.room.push_all(&all, lies)
+    // And on how hard it was looked at.
+    for at in 0..Effort.marked { p.room.push_number(&all, u64(Effort.mark(p.effort, at))) }
     of = Recalling.hashed(&c, all.used())
   }
   let todo = stack(Lists.List(u32))
@@ -1326,7 +1328,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   for n in 0..count {
     let key: [u8] = if length(of) == 0 then "" else Recalling.key(&c, "check", of, n)
     if let store = &p.cache[0] {
-      let had = if length(key) == 0 then "" else store.find(key)
+      let had = if length(key) == 0 or store.verifies then "" else store.find(key)
       if length(had) == 1 {
         if had == "\u{1}" { unit.secret[n] = true else { break } }
         continue

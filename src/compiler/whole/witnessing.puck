@@ -123,9 +123,10 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   }
   let now = stack(Lists.List(Shell.Path))
   let out = m.room.joined([home, "/out/states"])
-  // All that follows has one build cache, whatever the folders of its stores: with one for each folder the modules of every
-  // replay were joined from nothing five times. It begins empty, so the first world compiles from nothing. What comes behind
-  // it takes from the cache, and a wrong one shows as another state. The checkout has its own, so two can do this at a time.
+  // All that follows has one build cache, whatever the folders of its stores, which each child run is told of: a plan is
+  // made once and taken by each run with the same sources, and proofs and code of functions that two plans share are made
+  // once. It begins empty, so the first world compiles from nothing. What comes behind it takes from the
+  // cache, and a wrong one shows as another state. The checkout has its own, so two can do this at a time.
   m.shared = m.room.joined([out, "/cache"])
   if not m.clear(m.shared) { return 1 }
   let pages = stack([Lists.List(Shell.Path); length(forms) + 1])
