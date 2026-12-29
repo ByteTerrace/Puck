@@ -138,9 +138,6 @@ export positional fn ratio(l: &Lowered, unit: Edges.End, has: Edges.End) -> Edge
   return by
 }
 
-/// What is said to stand where an operation would, of a tail call of a cycle that was not merged.
-export const unmerged_call: u32 = 255
-
 /// Notes that nothing here has code for the step [at].
 export positional fn lack(l: &Lowered, at: u32) { l.lacks = min(l.lacks, at) }
 

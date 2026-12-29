@@ -1,0 +1,12 @@
+// `link` makes a program, which begins at an `entry`. Given a world it says which commands take that.
+// puckc link --platform windows --out-file out/own/program fails "no module declares an `entry` function, where a program begins"
+// puckc link --platform windows --out-file out/own/program fails "was given a world or a node: `compose` makes its plan and `run` plays it"
+// puckc link --platform linux --out-file out/own/program fails "no module declares an `entry` function, where a program begins"
+module Counts
+export state { x: u32 = 0 }
+tick { x = wrap(x + 1) }
+world counting {
+  rate 60
+  Counts()
+  budget { cpu 64 KiB, gpu 0 }
+}

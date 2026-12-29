@@ -34,6 +34,7 @@ import Pir
 import Prover
 import Sorts
 import Spans
+import Supplies
 import ConstantTables
 import Views
 import Types
@@ -112,6 +113,17 @@ export positional fn row_of(v: &Versions, name: u32) -> u32? {
   let found = v.rows.get(name) else { return none }
   if found == 0 { return none }
   return (found - 1)
+}
+
+/// What is told of the version [one] of the function [name], which has no code, with [at] where that is in the source.
+export positional fn no_code(room: &Supplies.Supply, one: Workers.Version, name: [u8], at: [u8]) -> [u8] {
+  let what: [u8] = if one.is_unmerged then "a tail call of its cycle was not made a turn of a loop"
+      else if one.op == .nothing then "no code was made of it"
+      else room.joined(["no code was made of the operation `", Core.op_names[one.op], "`"])
+  return room.joined([
+    "puckc bug compiling `", name, "`: ", what, ", at ", at,
+    ". This is a fault of `puckc` and says nothing against the program. Report it with the program"
+  ])
 }
 
 /// Makes the code of all that was asked for since, as [makes] does, for somebody who runs it. A function that has not
@@ -359,6 +371,7 @@ positional fn merges(v: &Versions, from: u32, end: u32) {
     if let one = &v.all.used()[nth] {
       one.lacks = unit.lacks
       one.op = unit.op
+      one.is_unmerged = unit.is_unmerged
       one.node = unit.node
       one.unproved = unit.unproved
       one.is_state = unit.is_state

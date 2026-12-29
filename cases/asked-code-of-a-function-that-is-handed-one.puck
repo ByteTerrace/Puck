@@ -1,0 +1,15 @@
+// A function that each call hands a function has code only as a copy for what a call hands it, so `ask --code` shows
+// those copies, and asks for none that has nobody to call.
+// puckc ask Handed.total --code prints at least 2 times "bytes"
+// puckc ask Handed.total --code prints "Handed.total'"
+// puckc ask Handed.total --steps prints "fn @total'"
+// puckc ask Handed.total --code prints "No estimated time: a call costs what it does with the functions that it is handed (`of`)"
+module Handed
+export fn total(count: u32 in 0..=9, of: fn(v: u32) -> u32) -> u32 {
+  var sum: u32 = 0
+  for i in 0..count { sum = wrap(sum + of(v = i)) }
+  return sum
+}
+fn twice(v: u32) -> u32 { return wrap(v * 2) }
+fn thrice(v: u32) -> u32 { return wrap(v * 3) }
+example { total(count = 3, of = twice) == 6 and total(count = 3, of = thrice) == 9 }

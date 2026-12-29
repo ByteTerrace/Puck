@@ -96,6 +96,13 @@ export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   if not gather(&m, paths.used(), &sources) { return 2 }
   let names = stack(Lists.List(Named))
   if not worlds_of(&m, sources.used(), &names) { return refuse("out of memory reading world declarations", "", 1) }
+  if names.count == 0 {
+    return refuse(
+      "no world or node declared in these paths, and `compose` makes the plan of one. `link` makes a program from an ",
+      "`entry`",
+      1,
+    )
+  }
   let folder = m.room.joined([asked.out, "/o"])
   asked.cache = m.cache_in(asked.out)
   for kind in stack(["o", "w", "rules"]) { Shell.make_folders(m.room.joined([asked.out, "/", kind])) }
