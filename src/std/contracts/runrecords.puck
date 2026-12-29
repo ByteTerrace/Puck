@@ -333,7 +333,16 @@ example {
   let words: [u8] = "the world is dormant and ticks no more ."
   put(
     &w,
-    Record(kind = .refused, world = "a", id = id, stage = .switching, tick = 7, digest = id, of_plan = other, why = words),
+    Record(
+      kind = .refused,
+      world = "a",
+      id = id,
+      stage = .switching,
+      tick = 7,
+      digest = id,
+      of_plan = other,
+      why = words,
+    ),
   )
   let late = read(w.shortened()) else { return false }
   late.stage == .switching and late.tick == 7 and late.digest == id and late.of_plan == other and late.why == words
