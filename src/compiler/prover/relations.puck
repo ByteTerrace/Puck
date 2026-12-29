@@ -183,7 +183,8 @@ export struct Relations {
   proof: u64                // and the number of that proof.
   /// Whether [go_back] looks whether all is as it was. That takes long, and is for trials of the compiler.
   is_checked: bool
-  differs: bool             /// Whether something was not as it was.
+  /// Whether something was not as it was. [begin] keeps it: one walk can follow another before somebody asks.
+  differs: bool
 }
 
 // ---- Beginning, and going back
@@ -192,6 +193,7 @@ export struct Relations {
 export positional fn begin(r: &Relations, room: Supplies.Supply, body: &Core.Body, types: &[Types.Table]) {
   let empty = stack(Relations)
   empty.is_checked = r.is_checked
+  empty.differs = r.differs
   r = empty
   r.room = room
   r.body = body
