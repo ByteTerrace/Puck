@@ -28,8 +28,8 @@ const named: u32 = u32(Layouts.Kind.named)
 const bounded: u32 = Layouts.bounded_kind
 const factual: u32 = Layouts.factual_kind
 const nothing: u32 = Layouts.nothing
-// The first bytes, of version 2, and how many stand before the first type record.
-const magic: [u8] = "PUCKLAY\u{2}"
+// The first bytes, of version 3, and how many stand before the first type record.
+const magic: [u8] = "PUCKLAY\u{3}"
 const head: u32 = 32
 // Where the size of the block stands there, and the number of types.
 const bytes_at: u32 = 12
@@ -48,7 +48,7 @@ const often: u32 = 1 << 31
 export enum Fault: u32 {
   none = 0
   cut = 1              /// it ends within a record
-  magic = 2            /// it does not begin as a descriptor of version 2 does
+  magic = 2            /// it does not begin as a descriptor of version 3 does
   order = 3            /// a type names one that does not stand before it
   kind = 4             /// a type that its rule or its place does not allow
   size = 5             /// a count, a size, a start value or a fact that does not fit its type
@@ -83,6 +83,7 @@ export struct Known {
   used: u32 = 0        /// how many it names
   makes: bool = false  /// whether a pool lies in it
   limited: bool = false  /// whether it is a number with a range of its own
+  folds: bool = false    /// whether `T?` of it is one number (`spec/layout.md` §2)
 }
 
 /// A type on a way down from the last one. For a struct in a block: the byte of the descriptor at which the next member
@@ -303,6 +304,15 @@ positional fn one_type(s: &Work) -> Known {
         or not Measures.ordered(a = low, b = high, signed = Measures.is_signed(kind = one.kind)) {
       s.refuse(.kind)
     }
+    let is_integer = one.kind >= 2 and one.kind <= 9 or one.kind == 22 or one.kind == 23
+    let bytes: u32 in 1..=16 = one.all.bytes else { return one }
+    let signed = Measures.is_signed(kind = one.kind)
+    one.folds = is_integer and Measures.range_none(
+      bytes = bytes,
+      signed = signed,
+      low = low_bits(low),
+      high = low_bits(high),
+    ) != none
     return one
   }
   // An array says how many bits of its last element are used.
@@ -354,9 +364,10 @@ positional fn one_type(s: &Work) -> Known {
     if kind == factual { s.carry_facts(one) }
     one.all = taken(all = s.sized(members.closed()))
   } else if kind == named {
-    one.all = taken(all = s.enum_type())
+    s.enum_type(&one)
   } else {
     one.all = taken(all = s.number(kind, .form))
+    one.folds = kind == 1
   }
   return one
 }
@@ -418,8 +429,18 @@ positional fn in_width(number: u64, bytes: u32, signed: bool) -> bool {
   return wrap(number + low) >> (8 * bytes) == 0
 }
 
-// Writes the rest of an enum, and returns what it takes.
-positional fn enum_type(s: &Work) -> Measures.Extent {
+// The number whose bits are the up to 16 [bytes], the lowest first.
+fn low_bits(bytes: [u8]) -> u128 {
+  var bits: u128 = 0
+  for k in 0..min(length(bytes), 16) {
+    let one = bytes[k] else { break }
+    bits = bits | u128(one) << (8 * k)
+  }
+  return bits
+}
+
+// Writes the rest of an enum, and notes in [one] what it takes.
+positional fn enum_type(s: &Work, one: &Known) {
   let under = s.known_at(s.carry_type())
   if under.limited or under.kind < 2 or under.kind > 9 { s.refuse(.kind) }
   let signed = Measures.is_signed(kind = under.kind)
@@ -431,6 +452,10 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
   let held = stack(Measures.Extent)
   var holds = false
   var bare = false
+  // What `T?` has for `T`, and whether a variant has the number 0 and the one of [Measures.extreme].
+  var payload = Known()
+  var has_zero = false
+  var has_extreme = false
   // The variants first, and then the retired ones. Both lists are in order, so the second is read beside the first to
   // see that they have no number in common: `ahead` is the last that was read there.
   let live = stack(Readers.Reader)
@@ -449,6 +474,13 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
       let key = s.carry_key()
       if form == .optional and key != (if k == 0 then "none" else "some") { s.refuse(.form) }
       let bits = load(u64, s.carry(8)) else 0
+      // A retired number is taken too.
+      if under.all.bytes >= 1 and under.all.bytes <= 8 {
+        let all = greatest(u64) >> (64 - 8 * under.all.bytes)
+        let end = if signed then all ^ (all >> 1) else all
+        has_zero = has_zero or bits & all == 0
+        has_extreme = has_extreme or bits & all == end
+      }
       let order = bits ^ flip
       while left > 0 and ahead < order bound greatest(u32) {
         Layouts.next_variant(r = &live, form = form, to = &next)
@@ -471,6 +503,7 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
           let of = s.known_at(s.carry_type())
           if s.carry_word() > 1 { s.refuse(.form) }
           s.carry_start(of.all.bytes)
+          payload = of
           holds = true
           held.hold(extent(of = of.all))
         }
@@ -479,10 +512,23 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
     })
   }
   if form == .payloads and not holds and not bare { s.refuse(.form) }
-  if not holds { return extent(of = under.all) }
-  let all = held.tagged() else { return s.sized(none) }
+  if not holds {
+    one.all = under.all
+    let bytes: u32 in 1..=16 = under.all.bytes else { return }
+    let pattern = Measures.enum_none(bytes = bytes, signed = signed, has_zero = has_zero, has_extreme = has_extreme)
+    one.folds = form != .flags and form != .optional and pattern != none
+    return
+  }
   if under.kind != 2 { s.refuse(.size) }
-  return all.all
+  if form == .optional and payload.folds {
+    one.all = payload.all
+    return
+  }
+  let all = held.tagged() else {
+    one.all = taken(all = s.sized(none))
+    return
+  }
+  one.all = taken(all = all.all)
 }
 
 // ---- The descriptor
@@ -785,7 +831,7 @@ const drafted: [u8] = [
   'a', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 const described: [u8] = [
-  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 2, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 2, 0,
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 3, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 2, 0,
   0, 0, 6, 0, 0, 0, 17, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 2, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 4, 0, 0, 0, 1, 0,
   0, 128, 3, 0, 0, 0, 4, 0, 0, 0, 5
@@ -825,4 +871,59 @@ example {
   store(u32, text[count_at..], 40)
   store(u32, text[bytes_at..], Measures.most + 1)
   reread(text, &nowhere) == .size
+}
+
+// The struct of `folded_members` in the reader of layouts, as a draft whose offsets are 0, with a `u32?` behind it,
+// which keeps its tag.
+const folded_draft: [u8] = [
+  26, 6, 0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 2, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n',
+  'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 2, 0, 0, 0, 10, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0,
+  0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0,
+  3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's',
+  'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 3, 0, 0, 247,
+  253, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255,
+  255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 'n', 'o', 'r', 't', 'h', 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 5, 0, 's', 'o', 'u', 't', 'h', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0,
+  0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0,
+  3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's',
+  'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 6, 0,
+  0, 0, 1, 0, 'a', 1, 0, 'a', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
+  'c', 1, 0, 'c', 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'd', 1, 0, 'd', 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'w', 1, 0,
+  'w', 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'e', 1, 0, 'e', 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+// What is written of a `T?` that is one number opens again with the size and alignment of `T`, its members where the
+// reader works them out to be, and a tagged one beside them as it was.
+example {
+  let room = stack(Room)
+  room.known = stack([Known; 16])
+  room.index = stack([u32; 16])
+  room.levels = stack([Level; 16])
+  room.slots = stack([u64; 32])
+  room.keys = stack([u64; 64])
+  room.uses = stack([u32; 64])
+  let out = stack([u8; 700])
+  let bytes = write(rule = 1, count = 14, draft = folded_draft, image = "", room = &room, out = out) else {
+    return false
+  }
+  let text = out[0..bytes] else { return false }
+  let l = stack(Layouts.Layout)
+  l.open(types = stack([Layouts.Type; 16]), text = text) == .none
+  l.bytes == 16 and l.align == 8
+  l.offset_of(member = 0) == 0 and l.offset_of(member = 1) == 4 and l.offset_of(member = 2) == 5
+  l.offset_of(member = 3) == 6 and l.offset_of(member = 4) == 7 and l.offset_of(member = 5) == 8
+  let a = l.types[l.type_of(key = "a") else 0] else { return false }
+  let b = l.types[l.type_of(key = "b") else 0] else { return false }
+  let c = l.types[l.type_of(key = "c") else 0] else { return false }
+  let d = l.types[l.type_of(key = "d") else 0] else { return false }
+  let w = l.types[l.type_of(key = "w") else 0] else { return false }
+  let e = l.types[l.type_of(key = "e") else 0] else { return false }
+  a.folded and a.bytes == 4 and a.align == 4
+  b.folded and b.bytes == 1 and c.folded and c.bytes == 1
+  d.folded and d.bytes == 1 and w.folded and w.bytes == 1
+  not e.folded and e.bytes == 8 and e.align == 8
 }

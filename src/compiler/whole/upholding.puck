@@ -232,32 +232,56 @@ positional fn limits_uses(
     at = sat(at + numbers_of(&l, param.type))
     // A call of the left side that takes all of it asks all that its type says.
     if is_asked(&l, &p, &v, &m, &body, c.fit.calls, param.type, from) { continue }
+    let items = c.inputs.items.used()
     for nth in from..at {
       let leaf = c.inputs.leaves.get(nth) else { return false }
       // Nothing says at a use what lies behind an address.
       if leaf.points { return false }
       let width = leaf.type.kind.bytes()
       let end = sat(leaf.at + width * u32(leaf.type.lanes))
-      for one in c.inputs.items.used() {
+      for one in items {
         if one.many or one.at >= end or sat(one.at + u32(one.kind.bytes())) <= leaf.at { continue }
         // A fact ties numbers to each other.
         if one.facts != 0 or one.partial or one.closed { return false }
-        if not is_limited(one) { continue }
+        let is_folded = is_sole(items, one)
+        if not is_folded and not is_limited(one) { continue }
         let kind = leaf.type.kind
         let is_word = leaf.type.lanes == 1
             and width <= 8
             and u32(one.kind.bytes()) == width
             and (kind.is_integer() or kind.is_fixed() or kind == .bool)
         if not is_word { return false }
-        let all: u256 = greatest(u256) >> clamp(256 - i32(8 * width), 0, 255)
-        let low: u64 = wrap(one.low & all)
-        let high: u64 = wrap((one.low + one.span) & all)
+        let all = all_of(one.kind)
+        var low: u64 = wrap(one.low & all)
+        var high: u64 = wrap((one.low + one.span) & all)
+        if is_folded {
+          // What the code takes is what is stored, and 0, which is `none`, beside what stands for the values. One range
+          // says both only where those begin at 1: a wider one would let a use hand over what is no value.
+          let least = Domains.stored(one, one.low) & all
+          if least != 1 { return false }
+          let top: u256 = wrap(least + one.span)
+          if top >= all { continue }
+          low = 0
+          high = wrap(top)
+        }
         room.push(&bounds, Bounded(param = nth, low = low, high = high))
       }
     }
   }
   c.bounds = bounds.used()
   return true
+}
+
+// Whether [one] is the value of a `T?` that is one number: the item among [items] that says whether it is there has no
+// byte of its own.
+positional fn is_sole(items: [Domains.Item], one: Domains.Item) -> bool {
+  let presence = items[one.tag] else { return false }
+  return presence.at == nowhere
+}
+
+// The bits of a number of [kind] in memory.
+fn all_of(kind: Kinds.Kind) -> u256 {
+  return greatest(u256) >> clamp(256 - i32(8 * kind.bytes()), 0, 255)
 }
 
 // Whether [one] can be less than each number that its kind holds.
@@ -369,13 +393,28 @@ positional fn list_limits(room: &Supplies.Supply, c: &Claim) {
     if leaf.points { continue }
     for lane in 0..u32(leaf.type.lanes) { room.push(&places, sat(leaf.at + (lane * leaf.type.kind.bytes()))) }
   }
-  for one in i.items.used() {
+  let items = i.items.used()
+  for one in items {
     if one.many or one.partial { continue }
     let lane = lane_at(places.used(), one.at) else { continue }
     var limit = BitProofs.Limit(lane = lane, kind = one.kind, low = one.low, span = one.span)
     if one.closed { limit.known = one.known.view(i.known.used()) else [] }
+    // What says which others have to be named for the limit to count.
+    var named = one
+    if is_sole(items, one) {
+      // The lane has what is stored: 0, or a value less the number that its type leaves out. Whether it is there is in
+      // the lane itself, so only what names that says when the limit counts.
+      named = items[one.tag] else { continue }
+      let all = all_of(one.kind)
+      limit.kind = one.kind.unsigned_of()
+      limit.low = Domains.stored(one, one.low) & all
+      limit.or_none = true
+      let stored = stack(Lists.List(u256))
+      for known in limit.known { room.push(&stored, Domains.stored(one, known) & all) }
+      limit.known = stored.used()
+    }
     let by = stack(Lists.List(BitProofs.Named))
-    if not list_named(&i, &room, places.used(), one, &by) { continue }
+    if not list_named(&i, &room, places.used(), named, &by) { continue }
     limit.by = by.used()
     room.push(&limits, limit)
   }
@@ -815,15 +854,27 @@ positional fn put_input(c: &Claim, room: &Supplies.Supply, lanes: [u256]) {
   let to = &c.input
   to.numbers.clear()
   to.runs.clear()
-  for one in i.items.used() {
+  let items = i.items.used()
+  for n in 0..length(items) {
+    let one = items[n] else { break }
     room.push(&to.runs, Spans.Span(at = to.numbers.count, count = if one.many then 0 else 1))
     if one.many { continue }
+    // Whether a `T?` that is one number is there is said by that number, which the item behind it has.
+    let is_presence = one.at == nowhere
+    var lying = one
+    if is_presence { lying = items[sat(n + 1)] else { break } }
     var value: u256 = 0
     let places = c.places
     for k in 0..length(places) {
       let at = places[k]
-      if at < one.at or at - one.at >= max(one.kind.bytes(), 1) { continue }
-      value = value | ((lanes[k] else 0) << ((8 * (at - one.at)) & 255))
+      if at < lying.at or at - lying.at >= max(lying.kind.bytes(), 1) { continue }
+      value = value | ((lanes[k] else 0) << ((8 * (at - lying.at)) & 255))
+    }
+    // A lane has what is stored ([Domains.stored]), of which 0 is `none`.
+    if is_presence {
+      value = if value != 0 then 1 else 0
+    } else if one.gap != 0 {
+      value = wrap(value + u256(one.gap)) & all_of(one.kind)
     }
     let wide = one.kind.width()
     if wide != 0 and wide < 256 {

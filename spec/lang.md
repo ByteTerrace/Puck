@@ -561,7 +561,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 | `number` | `integer` and `fractional` |
 | explicit list | e.g. `where T in u32, u64` |
 | `any` | [every value type](#a-type-left-open) |
-| `zeroed` | `any` types whose all-zero bytes are valid ([`room`](#room-from-a-source)) |
+| `zeroed` | `any` types that [start as zeros](#failure) ([`room`](#room-from-a-source)) |
 | `data` | types that have a [form in JSON](#values-as-json), in Json and JsonRooms alone |
 
 - `fractional`/`number` drop `float32` if a `T` parameter declares a range. Groups drop `u256`/`i256` when the function uses vectors of `T`.
@@ -736,7 +736,7 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 - Infer `T` from container elements, then values, then the expected result.
   Bare numbers supply no type. A result-only `T` needs a typed destination
   such as `let x: &[Part] = w.zeros(n)` (`T041`).
-- `where T in zeroed` restricts to types where all-zero bytes are valid, enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
+- `where T in zeroed` restricts to types that [start as zeros](#failure), enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
 - Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
   Only [facts](#facts) may accompany them. The body is checked once.
@@ -1300,9 +1300,10 @@ Without a library, pass target first as `at = p` (`at` reserved). `foreign c` us
 
 State arrays `[T; N]` may nest and hold structs; arrays and structs containing them stay in place. Maps use `[[u8; wide]; tall]`, indexed `map[y][x]`.
 
-- Members use explicit defaults or zero where valid. A constructor
+- Members use explicit defaults or zero where valid, and `none` for a `T?`. A constructor
   may omit defaulted members. State can omit initialized fields. `stack(T)` initializes defaults, whereas
-  [room](#room-from-a-source) supplies zero bytes.
+  [room](#room-from-a-source) supplies zero bytes and writes start values only into elements that do not
+  [start as zeros](#failure).
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
 - Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), one number for every element (`stock: [u8; 3] = 5`), or constant table names.
@@ -1574,6 +1575,8 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 An allocation fails if the source lacks space or the byte count exceeds
 2³² − 1. See [failure](#failure) for handling `none` (`T032`). Zero bytes must
 represent a valid `T` (`A003`), so a view starts empty even inside a struct.
+A source gives zeros, so where an element holds a `T?` whose `none` is not 0, `room` then writes the
+[start value](#failure) of each element that it adds.
 `room` takes no initial values: for a struct without such a zero ask for
 [`T?`](../cases/room-for-what-may-be-missing.puck), whose elements begin as `none`.
 
@@ -1644,6 +1647,31 @@ function for several types or lane counts, where [another of them](../cases/else
 An `else` whose question can never hold is told too (`T052`), since what stands behind the question is never reached.
 
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
+
+**What it costs.** Where `T` is one number with a bit pattern to spare (a whole number with a range, a `bool` or an enum
+without payloads), `T?` is one number of the size and alignment of `T`, in memory and as a value:
+`size([u32 in 0..9?; 4])` is 16. A value is stored as itself. `none` is 0 where 0 is no value of `T`, and else a pattern
+that the width fixes: all bits set for a number without a sign, a `bool` and an enum over such a number, and the least
+number for one with a sign. A `T` that uses that pattern too keeps a tag beside the value, as every other `T?` does and
+that of a secret ([layout](layout.md#2-sizes-and-alignment)). `x == none` is one compare. So a range from 1 costs
+nothing to start: write `u32 in 1..=n?` for an index that may be missing and counts from 1. A number that is a position
+and counts from 0, such as `u32 in 0..n?`, is `0xFFFFFFFF` where there is none.
+
+**Fresh memory holds the start value of its type.** A `T?` whose `none` is not 0 does not start as zeros, and neither
+does what holds one: a struct, an array, or an enum in its variant numbered 0. The compiler writes `none` into the
+state of a world as it starts, into `room` from a source and `stack`, and into what a
+[constructor](#2-migration) leaves out. Where it has no place to write it, the type is refused:
+
+- where zeros are taken as they are by [`where T in zeroed`](#a-type-left-open), such as `Supplies.zeros`, `Growable`
+  and the lists that grow in them (`T011`);
+- a view made over an address with `view_from_pointer`, and a struct read at an address (`T031`);
+- a seat or a port whose record holds one (`T009`);
+- an array that JSON reads into room of a supply.
+
+A type whose `none` is 0 starts as zeros and is refused in none of these. A contract that crosses a boundary writes its
+optional ranges from 1.
+
+So views and references of `T?` with two ranges show different memory: neither goes where the other is due (`T001`).
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function
 can also give a view or a floating-point number that may be missing, as in `-> [T]?`, which its caller opens at once. Compare directly with `none` or compare a call with a value, as in
 `previous_prime(n = 3) == 2`. Both sides run, in written order, also where the call gives `none`.
@@ -1671,6 +1699,11 @@ With the module and the function in front, as in `Cart.wheel faults: the wheel i
   `fault` stands and the calls by which it was reached. A table or a call in a constant that can refuse it runs, also
   where the value of the constant is known without it.
 - A shader cannot fault (`E003`).
+
+**Equality and no order.** `a == b` of two optionals holds where both are `none` or both are the same value. Where they
+are whole numbers or enums that are one number with the same `none`, that is one compare. What may be `none` has no
+order: `<`, `min`, `max`, `clamp` and sorting by them are refused (`T032`), and `else` says what stands for `none`, as in
+`(a else 0) < (b else 0)`.
 
 ### Proofs and lifetimes
 

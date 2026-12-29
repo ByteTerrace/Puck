@@ -116,6 +116,8 @@ export flags Traits: u32 {
   hides = 8388608      /// Some number of it is a secret.
   leads = 16777216     /// It is or holds a view or a reference of what hides a secret.
   writes_through = 33554432  /// It is or holds a view through which something can be written.
+  /// Somewhere in it lies a `T?` whose `none` is not 0, so zeroed memory does not hold what it begins with.
+  fills = 67108864
 }
 
 /// Which type it is. Two are the same if all of these are.
@@ -180,6 +182,13 @@ export struct Row {
   bytes: u32 = 0
   align: u32 = 1
   room: u32 = 0
+  /// Of a `T?` that is one number the pattern that stands for `none`, as its bits ([Measures.range_none]); a value is
+  /// stored as itself. `none` for every other type.
+  none: u128? = none
+  /// How many patterns of its width a number or an enum without payloads leaves to what is around it, which claims them
+  /// in the order of [Measures.spares]; a `T?` that is one number has claimed one of them. A `T??` and an enum with
+  /// payloads could take further ones in place of a tag. Both keep their tag, as every other type does.
+  spare: u32 = 0
   /// Where the parts of a struct or a population lie in it ([Measures.place]), and where the numbers of any type do, a
   /// u32 for each. An array is one number, whatever it holds.
   offsets: u32 = 0
@@ -527,6 +536,7 @@ const of_any: Traits = .open
     | .hides
     | .leads
     | .writes_through
+    | .fills
 const of_all: Traits = .can_start | .has_zero | .begins | .total | .constant | .fits
 
 // What nothing keeps from being zero has a value to begin with.
@@ -638,21 +648,30 @@ positional fn know(t: &Table, row: &Row) {
       (some & (.open | .broken)) | .entries
     }
     maybe {
-      // An optional view has a length that no view has where it is none. Others take a truth value.
-      t.take_leaves(of)
-      if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
-      // A member keeps it as an enum of two variants: whether it is there in the first byte, and then what it is.
-      let held = stack(Measures.Extent)
-      var fits = false
-      if let one = extent(of) {
-        held.hold(one)
-        fits = true
-      }
-      if let all = tagged(held, fits) {
-        row.take(all.all)
-        row.room = all.room
+      if let pattern = t.none_of(of) {
+        // One number. That of a `bool` is a byte, since `none` is neither 0 nor 1.
+        if of.is.kind == .bool { t.leaf(.u8, 1, 0) } else { t.take_leaves(of) }
+        row.none = pattern
+        row.spare = if of.spare > 0 then of.spare - 1 else 0
+        row.bytes = of.bytes
+        row.align = of.align
       } else {
-        row.bytes = too_large
+        // An optional view has a length that no view has where it is none. Others take a truth value.
+        t.take_leaves(of)
+        if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
+        // A member keeps it as an enum of two variants: whether it is there in the first byte, and then what it is.
+        let held = stack(Measures.Extent)
+        var fits = false
+        if let one = extent(of) {
+          held.hold(one)
+          fits = true
+        }
+        if let all = tagged(held, fits) {
+          row.take(all.all)
+          row.room = all.room
+        } else {
+          row.bytes = too_large
+        }
       }
       // Whoever says nothing of one means `none`.
       // By a size that is not known lie the bytes of what may be none of an open type.
@@ -660,6 +679,7 @@ positional fn know(t: &Table, row: &Row) {
           | .begins
           | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
           | when(of.has(.open), .packs)
+          | when((row.none else 0) != 0, .begins_apart | .fills)
     }
     record { t.know_record(&row) }
     choice { t.know_choice(&row) }
@@ -713,6 +733,100 @@ positional fn know(t: &Table, row: &Row) {
       | when(lodges, .lodges)
       | when(fits, .fits)
       | when(stands, .stands)
+  if it.form == .plain or it.form == .choice { row.spare = t.spares_of(row) }
+}
+
+// The pattern of `none` where `T?` of the type [of] is one number: a whole number with a range, a `bool`, or an enum
+// without payloads. A secret keeps the tag, since whether it is there is public and its number is not.
+positional fn none_of(t: &Table, of: Row) -> u128? {
+  let it = of.is
+  if of.traits & (.hides | .leads) != .none { return none }
+  let bytes: u32 in 1..=16 = of.bytes else { return none }
+  let signed = it.kind.is_signed()
+  if it.form == .choice {
+    if it.marks & (.set | .optional) != .none or of.traits & .holds != .none { return none }
+    let taken = t.taken_by(of, bytes)
+    return Measures.enum_none(
+      bytes = bytes,
+      signed = signed,
+      has_zero = taken.has_zero,
+      has_extreme = taken.has_extreme,
+    )
+  }
+  if it.form != .plain or it.lanes > 1 { return none }
+  if it.kind == .bool { return Measures.truth_none() }
+  if not Kinds.is_integer(of = it.kind) or it.low == 0 { return none }
+  return Measures.range_none(bytes = bytes, signed = signed, low = t.bits_of(it.low), high = t.bits_of(it.high))
+}
+
+// Which of 0 and the [Measures.extreme] an enum has or had as the number of a variant, and the number of them that lies
+// nearest to the extreme.
+struct Numbers { has_zero: bool = false has_extreme: bool = false nearest: u128 = 0 }
+
+positional fn taken_by(t: &Table, of: Row, bytes: u32 in 1..=16) -> Numbers {
+  let it = of.is
+  let all = Measures.mask(bytes = bytes)
+  let signed = it.kind.is_signed()
+  let end = Measures.extreme(bytes = bytes, signed = signed)
+  let listed = t.parts(it.parts)
+  var found = Numbers()
+  if it.marks & .numbered == .none {
+    // Their numbers count from 0.
+    found.has_zero = length(listed) > 0
+    found.has_extreme = length(listed) > all
+    found.nearest = u128(max(length(listed), 1) - 1) & all
+    return found
+  }
+  // The distance from the extreme towards the other end of the type.
+  var near = all
+  for run in stack([it.parts, it.retired]) {
+    for one in t.parts(run) {
+      let bits = t.bits_of(one.number) & all
+      found.has_zero = found.has_zero or bits == 0
+      found.has_extreme = found.has_extreme or bits == end
+      let away: u128 = wrap(if signed then bits - end else end - bits) & all
+      if away <= near {
+        near = away
+        found.nearest = bits
+      }
+    }
+  }
+  return found
+}
+
+// The [Row.spare] of a number or an enum without payloads.
+positional fn spares_of(t: &Table, row: Row) -> u32 {
+  let it = row.is
+  if row.traits & (.hides | .leads | .holds) != .none or it.marks & (.set | .optional) != .none { return 0 }
+  let bytes: u32 in 1..=16 = row.bytes else { return 0 }
+  let signed = it.kind.is_signed()
+  if it.form == .choice {
+    let taken = t.taken_by(row, bytes)
+    return Measures.spares(bytes = bytes, signed = signed, has_zero = taken.has_zero, nearest = taken.nearest)
+  }
+  if it.lanes > 1 { return 0 }
+  // 0 and 1 are the values of a `bool`.
+  if it.kind == .bool { return Measures.spares(bytes = 1, signed = false, has_zero = true, nearest = 1) }
+  if not Kinds.is_integer(of = it.kind) or it.low == 0 { return 0 }
+  let all = Measures.mask(bytes = bytes)
+  let low = t.bits_of(it.low) & all
+  let high = t.bits_of(it.high) & all
+  let below: u128 = wrap(0 - low)
+  let span: u128 = wrap(high - low)
+  let has_zero = below & all <= span & all
+  return Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = if signed then low else high)
+}
+
+// The low 128 bits of the whole number in the run [number].
+positional fn bits_of(t: &Table, number: u32) -> u128 {
+  let bytes = t.run(number)
+  let above: u8 = if t.is_negative(number) then greatest(u8) else 0
+  var bits: u128 = 0
+  for k in 0..16u32 {
+    let one = bytes[k] else above
+    bits = bits | u128(one) << (8 * k)
+  }
+  return bits
 }
 
 positional fn array(of: Row, count: u32) -> Measures.Extent? {
@@ -785,7 +899,8 @@ positional fn know_record(t: &Table, row: &Row) -> Traits {
     let part = t.row(p.type)
     var own = part.traits
     if p.start != 0 {
-      let apart = when(not t.is_zero(p.start), .begins_apart)
+      // What is said is zeros where it is `none`, which is another pattern where the member holds one that fills.
+      let apart = when(not t.is_zero(p.start) or part.traits & .fills != .none, .begins_apart)
       own = (own & ~.begins_apart) | .can_start | .begins | apart
     }
     some = some | own
@@ -812,12 +927,15 @@ positional fn know_choice(t: &Table, row: &Row) -> Traits {
   let it = row.is
   var some: Traits = .none
   var has_zero = row.says(.set)
+  // Zeros are the variant with the number 0 and zeros in what it holds.
+  var fills = false
   var holds = false
   var fits = true
   let held = stack(Measures.Extent)
   for p in t.parts(it.parts) {
     let part = t.row(p.type)
     has_zero = has_zero or (t.is_zero(p.number) and (p.type == 0 or part.has(.has_zero)))
+    fills = fills or (p.type != 0 and t.is_zero(p.number) and part.traits & .fills != .none)
     if p.type == 0 { continue }
     holds = true
     some = some | part.traits | when(part.is.form == .array, .in_place)
@@ -847,6 +965,7 @@ positional fn know_choice(t: &Table, row: &Row) -> Traits {
       | when(optional, .begins | (some & .in_place))
       | when(optional and some & .open == .open, .packs)
       | when(holds, .holds)
+      | when(fills, .begins_apart | .fills)
 }
 
 positional fn tagged(held: Measures.Extent, fits: bool) -> Measures.Tagged? {
@@ -961,6 +1080,30 @@ export positional fn is_held(t: &Table, type: u32, nth: u32) -> bool {
     if is.form == .choice { return left != 0 }
     if is.form == .maybe {
       if left == 0 { return false }
+      left -= 1
+      of = is.of
+      continue
+    }
+    if is.form != .record { return false }
+    let firsts = t.firsts(of)
+    var which: u64 = 0
+    for k in 0..length(firsts) { if firsts[k] <= left { which = k } }
+    left = sat(left - (firsts[which] else 0))
+    of = (t.parts(is.parts)[which] else Part()).type
+  }
+  return false
+}
+
+/// Whether the atom [nth] of a value of [type] says whether a `T?` is there that is one number ([Row.none]), by a path
+/// of members alone. Such an atom is no number of its own where the value is handed over or lies.
+export positional fn is_folded(t: &Table, type: u32, nth: u32) -> bool {
+  var of = type
+  var left = nth
+  for _ in 0..=2 * most_deep {
+    let row = t.row(of)
+    let is = row.is
+    if is.form == .maybe {
+      if left == 0 { return row.none != none }
       left -= 1
       of = is.of
       continue

@@ -176,7 +176,9 @@ OS libraries only through the HostTable and `os`-module thunks over `host.sym` a
 Canonical text (`ABI02`) uses comma-separated `i8 i16 i32 i64 u8 u16 u32 u64 bool float32 ptr`
 without spaces, as in `fn(ptr,u64)->u32` or `fn()->()`. Flatten vectors
 in lane order and structs in member order. Results follow in order,
-optional presence flag last. Foreign signatures start with the convention
+optional presence flag last. A `T?` that is
+[one number](layout.md#2-sizes-and-alignment) is that number alone, with no flag: one register, with the same bits as in
+memory, so its value or the pattern of `none`. Foreign signatures start with the convention
 and one space. Variadic lists end in `...` (`sysv fn(ptr,...)->i32`).
 
 For Puck alone, append ` = <arguments> ; <results> ; <preserved registers>`

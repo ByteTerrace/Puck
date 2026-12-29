@@ -369,7 +369,7 @@ positional fn kept(w: &Weaving.Loom, at: u32, own: Core.Step, v: u32) -> u32 {
     }
     let number = sat((firsts[which] else 0) + atom)
     let spot = l.spot(own.type, number)
-    let x = if is_place then l.read(spot.type, Lowered.behind(l.place(v), spot.at), .loose)
+    let x = if is_place then l.opened(l.read(spot.type, Lowered.behind(l.place(v), spot.at), .loose), spot)
         else l.read_spot(spot, pieces)
     let limits = types.limits(atoms[number] else 0)
     l.c.room.push(

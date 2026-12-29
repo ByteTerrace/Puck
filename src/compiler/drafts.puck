@@ -100,8 +100,9 @@ positional fn used_array(d: &Draft, of: Part, count: u32, bits: u32) -> Part {
 export positional fn record(d: &Draft, members: &[Member]) -> Part { return d.whole_record(members, [], []) }
 
 /// Makes the optional of [of] in a state, which holds [start] when it gets a value of which nothing is said. [tag] is a
-/// [number] of 8 bits that was made before [of], and [begins] says whether the value can be left out.
-export positional fn optional(d: &Draft, tag: Part, of: Part, start: [u8], begins: bool) -> Part {
+/// [number] of 8 bits that was made before [of], [begins] says whether the value can be left out, and [folds] whether
+/// `T?` of it is one number ([Interfaces.none_of]).
+export positional fn optional(d: &Draft, tag: Part, of: Part, start: [u8], begins: bool, folds: bool) -> Part {
   d.put_kind(.named)
   d.put(tag.number)
   d.put(u32(Layouts.Form.optional))
@@ -113,6 +114,7 @@ export positional fn optional(d: &Draft, tag: Part, of: Part, start: [u8], begin
   d.held(of.number, begins, start)
   d.put_names([])
   d.put(0)
+  if folds { return d.done(.named, 0, extent(of = of)) }
   let tagged = extent(of = of).tagged() else { return d.done(.named, 0, none) }
   var made = d.done(.named, 0, tagged.all)
   made.room = tagged.room
@@ -364,7 +366,7 @@ example {
   d.begin(&arena.source)
   let small = d.number(.n8)
   let tag = d.number(.n8)
-  let large = d.optional(tag, d.number(.n32), "", false)
+  let large = d.optional(tag, d.number(.n32), "", false, false)
   large.room == 4 and large.bytes == 8
   let members = room([Member; 2], &arena.source) else { return }
   members[0] = Member(name = "small", of = small)

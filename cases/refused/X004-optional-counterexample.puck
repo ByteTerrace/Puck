@@ -1,0 +1,6 @@
+// The input for which a line differs is told by the value of a `T?` that is one number.
+module SoleCounterexample
+fn is_hit(p: u32 in 0..=1_000_000?) -> bool { return (p else 0) * 7 + 3 == 4_580_250 }
+fn is_hit_of(p: u32 in 0..=1_000_000?) -> bool { return is_hit(p = p) }
+// says X004 "The two sides of this `identity` differ", "654321"
+identity(p: u32 in 0..=1_000_000?) { is_hit_of(p = p) => false }

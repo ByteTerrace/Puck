@@ -272,6 +272,17 @@ export positional fn view(c: &Writing.Writer, node: u32, type: u32, taken: [Writ
     if not d.is_dead { c.s.missed(size.node) }
     return c.broken()
   }
+  // Bytes at an address are taken as they are, so nothing has written a `none` there.
+  if c.s.row(is.of).traits & .fills != .none {
+    c.s.tell(
+      .T031,
+      node,
+      "Bytes at an address are not read as `{a}`\nnote: Zeros there are not the `none` of a `T?` in it.\nhelp: Count the range from 1, or read the numbers and check them.\nplaceholder: [u8]",
+      Typing.told(&c.s, is.of),
+      "",
+    )
+    return c.broken()
+  }
   let writes = is.marks & .writes != .none
   let step = Core.Step(op = .place_at, type = d.place_type(is.of, writes))
   let first = d.pure(step, stack([found.value]))

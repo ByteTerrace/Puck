@@ -267,6 +267,9 @@ positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth 
       if needs and c.s.row(each).traits & .has_zero == .none {
         return "its elements begin as zeros, which are no value of their type"
       }
+      if needs and c.s.row(each).traits & .fills != .none {
+        return "its elements begin as zeros, and a `T?` in them has a `none` that is not 0"
+      }
       return nested_why(&w, &c, each)
     }
     entries { return nested_why(&w, &c, given(&c, it, 0)) }

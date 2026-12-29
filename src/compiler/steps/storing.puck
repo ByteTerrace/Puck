@@ -141,7 +141,8 @@ positional fn turns_by(l: &Lowered.Lowered, count: u32, most: u64, do: fn(k: u32
 export positional fn fills(l: &Lowered.Lowered, to: Lowered.Place, type: u32, v: u32, count: u32) {
   let size = max(l.row(type).bytes, 1)
   let known = l.range(count)
-  let is_zero = l.body.value(v).is == .constant and l.range(v) == Bounds.exactly(0)
+  // Zeros are not the `none` of a type that fills.
+  let is_zero = l.body.value(v).is == .constant and l.range(v) == Bounds.exactly(0) and l.row(type).traits & .fills == .none
   if known.is_one() {
     let n = u32(clamp(known.low.near(), 0, greatest(u32)))
     let bytes = u64(n) * size
@@ -293,11 +294,64 @@ positional fn numbered(l: &Lowered.Lowered, type: u32, to: Lowered.Place, first:
   }
 }
 
+/// Has the elements of [type] from the one with the number [had] up to [count], which is at most [most], at [to] begin
+/// as their type says, where they are zeros that do not say it: those that a source has just given, if [is_there] holds.
+/// Both numbers are `u64`. Where no `T?` in [type] has a `none` other than 0 they stay zeros.
+export positional fn begins_given(
+  l: &Lowered.Lowered,
+  to: Lowered.Place,
+  type: u32,
+  had: u32,
+  count: u32,
+  is_there: u32,
+  most: u64,
+) {
+  let types = &l.types[0] else { return }
+  if types.row(type).traits & .fills == .none { return }
+  let word = Pir.single(kind = .u64)
+  let longer = l.both(.less, .proved, had, count)
+  let more = l.chosen(longer, l.both(.subtract, .wrap, count, had), l.zero(word))
+  begins_each(&l, to, type, had, l.chosen(is_there, more, l.zero(word)), most)
+}
+
+/// The same for each of the [count] elements from the one with the number [first] on, of at most [most], whatever its
+/// type begins with that is not zero.
+export positional fn begins_each(
+  l: &Lowered.Lowered,
+  to: Lowered.Place,
+  type: u32,
+  first: u32,
+  count: u32,
+  most: u64,
+) {
+  let types = &l.types[0] else { return }
+  let row = types.row(type)
+  if row.traits & .begins_apart == .none { return }
+  let size = max(row.bytes, 1)
+  turns_by(&l, count, most, (k) { starts(&l, type, step(&l, to, l.both(.add, .proved, first, k), size)) })
+}
+
 // Writes the numbers with which a value of [type] begins that are not zero.
 positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound most_walked {
   let types = &l.types[0] else { return }
   let row = types.row(type)
   if row.traits & .begins_apart == .none { return }
+  if let pattern = row.none {
+    // A `T?` that is one number begins as `none`.
+    let all = stack(Lists.List(Lowered.Piece))
+    l.pieces_of(type, 0, &all)
+    let one = all.get(0) else { return }
+    l.write(l.none_in(type, pattern, one.type), Lowered.behind(to, one.at), .none)
+    return
+  }
+  if row.is.form == .choice {
+    // Zeros are the variant with the number 0, and what that holds begins as its type says.
+    for part in types.parts(row.is.parts) {
+      if part.type == 0 or not Views.is_zero(of = types.run(part.number)) { continue }
+      starts(&l, part.type, Lowered.behind(to, row.room))
+    }
+    return
+  }
   if row.is.form == .array {
     let size = max(types.row(row.is.of).bytes, 1)
     if row.is.count == 0 { return }
@@ -316,7 +370,9 @@ positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Ty
       starts(&l, part.type, place)
       continue
     }
-    if Views.is_zero(of = types.run(part.start)) { continue }
+    // What is said is zeros where it is `none`, which is written all the same where the member holds one that fills.
+    let fills = types.row(part.type).traits & .fills != .none
+    if not fills and Views.is_zero(of = types.run(part.start)) { continue }
     arrays_as(&l, part.type, types.run(part.start), place)
   }
 }

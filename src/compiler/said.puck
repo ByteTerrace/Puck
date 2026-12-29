@@ -688,7 +688,7 @@ const rules: [[u8]; Code] = [
   type: `match` takes an enum or a whole number.
   arm: An arm of a `match` names variants of its enum, or constant whole numbers and ranges of them.
   """,
-  T031 = "`load`, `store` and data need unrestricted integers, vectors of them or flag sets.",
+  T031 = "`load`, `store` and data need unrestricted integers, vectors of them or flag sets, and memory at an address a type that begins as zeros.",
   T032 = "Handle `none` before using an optional value and use `else` only after an operation that can fail.",
   T033 = """
   names: Name each unnamed argument.

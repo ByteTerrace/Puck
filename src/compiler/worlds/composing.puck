@@ -30,6 +30,7 @@ import LayoutWriter
 import Layouts
 import Linked
 import Lists
+import Measures
 import Modimage
 import Memory
 import Pens
@@ -500,8 +501,22 @@ const line: u64 = 64
 positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, count, draft, "", &w.supply.from)
+  // What no one has given yet is `none`, which need not be zeros: then the descriptor says what the members begin with.
+  if made.fault == .none {
+    let image = w.empty(made.text)
+    if length(image) != 0 { LayoutWriter.state(&made, count, draft, image, &w.supply.from) }
+  }
   if made.fault == .room { w.supply.mark_short() } else if made.fault != .none { w.halt(.wrong, "") }
   return made.text
+}
+
+// The bytes that a value of the layout [text] begins with where not all of them are zeros, or nothing.
+positional fn empty(w: &Work, text: [u8]) -> [u8] {
+  let opened = stack(Layouts.Layout)
+  let types: &[Layouts.Type] = w.supply.zeros(length(text) / 4)
+  if opened.open(types = types, text = text) != .none { return "" }
+  let image: &[u8] = w.supply.zeros(opened.bytes)
+  return if Layouts.begins_none(types = opened.types, text = opened.text, block = image) then image else ""
 }
 
 // ---- The world's own part
@@ -559,7 +574,41 @@ positional fn start(w: &Work, types: [Interfaces.Type], type: u32) -> [u8] {
   let of = types[type] else { return "" }
   let image: &[u8] = w.supply.zeros(of.bytes)
   Interfaces.write_value(image, of.parts, of.start)
+  w.elements(types, type, image)
   return image
+}
+
+// Puts what the elements of each array in [to], a value of the type [type], begin as: an array has no numbers of its
+// own, and `none` in one need not be zeros.
+positional fn elements(
+  w: &Work,
+  types: [Interfaces.Type],
+  type: u32,
+  to: &[u8],
+) depth 64 bound greatest(u32) {
+  let of = types[type] else { return }
+  if of.form == .array {
+    let element = types[of.of] else { return }
+    let one: &[u8] = w.supply.zeros(element.bytes)
+    Interfaces.write_value(one, element.parts, element.start)
+    w.elements(types, of.of, one)
+    if Views.is_zero(of = one) { return }
+    let stride = max(Measures.Extent(bytes = element.bytes, align = max(element.align, 1)).stride(), 1)
+    for k in 0..of.count {
+      let into = &to[sat(u64(k) * stride)..] else { return }
+      Views.copy(to = into, from = one) else { return }
+    }
+    return
+  }
+  if not Interfaces.is_record(of.form) { return }
+  for k in 0..length(of.members) {
+    let member = of.members[k].type
+    let held = types[member] else { continue }
+    if held.form != .array and not Interfaces.is_record(held.form) { continue }
+    let from = Interfaces.member_at(types, type, k)
+    let into = &to[from..from + held.bytes] else { continue }
+    w.elements(types, member, into)
+  }
 }
 
 // The world's own part under way: its members, and what the plan says of them. Until all members are there each place
@@ -840,8 +889,9 @@ positional fn answer(w: &Work, d: &Drafts.Draft, types: [Interfaces.Type], gives
   let of = types[gives] else { return Drafts.Part() }
   let type = if of.form == .optional then of.of else gives
   let value = d.type(types, type)
-  let one = d.optional(tag, value, w.start(types, type), types[type].begins else false)
-  return if of.form == .optional then d.optional(tag, one, "", true) else one
+  let folds = Interfaces.none_of(types, type) != none
+  let one = d.optional(tag, value, w.start(types, type), types[type].begins else false, folds)
+  return if of.form == .optional then d.optional(tag, one, "", true, false) else one
 }
 
 // Makes the optional struct of what a question says: the parameters of the function without who asks, and without the
@@ -869,7 +919,7 @@ positional fn question(
     let type = f.takes[own[k]] else Blueprints.none
     if let to = &image[members[k].at..] { Views.copy(to = to, from = w.start(types, type)) else { break } }
   }
-  return d.optional(tag, record, image, begins)
+  return d.optional(tag, record, image, begins, false)
 }
 
 // Finds where the parts of the state lie that others read.
