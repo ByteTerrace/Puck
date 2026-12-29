@@ -36,21 +36,22 @@ const most_asked: u32 = 600
 fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) } }
 
 /// Stably sorts [items] by [less] or the type's natural order using a separate scratch buffer [room]. Return `true`
-/// from [less] only when the first argument belongs strictly before the second. Use a consistent ordering. Elements
-/// that compare neither way keep their original order.
+/// from [less] only when the first argument belongs strictly before the second. Use a strict weak ordering. Both
+/// precedence and ties must be transitive. Elements that compare neither way keep their original order.
 ///
 /// When you omit [less], [sort] passes each element's `rank` to [sort_by_number]. This works for integers up to 64
 /// bits, `fixed32`, `fixed64`, `unit64`, booleans and enums without payloads. Prefer it for numbers, especially beyond
 /// a few dozen elements. Supply a comparator for records.
 ///
-/// Provide separate scratch storage [room] for at least as many elements. Its contents are unspecified afterward. If
-/// the length cannot be proved, handle the call with `else`. A short buffer leaves [items] unchanged.
+/// Provide disjoint [room] for at least as many elements. Overlap with [items] can destroy data. The length check does
+/// not detect overlap. Handle an unproved length with `else`. A short buffer leaves [items] unchanged, even for a
+/// single element. Scratch contents are unspecified after success.
 ///
 /// For a nonempty input of n elements the comparison path calls [less] at most `n * ceil(log2(n))` times. The number of
 /// moves can be higher. A sorted input needs one scan. A strictly descending one is read through and reversed. A short
-/// unsorted tail can trigger insertion, which may shift most of the sorted prefix for each new element. The main merge
-/// selects elements without branching on each comparison, so a simple rule without short-circuit `and` or `or` can
-/// avoid unpredictable branches.
+/// unsorted tail can trigger insertion. After at most n shifts, any remaining work uses merging. The main merge selects
+/// elements without branching on each comparison, so a simple rule without short-circuit `and` or `or` can avoid
+/// unpredictable branches.
 ///
 ///     Sorts.sort(items = times, room = stack([u32; 300]))
 ///     Sorts.sort(items = hand, room = stack([Card; 8]), less = (a, b) { a.suit < b.suit })
@@ -153,7 +154,7 @@ struct Large { one: u64x4 other: u64x4 rank: u64 }
 
 /// Stably sorts up to 4,096 elements using stack space for indices instead of a second element buffer. Ordering follows
 /// [sort]. Each displaced element moves to its final slot once. Consider this for elements larger than about 64 bytes
-/// or of unknown size. Handle an unproved [most_places] limit with `else`.
+/// or of unknown size. Handle an unproved [most_places] limit with `else`. Longer inputs leave [items] unchanged.
 export fn sort_places(
   items: &[T],
   less: fn(a: T, b: T) -> bool = none,
@@ -167,6 +168,11 @@ export fn sort_places(
 
 example {
   let small = stack([u32; 9])
+  // Even a single element requires scratch space.
+  let one = stack([7u32])
+  var short = false
+  sort(items = one, room = small[0..0]) else { short = true }
+  short and one[0] == 7
   small[8] = 1
   let room = stack([u32; 9])
   var refused = false
@@ -188,9 +194,16 @@ property(all: [u8x2], ranks: u8 in 1..=9, large: bool) {
   }
   for i in 1..n { sorted[i - 1].x < sorted[i].x or (sorted[i - 1].x == sorted[i].x and sorted[i - 1].y < sorted[i].y) }
   for i in 0..n {
-    let was = all[sorted[i].y] else { return false }
-    was.x % ranks == sorted[i].x
+    sorted[i].y < n and all[sorted[i].y].x % ranks == sorted[i].x
   }
+}
+
+example {
+  // Generated views stop at 40 elements. Cross larger merge boundaries on both paths.
+  let all = stack([u8x2; tried])
+  for i in 0..tried { all[i] = (i, 0) }
+  property(all = all, ranks = 7, large = false)
+  property(all = all, ranks = 7, large = true)
 }
 
 // All orders of up to eight elements of three ranks.
@@ -205,7 +218,17 @@ property(ranks: u32 in 0..6561, n: u32 in 0..=8) {
   for i in 0..n { sorted[i] = all[i] }
   sort(items = sorted[0..n], room = stack([u8x2; 8]), less = (a, b) { a.x < b.x })
   for i in 1..n { sorted[i - 1].x < sorted[i].x or (sorted[i - 1].x == sorted[i].x and sorted[i - 1].y < sorted[i].y) }
-  for i in 0..n { all[sorted[i].y & 7].x == sorted[i].x }
+  for i in 0..n { sorted[i].y < n and all[sorted[i].y].x == sorted[i].x }
+}
+
+example {
+  // Interleave two ranks across the entire index buffer.
+  let items = stack([u32; most_places])
+  for i in 0..most_places { items[i] = i }
+  sort_places(items = items, less = (a, b) { a % 2 < b % 2 })
+  for i in 0..most_places / 2 {
+    items[i] == 2 * i and items[i + most_places / 2] == 2 * i + 1
+  }
 }
 
 // Large elements ordered by a numeric field.
@@ -219,6 +242,11 @@ workload hundred(seed: u64) {
 fn record(id: u32, rank: u64) -> Large {
   let n = u64(id)
   return Large(one = (n, n + 1, n + 2, n + 3), other = (n ^ 1, n ^ 2, n ^ 4, n ^ 8), rank = rank)
+}
+
+example {
+  let item = record(id = 15, rank = 17)
+  item.one == (15, 16, 17, 18) and item.other == (14, 13, 11, 7) and item.rank == 17
 }
 
 // Whether [got] is all of the record [id].
@@ -299,19 +327,27 @@ property(n: u32 in 2..=most_asked, prefix: u32 in 1..=most_asked, descending: bo
 }
 
 example {
-  // Seven prefix comparisons plus a fresh eight-element sort used to cost 25 instead of at most 24.
+  // Two long shifts exceed the insertion budget. Exercise both directions and a tail spanning multiple runs.
+  property(n = 64, prefix = 62, descending = false)
+  property(n = 600, prefix = 582, descending = true)
+  property(n = 600, prefix = 582, descending = false)
+  // Seven prefix comparisons plus a fresh eight-element sort would cost 25 instead of at most 24.
   property(n = 8, prefix = 7, descending = false)
   property(n = 16, prefix = 14, descending = false)
   property(n = 32, prefix = 30, descending = false)
   property(n = 32, prefix = 14, descending = true)
 }
 
-// Sort [items] through [room]. A row that is already in order, turned around, or short of order only in a few last
-// elements needs no merge.
+example {
+  // An inert counter would satisfy every upper bound.
+  questions(seed = 0, n = 1, rising = 1) == 0
+  questions(seed = 0, n = most_asked, rising = most_asked) == most_asked - 1
+}
+
+// Only a strictly descending prefix can be reversed without reversing ties.
 fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(items) <= length(room) {
   let n = length(items)
   if n < 2 { return }
-  // Check each adjacent pair at most once to detect an ordered or strictly descending prefix.
   let falls = before(a = items[1], b = items[0])
   var done = n
   for i in 2..n {
@@ -320,25 +356,54 @@ fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in an
     break
   }
   let ready = done - done % first_run
-  // Strict descent excludes ties, so reversing the prefix preserves stability. Normalize it
-  // whenever we can reuse a whole run or finish by insertion.
-  if falls and (ready > 0 or done > n / 2) { turn_around(items = &items[0..done]) }
+  if falls and (ready > 0 or done > n / 2) { Views.reverse(items = &items[0..done]) }
   if done == n { return }
   if n - done <= max(n / few_behind, 1) {
-    insert_tail(items = items, done = done, before = before)
+    if insert_tail(items = items, done = done, before = before) { return }
+    // Completed insertions leave the first `done` elements sorted. Only the tail needs sorting before the final merge.
+    let spare = &room[0..n]
+    merge_bottom_up(items = &items[done..], room = &spare[done..], ready = 0, before = before)
+    merge_any(from = items, middle = done, to = spare, before = before)
+    Views.copy_items(to = items, from = spare)
     return
   }
   merge_bottom_up(items = items, room = room, ready = ready, before = before)
 }
 
-// Put each element from [done] on into its place among those before it, which are in order.
-fn insert_tail(items: &[T], done: u64, before: fn(a: T, b: T) -> bool) where T in any {
+// A short tail can still cost quadratic work if every new element precedes the prefix. Stop before opening a gap
+// that would take the total beyond one shift per input element on average.
+fn insert_tail(items: &[T], done: u64, before: fn(a: T, b: T) -> bool) -> bool where T in any {
+  var left = length(items)
   for i in done..length(items) {
     let one = items[i]
     let at = Views.partition_point(items = items[0..i], before = (it) { not before(a = one, b = it) })
-    let _ = Views.copy_within(items = items, to = i64(at) + 1, from = i64(at), count = i64(i) - i64(at))
-    items[at] = one else { return }
+    let shifts = i - at
+    if shifts > left { return false }
+    left -= shifts
+    let _ = Views.copy_within(items = items, to = i64(at) + 1, from = i64(at), count = i64(shifts))
+    items[at] = one else { return false }
   }
+  return true
+}
+
+example {
+  // The first two insertions shift exactly six elements. The next would need three more.
+  let items = stack([3u32, 4, 5, 0, 1, 2])
+  not insert_tail(items = items, done = 3, before = (a, b) { a < b })
+  items[0] == 0 and items[1] == 1 and items[2] == 3 and items[3] == 4 and items[4] == 5 and items[5] == 2
+  insert_tail(items = items, done = 5, before = (a, b) { a < b })
+  for i in 0..6 { items[i] == i }
+}
+
+example {
+  // The first zero fits the shift budget, the second does not. Ties now span both sides of the final merge.
+  let both = stack([u8x2; 256])
+  let items = &both[0..128]
+  for i in 0..128 { items[i] = (if i < 124 or i == 126 then 1 else 0, i) }
+  sort(items = items, room = &both[128..], less = (a, b) { a.x < b.x })
+  items[0] == (0, 124) and items[1] == (0, 125) and items[2] == (0, 127)
+  for i in 0..124 { items[i + 3] == (1, i) }
+  items[127] == (1, 126)
 }
 
 // Merge from the bottom up: runs of eight first, then pairs of runs until one is left. The first [ready] elements of
@@ -385,15 +450,6 @@ fn merge_levels(
     wrap(width *= 4)
   }
   if levels % 2 == 0 { merge_level(from = second, to = first, width = width, before = before) }
-}
-
-fn turn_around(items: &[T]) where T in any {
-  let n = length(items)
-  for i in 0..n / 2 {
-    let one = items[i]
-    items[i] = items[n - 1 - i]
-    items[n - 1 - i] = one
-  }
 }
 
 // Sort blocks of eight and the remaining tail into [to]. Sort each half through [by], which may alias [from]. Full
@@ -718,6 +774,20 @@ fn merge_cut(
   return true
 }
 
+example {
+  // Split across a tie, with unequal runs and a remainder on both sides of the split.
+  let from = stack([u32; 235])
+  let to = stack([u32; 235])
+  for i in 0..128 { from[i] = 2 * i }
+  for i in 0..107 { from[128 + i] = 2 * i + 1 }
+  merge_cut(from = from, to = to, middle = 128, before = (a, b) { a / 2 < b / 2 })
+  for i in 0..214 { to[i] == i }
+  for i in 214..235 { to[i] == 2 * (i - 107) }
+  // Two disjoint ranges leave the lower half entirely in the right run.
+  let separate = stack([4u32, 5, 6, 7, 0, 1, 2, 3])
+  not merge_cut(from = separate, to = to[0..8], middle = 4, before = (a, b) { a < b })
+}
+
 // Find how many elements of [from] before [middle] belong in the lower half of the output. Reject an unbalanced split
 // with zero to avoid exhausting one segment too soon.
 fn cut_of(from: [T], middle: u64, before: fn(a: T, b: T) -> bool) -> u64 where T in any {
@@ -974,12 +1044,12 @@ fn draw_pairs(seed: u64, width: u64 in 1..=bits(u64), keys: &[u64], ids: &[u32])
 
 /// Stably sorts [keys] in ascending order and moves each corresponding ID with its key. Supply four disjoint views.
 /// [keys] and [ids] must have equal length and both [room] and [room_ids] must be at least that long. Check lengths
-/// before calling. If one condition remains unproved, handle it with `else`. Scratch contents are unspecified
-/// afterward.
+/// before calling. If one condition remains unproved, handle it with `else`. A failed length check leaves [keys] and
+/// [ids] unchanged. Scratch contents are unspecified after success.
 ///
-/// Keep the previous tick's order when possible. Ordered input needs one scan. Strictly descending input is found by a
-/// second scan and reversed. Nearly sorted input has taken about a fifth of the time of random input in prior
-/// measurements.
+/// Keep the previous tick's order when possible. Ordered input needs one scan. For more than four keys, a second scan
+/// detects strict descent and the sort reverses the pairs. Nearly sorted input has taken about a fifth of the time of
+/// random input in prior measurements.
 ///
 /// After checking for ordered or nearly ordered input, the implementation uses [sort] for up to 36 pairs. Larger inputs
 /// use 8-bit radix digits, skipping constant bits. It can try the highest two useful digits (three above 16,384 keys)
@@ -1085,9 +1155,9 @@ workload low_bits(seed: u64) {
 }
 
 /// Stably sorts [items] by the unsigned 64-bit key returned by [number]. The callback may run repeatedly for an element
-/// and must give consistent results. Supply disjoint [room] for at least as many elements, as for [sort]. The
-/// implementation compares keys for up to 72 elements and uses the adaptive radix strategy of [sort_by_key] above that
-/// threshold, where it is usually faster.
+/// and must give consistent results. Supply disjoint [room] for at least as many elements, as for [sort]. Handle an
+/// unproved length with `else`. A short buffer leaves [items] unchanged. The implementation compares keys for up to 72
+/// elements and uses the adaptive radix strategy of [sort_by_key] above that threshold, where it is usually faster.
 ///
 ///     Sorts.sort_by_number(items = hits, room = stack([Hit; most]), number = (it) { raw_distance(it) })
 export fn sort_by_number(
@@ -1122,6 +1192,16 @@ property(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..6) {
   sort_by_number(items = all[0..n], room = room, number = (it) { it.key })
   sort(items = same[0..n], room = room, less = (a, b) { a.key < b.key })
   for i in 0..n { all[i] == same[i] }
+}
+
+example {
+  // Small inputs compare the computed keys. Reverse the ID order within the input so the tie cannot pass by ID.
+  let items = stack([Keyed; 3])
+  items[0] = Keyed(key = 1, id = 7)
+  items[1] = Keyed(key = 0, id = 8)
+  items[2] = Keyed(key = 1, id = 3)
+  sort_by_number(items = items, room = stack([Keyed; 3]), number = (it) { it.key })
+  items[0].id == 8 and items[1].id == 7 and items[2].id == 3
 }
 
 // Compare [sort]'s default rank ordering with an explicit comparison for the type of [like].
@@ -1218,8 +1298,7 @@ fn settled(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) ->
   return falls == 0 or insert(all = all, number = number, carries = carries)
 }
 
-// Where each key is less than the one before it, turn the row around and say `true`. No two keys are equal then, so
-// that keeps every tie. Any other row is left as it is, at its first pair that does not fall.
+// Reverse only strict descent so equal keys never change order.
 fn turned_if_falling(
   all: Pairs(T, I),
   number: fn(it: T) -> u64,
@@ -1232,8 +1311,8 @@ fn turned_if_falling(
     if own >= last { return false }
     last = own
   }
-  turn_around(items = all.keys)
-  if carries() { turn_around(items = all.ids) }
+  Views.reverse(items = all.keys)
+  if carries() { Views.reverse(items = all.ids) }
   return true
 }
 
@@ -1312,6 +1391,14 @@ fn alike(keys: [T], high: u64, number: fn(it: T) -> u64) -> bool where T in any 
   return same > most_alike
 }
 
+example {
+  // Two conflicts are allowed. The third pair initially agrees on the entire key.
+  let keys = stack([8u64, 9, 10, 11, 9, 8, 10, 3])
+  not alike(keys = keys, high = 8, number = (it) { it })
+  keys[6] = 11
+  alike(keys = keys, high = 8, number = (it) { it })
+}
+
 // Try to find a representative whose [high] bits occur in at least three quarters of the keys. A failed candidate
 // returns `none` even if another group could qualify.
 fn member_of_most(keys: [T], high: u64, number: fn(it: T) -> u64) -> u64? where T in any {
@@ -1329,6 +1416,15 @@ fn member_of_most(keys: [T], high: u64, number: fn(it: T) -> u64) -> u64? where 
   for i in 0..length(keys) { same += (if (number(it = keys[i]) ^ member) & high == 0 then 1 else 0) }
   if same < length(keys) - length(keys) / 4 { return none }
   return member
+}
+
+example {
+  // The first pair disagrees. Exactly six of eight keys share the next pair's prefix.
+  let keys = stack([0u64, 9, 10, 11, 8, 12, 13, 7])
+  let member = member_of_most(keys = keys, high = 8, number = (it) { it }) else { return false }
+  member & 8 == 8
+  keys[6] = 2
+  member_of_most(keys = keys, high = 8, number = (it) { it }) == none
 }
 
 // Stably partition [from] into [to] in three groups, according to whether the bits in [high] are below, equal to or
@@ -1361,6 +1457,27 @@ fn set_apart(
     wrap(less += (if is_less then 1 else 0))
     wrap(middle += (if is_same then 1 else 0))
     wrap(more += (if is_less or is_same then 0 else 1))
+  }
+}
+
+example {
+  // Keep the original order within each group, including outliers on both sides.
+  let keys = stack([10u64, 17, 3, 8, 16, 1])
+  let ids = stack([5u32, 4, 3, 2, 1, 0])
+  let sorted = stack([u64; 6])
+  let moved = stack([u32; 6])
+  set_apart(
+    from = Pairs(keys = keys, ids = ids),
+    to = Pairs(keys = sorted, ids = moved),
+    high = 24,
+    shared = 8,
+    number = (it) { it },
+    carries = () { true },
+  )
+  let order = stack([2u32, 5, 0, 3, 1, 4])
+  for i in 0..6 {
+    let at = order[i]
+    at < 6 and sorted[i] == keys[at] and moved[i] == ids[at]
   }
 }
 
@@ -1746,6 +1863,7 @@ property(seed: u64, n: u32 in 0..=24, most: u32 in 0..=80) {
   for i in 0..n {
     any(for id in ids[0..n] where id == i)
     keys[i] == hash(ids[i], seed) >> 61
+    for j in 0..i { keys[j] != keys[i] or ids[j] < ids[i] }
   }
   not is_done or not any(for i in 1..n where keys[i] < keys[i - 1])
 }
