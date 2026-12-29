@@ -13,11 +13,15 @@
 /// each function of which it takes the address, and that takes and gives what the call hands over, is reached too. That
 /// is more than runs, and never less. Where there is none, the key would not show all, and [put] says so.
 ///
-/// Two kinds of calls are not followed:
+/// Some calls are not followed:
 ///
-/// - a call by the convention of a system, which leaves the program, and
+/// - a call by the convention of a system, which leaves the program,
 /// - a call by address in the module of the threads (`Crews`). What runs there is the task that the caller of
-///   `Crews.run` names, which is asked of each such call, and what starts threads, which decides no result.
+///   `Crews.run` names, which is asked of each such call, and what starts threads, which decides no result,
+/// - one in the module of the clock (`Clocks`), which is lent from outside and only says how long something took, and
+/// - one in the module of the faults (`Faults`). What it calls are the ways into a call that it lays out itself from
+///   its tables, which the key has. The target that they run is code that was made of what the key stands beside, or a
+///   function whose address the caller takes, which is reached by that.
 module CodeReach
 import Arenas
 import CachedCode
@@ -36,7 +40,8 @@ import Texts
 
 const nowhere: u32 = Pir.nowhere
 
-// The module of the threads, and its functions that hand a task to them.
+// The modules whose calls by address are not followed, and the functions of the threads that are handed a task.
+const unfollowed: [[u8]] = ["Crews.", "Clocks.", "Faults."]
 const threads: [u8] = "Crews."
 const handing: [[u8]] = ["Crews.run", "Crews.try_run"]
 
@@ -126,7 +131,9 @@ export positional fn put(
     came_from(&w, &s, symbol, false)
     let body = stack(Pir.Body)
     if not Pir.show(of = &m, function = f, to = &body) { return Missed(why = .unread, at = symbol) }
-    let is_threads = Texts.starts_with(text = Pir.text(of = &m, symbol = symbol), front = threads)
+    let name = Pir.text(of = &m, symbol = symbol)
+    let is_threads = Texts.starts_with(text = name, front = threads)
+    let is_unfollowed = any(for one in unfollowed { Texts.starts_with(text = name, front = one) })
     for step in body.steps {
       // The step does not name the function that it calls.
       if step.op == .hash_values {
@@ -136,7 +143,7 @@ export positional fn put(
       }
       if step.op == .call_pointer and step.convention == .puck {
         if not follows { return Missed(why = .pointer, at = symbol) }
-        if is_threads { continue }
+        if is_unfollowed { continue }
         // What the steps in front of this one named, the function names itself.
         came_from(&w, &s, symbol, false)
         if not put_called(&w, &s, &m, what, &body, step) { return Missed(why = .pointer, at = symbol) }
@@ -266,6 +273,16 @@ fn @out(%n: u32) -> (u32) effect node {
   return %a
 }
 
+fn @Clocks.now(%of: ptr) -> (u64) effect node {
+  %a = callptr puck %of() -> (u64)
+  return %a
+}
+
+fn @Other.now(%of: ptr) -> (u64) effect node {
+  %a = callptr puck %of() -> (u64)
+  return %a
+}
+
 """
 
 // What is missed from the function [root] of [sample].
@@ -292,4 +309,7 @@ example {
   missed_from(&room, "by", false) == .pointer
   missed_from(&room, "out", true) == .whole
   missed_from(&room, "out", false) == .outside
+  // Nothing of the program gives a time, so only in the module of the clock is such a call left out.
+  missed_from(&room, "Clocks.now", true) == .whole
+  missed_from(&room, "Other.now", true) == .pointer
 }
