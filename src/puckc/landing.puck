@@ -36,7 +36,7 @@ import Texts
 export positional fn land(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let of = stack(LandingRuns.Setup)
   if not read_asked(&m, &typed, &of) { return CommandLine.invalid }
-  let part = CommandLines.value(&typed, CommandLine.opt_part) else ""
+  let part = CommandLines.value(&typed, CommandLine.opt_land_part) else ""
   if part == "" { return front(&m, &typed, &of) }
   if part == "rest" { return rest(&m, &typed, &of) }
   for lane in Landings.beside_lanes {

@@ -57,7 +57,7 @@ export positional fn run_words(m: &Shell.Shell, words: [Shell.Path]) -> [[u8]] {
 /// `said.txt` of its `--out`, and is said here only where it failed. Returns its exit code.
 export positional fn play(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
   let said = m.room.joined([out_of(words), "/said.txt"])
-  let code = run_puckc(&m, m.run_words(words), said)
+  let code = run_puckc(&m, run_words(&m, words), said)
   return hear(&m, m.read(said) else "", code, &told)
 }
 
@@ -310,14 +310,24 @@ positional fn launch(p: &Pool, k: u32) {
   let _ = atomic_add(u32, address(p.rung), 1)
 }
 
+// The name of [one]'s log, without the NUL behind it.
+positional fn log_of(one: Job) -> [u8] {
+  let n = length(one.log)
+  if n == 0 { return "" }
+  return one.log[0..n - 1]
+}
+
+example {
+  log_of(Job(log = "a/b\0")) == "a/b" and log_of(Job()) == ""
+}
+
 // Takes back the cores of the jobs that ended, and says of each that did not run.
 positional fn collect(p: &Pool, m: &Shell.Shell) {
   for k in 0..p.jobs.count {
     let one = &p.jobs.used()[k] else { break }
     if one.state != .running or atomic_add(u32, address(one.done), 0) == 0 { continue }
     if not one.is_ran {
-      let log = one.log[0..sat(length(one.log) - 1)]
-      Shell.warn(m.room.joined(["puckc: cannot start the run whose lines go to `", log, "`\n"]))
+      Shell.warn(m.room.joined(["puckc: cannot start the run whose lines go to `", log_of(one), "`\n"]))
     }
     p.give_back(k)
   }
@@ -358,7 +368,7 @@ export positional fn exit_of(p: &Pool, k: u32) -> u32 { return code_of(p.jobs.ge
 /// What the job [k] said.
 export positional fn text_of(p: &Pool, m: &Shell.Shell, k: u32) -> [u8] {
   let one = p.jobs.get(k) else { return "" }
-  return m.read(one.log[0..sat(length(one.log) - 1)]) else ""
+  return m.read(log_of(one)) else ""
 }
 
 /// Does for the job [k], a run of [run_words] that is over, what [play] does with what its run said. Returns its exit

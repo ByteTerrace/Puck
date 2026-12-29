@@ -50,7 +50,7 @@ const twice: Form = ("low", " as code for every x86-64 with each tick played twi
 export positional fn states(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let code = compared(&m, &typed)
   // A part says its lines to the run that asked for it, which names the folder itself.
-  if not CommandLines.given(&typed, CommandLine.opt_part) { say_folder(&m) }
+  if not CommandLines.given(&typed, CommandLine.opt_states_part) { say_folder(&m) }
   return code
 }
 
@@ -84,7 +84,7 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   wrong.kept.open(&kept_arena.source)
-  if let part = CommandLines.value(&typed, CommandLine.opt_part) { return OneWorld.try_part(&m, &wrong, home, part) }
+  if let part = CommandLines.value(&typed, CommandLine.opt_states_part) { return OneWorld.try_part(&m, &wrong, home, part) }
   // Before anything is composed or played, what the runs of the last time said goes.
   let said = Apart.said_folder(&m, home)
   if not m.clear(said) { return 1 }
@@ -296,7 +296,7 @@ positional fn play_replays(
       }
       if form.word != "" { for word in OneWorld.form_words(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) } }
       let log = m.room.joined([said, "/", way_name(form), "-", own, ".txt"])
-      pool.hand(&m, m.run_words(all.used()), log, Apart.few_cores, none)
+      pool.hand(&m, Apart.run_words(&m, all.used()), log, Apart.few_cores, none)
     }
   }
   var is_good = true
@@ -401,7 +401,7 @@ positional fn play(
       let behind: u32? = if is_first then none else 0
       let cores = if is_first then pool.most else Apart.few_cores
       let log = m.room.joined([said, "/", way_name(form), "-", Paths.name_of(folder), ".txt"])
-      pool.hand(&m, m.run_words(played(&m, folder, place, form)), log, cores, behind)
+      pool.hand(&m, Apart.run_words(&m, played(&m, folder, place, form)), log, cores, behind)
     }
   }
   var is_whole = true

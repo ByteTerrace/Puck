@@ -90,7 +90,7 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
   for one in parts.used() {
     Shell.remove(wrong_file(&m, home, one.text))
     let log = m.room.joined([Apart.said_folder(&m, home), "/one-", part_name(&m, one.text), ".txt"])
-    let words: [[u8]] = ["states", CommandLine.opt_part.name, one.text, CommandLine.opt_in.name, home]
+    let words: [[u8]] = ["states", CommandLine.opt_states_part.name, one.text, CommandLine.opt_in.name, home]
     pool.hand(&m, words, log, Apart.few_cores, none)
   }
   var is_good = true
