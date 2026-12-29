@@ -1,0 +1,4 @@
+// A constant of a text that is no UUID is refused, and the words say so.
+module Unparsed
+import Uuids
+const part: u32 = Uuids.guid("not a uuid", 0)  // says A016 "the text is no UUID", "`fault` stands in `Uuids.guid`"
