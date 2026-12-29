@@ -1774,7 +1774,7 @@ With the module and the function in front, as in `Cart.wheel faults: the wheel i
   ([a linked program](executables.md#4-a-program-that-stops-itself)). In a world it is a
   [fault of the tick](input.md), and in a test the test fails with the words.
 - While the compiler works out a constant it refuses the constant (`A016`), with the words, the function where the
-  `fault` stands and the calls by which it was reached. A table or a call in a constant that can refuse it runs, also
+  `fault` stands and the calls from the constant to it. A table or a call in a constant that can refuse it runs, also
   where the value of the constant is known without it.
 - A shader cannot fault (`E003`).
 
@@ -2133,7 +2133,10 @@ identity(x: T, to: T in 1..) {
 A line that is so can still make code worse. So the compiler
 weighs both sides with its price model: as code of their
 own for the baseline target, for each version of the function, over up to 400 inputs that
-meet what stands behind `when`. The right side is refused (`X011`) if it is worse than the
+meet what stands behind `when`. Both sides are made for the numbers that a use has to show,
+and for those that `when` leaves each parameter, as far as it compares one with a constant by
+`<`, `<=`, `>`, `>=` or `==`, or joins such comparisons by `and`. The right side is refused
+(`X011`) if it is worse than the
 left one by more than a quarter in one of three things: the usual time, the longest time,
 or the bytes of its code with that of what it still calls. A quarter is how far a price may
 be from what a Steam Deck measures. Less than a cycle (0.29 ns) or 16 bytes never counts,

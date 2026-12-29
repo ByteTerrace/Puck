@@ -1486,11 +1486,29 @@ export positional fn constant(
     }
     Conditional { return none }
     Invoke { return called(&s, node, kind) else none }
-    Binary { }
+    Binary { return of_chain(&s, node, kind) }
     else { return none }
   }
-  let a = constant(&s, s.part(node, 0), kind) else { return none }
-  let b = constant(&s, s.part(node, 1), kind) else { return none }
+}
+
+// [constant] of the operator [node]. A chain of operators is as long as the source writes it, so its left operands are
+// gone along in a loop, from the innermost out.
+positional fn of_chain(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) -> Constant? {
+  var at = node
+  while s.kind(s.first(at)) == .Binary bound nowhere { at = s.first(at) }
+  var made = constant(&s, s.first(at), kind) else { return none }
+  while true bound nowhere {
+    let other = constant(&s, s.part(at, 1), kind) else { return none }
+    made = operated(&s, at, made, other) else { return none }
+    if at == node { break }
+    at = s.tree.parent(at)
+  }
+  return made
+}
+
+// What the operator [node] makes of the numbers [a] and [b].
+positional fn operated(s: &Subjects.Subject, node: u32, a: Constant, b: Constant) -> Constant? {
+  let r = &s.m.exacts
   if a.is_broken or b.is_broken { return Constant(is_broken = true) }
   if not a.is_there or not b.is_there { return none }
   let op = operation(s.own(node))

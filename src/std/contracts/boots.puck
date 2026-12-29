@@ -23,6 +23,11 @@ export const paused: u32 = 32
 /// run`.
 export const twice: u32 = 64
 
+/// What the node's `run` returns where a replay as a text says of a world another state than it holds, and nobody
+/// follows the run. The host ends with the code that `puckc run` has for that. 1 to 5 mean other things (`spec/abi.md`
+/// §1).
+export const replay_parted: u32 = 6
+
 /// How many worlds a boot record can hold, which is how many places a node has.
 export const worlds_most: u32 = Identities.worlds_most
 // The last of the reasons.

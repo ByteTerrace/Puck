@@ -6,6 +6,8 @@
 /// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
 /// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them. The last one
 /// names rules whose plan lies in the store too, but no release goes back to that plan, so nothing of it may run.
+///
+/// The host also plays the replay of worlds that begin others ([plays_bottles]), and ends with 0 only where that holds.
 raw module Watched
 import Apart
 import CacheDigests
@@ -46,7 +48,8 @@ const tries: [Try] = [
 export positional fn leaves_nothing(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
   let mark = m.arena.mark()
   let first = tried(&m, home)
-  let why = if first == "" then misses_data(&m, home) else first
+  let second = if first == "" then misses_data(&m, home) else first
+  let why = if second == "" then plays_bottles(&m, home) else second
   let is_good = why == ""
   if is_good {
     Shell.say("a replay that somebody watches leaves nothing in his store, and does not play without its data\n")
@@ -103,7 +106,7 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
     if all[k] == "" { return m.room.joined(["there is nothing to play for the one called `", one.name, "`"]) }
     let file = m.room.joined([folder, one.name, ".replay"])
     if not m.write(file, all[k], false) { return m.room.joined(["cannot write `", file, "`: ", m.why()]) }
-    let code = launched(&m, store, file, "") else { return "cannot start the host" }
+    let code = launched(&m, store, file, "", "100") else { return "cannot start the host" }
     if Os.times_asked() != 0 { return "ended as asked" }
     // The node ends with 4 if it does not play what it is given, and the host with another number.
     if (code == 0) != one.is_taken or (code == 4) != (one.name == "unfit") {
@@ -124,7 +127,7 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
 positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> [u8] {
   Shell.remove(m.room.joined([store, "/code/x86-64/", plan]))
   let more = m.room.joined(["--follow\0--switch\0", "20\0", plan, "\0"])
-  let code = launched(&m, store, file, more) else { return "cannot start the host" }
+  let code = launched(&m, store, file, more, "100") else { return "cannot start the host" }
   if code != 4 { return m.room.joined(["the host ends with ", m.room.decimal(code), " for a plan without code"]) }
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
   while length(lines.rest) > 0 bound greatest(u32) {
@@ -136,10 +139,52 @@ positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> 
   return "the node does not name the plan that has no code"
 }
 
-// Runs the host of [store] with the replay [file] and [more] words, each with a zero behind it.
-positional fn launched(m: &Shell.Shell, store: [u8], file: [u8], more: [u8]) -> u32? {
+// Plays the replay that lies beside the harbor by the host, which `puckc run` never does: it names four worlds, and
+// these begin others when asked. Then one with another state, which the host has to tell by its code. Returns what went
+// wrong, or nothing.
+positional fn plays_bottles(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let out = m.room.joined([root, "/harbor"])
+  let all = stack(Lists.List(Shell.Path))
+  let folder = m.room.joined([home, "/worlds/harbor"])
+  for word in stack([folder, "--fresh", "--headless", "--ticks", "1", "--seed", seed, "--out", out]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  if Apart.play(&m, all.used(), stack(Lists.List(u8))) != 0 { return "the harbor did not play" }
+  let store = store_of(&m, out)
+  let file = m.room.joined([folder, "/ebb.replay"])
+  let words = "--devices\0none\0--cores\02\0"
+  let log = m.room.joined([store, "/log.txt"])
+  Shell.remove(log)
+  let code = launched(&m, store, file, words, "1200") else { return "cannot start the host" }
+  if Os.times_asked() != 0 { return "ended as asked" }
+  if code != 0 {
+    return m.room.joined(["the host ends with ", m.room.decimal(code), " for the replay of the harbor"])
+  }
+  let lines = stack(Texts.Cursor(rest = m.read(log) else ""))
+  var held_count: u32 = 0
+  while length(lines.rest) > 0 bound greatest(u32) {
+    if Texts.ends_with(text = lines.read_part('\n'), end = ", as that says") { sat(held_count += 1) }
+  }
+  if held_count != 4 {
+    return m.room.joined(["the host held ", m.room.decimal(held_count), " of the 4 states of the harbor"])
+  }
+  let text_of = m.read(file) else ""
+  let at = Texts.find(text = text_of, part = "holds tide ") else { return "the replay of the harbor has no such line" }
+  let after = sat(at + 43)      // Past `holds tide ` and the 32 digits of the state.
+  let past = text_of[after..] else { return "the replay of the harbor says no state there" }
+  let other = m.room.joined([root, "/files/parted.replay"])
+  let changed = m.room.joined([text_of[0..at], "holds tide 00000000000000000000000000000000", past])
+  if not m.write(other, changed, false) { return m.room.joined(["cannot write `", other, "`: ", m.why()]) }
+  let parted = launched(&m, store, other, words, "1200") else { return "cannot start the host" }
+  return if parted == 1 then ""
+      else m.room.joined(["the host ends with ", m.room.decimal(parted), " for a replay that does not hold"])
+}
+
+// Runs the host of [store] with the replay [file] and [more] words, each with a zero behind it, for [ticks] at most.
+positional fn launched(m: &Shell.Shell, store: [u8], file: [u8], more: [u8], ticks: [u8]) -> u32? {
   let program = m.room.joined([store, Stores.host_name, Systems.suffix_of(Systems.own), "\0"])
-  let arguments = m.room.joined(["run\0", store, "\0--replay\0", file, "\0", more, "--ticks\0", "100\0"])
+  let arguments = m.room.joined(["run\0", store, "\0--replay\0", file, "\0", more, "--ticks\0", ticks, "\0"])
   return Os.run_program(path = address(program), arguments = arguments)
 }
 
@@ -216,7 +261,7 @@ positional fn misses_data(m: &Shell.Shell, home: [u8]) -> [u8] {
   if not m.write(words, "world level\nseed 7\n30 end\n", false) {
     return m.room.joined(["cannot write `", words, "`"])
   }
-  let code = launched(&m, store, words, "") else { return "cannot start the host" }
+  let code = launched(&m, store, words, "", "100") else { return "cannot start the host" }
   return if code == 4 then ""
       else m.room.joined(["the host ends with ", m.room.decimal(code), " for a text whose data cannot be read"])
 }

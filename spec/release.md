@@ -330,9 +330,10 @@ Boot offers `newer` and `older`.
 A child of the same parent that another copy wrote was not refused at this boot and keeps its place (`REL34`).
 Recheck and log a displaced aside, leaving its objects in the store.
 
-A launch with a [replay](input.md#10-replays) runs the worlds of that and no other, takes no world lock and has no entry in
-the index. A text begins the worlds that it names with its seed, and is the only replay of a launch. One in bytes has the
-identity of its world and what that was given. `--replay` takes a file, or the digest of a replay in `saves/`.
+A launch with a [replay](input.md#10-replays) takes no world lock and has no entry in the index. A text is the only
+replay of a launch. It has each world of the release, with its seed: those that it names begin by themselves, and the
+others when a world asks for one. One in bytes runs its world and no other of the release, with the identity of that
+world and what it was given. `--replay` takes a file, or the digest of a replay in `saves/`.
 
 - **Who watches it** finds his store as it was, but for the log. Check, and write nothing: the node reads the replay from
   the memory of the host, which refuses each save (`host.save`), keeps nothing (`host.store` gives the digest

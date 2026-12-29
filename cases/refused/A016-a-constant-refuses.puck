@@ -6,7 +6,7 @@ fn teeth(of: u32) -> u32 {
   return of
 }
 fn train(of: u32) -> u32 { return teeth(of = of) }
-const gears: u32 = train(of = 4)  // says A016 "a gear has at least 6 teeth", "`fault` stands in `Reached.teeth`", "`train` -> `teeth`"
+const gears: u32 = train(of = 4)  // says A016 "a gear has at least 6 teeth", "`fault` stands in `Reached.teeth`", "reached by the constant `gears` -> `train` -> `teeth`"
 
 /// The `fault` can stand in the block of the constant itself.
 module Own
@@ -24,3 +24,9 @@ const size_of_it: u32 = {  // says A016 "this was never to be built", "`fault` s
   vet(of = 1)
   5
 }
+
+/// The calls begin with the constant, also behind another one that ran.
+module Begun
+fn spot_of(of: u32) -> u32 { return if of < 3 then of else fault("no such square") }
+const near: u32 = spot_of(of = 1)
+const far: u32 = spot_of(of = 5)  // says A016 "no such square", "reached by the constant `far` -> `spot_of`"

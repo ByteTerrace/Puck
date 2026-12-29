@@ -669,7 +669,8 @@ seed 7
 600  end
 ```
 
-- `world` names each world that runs by itself, and `seed` the first digits of their nonces. `rules <world> <digest>` can
+- `world` names each world that runs by itself, and `seed` the first digits of their nonces. A world that others start
+  when asked need not be named. A world that is not named never begins by itself. `rules <world> <digest>` can
   say by which rules the world played when the replay was made.
 - Each line then begins with its tick. The first tick that sees it is that one. Ticks are those of the world in which
   [players begin](#where-a-player-is). `+8000` is 8 ms into the tick, for a world that asks when somebody pressed.
@@ -711,7 +712,7 @@ without a state, each has the machine say its own.
 Other rules do not make a replay worthless, since what players do means something with them too. They bring the play
 elsewhere, and the first `holds` that is not so tells it, with those before it that were. A world never refuses a text for
 its rules, and refuses bytes only if they fit its seats and ports no more. Then the launch ends with another code than 0
-and tells the player why, as for a wrong line of a text.
+and tells the player why, as for a wrong line of a text. So does the launch of a text of which a `holds` was not so.
 
 - **Who watches a replay** gets it as it was. If the store leads from the rules that the replay names to a plan, and the
   [release goes back to that](release.md#which-plans-a-machine-takes), the host plays with it and not with the one of

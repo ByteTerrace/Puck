@@ -4,8 +4,10 @@
 /// and none of them can import that one. Their lines have to outlive what each part gives back of its memory.
 raw module Wrongs
 import Lists
+import Arenas
 import Shell
 import Supplies
+import Texts
 
 /// The lines, in memory that outlives what each part of the run took. [Wrong.kept] has to be opened first.
 export struct Wrong {
@@ -28,6 +30,51 @@ export positional fn add(w: &Wrong, m: &Shell.Shell, parts: [[u8]]) -> bool {
 export positional fn differs(w: &Wrong, m: &Shell.Shell, parts: [[u8]]) {
   wrap(w.differ += 1)
   let _ = w.add(&m, parts)
+}
+
+/// Keeps [line], which another process said already, for the end.
+export positional fn keep(w: &Wrong, line: [u8]) { w.kept.push(&w.all, Shell.Path(text = w.kept.copy(line))) }
+
+// The lines of [w], each with a NUL behind it, since one can have line breaks of its own.
+positional fn joined(w: &Wrong) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for one in w.all.used() {
+    w.kept.push_all(&all, one.text)
+    w.kept.push(&all, '\0')
+  }
+  return all.used()
+}
+
+// Keeps each line that [joined] put into [text].
+positional fn keep_each(w: &Wrong, text: [u8]) {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) { w.keep(lines.read_part('\0')) }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let one = stack(Wrong)
+  one.kept.open(&arena.source)
+  one.keep("a is\nnot b")
+  one.keep("c")
+  let other = stack(Wrong)
+  other.kept.open(&arena.source)
+  other.keep_each(one.joined())
+  other.all.count == 2 and (other.all.get(0) else Shell.Path()).text == "a is\nnot b"
+}
+
+/// Writes the lines to the file [path], for the process that started this one ([take_from]). Returns whether it did.
+export positional fn write_to(w: &Wrong, m: &Shell.Shell, path: [u8]) -> bool {
+  Shell.make_folders(path)
+  return m.write(path, w.joined(), false)
+}
+
+/// Keeps the lines that a process wrote to the file [path], and returns how many came.
+export positional fn take_from(w: &Wrong, m: &Shell.Shell, path: [u8]) -> u32 {
+  let before = w.all.count
+  w.keep_each(m.read(path) else "")
+  return sat(w.all.count - before)
 }
 
 /// Says all of it again, for whoever sees only the end of thousands of lines.

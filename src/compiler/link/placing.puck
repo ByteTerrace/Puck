@@ -228,6 +228,14 @@ positional fn make(l: &Linker, m: &Pir.Module, asked: Asked, made: &Linked.Fresh
   return Coding.function(&l.bench, &l.keys.seen, l.names, f, text, l.goal, which, &made, &told)
 }
 
+// Whether code says where in its source a statement stands.
+positional fn is_placed(told: [Emitted.Told]) -> bool { return any(for one in told { one.mark == .begin }) }
+
+example {
+  not is_placed([]) and is_placed(stack([Emitted.Told(at = 0, mark = .begin, number = 5)]))
+  not is_placed(stack([Emitted.Told(at = 0, mark = .loop, number = 5)]))
+}
+
 // Gives the code of what [asked] names: from the store, from what a core made, or made now. What is made goes into the
 // store.
 positional fn piece(
@@ -257,15 +265,11 @@ positional fn piece(
   }
   wrap(l.spent += Clocks.now(l.clock) - began)
   if row != 0 { wrap(l.made += 1) }
-  if asked.key != "" {
+  // Where a statement stands in its source is no part of the key, so code that says it is not kept. A store that is
+  // verified compares what is put in ([BuildCaches.Cache.verifies]).
+  if asked.key != "" and not is_placed(made.told) {
     let text = Kept.written(&passing, &made)
-    if asked.there != "" and asked.there != text {
-      told.write("puckc bug verifying cached code for `")
-      told.write(Pir.text(of = &m, symbol = asked.name))
-      told.write("`. A fresh build differs. Report with the smallest failing program")
-      return none
-    }
-    if asked.there == "" and text != "" { cache.put(asked.key, text) }
+    if text != "" { cache.put(asked.key, text) }
   }
   return l.keep(&m, asked.name, row, &made)
 }

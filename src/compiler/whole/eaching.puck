@@ -4,10 +4,9 @@
 ///
 /// What each says goes to a file under `out/each`, which goes with the run.
 raw module Eaching
+import Apart
 import Arenas
 import Checkouts
-import Commands
-import Crews
 import Examining
 import Expectations
 import Lists
@@ -23,9 +22,6 @@ const root: [u8] = "out/each"
 
 // The most files of a run, far more than a checkout has. More of them are refused.
 const most_files: u32 = 1 << 20
-
-// The most threads that wait for a process.
-const most_workers: u32 = Crews.most_asked
 
 // Whether [said], which is what the check of one program says, has [what] in it.
 positional fn says(said: [u8], what: [u8]) -> bool {
@@ -50,43 +46,6 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   some_have(&room, 1) == "1 of them has" and some_have(&room, 3) == "3 of them have"
-}
-
-// A file, and the process that checks it.
-struct Job {
-  arguments: [u8] = ""
-  log: [u8] = ""      // The path of what it says, with a NUL behind it.
-  ran: bool = false
-  code: u32 = 0
-}
-
-// What the threads share: each takes the next job that no other has.
-struct Round {
-  program: [u8]
-  jobs: ptr
-  count: u32
-  next: u32
-  ended: u32
-}
-
-fn follow(given: ptr) -> u32 {
-  let r = &view_from_pointer(&[Round], given, 1)[0]
-  let jobs = view_from_pointer(&[Job], r.jobs, min(r.count, most_files))
-  while true bound greatest(u32) {
-    let nth = atomic_add(u32, address(r.next), 1)
-    if nth >= r.count { break }
-    let one = &jobs[nth] else { break }
-    let log = Os.open_append(path = address(one.log))
-    if log == 0 { continue }
-    if let code = Os.run_program_into(path = address(r.program), arguments = one.arguments, to = log) {
-      one.code = code
-      one.ran = true
-    }
-    Os.close(file = log)
-  }
-  let _ = atomic_add(u32, address(r.ended), 1)
-  Os.wake(at = address(r.ended), count = 1)
-  return 0
 }
 
 /// Checks each file under [paths] by itself, with `--json` if [json], and with its blocks tried as [tries] says.
@@ -127,11 +86,6 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     let folder = m.room.joined([root, "/", m.room.decimal(Os.now_ns())])
     // It is there already for a run that began in the same nanosecond, and else the system said why.
     if not m.make_folder(folder) { return Checkouts.cannot(&m, "make a folder for this run in", root) }
-    let jobs: &[Job] = m.room.zeros(own.count)
-    if u64(own.count) != length(jobs) {
-      Shell.warn("puckc: out of memory\n")
-      return 2
-    }
     // The cores are not handed on: each process gets one. [Examining.Tries.effort] has no words yet: every process
     // looks as hard as the compiler does by itself, and words that say otherwise have to stand here too.
     let within: [u8] = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
@@ -148,30 +102,24 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       if tries.reads then "--arm64\0" else "",
       if json then "--json\0" else ""
     ])
-    for k in 0..length(jobs) {
+    let pool = stack(Apart.Pool)
+    pool.open(&m)
+    for k in 0..own.count {
       let path = m.shown((own.used()[k] else Shell.Path()).text)
-      jobs[k].arguments = m.room.joined(["check\0--each\0--worker\0", path, "\0", held, "--cores\0", "1\0"])
-      jobs[k].log = m.room.joined([folder, "/", m.room.decimal(k), ".txt\0"])
+      let arguments = m.room.joined(["check\0--each\0--worker\0", path, "\0", held, "--cores\0", "1\0"])
+      pool.hand_exactly(&m, arguments, m.room.joined([folder, "/", m.room.decimal(k), ".txt"]), 1, none)
     }
-    let round = stack(Round(
-      program = m.room.joined([m.own_path(), "\0"]),
-      jobs = address(jobs),
-      count = own.count,
-      next = 0,
-      ended = 0,
-    ))
-    var started: u32 = 0
-    for _ in 0..min(min(Commands.cores(&m), own.count), most_workers) {
-      if Os.thread(start = address(follow), given = address(round), stack = 1 << 20) { wrap(started += 1) }
-    }
-    while atomic_add(u32, address(round.ended), 0) < started unbounded {
-      let now = atomic_add(u32, address(round.ended), 0)
-      if now < started { let _ = Os.wait_u32(at = address(round.ended), expected = now, timeout = greatest(u64)) }
-    }
-    for k in 0..length(jobs) {
-      let one = jobs[k]
-      let log = one.log[0..sat(length(one.log) - 1)]
-      var said = m.read(log) else ""
+    // Whoever asks for the end means all the programs, and one that was not checked says nothing.
+    var is_cut = false
+    for k in 0..own.count {
+      let is_there = pool.until_over(&m, k)
+      if not is_there or Os.times_asked() != 0 {
+        pool.stop()
+        is_cut = true
+        break
+      }
+      let one = pool.jobs.get(k) else { break }
+      var said = pool.text_of(&m, k)
       if says(said, Sourcing.untold) { wrap(halves += 1) }
       if says(said, Examining.untried_here) { wrap(untried += 1) }
       if says(said, Examining.unended_here) { wrap(unended += 1) }
@@ -192,7 +140,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
           m.room.push(&kept, '\n')
         }
       }
-      if one.ran and one.code == 0 { continue }
+      if one.is_ran and one.code == 0 { continue }
       wrap(wrong += 1)
       if json {
         Shell.say(kept.used())
@@ -208,14 +156,18 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
         said = said[end + 1..] else ""
       }
       // What says that something is wrong with the sources ends with 1, and every other end is a fault.
-      if not one.ran or one.code > 2 {
+      if not one.is_ran or one.code > 2 {
         Shell.say("  `puckc` stopped while it checked this, with the code ")
         Shell.say_number(one.code)
         Shell.say("\n")
       }
     }
+    let is_whole = not is_cut and pool.finish(&m)
     let _ = m.remove_all(folder)
     Shell.remove_folder(root)
+    if not is_whole {
+      return Checkouts.refuse(first = "ended before every program was checked", second = "", third = "")
+    }
   }
   if not json {
     if wrong == 0 and unread != 0 {

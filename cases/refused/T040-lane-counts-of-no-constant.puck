@@ -1,0 +1,5 @@
+// An end of a range of lane counts that is no whole constant.
+
+module LaneCountsOfNoConstant
+
+fn zero(x: u32xN) -> u32xN where N in 1..=count { return x }  // says T040 "A lane count must be a whole constant"

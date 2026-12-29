@@ -319,9 +319,14 @@ export positional fn is_sum(c: &Writing.Writer, node: u32) -> bool depth Desks.m
     Name, Number, Select, Element { return true }
     Unary { return c.s.own(one) == "-" and (is_sum(&c, c.s.first(one)) else false) }
     Binary {
-      let sign = c.s.own(one)
-      if sign != "+" and sign != "-" and sign != "*" { return false }
-      return (is_sum(&c, c.s.first(one)) else false) and (is_sum(&c, c.s.part(one, 1)) else false)
+      var at = one
+      while c.s.kind(at) == .Binary bound nowhere {
+        let sign = c.s.own(at)
+        if sign != "+" and sign != "-" and sign != "*" { return false }
+        if not (is_sum(&c, c.s.part(at, 1)) else false) { return false }
+        at = Typing.ungrouped(&c.s, c.s.first(at))
+      }
+      return is_sum(&c, at) else false
     }
     else { return false }
   }

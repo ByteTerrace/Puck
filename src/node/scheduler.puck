@@ -144,7 +144,8 @@ struct World {
   state: WorldState
   id: [u8; 32] identity: Identities.Identity
   row: u32         // 1 + its index in the boot record, or 0 if a question started it during this run.
-  sleeps: bool     // A port starts worlds of its family, so it is or becomes a pattern.
+  sleeps: bool     // Does not run by itself: ports start worlds of its family, or [unnamed]. So it is a pattern.
+  unnamed: bool    // The replay as a text that plays does not name it, so only a question of another world begins it.
   keyed: bool      // It has a key: any question that names it goes there. It started from its family's pattern.
   place: u32 number: u64   // Place and number of the question that owns it. The number is 0 until the question was found.
   ask: u32         // Index of the ask with that question in the plan of the world that asked, or Plans.none ([link]).
@@ -268,6 +269,7 @@ state {
   control: Control = .run
   unshown: Refusals.Why = .none  // What the player is told when run ends with code 4: a display error or a stopped world.
   unplayed: Refusals.Why = .none  // The same for a replay in bytes whose world was refused, unless something else came.
+  parted: bool = false  // A world did not hold what the replay as a text says of it ([holds_replay]).
   held_up: u32 = 0  // How many worlds wait for what they cannot have yet ([first_plan]). Only the worker counts them.
   waits_for: Refusals.Why = .none  // What the last of those waits for. The platform thread tells it,
   gave_up: bool = false            // and whether one waited in vain, which stays so for this run.
@@ -1498,13 +1500,14 @@ positional fn function_of(node: &State, w: &World, p: &Plans.Plan, ask: &Plans.A
   return w.answer_of(&p, &ask)      // An edit reached one of the two before the other.
 }
 
-// Says of each world that runs by itself whether a port of a world that is prepared starts worlds of its family.
+// Says of each world that runs by itself whether it sleeps: a port of a world that is prepared starts worlds of its
+// family, or the replay does not name it.
 positional fn find_patterns(node: &State) {
   var next: u32 = 0
   for _ in 0..worlds_most {
     let at = node.lasting.first_from(next) else { break }
     next = at + 1
-    node.worlds[at].sleeps = false
+    node.worlds[at].sleeps = node.worlds[at].unnamed
   }
   next = 0
   for _ in 0..worlds_most {
@@ -3612,16 +3615,22 @@ positional fn holds_replay(host: Host, node: &State) -> bool {
     if one.act != .holds { continue }
     let i = node.called_so(one.world) else {
       log(host, "the replay says what a world holds that is not there")
+      node.parted = true
       continue
     }
     let w = &node.worlds[i]
     let out = stack([u8; 16])
     let no_code = stack([u8; 32])
-    if not w.has_state() { continue }
+    if not w.has_state() {
+      log_world(host, &w, "the replay says what it holds, and it has no state")
+      node.parted = true
+      continue
+    }
     Fingerprints.of_state(world = w.id, t = w.tick, rules = no_code, arena = w.state_of(), out = out)
     let digits = stack(Texts.Writer(to = stack([u8; 32])))
     digits.write_hex(out)
     let is_same = digits.shortened() == one.words
+    if not is_same and one.words != "" { node.parted = true }
     say(
       host,
       &w,
@@ -4454,7 +4463,12 @@ positional fn begin_asked(host: Host, node: &State, x: &World, now: u64) -> bool
   let q = stack(Question)
   while next_question(k.plan.asks, state, &q) bound greatest(u32) {
     let ask = &k.plan.asks[q.ask] else { break }
-    if not ask.begins() or ask.function == Plans.none { continue }
+    if not ask.begins() { continue }
+    // Told once for each question: the number of a new one is the tick that has just ended.
+    if q.number == x.tick and node.world_of(ask.source) == none {
+      say(host, &x, "it asks $, and no world of that family runs here, so it gets no answer", 0, 0, ask.source, "", "")
+    }
+    if ask.function == Plans.none { continue }
     let named: u32 in 0..worlds_most = ask.world else { continue }
     let of = &node.worlds[named]
     if of.standing() != .pattern { continue }
@@ -5569,6 +5583,9 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
     w.replay = entry.replay
     w.release = boot.manifest
     node.seat(&w, i)
+    // A text names the worlds that run by themselves. The others of the release are there for whoever asks.
+    w.unnamed = replays() and replaying()[0].replay.head.world_in(w.family()) == none
+    if w.unnamed { log_world(host, &w, "the replay does not name it, so it begins only when a world asks for it") }
     node.called.add(i)
   }
   // The worlds that a question started belong to the one that asked, and those with a key to their pattern.
@@ -5666,7 +5683,8 @@ positional fn hear_people(node: &State, now: u32) {
 
 /// Runs all worlds listed in [boot] until shutdown (`spec/abi.md` §1). Returns `0` on clean exit, `4` on fatal display
 /// failure, after the world in the window stopped, if the world of a replay in bytes was refused or if a world that an
-/// author runs could not have its save, or `5` on host-table mismatch (ABI01) or startup failure.
+/// author runs could not have its save, `5` on host-table mismatch (ABI01) or startup failure, or
+/// [Boots.replay_parted].
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return exit_no_start }  // ABI01: host log is unusable.
   Shared(address(shared)).boot = boot
@@ -5740,7 +5758,8 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   store(ptr, quit + 8, null)
   if node.unshown == .none { node.unshown = node.unplayed }
   if node.unshown == .none and follows() and node.gave_up { node.unshown = node.waits_for }
-  if node.unshown == .none { return 0 }
+  // Whoever follows a run reads the states from the log and judges them himself.
+  if node.unshown == .none { return if node.parted and not follows() then Boots.replay_parted else 0 }
   // Log what the player is told last so the host can show it without a console.
   log(host, explained(node.unshown, stack([u8; why_room])))
   return exit_failed

@@ -56,8 +56,9 @@ Whoever leads and hears from others works in this order:
    lines at the next stop, and carry it through. Leave the rest on the list. Ask only what is theirs to decide (below),
    or where the goals themselves should change.
 
-There are at most three goals at a time, and three agents on one machine, never two of them in the same files. A new
-find changes neither.
+There are at most three goals at a time, and a new find does not change them. How many agents write at once on one
+machine is the lead's to judge, never two of them in the same files: agents write, the lead does the bulk of the
+building and checking, and holds agents back where they contend for the machine.
 Whatever is started has an end: a count of ticks, a time limit, or a look at it before the turn is over.
 A check that compared nothing has failed. Look at what a command gave before you build on it or report it.
 A check lands with a planted fault that it catches, and a pass with a case that fails when the pass does nothing.

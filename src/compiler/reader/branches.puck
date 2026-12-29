@@ -79,9 +79,16 @@ positional fn answer(
   let x = c.s.first(one)
   let y = c.s.part(one, 1)
   if sign == "and" or sign == "or" {
-    let a = answer(&c, x, name, lanes) else { return none }
-    let b = answer(&c, y, name, lanes) else { return none }
-    return if sign == "and" then a and b else a or b
+    // A chain of the one word is gone along its left operands in a loop.
+    var at = one
+    var made = sign == "and"
+    while c.s.kind(at) == .Binary and c.s.own(at) == sign bound nowhere {
+      let b = answer(&c, c.s.part(at, 1), name, lanes) else { return none }
+      made = if sign == "and" then made and b else made or b
+      at = Typing.ungrouped(&c.s, c.s.first(at))
+    }
+    let a = answer(&c, at, name, lanes) else { return none }
+    return if sign == "and" then made and a else made or a
   }
   let is_left = c.s.kind(x) == .Name and c.s.word(x, 0) == name
   let number = if is_left then y else x

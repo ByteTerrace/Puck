@@ -1,0 +1,396 @@
+/// The groups of a landing that go through the worlds of the checkout: they play each on one core and on eight, check
+/// it, and make the images and the composition that a page has of it.
+raw module LandingWorlds
+import LandingRuns
+import Landings
+import Lists
+import Paths
+import Sha256
+import Shell
+import Texts
+
+// The folders under `worlds`, in the order of their names. Returns `false` once the group was told that there is none.
+positional fn worlds_of(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  to: &Lists.List(Shell.Path),
+) -> bool {
+  if not m.list(m.room.joined([of.home, "/worlds"]), true, &to) or to.count == 0 {
+    t.tells_bad(&m, ["no world under worlds/"])
+    return false
+  }
+  m.sort_paths(&to.used())
+  return true
+}
+
+// The exit code of [one] in digits, or `?` if it did not run.
+positional fn code_of(m: &Shell.Shell, one: LandingRuns.Job) -> [u8] {
+  return if one.ran then m.room.decimal(one.code) else "?"
+}
+
+// Plays each world for 60 ticks on [cores] cores, [beside] at a time, into the folder [folder] of the landing, and
+// keeps a line for each in the file [result]: its name, its exit code and the digests of what it holds. Returns how
+// many ran.
+positional fn play(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  cores: [u8],
+  beside: u32,
+  folder: [u8],
+  result: [u8],
+) -> u64 {
+  let worlds = stack(Lists.List(Shell.Path))
+  if not worlds_of(&m, &of, &t, &worlds) { return 0 }
+  let jobs = stack(Lists.List(LandingRuns.Job))
+  for one in worlds.used() {
+    let name = Paths.name_of(one.text)
+    let world = m.room.joined(["worlds/", name])
+    let out = of.in_folder(&m, m.room.joined([folder, "/", name]))
+    let all = LandingRuns.words(
+      &m,
+      [
+        "run", world, "--fresh", "--headless", "--ticks", "60", "--seed", "7", "--cores", cores, "--cache-at", of.cache,
+        "--out", out
+      ],
+    )
+    let log = of.in_folder(&m, m.room.joined([folder, "-", name, ".txt"]))
+    m.room.push(&jobs, LandingRuns.job(&m, all, log))
+  }
+  LandingRuns.run_beside(&m, of.program, &jobs.used(), beside)
+  let lines = stack(Lists.List(u8))
+  let failed = stack(Lists.List(u8))
+  var good: u64 = 0
+  let done = jobs.used()
+  let names = worlds.used()
+  for k in 0..length(done) {
+    let one = done[k]
+    let name = Paths.name_of((names[k] else Shell.Path()).text)
+    let held = stack(Lists.List(u8))
+    Landings.put_holds(&m.room, of.text_in(&m, m.room.joined([folder, "-", name, ".txt"])), &held)
+    m.room.push_all(&lines, m.room.joined([name, " ", code_of(&m, one), " ", held.used(), "\n"]))
+    if one.ran and one.code == 0 and held.count != 0 {
+      wrap(good += 1)
+    } else {
+      m.room.push(&failed, ' ')
+      m.room.push_all(&failed, name)
+    }
+  }
+  t.keeps_file(&m, &of, result, lines.used())
+  let count = m.room.joined([m.room.decimal(good), " of ", m.room.decimal(length(done)), " ran"])
+  if failed.count != 0 {
+    t.tells_bad(&m, [count, ", not:", failed.used()])
+  } else {
+    t.tells(&m, [count])
+  }
+  return good
+}
+
+// The first word of each line of [lines], each with a blank in front.
+positional fn first_words(m: &Shell.Shell, lines: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor(rest = lines))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    m.room.push(&all, ' ')
+    m.room.push_all(&all, Texts.nth_part(line, ' ', 0))
+  }
+  return all.used()
+}
+
+// The worlds whose lines in [now] are not those of [before].
+positional fn other_worlds(m: &Shell.Shell, before: [u8], now: [u8]) -> [u8] {
+  let more = stack(Lists.List(u8))
+  Landings.put_surplus(&m.room, now, before, &more)
+  return first_words(&m, more.used())
+}
+
+// Holds the states that the worlds wrote as text against those of the landing before. Where the bytes of a state are
+// laid out anew its digest differs and its text does not, and where a world does something else the text does.
+positional fn texts_as_before(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let worlds = stack(Lists.List(Shell.Path))
+  if not worlds_of(&m, &of, &t, &worlds) { return }
+  let other = stack(Lists.List(u8))
+  var same: u64 = 0
+  var lines: u64 = 0
+  for one in worlds.used() {
+    let name = Paths.name_of(one.text)
+    let was = stack(Lists.List(Shell.Path))
+    let now = stack(Lists.List(Shell.Path))
+    let under = m.room.joined(["w/", name])
+    let is_whole = m.list_all(of.in_baseline(&m, under), "state.txt", &was)
+        and m.list_all(of.in_folder(&m, under), "state.txt", &now)
+    if not is_whole or was.count == 0 or was.count != now.count {
+      m.room.push_all(&other, m.room.joined([" ", name, "(no text)"]))
+      continue
+    }
+    let before = was.used()
+    let after = now.used()
+    var differs = false
+    for k in 0..length(before) {
+      // A file that cannot be read is not the same as another that cannot.
+      var is_same = false
+      if let earlier = m.read(before[k].text) {
+        lines = sat(lines + count(for c in earlier where c == '\n'))
+        if let later = m.read((after[k] else Shell.Path()).text) { is_same = earlier == later }
+      }
+      if not is_same { differs = true }
+    }
+    if differs {
+      m.room.push(&other, ' ')
+      m.room.push_all(&other, name)
+    }
+    wrap(same += 1)
+  }
+  if same == 0 or lines == 0 {
+    t.tells_bad(&m, ["the texts of the states: nothing to compare"])
+    return
+  }
+  if other.count != 0 {
+    t.tells_bad(&m, ["the state itself differs from t", of.before, ", by its text:", other.used()])
+    return
+  }
+  t.tells(
+    &m,
+    [
+      "the text of the state is the same as in t",
+      of.before,
+      " in all ",
+      m.room.decimal(same),
+      " worlds (",
+      m.room.decimal(lines),
+      " lines)"
+    ],
+  )
+}
+
+/// `worlds-1`: each world on one core, held against the landing before.
+export positional fn on_one_core(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let good = play(&m, &of, &t, "1", 2, "w", "worlds.txt")
+  let now = of.text_in(&m, "worlds.txt")
+  let before = m.read(of.in_baseline(&m, "worlds.txt")) else ""
+  if before != "" and now != "" and before != now {
+    t.tells(&m, ["the digests differ from t", of.before, " for:", other_worlds(&m, before, now)])
+    texts_as_before(&m, &of, &t)
+  } else {
+    t.same_as_before(&m, &of, "the digests", "worlds.txt")
+  }
+  t.compared(&m, good)
+}
+
+/// `worlds-8`: each world on eight cores, which has to come to what it came to on one.
+export positional fn on_eight_cores(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let good = play(&m, &of, &t, "8", 1, "c8", "worlds-c8.txt")
+  let one = of.text_in(&m, "worlds.txt")
+  let eight = of.text_in(&m, "worlds-c8.txt")
+  if one == "" or eight == "" {
+    t.tells_bad(&m, ["1 against 8 cores: nothing to compare"])
+  } else if one != eight {
+    t.tells_bad(&m, ["1 core and 8 cores differ:", other_worlds(&m, one, eight)])
+  }
+  t.compared(&m, good)
+}
+
+/// `worlds-check`: a check of each world, whose failures have to be among those that are known.
+export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let worlds = stack(Lists.List(Shell.Path))
+  if not worlds_of(&m, &of, &t, &worlds) { return }
+  let jobs = stack(Lists.List(LandingRuns.Job))
+  for one in worlds.used() {
+    let name = Paths.name_of(one.text)
+    let world = m.room.joined(["worlds/", name])
+    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--cache-at", of.cache])
+    let log = of.in_folder(&m, m.room.joined(["checks/", name, ".txt"]))
+    m.room.push(&jobs, LandingRuns.job(&m, all, log))
+  }
+  LandingRuns.run_beside(&m, of.program, &jobs.used(), 2)
+  let failures = stack(Lists.List(u8))
+  var ran: u64 = 0
+  let done = jobs.used()
+  let names = worlds.used()
+  for k in 0..length(done) {
+    let one = done[k]
+    let name = Paths.name_of((names[k] else Shell.Path()).text)
+    let said = of.text_in(&m, m.room.joined(["checks/", name, ".txt"]))
+    if one.ran { wrap(ran += 1) }
+    if one.ran and one.code == 0 {
+      if Landings.line_with(said, "All checks passed") == "" {
+        t.tells_bad(&m, [name, ": exit 0 without `All checks passed`"])
+      }
+      continue
+    }
+    var told: u32 = 0
+    let lines = stack(Texts.Cursor(rest = said))
+    while lines.rest != "" bound greatest(u32) {
+      let failure = Landings.failure_of(Texts.trimmed(lines.read_part('\n')))
+      if failure.file == "" { continue }
+      m.room.push_all(&failures, m.room.joined([failure.file, ": ", failure.said, "\n"]))
+      wrap(told += 1)
+    }
+    if not one.ran or one.code != 1 or told == 0 {
+      m.room.push_all(&failures, m.room.joined(["worlds/", name, ": exit ", code_of(&m, one), "\n"]))
+    }
+  }
+  if ran != length(done) {
+    t.tells_bad(&m, [m.room.decimal(ran), " of ", m.room.decimal(length(done)), " checked"])
+  }
+  t.keeps_file(&m, &of, "check-failures.txt", failures.used())
+  let known = m.read(m.room.joined([of.home, "/out/known-world-checks.txt"])) else ""
+  let new_ones = stack(Lists.List(u8))
+  let gone = stack(Lists.List(u8))
+  Landings.put_surplus(&m.room, failures.used(), known, &new_ones)
+  Landings.put_surplus(&m.room, known, failures.used(), &gone)
+  if new_ones.count != 0 { t.tells_bad(&m, ["new failures (check-failures.txt): ", new_ones.used()]) }
+  if gone.count != 0 { t.tells(&m, ["known failures that pass now: ", gone.used()]) }
+  t.tells(&m, [m.room.decimal(ran), " checked"])
+  t.compared(&m, ran)
+}
+
+// An image of a world: its name and its bytes.
+struct Image { name: [u8] = "" bytes: [u8] = "" }
+
+/// `web-link`: the image that a page has of each world.
+export positional fn web_images(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let worlds = stack(Lists.List(Shell.Path))
+  if not worlds_of(&m, &of, &t, &worlds) { return }
+  let images = stack(Lists.List(Image))
+  let differ = stack(Lists.List(u8))
+  let new_ones = stack(Lists.List(u8))
+  for one in worlds.used() {
+    let name = Paths.name_of(one.text)
+    let file = m.room.joined(["web/", name, ".wasm"])
+    let to = of.in_folder(&m, file)
+    let world = m.room.joined(["worlds/", name])
+    let all = LandingRuns.words(&m, ["link", world, "--platform", "web", "--cache-at", of.cache, "--out-file", to])
+    let log = m.room.joined(["link-", name, ".txt"])
+    let code = of.run_seed(&m, &t, all, log) else { continue }
+    let bytes = m.read(to) else ""
+    if code != 0 or bytes == "" {
+      t.tells_bad(&m, [name, ": no image (", log, ")"])
+      continue
+    }
+    m.room.push(&images, Image(name = name, bytes = bytes))
+    let before = m.read(of.in_baseline(&m, file)) else {
+      m.room.push_all(&new_ones, m.room.joined([" ", name]))
+      continue
+    }
+    if before != bytes { m.room.push_all(&differ, m.room.joined([" ", name])) }
+  }
+  let earlier = of.in_baseline(&m, "web")
+  if Shell.is_folder(earlier) {
+    let before = stack(Lists.List(Shell.Path))
+    if not m.list(earlier, false, &before) { t.tells_bad(&m, ["cannot list the images of t", of.before]) }
+    for one in before.used() {
+      let file = Paths.name_of(one.text)
+      if Texts.ends_with(text = file, end = ".wasm")
+          and not Shell.is_file(of.in_folder(&m, m.room.joined(["web/", file]))) {
+        t.tells_bad(&m, ["no image any more: ", file])
+      }
+    }
+    if new_ones.count != 0 { t.tells(&m, ["no image before:", new_ones.used()]) }
+    let changed: [u8] = if differ.count == 0 then " none" else differ.used()
+    t.tells(&m, [m.room.decimal(images.count), " linked; differ from t", of.before, ":", changed])
+  } else {
+    t.no_baseline(&m, &of, "web images", "web")
+  }
+  tell_twins(&m, &t, images.used())
+  t.compared(&m, images.count)
+}
+
+// Images that are the same for several worlds say nothing of any of them: `link` roots a folder without `entry` at its
+// last module, and these export no function there.
+positional fn tell_twins(m: &Shell.Shell, t: &LandingRuns.Tally, images: [Image]) {
+  for k in 0..length(images) {
+    let one = images[k]
+    let alike = stack(Lists.List(u8))
+    var is_first = true
+    for j in 0..length(images) {
+      let other = images[j]
+      if j == k or other.bytes != one.bytes { continue }
+      if j < k { is_first = false }
+      m.room.push_all(&alike, m.room.joined([" ", other.name]))
+    }
+    if is_first and alike.count != 0 { t.tells(&m, ["BLIND to these, alike: ", one.name, alike.used()]) }
+  }
+}
+
+// What the folder [folder] holds: a line for each of its files, in the order of their paths, with the digest of its
+// bytes and its path in the folder.
+positional fn manifest_of(m: &Shell.Shell, t: &LandingRuns.Tally, folder: [u8]) -> [u8] {
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list_all(folder, "", &files) { t.tells_bad(&m, ["cannot list all of ", m.shown(folder)]) }
+  let lines = stack(Lists.List(u8))
+  let digest = stack([u8; Sha256.digest_bytes])
+  for one in files.used() {
+    let bytes = m.read(one.text) else {
+      t.tells_bad(&m, ["cannot read ", m.shown(one.text), ": ", m.why()])
+      continue
+    }
+    Sha256.hash(data = bytes, out = digest)
+    let path = one.text[min(length(folder), length(one.text))..]
+    m.room.push_all(&lines, m.room.joined([m.room.hex(digest), "  .", path, "\n"]))
+  }
+  return lines.used()
+}
+
+/// `web-compose`: the images, shaders and plans of each world, as a page has them, by their digests.
+export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let worlds = stack(Lists.List(Shell.Path))
+  if not worlds_of(&m, &of, &t, &worlds) { return }
+  let jobs = stack(Lists.List(LandingRuns.Job))
+  for one in worlds.used() {
+    let name = Paths.name_of(one.text)
+    let world = m.room.joined(["worlds/", name])
+    let out = of.in_folder(&m, m.room.joined(["compose/", name]))
+    let all = LandingRuns.words(
+      &m,
+      ["compose", "--cores", "1", world, "--platform", "web", "--cache-at", of.cache, "--out", out],
+    )
+    let log = of.in_folder(&m, m.room.joined(["compose/", name, ".log"]))
+    m.room.push(&jobs, LandingRuns.job(&m, all, log))
+  }
+  LandingRuns.run_beside(&m, of.program, &jobs.used(), 2)
+  let differ = stack(Lists.List(u8))
+  var made: u64 = 0
+  var held: u64 = 0
+  let done = jobs.used()
+  let names = worlds.used()
+  for k in 0..length(done) {
+    let one = done[k]
+    let name = Paths.name_of((names[k] else Shell.Path()).text)
+    if not one.ran or one.code != 0 {
+      t.tells_bad(&m, [name, ": exit ", code_of(&m, one), " (compose/", name, ".log)"])
+      continue
+    }
+    let manifest = manifest_of(&m, &t, of.in_folder(&m, m.room.joined(["compose/", name])))
+    if manifest == "" {
+      t.tells_bad(&m, [name, ": composed nothing"])
+      continue
+    }
+    wrap(made += 1)
+    let file = m.room.joined(["compose/", name, ".manifest"])
+    t.keeps_file(&m, &of, file, manifest)
+    let before = m.read(of.in_baseline(&m, file)) else { continue }
+    wrap(held += 1)
+    if before != manifest { m.room.push_all(&differ, m.room.joined([" ", name])) }
+  }
+  let earlier = of.in_baseline(&m, "compose")
+  if Shell.is_folder(earlier) {
+    let before = stack(Lists.List(Shell.Path))
+    if not m.list(earlier, false, &before) { t.tells_bad(&m, ["cannot list what t", of.before, " composed"]) }
+    for one in before.used() {
+      let file = Paths.name_of(one.text)
+      if Texts.ends_with(text = file, end = ".manifest")
+          and not Shell.is_file(of.in_folder(&m, m.room.joined(["compose/", file]))) {
+        t.tells_bad(&m, ["composed before, not now: ", file])
+      }
+    }
+    if held == 0 { t.tells_bad(&m, ["compared no world"]) }
+    let changed: [u8] = if differ.count == 0 then " none" else differ.used()
+    t.tells(&m, [m.room.decimal(held), " compared; differ from t", of.before, ":", changed])
+  } else {
+    t.no_baseline(&m, &of, "composed worlds", "compose")
+  }
+  t.compared(&m, made)
+}

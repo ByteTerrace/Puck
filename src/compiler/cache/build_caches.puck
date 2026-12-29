@@ -13,8 +13,11 @@
 ///     ...
 ///     let bytes = cache.write(&room)
 ///
-/// A pack says which compiler made it ([Cache.compiler]). That of another compiler gives nothing, so its file can have
-/// the same name and is written over.
+/// A pack says which compiler made it ([Cache.compiler]). That of another compiler gives nothing.
+///
+/// Whoever wants to see that the keys leave nothing out ([Cache.verifies]) makes all again, and each result that is put
+/// in is held against the one that a file had ([Cache.differed]). [Cache.injects_fault] shows that this comparison is
+/// made: it changes a byte of the first one that is compared.
 module BuildCaches
 import Arenas
 import CacheDigests
@@ -37,7 +40,13 @@ export struct Pack { name: [u8] entries: Lists.List(u32) }
 export struct Cache {
   is_open: bool
   compiler: [u8]          /// The digest of whoever makes the results, or nothing. Set it before [read].
-  verifies: bool          /// Whether to make again what is there, and to stop where it is something else.
+  verifies: bool          /// Whether whoever asks makes again what is there, and [put] compares the two.
+  injects_fault: bool     /// Whether one byte of the first result that is compared is changed for that,
+  planted: bool           /// whether that was done,
+  differed: bool          /// and whether something that a file had was not what was made again.
+  taken: u32              /// How often a result was found,
+  made: u32               /// and how many were put in that were not there.
+  path: [u8]              /// Where the pack lies, for whoever reads and writes it.
   arena: Arenas.Arena
   room: Supplies.Supply
   entries: Lists.List(Entry)
@@ -98,6 +107,7 @@ export positional fn find(s: &Cache, key: [u8]) -> [u8] {
   let number = s.index.find_text(text = key, same = (n) { s.is_entry(n, key) }) else { return "" }
   s.note(number)
   let one = s.entries.get(number) else { return "" }
+  sat(s.taken += 1)
   return one.bytes
 }
 
@@ -110,14 +120,39 @@ positional fn insert(s: &Cache, key: [u8], bytes: [u8], from: u32) -> u32? {
     same = (n) { s.is_entry(n, key) },
     from = &s.room.from,
   ) else { return none }
-  if number == next { s.room.push(&s.entries, Entry(key = key, bytes = bytes, from = from, pack = 0)) }
+  if number == next {
+    s.room.push(&s.entries, Entry(key = key, bytes = bytes, from = from, pack = 0))
+    if from == 0 { sat(s.made += 1) }
+  }
   return number
 }
 
-/// Puts [bytes] in under [key]. What is there already stays.
+// Holds [bytes], which were made again, against the result [number], if a file had that. Where the two differ, the new
+// one takes its place.
+positional fn judge(s: &Cache, number: u32, bytes: [u8]) {
+  let one = &s.entries.used()[number] else { return }
+  if one.from == 0 { return }
+  var had: [u8] = one.bytes
+  if s.injects_fault and not s.planted and length(had) != 0 {
+    let changed: &[u8] = s.room.zeros(length(had))
+    if length(changed) != length(had) { return }
+    Views.copy(to = changed, from = had)
+    let last = sat(length(changed) - 1)
+    changed[last] = (changed[last] else 0) ^ 1 else { return }
+    had = changed
+    s.planted = true
+  }
+  if had == bytes { return }
+  s.differed = true
+  one.bytes = s.room.copy(bytes)
+  s.fresh = true
+}
+
+/// Puts [bytes] in under [key]. What is there already stays, unless [Cache.verifies] finds it to be something else.
 export positional fn put(s: &Cache, key: [u8], bytes: [u8]) {
   if not s.is_open { return }
   let number = s.insert(s.room.copy(key), s.room.copy(bytes), 0) else { return }
+  if s.verifies { s.judge(number, bytes) }
   s.note(number)
 }
 
@@ -236,4 +271,23 @@ example {
   u.begin("x")
   u.read(damaged)
   u.find(one) == ""
+  // With `verifies`, what a file had is held against what is made again.
+  let y1 = stack(Cache)
+  over(&y1, stack([u8; 8192]))
+  y1.verifies = true
+  y1.begin("x")
+  y1.read(x)
+  y1.put(one, "a")
+  not y1.differed and y1.made == 0
+  y1.put(two, "other")
+  y1.differed and y1.find(two) == "other"
+  // A byte of the first that is compared is changed, so that the same bytes are found to differ.
+  let y2 = stack(Cache)
+  over(&y2, stack([u8; 8192]))
+  y2.verifies = true
+  y2.injects_fault = true
+  y2.begin("x")
+  y2.read(x)
+  y2.put(one, "a")
+  y2.planted and y2.differed and y2.find(one) == "a"
 }

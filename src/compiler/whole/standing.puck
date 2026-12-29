@@ -1,73 +1,46 @@
-/// What `run` made before and can take again: the programs and plans whose sources and compiler are the same. It lies
-/// in the store of the build cache ([BuildCaches]), in one pack in the cache folder of the run.
+/// What `run` and `page` made before and can take again: the plans of worlds and nodes with the files that they name,
+/// what the sources declare and the host. Each is one file of the cache folder ([Shell.cache_in]), which the folders of
+/// all stores and any number of commands share.
 ///
-/// A key is the digest of all that a result follows from: what it is, what was asked, and each source with its path.
-/// The compiler is not in the key: the pack has its digest and nobody else reads it. A build with no digest of itself
-/// keeps nothing, since nobody could say what made it.
+/// A key is the digest of all that a result follows from: the compiler, what the result is, what was asked, and each
+/// source with its path. The file is named by the digest of the key, and begins as each file that only its compiler can
+/// read ([CacheDigests.front_bytes]). It takes the place of one before in one step, so who reads it has a whole one or
+/// nothing. A build with no digest of itself keeps nothing, since nobody could say what made it.
 ///
 ///     let s = stack(Standing.Store)
 ///     Standing.open(&m, out, &s)
-///     let key = Standing.key(&m, "host", ["windows"], sources.used())
-///     if Standing.recall(&s, key) == "" { .. Standing.keep(&s, key, made) }
-///     Standing.close(&m, &s)
+///     let key = Standing.key(&m, &s, "host", ["windows"], sources.used())
+///     if Standing.recall(&m, &s, key) == "" { .. Standing.keep(&m, &s, key, made, 0) }
 raw module Standing
 import Assembling
-import BuildCaches
-import Lists
+import CacheDigests
 import OwnCode
 import Pens
 import Sha256
 import Shell
+import Views
 
-// What the pack is called, and its file.
-const pack: [u8] = "what a run made"
-const file: [u8] = "/run.newpack"
-
-/// The store of one run.
+/// Where the results of one command lie.
 export struct Store {
-  cache: BuildCaches.Cache
   folder: [u8] = ""
-  is_on: bool = false
-  verifies: bool = false   /// Whether nothing is taken from it, and all that is made is held against what lies there,
-  injects: bool = false    /// with another byte in the first of these, to show that a difference is heard.
-  is_wrong: bool = false   /// Whether something there was not what its sources give. It is told.
+  own: [u8] = ""       /// The digest of the compiler.
+  is_on: bool = false  /// Whether results are kept and taken.
 }
 
-/// Reads what the runs before left for the output folder [out]. Where that cannot be, [s] has nothing and keeps
-/// nothing.
+/// Has [s] be about the results for the output folder [out].
 export positional fn open(m: &Shell.Shell, out: [u8], s: &Store) {
   let own = OwnCode.digest_of(OwnCode.program, "")
   s.folder = m.cache_in(out)
-  if own == "" or s.folder == "" or not s.cache.open(by = &m.system) { return }
+  if own == "" or s.folder == "" { return }
+  s.own = m.room.copy(own)
   s.is_on = true
-  s.verifies = m.verifies_cache
-  s.injects = m.injects_cache_fault
-  s.cache.compiler = m.room.copy(own)
-  if s.cache.begin(pack) { s.cache.read(m.read_cached(m.room.joined([s.folder, file])) else "") }
-}
-
-/// Writes what is new. A run does this as soon as it has all, so that one that is ended later has it too.
-export positional fn put(m: &Shell.Shell, s: &Store) {
-  if not s.is_on { return }
-  let bytes = s.cache.write(&m.room)
-  if bytes != "" {
-    Shell.make_folders(s.folder)
-    m.write_cached(m.room.joined([s.folder, file]), bytes)
-  }
-}
-
-/// Writes what is new, and gives back the memory.
-export positional fn close(m: &Shell.Shell, s: &Store) {
-  if not s.is_on { return }
-  put(&m, &s)
-  s.cache.close()
-  s.is_on = false
 }
 
 /// The key of the result [what], which follows from [words] and [sources].
-export positional fn key(m: &Shell.Shell, what: [u8], words: [[u8]], sources: [Assembling.Source]) -> [u8] {
+export positional fn key(m: &Shell.Shell, s: &Store, what: [u8], words: [[u8]], sources: [Assembling.Source]) -> [u8] {
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
+  let _ = p.long_text(s.own)
   let _ = p.string(what)
   for one in words { let _ = p.long_text(one) }
   for one in sources {
@@ -86,24 +59,50 @@ export positional fn digest(m: &Shell.Shell, bytes: [u8]) -> [u8] {
   return made
 }
 
-/// What was kept under [key], or nothing.
-export positional fn recall(s: &Store, key: [u8]) -> [u8] {
-  if not s.is_on or s.verifies or length(key) == 0 { return "" }
-  return s.cache.find(key)
+positional fn path_of(m: &Shell.Shell, s: &Store, key: [u8]) -> [u8] {
+  return m.room.joined([s.folder, "/", m.room.hex(CacheDigests.digest(&m.room, key))])
 }
 
-/// Keeps [bytes] under [key]. The first [given] of them say what the rest was made from beside the sources.
-export positional fn keep(s: &Store, key: [u8], bytes: [u8], given: u64) {
+// What the file of [key] has, or nothing if there is none or it is not a whole one of this compiler.
+positional fn there(m: &Shell.Shell, s: &Store, key: [u8]) -> [u8] {
+  let all = m.read_cached(path_of(&m, &s, key)) else { return "" }
+  if CacheDigests.compiler_of(all) != s.own or not CacheDigests.is_whole(all) { return "" }
+  return all[CacheDigests.front_bytes..] else ""
+}
+
+/// What was kept under [key], or nothing. With `--cache-verify` there is nothing, so that all is made again.
+export positional fn recall(m: &Shell.Shell, s: &Store, key: [u8]) -> [u8] {
+  if not s.is_on or m.verifies_cache or length(key) == 0 { return "" }
+  return there(&m, &s, key)
+}
+
+/// Keeps [bytes] under [key]. The first [given] of them say what the rest was made from beside what the key says. With
+/// `--cache-verify` they are held against what was there, where that was made from the same.
+export positional fn keep(m: &Shell.Shell, s: &Store, key: [u8], bytes: [u8], given: u64) {
   if not s.is_on or length(key) == 0 { return }
-  if s.verifies {
-    let was = s.cache.find(key)
-    let is_like = was != "" and (was[0..given] else "") == (bytes[0..given] else "")
-    if is_like and (was != bytes or s.injects) {
-      s.is_wrong = true
-      Shell.warn(if s.injects then "puckc: the changed byte of a cached result was found, as it has to be\n"
-          else "puckc: a cached result is not what its sources give. It was made again. Report a minimal program\n")
-      s.injects = false
+  if m.verifies_cache {
+    var was = there(&m, &s, key)
+    if was != "" and (was[0..given] else "") == (bytes[0..given] else "") {
+      let is_planted = m.plants()
+      if is_planted { was = changed(&m, was) }
+      if was != bytes { m.cache_differs(is_planted) }
     }
   }
-  s.cache.put(key, bytes)
+  let all: &[u8] = m.room.zeros(CacheDigests.front_bytes + length(bytes))
+  let front = &all[0..CacheDigests.front_bytes] else { return }
+  let body = &all[CacheDigests.front_bytes..] else { return }
+  if length(body) != length(bytes) { return }
+  Views.copy(to = body, from = bytes)
+  CacheDigests.put_front(front, body, s.own)
+  m.write_cached(path_of(&m, &s, key), all)
+}
+
+// [bytes] with another last one, as `--cache-fault` has them.
+positional fn changed(m: &Shell.Shell, bytes: [u8]) -> [u8] {
+  let made: &[u8] = m.room.zeros(length(bytes))
+  if length(made) != length(bytes) { return bytes }
+  Views.copy(to = made, from = bytes)
+  let last = sat(length(made) - 1)
+  made[last] = (made[last] else 0) ^ 1 else { return bytes }
+  return made
 }

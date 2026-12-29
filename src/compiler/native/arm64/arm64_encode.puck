@@ -53,7 +53,8 @@ export const aimed: u8 = 1
 // The largest frame whose record one `stp` writes while it moves the stack pointer: 7 bits count 8 bytes each.
 const near_frame: u32 = 504
 const page: u32 = 4096
-// No frame of a thread is larger, and every place in one is reached in two instructions.
+// A frame stays below this: the pages of one are touched up to a place that `sub` takes from `sp` in one instruction,
+// whose number of 12 bits counts pages of 4096 bytes (Arm ARM C6.2, SUB (immediate)). A larger one is refused (`R008`).
 const largest_frame: u64 = 1 << 24
 
 positional fn row(text: [u8]) -> u16 { return Arm64Instructions.row_of(text) }
@@ -1320,8 +1321,11 @@ positional fn end(w: &ArmPlaces.Work) {
 
 // Has [out] be what was noted, with a frame of [frame] bytes whose cold part begins at the label [cold].
 positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Source, out: &Emitted.Code) {
-  if w.m.wrong or w.refused or not w.m.n.finish() {
-    out.fault = if w.m.n.room.short then .room else if w.m.n.far then .frame else .instruction
+  if w.m.wrong or w.refused or w.large or not w.m.n.finish() {
+    out.fault = if w.m.n.room.short then .room
+        else if w.large then .large
+        else if w.m.n.far then .frame
+        else .instruction
     return
   }
   if w.m.lacks != 0 {
@@ -1375,7 +1379,7 @@ positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes)
   w.m.features = s.features
   let cold = w.m.n.new_label()
   if not lay_out(&w, &s, &homes) {
-    w.refused = true
+    w.large = not w.m.n.room.short
     return cold
   }
   enter(&w)

@@ -511,6 +511,12 @@ export const opt_one: CommandLines.Option = CommandLines.Option(
   name = "--one",
   says = "Check agreement across systems, processors, undone edits and compilers only.",
 )
+export const opt_states_part: CommandLines.Option = CommandLines.Option(
+  name = "--part",
+  value = "<part>",
+  kind = .text,
+  says = "Worker option. Try one part of what `states` compares, for a run of it.",
+)
 export const opt_and: CommandLines.Option = CommandLines.Option(
   name = "--and",
   multiple = true,
@@ -535,6 +541,37 @@ export const opt_make: CommandLines.Option = CommandLines.Option(
 export const opt_hook: CommandLines.Option = CommandLines.Option(
   name = "--hook",
   says = "Read a worktree hook event from standard input.",
+)
+export const opt_before: CommandLines.Option = CommandLines.Option(
+  name = "--before",
+  value = "<landing>",
+  kind = .text,
+  says = "Hold the landing against this one. Needed where its name is no number; else it is the number before.",
+)
+export const opt_seed_by: CommandLines.Option = CommandLines.Option(
+  name = "--seed-by",
+  value = "<compiler>",
+  kind = .text,
+  says = "Make the first seed with this compiler instead of the seed in the checkout.",
+)
+export const opt_land_only: CommandLines.Option = CommandLines.Option(
+  name = "--only",
+  value = "<group>",
+  kind = .text,
+  multiple = true,
+  says = "Run this group, and leave the others out. Such a landing is kept apart and is nobody's baseline.",
+)
+export const opt_keep_states: CommandLines.Option = CommandLines.Option(
+  name = "--keep-states",
+  value = "<why>",
+  kind = .text,
+  says = "Say why the layout of states changed with intent, and have `states` write what it expects anew.",
+)
+export const opt_land_part: CommandLines.Option = CommandLines.Option(
+  name = "--part",
+  value = "<word>",
+  kind = .text,
+  says = "Worker option. Do one part of a landing.",
 )
 export const opt_tool_timeout: CommandLines.Option = CommandLines.Option(
   name = "--tool-timeout",
@@ -666,16 +703,19 @@ export const verb_seed: [u8] = "seed"
 export const verb_worktree: [u8] = "worktree"
 export const verb_mcp: [u8] = "mcp"
 export const verb_measure: [u8] = "measure"
+export const verb_land: [u8] = "land"
 
 /// The names of the commands, in the order of the general and compiler help pages.
 export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
-  verb_move, verb_edit, verb_plant, verb_seed, verb_worktree, verb_mcp, verb_measure
+  verb_move, verb_edit, verb_plant, verb_seed, verb_land, verb_worktree, verb_mcp, verb_measure
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
-export positional fn is_compiler(name: [u8]) -> bool { return name == verb_states or name == verb_seed }
+export positional fn is_compiler(name: [u8]) -> bool {
+  return name == verb_states or name == verb_seed or name == verb_land
+}
 
 /// Whether [name] names a command.
 export positional fn is_command(name: [u8]) -> bool { return any(for one in verbs { one == name }) }
@@ -903,7 +943,7 @@ export positional fn with_command(
       operands = "[<world>...]",
       summary = "Compare world states, replays and live edits across targets.",
       details = "Defaults to all worlds, 36000 ticks each. Keeping results writes spec/states.txt and replay expectations.",
-      options = [opt_keep, opt_one],
+      options = [opt_keep, opt_one, opt_states_part],
     ))
     return does(command = command, shared = shared)
   }
@@ -987,6 +1027,18 @@ export positional fn with_command(
       details = "Replaces bootstrap/seed after the compiler reproduces itself on one core and with other hash tables. Needs src and tools without changes. Run only on the designated machine.",
       most = 0,
       options = [opt_make],
+    ))
+    return does(command = command, shared = shared)
+  }
+  if name == verb_land {
+    let command = stack(CommandLines.Command(
+      name = verb_land,
+      operands = "<landing>",
+      summary = "Run what a landing runs and hold it against the landing before.",
+      details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
+      least = 1,
+      most = 1,
+      options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_land_part],
     ))
     return does(command = command, shared = shared)
   }
@@ -1171,6 +1223,10 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
   }
   if name == verb_states and CommandLines.given(&parsed, opt_one) and (CommandLines.given(&parsed, opt_keep) or n > 0) {
     return refused("omit world names and --keep with", opt_one.name)
+  }
+  if name == verb_states and CommandLines.given(&parsed, opt_states_part) {
+    if n > 0 { return refused("omit world names with", opt_states_part.name) }
+    for o in stack([opt_keep, opt_one]) { if CommandLines.given(&parsed, o) { return conflict(opt_states_part, o) } }
   }
   if name == verb_check {
     if CommandLines.given(&parsed, opt_worker) {
@@ -1397,6 +1453,7 @@ example {
   accepts("edit", []) and accepts("edit", ["a", "--edits", "b", "--and", "c"])
   accepts("plant", ["a"])
   accepts("seed", [])
+  accepts("land", ["140", "--only", "cases", "--only", "links"]) and not accepts("land", [])
   accepts("worktree", ["a", "--remove"])
   accepts("mcp", ["--tool-timeout", "60"])
   accepts("measure", ["A.x", "--layouts", "1"])

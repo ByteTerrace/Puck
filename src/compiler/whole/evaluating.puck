@@ -13,6 +13,7 @@ import Interpreter
 import Kinds
 import Lists
 import Machines
+import Reckoning
 import Spans
 import Texts
 import Subjects
@@ -44,7 +45,7 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
     let is_there = row != 0 and m.readies() and m.runs(row - 1) and gives(&m, &c, one.type, &c.s.answered)
     if not is_there { c.s.answered.truncate(first) }
     var said = Refusal()
-    if not is_there and row != 0 { said = refusal(&m, &c) }
+    if not is_there and row != 0 { said = refusal(&m, &c, one.node) }
     c.s.kept.push(
       &c.s.answers,
       Subjects.Answer(
@@ -83,8 +84,9 @@ const most_named: u32 = 8
 
 const faults_word: [u8] = " faults: "
 
-// What the last run said, if a `fault` of the source ended it, and nothing for every other end.
-positional fn refusal(m: &Machines.Machine, c: &Writing.Writer) -> Refusal {
+// What the last run said, if a `fault` of the source ended it, and nothing for every other end. The run was for the
+// number that [node] gives.
+positional fn refusal(m: &Machines.Machine, c: &Writing.Writer, node: u32) -> Refusal {
   if m.halt.stop != .fault { return Refusal() }
   let text = stack(Lists.List(u8))
   m.words(&c.s.work, &text)
@@ -93,9 +95,16 @@ positional fn refusal(m: &Machines.Machine, c: &Writing.Writer) -> Refusal {
   let calls = stack(Lists.List(Machines.Halt))
   m.calls(&c.s.work, &calls)
   var by: [u8] = ""
+  if calls.count > 0 {
+    by = ", reached by "
+    // The code of the constant makes the first call, and is no function.
+    if let whole = Reckoning.constant_around(&c, node) {
+      by = c.s.kept.joined([by, "the constant `", c.s.tree.declared(whole), "` -> "])
+    }
+  }
   for k in 0..min(calls.count, most_named) {
     let one = calls.get(k) else { break }
-    let before: [u8] = if k == 0 then ", reached by `" else " -> `"
+    let before: [u8] = if k == 0 then "`" else " -> `"
     by = c.s.kept.joined([by, before, name_of(&c, one), "`"])
   }
   if calls.count > most_named {

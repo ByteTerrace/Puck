@@ -477,6 +477,52 @@ Git checks out a text file instead. Follow the link in [AGENTS.md](../../AGENTS.
 [ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link
 that folder alone, and run it at the root.
 
+## Landing
+
+    puckc land 140
+
+runs what a landing runs, in the same way on every system, and holds it against landing 139: `--before <M>` names another
+one, which is needed where the name is no number. The landing keeps its results in `out/t140`, and the builds of its
+worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
+[seed](../../bootstrap/seed/README.md), so run it whole on the machine that is meant for that. `--seed-by <compiler>`
+makes the first seed with another compiler than the one in the checkout.
+
+The groups are [a table](landings.puck): the name of each, when it runs and on how many cores, what it runs, what it
+keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone. The seed that
+was made does the rest: the lanes `a` to `d` side by side where the machine has the cores of all of them, else one after
+the other, and then the groups that take all cores. `--only <group>`, as often as wanted, runs those alone in
+`out/t140-only`, which is nobody's baseline.
+
+Each group says `name: ok` or `name: BAD why` and how long it took. A group that compared nothing, ended without a
+verdict or did not run is `BAD`. The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
+
+The folder of a landing is what the next one is held against:
+
+| File | What it holds |
+|---|---|
+| `commit` | The commit that the landing began at |
+| `puckc.exe` or `puckc` | The seed that it made, which that commit does not have |
+| What the table names under what a group keeps | What that group found |
+| `landed` | The names of these, written once all groups have run, whatever their verdicts |
+
+All of that is looked for before anything is removed. A commit that is no ancestor of HEAD, or a file that `landed` names
+and that is not there, is `NO BASELINE`, and nothing changes. A folder without `landed` needs `commit` and
+`cases-new.txt`, and with a file `by-land` its seed and what its groups compare. A group that `landed` does not name keeps
+its first result and says so.
+
+Each group writes what the programs said to files of the landing, and the words of a verdict say where to look. Some
+groups read files of the checkout that Git does not have:
+
+| Path | Group | |
+|---|---|---|
+| `out/held/<folder>/*.puck` | `hold` | Small programs whose first line says `// wrong` or `// right`. Without a folder it is `BAD`. |
+| `out/reproductions/*.puck` | `kept` | Programs that have to be answered as they were. Without one it is `BAD`. |
+| `out/known-world-checks.txt` | `worlds-check` | The failures of the worlds that are known. Without the file none is. |
+| `out/known-states.txt` | `states` | The lines in short of `states` that are known. Without the file none is. |
+
+`pages` needs `node`, and is `BAD` without it. Where the layout of states changed with intent, `--keep-states <why>` has
+`states` write what it expects anew: review and commit what it wrote.
+
 ## A page of the web
 
     puckc page --serve
@@ -578,12 +624,24 @@ does not end, or whose log names no recording, is named too, and the command lea
 
 ## What a save does again
 
-`run` and `page` keep in one pack what they made: the plan of each world, the names that the sources declare, the
-node and the host. A key is the digest of all that a result follows from: what was asked and each source with its path.
-So a save makes the plans anew of all worlds whose sources it changed, and takes the rest. The pack lies in `<out>/cache`,
-or in the [folder that several trees share](#several-agents-on-one-machine), with the digest of the compiler that wrote
-it, and nobody else reads it. `check`, `ask`,
-`rename`, `change`, `move` and `edit` keep something too, and every other command makes all that it needs anew.
+`run` and `page` keep the plan of each world and node with the files that it names, what the sources declare and the
+host, each in a file of its own. A key is the digest of all that a result follows from: the compiler, what was asked,
+each source with its path and, for a plan, the plan that the store has of that world, whose states the next one takes
+over. The folder of the store is no part of it. So a run into another folder takes what an earlier one made, and a save
+makes anew the plans of the worlds whose sources it changed and takes the rest.
+
+What has to be made again is not made from nothing. `run`, `page`, `compose`, `build` and `link` keep what was proved
+and checked of each function, and its code, in one [pack](../compiler/whole/packs.puck) for each thing that is built: an
+edit proves and translates the functions that it reaches. `link` keeps the program too, and takes it where the sources
+and what is asked are the same.
+
+All of that lies in `<out>/cache`, for `link` in `cache` beside what it writes, or in the
+[folder that several trees share](#several-agents-on-one-machine). Any number of commands can use it at once. Every file
+takes the place of the one before in one step and says which compiler made it, which alone reads it. A file that cannot be written, as where
+Windows keeps the one before while another command reads it, is named with the reason, the command goes on, and what it
+would have held is made again. `why` and `check`
+take none of the proofs and code, and every command that is not named here but `check`, `ask`, `rename`, `change`,
+`move` and `edit`, which keep something too, makes all that it needs anew.
 
 ### What a check does again
 
@@ -635,11 +693,12 @@ the code that `check` tries for that target.
 
 Whatever a check or a run begins to read has to become part of a key, or a save takes code that is wrong and no test of
 the source finds it. `--cache-report` says how many files `check` has to look
-into and which, and how long each part of `run` took. `--cache-verify` takes nothing: `check`
-checks every file and `run` makes every plan and program again, and either holds that against what was kept. It ends with
-1 where that is something else: then a key leaves something out. So a `run` with it that follows edits asks this of each
-save. `--cache-fault` shows that the comparison works: it changes one byte of the first result
-that is compared, so the command has to say so and to end with 1, and it says too if there was none to change.
+into and which; of a `run`, `compose` or `link` it says what was taken and what was made, and of a `run` how long each
+part took. `--cache-verify` takes nothing: `check` checks every file and a build makes every plan, program, proof and
+function again, and either holds that against what was kept. It ends with 1 where that is something else: then a key
+leaves something out. So a `run` with it that follows edits asks this of each save. `--cache-fault` shows that the
+comparison works: it changes one byte of the first result that is compared, so the command has to say so and to end
+with 1, and it says too if there was none to change.
 What `check` learns of one file can bring back others that it knew, so it may read more than once. Where that does not
 settle, which is a bug of `puckc`, it checks everything anew without the cache, tells what that finds, names the files that
 did not settle and ends with 1. `--cache-unsettled` brings that about: it doubts one file that is known behind each reading
@@ -649,8 +708,9 @@ What comes out never hangs on how many threads there are: `puckc seed` makes the
 `puckc states` plays each world four times: as machine code, as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again (WebReader), and as code for every x86-64
 while the node goes back every few ticks and plays them once more, as it does [after a
-fault](../../spec/plan.md#a-tick-that-fails). In the first three ways it plays
-each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
+fault](../../spec/plan.md#a-tick-that-fails). It plays
+each [replay beside a world](../../spec/input.md#a-test-of-a-world) as machine code, and in the first three ways where
+worlds are named or `--keep` writes, since otherwise OneWorld compares each tick of it in every form. It looks at what [a replay that somebody
 watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
 data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) (OneWorld, alone with `--one`): one plan
@@ -665,7 +725,10 @@ A run that dies or hangs is told with its exit code and what it said last. With
 
 Whether every world has a plan for each system is asked first. Each world is made and played in processes of its own, so
 that what it took of the system is given back before the next one: on Linux all of them in one process meet the limit
-`vm.max_map_count`. What
+`vm.max_map_count`. Processes that need nothing of each other run side by side, as many as the cores hold or as
+`--cores` says, and one that plays worlds keeps two cores, so that what runs on several threads is tried. What they say
+comes in the same order every time. Each says it to a file under `out/states/said`, which the last line names, and
+of a run that plays worlds only one that failed says it here as well. What
 was wrong stands once more at the end, with whether `--keep` wrote [the states](../../spec/states.txt). `puckc states
 pinball` plays that world and its replays alone, and with `--keep` changes no line of another. It leaves out what is asked
 of all worlds together, so it is no substitute for the whole before a push.

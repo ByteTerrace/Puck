@@ -74,7 +74,7 @@ const code_length = 5
 const sentence_room = 1200
 const tell_room = 2048
 
-// Host exit codes; node exit codes pass through unchanged. elsewhere: all worlds locked by another process.
+// Host exit codes; node exit codes pass through unchanged, but for [Boots.replay_parted], which is refused. elsewhere: all worlds locked by another process.
 // unshown and unfit come from the node, with details in its last log line.
 enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 unshown = 4 unfit = 5 }
 
@@ -647,7 +647,10 @@ fn run_node(l: &Launch, plays: &[Replays.Play; Replays.most_plays]) -> u32 {
       let line = Host.last_line()
       if result == u32(Exit.unfit) { Terminal.because(plain = "", line = line) }
       if result == u32(Exit.unshown) { explain_node(line = line) }
-      return result
+      if result != Boots.replay_parted { return result }
+      // `puckc run` ends with the same code for a replay that does not hold.
+      Terminal.explain(text = "The replay did not come to the states that it says.\n")
+      return u32(Exit.refused)
     }
     Host.swap_begin()
     Bytes.copy(to = address(l.node), from = Host.next_plan(), count = length(l.node))
