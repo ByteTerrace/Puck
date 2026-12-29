@@ -399,7 +399,8 @@ positional fn may_run_early(f: &Finder, at: u32) -> bool {
   return false
 }
 
-// The branch that is all that the region [r] has, but for steps that can run ahead of the fork ([may_run_early]), and
+// The branch that is all that the region [r] has, but for steps in front of it that can run ahead of the fork
+// ([may_run_early]), and
 // which asks for [subject] too, or [nowhere]. What only its question reads is left out then, and those steps are added
 // to [Finder.early]. There are [most_twice] of them at most, little enough to work out in runs that need none.
 //
@@ -432,7 +433,8 @@ positional fn goes_on(f: &Finder, r: u32, subject: u32, all: Stretch, keeps_fron
   while at < region.end bound greatest(u32) {
     let is_own = at == found or f.step_at(at).op == .yield or (f.is_out[at] else false)
     if not is_own {
-      if sat(f.early.count - early) >= most_twice or not may_run_early(&f, at) {
+      // What stands behind the branch can read what it gives.
+      if at > found or sat(f.early.count - early) >= most_twice or not may_run_early(&f, at) {
         returns(&f, mark)
         f.early.truncate(early)
         return nowhere
@@ -1226,4 +1228,23 @@ example {
     "    yield %t\n  }\n  return %r\n}\n",
   ])
   not hands_on(&room, &from, source, stack([10u128, 11, 12]))
+}
+
+// What stands behind the inner question can read what that gives, so it is not written ahead of the fork.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = room.joined([
+    "module m\nfn @f(%x: u32) -> (u32) effect pure {\n",
+    "  %z = const u32 0\n  %one = const u32 1\n  %two = const u32 2\n  %a = eq %x, %z\n",
+    "  %r = if %a -> (u32) {\n    %p = const u32 10\n    yield %p\n  } else {\n",
+    "    %b = eq %x, %one\n    %t = if %b -> (u32) {\n",
+    "      %q = const u32 11\n      yield %q\n    } else {\n      %d = eq %x, %two\n",
+    "      %u = if %d -> (u32) {\n        %v = const u32 12\n        yield %v\n      } else {\n",
+    "        %w = const u32 13\n        yield %w\n      }\n      yield %u\n    }\n",
+    "    %s = or %t, %one\n    yield %t\n  }\n  return %r\n}\n",
+  ])
+  not hands_on(&room, &from, source, stack([10u128, 11, 12, 13]))
 }
