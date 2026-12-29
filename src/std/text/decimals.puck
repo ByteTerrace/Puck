@@ -785,7 +785,7 @@ positional fn is_halved(as: Format, bits: u64, zeros: u32 in most_digits..=most_
   // One less in the last place and nines behind it. A number whose only digit is 1 has just the nines.
   let last = end - 1 else { return false }
   room[last] = wrap(room[last] - 1)
-  let head = room[from..end] else ""
+  let head: [u8] = room[from..end] else ""
   let below = strung(if head == "0" then "" else head, "9", zeros, "", low, &to)
   return bits_of(below, read(below, 0), as) == bits
 }
