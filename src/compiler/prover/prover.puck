@@ -244,7 +244,7 @@ positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
   // (`Rulings.cut_in`). Code is made for all that is known.
   for v in k.fitting.used() {
     let limits = Proof.limits(&k, k.body.value(v).type)
-    if let to = &k.made[v] { to = to.meet(limits) }
+    if let noted = &k.made[v] { noted = noted.meet(limits) }
   }
   to.ranges = k.made
   to.numbers = k.numbers
