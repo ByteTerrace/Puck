@@ -1170,15 +1170,18 @@ positional fn fresh(c: &Edited.Code, type: Pir.Type) -> u32 {
   return c.fresh(type, nowhere, added_name, c.copies)
 }
 
-// A step like [row] with one result of [type]: before [Plan.before], or at the end of [region].
+// A step like [row] with one result of [type]: before [Plan.before], or at the end of [region]. A number that the step
+// makes of constants alone is a constant here, since no pass behind this one folds it.
 positional fn put(c: &Edited.Code, p: &Plan, row: Pir.Step, reads: [u32], type: Pir.Type, region: u32) -> u32 {
   let made = fresh(&c, type)
   var one = row
   one.mark = c.step(p.loop_).mark
-  if region == nowhere {
-    let _ = c.add(one, reads, [made], p.before)
-  } else {
-    let _ = c.append(one, reads, [made], region)
+  let at = if region == nowhere then c.add(one, reads, [made], p.before) else c.append(one, reads, [made], region)
+  let is_number = type.lanes == 1 and Edited.is_expression(one.op) and one.op != .constant and one.op != .vector
+  if is_number and all(for v in reads { number_of(&c, v) != none }) {
+    c.work_out(at)
+    let known = c.known_at(made)
+    if known.count == 1 { c.become(at, Pir.Step(op = .constant, extra = known), c.no_values()) }
   }
   return made
 }
@@ -1618,21 +1621,39 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     all_done = two(&c, &p, .equal, full, turns, truth, yes)
   }
   c.room.push(&gives, all_done)
-  does(&c, &p, Pir.Step(op = .yield), gives.used(), yes)
-  let not_done = number(&c, &p, truth, 0, no)
-  let kept = stack(Lists.List(u32))
-  c.room.push_all(&kept, starts.used())
-  c.room.push(&kept, not_done)
-  does(&c, &p, Pir.Step(op = .yield), kept.used(), no)
+  // Where a constant says that the blocks run, as for a count that is one, or with masks and nothing to ask in front,
+  // nothing asks it: they stand where the branch stood, and what they reach is read as it is. With masks they do every
+  // turn, also the one that a loop takes where its end is not ahead of it, since the count of turns is 1 then.
+  let runs_always = (number_of(&c, may) else 0) == 1
+  if runs_always {
+    c.splice(yes, first_branch)
+    c.remove(first_branch)
+  } else {
+    does(&c, &p, Pir.Step(op = .yield), gives.used(), yes)
+    let not_done = number(&c, &p, truth, 0, no)
+    let kept = stack(Lists.List(u32))
+    c.room.push_all(&kept, starts.used())
+    c.room.push(&kept, not_done)
+    does(&c, &p, Pir.Step(op = .yield), kept.used(), no)
+  }
+  let reached_ = if runs_always then gives.used() else after.used()
 
   // The loop as it was, for what is left, in a branch of its own. It goes on with what the blocks reached.
   let again = stack(Lists.List(u32))
-  for k in 0..carried { c.room.push(&again, after.get(k) else nowhere) }
+  for k in 0..carried { c.room.push(&again, reached_[k] else nowhere) }
+  // Where the blocks are known to do every turn, nothing is left and the loop goes.
+  if runs_always and (number_of(&c, all_done) else 0) == 1 {
+    for k in 0..gave.count { c.replace(gave.get(k) else nowhere, again.get(k) else nowhere) }
+    c.remove(at)
+    for one in c.order(0) { c.settle(one) }
+    return
+  }
   let results = stack(Lists.List(u32))
   for v in gave.used() { c.room.push(&results, fresh(&c, c.type(v))) }
   c.set_reads(at, again.used())
   c.set_gives(at, results.used())
-  let second = c.add(Pir.Step(op = .branch, mark = mark), [done], gave.used(), at)
+  let is_done = if runs_always then all_done else done
+  let second = c.add(Pir.Step(op = .branch, mark = mark), [is_done], gave.used(), at)
   let finished = c.region(second)
   let rest = c.region(second)
   if let branch = &c.steps.used()[second] {
@@ -1956,6 +1977,40 @@ property(how: u32 in 0..20, nth: u32 in 0..8, masks: bool, limit: u32 in 1..=40,
   let came = tries(source, masks, 1200, 0, turns)
   let is_taken = has_way(how, nth, masks) and (masks or limit + 1 >= 32 >> (nth / 2))
   came == (if not is_taken then Trial.refused else if turns > limit then .stopped else .same)
+}
+
+// How many loops the pass leaves of the loop that goes up to a number, whose turn is [how] over numbers of [nth].
+positional fn loops_of(how: u32 in 0..20, nth: u32 in 0..8, masks: bool) -> u32? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = loop_of(&room, kinds[nth], "u64", .less, 1, turn_of(&room, how, nth, 0))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return none }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return none }
+  if not Pir.show(of = &m, function = f, to = &body) { return none }
+  c.read(&body)
+  let _ = run(&c, masks, body.params)
+  var loops: u32 = 0
+  for at in c.order(0) { if c.step(at).op == .loop { loops = sat(loops + 1) } }
+  return loops
+}
+
+// With masks the blocks do every turn of such a loop, so none is left for the rest, and what stands behind reads what
+// the blocks reached: the sum and the counter, for no number ahead, which is one turn, and for fewer than a block.
+example {
+  loops_of(0, 4, true) == 1
+  loops_of(0, 4, false) == 2
+  tried(0, 4, .less, true, 1200, 0, 0, 0) == .same
+  tried(0, 4, .less, true, 1200, 0, 0, 1) == .same
+  tried(0, 4, .less, true, 1200, 0, 0, 7) == .same
+  tried(0, 4, .less, true, 1200, 0, 0, 8) == .same
 }
 
 // A turn that proves its counter to be one of three numbers, which fills no block of bytes without a mask.

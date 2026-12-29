@@ -83,23 +83,35 @@ export positional fn step(l: &Lowered.Lowered, from: Lowered.Place, k: u32, byte
   return Lowered.Place(base = made, at = from.at)
 }
 
-/// A loop whose turn is written: its step, the number of the turn, and the region around it.
-export struct Turning { row: u32 = 0 k: u32 = 0 around: u32 = 0 }
+/// A loop whose turn is written: its step, the number of the turn, the number of turns and the region around it.
+export struct Turning { row: u32 = 0 k: u32 = 0 count: u32 = 0 around: u32 = 0 }
 
 /// Begins a loop of [count] turns, one at least, and writes into it until [ends].
 export positional fn begin(l: &Lowered.Lowered, count: u32) -> Turning {
-  let row = l.put(Pir.Step(op = .loop, traits = .indexed, number = count), [])
+  return counted(&l, l.constant(Pir.single(kind = .u32), u128(count)), count)
+}
+
+// Begins a loop that goes from 0 up to the number [count], which is not 0 and at most [most]. It carries its number and
+// asks for another turn below [count], as a `for` of a source does. So what takes such a loop takes this one too:
+// `Lanewise` has it in lanes on a processor without masks as well, and `Clearings` sees a buffer that it writes whole.
+positional fn counted(l: &Lowered.Lowered, count: u32, most: i64) -> Turning {
+  let word = l.c.type(count)
+  let zero = l.zero(word)
+  let row = l.put(Pir.Step(op = .loop, traits = .ends, number = most), stack([zero]))
   let around = l.region
   let region = l.c.region(row)
   if let own = &l.c.steps.used()[row] { own.region = region }
-  let k = l.fresh(Pir.single(kind = .u32))
+  let k = l.fresh(word)
   l.c.set_params(region, stack([k]))
   l.region = region
-  return Turning(row = row, k = k, around = around)
+  return Turning(row = row, k = k, count = count, around = around)
 }
 
 export positional fn ends(l: &Lowered.Lowered, one: Turning) {
-  let _ = l.put(Pir.Step(op = .next), [])
+  let word = l.c.type(one.k)
+  let next = l.both(.add, .proved, one.k, l.constant(word, 1))
+  let _ = l.put(Pir.Step(op = .next, traits = .optional), stack([next, l.both(.less, .proved, next, one.count)]))
+  l.c.set_gives(one.row, stack([l.fresh(word)]))
   l.region = one.around
 }
 
@@ -122,17 +134,9 @@ positional fn turns_by(l: &Lowered.Lowered, count: u32, most: u64, do: fn(k: u32
   let inside = l.c.region(row)
   if let own = &l.c.steps.used()[row] { own.region = inside }
   l.region = inside
-  let loop_ = l.put(Pir.Step(op = .loop, traits = .ends, number = i64(clamp(most, 1, 1 << 32))), stack([zero]))
-  let region = l.c.region(loop_)
-  if let own = &l.c.steps.used()[loop_] { own.region = region }
-  let k = l.fresh(word)
-  l.c.set_params(region, stack([k]))
-  l.region = region
-  do(k = k)
-  let next = l.both(.add, .proved, k, l.constant(word, 1))
-  let _ = l.put(Pir.Step(op = .next, traits = .optional), stack([next, l.both(.less, .proved, next, count)]))
-  l.c.set_gives(loop_, stack([l.fresh(word)]))
-  l.region = inside
+  let one = counted(&l, count, i64(clamp(most, 1, 1 << 32)))
+  do(k = one.k)
+  ends(&l, one)
   let _ = l.put(Pir.Step(op = .yield), [])
   l.region = outer
 }
@@ -328,7 +332,10 @@ export positional fn begins_each(
   let row = types.row(type)
   if row.traits & .begins_apart == .none { return }
   let size = max(row.bytes, 1)
-  turns_by(&l, count, most, (k) { starts(&l, type, step(&l, to, l.both(.add, .proved, first, k), size)) })
+  // The address of the first one is worked out in front, so that a turn names its element by its own number alone, which
+  // `Lanewise` asks of a loop that it takes.
+  let from = step(&l, to, first, size)
+  turns_by(&l, count, most, (k) { starts(&l, type, step(&l, from, k, size)) })
 }
 
 // Writes the numbers with which a value of [type] begins that are not zero.

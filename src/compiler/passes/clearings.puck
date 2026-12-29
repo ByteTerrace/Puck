@@ -230,11 +230,11 @@ positional fn visits(p: &Pools.Pool, u: &Uses, r: u32) depth most_followed bound
 }
 
 // The buffer that the item [one] writes whole, if it is a loop that does no more than that: each turn stores one
-// element of it, from the first to the last. Else 0.
+// element of it, from the first to the last, by a number that is 0 in the first turn and 1 more in each behind it
+// ([turns_over]). Else 0.
 positional fn covers(p: &Pools.Pool, u: &Uses, one: Pools.Item) -> u32 {
-  if one.step.op != .loop or one.step.traits & .indexed == .none or one.side == nowhere { return 0 }
+  if one.step.op != .loop or one.side == nowhere { return 0 }
   let turn = p.region(one.side)
-  if turn.until != nowhere { return 0 }
   var found = nowhere
   var at = turn.first
   while at != nowhere bound greatest(u32) {
@@ -251,15 +251,48 @@ positional fn covers(p: &Pools.Pool, u: &Uses, one: Pools.Item) -> u32 {
   let address = p.stand(given[1] else nowhere)
   let element = p.node(address)
   if element.op != .index { return 0 }
-  if p.stand(p.kid(address, 1)) != p.stand(p.listed(turn.params)[0] else nowhere) { return 0 }
+  let turns = turns_over(&p, one, turn, p.bare(p.stand(p.kid(address, 1)))) else { return 0 }
   let base = p.stand(p.kid(address, 0))
   let buffer = u.of[base] else 0
   if buffer == 0 { return 0 }
   let made = p.items.get(u.made[buffer] else nowhere) else { return 0 }
   if made.reads.count != 0 or base != p.stand(p.listed(made.gives)[0] else nowhere) { return 0 }
   let bytes = Scouting.bytes_of(p.type(p.stand(given[0] else nowhere)))
-  let is_all = i128(element.number) * i128(one.step.number) == i128(made.step.number)
+  let is_all = i128(element.number) * turns == i128(made.step.number)
   return if element.number == i64(bytes) and is_all then buffer else 0
+}
+
+// How many turns the loop [one] with the turn [turn] takes, if [number] is 0 in its first turn and 1 more in each
+// behind it, and the loop takes all of them: its index, where it asks nothing and turns as often as its bound says, or
+// what it carries from 0 and goes on with while the next one is below a number. Else `none`.
+positional fn turns_over(p: &Pools.Pool, one: Pools.Item, turn: Pools.Region, number: u32) -> i128? {
+  let params = p.listed(turn.params)
+  let skip: u32 = if one.step.traits & .indexed != .none then 1 else 0
+  if turn.until == nowhere {
+    let is_index = skip == 1 and number == p.stand(params[0] else nowhere)
+    return if is_index then i128(one.step.number) else none
+  }
+  // A node asks `less`, or `equal` under a `not`, which is what `unequal` is here (`Folds`).
+  let ask = p.stand(turn.until)
+  let is_unequal = p.node(ask).op == .complement
+  let test = if is_unequal then p.stand(p.kid(ask, 0)) else ask
+  if p.node(test).op != (if is_unequal then Pir.Op.equal else .less) { return none }
+  let starts = p.listed(one.reads)
+  let ends = p.listed(turn.ends)
+  for k in 0..length(starts) {
+    if p.stand(params[u64(skip) + k] else nowhere) != number { continue }
+    if (p.value(p.bare(p.stand(starts[k]))) else -1) != 0 { return none }
+    let next = p.bare(p.stand(ends[k] else nowhere))
+    if p.node(next).op != .add or p.bare(p.stand(p.kid(next, 0))) != number { return none }
+    if (p.value(p.bare(p.stand(p.kid(next, 1)))) else 0) != 1 { return none }
+    let x = p.bare(p.stand(p.kid(test, 0)))
+    let y = p.bare(p.stand(p.kid(test, 1)))
+    // The two sides of `equal` stand in either order.
+    if x != next and (not is_unequal or y != next) { return none }
+    let end = p.value(if x == next then y else x) else { return none }
+    return if end >= 1 and end <= i128(one.step.number) then end else none
+  }
+  return none
 }
 
 // Has each branch and each loop in the region [r] that does no more than to give values be one that nobody misses, and
