@@ -4,6 +4,8 @@
 // puckc check prints "All checks passed"
 // puckc check --passes prints "All checks passed"
 // puckc ask Echoes.asked --code lacks "setb"
+// The room is compared once: what asks the answer does not compare it again.
+// puckc ask Echoes.asked --code prints 1 time "cmp "
 // puckc ask Echoes.asked_later --code lacks "setb"
 module Echoes
 
