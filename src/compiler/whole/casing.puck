@@ -257,7 +257,8 @@ positional fn tried(m: &Shell.Shell, h: &Making.Making, crew: Crews.Crew, host: 
   let unpaired = Examining.unpaired_words(&m.room, told.hidden, told.twice)
   // The reader runs no two runs, and the run of machine code has told of them.
   if unpaired != "" and not tries.reads { Shell.warn(m.room.joined([unpaired, ".\n"])) }
-  let unread = Examining.unread_words(&m.room, told.unread)
+  let seconds = h.program.effort.test_seconds
+  let unread = Examining.unread_words(&m.room, told.unread, told.unread_at, seconds)
   if unread != "" { Shell.warn(m.room.joined([unread, ".\n"])) }
 }
 

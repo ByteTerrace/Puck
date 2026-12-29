@@ -23,7 +23,9 @@ import Texts
 import Trapping
 
 const page: u64 = 4096
-// The most instructions of a call: more than it has time for in the usual seconds of one, so the clock ends it first.
+// The most instructions of a call. In the ten seconds of one input a processor runs some 10^11 instructions, which at
+// some hundred for each are 10^9 of the call, a quarter of this: so the clock ends a call that is too long first, and
+// this one ends a call where the clock does not.
 const most_instructions: u64 = 1 << 32
 // The stack that the reader itself takes of the thread that runs it, far more than its few frames do.
 const reader_stack: u64 = 65536
