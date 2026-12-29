@@ -34,7 +34,7 @@ Put the command first. Each option value occupies a separate word. Quote a value
 Use `--and` between complete programs or `--root <file>` with search directories for one program.
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
-A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes. Review those changes before keeping them.
+A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes. `format` names each file that it cannot read or that has a mistake, formats the others and exits 1. Review those changes before keeping them.
 
 If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in

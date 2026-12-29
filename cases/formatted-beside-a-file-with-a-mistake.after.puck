@@ -1,0 +1,6 @@
+// `format` of a list of files formats each that it can, names each that it cannot and ends with an error. The copy that
+// the command gets has two empty lines where the command stands here, which `format` writes as one.
+
+module Listed
+fn one() -> u32 { return 1 }
+example { one() == 1 }
