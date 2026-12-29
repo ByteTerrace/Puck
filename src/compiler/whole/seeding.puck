@@ -169,18 +169,25 @@ export positional fn program(m: &Shell.Shell, home: [u8], system: Systems.System
 
 // Does [program] with the program in memory of [lasting], and all else in the room of [m].
 positional fn built(m: &Shell.Shell, home: [u8], system: Systems.System, lasting: &Supplies.Supply) -> [u8] {
+  let paths = stack(Lists.List(Shell.Path))
+  if not files(&m, home, system, &paths) { return "" }
+  return linked(&m, paths.used(), system, &lasting)
+}
+
+/// Puts the files of which this compiler is made as a program of [system] behind [to], out of the checkout at [home].
+/// Returns whether they were found, and else says why not.
+export positional fn files(m: &Shell.Shell, home: [u8], system: Systems.System, to: &Lists.List(Shell.Path)) -> bool {
   let places = stack(Lists.List(Shell.Path))
   Systems.paths(&m, home, folders, &places)
-  let paths = stack(Lists.List(Shell.Path))
-  let own = Rooting.files(&m, m.room.joined([home, root]), places.used()) else { return "" }
-  m.room.push_all(&paths, own)
+  let own = Rooting.files(&m, m.room.joined([home, root]), places.used()) else { return false }
+  m.room.push_all(&to, own)
   // The host of a page is a program of its own, and has a folder there.
   let more: [u8] = if system == .web then " src/host/web/os.puck src/host/web/sampler.puck"
       else m.room.joined(
         [" src/host/", Systems.name_of(system), "/* src/system/", Systems.name_of(system), "/stops.puck"],
       )
-  Systems.paths(&m, home, m.room.joined([beside, more]), &paths)
-  return linked(&m, paths.used(), system, &lasting)
+  Systems.paths(&m, home, m.room.joined([beside, more]), &to)
+  return true
 }
 
 // The program of the files [paths] for [system] in memory of [lasting], or nothing once it said why there is none.

@@ -22,8 +22,9 @@
 /// that is left open.
 ///
 /// What the sides cost has a key of its own ([price_key]): that of the line, the values whose range a use has to show,
-/// and the code that prices (`OwnCode.price`), which is the passes, the back end and the linker as far as the price
-/// model reaches them. So a change there weighs every line again and proves none.
+/// which values of the line's code are its two sides (`Replacing` picks them, and the line's key has the code that they
+/// are values of), and the code that prices (`OwnCode.price`), which is the passes, the back end and the linker as far
+/// as the price model reaches them. So a change there weighs every line again and proves none.
 ///
 /// Only that a line holds is ever kept, and only a price that the model came to. What does not hold, or has no price,
 /// is found and told each time. Whether a use can take a line is not kept, which hangs on the other code of the program
@@ -48,8 +49,8 @@ import Texts
 const nowhere: u32 = Pir.nowhere
 
 // Another way to make a key or to say what was found gets another number, for a line and for a price.
-const form: u32 = 2
-const price_form: u32 = 1
+const form: u32 = 3
+const price_form: u32 = 2
 
 /// How a line was found to hold: by a proof, or since no input is left that was not tried. No other word says anything,
 /// so a changed one is no answer.
@@ -114,15 +115,25 @@ export positional fn key_of(k: &Keys, m: &Pir.Module, root: u32, inputs: &Domain
 }
 
 /// The key of the price that [by] comes to for the line with the key [line], of whose values [bounds] says which lie in
-/// which ranges, or nothing where the line has no key or [by] no digest of what prices.
-export positional fn price_key(room: &Supplies.Supply, by: Compiler, line: [u8], bounds: [u32]) -> [u8] {
+/// which ranges and whose sides are the values [lefts] and [rights] of its code, or nothing where the line has no key
+/// or [by] no digest of what prices.
+export positional fn price_key(
+  room: &Supplies.Supply,
+  by: Compiler,
+  line: [u8],
+  bounds: [u32],
+  lefts: [u32],
+  rights: [u32],
+) -> [u8] {
   if line == "" or by.price == "" { return "" }
   let p = stack(Pens.Pen)
   p.write(&room.from)
   let _ = p.word(price_form)
   let _ = p.long_text(by.price)
   let _ = p.long_text(line)
-  let _ = p.list(items = bounds, each = (one) { p.word(one) })
+  for words in stack([bounds, lefts, rights]) {
+    let _ = p.list(items = words, each = (one) { p.word(one) })
+  }
   return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
 }
 
@@ -156,12 +167,16 @@ positional fn put_inputs(s: &StepKeys.Keys, i: &Domains.Inputs) {
   for one in i.known.used() { put_wide(&s, one) }
 }
 
+// All that the prover, the trial or the weighing reads of an item: a member that one of them reads and the key lacks
+// is a stale proof.
 positional fn put_item(s: &StepKeys.Keys, one: Domains.Item) {
   let says = bit(one.many) | (bit(one.closed) << 1) | (bit(one.chooses) << 2) | (bit(one.partial) << 3)
   // The number of a type is another one in each program. All that is asked of it stands in the other members.
   s.put(stack([says, u32(u8(one.kind)), one.at, one.tag, one.facts, one.owner, one.length_at, one.stride]))
   for number in stack([one.named, one.low, one.span]) { put_wide(&s, number) }
   for span in stack([one.known, one.names, one.element]) { put_span(&s, span) }
+  s.put(stack([bit(one.pattern != none)]))
+  put_wide(&s, u256((one.pattern else 0)))
 }
 
 positional fn put_span(s: &StepKeys.Keys, one: Spans.Span) { s.put(stack([one.at, one.count])) }
@@ -312,13 +327,18 @@ example {
   key_with(&room, "main", "", "", front_of(&room, some_compiler, Effort.Effort(draws = 1600)), &i) != key
   key_with(&room, "main", "", "", front_of(&room, Compiler(whole = some_digest), Effort.Effort()), &i) == ""
   // A price goes by what prices, by the line and by the values that a use has to show, and by nothing else.
-  let cost = price_key(&room, some_compiler, key, [0, 1, 9])
+  let cost = price_key(&room, some_compiler, key, [0, 1, 9], [3], [4])
   length(cost) == Pens.digest_bytes and cost != key
-  price_key(&room, prover, key, [0, 1, 9]) == cost
-  price_key(&room, elsewhere, key, [0, 1, 9]) != cost
-  price_key(&room, some_compiler, key, [0, 1, 8]) != cost
-  price_key(&room, some_compiler, some_digest, [0, 1, 9]) != cost
-  price_key(&room, some_compiler, "", []) == "" and price_key(&room, Compiler(prover = some_digest), key, []) == ""
+  price_key(&room, prover, key, [0, 1, 9], [3], [4]) == cost
+  price_key(&room, elsewhere, key, [0, 1, 9], [3], [4]) != cost
+  price_key(&room, some_compiler, key, [0, 1, 8], [3], [4]) != cost
+  price_key(&room, some_compiler, some_digest, [0, 1, 9], [3], [4]) != cost
+  // Other sides of the same line have another price.
+  price_key(&room, some_compiler, key, [0, 1, 9], [3], [5]) != cost
+  price_key(&room, some_compiler, key, [0, 1, 9], [5], [4]) != cost
+  price_key(&room, some_compiler, key, [0, 1, 9], [3, 4], []) != cost
+  price_key(&room, some_compiler, "", [], [], []) == ""
+  price_key(&room, Compiler(prover = some_digest), key, [], [], []) == ""
   // What comes from outside is not here to be read.
   key_with(&room, "outside", "", "", front, &i) == ""
   key_with(&room, "nowhere", "", "", front, &i) != key
@@ -334,7 +354,7 @@ example {
   one_input(&room, &i)
   let key = key_with(&room, "main", "", "", front, &i)
   // Each number that the prover or the trial asks of the inputs is in the key.
-  for k in 0..22 {
+  for k in 0..24 {
     let other = stack(Domains.Inputs)
     one_input(&room, &other)
     let item = &other.items.used()[0] else { return false }
@@ -362,6 +382,9 @@ example {
     if k == 19 { let _ = other.inner.set(index = 0, item = Domains.Item(kind = .u8, span = 8)) }
     if k == 20 { other.bytes = 64 }
     if k == 21 { other.filters = true }
+    // The pattern of a `none`, which one that is all zeros has too.
+    if k == 22 { item.pattern = 4294967295 }
+    if k == 23 { item.pattern = 0 }
     let there = key_with(&room, "main", "", "", front, &other)
     length(there) == Pens.digest_bytes and there != key
   }

@@ -667,7 +667,8 @@ positional fn remember(room: &Supplies.Supply, p: &Sourcing.Program, m: &Pir.Mod
     if one.verdict != .open { continue }
     let key = keys.key_of(&m, (m.functions.get(one.row) else Pir.Function()).name, &one.inputs)
     let had: CachedLines.How? = CachedLines.find(&book, key)
-    let cost_key = CachedLines.price_key(&room, book.by, key, bound_words(&room, one.bounds))
+    let words = bound_words(&room, one.bounds)
+    let cost_key = CachedLines.price_key(&room, book.by, key, words, one.fit.lefts, one.fit.rights)
     // Of a module that is only named nothing is weighed, and of a version that nobody uses neither.
     let is_weighed = not one.is_along and not one.fit.is_left_out
     var cost: [u32] = []

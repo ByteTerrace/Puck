@@ -106,13 +106,13 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   for word in stack(["link", Systems.word_of(system), form, subsystem]) { m.room.push(&thing, word) }
   for one in files.used() { m.room.push(&thing, m.shown(one.text)) }
   Packs.open(&m, &h.cache, m.cache_in(folder), thing.used())
-  h.tells_own = m.reports_cache
+  h.own.reports = m.reports_cache
   let is_made = Making.make(&h, order)
   Packs.close(&m, &h.cache, "the program")
   LineBooks.give(&m)
   Shell.say(h.program.messages.used())
   Shell.warn(h.rows_counted.used())
-  Shell.warn(h.own_code.used())
+  Shell.warn(h.own.told.used())
   if not is_made { return m.cache_judged(wrong) }
   Shell.warn(h.warned)
   if asked.reveals {

@@ -138,10 +138,27 @@ export positional fn made(
   cache: &BuildCaches.Cache,
   by: &Pages.System,
   told: &Texts.Writer,
+  own: &OwnCode.Digests,
+  room: &Supplies.Supply,
 ) -> &[u8]? {
   let m = stack(Pir.Module)
   let image = stack(Binaries.Image)
   if not link_up(&p, &steps, &s, &o, &v, begins, &cache, &by, &told, &m, &image) { return none }
+  // The digests of the parts are of the code as it was linked, and they are in the file before that of all of it.
+  let code = stack(OwnCode.Made)
+  code = OwnCode.Made(
+    low = p.linker.low.used(),
+    low_at = p.linker.low_at.used(),
+    wide = p.linker.wide.used(),
+    wide_at = p.linker.wide_at.used(),
+    names = p.linker.names,
+  )
+  let parts = &p.linked.tables.used()
+  if not OwnCode.fill(&m, &code, &own, &by, p.linked.tables_at.used(), &parts, &room) {
+    told.write("out of memory taking the digests of the code")
+    return none
+  }
+  image.constants = parts
   let file = write(&p, &image, window, &told) else { return none }
   if not OwnCode.waits(&m) { return file }
   // The digest is of all of the file, so it is there first without that.

@@ -344,6 +344,7 @@ each function and each line of the source:
     puckc profile worlds/nightshift --frames 2000
     puckc profile worlds/stroll --fresh --replay worlds/stroll/around.replay
     puckc profile mine/program --code -- its words
+    puckc profile --self -- check --cores 1 mine/program.puck
 
 A world plays as `puckc run` plays it, with all of its options. If these do not say how, its ticks come as fast as they
 compute, for 10 seconds or as many as `--seconds` says. Then it is saved and ends. It takes no edits meanwhile.
@@ -351,6 +352,8 @@ With `--replay` the world is played and not idle. Such a run is over with the re
 milliseconds, so it begins again and again until the time is over, each round a run of its own from the first tick. That
 needs `--fresh`. A program
 is linked into `out/profile`, gets the words behind `--`, and runs to its end if nobody says a number of seconds.
+`--self` profiles `puckc`: it is linked of the sources in the checkout, the same [list](../compiler/whole/seeding.puck)
+of which `seed` makes it, for this system, and the words behind `--` are its command.
 
 The table of threads says of how many looks each was at work in code, and in the system, where it works or waits.
 `ticks` is the thread of the ticks and `helper` one that takes steps of its loops ([Team](../host/team.puck)). The others
@@ -696,8 +699,10 @@ and `check --each` does not start. What it links knows itself.
 
 The linker also puts into a program a [digest of the code](../compiler/own_code.puck) of each part of the compiler that
 is in it: what proves a line with `=>`, what prices its two sides, what tries blocks, what makes machine code and what
-makes WebAssembly. It is of all that [this code reaches](../compiler/cache/code_reach.puck), so no comment and no other
-name changes it. The maker proves the lines with `=>` to rewrite by them, so its digest changes with the prover's.
+makes WebAssembly. It is of the machine code of all that [this part reaches](../compiler/cache/code_reach.puck), as it
+was linked, so no comment and no other name changes it, and another pass or back end does where it makes other code of
+it. A puckc for another system or processor has other digests. The maker proves the lines with `=>` to rewrite by them,
+so its digest changes with the prover's.
 `link --cache-report` says of each part which modules its digest is of, by which chain of names each of them is reached,
 and whether the puckc that links has the same one. A part for which not all code can be shown has no digest, and `link`
 says why. What is kept of a line goes by two of these, and all else that is cached by the whole puckc.
@@ -711,9 +716,9 @@ a [key](../compiler/cache/cached_lines.puck) of its own:
 
 - That a line holds goes by the code of the prover, by how hard it was told to look, by the code of both sides and of
   all that they reach, and by what the parameters can be. So another puckc takes it as long as its prover is the same.
-- What the sides cost goes by that key, by the values whose range a use has to show, and by the code that prices, which
-  has the passes, the back end and the linker as far as the price model reaches them. So a change there weighs every line
-  again and proves none.
+- What the sides cost goes by that key, by the values whose range a use has to show, by which values of the line's code
+  are its two sides, and by the code that prices, which has the passes, the back end and the linker as far as the price
+  model reaches them. So a change there weighs every line again and proves none.
 
 A line that does not hold is never cached, nor is a price that the model did not come to, and `puckc seed` proves and
 weighs every line anew. `--cache-report` says how many lines and prices were taken and how many were made. Where a module

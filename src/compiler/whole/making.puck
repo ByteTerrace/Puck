@@ -114,10 +114,8 @@ export struct Making {
   /// wants that sets it before [make].
   counts_rows: bool
   rows_counted: Lists.List(u8)     /// Those counts, a line each, or nothing where no passes ran.
-  /// Whether [make] says of each part of the compiler that the program has what its digest is of, into [own_code]
-  /// ([OwnCode.fill]). Whoever wants that sets it before [make].
-  tells_own: bool
-  own_code: Lists.List(u8)         /// Those lines.
+  /// The digests of the parts of the compiler that the program has ([OwnCode]).
+  own: OwnCode.Digests
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
   // All files that were added, each behind its names and how it was added, in memory of [noted], which goes once
@@ -138,7 +136,6 @@ export struct Making {
   begun: bool
   is_polished: bool                // Whether [steps] went through the passes.
   pressed: bool
-  lacks_digests: Lists.List(u8)    // Why parts of the compiler have no digest, a line each.
   decided: bool                    // Whether the functions of the lines with `=>` that hold are marked in [steps].
   aside: [u32] = []                // The symbols of the functions that were made for the lines alone.
   kept_calls: u32 = 0              /// The calls that a line may fit and that stay since `Swaps` came to a limit.
@@ -387,7 +384,7 @@ export positional fn make(h: &Making, order: Order) -> bool {
   if not made(&h, order) { return false }
   let unjudged = Sourcing.unjudged_line(&h.program, &h.room)
   let left = Polishing.untaken_words(&h.room, h.untaken)
-  let lacks = h.lacks_digests.used()
+  let lacks = h.own.faults.used()
   h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls), left, lacks])
   if length(key) != 0 { keeps(&h, key) }
   return true
@@ -463,10 +460,8 @@ positional fn made(h: &Making, order: Order) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
-  // Before any pass, so that another code generator gives other digests only to what makes machine code.
-  if not OwnCode.fill(&h.steps, &by, h.tells_own, &h.room, &h.own_code, &h.lacks_digests) {
-    return refuse(&h, no_memory)
-  }
+  // In the steps of the checker, where all that a part reaches is still a function of its own.
+  if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
   let row = Targets.row(order.target)
   if order.examples or is_guarded(order) or deepens(order) or asked.hear != 0 {
     if not put_behind(&h, order, asked, &told) {
@@ -489,7 +484,12 @@ positional fn made(h: &Making, order: Order) -> bool {
     roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
     // The page calls what a module exports too.
     let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
-    let how = Polishing.Order(roots = asked_for, writes_over = true, crew = order.crew)
+    let how = Polishing.Order(
+      roots = asked_for,
+      apart = h.own.reach.apart.used(),
+      writes_over = true,
+      crew = order.crew,
+    )
     let before = census(&h.steps)
     if not passed(&h, how) { return false }
     if h.counts_rows { count_rows(&h, before) }
@@ -508,9 +508,19 @@ positional fn made(h: &Making, order: Order) -> bool {
   h.pressed = true
   h.press.who = h.who
   if not shaped(&h, calls, &by, &told) { return false }
-  let file = h.press.made(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {
-    return said(&h, "", &told)
-  }
+  let file = h.press.made(
+    &h.steps,
+    &h.program,
+    &origins,
+    &h.versions,
+    calls,
+    order.window,
+    &h.cache,
+    &by,
+    &told,
+    &h.own,
+    &h.room,
+  ) else { return said(&h, "", &told) }
   h.image = file
   return true
 }

@@ -43,6 +43,8 @@ export struct Order {
   /// The symbols of the functions that somebody calls from outside. What none of them reaches is left out. Without any
   /// all functions stay.
   roots: [u32] = []
+  /// The symbols of functions that go into no other, whoever calls them.
+  apart: [u32] = []
   /// Whether the new code takes the place of the old one. Then a copy of the module has no code any more
   /// ([forgets_code]), and who wants to know something of the old code has to ask before: how many secrets a function
   /// erased, say.
@@ -175,6 +177,7 @@ positional fn works(
   // The guard of a program for ISA 2 is made for every processor, and all that goes into it too. So what it guards, a
   // root like itself, stays a function of its own.
   for symbol in order.roots { if let of = &callees[symbol] { of.stays = true } }
+  for symbol in order.apart { if let of = &callees[symbol] { of.stays = true } }
   let d = &view_from_pointer(&[Desk], address(words), 1)[0]
   d.m = view_from_pointer(&[Pir.Module], address(m), 1)
   d.tables = tables
