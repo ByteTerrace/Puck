@@ -30,6 +30,7 @@ import LayoutWriter
 import Layouts
 import Linked
 import Lists
+import Measures
 import Modimage
 import Memory
 import Pens
@@ -573,7 +574,41 @@ positional fn start(w: &Work, types: [Interfaces.Type], type: u32) -> [u8] {
   let of = types[type] else { return "" }
   let image: &[u8] = w.supply.zeros(of.bytes)
   Interfaces.write_value(image, of.parts, of.start)
+  w.elements(types, type, image)
   return image
+}
+
+// Puts what the elements of each array in [to], a value of the type [type], begin as: an array has no numbers of its
+// own, and `none` in one need not be zeros.
+positional fn elements(
+  w: &Work,
+  types: [Interfaces.Type],
+  type: u32,
+  to: &[u8],
+) depth 64 bound greatest(u32) {
+  let of = types[type] else { return }
+  if of.form == .array {
+    let element = types[of.of] else { return }
+    let one: &[u8] = w.supply.zeros(element.bytes)
+    Interfaces.write_value(one, element.parts, element.start)
+    w.elements(types, of.of, one)
+    if Views.is_zero(of = one) { return }
+    let stride = max(Measures.Extent(bytes = element.bytes, align = max(element.align, 1)).stride(), 1)
+    for k in 0..of.count {
+      let into = &to[sat(u64(k) * stride)..] else { return }
+      Views.copy(to = into, from = one) else { return }
+    }
+    return
+  }
+  if not Interfaces.is_record(of.form) { return }
+  for k in 0..length(of.members) {
+    let member = of.members[k].type
+    let held = types[member] else { continue }
+    if held.form != .array and not Interfaces.is_record(held.form) { continue }
+    let from = Interfaces.member_at(types, type, k)
+    let into = &to[from..from + held.bytes] else { continue }
+    w.elements(types, member, into)
+  }
 }
 
 // The world's own part under way: its members, and what the plan says of them. Until all members are there each place

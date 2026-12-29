@@ -24,7 +24,9 @@ export struct Type {
   names: bool          // Whether the numbers of its variants do not count from zero without a gap.
   held: bool           /// whether a variant of it holds a value
   facts: u32           // Descriptor offset of what a struct says of its members, or 0.
-  zeros: bool          /// Whether all bytes zero are a value of it.
+  /// Whether it starts as zeros: all bytes zero are a value of it, and what a member that was never given one begins
+  /// with. They are no start of a `T?` whose `none` is another pattern, or of what holds one.
+  zeros: bool
   form: Form           /// what kind of enum it is, if it is one
   room: u32            // Payload byte offset after the 1-byte discriminant, or of a pool's first slot.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
@@ -434,7 +436,8 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
       if of.bytes != 1 or one.names { return .kind }
       if one.form == .optional and payload < i {
         let inner = &types[payload]
-        if pattern_of(types = types, text = v.text, of = inner) != none {
+        if let pattern = pattern_of(types = types, text = v.text, of = inner) {
+          one.zeros = pattern == 0
           one.held = false
           one.folded = true
           one.of = payload
