@@ -1,0 +1,9 @@
+// A `u32 in 0..=9?` is one number that stands for its value and one, and a `u32?` is a tag and a number.
+module OptionalViews
+
+fn count(items: [u32?]) -> u64 { return length(items) }
+
+export fn mixed() -> u64 {
+  let kept = stack([u32 in 0..=9?; 1])
+  return count(items = kept) // says T001
+}

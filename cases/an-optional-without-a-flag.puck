@@ -1,0 +1,134 @@
+/// A `T?` of a number that leaves a value of its width out is that number alone, of which 0 is `none`.
+// puckc check --passes
+// puckc ask OptionalWithoutFlag.is_gone --code prints "test "
+module OptionalWithoutFlag
+
+enum Way: u8 { north south }
+
+struct Marks { first: u32 in 1..=9? second: u8 in 0..=254? third: bool? way: Way? }
+
+fn is_gone(x: u32 in 1..=9?) -> bool { return x == none }
+
+example {
+  is_gone(x = none) and not is_gone(x = 1) and not is_gone(x = 9)
+}
+
+fn byte_from_zero(x: u8 in 0..=254) -> u8 in 0..=254? {
+  let kept = stack([u8 in 0..=254?; 1])
+  kept[0] = x
+  return kept[0]
+}
+
+example {
+  byte_from_zero(x = 0) == 0 and byte_from_zero(x = 254) == 254
+}
+
+property(a: u8 in 0..=254) {
+  byte_from_zero(x = a) == a
+}
+
+fn byte_below(x: i8 in -128..=126) -> i8 in -128..=126? {
+  let kept = stack([i8 in -128..=126?; 1])
+  kept[0] = x
+  return kept[0]
+}
+
+example {
+  byte_below(x = -128) == -128 and byte_below(x = 0) == 0 and byte_below(x = 126) == 126
+}
+
+fn short_around(x: i16 in -5..=5) -> i16 in -5..=5? {
+  let kept = stack([i16 in -5..=5?; 1])
+  kept[0] = x
+  return kept[0]
+}
+
+example {
+  short_around(x = -5) == -5 and short_around(x = 0) == 0 and short_around(x = 5) == 5
+}
+
+fn word_from_one(x: u16 in 1..=65535) -> u16 in 1..=65535? {
+  let kept = stack([u16 in 1..=65535?; 1])
+  kept[0] = x
+  return kept[0]
+}
+
+example {
+  word_from_one(x = 1) == 1 and word_from_one(x = 65535) == 65535
+}
+
+fn long_from_zero(x: u64 in 0..=9) -> u64 in 0..=9? {
+  let kept = stack([u64 in 0..=9?; 1])
+  kept[0] = x
+  return kept[0]
+}
+
+fn wide_around(x: i64 in -5..=5) -> i64 in -5..=5? {
+  let kept = stack([i64 in -5..=5?; 1])
+  kept[0] = x
+  return kept[0]
+}
+
+fn middle_around(x: i32 in -5..=5) -> i32 in -5..=5? {
+  let kept = stack([i32 in -5..=5?; 1])
+  kept[0] = x
+  return kept[0]
+}
+
+example {
+  long_from_zero(x = 0) == 0 and long_from_zero(x = 9) == 9
+  wide_around(x = -5) == -5 and wide_around(x = 5) == 5
+  middle_around(x = -5) == -5 and middle_around(x = 5) == 5
+}
+
+// Between two ranges the stored number changes, and `none` stays.
+fn widened(x: u32 in 0..=9?) -> u32 in 0..=20? { return x }
+fn flagged(x: u32 in 0..=9?) -> u32? { return x }
+
+example {
+  widened(x = none) == none and widened(x = 0) == 0 and widened(x = 9) == 9
+  flagged(x = none) == none and flagged(x = 0) == 0 and flagged(x = 9) == 9
+}
+
+fn said(b: bool?) -> bool? {
+  let kept = stack([bool?; 1])
+  kept[0] = b
+  return kept[0]
+}
+
+example {
+  said(b = none) == none and said(b = false) == false and said(b = true) == true
+}
+
+fn turned(w: Way?) -> Way? {
+  let kept = stack([Way?; 1])
+  kept[0] = w
+  return kept[0]
+}
+
+example {
+  turned(w = none) == none and turned(w = .north) == .north and turned(w = .south) == .south
+}
+
+// What is zeros is `none`.
+fn fresh() -> u32 {
+  let marks = stack(Marks)
+  let ways = stack([Way?; 2])
+  var found: u32 = 0
+  if marks.first == none { found = found + 1 }
+  if marks.second == none { found = found + 1 }
+  if marks.third == none { found = found + 1 }
+  if marks.way == none { found = found + 1 }
+  if ways[1] == none { found = found + 1 }
+  return found
+}
+
+example {
+  fresh() == 5
+  size([u32 in 0..9?; 4]) == 16
+  size(Marks) == 8
+  size(bool?) == 1
+  size(Way?) == 1
+  size(u8 in 0..=255?) == 2
+  size(u32?) == 8
+}
