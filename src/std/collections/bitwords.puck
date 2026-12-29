@@ -316,8 +316,18 @@ workload few(which: u32 in 0..length(sizes), after: u32 in 0..word_bits, number:
   next(of = set, after = after)
 }
 
-/// Returns the smallest member at or above [from], or `none` if there is none. To change the set during a walk, start
-/// with [first] and resume with [next] after each member. Use [first_from] to include the starting number.
+/// Returns the smallest member at or above [from], or `none` if there is none. A walk that can stop early or that
+/// changes the set keeps the number after the last member:
+///
+///     var from: u32 = 0
+///     for _ in 0..length(orders) {
+///       let i = BitWords.first_from(of = open, from = from) else { break }
+///       from = i + 1
+///       ...
+///     }
+///
+/// In a view of [most_words] words the last member can be the greatest `u32`, which has no number after it. There
+/// [next] goes on from the member itself.
 export fn first_from(of: [u64], from: u32) -> u32? where length(of) <= most_words and result < word_bits * length(of) {
   let at = from / word_bits
   if at >= length(of) { return none }
