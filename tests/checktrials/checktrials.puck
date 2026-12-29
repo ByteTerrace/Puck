@@ -1004,6 +1004,7 @@ positional fn try_names(r: &Run) {
   try_systems(&r)
   try_comments(&r)
   try_choices(&r)
+  try_faces(&r)
 }
 
 // Whether a command ended with [code] because one module is declared in a file at [first] and in one at [second].
@@ -1090,6 +1091,39 @@ positional fn try_comments(r: &Run) {
 }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
+
+// A module that no world holds, whose `first_of` takes 4,096 numbers: how it is called fits the interface.
+const short_face: [u8] = """
+module Short
+export struct Of8 { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
+export struct Of64 { a: Of8 b: Of8 c: Of8 d: Of8 e: Of8 f: Of8 g: Of8 h: Of8 }
+export struct Of512 { a: Of64 b: Of64 c: Of64 d: Of64 e: Of64 f: Of64 g: Of64 h: Of64 }
+export struct Of4096 { a: Of512 b: Of512 c: Of512 d: Of512 e: Of512 f: Of512 g: Of512 h: Of512 }
+/// The first number of [all].
+export fn first_of(all: Of4096) -> u32 { return all.a.a.a.a }
+"""
+
+// The same with 32,768 numbers: how `first_of_all` is called takes over 65,535 bytes of the interface.
+const long_face: [u8] = """
+module Long
+export struct Of8 { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
+export struct Of64 { a: Of8 b: Of8 c: Of8 d: Of8 e: Of8 f: Of8 g: Of8 h: Of8 }
+export struct Of512 { a: Of64 b: Of64 c: Of64 d: Of64 e: Of64 f: Of64 g: Of64 h: Of64 }
+export struct Of4096 { a: Of512 b: Of512 c: Of512 d: Of512 e: Of512 f: Of512 g: Of512 h: Of512 }
+export struct Of32768 { a: Of4096 b: Of4096 c: Of4096 d: Of4096 e: Of4096 f: Of4096 g: Of4096 h: Of4096 }
+/// The first number of [all].
+export fn first_of_all(all: Of32768) -> u32 { return all.a.a.a.a.a }
+"""
+
+// A check writes the interface of each module as a world does, so none passes that a world would refuse.
+positional fn try_faces(r: &Run) {
+  write(&r, "faces/short.puck", short_face)
+  write(&r, "faces/long.puck", long_face)
+  let written = stack(["check", path(&r, "faces/short.puck")])
+  says(&r, "`check` takes a module with no world whose interface can be written", written, true, "passed")
+  let refused = stack(["check", path(&r, "faces/long.puck")])
+  says(&r, "  and refuses one whose interface cannot be", refused, false, "Long: its interface could not be written")
+}
 
 // Two modules that implement one interface: nothing but a `takes` says which of them a program has.
 positional fn try_choices(r: &Run) {
