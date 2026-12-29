@@ -1,0 +1,41 @@
+// Where `sat` stops nothing its edit takes it out, and the brackets with it wherever nothing needs them. Brackets stay
+// beside an operator that binds as tightly, around the operand of a sign and where the line would end too early.
+// puckc check prints "let last = count - 1"
+// puckc check prints "items[count - 1] = 0"
+// puckc check prints "low(n = count - 1)"
+// puckc check prints "if count + 1 < 9 {"
+// puckc check prints "for k in count + 1..12 {"
+// puckc check prints "sum += count - 1"
+// puckc check prints "return 20 - (count + 1)"
+// puckc check prints "return 2 * (count + 1)"
+module Stops
+
+fn low(n: u32 in 0..=9) -> u32 in 0..=9 { return n }
+
+fn last_of(count: u32 in 1..=8) -> u32 {
+  let last = sat(count - 1)
+  return last
+}
+
+fn clears(count: u32 in 1..=8, items: &[u32; 8]) { items[sat(count - 1)] = 0 }
+
+fn lower(count: u32 in 1..=8) -> u32 { return low(n = sat(count - 1)) }
+
+fn is_few(count: u32 in 1..=8) -> bool {
+  if sat(count + 1) < 9 { return true }
+  return false
+}
+
+fn walked(count: u32 in 1..=8) -> u32 {
+  for k in sat(count + 1)..12 { if k == 11 { return k } }
+  return 0
+}
+
+fn sum_of(count: u32 in 1..=8, first: u32 in 0..=9) -> u32 {
+  var sum: u32 = first
+  sum += sat(count - 1)
+  return sum
+}
+
+fn taken(count: u32 in 1..=8) -> u32 { return 20 - sat(count + 1) }
+fn twice(count: u32 in 1..=8) -> u32 { return 2 * sat(count + 1) }
