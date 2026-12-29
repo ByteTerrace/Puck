@@ -765,7 +765,8 @@ positional fn value_line(c: &Writing.Writer, node: u32) {
   }
   if c.is_test {
     let found = expression(&c, part, c.s.plain(.bool))
-    if found.is == .nothing or found.is == .broken { return }
+    // A `fault` alone on its line asks nothing.
+    if found.is == .nothing or found.is == .broken or c.draft.is_dead { return }
     if Standalones.stands_alone(&c, found, node, is_call) { return }
     let asked = Settling.condition_of(&c, found, part)
     if asked != nowhere { Testing.holds(&c, node, asked) }

@@ -419,7 +419,7 @@ export struct Module {
 
 /// Something that nobody knows, by its node, what its run ended with, or nothing if there was none, and the node of the
 /// check that did not hold then, or 0.
-export struct Doubt { node: u32 why: [u8] = "" check: u32 = 0 }
+export struct Doubt { node: u32 why: [u8] = "" check: u32 = 0 says: [u8] = "" }
 
 /// What the code of a constant asks, among [Module.core], and the nodes for which it ran and a check in it did not
 /// hold.

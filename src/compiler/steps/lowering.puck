@@ -408,7 +408,7 @@ positional fn runs(w: &Weaving.Loom, from: u32, end: u32) depth Weaving.most_dee
         return
       }
       fault {
-        Plain.faults(&w, at, own)
+        Plain.faults(&w, own)
         break
       }
       else {

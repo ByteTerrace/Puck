@@ -46,7 +46,7 @@ export enum Code: u8 {
   X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 BUD07 = 175
   SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
   SEC09 = 184 E020 = 185 T051 = 186 T052 = 187
-  T053 = 188 E021 = 189
+  T053 = 188 E021 = 189 A016 = 190
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -495,6 +495,7 @@ const code_names: [[u8]] = [
   "T052",
   "T053",
   "E021",
+  "A016",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -555,6 +556,7 @@ const rules: [[u8]; Code] = [
   shrunk: Behind `room` with an old view only the new view is used, from any source, unless the new count is proved to be no smaller.
   """,
   E020 = "Reads, writes and views into a `cell` must fit within its 64 bytes.",
+  A016 = "A `fault` that runs while the compiler works out a constant refuses that constant, with its words.",
   E021 = "Calls that can repeat without passing a `depth` are tail calls, which take no stack.",
   F001 = "A name in `from` belongs to an earlier field, variant or instance and cannot still be in use.",
   F002 = "A retired name stays reserved for saved data.",
