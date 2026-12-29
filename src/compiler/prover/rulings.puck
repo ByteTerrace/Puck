@@ -477,7 +477,7 @@ positional fn is_said_at(step: Core.Step, nth: u32) -> bool {
 // How many elements a view of the type of the check [own] can have.
 positional fn count_limits(k: &Proof.Knowledge, own: Core.Step) -> Bounds.Range {
   let types = &k.types[0] else { return Bounds.any }
-  return types.count_limits(own.type, own.sort != 0)
+  return types.count_limits(own.type, own.sort)
 }
 
 // By how many bits the shift of the check [own] can go.

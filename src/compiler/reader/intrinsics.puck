@@ -848,6 +848,12 @@ positional fn size_of(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
 // Room in the frame, which begins as its type says or with what is written. [Invoked.number] says what is made there:
 // 1 a view by its count, 2 a list, 3 what a call makes, 4 a value.
 
+// The most bytes of a buffer whose size the source says, by the thread that runs the code, as for the other rooms of a
+// frame (`whole/establishing.puck`): a test has a deep stack, and any other function may run on a thread with 1 MiB.
+positional fn most_said(c: &Writing.Writer) -> u32 {
+  return if c.is_test then Types.test_stack_bytes else Types.most_stack_bytes
+}
+
 positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
   let node = state.node
   if not Calling.has_count(&c, node, state.args, 1) {
@@ -899,7 +905,7 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
   // `stack(size(T))` is so many bytes too.
   let is_size = c.s.m.is_raw and kind == .Invoke and c.s.word(one, 0) == "size" and is_of_type(&c, one)
   if kind == .Number or bytes_said.is_there or is_size {
-    let bytes = Typing.counted(&c.s, one, Types.most_stack_bytes)
+    let bytes = Typing.counted(&c.s, one, most_said(&c))
     let type = c.s.typed(Types.Type(form = .array, of = c.s.plain(.u8), count = max(c.s.row(bytes).is.count, 1)))
     let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
     let pointer = c.s.plain(.ptr)
@@ -985,15 +991,17 @@ positional fn begins_elements(c: &Writing.Writer, state: &Invoked, type: u32) {
 }
 
 // Whether [count], which [size] says, elements of the type [of] can take more bytes than a frame gives one buffer
-// ([Types.most_stack_bytes]), which is told. A count that the code works out is asked where it is known. Of a type that
-// is left open nobody knows here how large it is.
+// ([most_said]), which is told. A count that the code works out is asked where it is known. Of a type that is left open
+// nobody knows here how large it is.
 positional fn is_too_large(c: &Writing.Writer, of: u32, count: u32, size: u32) -> bool {
   let row = c.s.row(of)
   if row.traits & .open != .none or row.bytes == 0 { return false }
-  let fits = Types.most_stack_bytes / row.bytes
+  let most = most_said(&c)
+  let fits = most / row.bytes
   if Amounts.ends(&c.s.desk, count).high.near() <= fits { return false }
-  c.s.book.number = Types.most_stack_bytes
-  c.s.tell(.R008, size, Types.stack_too_long, c.s.kept.decimal(fits), "")
+  c.s.book.number = most
+  let words: [u8] = if c.is_test then Types.test_stack_too_long else Types.stack_too_long
+  c.s.tell(.R008, size, words, c.s.kept.decimal(fits), "")
   return true
 }
 
@@ -1035,7 +1043,7 @@ positional fn ends_elements(c: &Writing.Writer, state: &Invoked) -> Writing.Foun
   if count == nowhere { return c.broken() }
   let _ = d.check(.counts, stack([count]), view, size, nowhere)
   let check = d.check(.counts, stack([count]), view, node, nowhere)
-  if let own = &d.steps.used()[check] { own.sort = 1 }
+  if let own = &d.steps.used()[check] { own.sort = if c.is_test then Types.room_of_test else Types.room_of_function }
   let at = d.work(Core.Step(op = .stack_many, type = d.place_type(of, true), node = size), stack([count]))
   return Operators.value(&c, d.make(view, stack([at, count])), view)
 }

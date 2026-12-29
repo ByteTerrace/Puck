@@ -21,6 +21,7 @@ import Indexes
 import Kinds
 import Lists
 import Measures
+import Os
 import Pages
 import Pir
 import Purposes
@@ -360,9 +361,20 @@ export positional fn move_fact_term(fact: &[u8], nth: u32, atom: u32) {
 /// holds it to instead. Room of more than this comes from a source, such as an arena over pages of the system.
 export const most_stack_bytes: u32 = 1 << 20
 
+/// The most bytes of a buffer of a test, which runs on the thread that `check` starts with `Os.deep_stack`.
+export const test_stack_bytes: u32 = u32(Os.deep_stack)
+
+/// What stands in [Core.Step.sort] of the check of a count for which there is room in a frame: of a function, or of a
+/// test. 0 is a count of a view that takes no room.
+export const room_of_function: u8 = 1
+export const room_of_test: u8 = 2
+
 /// Tells of a buffer that `stack(..)` would make with more than [most_stack_bytes], which stands for `{number}`, where
 /// `{a}` is the number of its elements that fit.
 export const stack_too_long: [u8] = "This stack buffer may exceed {number} bytes\nnote: At most {a} elements fit. A buffer is held to 1 MiB, the stack of a thread that `Os.thread` starts with 1 MiB.\nhelp: Limit the length, or take the room from a source, such as an arena over pages."
+
+/// The same as [stack_too_long] in a test, which has `{number}` bytes of stack in all.
+export const test_stack_too_long: [u8] = "This stack buffer may take more than the {number} bytes of stack that a test has in all\nnote: At most {a} elements fit. `check` runs each test on a thread that has that much stack.\nhelp: Limit the length, or take the room from a source, such as an arena over pages."
 
 /// The same for one room of a function that is not a test, of `{a}` bytes, in the function `{b}`.
 export const room_too_large: [u8] = "`{b}` takes {a} bytes of the stack in one room, and one room of a frame takes at most {number}\nnote: Such a function may run on a thread that `Os.thread` starts with 1 MiB of stack.\nhelp: Take the room from a source, such as an arena over pages."
@@ -372,13 +384,14 @@ export const room_too_large: [u8] = "`{b}` takes {a} bytes of the stack in one r
 export const test_room_too_large: [u8] = "`{b}` takes {a} bytes of the stack in one room, and a test has {number} bytes of stack in all\nnote: `check` runs each test on a thread that has that much stack.\nhelp: Take the room from a source, such as an arena over pages."
 
 /// Between which numbers the count of elements lies that a view of the type [type] can show, or for which there is room
-/// in the frame of a function if [is_room]. That takes [most_stack_bytes] at most.
-export positional fn count_limits(t: &Table, type: u32, is_room: bool) -> Bounds.Range {
+/// in a frame if [room] is not 0: that takes [most_stack_bytes] at most, and [test_stack_bytes] in [room_of_test].
+export positional fn count_limits(t: &Table, type: u32, room: u8) -> Bounds.Range {
   let all = t.limits(t.atoms(type)[1] else 0)
   let bytes = t.row(t.row(type).is.of).bytes
-  if not is_room { return all }
+  if room == 0 { return all }
+  let most = if room == room_of_test then test_stack_bytes else most_stack_bytes
   // Of a type that is left open nobody knows here how large it is.
-  return all.meet(Bounds.between(0, if bytes == 0 then 0 else most_stack_bytes / bytes))
+  return all.meet(Bounds.between(0, if bytes == 0 then 0 else most / bytes))
 }
 
 /// Between which numbers one of the type [type] lies, or each lane of a vector: those that it declares, or all of its

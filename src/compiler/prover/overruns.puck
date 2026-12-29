@@ -248,12 +248,13 @@ export positional fn counts(s: &Subjects.Subject, body: &Core.Body, own: Core.St
   let most = s.limits(s.count_type(s.row(own.type).is.of)).high
   if own.sort != 0 {
     let types = &s.desk.types[0] else { return }
-    s.book.number = Types.most_stack_bytes
+    let is_test = own.sort == Types.room_of_test
+    s.book.number = if is_test then Types.test_stack_bytes else Types.most_stack_bytes
     s.tell(
       .R008,
       own.node,
-      Types.stack_too_long,
-      s.kept.copy(types.count_limits(own.type, true).high.decimal(stack([u8; Edges.most_digits]))),
+      if is_test then Types.test_stack_too_long else Types.stack_too_long,
+      s.kept.copy(types.count_limits(own.type, own.sort).high.decimal(stack([u8; Edges.most_digits]))),
       "",
     )
     return

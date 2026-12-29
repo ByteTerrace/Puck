@@ -156,7 +156,7 @@ export positional fn tested(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
     }
     counts {
       let types = &l.types[0] else { return l.truth(true) }
-      return within(&l, a, types.count_limits(own.type, own.sort != 0))
+      return within(&l, a, types.count_limits(own.type, own.sort))
     }
     widens { return within(&l, a, Bounds.full(l.plain(l.body.value(a).type).kind)) }
     divides {
@@ -314,7 +314,7 @@ export positional fn traces(w: &Weaving.Loom, at: u32, own: Core.Step) {
     }
     counts {
       let types = &l.types[0] else { return }
-      rests(&l, a, types.count_limits(own.type, own.sort != 0), false)
+      rests(&l, a, types.count_limits(own.type, own.sort), false)
     }
     else { }
   }
