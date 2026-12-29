@@ -764,6 +764,9 @@ fn short_zero(of: [u8], by: T) -> bool? where T in unsigned {
 /// How many bytes [block_at] gives.
 export const size_of_block: u32 = 64
 
+// A word with 1 in each of its bytes: a byte times it stands in all of them.
+const each_byte: u64 = greatest(u64) / greatest(u8)
+
 // How many whole blocks the texts of the properties have at most. This is a choice, and at least two, so that one of them
 // has another in front of it. A word follows them, so that the longest texts end inside a block.
 const blocks_tried: u32 = 3
@@ -780,8 +783,10 @@ export positional fn block_at(
 ) -> [u8] where length(result) == size_of_block {
   let rest = text[min(from, length(text))..]
   if let whole = rest[0..size_of_block] { return whole }
-  for i in 0..size_of_block { room[i] = pad }
-  for i in 0..min(length(rest), size_of_block) { room[i] = rest[i] }
+  let padding = u64x4(u64(pad) * each_byte)
+  store(u64x4, room, padding)
+  store(u64x4, room[vector..], padding)
+  copy(to = room, from = rest[0..min(length(rest), size_of_block)])
   return room
 }
 
@@ -801,4 +806,10 @@ property(start: u32 in 0..size(u64), n: u32 in 0..=longest_text, nth: u32 in 0..
   all(for i in 0..size_of_block {
     block[i] == (if from + i < n then u8((start + from + i) % (greatest(u8) + 1)) else greatest(u8))
   })
+}
+
+// The last block of a text, or one before it.
+workload(n: u32 in 0..=256, nth: u32 in 0..=3, pad: u8) {
+  let text = stack([u8; 256])
+  let _ = block_at(text[0..n], nth * size_of_block, pad, stack([u8; size_of_block]))
 }
