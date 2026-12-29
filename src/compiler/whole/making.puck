@@ -28,6 +28,7 @@ import Edited
 import Effort
 import Grains
 import Guarding
+import Hearing
 import Inspecting
 import Linked
 import Lists
@@ -47,6 +48,7 @@ import Routines
 import Sha256
 import ShaderStages
 import Sourcing
+import StopWords
 import Supplies
 import Swaps
 import Targets
@@ -436,7 +438,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
   let row = Targets.row(order.target)
-  if order.examples or is_guarded(order) or deepens(order) {
+  if order.examples or is_guarded(order) or deepens(order) or asked.hear != 0 {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
@@ -448,7 +450,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not order.examples { Sourcing.bare(&h.program, order.tells) }
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.room)
-  let calls = if deepens(order) then Deepening.first else begins(order)
+  let calls = if deepens(order) then Deepening.first else if asked.hear != 0 then Hearing.first else begins(order)
   if order.polishes {
     let roots = stack([u32; 3])
     roots[0] = Pir.find(of = &h.steps, name = calls) else 0
@@ -652,6 +654,7 @@ struct Asked {
   root: u32 = 0
   older: u32 = 0   // The two functions that the guard of ISA 2 asks, by their symbols.
   newer: u32 = 0
+  hear: u32 = 0    // [Hearing.hears], by its symbol, or 0 where no handler is put in front of the program.
 }
 
 // Where a reason is written: in memory of [h], since what it keeps would show a buffer of the stack.
@@ -674,6 +677,25 @@ positional fn begins(order: Order) -> [u8] { return if order.examples then runne
 // Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts.
 positional fn deepens(order: Order) -> bool {
   return not order.windows and Targets.row(order.target).way != .module
+}
+
+// Whether a handler of stops is put in front of the program: in one for x86-64 that the system starts and that brings no
+// handler of its own. ARM64 and the web have none.
+positional fn may_hear(h: &Making, order: Order) -> bool {
+  let row = Targets.row(order.target)
+  if order.examples or order.workloads or order.is_library or order.runs_here { return false }
+  return row.way != .module and row.chip == .x64 and not has_read(&h, Hearing.own)
+}
+
+// Whether the program has the module [name].
+positional fn has_read(h: &Making, name: [u8]) -> bool {
+  let p = &h.program
+  let types = &Sourcing.table(&p)[0] else { return false }
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if unit.read != 0 and types.run(unit.name) == name { return true }
+  }
+  return false
 }
 
 // Whether something runs first that asks for the processor ([Guarding]): in a program for ISA 2 that goes elsewhere.
@@ -735,6 +757,7 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
     asked.older = asks_of(&h, Guarding.asker, Guarding.baseline)
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
   }
+  if may_hear(&h, order) { asked.hear = asks_of(&h, StopWords.hearer, Hearing.hears) }
   if order.examples or order.workloads {
     for k in 0..p.units.count {
       let unit = p.units.get(k) else { break }
@@ -877,6 +900,12 @@ positional fn merged_behind(
     put_runner(&h, &room, tried.used(), &text)
   }
   var first = begins(order)
+  // In front of `entry` and behind all else, since it is made for the program's processor and not for every one.
+  if asked.hear != 0 {
+    let hear = Pir.text(of = &h.versions.o.m, symbol = asked.hear)
+    Hearing.put(&room, &text, hear, first)
+    first = Hearing.first
+  }
   if deepens(order) {
     Deepening.put(&room, &text, Binaries.machine(Targets.row(order.target).chip).libc, first)
     first = Deepening.first

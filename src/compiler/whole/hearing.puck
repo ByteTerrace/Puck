@@ -1,0 +1,24 @@
+/// What runs in front of `entry` in a linked program for x86-64, so that a stop of it is told (`spec/executables.md`
+/// §4): it calls `hear_stops` of the system's `Stops`, and then `entry`. It is steps in text, which go behind those of
+/// the program. Its name has a `'`, so no name of a source is one of them.
+module Hearing
+import Lists
+import StopWords
+import Supplies
+
+/// The function that such a program begins with, unless another one runs in front of it.
+export const first: [u8] = "stop'begin"
+
+/// The function of the system's module [StopWords.hearer] that hears.
+export const hears: [u8] = "hear_stops"
+
+/// A program with a module of this name brings a handler of its own, as the host and `puckc` do, and gets no other one.
+export const own: [u8] = "Faults"
+
+/// Puts behind [to] the steps of the function. [hear] is the name that [hears] has in the steps of the program, and
+/// [behind] that of the function that it calls then.
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), hear: [u8], behind: [u8]) {
+  room.push_all(&to, "\nfn @stop'begin(%start: ptr) -> (u32) effect node {\n")
+  room.push_all(&to, room.joined(["  call @", hear, "()\n"]))
+  room.push_all(&to, room.joined(["  %made = call @", behind, "(%start) -> (u32)\n  return %made\n}\n"]))
+}
