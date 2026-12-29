@@ -301,7 +301,7 @@ positional fn tell(
   told: &Lists.List(u8),
 ) {
   let modules = stack(Lists.List([u8]))
-  // Where the first function of each of [modules] stands among what was met.
+  // Where the first function of each of `modules` stands among what was met.
   let firsts = stack(Lists.List(u32))
   var count: u32 = 0
   // By symbol its place among what was met, from 1.
