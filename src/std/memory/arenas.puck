@@ -610,19 +610,25 @@ export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   let is_foreign = start >= of.most
   // No block begins before the end of the [Past] that a further range has in front.
   let lowest: u64 = if of.ranges > 1 then head else 0
-  // Zero behind the mark, where no block of this arena begins.
-  let to_mark: u64 = sat(of.used - start)
-  // A closed arena takes in nothing, and an own block must lie below the mark.
-  if of.base == null or (not is_foreign and (start < lowest or had > to_mark)) { return null }
-  if bytes > Pages.most { return of.miss() }
-  if not is_foreign and had == to_mark {
-    // What the block gives back goes as after a [reset]: the next allocation sees zeros, and of much the system takes
-    // the pages instead of this writing them.
-    if bytes < had {
-      of.rewind(to = start + bytes, spare = kept)
-      return at
+  if of.base == null { return null }
+  if is_foreign {
+    if bytes > Pages.most { return of.miss() }
+  } else {
+    // An own block begins below the mark.
+    let used = of.used
+    if start < lowest or start > used { return null }
+    let to_mark = used - start
+    if had > to_mark { return null }
+    if bytes > Pages.most { return of.miss() }
+    if had == to_mark {
+      // What the block gives back goes as after a [reset]: the next allocation sees zeros, and of much the system
+      // takes the pages instead of this writing them.
+      if bytes < had {
+        of.rewind(to = start + bytes, spare = kept)
+        return at
+      }
+      if of.move_mark(start + bytes) { return at }
     }
-    if of.move_mark(start + bytes) { return at }
   }
   if bytes <= had { return at }
   let to = of.take(bytes)
@@ -954,9 +960,7 @@ export fn holds(of: &Arena, at: ptr, bytes: u64) -> bool {
   // No block lies in two ranges.
   return of.total(each = (one) {
     let start = wrap(u64(at) - u64(one.base))
-    // Zero from the mark on, so no bytes fit there.
-    let to_mark: u64 = sat(one.used - start)
-    if bytes <= to_mark then 1 else 0
+    if start < one.used and bytes <= one.used - start then 1 else 0
   }) != 0
 }
 
