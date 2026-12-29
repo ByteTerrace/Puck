@@ -102,6 +102,7 @@ export positional fn walk(
   k.room.open(&k.arena.source)
   k.fails = Lists.List(memory = [])
   k.uses = Lists.List(memory = [])
+  k.fitting = Lists.List(memory = [])
   k.opened = Lists.List(memory = [])
   k.ways = Lists.List(memory = [])
   k.takens = Lists.List(memory = [])
@@ -238,6 +239,13 @@ positional fn holds_all_asked(k: &Proof.Knowledge) {
 }
 
 positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
+  // Only now, when nothing more is asked of the walk. A `widens` check reads of a sum where its parts can put it: one
+  // that they put outside of its type is the exact number of them and has no width, whatever else is known of it
+  // (`Rulings.cut_in`). Code is made for all that is known.
+  for v in k.fitting.used() {
+    let limits = Proof.limits(&k, k.body.value(v).type)
+    if let noted = &k.made[v] { noted = noted.meet(limits) }
+  }
   to.ranges = k.made
   to.numbers = k.numbers
   to.uses = k.uses.used()

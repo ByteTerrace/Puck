@@ -175,6 +175,7 @@ export struct Knowledge {
   reached: &[bool]          /// Of each step whether something gets there.
   leaves: &[Leaves]         // Of each step that is a construct.
   uses: Lists.List(Proven.Use)  // In the order of their steps.
+  fitting: Lists.List(u32)  // The loose sums and differences that were found in their type where they are made.
   uncut: &[bool]            /// Of each step that cuts a number to its type whether that was one of it already.
   fails: Lists.List(Proven.Shortfall)
   opened: Lists.List(Open)

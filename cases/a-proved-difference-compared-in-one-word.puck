@@ -117,3 +117,43 @@ example {
 property(start: u64, used: u64 in 0..=1099511627776, bytes: u64) {
   unproved(start = start, used = used, bytes = bytes) == (i128(bytes) <= i128(used) - i128(start))
 }
+
+// Where a `sat` cuts a number, and a sum or a difference behind it that is proved to be a number of its type goes to a
+// wider place, the program is right: the sum has no width of its own.
+fn passed(n: i64) -> i64 { return n }
+
+fn halved(at: u32, count: u32, due: u32) -> u32 {
+  var low = at
+  var end = sat(at + count)
+  while low < end bound 40 {
+    let middle = low + (end - low) / 2
+    if passed(n = middle) == i64(due) { return middle }
+    if middle < due { low = sat(middle + 1) } else { end = middle }
+  }
+  return low
+}
+example {
+  halved(at = 0, count = 10, due = 5) == 5
+  halved(at = greatest(u32) - 4, count = 10, due = greatest(u32)) == greatest(u32)
+}
+
+fn last_behind(count: u32, around: u32) -> i64 {
+  let first = sat(count - around)
+  var last: i64 = -1
+  for k in 0..around { last = passed(n = first + k) }
+  return last
+}
+example {
+  last_behind(count = greatest(u32), around = 3) == i64(greatest(u32)) - 1
+  last_behind(count = 2, around = 3) == 2 and last_behind(count = 5, around = 0) == -1
+}
+
+fn counted_on(takes: u32, kept: u32 in 0..=4) -> i64 {
+  var next = takes
+  for _ in 0..kept { next = sat(next + 1) }
+  return passed(n = next - takes)
+}
+example {
+  counted_on(takes = 7, kept = 3) == 3
+  counted_on(takes = greatest(u32) - 1, kept = 4) == 1
+}

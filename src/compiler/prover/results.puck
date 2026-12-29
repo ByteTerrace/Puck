@@ -148,13 +148,12 @@ positional fn nearer(k: &Proof.Knowledge, v: u32) {
 // Notes that the sum or difference [v] lies in its type where it is made, if what is known there says so and the ends
 // of its parts do not: behind `start < used` the number `used - start` of two `u64` is not below 0. Code is made for
 // what is noted here ([Proven.range]), so a comparison with `used - start` takes one word, and without the note two.
-// What a question behind the step says would not hold here, so nothing later adds to the note.
+// It only asks and narrows nothing, so what the walk itself tells is the same with the note as without it. What a
+// question behind the step says would not hold here, and where nothing gets everything holds, so neither is noted.
 positional fn held_where_made(k: &Proof.Knowledge, v: u32) {
-  nearer(&k, v)
   let own = k.body.value(v)
-  if own.unit != 0 or not Proof.is_sure(&k) { return }
-  let limits = Proof.limits(&k, own.type)
-  if Proof.range_of(&k, v).within(limits) { if let to = &k.made[v] { to = to.meet(limits) } }
+  if not own.is_loose or own.unit != 0 or k.r.is_idle or not Proof.is_sure(&k) { return }
+  if Bounding.fits(&k, v, Proof.limits(&k, own.type)) { k.room.push(&k.fitting, v) }
 }
 
 // Between which numbers the step [own] of [a] and [b] gives one.
