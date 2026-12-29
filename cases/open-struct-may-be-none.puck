@@ -2,7 +2,7 @@
 /// member says it.
 module OpenStructMayBeNone
 
-struct Found { items: [T] count: u32 = 0 } where T in any
+struct Found { items: [T] = [] count: u32 = 0 } where T in any
 
 fn empty(wanted: bool) -> Found(T)? where T in any {
   if not wanted { return none }
