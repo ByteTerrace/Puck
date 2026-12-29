@@ -1196,6 +1196,10 @@ Each asks a `u64x4` or a `u32x4` as a whole, in a few instructions of the proces
 by length and contents, as on its own. Ordered vector comparisons need
 `all(a <= b)` or `any(a <= b)`.
 
+Write `struct S without == { ... }` when comparing all members makes no sense.
+Then `==`, `!=` and `hash` refuse an `S` or a value containing one (`T011`).
+Use the module's `equal` if it has one, otherwise compare the members that matter.
+
 Constant tables accept nested lists, fixed-length byte strings and
 comprehensions. In a typed constant a block yields the last expression
 on each path. Untyped constants refuse blocks (`T022`).

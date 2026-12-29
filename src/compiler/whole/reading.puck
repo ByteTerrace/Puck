@@ -12,6 +12,7 @@ import Auditing
 import BuildCaches
 import Chances
 import Bodywork
+import Comparables
 import Conforming
 import Core
 import Crews
@@ -193,6 +194,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work, given.effort) {
       return false
     }
+    if not checked_constants(&c.s, &t) { return false }
   }
   if let cache = &given.cache[0] {
     if cache.is_open {
@@ -223,6 +225,17 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     Conforming.all(&c.s, node)
   }
   return has_room(&c.s) and not c.work.short
+}
+
+// The calls of constants need the same summaries as calls in function bodies, including through a named callback.
+positional fn checked_constants(s: &Subjects.Subject, types: &Types.Table) -> bool {
+  for code in s.constant_calls.used() {
+    let body = stack(Core.Body)
+    if not s.m.core.show(code, &body) { return false }
+    Comparables.check(&types, &s.m, &body, &s.tree, &s.book)
+  }
+  s.constant_calls.clear()
+  return true
 }
 
 // Puts the digits of the numbers without a type into [words], which has room for those of one more item.
@@ -551,6 +564,7 @@ export positional fn tests(
   keep_digits(&c)
   let tree = &c.s.tree
   let types = &c.s.desk.types[0] else { return false }
+  if not checked_constants(&c.s, &types) { return false }
   Effects.isolated(&types, &c.s.m, &tree, &c.s.book)
   return has_room(&c.s) and not c.work.short
 }

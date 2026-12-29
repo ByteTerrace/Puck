@@ -1,0 +1,13 @@
+module Fold
+struct Key without == { value: u32 }
+fn code(a: T) -> u64 where T in any { return hash(a) }
+fn apply(item: T, read: fn(a: T) -> u64) -> u64 where T in any { return read(a = item) }
+fn pass(item: T) -> u64 where T in any { return apply(item = item, read = code) }
+fn take(key: Key, read: fn(a: Key) -> u64) -> u64 { return read(a = key) }
+
+// says T011 "Key"
+const folded = code(a = Key(value = 1))
+// says T011 "Key"
+const through_callback = pass(item = Key(value = 2))
+// says T011 "Key"
+const handed = take(key = Key(value = 3), read = code)

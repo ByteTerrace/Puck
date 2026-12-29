@@ -134,7 +134,9 @@ positional fn record(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
   }
   let name = if own.lanes == 0 then own.name
       else c.s.run(c.s.kept.joined([c.s.text(own.name), "(", c.s.kept.decimal(own.lanes), ")"]))
-  return entered(&c, own, name, parts.used(), if own.is_positional then .positional else .none)
+  var marks: Types.Marks = if own.is_positional then .positional else .none
+  if c.s.tree.without_at(node) != none { marks = marks | .without_equality }
+  return entered(&c, own, name, parts.used(), marks)
 }
 
 positional fn entered(

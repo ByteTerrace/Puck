@@ -767,7 +767,11 @@ positional fn put_words(w: &Walk, k: u32) {
   let end = w.end_of(&tree, one)
   let first = tree.node(one.node).first
   var at = if tree.is_exported(one.node) then sat(first + 1) else first
-  while at < end bound nowhere { at = w.put_token(&tree, k, at) }
+  // Refusing a comparison changes no tick or saved field.
+  let without: u32? = tree.without_at(one.node)
+  while at < end bound nowhere {
+    at = if at == without then sat(at + 2) else w.put_token(&tree, k, at)
+  }
   w.put(.end)
   w.note_variables(&tree, one)
 }
@@ -1256,6 +1260,11 @@ const moved: [Pair] = [
     "module Game\ntick { Lib.go() }\nmodule Lib\nfn go() { up(1) }\nmodule Lib\nfn go() { up(3) }\n",
     "module Game\ntick { Lib.go() }\nmodule Lib\nfn go() { up(2) }\nmodule Lib\nfn go() { up(3) }\n",
     false
+  ),
+  (
+    "module Game\nstruct Box { n: u32 }\ntick { up(Box(n = 1).n) }\n",
+    "module Game\nstruct Box without == { n: u32 }\ntick { up(Box(n = 1).n) }\n",
+    true
   ),
   (
     "module Game\ntick { Lib.go() }\nmodule Lib\nfn go() { up(1) }\nmodule Lib\nfn go() { up(3) }\n",
