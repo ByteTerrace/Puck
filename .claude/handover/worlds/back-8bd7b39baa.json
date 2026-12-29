@@ -1,0 +1,1365 @@
+{
+ "wilds one 36000": {
+  "l134": [
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 138066,
+    "ins": 84700908280.0,
+    "cpu": 5.07173,
+    "wall": 5.14853235,
+    "ghz": 4.763003451287825,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 138037,
+    "ins": 84700985318.0,
+    "cpu": 5.07266,
+    "wall": 5.145631963,
+    "ghz": 4.760937026333325,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 138300,
+    "ins": 84701053242.0,
+    "cpu": 5.0794,
+    "wall": 5.114519412,
+    "ghz": 4.763857134504075,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 138130,
+    "ins": 84701139797.0,
+    "cpu": 5.07736,
+    "wall": 5.154036575,
+    "ghz": 4.760676549427261,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 138250,
+    "ins": 84701257529.0,
+    "cpu": 5.0803,
+    "wall": 5.158437849,
+    "ghz": 4.761374525716985,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 137869,
+    "ins": 84701303030.0,
+    "cpu": 5.067069999999999,
+    "wall": 5.139900947,
+    "ghz": 4.76142337445506,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "l136": [
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 140264,
+    "ins": 81054313942.0,
+    "cpu": 5.1479099999999995,
+    "wall": 5.192247057,
+    "ghz": 4.762824805406466,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 139504,
+    "ins": 81054385640.0,
+    "cpu": 5.12277,
+    "wall": 5.201615198,
+    "ghz": 4.760694510587045,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 140672,
+    "ins": 81054476281.0,
+    "cpu": 5.16305,
+    "wall": 5.196813966,
+    "ghz": 4.761790812601078,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 140391,
+    "ins": 81054575748.0,
+    "cpu": 5.15238,
+    "wall": 5.232019134,
+    "ghz": 4.762522889421976,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 139929,
+    "ins": 81054635727.0,
+    "cpu": 5.13734,
+    "wall": 5.209235551,
+    "ghz": 4.760779634596893,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 140873,
+    "ins": 81054787020.0,
+    "cpu": 5.170520000000001,
+    "wall": 5.245485558,
+    "ghz": 4.7607063084564025,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "wilds one 36000 start": {
+  "l134": [
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 239225,
+    "ins": 1311452956.0,
+    "cpu": 0.09879,
+    "wall": 0.129497407,
+    "ghz": 3.336610304686709,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 242756,
+    "ins": 1311469192.0,
+    "cpu": 0.09838,
+    "wall": 0.129851121,
+    "ghz": 3.347472972148811,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 239535,
+    "ins": 1311449228.0,
+    "cpu": 0.09761,
+    "wall": 0.126827199,
+    "ghz": 3.374668896629444,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "l136": [
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 244373,
+    "ins": 1246470596.0,
+    "cpu": 0.09484000000000001,
+    "wall": 0.125217661,
+    "ghz": 3.3276895929987345,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 244073,
+    "ins": 1246461426.0,
+    "cpu": 0.09756999999999999,
+    "wall": 0.130288,
+    "ghz": 3.2430738136722357,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 244776,
+    "ins": 1246470725.0,
+    "cpu": 0.09487999999999999,
+    "wall": 0.125536689,
+    "ghz": 3.329641831787521,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "wilds all 36000": {
+  "l134": [
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 82899,
+    "ins": 92541674215.0,
+    "cpu": 17.336830000000003,
+    "wall": 3.172545821,
+    "ghz": 3.7304073666293087,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 14843 ns each. The caller waited 708 ns of them for the last range, at most 53841. 18871 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 82118,
+    "ins": 92652008661.0,
+    "cpu": 17.39377,
+    "wall": 3.141145349,
+    "ghz": 3.7386792106024167,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 14626 ns each. The caller waited 720 ns of them for the last range, at most 26310. 11109 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 82670,
+    "ins": 92591146572.0,
+    "cpu": 17.37595,
+    "wall": 3.159393038,
+    "ghz": 3.7362709206115348,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 14795 ns each. The caller waited 688 ns of them for the last range, at most 65683. 14927 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 82813,
+    "ins": 92660362745.0,
+    "cpu": 17.45409,
+    "wall": 3.120026944,
+    "ghz": 3.7358004489492145,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 14757 ns each. The caller waited 700 ns of them for the last range, at most 13435. 14511 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 83482,
+    "ins": 92646212670.0,
+    "cpu": 17.493669999999998,
+    "wall": 3.192205665,
+    "ghz": 3.7343158529342335,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 14870 ns each. The caller waited 769 ns of them for the last range, at most 63379. 17918 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 82421,
+    "ins": 92612054808.0,
+    "cpu": 17.35459,
+    "wall": 3.104308413,
+    "ghz": 3.734414687814578,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 14694 ns each. The caller waited 696 ns of them for the last range, at most 71865. 15518 helpers were woken"
+    ]
+   }
+  ],
+  "l136": [
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 84770,
+    "ins": 88779636752.0,
+    "cpu": 17.29142,
+    "wall": 3.183776138,
+    "ghz": 3.733350374752334,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 15238 ns each. The caller waited 670 ns of them for the last range, at most 41177. 28636 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 83514,
+    "ins": 89016445039.0,
+    "cpu": 17.52279,
+    "wall": 3.188305197,
+    "ghz": 3.7362661585284074,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 14868 ns each. The caller waited 679 ns of them for the last range, at most 80311. 15009 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 83833,
+    "ins": 88833750238.0,
+    "cpu": 17.358220000000003,
+    "wall": 3.225024378,
+    "ghz": 3.732242591060604,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 15091 ns each. The caller waited 705 ns of them for the last range, at most 26200. 22213 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 83646,
+    "ins": 89065805389.0,
+    "cpu": 17.59237,
+    "wall": 3.196538384,
+    "ghz": 3.7358479977967725,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 14816 ns each. The caller waited 692 ns of them for the last range, at most 15559. 14264 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 83861,
+    "ins": 88865126391.0,
+    "cpu": 17.38538,
+    "wall": 3.164506515,
+    "ghz": 3.7348622198076775,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 15039 ns each. The caller waited 678 ns of them for the last range, at most 47399. 21906 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 36000,
+    "instant": 84288,
+    "ins": 89028297437.0,
+    "cpu": 17.599400000000003,
+    "wall": 3.215714805,
+    "ghz": 3.732008087093878,
+    "hold": [
+     [
+      "wilds",
+      "36000",
+      "7a211c2be1ebb3817a2b73f5d7139ea5"
+     ]
+    ],
+    "loops": [
+     "72001 long loops on several cores took 15003 ns each. The caller waited 723 ns of them for the last range, at most 56346. 20051 helpers were woken"
+    ]
+   }
+  ]
+ },
+ "wilds all 36000 start": {
+  "l134": [
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 164256,
+    "ins": 1314850608.0,
+    "cpu": 0.13288999999999998,
+    "wall": 0.13093728,
+    "ghz": 2.8974095116261576,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": [
+     "121 long loops on several cores took 37113 ns each. The caller waited 655 ns of them for the last range, at most 2294. 348 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 136522,
+    "ins": 1316411460.0,
+    "cpu": 0.12609,
+    "wall": 0.123713081,
+    "ghz": 3.0538888650963596,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": [
+     "121 long loops on several cores took 32778 ns each. The caller waited 781 ns of them for the last range, at most 4548. 252 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 128297,
+    "ins": 1318212718.0,
+    "cpu": 0.12933,
+    "wall": 0.125387832,
+    "ghz": 3.026030789453336,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": [
+     "121 long loops on several cores took 30960 ns each. The caller waited 673 ns of them for the last range, at most 2204. 193 helpers were woken"
+    ]
+   }
+  ],
+  "l136": [
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 146584,
+    "ins": 1250841691.0,
+    "cpu": 0.12802000000000002,
+    "wall": 0.122618618,
+    "ghz": 2.8884784564911734,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": [
+     "121 long loops on several cores took 36481 ns each. The caller waited 1236 ns of them for the last range, at most 27982. 297 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 124191,
+    "ins": 1252702913.0,
+    "cpu": 0.12682,
+    "wall": 0.130332326,
+    "ghz": 2.9531427061977604,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": [
+     "121 long loops on several cores took 28740 ns each. The caller waited 1209 ns of them for the last range, at most 62968. 234 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 134203,
+    "ins": 1251259251.0,
+    "cpu": 0.12602,
+    "wall": 0.124553307,
+    "ghz": 2.9269073797809875,
+    "hold": [
+     [
+      "wilds",
+      "60",
+      "4aea046ee90f9bdce861a722f05f4934"
+     ]
+    ],
+    "loops": [
+     "121 long loops on several cores took 33664 ns each. The caller waited 1162 ns of them for the last range, at most 28854. 280 helpers were woken"
+    ]
+   }
+  ]
+ },
+ "ambertide one 18000": {
+  "l134": [
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 185012,
+    "ins": 61589586111.0,
+    "cpu": 3.57846,
+    "wall": 3.655553937,
+    "ghz": 4.720607642673105,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 186106,
+    "ins": 61589634012.0,
+    "cpu": 3.60015,
+    "wall": 3.685792754,
+    "ghz": 4.719878574781606,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 184941,
+    "ins": 61589666376.0,
+    "cpu": 3.5801999999999996,
+    "wall": 3.652874848,
+    "ghz": 4.718454229651975,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 185039,
+    "ins": 61589713407.0,
+    "cpu": 3.57846,
+    "wall": 3.616396697,
+    "ghz": 4.723529186018567,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 187367,
+    "ins": 61589818185.0,
+    "cpu": 3.61956,
+    "wall": 3.658238314,
+    "ghz": 4.723737485495475,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 185323,
+    "ins": 61589856203.0,
+    "cpu": 3.58791,
+    "wall": 3.671377346,
+    "ghz": 4.716866531490478,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "l136": [
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 186801,
+    "ins": 60164383206.0,
+    "cpu": 3.5969,
+    "wall": 3.635877998,
+    "ghz": 4.723332904723512,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 186077,
+    "ins": 60164439401.0,
+    "cpu": 3.5876,
+    "wall": 3.67175065,
+    "ghz": 4.717349845021741,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 186681,
+    "ins": 60164502574.0,
+    "cpu": 3.59717,
+    "wall": 3.672843309,
+    "ghz": 4.719791588665534,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 185960,
+    "ins": 60164552321.0,
+    "cpu": 3.5853099999999998,
+    "wall": 3.67039823,
+    "ghz": 4.718148025135902,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 186608,
+    "ins": 60164581272.0,
+    "cpu": 3.59127,
+    "wall": 3.633238829,
+    "ghz": 4.724278439103715,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 185970,
+    "ins": 60164631544.0,
+    "cpu": 3.5808299999999997,
+    "wall": 3.621114203,
+    "ghz": 4.72337919002019,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "ambertide one 18000 start": {
+  "l134": [
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 243584,
+    "ins": 2920615545.0,
+    "cpu": 0.20713,
+    "wall": 0.24609578,
+    "ghz": 3.669472481050548,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 242885,
+    "ins": 2920628753.0,
+    "cpu": 0.20701,
+    "wall": 0.25391677,
+    "ghz": 3.6628560359402926,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 243562,
+    "ins": 2920610927.0,
+    "cpu": 0.20745,
+    "wall": 0.245720406,
+    "ghz": 3.6623132080019283,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": []
+   }
+  ],
+  "l136": [
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 244520,
+    "ins": 2732894370.0,
+    "cpu": 0.2001,
+    "wall": 0.238617175,
+    "ghz": 3.5959627886056973,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 247980,
+    "ins": 2732892417.0,
+    "cpu": 0.20131,
+    "wall": 0.242287469,
+    "ghz": 3.567126556057821,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": []
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 246861,
+    "ins": 2732901899.0,
+    "cpu": 0.19985,
+    "wall": 0.23711113,
+    "ghz": 3.6020621966474855,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": []
+   }
+  ]
+ },
+ "ambertide all 18000": {
+  "l134": [
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 120635,
+    "ins": 65013914354.0,
+    "cpu": 9.44604,
+    "wall": 2.508732171,
+    "ghz": 3.6638008811099674,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19022 ns each. The caller waited 611 ns of them for the last range, at most 55174. 90305 helpers were woken",
+     "2 short loops on several cores took 12568 ns each. The caller waited 1402 ns of them for the last range, at most 2415. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 120027,
+    "ins": 64962829736.0,
+    "cpu": 9.348889999999999,
+    "wall": 2.497347539,
+    "ghz": 3.6869355198317666,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19080 ns each. The caller waited 646 ns of them for the last range, at most 45706. 89332 helpers were woken",
+     "2 short loops on several cores took 6447 ns each. The caller waited 1718 ns of them for the last range, at most 1984. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 120333,
+    "ins": 64918208365.0,
+    "cpu": 9.39222,
+    "wall": 2.505612849,
+    "ghz": 3.6506407451060565,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19347 ns each. The caller waited 657 ns of them for the last range, at most 99927. 89552 helpers were woken",
+     "2 short loops on several cores took 5786 ns each. The caller waited 841 ns of them for the last range, at most 1633. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 121547,
+    "ins": 64982517976.0,
+    "cpu": 9.45125,
+    "wall": 2.520943806,
+    "ghz": 3.6836725056474013,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19215 ns each. The caller waited 614 ns of them for the last range, at most 76243. 89388 helpers were woken",
+     "2 short loops on several cores took 11672 ns each. The caller waited 1172 ns of them for the last range, at most 1673. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 120055,
+    "ins": 64983662097.0,
+    "cpu": 9.36411,
+    "wall": 2.451120485,
+    "ghz": 3.677830803674882,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 18962 ns each. The caller waited 617 ns of them for the last range, at most 29185. 89445 helpers were woken",
+     "2 short loops on several cores took 10985 ns each. The caller waited 986 ns of them for the last range, at most 1933. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 119601,
+    "ins": 64966053208.0,
+    "cpu": 9.34874,
+    "wall": 2.457424701,
+    "ghz": 3.686355503308467,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19037 ns each. The caller waited 638 ns of them for the last range, at most 45806. 89584 helpers were woken",
+     "2 short loops on several cores took 8275 ns each. The caller waited 1537 ns of them for the last range, at most 1703. 0 helpers were woken"
+    ]
+   }
+  ],
+  "l136": [
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 120746,
+    "ins": 63578872671.0,
+    "cpu": 9.43861,
+    "wall": 2.50991649,
+    "ghz": 3.675872776076138,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19232 ns each. The caller waited 641 ns of them for the last range, at most 44173. 89429 helpers were woken",
+     "2 short loops on several cores took 18029 ns each. The caller waited 1538 ns of them for the last range, at most 3036. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 120407,
+    "ins": 63592083287.0,
+    "cpu": 9.42698,
+    "wall": 2.440498391,
+    "ghz": 3.679911322289853,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19138 ns each. The caller waited 636 ns of them for the last range, at most 45345. 89486 helpers were woken",
+     "2 short loops on several cores took 10755 ns each. The caller waited 1217 ns of them for the last range, at most 1663. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 120877,
+    "ins": 63577387540.0,
+    "cpu": 9.43624,
+    "wall": 2.451221074,
+    "ghz": 3.675527749612134,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19241 ns each. The caller waited 654 ns of them for the last range, at most 47770. 89433 helpers were woken",
+     "1 short loops on several cores took 5340 ns each. The caller waited 1804 ns of them for the last range, at most 1804. 0 helpers were woken",
+     "1 short loops found no helper that looked out, and one core ran them"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 121504,
+    "ins": 63547930558.0,
+    "cpu": 9.44431,
+    "wall": 2.460896308,
+    "ghz": 3.667147533382534,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19369 ns each. The caller waited 637 ns of them for the last range, at most 85941. 89592 helpers were woken",
+     "2 short loops on several cores took 10635 ns each. The caller waited 2108 ns of them for the last range, at most 2785. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 120306,
+    "ins": 63593037331.0,
+    "cpu": 9.43881,
+    "wall": 2.489215277,
+    "ghz": 3.67325647586931,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19175 ns each. The caller waited 633 ns of them for the last range, at most 48100. 89415 helpers were woken",
+     "2 short loops on several cores took 16029 ns each. The caller waited 2399 ns of them for the last range, at most 3046. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 18000,
+    "instant": 121181,
+    "ins": 63605364352.0,
+    "cpu": 9.49742,
+    "wall": 2.508401752,
+    "ghz": 3.669184962758307,
+    "hold": [
+     [
+      "ambertide",
+      "18000",
+      "2b538a9c013e726336e2e7cd3caef2fc"
+     ]
+    ],
+    "loops": [
+     "37405 long loops on several cores took 19324 ns each. The caller waited 657 ns of them for the last range, at most 50094. 90332 helpers were woken",
+     "2 short loops on several cores took 10169 ns each. The caller waited 1678 ns of them for the last range, at most 2405. 0 helpers were woken"
+    ]
+   }
+  ]
+ },
+ "ambertide all 18000 start": {
+  "l134": [
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 145426,
+    "ins": 2926303064.0,
+    "cpu": 0.23721,
+    "wall": 0.241664714,
+    "ghz": 3.4795202352346024,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": [
+     "125 long loops on several cores took 29354 ns each. The caller waited 753 ns of them for the last range, at most 43542. 300 helpers were woken",
+     "1 short loops on several cores took 11371 ns each. The caller waited 1543 ns of them for the last range, at most 1543. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 159120,
+    "ins": 2922335034.0,
+    "cpu": 0.23628,
+    "wall": 0.244040019,
+    "ghz": 3.448083608430675,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": [
+     "125 long loops on several cores took 38613 ns each. The caller waited 1327 ns of them for the last range, at most 21220. 307 helpers were woken",
+     "1 short loops on several cores took 12613 ns each. The caller waited 1082 ns of them for the last range, at most 1082. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 141709,
+    "ins": 2926155447.0,
+    "cpu": 0.23426,
+    "wall": 0.238388729,
+    "ghz": 3.473520767523265,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": [
+     "125 long loops on several cores took 29804 ns each. The caller waited 736 ns of them for the last range, at most 6141. 300 helpers were woken",
+     "1 short loops on several cores took 10890 ns each. The caller waited 2024 ns of them for the last range, at most 2024. 0 helpers were woken"
+    ]
+   }
+  ],
+  "l136": [
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 137618,
+    "ins": 2738653401.0,
+    "cpu": 0.23179,
+    "wall": 0.248480669,
+    "ghz": 3.3526525561931058,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": [
+     "125 long loops on several cores took 27730 ns each. The caller waited 818 ns of them for the last range, at most 41638. 300 helpers were woken",
+     "1 short loops on several cores took 4398 ns each. The caller waited 140 ns of them for the last range, at most 140. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 165920,
+    "ins": 2739888722.0,
+    "cpu": 0.23359,
+    "wall": 0.240500591,
+    "ghz": 3.33556634701828,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": [
+     "125 long loops on several cores took 27804 ns each. The caller waited 393 ns of them for the last range, at most 1312. 297 helpers were woken",
+     "1 short loops on several cores took 8836 ns each. The caller waited 2484 ns of them for the last range, at most 2484. 0 helpers were woken"
+    ]
+   },
+   {
+    "code": 0,
+    "instants": 60,
+    "instant": 137566,
+    "ins": 2738676390.0,
+    "cpu": 0.22816,
+    "wall": 0.230285671,
+    "ghz": 3.386970691619916,
+    "hold": [
+     [
+      "ambertide",
+      "60",
+      "fe8ff4515df092d22a0b14dc83dd2653"
+     ]
+    ],
+    "loops": [
+     "125 long loops on several cores took 28956 ns each. The caller waited 1725 ns of them for the last range, at most 126357. 298 helpers were woken",
+     "1 short loops on several cores took 13265 ns each. The caller waited 40 ns of them for the last range, at most 40. 0 helpers were woken"
+    ]
+   }
+  ]
+ }
+}

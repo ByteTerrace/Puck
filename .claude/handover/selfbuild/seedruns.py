@@ -1,12 +1,12 @@
 
 # puckc seed --make by two compilers on one tree, in turn: python3 memrun.py <what> ; times of wait4, the peak is ru_maxrss
 import os,sys,json,time,shutil,hashlib,statistics as st
-W='/home/deck/Source/Puck/.worktrees/'; T=W+sys.argv[1]; P=dict(a.split('=',1) for a in sys.argv[3:]); C='/home/deck/Source/Puck/out/bench/'+sys.argv[2]+'/'; os.makedirs(C,exist_ok=True)
+W='/home/deck/Source/Puck/.worktrees/'; T=W+sys.argv[1]; P=dict(a.split('=',1) for a in sys.argv[3:]); C='/home/deck/Source/Puck/.worktrees/l136/out/bench/'+sys.argv[2]+'/'; os.makedirs(C,exist_ok=True)
 ENV={k:v for k,v in os.environ.items() if not k.startswith('PUCK_')}
 def run(v,mode,extra={},say=None):
     out='out/fresh'; shutil.rmtree(T+'/'+out,ignore_errors=True)
     env=dict(ENV,**extra); argv=[P[v],'seed','--make',out]
-    if mode=='one': env['PUCK_CORES']='1'; argv=['taskset','-c','4']+argv
+    if mode=='one': argv=['taskset','-c','4']+argv+['--cores','1']
     t=time.monotonic(); pid=os.fork()
     if pid==0:
         os.chdir(T); f=os.open(say or '/dev/null',os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o644); os.dup2(f,1); os.dup2(f,2); os.execvpe(argv[0],argv,env)
