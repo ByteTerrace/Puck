@@ -1363,11 +1363,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &v.o.m, symbol = one.symbol)
     let place = Sourcing.place_of(&w.program, one.home, one.node, 0)
-    let op = w.room.decimal(one.op)
-    let line = w.room.joined(
-      ["puckc bug compiling `", name, "`. Report with a minimal program. Operation ", op, " at ", place],
-    )
-    return refuse(&w, sheet.name, line)
+    return refuse(&w, sheet.name, Versions.no_code(&w.room, one, name, place))
   }
   note_called(&w, &v, starts.used())
   // The code of the lines with `=>` that speak of what the sheet has, which the passes use.

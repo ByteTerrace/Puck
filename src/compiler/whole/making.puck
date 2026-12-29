@@ -22,7 +22,6 @@ import Binaries
 import BuildCaches
 import ByBlock
 import CardTarget
-import Core
 import Crews
 import Deepening
 import Depths
@@ -240,15 +239,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
     let at = Sourcing.place_of(&h.program, one.home, one.node, 0)
-    let what: [u8] = if one.is_unmerged then "a tail call of its cycle was not made a turn of a loop"
-        else h.room.joined(["no code was made of the operation `", Core.op_names[one.op], "`"])
-    return refuse(
-      &h,
-      h.room.joined([
-        "puckc bug compiling `", name, "`: ", what, ", at ", at,
-        ". This is a fault of `puckc` and says nothing against the program. Report it with the program"
-      ]),
-    )
+    return refuse(&h, Versions.no_code(&h.room, one, name, at))
   }
   // Who reads the blocks of many modules goes on, and holds back those that lead to such a check ([Examining]).
   if not all_proved(&h) and not order.keeps_on { return false }
