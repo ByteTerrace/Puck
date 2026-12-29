@@ -788,10 +788,3 @@ positional fn hands_over(
   }
   return Spans.between(at = from, end = w.handed.count)
 }
-
-/// Puts behind [to] the types of what the block of the region [region] changes, without what it passes on.
-export positional fn changes_types(w: &Weaving.Loom, region: u32, to: &Lists.List(Pir.Type)) {
-  let call = call_of(&w, region)
-  let changed = Weaving.changed_by(call)
-  for nth in 0..changed { Weaving.held_as(&w, sat(sat(call.value + sat(call.count - changed)) + nth), &to) }
-}

@@ -33,11 +33,6 @@ const browser_locals: u64 = 144
 const each_call: u64 = saved_each_call + browser_locals
 const word: u64 = 8
 
-// The bytes that a value is counted with.
-positional fn place(one: Pir.Value) -> u64 {
-  return max(one.type.kind.bytes() * u64(max(one.type.lanes, 1)), word)
-}
-
 // The bytes that one call of [f] is counted with. A constant, other bits of a value, a vector and a lane of one are
 // read where their parts lie or are written into the instruction, and a value that nothing but the very next step reads
 // stays in a register: none of them has a place of its own.

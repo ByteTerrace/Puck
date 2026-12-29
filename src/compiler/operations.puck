@@ -1,5 +1,5 @@
 /// A function as the operations that the processor does for it, on values that have no place yet. Each becomes a few
-/// instructions at most: `Forms` has these as a table, and `Choices` says which of them an operation takes.
+/// instructions at most.
 ///
 /// [Machine] has the same steps by what they ask of the registers alone.
 module Operations
@@ -127,7 +127,7 @@ export enum Vector: u8 {
   choose_signed = 47          /// Each lane of the second or the third operand by the top bit of the first.
   // What follows is there for 64 bytes alone ([Trait.broad]). A mask is the first of its operands.
   total = 48           /// The sum of all lanes, which are words, in a general register.
-  compare = 49         /// The mask of the lanes that compare as [Operation.number] says ([Broad]).
+  compare = 49         /// The mask of the lanes that compare as [Operation.number] says.
   choose = 50          /// Each lane of the second or the third operand by the mask,
   keep = 51            /// or of the second one, or zero.
   pack = 52            /// The lanes of the second operand that the mask has, one behind the other, and zeros.
@@ -172,7 +172,7 @@ export enum Vector: u8 {
   roots_of_words = 81
   halves_turned = 83   /// The two halves of 32 bytes in each other's places.
   /// Each number of a row of them in a lane that is wider: those of 1 byte in 2, 4 or 8, those of 2 in 4 or 8, or those
-  /// of 4 in 8, as [Operation.number] says from 0 on, and 6 more with their sign. With [from_word] they are a word.
+  /// of 4 in 8, as [Operation.number] says from 0 on, and 6 more with their sign. From a word they are one.
   widened = 85
   /// The lower part of each half of 32 bytes side by side, in 16 bytes: 8 of them, or of each two `u32` the first.
   shortened = 88
@@ -184,34 +184,6 @@ export enum Vector: u8 {
   bits_turned = 84     /// The bits of each byte from the last to the first, by the matrix that the second operand is.
   less_if_over = 82    /// Each word of the second, less one if its square is more than the word of the first.
 }
-
-/// The last number of a [Vector.cipher] that is a step of SHA-1.
-export const last_of_sha: i32 = 6
-
-/// In the number of a [Vector.widened]: the numbers lie in a general register, or in the memory for one.
-export const from_word: i32 = 16
-
-/// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.
-export const among: i32 = 256
-/// The same where it asks for zero: of the bits that its first two operands share.
-export const shared: i32 = 512
-/// And where the lanes have a sign.
-export const signed: i32 = 1024
-
-/// What a [Vector.compare] asks, by the numbers of the processor. The last two ask it of a lane and zero.
-export enum Broad: u8 {
-  equal = 0
-  less = 1
-  at_most = 2
-  unequal = 4
-  at_least = 5
-  greater = 6
-  is_some = 16
-  is_zero = 17
-}
-
-/// How a [Vector.constant] of 64 bytes is made: from memory, zeros, all bits, or one word from memory for all.
-export enum Filled: u8 { memory = 0 zeros = 1 ones = 2 word = 3 }
 
 /// An [Operation.share] of all runs, and one that nobody counted.
 export const always: u32 = 1 << 31
@@ -240,8 +212,8 @@ export flags Trait: u16 {
   bit = 128            /// It compares with zero the bit of the first operand whose number the second one is.
   asked = 256          /// Something behind it takes the truth value that it gives from the flags.
   broad = 512          /// Its vectors have 64 bytes.
-  around = 1024        /// It stands around the parts of the function that call ([Splits]).
-  /// The [Code.carry] leaves the flag of another one alone ([TwoCarries]),
+  around = 1024        /// It stands around the parts of the function that call.
+  /// The [Code.carry] leaves the flag of another one alone,
   paired = 2048
   over = 4096          /// and has its own in the overflow flag.
   splits = 8192        /// The values that it copies stay apart from their copies: these live elsewhere on purpose.
@@ -251,14 +223,12 @@ export flags Trait: u16 {
 export struct Operand {
   value: i32
   /// The number of a constant. Otherwise an offset in the low half, and in the high one the number of a buffer or a
-  /// symbol, or of a [memory] its scale, the operand that is its base and the one that is its index, or 255, in a byte
+  /// symbol, or of one in memory its scale, the operand that is its base and the one that is its index, or 255, in a byte
   /// each.
   number: u64 = 0
 }
 export const constant: i32 = -1
 export const buffer: i32 = -2         /// The address of a buffer in the frame.
-export const symbol: i32 = -3         /// The address of something outside the function.
-export const memory: i32 = -4         /// What lies at an address.
 export const lookup: i32 = -5         /// The same in a table, which nothing changes.
 export const outside: i32 = -6        /// What lies at a symbol.
 
@@ -303,14 +273,6 @@ export struct Call {
   through: bool = false          /// Whether the address of the target lies at the symbol.
 }
 
-/// Which way a [Code.choose] goes for each number from 0 on, by their places behind it.
-export struct Table {
-  ways: [u32]
-  arms: u32            /// How many ways there are.
-  by_bytes: bool       /// Whether bytes say which way it is, and not each number has a distance of its own.
-  is_single: bool = false  /// Whether its jump stands once, also where the ways go back to it ([ThreadedJumps]).
-}
-
 /// A function: its operations with their operands, the shapes of its values, and what these speak of by number.
 export struct Function {
   operations: [Operation]
@@ -319,7 +281,6 @@ export struct Function {
   calls: [Call]
   places: [Place]
   buffers: [u32]       /// The bytes of each buffer, a multiple of 16.
-  tables: [Table]
   /// Whether it has to do with secrets (`spec/secrets.md`). Then its code says which buffer each instruction names
   /// ([Notes.Mark.reaches]), for the check of its bytes.
   hides: bool
@@ -363,37 +324,9 @@ export positional fn what_of(code: Code) -> Machine.What {
 /// Whether an operation can go on at the label that its number is.
 export positional fn is_jump(code: Code) -> bool { return Machine.jumps(what_of(code)) }
 
-/// What the operation compares.
-export positional fn compares(o: Operation) -> Kinds.Kind { return if o.code == .select then o.from else o.kind }
-
-/// Whether an operand is a value.
-export positional fn is_value(o: Operand) -> bool { return o.value >= 0 }
-
-/// Whether it is what lies at an address.
-export positional fn is_memory(o: Operand) -> bool { return o.value == memory or o.value == lookup }
-
-/// Where the number of a [memory] has the number of a buffer or a symbol, its scale, its base and its index. The offset
+/// Where the number of an operand in memory has the number of a buffer or a symbol, its scale, its base and its index. The offset
 /// lies below.
 export const named_at = 32
-export const scale_at = 32
-export const base_at = 40
-export const index_at = 48
-
-/// The index of a [memory] that has none.
-export const no_index = 255
-
-/// The offset of an address.
-export positional fn past(o: Operand) -> i32 { return wrap(i64(o.number & 0xFFFFFFFF)) }
 
 /// The number of a buffer or a symbol.
 export positional fn named(o: Operand) -> u32 { return wrap(o.number >> named_at) }
-
-/// The operand that is the base of a [memory], and the one that is its index, or 255.
-export positional fn base(o: Operand) -> u8 { return wrap(o.number >> base_at) }
-export positional fn index(o: Operand) -> u8 { return wrap(o.number >> index_at) }
-export positional fn scale(o: Operand) -> u8 { return wrap(o.number >> scale_at) }
-
-/// Whether [o], which uses [uses], names a buffer: memory of the frame.
-export positional fn takes_buffer(o: Operation, uses: [Operand]) -> bool {
-  return o.code == .buffer or any(for u in uses { u.value == buffer })
-}

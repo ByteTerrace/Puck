@@ -541,8 +541,6 @@ export positional fn is_full(type: Pir.Type) -> bool {
   return fits and kind.bytes() * type.lanes == 32
 }
 
-positional fn put_at(to: &[u32], at: u32, value: u32) { if at < length(to) { to[at] = value } }
-
 // The lanes of [value] where they are single numbers that the step [at] can read, or an empty list.
 positional fn lanes_of(c: &Edited.Code, value: u32, at: u32, taken: [Taken]) -> Spans.Span {
   let step = c.step(c.maker(value))
@@ -638,87 +636,6 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
 }
 
 // ---- Height
-
-// How many cycles later one operand has to be ready than the others before a chain is grouped anew. Less gains at most
-// one cycle and adds moves.
-const gap: u32 = 2
-
-/// Groups a chain of one of `and`, `or` and `xor` so that the operand that is ready last joins last: tree-height
-/// reduction (Baer and Bovet, Compilation of Arithmetic Expressions for Parallel Computations, 1968).
-///
-/// `(p ^ a) ^ b` with a product `p` waits for two steps behind it, and `p ^ (a ^ b)` for one. Truth values stay, since
-/// the machine code joins their tests in flags, and so do sums: for those of SHA-256 the estimate said slower. The
-/// inner step may have no other use. A depth counts cycles from the start of the region, and what comes from outside is
-/// ready.
-export positional fn group(c: &Edited.Code) {
-  // Each new step replaces one that there was.
-  let uses: &[u32] = c.room.zeros(u64(c.values.count) * 2)
-  let depths: &[u32] = c.room.zeros(length(uses))
-  let order = c.order(0)
-  for at in order { for v in c.reads(at) { if v < length(uses) { wrap(uses[v] += 1) } } }
-  for at in order {
-    if is_grouped(&c, at) { regroup(&c, at, &uses, &depths) }
-    set_depth(&c, at, &depths)
-  }
-}
-
-positional fn is_grouped(c: &Edited.Code, at: u32) -> bool {
-  let op = c.step(at).op
-  return (op == .bits_and or op == .bits_or or op == .bits_xor) and c.type(c.result(at)).kind.is_integer()
-}
-
-// When the result of the step [at] is ready, by about the latencies of Zen 2.
-positional fn set_depth(c: &Edited.Code, at: u32, depths: &[u32]) {
-  let op = c.step(at).op
-  // A read counts as ready, so that the machine code can still have it in the step that uses it.
-  let quick = op == .vector or op == .extract or op == .constant or op == .load or op.within(.convert, .raw)
-  let own: u32 = if op == .multiply then 3
-      else if op == .divide or op == .remainder then 20
-      else if op == .multiply_wide or op == .multiply_carryless then 4
-      else if quick then 0
-      else 1
-  var most: u32 = 0
-  for v in c.reads(at) { most = max(most, depth(&c, v, at, depths)) }
-  for v in c.gives(at) { put_at(&depths, v, wrap(most + own)) }
-}
-
-// How deep [value] lies for the step [at].
-positional fn depth(c: &Edited.Code, value: u32, at: u32, depths: [u32]) -> u32 {
-  if c.place(c.maker(value)).region != c.place(at).region { return 0 }
-  return depths[value] else 0
-}
-
-positional fn regroup(c: &Edited.Code, at: u32, uses: &[u32], depths: &[u32]) {
-  let step = c.step(at)
-  let type = c.type(c.result(at))
-  for k in 0..2 {
-    let link = c.read_at(at, k)
-    let last = c.read_at(at, 1 - k)
-    let inner = c.maker(link)
-    let row = c.step(inner)
-    if (uses[link] else 0) != 1 or c.place(inner).region != c.place(at).region { continue }
-    if row.op != step.op or row.mode != step.mode or c.type(link) != type { continue }
-    let first = c.read_at(inner, 0)
-    let second = c.read_at(inner, 1)
-    let turned = depth(&c, first, at, depths) < depth(&c, second, at, depths)
-    let deep = if turned then second else first
-    let other = if turned then first else second
-    let ready = max(depth(&c, other, at, depths), depth(&c, last, at, depths))
-    if depth(&c, deep, at, depths) < wrap(ready + gap) { continue }
-    if c.type(deep) != type or c.type(other) != type or c.type(last) != type { continue }
-    wrap(c.copies += 1)
-    let made = c.fresh(type, link, "^h", c.copies)
-    let new = Pir.Step(op = step.op, mode = step.mode, mark = step.mark)
-    let joined = c.add(new, [other, last], [made], at)
-    c.remove(inner)
-    c.set_reads(at, [deep, made])
-    put_at(&uses, made, 1)
-    set_depth(&c, joined, &depths)
-    return
-  }
-}
-
-// ---- Trials
 
 // Two branches by one question, the second of which reads what the first gives.
 const asked_twice: [u8] = """

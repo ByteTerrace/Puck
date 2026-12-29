@@ -196,9 +196,6 @@ export positional fn sided(all: [Modules.Kept]) -> u32? {
   return none
 }
 
-/// Whether [of] says [flag].
-export positional fn has(of: Entry, flag: u64) -> bool { return of.rest & flag != 0 }
-
 positional fn low(way: u128) -> u64 { return wrap(way & 0xFFFFFFFFFFFFFFFF) }
 
 /// The row that says [of], and the other way round.

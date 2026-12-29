@@ -536,14 +536,6 @@ export positional fn calls_plain(p: &Maker, takes: Plain, gives: Plain, next: u3
   calls_words(&p, taken.used(), given.used(), false, next)
 }
 
-/// Says that the instruction behind which the code is at [next] calls the function [callee] of [m].
-export positional fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, callee: u32, next: u32) {
-  let f = m.functions.get(callee) else { return }
-  let params = stack(Lists.List(u32))
-  declared_types(&p, &m, f, &params)
-  calls_types(&p, &types, params.used(), f.gives, f.role == .foreign, next)
-}
-
 /// The same by the types themselves ([takes_types]). Code outside takes no secret and gives none, whatever a
 /// declaration says of it: [is_outside] says that the callee is such code.
 export positional fn calls_types(

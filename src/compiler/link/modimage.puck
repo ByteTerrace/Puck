@@ -29,7 +29,6 @@ import Unwinding
 const page: u32 = 4096
 const magic: [u8] = "PUCKPKM\u{2}"
 const header_bytes: u32 = 96
-const import_bytes: u32 = 80
 const digest_bytes: u64 = Sha256.digest_bytes
 
 /// The flag of an image of a module without the guards (`spec/image.md` §2). Those of a processor are in its row

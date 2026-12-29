@@ -103,29 +103,3 @@ positional fn is_shaded(kind: Kinds.Kind) -> bool {
       or kind == .unit64
       or (kind.is_integer() and (bytes == 4 or bytes == 8 or bytes == 16))
 }
-
-/// Says in the words of a message what no shader has: [step] on numbers of [kind].
-export positional fn why(step: Pir.Step, kind: Kinds.Kind) -> [u8] {
-  let op = step.op
-  return if op == .hash_values then "`hash`"
-      else if op == .rank then "`rank`"
-      else if op == .lookup then "a table"
-      else if op == .reveal then "`reveal`"
-      else if op == .deposit or op == .gather then "`deposit` or `extract`"
-      else if op.within(.convert, .raw) then "this numeric conversion"
-      else if kind.is_fixed() then "this fixed-point operation"
-      else "this integer operation"
-}
-
-example {
-  let long = Pir.single(kind = .i64)
-  let wide = Pir.single(kind = .i128)
-  let fixed = Pir.single(kind = .fixed64)
-  does(Pir.Step(op = .add), long, long, long) == .card
-  does(Pir.Step(op = .add, mode = .saturate), long, long, long) == .math
-  does(Pir.Step(op = .add), fixed, fixed, fixed) == .math and does(Pir.Step(op = .add), wide, wide, wide) == .math
-  does(Pir.Step(op = .multiply, mode = .saturate), wide, wide, wide) == .nothing
-  does(Pir.Step(op = .wrap), wide, wide, long) == .card and does(Pir.Step(op = .narrow), wide, wide, long) == .math
-  does(Pir.Step(op = .floor), fixed, fixed, long) == .math
-      and does(Pir.Step(op = .hash_values), long, long, long) == .nothing
-}

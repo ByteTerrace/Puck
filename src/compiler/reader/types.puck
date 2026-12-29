@@ -315,9 +315,6 @@ positional fn fact_number(fact: [u8], nth: u32) -> Edges.End {
   return number_of(.i256, fact[at..sat(at + fact_bytes)] else "")
 }
 
-/// The constant of the fact that the run [fact] is.
-export positional fn fact_constant(fact: [u8]) -> Edges.End { return fact_number(fact, 0) }
-
 /// How many terms that fact has.
 export positional fn fact_terms(fact: [u8]) -> u32 {
   return wrap(u32((max(length(fact) / fact_bytes, 1) - 1) / term_parts))

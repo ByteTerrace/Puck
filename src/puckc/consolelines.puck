@@ -51,8 +51,6 @@ export const most_bytes: u32 = 32768
 /// What messages call the place that a script comes from.
 export const place: [u8] = "console"
 
-struct Reading { m: ptr s: ptr tree: ptr }
-
 /// Reads [text] into [s], which is empty. Returns `false` if something is wrong with it, which [said] then tells.
 export positional fn read(r: &Supplies.Supply, text: [u8], s: &Script) -> bool {
   s.text = r.copy(text)

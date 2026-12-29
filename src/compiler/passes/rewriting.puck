@@ -480,13 +480,6 @@ positional fn are_apart(w: &Walker, x: Pools.Node, y: Pools.Node) -> bool {
   return (w.buffers.get(one.slot) else Kept()).is_private
 }
 
-// Whether nobody but this function reaches what lies at [base]: numbers that are never written, or a buffer whose
-// address went nowhere.
-positional fn is_own(w: &Walker, base: u32) -> bool {
-  let one = w.p.node(base)
-  return one.root == .table or (one.root == .buffer and (w.buffers.get(one.slot) else Kept()).is_private)
-}
-
 // Whether the write [way] can reach these bytes. One of which nothing is known leads to all that others know.
 positional fn reaches(w: &Walker, way: Scouting.Write, base: u32, at: i64, bytes: u32) -> bool {
   if way.base == nowhere {

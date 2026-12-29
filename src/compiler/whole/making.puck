@@ -69,7 +69,7 @@ export struct Order {
   polishes: bool = false         /// Whether the steps go through the passes ([Polishing]).
   window: bool = false           /// Whether that has windows of its own and no console.
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
-  is_library: bool = false       /// Whether the roots are all that the asked module exports ([library]).
+  is_library: bool = false       /// Whether the roots are all that the asked module exports.
   shaders: bool = false          /// Whether the shaders of the stages are made, as tables in the steps.
   /// Whether what is wrong in one module leaves the others to be made, those that do not name it. [steps] alone asks
   /// that, since a program has all of its modules or none.
@@ -627,29 +627,6 @@ export positional fn reveal_at(h: &Making) -> u32? {
   if row == 0 { return none }
   let one = &h.press.linked.functions.used()[row - 1] else { return none }
   return one.offset
-}
-
-/// Makes the steps of all that the asked module exports, for who links them into other code, as the shaders do with
-/// `ShaderMath`. They stand in [Making.steps]. What [Making.cache] has of them from the same sources is not made again.
-export positional fn library(h: &Making, crew: Crews.Crew) -> bool {
-  let key = stack(Lists.List(u8))
-  if h.cache.is_open and not h.notes.short {
-    let digest = stack([u8; 32])
-    Sha256.hash(data = h.texts.used(), out = &digest)
-    h.room.push_all(&key, "library:")
-    h.room.push_all(&key, digest)
-    let had = h.cache.find(key.used())
-    let told = stack(Texts.Writer(to = room_for_telling(&h)))
-    if had != "" and PirText.read(source = had, to = &h.steps, told = &told, from = &h.room.from) { return true }
-  }
-  let told = stack(Texts.Writer(to = room_for_telling(&h)))
-  let asked = stack(Asked)
-  if not prepare(&h, Order(is_library = true, crew = crew), &asked, &told) { return false }
-  if key.count != 0 {
-    let text = stack(Lists.List(u8))
-    if PirText.write(to = &text, of = &h.steps, from = &h.room.from) { h.cache.put(key.used(), text.used()) }
-  }
-  return true
 }
 
 // What was asked of the versions that more is done with.
