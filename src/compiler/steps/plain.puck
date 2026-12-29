@@ -229,7 +229,7 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       l.set(own.value, l.number(l.class(own.value), known.low))
     }
     bytes_of {
-      // A [Step.sort] of 1 asks for the greatest number of an id type, which hangs on which it is too.
+      // A `Step.sort` of 1 asks for the greatest number of an id type, which hangs on which it is too.
       let of = l.row(own.number)
       l.set(own.value, l.constant(l.class(own.value), if own.sort == 1 then of.is.count else of.bytes))
     }
