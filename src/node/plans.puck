@@ -44,14 +44,31 @@ export struct Plan {
   before: [u8]         /// digest of the plan that this one was composed against, or zeros
   programs: [u8] program_count: u32
   pools: [u8] pool_count: u32
+  offers: [u32; offers_count]   // The export of each [Offer] by its number here, or `none` ([dress]).
   spare: ptr spare_bytes: u64    // Remaining bump-allocated index storage.
 }
+/// What a world exports for the machine to act on (`spec/input.md` §8). A tick finds one by number: its name is looked
+/// up once, by [dress].
+export enum Offer: u32 { over = 0 sound = 1 datagrams = 2 haptics = 3 mouse = 4 motion = 5 writing = 6 commands = 7 }
+// How many [Offer]s there are, a power of two.
+const offers_count = 8
 /// A layout that a plan names. A world that runs the plan opens it.
 export struct Shape {
   name: [u8]           /// digest of its content
   bytes: u32           /// size of its values, known once the layout is fetched
   view: ptr            /// opened [Layouts.Layout] pointer, or null before that
+  /// The bytes of `none` of the optional that a question or an answer is ([learn]): the pattern of one that is one
+  /// number. All bytes of any other `none` are zero, and so is this.
+  unsaid: Pattern
 }
+/// The bytes of one number, the lowest first. A number takes at most the 16 bytes of a `u128`. It is two words, as the
+/// index memory is aligned to 8 bytes only.
+export struct Pattern { low: u64 = 0 high: u64 = 0 }
+
+positional fn split(number: u128) -> Pattern {
+  return Pattern(low = wrap(u64(number)), high = wrap(u64(number >> bits(u64))))
+}
+positional fn joined(of: Pattern) -> u128 { return (u128(of.high) << bits(u64)) | of.low }
 /// Code image entry and its import binding slot list.
 export struct Code {
   image: [u8]
@@ -86,7 +103,17 @@ export struct Seat {
   players: u32         /// arena offset of the mark of each place, which says who has it ([Players])
   from: u32            /// index of the function whose askers bring their players here, or `none`
   taken: u32           /// offset in that answer of what the function gives (`spec/input.md` §7)
-  gives: u32           /// type of the answer's value in its layout, after [dress], if [from] is not `none`
+  gives: Gives         /// what an answer of [from] says of who goes over, after [dress], if that is not `none`
+}
+/// What tells of an answer whether it takes a player of the asker along: the number of [bytes] bytes at [at] is neither
+/// of the two patterns of `none`, or is 1 where [truth] asks for that. All zeros take nobody.
+export struct Gives {
+  tagged: bool = false     /// whether the answer begins with a tag, which is 0 where nothing is there
+  truth: bool = false      /// whether the number is a `bool`
+  at: u32 = 0
+  bytes: u32 in 0..=16 = 0
+  own: Pattern = Pattern()      /// the `none` of the optional that the number is
+  under: Pattern = Pattern()    /// that of an optional of one number inside it, or the same
 }
 /// A port and its place inside the world header block ("_world"): the 32-byte id of the world it is bound to, the `u64`
 /// tick of its last sample and an optional record (`spec/input.md` §5).
@@ -115,6 +142,7 @@ export struct Ask {
   source: [u8]         /// the text "world.export" naming the function
   world: u32 function: u32     /// index in the node of the world that [source] names, and of its function, or `none`
   seat: u32            /// index of this world's seat whose players go along with the questions, or `none`
+  declined: Declined   /// what the node answers where it asks no world, after [dress]
 }
 /// A function that other worlds ask for. The world header block holds a row for each asker, which is a place of another
 /// world's ask: the 32-byte id of that world, the `u64` number of the question that was decided last, the `u32` place
@@ -134,7 +162,11 @@ export struct Answer {
 }
 /// Data that is given at the start. The world header block ("_world") holds its digest, and the module reads the
 /// address and the length behind its surroundings ([show]).
-export struct Data { key: [u8] offset: u32 }
+export struct Data {
+  key: [u8]
+  offset: u32
+  named: u32      /// a bit for each piece of data of the boot record that has the name [key], which the node notes
+}
 // What a module reads of data: a view as it lies in memory.
 struct Shown { at: ptr count: u64 }
 /// Offset of an ask's first record after the id of its world.
@@ -775,8 +807,9 @@ export fn shape(p: &Plan, i: u64) -> &[Shape] {
 
 fn alone(one: &Shape) -> &[Shape] { return view_from_pointer(&[Shape], address(one), 1) }
 
-/// Checks that the values of every layout fit in their places once all are opened, and finds the places of the ports'
-/// records.
+/// Checks that the values of every layout fit in their places once all are opened, and works out what a tick would else
+/// read from a layout's text or look up by name: the places of the ports' records, who goes over with an answer, what
+/// the node answers in place of a world, and the export of each [Offer].
 export fn dress(p: &Plan) -> Refusals.Why {
   let blocks = p.blocks
   for i in 0..length(blocks) { if blocks[i].layout.bytes != blocks[i].bytes { return .block } }
@@ -794,9 +827,9 @@ export fn dress(p: &Plan) -> Refusals.Why {
     if from == none { continue }
     let asked = &p.answers[from] else { return .port }
     let laid = view_from_pointer(&[Layouts.Layout], asked.answer.view, 1)
-    let gives = member_at(layout = &laid[0], type = laid[0].root, offset = 0) else { return .type_index }
+    let given = member_at(layout = &laid[0], type = laid[0].root, offset = 0) else { return .type_index }
     if seats[i].taken >= asked.answer.bytes { return .outside }
-    seats[i].gives = gives
+    seats[i].gives = gives_of(layout = &laid[0], type = given, at = seats[i].taken)
   }
   // Where a port's optional record lies in the state, and how, its layout says (`spec/input.md` §5).
   let state = view_from_pointer(&[Layouts.Layout], first.layout.view, 1)
@@ -822,12 +855,42 @@ export fn dress(p: &Plan) -> Refusals.Why {
     let end = max(u64(ask.question_at) + ask.question.bytes, u64(ask.answer_at) + ask.answer.bytes)
     if max(end, ask_head) > ask.stride { return .outside }
     if ask.key_bytes != 0 and u64(ask.key_at) + ask.key_bytes > ask.question.bytes { return .outside }
+    ask.declined = declined_of(shape = &ask.answer)
   }
   let answers = p.answers
   for i in 0..length(answers) {
     if u64(answers[i].answer_at) + answers[i].answer.bytes > answers[i].stride { return .outside }
   }
+  let exports = p.exports
+  for k in 0u32..offers_count {
+    let name = offer_name(Offer(k) else .over)
+    let nth = first_position(for one in exports where Views.equal(a = one.key, b = name)) else {
+      p.offers[k] = none
+      continue
+    }
+    p.offers[k] = wrap(u32(nth))
+  }
   return .none
+}
+
+positional fn offer_name(what: Offer) -> [u8] {
+  return match what {
+    over { "over" }
+    sound { "sound" }
+    datagrams { "datagrams" }
+    haptics { "haptics" }
+    mouse { "mouse" }
+    motion { "motion" }
+    writing { "writing" }
+    commands { "commands" }
+  }
+}
+
+/// Returns the bytes that the world whose arena is [state] exports for [what], or none. Needs [dress].
+export fn offered(p: &Plan, state: [u8], what: Offer) -> [u8] {
+  let one = &p.exports[p.offers[u32(what) & (offers_count - 1)]] else { return "" }
+  let at = u64(one.offset)
+  return state[at..at + one.bytes] else ""
 }
 
 // The number among the types of [layout] of the member that begins [offset] bytes into the struct [type].
@@ -892,16 +955,24 @@ fn optional_of(shape: &Shape) -> u32? {
   return member_at(layout = &layout[0], type = layout[0].root, offset = 0)
 }
 
-// Writes `none` to [to], the bytes of the optional of [shape], a question or an answer: zeros, or the pattern of an
-// optional that is one number.
-fn blank(shape: &Shape, to: &[u8]) {
-  if shape.bytes == 0 { return }
-  Views.clear(of = to)
+/// Gives [shape] its opened [layout], which has to outlive the plan, and works out what a tick would else read from the
+/// layout's text: the `none` of the optional that a question or an answer has as its one member.
+export fn learn(shape: &Shape, layout: &Layouts.Layout) {
+  shape.view = address(layout)
+  shape.bytes = layout.bytes
+  shape.unsaid = Pattern()
   let type = shape.optional_of() else { return }
-  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
-  let part = layout[0].types[type] else { return }
-  if not part.folded { return }
-  let _ = Layouts.fold(types = layout[0].types, text = layout[0].text, part = part, value = none, stored = to)
+  let part = layout.types[type] else { return }
+  let pattern = Layouts.none_pattern(part) else { return }
+  shape.unsaid = split(pattern)
+}
+
+// Writes `none` to [to], the bytes of the optional of [shape], a question or an answer.
+fn blank(shape: &Shape, to: &[u8]) {
+  Views.clear(of = to)
+  let own = stack([u8; 16])
+  store(u128, own, joined(shape.unsaid))
+  Views.copy(to = to, from = own[0..min(length(to), size(u128))])
 }
 
 /// Writes `none` for the answer at each place of each ask of [p] in [state].
@@ -917,13 +988,11 @@ export fn unanswer(p: &Plan, state: &[u8]) {
   }
 }
 
-// Returns whether [value], the bytes of the optional of [shape], say `none`.
+// Returns whether [value], the bytes of the optional of [shape], say `none`. One with a tag can be longer than a number,
+// and all of its bytes are then zero.
 fn says_none(shape: &Shape, value: [u8]) -> bool {
-  let type = shape.optional_of() else { return Views.is_zero(of = value) }
-  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
-  let part = layout[0].types[type] else { return Views.is_zero(of = value) }
-  if not part.folded { return Views.is_zero(of = value) }
-  return Layouts.unfold(types = layout[0].types, text = layout[0].text, part = part, stored = value) == none
+  return if length(value) > size(u128) then Views.is_zero(of = value)
+      else Layouts.low_bits(value) == joined(shape.unsaid)
 }
 
 // The type of what `some` of the optional with a tag [part] holds, among those of [layout].
@@ -940,32 +1009,31 @@ fn payload_of(layout: &Layouts.Layout, part: Layouts.Type) -> u32? {
 }
 
 /// The bytes of an answer that is there and says no, `false` or `some(none)`: the first is [lead], the [size] bytes at
-/// [at] are those of [pattern], the lowest first, and all others are zero.
-export struct Declined { lead: u8 = 0 at: u32 = 0 size: u32 in 0..=16 = 0 pattern: u128 = 0 }
+/// [at] are those of [pattern], and all others are zero.
+export struct Declined { lead: u8 = 0 at: u32 = 0 size: u32 in 0..=16 = 0 pattern: Pattern = Pattern() }
 
-/// Returns what the node answers to ask [i] of [p] where it asks no world (`spec/input.md` §7).
-export fn declined(p: &Plan, i: u32) -> Declined {
-  let ask = &p.asks[i] else { return Declined() }
-  let layout = view_from_pointer(&[Layouts.Layout], ask.answer.view, 1)
-  let type = ask.answer.optional_of() else { return Declined() }
+// What the node answers to a question whose answer has the layout of [shape], where it asks no world.
+fn declined_of(shape: &Shape) -> Declined {
+  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
+  let type = shape.optional_of() else { return Declined() }
   let whole = layout[0].types[type] else { return Declined() }
   if whole.folded {
     // A `bool`, of which `false` is 0, or a `T??` that is one number, of which `some(none)` is the pattern of the
     // `none` inside.
     let under = layout[0].types[whole.of] else { return Declined() }
-    if not under.folded { return Declined() }
-    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under) else {
-      return Declined()
-    }
-    return Declined(lead = wrap(u8(pattern)), size = min(under.bytes, 16), pattern = pattern)
+    let pattern = Layouts.none_pattern(under) else { return Declined() }
+    return Declined(lead = wrap(u8(pattern)), size = min(under.bytes, 16), pattern = split(pattern))
   }
   let inner = payload_of(layout = &layout[0], part = whole) else { return Declined() }
   let given = layout[0].types[inner] else { return Declined() }
-  if not given.folded { return Declined(lead = 1) }
-  let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = given) else {
-    return Declined(lead = 1)
-  }
-  return Declined(lead = 1, at = whole.room, size = min(given.bytes, 16), pattern = pattern)
+  let pattern = Layouts.none_pattern(given) else { return Declined(lead = 1) }
+  return Declined(lead = 1, at = whole.room, size = min(given.bytes, 16), pattern = split(pattern))
+}
+
+/// Returns what the node answers to ask [i] of [p] where it asks no world (`spec/input.md` §7). Needs [dress].
+export fn declined(p: &Plan, i: u32) -> Declined {
+  let ask = &p.asks[i] else { return Declined() }
+  return ask.declined
 }
 
 /// Returns byte [k] of [d].
@@ -974,35 +1042,43 @@ export fn byte_at(d: Declined, k: u32) -> u8 {
   if k < d.at { return 0 }
   let past = k - d.at
   if past >= d.size { return 0 }
-  return wrap(u8(d.pattern >> (8 * min(past, 15))))
+  return wrap(u8(joined(d.pattern) >> (8 * min(past, 15))))
 }
 
-// Returns whether [answer], the bytes that the function of [one] has given, takes a player along: `true`, or a value
-// that is there (`spec/input.md` §7). Bytes that are no value of the answer take nobody.
-fn takes_along(one: &Answer, seat: &Seat, answer: [u8]) -> bool {
-  if one.answer.holds(answer) != .none { return false }
-  let layout = view_from_pointer(&[Layouts.Layout], one.answer.view, 1)
-  let whole = layout[0].types[seat.gives] else { return false }
+// What an answer says of who goes over, of which the value is of the type [type] of [layout] and, where it has a tag,
+// begins at byte [at] of the answer: `true`, or a value that is there (`spec/input.md` §7).
+fn gives_of(layout: &Layouts.Layout, type: u32, at: u32) -> Gives {
+  let whole = layout.types[type] else { return Gives() }
   if whole.folded {
-    let value = Layouts.unfold(types = layout[0].types, text = layout[0].text, part = whole, stored = answer) else {
-      return false
-    }
-    let under = layout[0].types[whole.of] else { return false }
+    let under = layout.types[whole.of] else { return Gives() }
     // A `bool` is 1 where it is `true`. A `T?` inside is there where it is not its own `none`.
-    if not under.folded { return value == 1 }
-    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under) else {
-      return false
-    }
-    return value != pattern
+    if not under.folded { return Gives(truth = true, bytes = 1) }
+    return Gives(
+      bytes = min(whole.bytes, 16),
+      own = split(Layouts.none_pattern(whole) else 0),
+      under = split(Layouts.none_pattern(under) else 0),
+    )
   }
-  let tag = answer[0] else { return false }
-  if tag == 0 { return false }
-  let inner = payload_of(layout = &layout[0], part = whole) else { return false }
-  let part = layout[0].types[inner] else { return false }
-  let given = answer[seat.taken..] else { return false }
-  if not part.folded { return (given[0] else 0) != 0 }
-  let own = given[0..part.bytes] else { return false }
-  return Layouts.unfold(types = layout[0].types, text = layout[0].text, part = part, stored = own) != none
+  let inner = payload_of(layout = &layout, part = whole) else { return Gives() }
+  let part = layout.types[inner] else { return Gives() }
+  let pattern = Layouts.none_pattern(part) else { return Gives(tagged = true, at = at, bytes = 1) }
+  return Gives(tagged = true, at = at, bytes = min(part.bytes, 16), own = split(pattern), under = split(pattern))
+}
+
+// Returns whether [answer], a value of the answer that [gives] was made for, takes a player along.
+fn leads_over(gives: &Gives, answer: [u8]) -> bool {
+  if gives.tagged and (answer[0] else 0) == 0 { return false }
+  let rest = answer[gives.at..] else { return false }
+  let there = rest[0..gives.bytes] else { return false }
+  let number = Layouts.low_bits(there)
+  if gives.truth { return number == 1 }
+  return number != joined(gives.own) and number != joined(gives.under)
+}
+
+// Returns whether [answer], the bytes that the function of [one] has given, takes a player of [seat] along. Bytes that
+// are no value of the answer take nobody.
+fn takes_along(one: &Answer, seat: &Seat, answer: [u8]) -> bool {
+  return one.answer.holds(answer) == .none and seat.gives.leads_over(answer)
 }
 
 /// Returns the index of the function that [p] answers for other worlds with this key and these 32-byte layout digests
@@ -1529,8 +1605,7 @@ const kept_answer: [u8] = [
 // Opens [text] into [l] with [types], has [shape] name it, and returns whether the descriptor was taken.
 fn opened(l: &Layouts.Layout, types: &[Layouts.Type], text: [u8], shape: &Shape) -> bool {
   let fault = l.open(types = types, text = text)
-  shape.view = address(l)
-  shape.bytes = l.bytes
+  learn(shape = &shape, layout = &l)
   return fault == .none
 }
 
@@ -1700,4 +1775,77 @@ example {
   let world = stack([u8; 32])
   one.join(state = row, asker = 0, world = world, place = 0)
   row[44] == 0xff
+}
+
+// A tick reads no text of a layout and looks no name up: what it needs of them was worked out when the plan was taken
+// ([learn], [dress]). With the texts and the names gone it writes and says the same.
+example {
+  let layouts = stack([Layouts.Layout; 5])
+  let blocks = stack([Block; 1])
+  let ports = stack([Port; 1])
+  let seats = stack([Seat; 2])
+  let answers = stack([Answer; 2])
+  let asks = stack([Ask; 2])
+  let exports = stack([Export; 1])
+  let block = &blocks[0]
+  let port = &ports[0]
+  let given = &seats[0]
+  let held = &seats[1]
+  let second = &answers[0]
+  let third = &answers[1]
+  let other = &asks[0]
+  let last = &asks[1]
+  opened(l = &layouts[0], types = stack([Layouts.Type; 32]), text = two_ports, shape = &block.layout)
+  opened(l = &layouts[1], types = stack([Layouts.Type; 32]), text = bool_answer, shape = &other.question)
+  opened(l = &layouts[2], types = stack([Layouts.Type; 32]), text = given_answer, shape = &second.answer)
+  opened(l = &layouts[3], types = stack([Layouts.Type; 32]), text = fleet_record, shape = &port.layout)
+  opened(l = &layouts[4], types = stack([Layouts.Type; 32]), text = kept_answer, shape = &third.answer)
+  block.bytes = 96
+  port.bytes = 4
+  given.layout = port.layout
+  given.from = 0
+  held.layout = port.layout
+  held.from = 1
+  held.taken = 8
+  second.stride = 64
+  third.stride = 64
+  other.answer = second.answer
+  other.places = 1
+  other.stride = 64
+  other.answer_at = 17
+  last.answer = third.answer
+  last.stride = 64
+  exports[0].key = "over"
+  exports[0].bytes = 1
+  let p = stack(Plan)
+  p.blocks = blocks
+  p.ports = ports
+  p.seats = seats
+  p.answers = answers
+  p.asks = asks
+  p.exports = exports
+  p.dress() == .none
+  for k in 0..5 { layouts[k].text = "" }
+  exports[0].key = ""
+  let state = stack([u8; 96])
+  p.unanswer(state)
+  load(u32, state[49..]) == 0xfffffffe
+  (second.answer_in(state[32..]) else "") == stack([0u8, 0, 0, 0])
+  blank(shape = &other.question, to = state[0..1])
+  state[0] == 0xff and other.question.says_none(state[0..1])
+  let full = p.declined(0)
+  full.byte_at(0) == 0xff and full.byte_at(3) == 0xff
+  let kept = p.declined(1)
+  kept.byte_at(0) == 1 and kept.byte_at(8) == 0
+  given.gives.leads_over(stack([0u8, 1, 0, 0]))
+  not given.gives.leads_over(stack([0xfeu8, 0xff, 0xff, 0xff]))
+  let tagged = stack([u8; 16])
+  tagged[0] = 1
+  not held.gives.leads_over(tagged)
+  tagged[8] = 1
+  held.gives.leads_over(tagged)
+  p.forget(i = 0, state = state)
+  load(u32, state[40..]) == greatest(u32)
+  offered(p = &p, state = state, what = .over) == state[0..1]
+  offered(p = &p, state = state, what = .sound) == ""
 }

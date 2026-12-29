@@ -453,7 +453,7 @@ positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory
   }
   if of.folded {
     let stored = memory[at..u64(at) + of.bytes] else { return "" }
-    let value = Layouts.unfold(types = a.layout.types, text = a.layout.text, part = of, stored = stored) else {
+    let value = Layouts.unfold(part = of, stored = stored) else {
       return "none"
     }
     let bytes = stack([u8; 16])
@@ -531,8 +531,8 @@ positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bou
   // Two of one number are alike only where `none` is the same pattern and `T` has the same range: else the same bytes
   // can say `none` in one and a value in the other.
   if one.folded {
-    let here = Layouts.none_pattern(types = a.layout.types, text = a.layout.text, part = one) else 0
-    let there = Layouts.none_pattern(types = b.layout.types, text = b.layout.text, part = two) else 0
+    let here = Layouts.none_pattern(one) else 0
+    let there = Layouts.none_pattern(two) else 0
     if here != there { return false }
     if range_of(&a, type_at(&a, one.of)) != range_of(&b, type_at(&b, two.of)) { return false }
     // Where `T` is such a `T?` itself, the same holds of the one inside.

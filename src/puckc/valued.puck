@@ -168,7 +168,7 @@ positional fn write_named(
 ) depth deepest bound greatest(u32) {
   if of.folded {
     let stored = h.block[at..u64(at) + of.bytes] else { return }
-    let value = Layouts.unfold(types = h.types, text = h.text, part = of, stored = stored) else {
+    let value = Layouts.unfold(part = of, stored = stored) else {
       put(&room, &to, "null")
       return
     }
