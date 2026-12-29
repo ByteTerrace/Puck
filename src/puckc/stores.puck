@@ -500,31 +500,43 @@ export struct Edited {
 // Whether the edit has to be made once more, against the plan that plays.
 fn is_early(e: &Edited) -> bool { return e.is_moved and e.is_refused }
 
-// Notes what [line] of the log says of the plan [at] of [name], which begins with [digits]. Returns whether it was taken.
-positional fn note(e: &Edited, line: [u8], name: [u8], digits: [u8], at: u64) -> bool {
-  if at >= e.first and refused_in(line, name) == digits { e.is_refused = true }
-  if taken_in(line, name) != digits { return false }
+// Notes what [line] of the log says of the plan [at] of [name], whose digest is [plan]. Returns whether it was taken.
+positional fn note(e: &Edited, line: [u8], name: [u8], plan: [u8], at: u64) -> bool {
+  if at >= e.first and refused_in(line, name) == plan { e.is_refused = true }
+  if taken_in(line, name) != plan { return false }
   if at < e.first { e.is_moved = true }
   return true
 }
 
+// The line that a log has for what became of the plan [plan] for the world [name], written into [room].
+positional fn line_of_plan(name: [u8], plan: [u8], kind: RunRecords.Kind, why: [u8], room: &[u8]) -> [u8] {
+  let w = stack(Texts.Writer(to = room))
+  let id: [u8] = "85050b3f85050b3f85050b3f85050b3f85050b3f85050b3f85050b3f85050b3f"
+  RunRecords.put_logged(&w, RunRecords.Record(kind = kind, world = name, id = id, digest = plan, why = why, tick = 130))
+  return w.shortened()
+}
+
 example {
   let e = stack(Edited(first = 2))
-  let before = "world aged 85050b3f: plan 591e3a56 accepted 130"
-  let given = "world aged 85050b3f: plan 61f943d3 refused prepare PLN10 the plan has no migration from the running arena"
-  note(&e, before, "aged", "591e3a56", 0)
+  let old: [u8] = "591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56"
+  let new: [u8] = "61f943d361f943d361f943d361f943d361f943d361f943d361f943d361f943d3"
+  let before = line_of_plan("aged", old, .accepted, "", stack([u8; 512]))
+  let given = line_of_plan("aged", new, .refused, "PLN10", stack([u8; 512]))
+  note(&e, before, "aged", old, 0)
       and not is_early(e = &e)
-      and not note(&e, given, "aged", "61f943d3", 2)
+      and not note(&e, given, "aged", new, 2)
       and is_early(e = &e)
 }
 
 // Refused for another reason, or before anything else was taken, it would only be refused again.
 example {
   let e = stack(Edited(first = 1))
-  let _ = note(&e, "world a 85050b3f: plan 591e3a56 accepted 130", "a", "591e3a56", 0)
-  let _ = note(&e, "world a 85050b3f: plan 61f943d3 refused prepare PLN05 it is too large", "a", "61f943d3", 1)
+  let old: [u8] = "591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56"
+  let new: [u8] = "61f943d361f943d361f943d361f943d361f943d361f943d361f943d361f943d3"
+  let _ = note(&e, line_of_plan("a", old, .accepted, "", stack([u8; 512])), "a", old, 0)
+  let _ = note(&e, line_of_plan("a", new, .refused, "PLN05", stack([u8; 512])), "a", new, 1)
   let other = stack(Edited(first = 1))
-  let _ = note(&other, "world a 85050b3f: plan 61f943d3 refused prepare PLN10 it has no way", "a", "61f943d3", 1)
+  let _ = note(&other, line_of_plan("a", new, .refused, "PLN10", stack([u8; 512])), "a", new, 1)
   not is_early(e = &e) and not is_early(e = &other)
 }
 
@@ -537,7 +549,7 @@ positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Made], e: &Ed
     for at in 0..length(known) {
       let one = known[at]
       let digest = m.room.hex(one.digest)
-      if note(&e, line, one.name, digest[0..8] else "", at) { let _ = head(&m, root, one.name, one.digest) }
+      if note(&e, line, one.name, digest, at) { let _ = head(&m, root, one.name, one.digest) }
     }
   }
   return length(log) - min(length(rest.rest), length(log))
@@ -552,7 +564,6 @@ positional fn plan_played(m: &Shell.Shell, p: &Play, log: [u8], objects: [Shell.
     let line = named.read_part('\n')
     if Texts.nth_part(line, ' ', 0) == family { given = Texts.nth_part(line, ' ', 1) }
   }
-  // The log has the first digits.
   var last: [u8] = ""
   let said = stack(Texts.Cursor(rest = log))
   while length(said.rest) > 0 bound greatest(u32) {
@@ -592,25 +603,18 @@ export positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved:
   return true
 }
 
-// The first digits of the plan that the world [name] took, if [line] of the log says that it did, or nothing.
-export positional fn taken_in(line: [u8], name: [u8]) -> [u8] {
-  if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 1) != name { return "" }
-  if Texts.nth_part(line, ' ', 3) != "plan" or Texts.nth_part(line, ' ', 5) != "accepted" { return "" }
-  return Texts.nth_part(line, ' ', 4)
+// The digest of the plan that the world [name] took, if [line] of the log is the record that it did, or nothing.
+positional fn taken_in(line: [u8], name: [u8]) -> [u8] {
+  let record = RunRecords.read_logged(line) else { return "" }
+  return if record.kind == .accepted and record.world == name then record.digest else ""
 }
 
-// The first digits of the plan that the world [name] cannot take from the one that it plays, if [line] of the log says
-// that (`PLN10`), or nothing.
+// The digest of the plan that the world [name] cannot take from the one that it plays, if [line] of the log is the record
+// of that (`PLN10`), or nothing.
 positional fn refused_in(line: [u8], name: [u8]) -> [u8] {
-  if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 1) != name { return "" }
-  if Texts.nth_part(line, ' ', 3) != "plan" or Texts.nth_part(line, ' ', 7) != "PLN10" { return "" }
-  return Texts.nth_part(line, ' ', 4)
-}
-
-example {
-  taken_in("world slice 50468e6c: plan a6fe7dc1 accepted 1274", "slice") == "a6fe7dc1"
-  taken_in("world slice 50468e6c: plan a6fe7dc1 refused prepare PLN10", "slice") == ""
-  taken_in("world slice 50468e6c: plan a6fe7dc1 accepted 1274", "sli") == ""
+  let record = RunRecords.read_logged(line) else { return "" }
+  if record.kind != .refused or record.world != name or record.why != "PLN10" { return "" }
+  return record.digest
 }
 
 // What a run follows: the files under the paths of the command, and [others], which the last build read beside them.
@@ -938,7 +942,7 @@ export positional fn land(
   // A host that failed has not said what became of each `holds`, and its code says that it failed.
   let is_held = hold(&m, &p, log, o.quiet, if p.code == 0 then o.bytes else "", &told)
   // Nobody watches a run of so many ticks, so its code says that a world did not come to them.
-  let stopped = if o.ticks == 0 then "" else stopped_in(log)
+  let stopped = if o.ticks == 0 then "" else stopped_in(&m, log)
   if stopped != "" and not o.quiet { Shell.warn(m.room.joined(["puckc: ", stopped, "\n"])) }
   var is_whole = is_held and stopped == ""
   if keeps { is_whole = keep_exports(&m, &p, f.played, o.kept.used()) and is_whole }
@@ -1019,34 +1023,42 @@ export positional fn read_options(
   }
 }
 
-// The line of [log] with the first world that stopped by a fault and took no other plan after that, or nothing.
-positional fn stopped_in(log: [u8]) -> [u8] {
+// What is said of the first world that the records of [log] have stopped by a fault and that took no other plan after
+// that, or nothing.
+positional fn stopped_in(m: &Shell.Shell, log: [u8]) -> [u8] {
   let rest = stack(Texts.Cursor(rest = log))
   while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_part('\n')
-    if not Texts.starts_with(text = line, front = "world ") { continue }
-    let colon = Texts.find(text = line, part = ": stopped after tick ") else { continue }
+    let stop = RunRecords.read_logged(rest.read_part('\n')) else { continue }
+    if stop.kind != .stopped { continue }
     var is_mended = false
     let later = stack(Texts.Cursor(rest = rest.rest))
     while length(later.rest) > 0 bound greatest(u32) {
-      let next = later.read_part('\n')
-      if Texts.starts_with(text = next, front = line[0..colon + 2])
-          and Texts.find(text = next, part = " accepted ") != none {
+      let next = RunRecords.read_logged(later.read_part('\n')) else { continue }
+      if next.kind == .accepted and next.world == stop.world and next.id == stop.id {
         is_mended = true
         break
       }
     }
-    if not is_mended { return line }
+    if is_mended { continue }
+    let short = stop.id[0..8] else ""
+    return m.room.joined([
+      "world ", stop.world, " ", short, ": stopped after tick ", m.room.decimal(stop.tick), ": ", stop.why
+    ])
   }
   return ""
 }
 
 example {
-  let log = "world a 01234567: plan 1 accepted 0\nworld a 01234567: stopped after tick 5: tick 6 of plan 1 failed: x\n"
-  stopped_in(log) == "world a 01234567: stopped after tick 5: tick 6 of plan 1 failed: x"
-  let mended = "world a 01234567: stopped after tick 5: y\nworld b 01234567: plan 3 accepted 5\nworld a 01234567: plan 2 accepted 5\n"
-  stopped_in(mended) == ""
-  stopped_in("world a 01234567: checkpoint 1 after tick 5\n") == ""
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let stop: [u8] = "puck.record.v1 stopped a 0123456701234567012345670123456701234567012345670123456701234567 5 tick 6 of plan 1 failed: x .\n"
+  let mend: [u8] = "puck.record.v1 accepted a 0123456701234567012345670123456701234567012345670123456701234567 0123456701234567012345670123456701234567012345670123456701234567 5 .\n"
+  stopped_in(&m, stop) == "world a 01234567: stopped after tick 5: tick 6 of plan 1 failed: x"
+  stopped_in(&m, m.room.joined([stop, mend])) == ""
+  // The words for people say nothing to it.
+  stopped_in(&m, "world a 01234567: stopped after tick 5: x\n") == ""
 }
 
 // The world of a replay in bytes.
@@ -1271,7 +1283,7 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, text: [u8]
       }
     }
     if record.kind == .unrecorded and not quiet {
-      Shell.warn(m.room.joined(["puckc: `", record.world, "` is not recorded: ", record.file, "\n"]))
+      Shell.warn(m.room.joined(["puckc: `", record.world, "` is not recorded: ", record.why, "\n"]))
     }
     if record.kind != .held { continue }
     m.room.push_all(&held, RunRecords.body(line))

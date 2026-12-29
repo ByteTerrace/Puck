@@ -11,8 +11,8 @@ export const front: [u8] = "puck.record.v1 "
 // What ends every record, so that a line that was cut is none.
 const mark: [u8] = " ."
 
-/// The most bytes that a record has beside its [Record.world] and its [Record.file]: the longest has a word, a WorldId
-/// of 64 digits, three numbers of 20, two digests of 32 and a verdict.
+/// The most bytes that a record has beside its [Record.world], [Record.file] and [Record.why]: the longest has a word, a
+/// WorldId of 64 digits, three numbers of 20, two digests of 32 and a verdict.
 export const fixed_most: u64 = 256
 
 /// What a record says.
@@ -25,6 +25,9 @@ export enum Kind: u8 {
   recorded = 5     /// The file of a replay in bytes, as `puckc` hands it on.
   ended = 6        /// What all worlds of a name hold at the end of a run.
   waits = 7        /// A name of which no world has a save, and needs none.
+  accepted = 8     /// A plan that a world took.
+  refused = 9      /// A plan that a world did not come to take, with the code of the refusal.
+  stopped = 10     /// A world that stopped by a fault, and why.
 }
 
 /// What became of one `holds` of a replay.
@@ -44,21 +47,23 @@ export struct Record {
   kind: Kind = .held
   world: [u8] = ""           /// The name of the world, or of its family.
   id: [u8] = ""              /// Its WorldId.
-  tick: u64 = 0              /// For [Kind.replay], how many ticks it has.
+  tick: u64 = 0              /// For [Kind.replay], how many ticks it has. For [Kind.stopped], the last whole one.
   after: u32 = 0             /// The microseconds within the tick that the line of the `holds` names.
   line: u32 = 0              /// The line of the replay that says the `holds`, from 1 on.
   worlds: u64 = 0            /// How many worlds of the name [Kind.ended] is of.
   state: [u8] = ""           /// The state hash of the checkpoint of [Kind.ended], or one digest over all of them.
-  digest: [u8] = ""          /// What was held, or the digest of the checkpoint or the replay.
+  digest: [u8] = ""          /// What was held, or the digest of the checkpoint, the replay or the plan.
   expected: [u8] = ""        /// What the replay says that the world holds.
   verdict: Verdict = .unsaid
-  file: [u8] = ""            /// The file of [Kind.recorded], or why [Kind.unrecorded].
+  file: [u8] = ""            /// The file of [Kind.recorded].
+  why: [u8] = ""             /// Why [Kind.unrecorded] or [Kind.stopped], or the code of [Kind.refused], as `PLN10`.
 }
 
 positional struct KindWord { word: [u8] kind: Kind }
 const kinds: [KindWord] = [
   ("held", .held), ("saved", .saved), ("unticked", .unticked), ("replay", .replay), ("unrecorded", .unrecorded),
-  ("recorded", .recorded), ("ended", .ended), ("waits", .waits)
+  ("recorded", .recorded), ("ended", .ended), ("waits", .waits), ("accepted", .accepted), ("refused", .refused),
+  ("stopped", .stopped)
 ]
 
 positional struct VerdictWord { word: [u8] verdict: Verdict }
@@ -99,7 +104,23 @@ export positional fn put(w: &Texts.Writer, r: Record) {
       put_word(&w, r.digest)
     }
     unticked { put_word(&w, r.id) }
-    unrecorded, recorded { put_word(&w, r.file) }
+    recorded { put_word(&w, r.file) }
+    unrecorded { put_word(&w, r.why) }
+    accepted {
+      put_word(&w, r.id)
+      put_word(&w, r.digest)
+      put_number(&w, r.tick)
+    }
+    refused {
+      put_word(&w, r.id)
+      put_word(&w, r.digest)
+      put_word(&w, r.why)
+    }
+    stopped {
+      put_word(&w, r.id)
+      put_number(&w, r.tick)
+      put_word(&w, r.why)
+    }
     ended {
       put_number(&w, r.worlds)
       put_number(&w, r.tick)
@@ -158,9 +179,32 @@ export positional fn read(text: [u8]) -> Record? {
       r.digest = digits_next(&c, 64, false) else { return none }
     }
     unticked { r.id = digits_next(&c, 64, false) else { return none } }
-    unrecorded, recorded {
+    recorded {
       r.file = c.rest
       if r.file == "" { return none }
+      return r
+    }
+    unrecorded {
+      r.why = c.rest
+      if r.why == "" { return none }
+      return r
+    }
+    accepted {
+      r.id = digits_next(&c, 64, false) else { return none }
+      r.digest = digits_next(&c, 64, false) else { return none }
+      r.tick = number_next(&c) else { return none }
+    }
+    refused {
+      r.id = digits_next(&c, 64, false) else { return none }
+      r.digest = digits_next(&c, 64, false) else { return none }
+      r.why = c.read_part(' ')
+      if r.why == "" { return none }
+    }
+    stopped {
+      r.id = digits_next(&c, 64, false) else { return none }
+      r.tick = number_next(&c) else { return none }
+      r.why = c.rest
+      if r.why == "" { return none }
       return r
     }
     ended {
@@ -242,6 +286,22 @@ example {
   put(&w, Record(kind = .recorded, world = "left", file = "C:/a b/saves/0f"))
   let r = read(w.shortened()) else { return false }
   r.kind == .recorded and r.world == "left" and r.file == "C:/a b/saves/0f"
+}
+
+example {
+  let id: [u8] = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  put(&w, Record(kind = .stopped, world = "a", id = id, tick = 5, why = "tick 6 of plan 1f2e3d4c failed: x ."))
+  let r = read(w.shortened()) else { return false }
+  r.kind == .stopped and r.tick == 5 and r.why == "tick 6 of plan 1f2e3d4c failed: x ."
+  w.clear()
+  put(&w, Record(kind = .refused, world = "a", id = id, digest = id, why = "PLN10"))
+  let refusal = read(w.shortened()) else { return false }
+  refusal.kind == .refused and refusal.digest == id and refusal.why == "PLN10"
+  w.clear()
+  put(&w, Record(kind = .accepted, world = "a", id = id, digest = id, tick = 9))
+  let taken = read(w.shortened()) else { return false }
+  taken.kind == .accepted and taken.digest == id and taken.tick == 9
 }
 
 property(worlds: u64, tick: u64) {

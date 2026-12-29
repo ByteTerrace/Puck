@@ -769,6 +769,9 @@ an error that is told, never a line that is passed over.
 | `unticked` | name, WorldId | a world has no save since it never ticked |
 | `replay` | name, WorldId, ticks, digest | the replay in bytes that was recorded |
 | `unrecorded` | name, why | a world is not recorded |
+| `accepted` | name, WorldId, plan, tick | a world took a plan |
+| `refused` | name, WorldId, plan, code of the refusal | a world did not come to take a plan |
+| `stopped` | name, WorldId, last whole tick, why | a world stopped by a fault |
 
 The verdicts are `same`, `differs`, `unsaid` (the text names no state), `stateless`, `absent` (no world of the name runs
 by itself), `unreached` and `unasked` (the run ended before the tick: by itself, or as asked). A run of a text has one

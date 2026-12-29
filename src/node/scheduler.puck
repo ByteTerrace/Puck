@@ -716,9 +716,23 @@ positional fn log_record(host: Host, record: RunRecords.Record) {
   log(host, line.shortened())
 }
 
+// Puts into the log as data what a [record] of w and of the plan [plan] says, with the tick and the reason of those that
+// have them.
+positional fn log_of_plan(host: Host, w: &World, record: RunRecords.Record, plan: [u8; 32]) {
+  let id = stack(Texts.Writer(to = stack([u8; 64])))
+  id.write_hex(w.id)
+  let digest = stack(Texts.Writer(to = stack([u8; 64])))
+  digest.write_hex(plan)
+  var whole = record
+  whole.world = w.family()
+  whole.id = id.shortened()
+  whole.digest = digest.shortened()
+  log_record(host, whole)
+}
+
 // Says [why] w is not recorded, as data and for people.
 positional fn unrecorded(host: Host, w: &World, why: [u8]) {
-  log_record(host, RunRecords.Record(kind = .unrecorded, world = w.family(), file = why))
+  log_record(host, RunRecords.Record(kind = .unrecorded, world = w.family(), why = why))
   say(host, &w, "it is not recorded: $", 0, 0, why, "", "")
 }
 
@@ -765,7 +779,6 @@ positional fn report(host: Host, w: &World, plan: [u8; 32], form: [u8], n: u64, 
   // this result: after a failure, w.report names a missing object.
   let failed = host.store(bytes = address(text), length = length(text), digest = address(w.report))
   wrap(w.reports += 1)
-  // The composer reads this line (`src/puckc/running.puck`) to compose the next edit for what runs.
   say(host, &w, "plan % $", 0, 0, plan[0..4], outcome.shortened(), "")
 }
 
@@ -3832,6 +3845,14 @@ positional fn fail_tick(host: Host, node: &State, w: &World) {
   call_worker(host, &node, &w)
 }
 
+// What is said of the tick that w could not end, behind the tick that it stopped after. Written into [room].
+positional fn stop_said(w: &World, why: [u8], kept: bool, input: [u8; 32], room: &[u8]) -> [u8] {
+  let line = stack(Texts.Writer(to = room))
+  let form = if kept then "tick # of plan % failed: $; its input is %" else "tick # of plan % failed: $"
+  fill(&line, form, wrap(w.tick + 1), 0, w.generations[w.failed].plan[0..4], why, input)
+  return line.shortened()
+}
+
 // Stores the input of the tick that failed, for `puckc why`, and logs why w stopped. Runs on the worker thread, because
 // a write to the disk would delay the ticks of the other worlds.
 positional fn report_stop(host: Host, node: &State, w: &World) {
@@ -3839,10 +3860,13 @@ positional fn report_stop(host: Host, node: &State, w: &World) {
   let name = stack([u8; 32])
   let kept = w.input.bytes != 0
       and host.store(bytes = ptr(w.input.at), length = w.input.bytes, digest = address(name)) == 0
-  // `puckc` reads this line.
-  let form = if kept then "stopped after tick #: tick # of plan % failed: $; its input is %"
-      else "stopped after tick #: tick # of plan % failed: $"
-  say(host, &w, form, w.tick, wrap(w.tick + 1), w.generations[w.failed].plan[0..4], why, name)
+  log_of_plan(
+    host,
+    &w,
+    RunRecords.Record(kind = .stopped, tick = w.tick, why = stop_said(&w, why, kept, name, stack([u8; line_room]))),
+    w.generations[w.failed].plan,
+  )
+  say(host, &w, "stopped after tick #: $", w.tick, 0, stop_said(&w, why, kept, name, stack([u8; line_room])), "", "")
   if w.candidate_state() == .moved {
     // The tick thread has gone back to the plan before. Refuse this one, now that its input is stored.
     w.note("its first tick failed: $", why)
@@ -4961,7 +4985,7 @@ positional fn report_switch(host: Host, node: &State, w: &World) {
   w.accepted = w.candidate.at
   // A start by a question is no news of a release.
   if w.row != 0 or w.accepted != w.resumed {
-    report(host, &w, w.generations[w.candidate.generation].plan, "accepted #", w.accepted, "")
+    report_accepted(host, &w, w.generations[w.candidate.generation].plan)
   }
   log_notes(host, &w, w.candidate.reason[0..min(w.candidate.reason_length, reason_room)])
   log_unmet(host, &node, w.index)
@@ -5112,7 +5136,7 @@ positional fn consider(host: Host, node: &State, w: &World) -> bool {
     // Unchanged plan in a new release: update release digest and report original activation without switching.
     if w.offer.release != w.release {
       w.release = w.offer.release
-      report(host, &w, w.offer.plan, "accepted #", w.accepted, "")
+      report_accepted(host, &w, w.offer.plan)
     }
     return true
   }
@@ -5140,7 +5164,16 @@ positional fn consider(host: Host, node: &State, w: &World) -> bool {
 }
 
 positional fn refuse_prepare(host: Host, w: &World, plan: [u8; 32], why: Refusals.Why) {
+  let code = stack(Texts.Writer(to = stack([u8; 8])))
+  Refusals.put_code(&code, why)
+  log_of_plan(host, &w, RunRecords.Record(kind = .refused, why = code.shortened()), plan)
   report(host, &w, plan, "refused prepare $", 0, w.told(why, plan, stack([u8; why_room])))
+}
+
+// Reports that w plays [plan] since [World.accepted].
+positional fn report_accepted(host: Host, w: &World, plan: [u8; 32]) {
+  log_of_plan(host, &w, RunRecords.Record(kind = .accepted, tick = w.accepted), plan)
+  report(host, &w, plan, "accepted #", w.accepted, "")
 }
 
 // Returns true while as many plans as the node allows wait for frames to release them. The worlds of an edit do not count

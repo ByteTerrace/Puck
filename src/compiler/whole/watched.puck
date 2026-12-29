@@ -133,10 +133,8 @@ positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> 
   if code != 4 { return m.room.joined(["the host ends with ", m.room.decimal(code), " for a plan without code"]) }
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
   while length(lines.rest) > 0 bound greatest(u32) {
-    let line = lines.read_part('\n')
-    if Texts.find(text = line, part = "refused prepare") != none and Texts.find(text = line, part = plan) != none {
-      return ""
-    }
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    if record.kind == .refused and Texts.starts_with(text = record.digest, front = plan) { return "" }
   }
   return "the node does not name the plan that has no code"
 }

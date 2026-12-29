@@ -46,12 +46,17 @@ export fn passes(why: Why) -> bool { return why == .busy or why == .network or w
 /// Appends the formatted refusal code and ASCII explanation for [why] to [w] (for example, "PLN04 the tick rate does
 /// not divide 50400; choose a tick rate such as 30, 60 or 120").
 export fn explain(w: &Texts.Writer, why: Why) {
+  put_code(&w, why)
+  w.write(why.said())
+}
+
+/// Appends the code of the refusal [why] to [w], as `PLN10`.
+export fn put_code(w: &Texts.Writer, why: Why) {
   let families: [u8] = "???PLNLAYINPBUDPKMNOD"
   let family = min(u32(why) / family_codes, last_family)
   let code = u32(why) % family_codes
   w.write(families[3 * family..3 * family + 3])
   w.write_padded(value = code, least = 2)
-  w.write(why.said())
 }
 
 fn said(why: Why) -> [u8] {
