@@ -407,6 +407,12 @@ positional fn try_link(r: &Run) {
     says(&r, stack(["a program is linked", "  and taken whole the next time", "  and made with nothing cached"])[nth],
         words, true, part)
   }
+  let told = said_of(&r, stack([
+    "link", source, "--platform", system, "--out-file", path(&r, "link/two/built.exe"), "--cache-at", kept,
+    "--cache-report"
+  ]))
+  let is_denied = Texts.find(text = told.text, part = "takes nothing from it") != none
+  hold(&r, "  and `link` is not told of as a command that keeps nothing", told.code == 0 and not is_denied, told.text)
   let first = text_of(&r, "link/one/built.exe")
   let is_same = first != "" and first == text_of(&r, "link/two/built.exe")
       and first == text_of(&r, "link/fresh/built.exe")

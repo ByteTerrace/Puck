@@ -36,7 +36,10 @@ import Witnessing
 import Worktrees
 
 // The commands that keep something for the next one.
-const keeping: [[u8]] = ["check", "run", "states", "ask", "rename", "change", "move", "edit"]
+const keeping: [[u8]] = [
+  "check", "run", "page", "hand", "profile", "why", "states", "compose", "build", "link", "ask", "rename", "change",
+  "move", "edit"
+]
 
 entry(start: ptr) -> u32 {
   let missing = Os.lacking()
