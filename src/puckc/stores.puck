@@ -1254,9 +1254,12 @@ positional fn splice(m: &Shell.Shell, text: [u8], held: [u8], digests: bool, to:
     }
     let found = all[next] else RunRecords.Record()
     let why: [u8] = if found.line != step.line then "the run has no record of it"
-        else if found.world != step.world or found.tick != step.tick or found.after != step.after
+        else if found.world != step.world
+            or found.tick != step.tick
+            or found.after != step.after
             or found.expected != step.words then "the record of that line is of another `holds`"
-        else if found.digest != "" or not digests then "" else match found.verdict {
+        else if found.digest != "" or not digests then ""
+        else match found.verdict {
           stateless { "it has no state" }
           absent { "no world of this name runs by itself" }
           unreached, unasked { "the run ended before that" }
@@ -1592,7 +1595,15 @@ positional fn key_of(m: &Shell.Shell, one: Seen, k: u32) -> Shell.Path {
   let zeros_before: [u8] = "00000000000000000000"[0..sat(20 - length(back))] else ""
   return Shell.Path(
     text = m.room.joined([
-      one.name, " ", one.id, group, zeros_before, back, m.room.decimal(u64(one.source)), " ", m.room.decimal(k)
+      one.name,
+      " ",
+      one.id,
+      group,
+      zeros_before,
+      back,
+      m.room.decimal(u64(one.source)),
+      " ",
+      m.room.decimal(k)
     ]),
   )
 }
@@ -1627,7 +1638,13 @@ positional fn gather_worlds(
       &m,
       &seen,
       &keys,
-      Seen(name = one.family, id = m.room.hex(one.id), source = .saved_entry, tick = tick, digest = m.room.hex(one.newer)),
+      Seen(
+        name = one.family,
+        id = m.room.hex(one.id),
+        source = .saved_entry,
+        tick = tick,
+        digest = m.room.hex(one.newer),
+      ),
     )
   }
   let rest = stack(Texts.Cursor(rest = log))
@@ -2000,8 +2017,8 @@ export positional fn lines_of(m: &Shell.Shell, text: [u8], front: [u8]) -> [u8] 
 /// A replay with the states that a run came to behind its `holds`, or why there is none and nothing is to be written.
 export struct Spliced { text: [u8] = "" why: [u8] = "" }
 
-/// The replay [text] with the states of [held] behind each `holds`, the records that a run of it handed on. There is one
-/// only if the run played this very text and came to a state for each of its `holds`.
+/// The replay [text] with the states of [held] behind each `holds`, the records that a run of it handed on. There is
+/// one only if the run played this very text and came to a state for each of its `holds`.
 export positional fn with_states(m: &Shell.Shell, text: [u8], held: [u8]) -> Spliced {
   let all = stack(Lists.List(u8))
   let why = splice(&m, text, held, true, &all)
@@ -2035,7 +2052,11 @@ example {
   let one: [u8] = "11111111111111111111111111111111"
   let two: [u8] = "22222222222222222222222222222222"
   let tape: [u8] = "world a\r\nworld b\r\nseed 1\r\n4+15000 holds a 00000000000000000000000000000000  # storm\r\n4+15000 holds b\r\n9 end\r\n"
-  let first = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, after = 15000, line = 4, digest = one, expected = was))
+  let first = held_of(
+    &m,
+    tape,
+    RunRecords.Record(world = "a", tick = 4, after = 15000, line = 4, digest = one, expected = was),
+  )
   let second = held_of(&m, tape, RunRecords.Record(world = "b", tick = 4, after = 15000, line = 5, digest = two))
   let made = with_states(&m, tape, m.room.joined([first, second]))
   made.why == ""
@@ -2064,9 +2085,17 @@ example {
   Texts.find(text = with_states(&m, below, right).why, part = "changed during the run") != none
   // And each fact of a record is held against its line, whatever text it names.
   let wrong_tick = held_of(&m, tape, RunRecords.Record(world = "a", tick = 3, line = 4, digest = one, expected = was))
-  let wrong_time = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, after = 1, line = 4, digest = one, expected = was))
+  let wrong_time = held_of(
+    &m,
+    tape,
+    RunRecords.Record(world = "a", tick = 4, after = 1, line = 4, digest = one, expected = was),
+  )
   let wrong_world = held_of(&m, tape, RunRecords.Record(world = "b", tick = 4, line = 4, digest = one, expected = was))
-  let wrong_expected = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, line = 4, digest = one, expected = one))
+  let wrong_expected = held_of(
+    &m,
+    tape,
+    RunRecords.Record(world = "a", tick = 4, line = 4, digest = one, expected = one),
+  )
   let another: [u8] = "of another `holds`"
   Texts.find(text = with_states(&m, tape, wrong_tick).why, part = another) != none
   Texts.find(text = with_states(&m, tape, wrong_time).why, part = another) != none

@@ -5,8 +5,8 @@
 module RunRecords
 import Texts
 
-/// The file of a store that has the records of its runs, beside its log. No line of it is left out for its length, and a
-/// record that cannot be written there fails the run.
+/// The file of a store that has the records of its runs, beside its log. No line of it is left out for its length, and
+/// a record that cannot be written there fails the run.
 export const file: [u8] = "/records.txt"
 
 /// What begins every record, of any version,
@@ -17,8 +17,8 @@ export const front: [u8] = "puck.record.v1 "
 const mark: [u8] = " ."
 
 /// The most bytes that a record has beside its [Record.world], [Record.file] and [Record.why]. The longest is a
-/// [Kind.held]: its word, a WorldId and a digest of 64 digits, two states of 32, three numbers of at most 20, the longest
-/// verdict, the blanks and the mark come to less than this.
+/// [Kind.held]: its word, a WorldId and a digest of 64 digits, two states of 32, three numbers of at most 20, the
+/// longest verdict, the blanks and the mark come to less than this.
 export const fixed_most: u64 = 320
 
 /// What a record says.

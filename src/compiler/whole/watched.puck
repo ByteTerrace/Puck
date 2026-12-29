@@ -388,7 +388,11 @@ positional fn counts_who_left(m: &Shell.Shell, home: [u8]) -> [u8] {
     }
     if counted != 3 {
       return m.room.joined([
-        "after ", ticks, " ticks what the sleepers hold is said over ", m.room.decimal(counted), " of 3 worlds"
+        "after ",
+        ticks,
+        " ticks what the sleepers hold is said over ",
+        m.room.decimal(counted),
+        " of 3 worlds"
       ])
     }
   }

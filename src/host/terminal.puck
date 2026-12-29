@@ -208,10 +208,10 @@ export fn enter(create: bool, who: [u8]) -> bool {
   return false
 }
 
-/// The sizes of the log and of the file of records (bytes). Each is put aside at a start once it is over [log_aside], so
-/// that neither grows with every start of a game, and whoever reads the log from the end of the old one has to know that.
-/// The log takes no more lines once it has [log_most], which is room for many starts, but for why a run ends; it says so
-/// once. Records are data, and none is ever left out.
+/// The sizes of the log and of the file of records (bytes). Each is put aside at a start once it is over [log_aside],
+/// so that neither grows with every start of a game, and whoever reads the log from the end of the old one has to know
+/// that. The log takes no more lines once it has [log_most], which is room for many starts, but for why a run ends; it
+/// says so once. Records are data, and none is ever left out.
 export const log_aside: u64 = 131072
 const log_most: u64 = 262144
 const full_line: [u8] = "the log is full: no more lines are written to it, but for why a run ends\n"
