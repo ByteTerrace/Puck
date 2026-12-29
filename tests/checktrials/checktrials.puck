@@ -370,6 +370,18 @@ world paced { rate 60 Paced() budget { cpu 64 KiB, gpu 0 } }
 
 """
 
+// The same where nothing starts the script, which is a part of the world all the same.
+const unstarted: [u8] = """
+module Paced
+state { sum: u32 = 0 }
+script count() {
+  for k in 0..3 { wrap(sum += k) }
+  wait 1
+}
+world paced { rate 60 Paced() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
 // `pick` is one text in each pair of these, and only the first of a pair proves its index.
 const short_table: [u8] = """
 module Sized
@@ -449,7 +461,7 @@ positional fn agrees(r: &Run, what: [u8], folder: [u8], text: [u8]) {
   hold(&r, "  and `--cache-verify` agrees", again.code == 0, again.text)
 }
 
-// Runs a world of [first] for a tick, then has [second] take over its state.
+// Runs a world of [first] for a tick, then has [moved_world] take over its state.
 positional fn moves(r: &Run, folder: [u8], first: [u8]) -> Result {
   let m = &r.program
   let name = m.room.joined([folder, "/moved.puck"])
@@ -472,6 +484,7 @@ positional fn try_shared(r: &Run) {
   hold(&r, "a stage with the text of a proved one is proved for its own pass", is_told, staged.text)
   agrees(&r, "a world with an exported function", "answered", answered)
   agrees(&r, "a world whose `tick` is written from a script", "paced", paced)
+  agrees(&r, "a world with a script that nothing starts", "unstarted", unstarted)
   follows(
     &r,
     "a table of another length",
@@ -1003,7 +1016,10 @@ positional fn try_names(r: &Run) {
   hold(&r, "  and one of its name that is wrong for one of them is refused", wrong.word == not_held, wrong.said)
   try_systems(&r)
   try_comments(&r)
+  try_moved_comments(&r)
+  try_clauses(&r)
   try_choices(&r)
+  try_faces(&r)
 }
 
 // Whether a command ended with [code] because one module is declared in a file at [first] and in one at [second].
@@ -1047,11 +1063,16 @@ module Things
 export struct Thing { n: u32 = 0 }
 /// Adds one, as `of.bump()` does.
 export fn bump(of: &Thing) { sat(of.n += 1) }
-example { let one = stack(Thing)  one.bump()  one.n == 1 }
+example {
+  let one = stack(Thing)
+  one.bump()
+  one.n == 1
+}
 
 """
 
 const shown_others: [u8] = """
+/// Others, with a `bump` of its own.
 module Others
 export struct Other { n: u32 = 0 }
 export fn bump(of: &Other) { sat(of.n += 1) }
@@ -1069,6 +1090,8 @@ positional fn try_comments(r: &Run) {
   hold(&r, "`rename` lists a method call in a comment of a value that nothing declares", listed, one.text)
   let is_kept = Texts.find(text = one.text, part = "things.puck:6:") == none
   hold(&r, "  and says nothing of one of another module's type", one.code == 0 and is_kept, one.text)
+  let is_left = has(one.text, "others.puck:1: a comment names `bump` that its module declares itself: looked at, left")
+  hold(&r, "  and says that it left one of a module that declares the name itself", is_left, one.text)
   var made = text_of(&r, "comments/things.puck")
   hold(&r, "  and leaves the listed one", has(made, "///     one.bump()\n"), made)
   hold(&r, "  and writes one behind the module's name", has(made, "Things.raise_by_one(of = &one)"), made)
@@ -1083,34 +1106,228 @@ positional fn try_comments(r: &Run) {
   let is_written = parameters.code == 0 and has(made, "Things.raise_by_one(at = &one)")
   hold(&r, "  and the label of a parameter that it renames", is_written, made)
   let changed = said_of(&r, stack(["change", "Things.raise_by_one", "(at: &Thing, by: u32 = 1)", folder]))
-  let is_told = has(changed.text, "things.puck:3: a comment names `raise_by_one`")
-      and has(changed.text, "things.puck:4: a comment names `raise_by_one`")
+  let is_told = has(changed.text, "things.puck:4: a comment names `raise_by_one`")
       and has(changed.text, "things.puck:5: a comment names `raise_by_one`")
+      and has(changed.text, "things.puck:9: a comment names `raise_by_one`")
+      and not has(changed.text, "things.puck:3:")
   hold(&r, "`change` lists each call in a comment", changed.code == 0 and is_told, changed.text)
+}
+
+// A module whose comments call a function that moves away from the type of its first parameter.
+const shown_from: [u8] = """
+/// From.
+///
+///     let one = stack(Box)  one.bump()
+///     bump(&one)
+module From
+export struct Box { n: u32 = 0 }
+export fn hold_one(of: &Box) { sat(of.n += 1) }
+export fn bump(of: &Box) { sat(of.n += 2) }
+
+/// Adds, as `hold_one(&one)` does.
+export fn raise(of: &Box) { sat(of.n += 3) }
+
+"""
+
+// `move` has the author look at each method call and bare name in a comment that the new home can change.
+positional fn try_moved_comments(r: &Run) {
+  write(&r, "moved/from.puck", shown_from)
+  write(&r, "moved/into.puck", "module Into\nexport fn other() -> u32 { return 1 }\n")
+  let one = said_of(&r, stack(["move", "From.bump", "From.raise", "Into", path(&r, "moved")]))
+  let is_called = has(one.text, "from.puck:3: a comment names `bump`")
+  hold(&r, "`move` lists a method call in a comment that its type no longer leads to", is_called, one.text)
+  let is_bare = has(one.text, "from.puck:4: a comment names `bump`")
+  hold(&r, "  and a bare name in the module that it leaves", is_bare, one.text)
+  let is_left_behind = one.code == 0 and has(one.text, "a comment names `hold_one`")
+  hold(&r, "  and in what moves a bare name of what stays", is_left_behind, one.text)
+}
+
+// A clause that names a parameter or a member by a word that is no expression.
+const ended: [u8] = """
+module Ends
+import Arenas
+export struct Desk { arena: Arenas.Arena spare: Arenas.Arena }
+export positional fn shut(d: &Desk, mark: u64) ends d.spare since mark { d.spare.reset(mark) }
+
+"""
+
+const herded: [u8] = """
+module Herd
+struct Unit { hp: u32 = 0 }
+struct Camp { army: [Unit; ..=9] }
+fn first(of: Camp.army, id: Camp.army.Id) -> u32 { if let u = of[id] { return u.hp } return 0 }
+state { camp: Camp n: u32 = 0 }
+tick { if let id = camp.army.add(Unit()) { n = first(of = camp.army, id = id) } }
+
+"""
+
+// `rename` goes along with the names in `ends`, in the type of an id and behind `with`.
+positional fn try_clauses(r: &Run) {
+  write(&r, "clauses/ends/ends.puck", ended)
+  let ends = path(&r, "clauses/ends")
+  says(&r, "`rename` writes a parameter that `ends` names", stack(["rename", "Ends.shut.d", "desk", ends]), true, "")
+  says(&r, "  and the one behind `since`", stack(["rename", "Ends.shut.mark", "since_then", ends]), true, "")
+  says(&r, "  and a member on the way there", stack(["rename", "Desk.spare", "other", ends]), true, "")
+  let ends_now = text_of(&r, "clauses/ends/ends.puck")
+  hold(&r, "  all in the clause", has(ends_now, "ends desk.other since since_then {"), ends_now)
+  write(&r, "clauses/herd/herd.puck", herded)
+  let herd = said_of(&r, stack(["rename", "Camp.army", "troop", path(&r, "clauses/herd")]))
+  let herd_now = text_of(&r, "clauses/herd/herd.puck")
+  let is_herd = herd.code == 0 and has(herd_now, "of: Camp.troop, id: Camp.troop.Id")
+  hold(&r, "  and a member in the type of an id", is_herd, herd.text)
+  write(&r, "clauses/far/pond.puck", "module Pond\nexport struct F { n: u32 = 0 }\nexport state { fish: [F; ..=4] }\n")
+  write(&r, "clauses/far/net.puck", "module Net\nexport fn kept(id: Pond.fish.Id) -> Pond.fish.Id { return id }\n")
+  let far = said_of(&r, stack(["rename", "Pond.fish", "shoal", path(&r, "clauses/far")]))
+  let far_now = text_of(&r, "clauses/far/net.puck")
+  let is_far = far.code == 0 and has(far_now, "id: Pond.shoal.Id) -> Pond.shoal.Id")
+  hold(&r, "  and a field of another module's state there", is_far, far.text)
+  write(&r, "clauses/ids/slots.puck", "module Slots\nexport id Step: u16 with Shelves\n")
+  write(&r, "clauses/ids/shelves.puck", "module Shelves\nexport fn none_yet() -> u32 { return 0 }\n")
+  let ids = said_of(&r, stack(["rename", "Shelves", "Racks", path(&r, "clauses/ids")]))
+  let ids_now = text_of(&r, "clauses/ids/slots.puck")
+  hold(&r, "  and a module behind `with`", ids.code == 0 and has(ids_now, "u16 with Racks"), ids.text)
 }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
 
+// A module that no world holds, whose `first_of` takes 4,096 numbers: how it is called fits the interface.
+const short_face: [u8] = """
+module Short
+export struct Of8 { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
+export struct Of64 { a: Of8 b: Of8 c: Of8 d: Of8 e: Of8 f: Of8 g: Of8 h: Of8 }
+export struct Of512 { a: Of64 b: Of64 c: Of64 d: Of64 e: Of64 f: Of64 g: Of64 h: Of64 }
+export struct Of4096 { a: Of512 b: Of512 c: Of512 d: Of512 e: Of512 f: Of512 g: Of512 h: Of512 }
+/// The first number of [all].
+export fn first_of(all: Of4096) -> u32 { return all.a.a.a.a }
+"""
+
+// The same with 32,768 numbers: how `first_of_all` is called takes over 65,535 bytes of the interface.
+const long_face: [u8] = """
+module Long
+export struct Of8 { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
+export struct Of64 { a: Of8 b: Of8 c: Of8 d: Of8 e: Of8 f: Of8 g: Of8 h: Of8 }
+export struct Of512 { a: Of64 b: Of64 c: Of64 d: Of64 e: Of64 f: Of64 g: Of64 h: Of64 }
+export struct Of4096 { a: Of512 b: Of512 c: Of512 d: Of512 e: Of512 f: Of512 g: Of512 h: Of512 }
+export struct Of32768 { a: Of4096 b: Of4096 c: Of4096 d: Of4096 e: Of4096 f: Of4096 g: Of4096 h: Of4096 }
+/// The first number of [all].
+export fn first_of_all(all: Of32768) -> u32 { return all.a.a.a.a.a }
+"""
+
+// A check writes the interface of each module as a world does, so none passes that a world would refuse.
+positional fn try_faces(r: &Run) {
+  write(&r, "faces/short.puck", short_face)
+  write(&r, "faces/long.puck", long_face)
+  let written = stack(["check", path(&r, "faces/short.puck")])
+  says(&r, "`check` takes a module with no world whose interface can be written", written, true, "passed")
+  let refused = stack(["check", path(&r, "faces/long.puck")])
+  says(&r, "  and refuses one whose interface cannot be", refused, false, "Long: its interface could not be written")
+}
+
 // Two modules that implement one interface: nothing but a `takes` says which of them a program has.
 positional fn try_choices(r: &Run) {
-  write(&r, "choices/all/i.puck", "interface I {\n  fn one() -> u32\n}\n")
-  write(&r, "choices/all/a.puck", "module A implements I\nexport fn one() -> u32 { return nothing }\n")
-  write(&r, "choices/all/b.puck", "module B implements I\nexport fn one() -> u32 { return 2 }\n")
-  write(&r, "choices/open.puck", "module Main\nimport I\nfn two() -> u32 { return I.one() }\n")
-  write(&r, "choices/said.puck", "raw module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n")
-  let all = path(&r, "choices/all")
-  let open = path(&r, "choices/open.puck")
-  let said = path(&r, "choices/said.puck")
-  let checked = said_of(&r, stack(["check", "--root", open, all]))
+  // Each step has a folder of its own, so that one that writes what it should not fails alone. What a program leaves
+  // out has a mistake, which only a command that takes it in tells.
+  let right: [u8] = "module A implements I\nexport fn one() -> u32 { return 1 }\n"
+  let wrong: [u8] = "module A implements I\nexport fn one() -> u32 { return nothing }\n"
+  let other: [u8] = "module B implements I\nexport fn one() -> u32 { return 2 }\n"
+  let open: [u8] = "module Main\nimport I\nfn two() -> u32 { return I.one() }\n"
+  let said: [u8] = "raw module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n"
+
+  write_choices(&r, "choices/check", wrong, other, open)
+  let checked = said_of(&r, rooted(&r, ["check"], "choices/check"))
   hold(&r, "`check --root` refuses two implementers of which none is named", is_open(checked), checked.text)
-  let renamed = said_of(&r, stack(["rename", "I.one", "uno", "--root", open, all]))
-  hold(&r, "  and so does `rename`", is_open(renamed), renamed.text)
-  let rooted = stack(["check", "--root", said, all])
-  says(&r, "  and `check --root` takes the one that a `takes` names", rooted, true, "passed")
-  // A rename needs what declares each name that it writes to be right, also in a module that the program leaves out.
-  write(&r, "choices/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
-  let written = stack(["rename", "I.one", "uno", "--root", said, all])
+
+  write_choices(&r, "choices/rename", right, other, open)
+  let renamed = said_of(&r, rooted(&r, ["rename", "I.one", "uno"], "choices/rename"))
+  let is_kept = text_of(&r, "choices/rename/all/a.puck") == right and text_of(&r, "choices/rename/all/b.puck") == other
+  hold(&r, "  and so does `rename`, which writes nothing", is_open(renamed) and is_kept, renamed.text)
+
+  write_choices(&r, "choices/said", wrong, other, said)
+  let named = rooted(&r, ["check"], "choices/said")
+  says(&r, "  and `check --root` takes the one that a `takes` names", named, true, "passed")
+
+  write_choices(&r, "choices/written", wrong, other, said)
+  let written = rooted(&r, ["rename", "I.one", "uno"], "choices/written")
   says(&r, "  and `rename` goes on with it", written, true, "I.one -> uno")
+  let left = text_of(&r, "choices/written/all/a.puck")
+  hold(&r, "  and leaves the one that the program does not have", left == wrong, left)
+  try_named(&r)
+}
+
+// A world with an instance of one of two implementers.
+const choosing: [u8] = """
+module Counts
+import I
+export state { x: u32 = 0 }
+tick { x = I.one() }
+world counting {
+  rate 60
+  A()
+  Counts()
+  budget { cpu 64 KiB, gpu 0 }
+}
+
+"""
+
+// An interface with the implementers [a] and [b], and the program [main], in the folder [at] of the run.
+positional fn write_choices(r: &Run, at: [u8], a: [u8], b: [u8], main: [u8]) {
+  let room = &r.program.room
+  write(&r, room.joined([at, "/all/i.puck"]), "interface I {\n  fn one() -> u32\n}\n")
+  write(&r, room.joined([at, "/all/a.puck"]), a)
+  write(&r, room.joined([at, "/all/b.puck"]), b)
+  write(&r, room.joined([at, "/main.puck"]), main)
+}
+
+// The words of a command [first] on the program that [write_choices] wrote to the folder [at].
+positional fn rooted(r: &Run, first: [[u8]], at: [u8]) -> [[u8]] {
+  let room = &r.program.room
+  let words = stack(Lists.List([u8]))
+  room.push_all(&words, first)
+  let main = path(&r, room.joined([at, "/main.puck"]))
+  room.push_all(&words, ["--root", main, path(&r, room.joined([at, "/all"]))])
+  return words.used()
+}
+
+// The other ways in which a program names an implementer, or has only one to name.
+positional fn try_named(r: &Run) {
+  write(&r, "named/all/i.puck", "interface I {\n  fn one() -> u32 pure\n}\n")
+  write(&r, "named/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
+  write(&r, "named/all/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
+  let all = path(&r, "named/all")
+  write(&r, "named/itself.puck", "raw module Main takes I\nimport I\nfn two() -> u32 { return I.one() }\n")
+  let itself = said_of(&r, stack(["check", "--root", path(&r, "named/itself.puck"), all]))
+  hold(&r, "a `takes` of the interface itself names no implementer", is_open(itself), itself.text)
+  let linked = stack([
+    "link",
+    "--root",
+    path(&r, "named/itself.puck"),
+    all,
+    "--platform",
+    "windows",
+    "--out-file",
+    path(&r, "named/out/main")
+  ])
+  let refused = said_of(&r, linked)
+  hold(&r, "  and `link --root` refuses it too", is_open(refused), refused.text)
+  write(&r, "named/world.puck", choosing)
+  let played = stack(["check", "--root", path(&r, "named/world.puck"), all])
+  says(&r, "  and an instance in a world names one", played, true, "passed")
+  // The one of Linux has a mistake, which only a command that takes it in tells.
+  write(&r, "named/systems/i.puck", "interface I {\n  fn one() -> u32\n}\n")
+  write(&r, "named/systems/win/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
+  write(&r, "named/systems/linux/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
+  write(&r, "named/only.puck", "raw module Main\nimport I\nentry(start: ptr) -> u32 { return 0 }\n")
+  let only = stack([
+    "link",
+    "--root",
+    path(&r, "named/only.puck"),
+    path(&r, "named/systems"),
+    "--platform",
+    "windows",
+    "--out-file",
+    path(&r, "named/out/only")
+  ])
+  says(&r, "  and `--platform` leaves those of other systems out of the choice", only, true, "")
 }
 
 positional fn is_open(one: Result) -> bool {

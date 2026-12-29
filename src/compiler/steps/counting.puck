@@ -942,6 +942,9 @@ positional fn rounded(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
       return l.both(maker.op.machine(), .proved, l.as_type(x, type), l.as_type(y, type))
     }
   }
+  if own.op == .round and type.kind == .fixed64 and type.lanes == 1 and is_whole {
+    if let made = bounded_sum(&l, own, a, type, most_bounds) { return made }
+  }
   let from = factored(&l, a)
   let unit = l.unit(own.value).times(from.by)
   let has = l.unit(a)
@@ -984,6 +987,55 @@ positional fn nearest(
   if own.op == .round_wrap { return l.stored(l.resized_low(made, word), type) }
   if l.range(own.value).within(all) and fits_steps(&l, a, has, unit, all) { return l.stored(l.into(made, word), type) }
   return l.stored(near(&l, made, word, all), type)
+}
+
+// So many of `clamp`, `min` and `max` are looked through for the sum that they hold, one around the other. A `clamp` of
+// three numbers is two: the reader makes a `max` with its lower end and a `min` with its upper one of it.
+const most_bounds: u32 = 4
+
+// The formula [v] as steps on numbers of [type], if it is a sum or difference of two stored numbers, held by any of
+// `clamp`, `min` and `max` to stored numbers: a sum that stops at the ends of the type and then the bounds give the
+// same number as the exact sum and then the bounds, since every bound is a number of the type. So the sum needs no
+// wider type, and a loop of it can run in lanes. `none`, with no step made, where [v] is no such formula.
+positional fn bounded_sum(
+  l: &Lowered.Lowered,
+  own: Core.Step,
+  v: u32,
+  type: Pir.Type,
+  left: u32 in 0..=4,
+) -> u32? depth left + 1 {
+  if l.unit(v) != l.unit(own.value) { return none }
+  let maker = l.body.maker(v)
+  if maker.op == .add or maker.op == .subtract {
+    let x = l.body.read(maker, 0)
+    let y = l.body.read(maker, 1)
+    if not is_of_type(&l, own, x, type) or not is_of_type(&l, own, y, type) { return none }
+    return l.both(maker.op.machine(), .proved, l.as_type(x, type), l.as_type(y, type))
+  }
+  if left == 0 or (maker.op != .clamp and maker.op != .least and maker.op != .greatest) { return none }
+  if maker.op == .clamp {
+    let below = l.body.read(maker, 1)
+    let above = l.body.read(maker, 2)
+    if not is_of_type(&l, own, below, type) or not is_of_type(&l, own, above, type) { return none }
+    let held_ = bounded_sum(&l, own, l.body.read(maker, 0), type, left - 1) else { return none }
+    return l.give(Pir.Step(op = .clamp), stack([held_, l.as_type(below, type), l.as_type(above, type)]), type)
+  }
+  // The sum stands on either side of a `min` or a `max`.
+  for k in 0..2 {
+    let other = l.body.read(maker, if k == 0 then 1 else 0)
+    if not is_of_type(&l, own, other, type) { continue }
+    if let held_ = bounded_sum(&l, own, l.body.read(maker, if k == 0 then 0 else 1), type, left - 1) {
+      return l.both(maker.op.machine(), .proved, held_, l.as_type(other, type))
+    }
+  }
+  return none
+}
+
+// Whether [v] stands here as a number of [type], or is a constant that is one, and counts the steps that [own] gives.
+positional fn is_of_type(l: &Lowered.Lowered, own: Core.Step, v: u32, type: Pir.Type) -> bool {
+  if not l.is_here(v) or l.unit(v) != l.unit(own.value) { return false }
+  if l.body.value(v).is == .constant { return l.range(v).within(Bounds.full(type.kind)) }
+  return l.class(v) == type
 }
 
 // Whether every number of [a] is within [all] once it is rounded.
@@ -1825,10 +1877,11 @@ positional fn added(l: &Lowered.Lowered, a: u32, b: u32) -> u32 {
   return if l.known(b) == 0 then a else l.both(.add, .wrap, a, b)
 }
 
-// Two values of several numbers are the same if all of these are.
+// Two values of several numbers are the same if all of these are, as they lie in memory ([Lowered.kept_of]): in the code
+// what is inside a `T?` that is `none` is whatever it was made of, and is no part of the value.
 positional fn by_pieces(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
-  let x = l.all_of(a)
-  let y = l.all_of(b)
+  let x = l.kept_of(a)
+  let y = l.kept_of(b)
   var all = l.truth(true)
   for k in 0..min(length(x), length(y)) {
     var one = nowhere

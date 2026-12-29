@@ -54,6 +54,15 @@ positional fn declares(kind: Grammar.SyntaxKind) -> bool {
   }
 }
 
+// The token of the parameter behind `since` in the clause `ends of.source since to` at [node], if it says one.
+positional fn since_of(c: &Writing.Writer, node: u32) -> u32? {
+  let whole = c.s.tree.node(node)
+  var at = sat(whole.first + 2)
+  while at < whole.end and c.s.tree.tokens.text(at) == "." bound nowhere { at = sat(at + 2) }
+  if at >= whole.end or c.s.tree.tokens.text(at) != "since" { return none }
+  return sat(at + 1)
+}
+
 // Finds which tokens name a variable, and where that is declared. Within a function none hides another, but a block in
 // the value of a variable can have one of the same name, since that variable is not there yet.
 positional fn find_locals(c: &Writing.Writer, w: &Work, room: &Supplies.Supply) {
@@ -66,6 +75,12 @@ positional fn find_locals(c: &Writing.Writer, w: &Work, room: &Supplies.Supply) 
   for node in 0..u32(length(c.s.tree.nodes)) {
     let kind = c.s.kind(node)
     if kind == .Name { is_name[token_of(&c, node)] = true else { continue } }
+    // `ends of.source since to`: the first name and the one behind `since` are parameters, and no nodes of their own.
+    if kind == .Ends {
+      is_name[sat(token_of(&c, node) + 1)] = true else { continue }
+      if let at = since_of(&c, node) { is_name[at] = true else { continue } }
+      continue
+    }
     // The names in the type of a function only say what it takes.
     let is_outside = kind == .ForeignFunction and c.s.child(node, .Block) == nowhere
     if is_outside or kind == .BehaviourType or kind == .InterfaceFunction {
@@ -360,17 +375,41 @@ positional fn type_at(c: &Writing.Writer, w: &Work, node: u32) -> Mark {
   return if one.use == .types then one else Mark()
 }
 
+// Whether the module [home] declares a type [run]. Of one that was not read nobody can say, and it is taken for one.
+positional fn is_type_of(c: &Writing.Writer, home: u32, run: u32) -> bool {
+  let m = &c.s.home_of(c.s.module_named(home))[0] else { return true }
+  return any(for one in m.declared.used() { one.name == run })
+}
+
+// Has the token [nth] of the type [node] stand for the member of that name of the struct [name] of the module [home],
+// if the type goes on so far and that is not the word `Id`.
+positional fn mark_part(c: &Writing.Writer, w: &Work, node: u32, nth: u32, home: u32, name: u32) {
+  let whole = c.s.tree.node(node)
+  let at = sat(whole.first + nth)
+  if at >= whole.end or c.s.tree.tokens.text(at) == "Id" { return }
+  put(&w, at, Mark(use = .reads, home = home, name = name, member = c.s.run(c.s.tree.tokens.text(at))))
+}
+
 positional fn mark_type(c: &Writing.Writer, w: &Work, node: u32) {
   let at = token_of(&c, node)
   let run = c.s.name(node, 0)
   let is_dotted = c.s.word(node, 1) == "." and c.s.tree.node(node).end > sat(at + 2)
   let own = c.s.declared(run)
   if is_dotted and own.means == .nothing and c.s.module_named(run) != nowhere {
-    var one = item_of(&c, run, c.s.name(node, 2))
+    let second = c.s.name(node, 2)
+    // `Pond.fish.Id` names a field of that state, and `Kinds.Camp.army.Id` a member of that struct.
+    if not is_type_of(&c, run, second) {
+      put(&w, (at + 2), Mark(use = .reads, home = run, name = c.s.run("state"), member = second))
+      return
+    }
+    var one = item_of(&c, run, second)
     one.use = .types
     put(&w, (at + 2), one)
+    mark_part(&c, &w, node, 4, run, second)
     return
   }
+  // `Camp.army` and `Camp.army.Id` name a member of the struct.
+  if is_dotted and own.means == .type { mark_part(&c, &w, node, 2, 0, run) }
   // The module alone, for the input that its own state makes.
   let is_input = c.s.kind(c.s.tree.parent(node)) == .Input and c.s.tree.node(node).end == sat(at + 1)
   if is_input and own.means == .nothing and c.s.module_named(run) != nowhere {
@@ -401,6 +440,25 @@ positional fn mark_arms(c: &Writing.Writer, w: &Work, node: u32) {
       }
     }
     arm = c.s.after(node, arm)
+  }
+}
+
+// The members in `ends of.source`, which are no nodes: each is one of the type that the name in front of it has.
+positional fn mark_ends(c: &Writing.Writer, w: &Work) {
+  for f in c.s.m.functions.used() {
+    if f.marks & .imported != .none { continue }
+    for end in (f.ends.view(c.s.m.ends.used()) else []) {
+      if end.node == nowhere { continue }
+      var type = c.s.row(c.s.param_of(f, end.param).type).is.of
+      var at = sat(c.s.tree.node(end.node).first + 3)
+      for step in c.s.types_in(end.path) {
+        let parts = c.s.parts(type)
+        let part = parts[sat(step - 1)] else { break }
+        put(&w, at, member_of(&c, type, part.name))
+        type = part.type
+        at = sat(at + 2)
+      }
+    }
   }
 }
 
@@ -520,6 +578,7 @@ export positional fn write(c: &Writing.Writer, bytes: u32, to: &Lists.List(u8), 
   w.codes = room.zeros(length(tokens.kinds))
   find_locals(&c, &w, &room)
   mark_all(&c, &w)
+  mark_ends(&c, &w)
   follow(&c, &w)
   let whole = c.s.tree.node(c.s.node)
   let places = stack(Maps.Map(u128, u32))

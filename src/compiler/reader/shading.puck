@@ -104,7 +104,7 @@ positional fn corner(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> W
     return c.broken()
   }
   let first = found[0] else { return c.broken() }
-  let index = Operators.number_in(&c, first, c.s.plain(.i32), node)
+  let index = Operators.number_as(&c, first, c.s.plain(.i32), node)
   if index == nowhere { return c.broken() }
   let type = Operators.spread(&c, c.s.plain(.float32), 2)
   let step = Core.Step(op = .sample, sort = u8(Modules.Reads.corner), type = type)

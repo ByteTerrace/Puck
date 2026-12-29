@@ -198,6 +198,86 @@ positional fn texts_as_before(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
   )
 }
 
+// What the first line of `puckc loops` says.
+struct Loops { goes: u64 = 0 all: u64 = 0 }
+
+// Reads `<in lanes> of <all> loops run in lanes`, or `none` for another line.
+positional fn loops_said(line: [u8]) -> Loops? {
+  let words = stack(Texts.Cursor(rest = line))
+  let goes = Texts.parse_u64(text = words.read_part(' ')) else { return none }
+  if words.read_part(' ') != "of" { return none }
+  let all = Texts.parse_u64(text = words.read_part(' ')) else { return none }
+  if goes > all { return none }
+  return Loops(goes = goes, all = all)
+}
+
+example {
+  let said = loops_said("3 of 10 loops run in lanes") else Loops()
+  said.goes == 3 and said.all == 10
+  loops_said("") == none and loops_said("10 loops") == none and loops_said("4 of 3 loops run in lanes") == none
+}
+
+// Whether a loop that ran in lanes [was] may be one at a time [now]: fewer run in lanes and more stay. Where loops are
+// only gone, or only new ones stay, that is not so.
+positional fn has_lost(was: Loops, now: Loops) -> bool {
+  return now.goes < was.goes and sat(now.all - now.goes) > sat(was.all - was.goes)
+}
+
+example {
+  has_lost(Loops(goes = 3, all = 10), Loops(goes = 2, all = 10))
+  not has_lost(Loops(goes = 3, all = 10), Loops(goes = 2, all = 9))
+  not has_lost(Loops(goes = 3, all = 10), Loops(goes = 3, all = 12))
+}
+
+// The line of [text] that begins with [name] and a blank, without both, or nothing.
+positional fn line_for(text: [u8], name: [u8]) -> [u8] {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let words = stack(Texts.Cursor(rest = line))
+    if words.read_part(' ') == name { return words.rest }
+  }
+  return ""
+}
+
+/// `lanes`: how many of the loops of `src/std` and of each world run in lanes, held against the landing before.
+export positional fn loops_counted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let worlds = stack(Lists.List(Shell.Path))
+  if not worlds_of(&m, &of, &t, &worlds) { return }
+  let programs = stack(Lists.List([u8]))
+  m.room.push(&programs, "src/std")
+  for one in worlds.used() { m.room.push(&programs, m.room.joined(["worlds/", Paths.name_of(one.text)])) }
+  let before = m.read(of.in_baseline(&m, "lanes.txt")) else ""
+  let lines = stack(Lists.List(u8))
+  var counted: u64 = 0
+  for k in 0..programs.count {
+    let program = programs.get(k) else { break }
+    let log = m.room.joined(["lanes-", m.room.decimal(k), ".txt"])
+    let code = of.run_seed(&m, &t, LandingRuns.words(&m, ["loops", program]), log) else { continue }
+    let said = stack(Texts.Cursor(rest = of.text_in(&m, log)))
+    let first = said.read_part('\n')
+    let now = loops_said(first) else {
+      t.tells_bad(&m, [program, ": no count (", log, ")"])
+      continue
+    }
+    if code != 0 {
+      t.tells_bad(&m, [program, ": exit ", m.room.decimal(code), " (", log, ")"])
+      continue
+    }
+    wrap(counted += now.all)
+    m.room.push_all(&lines, m.room.joined([program, " ", first, "\n"]))
+    let was = loops_said(line_for(before, program)) else { continue }
+    if has_lost(was, now) {
+      t.tells_bad(&m, [program, ": ", first, ", and in t", of.before, " ", line_for(before, program)])
+    } else if was.goes != now.goes or was.all != now.all {
+      t.tells(&m, [program, ": ", first, ", and in t", of.before, " ", line_for(before, program)])
+    }
+  }
+  t.keeps_file(&m, &of, "lanes.txt", lines.used())
+  if before == "" { t.no_baseline(&m, &of, "the loops in lanes", "lanes.txt") }
+  t.compared(&m, counted)
+}
+
 /// `worlds-1`: each world on one core, held against the landing before.
 export positional fn on_one_core(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let good = play(&m, &of, &t, "1", 2, "w", "worlds.txt")

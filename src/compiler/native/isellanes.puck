@@ -303,6 +303,16 @@ positional fn is_one(s: &Leaves.Work, op: Pir.Op, width: u32, mode: Pir.Mode) ->
   }
 }
 
+// Whether both operands of a product of lanes of 8 bytes are claimed to lie within 32 bits with a sign. Then the whole
+// product is that of their low halves, which x64 has as one instruction (`vpmuldq`), on every processor with AVX2.
+positional fn is_short_product(s: &Leaves.Work, width: u32, a: u32, b: u32) -> bool {
+  if width != 8 or s.chip != .x64 or not s.has(.v3) { return false }
+  return all(for v in stack([a, b]) {
+    let range = IselRanges.of(&s, v)
+    range.low >= -0x80000000 and range.high <= 0x7FFFFFFF
+  })
+}
+
 // Whether the least and the greatest of lanes of 8 bytes are chosen by a comparison: x64 has no instruction for them
 // without AVX-512, and has one that compares them and one that chooses by the answer.
 positional fn compares_words(s: &Leaves.Work, op: Pir.Op, width: u32) -> bool {
@@ -1107,7 +1117,10 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
       or op == .bits_and
       or op == .bits_or
       or op == .bits_xor {
-    if is_one(&s, op, h.width, step.mode) {
+    if op == .multiply and step.mode != .saturate and not s.has(.avx512) and is_short_product(&s, h.width, a, b) {
+      // `multiply_wide` of lanes of 8 bytes says the product of their low halves with a sign.
+      leafwise(&s, value, said(.vector, .multiply_wide, 8, true, h.bytes, 0), a, b)
+    } else if is_one(&s, op, h.width, step.mode) {
       let ins = said(.vector, op, h.width, gives.kind.is_signed(), h.bytes, i64(rank(step.mode)))
       leafwise(&s, value, ins, a, b)
     } else if is_out and compares_words(&s, op, h.width) {

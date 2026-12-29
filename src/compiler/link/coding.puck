@@ -375,10 +375,17 @@ positional fn missing(m: &Pir.Module, names: [CodeNames.Entry], name: [u8], told
   let one = names[symbol] else CodeNames.Entry()
   if one.what == .external {
     let e = m.externals.get(one.row) else Pir.External()
-    told.write("PIR09 Function `@")
+    // A program calls what one of its modules defines under that name, and nothing binds an interface in it.
+    let from = Pir.text(of = &m, symbol = e.library)
+    told.write("`")
+    told.write(from)
+    told.write(".")
     told.write(Pir.text(of = &m, symbol = e.symbol))
-    told.write("` is imported from unlinked module `")
-    return begins(&told, "", Pir.text(of = &m, symbol = e.library), "`. Include its source")
+    told.write("` has no code: no module of this program is called `")
+    told.write(from)
+    told.write("`. A program that `link` makes binds no module that `implements` an interface, only the instances ")
+    told.write("of a world or a node do.\nhelp: ")
+    return begins(&told, "Call a module that is declared without `implements ", from, "`.")
   }
   return begins(&told, "PIR09 No linked module defines `@", name, "`. Include the module that exports it")
 }

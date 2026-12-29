@@ -362,7 +362,7 @@ positional fn raw(c: &Writing.Writer, own: Builtins.BuiltIn, found: Writing.Foun
     let is_right = found.is == .exact or (found.is == .value and from.is_integer())
     if is_right {
       let whole = Operators.spread(&c, c.s.plain(due), lanes)
-      let one = Operators.number_in(&c, found, whole, x)
+      let one = Operators.number_as(&c, found, whole, x)
       if one == nowhere { return c.broken() }
       let type = Operators.spread(&c, c.s.plain(to), lanes)
       if let number = c.draft.constant(one) {
@@ -539,8 +539,8 @@ positional fn spread(c: &Writing.Writer, own: Builtins.BuiltIn, taken: [Writing.
     return c.broken()
   }
   let type = Operators.bare(&c, base)
-  let one = Operators.number_in(&c, a, type, node_at(taken, 0, node))
-  let other = Operators.number_in(&c, b, type, node_at(taken, 1, node))
+  let one = Operators.number_as(&c, a, type, node_at(taken, 0, node))
+  let other = Operators.number_as(&c, b, type, node_at(taken, 1, node))
   if one == nowhere or other == nowhere { return c.broken() }
   let op: Core.Op = if own.op == .deposit then .deposit else .gather
   return Operators.value(&c, c.draft.pure(Core.Step(op = op, type = type), stack([one, other])), type)
@@ -558,8 +558,8 @@ positional fn product(c: &Writing.Writer, taken: [Writing.Taken], node: u32) -> 
     return c.broken()
   }
   let type = Operators.bare(&c, base)
-  let one = Operators.number_in(&c, a, type, node_at(taken, 0, node))
-  let other = Operators.number_in(&c, b, type, node_at(taken, 1, node))
+  let one = Operators.number_as(&c, a, type, node_at(taken, 0, node))
+  let other = Operators.number_as(&c, b, type, node_at(taken, 1, node))
   if one == nowhere or other == nowhere { return c.broken() }
   let wide = c.s.plain(if kind == .u64 then .u128
       else if kind == .i64 then .i128
@@ -577,8 +577,8 @@ positional fn of_two(
   q: Kinds.Kind,
   to: Kinds.Kind,
 ) -> Writing.Found {
-  let one = Operators.number_in(&c, found_at(&c, taken, 0), c.s.plain(p), node_at(taken, 0, 0))
-  let other = Operators.number_in(&c, found_at(&c, taken, 1), c.s.plain(q), node_at(taken, 1, 0))
+  let one = Operators.number_as(&c, found_at(&c, taken, 0), c.s.plain(p), node_at(taken, 0, 0))
+  let other = Operators.number_as(&c, found_at(&c, taken, 1), c.s.plain(q), node_at(taken, 1, 0))
   if one == nowhere or other == nowhere { return c.broken() }
   let type = c.s.plain(to)
   return Operators.value(&c, c.draft.pure(Core.Step(op = op, type = type), stack([one, other])), type)
@@ -803,7 +803,7 @@ positional fn asked(c: &Writing.Writer, own: Builtins.BuiltIn, taken: [Writing.T
   let type = if own.op == .enabled_state then c.s.plain(.u64) else four
   let all = stack(Lists.List(u32))
   for k in 0..length(taken) {
-    let one = Operators.number_in(&c, taken[k].found, if is_question then word else four, node_at(taken, k, node))
+    let one = Operators.number_as(&c, taken[k].found, if is_question then word else four, node_at(taken, k, node))
     if one == nowhere { return c.broken() }
     c.draft.room.push(&all, one)
   }

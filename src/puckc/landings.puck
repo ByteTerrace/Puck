@@ -42,13 +42,14 @@ export enum Group: u8 {
   scribble = 22
   states = 23
   pages = 24
+  lanes = 25
 }
 
 /// All of them, in that order.
 export const groups: [Group] = [
   .seed, .cases, .std_web, .passes, .old_cases, .explain, .worlds_1, .worlds_counted, .worlds_check, .web_link,
   .web_compose, .systemtrials, .trials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .own_web, .programs,
-  .scribble, .states, .pages
+  .scribble, .states, .pages, .lanes
 ]
 
 /// What a group is: its name as `--only` and the table say it, the group that has to be over before it starts, if one
@@ -286,6 +287,15 @@ export const rows: [Row; Group] = [
     "",
     "nothing: each world has to play",
     "a world that does not play, none that plays, or no node"
+  ),
+  lanes = (
+    "lanes",
+    none,
+    2,
+    "loops of src/std and of each world",
+    "lanes.txt",
+    "how many of the loops of each run in lanes",
+    "a program whose loops are not counted, or one with fewer loops in lanes and more that stay"
   )
 ]
 

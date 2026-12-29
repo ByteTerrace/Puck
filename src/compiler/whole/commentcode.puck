@@ -1,8 +1,12 @@
-/// Has the code that comments show go along with a rename: what is indented or fenced there, and what stands between
-/// backticks. The reader reads none of it, so a name is written only where the comment says what it stands for, such as
-/// `one.bump()` behind `let one = stack(Thing)`, or behind the parameter `one` of the function that the comment is
-/// above. Where it can stand for the old name and nothing says so, the author is told to look. It is kept only where it
-/// stands for something else for sure: behind another module, or behind a value of another module's type.
+/// Has the code that comments show go along with a rename or a move: what is indented or fenced there, and what stands
+/// between backticks. The reader reads none of it, so a name is written only where the comment says what it stands for,
+/// such as `one.bump()` behind `let one = stack(Thing)`, or behind the parameter `one` of the function that the comment
+/// is above. Where it can stand for the old name and nothing says so, the author is told to look. A bare name in a
+/// module that declares one of that name itself is told as looked at and left. It is kept without a word only where the
+/// text itself says that it stands for something else: a label, a name behind another module or behind a value of
+/// another module's type, and the name of a variable or a parameter outside of where that can be named.
+///
+/// A move gives no name anything new. It has the author look at each place whose meaning the new home can change.
 ///
 ///     CommentCode.go_along(&w, every, targets)
 raw module CommentCode
@@ -17,8 +21,9 @@ import Views
 
 const nowhere: u32 = Grammar.nowhere
 
-/// What gets another name. [called] is a function whose calls take other parameters: none of them is written.
-export enum Sort: u8 { declaration = 0 member = 1 parameter = 2 local = 3 module = 4 called = 5 }
+/// What gets another name. [called] is a function whose calls take other parameters: none of them is written. [moved]
+/// is a declaration of a module of which some move into another one, whether it is one of those or stays.
+export enum Sort: u8 { declaration = 0 member = 1 parameter = 2 local = 3 module = 4 called = 5 moved = 6 }
 
 /// A name of the page [page] that is [was] and will be [now]. [of] is the declaration that has it, if it is a member or
 /// a parameter, and else its own name. [start] is the byte where a parameter or a local is declared.
@@ -30,13 +35,21 @@ export struct Target {
   now: [u8] = ""
   start: u32 = 0
   is_function: bool = false
+  /// Of a [Sort.moved] one: whether it is one of those that move, to the page [to], with the names [moves] of all of
+  /// them, whether one of those is a type, and the bytes [spans] that move in the source of [page].
+  goes: bool = false
+  to: u32 = 0
+  moves: [[u8]] = []
+  takes_type: bool = false
+  spans: [Grammar.Span] = []
 }
 
-// What becomes of one place. Of two answers for one place the higher one counts.
-enum Verdict: u8 { keep = 0 look = 1 rewrite = 2 }
+// What becomes of one place. Of two answers for one place the higher one counts. [left] is a place that was looked at
+// and is taken for something of another module, which the author is told.
+enum Verdict: u8 { keep = 0 left = 1 look = 2 rewrite = 3 }
 
 // A comment that is being read: its code, the module that it stands in, and the item that it belongs to or stands in.
-struct Comment { code: [u8] = "" source: u32 = 0 page: u32 = 0 item: u32 = greatest(u32) }
+struct Comment { code: [u8] = "" source: u32 = 0 page: u32 = 0 item: u32 = greatest(u32) byte: u32 = 0 }
 
 // A type by the name of its module and its own, or two empty texts where nobody says.
 struct Named { home: [u8] = "" name: [u8] = "" }
@@ -264,10 +277,11 @@ positional fn type_of(w: &Refactors.Work, every: [Symbols.Name], c: Comment, nam
 // Whether the name at [at] of the comment [c] stands for the declaration [t].
 positional fn declaration(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
   let end = sat(at + length(t.was))
-  if is_label(c.code, end) { return .keep }
+  // `s.n = 1` sets a member: only a bare name in front of `=` is a label.
+  if is_label(c.code, end) and not is_dotted(c.code, at) { return .keep }
   let here = page(&w, c.page).name
   if not is_dotted(c.code, at) {
-    return if not is_home(&w, t.page, here) and has_own(&w, every, here, t.was) then .keep else .look
+    return if not is_home(&w, t.page, here) and has_own(&w, every, here, t.was) then .left else .look
   }
   let front = name_ending(c.code, sat(at - 1))
   if front == "" { return .look }
@@ -284,7 +298,7 @@ positional fn declaration(w: &Refactors.Work, every: [Symbols.Name], c: Comment,
 positional fn member(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
   let end = sat(at + length(t.was))
   let here = page(&w, c.page).name
-  if is_label(c.code, end) {
+  if is_label(c.code, end) and not is_dotted(c.code, at) {
     let start = callee_at(c.code, at) else { return .look }
     var stop = start
     while Texts.is_name_byte(c = c.code[stop] else ' ') bound Views.most { sat(stop += 1) }
@@ -299,7 +313,7 @@ positional fn member(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: T
     return if is_home(&w, t.page, type.home) and type.name == t.of then .rewrite else .keep
   }
   if not is_dotted(c.code, at) {
-    return if not is_home(&w, t.page, here) and has_own(&w, every, here, t.was) then .keep else .look
+    return if not is_home(&w, t.page, here) and has_own(&w, every, here, t.was) then .left else .look
   }
   let front = name_ending(c.code, sat(at - 1))
   if front == "" { return .look }
@@ -323,7 +337,7 @@ positional fn is_within(w: &Refactors.Work, c: Comment, of: u32, start: u32) -> 
 positional fn parameter(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
   let here = page(&w, c.page).name
   let is_own = is_within(&w, c, t.page, t.start)
-  if is_label(c.code, sat(at + length(t.was))) {
+  if is_label(c.code, sat(at + length(t.was))) and not is_dotted(c.code, at) {
     if let start = callee_at(c.code, at) {
       if not Texts.starts_with(text = c.code[start..] else "", front = t.of)
           or Texts.is_name_byte(c = c.code[start + length(t.of)] else ' ') {
@@ -331,7 +345,7 @@ positional fn parameter(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t
       }
       if not is_dotted(c.code, start) {
         if is_home(&w, t.page, here) { return .rewrite }
-        return if has_own(&w, every, here, t.of) then .keep else .look
+        return if has_own(&w, every, here, t.of) then .left else .look
       }
       let front = name_ending(c.code, sat(start - 1))
       if is_module(&w, front) { return if is_home(&w, t.page, front) then .rewrite else .keep }
@@ -342,6 +356,39 @@ positional fn parameter(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t
     return if is_home(&w, t.page, here) then .look else .keep
   }
   return if is_own and not is_dotted(c.code, at) then .look else .keep
+}
+
+// Whether the comment [c] lies in what moves, and so goes to the other module with it.
+positional fn is_carried(w: &Refactors.Work, c: Comment, t: Target) -> bool {
+  return page(&w, t.page).source == c.source and any(for one in t.spans { one.start <= c.byte and c.byte < one.end })
+}
+
+// Whether the name at [at] of the comment [c] can lead elsewhere once [t], or what stands around it, has moved.
+positional fn moved(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
+  let end = sat(at + length(t.was))
+  if is_label(c.code, end) and not is_dotted(c.code, at) { return .keep }
+  let home = page(&w, t.page).name
+  let here = page(&w, c.page).name
+  if not is_dotted(c.code, at) {
+    // A bare name leads to what the module of its text declares: it has to be in one module with that before and after.
+    if here != home { return .keep }
+    let after: [u8] = if is_carried(&w, c, t) then page(&w, t.to).name else home
+    let declares: [u8] = if t.goes then page(&w, t.to).name else home
+    return if after == declares then .keep else .look
+  }
+  // What is not called behind a dot is a member, and no member moves.
+  if not t.is_function or not is_called(c.code, end) { return .keep }
+  let front = name_ending(c.code, sat(at - 1))
+  // What names the module is written by now.
+  if is_module(&w, front) { return .keep }
+  let unsaid: Verdict = if t.goes or t.takes_type then .look else .keep
+  if front == "" or is_dotted(c.code, sat(sat(at - 1) - length(front))) { return unsaid }
+  let type = type_of(&w, every, c, front)
+  if type.home == "" { return unsaid }
+  if type.home != home or has(&w, every, type.home, type.name, t.was) { return .keep }
+  // `x.f(..)` finds `f` beside the type of `x`, so the two have to stay together.
+  let is_taken = any(for one in t.moves { one == type.name })
+  return if is_taken == t.goes then .keep else .look
 }
 
 positional fn judge(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
@@ -356,18 +403,20 @@ positional fn judge(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Ta
     module { return .look }
     called {
       if not is_called(c.code, sat(at + length(t.was))) { return .keep }
-      return if declaration(&w, every, c, t, at) == .keep then .keep else .look
+      let said = declaration(&w, every, c, t, at)
+      return if said == .keep or said == .left then said else .look
     }
+    moved { return moved(&w, every, c, t, at) }
   }
 }
 
 // ---- Over the sources
 
-// Whether the source [at] can have something to say of [t]: the standard library knows nothing of other programs, and
-// a local is named in its own file alone.
+// Whether the source [at] can have something to say of [t]: the standard library knows nothing of other programs, a
+// local is named in its own file alone, and so is what stays where no type moves.
 positional fn can_name(w: &Refactors.Work, at: u32, t: Target) -> bool {
   let own = page(&w, t.page).source
-  if t.sort == .local { return at == own }
+  if t.sort == .local or (t.sort == .moved and not t.goes and not t.takes_type) { return at == own }
   let source = w.names.now.table.sources.get(at) else { return false }
   let home = w.names.now.table.sources.get(own) else { return false }
   return home.standard or not source.standard
@@ -390,10 +439,18 @@ positional fn place(w: &Refactors.Work, source: u32, at: u32) -> Comment {
   return made
 }
 
+// What a place that is not written is told as: nothing for one that is kept without a word.
+positional fn told(w: &Refactors.Work, said: Verdict, t: Target) -> [u8] {
+  if said != .look and said != .left { return "" }
+  let tail: [u8] = if said == .left then " that its module declares itself: looked at, left" else ""
+  return w.names.now.table.room.joined(["a comment names `", t.was, "`", tail])
+}
+
 /// Has the code in the comments of all sources go along with [targets]: writes the new names where they are meant for
 /// sure, behind the edits that are there already, and has the author look at each other place that can be one. [every]
 /// is all that the program declares.
 export positional fn go_along(w: &Refactors.Work, every: [Symbols.Name], targets: [Target]) {
+  if length(targets) == 0 { return }
   let room = &w.names.now.table.room
   // The places that are written already, by source and byte.
   let done = stack(Lists.List(u64))
@@ -403,48 +460,63 @@ export positional fn go_along(w: &Refactors.Work, every: [Symbols.Name], targets
   let written = done.used()
   room.sort(items = written, less = (a, b) { a < b })
   let words = stack(Lists.List([u8]))
-  for t in targets { room.push(&words, t.was) }
+  let ordered = stack(Lists.List(Target))
+  for t in targets {
+    room.push(&words, t.was)
+    room.push(&ordered, t)
+  }
+  // By their old names, so that each name of a comment is looked up once.
+  let sorted = ordered.used()
+  room.sort(items = sorted, less = (a, b) { Views.is_less(a = a.was, b = b.was) })
   for k in 0..w.names.now.table.sources.count {
     if not NameBook.has_word(&w.names.now.table, k, words.used()) { continue }
     if not any(for t in targets { can_name(&w, k, t) }) { continue }
     let tokens = &w.names.now.table.tree(k)[0].tree.tokens
     for i in 0..length(tokens.kinds) {
       let text = tokens.trivia(sat(u32(i)))
-      if not any(for t in targets { Texts.find_word(text = text, word = t.was, from = 0) != none }) { continue }
+      if Texts.find(text = text, part = "//") == none { continue }
       let code: &[u8] = room.zeros(length(text))
       mask(text, code)
+      let seen: [u8] = code
       let from = tokens.gap(sat(u32(i)))
-      for n in 0..length(targets) {
-        let was = targets[n].was
-        // Each word is looked at once, whichever of the targets have it.
-        if any(for before in 0..n { targets[before].was == was }) { continue }
-        var next: u64 = 0
-        while next < length(code) bound Views.most {
-          let at = Texts.find_word(text = code, word = was, from = next) else { break }
-          next = at + 1
-          let start: u32 = sat(from + u32(min(at, greatest(u32))))
-          let key = (u64(k) << 32) | start
-          let there = Views.partition_point(items = written, before = (it) { it < key })
-          if (written[there] else greatest(u64)) == key { continue }
-          var c = place(&w, k, start)
-          c.code = code
-          var best: Verdict = .keep
-          var now: [u8] = ""
-          for t in targets {
-            if t.was != was or not can_name(&w, k, t) { continue }
-            let said = judge(&w, every, c, t, at)
-            if said == .rewrite {
-              best = .rewrite
-              now = t.now
-            } else if said == .look and best == .keep {
-              best = .look
-            }
+      var next: u64 = 0
+      while next < length(code) bound Views.most {
+        let at = next
+        var end = at
+        while Texts.is_name_byte(c = code[end] else ' ') bound Views.most { sat(end += 1) }
+        next = max(end, sat(at + 1))
+        if end == at { continue }
+        let word = seen[at..end] else ""
+        var n = Views.partition_point(items = sorted, before = (it) { Views.is_less(a = it.was, b = word) })
+        if (sorted[n] else Target()).was != word { continue }
+        let start: u32 = sat(from + u32(min(at, greatest(u32))))
+        let key = (u64(k) << 32) | start
+        let there = Views.partition_point(items = written, before = (it) { it < key })
+        if (written[there] else greatest(u64)) == key { continue }
+        var c = place(&w, k, start)
+        c.code = code
+        c.byte = start
+        var best: Verdict = .keep
+        var now: [u8] = ""
+        var why: [u8] = ""
+        while n < length(sorted) bound Views.most {
+          let t = sorted[n] else { break }
+          if t.was != word { break }
+          n += 1
+          if not can_name(&w, k, t) { continue }
+          let said = judge(&w, every, c, t, at)
+          if said == .rewrite {
+            best = .rewrite
+            now = t.now
+          } else if (said == .look and best != .rewrite) or (said == .left and best == .keep) {
+            best = said
+            why = told(&w, said, t)
           }
-          if best == .rewrite {
-            w.put_in(k, start, sat(start + u32(min(length(was), greatest(u32)))), now)
-          } else if best == .look {
-            w.look_at(c.page, start, room.joined(["a comment names `", was, "`"]))
-          }
+        }
+        if best == .rewrite {
+          w.put_in(k, start, sat(start + u32(min(length(word), greatest(u32)))), now)
+        } else if best != .keep {
+          w.look_at(c.page, start, why)
         }
       }
     }

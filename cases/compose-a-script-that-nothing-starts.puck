@@ -1,0 +1,11 @@
+// A script that nothing starts is a part of its world: the state has its field, and the `tick`, which this module has
+// for its script alone, goes on with it where a state already has it at a `wait`. So the digest of the source has it.
+// puckc compose --out out/own
+module Paced
+state { sum: u32 = 0 }
+// says E018
+script count() {
+  for k in 0..3 { wrap(sum += k) }
+  wait 1
+}
+world paced { rate 60 Paced() budget { cpu 64 KiB, gpu 0 } }

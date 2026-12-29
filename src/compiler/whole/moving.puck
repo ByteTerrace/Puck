@@ -6,6 +6,7 @@ import CommandLines
 import CommandLine
 import Alterations
 import Carrying
+import CommentCode
 import Grammar
 import Lists
 import NameBook
@@ -233,6 +234,42 @@ positional fn gather(w: &Refactors.Work, v: &Move) {
   }
 }
 
+// What the code in comments has to be looked at for: each declaration of the module that something moves out of.
+positional fn comment_targets(w: &Refactors.Work, v: &Move, every: [Symbols.Name]) -> [CommentCode.Target] {
+  let room = &w.names.now.table.room
+  let tree = &w.tree(v.from)[0].tree
+  var takes_type = false
+  for one in v.names.used() {
+    let item = item_of(&w, v.from, one)
+    if item == nowhere { continue }
+    let kind = tree.kind(item)
+    if kind == .Struct or kind == .Enum or kind == .Id { takes_type = true }
+  }
+  let made = stack(Lists.List(CommentCode.Target))
+  for n in every {
+    if n.page != v.from or n.of == "" or n.member != "" or n.is_parameter { continue }
+    if any(for had in made.used() { had.was == n.of }) { continue }
+    let kind = tree.kind(n.item)
+    room.push(
+      &made,
+      CommentCode.Target(
+        sort = .moved,
+        page = v.from,
+        of = n.of,
+        was = n.of,
+        now = n.of,
+        is_function = kind == .Function or kind == .Script or kind == .ForeignFunction,
+        goes = is_moved(&v, n.of),
+        to = v.to,
+        moves = v.names.used(),
+        takes_type = takes_type,
+        spans = v.spans.used(),
+      ),
+    )
+  }
+  return made.used()
+}
+
 positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], into: [u8]) -> u32 {
   let t = &w.names.now.table
   let v = stack(Move)
@@ -297,7 +334,7 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
   let said = stack(Lists.List(Refactors.Said))
   for one in v.names.used() { t.room.push(&said, Refactors.Said(was = one, now = one)) }
   w.put_comments(page(&w, v.from).name, into, said.used())
-  w.look_at_comments(v.from, said.used())
+  CommentCode.go_along(&w, every.used(), comment_targets(&w, &v, every.used()))
   let source = page(&w, v.from).source
   let text = stack(Lists.List(u8))
   let from = page(&w, v.from).name

@@ -1,0 +1,10 @@
+// An exported script is one that another world starts. Where no world asks for it, its world has it all the same.
+// puckc compose --out out/own
+module Offers
+state { given: u32 = 0 }
+export script give() -> u32 {
+  wait 1
+  given = 1
+  return given
+}
+world offers { rate 60 Offers() budget { cpu 64 KiB, gpu 0 } }

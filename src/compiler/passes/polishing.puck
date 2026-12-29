@@ -13,13 +13,13 @@ import Evaluator
 import Forks
 import Graphs
 import Lists
-import OperatorRules
 import Pages
 import Pir
 import Pools
 import Pourings
 import Purposes
 import Rewriting
+import RuleTerms
 import Rules
 import Scouting
 import Spans
@@ -510,13 +510,25 @@ export positional fn forgets_code(m: &Pir.Module) {
   m.names = Lists.List(memory = [])
 }
 
-/// Reads the rules of the operators into [to], and finds those of each operation: the ones whose left side begins with
-/// it, or with the same question asked the other way round. Returns `false` if [room] has too little.
+/// Puts the rules of the operators into [to] ([RuleTerms]), and finds those of each operation: the ones whose left side
+/// begins with it, or with the same question asked the other way round. Returns `false` if [room] has too little.
 export positional fn rules(room: &Supplies.Supply, to: &[Pools.Table]) -> bool {
   let table = &to[0] else { return false }
-  if Rules.read(text = OperatorRules.table, to = &table.terms, from = &room.from) != none { return false }
+  RuleTerms.put(&room, &table.terms)
   sort_rules(&room, &table)
   return not room.short
+}
+
+// The text of the rules is read while the compiler is compiled, so this much room has all of them. Reading the text
+// takes more than that.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let tables: &[Pools.Table] = room.zeros(1)
+  length(tables) == 1
+  rules(&room, tables)
 }
 
 // Puts into the rows of [table], which has none, where each rule of its terms begins, those of each operation beside

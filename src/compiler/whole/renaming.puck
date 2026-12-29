@@ -734,6 +734,14 @@ positional fn put_module(w: &Refactors.Work, every: [Symbols.Name], was: [u8], n
         if tree.own_name(node, 2) == "implements" { let _ = put_token(&w, k, node, 3, was, now) }
       } else if kind == .Import {
         let _ = put_token(&w, k, node, 1, was, now)
+      } else if kind == .Id {
+        // The modules behind `with`.
+        for i in node..max(node, tree.node(node).next) {
+          if tree.kind(i) == .Name and tree.text_of(i) == was {
+            let span = tree.span(i)
+            w.put(k, span.start, span.end, now)
+          }
+        }
       } else if kind == .Takes {
         let whole = tree.node(node)
         for i in whole.first..max(whole.first, whole.end) {

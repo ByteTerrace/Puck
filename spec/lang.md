@@ -1599,6 +1599,10 @@ See [switch order](input.md#under-an-edit) and [what survives](layout.md#7-zeroi
 
 Call the functions of an interface by its name, as those of a module; implement it after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
 
+The instances of a world or a node bind an interface to the module that implements it. A program that `link` makes has
+no instances and binds none, so a call of a function of an interface [is refused](../cases/link-binds-no-interface.puck)
+there.
+
 ```puck
 interface Tides {
   fn now() -> u64
@@ -1641,11 +1645,21 @@ with its backing integer. It supports `| & ^ ~` within the type.
 `[T]` is read-only (recursively); `&[T]` is writable and converts to `[T]`. `[T; N]` and `&[T; N]` require length `N`. `length(v)` returns `u64` elements; `size(v)` returns bytes (max 2³² − 1).
 
 - Slice with `v[..]`, `v[a..b]`, `v[a..=b]`, or `v[a..]` (nonnegative indices). Read-only unless `&v[..]` or writable context. Overlapping views see writes in statement order.
-- `stack([T; N])` allocates a zeroed/defaulted writable buffer (max 1 MiB; dynamic lengths allowed when proved ≤ bound). `stack(Cursor)` allocates a struct in place (`&cursor`).
-- One buffer of `stack(...)` of elements or bytes takes at most 1 MiB, whether the source says its length or the code
-  works it out ([`R008`](../cases/refused/R008-a-buffer-past-the-frame.puck)): a thread that Windows begins has 1 MiB of stack in all unless
-  it is asked for more, so a larger one fits on no such thread. Take larger room from a [source](#room-from-a-source),
-  such as an arena over pages of the system. Of an element type that is left open the size is not known here.
+- `stack([T; N])` allocates a zeroed/defaulted writable buffer (dynamic lengths allowed when proved ≤ bound). `stack(Cursor)` allocates a struct in place (`&cursor`).
+- A frame has a room for each thing that a function keeps there: what `stack(...)` makes, a list and a local array. One
+  room takes at most 1 MiB, whether the source says its size or the code works it out
+  ([`R008`](../cases/refused/R008-a-buffer-past-the-frame.puck),
+  [a struct, a value and an array](../cases/refused/R008-a-room-past-the-frame.puck)): a thread that Windows begins has
+  1 MiB of stack in all unless it is asked for more, so a larger one fits on no such thread. Take larger room from a
+  [source](#room-from-a-source), such as an arena over pages of the system. Of a type that is left open the size is not
+  known here.
+- What all rooms of all calls that are open at once take, with what the calls take themselves, is known once there is
+  code. A thread of a program is given at most 256 MiB, so a program in which a function and what it calls can take more
+  is not linked ([`R008`](../cases/a-chain-past-any-thread.puck), with the function and the bytes); a function that
+  calls itself counts for as often as its `depth` lets it. Windows is asked for what the program takes. Linux gives the
+  first thread what its user set for all programs, which nothing compares. A thread that the code starts has the stack
+  that it asks for, which nothing compares with what runs on it. The code of a world has its
+  [own limit](budget.md#who-is-admitted) (`BUD07`).
 - `stack(value)` allocates and initializes a struct or list, even without
   defaults. `stack([a, b])` gives a writable `&[T; 2]`. Context can supply
   the element type, as in `let counts: &[u64] = stack([1, 2])`.
@@ -1812,8 +1826,12 @@ With the module and the function in front, as in `Cart.wheel faults: the wheel i
 - A shader cannot fault (`E003`).
 
 **Equality and no order.** `a == b` of two optionals holds where both are `none` or both are the same value. Where they
-are whole numbers or enums that are one number with the same `none`, that is one compare. What may be `none` has no
-order: `<`, `min`, `max`, `clamp` and sorting by them are refused (`T032`), and `else` says what stands for `none`, as in
+are whole numbers or enums that are one number with the same `none`, that is one compare. What lies inside a value that
+is `none`, or in a variant that an enum is not, is no part of what holds it: structs, arrays and enums are the same
+however each came to have `none` there, and `hash` gives them one number. In memory it is zeros
+([layout](layout.md#2-sizes-and-alignment)), so it makes no difference to [a state's hash](layout.md#9-the-state-hash)
+either. What may be `none` has no order: `<`, `min`, `max`, `clamp` and sorting by them are refused (`T032`), and `else`
+says what stands for `none`, as in
 `(a else 0) < (b else 0)`.
 
 ### Proofs and lifetimes

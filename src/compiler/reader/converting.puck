@@ -95,7 +95,8 @@ export positional fn made(c: &Writing.Writer, found: Writing.Found, type: u32, n
       return c.broken()
     }
     if to.kind == .ptr { Operators.fits(&c, found.value, c.s.plain(.u64), x) }
-    return Operators.value(&c, d.pure(Core.Step(op = .raw, type = type), stack([found.value])), type)
+    let address = Operators.in_type(&c, found.value, c.s.plain(.u64))
+    return Operators.value(&c, d.pure(Core.Step(op = .raw, type = type), stack([address])), type)
   }
   if from.kind == .bool {
     if to.kind == .bool { return found }

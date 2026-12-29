@@ -51,8 +51,10 @@ from the standard library or from `src/system`, gives way to a given one of its 
 
 With `--root` a program has the modules that it names of those that implement an interface: in a `takes`, an instance
 of a world or in front of a dot. Where it names none and one is there, that one is meant. Where there are several, a
-command says "`I` is implemented by `A` (...) and by `B` (...): say which" and ends with 1. A `takes` that names the
-interface itself leaves it to the system.
+command says "`I` is implemented by `A` (...) and by `B` (...): say which" and ends with 1. With `--platform` those in
+the folders of other systems are no candidates. A `takes` names modules and implementations
+([reference](../../spec/lang.md#5-node-and-host-code)), so one that names the interface itself names no implementer.
+`--root` only brings files: [a program that `link` makes binds no interface](../../spec/lang.md#9-interfaces).
 
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
@@ -201,6 +203,16 @@ those files that come to the function, one instruction at a time, and shows in f
 ran. It needs x86-64 and a system that can stop behind each instruction, and else says `not run here`. An instruction
 takes some µs and of each block the first 262144 are counted, so it takes a second or two for each block that comes
 there, and it says where one had more. It counts one thread, so it takes no world.
+
+### Loops in lanes
+
+`puckc loops <path>...` says how many loops of the code of these files run in
+[lanes](../compiler/native/lanewise.puck), and why the others take one turn after the other, with the step that has no
+lanes. It counts the loops of the made code, so one that was put into two callers counts twice, and leaves out the
+tests. `--isa upper` judges them for Zen 4.
+
+    puckc loops src/std
+    puckc loops worlds/nightshift
 
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.
@@ -534,6 +546,9 @@ landing before did not have among those, or one more of a name, makes the group 
 list only has this noted. One that ran both ways for all its inputs before and does for some now is noted by name and
 is no fault, since how many inputs the interpreter finishes moves with every change of code. `explain` holds the cases
 that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
+
+`lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
+lanes. A program with fewer loops in lanes and more that stay than in the landing before is `BAD`.
 
 `worlds-counted` has the processor count the instructions of each world's ticks on one core, in three runs of a minute.
 A world that takes 1 percent more a tick than in the landing before is `BAD` and named with both numbers, until
@@ -875,8 +890,12 @@ modules declare that it leads to, and goes along with a rename. So the next comm
 Comments hold code too: what is indented or fenced in them, and what stands between backticks. The reader reads none
 of it, so [a name in it](../compiler/whole/commentcode.puck) is written only where the comment says what it stands for:
 behind a module's name, or behind a variable that the comment declares or a parameter of the function below it. Each
-other place that can stand for the old name is listed to look at, and one that stands for something of another module
-is left out. `change` writes no call in a comment and lists them.
+other place that can stand for the old name is listed to look at. A bare name in a module that declares one of that
+name itself is listed as looked at and left. Nothing is said only where the text itself says that it stands for
+something else: a label, a name behind another module or behind a value of another module's type, and the name of a
+variable or a parameter outside of where the language lets one name it. `change` writes no call in a comment and lists
+them. `move` writes the names behind the old module's name, and lists each bare name and method call whose meaning the
+new home can change.
 
 A random source and a script of a world that saves get their old name behind `from`, as a field does, since draws and
 saves go by it.
