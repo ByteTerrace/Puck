@@ -41,3 +41,26 @@ example {
   pick(k = 114, x = 1000) == 7
   pick(k = greatest(u32), x = 1000) == 7
 }
+
+// The same by numbers that are drawn, against what the numbers from 100 to 113 give.
+property(k: u32, near: u32 in 96..=118, x: u32) {
+  let all = stack([
+    wrap(x + 1),
+    wrap(x * 3),
+    x >> 2,
+    x / 5,
+    7,
+    x ^ 0x55,
+    ~x,
+    x % 7,
+    wrap(x - 9),
+    x & 0xF0,
+    7,
+    x | 3,
+    7,
+    x / 11
+  ])
+  for one in stack([k, near, greatest(u32)]) {
+    pick(k = one, x = x) == (if one >= 100 then (all[one - 100] else 7) else 7)
+  }
+}

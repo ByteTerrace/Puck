@@ -1,3 +1,4 @@
+// puckc check --passes
 // A `match` over a parameter with a range. What the range says trims the table: it has no arm for a number that no call
 // may give. It does not spare the comparison, since a number can break its claim, and then has to go to an arm all the
 // same. Only instructions do that: here the mask, and the load of a byte.

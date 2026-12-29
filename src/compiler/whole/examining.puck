@@ -112,7 +112,8 @@ const lost: [u8] = "puckc bug finding what a test came to. Report a minimal prog
 const cell_bytes: u32 = 64
 
 /// What the blocks are tried with beside the usual. [passes] has both the interpreter and the processor run what the
-/// passes make of them, as in a linked program. [upper] has them made for ISA 2, whose loops take other lanes, which
+/// passes make of them: the processor the code that a linked program gets, and the interpreter the steps in front of
+/// what only a back end reads ([Making.polish]). [upper] has them made for ISA 2, whose loops take other lanes, which
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
 /// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [reads] makes them as ARM64
