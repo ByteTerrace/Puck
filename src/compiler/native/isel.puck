@@ -1278,6 +1278,9 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
 // 16 runs, inside and outside a loop, with even and uneven draws, with arms that call and arms that do not. Each number
 // here is the time of a table against that of the written order: below 1 the table is faster.
 
+// The programs that were clocked name the numbers from 0 on, one arm each, and draw those and one more for the rest: so
+// many runs are one arm less than that and the rest.
+//
 // Outside a loop, from so many runs on a table. Zen 4 has a mean of 0.94 at 10 runs, 0.89 at 11 and 12 and 0.77 at 16,
 // and with even draws 1.09 at 10, 1.03 at 11, 1.01 at 12 and 0.94 at 16. Zen 2 has a mean of 0.97, 0.90 and 0.81 at 10,
 // 12 and 16, and with even draws 1.02, 0.93 and 0.86. So 12 is the first count at which even draws lose nothing.
@@ -1290,7 +1293,10 @@ const runs_for_table_in_loop: u32 = 7
 
 // In a loop behind a way that was asked ahead, from so many of the runs that are left on a table, for Zen 2 alone.
 // Those that come past that question are the few, and their ways are drawn with no order to learn. Zen 4 keeps to
-// [runs_for_table_in_loop] there.
+// [runs_for_table_in_loop] there. On a Steam Deck, thread 2, on 2026-12-28, in 120 rows where one way is taken in 80 and
+// in 95 of 100 runs: against the written order without the question, the frequent way asked first and the rest by a table
+// take 0.83, 0.88, 0.71, 0.69 and 0.71 of the time at 5 to 9 runs, and with the rest in written order 0.90, 0.93, 0.83,
+// 0.79 and 0.82.
 const runs_for_table_behind_frequent: u32 = 4
 
 // From so often on, in parts of [Operations.always], a way is asked ahead of whatever form the others take: 80 of 100

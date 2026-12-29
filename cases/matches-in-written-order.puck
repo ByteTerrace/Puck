@@ -1,6 +1,8 @@
 // puckc check --passes
 // puckc ask MatchesInWrittenOrder.eleven --code lacks "jmp r"
 // puckc ask MatchesInWrittenOrder.twelve --code prints 1 time "jmp r"
+// puckc ask MatchesInWrittenOrder.eleven --code --isa upper lacks "jmp r"
+// puckc ask MatchesInWrittenOrder.twelve --code --isa upper prints 1 time "jmp r"
 // puckc ask MatchesInWrittenOrder.six --code lacks "jmp r"
 // puckc ask MatchesInWrittenOrder.seven --code prints "jmp r"
 // puckc ask MatchesInWrittenOrder.six --code --isa upper lacks "jmp r"
@@ -29,7 +31,7 @@ fn eleven(k: u32, a: u32, b: u32) -> u32 {
   }
 }
 
-// One arm more: 12 runs.
+// One arm more: 12 runs. The arms for 2 and 4 share a number, which the passes in front work out between the questions.
 fn twelve(k: u32, a: u32, b: u32) -> u32 {
   match k {
     0 { return a ^ b }
