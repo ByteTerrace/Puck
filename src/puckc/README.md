@@ -607,6 +607,17 @@ counted, and one that the interpreter gives up is counted as not tried to its en
 runs as machine code, where the processor answers as it is. What such a check finds is cached apart from what one
 without the option finds.
 
+What came of each run of a block is in the file `trials`: a `check` that has to look into a file again, and the cases, run
+only the blocks for which something is new. The [key](../compiler/cache/cached_trials.puck) is of what runs. That is the
+machine code of all that the block reaches, as it was made and before it has a place, or in the interpreter its steps,
+and with that the inputs, the way, the limits, what the processor and the system answer, and the digest of what tries
+blocks. So a comment and a new name leave a block known, and so does a new `puckc` that makes the same code for it and
+tries it the same way. A block that reaches the system, a counter of the processor or a question for the processor runs
+each time, and `--cache-report` counts those. Of a program with a mistake nothing is kept. That a block was given up is
+kept with the line where that was, so the counts are the same with the cache as without it.
+The key does not have where the linker puts code, so what goes wrong only at some places is not found again for a block that is known. As WebAssembly all
+constants of a program are one table, and a new one has every block run again that reads memory.
+
 Which compiler a puckc is, for all that it caches, [the linker puts into it](../compiler/own_code.puck): the digest of
 the whole program as it is without that. So a new puckc makes, proves and tries everything again. No command reads its
 own file for it, since `puckc seed` can put another puckc in that place while one starts, and what the old one caches
@@ -621,8 +632,8 @@ is in it: what proves a line with `=>`, what prices its two sides, what tries bl
 makes WebAssembly. It is of all that [this code reaches](../compiler/cache/code_reach.puck), so no comment and no other
 name changes it. The maker proves the lines with `=>` to rewrite by them, so its digest changes with the prover's.
 `link --cache-report` says of each part which modules its digest is of, by which chain of names each of them is reached,
-and whether the puckc that links has the same one. A part for which not all code can be shown has no digest, and `link` says why. No command keys
-what it caches by these: that goes by the whole puckc.
+and whether the puckc that links has the same one. A part for which not all code can be shown has no digest, and `link` says why. The runs of
+blocks are kept by the digest of what tries them, and all else goes by the whole puckc.
 
 `check` proves each line with `=>` of an `identity` for every version of its function, or tries all inputs where these are
 few, and tells one that nothing shows to hold. That a line holds is cached in the file `lines` for every command that

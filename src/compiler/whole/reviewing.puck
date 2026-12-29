@@ -34,6 +34,7 @@ import Supplies
 import Swaps
 import Texts
 import Trapping
+import TrialBooks
 import Verdicts
 import Worldmaking
 
@@ -281,6 +282,7 @@ positional fn reading(
   let told = stack(Examining.Told)
   let crew = Commands.deep_crew(&m)
   let s = stack(Examining.Session)
+  s.known = TrialBooks.of(&m)
   let has_begun = Examining.begin(&s, &h, crew, &told, host, &m.system, asked.tries, ways)
   if has_begun { let _ = Examining.go(&s, &h, crew, &told, host, &m.system, ways[0] else .plain) }
   Verdicts.learns(&m, &v, &h)
@@ -301,7 +303,7 @@ positional fn reading(
     let _ = Examining.go(&s, &h, crew, &found, own, &m.system, way)
     add(&m, &round.more, found)
   }
-  Examining.end(&s)
+  Examining.end(&s, &h)
   let is_right = has_begun and h.program.wrong == 0
   // The declarations of worlds and nodes are held against the modules where those are right.
   var are_held = false

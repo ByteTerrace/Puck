@@ -54,6 +54,7 @@ export struct Shell {
   refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
   lines: ptr      /// The lines with `=>` that are known (`LineBooks`), or `null` as long as nobody asked.
+  trials: ptr     /// What is known of the blocks that ran (`TrialBooks`), or `null` as long as nobody asked.
   kept: ptr       /// The programs that stay read and checked between commands, or `null`.
   within: [u8]    /// The folder outside of which the command writes nothing but the cache, or nothing for no limit.
   running: u64          /// The file that keeps other runs from the store that this one plays, or 0.
