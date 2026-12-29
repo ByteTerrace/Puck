@@ -1,4 +1,5 @@
-/// Trials of what `puckc check` keeps and of its processes, with a `puckc` that is started as a person starts it:
+/// Trials of what `puckc check` and the builds keep, and of the processes of `check`, with a `puckc` that is started as a
+/// person starts it, from the root of the checkout:
 ///
 ///     checktrials <puckc> <folder>
 ///
@@ -11,6 +12,9 @@
 ///   module that others import and of one that imports it.
 /// - Whether a module that is known is read as when it was checked, where the check of another one reads it.
 /// - Whether a check whose cache never settles tells what is wrong with the sources, and that it did not settle.
+/// - Whether a program that `link` takes from the cache is the one that it makes without it, and whether a `run` into
+///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, and with
+///   `--cache-fault` the changed byte is found.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
@@ -84,6 +88,8 @@ fn command(start: ptr) -> u32 {
   try_mistakes(&r)
   try_known(&r)
   try_unsettled(&r)
+  try_link(&r)
+  try_run(&r)
   try_files(&r)
   try_ended(&r)
   try_rights(&r)
@@ -342,6 +348,105 @@ positional fn try_unsettled(r: &Run) {
   let praise = Texts.find(text = result.text, part = "All checks passed") else 0
   hold(&r, "  and the result says so in front of the praise", result.code == 1 and place < praise, result.text)
   hold(&r, "  and with 0 once nothing is doubted", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
+}
+
+// ---- What builds keep
+
+const built: [u8] = """
+module Built
+fn twice(n: u32 in 0..100) -> u32 { return n * 2 }
+entry(start: ptr) -> u32 { return twice(n = 4) }
+
+"""
+
+const world: [u8] = """
+module Count
+state { ticks: u32 = 0 }
+tick { wrap(ticks += 1) }
+world counter {
+  rate 60
+  Count()
+  budget { cpu 64 KiB, gpu 0 }
+}
+
+"""
+
+// The code of `puckc` with the arguments [words] and all that it says.
+positional fn said_of(r: &Run, words: [[u8]]) -> Result {
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words, Children.Within(), &r.program.room, &said, &r.why) else Children.End(code = 1)
+  return Result(code = end.code, text = said.used())
+}
+
+// Holds that the command ended with 0, or not with it, and that it said [part].
+positional fn says(r: &Run, what: [u8], words: [[u8]], is_right: bool, part: [u8]) {
+  let one = said_of(&r, words)
+  let is_said = Texts.find(text = one.text, part = part) != none
+  hold(&r, what, (one.code == 0) == is_right and is_said, one.text)
+}
+
+positional fn text_of(r: &Run, name: [u8]) -> [u8] {
+  return FileSystem.read_whole(path(&r, name), &r.program.room, stack(SystemErrors.Failure)) else ""
+}
+
+const found: [u8] = "the changed byte of a cached result was found"
+
+positional fn try_link(r: &Run) {
+  write(&r, "link/built.puck", built)
+  let source = path(&r, "link/built.puck")
+  let kept = path(&r, "link/kept")
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  for nth in 0..3u32 {
+    let out = path(&r, stack(["link/one/built.exe", "link/two/built.exe", "link/fresh/built.exe"])[nth])
+    let cache = if nth == 2 then path(&r, "link/empty") else kept
+    let words = stack([
+      "link", source, "--platform", system, "--out-file", out, "--cache-at", cache, "--cache-report"
+    ])
+    let part: [u8] = if nth == 1 then "cache: the program: 1 results taken, 0 made" else "cache: the program: 0 results"
+    says(&r, stack(["a program is linked", "  and taken whole the next time", "  and made with nothing cached"])[nth],
+        words, true, part)
+  }
+  let first = text_of(&r, "link/one/built.exe")
+  let is_same = first != "" and first == text_of(&r, "link/two/built.exe")
+      and first == text_of(&r, "link/fresh/built.exe")
+  hold(&r, "  and all three are the same bytes", is_same, "")
+  let out = path(&r, "link/one/built.exe")
+  let verify = stack([
+    "link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-verify"
+  ])
+  says(&r, "  and `--cache-verify` makes it again and agrees", verify, true, "")
+  let fault = stack([
+    "link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-fault"
+  ])
+  says(&r, "  and `--cache-fault` is found", fault, false, found)
+}
+
+// The plans of `run`, which the store of one run does not have when the next one has another.
+positional fn try_run(r: &Run) {
+  write(&r, "run/count.puck", world)
+  let source = path(&r, "run/count.puck")
+  let kept = path(&r, "run/kept")
+  let taken: [u8] = "cache: the plan of counter taken"
+  let outs = stack([path(&r, "run/one"), path(&r, "run/two"), path(&r, "run/three"), path(&r, "run/four")])
+  for nth in 0..4u32 {
+    let words = stack([
+      "run", source, "--fresh", "--headless", "--ticks", "1", "--out", outs[nth], "--cache-at", kept,
+      stack(["--cache-report", "--cache-report", "--cache-verify", "--cache-fault"])[nth]
+    ])
+    let part: [u8] = if nth == 0 then "cache: the plan of counter made" else if nth == 1 then taken
+        else if nth == 2 then "" else found
+    says(
+      &r,
+      stack([
+        "a world runs", "  and its plan is taken for another folder", "  and `--cache-verify` agrees",
+        "  and `--cache-fault` is found"
+      ])[nth],
+      words,
+      nth != 3,
+      part,
+    )
+  }
 }
 
 // ---- What the threads have
