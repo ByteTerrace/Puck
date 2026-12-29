@@ -1507,16 +1507,39 @@ example {
   state[runs_at] == 0 and state[45] == 0
 }
 
-/// Numbers the questions that tick [t] asked, once all its steps ran. A module only sets that the ask waits.
-export fn number(p: &Plan, t: u64, state: &[u8]) {
+/// Numbers the questions that tick [t] asked, once all its steps ran, and returns whether any question is open then: a
+/// module only sets that the ask waits, so this is where the node finds that out.
+export fn number(p: &Plan, t: u64, state: &[u8]) -> bool {
   let asks = p.asks
+  var open = false
   for i in 0..length(asks) {
     for k in 0..asks[i].places bound listed_most {
-      let record = state[asks[i].place_of(k)..] else { return }
-      if length(record) < ask_head { return }
-      if record[waits_at] != 0 and load(u64, record) == load(u64, record[answered_at..]) { store(u64, record, t) }
+      let record = state[asks[i].place_of(k)..] else { return open }
+      if length(record) < ask_head { return open }
+      if record[waits_at] == 0 { continue }
+      open = true
+      if load(u64, record) == load(u64, record[answered_at..]) { store(u64, record, t) }
     }
   }
+  return open
+}
+
+// A question that waits since the answer before gets the number of the tick, one that has a number keeps it, and both
+// are open, which a place that does not wait is not.
+example {
+  let asks = stack([Ask; 1])
+  let ask = &asks[0]
+  ask.places = 2
+  ask.stride = 24
+  let p = stack(Plan)
+  p.asks = asks
+  let state = stack([u8; 80])
+  not p.number(t = 7, state = state)
+  state[record_at + 24 + waits_at] = 1
+  p.number(t = 7, state = state)
+  load(u64, state[record_at + 24..]) == 7 and load(u64, state[record_at..]) == 0
+  p.number(t = 8, state = state)
+  load(u64, state[record_at + 24..]) == 7
 }
 
 /// Applies a list of (source offset, destination offset, byte count) little-endian `u32` copy triples from [source] to

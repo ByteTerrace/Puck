@@ -1304,7 +1304,7 @@ positional fn run_late(host: Host, w: &World) -> bool {
       is_good = false
       break
     }
-    p.number(t = t, state = state)
+    let _ = p.number(t = t, state = state)      // [prove] and [restore_states] come to the same state, or say so.
     w.chain_next(&g, t, input)
     at = wrap(at + 8 + bytes)
   }
@@ -3364,7 +3364,7 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
     sat(w.spent += took)
     w.slowest = max(w.slowest, took)
   }
-  p.number(t = t, state = state)
+  w.asks = p.number(t = t, state = state)
   w.chain_next(&g, t, input)
   if not is_plain or not w.late.keep_late(input, length(w.around[g.around].input_of())) {
     w.hash_state(g = &g, t = t, out = w.hash)
@@ -3405,7 +3405,7 @@ positional fn tick_world(host: Host, node: &State, i: u32) {
   let w = &node.worlds[node.ticking[node.order[min(i, worlds_most - 1)] & (worlds_most - 1)]]
   w.fault = compute(host, &w)
   w.took = sat(host.now_ns() - began)
-  w.asks = w.fault == 0 and w.is_asking()
+  w.asks = w.fault == 0 and w.asks      // [compute] has seen whether a question is open.
 }
 
 // Does what follows from w's tick for the rest of the node, once all worlds of the instant have ended theirs.
