@@ -863,12 +863,12 @@ positional fn region(
   r: u32,
   owner: u32,
   parent: u32,
-) -> u32 depth 250 bound greatest(u32) {
+) -> u32? {
   let had = f.b.regions[r] else Pir.Region()
   let mine = to.regions.count
   f.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = owner, parent = parent, often = had.often))
   let params = values(&f, &to, had.params, nowhere, mine)
-  let _ = inside(&f, &to, r, mine, true) else { return nowhere }
+  let _ = inside(&f, &to, r, mine, true) else { return none }
   if let made = &to.regions.used()[mine] {
     made.params = params
     made.end = to.steps.count
@@ -899,7 +899,7 @@ positional fn inside(
   r: u32,
   mine: u32,
   has_end: bool,
-) -> bool depth 250 bound greatest(u32) {
+) -> bool depth Pir.most_region_calls bound greatest(u32) {
   let region_ = f.b.regions[r] else { return false }
   var at = region_.first
   while at < region_.end bound greatest(u32) {
@@ -907,7 +907,7 @@ positional fn inside(
     let nth = f.fork_of[at] else 0
     let is_end = had.op == .yield or had.op == .next or had.op == .leave
     if nth != 0 {
-      let _ = fork(&f, &to, had, f.forks.get(nth - 1) else Fork(), mine) else { return false }
+      let _ = fork(&f, &to, had, f.forks.get(nth - 1) else Fork(), mine)
     } else if not (f.is_out[at] else false) and (has_end or not is_end) {
       let here = to.steps.count
       let row = stack(had)
@@ -970,7 +970,7 @@ positional fn fork(
   root: Pir.Step,
   of: Fork,
   r: u32,
-) -> bool depth 250 bound greatest(u32) {
+) -> bool {
   let had = f.type_of(of.index).kind
   let kind: Kinds.Kind = if had.bytes() == 8 then .u64 else .u32
   let type = Pir.single(kind = kind)

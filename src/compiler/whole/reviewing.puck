@@ -24,6 +24,7 @@ import JsonRooms
 import LinkChecks
 import Lists
 import Making
+import Polishing
 import ReaderHosting
 import Rooting
 import Shell
@@ -168,6 +169,7 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
       if unpaired != "" { tell(m.room.joined([unpaired, ".\n"]), asked.json) }
     }
     if told.stays != 0 { tell(Swaps.kept_line(&m.room, told.stays), asked.json) }
+    if told.untaken != "" { tell(Polishing.untaken_words(&m.room, told.untaken), asked.json) }
     break
   }
   if not is_done {
@@ -286,6 +288,8 @@ positional fn tried_again(
     told.cut = sat(told.cut + found.cut)
     // Each way has the passes go over the same calls, so they are not added.
     told.stays = max(told.stays, found.stays)
+    // Each way says the same of the same functions, so one of them is kept.
+    if told.untaken == "" { told.untaken = m.room.copy(found.untaken) }
     Making.close(&h)
     if not holds { return false }
   }

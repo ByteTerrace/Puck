@@ -47,6 +47,7 @@ import Modules
 import Pages
 import Paths
 import Pir
+import Polishing
 import Purposes
 import Ruling
 import Said
@@ -322,6 +323,8 @@ export struct Told {
   /// The calls that stay at a limit of the search for where a line with `=>` fits, where the passes ran
   /// ([Tries.passes]).
   stays: u32 = 0
+  /// The functions that the passes could not finish there ([Polishing.Polish.untaken]), in memory of the program.
+  untaken: [u8] = ""
   is_whole: bool = false   /// Whether each block ran wherever it can run here, so that one that is not told of held.
   untried: Untried = Untried()  /// Those that the processor lacks an instruction for,
   unended: Untried = Untried()  /// and, not counted there, those of them that the interpreter gave up.
@@ -520,6 +523,7 @@ export positional fn check_tried(
       let again = stack(Told)
       goes_on = Making.polish(&h, functions_of(&room, all.count, true), crew)
       told.stays = h.kept_calls
+      told.untaken = h.untaken
       if goes_on { run_all(&h, &room, all.used(), failed, left, lines, meets, steps, views, &again, crew, &by) }
       told.failed = sat(told.failed + again.failed)
     }
