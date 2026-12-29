@@ -647,22 +647,66 @@ property(value: u64, signed: bool) {
   number_at(block = block, one = Term(at = 9, bytes = 4, signed = signed, times = 1)) == 0
 }
 
+// The bytes of a fact before its terms, its constant and how many they are, and of each term (`spec/layout.md` §4).
+const fact_head: u32 = size(i128) + size(u16)
+const term_bytes: u32 = 2 * size(u64)
+
 /// Returns `true` if all [facts] that a struct says hold in [block], a value of it. Each adds up numbers of the struct,
-/// each times a factor, and a constant, to at most 0 (`spec/layout.md` §4).
+/// each times a factor, and a constant, to at most 0 (`spec/layout.md` §4). Facts are judged for each value of their
+/// struct, so the fields are loaded from where they stand, not read one after another.
 export fn kept(facts: [u8], block: [u8]) -> bool {
-  let r = stack(Readers.Reader)
-  r.open(facts)
-  for i in 0..r.half() {
-    let low = r.long()
-    let high = r.long()
+  let count = load(u16, facts) else { return true }
+  var rest = facts[size(u16)..] else { return true }
+  for i in 0..count {
+    let head = rest[0..fact_head] else { return true }
+    if length(head) < fact_head { return true }
+    let low = load(u64, head)
+    let high = load(u64, head[size(u64)..])
     var sum: i128 = wrap((u128(high) << bits(u64)) | low)
-    for k in 0..min(r.half(), most_terms) {
-      let one = term(r = &r)
-      wrap(sum += number_at(block = block, one = one) * one.times)
+    let terms = min(load(u16, head[size(i128)..]), most_terms)
+    rest = rest[fact_head..] else { return true }
+    for k in 0..terms {
+      let one = rest[0..term_bytes] else { return true }
+      if length(one) < term_bytes { return true }
+      let at = load(u32, one)
+      let bytes = one[size(u32)]
+      let signed = one[size(u32) + 1] != 0
+      let times: i64 = wrap(load(u64, one[size(u64)..]))
+      let named = Term(at = at, bytes = bytes, signed = signed, times = times)
+      wrap(sum += number_at(block = block, one = named) * times)
+      rest = rest[term_bytes..] else { return true }
     }
     if sum > 0 { return false }
   }
   return true
+}
+
+// Two facts of a struct of an `i16` and a `u32`, `3 * a - b <= 5` and `b <= 1000`, hold where the sums say so.
+property(a: i16, b: u32) {
+  let facts = stack([u8; 2 + 2 * fact_head + 3 * term_bytes])
+  store(u16, facts, 2)
+  let first = &facts[2..]
+  store(i64, first, -5)
+  store(u64, first[8..], greatest(u64))
+  store(u16, first[16..], 2)
+  store(u32, first[fact_head..], 0)
+  first[fact_head + 4] = 2
+  first[fact_head + 5] = 1
+  store(u64, first[fact_head + 8..], 3)
+  store(u32, first[fact_head + term_bytes..], 2)
+  first[fact_head + term_bytes + 4] = 4
+  store(i64, first[fact_head + term_bytes + 8..], -1)
+  let second = &facts[2 + fact_head + 2 * term_bytes..]
+  store(i64, second, -1000)
+  store(u64, second[8..], greatest(u64))
+  store(u16, second[16..], 1)
+  store(u32, second[fact_head..], 2)
+  second[fact_head + 4] = 4
+  store(u64, second[fact_head + 8..], 1)
+  let block = stack([u8; 6])
+  store(i16, block, a)
+  store(u32, block[2..], b)
+  kept(facts = facts, block = block) == (3 * i128(a) - b <= 5 and b <= 1000)
 }
 
 /// Gives each number that [facts] name in [block] the one that it has in [start].
