@@ -188,8 +188,9 @@ positional fn is_beside(own: Way, other: Way) -> bool {
 positional fn weighs_ways(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, known: [Callee]) {
   let ways: &[Way] = room.zeros(length(b.steps))
   s.seldom = room.zeros(length(b.regions))
-  for back in 0..length(b.steps) {
-    let at = length(b.steps) - 1 - back
+  let count = length(b.steps)
+  for back in 0..count {
+    let at = count - 1 - back
     let step = b.steps[at] else { break }
     let own = stack(Way(common = if takes_time(step.op) then 1 else 0))
     if step.op == .branch {
@@ -270,7 +271,8 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let known: &[Callee] = room.zeros(m.symbols.count)
-  if let far = &known[m.find("far") else 0] { far = Callee(row = 1, stays = true, is_done = true) }
+  let far_at = m.find("far") else 0
+  if let far = &known[far_at] { far = Callee(row = 1, stays = true, is_done = true) }
   let body = stack(Pir.Body)
   let s = stack(Scout)
   let _ = Pir.show(of = &m, function = m.functions.get(1) else Pir.Function(), to = &body)

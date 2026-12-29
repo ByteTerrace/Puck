@@ -491,9 +491,12 @@ positional fn barred_of(w: &Maker, work: &Worlds.Work) -> Barred? {
   let is_node = work.tree.kind(work.at) == .Node
   var entry: u32 = nowhere
   // It is found by lists of [work], which its supply gives only while it runs.
-  if is_node and not work.book.supply.run(from = &work.from, work = () { entry = work.entry_of() }) {
-    let _ = refuse(&w, "puckc", no_memory)
-    return none
+  if is_node {
+    let ran = work.book.supply.run(from = &work.from, work = () { entry = work.entry_of() })
+    if not ran {
+      let _ = refuse(&w, "puckc", no_memory)
+      return none
+    }
   }
   if is_node and entry == nowhere { return none }
   let t = &Sourcing.table(&w.program)[0] else { return none }
