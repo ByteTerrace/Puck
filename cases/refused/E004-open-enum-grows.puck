@@ -1,0 +1,10 @@
+// Polymorphic recursion with an open enum must stop with E004 rather than spinning in summaries.
+module OpenEnumGrows
+
+enum Found { there(T) gone } where T in any
+
+fn grow(x: T, n: u32) -> u64 depth 8 where T in any {
+  if n == 0 { return size(Found(T)) }
+  let y: Found(T) = .there(x)
+  return sat(1 + grow(x = y, n = n - 1))  // says E004
+}

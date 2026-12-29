@@ -578,7 +578,7 @@ positional fn choice(c: &Writing.Writer, own: &Modules.Declared, name: u32) -> u
   if not is_right { return 0 }
   by_number(&c, all.used())
   by_number(&c, gone.used())
-  return c.s.typed(Types.Type(
+  let made = c.s.typed(Types.Type(
     form = .choice,
     kind = c.s.row(kind).is.kind,
     marks = if is_set then .set else if counts then .numbered else .none,
@@ -590,6 +590,11 @@ positional fn choice(c: &Writing.Writer, own: &Modules.Declared, name: u32) -> u
     retired = types.enter_parts(gone.used()),
     called = called(&c, node),
   ))
+  if c.s.row(made).has_large_enum {
+    c.s.tell(.R013, node, "This enum is too large to hold its tag and payloads", "", "")
+    return 0
+  }
+  return made
 }
 
 positional fn retired_variant(c: &Writing.Writer, node: u32) {

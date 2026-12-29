@@ -254,6 +254,34 @@ export positional fn check(
   }
 }
 
+/// Tells `R013` into [book] for each call in [body] whose arguments make an open enum in the callee too large or too
+/// deep. Call once all [instances] summaries are settled. Sets [desk.room.short] on out of memory.
+export positional fn check_instances(
+  desk: &Desks.Desk,
+  m: &Modules.Module,
+  body: &Core.Body,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+) {
+  let types = &desk.types[0] else {
+    desk.room.mark_short()
+    return
+  }
+  for step in body.steps {
+    for nth in 0..Callorder.runs(&types, &m, step) {
+      let call = called(&m, &body, step, nth) else { continue }
+      if call.to.instances == 0 { continue }
+      let fits = check_call(&desk, call, step.node)
+      if desk.room.short { return }
+      if not fits {
+        let at = tree.span(step.node)
+        book.tell(.R013, at.start, at.end, "This enum is too large to hold its tag and payloads", "", "")
+        break
+      }
+    }
+  }
+}
+
 // Tells the first id type that [to], given [given_run] at [step], would make ids of for a module that the type
 // does not name. Returns whether there is one.
 positional fn barred(
@@ -337,7 +365,7 @@ positional fn lacks_one(
   return false
 }
 
-struct Call { to: Modules.Function given: u32 }
+struct Call { number: u32 to: Modules.Function given: u32 }
 
 // A function table entry closes an open callee into a row whose `whole` holds the summary.
 positional fn called(m: &Modules.Module, body: &Core.Body, step: Core.Step, nth: u32) -> Call? {
@@ -345,9 +373,9 @@ positional fn called(m: &Modules.Module, body: &Core.Body, step: Core.Step, nth:
   let to = m.functions.get(number) else { return none }
   if to.marks & .closed != .none and to.whole != nowhere {
     let whole = m.functions.get(to.whole) else { return none }
-    return Call(to = whole, given = to.given)
+    return Call(number = to.whole, to = whole, given = to.given)
   }
-  return Call(to = to, given = Callorder.given_to(&body, step, nth))
+  return Call(number = number, to = to, given = Callorder.given_to(&body, step, nth))
 }
 
 positional fn remember(desk: &Desks.Desk, all: &Sets.Set(u32), type: u32) {
@@ -355,35 +383,30 @@ positional fn remember(desk: &Desks.Desk, all: &Sets.Set(u32), type: u32) {
   if Growable.add(to = &all, key = type, from = &desk.room.from) == none { desk.room.mark_short() }
 }
 
-/// A bit says whether an enum must hold a type, but not how many times. Keep the types that need measuring until a call
-/// supplies the missing arguments, even where the only use is a `size` inside a body.
+/// A bit says whether an enum must hold a type, but not how many times. Keep the open types that need measuring until a
+/// call supplies the missing arguments, even where the only use is a `size` inside a body.
 export positional fn instances(
   desk: &Desks.Desk,
   m: &Modules.Module,
   f: Modules.Function,
   body: &Core.Body,
-  tree: &Grammar.Tree,
-  book: &Said.Book,
+  group: [u32],
 ) -> u32 {
+  if f.opens == 0 { return 0 }
   let types = &desk.types[0] else { desk.room.mark_short() return 0 }
   let all = stack(Sets.Set(u32))
-  if f.opens != 0 {
-    // Keep the order on a second walk around a cycle.
-    for type in types.types(f.instances) { remember(&desk, &all, type) }
-    remember(&desk, &all, f.gives)
-    for param in (f.params.view(m.params.used()) else []) { remember(&desk, &all, param.type) }
-    for v in body.values { remember(&desk, &all, v.type) }
-  }
+  // Keep the order on a second walk around a cycle.
+  for type in types.types(f.instances) { remember(&desk, &all, type) }
+  remember(&desk, &all, f.gives)
+  for param in (f.params.view(m.params.used()) else []) { remember(&desk, &all, param.type) }
+  for v in body.values { remember(&desk, &all, v.type) }
   for step in body.steps {
-    if step.op == .bytes_of and f.opens != 0 { remember(&desk, &all, step.number) }
+    if step.op == .bytes_of { remember(&desk, &all, step.number) }
     for nth in 0..Callorder.runs(&types, &m, step) {
       let call = called(&m, &body, step, nth) else { continue }
       if call.to.instances == 0 { continue }
-      if not measure_call(&desk, &all, call, step.node, f.opens != 0) {
-        let at = tree.span(step.node)
-        book.tell(.R013, at.start, at.end, "This enum is too large to hold its tag and payloads", "", "")
-        break
-      }
+      pass_call(&desk, &all, call, step.node, group)
+      if desk.room.short { return 0 }
     }
   }
   let run = desk.list_of(all.used())
@@ -391,14 +414,37 @@ export positional fn instances(
   return run
 }
 
-// Where the caller itself leaves types open, pass what still needs measuring on to its callers.
-positional fn measure_call(desk: &Desks.Desk, all: &Sets.Set(u32), call: Call, node: u32, passes_on: bool) -> bool {
+// Whether a call in the same cycle wraps an open type inside another type, which `Cycles` already refuses (`E004`).
+positional fn grows_in_cycle(desk: &Desks.Desk, call: Call, given: [u32], group: [u32]) -> bool {
+  if not any(for at in group { at == call.number }) { return false }
+  return any(for g in given {
+    let row = desk.row(g)
+    row.is.form != .open and row.traits & .open != .none
+  })
+}
+
+// Pass what still needs measuring on to callers of an open function. Calls that overflow are told once in [check].
+positional fn pass_call(desk: &Desks.Desk, all: &Sets.Set(u32), call: Call, node: u32, group: [u32]) {
+  let given = desk.types_in(call.given)
+  if grows_in_cycle(&desk, call, given, group) { return }
+  for type in desk.types_in(call.to.instances) {
+    let made = Opens.closed(&desk, type, given, node)
+    if desk.room.short { return }
+    let row = desk.row(made)
+    if made == 0 or made == desk.unknown or row.has_large_enum or row.deep > Types.most_deep { continue }
+    remember(&desk, &all, made)
+  }
+}
+
+// Whether every open enum instance of [call] fits once filled with its arguments. Returns `true` on OOM so the caller
+// checks [desk.room.short] without telling a spurious R013.
+positional fn check_call(desk: &Desks.Desk, call: Call, node: u32) -> bool {
   let given = desk.types_in(call.given)
   for type in desk.types_in(call.to.instances) {
     let made = Opens.closed(&desk, type, given, node)
+    if desk.room.short { return true }
     let row = desk.row(made)
-    if made == desk.unknown or row.has_large_enum or row.deep > Types.most_deep { return false }
-    if passes_on { remember(&desk, &all, made) }
+    if made == 0 or made == desk.unknown or row.has_large_enum or row.deep > Types.most_deep { return false }
   }
   return true
 }

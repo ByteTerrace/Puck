@@ -189,7 +189,6 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
-    let t = &given.types[0] else { return false }
     let tree = &c.s.tree
     if not Auditing.summaries(
       given.types,
@@ -204,7 +203,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     ) {
       return false
     }
-    if not checked_constants(&c.s, &t) { return false }
+    if not checked_constants(&c.s) { return false }
   }
   if let cache = &given.cache[0] {
     if cache.is_open {
@@ -238,12 +237,14 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
 }
 
 // The calls of constants need the same summaries as calls in function bodies, including through a named callback.
-positional fn checked_constants(s: &Subjects.Subject, types: &Types.Table) -> bool {
+positional fn checked_constants(s: &Subjects.Subject) -> bool {
+  let types = &s.desk.types[0] else { return false }
   for code in s.constant_calls.used() {
     let body = stack(Core.Body)
     if not s.m.core.show(code, &body) { return false }
     Comparables.check(&types, &s.m, &body, &s.tree, &s.book)
-    let _ = Comparables.instances(&s.desk, &s.m, Modules.Function(), &body, &s.tree, &s.book)
+    Comparables.check_instances(&s.desk, &s.m, &body, &s.tree, &s.book)
+    if s.desk.room.short { return false }
   }
   s.constant_calls.clear()
   return true
@@ -575,7 +576,7 @@ export positional fn tests(
   keep_digits(&c)
   let tree = &c.s.tree
   let types = &c.s.desk.types[0] else { return false }
-  if not checked_constants(&c.s, &types) { return false }
+  if not checked_constants(&c.s) { return false }
   Effects.isolated(&types, &c.s.m, &tree, &c.s.book)
   return has_room(&c.s) and not c.work.short
 }

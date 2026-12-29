@@ -1734,7 +1734,7 @@ positional fn enum_of(c: &Writing.Writer, base: u32) -> EnumNamed {
       if c.s.row(own.type).is.form == .choice { return EnumNamed(own = own, home = c.s.here) }
     }
   }
-  if c.s.kind(base) == .Select {
+  if c.s.kind(base) == .Select and c.s.kind(c.s.first(base)) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {
     let there = Typing.meant(&c.s, base, 3)
     if there.means == .type {
       let m = &c.s.home_of(there.home)[0] else { return EnumNamed() }
@@ -1802,18 +1802,26 @@ positional fn of_variant(
 
 positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let name = Naming.last_name(&c.s, node)
-  let named = enum_of(&c, base).own
-  if named.type != 0 {
-    return if named.lanes == 0 and named.opens == 0 and not Opens.is_open(&c.s.desk, named.type) then named.type else 0
-  }
-  let is_name = c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere
-  if is_name {
+  let base_kind = c.s.kind(base)
+  if base_kind == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {
     let what = c.s.meaning(c.s.name(base, 0))
-    if what.means == .type { return 0 }
+    if what.means == .type {
+      let own = c.s.m.declared.get(what.at) else Modules.Declared()
+      if c.s.row(own.type).is.form == .choice {
+        return if own.lanes == 0 and own.opens == 0 and not Opens.is_open(&c.s.desk, own.type) then own.type else 0
+      }
+      return 0
+    }
     if what.means == .nothing or what.means == .module {
       let there = Typing.meant(&c.s, node, 3)
       let m = &c.s.home_of(there.home)[0] else { return 0 }
       return if there.means == .constant then type_of_constant(m.constants.get(there.at) else Modules.Constant()) else 0
+    }
+  } else if base_kind == .Select {
+    let named = enum_of(&c, base).own
+    if named.type != 0 {
+      return if named.lanes == 0 and named.opens == 0 and not Opens.is_open(&c.s.desk, named.type) then named.type
+          else 0
     }
   }
   let type = inner(&c, nested_hint(&c, base) else 0)

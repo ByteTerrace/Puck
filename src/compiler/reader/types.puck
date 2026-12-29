@@ -1381,7 +1381,7 @@ positional fn know_parts(t: &Table, row: &Row, of: Row) {
   }
   if it.form == .choice and not row.says(.optional) {
     row.payloads = row.parameters
-    if it.given != 0 and (row.bytes == too_large or row.atom_count > most_atoms) { row.has_large_enum = true }
+    if row.bytes == too_large or row.atom_count > most_atoms { row.has_large_enum = true }
   }
   let is_around = it.form == .array
       or it.form == .population

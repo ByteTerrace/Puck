@@ -225,11 +225,11 @@ export positional fn summaries(
         walked[at] = walks else { return false }
         let asked = Comparables.asked(&types, &m, at, &body)
         var instances = f.instances
-        if has_instances or asked.payloads != 0 {
+        if f.opens != 0 and (has_instances or asked.payloads != 0) {
           let desk = stack(Desks.Desk)
           desk.types = tables
           desk.room.open(&from)
-          instances = Comparables.instances(&desk, &m, f, &body, &tree, &book)
+          instances = Comparables.instances(&desk, &m, f, &body, group)
           if desk.room.short { return false }
           if instances != 0 { has_instances = true }
         }
@@ -262,6 +262,20 @@ export positional fn summaries(
       }
       // A function that calls none of its group is done in one walk.
       if not is_round(&order, group) { break }
+    }
+  }
+  if has_instances {
+    let desk = stack(Desks.Desk)
+    desk.types = tables
+    desk.room.open(&from)
+    for k in 0..m.functions.count {
+      if not Callorder.has_code(&m, k) { continue }
+      let f = m.functions.get(k) else { continue }
+      let body = stack(Core.Body)
+      if not Core.show(&m.core, f.code, &body) { continue }
+      Comparables.check_instances(&desk, &m, &body, &tree, &book)
+      if desk.room.short { return false }
+      work.reset(mark)
     }
   }
   effects.check(&types, &m, others, &tree, &book)

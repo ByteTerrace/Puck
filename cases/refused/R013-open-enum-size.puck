@@ -30,3 +30,11 @@ fn forward_size(x: T) -> u64 where T in any { return in_body(x = x) }
 fn in_call(x: Item) -> u64 { return forward_size(x = x) }
 
 fn fits(x: u8) -> u64 { return forward_size(x = x) }
+
+// A plain enum composed from open enums obeys the same atom limit.
+enum PlainBig {  // says R013
+  a(Four(Four(Four(Four(Four(Four(Four(u8))))))))
+  b(Four(Four(Four(Four(Four(Four(Four(u8))))))))
+  c(Four(Four(Four(Four(Four(Four(Four(u8))))))))
+  d(Four(Four(Four(Four(Four(Four(Four(u8))))))))
+}
