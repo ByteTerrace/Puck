@@ -279,9 +279,6 @@ struct Work {
 // What somebody asked for: a function of a module, all of a module, or all of a path.
 struct Ask { module: [u8] = "" function: [u8] = "" path: [u8] = "" }
 
-// A module that is asked for by its place among the parts of the program, and the function of it, or all of them.
-struct Asked { unit: u32 function: [u8] }
-
 // A row before it is timed: its `workload`, what that calls, and its cases.
 struct Planned {
   row: Row

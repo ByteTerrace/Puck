@@ -45,7 +45,6 @@ export struct Cache {
   packs: Lists.List(Pack)
   pack: u32               // The one that is under way.
   fresh: bool             // Whether it has something that did not come from its own bytes.
-  began: u32              // How many items there were when it began.
 }
 
 /// Opens [s]. Returns `false` if the system gives no memory.
@@ -68,7 +67,6 @@ export fn close(s: &Cache) {
 export positional fn begin(s: &Cache, name: [u8]) -> bool {
   if not s.is_open { return false }
   s.fresh = false
-  s.began = s.entries.count
   for k in 0..s.packs.count {
     let one = s.packs.get(k) else { break }
     if one.name != name { continue }
@@ -121,16 +119,6 @@ export positional fn put(s: &Cache, key: [u8], bytes: [u8]) {
   if not s.is_open { return }
   let number = s.insert(s.room.copy(key), s.room.copy(bytes), 0) else { return }
   s.note(number)
-}
-
-/// Forgets what was put in since [begin]: it was no result.
-export positional fn forget(s: &Cache) {
-  for number in s.began..s.entries.count {
-    let one = &s.entries.used()[number] else { break }
-    if one.from != 0 { continue }
-    // Nothing has this key, so nobody finds it.
-    one.key = ""
-  }
 }
 
 /// Takes in what [write] wrote for the pack that is under way. Bytes that are something else give nothing.
@@ -220,18 +208,6 @@ example {
   // What came from another pack is new to this one.
   t.find(one) == "a"
   t.write(&room) != ""
-  // What is forgotten is neither found nor written.
-  t.begin("z")
-  let three: [u8] = "a third one, which is no result."
-  t.put(three, "c")
-  t.forget()
-  t.find(three) == ""
-  t.find(one) == "a"
-  let left = stack(Cache)
-  over(&left, stack([u8; 8192]))
-  left.begin("z")
-  left.read(t.write(&room))
-  left.find(one) == "a" and left.find(three) == ""
   // Another compiler takes nothing of it.
   let v = stack(Cache)
   over(&v, stack([u8; 8192]))

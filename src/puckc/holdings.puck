@@ -6,7 +6,6 @@ import Identities
 import Json
 import Lists
 import Shell
-import Supplies
 import Texts
 import Valued
 import Xxh128
@@ -16,10 +15,6 @@ export const fingerprint_bytes: u64 = Xxh128.digest_bytes
 
 // How many lines of one array or population the terminal shows.
 const most_lines: u32 = 16
-
-/// The text of what is said, for a file, and on the terminal, where it is said too if asked, no more than some lines of
-/// each array.
-export struct Told { room: Supplies.Supply text: Lists.List(u8) }
 
 /// A layout of a plan: its name, which is its digest, and its bytes.
 export struct Layout { name: [u8] text: [u8] }

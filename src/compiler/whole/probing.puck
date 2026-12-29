@@ -333,11 +333,6 @@ example {
 
 positional fn up(x: u32, to: u32 in 1..=4096) -> u32 { return wrap(sat(x + (to - 1)) / to * to) }
 
-positional fn row_of(m: &Pir.Module, symbol: u32) -> u32? {
-  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == symbol { return k } }
-  return none
-}
-
 /// The names of the functions that belong to no row: one that only reads the time, and the loop of calls that take and
 /// do nothing, which is the same code in every program, so what it takes says whether the core does other work
 /// meanwhile.

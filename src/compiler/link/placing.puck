@@ -29,7 +29,7 @@ import Pages
 import Pir
 import Purposes
 import Routines
-import Selection
+import CodeNames
 import Sha256
 import Spans
 import Supplies
@@ -54,7 +54,7 @@ export struct Linker {
   arena: Arenas.Arena
   room: Supplies.Supply
   scratch: Arenas.Arena          // What one function needs while it is placed, and nothing keeps: it begins anew.
-  names: [Selection.Entry]
+  names: [CodeNames.Entry]
   goal: Linked.Goal
   first: u32                     /// The function that the start of a program calls, or 0 for `entry`.
   /// By symbol the functions whose code is that for every processor, whatever the goal says: what runs before a program
@@ -130,7 +130,7 @@ positional fn joined(l: &Linker, m: &Pir.Module, first: [u8], last: [u8]) -> u32
   return l.symbol(&m, l.room.joined([first, last]))
 }
 
-positional fn entry_of(l: &Linker, name: u32) -> Selection.Entry { return l.names[name] else Selection.Entry() }
+positional fn entry_of(l: &Linker, name: u32) -> CodeNames.Entry { return l.names[name] else CodeNames.Entry() }
 
 // The target of the function [name] in the program that is [wide] or not.
 positional fn target_of(l: &Linker, name: u32, wide: bool) -> Targets.Which {
@@ -222,12 +222,6 @@ positional fn make(l: &Linker, m: &Pir.Module, asked: Asked, made: &Linked.Fresh
     return Coding.other(&l.bench, &m, l.names, text, l.goal, which, first, &made, &told)
   }
   var f = m.functions.get(asked.row - 1) else { return false }
-  if f.sound == .gone {
-    told.write("puckc bug generating code for `")
-    told.write(text)
-    told.write("` after a cache miss. Report with the smallest failing program")
-    return false
-  }
   // Its code cannot follow from its name, nor from more of the other functions than callers may ask.
   f.name = 0
   l.see(&m)
@@ -284,7 +278,6 @@ positional fn make_ahead(l: &Linker, m: &Pir.Module, cache: &BuildCaches.Cache, 
   let jobs = stack(Lists.List(Waves.Job))
   for row in 0..m.functions.count {
     let f = m.functions.get(row) else { break }
-    if f.sound == .gone { continue }
     l.room.push(&jobs, Waves.Job(row = row, which = u8(l.target_of(f.name, false))))
   }
   let ahead: &[[u8]] = l.room.zeros(m.functions.count)
@@ -318,7 +311,6 @@ positional fn together(l: &Linker, m: &Pir.Module, wave: &[Asked], cache: &Build
     let one = wave[k]
     if one.row == 0 or (one.there != "" and not cache.verifies) { continue }
     let f = m.functions.get(one.row - 1) else { continue }
-    if f.sound == .gone { continue }
     let which = l.target_of(one.name, one.wide)
     if which == l.target_of(one.name, false) {
       let had = l.ahead[one.row - 1] else ""
@@ -801,7 +793,7 @@ positional fn lay_tables(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Progr
 
 /// Has [l] know the functions of [m]. Do it before the first [link] of [m].
 export positional fn prepare(l: &Linker, m: &Pir.Module) {
-  l.names = Selection.index(&l.room, &m)
+  l.names = CodeNames.index(&l.room, &m)
   l.keys.begin(&m, &l.room)
 }
 
@@ -858,6 +850,8 @@ export positional fn link(
   to.outside = p.depths.all_outside
   for k in 0..length(p.order) {
     let one = p.order[k] else { break }
+    var recurses: u32 = Depths.nowhere
+    if let other = p.order[(p.depths.source[k] else Depths.nowhere)] { recurses = other.name }
     let place = Linked.Placed(
       piece = one,
       offset = p.offsets[k] else 0,
@@ -865,6 +859,7 @@ export positional fn link(
       stack = p.depths.stacks[k] else 0,
       outside = p.depths.outside[k] else Spans.Span(),
       cycle = p.depths.cycle[k] else 0,
+      recurses = recurses,
     )
     enter(&l.room, &to.placed_at, one.name, wrap(l.room.put(&to.functions, place) + 1))
   }

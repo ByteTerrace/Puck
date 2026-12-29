@@ -25,19 +25,11 @@ before that. The key leaves out comments, places in the source, the names of pri
 values, and for an image the order of declarations. Which parameters are the members of one struct
 stands in it, since a call hands these over together.
 
-An image that has to be made takes what it can of single functions from a pack of its last build.
-Three passes [cache what they find out](../src/compiler/cache/cached_steps.puck): putting others into a function,
-telling it what all calls hand over, and handing large values on by address. The key is of the steps
-before, of those of each function that may go in, and of what the pass asks about any other. What is
-cached is the digest of the steps, what these name and call, and what others ask of the function. Where
-somebody needs the steps themselves, the passes make them again from those before, and the digest has
-to be the same.
-The [key of the machine code](../src/compiler/cache/cached_code.puck) is of the steps after that, and of what
-code may ask of the functions, tables and system calls that these name. Making it sees no more than
-that of the rest of the module. The pack also has the times that decide which loops run on several
-cores, each under all the code that the turns of the loop reach. A trial of such a loop takes functions
-from the same pack. What decides which calls get a copy of the function that they call is
-[cached for all](#functions-inside-of-others).
+An image that has to be made takes what it can of single functions from a pack of its last build. The
+[key of the machine code](../src/compiler/cache/cached_code.puck) of a function is of its steps behind the passes, and of
+what code may ask of the functions, tables and system calls that these name. Making it sees no more than that of the rest
+of the module. The pack also has the times that decide which loops run on several cores, each under all the code that the
+turns of the loop reach. A trial of such a loop takes functions from the same pack.
 A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
 The digest of a body covers the module name, LF and the
@@ -343,24 +335,10 @@ The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
 
 ### Functions inside of others
 
-Small functions stand in the place of the calls of them. [Limits](../src/compiler/inliner.puck) on their size and on
-how many calls there are decide that first. Of the calls that are left the price model
-puts more in, and it never takes one out that the limits put in. It has the calling function with the call and with a
-copy in its place, as code of ISA 1 on Zen 2, for both images and for every program. The copy goes in if the call makes
-the calling function dearer by more than 15 percent and by more than a cycle.
-
-- Nobody counts how the branches and loops of a program go, so the price is that of the dearer way, with 20 elements
-  where nothing says how many there are. All else that the function calls counts as a call of nothing.
-- The calls that are the least work to weigh come first, until that is a sixteenth of the size of the program and 4096
-  steps more. A call in a loop counts as half the work, and so does one that hands over four arguments or more. So most
-  calls of a world are weighed, and of a large program about one in twenty-five. A build says how many
-  with `--cache-report`.
-- A price is cached under the code of both functions, for all commands and beside what is known of the lines with `=>`.
-  The [seed](../bootstrap/seed/README.md) has those of the library, the node, the host, the compiler and the worlds
-  of the checkout.
-- The copies add no more than about a hundredth to the code of an image or a program, and 1024 bytes more. Where that
-  is not enough, those go in first that save the most cycles.
-- `check` runs the machine code of its blocks with the copies, and its interpreter does so with `--passes`.
+Small functions stand in the place of the calls of them, as the passes walk through each function behind those that it
+calls. [Limits](../src/compiler/passes/polishing.puck) in steps decide which: on the size of what goes in everywhere and
+of what goes into loops, on what all copies of a larger one add, and on what is left of one whose arguments are known in
+part. A function that holds a secret stays as it is.
 
 ### Loops on several cores
 

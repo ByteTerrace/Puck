@@ -1,0 +1,15 @@
+// A proved difference of two numbers that the condition orders is chosen without a jump, as a wrapped one is, so a
+// line with `=>` that has the proved one on its right is no dearer than one that has the wrapped one.
+// puckc ask AProvedDifferenceCostsWhatAWrappedOneDoes.distance --code prints "cmovb"
+
+module AProvedDifferenceCostsWhatAWrappedOneDoes
+
+fn distance(x: u32, y: u32) -> u32 { return if y <= x then x - y else y - x }
+
+fn apart(x: u32, y: u32, a: u32, b: u32, c: u32, d: u32) -> u32 {
+  return if x < y then wrap(d - c) else wrap(a - b)
+}
+
+identity(x: u32, y: u32) {
+  apart(x = x, y = y, a = x, b = y, c = x, d = y) => if y <= x then x - y else y - x
+}

@@ -73,7 +73,7 @@ For every function that takes, gives or holds a secret, in every image that
 5. A buffer of the frame that held a secret holds zeros when the function returns.
 
 The check that carries this reads the bytes of the function as they go into
-the image, after every pass and after the emitter (`Leaks`). It follows
+the image, after every pass and after the code is made (`Leaks`). It follows
 registers, flags, vector and mask registers, the words of the frame and what
 each memory operand leads to, and refuses the image with `SEC20`, the function,
 the instruction and its place. It runs again for code that was kept from an

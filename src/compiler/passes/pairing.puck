@@ -3,10 +3,10 @@
 /// jump.
 ///
 /// A loop is taken if it is known to turn exactly as often as its bound says, if that is even and at least [many], and
-/// if a turn costs no more than [short] and has no loop, call, buffer or `switch` in it. That is known of a loop without
-/// a condition, and of one whose condition compares a count with a constant (`counts_to`), as a `for` over a constant
-/// range is in the steps. No turn between two can then be the last, so only the second one asks. A turn still sees what
-/// the one before it stored, so no rule about memory is asked.
+/// if a turn costs no more than [short] and has no loop, call, buffer or `switch` in it. That is known of a loop
+/// without a condition, and of one whose condition compares a count with a constant (`counts_to`), as a `for` over a
+/// constant range is in the steps. No turn between two can then be the last, so only the second one asks. A turn still
+/// sees what the one before it stored, so no rule about memory is asked.
 ///
 /// **Behind all that reads a loop.** It comes over the steps of one function just in front of the choosing of
 /// instructions, behind the passes of `Polishing` and behind what the processor has for loops (`Wider`). A doubled loop

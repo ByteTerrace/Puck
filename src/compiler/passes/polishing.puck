@@ -31,7 +31,7 @@ const first_bytes: u64 = 1 << 24
 export struct Order {
   calls: bool = true           /// Whether functions go into their callers.
   most: u32 = 12               /// Up to how many steps they go in everywhere.
-  /// The same in loops, for one without loops and calls. `Inliner` has 80 for this too, in costs and not in steps.
+  /// The same in loops, for one without loops and calls.
   leaf: u32 = 80
   copies: u32 = 160            /// How many steps all copies of a larger one may add.
   /// Up to how many steps the common way of a function has that goes into all its callers for that way, where rare ones

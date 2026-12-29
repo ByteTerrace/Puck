@@ -15,14 +15,15 @@
 ///
 /// `\p{..}` takes a general category by its short or long name (`L`, `Letter`, `Lu`, `Uppercase_Letter`), also behind
 /// `gc=` or `General_Category=`, which take nothing else, and `L&` for `LC`; `Alphabetic`, `White_Space`,
-/// `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by its name, also behind `sc=` or `Script=`; and a block
-/// behind `In`, `blk=` or `Block=`. `Unknown` is the script of the code points that have none, and `No_Block` the block
-/// of those in none. Names are compared as UAX #44 has it, so case, spaces, `-` and `_` do not count; a `is` in front
-/// is not left out.
+/// `Join_Control`, `Any`, `ASCII` and `Assigned`; a script by each name that `PropertyValueAliases.txt` gives it, such
+/// as `Greek` and `Grek`, also behind `sc=` or `Script=`; and a block behind `In`, `blk=` or `Block=`. `Unknown`
+/// (`Zzzz`) is the script of the code points that have none, and `No_Block` the block of those in none.
+/// `Katakana_Or_Hiragana` (`Hrkt`) is a value of the property that no code point has. Names are compared as UAX #44 has
+/// it, so case, spaces, `-` and `_` do not count. A `is` in front is not left out: .NET reads `IsGreek` as a block, so
+/// it is refused and not read as the script.
 ///
-/// Left out: the four letters of ISO 15924 for a script (`Latn`, `Grek`, `Zyyy`, `Zinh`, `Zzzz`), the other short names
-/// that `PropertyValueAliases.txt` gives scripts and blocks, the property `Script_Extensions`, for a script is the
-/// property `Script`, and every other property of the database.
+/// Left out: the short names of blocks, the property `Script_Extensions`, for a script is the property `Script`, and
+/// every other property of the database.
 ///
 /// Two letters differ only in case if the simple case folding of `CaseFolding.txt` (status C and S) gives one for both.
 /// The full folding (F), which changes the length of a text, is not done, nor that of the Turkic languages (T).
@@ -43,7 +44,7 @@
 /// them. So a class of these is a mask ([digit], [space], [word]), and `\p{L}` is five of its bits.
 ///
 /// Scripts and blocks are not in that byte: they are one table of ranges with their names, made from their files in the
-/// same way.
+/// same way. The names of each script stand in one short text made of `PropertyValueAliases.txt`.
 module PatternClasses
 import PatternLetters
 import Texts
@@ -55,6 +56,7 @@ const property_file: [u8] = file("unicode/PropList.txt")
 const folding_file: [u8] = file("unicode/CaseFolding.txt")
 const script_file: [u8] = file("unicode/Scripts.txt")
 const block_file: [u8] = file("unicode/Blocks.txt")
+const alias_file: [u8] = file("unicode/PropertyValueAliases.txt")
 
 // One past the last code point.
 const code_points: u32 = 0x110000
@@ -1237,12 +1239,114 @@ positional fn add_of(
   return false
 }
 
+// ---- The names of the scripts
+//
+// A line `sc ; Latn ; Latin` of `PropertyValueAliases.txt` gives the names of one value of `Script`: the short one of
+// ISO 15924, the long one, which `Scripts.txt` writes, and others behind them. Each such line becomes its names with a
+// `;` between them and a `\n` behind them, and a binary carries those and not the file.
+
+// Room for the names of the scripts, one line behind the other. A file that has more fails the trial that counts them.
+const most_alias_bytes: u32 = 8192
+// How many parts the file of aliases takes.
+const alias_parts: u32 = 3
+
+positional fn put_name_byte(to: &[u8], at: u32, value: u8) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+// Puts into [to] the names of each line of the property `sc` in the part [part] of [text], a file of aliases. Returns
+// how many bytes they are, or `none` if they find no room.
+positional fn gather_aliases(to: &[u8], text: [u8], part: u32) -> u32? {
+  var at = line_from(text, u64(part) * part_bytes)
+  let end = min(u64(part) * part_bytes + part_bytes, length(text))
+  var count: u32 = 0
+  while at < end bound greatest(u32) {
+    let line_end = place_in(text, at, length(text), '\n')
+    let line = text[at..line_end] else ""
+    at = sat(line_end + 1)
+    let comment = place_in(line, 0, length(line), '#')
+    var semicolon = place_in(line, 0, comment, ';')
+    let property = line[0..before_blanks(line, 0, semicolon)] else ""
+    if not is_same(property, "sc") { continue }
+    while semicolon < comment bound greatest(u32) {
+      let first = past_blanks(line, sat(semicolon + 1), comment)
+      semicolon = place_in(line, first, comment, ';')
+      let name = line[first..before_blanks(line, first, semicolon)] else ""
+      for c in name {
+        if not put_name_byte(to, count, c) { return none }
+        count = sat(count + 1)
+      }
+      if not put_name_byte(to, count, if semicolon < comment then ';' else '\n') { return none }
+      count = sat(count + 1)
+    }
+  }
+  return count
+}
+
+// Puts what [from] has in front of its zeros behind the [count] bytes in [to], and returns how many there are then.
+positional fn append_names(to: &[u8], count: u32, from: [u8]) -> u32 {
+  var made = count
+  for c in from {
+    if c == 0 { break }
+    if not put_name_byte(to, made, c) { break }
+    made = sat(made + 1)
+  }
+  return made
+}
+
+const alias_part_0: [u8; most_alias_bytes] = {
+  let made = stack([u8; most_alias_bytes])
+  let _ = gather_aliases(made, alias_file, 0)
+  made
+}
+const alias_part_1: [u8; most_alias_bytes] = {
+  let made = stack([u8; most_alias_bytes])
+  let _ = gather_aliases(made, alias_file, 1)
+  made
+}
+const alias_part_2: [u8; most_alias_bytes] = {
+  let made = stack([u8; most_alias_bytes])
+  let _ = gather_aliases(made, alias_file, 2)
+  made
+}
+
+const script_aliases: [u8; most_alias_bytes] = {
+  let made = stack([u8; most_alias_bytes])
+  var count: u32 = 0
+  count = append_names(made, count, alias_part_0)
+  count = append_names(made, count, alias_part_1)
+  count = append_names(made, count, alias_part_2)
+  made
+}
+
+// The long name of the script that [name] is a name of, as [is_name] compares, or `none`. [aliases] has the lines that
+// [gather_aliases] made, and zeros behind them.
+positional fn script_called(aliases: [u8], name: [u8]) -> [u8]? {
+  var rest = aliases
+  while (rest[0] else 0) != 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    let line = rest[0..end]
+    var names = line
+    while names != "" bound greatest(u32) {
+      let one = Texts.end_of_part(names, ';')
+      if is_name(name, names[0..one]) { return Texts.nth_part(line, ';', 1) }
+      names = names[min(one + 1, length(names))..]
+    }
+    rest = rest[min(end + 1, length(rest))..]
+  }
+  return none
+}
+
 // Puts the code points of the script [name], or with [is_block] of the block of that name, into [to], or returns
 // `false` if no script or block is called so. `Unknown` is the script, and `No_Block` the block, of what no line of the
 // file names.
 positional fn add_listed(to: &PatternLetters.Draft, name: [u8], is_block: bool) -> bool {
   if is_block { return add_of(&to, name, "No_Block", block_ranges, block_begins, block_spelled) }
-  return add_of(&to, name, "Unknown", script_ranges, script_begins, script_spelled)
+  let long = script_called(script_aliases, name) else { return false }
+  // `Scripts.txt` has no line for a value that no code point has, such as `Hrkt`, and its set stays as it was.
+  let _ = add_of(&to, long, "Unknown", script_ranges, script_begins, script_spelled)
+  return true
 }
 
 // ---- Classes by name
@@ -1408,10 +1512,61 @@ example {
   add_named(to = &draft, name = "L&")
   PatternLetters.contains(draft = draft, c = 0x41) and PatternLetters.contains(draft = draft, c = 0x1C5)
   not PatternLetters.contains(draft = draft, c = 0x4E00)
-  not add_named(to = &draft, name = "Latn")
-  not add_named(to = &draft, name = "sc=Zzzz")
   not add_named(to = &draft, name = "No_Block")
   not add_named(to = &draft, name = "sc=No_Block")
+}
+
+// A script is one set by its short name, its long name and the others, behind `sc=` or not.
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  add_named(to = &draft, name = "Latin")
+  let latin = PatternLetters.size_of(draft = draft)
+  let short: [[u8]] = ["Latn", "sc=Latn", "Script=latn", " s c = LA-tn ", "_la_TN"]
+  for name in short {
+    PatternLetters.clear(draft = &draft)
+    add_named(to = &draft, name = name)
+    PatternLetters.size_of(draft = draft) == latin
+  }
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "Grek")
+  add_named(to = &draft, name = "Cyrl")
+  add_named(to = &draft, name = "Hani")
+  add_named(to = &draft, name = "Qaac")
+  PatternLetters.contains(draft = draft, c = 0x3B1) and PatternLetters.contains(draft = draft, c = 0x430)
+  PatternLetters.contains(draft = draft, c = 0x20000) and PatternLetters.contains(draft = draft, c = 0x2C81)
+  not PatternLetters.contains(draft = draft, c = 0x41)
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "Zyyy")
+  PatternLetters.contains(draft = draft, c = '1') and not PatternLetters.contains(draft = draft, c = 0x300)
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "Zinh")
+  PatternLetters.contains(draft = draft, c = 0x300) and not PatternLetters.contains(draft = draft, c = '1')
+  let inherited = PatternLetters.size_of(draft = draft)
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "Qaai")
+  PatternLetters.size_of(draft = draft) == inherited
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "Script=Zzzz")
+  PatternLetters.contains(draft = draft, c = 0x2FE0) and not PatternLetters.contains(draft = draft, c = 0x41)
+  PatternLetters.clear(draft = &draft)
+  add_named(to = &draft, name = "sc=Hrkt")
+  add_named(to = &draft, name = "Katakana_Or_Hiragana")
+  draft.count == 0 and not draft.is_full
+  let unknown: [[u8]] = [
+    "Latnn",
+    "Lat",
+    "Xxxx",
+    "sc=Xxxx",
+    "IsLatn",
+    "InLatn",
+    "blk=Latn",
+    "gc=Latn",
+    "scx=Latn",
+    "sc=",
+  ]
+  for name in unknown {
+    not add_named(to = &draft, name = name)
+  }
 }
 
 // `gc=` takes the values of `General_Category` and no property beside them.
@@ -1490,6 +1645,40 @@ example {
   let entries = stack([u64; most_folds])
   let folded = build_folds(entries, fold_part_0, fold_part_1) else { return false }
   folded > 1533 and folded <= 3066
+}
+
+// The names of the scripts are of the same version, there is room for them, each name that `Scripts.txt` writes is a
+// long one among them, and none of them is also a name that is asked for first. Beside the scripts of that file the
+// property has `Unknown` and `Katakana_Or_Hiragana`.
+example {
+  Texts.find(text = alias_file, part = "PropertyValueAliases-18.0.0") != none
+  length(alias_file) <= u64(alias_parts) * part_bytes
+  let held = stack([u8; most_alias_bytes])
+  for part in 0..alias_parts { gather_aliases(held, alias_file, part) != none }
+  count(for c in script_aliases where c == '\n') == used_names(script_begins) + 2
+  for n in 0..used_names(script_begins) {
+    let begin = script_begins[n] else { return false }
+    let end = script_begins[sat(n + 1)] else { return false }
+    let name = script_spelled[begin..end] else ""
+    (script_called(script_aliases, name) else "") == name
+  }
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 4096])))
+  var rest: [u8] = script_aliases
+  var shadowed: u32 = 0
+  while (rest[0] else 0) != 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    var names = rest[0..end]
+    while names != "" bound greatest(u32) {
+      let one = Texts.end_of_part(names, ';')
+      let name = names[0..one]
+      if add_category(&draft, name) or add_property(&draft, name) or is_name(name, "Any") or is_name(name, "ASCII") {
+        sat(shadowed += 1)
+      }
+      names = names[min(one + 1, length(names))..]
+    }
+    rest = rest[min(end + 1, length(rest))..]
+  }
+  shadowed == 0
 }
 
 // Characters that are known, each with its line in `UnicodeData.txt`.

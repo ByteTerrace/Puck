@@ -115,8 +115,6 @@ export flags Traits: u8 {
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
   /// thread has to do with what it reads and writes while it runs, as none has while that function does.
   quiet = 64
-  /// The [Op.call] stays one, which only who weighs a decision of the inliner asks for ([Inliner.Order]).
-  apart = 128
 }
 
 /// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.
@@ -307,7 +305,7 @@ export enum Op: u8 {
   rank = 145
   /// Runs one of its regions, from [Step.region] over [Region.beside] to [Step.other]: that whose number stands at
   /// [Step.extra] in [Body.numbers] at the place that the operand names, or the last one for a number past those.
-  /// [Crossroads] makes it of branches, behind all other passes.
+  /// [Forks] makes it of branches, behind all other passes.
   switch = 146
   /// Gives its operand, which is a secret, as a value that all may know: the one step by which a secret stops being
   /// one. The back end makes a call of each, so that every place where a program does it stands in its code.
@@ -429,9 +427,7 @@ export struct Step {
   /// Where it comes from: a number that only who gave it reads, or 0. In a module that passes take it is one of
   /// [Module.marks], and in one that the checker made it is the node of the statement.
   mark: u32 = 0
-  /// The number that its [op] speaks of. A [Op.branch] of which [Crossroads] is to make a [Op.switch] with others has
-  /// the first of these there, and one more, or less than 0 in a search in front, and 0 in all code that a pass is
-  /// given.
+  /// The number that its [op] speaks of.
   number: i64 = 0
   /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], how often the
   /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or
@@ -525,7 +521,6 @@ export enum Sound: u8 {
   new = 0    /// Nothing yet.
   alone = 1  /// It is right by itself: in another module, or in another build.
   here = 2   /// It is right, and so is what it asks of the others that its module had then.
-  gone = 3   /// It was right in another build, and its steps are not here ([CachedSteps]).
 }
 
 /// A function. Its code is the rows that the spans from [steps] on say, and region 0 is its body. The first values are

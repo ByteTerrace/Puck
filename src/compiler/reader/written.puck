@@ -13,10 +13,6 @@ import Writing
 
 const nowhere: u32 = Writing.nowhere
 
-// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and each of
-// those takes a few.
-const most_deep: u32 = 1600
-
 export positional fn number(c: &Writing.Writer, node: u32) -> Writing.Found {
   let made = Typing.number(&c.s, node) else { return c.broken() }
   if made.type == 0 { return Operators.exact(made.number) }

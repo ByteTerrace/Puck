@@ -369,9 +369,22 @@ devices and moves bytes. On Linux [one rule](../src/std/input/steaminputs.puck) 
 taken, so that each is there once, and what may be written to one that Steam has.
 
 A [replay](#10-replays) can play all devices. Nothing that somebody does at the machine is heard then.
-On Linux `PUCK_DEVICES` names a folder that stands for `/` where devices are looked for, with files in the place of
-`/sys/class` and pipes in that of `/dev`.
-On both systems `none` has a window take no gamepad of the machine, which is what `puckc run --no-gamepads` asks for.
+
+What starts a program tells it which gamepads its window takes, and nothing in the environment does.
+`--devices none|<name>` of `puckc run` and of the [launcher](release.md#4-the-install-record-and-the-launcher) goes to
+the host under the same name
+([host](../src/host/hostprogram.puck)), the host puts it into the [boot record](abi.md#1-the-puck-abi) as
+[`GamepadSources.Source`](../src/std/input/gamepadsources.puck), and the node hands that to the window.
+
+| `--devices` | The gamepads of the window |
+|---|---|
+| not given | those of the machine |
+| `none` | none |
+| a name of 1 to 127 bytes | what stands for devices, and none of the machine: on Windows the one pipe of that whole name, which is opened as a HID device and whose name has the vendor and product as `vid_054c&pid_0ce6`; on Linux a folder that stands for `/` where devices are looked for, with files in the place of `/sys/class` and pipes in that of `/dev` |
+
+A folder that is called `none` is given as `./none`. A run without a window takes no `--devices`. A page takes none
+either: it has no words and no environment, and its program hears the gamepads that the browser's `getGamepads` gives.
+What stands for them there takes the place of that function, as [the trial of the page's input](../tests/pagevisits/inputs.mjs) does.
 
 ### What a tick gets
 

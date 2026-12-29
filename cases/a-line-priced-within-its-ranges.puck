@@ -1,0 +1,6 @@
+/// Both sides of a line with `=>` are priced for the numbers that its parameters can be. The left side here learns from
+/// a branch of its own that `y` is at most 100, and the right side from the type of `y`.
+module ALinePricedWithinItsRanges
+fn i(x: u32) -> u32 { return if x > 100 then wrap(x - 100) else x }
+fn n(x: u32, y: u32) -> u32 { return if y > 100 then i(x = i(x = x)) else i(x = y) }
+identity(x: u32, y: u32 in 0..=100) { n(x = x, y = y) => i(x = y) }

@@ -153,19 +153,6 @@ export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? 
   return none
 }
 
-/// The word or the sign of [op] with [parts] operands, or nothing for one that no rule has.
-export positional fn word_of(op: Pir.Op, parts: u32) -> [u8] {
-  for one in named {
-    if one.is != .step or one.parts != parts { continue }
-    let rest = stack(Texts.Cursor(rest = one.words))
-    for i in 0..length(one.words) {
-      let word = rest.read_until(' ') else { break }
-      if wrap(u8(one.op) + i) == u8(op) { return word }
-    }
-  }
-  return ""
-}
-
 /// The term that [word] stands for, by itself, or `none` for one that is no word of a rule. Behind [unary] it has one
 /// operand, as `-` can.
 export fn meant(word: [u8], unary: bool) -> Term? {

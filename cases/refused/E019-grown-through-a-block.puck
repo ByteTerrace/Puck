@@ -27,10 +27,14 @@ fn kept_by_the_block(a: &Arenas.Arena) -> u32 {
   let list = stack(Lists.List(u32))
   let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
   var kept: [u32] = []
-  let _ = add_if(list = &list, wanted = () {
-    kept = list.used()
-    true
-  }, from = &buffer.source)
+  let _ = add_if(
+    list = &list,
+    wanted = () {
+      kept = list.used()
+      true
+    },
+    from = &buffer.source,
+  )
   return kept[0] else 0  // says E019
 }
 
@@ -46,9 +50,13 @@ fn read_behind_the_growth(a: &Arenas.Arena) -> u32 {
   let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
   let view = list.used()
   var n: u32 = 0
-  grown_ahead(list = &list, seen = () {
-    n = view[0] else 0  // says E019
-  }, from = &buffer.source)
+  grown_ahead(
+    list = &list,
+    seen = () {
+      n = view[0] else 0  // says E019
+    },
+    from = &buffer.source,
+  )
   return n
 }
 
@@ -65,8 +73,12 @@ fn read_in_a_later_run(a: &Arenas.Arena) -> u32 {
   let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
   let view = list.used()
   var n: u32 = 0
-  grown_between(list = &list, seen = () {
-    n = view[0] else 0  // says E019
-  }, from = &buffer.source)
+  grown_between(
+    list = &list,
+    seen = () {
+      n = view[0] else 0  // says E019
+    },
+    from = &buffer.source,
+  )
   return n
 }

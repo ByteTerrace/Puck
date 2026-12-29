@@ -1,6 +1,5 @@
 /// A function as instructions for the processor that work on values: what each step gives and takes, and what it asks
-/// of the registers. [Lives] says where each value is needed, `Registers` chooses a place for each, and `Schedules`
-/// puts the steps in an order that needs fewer places.
+/// of the registers.
 ///
 /// A general register has the number that the processor has for it, a vector register that and 16, and a mask that and
 /// 48, as in [Assembler]. A set of registers has the bit of each.
@@ -8,24 +7,18 @@ module Machine
 
 /// The registers for whole numbers,
 export const generals: u64 = 0xFFFF
+/// The registers that a function has to leave as they were, but for rbp.
+export const preserved: u64 = (1 << 3) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15)
 /// the vector registers that every instruction reaches, and those that only one with EVEX does,
 export const near_vectors: u64 = 0xFFFF << 16
 export const far_vectors: u64 = 0xFFFF << 32
 export const vectors: u64 = near_vectors | far_vectors
-/// and the masks. The first one, k0, holds none: an instruction that names it works on all lanes.
-export const masks: u64 = 0xFE << 48
 
 /// In place of the number of a value: there is none.
 export const nothing: u32 = greatest(u32)
 
 /// In place of the number of a register: there is none.
 export const nowhere: u8 = 255
-
-/// In the number of a slot: it is no slot of the function's own. The first ones are those behind its return address,
-/// where its caller left operands and looks for results,
-export const callers: u32 = 1 << 28
-/// and these are those at the end of its frame, where it leaves operands for what it calls and finds the results.
-export const calls: u32 = 1 << 29
 
 /// What a step does, as far as the choice of registers depends on it.
 export enum What: u8 {
@@ -62,8 +55,8 @@ export flags Ask: u8 {
 }
 
 /// A register of its own that a step would rather have from an operand. Where the step is the last to read the use
-/// `first`, that one's register serves, or else that of `second`, which then changes places with the first: `Registers`
-/// says which. Otherwise the step gets the first by `mov`.
+/// `first`, that one's register serves, or else that of `second`, which then changes places with the first: whoever
+/// chooses says which. Otherwise the step gets the first by `mov`.
 export struct Take {
   temp: u8 = nowhere   /// Which of the step's general registers of its own it is, or `nowhere` where this is none.
   first: u8 = nowhere  /// The uses whose register it may be, each `nowhere` if that one's may not.
@@ -76,7 +69,7 @@ export positional struct Operand {
   value: u32
   wish: u8 = nowhere   /// The register that the convention of calls has for it, if it has one.
   asks: Ask = .none
-  /// The slot that it has for it, from [callers] or [calls] on, if it has one. A use of something else has one too.
+  /// The slot that it has for it, if it has one. A use of something else has one too.
   slot: u32 = nothing
 }
 
@@ -127,31 +120,5 @@ export positional fn used(s: Step, f: &Function) -> [Operand] {
   return f.operands[from..from + s.uses] else f.operands[0..0]
 }
 
-/// How many of the slots from [calls] on the call `s` may write to: whom it calls owns those of the operands and of the
-/// results.
-export positional fn stacked(s: Step, f: &Function) -> u32 {
-  let all = f.operands[s.first..u64(s.first) + s.defines + s.uses] else f.operands[0..0]
-  var most: u32 = 0
-  for o in all { if o.slot >= calls and o.slot != nothing { most = max(most, (o.slot - calls + 1)) } }
-  return most
-}
-
-/// Whether the step behind one that is a `what` is only reached through a label.
-export positional fn leaves(what: What) -> bool { return what == .jump or what == .leave or what == .stop }
-
 /// Whether a step that is a `what` can go on at a label.
 export positional fn jumps(what: What) -> bool { return what == .jump or what == .branch or what == .turn }
-
-/// Whether a step that is a `what` takes all its operands where they lie, in registers or in slots.
-export positional fn takes_slots(what: What) -> bool {
-  return what == .copy or what == .enter or what == .call or what == .leave or what == .turn
-}
-
-/// The registers that a value of this shape can live in. All that works on 64 bytes has EVEX, and what works on fewer
-/// may have no form with it.
-export positional fn registers(shape: Shape) -> u64 {
-  return if shape.mask then masks
-      else if not shape.vector then generals
-      else if shape.slots == 8 then vectors
-      else near_vectors
-}

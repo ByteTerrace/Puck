@@ -709,12 +709,6 @@ export positional fn begin(row: u16) -> u32 {
   return r.bits
 }
 
-/// Whether [value] fits the field as a number without a sign.
-export positional fn fits(row: u16, letter: u8, value: u64) -> bool {
-  let bits = bits_in(row, letter)
-  return bits >= 32 or value < (1u64 << bits)
-}
-
 /// Whether it fits with one.
 export positional fn fits_signed(row: u16, letter: u8, value: i64) -> bool {
   let bits = bits_in(row, letter)

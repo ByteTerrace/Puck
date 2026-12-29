@@ -356,6 +356,11 @@ Live play continues on the old plan if preparation misses the tick (`NOD15`).
 uses its directory and the recorded server. It hashes `hosts/<hash>/puck[.exe]`, repairs from the store or channel,
 falls back from `active` to `previous` and refuses if neither works.
 
+`launcher [<store> [<server>]]` and `launcher <file>.replay` take `--devices none|<name>` behind their other words, and
+pass it to each host that they start, a host on trial too. It says which gamepads the window takes
+([input](input.md#7-devices-and-players)). An empty name, one over 127 bytes and a word behind it are refused before
+anything starts, and so is `--devices` with `install` or `setup`, which open no window.
+
 - After downloading, recheck `active`, `manifest`, `trial` and `tried`. Respect any intervening update. A changed
   selection (`--selected`) or newly staged host returns 2 to restart selection (at most 16 rounds).
 - Hold `trial` while trying a host. Other launchers run `active`. An updater holding this lock can supersede an

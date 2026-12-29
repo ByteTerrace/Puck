@@ -140,8 +140,8 @@ sources as they are named from there are part of what is compared. Any number of
 `seed` takes nothing from there.
 
 What a command is told it is told by its arguments, not by the environment. A variable whose name begins with `PUCK_`
-and that nothing reads is refused before any command begins, with its name. Those that are read are `PUCK_DEVICES`
-([input](../../spec/input.md)), `PUCK_LIVE_*` of the live trials, whose values are credentials and are never shown, and
+and that nothing reads is refused before any command begins, with its name. Those that are read are `PUCK_LIVE_*` of
+the live trials, whose values are credentials and are never shown, and
 `PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH` of the [push hook](../../.githooks/pre-push).
 
 A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
@@ -412,7 +412,8 @@ script of one or more [lines](../../spec/console.md#1-lines), and gets one answe
 The first line opens the console. From then on all else goes to standard error. `--console` opens it at once, so
 other programs find these worlds, and all but answers goes to standard error from the start. `--json` gives each answer as a
 line of JSON. `--paused` holds the worlds before their first tick until `resume` or `step`, for scripts that name ticks
-from 1 on. `--no-gamepads` keeps a window away from pads, and `quit` ends as Ctrl+C does. The end of the input ends nothing.
+from 1 on. `--devices none` keeps a window away from pads ([which gamepads](../../spec/input.md#7-devices-and-players)),
+and `quit` ends as Ctrl+C does. The end of the input ends nothing.
 With `--record` a recording has what the lines asked for, and a replay needs none of them.
 
 ## Coding agents
@@ -426,7 +427,7 @@ for code:
 | `rename` | `folder`, `name`, `to`, `root`, `paths`, `wait_ms` | [Renames](#renaming) in all files or none. |
 | `edit` | `folder`, `edits`, `root`, `paths`, `wait_ms` | [Replaces, adds and removes](#editing-by-name) declarations by name, in all files or none, and checks them. |
 | `ask` | `folder`, `name`, `root`, `paths`, `source`, `code`, `called`, `isa`, `wait_ms` | Tells what a name is, what uses it and what it costs. With `source`, shows its text and the code that `edit` takes. |
-| `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `invited`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
+| `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
 | `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
 
 Each call says the `folder` that it works in, so one server is enough for all worktrees. A command
@@ -520,13 +521,23 @@ all sources, worlds and cases that is so for seven blocks: four of
 the price model.
 Without anything kept it takes many times as long as `check`.
 
-Plain `check` has the interpreter run the blocks as they are written, and the processor what the passes leave of them,
-with the copies in the place of calls that a linked program and an image have. So where only the machine code fails, a
-fault of `puckc` is likely, and the message says so. `--passes` adds the two other ways: the interpreter runs what the
-passes leave, and the processor the blocks as they are written. It is for changes of the compiler, and before a merge.
+Plain `check` has the interpreter run the blocks as they are written, and the processor what a linked program has of them.
+The code of each function goes the same way as for `link`: the passes, and behind them the one step of a `match` or of a
+chain of questions, which the processor runs as a jump through a table. So where only the machine code fails, a fault of
+`puckc` is likely, and the message says so. `--passes` adds the two other ways: the interpreter runs what the passes
+leave, and the processor the blocks as they are written. With `--platform web` they run as WebAssembly as the passes leave
+them too. It is for changes of the compiler, and before a merge.
 
 That machine code is of ISA 1. With `--isa upper` it is of ISA 2, whose registers are twice as wide and whose loops take
 turns under a mask. It needs a processor that has it, and says so on another one.
+
+The interpreter runs the steps in front of what only a back end reads, so a chain stays a chain there and large structs go by
+value, with `--passes` too: only the machine code and the WebAssembly try a jump through a table. And no block runs what
+only the image of a world has, whose long loops several cores share, or what a `workload` counted, by which `measure`
+and `price` arrange their code.
+
+A block tries a jump only with a number that the passes cannot know. A `match` whose number is a constant in an
+`example` is worked out before any code is made. A `property` draws its numbers where it runs.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and then runs the first instructions of each block one at a time and overwrites that memory behind
@@ -767,25 +778,23 @@ gone. Where only the body of a function is another one, the files that use it ar
   compare structurally. Hoist work across a guard only if its proofs
   still hold. Before selecting a shared continuation for the second
   branch, clear the first branch’s deferred values and addresses.
-  A path goes past the tests it [answers](../compiler/shortcuts.puck), but never
-  past a loop’s head: a loop entered further in would have two.
+  A jump goes on behind the question whose [answer it knows](../compiler/native/knownways.puck), but leads into no loop
+  but at its first instruction.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
 - **Constants.** Restrict constant folding to
   simulation calls. Node code can query the processor.
 - **Several cores.** Split runs before inlining, so the
-  function of a range is inlined, priced and cached like any other. A pass that
+  function of a range is inlined and cached like any other. A pass that
   follows it may not assume that a `stack` buffer is untouched by a call that
   does not get its address: the context hands addresses on.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
-  when it cannot wrap. Views may overlap. Preserve [load order](../compiler/joins.puck)
-  and the width of each read, but for the vector lanes that
-  packed.puck reads or writes as one access
+  when it cannot wrap. Views may overlap. Preserve load order and the width of each read
   ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte
   the program does not. Only `lookup` proves a read stays in an
   immutable table.
 - **Allocation.** A result can reuse a dying operand’s register, and so can
-  a register that a [form](../compiler/forms.puck) takes for itself. Check
+  a register that an instruction takes for itself. Check
   every operand and address still to be read before overwriting it.
   Include implicit writes to `rdx`. Check displacements after adding the
   frame offset and for each word of a multiword operand.

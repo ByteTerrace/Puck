@@ -5,7 +5,7 @@
 /// and builds raw ABI structures.
 ///
 ///     puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused]
-///       [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>]
+///       [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>] [--devices none|<name>]
 ///       [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
 /// Launches installed worlds using the record's server unless overridden. --ticks and --frames end the run after so
@@ -15,7 +15,9 @@
 /// plans that nobody signed, and is refused where a server is known or the launcher started this program. --owner has
 /// the worlds saved and the run ended when the program that started this one is gone ([Os.follow_owner]), and that one
 /// can ask for the console later. --console opens it at once ([Endpoint]). With --paused no world ticks until the
-/// console says so. The launcher adds --selected (host digest) and --trial for staged trial runs.
+/// console says so. --devices says which gamepads the window takes (`spec/input.md` §7): none, or what stands for them,
+/// and without it those of the machine. A page takes none of these words. The launcher adds --selected (host digest)
+/// and --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
@@ -27,6 +29,7 @@ import Os
 import Bytes
 import Codes
 import Cpu
+import GamepadSources
 import Endpoint
 import Plan
 import Map
@@ -80,6 +83,7 @@ struct Asked {
   server: [u8; Installs.server_room] selected: [u8; 32] flags: u32 ticks: u64 frames: u64 cores: u32 owner: u64
   played: u32 in 0..=Replays.most_plays plays: [Replays.Play; Replays.most_plays]
   replay: [u8; 32]     // The digest of a text that plays all worlds.
+  gamepads: GamepadSources.Source
 }
 
 // The flags of an Asked that --trial and --console set, beside those of [Boots].
@@ -117,7 +121,7 @@ fn usage() -> u32 {
   Terminal.say(
     text = """
     puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused]
-      [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>]
+      [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>] [--devices none|<name>]
       [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
@@ -250,6 +254,10 @@ fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
     to.cores = min(Texts.parse_u64(text = value) else 0, most_cores)
     return to.cores != 0
   }
+  // The browser gives a page its gamepads, so there the word would say nothing.
+  if word == "--devices" and to.gamepads.kind == u32(GamepadSources.Kind.machine) and Os.system != "web" {
+    return GamepadSources.read(text = value, to = &to.gamepads)
+  }
   if word == "--owner" and to.owner == 0 {
     to.owner = Texts.parse_u64(text = value) else 0
     return to.owner != 0
@@ -268,6 +276,7 @@ struct Launch {
   flags: u32 ticks: u64 frames: u64 reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
   code: [u8; 32]       // The digest of the code table of the node.
   replay: [u8; 32]
+  gamepads: GamepadSources.Source
   worlds: u32 in 0..=Boots.worlds_most rows: [Boots.Entry; Boots.worlds_most]
   order: [u32 in 0..Boots.worlds_most; Boots.worlds_most]      // The rows as the boot record has them.
 }
@@ -304,6 +313,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   l.flags = asked.flags & ~(trying | consoled)
   l.ticks = asked.ticks
   l.frames = asked.frames
+  l.gamepads = asked.gamepads
   l.manifest = r.manifest
   l.sequence = r.sequence
   if trial {
@@ -537,6 +547,7 @@ fn boot(l: &Launch, plays: &[Replays.Play; Replays.most_plays], ordinal: u32) ->
   b.ticks = l.ticks
   b.frames = l.frames
   b.replay = l.replay
+  b.gamepads = l.gamepads
   for i in 0..count {
     let row = &l.rows[l.order[i]]
     let entry = &b.entries()[i] else { break }

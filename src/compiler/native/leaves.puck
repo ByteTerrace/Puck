@@ -16,18 +16,18 @@ import Lir
 import Lists
 import Operations
 import Pir
-import Selection
+import CodeNames
 import Spans
 import Supplies
 
 /// Whether [f], whose steps [body] shows, has to do with secrets: it takes or gives one, keeps a struct that has one in
 /// its frame, or calls a function that takes or gives one. [names] says what each symbol of [m] is.
-export positional fn has_secrets(m: &Pir.Module, names: [Selection.Entry], f: Pir.Function, body: &Pir.Body) -> bool {
+export positional fn has_secrets(m: &Pir.Module, names: [CodeNames.Entry], f: Pir.Function, body: &Pir.Body) -> bool {
   if Hidden.is_signed(&m, f) { return true }
   for step in body.steps {
     if step.op == .stack and step.shape != 0 { return true }
     if step.op != .call { continue }
-    let one = names[step.symbol] else Selection.Entry()
+    let one = names[step.symbol] else CodeNames.Entry()
     if one.what == .external {
       if Hidden.is_signed_outside(m.externals.get(one.row) else Pir.External()) { return true }
     } else if one.what == .function {
@@ -46,7 +46,7 @@ export struct Work {
   room: Supplies.Supply
   code: Lir.Code
   body: Pir.Body
-  names: [Selection.Entry]
+  names: [CodeNames.Entry]
   platform: Pir.Convention
   executable: bool             /// Whether it is a program, which calls the system by itself.
   features: Features.Features  /// What the processor has beside its oldest instructions.
@@ -60,9 +60,9 @@ export struct Work {
   uses: &[u32]                 /// By value how many operands read it.
   folded: &[u32]               /// By value 1 if a table takes its step, and 2 and the place of its own in [tables].
   tables: Lists.List(Ternary)
-  symbols: Lists.List(Selection.Symbol)
-  pooled: Lists.List(Selection.Pooled)
-  fault: Selection.Fault
+  symbols: Lists.List(CodeNames.Symbol)
+  pooled: Lists.List(CodeNames.Pooled)
+  fault: CodeNames.Fault
   outgoing: u32                /// The most slots that a call takes on the stack.
   pointers: bool               /// Whether a call goes through an address that has to wait in the frame.
   temp: bool                   /// Whether a vector is put together or taken apart in the frame.
@@ -99,7 +99,7 @@ export positional fn divided(s: &Work, kind: Kinds.Kind, a: Words, b: Words) -> 
 }
 
 /// Says why there is no code.
-export positional fn refuse(s: &Work, why: Selection.Fault) { if s.fault == .none { s.fault = why } }
+export positional fn refuse(s: &Work, why: CodeNames.Fault) { if s.fault == .none { s.fault = why } }
 
 /// The type of the value [value] of PIR.
 export positional fn type_of(s: &Work, value: u32) -> Pir.Type { return (s.body.values[value] else Pir.Value()).type }
@@ -193,14 +193,14 @@ export positional fn leaf(s: &Work, value: u32, k: u32) -> Lir.Arg {
 }
 
 /// The number of the symbol [name], which it gets here if the code has not named it yet.
-export positional fn named(s: &Work, sort: Selection.Sort, name: [u8], bytes: u32) -> u32 {
+export positional fn named(s: &Work, sort: CodeNames.Sort, name: [u8], bytes: u32) -> u32 {
   // A function speaks of few names, and most of them lately.
   let all = s.symbols.used()
   for j in 0..length(all) {
     let k = length(all) - 1 - j
     if all[k].sort == sort and all[k].name == name { return wrap(u32(k)) }
   }
-  return s.room.put(&s.symbols, Selection.Symbol(name = s.room.copy(name), sort = sort, bytes = bytes))
+  return s.room.put(&s.symbols, CodeNames.Symbol(name = s.room.copy(name), sort = sort, bytes = bytes))
 }
 
 /// The address of the symbol [symbol] as an operand.

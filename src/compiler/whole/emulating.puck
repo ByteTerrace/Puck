@@ -3,6 +3,9 @@
 ///
 ///     puckc check src/std --arm64 /usr/bin/qemu-aarch64
 ///     puckc check src/std --arm64 "/usr/bin/podman exec -w /puck emulated"
+///     puckc check src/std --arm64 qemu-aarch64
+///
+/// A program named without a folder is the first of that name on `PATH`.
 ///
 /// The program lies under `out/arm64` of the checkout and is named from the folder of the command, behind the words
 /// that were given. Its exit code says whether all blocks hold, and what it says stands here.
@@ -48,7 +51,15 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
   Making.close(&h)
   if not is_written { return m.room.joined(["cannot write `", path, "`: ", m.why(), "\n"]) }
   let rest = stack(Texts.Cursor(rest = words))
-  let program = rest.read_part(' ')
+  let named = rest.read_part(' ')
+  let program = found(&m, named)
+  if program == "" {
+    Shell.remove(path)
+    return m.room.joined([
+      "cannot start `", named, "` for the ARM64 program: no folder of `PATH` has `", named, Os.suffix,
+      "`. A program that lies elsewhere is named with its whole path\n"
+    ])
+  }
   let arguments = stack(Lists.List(u8))
   while rest.rest != "" bound 256 { m.room.push_all(&arguments, m.room.joined([rest.read_part(' '), "\0"])) }
   m.room.push_all(&arguments, m.room.joined([m.shown(path), "\0"]))
@@ -67,4 +78,13 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
   if code == 0 { return "" }
   let end = m.room.decimal(code)
   return m.room.joined([text, "The blocks do not hold as ARM64 code: their program ended with ", end, "\n"])
+}
+
+// The program that [word] names: a path as it stands, and a name alone as the first folder of `PATH` that has it, as a
+// shell takes it. Nothing if no folder has it.
+positional fn found(m: &Shell.Shell, word: [u8]) -> [u8] {
+  if any(for c in word { c == '/' or c == '\\' }) { return word }
+  let tail = Os.suffix
+  let has_tail = length(word) >= length(tail) and word[length(word) - length(tail)..] == tail
+  return m.find_program(if has_tail then word[0..length(word) - length(tail)] else word)
 }

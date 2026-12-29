@@ -12,8 +12,8 @@
 ///     if not fits { return none }
 ///
 /// Always check [run]'s return value. It restores the previous supply, so discarding the result loses the failure.
-/// Requesting memory outside [run] or [open] faults in `supply_outside_a_run` even when the source has space. An append
-/// that fits existing capacity can succeed without requesting memory.
+/// Requesting memory outside [run] or [open] is a fault even when the source has space. An append that fits existing
+/// capacity can succeed without requesting memory.
 ///
 /// For work spread across many calls, such as building compiler tables, keep the supply beside the arena and call
 /// [open]. Check [Supply.short] whenever you hand off a finished result.
@@ -77,13 +77,9 @@ export positional fn open(of: &Supply, from: &Memory.Source) { of = Supply(from 
 
 /// Records a shortage for the current job, causing [run] to return `false`. Faults outside [run] or [open].
 export positional fn mark_short(of: &Supply) {
-  if not of.is_open { supply_outside_a_run() }
+  if not of.is_open { fault("a shortage was recorded outside `run` or `open`") }
   of.short = true
 }
-
-// Exceeding a loop bound is the available way to raise a fault. The report uses the function name, so keep it
-// diagnostic.
-fn supply_outside_a_run() { while true bound 1 { } }
 
 /// Appends [item] to [to], recording a shortage and leaving the list unchanged if growth fails.
 export positional fn push(of: &Supply, to: &Lists.List(T), item: T) where T in zeroed {
@@ -220,7 +216,7 @@ export positional fn take_in(of: &Supply, list: &Lists.List(T)) where T in zeroe
 export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   // An empty block would still pad an arena to its next boundary, and would fail where that lies past the end.
   if count == 0 {
-    if not of.is_open { supply_outside_a_run() }
+    if not of.is_open { fault("memory was asked of a supply outside `run` or `open`") }
     return []
   }
   if gives(&of) { if let all = room([T; count], &of.from) { return all } }

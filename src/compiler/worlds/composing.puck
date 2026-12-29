@@ -137,48 +137,6 @@ positional fn functions(p: &Pens.Pen, items: [Modimage.Counted]) -> [Modimage.Co
   })
 }
 
-/// Writes or reads a sheet, for one that is cached.
-export positional fn pass_sheet(p: &Pens.Pen, it: &Sheet) {
-  it = Sheet(
-    name = p.string(it.name),
-    implements = p.string(it.implements),
-    binding = p.digest(it.binding),
-    raw = p.flag(it.raw),
-    uses = p.strings(it.uses),
-    state = p.long_text(it.state),
-    image = p.digest(it.image),
-    upper = p.digest(it.upper),
-    tick = p.word(it.tick),
-    begin = p.word(it.begin),
-    migrate = p.word(it.migrate),
-    migrated = p.long_text(it.migrated),
-    imports = p.list(items = it.imports, each = (i) {
-      Modimage.Import(kind = p.word(i.kind), binding = p.digest(i.binding), ordinal = p.word(i.ordinal))
-    }),
-    passes = p.list(items = it.passes, each = (s) {
-      Pass(
-        vertex = p.digest(s.vertex),
-        fragment = p.digest(s.fragment),
-        vertices = p.word(s.vertices),
-        instances = p.word(s.instances),
-        mode = p.word(s.mode),
-        blend = p.word(s.blend),
-        clear = p.list(items = s.clear, each = (lane) { p.word(lane) }),
-      )
-    }),
-    shown = p.list(items = it.shown, each = (f) {
-      Shown(input = p.word(f.input), member = p.word(f.member), offset = p.word(f.offset), bytes = p.word(f.bytes))
-    }),
-    shown_bytes = p.word(it.shown_bytes),
-    functions = functions(&p, it.functions),
-    more = functions(&p, it.more),
-    counted = functions(&p, it.counted),
-    kept = 0,
-  )
-}
-
-// ---- The work
-
 // What has a name in the world, and where in the arena it lies.
 struct Place { name: [u8] at: u32 }
 struct Work {

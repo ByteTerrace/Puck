@@ -25,8 +25,9 @@
 /// | `\d` `\D` | a decimal digit, `\p{Nd}`, or a character that is none |
 /// | `\s` `\S` | a character with the property `White_Space`, or one without |
 /// | `\w` `\W` | a character of a word: a letter, a mark, a digit or a joiner of words, or none |
-/// | `\p{Greek}` `\P{L}` | a character of a general category, a property, a script or a block, or not of it |
-/// | `\n` `\r` `\t` `\f` `\v` `\a` `\e` `\xHH` `\uHHHH` | the character of that code |
+/// | `\p{Greek}` `\p{sc=Grek}` `\P{L}` | a character of a general category, a property, a script or a block, or not of it |
+/// | `\n` `\r` `\t` `\f` `\v` `\a` `\e` | the control character of that letter |
+/// | `\xHH` `\uHHHH` `\u{H}` | the character of that number, in hexadecimal digits: two, four, or one to six in braces. A surrogate, D800 to DFFF, is none and is refused, also as half of a pair |
 /// | `ab` | `a` and then `b` |
 /// | `a\|b` | `a` or `b` |
 /// | `a&b` | what both match; it binds tighter than `\|` and looser than a sequence |
@@ -48,8 +49,26 @@
 /// `(?-m)` and the letters of the options as capitals.
 ///
 /// The classes and the case of letters are those of Unicode 18.0.0, by its standard for regular expressions (UTS #18):
-/// [PatternClasses] says what each is, and what is left out, as normalization and the segmentation of words. With
-/// [PatternSyntax.Allows.ascii] `\d`, `\s`, `\w`, `\b` and case are those of ASCII alone.
+/// [PatternClasses] says what each is. With [PatternSyntax.Allows.ascii] `\d`, `\s`, `\w`, `\b` and case are those of
+/// ASCII alone.
+///
+/// ## What holds of Level 1 of UTS #18
+///
+/// Not all of it, so this is no implementation of Level 1.
+///
+/// | requirement | holds |
+/// |---|---|
+/// | RL1.1, hexadecimal notation | yes: `\xHH`, `\uHHHH` and `\u{H}` |
+/// | RL1.2, properties | in part: `General_Category`, `Script`, `Alphabetic`, `White_Space`, `Any`, `ASCII` and `Assigned`. Not `Script_Extensions`, `Uppercase`, `Lowercase`, `Noncharacter_Code_Point` or `Default_Ignorable_Code_Point` |
+/// | RL1.2a, compatibility properties | in part: `\d`, `\s`, `\w`, and by name `alpha`, `digit`, `punct`, `cntrl` and `space`. Not `lower`, `upper`, `alnum`, `xdigit`, `blank`, `graph`, `print` or `word` by name |
+/// | RL1.3, subtraction and intersection | yes: `[a-[b]]`, `a&b`, `a\|b` and `[^a]` |
+/// | RL1.4, word boundaries | in part: `\b` is an edge of `\w`, which holds the marks, so a mark behind a character that is no character of a word is parted from it |
+/// | RL1.5, simple loose matches | yes: `(?i)` is simple case folding |
+/// | RL1.6, line boundaries | no: only `\n` ends a line |
+/// | RL1.7, supplementary code points | yes: a letter is a scalar value |
+///
+/// Nothing is normalized and no text is parted into grapheme clusters, which Level 1 does not ask: a letter with a
+/// combining mark is two letters.
 ///
 /// Anchors and lookarounds that look at one letter, such as `^`, `$`, `\b`, `\z` or `(?!x)`, can stand anywhere outside
 /// of a complement and of a repeated part; a part with `?`, `{0}` or `{1}` is not repeated, and with `{0}` it is the
@@ -121,8 +140,8 @@
 /// [make_whole] makes all states at once, or says that the limit does not allow them. From then on matching cannot fail
 /// for want of states and each call costs the same on every machine, whatever came before. Do that where the same
 /// answer has to come out everywhere, as in a simulation. A tick cannot hold a [Pattern], whose tables are views, but
-/// it can read the numbers that [write_table] made of a whole one, which [PatternTables] checks and matches by.
-/// A program, also a world, can have the table of a pattern built into it, see [table_into].
+/// it can read the numbers that [write_table] made of a whole one, which [PatternTables] checks and matches by. A
+/// program, also a world, can have the table of a pattern built into it, see [table_into].
 ///
 /// The design follows Varatalu, Veanes and Ernits, "RE#: High Performance Derivative-Based Regex Matching with
 /// Intersection, Complement, and Lookarounds" (POPL 2025), on Brzozowski, "Derivatives of regular expressions" (JACM
@@ -1392,8 +1411,8 @@ export const most_constant_words: u32 = 1 << 16
 
 /// Returns how many words the table of the pattern [spelling] has, for the length of the constant that [table_into]
 /// fills. It is for constants: it takes more than 1 MiB of stack. A pattern that has no such table is a fault, so a
-/// constant of it does not compile, and the message names the function of this module that says what is wrong. While a
-/// program runs, [read] a pattern that may be wrong, which says more.
+/// constant of it does not compile, and the message says what is wrong. While a program runs, [read] a pattern that may
+/// be wrong, which says more.
 export fn table_words(spelling: [u8]) -> u32 {
   return built(stack([u32; most_constant_words]), spelling) else 0
 }
@@ -1419,22 +1438,23 @@ positional fn built(into: &[u32], spelling: [u8]) -> u32? {
   return u32(count)
 }
 
-// Faults in a function whose name says what is wrong. The language has no fault that takes a text, and what the
-// compiler shows of a constant that ends in a fault is the name of the function, where a loop that passes its bound is
-// one.
-positional fn refuse_constant(fault: PatternSyntax.Fault) {
-  match fault {
-    no_memory { the_pattern_needs_more_memory_than_a_constant_has() }
-    many_states, many_terms { the_pattern_needs_more_states_or_terms_than_the_limit_allows() }
-    no_room { the_table_of_the_pattern_does_not_fit_into_the_words() }
-    else { patterns_cannot_read_the_pattern_and_read_at_run_time_says_why() }
+// Ends with what [why] says of the pattern. While a constant is worked out that refuses it.
+positional fn refuse_constant(why: PatternSyntax.Fault) {
+  // The words of a `fault` are written out where it stands, so what is said here says [PatternSyntax.words_of] again.
+  match why {
+    range_backward { fault("a range in a class of the pattern ends before it begins") }
+    property_name { fault("`\\p` or `\\P` of the pattern has no known name in braces") }
+    unclosed_escape { fault("a `\\u{` of the pattern has no `}` behind its hexadecimal digits") }
+    empty_escape { fault("no hexadecimal digit follows a `\\u{` of the pattern") }
+    long_escape { fault("a `\\u{..}` of the pattern has more than six hexadecimal digits") }
+    large_escape { fault("an escape of the pattern is above 10FFFF, the last character") }
+    surrogate_escape { fault("an escape of the pattern names a surrogate, D800 to DFFF, which is no character") }
+    no_memory { fault("the pattern needs more memory than a constant has") }
+    many_states, many_terms { fault("the pattern needs more states or terms than the limit allows") }
+    no_room { fault("the table of the pattern does not fit into the words") }
+    else { fault("`Patterns` cannot read the pattern, and `read` at run time says why") }
   }
 }
-
-fn the_pattern_needs_more_memory_than_a_constant_has() { while true bound 1 { } }
-fn the_pattern_needs_more_states_or_terms_than_the_limit_allows() { while true bound 1 { } }
-fn the_table_of_the_pattern_does_not_fit_into_the_words() { while true bound 1 { } }
-fn patterns_cannot_read_the_pattern_and_read_at_run_time_says_why() { while true bound 1 { } }
 
 // What a constant is made with writes a table of as many words as it says.
 example {
@@ -1551,6 +1571,66 @@ example {
   says("()", "", true)
 }
 
+// The three ways to write a number give one character, so a range takes any two of them, and `\u{..}` reaches past
+// U+FFFF. A form that were read to another number, or cut to 16 bits, fails here.
+example {
+  says("\\u{41}\\u{000042}", "AB", true)
+  says("\\u{d7ff}", "\u{D7FF}", true)
+  says("[\\x41-\\u005A]", "M", true)
+  says("[a-\\u{10FFFF}]+", "a\u{1F600}\u{10FFFF}", true)
+  says("[a-\\u{10FFFF}]", "`", false)
+  says("[\\u{1F600}-\\u{1F64F}]+", "\u{1F600}\u{1F64F}", true)
+  says("[\\u{1F600}-\\u{1F64F}]", "\u{1F650}", false)
+  says("[^\\u{1F600}]", "\u{1F601}", true)
+  says("[^\\u{1F600}]", "\u{1F600}", false)
+  // Deseret has two cases, U+10400 and U+10428.
+  says("(?i)\\u{10400}", "\u{10428}", true)
+  says("(?i)[^\\u{10400}]", "\u{10428}", false)
+  finds("\\u{1F600}", "a\u{1F600}b", [1, 5])
+  finds("\\u{10FFFF}+", "\u{FFFF}\u{10FFFF}", [3, 7])
+}
+
+// On both sides of each length of UTF-8, and of the surrogates. A table of letters that were cut one off a boundary
+// takes a character of the other side.
+example {
+  says("[\\u{0}-\\u{7F}]+", "\u{0}\u{7F}", true)
+  says("[\\u{0}-\\u{7F}]", "\u{80}", false)
+  says("[\\u{80}-\\u{7FF}]+", "\u{80}\u{7FF}", true)
+  says("[\\u{80}-\\u{7FF}]", "\u{7F}", false)
+  says("[\\u{80}-\\u{7FF}]", "\u{800}", false)
+  says("[\\u{800}-\\u{FFFF}]+", "\u{800}\u{D7FF}\u{E000}\u{FFFF}", true)
+  says("[\\u{800}-\\u{FFFF}]", "\u{7FF}", false)
+  says("[\\u{800}-\\u{FFFF}]", "\u{10000}", false)
+  says("[\\u{10000}-\\u{10FFFF}]+", "\u{10000}\u{10FFFF}", true)
+  says("[\\u{10000}-\\u{10FFFF}]", "\u{FFFF}", false)
+  says("[\\u{D7FF}-\\u{E000}]+", "\u{D7FF}\u{E000}", true)
+  says("[\\u{D7FF}-\\u{E000}]", "\u{D7FE}", false)
+  says("[\\u{D7FF}-\\u{E000}]", "\u{E001}", false)
+  // The three bytes that a surrogate would have are no character, also within a range that goes over it.
+  let half: [u8] = [0xED, 0xA0, 0x80]
+  says("[\\u{D7FF}-\\u{E000}]+", half, false)
+  says("___", half, true)
+}
+
+// Each escape that names no character says why, at its `\`.
+example {
+  refused("\\u{", .unclosed_escape, 0)
+  refused("a\\u{41", .unclosed_escape, 1)
+  refused("\\u{41g}", .unclosed_escape, 0)
+  refused("\\u{}", .empty_escape, 0)
+  refused("é[\\u{g}]", .empty_escape, 3)
+  refused("\\u{0000041}", .long_escape, 0)
+  refused("\\u{110000}", .large_escape, 0)
+  refused("[\\u{FFFFFF}]", .large_escape, 1)
+  refused("\\uD800", .surrogate_escape, 0)
+  refused("\\u{DFFF}", .surrogate_escape, 0)
+  refused("x[a-\\u{D800}]", .surrogate_escape, 4)
+  refused("\\uD83D\\uDE00", .surrogate_escape, 0)
+  refused("[\\u{1F600}-a]", .range_backward, 1)
+  refused("\\u41", .escape, 0)
+  refused("\\x{41}", .escape, 0)
+}
+
 // Intersection, complement and the wildcard. `&` binds tighter than `|`.
 example {
   says("_*a_*&_*b_*", "xxbyyazz", true)
@@ -1595,6 +1675,9 @@ example {
   says("\\P{L}", "1", true)
   says("\\p{Greek}+", "αβγ", true)
   says("\\p{Script=Latin}", "α", false)
+  says("\\p{Grek}+\\p{sc=Latn}", "αβa", true)
+  says("\\p{Dsrt}+", "\u{10400}\u{1044F}", true)
+  says("\\P{Dsrt}", "\u{10400}", false)
   says("\\p{InBasicLatin}", "é", false)
   says("[\\p{L}-[\\p{Lu}]]", "a", true)
   says("[\\p{L}-[\\p{Lu}]]", "A", false)
@@ -1709,6 +1792,7 @@ example {
   refused("(?P<a>x)", .group_kind, 0)
   refused("\\p{Nothing}", .property_name, 0)
   refused("\\pL", .property_name, 0)
+  refused("a\\p{sc=Xxxx}", .property_name, 1)
   let bad: [u8] = [0x61, 0xFF]
   refused(bad, .utf8, 1)
 }
@@ -1893,8 +1977,10 @@ example {
   let table = PatternTables.checked(words = written) else { return false }
   PatternTables.accepts(words = written, table = table, text = "123") == true
   PatternTables.accepts(words = written, table = table, text = "12a") == false
-  PatternTables.longest(words = written, table = table, text = "12a", at = 0, room = [])
-      == .found(PatternTables.Match(at = 0, end = 2))
+  PatternTables.longest(words = written, table = table, text = "12a", at = 0, room = []) == .found(PatternTables.Match(
+        at = 0,
+        end = 2,
+      ))
   PatternTables.longest(words = written, table = table, text = "a", at = 0, room = []) == .absent
   let found = stack(PatternTables.Search(text = "a12b3", room = words))
   PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
