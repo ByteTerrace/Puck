@@ -864,3 +864,58 @@ example {
   store(u32, text[bytes_at..], Measures.most + 1)
   reread(text, &nowhere) == .size
 }
+
+// The struct of `folded_members` in the reader of layouts, as a draft whose offsets are 0, with a `u32?` behind it,
+// which keeps its tag.
+const folded_draft: [u8] = [
+  26, 6, 0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 2, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n',
+  'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 2, 0, 0, 0, 10, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0,
+  0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0,
+  3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's',
+  'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 3, 0, 0, 247,
+  253, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255,
+  255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 'n', 'o', 'r', 't', 'h', 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 5, 0, 's', 'o', 'u', 't', 'h', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0,
+  0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0,
+  3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's',
+  'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 6, 0,
+  0, 0, 1, 0, 'a', 1, 0, 'a', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
+  'c', 1, 0, 'c', 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'd', 1, 0, 'd', 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'w', 1, 0,
+  'w', 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'e', 1, 0, 'e', 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+// What is written of a `T?` that is one number opens again with the size and alignment of `T`, its members where the
+// reader works them out to be, and a tagged one beside them as it was.
+example {
+  let room = stack(Room)
+  room.known = stack([Known; 16])
+  room.index = stack([u32; 16])
+  room.levels = stack([Level; 16])
+  room.slots = stack([u64; 32])
+  room.keys = stack([u64; 64])
+  room.uses = stack([u32; 64])
+  let out = stack([u8; 700])
+  let bytes = write(rule = 1, count = 14, draft = folded_draft, image = "", room = &room, out = out) else {
+    return false
+  }
+  let text = out[0..bytes] else { return false }
+  let l = stack(Layouts.Layout)
+  l.open(types = stack([Layouts.Type; 16]), text = text) == .none
+  l.bytes == 16 and l.align == 8
+  l.offset_of(member = 0) == 0 and l.offset_of(member = 1) == 4 and l.offset_of(member = 2) == 5
+  l.offset_of(member = 3) == 6 and l.offset_of(member = 4) == 7 and l.offset_of(member = 5) == 8
+  let a = l.types[l.type_of(key = "a") else 0] else { return false }
+  let b = l.types[l.type_of(key = "b") else 0] else { return false }
+  let c = l.types[l.type_of(key = "c") else 0] else { return false }
+  let d = l.types[l.type_of(key = "d") else 0] else { return false }
+  let w = l.types[l.type_of(key = "w") else 0] else { return false }
+  let e = l.types[l.type_of(key = "e") else 0] else { return false }
+  a.folded and a.bytes == 4 and a.align == 4
+  b.folded and b.bytes == 1 and c.folded and c.bytes == 1
+  d.folded and d.bytes == 1 and w.folded and w.bytes == 1
+  not e.folded and e.bytes == 8 and e.align == 8
+}

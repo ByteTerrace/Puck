@@ -960,3 +960,51 @@ property(at: u32 in 0..16, byte: u8 in 1..=255) {
           else Wrong.padding)
   found.why == .none or found.at == at
 }
+
+// A struct of 8 bytes whose members are each a `T?` of one number: `a: u32 in 1..=9?`, `b: u8 in 0..=10?`, `c: bool?`,
+// `d: i8 in -9..=-3?` and `w: Way?` of an enum of a byte with the numbers 0 and 1.
+const folded_members: [u8] = [
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 2, 1, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 12, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 26, 6,
+  0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 2, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e',
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 2, 0, 0, 0, 10, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0,
+  0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o',
+  'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 3, 0, 0, 247, 253,
+  24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 'n', 'o', 'r', 't', 'h', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  5, 0, 's', 'o', 'u', 't', 'h', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0,
+  0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 5, 0, 0, 0, 1, 0, 'a', 1,
+  0, 'a', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 1, 0, 'c', 1, 0, 'c', 6, 0,
+  0, 0, 5, 0, 0, 0, 0, 0, 1, 0, 'd', 1, 0, 'd', 8, 0, 0, 0, 6, 0, 0, 0, 0, 0, 1, 0, 'w', 1, 0, 'w', 10, 0, 0, 0, 7, 0,
+  0, 0, 0, 0, 0, 0
+]
+
+// A byte of such a member is 0, which is `none`, or what a value is stored as: the value less the number that the type
+// leaves out. That is the value itself where the range leaves out 0, one more where it does not, 1 and 2 for a `bool`,
+// and one more than the number of the variant of `Way`. All other bytes are refused.
+property(byte: u8) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 16]), text = folded_members) == .none
+  let block = stack([u8; 8])
+  block[0] = byte
+  l.holds(block) == (byte <= 9)
+  block[0] = 0
+  block[1] = byte
+  l.holds(block) == (byte == 0)
+  block[1] = 0
+  block[4] = byte
+  l.holds(block) == (byte <= 11)
+  block[4] = 0
+  block[5] = byte
+  l.holds(block) == (byte <= 2)
+  block[5] = 0
+  block[6] = byte
+  l.holds(block) == (byte == 0 or (byte >= 247 and byte <= 253))
+  block[6] = 0
+  block[7] = byte
+  l.holds(block) == (byte <= 2)
+}

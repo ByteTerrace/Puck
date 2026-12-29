@@ -93,9 +93,12 @@ positional fn write_value(
   }
   if is.form == .maybe {
     let there = read(&from, &at) != 0
-    if shows { r.push_all(&to, if there then ".some(" else "none") }
+    // A `T?` that is one number is written as its value alone, as an author writes it, and each other one with what
+    // says that it is there.
+    let is_bare = row.gap != none
+    if shows { r.push_all(&to, if not there then "none" else if is_bare then "" else ".some(") }
     write_value(&t, &r, &to, &from, &at, is.of, shows and there)
-    if shows and there { r.push(&to, ')') }
+    if shows and there and not is_bare { r.push(&to, ')') }
     return
   }
   if is.form == .reference {
