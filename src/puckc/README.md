@@ -569,22 +569,18 @@ all sources, worlds and cases that is so for seven blocks: four of
 the price model.
 Without anything kept it takes many times as long as `check`.
 
-Plain `check` tries the blocks with their code as it is written. `--passes` runs them once more with the passes of a
-linked program, in the interpreter and as machine code, and with `--platform web` as WebAssembly. The code of each
-function then goes the same way as for `link`: the passes, and behind them the one step of a `match` or of a chain of
-questions, which the processor runs as a jump through a table. It is for changes of the compiler, and before a merge.
+Plain `check` has the interpreter run the blocks as they are written, and the processor what a linked program has of them.
+The code of each function goes the same way as for `link`: the passes, and behind them the one step of a `match` or of a
+chain of questions, which the processor runs as a jump through a table. So where only the machine code fails, a fault of
+`puckc` is likely, and the message says so. `--passes` adds the two other ways: the interpreter runs what the passes
+leave, and the processor the blocks as they are written. With `--platform web` they run as WebAssembly as the passes leave
+them too. It is for changes of the compiler, and before a merge.
 
 That machine code is of ISA 1. With `--isa upper` it is of ISA 2, whose registers are twice as wide and whose loops take
 turns under a mask. It needs a processor that has it, and says so on another one.
 
-Plain `check` does not try:
-
-- the calls that are put into others, the other rewrites of the passes, and the lines with `=>` where they are used,
-- a jump through a table, or any other `switch` that a `match` or a chain becomes,
-- loops in lanes and the other changes that widen loops and copies.
-
-Two things differ with `--passes` too. The interpreter runs the steps in front of the last two, so a chain stays a chain
-there and large structs go by value: only the machine code and the WebAssembly try those. And no block runs what
+The interpreter runs the steps in front of what only a back end reads, so a chain stays a chain there and large structs go by
+value, with `--passes` too: only the machine code and the WebAssembly try a jump through a table. And no block runs what
 only the image of a world has, whose long loops several cores share, or what a `workload` counted, by which `measure`
 and `price` arrange their code.
 
@@ -679,7 +675,11 @@ A puckc that was linked by one without this knows no name for itself. It caches 
 and `check --each` does not start. What it links knows itself.
 
 `check` proves each line with `=>` of an `identity` for every version of its function, or tries all inputs where these are
-few, and tells one that nothing shows to hold. Where a module declares the `rules` of the operators it proves each for
+few, and tells one that nothing shows to hold. That a line holds is cached in the file `lines` for every command that
+decides lines: `check`, its cases too, `link`, `compose`, `run` and `ask --code`. The [key](../compiler/cache/cached_lines.puck) has
+the whole puckc, the code of both sides and of all that they reach, and what the parameters can be. A line that does
+not hold is never cached. What the sides cost is weighed each time that the module of the line is checked, and
+`puckc seed` proves every line anew. Where a module declares the `rules` of the operators it proves each for
 every choice of types that it allows. `puckc check src/std/maths/operatorrules.puck` does that for those of the compiler.
 
 `link --reveals` lists each place of the program where a [secret](../../spec/secrets.md) becomes public, by the

@@ -1,0 +1,359 @@
+/// Which lines with `=>` hold, for the next command that asks. None of them is proved again as long as all that the
+/// proof read is the same:
+///
+///     let k = stack(CachedLines.Keys)
+///     k.begin(&m, front, &room)
+///     let key = k.key_of(&m, symbol, &inputs)
+///     let had = CachedLines.find(&book, key)
+///     .. a proof, if there is none ..
+///     CachedLines.put(&book, key, .proved)
+///
+/// Each version of a line has a function of its own, which is both sides and what stands behind `when`. The key has
+///
+/// - the compiler, the whole of it, and how hard it was told to look ([front_of]): with the compiler go the rules that
+///   the prover knows, how far it looks, and the interpreter that tries inputs,
+/// - the code of that function, of all that it calls and what they call, and the tables that these read,
+/// - what its parameters can be ([Domains.Inputs]), from which the prover has its limits and the trial its inputs.
+///
+/// Names say nothing, nor does the order of functions. A line has no key, and is proved each time, where its code
+/// reaches what the key cannot show whole: a function from outside, a cell, a step that calls without a name, or a type
+/// that is left open.
+///
+/// Only that a line holds is ever kept. What does not hold is found and told each time. What a side costs is not kept,
+/// nor whether a use can take it, which hangs on the other code of the program too.
+module CachedLines
+import Arenas
+import CacheDigests
+import CachedCode
+import CodeNames
+import Domains
+import Effort
+import Lists
+import Pens
+import Pir
+import PirText
+import ResultCaches
+import Spans
+import StepKeys
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+// Another way to make a key or to say what was found gets another number.
+const form: u32 = 1
+
+/// How a line was found to hold: by a proof, or since no input is left that was not tried. No other word says anything,
+/// so a changed one is no answer.
+export enum How: u32 { proved = 0x70726f76 tried = 0x74726965 }
+
+/// The lines that are known, for all programs of one command.
+export struct Book {
+  results: ResultCaches.Cache
+  compiler: [u8]   /// The digest of the compiler, or nothing. Then nothing is known and nothing kept.
+  verifies: bool   /// Whether each line is proved all the same, and held against what is known.
+  injects: bool    /// Whether one of these was changed on purpose, which has to be found.
+  known: u32       /// How many lines were taken from here,
+  anew: u32        /// and how many had to be decided, whatever came of them.
+}
+
+/// What the keys of the lines of one program are made with.
+export struct Keys {
+  steps: StepKeys.Keys
+  front: [u8]
+  what: [CodeNames.Entry]
+}
+
+/// What stands in front of the keys of all lines: the digest [compiler], and [effort]. Nothing if there is none.
+export positional fn front_of(room: &Supplies.Supply, compiler: [u8], effort: Effort.Effort) -> [u8] {
+  if compiler == "" { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.word(form)
+  let _ = p.long_text(compiler)
+  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
+  return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
+}
+
+/// Begins [k] for the lines of [m], with [front] of [front_of]. It works in memory of [room].
+export positional fn begin(k: &Keys, m: &Pir.Module, front: [u8], room: &Supplies.Supply) {
+  k.front = front
+  k.what = CodeNames.index(&room, &m)
+  k.steps.room.open(&room.from)
+  k.steps.open(&m)
+}
+
+/// The key of the line whose code is the function [root] of [m], which takes [inputs], or nothing where it has none.
+export positional fn key_of(k: &Keys, m: &Pir.Module, root: u32, inputs: &Domains.Inputs) -> [u8] {
+  if k.front == "" { return "" }
+  let s = &k.steps
+  s.begin()
+  s.room.push_all(&s.text, k.front)
+  put_inputs(&s, &inputs)
+  return if put_reached(&s, &m, k.what, root) then s.done() else ""
+}
+
+// Puts all code that [root] reaches into the key under way in [s], each function once and in the order in which it is
+// named. Returns `false` where the key would not show all of it.
+positional fn put_reached(s: &StepKeys.Keys, m: &Pir.Module, what: [CodeNames.Entry], root: u32) -> bool {
+  s.put(stack([s.place(root)]))
+  var next: u32 = 0
+  while next < s.names.met.count bound nowhere {
+    let symbol = s.names.met.get(next) else { break }
+    next += 1
+    let one = what[symbol] else CodeNames.Entry()
+    if one.what == .table or one.what == .nothing {
+      CachedCode.put_other(&s, &m, symbol, one)
+      continue
+    }
+    if one.what != .function { return false }
+    let f = m.functions.get(one.row) else { return false }
+    if f.takes.count != 0 or f.push != 0 { return false }
+    s.put(stack([u8(one.what), u8(f.effect)]))
+    s.put_code(&m, f)
+    // The step does not name the function that it calls.
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = f, to = &body) { return false }
+    if any(for step in body.steps { step.op == .hash_values }) { return false }
+  }
+  return true
+}
+
+// Puts all of [i] that was listed before anybody drew an input of it into the key under way in [s].
+positional fn put_inputs(s: &StepKeys.Keys, i: &Domains.Inputs) {
+  s.put(stack([
+    i.bytes, i.leaves.count, i.items.count, i.inner.count, i.facts.count, i.names.count, i.known.count, i.most,
+    bit(i.turns) | (bit(i.filters) << 1)
+  ]))
+  for one in i.leaves.used() {
+    s.put(stack([
+      u32(u8(one.type.kind)),
+      u32(one.type.lanes),
+      u32(one.type.open),
+      one.at,
+      bit(one.points),
+      one.item,
+      one.bytes
+    ]))
+  }
+  for one in i.items.used() { put_item(&s, one) }
+  for one in i.inner.used() { put_item(&s, one) }
+  for one in i.facts.used() {
+    put_span(&s, one.names)
+    put_wide(&s, Domains.bits_of(one.plus))
+  }
+  for one in i.names.used() {
+    s.put(stack([one.item, one.fact, one.next]))
+    put_wide(&s, Domains.bits_of(one.times))
+  }
+  for one in i.known.used() { put_wide(&s, one) }
+}
+
+positional fn put_item(s: &StepKeys.Keys, one: Domains.Item) {
+  let says = bit(one.many) | (bit(one.closed) << 1) | (bit(one.chooses) << 2) | (bit(one.partial) << 3)
+  // The number of a type is another one in each program. All that is asked of it stands in the other members.
+  s.put(stack([says, u32(u8(one.kind)), one.at, one.tag, one.facts, one.owner, one.length_at, one.stride]))
+  for number in stack([one.named, one.low, one.span]) { put_wide(&s, number) }
+  for span in stack([one.known, one.names, one.element]) { put_span(&s, span) }
+}
+
+positional fn put_span(s: &StepKeys.Keys, one: Spans.Span) { s.put(stack([one.at, one.count])) }
+
+positional fn put_wide(s: &StepKeys.Keys, number: u256) {
+  for k in 0..8 { s.put(stack([wrap(u32(number >> (32 * k)))])) }
+}
+
+positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
+
+/// Whether something is noted under [key], also what is no answer.
+export positional fn has(b: &Book, key: [u8]) -> bool { return b.results.look(key) != none }
+
+/// How the line with [key] was found to hold, or `none` if nobody knows that it does.
+export positional fn find(b: &Book, key: [u8]) -> How? {
+  let words = b.results.find(key) else { return none }
+  if length(words) != 1 { return none }
+  let word = words[0]
+  return if word == u32(How.proved) then .proved else if word == u32(How.tried) then .tried else none
+}
+
+/// Notes that the line with [key] holds. It takes the place of what was there.
+export positional fn put(b: &Book, key: [u8], how: How) {
+  if key == "" { return }
+  if let was = find(&b, key) {
+    if was == how { return }
+  }
+  b.results.drop(key)
+  b.results.put(key, stack([u32(how)]))
+}
+
+const sample: [u8] = """
+module m
+
+table @t u32 [1, 2, 3]
+
+extern @e win64 "lib" "name" (u32) -> (u32) effect node
+
+fn @main(%n: u32) -> (u32) effect pure {
+  %a = call @own(%n) -> (u32)
+  %b = lookup u32, @t, %a
+  return %b
+}
+
+fn @own(%n: u32) -> (u32) effect pure {
+  %a = call @deep(%n) -> (u32)
+  return %a
+}
+
+fn @deep(%n: u32) -> (u32) effect pure {
+  %a = const u32 7
+  %b = add.wrap %n, %a
+  return %b
+}
+
+fn @aside(%n: u32) -> (u32) effect pure {
+  return %n
+}
+
+fn @outside(%n: u32) -> (u32) effect node {
+  %a = call @e(%n) -> (u32)
+  return %a
+}
+
+"""
+
+// What the line of the example takes: a number from 0 to 9.
+positional fn one_input(room: &Supplies.Supply, i: &Domains.Inputs) {
+  room.push(&i.leaves, Domains.Leaf(type = Pir.single(kind = .u32)))
+  room.push(&i.items, Domains.Item(kind = .u32, span = 9))
+  room.push(&i.inner, Domains.Item(kind = .u8, span = 9))
+  room.push(&i.known, 5)
+  room.push(&i.facts, Domains.Fact(plus = 4))
+  room.push(&i.names, Domains.Name(times = 2))
+}
+
+// The key of the function [root] in [sample] with [now] for each [was].
+positional fn key_with(
+  room: &Supplies.Supply,
+  root: [u8],
+  was: [u8],
+  now: [u8],
+  front: [u8],
+  inputs: &Domains.Inputs,
+) -> [u8] {
+  let source = stack(Lists.List(u8))
+  var rest = sample
+  while length(rest) > 0 bound nowhere {
+    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
+    room.push_all(&source, if is_there then now else rest[0..1])
+    rest = rest[if is_there then length(was) else 1..] else ""
+  }
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return "unread" }
+  let k = stack(Keys)
+  k.begin(&m, front, &room)
+  return k.key_of(&m, m.find(root) else 0, &inputs)
+}
+
+const some_compiler: [u8] = "a digest of thirty-two bytes, or"
+const other_compiler: [u8] = "another digest of so many bytes."
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let i = stack(Domains.Inputs)
+  one_input(&room, &i)
+  let front = front_of(&room, some_compiler, Effort.Effort())
+  let key = key_with(&room, "main", "", "", front, &i)
+  length(key) == Pens.digest_bytes
+  // Names say nothing, and neither does what the line does not reach.
+  key_with(&room, "main", "@own", "@other", front, &i) == key
+  key_with(&room, "main", "%a", "%other", front, &i) == key
+  key_with(&room, "main", "effect node", "effect sim", front, &i) == key
+  // The code of all that it reaches does, however deep, and a table that it reads.
+  for one in stack(["u32 7", "add.wrap", "1, 2, 3", "call @deep", "lookup u32, @t, %a", "%n, %a"]) {
+    let now: [u8] = if one == "u32 7" then "u32 8"
+        else if one == "add.wrap" then "mul.wrap"
+        else if one == "1, 2, 3" then "1, 2, 4"
+        else if one == "call @deep" then "call @aside"
+        // Two values that change places name the same as before, and the same number of times.
+        else if one == "%n, %a" then "%a, %n"
+        else "lookup u32, @t, %n"
+    let there = key_with(&room, "main", one, now, front, &i)
+    length(there) == Pens.digest_bytes and there != key
+  }
+  // Another compiler and another effort do. A compiler that does not know itself has no key.
+  key_with(&room, "main", "", "", front_of(&room, other_compiler, Effort.Effort()), &i) != key
+  key_with(&room, "main", "", "", front_of(&room, some_compiler, Effort.Effort(draws = 1600)), &i) != key
+  key_with(&room, "main", "", "", front_of(&room, "", Effort.Effort()), &i) == ""
+  // What comes from outside is not here to be read.
+  key_with(&room, "outside", "", "", front, &i) == ""
+  key_with(&room, "nowhere", "", "", front, &i) != key
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2097152]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let front = front_of(&room, some_compiler, Effort.Effort())
+  let i = stack(Domains.Inputs)
+  one_input(&room, &i)
+  let key = key_with(&room, "main", "", "", front, &i)
+  // Each number that the prover or the trial asks of the inputs is in the key.
+  for k in 0..22 {
+    let other = stack(Domains.Inputs)
+    one_input(&room, &other)
+    let item = &other.items.used()[0] else { return false }
+    if k == 0 { item.span = 10 }
+    if k == 1 { item.low = 1u256 << 200 }
+    if k == 2 { item.named = 1 }
+    if k == 3 { item.tag = 0 }
+    if k == 4 { item.closed = true }
+    if k == 5 { item.partial = true }
+    if k == 6 { item.many = true }
+    if k == 7 { item.chooses = true }
+    if k == 8 { item.owner = 1 }
+    if k == 9 { item.at = 4 }
+    if k == 10 { item.kind = .i32 }
+    if k == 11 { item.known.count = 1 }
+    if k == 12 { item.element.count = 1 }
+    if k == 13 { item.length_at = 8 }
+    if k == 14 { item.stride = 1 }
+    if k == 15 { let _ = other.known.set(index = 0, item = 6) }
+    if k == 16 { let _ = other.facts.set(index = 0, item = Domains.Fact(plus = -4)) }
+    if k == 17 { let _ = other.names.set(index = 0, item = Domains.Name(times = -2)) }
+    if k == 18 {
+      let _ = other.leaves.set(index = 0, item = Domains.Leaf(type = Pir.single(kind = .u32), points = true))
+    }
+    if k == 19 { let _ = other.inner.set(index = 0, item = Domains.Item(kind = .u8, span = 8)) }
+    if k == 20 { other.bytes = 64 }
+    if k == 21 { other.filters = true }
+    let there = key_with(&room, "main", "", "", front, &other)
+    length(there) == Pens.digest_bytes and there != key
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let b = stack(Book)
+  b.results.room.open(&arena.source)
+  b.results.is_open = true
+  find(&b, some_compiler) == none and not has(&b, some_compiler)
+  put(&b, some_compiler, .tried)
+  put(&b, "", .proved)
+  find(&b, some_compiler) == How.tried and find(&b, other_compiler) == none and find(&b, "") == none
+  put(&b, some_compiler, .proved)
+  find(&b, some_compiler) == How.proved
+  // A changed word is there and no answer, whichever bit it is, and the next proof takes its place.
+  for bit in 0..32 {
+    b.results.drop(some_compiler)
+    b.results.put(some_compiler, stack([u32(How.proved) ^ (1u32 << bit)]))
+    has(&b, some_compiler) and find(&b, some_compiler) == none
+  }
+  put(&b, some_compiler, .proved)
+  find(&b, some_compiler) == How.proved
+}

@@ -3,8 +3,8 @@
 `fuzz` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](fuzz.puck) is a program of its own.
 It starts `puckc` through the [host](../../src/host/README.md). With `--platform web` that runs each program as WebAssembly too, and
-with `--passes` what the [passes](../../src/puckc/README.md) make of it, with the copies in the place of calls that a
-linked program has. Without it nothing tries those, so take it before a merge.
+with `--passes` the interpreter runs what the [passes](../../src/puckc/README.md) make of it, and the processor what is
+written. Take it before a merge.
 
     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--platform web] [--passes]] [--out <dir>] [--shrink [--tries <n>]]
 

@@ -15,6 +15,7 @@ import CommandLine
 import Commands
 import Crews
 import Examining
+import LineBooks
 import Lists
 import Making
 import Packs
@@ -44,6 +45,7 @@ export positional fn link(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if not Making.open(&h, &m.system) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
+  h.program.lines_known = LineBooks.of(&m)
   let code = linked(&m, &h, &typed)
   Making.close(&h)
   return code

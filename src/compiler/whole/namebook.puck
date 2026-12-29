@@ -41,6 +41,7 @@ import Pages
 import Paths
 import Pens
 import ResultCaches
+import ResultFiles
 import Shell
 import SourceFacts
 import Sourcing
@@ -494,7 +495,7 @@ export positional fn close(b: &Book, m: &Shell.Shell) {
     Shell.warn(m.room.joined(["cache: ", m.room.decimal(b.read), " files read for their names\n"]))
   }
   if b.store.is_open {
-    Verdicts.give(&m, &b.store, file)
+    ResultFiles.give(&m, &b.store, file)
     b.store.close()
   }
   Verdicts.close(&m, &b.facts)

@@ -18,6 +18,7 @@ import CodeTables
 import Commands
 import Grammar
 import Holdings
+import LineBooks
 import Lists
 import Packs
 import Paths
@@ -211,6 +212,7 @@ export positional fn gather(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.Lis
 
 // Has [w] take each of [sources] and the files beside them that their constants name.
 export positional fn add_all(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [Source]) {
+  w.program.lines_known = LineBooks.of(&m)
   for one in sources {
     Worldmaking.add(&w, one.path, one.text, one.is_asked)
     let names = stack(Lists.List([u8]))
