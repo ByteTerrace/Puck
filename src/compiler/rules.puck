@@ -1,15 +1,13 @@
 /// Rules by which intermediate code becomes simpler. [OperatorRules] declares those of the compiler, and [RuleLines]
 /// makes a line of text of each: an expression, what stands in its place, and what must hold. [read] makes terms of
-/// such lines, and [Rewrites] uses them.
+/// such lines, and [Rewrites] uses them. Those of the compiler are read while it is compiled (`RuleTerms`).
 module Rules
 
-import Arenas
 import Grammar
 import Growable
 import Kinds
 import Lists
 import Memory
-import OperatorRules
 import Pir
 import Supplies
 import Texts
@@ -198,8 +196,9 @@ export fn meant(word: [u8], unary: bool) -> Term? {
 }
 
 example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 600000]))
-  let terms = stack(Lists.List(Term))
-  read(text = OperatorRules.table, to = &terms, from = &arena.source) == none
+  let x = meant(word = "x", unary = false) else { return false }
+  x.is == .value and x.parts == 0
+  let back = meant(word = "-", unary = true) else { return false }
+  back.is == .step and back.op == .negate
+  meant(word = "then", unary = false) == none
 }

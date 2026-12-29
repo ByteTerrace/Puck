@@ -16,7 +16,8 @@
 ///
 /// The block is a constant with a line of text for each rule, in which each name is the one letter that [Rules.read]
 /// knows it by. It is text and no list of terms, since a compiler that is made by an older one can number its
-/// operations another way. The words mean the same to both.
+/// operations another way. The words mean the same to both. A compiler reads its own rules from the text while it is
+/// compiled, with its own numbers (`RuleTerms`).
 ///
 /// Each line is read by itself, so it costs as much as the block is long, but for the order, which takes a few steps
 /// for each two of the at most 64 parts of its sides.
