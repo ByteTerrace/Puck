@@ -30,7 +30,7 @@ Apply each replacement only in the stated sense. Keep literal names, commands an
 | `lies`, `stands` at a location | is, appears, is stored | `mistake`, `mend` | error for the defect, diagnostic for the report, fix for the correction |
 | `says`, `tells` | declares in source, reports a result, prints text | `room` for storage | space, capacity, memory or buffer. Keep `room` for the built-in or a place in a game. |
 | `gives` a result, `given back` (resource) | returns a result, released | `stretch`, `meets`, `apart` in liveness analysis | segment of a live range, overlaps, disjoint |
-| `asks`, `question` | tests, condition for a branch. Use request or question for a port call. | `left open` | generic for a type parameter, unresolved for a pending decision |
+| `asks`, `question` | tests, condition for a branch. Use request or question for a port call. | `left open` | generic (for a type, constant or function parameter) |
 | `work out`, `hangs on` | compute, depends on | `step` in intermediate code | instruction when it denotes one. Keep `step` for the named operation. |
 | `trial` in testing, `anew` | test run, again (rebuilt only for a rebuild) | `held against` in a comparison | compared with |
 
@@ -41,7 +41,7 @@ world at its last completed tick. Other worlds continue.
 |---|---|---|---|
 | `world` | Simulation with its own state, tick rate and budget. Worlds share no mutable state. | `population` | Fixed-capacity collection `[T; ..=N]` with IDs for live members. Local populations and inner populations cannot run member scripts. |
 | `node` | System-specific program that manages pools, devices and worlds. | `seat` | Named world input for commands. A seat can have several player places or carry data such as datagrams. |
-| `tick` | One deterministic simulation step with sealed input. | `port` | World input that samples another world's export or requests a call to an exported function. |
+| `tick` | One deterministic simulation step with sealed input. | `port` | World input that samples another world's exported state field or requests a call to an exported function or script. |
 | `script` | Module routine that can suspend across ticks with `wait`. | `fault` | Failure that interrupts execution, for example an explicit `fault` or an exceeded loop bound. Without protection the process exits. |
 | `view` | Non-owning access to elements, read-only (`[T]`) or writable (`&[T]`), also with fixed length. | `lane` | One component of a vector. A loop can process several iterations in parallel across lanes. |
 | `cell` | Writable 64-byte block aligned to 64 bytes. The host zeroes it at mapping and owns it until unmapping. | | |
@@ -51,7 +51,7 @@ world at its last completed tick. Other worlds continue.
 
 ## Doc comments
 
-Use `///` for modules, exports, interface functions and exported members, variants and state fields.
+Use `///` for modules, interfaces, exports, interface functions and exported members, variants and state fields.
 Make the first sentence stand alone. Can a caller choose the operation from its signature and that sentence?
 `puckc ask Module` shows the module comment and lists exports with signatures and summaries. For each summary
 it joins ordinary wrapped lines. The first remaining newline or period followed by a space ends the summary.
@@ -69,8 +69,8 @@ conditions where they apply. Say when a call returns `none` or `false` and what 
 Describe any fault. Keep implementation details that callers need. Try an empty view, zero, equal endpoints and
 the largest legal input. State the result at each boundary where it changes.
 
-Link names in scope as `[name]` or `[Module.name]` in either kind of comment. Backticks and a following `(`
-suppress resolution. In `///`, link or backtick names containing `_` unless all capitals.
+Link names in scope as `[name]`, `[Module.name]` or `[Module.Struct.member]` in either kind of comment. Backticks
+and a following `(` suppress resolution. In `///`, link or backtick names containing `_` unless all capitals.
 Put runnable `example` and `property` blocks beside the code. Add an indented snippet to a module or operation
 when the reader needs to see how to call it.
 
@@ -109,7 +109,7 @@ that prevents someone from undoing it. Put caller guarantees in `///`. Delete re
 | `placeholder` | Illustrates an edit. JSON includes it. Plain diagnostic output omits the edit. |
 
 The least trusted edit sets the level for the group. `--fix` skips files with `// says` and can skip conflicting edits.
-The case directive `// edits mend it` can try all three levels, including placeholders.
+The case directive `// edits mend it` applies non-overlapping edits at all three levels, including placeholders.
 `// says` matches diagnostics by file, start line and code. It checks the edit level or `no edit` only when specified.
 Each quoted fragment must occur in the problem, note, help or text for another location. Update affected expectations
 when changing a message. Check punctuation yourself unless a case explicitly tests it.
