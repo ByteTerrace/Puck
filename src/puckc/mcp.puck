@@ -730,8 +730,6 @@ example {
 
 // ---- Trials
 
-struct Bench { arena: Arenas.Arena r: Supplies.Supply }
-
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
 
 // Each session reads the whole list, so it stays short.

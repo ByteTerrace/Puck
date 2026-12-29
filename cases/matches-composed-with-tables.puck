@@ -21,25 +21,12 @@ fn by_table(k: u32 in 0..16, a: u32) -> u32 {
   }
 }
 
-property(a: u32) {
-  let one = stack([a, ~a, a >> 3, a / 7, wrap(a * 5), a & 0xFF, 1])
-  // The least and the greatest number, and every other one, in order.
-  by_table(k = 0, a = a) == one[0]
-  by_table(k = 1, a = a) == one[1]
-  by_table(k = 2, a = a) == one[2]
-  by_table(k = 3, a = a) == one[3]
-  by_table(k = 4, a = a) == one[4]
-  by_table(k = 5, a = a) == one[5]
-  by_table(k = 6, a = a) == one[0]
-  by_table(k = 7, a = a) == one[1]
-  by_table(k = 8, a = a) == one[6]
-  by_table(k = 9, a = a) == one[5]
-  by_table(k = 10, a = a) == one[4]
-  by_table(k = 11, a = a) == one[3]
-  by_table(k = 12, a = a) == one[2]
-  by_table(k = 13, a = a) == one[1]
-  by_table(k = 14, a = a) == one[6]
-  by_table(k = 15, a = a) == one[6]
+// Every number of the table, against what its class gives.
+property(k: u32 in 0..16, a: u32) {
+  let wanted = stack(
+    [a, ~a, a >> 3, a / 7, wrap(a * 5), a & 0xFF, a, ~a, 1, a & 0xFF, wrap(a * 5), a / 7, a >> 3, ~a, 1, 1],
+  )
+  by_table(k = k, a = a) == wanted[k]
 }
 
 // The class is read once more behind the questions, so the load stays beside the jump.
@@ -57,11 +44,26 @@ fn kept(k: u32 in 0..16, a: u32) -> u32 {
   return wrap(made + u32(class))
 }
 
-property(a: u32) {
-  kept(k = 0, a = a) == a
-  kept(k = 9, a = a) == 6
-  kept(k = 10, a = a) == wrap(wrap(a * 5) + 4)
-  kept(k = 15, a = a) == 7
+property(k: u32 in 0..16, a: u32) {
+  let wanted = stack([
+    a,
+    wrap(~a + 1),
+    wrap((a >> 3) + 2),
+    wrap(a / 7 + 3),
+    wrap(wrap(a * 5) + 4),
+    6,
+    a,
+    wrap(~a + 1),
+    7,
+    6,
+    wrap(wrap(a * 5) + 4),
+    wrap(a / 7 + 3),
+    wrap((a >> 3) + 2),
+    wrap(~a + 1),
+    7,
+    7
+  ])
+  kept(k = k, a = a) == wanted[k]
 }
 
 // Numbers into a class by questions, with gaps between them, and then questions about the class.
@@ -85,20 +87,11 @@ fn in_two(k: u32, a: u32) -> u32 {
   }
 }
 
-property(a: u32, far: u32 in 21..=4000000000) {
-  // Below the least arm, the arms, the gaps between them, behind the greatest one, and far from all.
-  in_two(k = 0, a = a) == 1
-  in_two(k = 9, a = a) == 1
-  in_two(k = 10, a = a) == ~a
-  in_two(k = 11, a = a) == a >> 3
-  in_two(k = 12, a = a) == 1
-  in_two(k = 13, a = a) == a / 7
-  in_two(k = 14, a = a) == ~a
-  in_two(k = 15, a = a) == wrap(a * 5)
-  in_two(k = 17, a = a) == wrap(a * 5)
-  in_two(k = 18, a = a) == 1
-  in_two(k = 19, a = a) == 1
-  in_two(k = 20, a = a) == a
-  in_two(k = far, a = a) == 1
-  in_two(k = greatest(u32), a = a) == 1
+// Below the least arm, the arms, the gaps between them, the number behind the greatest one, and far from all.
+property(k: u32, near: u32 in 0..=24, a: u32) {
+  // What the numbers from 10 to 20 give.
+  let all = stack([~a, a >> 3, 1, a / 7, ~a, wrap(a * 5), wrap(a * 5), wrap(a * 5), 1, 1, a])
+  for one in stack([k, near, greatest(u32)]) {
+    in_two(k = one, a = a) == (if one >= 10 then (all[one - 10] else 1) else 1)
+  }
 }

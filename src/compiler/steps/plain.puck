@@ -107,7 +107,12 @@ positional fn gives_needed(w: &Weaving.Loom, own: Core.Step) -> bool {
 
 // Ends the program with the words of the step [own].
 export positional fn faults(w: &Weaving.Loom, own: Core.Step) {
-  let at = Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(is = .text, number = own.number))
+  let at = Weaving.linked(
+    &w,
+    Pir.Step(op = .address),
+    Pir.single(kind = .ptr),
+    Weaving.Link(is = .text, number = own.number),
+  )
   let _ = w.l.put(Pir.Step(op = .fault), stack([at]))
 }
 

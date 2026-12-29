@@ -1,7 +1,6 @@
 /// Says what the registers have already of the words of a frame and of each other, once every value has its place.
 ///
-/// - A word of the frame that a register was just written to, or read from, is that register. While the instructions
-///   are chosen, [holder] says so, and they take the forms that a register has ([Writer]).
+/// - A word of the frame that a register was just written to, or read from, is that register.
 /// - In the notes of the whole function a read of such a word becomes a move or nothing, and an instruction that reads
 ///   it takes the register.
 /// - A move from one register to another that has the same already is needless, as `mov rdx, rsi` in front of the
@@ -12,8 +11,8 @@
 ///   } else if a > b { .. }`.
 ///
 /// What is known ends at a label, unless one jump alone goes there, which stands in front of it, and nothing runs into
-/// it: then it is what was known at that jump. The words are those that [Registers] gave to values: no address leads to
-/// them, so only what names one changes it.
+/// it: then it is what was known at that jump. The words are those that were given to values: no address leads to them,
+/// so only what names one changes it.
 module Reused
 import Arenas
 import Assembler
@@ -113,19 +112,6 @@ export positional fn run(n: &Notes.Notes, first: u32, words: Words) {
   }
   for i in u64(first)..count { if notes[i].what == .load and notes[i].number == 0 { lift(&notes, i, first, &ahead) } }
   n.rearrange(gone, ahead, [], [])
-}
-
-/// The register that holds the word [disp] bytes from rbp behind all notes of [n] so far, or
-/// [Instructions.no_register]: also while the notes go to those that seldom run, of which nothing is known.
-export positional fn holder(w: &Known, n: &Notes.Notes, disp: i32) -> u8 {
-  if not w.ready or n.aside { return Instructions.no_register }
-  let cold = n.cold.used()
-  for i in u64(w.cold)..length(cold) { skim(&w, cold[i]) }
-  w.cold = n.cold.count
-  let body = n.body.used()
-  for i in u64(w.body)..length(body) { let _ = pass(&w, body[i]) }
-  w.body = n.body.count
-  return has(&w, disp)
 }
 
 // Counts a jump of which nothing else is known.

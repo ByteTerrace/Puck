@@ -120,8 +120,8 @@ positional fn unreached_title(failure: Udp.Failure) -> [u8] {
 
 /// Opens the window, 1280 by 720 where the system asks, and the card, before the other two threads begin. With [most]
 /// frames to draw none waits for the display, and the window is not shown. If the card does not open, the window is
-/// closed again, once [ring] has what happened there.
-export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
+/// closed again, once [ring] has what happened there. [gamepads] is what [Os.open] takes of that name.
+export fn open(host: Host, a: &Area, ring: ptr, most: u64, gamepads: ptr) -> Refusals.Why {
   a.most = most
   let refused = Os.open(
     host = host,
@@ -130,6 +130,7 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
     height = 720,
     title = title_of(.none, false, .none),
     shown = most == 0,
+    gamepads = gamepads,
   )
   if refused != 0 {
     atomic_exchange(Window, address(a.opened), .failed)

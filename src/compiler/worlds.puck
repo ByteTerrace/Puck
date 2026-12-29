@@ -1629,27 +1629,6 @@ positional fn check_all(w: &Work, own: u32) {
   if budget != Blueprints.none { w.budget(budget) }
 }
 
-/// Reads [Work.known] from [text], which has them as a list: the name, the interface with its length in front, and the
-/// names in a list with mistakes. Returns `false` if [Work.from] has too little memory, or if [Work.is_unreadable].
-export positional fn take(w: &Work, text: [u8]) -> bool {
-  let fits = w.book.supply.run(from = &w.from, work = () { w.take_all(text) })
-  return fits and not w.is_unreadable
-}
-
-positional fn take_all(w: &Work, text: [u8]) {
-  let p = stack(Pens.Pen)
-  p.read(text, &w.book.supply.from)
-  let known: &[Known] = w.book.supply.zeros(p.word(0))
-  for i in 0..length(known) {
-    let one = &known[i]
-    one.name = p.string("")
-    one.bytes = p.long_text("")
-    one.untold = p.strings([])
-  }
-  w.known = known
-  if not p.is_whole() or length(p.bytes.rest) != 0 { w.unread(&p) }
-}
-
 // Notes that [p] did not give what was wanted: it had no memory, or its text is wrong.
 positional fn unread(w: &Work, p: &Pens.Pen) {
   if p.short { w.book.supply.mark_short() } else { w.is_unreadable = true }

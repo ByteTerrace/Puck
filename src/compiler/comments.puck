@@ -65,20 +65,6 @@ positional fn has_members(kind: Grammar.SyntaxKind) -> bool {
   return kind == .Struct or kind == .Enum or kind == .State
 }
 
-/// The node of the module or interface [name] in the [Files.File] at the address [file].
-export positional fn node_of(file: u64, name: [u8]) -> u32 {
-  let tree = &tree_at(file)[0].tree
-  let end = tree.node(0).next
-  var at: u32 = 1
-  while at < end bound nowhere {
-    if tree.own_name(at, 1) == name { return at }
-    at = tree.node(at).next
-  }
-  return 0
-}
-
-// ---- Links
-
 // Puts the parameters of [item] behind [to], and those of the blocks that it takes.
 positional fn put_params(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32, to: &Lists.List(Offer), goal: Goal) {
   let whole = tree.node(item)

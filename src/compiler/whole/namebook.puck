@@ -1078,20 +1078,6 @@ positional fn link_homes(b: &Book, m: &Shell.Shell, program: u32, at: u32) -> bo
 
 // ---- What the declarations are
 
-/// The item of the page [page] that is called [name], or [Grammar.nowhere].
-export positional fn item_of(t: &Symbols.Table, page: u32, name: [u8]) -> u32 {
-  let own = t.pages.get(page) else { return nowhere }
-  let tree = &t.tree(own.source)[0].tree
-  var item = Symbols.next_item(&tree, own.node, nowhere)
-  while item != nowhere bound nowhere {
-    if tree.kind(item) != .Import and tree.titled(item) == name { return item }
-    item = Symbols.next_item(&tree, own.node, item)
-  }
-  return nowhere
-}
-
-// ---- After an edit
-
 /// Has the store know what the names stand for in the sources of [to] whose text is that of [Book.now], now that others
 /// that they lead to declare something else: what they stood for, once [all] have their new names. What was edited it
 /// knows from its own reading.

@@ -1,11 +1,8 @@
 /// An input as it lies in the frame that a test's function takes it from, and back.
 module Framing
 import Domains
-import Emptied
 import Kinds
 import Lists
-import Spans
-import Supplies
 import Views
 
 /// Writes [from] into [frame], which is cleared first.
@@ -77,36 +74,4 @@ example {
   bytes[31] = 0x80
   read_number(bytes, 0, .i256) == 1u256 << 255
   ~read_number(bytes, 31, .i8) == 127
-}
-
-/// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.
-export positional fn read_back(i: &Domains.Inputs, r: &Supplies.Supply, frame: [u8], to: &Domains.Input) {
-  Emptied.empty(&to.numbers, true)
-  Emptied.empty(&to.runs, true)
-  // Whether something is there can hang on a number behind it, so all are read before.
-  for one in i.items.used() {
-    let at = to.numbers.count
-    if one.many {
-      let length = min(read_number(frame, one.length_at, .u64), one.span)
-      for n in 0..wrap(u32(length)) {
-        for k in 0..one.element.count {
-          let part = i.inner.get(wrap(one.element.at + k)) else { break }
-          r.push(&to.numbers, read_number(frame, sat(sat(one.at + sat(n * one.stride)) + part.at), part.kind))
-        }
-        let numbers = Domains.element_of(&to, one, Spans.Span(at = at), n)
-        for k in 0..length(numbers) {
-          let at_: u32 = wrap(u32(one.element.at + k))
-          if not Domains.is_given(i.inner.used(), numbers, one.element.at, at_) { numbers[k] = 0 }
-        }
-      }
-    } else {
-      r.push(&to.numbers, read_number(frame, one.at, one.kind))
-    }
-    r.push(&to.runs, Spans.between(at = at, end = to.numbers.count))
-  }
-  for k in 0..i.items.count {
-    if Domains.is_there(&i, &to, k) { continue }
-    let run = to.runs.get(k) else { break }
-    for n in 0..run.count { let _ = to.numbers.set(index = wrap(run.at + n), item = 0) }
-  }
 }

@@ -2,6 +2,7 @@
 /// Both command transports check words before a command can open an output.
 module CommandLine
 import CommandLines
+import GamepadSources
 import Hands
 import Os
 import Spellings
@@ -11,9 +12,8 @@ import Texts
 /// reads, so that nobody takes it to have told it something ([reads_variable]).
 export const variable_front: [u8] = "PUCK_"
 
-/// Those that are read, each by its whole name: `PUCK_DEVICES` by the gamepads of a program that runs, and the two
-/// others by the push hook of this repository.
-export const read_variables: [[u8]] = ["PUCK_DEVICES", "PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH"]
+/// Those that are read, each by its whole name, by the push hook of this repository.
+export const read_variables: [[u8]] = ["PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH"]
 
 /// What the names of the credentials and places of the live trials begin with, which stay in the environment.
 export const live_front: [u8] = "PUCK_LIVE_"
@@ -26,10 +26,10 @@ export positional fn reads_variable(name: [u8], any_case: bool) -> bool {
 }
 
 example {
-  reads_variable("PUCK_DEVICES", false) and reads_variable("PUCK_LIVE_VAULT_TOKEN", false)
-  not reads_variable("PUCK_CORES", false) and not reads_variable("PUCK_DEVICES_", false)
-  reads_variable("Puck_Devices", true) and reads_variable("puck_live_mib", true)
-  not reads_variable("puck_devices", false) and not reads_variable("puck_cores", true)
+  reads_variable("PUCK_ALLOW_MAIN_PUSH", false) and reads_variable("PUCK_LIVE_VAULT_TOKEN", false)
+  not reads_variable("PUCK_DEVICES", false) and not reads_variable("PUCK_ALLOW_MAIN_PUSH_", false)
+  reads_variable("Puck_Allow_Main_Push", true) and reads_variable("puck_live_mib", true)
+  not reads_variable("puck_allow_main_push", false) and not reads_variable("puck_cores", true)
 }
 
 /// Process results. A difference found by a test is a failure of the work.
@@ -50,11 +50,6 @@ export const usual_port: u32 = 8080
 export const usual_share: u32 = 5
 export const usual_layouts: u32 = 8
 export const usual_budget: u32 = 2
-/// Keep child statuses in diagnostics. They do not describe the command line of puckc.
-export positional fn result_of(code: u32) -> u32 {
-  return if code == success then success else if code == invalid then invalid else failed
-}
-
 /// A child can use any exit code. In particular its 2 says nothing about the arguments to puckc.
 export positional fn child_result(code: u32) -> u32 {
   return if code == success then success else failed
@@ -64,7 +59,6 @@ example {
   child_result(0) == success
   child_result(2) == failed
   child_result(6) == failed
-  result_of(invalid) == invalid
 }
 
 export const opt_cores: CommandLines.Option = CommandLines.Option(
@@ -255,9 +249,11 @@ export const opt_json: CommandLines.Option = CommandLines.Option(
   name = "--json",
   says = "Return machine-readable JSON.",
 )
-export const opt_no_gamepads: CommandLines.Option = CommandLines.Option(
-  name = "--no-gamepads",
-  says = "Ignore local gamepads.",
+export const opt_devices: CommandLines.Option = CommandLines.Option(
+  name = "--devices",
+  value = "none|<name>",
+  kind = .text,
+  says = "Give the window no gamepad, or a stand-in: a pipe on Windows, a folder for / on Linux.",
 )
 export const opt_owner: CommandLines.Option = CommandLines.Option(
   name = "--owner",
@@ -724,7 +720,7 @@ export positional fn with_command(
       options = [
         opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed, opt_frames, opt_platform_web_run, opt_isa, opt_data,
         opt_text, opt_network, opt_find, opt_split_screen, opt_record, opt_verify_replay, opt_replay, opt_export,
-        opt_console, opt_paused, opt_json, opt_no_gamepads, opt_owner, opt_joins
+        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins
       ],
       notes = [noted(opt_isa, upper_on_web)],
     ))
@@ -768,7 +764,7 @@ export positional fn with_command(
       options = [
         opt_seconds, opt_code, opt_function, opt_json, opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed,
         opt_frames, opt_platform_web_run, opt_isa, opt_data, opt_text, opt_network, opt_find, opt_split_screen,
-        opt_record, opt_verify_replay, opt_replay, opt_export, opt_console, opt_paused, opt_no_gamepads
+        opt_record, opt_verify_replay, opt_replay, opt_export, opt_console, opt_paused, opt_devices
       ],
       notes = [noted(opt_isa, upper_on_web), noted(opt_replay, "Use --fresh to play a replay repeatedly.")],
       forwards = true,
@@ -1159,6 +1155,15 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
     if CommandLines.given(&parsed, opt_joins) and Os.system != "web" {
       return refused("only the host of a page takes", opt_joins.name)
     }
+    if let from = CommandLines.value(&parsed, opt_devices) {
+      if not GamepadSources.read(text = from, to = &stack(GamepadSources.Source)) {
+        return refused(GamepadSources.wanted, opt_devices.name)
+      }
+      // A run without a window has no gamepad, and a page has those that its browser gives it.
+      if CommandLines.given(&parsed, opt_headless) { return conflict(opt_devices, opt_headless) }
+      if CommandLines.given(&parsed, opt_ticks) { return conflict(opt_devices, opt_ticks) }
+      if Os.system == "web" { return refused("a page does not take", opt_devices.name) }
+    }
   }
   if name == verb_states and CommandLines.given(&parsed, opt_one) and (CommandLines.given(&parsed, opt_keep) or n > 0) {
     return refused("omit world names and --keep with", opt_one.name)
@@ -1476,6 +1481,12 @@ example {
   not accepts("link", ["a", "--platform", "windows", "--subsystem", "consol"])
   not accepts("run", ["a", "--fresh", "--out", "--ticks", "2"])
   not accepts("run", ["a", "--seed", "gg"])
+  accepts("run", ["a", "--devices", "none"]) == (Os.system != "web")
+  accepts("run", ["a", "--devices", "pipe"]) == (Os.system != "web")
+  not accepts("run", ["a", "--devices", ""])
+  not accepts("run", ["a", "--devices", "none", "--headless"])
+  not accepts("run", ["a", "--devices", "pipe", "--ticks", "2"])
+  not accepts("run", ["a", "--no-gamepads"])
   accepts("run", ["a", "--data", "level="])
   not accepts("run", ["a", "--export", "level="])
   not accepts("run", ["a", "--data", "level=a", "--text", "level=b"])

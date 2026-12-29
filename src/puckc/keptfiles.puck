@@ -17,7 +17,6 @@ import Growable
 import Indexes
 import Lists
 import Os
-import Pages
 import Shell
 import Supplies
 import Texts
@@ -32,7 +31,7 @@ export struct Kept {
   version: u128 = 0        // [Shell.version] of that time, or 0 for a file that is not there.
   memory: u64 = 0          // The address of [text], until there is a tree with a copy of it.
   text: [u8] = ""
-  tree: u64 = 0            /// The address of its [Files.File] once [parse] was asked for it, or 0.
+  tree: u64 = 0            /// The address of its [Files.File] once somebody asked for it, or 0.
   heads: [Head] = []       /// What the text says that it has.
   looked: u32 = 0          // In which round somebody looked at it.
 }
@@ -204,39 +203,6 @@ positional fn heads_of(room: &Supplies.Supply, text: [u8]) -> [Head] {
 }
 
 // ---- Trees
-
-struct Unread { text: [u8] by: u64 tree: u64 = 0 }
-
-fn parse_one(given: ptr) -> u32 {
-  let own = &view_from_pointer(&[Unread], given, 1)[0]
-  own.tree = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(ptr(own.by))))
-  return 0
-}
-
-/// Makes the trees of the files [all] that have a text and none yet. Returns `false` if the system gives no memory.
-export positional fn parse(s: &Store, m: &Shell.Shell, all: [u32]) -> bool {
-  let numbers = stack(Lists.List(u32))
-  let unread = stack(Lists.List(Unread))
-  for at in all {
-    let one = s.files.get(at) else { continue }
-    if one.tree != 0 or one.version == 0 { continue }
-    m.room.push(&numbers, at)
-    m.room.push(&unread, Unread(text = one.text, by = u64(address(m.system))))
-  }
-  let given = stack(Lists.List(u64))
-  for k in 0..unread.count { if let one = &unread.used()[k] { m.room.push(&given, u64(address(one))) } }
-  Crews.run(Commands.crew(&m), address(parse_one), given.used())
-  for k in 0..unread.count {
-    let made = unread.get(k) else { break }
-    let one = &s.files.used()[(numbers.get(k) else 0)] else { break }
-    if made.tree == 0 { return false }
-    one.tree = made.tree
-    one.text = text_at(made.tree)
-    Os.release(at = ptr(one.memory))
-    one.memory = 0
-  }
-  return not s.room.short
-}
 
 /// Closes the trees of texts that are gone, but for those that are [needed] still.
 export positional fn settle(s: &Store, needed: [u64]) {

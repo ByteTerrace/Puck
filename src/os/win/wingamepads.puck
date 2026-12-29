@@ -8,11 +8,13 @@ import Devices
 import Drivers
 import Fnv
 import GamepadModels
+import GamepadSources
 import Haptics
 import Gamepads
 import GamepadReports
 import SteamInputs
 import Texts
+import Utf16
 import Uuids
 import InputRequests
 
@@ -88,9 +90,7 @@ const stand_report_bytes = 64                  // of a pipe that stands for a de
 const input_buffers = 64                       // reports that Windows keeps for us
 const serial_units = 64                        // of the text of a serial number,
 const serial_least = 4                         // of which fewer say nothing
-const stand_most = 127                         // units of the name in `PUCK_DEVICES`
 const says_bytes = 512
-const variable_units = 512                     // of room for `PUCK_DEVICES`
 const ignored_bytes = 8192                     // of room for the list that Steam ignores
 const list_units = 65536                       // of the paths of all HID devices
 const devices_most = 4096                      // paths in that list
@@ -196,8 +196,9 @@ export struct State {
   input: ptr
   next_match: u64
   entries: Entries
-  stand: [u16; stand_most + 1]   // The name of a pipe that stands for a device, instead of all others.
-  stand_count: u32 in 0..=stand_most
+  // The name of a pipe that stands for a device, instead of all others. UTF-8 has no fewer bytes than UTF-16 units.
+  stand: [u16; GamepadSources.name_most + 1]
+  stand_count: u32 in 0..=GamepadSources.name_most
   takes_none: bool        // Whether this window takes no gamepad of the machine ([open]).
   /// What is to be said in the log, one line behind the other.
   said_count: u32 in 0..=says_bytes
@@ -207,20 +208,10 @@ export struct State {
 /// The bytes of [State].
 export fn room() -> u64 { return size(State) }
 
-/// Begins, once [State.entries] are there. `PUCK_DEVICES` names the front of pipes that stand for devices, or is `none`
-/// for a window that takes no gamepad of this machine.
-export fn open(s: &State, now: u64) {
-  let path = stack([u16; variable_units])
-  let pipe = variable(at = s.entries.variable, name = "PUCK_DEVICES", to = address(path), count = stand_most)
-  if pipe != 0 and pipe < stand_most {
-    let name = view_from_pointer([u8], address(path), pipe)
-    if name == "none" {
-      s.takes_none = true
-      return
-    }
-    for i in 0..pipe { s.stand[i] = name[i] }
-    s.stand_count = pipe
-  }
+/// Begins, once [State.entries] are there, with the gamepads that [source] says: those of this machine, none, or the
+/// one pipe that stands for a device, by its whole name.
+export fn open(s: &State, now: u64, source: &GamepadSources.Source) {
+  if not take_source(s = &s, source = &source) { return }
   let made = stack([null])
   if s.entries.make_input != null and make_input(at = s.entries.make_input, out = address(made)) >= 0 {
     s.input = made[0]
@@ -236,6 +227,35 @@ export fn open(s: &State, now: u64) {
     s.said.ignored_count = SteamInputs.read_list(to = &s.said.ignored, text = text[0..named])
   }
   s.looks = true
+}
+
+// Takes what [source] says of the gamepads. Returns `false` if the window takes none, and then nothing is begun.
+fn take_source(s: &State, source: &GamepadSources.Source) -> bool {
+  if GamepadSources.is_nothing(&source) {
+    s.takes_none = true
+    return false
+  }
+  let name = GamepadSources.name_of(&source)
+  if length(name) == 0 { return true }
+  // The node refused a name that is no UTF-8 (`ABI06`). Without this one the window takes none, not the machine's.
+  let wide = Utf16.from_utf8(text = name, to = &s.stand[0..GamepadSources.name_most]) else {
+    s.takes_none = true
+    return false
+  }
+  s.stand_count = u32(min(length(wide), GamepadSources.name_most))
+  return true
+}
+
+// Nothing said takes the machine's, `none` takes none, and a name is that of the one pipe.
+example {
+  let s = stack(State)
+  let source = stack(GamepadSources.Source)
+  take_source(s = &s, source = &source) and not s.takes_none and s.stand_count == 0
+  GamepadSources.read(text = "pipe", to = &source)
+  take_source(s = &s, source = &source) and not s.takes_none
+  s.stand_count == 4 and s.stand[0] == 'p' and s.stand[3] == 'e' and s.stand[4] == 0
+  GamepadSources.read(text = "none", to = &source)
+  not take_source(s = &s, source = &source) and s.takes_none
 }
 
 /// Notes that a device came or went.
@@ -305,7 +325,7 @@ fn number_behind(path: [u16], token: [u8]) -> u32? {
 fn scan(s: &State) {
   if s.stand_count != 0 {
     for k in 0..most { s.hids[k].seen = true }
-    find(&s, s.stand[0..min(s.stand_count + 1, stand_most + 1)])
+    find(&s, s.stand[0..min(s.stand_count + 1, GamepadSources.name_most + 1)])
     return
   }
   if s.entries.list == null or s.entries.list_size == null { return }

@@ -99,11 +99,6 @@ positional fn number(c: &Edited.Code, value: i256, at: u32) -> u32 {
 // behind the turn, if it [stops] there.
 struct Drain { asks: u32 some: u32 left: u32 counted: u32 end: u32 stops: bool = false }
 
-/// Whether [c] has such a loop.
-export positional fn may_run(c: &Edited.Code) -> bool {
-  return any(for at in c.order(0) { c.step(at).op == .loop and drain_of(&c, at) != none })
-}
-
 /// Does all loops in [c]. Returns whether there was one.
 export positional fn run(c: &Edited.Code) -> bool {
   // The branches in front of the loops that have a copy.

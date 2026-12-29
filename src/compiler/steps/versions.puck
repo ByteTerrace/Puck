@@ -104,16 +104,6 @@ export positional fn close(v: &Versions) {
   v.o.close()
 }
 
-/// Has the modules be [others], of which more can be read by now than when it began.
-export positional fn sees(v: &Versions, others: &[Modules.Shown]) {
-  v.o.others = others
-  v.is_noted = false
-  if length(v.is_whole_) != length(others) {
-    v.is_whole_ = v.o.room.zeros(length(others))
-    v.noted = v.o.room.zeros(length(others))
-  }
-}
-
 /// The number of the name [name] in the module.
 export positional fn symbol(v: &Versions, name: [u8]) -> u32 { return v.o.symbol(name) }
 
@@ -371,6 +361,7 @@ positional fn merges(v: &Versions, from: u32, end: u32) {
       one.op = unit.op
       one.node = unit.node
       one.unproved = unit.unproved
+      one.is_state = unit.is_state
     }
     v.misses = v.misses or unit.lacks != nowhere
     for k in 0..unit.externals.count {

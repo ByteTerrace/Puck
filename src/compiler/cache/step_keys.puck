@@ -1,0 +1,96 @@
+/// Keys of what is made of the steps of one function: of the digests of the steps that are read, and of what else is
+/// asked.
+///
+///     k.begin()
+///     k.put_code(&m, f)
+///     k.put(stack([...]))
+///     let key = k.done()
+///
+/// The digest of a function is of its text ([CodeKeys.put_function]), and what that names is counted as it comes there.
+/// It is taken once for each function, so the next key takes no longer for a large one than for a small one. The key of
+/// the machine code goes by it ([CachedCode]).
+module StepKeys
+import CacheDigests
+import CodeKeys
+import Lists
+import Pir
+import Supplies
+
+/// What is known of a function: the digest of its text, or nothing as long as nobody asked, and the symbols that it
+/// names.
+export struct Code {
+  digest: [u8] = ""
+  met: [u32] = []
+}
+
+/// What the keys of the functions of one module are taken with. It is for one module at a time.
+export struct Keys {
+  room: Supplies.Supply     /// Who opens it says where this lies. It has to stay as long as [codes].
+  names: CodeKeys.Reader    /// What the key that is under way names.
+  own: CodeKeys.Reader      // The same of the text of one function.
+  codes: &[Code]            /// By the symbols of the functions.
+  text: Lists.List(u8)      // The key that is under way,
+  steps: Lists.List(u8)     // and the text of one function.
+  is_lost: bool             // Whether something has no text.
+}
+
+/// Begins [k], which has a room, for the functions of [m].
+export positional fn open(k: &Keys, m: &Pir.Module) {
+  k.codes = k.room.zeros(m.symbols.count)
+  CodeKeys.begin(&k.names, &m, &k.room)
+  CodeKeys.begin(&k.own, &m, &k.room)
+}
+
+/// Whether [k] was opened for a module.
+export positional fn is_open(k: &Keys) -> bool { return length(k.codes) != 0 }
+
+// Puts the text of [f] into [Keys.steps] and says what it is.
+positional fn write(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
+  CodeKeys.forget(&k.own)
+  k.steps.count = 0
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return Code() }
+  CodeKeys.put_function(&k.own, &k.room, &k.steps, &m, f, &body)
+  return Code(digest = k.digest_of(k.steps.used()), met = k.room.copy(k.own.met.used()))
+}
+
+/// The digest of [text], in the room of [k].
+export positional fn digest_of(k: &Keys, text: [u8]) -> [u8] {
+  return if k.room.short then "" else CacheDigests.digest(&k.room, text)
+}
+
+positional fn code_of(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
+  let there = k.codes[f.name] else Code()
+  if there.digest != "" { return there }
+  let made = k.write(&m, f)
+  if let own = &k.codes[f.name] { own = made }
+  return made
+}
+
+/// Begins a key.
+export positional fn begin(k: &Keys) {
+  CodeKeys.forget(&k.names)
+  k.text.count = 0
+  k.is_lost = false
+}
+
+/// Puts [words] into the key.
+export positional fn put(k: &Keys, words: [u32]) { CodeKeys.put(&k.room, &k.text, words) }
+
+/// Puts the steps of the function [f] into the key, and what they name into [Keys.names].
+export positional fn put_code(k: &Keys, m: &Pir.Module, f: Pir.Function) {
+  let one = k.code_of(&m, f)
+  if one.digest == "" { k.is_lost = true }
+  k.room.push_all(&k.text, one.digest)
+  k.put(stack([wrap(u32(length(one.met)))]))
+  let met = one.met
+  for symbol in met { k.put(stack([k.place(symbol)])) }
+}
+
+// The place of [symbol] among what the key names, from 1. It is there from now on.
+positional fn place(k: &Keys, symbol: u32) -> u32 { return CodeKeys.named(&k.names, &k.room, symbol) / 8 }
+
+/// The digest of the key, or nothing if something that it is of has no text.
+export positional fn done(k: &Keys) -> [u8] {
+  return if k.is_lost or k.room.short then "" else k.digest_of(k.text.used())
+}

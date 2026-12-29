@@ -22,15 +22,12 @@
 /// a type open, whose parameters are named as the members that they are. What the others are called with stays as
 /// `spec/abi.md` says.
 module Blocks
-import BuildCaches
-import CachedSteps
 import Edited
 import Emptied
 import Hidden
-import Inliner
-import Kinds
 import Lists
 import Pir
+import PutBack
 import Regions
 import Spans
 import StructCopies
@@ -115,10 +112,15 @@ export struct Aim { block: u32 = 0 at: u32 = 0 }
 // Values that were put into a block.
 export struct Built { values: Spans.Span block: u32 region: u32 }
 
+// Where a way from a step to the start of the function goes on: all regions from [low] to [high] by their numbers
+// ([number_regions]) are within what it has come to, and whether a step there that was not within the one before stands
+// on another side of a branch.
+struct Level { low: u32 = 0 high: u32 = 0 apart: bool = false }
+
 // Values that lie beside each other: so many, in how many bytes, and how many registers they would take.
 struct Found { block: u32 = 0 at: u32 = 0 count: u32 = 0 bytes: u32 = 0 words: u32 = 0 }
 
-/// What the pass works in, and what stays of it for [again].
+/// What the pass works in, and what stays of it.
 export struct Work {
   all: &[Own]
   parts: Lists.List(Part)
@@ -143,29 +145,22 @@ export struct Work {
   ended: &[u32]                 // For each step that ends a side of a branch, how many calls were before it.
   calling: &[bool]              // For each step with regions, whether a call stands in them.
   calls: u32
+  // The regions as they nest, by numbers ([number_regions]): of each region its own and the last of those within it, and
+  // of each step with regions the first and the last of those in them.
+  region_first: &[u32]
+  region_last: &[u32]
+  step_first: &[u32]
+  step_last: &[u32]
+  behind: Lists.List(u32)       // For each step, in which [asked] it was found behind the step of [mark_behind].
+  beyond: &[u32]                // The same for each region, by its number.
+  asked: u32
   area: u32                     // The value that has the address of all blocks of the frame.
   out: u32                      // The block that the caller gives, or 0.
 }
 
-/// Does the functions of [m]. Those that [stays] has, by symbol, are called from elsewhere too. If [keys] was opened to
-/// cache what passes make, one that follows from the same as in an earlier build comes from [cache], and [t] is what
-/// [Inliner.run] left. [w] is empty, and [again] needs what is in it afterwards.
-export positional fn run(
-  c: &Edited.Code,
-  to: &Edited.Written,
-  m: &Pir.Module,
-  stays: [bool],
-  w: &Work,
-  t: &Inliner.Work,
-  keys: &CachedSteps.Keys,
-  cache: &BuildCaches.Cache,
-) {
+/// Does the functions of [m]. Those that [stays] has, by symbol, are called from elsewhere too. [w] is empty.
+export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, stays: [bool], w: &Work) {
   w.all = c.rows.zeros(m.symbols.count)
-  for f in m.functions.used() {
-    for call in (if keys.is_gone(f.name) then (keys.codes[f.name] else CachedSteps.Code()).calls else []) {
-      if call % 2 != 0 { if let own = &w.all[call / 2] { own.touches = true } }
-    }
-  }
   for s in m.steps.used() { if s.op == .split { if let own = &w.all[s.symbol] { own.touches = true } } }
   for e in m.externals.used() { if let own = &w.all[e.name] { own.secret = Hidden.is_signed_outside(e) } }
   var any_changes = false
@@ -182,79 +177,29 @@ export positional fn run(
     any_changes = any_changes or own.changes
   }
   if not any_changes { return }
-  let numbers = stack(Lists.List(u32))
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
     let own = w.all[f.name] else { return }
-    if not is_asked(&w, &m, &keys, own, f) { continue }
-    if keys.caches {
-      put_read(&keys, &w, &m, own, f)
-      if keys.take(&c, &cache, &m, k, false, &numbers) {
-        if let row = &w.all[f.name] { row.touches = numbers.get(0) == 1 }
-        if own.changes { put_head(&c, &m, own, k, numbers.used()[1..] else []) }
-        continue
-      }
-      Inliner.tell_again(&c, &to, &m, &t, f.name, k, &keys)
-      // The rows that it wrote are in the module, and their room is given back.
-      let nothing = stack(Edited.Written)
-      to = nothing
-    }
+    if not is_asked(&w, &m, own, f) { continue }
     if not make_row(&c, &to, &w, &m, own, k) { break }
     let is_touched = w.blocks.count != 0
-    numbers.count = 0
-    c.rows.push(&numbers, if is_touched then 1 else 0)
-    if keys.caches and own.changes { tell_head(&c, &m, k, &numbers) }
-    keys.give(&cache, &m, k, numbers.used(), true)
     c.tidy(&m, false)
     if let row = &w.all[f.name] { row.touches = is_touched }
   }
-  raise(&w, &m, &keys)
-}
-
-/// Has the module have the function in row [row] of [m] as [run] left it, if it has only the head: for whoever makes
-/// the machine code of it and finds nothing cached.
-export positional fn again(
-  c: &Edited.Code,
-  to: &Edited.Written,
-  m: &Pir.Module,
-  w: &Work,
-  t: &Inliner.Work,
-  keys: &CachedSteps.Keys,
-  row: u32,
-) {
-  let f = m.functions.get(row) else { return }
-  if not keys.is_gone(f.name) { return }
-  let own = w.all[f.name] else { return }
-  let is_one = is_asked(&w, &m, &keys, own, f)
-  Inliner.tell_again(&c, &to, &m, &t, f.name, row, &keys)
-  // The rows that it wrote are in the module, and their room is given back.
-  let nothing = stack(Edited.Written)
-  to = nothing
-  if is_one and not make_row(&c, &to, &w, &m, own, row) { return }
-  let now = m.functions.get(row) else { return }
-  keys.expect(&m, now, (keys.codes[f.name] else CachedSteps.Code()).digest)
-  c.tidy(&m, false)
+  raise(&w, &m)
 }
 
 // Whether the pass has something to do with [f]: it takes or gives something else now, or one that it calls does.
-positional fn is_asked(w: &Work, m: &Pir.Module, keys: &CachedSteps.Keys, own: Own, f: Pir.Function) -> bool {
+positional fn is_asked(w: &Work, m: &Pir.Module, own: Own, f: Pir.Function) -> bool {
   if f.effect == .gpu or length(w.parts.used()) == 0 { return false }
-  return own.changes or calls_any(&w, &m, &keys, f, (one) { one.changes })
+  return own.changes or calls_any(&w, &m, f, (one) { one.changes })
 }
 
 // Whether [f] calls a function that [holds] says something of.
-positional fn calls_any(
-  w: &Work,
-  m: &Pir.Module,
-  keys: &CachedSteps.Keys,
-  f: Pir.Function,
-  holds: fn(one: Own) -> bool,
-) -> bool {
-  let calls = if keys.is_gone(f.name) then (keys.codes[f.name] else CachedSteps.Code()).calls else []
-  return any(for call in calls { call % 2 == 0 and holds(one = w.all[call / 2] else Own()) })
-      or any(for s in (f.steps.view(m.steps.used()) else []) {
-        s.op == .call and holds(one = w.all[s.symbol] else Own())
-      })
+positional fn calls_any(w: &Work, m: &Pir.Module, f: Pir.Function, holds: fn(one: Own) -> bool) -> bool {
+  return any(for s in (f.steps.view(m.steps.used()) else []) {
+    s.op == .call and holds(one = w.all[s.symbol] else Own())
+  })
 }
 
 // Makes the function in row [row]. Returns `false`, and leaves it as it was, if there is no memory.
@@ -262,82 +207,11 @@ positional fn make_row(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.M
   let f = m.functions.get(row) else { return false }
   if not Pir.show(of = &m, function = f, to = &w.body) { return false }
   make(&c, &to, &w, &m, own)
-  Inliner.write(&c, &to, &m, row)
+  PutBack.write(&c, &to, &m, row)
   if not c.is_short() { return true }
   // It says what it takes and gives now, and its code is still the one from before.
   let _ = m.functions.set(index = row, item = f)
   return false
-}
-
-// How many numbers [tell_head] writes for a parameter.
-const told_each: u32 = 13
-
-// Puts what the function in row [row] takes behind [to], and has one of which there is only the head take that.
-positional fn tell_head(c: &Edited.Code, m: &Pir.Module, row: u32, to: &Lists.List(u32)) {
-  let f = m.functions.get(row) else { return }
-  let params = f.params.view(m.params.used()) else []
-  let values = f.values.view(m.values.used()) else []
-  for k in 0..length(params) {
-    let type = (values[k] else Pir.Value()).type
-    let one = params[k]
-    c.rows.push_all(
-      &to,
-      stack([
-        u32(u8(type.kind)),
-        type.lanes,
-        one.holds,
-        one.times,
-        one.top.of,
-        wrap(u32(one.top.less)),
-        one.second_top.of,
-        wrap(u32(one.second_top.less)),
-        if one.ends.is_said then 1 else 0,
-        wrap(u32(one.ends.low)),
-        wrap(u32(one.ends.low >> 32)),
-        wrap(u32(one.ends.high)),
-        wrap(u32(one.ends.high >> 32))
-      ]),
-    )
-  }
-}
-
-positional fn put_head(c: &Edited.Code, m: &Pir.Module, own: Own, row: u32, told: [u32]) {
-  let f = &m.functions.used()[row] else { return }
-  let count = wrap(u32(length(told) / told_each))
-  f.params = Spans.Span(at = m.params.count, count = count)
-  f.values = Spans.Span(at = m.values.count, count = count)
-  for k in 0..count {
-    let one = told[told_each * k..][0..told_each] else { return }
-    let kind = Kinds.Kind(wrap(u8(one[0]))) else .none
-    let top = Pir.Top(of = one[4], less = wrap(i32(one[5])))
-    let second = Pir.Top(of = one[6], less = wrap(i32(one[7])))
-    let ends = Pir.Ends(
-      is_said = one[8] != 0,
-      low = u64(one[9]) | (u64(one[10]) << 32),
-      high = u64(one[11]) | (u64(one[12]) << 32),
-    )
-    c.rows.push(&m.params, Pir.Param(holds = one[2], times = one[3], top = top, second_top = second, ends = ends))
-    c.rows.push(&m.values, Pir.Value(type = Pir.vector(kind = kind, lanes = wrap(u8(one[1]))), step = nowhere))
-  }
-  let whole = Pir.Region(params = Spans.Span(at = 0, count = count), owner = nowhere)
-  f.regions = Spans.Span(at = c.rows.put(&m.regions, whole), count = 1)
-  if own.gives != 0 { f.gives = Spans.Span(at = m.outcomes.count) }
-}
-
-// Puts into the key all that [make] reads: the steps of [f], what it takes and gives now, and the same of those that it
-// calls.
-positional fn put_read(keys: &CachedSteps.Keys, w: &Work, m: &Pir.Module, own: Own, f: Pir.Function) {
-  keys.begin(.blocks)
-  keys.put_code(&m, f)
-  put_own(&keys, &w, own)
-  for symbol in keys.names.met.used() { put_own(&keys, &w, w.all[symbol] else Own()) }
-}
-
-positional fn put_own(keys: &CachedSteps.Keys, w: &Work, own: Own) {
-  keys.put(stack([(if own.changes then 1u32 else 0) | (if own.secret then 2 else 0)]))
-  if not own.changes { return }
-  keys.put(stack([own.gives, own.parts.count]))
-  for part in (own.parts.view(w.parts.used()) else []) { keys.put(stack([part.count, part.bytes])) }
 }
 
 // How many registers a value of [type] takes.
@@ -393,7 +267,7 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
 }
 
 // Has each function that has blocks, or calls one that has, say that it reads and writes memory.
-positional fn raise(w: &Work, m: &Pir.Module, keys: &CachedSteps.Keys) {
+positional fn raise(w: &Work, m: &Pir.Module) {
   var again = true
   while again bound nowhere {
     again = false
@@ -401,10 +275,10 @@ positional fn raise(w: &Work, m: &Pir.Module, keys: &CachedSteps.Keys) {
       let f = &m.functions.used()[k] else { break }
       if f.effect != .pure and f.effect != .floats { continue }
       let own = &w.all[f.name] else { continue }
-      if own.touches or calls_any(&w, &m, &keys, f, (one) { one.touches }) {
+      if own.touches or calls_any(&w, &m, f, (one) { one.touches }) {
         own.touches = true
         f.effect = if f.effect == .pure then .sim else .present
-        if f.sound != .gone { f.sound = .new }
+        f.sound = .new
         again = true
       }
     }
@@ -425,6 +299,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   if not hides { Regions.choose(&c) }
   Unused.remove(&c)
   if not hides { for region in 0..c.regions.count { divide(&c, region) } }
+  number_regions(&c, &w)
   w.homes = c.room.zeros(c.values.count)
   w.aims = c.room.zeros(c.values.count)
   w.others = c.room.zeros(c.values.count)
@@ -440,6 +315,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   Emptied.empty(&w.spots, false)
   Emptied.empty(&w.flows, false)
   Emptied.empty(&w.turns, false)
+  Emptied.empty(&w.behind, false)
   w.calls = 0
   w.out = 0
   w.area = c.fresh(Pir.single(kind = .ptr), nowhere, "blocks", 0)
@@ -1320,6 +1196,7 @@ positional fn is_there(c: &Edited.Code, w: &Work, found: Found, count: u32, at: 
 positional fn elsewhere(c: &Edited.Code, w: &Work, number: u32, at: u32) -> u32 {
   let open = stack(Lists.List(u32))
   c.room.push(&open, number)
+  let ways = stack(Lists.List(Level))
   var sum: u32 = 0
   while open.count != 0 bound nowhere {
     let last = open.pop() else { break }
@@ -1334,7 +1211,8 @@ positional fn elsewhere(c: &Edited.Code, w: &Work, number: u32, at: u32) -> u32 
         let step = w.readers[k] else { break }
         let is_passed = w.passed[step] else true
         if is_passed { continue }
-        if not is_apart(&c, at, step) { return 0 }
+        if ways.count == 0 { rise(&c, &w, at, &ways) }
+        if not is_apart(ways.used(), number_at(&c, &w, step)) { return 0 }
         wrap(sum += 1)
       }
     }
@@ -1342,28 +1220,115 @@ positional fn elsewhere(c: &Edited.Code, w: &Work, number: u32, at: u32) -> u32 
   return sum
 }
 
-// Whether no way goes through both [one] and [two], since they stand on two sides of a branch.
-positional fn is_apart(c: &Edited.Code, one: u32, two: u32) -> bool {
+// ---- How the regions nest
+
+// Numbers the regions, each before those within it, so that these follow it without a gap, and so do the regions of
+// one step with all within them. The numbers hold while no region is added and no step with one is moved or taken out:
+// [divide] is the last of this pass to do that, and [make] numbers each function anew behind it.
+positional fn number_regions(c: &Edited.Code, w: &Work) {
+  w.region_first = c.room.zeros(c.regions.count)
+  w.region_last = c.room.zeros(c.regions.count)
+  w.step_first = c.room.zeros(c.steps.count)
+  w.step_last = c.room.zeros(c.steps.count)
+  w.beyond = c.room.zeros(c.regions.count)
+  let open = stack(Lists.List(u32))
+  let met = stack(Lists.List(u32))
+  c.room.push(&open, 0)
+  while open.count != 0 bound nowhere {
+    let region = open.pop() else { break }
+    w.region_first[region] = met.count else { break }
+    w.region_last[region] = met.count else { break }
+    c.room.push(&met, region)
+    var at = c.ends(region).first
+    while at != nowhere bound nowhere {
+      let step = c.step(at)
+      var inner = step.region
+      while inner != 0 bound nowhere {
+        c.room.push(&open, inner)
+        inner = Pir.next_region(step, inner, c.regions.get(inner) else Pir.Region())
+      }
+      at = c.place(at).after
+    }
+  }
+  // From the last number back, so that all within a region is counted before it is.
+  for k in 0..met.count {
+    let region = met.get(wrap(met.count - 1 - k)) else { break }
+    let above = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
+    if above == nowhere { continue }
+    let around = c.place(above).region
+    let last = w.region_last[region] else 0
+    w.region_last[around] = max(w.region_last[around], last) else { continue }
+    w.step_last[above] = max(w.step_last[above], last) else { continue }
+    let first = w.region_first[region] else { continue }
+    w.step_first[above] = first else { continue }
+  }
+}
+
+// The number of the region that the step [at] stands in, or [nowhere] for one that was taken out.
+positional fn number_at(c: &Edited.Code, w: &Work, at: u32) -> u32 {
+  return w.region_first[c.place(at).region] else nowhere
+}
+
+// Whether the region [number] is one of the step [above], or within one.
+positional fn stands_under(w: &Work, number: u32, above: u32) -> bool {
+  return number >= (w.step_first[above] else nowhere) and number <= (w.step_last[above] else 0)
+}
+
+// Puts the way from the step [one] to the start of the function behind [to]: each region that it goes through, and the
+// step that it belongs to.
+positional fn rise(c: &Edited.Code, w: &Work, one: u32, to: &Lists.List(Level)) {
   var here = one
   while here != nowhere bound nowhere {
     let region = c.place(here).region
     let above = owner(&c, here)
-    if above == nowhere { return false }
-    if c.within(two, region) { return false }
-    if stands_under(&c, two, above) { return c.step(above).op == .branch }
+    if above == nowhere { return }
+    c.room.push(&to, Level(low = w.region_first[region] else nowhere, high = w.region_last[region] else 0))
+    let sides = Level(
+      low = w.step_first[above] else nowhere,
+      high = w.step_last[above] else 0,
+      apart = c.step(above).op == .branch,
+    )
+    c.room.push(&to, sides)
     here = above
   }
-  return false
 }
 
-// Whether the step [at] stands in a region of [above].
-positional fn stands_under(c: &Edited.Code, at: u32, above: u32) -> bool {
-  var here = owner(&c, at)
+// Whether no way goes through both the step of [ways] ([rise]) and one in the region [number], since they stand on two
+// sides of a branch. Each level holds the one before, so the first that holds [number] is found by halves.
+positional fn is_apart(ways: [Level], number: u32) -> bool {
+  var low: u32 = 0
+  var high = wrap(u32(length(ways)))
+  while low < high bound 64 {
+    let middle = wrap(low + wrap(high - low) / 2)
+    let one = ways[middle] else { break }
+    if number >= one.low and number <= one.high { high = middle } else { low = wrap(middle + 1) }
+  }
+  return (ways[low] else Level()).apart
+}
+
+// Notes all that the code has further on than the step [first], in its region or in one around, for [comes_behind].
+positional fn mark_behind(c: &Edited.Code, w: &Work, first: u32) {
+  wrap(w.asked += 1)
+  while w.behind.count < c.steps.count and not c.room.short bound nowhere { c.room.push(&w.behind, 0) }
+  var here = first
   while here != nowhere bound nowhere {
-    if here == above { return true }
+    var next = c.place(here).after
+    while next != nowhere bound nowhere {
+      let _ = w.behind.set(index = next, item = w.asked)
+      if c.step(next).region != 0 {
+        // No region has the number [nowhere], so the end behind the last one loses none where it stops there.
+        let end: u32 = sat((w.step_last[next] else 0) + 1)
+        for k in (w.step_first[next] else nowhere)..end { w.beyond[k] = w.asked else { break } }
+      }
+      next = c.place(next).after
+    }
     here = owner(&c, here)
   }
-  return false
+}
+
+// Whether the code has the step [at] further on than the one that [mark_behind] was last asked of.
+positional fn comes_behind(c: &Edited.Code, w: &Work, at: u32) -> bool {
+  return (w.behind.get(at) else 0) == w.asked or (w.beyond[number_at(&c, &w, at)] else 0) == w.asked
 }
 
 // ---- Structs that loops carry
@@ -1623,6 +1588,10 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
   let body = block(&w, to).body
   // The regions whose first write was looked at: a later write in one of them says nothing more.
   let sides = stack(Lists.List(u32))
+  // The uses of [into], by where they stand in the list of uses: they are the same for every side.
+  let theirs = stack(Lists.List(u32))
+  var is_listed = false
+  let ways = stack(Lists.List(Level))
   for j in 0..length(uses) {
     if whole(&w, uses[j].block).block != root { continue }
     let first = uses[j].step
@@ -1637,20 +1606,130 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
       here = owner(&c, here)
       if here != nowhere and c.step(here).op == .loop { around = here }
     }
-    for k in 0..length(uses) {
-      if not leads_to(&c, &w, uses[k].block, to) { continue }
+    if not is_listed {
+      is_listed = true
+      for k in 0..length(uses) { if leads_to(&c, &w, uses[k].block, to) { c.room.push(&theirs, wrap(u32(k))) } }
+    }
+    ways.count = 0
+    rise(&c, &w, first, &ways)
+    var is_marked = false
+    for k in theirs.used() {
+      let step = (uses[k] else Use(step = nowhere, block = 0)).step
+      let stands = number_at(&c, &w, step)
       // The uses stand in the order in which they were noted: a call reads what it was given before all that fills
       // its later arguments.
-      if k > j and not is_apart(&c, first, uses[k].step) { return false }
-      if k < j and comes_behind(&c, first, uses[k].step) { return false }
-      if around != nowhere and here != nowhere and stands_under(&c, uses[k].step, around) { return false }
+      if u64(k) > j and not is_apart(ways.used(), stands) { return false }
+      if u64(k) < j {
+        if not is_marked {
+          mark_behind(&c, &w, first)
+          is_marked = true
+        }
+        if comes_behind(&c, &w, step) { return false }
+      }
+      if around != nowhere and here != nowhere and stands_under(&w, stands, around) { return false }
     }
   }
   return true
 }
 
-// Whether the code has the step [at] further on than the step [first], in the same region or in one around.
-positional fn comes_behind(c: &Edited.Code, first: u32, at: u32) -> bool {
+// [number_at], [is_apart] and [comes_behind] answer as walks up the regions do: a region is within another exactly where
+// its number lies in the other's range, and a step that is put in later stands in a region that was numbered.
+property(tree: [u8], added: [u8], uses: [u8], at: u8, body: u8) {
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  c.room.open(&c.arena.source)
+  drawn_code(&c, tree)
+  let w = stack(Work)
+  number_regions(&c, &w)
+  // The pass puts steps in behind the numbering.
+  for k in 0..min(length(added), 8) {
+    let spot = added[k] else { break }
+    let next = u32(spot) % c.steps.count else { break }
+    let _ = c.add(Pir.Step(op = .store), [], [], next)
+  }
+  let count = c.steps.count
+  if count == 0 { return true }
+  for one in 0..count {
+    let ways = stack(Lists.List(Level))
+    rise(&c, &w, one, &ways)
+    mark_behind(&c, &w, one)
+    for two in 0..count {
+      is_apart(ways.used(), number_at(&c, &w, two)) == walked_apart(&c, one, two)
+      comes_behind(&c, &w, two) == walked_behind(&c, one, two)
+    }
+  }
+  // A block to be written anew, one that may lie in it, and a part of the second.
+  let region = u32(body) % c.regions.count else { return true }
+  c.room.push(&w.blocks, Block())
+  c.room.push(&w.blocks, Block(body = region))
+  c.room.push(&w.blocks, Block(inside = 2))
+  for k in 0..min(length(uses), 8) {
+    let one = uses[k] else { break }
+    let step = u32(one & 63) % count else { break }
+    c.room.push(&w.uses, Use(step = step, block = u32(one >> 6) % 3 + 1))
+  }
+  let step = u32(at) % count else { return true }
+  is_late(&c, &w, 1, 2, step) == walked_late(&c, &w, 1, 2, step)
+}
+
+// Code for the property above, one step for each byte of [tree]: a branch, a loop, a switch or a plain step in the region
+// that is open, or the end of that one.
+positional fn drawn_code(c: &Edited.Code, tree: [u8]) {
+  var open = c.region(nowhere)
+  for k in 0..min(length(tree), 32) {
+    let one = tree[k] else { break }
+    let kind = one % 6
+    if kind == 0 {
+      let around = c.regions.get(open) else { break }
+      if around.owner == nowhere { continue }
+      let next = Pir.next_region(c.step(around.owner), open, around)
+      open = if next != 0 then next else c.place(around.owner).region
+      continue
+    }
+    let op: Pir.Op = if kind == 1 then .branch else if kind == 2 then .loop else if kind == 3 then .switch else .store
+    let made = c.append(Pir.Step(op = op), [], [], open)
+    if kind > 3 { continue }
+    let first = c.region(made)
+    var last: u32 = 0
+    if kind == 1 { last = c.region(made) }
+    if kind == 3 {
+      let second = c.region(made)
+      last = c.region(made)
+      if let row = &c.regions.used()[first] { row.beside = second }
+      if let row = &c.regions.used()[second] { row.beside = last }
+    }
+    let row = &c.steps.used()[made] else { break }
+    row.region = first
+    row.other = last
+    open = first
+  }
+}
+
+// [is_apart] by walking up the regions, which the property above holds it against.
+positional fn walked_apart(c: &Edited.Code, one: u32, two: u32) -> bool {
+  var here = one
+  while here != nowhere bound nowhere {
+    let region = c.place(here).region
+    let above = owner(&c, here)
+    if above == nowhere { return false }
+    if c.within(two, region) { return false }
+    if walked_under(&c, two, above) { return c.step(above).op == .branch }
+    here = above
+  }
+  return false
+}
+
+positional fn walked_under(c: &Edited.Code, at: u32, above: u32) -> bool {
+  var here = owner(&c, at)
+  while here != nowhere bound nowhere {
+    if here == above { return true }
+    here = owner(&c, here)
+  }
+  return false
+}
+
+// The same for [comes_behind].
+positional fn walked_behind(c: &Edited.Code, first: u32, at: u32) -> bool {
   var here = first
   while here != nowhere bound nowhere {
     var there = at
@@ -1666,6 +1745,43 @@ positional fn comes_behind(c: &Edited.Code, first: u32, at: u32) -> bool {
     here = owner(&c, here)
   }
   return false
+}
+
+// The same for [is_late].
+positional fn walked_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32) -> bool {
+  let root = whole(&w, number).block
+  let to = whole(&w, into).block
+  let own = block(&w, root)
+  if own.goes_on or not is_over(&c, &w, root, at) { return false }
+  var here = at
+  while c.place(here).region != own.region bound nowhere {
+    here = owner(&c, here)
+    if here == nowhere or c.step(here).op == .loop { return false }
+  }
+  let uses = w.uses.used()
+  let body = block(&w, to).body
+  let sides = stack(Lists.List(u32))
+  for j in 0..length(uses) {
+    if whole(&w, uses[j].block).block != root { continue }
+    let first = uses[j].step
+    let side = c.place(first).region
+    if any(for had in sides.used() { had == side }) { continue }
+    c.room.push(&sides, side)
+    if not is_over(&c, &w, to, first) { return false }
+    var around = nowhere
+    here = first
+    while here != nowhere and c.place(here).region != body bound nowhere {
+      here = owner(&c, here)
+      if here != nowhere and c.step(here).op == .loop { around = here }
+    }
+    for k in 0..length(uses) {
+      if not leads_to(&c, &w, uses[k].block, to) { continue }
+      if k > j and not walked_apart(&c, first, uses[k].step) { return false }
+      if k < j and walked_behind(&c, first, uses[k].step) { return false }
+      if around != nowhere and here != nowhere and walked_under(&c, uses[k].step, around) { return false }
+    }
+  }
+  return true
 }
 
 // How many of [values], from the first on, one call gives, or one side of a branch, [depth] branches further in.

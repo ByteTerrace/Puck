@@ -49,9 +49,8 @@ export flags Gaps: u8 {
   places = 1       /// It has to do with so many places that it was left before its end ([Lifetimes]).
   turns = 2        /// A loop was still finding more when it was left.
   deep = 4         /// A caller cannot name what lies as deep as something that is read, put or given back, or in
-  /// so late a parameter.
-  /// A part of its code is missing, or of the code of a function that it calls, since something has mistakes: nobody
-  /// can say what it does.
+  /// so late a parameter. A part of its code is missing, or of the code of a function that it calls, since something
+  /// has mistakes: nobody can say what it does.
   unread = 8
   work = 16        /// It takes so much work that it was left before its end ([Lifetimes]).
 }
@@ -196,9 +195,6 @@ export positional fn sided(all: [Modules.Kept]) -> u32? {
   return none
 }
 
-/// Whether [of] says [flag].
-export positional fn has(of: Entry, flag: u64) -> bool { return of.rest & flag != 0 }
-
 positional fn low(way: u128) -> u64 { return wrap(way & 0xFFFFFFFFFFFFFFFF) }
 
 /// The row that says [of], and the other way round.
@@ -312,8 +308,8 @@ export positional fn gaps(all: [Modules.Kept]) -> Gaps {
   return made
 }
 
-/// Whether nobody can say what the function that says [all] does ([Gaps.unread]). Whoever rests something on that
-/// says nothing of it.
+/// Whether nobody can say what the function that says [all] does ([Gaps.unread]). Whoever rests something on that says
+/// nothing of it.
 export positional fn is_lost(all: [Modules.Kept]) -> bool { return gaps(all) & .unread != .none }
 
 /// Whether the module of [f], one of [others], has mistakes, so that nobody worked out what its functions do.

@@ -569,15 +569,9 @@ export positional fn in_windows(of: u128) -> u32x4 {
 ///
 /// Use [read] for fallible input.
 export positional fn guid(text: [u8], i: u32 in 0..4) -> u32 {
-  let of = read(text) else {
-    text_is_no_uuid()
-    return 0
-  }
+  let of = read(text) else { fault("the text is no UUID") }
   return in_windows(of)[i]
 }
-
-// Exceed the loop bound to raise a fault named after this function, the only mechanism available here.
-fn text_is_no_uuid() { while true bound 1 { } }
 
 /// Converts four words in Windows GUID memory order to a UUID, reversing [in_windows].
 export positional fn of_windows(guid: u32x4) -> u128 {

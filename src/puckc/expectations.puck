@@ -304,13 +304,7 @@ example {
 
 /// Whether the command of [asked] did what its line wants, where it ended with the code [code] and printed [said].
 /// Writes behind [to] what differs, with the lines that show it.
-export positional fn judged(
-  m: &Shell.Shell,
-  asked: Command,
-  code: u32,
-  said: [u8],
-  to: &Lists.List(u8),
-) -> bool {
+export positional fn judged(m: &Shell.Shell, asked: Command, code: u32, said: [u8], to: &Lists.List(u8)) -> bool {
   let front = m.room.joined(["`puckc ", asked.line, "`"])
   if not asked.sound {
     put(&m, &to, m.room.joined([front, " has no text in quotes, or no count, that can be read behind its word\n"]))
