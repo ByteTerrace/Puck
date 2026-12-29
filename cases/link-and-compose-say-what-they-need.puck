@@ -1,0 +1,6 @@
+// A module with no `entry` and no world is nothing that `link` or `compose` makes anything of, and each says so.
+// puckc link --platform windows --out-file out/own/program fails "no module declares an `entry` function, where a program begins"
+// puckc compose --out out/own fails "no world or node declared in these paths, and `compose` makes the plan of one"
+// puckc run --ticks 1 --out out/own fails "no world declared in these paths"
+module Alone
+export fn one() -> u32 { return 1 }

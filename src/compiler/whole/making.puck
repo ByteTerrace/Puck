@@ -134,6 +134,7 @@ export struct Making {
   /// Whoever makes a program for somebody says it.
   warned: [u8] = ""
   linked: Pir.Module               /// The steps of the program of [program], with what the linker needs beside.
+  lacks_entry: bool                /// Whether [make] made no program since no module says where one begins.
   begun: bool
   is_polished: bool                // Whether [steps] went through the passes.
   pressed: bool
@@ -466,6 +467,12 @@ positional fn made(h: &Making, order: Order) -> bool {
   // In the steps of the checker, where all that a part reaches is still a function of its own.
   if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
   let row = Targets.row(order.target)
+  // In front of what goes behind the steps, which calls `entry` and would leave a callee that nobody defines.
+  if not order.examples and row.way != .module and row.way != .none
+      and h.versions.row_of(h.versions.symbol("entry")) == none {
+    h.lacks_entry = true
+    return refuse(&h, "no module declares an `entry` function, where a program begins")
+  }
   if order.examples or is_guarded(order) or deepens(order) or asked.hear != 0 {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
@@ -504,9 +511,6 @@ positional fn made(h: &Making, order: Order) -> bool {
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
-  if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
-    return refuse(&h, "no module declares an `entry` function")
-  }
   if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.who = h.who

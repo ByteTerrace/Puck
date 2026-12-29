@@ -113,7 +113,10 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   Shell.say(h.program.messages.used())
   Shell.warn(h.rows_counted.used())
   Shell.warn(h.own.told.used())
-  if not is_made { return m.cache_judged(wrong) }
+  if not is_made {
+    if h.lacks_entry { tell_worlds(&m, sources.used()) }
+    return m.cache_judged(wrong)
+  }
   Shell.warn(h.warned)
   if asked.reveals {
     // Each call that makes a secret public, so that whoever answers for the program can read them all.
@@ -124,6 +127,15 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   }
   if out == "" { return misuse("specify an output file with `--out-file`", "", "") }
   return m.cache_judged(Checkouts.put_program(&m, out, h.image))
+}
+
+// Says which command makes something of [sources] where they declare a world or a node, which begins at no `entry`.
+positional fn tell_worlds(m: &Shell.Shell, sources: [Assembling.Source]) {
+  let names = stack(Lists.List(Assembling.Named))
+  if not Assembling.worlds_of(&m, sources, &names) or names.count == 0 { return }
+  Shell.warn(
+    "puckc: `link` makes a program from an `entry`, and was given a world or a node: `compose` makes its plan and `run` plays it\n",
+  )
 }
 
 // What [link] has made: a program as it ships, so its steps go through the passes.
