@@ -236,6 +236,10 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    is named from 5 % on). `seed --make` gives the first generation, and what lands is the second: make it twice.
    meadow lost x3.8 in 138 and has it back in 142. harbor lost x1.047 in 142: `worlds/harbor142/`, where `wide.patch` alone, two
    words in Layouts.Type that nothing reads, costs x1.030 on all cores.
+   The trial is .worktrees/t-wide: landing 140 with that patch, puckc f18e839d9151.
+   UNFINISHED: `unfinished/slow.py` is to time every tick of a world by itself. It was written and has never run.
+   `selfbuilds/`: 133 to 139 by makes.py, and the functions of 134, 136 and 137 by perf (.sym). `match134/`: a `match` in written
+   order, by halving and by table, with the patches on 134 that made the compilers; the rule of 140 came of it.
 10. Not run, stopped by the owner's word on 2026-12-29: 5e4bac3c81 with the counters for the halves, its self-build and the worlds;
     the self-build of 140; each tick of the 19 worlds by itself; one hot `match` of a real program.
 
