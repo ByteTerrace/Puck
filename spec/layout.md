@@ -117,7 +117,7 @@ removed range (`nullh`) so they cannot revive on regrowth.
 
 ```
 off  size  field
-0    8     magic 50 55 43 4B 4C 41 59 03 ("PUCKLAY", version 3; LAY02)
+0    8     magic 50 55 43 4B 4C 41 59 04 ("PUCKLAY", version 4; LAY02)
 8    4     rule: 1 state, 2 gpu
 12   4     size of the block
 16   4     alignment of the block

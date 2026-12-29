@@ -58,7 +58,7 @@ export enum Form: u8 {
 export enum Fault: u32 {
   none = 0
   cut = 1              /// it ends within a record
-  magic = 2            /// it does not begin as a descriptor of version 3 does
+  magic = 2            /// it does not begin as a descriptor of version 4 does
   order = 3            /// a type names one that does not stand before it
   kind = 4             /// a type that a state cannot have
   size = 5             /// a count or a size that does not fit its type
@@ -97,7 +97,7 @@ const deepest: u32 = 16
 // The bytes of a key, at most (`spec/layout.md` §5).
 const longest_key: u32 = 64
 
-// The words of a descriptor (`spec/layout.md` §4). It begins with "PUCKLAY" and the version, 3, lowest byte first, and
+// The words of a descriptor (`spec/layout.md` §4). It begins with "PUCKLAY" and the version, 4, lowest byte first, and
 // then has the rule of a state.
 const first_word: u64 = 0x0359414c4b435550
 const state_rule: u32 = 1
@@ -1116,7 +1116,7 @@ fn is_name(text: [u8], one: Type, value: [u8]) -> bool {
 // A struct with the member `a`, a pool with one slot for a `u32`: 32 bytes, with the generation at 8, the number at 16
 // and the slot at 24.
 const lone_pool: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 32, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 32, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
   6, 0, 0, 0, 19, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
@@ -1137,7 +1137,7 @@ property(at: u32 in 0..32, byte: u8 in 1..=255) {
 
 // A struct with `a: [u32; 3]` and `b: bool`: 16 bytes, of which the last three belong to nothing.
 const words_and_truth: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
   6, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 2, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0
 ]
@@ -1205,7 +1205,7 @@ property(byte: u8) {
 // A struct of `a: bool?`, `b: u32 in 0..=256?` and `c: Word?`, where `enum Word { taken full shut early }`: 12 bytes,
 // with `b` at 4 and `c` at 8. Each of the three is one number.
 const three_folded: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 12, 0, 0, 0, 4, 0, 0, 0, 8, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 12, 0, 0, 0, 4, 0, 0, 0, 8, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0,
   1, 0, 0, 0,  // 0: `bool`
   2, 0, 0, 0,  // 1: `u8`
   26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,  // 2: `u32 in 0..=256`

@@ -28,8 +28,8 @@ const named: u32 = u32(Layouts.Kind.named)
 const bounded: u32 = Layouts.bounded_kind
 const factual: u32 = Layouts.factual_kind
 const nothing: u32 = Layouts.nothing
-// The first bytes, of version 3, and how many stand before the first type record.
-const magic: [u8] = "PUCKLAY\u{3}"
+// The first bytes, of version 4, and how many stand before the first type record.
+const magic: [u8] = "PUCKLAY\u{4}"
 const head: u32 = 32
 // Where the size of the block stands there, and the number of types.
 const bytes_at: u32 = 12
@@ -48,7 +48,7 @@ const often: u32 = 1 << 31
 export enum Fault: u32 {
   none = 0
   cut = 1              /// it ends within a record
-  magic = 2            /// it does not begin as a descriptor of version 3 does
+  magic = 2            /// it does not begin as a descriptor of version 4 does
   order = 3            /// a type names one that does not stand before it
   kind = 4             /// a type that its rule or its place does not allow
   size = 5             /// a count, a size, a start value or a fact that does not fit its type
