@@ -95,7 +95,9 @@ export positional fn looked_up(k: &Proof.Knowledge, v: u32, number: u32, at: Bou
 export const most_kept_columns: u64 = 16
 
 // Learns that the number [v] is one of the column [column] of [all], the numbers of the table [table], which has rows
-// of [width], in the rows [at].
+// of [width], in the rows [at]. Where a row misses the number, in a `T?` that is `none` or in a variant that an enum is
+// not, the table has a 0, which is no number of a type that leaves 0 out. So only what lies in the type of [v] counts,
+// and where nothing does, nothing is learned: a range with no number would say that nothing gets here.
 positional fn among(
   k: &Proof.Knowledge,
   v: u32,
@@ -115,18 +117,19 @@ positional fn among(
   let place = hash(column, hash(rows, hash(table))) % most_kept_columns
   let had = k.looked[place] else { return }
   if had.at == key {
-    k.r.narrow(v, had.range)
+    if not had.range.is_empty() { k.r.narrow(v, had.range) }
     return
   }
+  let limits = Proof.limits(&k, k.body.value(v).type)
   var range = Bounds.nothing
   for row in first..end {
     for lane in 0..lanes {
       let one = all[sat(sat(row * width) + column + lane)] else { return }
-      range = range.join(Bounds.only(one))
+      if Bounds.only(one).within(limits) { range = range.join(Bounds.only(one)) }
     }
   }
   if let to = &k.looked[place] { to = Proof.Looked(at = key, range = range) }
-  k.r.narrow(v, range)
+  if not range.is_empty() { k.r.narrow(v, range) }
 }
 
 // The spot that the value [v] is, a place. One that no walk came by yet, as a loop forgets what its turns write before
