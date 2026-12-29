@@ -884,6 +884,20 @@ export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [
     no_position(&s, callee, name)
     return
   }
+  // A test calls a block by its name, which nothing else can.
+  if name == "tick" or name == "begin" {
+    let role: Modules.Role = if name == "tick" then .tick else .begin
+    if any(for one in s.m.functions.used() where one.marks & .imported == .none { one.role == role }) {
+      s.tell(
+        .N001,
+        callee,
+        "Only a test calls the block `{a}`\nhelp: Put its work in a function, and call that from both.",
+        name,
+        "",
+      )
+      return
+    }
+  }
   let near = near_function(&s, name)
   if near != "" {
     s.tell(.N001, callee, "Unknown function `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
