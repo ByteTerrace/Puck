@@ -207,7 +207,9 @@ workload(least: u32 in 1..=64) {
 export positional fn take_in(of: &Supply, list: &Lists.List(T)) where T in zeroed {
   let given = list.used()
   list = Lists.List(memory = [])
-  // The emptied list has no room, so go to the growth of [push_all] at once. An empty list asks for nothing.
+  // The emptied list has no room, so go to the growth of [push_all] at once. An empty list asks for nothing. The check
+  // of memory follows three calls, one in another, that hand one place to two parameters, here the list and its own
+  // elements. Through [push_all] there would be a fourth, and this function would not be judged whole.
   if length(given) != 0 { push_all_grown(&of, &list, given) }
 }
 

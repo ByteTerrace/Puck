@@ -670,8 +670,9 @@ export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, fr
   if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
   let slots = max(Indexes.slots_for(count = least), first_slots) else { return false }
   // A count above what the new slots hold, as only a write past these operations leaves one, is refused before anything
-  // is taken. Behind this a move into slots that are at least as long as the old ones cannot fail. That matters: the
-  // check holds that a block which was resized from the old slots ends them when it is given back.
+  // is taken. Behind this a move into slots that are at least as long as the old ones cannot fail, so the block that is
+  // resized from the old slots is never given back. The check of memory would refuse callers for that: it takes such a
+  // free to end the slots.
   let needed = Indexes.slots_for(count = of.count) else { return false }
   if needed > slots { return false }
   // A table without slots has nothing to copy, and old slots stay as they are where the source keeps them. Long ones
