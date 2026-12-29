@@ -1,6 +1,7 @@
 /// A row that is turned round in place, by one index that goes up and one that goes down until they meet: many pairs at
 /// once, and what pair after pair gives, for rows of every length.
 // puckc check --passes
+// puckc ask RowsTurnedRound.turned --code --ran ran "ymmword ptr ["
 module RowsTurnedRound
 
 fn turned(v: &[u8]) {

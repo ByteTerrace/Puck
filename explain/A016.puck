@@ -1,0 +1,7 @@
+/// A constant that its function refuses, with words.
+module Gears
+fn teeth(of: u32) -> u32 {
+  if of < 6 { fault("a gear has at least 6 teeth") }
+  return of
+}
+const pinion: u32 = teeth(of = 4)  // says A016

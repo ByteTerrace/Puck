@@ -917,13 +917,20 @@ positional fn read_stop(line: [u8], to: &Stopped) -> bool {
   return true
 }
 
-// Of the text of a fault in the code of a program: the function, and what it draws from, or nothing for a loop.
-struct Fault { is_known: bool name: [u8] source: [u8] whole: [u8] }
+// Of the text of a fault in the code of a program: the function, and what it draws from, or nothing for a loop. A
+// `fault` of the source says all in [whole].
+struct Fault { is_known: bool says: bool name: [u8] source: [u8] whole: [u8] }
 
 positional fn read_fault(cause: [u8]) -> Fault {
   let made = stack(Fault)
   let r = stack(Texts.Cursor(rest = cause))
   made.name = r.read_until(' ') else { return made }
+  if r.consume_prefix("faults: ") {
+    made.says = true
+    let end = if (cause[sat(length(cause) - 1)..] else "") == " " then sat(length(cause) - 1) else length(cause)
+    made.whole = cause[0..end] else ""
+    return made
+  }
   let is_loop = r.consume_prefix("loop ")
   if not is_loop and not r.consume_prefix("draws ") { return made }
   let word = r.read_until(' ') else { return made }
@@ -939,6 +946,7 @@ const image_front: [u8] = ", at byte "
 // What an author would be told of [cause].
 positional fn what(m: &Shell.Shell, cause: [u8]) -> [u8] {
   let fault = read_fault(cause)
+  if fault.says { return fault.whole }
   if fault.is_known {
     if fault.source == "" {
       return m.room.joined(["a loop in `", fault.name, "` needs more iterations than its `bound` allows"])

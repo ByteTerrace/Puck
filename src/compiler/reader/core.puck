@@ -157,7 +157,9 @@ export enum Op {
   keep_stores        /// Counts as a reader of all that an address leads to.
   machine            /// A step of the processor that [Step.number] names among those of [Pir.Op].
   // ---- Calls
-  call               /// Calls the function [Step.number].
+  /// Calls the function [Step.number]. A [Step.sort] of 1 says that the source writes something around the result, so
+  /// that the call is no tail call.
+  call
   call_block         /// Calls what the parameter [Step.number] is.
   given_block        /// Whether a call hands over something for the parameter [Step.number].
   turns_left         /// Whether the loop [Step.number] may turn once more, by its `bound`.
@@ -182,7 +184,9 @@ export enum Op {
   leave              /// Goes behind the construct [Step.to], or out of the function, with what that gives.
   again              /// Begins the next turn of the loop [Step.to].
   answer             /// Ends a block with what it gives.
-  fault              /// Ends the program with a message.
+  /// Ends the program with the words of the run [Step.number]. A value that it gives stands for one that is due, and
+  /// nothing gets to what reads it.
+  fault
   /// Ends the tick of a script. When it goes on it does so behind this step, with nothing but what the state kept.
   wait
   /// Goes on behind the [wait] with the [Step.number] that the operand is, or behind this step for the number 1. For

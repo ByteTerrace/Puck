@@ -31,7 +31,6 @@ fn f() -> bool { return n }
 module Queries8
 // says E002
 struct S { a: u32 = count(for i in 0..8 where i > 3) }
-// says T021
 fn f() -> S { return S() }
 module Queries9
 // says E002

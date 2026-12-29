@@ -20,12 +20,14 @@ import Lists
 import ModuleHeads
 import Pages
 import Pir
+import PirText
 import Purposes
 import Readers
 import Selection
 import Spans
 import Supplies
 import Texts
+import Verifier
 import Views
 import WebBytes
 import WebCode
@@ -709,3 +711,40 @@ example {
   without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0\0\u{6}\u{4}name\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
   without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
 }
+
+// What all lanes give together, where a lane is a number of its own here, as in an `i64x4`.
+const lanes_one_by_one: [u8] = """
+module m
+
+fn @main(%a: i64x4) -> (i64) effect pure {
+  %both = lanes.and %a
+  %some = lanes.or %a
+  %odd = lanes.xor %a
+  %one = xor %both, %some
+  %all = xor %one, %odd
+  return %all
+}
+"""
+
+// Whether the first function of [source] has code.
+positional fn has_code(source: [u8]) -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return false }
+  let p = stack(Plan)
+  if not plan(&room, &m, Order(), &p) { return false }
+  let work = stack(Arenas.Arena)
+  work.over(stack([u8; 1 << 19]))
+  let scratch = stack(Supplies.Supply)
+  scratch.open(&work.source)
+  let part = stack(Part)
+  make(&p, &m, 0, &scratch, &room, &part)
+  return part.refusal == "" and not part.short
+}
+
+example { has_code(lanes_one_by_one) }

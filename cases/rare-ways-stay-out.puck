@@ -1,0 +1,97 @@
+// The way of `bump` that nearly every call takes saves no register of its caller: the one `push` is that of the frame.
+// The short way of `move_mark` is written into it, although three functions call that one. What runs where there is no
+// room stays behind calls, laid behind the body, and what these need waits in the frame around them. `take_beyond` has
+// one caller, and stands on a side that seldom runs. `Arenas.take` has the same shape.
+// puckc check --passes
+// puckc ask RareWays.bump --code prints 1 times "push"
+// puckc ask RareWays.bump --code lacks "call move_mark"
+// puckc ask RareWays.bump --code lacks "call widen"
+// puckc ask RareWays.bump --code prints "call take_beyond"
+// puckc ask RareWays.bump --code prints "call grow"
+// puckc ask Arenas.take --code lacks "call move_mark"
+// puckc ask Arenas.take --code prints 1 times "push"
+module RareWays
+import Arenas
+
+struct Room {
+  used: u64 = 0
+  ready: u64 = 0
+  most: u64 = 0
+  peak: u64 = 0
+  last: u64 = 0
+  base: u64 = 0
+  asked: u64 = 0
+  high: u64 = 0
+  lacks: bool = false
+}
+
+const step: u64 = 16
+const most_bytes: u64 = 1 << 40
+
+discrete fn grow(of: &Room, end: u64) -> bool {
+  if end > of.most { return false }
+  of.ready = end
+  return true
+}
+
+discrete fn widen(of: &Room, bytes: u64) -> bool {
+  if bytes > of.most { return false }
+  of.ready = bytes
+  return true
+}
+
+discrete fn go_back(of: &Room) { of.used = of.last }
+
+fn miss(of: &Room) -> u64 {
+  of.lacks = true
+  return 0
+}
+
+fn move_mark(of: &Room, end: u64) -> bool {
+  if end > of.ready {
+    if end > of.most or not of.grow(end) { return false }
+  }
+  of.used = end
+  of.peak = max(of.peak, end)
+  of.last = end
+  return true
+}
+
+fn take_beyond(of: &Room, bytes: u64) -> u64 {
+  of.asked = wrap(of.asked + bytes)
+  of.high = max(of.high, of.peak)
+  if of.widen(bytes) {
+    if of.move_mark(bytes) { return of.base }
+    of.go_back()
+  }
+  return of.miss()
+}
+
+export fn bump(of: &Room, bytes: u64) -> u64 {
+  if bytes > most_bytes { return 0 }
+  let past: u64 = wrap(of.used + (step - 1))
+  let start = past & ~(step - 1)
+  let end: u64 = wrap(start + bytes)
+  let there: u64 = wrap(of.base + start)
+  return if of.move_mark(end) then there else of.take_beyond(bytes)
+}
+
+export fn settle(of: &Room, end: u64) -> bool { return of.move_mark(end) }
+
+export fn held(bytes: u64 in 0..=64) -> u64 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let _ = arena.take(bytes)
+  return arena.mark()
+}
+
+example {
+  let room = stack(Room(ready = 64, most = 128, base = 1000))
+  room.bump(16) == 1000
+  room.bump(40) == 1016
+  room.bump(40) == 1064
+  room.bump(100) == 1000
+  room.bump(200) == 0
+  room.lacks
+  held(bytes = 16) == 16
+}

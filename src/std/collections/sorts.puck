@@ -1532,19 +1532,19 @@ example {
   ids[0] == 0 and ids[1] == 105 and ids[119] == 104
 }
 
-// Count descending adjacent pairs in one block.
-fn falls_in(part: [T], number: fn(it: T) -> u64) -> u64 in 0..=part_keys where T in any {
+// Count the keys of [part] that are less than the one before them, the first against the one in [last], and leave the
+// last one there for the part behind. So a pair on either side of a block's edge is counted, and [number] is called once
+// for each element.
+fn falls_in(part: [T], number: fn(it: T) -> u64, last: &[u64; 1]) -> u64 in 0..=part_keys where T in any {
   var down: u64 = 0
-  let start = part[0] else { return 0 }
-  // Keep the key before, so that [number] is called once for each element.
-  var last = number(it = start)
-  // Include the first key of the next block to count the boundary pair. Make the limit explicit because the price
-  // model cannot infer it from the view length.
-  for i in 1..min(length(part), part_keys + 1) {
+  var before = last[0]
+  // Make the limit explicit because the price model cannot infer it from the view length.
+  for i in 0..min(length(part), part_keys) {
     let own = number(it = part[i])
-    down += (if own < last then 1 else 0)
-    last = own
+    down += (if own < before then 1 else 0)
+    before = own
   }
+  last[0] = before
   return down
 }
 
@@ -1553,9 +1553,11 @@ fn falls_in(part: [T], number: fn(it: T) -> u64) -> u64 in 0..=part_keys where T
 fn near(keys: [T], number: fn(it: T) -> u64) -> u64? where T in any {
   let n = length(keys)
   var down: u64 = 0
+  // No key is less than the 0 that stands before the first one, also where [keys] is a part of a longer row.
+  let last = stack([u64; 1])
   for block in 0..n / part_keys + 1 {
-    let part = keys[block * part_keys..min(block * part_keys + part_keys + 1, n)] else { break }
-    down += falls_in(part = part, number = number)
+    let part = keys[block * part_keys..min(block * part_keys + part_keys, n)] else { break }
+    down += falls_in(part = part, number = number, last = last)
     if down > n / nearly { return none }
   }
   return down
@@ -1575,6 +1577,74 @@ example {
   keys[128] = 0
   let told = near(keys = keys, number = (it) { it }) else { return false }
   told == 2
+}
+
+struct Numbered { key: u32 }
+
+// Whether [near] says of the first [n] of [keys] what a count of their descents says, and calls `number` once for each of
+// them where it says a count, and never more often.
+fn counts_right(keys: [Numbered], n: u64) -> bool {
+  let part = keys[0..min(n, length(keys))]
+  let held = length(part)
+  var falls: u64 = 0
+  for i in 1..held { wrap(falls += (if part[i].key < part[i - 1].key then 1 else 0)) }
+  var calls: u64 = 0
+  let told = near(keys = part, number = (it) {
+    calls = wrap(calls + 1)
+    u64(it.key)
+  }) else { return falls > held / nearly and calls <= held }
+  return told == falls and falls <= held / nearly and calls == held
+}
+
+// The lengths around a step of eight keys and around a block, each sorted, reversed, all equal and in no order.
+example {
+  let keys = stack([Numbered; 200])
+  for n in stack([u64(0), 1, 2, 7, 8, 9, 15, 16, 17, 63, 64, 65, 127, 128, 129, 192, 200]) {
+    for i in 0..200 { keys[i] = Numbered(key = u32(i)) }
+    counts_right(keys = keys, n = n)
+    for i in 0..200 { keys[i] = Numbered(key = u32(200 - i)) }
+    counts_right(keys = keys, n = n)
+    for i in 0..200 { keys[i] = Numbered(key = 7) }
+    counts_right(keys = keys, n = n)
+    for i in 0..200 { keys[i] = Numbered(key = u32(i * 73 % 101)) }
+    counts_right(keys = keys, n = n)
+  }
+}
+
+// One descent at each place of three blocks and their edges.
+example {
+  let keys = stack([Numbered; 200])
+  for at in 1..200 {
+    for i in 0..200 { keys[i] = Numbered(key = u32(i) + 1) }
+    keys[at] = Numbered(key = 0)
+    counts_right(keys = keys, n = 200)
+  }
+}
+
+// A part of a row is counted from its own first key: a larger key stands before each of these parts.
+example {
+  let keys = stack([Numbered; 200])
+  for start in 1..129 {
+    for i in 0..200 { keys[i] = Numbered(key = u32(i) + 1) }
+    keys[start] = Numbered(key = 0)
+    counts_right(keys = keys[start..], n = 72)
+  }
+}
+
+// The same for keys of 32 and of 64 bits as they are.
+example {
+  let narrow = stack([u32; 200])
+  let wide = stack([u64; 200])
+  for at in 1..200 {
+    for i in 0..200 {
+      narrow[i] = u32(i) + 1
+      wide[i] = i + 1
+    }
+    narrow[at] = 0
+    wide[at] = 0
+    near(keys = narrow, number = (it) { u64(it) }) == 1
+    near(keys = wide, number = (it) { it }) == 1
+  }
 }
 
 // Limit insertion to [places_each] shifts per key on average to keep the attempt linear. Each iteration skips ordered

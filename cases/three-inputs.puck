@@ -1,4 +1,5 @@
 // Three inputs fit one truth table on ISA 2. Check each lane as a scalar.
+// puckc ask ThreeInputs.choose --code --isa upper prints "vpternlog"
 module ThreeInputs
 
 fn choose(a: u64x4, b: u64x4, c: u64x4) -> u64x4 { return (a & b) | (~a & c) }

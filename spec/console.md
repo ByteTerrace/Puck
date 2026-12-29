@@ -12,7 +12,8 @@ and `run --ticks 3`. Use `run --json` for machine-readable console replies.
 
 ## 1. Lines
 
-A request is a **script** of up to 32 KiB: one line or several. A line is a statement of Puck and is
+A request is a **script** of up to 32 KiB, which is what one line to a running world holds, and of at most 64
+statements (`R013`): one line or several. A line is a statement of Puck and is
 read by the [parser of the language](../src/puckc/consolelines.puck), so comments, numbers and
 messages are those of a source. These are all there are:
 

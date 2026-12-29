@@ -1,4 +1,7 @@
 // puckc check --passes
+// puckc ask MatchesComposedWithTables.by_table --code prints "jmp r11"
+// puckc ask MatchesComposedWithTables.kept --code prints "jmp r11"
+// puckc ask MatchesComposedWithTables.in_two --code prints "jmp r11"
 /// Questions whose number is itself chosen: an element of a constant table, or what questions in front give, which is a
 /// constant in each arm. One jump by the first number does for both. The results are written out by hand.
 module MatchesComposedWithTables

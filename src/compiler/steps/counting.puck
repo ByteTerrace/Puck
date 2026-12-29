@@ -1616,6 +1616,13 @@ positional fn total(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
 }
 
 positional fn reduced(l: &Lowered.Lowered, op: Core.Op, a: u32) -> u32 {
+  // Where the lanes are those of a comparison for being the same, the two vectors are asked as a whole.
+  let lanes = l.body.value(a)
+  if lanes.is == .result {
+    let inner = l.body.step(lanes.of)
+    let is_all = op == .every
+    if let asked = whole_lanes(&l, inner, is_all, l.body.read(inner, 0), l.body.read(inner, 1)) { return asked }
+  }
   let x = l.one(a)
   var all = l.lane(x, 0)
   for k in 1..max(l.c.type(x).lanes, 1) {
@@ -1632,6 +1639,10 @@ export positional fn ask(l: &Lowered.Lowered, op: Core.Op, a: u32, b: u32) -> u3
 }
 
 positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
+  // Two vectors that are compared as a whole are the same if all lanes are, and differ if some lane does.
+  if own.value != nowhere and l.plain(l.body.value(own.value).type).lanes <= 1 {
+    if let asked = whole_lanes(&l, own, own.op == .equal, a, b) { return asked }
+  }
   let made = compared_each(&l, own, a, b)
   let lanes = l.c.type(made).lanes
   if own.value == nowhere or lanes <= 1 or l.plain(l.body.value(own.value).type).lanes > 1 { return made }
@@ -1680,6 +1691,54 @@ positional fn compared_each(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32)
     return by_lanes(&l, op, one, l.as_type(b, broad(&l, b, type)), lanes)
   }
   return l.both(op, .proved, l.as_type(a, type), l.as_type(b, type))
+}
+
+// Whether the vectors of [type] lie in vector registers and have a `lanes.or` and a `lanes.eq` (`spec/pir.md`): 32 bytes
+// of lanes without a sign, and `u32x4`.
+positional fn lies_in_register(type: Pir.Type) -> bool {
+  let is_wide = type.kind.sort() == .unsigned and u32(type.lanes) * type.kind.bytes() == 32
+  return is_wide or (type.kind == .u32 and type.lanes == 4)
+}
+
+// Whether the comparison [own] of the vectors [a] and [b] for being the same or not holds in all lanes if [is_all],
+// else in some, as one question of the two vectors as a whole: a `lanes.or` and one comparison with 0. `none` for an
+// ordering, for lanes that lie in general registers and on a card, which has no `lanes.or`: these are asked one by one.
+positional fn whole_lanes(l: &Lowered.Lowered, own: Core.Step, is_all: bool, a: u32, b: u32) -> u32? {
+  if own.op != .equal and own.op != .unequal { return none }
+  if l.is_carded() { return none }
+  let x = l.plain(l.body.value(a).type)
+  if not x.kind.is_integer() or l.words_in(a) > 0 or l.words_in(b) > 0 { return none }
+  let lanes = max(l.class(a).lanes, l.class(b).lanes)
+  if lanes <= 1 { return none }
+  var type = l.class(a)
+  if l.class(a) != l.class(b) {
+    if together(&l, stack([a, b])) > 0 { return none }
+    type = Pir.vector(kind = l.kind_in(hull(&l, a, b), meant(x.kind)), lanes = lanes)
+  }
+  if not lies_in_register(type) { return none }
+  // Lanes that are all the same leave no bit set in the `xor` of the two, and a lane that is the same has every bit
+  // set in their `lanes.eq`. So in both cases the question is whether any bit at all is set.
+  let by_same = (own.op == .equal) != is_all
+  let nothing_set = Bounds.exactly(0)
+  var mixed = nowhere
+  if not by_same and l.range(b) == nothing_set {
+    mixed = whole_side(&l, a, type)
+  } else if not by_same and l.range(a) == nothing_set {
+    mixed = whole_side(&l, b, type)
+  } else {
+    let first = whole_side(&l, a, type)
+    let second = whole_side(&l, b, type)
+    mixed = if by_same then l.give(Pir.Step(op = .lanes_equal), stack([first, second]), type)
+        else l.both(.bits_xor, .proved, first, second)
+  }
+  let lane = Pir.lane(of = type)
+  let joined = l.give(Pir.Step(op = .lanes_or), stack([mixed]), lane)
+  return l.both(if is_all then .equal else .unequal, .proved, joined, l.zero(lane))
+}
+
+// The operand [v] as a vector of [type], also one that is a single number for all lanes.
+positional fn whole_side(l: &Lowered.Lowered, v: u32, type: Pir.Type) -> u32 {
+  return widened(&l, l.as_type(v, broad(&l, v, type)), type)
 }
 
 // Whether [op] holds of any two numbers of the ranges [x] and [y], if one of these lies below the other. It needs no

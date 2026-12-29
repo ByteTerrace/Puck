@@ -1,4 +1,5 @@
 // puckc check --passes
+// puckc ask TablesOfNearWays.pick --code prints ", word ptr ["
 /// A jump through a table whose ways lie near, so two bytes say each distance. The results are written out by hand.
 module TablesOfNearWays
 

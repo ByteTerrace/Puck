@@ -1,5 +1,9 @@
 /// Vectors whose lanes come from one or two others, moved about: in another order, some twice, or four in a row of two
 /// vectors behind each other. One instruction does most of these. One order here has none, and one is what it was.
+// puckc ask LanesMovedAbout.halves --code prints "vpshufd "
+// puckc ask LanesMovedAbout.beside_1 --code prints "vpalignr "
+// puckc ask LanesMovedAbout.long --code prints "vpermq "
+// puckc ask LanesMovedAbout.signs --code prints "vpermq "
 module LanesMovedAbout
 fn halves(v: u32x4) -> u32x4 { return (v.z, v.w, v.z, v.w) }
 fn turned(v: i32x4) -> i32x4 { return (v.w, v.x, v.y, v.z) }

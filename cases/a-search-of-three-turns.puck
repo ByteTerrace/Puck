@@ -1,0 +1,19 @@
+/// A search whose turn proves that there are at most three of them has no turns for a block of 32 bytes, so it is made
+/// as the loop alone. `--code` shows it.
+// puckc check --passes
+module ShortSearches
+
+fn is_less_short(a: [u8], b: [u8]) -> bool {
+  let n = min(length(a), length(b))
+  if n >= 4 { return false }
+  return first(for i in 0..n where a[i] != b[i] { a[i] < b[i] }) else length(a) < length(b)
+}
+
+property(n: u32 in 0..=3, at: u32 in 0..3) {
+  let a = stack([u8; 3])
+  let b = stack([u8; 3])
+  not is_less_short(a = a[0..n], b = b[0..n])
+  b[at] = 1
+  is_less_short(a = a[0..n], b = b[0..n]) == (at < n)
+  not is_less_short(a = b[0..n], b = a[0..n])
+}

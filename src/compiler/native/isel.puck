@@ -24,6 +24,7 @@ import Lists
 import Notes
 import Operations
 import Pir
+import Scouting
 import Selection
 import Spans
 import Tallying
@@ -48,7 +49,8 @@ export struct Work {
   tests: &[u32]        // By value how many branches, ends of loops and choices ask it.
   calls: &[u32]        // By step how many calls stand in front of it,
   stores: &[u32]       // how many writes,
-  loops: &[u32]        // and how many loops.
+  loops: &[u32]        // how many loops,
+  timed: &[u32]        // and how many steps that take time.
 }
 
 // Where the end of a region leads.
@@ -62,13 +64,33 @@ struct End {
 }
 
 // How many calls deep the walk can go. A level of regions is three calls, to the step, to what writes it and to the
-// region, and a condition goes into its parts, which are at most as deep as expressions nest. [region] stops in front
+// region, and a condition goes into its ways, which are at most as deep as expressions nest. [region] stops in front
 // of this and says of which function.
 const deepest: u32 = 3 * Pir.most_regions + 104
 const most_calls: u32 = greatest(u32)
 
-// A test of two numbers, ready for a branch or a choice.
-struct Test { a: Lir.Arg b: Lir.Arg size: u8 cond: Notes.Condition }
+// A value that a condition is made of, and the step that asks it, while [plan] has not looked at it.
+struct Asks { value: u32 = 0 reader: u32 = 0 }
+
+// What is left to do of the jump of a condition: a jump by `value`, the label `to` to bind, or what stands behind the
+// condition of the branch that is the step `value`.
+enum Owed: u8 { jump = 0 bind = 1 behind = 2 }
+
+struct Due {
+  is: Owed = .jump
+  value: u32 = 0
+  holds: bool = false
+  to: u32 = 0
+  odds: Tallying.Odds = Tallying.Odds()
+  guessed: bool = false
+  way: Behind = .neither
+  other: u32 = 0
+  done: u32 = 0
+}
+
+// A test of two numbers, ready for a branch or a choice, or of two vectors of more than 8 [size] bytes, which asks
+// what [Lir.Ins.tests] says.
+struct Test { a: Lir.Arg b: Lir.Arg size: u8 cond: Notes.Condition tests: u8 = 0 }
 
 positional fn condition_of(op: Pir.Op, signed: bool) -> Notes.Condition {
   return match op {
@@ -96,10 +118,12 @@ positional fn survey(w: &Work) {
   w.calls = s.room.zeros(length(body.steps) + 1)
   w.stores = s.room.zeros(length(body.steps) + 1)
   w.loops = s.room.zeros(length(body.steps) + 1)
+  w.timed = s.room.zeros(length(body.steps) + 1)
   if s.room.short { return }
   var calls: u32 = 0
   var stores: u32 = 0
   var loops: u32 = 0
+  var timed: u32 = 0
   for at in 0..length(body.steps) {
     let step = body.steps[at] else { break }
     if step.op == .call or step.op == .call_pointer { calls = sat(calls + 1) }
@@ -108,6 +132,8 @@ positional fn survey(w: &Work) {
     w.calls[at + 1] = calls else { break }
     w.stores[at + 1] = stores else { break }
     w.loops[at + 1] = loops else { break }
+    if Scouting.takes_time(step.op) { timed = sat(timed + 1) }
+    w.timed[at + 1] = timed else { break }
     let reads = s.body.reads(step)
     for v in reads {
       let n = s.uses[v] else { continue }
@@ -289,6 +315,47 @@ positional fn can_wait(w: &Work, value: u32, step: Pir.Step) -> bool {
   return of.lanes == 1 and of.kind != .float32 and of.kind.bytes() <= 8
 }
 
+// Whether the lanes of a vector together are 0, or are not (`lanes.or` and one comparison), is one instruction on the
+// vector, whose zero flag says that no bit of it is set: `ptest` on x86-64 (Intel SDM Vol. 2), and on ARM64 the greatest
+// of its words. The `lanes.or` is then read by nobody, and [Lir.drop_unread] takes away what was chosen for it.
+positional fn vector_test(w: &Work, step: Pir.Step) -> Test? {
+  let s = &w.s
+  if step.op != .equal and step.op != .unequal { return none }
+  let reads = s.body.reads(step)
+  for slot in 0..2u32 {
+    let joined = reads[slot] else { return none }
+    let other = reads[1 - slot] else { return none }
+    let zero = s.leaf(other, 0)
+    if zero.what != .number or zero.number != 0 { continue }
+    let own = s.body.values[joined] else { continue }
+    let maker = s.body.steps[own.step] else { continue }
+    if maker.results.at != joined or maker.op != .lanes_or { continue }
+    let of = s.body.reads(maker)[0] else { continue }
+    let type = s.type_of(of)
+    if not Leaves.is_packed(type) { continue }
+    let bytes: u32 = type.kind.bytes() * u32(type.lanes)
+    // Only a pass makes a vector of 64 bytes, and none compares what its lanes give together.
+    if bytes > 32 { continue }
+    let pieces = max(s.pieces(type), 1)
+    var vector = s.leaf(of, 0)
+    // ARM64 has 32 bytes in two registers, of which one gets the bits of both.
+    for p in 1..pieces {
+      let either = Lir.Ins(op = .vector, size = 16, member = u8(rank(Pir.Op.bits_or)), disp = 8)
+      vector = s.make_vector(either, 16, [vector, s.leaf(of, p)])
+    }
+    let size: u32 = bytes / pieces
+    let cond = condition_of(step.op, false)
+    return Test(a = vector, b = vector, size = wrap(u8(min(size, 32))), cond = cond, tests = 1)
+  }
+  return none
+}
+
+// Sets the flags to what [test] asks.
+positional fn set_flags(w: &Work, test: Test) {
+  let ins = Lir.Ins(op = .compare, size = test.size, tests = test.tests)
+  let _ = w.s.code.add(&w.s.room, ins, [], [test.a, test.b])
+}
+
 // What a branch or a choice on [value] asks, lane [k] of it.
 positional fn test(w: &Work, value: u32, k: u32) -> Test {
   let s = &w.s
@@ -297,6 +364,7 @@ positional fn test(w: &Work, value: u32, k: u32) -> Test {
   let step = s.body.steps[at - 1] else {
     return Test(a = s.leaf(value, k), b = Lir.number(0), size = 4, cond = .unequal)
   }
+  if let one = w.vector_test(step) { return one }
   let reads = s.body.reads(step)
   let kind = s.type_of(reads[0] else 0).kind
   return Test(
@@ -496,6 +564,11 @@ positional fn root_comparison(w: &Work, step: Pir.Step) -> bool {
 positional fn comparison(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
+  if let test = w.vector_test(step) {
+    let ins = Lir.Ins(op = .set, size = test.size, cond = test.cond, tests = test.tests)
+    s.set(value, [s.make(ins, [test.a, test.b])])
+    return
+  }
   let reads = s.body.reads(step)
   let a = reads[0] else 0
   let b = reads[1] else 0
@@ -529,7 +602,7 @@ positional fn choice(w: &Work, step: Pir.Step) {
   let each: u32 = if Leaves.is_pair(type.kind) then 2 else 1
   for k in 0..count {
     let test = w.test(c, if lanes > 1 then k / each else 0)
-    let ins = Lir.Ins(op = .select, size = test.size, cond = test.cond)
+    let ins = Lir.Ins(op = .select, size = test.size, cond = test.cond, tests = test.tests)
     let out = s.new_leaf(type)
     s.put(ins, [out], [test.a, test.b, s.leaf(a, k), s.leaf(b, k)])
     s.room.push(&made, out)
@@ -798,9 +871,24 @@ positional fn plan_conditions(w: &Work) {
   }
 }
 
-// Plans the value [value], which the step at [reader] asks.
-positional fn plan(w: &Work, makers: [u32], value: u32, reader: u32) depth deepest bound most_calls {
+// Plans the value [value], which the step at [reader] asks, and all that it is made of. An `and` or an `or` nests on
+// its left as often as the source writes it, or as a compared struct has members, so the parts wait in a list and take
+// no calls. In which order they are looked at changes nothing: a part that only one step reads is reached once.
+positional fn plan(w: &Work, makers: [u32], value: u32, reader: u32) {
+  let waiting = stack(Lists.List(Asks))
+  w.s.room.push(&waiting, Asks(value = value, reader = reader))
+  while waiting.count != 0 bound greatest(u32) {
+    let last: u32 = (waiting.count - 1)
+    let one = waiting.used()[last] else { break }
+    waiting.truncate(last)
+    w.plan_one(makers, one, &waiting)
+  }
+}
+
+// Plans one value, and puts those that it is made of into [waiting].
+positional fn plan_one(w: &Work, makers: [u32], one: Asks, waiting: &Lists.List(Asks)) {
   let s = &w.s
+  let value = one.value
   let type = s.type_of(value)
   if (s.uses[value] else 0) != 1 or type.lanes != 1 or type.kind != .bool { return }
   let made = makers[value] else { return }
@@ -809,21 +897,21 @@ positional fn plan(w: &Work, makers: [u32], value: u32, reader: u32) depth deepe
   let step = s.body.steps[place] else { return }
   match step.op {
     complement {
-      if not w.stands_before(place, reader) { return }
+      if not w.stands_before(place, one.reader) { return }
       w.by[value] = made else { return }
-      w.plan_part(makers, s.body.reads(step)[0] else 0, place)
+      w.plan_part(s.body.reads(step)[0] else 0, place, &waiting)
     }
     branch {
-      if not w.stands_before(place, reader) or step.results.count != 1 or step.other == 0 { return }
+      if not w.stands_before(place, one.reader) or step.results.count != 1 or step.other == 0 { return }
       let first = w.yield_of(step.region) else { return }
       let second = w.yield_of(step.other) else { return }
       w.by[value] = made else { return }
-      w.plan_yield(makers, first)
-      w.plan_yield(makers, second)
+      w.plan_yield(first, &waiting)
+      w.plan_yield(second, &waiting)
     }
     bits_and, bits_or {
       w.by[value] = made else { return }
-      for k in 0..2u32 { w.plan_part(makers, s.body.reads(step)[k] else 0, reader) }
+      for k in 0..2u32 { w.plan_part(s.body.reads(step)[k] else 0, one.reader, &waiting) }
     }
     else { }
   }
@@ -844,16 +932,16 @@ positional fn stands_before(w: &Work, place: u32, reader: u32) -> bool {
 }
 
 // Plans what the `yield` at [last] hands on.
-positional fn plan_yield(w: &Work, makers: [u32], last: u32) depth deepest bound most_calls {
+positional fn plan_yield(w: &Work, last: u32, waiting: &Lists.List(Asks)) {
   let step = w.s.body.steps[last] else { return }
-  w.plan_part(makers, w.s.body.reads(step)[0] else 0, last)
+  w.plan_part(w.s.body.reads(step)[0] else 0, last, &waiting)
 }
 
-// Plans a value that a condition is made of, which the jump of that asks too.
-positional fn plan_part(w: &Work, makers: [u32], value: u32, reader: u32) depth deepest bound most_calls {
+// Has a value that a condition is made of planned, which the jump of that asks too.
+positional fn plan_part(w: &Work, value: u32, reader: u32, waiting: &Lists.List(Asks)) {
   let had = w.tests[value] else { return }
   w.tests[value] = sat(had + 1) else { return }
-  w.plan(makers, value, reader)
+  w.s.room.push(&waiting, Asks(value = value, reader = reader))
 }
 
 // The place of the `yield` that ends the region [number], or `none` where it ends otherwise.
@@ -870,7 +958,9 @@ positional fn yield_of(w: &Work, number: u32) -> u32? {
 }
 
 // Goes on at the label [to] if the truth value [value] is [holds], and else right behind. It is true by [odds], and
-// data decides the jump where [guessed].
+// data decides the jump where [guessed]. A chain of `and` and `or` nests on its left as far as it is long, so what is
+// left of a condition waits in a list, the last first. Only a way of a branch is a call, and ways stand in each other as
+// the source nests them.
 positional fn jump_when(
   w: &Work,
   m: &Pir.Module,
@@ -882,11 +972,52 @@ positional fn jump_when(
   guessed: bool,
 ) depth deepest bound most_calls {
   let s = &w.s
-  let made = w.by[value] else 0
+  let waiting = stack(Lists.List(Due))
+  s.room.push(&waiting, Due(value = value, holds = holds, to = to, odds = odds, guessed = guessed))
+  while waiting.count != 0 bound greatest(u32) {
+    let last: u32 = (waiting.count - 1)
+    let one = waiting.used()[last] else { break }
+    waiting.truncate(last)
+    match one.is {
+      jump { w.jump_part(one, &waiting) }
+      bind { s.code.bind(&s.room, one.to) }
+      behind {
+        let step = s.body.steps[one.value] else { return }
+        w.way(&m, if one.way == .first then step.other else step.region, one.holds, one.to, at, one.guessed)
+        // As in [branch].
+        if one.way != .neither {
+          s.code.bind(&s.room, one.done)
+          let was = s.code.cold
+          s.code.cold = true
+          s.code.bind(&s.room, one.other)
+          w.way(&m, if one.way == .first then step.region else step.other, one.holds, one.to, at, one.guessed)
+          s.code.jump(&s.room, one.done)
+          s.code.cold = was
+        } else {
+          s.code.jump(&s.room, one.done)
+          s.code.bind(&s.room, one.other)
+          w.way(&m, step.other, one.holds, one.to, at, one.guessed)
+          s.code.bind(&s.room, one.done)
+        }
+      }
+    }
+  }
+}
+
+// Writes the jump that [one] asks for, or puts into [waiting] what it takes, in the reverse of its order.
+positional fn jump_part(w: &Work, one: Due, waiting: &Lists.List(Due)) {
+  let s = &w.s
+  let holds = one.holds
+  let to = one.to
+  let odds = one.odds
+  let guessed = one.guessed
+  let made = w.by[one.value] else 0
   if made != 0 {
     let step = s.body.steps[made - 1] else { return }
     if step.op == .complement {
-      w.jump_when(&m, s.body.reads(step)[0] else 0, not holds, to, at, Tallying.turned(odds), guessed)
+      let part = s.body.reads(step)[0] else 0
+      let due = Due(value = part, holds = not holds, to = to, odds = Tallying.turned(odds), guessed = guessed)
+      s.room.push(&waiting, due)
       return
     }
     if step.op == .bits_and or step.op == .bits_or {
@@ -894,54 +1025,50 @@ positional fn jump_when(
       let second = s.body.reads(step)[1] else 0
       // The second part is asked only where the first leaves it open, so its jump goes as often as that says.
       let body = &s.body
-      let one = Tallying.held(&body, first, odds)
-      let other_odds = Tallying.left_open(step.op, odds, one, Tallying.held(&body, second, Tallying.Odds()))
-      // Where one part that is [holds] decides it, each part jumps by itself; else the first can only pass.
+      let alone = Tallying.held(&body, first, odds)
+      let other_odds = Tallying.left_open(step.op, odds, alone, Tallying.held(&body, second, Tallying.Odds()))
+      // Where one part that is `holds` decides it, each part jumps by itself; else the first can only pass.
       if (step.op == .bits_or) == holds {
-        w.jump_when(&m, first, holds, to, at, one, false)
-        w.jump_when(&m, second, holds, to, at, other_odds, guessed)
+        s.room.push(&waiting, Due(value = second, holds = holds, to = to, odds = other_odds, guessed = guessed))
+        s.room.push(&waiting, Due(value = first, holds = holds, to = to, odds = alone))
         return
       }
       let past = s.code.label()
-      w.jump_when(&m, first, not holds, past, at, one, false)
-      w.jump_when(&m, second, holds, to, at, other_odds, guessed)
-      s.code.bind(&s.room, past)
+      s.room.push(&waiting, Due(is = .bind, to = past))
+      s.room.push(&waiting, Due(value = second, holds = holds, to = to, odds = other_odds, guessed = guessed))
+      s.room.push(&waiting, Due(value = first, holds = not holds, to = past, odds = alone))
       return
     }
     if step.op == .branch {
       let other = s.code.label()
       let done = s.code.label()
-      let behind = w.behind(step)
+      let way = w.behind(step)
+      let rest = Due(
+        is = .behind,
+        value = made - 1,
+        holds = holds,
+        to = to,
+        guessed = guessed,
+        way = way,
+        other = other,
+        done = done,
+      )
+      s.room.push(&waiting, rest)
+      let part = s.body.reads(step)[0] else 0
       let asked = Tallying.odds_of(step)
       let by_data = step.answers == .guessed
-      w.jump_when(&m, s.body.reads(step)[0] else 0, behind == .first, other, at, asked, by_data)
-      w.way(&m, if behind == .first then step.other else step.region, holds, to, at, guessed)
-      // As in [branch].
-      if behind != .neither {
-        s.code.bind(&s.room, done)
-        let was = s.code.cold
-        s.code.cold = true
-        s.code.bind(&s.room, other)
-        w.way(&m, if behind == .first then step.region else step.other, holds, to, at, guessed)
-        s.code.jump(&s.room, done)
-        s.code.cold = was
-        return
-      }
-      s.code.jump(&s.room, done)
-      s.code.bind(&s.room, other)
-      w.way(&m, step.other, holds, to, at, guessed)
-      s.code.bind(&s.room, done)
+      s.room.push(&waiting, Due(value = part, holds = way == .first, to = other, odds = asked, guessed = by_data))
       return
     }
   } else {
-    let own = s.leaf(value, 0)
+    let own = s.leaf(one.value, 0)
     if own.what == .number {
       if (own.number != 0) == holds { s.code.jump(&s.room, to) }
       return
     }
   }
-  let test = w.test(value, 0)
-  s.code.compare(&s.room, test.size, test.a, test.b)
+  let test = w.test(one.value, 0)
+  w.set_flags(test)
   let cond = if holds then test.cond else Notes.other(test.cond)
   let told = Tallying.jump(odds, holds)
   let _ = s.code.add(&s.room, Lir.Ins(op = .jcc, cond = cond, guessed = guessed, label = to, told = told), [], [])
@@ -983,6 +1110,21 @@ positional fn in_region(w: &Work, before: [u32], number: u32) -> u32 {
   return sat((before[own.end] else 0) - (before[own.first] else 0))
 }
 
+// The most steps that take time of a way that calls and is laid behind outside a loop. What is behind the body takes no
+// part in the choice of registers, which work that a function usually does must not be left out of. Nothing has
+// measured it on Zen 2 or Zen 4.
+const most_aside: u32 = 32
+
+// Outside a loop: a short way that calls, beside one that neither calls nor loops. Behind the body its calls take no
+// register from what the other way holds, which then saves none of its caller: the few values that a rare call needs
+// wait in the frame around it. A wrong guess costs two jumps and those moves, once. A [usual] of 0 is a branch without
+// that side.
+positional fn is_aside(w: &Work, calling: u32, usual: u32) -> bool {
+  if usual != 0 and (w.in_region(w.calls, usual) != 0 or w.in_region(w.loops, usual) != 0) { return false }
+  if w.in_region(w.calls, calling) == 0 or w.in_region(w.loops, calling) != 0 { return false }
+  return w.in_region(w.timed, calling) <= most_aside
+}
+
 // In a loop a way that calls is taken for the rare one where the other way calls nobody and all that this one writes is
 // written behind the call too: what a list does where it has room, beside what it does to get some first. That both
 // come to the same says that the call only got what was missing. Of `if p(x) { f(x) } else { n += 1 }` nothing says
@@ -992,9 +1134,13 @@ positional fn in_region(w: &Work, before: [u32], number: u32) -> u32 {
 // That is a guess, and a wrong one costs two jumps in a turn. A right one leaves the call and what it needs out of the
 // lines that a turn walks, and out of what the registers are chosen by.
 positional fn behind(w: &Work, step: Pir.Step) -> Behind {
-  if w.s.code.cold or step.other == 0 { return .neither }
-  if step.answers == .apart or step.answers == .mostly { return .other }
-  if w.s.code.loop == Lir.none_such { return .neither }
+  if w.s.code.cold { return .neither }
+  if step.other != 0 and (step.answers == .apart or step.answers == .mostly) { return .other }
+  if w.s.code.loop == Lir.none_such {
+    if w.is_aside(step.region, step.other) { return .first }
+    return if step.other != 0 and w.is_aside(step.other, step.region) then .other else .neither
+  }
+  if step.other == 0 { return .neither }
   if w.is_rare(step.other, step.region) { return .other }
   if w.is_rare(step.region, step.other) { return .first }
   return .neither
@@ -1074,9 +1220,22 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
   let odds = Tallying.odds_of(step)
   let guessed = step.answers == .guessed
   if step.other == 0 {
-    w.jump_when(&m, c, false, done, at, odds, guessed)
-    w.region(&m, step.region, inner)
+    if w.behind(step) == .neither {
+      w.jump_when(&m, c, false, done, at, odds, guessed)
+      w.region(&m, step.region, inner)
+      s.code.bind(&s.room, done)
+      return
+    }
+    // The only side stands behind the body, and jumps back.
+    let there = s.code.label()
+    w.jump_when(&m, c, true, there, at, odds, guessed)
     s.code.bind(&s.room, done)
+    let was = s.code.cold
+    s.code.cold = true
+    s.code.bind(&s.room, there)
+    w.region(&m, step.region, inner)
+    s.code.jump(&s.room, done)
+    s.code.cold = was
     return
   }
   let other = s.code.label()
@@ -1336,7 +1495,7 @@ positional fn turn_over(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth
       return
     }
     let test = w.test(value, 0)
-    s.code.compare(&s.room, test.size, test.a, test.b)
+    w.set_flags(test)
     cond = if holds then test.cond else Notes.other(test.cond)
   }
   s.moves(to.used(), from.used())

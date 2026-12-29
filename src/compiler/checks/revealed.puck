@@ -377,6 +377,8 @@ positional fn note(
   }
   let f = m.functions.get(step.number) else Modules.Function()
   let rows = Summaries.rows(&m, others, step.number)
+  // Nobody can say what such a function shows, and nothing is told that would rest on it.
+  if Summaries.is_lost(rows) or (not Summaries.is_read(rows) and Summaries.is_stopped(others, f)) { return }
   // Of a function of another module that has no code here, as that of an interface, nobody knows what it shows.
   let is_unknown = f.code.regions.count == 0 and not Summaries.is_read(rows)
   var k: u32 = 0

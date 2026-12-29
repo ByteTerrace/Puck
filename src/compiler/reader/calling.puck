@@ -553,6 +553,8 @@ export positional fn one_argument(c: &Writing.Writer, node: u32, args: u32, type
 // ---- What is told of members
 
 positional fn missing_member(c: &Writing.Writer, args: u32, type: u32, name: u32) {
+  // The member can have a default that could not be worked out, and why was said where the mistake is.
+  if c.s.row(type).is.marks & .unsaid != .none { return }
   let end = sat(c.s.tree.span(args).end - 1)
   c.s.tell(.T021, args, "`{a}` needs an initial value for `{b}`", Typing.told(&c.s, type), c.s.text(name))
   if c.s.row(type).is.marks & .positional != .none {

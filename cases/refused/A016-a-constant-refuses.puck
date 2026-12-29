@@ -1,0 +1,26 @@
+// A `fault` that runs while a constant is worked out refuses it. What is told has the words, the function where the
+// `fault` stands and the calls by which it was reached.
+module Reached
+fn teeth(of: u32) -> u32 {
+  if of < 6 { fault("a gear has at least 6 teeth") }
+  return of
+}
+fn train(of: u32) -> u32 { return teeth(of = of) }
+const gears: u32 = train(of = 4)  // says A016 "a gear has at least 6 teeth", "`fault` stands in `Reached.teeth`", "`train` -> `teeth`"
+
+/// The `fault` can stand in the block of the constant itself.
+module Own
+fn half(of: u32) -> u32 { return of / 2 }
+const share: u32 = {  // says A016 "an odd share", "`fault` stands in `Own`"
+  let all = half(of = 10)
+  if all != 4 { fault("an odd share") }
+  all
+}
+
+/// A call that only refuses runs also where the value of the constant is known without it.
+module Unread
+fn vet(of: u32) { if of != 0 { fault("this was never to be built") } }
+const size_of_it: u32 = {  // says A016 "this was never to be built", "`fault` stands in `Unread.vet`"
+  vet(of = 1)
+  5
+}

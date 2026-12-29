@@ -158,6 +158,7 @@ export struct Link {
   other: u32 = 0
   handed: Spans.Span = Spans.Span()  /// In [Loom.handed].
   veiled: u64 = 0                    /// Which of the values that blocks change are secrets, a bit for each.
+  changed: u32 = 0                   /// How many of the values that blocks change the call hands on: its last results.
 }
 
 /// What a function was handed for one of its parameters that is a function, or hands on for one of those that it calls:

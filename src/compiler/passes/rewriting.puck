@@ -2,7 +2,8 @@
 /// by the rules of `Folds`, each step that has to stay in order as an item. What is known at a step is known by then,
 /// so these are no passes but what the one walk does where it comes to
 ///
-/// - **a call**: the function is walked through in its place, if it is small, with the arguments for its parameters,
+/// - **a call**: the function is walked through in its place, if it is small or its common way is, with the arguments
+///   for its parameters. On a side of a branch that seldom runs one with calls of its own stays a call,
 /// - **a branch**: a side that nothing takes is left out, a check that ends the program lets the rest go on as if it
 ///   had no branch, and one of two values without any work is a choice,
 /// - **a load**: it is what was last known to lie there, or it goes in front of the loops that do not write there,
@@ -139,6 +140,8 @@ export struct Walker {
   /// can tell more: how far it counts, and that it is never 0.
   hands: bool
   fails: bool                  /// Whether it met what it does not know. Then the function stays as it was.
+  /// Whether the walk is in a side of a branch that seldom runs ([Scouting.Scout.seldom]).
+  aside: bool
 }
 
 // ---- The function
@@ -167,6 +170,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.took = false
   w.hands = false
   w.fails = false
+  w.aside = false
   w.is_node = f.effect == .node
   let frames: &[Frame] = p.room.zeros(1)
   let g = &frames[0] else { return }
@@ -750,6 +754,15 @@ positional fn side_of(w: &Walker, g: &Frame, r: u32) -> Spans.Span {
   return if r != 0 then through(&w, &g, r) else Spans.Span()
 }
 
+// The same where the other side can run too, so that one of the two may seldom do.
+positional fn way_of(w: &Walker, g: &Frame, r: u32) -> Spans.Span {
+  let was = w.aside
+  w.aside = was or (g.scout.seldom[r] else false)
+  let made = side_of(&w, &g, r)
+  w.aside = was
+  return made
+}
+
 // Walks through the branch [step], which asks [asks], and returns the nodes that it gives.
 positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.Span {
   let p = &w.p
@@ -766,7 +779,7 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
     let first = w.was.count
     let held = w.p.room.copy(w.held.used())
     p.learns(asks, holds)
-    let _ = through(&w, &g, one)
+    let _ = way_of(&w, &g, one)
     let none_ = stack(Lists.List(Was))
     undoes(&w, first, &none_)
     p.forgets(mark)
@@ -790,7 +803,7 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
 
   let one = p.opens(false)
   p.learns(asks, true)
-  let yes = side_of(&w, &g, step.region)
+  let yes = way_of(&w, &g, step.region)
   let yes_cells = stack(Lists.List(Was))
   undoes(&w, first, &yes_cells)
   p.forgets(mark)
@@ -802,7 +815,7 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
 
   let two = p.opens(false)
   p.learns(asks, false)
-  let no = side_of(&w, &g, step.other)
+  let no = way_of(&w, &g, step.other)
   p.forgets(mark)
   p.closes(two)
   wrap(w.still += 1)
@@ -1043,8 +1056,15 @@ positional fn threads(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans
     p.room.push(&p.moves, Pools.Moves(from = from, to = to, now = now))
     let is: bool? = if nth == 0 then yes else no
     var answer = p.known(asks)
-    if let one = is { answer = p.truth(one) }
+    // Where this side of the branch in front decides, only one side of this one is walked, and it is as seldom as it
+    // is beside the other.
+    let was_aside = w.aside
+    if let one = is {
+      answer = p.truth(one)
+      w.aside = was_aside or (g.scout.seldom[if one then step.region else step.other] else false)
+    }
     let made = asked(&w, &g, step, answer)
+    w.aside = was_aside
     for n in p.listed(made) { p.room.push(&ends[nth], p.stand(n)) }
     undoes(&w, first, &changed[nth])
     for k in 0..changed[nth].count {
@@ -2037,6 +2057,11 @@ positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   let one = w.callees[step.symbol] else { return false }
   if not w.order.calls or one.row == 0 or one.stays or not one.is_done { return false }
   if one.size <= w.order.most and one.buffers == 0 { return w.p.nodes.count <= most_nodes }
+  // On a side that seldom runs a function with calls of its own stays one, also where this is the only call of it:
+  // written in, its registers and its length are the caller's on every way, to spare a call that is seldom made.
+  if w.aside and one.has_calls { return false }
+  // A short way with rare ones beside it goes in, however many call it. `short_way` has weighed the copies.
+  if one.short_way { return w.p.nodes.count <= most_nodes and sat(w.size + one.size) <= w.order.whole }
   let rest = rest_of(&w, &g, step, one)
   let is_worth = rest.gone > 0 and rest.gone >= sat(rest.left + rest.gone) / least_share
   if is_worth and one.buffers == 0 and rest.left <= w.order.known {

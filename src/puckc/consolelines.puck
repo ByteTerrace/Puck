@@ -59,7 +59,15 @@ export positional fn read(r: &Supplies.Supply, text: [u8], s: &Script) -> bool {
   s.book.source = s.text
   s.book.supply.open(&r.from)
   if length(text) > most_bytes {
-    s.book.tell(.R013, 0, 0, "a script has at most {a} bytes\nhelp: Send it in parts.", r.decimal(most_bytes), "")
+    s.book.number = most_bytes
+    s.book.tell(
+      .R013,
+      0,
+      0,
+      "this script has {a} bytes, and a script can have {number}, which is what one line to a running world holds\nhelp: Send it in parts.",
+      r.decimal(length(text)),
+      "",
+    )
     return false
   }
   let whole = r.joined([front, text, "\n}\n"])
@@ -147,7 +155,15 @@ positional fn statements(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree) {
   while at < end bound greatest(u32) {
     if s.lines.count >= most_lines {
       let there = place_of(&tree, at)
-      s.book.tell(.R013, there.start, there.end, "a script has at most 64 statements\nhelp: Send it in parts.", "", "")
+      s.book.number = most_lines
+      s.book.tell(
+        .R013,
+        there.start,
+        there.end,
+        "this is one statement more than the {number} that a script can have\nhelp: Send this statement and those behind it as a script of their own.",
+        "",
+        "",
+      )
       return
     }
     let line = stack(Line(does = .read))
@@ -482,6 +498,18 @@ positional fn starts(text: [u8], with: [u8]) -> bool {
 }
 
 example { starts("Boats.hold\ntide.cast(size = 20", "console:2:") }
+// A script past one of its limits is told with what it has and what the limit is.
+example {
+  let many = stack([u8; 32769])
+  for k in 0..length(many) { many[k] = ' ' }
+  starts(many, "console:1:1: error R013: this script has 32769 bytes, and a script can have 32768, which is what one")
+}
+example {
+  let lines = stack([u8; 650])
+  // 65 lines of `a.aaaaaaa`, each of which reads a field.
+  for k in 0..length(lines) { lines[k] = if k % 10 == 9 then '\n' else if k % 10 == 1 then '.' else 'a' }
+  starts(lines, "console:65:1: error R013: this is one statement more than the 64 that a script can have")
+}
 example { starts("Boats.", "console:1:7: error S001") }
 example { starts("let a = 1", "console:1:1: error S001: a line reads a field") }
 example { starts("1 + 2", "console:1:1: error S001") }

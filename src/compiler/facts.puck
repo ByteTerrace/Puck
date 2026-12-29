@@ -497,11 +497,17 @@ positional fn stops(f: &Facts, c: &Edited.Code, at: u32) -> bool {
   c.begin()
   for v in c.reads(test) {
     let now = c.stand(f.on_way(v))
-    if number_of(&c, now) == none { return false }
+    if number_of(&c, now) == none {
+      c.begin()
+      return false
+    }
     c.set_known(v, now)
   }
   c.work_out(test)
-  return (c.known(c.result(test))[0] else 1) == 0
+  let ends_here = (c.known(c.result(test))[0] else 1) == 0
+  // What was noted holds on this way alone.
+  c.begin()
+  return ends_here
 }
 
 // At least how much more, or less if not [up], the loop [at] has in [value] than in its parameter [p], or [unknown].

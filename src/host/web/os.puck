@@ -312,6 +312,9 @@ export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   return to[0..count] else none
 }
 
+/// A page has no list of its variables, only the ones that are asked for by name ([variable]), so this returns `none`.
+export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? { return none }
+
 /// Makes a folder. Returns `false` if it is there.
 export fn create_dir(path: ptr) -> bool {
   if folder_make(path = path) != 0 { return true }

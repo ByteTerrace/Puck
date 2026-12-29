@@ -413,7 +413,7 @@ positional fn stepped(
   // Numbers that waited, as `x += if a then 1 else 3`, are of the target's type.
   by = again(&c, by, type)
   if becomes == .saturate { c.sense.stops = node }
-  let sum = Operating.combined(&c, op, was, by, node, type)
+  let sum = written_around(&c, Operating.combined(&c, op, was, by, node, type))
   c.sense = sense
   if sum.is == .broken { return nowhere }
   if becomes == .nothing { return stored(&c, sum, type, node) }
@@ -765,7 +765,8 @@ positional fn value_line(c: &Writing.Writer, node: u32) {
   }
   if c.is_test {
     let found = expression(&c, part, c.s.plain(.bool))
-    if found.is == .nothing or found.is == .broken { return }
+    // A `fault` alone on its line asks nothing.
+    if found.is == .nothing or found.is == .broken or c.draft.is_dead { return }
     if Standalones.stands_alone(&c, found, node, is_call) { return }
     let asked = Settling.condition_of(&c, found, part)
     if asked != nowhere { Testing.holds(&c, node, asked) }
@@ -812,7 +813,7 @@ positional fn call_line(c: &Writing.Writer, node: u32) {
   if found.is == .value and not is_maybe { Standalones.dropped(&c, found, node) }
   // An `else` says what happens where there is none, and not what becomes of what there is.
   if is_maybe and not found.can_drop and Invocations.route(&c, part, 0).means == .function {
-    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Bind the result with `let`.", "", "")
+    Standalones.leaves_unused(&c, node, "This call leaves its result unused\nhelp: Bind the result with `let`.")
   }
 }
 
@@ -1486,7 +1487,7 @@ positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Fou
       if not Expressing.makes(&c, node, want) { return Settling.waiting(&c, node) }
       return made_of(&c, node, want, false)
     }
-    Unary { return unary(&c, node, want) }
+    Unary { return written_around(&c, unary(&c, node, want)) }
     Binary { return binary(&c, node, want) }
     Conditional { return choice(&c, node, want) }
     Match { return matched(&c, node, want, true) }
@@ -1678,7 +1679,7 @@ positional fn binary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
   let x = c.s.first(node)
   let y = c.s.part(node, 1)
   if Operating.is_compared(&c, node) {
-    return compared(&c, Operating.signed(c.s.own(node)), x, y, node)
+    return written_around(&c, compared(&c, Operating.signed(c.s.own(node)), x, y, node))
   }
   let state = stack(Operating.begins_sum(&c, node, want))
   var first = value(&c, x, unmade(&c, x, Operating.wants_left(&c, &state)))
@@ -1692,7 +1693,15 @@ positional fn binary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
   second = again(&c, second, Operating.again_right(&c, &state, second))
   first = kept_lanes(&c, first, second, state.want, Operating.due_beside(&c, state.op, second.type, state.want))
   first = again(&c, first, Operating.again_first(&c, &state, second))
-  return Operating.sum(&c, &state, first, second)
+  return written_around(&c, Operating.sum(&c, &state, first, second))
+}
+
+// [found], which an operator, a conversion or a built-in of the source gives. Where that is the value of a call as it
+// is, as of `f() + 0` or `wrap(f())`, the call is computed with all the same. Not for `and` and `or`, whose right side
+// hands a tail call on.
+positional fn written_around(c: &Writing.Writer, found: Writing.Found) -> Writing.Found {
+  if found.is == .value { c.draft.computed(found.value) }
+  return found
 }
 
 // What a part that a sum or a comparison reads is wanted as: a vector in brackets is not made before what stands
@@ -1929,7 +1938,7 @@ positional fn converted(c: &Writing.Writer, node: u32, args: u32, type: u32) -> 
     c.sense = state.sense
     given = again(&c, given, type)
   }
-  return Constructing.convert(&c, &state, given)
+  return written_around(&c, Constructing.convert(&c, &state, given))
 }
 
 // A built-in by its name. A query (`Intrinsics.is_query`) is your `Queries`.
@@ -1945,7 +1954,7 @@ positional fn built_in(c: &Writing.Writer, node: u32, at: u32, args: u32, want: 
     Intrinsics.given(&c, &call, given)
   }
   if call.unread { unread(&c, args) }
-  return Intrinsics.ends(&c, &call)
+  return written_around(&c, Intrinsics.ends(&c, &call))
 }
 
 /// The parts of the `for` [node].

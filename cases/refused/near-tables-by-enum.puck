@@ -48,6 +48,6 @@ module NamesInARow
 const rows: [[u32; 2]; 2] = [[1, 2], second = [3, 4]]  // says T033
 module NamesInAList
 fn total(of: [u32]) -> u32 { return of[0] else 0 }
-fn f() -> u32 { return total(of = [first = 1]) }  // says T033 placeholder, R013
+fn f() -> u32 { return total(of = [first = 1]) }  // says T033 placeholder, T022
 module NamesInTheState
 state { stock: [u8; 2] = [one = 1, two = 2] }  // says T033, T033

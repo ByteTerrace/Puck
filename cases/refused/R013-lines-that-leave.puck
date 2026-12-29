@@ -1001,6 +1001,6 @@ fn f(a: u32) -> u32 {
   if a == 997 { return 998 }
   if a == 998 { return 999 }
   if a == 999 { return 1000 }
-  if a == 1000 { return 1001 }  // says R013
+  if a == 1000 { return 1001 }  // says R013 "one more than the 1000 lines"
   return a
 }

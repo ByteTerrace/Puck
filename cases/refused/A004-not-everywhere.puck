@@ -1,0 +1,18 @@
+// A constant is the same on every machine that compiles it, so its run ends at what would answer otherwise.
+raw module Stamped
+
+fn stamp() -> u64 { return time_stamp() }
+
+// says A004 "Its run ended in `stamp`", "it reads a clock of the processor"
+const started: u64 = stamp()
+
+/// Which bits a number that is none has differs between processors.
+module NoNumber
+
+fn nought(of: u32) -> u32 {
+  let x = float32(of)
+  return raw(x / x)
+}
+
+// says A004 "Its run ended in `nought`", "a `float32` that is no number"
+const odd: u32 = nought(of = 0)

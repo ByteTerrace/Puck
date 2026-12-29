@@ -447,7 +447,8 @@ positional fn block_type(w: &Weaving.Loom, region: u32) -> u32 {
   for k in 0..f.params.count {
     let param = w.l.heads.params[i64(f.params.at) + k] else { break }
     if w.l.row(param.type).is.form != .behaviour { continue }
-    if (w.l.body.handed[u64(call.extra) + nth] else Core.Handed()).number == region {
+    let one = w.l.body.handed[u64(call.extra) + nth] else Core.Handed()
+    if one.is == .block and one.number == region {
       return Weaving.param_type(&w, param, Filling.closed_run(&w.desk, call.other, w.given))
     }
     wrap(nth += 1)
@@ -585,8 +586,9 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
   var link = Weaving.Link(number = own.number, other = own.other)
   let threads = stack(Lists.List(Pir.Type))
   if blocks > 0 {
-    link.handed = hands_over(&w, own, f, &operands, &threads)
+    link.handed = hands_over(&w, own, f, target != 0, &operands, &threads)
     link.veiled = w.changed_veiled
+    link.changed = threads.count
   }
   if target != 0 and Weaving.is_jump(&w, at) {
     jumps(&w, wrap(target - 1), operands.used())
@@ -683,11 +685,14 @@ positional fn changes(w: &Weaving.Loom, from: u32, now: [u32]) {
 }
 
 // Puts behind [operands] what the blocks and functions take that the call [own] of [f] hands over, and behind that what
-// they change, whose types go to [threads]. Returns what stands for each parameter that is a function.
+// they change, whose types go to [threads]. A call [on_loop], to a member of the cycle that is merged, hands on all that
+// the caller was handed, also where nothing of what it hands over changes it: the members of a loop change alike.
+// Returns what stands for each parameter that is a function.
 positional fn hands_over(
   w: &Weaving.Loom,
   own: Core.Step,
   f: Modules.Function,
+  on_loop: bool,
   operands: &Lists.List(u32),
   threads: &Lists.List(Pir.Type),
 ) -> Spans.Span {
@@ -767,7 +772,7 @@ positional fn hands_over(
     made.taken = Spans.between(at = at, end = w.types.count)
     l.c.room.push(&w.handed, made)
   }
-  if goes_on {
+  if goes_on or on_loop {
     // Those that the function was handed stand behind its own.
     for k in 0..w.threads.count {
       if Weaving.has_bit(w.veiled, k) {
