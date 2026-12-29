@@ -1,0 +1,13 @@
+// The key `a` is how earlier saves call `b`, so another field cannot have it.
+module Retaken
+
+state {
+  b: u32
+  a: u32
+}
+
+world Bay {
+  rate 60
+  Retaken()  // says LAY07 by compose "Key `a` already identifies `b` in earlier saves", "`b` is declared here"
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

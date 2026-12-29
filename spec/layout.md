@@ -200,6 +200,11 @@ Zero padding, gaps, free slots and unused occupancy bits at tick boundaries.
 Derive [migration steps](plan.md#7-migration-programs) by matching module
 instances, state fields and members by key or `was`.
 
+An edit that no derived step can carry out is refused. `LAY07` says that what a save can hold is no longer found by
+its key: a field, variant or flag or its earlier key, or a script's `wait`. `LAY08` says that it is found and its
+value cannot be derived. Either is told where the world seats the module, or at the export for answer rows, with the
+way to the value. A field that the world's source declares is shown too.
+
 - Copy unchanged values even when moved. Missing
   fields take defaults from the first plan that adds them to that save.
   Report dropped blocks and field paths once. Retire removed keys unless reused or in `_world` (`LAY07`). Refuse a new function export beside a removed one

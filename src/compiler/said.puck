@@ -47,6 +47,7 @@ export enum Code: u8 {
   SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
   SEC09 = 184 E020 = 185 T051 = 186 T052 = 187
   T053 = 188 E021 = 189 A016 = 190 T054 = 191 T055 = 192 T056 = 193
+  LAY08 = 194
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -499,6 +500,7 @@ const code_names: [[u8]] = [
   "T054",
   "T055",
   "T056",
+  "LAY08",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -576,7 +578,8 @@ const rules: [[u8]; Code] = [
   L009 = "Use single quotes for one ASCII character and double quotes for other text.",
   L010 = "A character literal contains exactly one character.",
   L011 = "Control characters in a character literal must use an escape sequence such as `\\t`.",
-  LAY07 = "Use `from` when renaming an instance or export to preserve its saved identity.",
+  LAY07 = "What a save can hold is found again by its key: keep it, name it in `from` under its new one, or retire it.",
+  LAY08 = "A change of state that no step can derive, such as a narrower range or a lost `?`, needs a `migrate` block.",
   N001 = "Each name must refer to a declaration in scope, a built-in or a module.",
   N002 = """
   import: An owner input already imports its module. Remove the extra `import`.

@@ -908,10 +908,9 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   }
   if w.made.stop == .none { return true }
   if w.made.stop == .wrong { return false }
-  let why: [u8] = if w.made.stop == .room then "out of memory"
-      else if w.made.stop == .refused then w.made.said
-      else "incompatible plan components"
-  return refuse(&w, name, w.room.joined(["cannot compose the plan: ", why, ": ", w.made.about]))
+  let why: [u8] = if w.made.stop == .room then "out of memory" else "incompatible plan components"
+  let more: [u8] = if w.made.about == "" then "" else ": "
+  return refuse(&w, name, w.room.joined(["cannot compose the plan: ", why, more, w.made.about]))
 }
 
 // ---- The numbers of instances

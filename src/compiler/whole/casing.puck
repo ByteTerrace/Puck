@@ -289,6 +289,12 @@ positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, said: u32, to: &Loo
     })
     if is_there { continue }
     let trust = if one.edits == 0 then "no edit" else word_of(one.trust)
+    let places = stack(Lists.List(u8))
+    for edit in one.all[one.said.edits.start..][0..one.said.edits.length] else [] {
+      if edit.trust != .place { continue }
+      m.room.push_all(&places, one.words[edit.text.start..sat(edit.text.start + edit.text.length)] else "")
+      m.room.push(&places, '\n')
+    }
     m.room.push(
       &to.heard,
       Expectations.Heard(
@@ -299,6 +305,7 @@ positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, said: u32, to: &Loo
         problem = m.room.copy(one.problem),
         note = m.room.copy(one.note),
         help = m.room.copy(one.help),
+        places = places.used(),
         shown = m.room.copy(one.shown),
         is_remark = Sourcing.is_remark(one.said),
       ),

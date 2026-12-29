@@ -1,0 +1,12 @@
+/// The state that `LAY07-key.puck` takes over.
+module Retaken
+
+state {
+  b: u32 from a
+}
+
+world Bay {
+  rate 60
+  Retaken()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

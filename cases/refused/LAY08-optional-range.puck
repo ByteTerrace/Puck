@@ -5,6 +5,6 @@ state { n: u32 in 5..=10? }
 
 world Bay {
   rate 60
-  Narrowed()  // says LAY08 by compose "changed from `u32 in 0..=20?` to `u32 in 5..=10?`"
+  Narrowed()  // says LAY08 by compose "changed from `u32 in 0..=20?` to `u32 in 5..=10?`", "`n` is declared here"
   budget { cpu 32 KiB, gpu 1 MiB }
 }

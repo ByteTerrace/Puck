@@ -48,7 +48,6 @@ export enum Stop: u32 {
   room = 1             /// there was no more memory
   order = 2            /// the order is none, or does not go with the world, or an interface cannot be read
   wrong = 3            /// a mistake, which it has told
-  refused = 4          /// the state of the running plan does not go into the new one
 }
 
 /// What was composed.
@@ -59,11 +58,6 @@ export struct Composed {
   frame: [u8]          /// the program of the frame, if anything is drawn
   layouts: [Laid]      /// those that the plan names
   dropped: [u8]        /// what the state loses of the running plan, each name with its length in 16 bits
-  /// If it is refused: the number of the LAY code, what is said of it, the member, and the key that is missing there.
-  code: u32
-  said: [u8]
-  member: [u8]
-  key: [u8]
   about: [u8]          /// Where it stops for no mistake of the world, what was found amiss.
 }
 
@@ -1145,6 +1139,34 @@ positional fn arena(w: &Work, plan: &Blueprints.Plan) -> [u8] {
   return all
 }
 
+// Tells why the state of the running plan does not go into the new one: at the line that seats the module, or for what
+// the world holds itself at the export, or else at the name of the world. A field that the same source declares is shown.
+positional fn tell_refused(w: &Work, code: Said.Code, it: &Derivation.Derived) {
+  let c = &w.world
+  let instances = w.instances()
+  var at = c.own_name()
+  var module: [u8] = ""
+  // The blocks of a plan are the world's own and then those of the instances, so number 0 has no instance.
+  if let one = instances[wrap(it.block - 1)] {
+    at = c.name_span(one.at)
+    module = w.world.known[one.module].name else ""
+  } else if let shared = first(for e in c.world.exports.used() where e.name == it.field) {
+    at = c.name_span(shared.at)
+  }
+  if not w.refuse(code, at, "{a}\nhelp: {b}", [it.said, it.help]) or module == "" { return }
+  let tree = stack(c.tree)
+  for unit in c.parts(&tree, 0, .Module) {
+    if tree.declared(unit) != module { continue }
+    for block in c.parts(&tree, unit, .State) {
+      for field in c.parts(&tree, block, .Field) {
+        if tree.own_name(field, 0) != it.field { continue }
+        c.book.d = it.field
+        c.more(c.name_span(field), "\nplace: `{d}` is declared here")
+      }
+    }
+  }
+}
+
 // Derives the program that takes a state [before] to the plan, for a state from the arena [from].
 positional fn derive(w: &Work, before: [Derivation.Block], from: [u8]) -> Blueprints.Migration {
   let derived = stack(Derivation.Derived)
@@ -1152,13 +1174,7 @@ positional fn derive(w: &Work, before: [Derivation.Block], from: [u8]) -> Bluepr
   if not Derivation.derive(before = before, after = after, cuts = w.cuts, to = &derived, from = &w.supply.from) {
     w.supply.mark_short()
   }
-  if derived.refused != 0 and not w.is_stopped() {
-    w.halt(.refused, "")
-    w.to.code = derived.refused
-    w.to.said = derived.said
-    w.to.member = derived.member
-    w.to.key = derived.key
-  }
+  if let code = derived.refused { w.tell_refused(code, &derived) }
   w.to.dropped = derived.dropped.used()
   let program = stack(w.pen())
   let _ = program.word(derived.steps)

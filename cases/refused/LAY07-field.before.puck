@@ -1,0 +1,13 @@
+/// The state that `LAY07-field.puck` takes over.
+module Dropped
+
+state {
+  kept: u32
+  gone: u32
+}
+
+world Bay {
+  rate 60
+  Dropped()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

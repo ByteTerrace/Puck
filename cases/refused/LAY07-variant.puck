@@ -1,0 +1,14 @@
+// A save can hold `south`, and no variant continues it.
+module Turned
+
+enum Way: u8 { north = 1 east = 2 }
+
+state {
+  h: Way = .north
+}
+
+world Bay {
+  rate 60
+  Turned()  // says LAY07 by compose "Variant `h/south` has no successor", "`h` is declared here"
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
