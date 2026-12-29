@@ -774,7 +774,23 @@ export positional fn go(
     // compiler tells them apart.
     let image = stack(Binaries.Image)
     if Making.program(&h, order_of(host, tries, crew), &image) {
-      run_coded(run_coded(&h, &room, &image, host, all, of, handed(&s), web_places, &told, crew, &by, tries, way, &s.apart)h, &room, &image, host, all, of, handed(&s), web_places, &s.keeper, &told, crew, &by, tries, way, &s.apart)
+      run_coded(
+        &h,
+        &room,
+        &image,
+        host,
+        all,
+        of,
+        handed(&s),
+        web_places,
+        &s.keeper,
+        &told,
+        crew,
+        &by,
+        tries,
+        way,
+        &s.apart,
+      )
     }
   } else {
     for k in 0..length(of.left) {
