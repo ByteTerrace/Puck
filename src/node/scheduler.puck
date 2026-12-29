@@ -144,7 +144,7 @@ struct World {
   state: WorldState
   id: [u8; 32] identity: Identities.Identity
   row: u32         // 1 + its index in the boot record, or 0 if a question started it during this run.
-  sleeps: bool     // Does not run by itself, so it is or becomes a pattern: ports start worlds of its family, or [unnamed].
+  sleeps: bool     // Does not run by itself: ports start worlds of its family, or [unnamed]. So it is a pattern.
   unnamed: bool    // The replay as a text that plays does not name it, so only a question of another world begins it.
   keyed: bool      // It has a key: any question that names it goes there. It started from its family's pattern.
   place: u32 number: u64   // Place and number of the question that owns it. The number is 0 until the question was found.
@@ -5683,7 +5683,8 @@ positional fn hear_people(node: &State, now: u32) {
 
 /// Runs all worlds listed in [boot] until shutdown (`spec/abi.md` §1). Returns `0` on clean exit, `4` on fatal display
 /// failure, after the world in the window stopped, if the world of a replay in bytes was refused or if a world that an
-/// author runs could not have its save, `5` on host-table mismatch (ABI01) or startup failure, or [Boots.replay_parted].
+/// author runs could not have its save, `5` on host-table mismatch (ABI01) or startup failure, or
+/// [Boots.replay_parted].
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return exit_no_start }  // ABI01: host log is unusable.
   Shared(address(shared)).boot = boot

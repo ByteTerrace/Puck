@@ -137,10 +137,10 @@ fn says_text(text: [u8]) -> bool {
   return false
 }
 
-/// Makes the entries for the text [name], with nothing before the first tick, of a launch that keeps them apart from the
-/// worlds that somebody plays: one for each world of the release, as a launch without a replay has them. The node begins
-/// those that the text names, and the others when a world asks for one. Returns how many there are, or 0 after logging a
-/// refusal.
+/// Makes the entries for the text [name], with nothing before the first tick, of a launch that keeps them apart from
+/// the worlds that somebody plays: one for each world of the release, as a launch without a replay has them. The node
+/// begins those that the text names, and the others when a world asks for one. Returns how many there are, or 0 after
+/// logging a refusal.
 export fn worlds(
   text: [u8],
   name: [u8; 32],
