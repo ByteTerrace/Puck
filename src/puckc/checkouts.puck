@@ -233,14 +233,15 @@ export positional fn put_operands(
 
 /// Has [m] work as the options that every command takes say: `--in` with the folder to work in, `--cores` with a
 /// number, `--cache-at` with a folder, `--within` with the one that alone may be written, `--cache-read-only`, which
-/// nobody but `check --each` says, and `--cache-report`, `--cache-verify` and `--cache-fault` ([Shell.use_cache]).
-/// `--memory`, `--guard`, `--hashes` and `--processor` are taken before, by [Shell.open]. Returns `false` once it said
-/// what is wrong with one.
+/// nobody but `check --each` says, and `--cache-report`, `--cache-verify`, `--cache-fault` and `--cache-unsettled`
+/// ([Shell.use_cache]). `--memory`, `--guard`, `--hashes` and `--processor` are taken before, by [Shell.open]. Returns
+/// `false` once it said what is wrong with one.
 export positional fn take_settings(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool {
   if CommandLines.given(&typed, CommandLine.opt_cache_read_only) { m.only_reads_cache = true }
   if CommandLines.given(&typed, CommandLine.opt_cache_report) { m.use_cache("report") }
   if CommandLines.given(&typed, CommandLine.opt_cache_verify) { m.use_cache("verify") }
   if CommandLines.given(&typed, CommandLine.opt_cache_fault) { m.use_cache("fault") }
+  if CommandLines.given(&typed, CommandLine.opt_cache_unsettled) { m.use_cache("unsettled") }
   if let cores = CommandLines.value(&typed, CommandLine.opt_cores) { let _ = m.hold(cores) }
   // The other folders are named from the one that this changes to.
   if let folder = CommandLines.value(&typed, CommandLine.opt_in) {
