@@ -351,29 +351,6 @@ positional fn word_at(text: [u8], from: u64) -> [u8] {
   return rest[0..end] else ""
 }
 
-/// Notes the comments in the source of the page [of] that name one of [names] alone, in the code that they show or
-/// between two backticks: there it can also be something else.
-export positional fn look_at_comments(w: &Work, of: u32, names: [Said]) {
-  let tokens = &tree(&w, of)[0].tree.tokens
-  for i in 0..length(tokens.kinds) {
-    let text = tokens.trivia(sat(u32(i)))
-    let lines = stack(Texts.Cursor(rest = text))
-    while lines.rest != "" bound Views.most {
-      let from = sat(length(text) - length(lines.rest))
-      let line = lines.read_part('\n')
-      let at = Texts.find(text = line, part = "//") else { continue }
-      let words = line[at..]
-      let is_code = Texts.starts_with(text = words, front = "///     ")
-          or Texts.starts_with(text = words, front = "//     ")
-      for one in names {
-        if not (is_code and says(words, one.was, " (&,![{")) and not says(words, one.was, "`") { continue }
-        let place = behind(tokens.gap(sat(u32(i))), (from + at))
-        w.look_at(of, place, w.names.now.table.room.joined(["a comment names `", one.was, "`"]))
-      }
-    }
-  }
-}
-
 /// Finds what all names stand for in the pages [also] and in those that have one of [words]. Each has to be right, with
 /// all that it needs, and the others may be as they are. Returns `false` once it said which is not.
 export positional fn check(w: &Work, m: &Shell.Shell, words: [[u8]], also: [u32]) -> bool {
