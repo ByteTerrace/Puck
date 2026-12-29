@@ -103,6 +103,10 @@ export positional fn of_function(c: &Writing.Writer, f: Modules.Function, node: 
   read(&c, node, c.s.first(node), .function, f.params.count) else { far(&c, node) }
 }
 
+positional fn is_and(c: &Writing.Writer, node: u32) -> bool {
+  return c.s.kind(node) == .Binary and c.s.own(node) == "and"
+}
+
 positional fn read(
   c: &Writing.Writer,
   clause: u32,
@@ -111,9 +115,16 @@ positional fn read(
   count: u32,
 ) depth Desks.most_nested bound greatest(u32) {
   let one = Typing.ungrouped(&c.s, node)
-  if c.s.kind(one) == .Binary and c.s.own(one) == "and" {
-    read(&c, clause, c.s.first(one), whose, count) else { return }
-    read(&c, clause, c.s.part(one, 1), whose, count) else { return }
+  if is_and(&c, one) {
+    // A chain of `and` is as long as the source writes it, so it is gone along from its innermost.
+    var at = one
+    while is_and(&c, c.s.first(at)) bound nowhere { at = c.s.first(at) }
+    read(&c, clause, c.s.first(at), whose, count) else { return }
+    while true bound nowhere {
+      read(&c, clause, c.s.part(at, 1), whose, count) else { return }
+      if at == one { break }
+      at = c.s.tree.parent(at)
+    }
     return
   }
   if c.s.kind(one) == .Invoke and c.s.word(one, 0) == "all" {
