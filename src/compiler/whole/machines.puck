@@ -2,6 +2,10 @@
 /// gets the steps of a processor with all that it calls ([Versions]), and the interpreter takes them. What has code
 /// once keeps it for the next run.
 ///
+/// A constant is the same on every machine that compiles it, so a run ends at a step that would answer otherwise
+/// ([Interpreter.Run.same_everywhere]). What asks which features the processor has gets none. A foreign function, and
+/// with that the system, is not there to be called.
+///
 ///     let row = machine.code(&body, type) else { return none }
 ///     if not machine.readies() { return none }
 ///     machine.hands(type, bytes)               // an argument as it lies in memory
@@ -97,6 +101,7 @@ export positional fn readies(m: &Machine) -> bool {
   let empty = stack(Interpreter.Run)
   m.run = empty
   m.run.module = own
+  m.run.same_everywhere = true
   if not Interpreter.open(r = &m.run, from = &m.arena.source) { return false }
   m.functions = own.functions.count
   m.tables = own.tables.count

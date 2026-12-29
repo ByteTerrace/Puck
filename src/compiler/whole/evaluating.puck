@@ -91,6 +91,8 @@ positional fn why(m: &Machines.Machine, c: &Writing.Writer) -> [u8] {
     deep { "calls go deeper than their `depth`" }
     many { "there are more calls than their `bound`" }
     full { "there is no more memory" }
+    clock { "it reads a clock of the processor, which differs between machines" }
+    unsettled { "it makes a `float32` that is no number, whose bits differ between machines" }
     // Where nobody proved a check the code ends the program if it fails.
     fault { if halt.function == nowhere then "a check does not hold there" else "it stops there" }
     asks_pointer, asks_call, asks_split, unknown { "it needs what only a program that runs has" }
