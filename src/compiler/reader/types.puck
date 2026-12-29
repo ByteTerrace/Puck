@@ -82,7 +82,8 @@ export flags Marks: u32 {
   number = 524288
   /// The state of a module. What its `where` says holds only between the functions of that ([Keeping]).
   state = 1048576
-  /// A struct of which some default could not be worked out, which was said where the mistake is.
+  /// A struct with a default that has no number since of a mistake, which was said where that is. A default that its
+  /// member cannot have at all is not one of these: without it the member has none.
   unsaid = 2097152
 }
 

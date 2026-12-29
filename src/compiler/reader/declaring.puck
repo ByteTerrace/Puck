@@ -216,7 +216,6 @@ positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.P
     c.s.tell(.A004, value, "Arrays use member defaults here\nhelp: Set defaults on the members.", "", "")
     let equals = c.s.tree.tokens.token(sat(c.s.tree.node(value).first - 1))
     c.s.book.more(equals.start, c.s.tree.span(value).end, "\nplaceholder: ")
-    c.lost_default = true
     return own
   }
   if row.traits & .entries != .none {
@@ -227,7 +226,6 @@ positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.P
       "",
       "",
     )
-    c.lost_default = true
     return own
   }
   if row.is.form == .population {

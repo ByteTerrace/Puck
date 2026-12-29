@@ -357,6 +357,10 @@ positional fn nothing_silent(s: &Subjects.Subject) {
   }
   let say = "Checking this declaration failed without a diagnostic"
   for one in s.m.declared.used() { if one.state == .broken { s.stop(one.node, say) } }
+  // Who makes such a struct is not told that it lacks the member, so a mistake has to have been told of the default.
+  for one in s.m.declared.used() {
+    if one.state == .known and one.type != 0 and s.row(one.type).is.marks & .unsaid != .none { s.stop(one.node, say) }
+  }
   for one in s.m.constants.used() { if one.state == .broken { s.stop(one.node, say) } }
   for one in s.m.functions.used() { if one.state == .broken { s.stop(one.node, say) } }
 }
