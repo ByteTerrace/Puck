@@ -1521,7 +1521,8 @@ example {
   let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
   add_named(to = &draft, name = "Latin")
   let latin = PatternLetters.size_of(draft = draft)
-  for name in ["Latn", "sc=Latn", "Script=latn", " s c = LA-tn ", "_la_TN"] {
+  let short: [[u8]] = ["Latn", "sc=Latn", "Script=latn", " s c = LA-tn ", "_la_TN"]
+  for name in short {
     PatternLetters.clear(draft = &draft)
     add_named(to = &draft, name = name)
     PatternLetters.size_of(draft = draft) == latin
@@ -1551,7 +1552,8 @@ example {
   add_named(to = &draft, name = "sc=Hrkt")
   add_named(to = &draft, name = "Katakana_Or_Hiragana")
   draft.count == 0 and not draft.is_full
-  for name in ["Latnn", "Lat", "Xxxx", "sc=Xxxx", "IsLatn", "InLatn", "blk=Latn", "gc=Latn", "scx=Latn", "sc="] {
+  let unknown: [[u8]] = ["Latnn", "Lat", "Xxxx", "sc=Xxxx", "IsLatn", "InLatn", "blk=Latn", "gc=Latn", "scx=Latn", "sc="]
+  for name in unknown {
     not add_named(to = &draft, name = name)
   }
 }

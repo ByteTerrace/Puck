@@ -9,5 +9,5 @@ const words: u32 = Patterns.table_words(spelling = "a\\u{D800}")
 module UnknownScript
 import Patterns
 
-// says A016 "`\\p` or `\\P` of the pattern has no known name in braces", "`Patterns.refuse_constant`"
+// says A016 "`\p` or `\P` of the pattern has no known name in braces", "`Patterns.refuse_constant`"
 const words: u32 = Patterns.table_words(spelling = "\\p{sc=Xxxx}")
