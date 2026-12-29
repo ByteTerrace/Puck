@@ -1,0 +1,13 @@
+// What no code of a world calls needs no place in its digest: an exported function that no world asks for, with what
+// only that calls. A script that only a way which is never taken starts is one that the sources name.
+// puckc compose --out out/own
+module Spare
+state { sum: u32 = 0 }
+export fn spare() -> u32 { return only() }
+fn only() -> u32 { return 1 }
+script count() {
+  sum = 1
+  wait 1
+}
+tick { if false { count() } }
+world idle { rate 60 Spare() budget { cpu 64 KiB, gpu 0 } }

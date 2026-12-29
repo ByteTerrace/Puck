@@ -33,7 +33,7 @@ import Words
 const nowhere: u32 = Grammar.nowhere
 
 /// What a digest begins with. Another way to make it gets another number.
-export const tag = "puck.source.v5\0"
+export const tag = "puck.source.v6\0"
 
 /// A file that constants of a module name as [name], with what it has.
 export struct Neighbour { name: [u8] = "" text: [u8] = "" }
@@ -331,6 +331,8 @@ positional fn end_of(w: &Walk, tree: &Grammar.Tree, one: Item) -> u32 {
 
 /// Has what the module [module] declares as each of [names] count, with the numbers that a world gives it, and the
 /// names in [order] ([Instance]) as they stand there. The order of the calls counts too, and that of [names] does not.
+/// With `tick` among the names, each script of the module counts as well: the `tick` goes on with every one that is due,
+/// which no name says. One that nothing in the sources starts runs all the same where a state has it at a `wait`.
 export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u8]]) {
   let instance = w.room.put(&w.instances, Instance(module = module, numbers = numbers, order = order))
   let of: Interners.Name? = w.module_of(module)
@@ -344,6 +346,7 @@ export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u
     w.room.push(&w.roots, Root(instance = instance, item = item, name = w.intern(sorted[k])))
     if let one = &w.items.used()[item - 1] { one.is_asked = true }
   }
+  if any(for one in names { one == "tick" }) { w.begin_all(.Script) }
 }
 
 /// Has all items of the kind [kind] of the module count that [begin] named last, in their order.
@@ -1097,7 +1100,8 @@ const pairs: [Pair] = [
 ]
 
 // What a tick reaches counts: its own words, a function by its value, a constant of another module, how a state begins,
-// a line that no longer goes on, and a script that starts behind the dot of the state.
+// a line that no longer goes on, a script that starts behind the dot of the state, and each script that nothing starts
+// with what it calls, behind an empty `tick` and without one.
 const words: [Pair] = [
   (
     "module Game\nstate { a: u32 = 0 }\ntick { a = n }\nconst n: u32 = 1\n",
@@ -1114,6 +1118,16 @@ const words: [Pair] = [
   (
     "module Game\nstate { a: u32 = 0 }\ntick { state.rest() }\nscript rest() { wait 1 tick }\n",
     "module Game\nstate { a: u32 = 0 }\ntick { state.rest() }\nscript rest() { wait 2 ticks }\n",
+    false
+  ),
+  (
+    "module Game\nstate { a: u32 = 0 }\nscript rest() { wait 1 tick }\n",
+    "module Game\nstate { a: u32 = 0 }\nscript rest() { wait 2 ticks }\n",
+    false
+  ),
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick {}\nscript go() { a = up() }\nfn up() -> u32 { return 1 }\n",
+    "module Game\nstate { a: u32 = 0 }\ntick {}\nscript go() { a = up() }\nfn up() -> u32 { return 2 }\n",
     false
   ),
   // The same function of another module.

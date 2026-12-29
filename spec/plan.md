@@ -108,7 +108,9 @@ differs, and [`puckc why --compare-path`](../src/puckc/README.md#asking-why) fin
 [SourceDigests](../src/compiler/whole/sourcedigests.puck) makes the digest of the source: of the tokens as they are
 written and of what each name in them stands for, and of nothing else that the reading finds. It begins with the state, `begin` and
 `tick` of each instance and the functions that other worlds ask, and goes on to each declaration that these name, in
-whichever module, the library too:
+whichever module, the library too. With the `tick` of an instance count all [scripts](lang.md#scripts) of its module,
+those of its structs too, which the `tick` goes on with and no name says. A script that nothing in the sources starts is
+a part of the world all the same: the state holds how far it is, and a state from before can have it at a `wait`.
 
 - A name alone leads to the declaration of its own module, `Module.name` to that of the other, and of an interface to
   each module of the world that implements it. Where two modules have one name, as one of the program and one of the
@@ -153,7 +155,7 @@ names, and the functions by their keys. The members of a state, a struct or an e
 within one declaration.
 
 ```
-source = SHA-256(tag("puck.source.v4") ‖ u32 instances ‖ {module, text numbers, u32 n, word name*n}* ‖
+source = SHA-256(tag("puck.source.v6") ‖ u32 instances ‖ {module, text numbers, u32 n, word name*n}* ‖
                  u32 roots ‖ {u32 instance, word, u32}* ‖ {item, u32 module, u8 extent, words, end}* ‖ order ‖ end ‖
                  {u32 item, word}* ‖ end ‖ {u32 item, u32 variable, word}* ‖ end)
 ```
