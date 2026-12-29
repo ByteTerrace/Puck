@@ -35,7 +35,7 @@ tick {
   }
   right = right + u32((maybe.some else 0) == high) + u32((maybe.gone else 7) == 7)
   match held {
-    empty {}
+    empty { }
     big(value) { right = right + u32(value == high) }
   }
   good = right

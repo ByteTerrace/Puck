@@ -252,8 +252,10 @@ positional fn unwritten(why: Planfaces.Unwritten, is_state: bool) -> [u8] {
 }
 
 example {
-  unwritten(.fault, false)
-      == "its interface could not be written. This is a puckc bug: report it with the source of the module"
+  unwritten(
+    .fault,
+    false,
+  ) == "its interface could not be written. This is a puckc bug: report it with the source of the module"
   unwritten(.no_room, false) != unwritten(.fault, false)
   unwritten(.no_room, true) != unwritten(.no_room, false)
   unwritten(.fault, true) != unwritten(.no_room, true)

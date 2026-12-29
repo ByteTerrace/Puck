@@ -751,13 +751,9 @@ positional fn some_facts(p: &Pens.Pen, it: [Fact]) -> [Fact] {
   return p.list(items = it, each = (one) {
     let said = p.string(one.said)
     let plus = p.string(one.plus)
-    Fact(
-      said = said,
-      plus = plus,
-      terms = p.list(items = one.terms, each = (n) {
+    Fact(said = said, plus = plus, terms = p.list(items = one.terms, each = (n) {
         Term(of = p.byte(n.of), leaf = p.word(n.leaf), times = p.string(n.times), lane = p.byte(n.lane))
-      }),
-    )
+      }))
   })
 }
 

@@ -70,13 +70,7 @@ positional fn unsaid(m: &Shell.Shell, name: [u8], why: [u8]) {
   Shell.warn(m.room.joined(["puckc: the state of `", name, "` could not be written: ", why, "\n"]))
 }
 
-positional fn say_block(
-  m: &Shell.Shell,
-  name: [u8],
-  held: Valued.Held,
-  to: &Lists.List(u8),
-  shows: bool,
-) -> bool {
+positional fn say_block(m: &Shell.Shell, name: [u8], held: Valued.Held, to: &Lists.List(u8), shows: bool) -> bool {
   let value = stack(Lists.List(u8))
   Valued.write(&m.room, held, Valued.root(held), 0, &value)
   let before = to.count
