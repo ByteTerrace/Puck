@@ -2051,10 +2051,8 @@ change. For that the difference has to grow past the margin, which a small corre
 not do to a line that pays.
 
 This is decided whenever the module of the line is checked, so also by `run`, `build`,
-`compose` and `link`. That a line holds is [cached](../src/puckc/README.md#what-a-save-does-again)
-until its code or that of something it calls changes, whatever the names and the comments say.
-It goes by the source alone. The limits
-count steps and gates, never time, so every machine makes the same code.
+`compose` and `link`. It goes by the source alone. The limits count steps and gates, never time,
+so every machine makes the same code.
 
 `puckc check` tells a line that nothing shows to hold, and asks the same of the
 [rules of the built-in operators](../src/std/maths/operatorrules.puck).
