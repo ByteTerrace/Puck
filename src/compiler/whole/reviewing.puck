@@ -115,7 +115,7 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     asked.each = false
   }
   if asked.root != "" {
-    let files = Rooting.files(&m, asked.root, paths.used()) else { return wrong }
+    let files = Rooting.files(&m, asked.root, paths.used(), none) else { return wrong }
     paths.count = 0
     m.room.push_all(&paths, files)
   }

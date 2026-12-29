@@ -17,8 +17,9 @@
 ///   `--cache-fault` the changed byte is found. Where nothing can be written into the cache folder, `link` says so.
 /// - Whether `link` proves a caller again where only what its callee says changed, and makes its code again where only
 ///   what is written into it did.
-/// - Whether a proof of a line with `=>` that is kept is found again for its own code alone: where two folders have a
-///   module of one name, in either order; where the file of the proofs is damaged, cut or empty; and where many
+/// - Whether two files that declare one module are refused with both paths, with and without kept verdicts, and whether
+///   `link --platform` reads of two folders of systems that of its own alone.
+/// - Whether a proof of a line with `=>` that is kept is found again for its own code alone: where the file of the proofs is damaged, cut or empty; and where many
 ///   commands keep theirs at once, or somebody else has the lock.
 /// - Whether the price of a line that is kept is taken with its proof, whether `--cache-verify` then decides and weighs
 ///   all again and agrees, and whether `--cache-fault` changes a proof and a price and has both found.
@@ -650,23 +651,61 @@ positional fn try_names(r: &Run) {
     let first = if turn == 0 then twos else threes
     let second = if turn == 0 then threes else twos
     let kept: [u8] = if turn == 0 then "names/kept-0" else "names/kept-1"
+    let one = proofs(&r, kept, ["names/asks.puck", first])
+    let other = proofs(&r, kept, ["names/asks.puck", second])
     let both = proofs(&r, kept, ["names/asks.puck", first, second])
-    let anew = both.anew else 0
-    let which = r.program.room.joined(["of two modules of one name, with `", first, "` in front, "])
-    hold(&r, r.program.room.joined([which, "the first one is proved"]), both.code == 0 and anew >= 2, both.said)
-    holds_proofs(&r, "  and that is known of the first one", proofs(&r, kept, ["names/asks.puck", first]), 0)
-    holds_proofs(&r, "  and nothing of the second one", proofs(&r, kept, ["names/asks.puck", second]), anew)
+    let is_right = one.code == 0 and other.code == 0
+    hold(&r, "each of two modules of one name is proved by itself", is_right, one.said)
+    let which = r.program.room.joined(["  and both folders, with `", first, "` in front, are refused with both paths"])
+    hold(&r, which, is_twice(both.code, both.said, "names/twos", "names/threes"), both.said)
   }
-  // A line that is wrong for one input, behind the right one of its name and then in front of it.
+  let asked = stack(
+    ["ask", "Same.many", "--root", path(&r, "names/asks.puck"), path(&r, twos), path(&r, threes)],
+  )
+  says(&r, "  and `ask --root` refuses them too", asked, false, "` is declared in ")
+  // Two files of one name among those that are checked, when the verdict on each is kept.
+  write(&r, "names/pair/a/same.puck", same_of(&r, 2))
+  write(&r, "names/pair/b/same.puck", same_of(&r, 3))
+  let alone = proofs(&r, "names/kept-pair", ["names/pair/a"])
+  let beside = proofs(&r, "names/kept-pair", ["names/pair/b"])
+  hold(&r, "each file of a pair passes", alone.code == 0 and beside.code == 0, beside.said)
+  let pair = stack(["check", "--cache-at", path(&r, "names/kept-pair"), path(&r, "names/pair")])
+  let told = said_of(&r, pair)
+  let is_refused = is_twice(told.code, told.text, "pair/a/same.puck", "pair/b/same.puck")
+  hold(&r, "  and both together are refused, though each is known", is_refused, told.text)
+  // A line that is wrong for one input, in a module of the same name as the right one.
   write(&r, "names/whole.puck", asks_whole)
   write(&r, "names/right/whole.puck", r.program.room.joined([rare[0], rare[2]]))
   write(&r, "names/wrong/whole.puck", r.program.room.joined([rare[0], rare[1], rare[2]]))
-  let right = proofs(&r, "names/kept-2", ["names/whole.puck", "names/right", "names/wrong"])
+  let right = proofs(&r, "names/kept-2", ["names/whole.puck", "names/right"])
   hold(&r, "a line for all numbers is proved", right.code == 0 and (right.anew else 0) == 1, right.said)
-  let alone = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong"])
-  hold(&r, "  and one of its name that is wrong for one of them is refused", alone.word == not_held, alone.said)
-  let front = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong", "names/right"])
-  hold(&r, "  also in front of the right one", front.word == not_held, front.said)
+  let wrong = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong"])
+  hold(&r, "  and one of its name that is wrong for one of them is refused", wrong.word == not_held, wrong.said)
+  try_systems(&r)
+}
+
+// Whether a command ended with [code] because one module is declared in a file at [first] and in one at [second].
+positional fn is_twice(code: u32, said: [u8], first: [u8], second: [u8]) -> bool {
+  return code == 1
+      and Texts.find(text = said, part = "` is declared in ") != none
+      and Texts.find(text = said, part = first) != none
+      and Texts.find(text = said, part = second) != none
+}
+
+// Two folders of systems with a module of one name each. The one of Linux has a mistake, which only a command that
+// reads it tells.
+positional fn try_systems(r: &Run) {
+  write(&r, "systems/main.puck", "raw module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
+  write(&r, "systems/win/pick.puck", "module Pick\nexport fn which() -> u32 { return 0 }\n")
+  write(&r, "systems/linux/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
+  let folder = path(&r, "systems")
+  let out = path(&r, "systems/out/main")
+  let windows = stack(["link", folder, "--platform", "windows", "--out-file", out])
+  says(&r, "`link --platform windows` does not read Linux's module of a name", windows, true, "")
+  let linux = stack(["link", folder, "--platform", "linux", "--out-file", out])
+  says(&r, "  and `--platform linux` reads that one", linux, false, "linux/pick.puck")
+  let web = stack(["link", folder, "--platform", "web", "--out-file", out])
+  says(&r, "  and a system that neither folder is for is refused", web, false, "` is declared in ")
 }
 
 positional struct Damage { what: [u8] from: u64 to: u64 flips: bool = false }

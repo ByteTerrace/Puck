@@ -53,6 +53,7 @@ const nowhere: u32 = Core.nowhere
 
 // The words of what only the whole of a program can find.
 /// What is told of the second of a name.
+const declared_twice: [u8] = "`{a}` is declared in {b}\nhelp: Give the program one of the two. `--platform` of `link` and `--program` of `check` say which folder of a system is meant.\nname: {a}"
 export const doubled: [u8] = "Duplicate {b} name `{a}`\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
 const itself: [u8] = "Module `{a}` cannot import itself\nhelp: Remove the self-import; local declarations are already in scope."
 const names_itself: [u8] = "Module `{a}` names itself in front of what it declares\nhelp: Leave out `{a}.`; local declarations are already in scope."
@@ -85,6 +86,7 @@ export struct Unit {
   parsed: u64 = 0         /// The tree with what was written behind the module ([JsonCode]), or 0 for that of the file.
   path: [u8] = ""
   is_asked: bool = false  /// Whether it was given to be compiled, and not only to be named.
+  is_given: bool = false  /// Whether its file was added as one to compile. [needs] asks more than these.
   is_known: bool = false  /// Whether an earlier command compiled it and found nothing wrong ([Verdicts]),
   is_along: bool = false  /// and whether it is read all the same, for what it learns of the types of others.
   is_interface: bool = false
@@ -292,6 +294,7 @@ export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) 
           name = t.enter_run(tree.tokens.text(token)),
           path = p.room.copy(path),
           is_asked = is_asked,
+          is_given = is_asked,
           is_interface = kind == .Interface,
         ),
       )
@@ -485,11 +488,13 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   let names = &rows[0] else { return false }
   names.reads_tests = tests
   names.reads_lines = p.lines
+  let given = stack(Maps.Map(u32, u32))  // The first given unit of each name.
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }
     p.room.push(&p.shown, Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface))
     entered(&p, &names.modules, one.name, k)
     twice(&p, k)
+    elsewhere(&p, &given, k)
     if one.is_interface { entered(&p, &names.interfaces, one.name, k) }
   }
   // What a reading told goes with it where another one follows, which tells it again.
@@ -748,6 +753,34 @@ positional fn twice(p: &Program, k: u32) {
     )
     return
   }
+}
+
+// Tells of the unit [k] that another given file declares its name too, since nothing says which of the two the program
+// has. The same text from two places, as two checkouts give it, is one module.
+positional fn elsewhere(p: &Program, given: &Maps.Map(u32, u32), k: u32) {
+  let one = p.units.get(k) else { return }
+  if not one.is_given { return }
+  entered(&p, &given, one.name, k)
+  let other = p.units.get(given.get(one.name) else k) else { return }
+  if other.file == one.file { return }
+  let t = &table(&p)[0] else { return }
+  let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
+  let tree = &file.tree
+  let before = &view_from_pointer(&[Files.File], ptr(other.file), 1)[0]
+  if before.tree.tokens.source == tree.tokens.source { return }
+  let token = tree.name_token(one.node) else { return }
+  let at = tree.tokens.token(token)
+  tell(
+    &p,
+    one.path,
+    tree.tokens.source,
+    .N002,
+    Grammar.Span(at.start, at.end),
+    declared_twice,
+    t.run(one.name),
+    p.room.joined([other.path, " and in ", one.path]),
+    Grammar.Span(0, 0),
+  )
 }
 
 // Tells that the `import` or the use at [node] of the unit [k] leads to the unit [at], which is read for the sake of

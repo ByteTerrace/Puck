@@ -576,7 +576,7 @@ const rules: [[u8]; Code] = [
   N001 = "Each name must refer to a declaration in scope, a built-in or a module.",
   N002 = """
   import: An owner input already imports its module. Remove the extra `import`.
-  name: Choose a distinct name for each field or declaration in a scope.
+  name: Choose a distinct name for each field or declaration in a scope, and for each module of a program.
   parameter: Each parameter needs its own name.
   reserved: Choose a function name other than `tick` or `migrate`.
   arm: Give each variant one match arm.
