@@ -1,12 +1,16 @@
-/// Runs commands of `puckc` in processes of their own, one after the other. What a world took of the system is given
-/// back with the process that played it, whatever it was: on Linux all worlds in one process met the limit on how many
-/// parts its memory can have (`vm.max_map_count`).
+/// Runs commands of `puckc` in processes of their own: one that is waited for ([run_puckc], [play]), or many side by
+/// side ([Pool]). What a world took of the system is given back with the process that played it, whatever it was: on
+/// Linux all worlds in one process met the limit on how many parts its memory can have (`vm.max_map_count`).
 raw module Apart
+import Arenas
+import CommandLine
+import Commands
 import Json
 import JsonRooms
 import Lists
 import Os
 import Shell
+import Supplies
 import Texts
 
 // The line of `run --json` that says how it ended, with what is asked for here.
@@ -37,16 +41,27 @@ export positional fn run_puckc(m: &Shell.Shell, words: [[u8]], said: [u8]) -> u3
   return run_program(&m, m.own_path(), all.used(), said)
 }
 
-/// Does `puckc run` with [words], says what it says, and puts what it tells of each world at its end behind [told].
-/// Returns its exit code.
-export positional fn play(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
+/// The words of `puckc run` with [words] behind it, whose end a [hear] can read.
+export positional fn run_words(m: &Shell.Shell, words: [Shell.Path]) -> [[u8]] {
   let all = stack(Lists.List([u8]))
   m.room.push(&all, "run")
   for one in words { m.room.push(&all, one.text) }
   m.room.push(&all, "--json")
+  return all.used()
+}
+
+/// Does `puckc run` with [words], says what it says, and puts what it tells of each world at its end behind [told].
+/// Returns its exit code.
+export positional fn play(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
   let said = m.room.joined([out_of(words), "/said.txt"])
-  let code = run_puckc(&m, all.used(), said)
-  let lines = stack(Texts.Cursor(rest = m.read(said) else ""))
+  let code = run_puckc(&m, m.run_words(words), said)
+  return hear(&m, m.read(said) else "", code, &told)
+}
+
+// Says what [said], the output of a `run --json` that ended with [code], says beside its events, and puts what it tells
+// of each world at its end behind [told]. Returns the exit code, which is not 0 for one that told of no end.
+positional fn hear(m: &Shell.Shell, said: [u8], code: u32, told: &Lists.List(u8)) -> u32 {
+  let lines = stack(Texts.Cursor(rest = said))
   var has_ended = false
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
@@ -76,4 +91,275 @@ positional fn out_of(words: [Shell.Path]) -> [u8] {
 example {
   let words = stack([Shell.Path(text = "a"), Shell.Path(text = "--out"), Shell.Path(text = "b")])
   out_of(words) == "b" and out_of(words[0..1]) == "out"
+}
+
+// ---- Many side by side
+
+/// The cores of a run that plays worlds beside others: two, so that what runs on several threads is still tried.
+export const few_cores: u32 = 2
+
+/// The folder for what the runs of `puckc states` of the checkout at [home] say, one file each.
+export positional fn said_folder(m: &Shell.Shell, home: [u8]) -> [u8] { return m.room.joined([home, "/out/states/said"]) }
+
+/// How far a [Job] is.
+export enum State { waiting running over }
+
+/// A run of this `puckc` that a [Pool] makes.
+export struct Job {
+  arguments: [u8] = ""     /// The words, each with a NUL behind it.
+  program: [u8] = ""       /// The program, with a NUL behind it.
+  log: [u8] = ""           /// The file that it says its lines to, with a NUL behind it.
+  cores: u32 = 1           /// How many of the pool's cores it has while it runs.
+  behind: u32? = none      /// The job before it in the list that has to be over before it starts, if one has to.
+  state: State = .waiting
+  is_ran: bool = false     /// Whether the system started it and it ended.
+  code: u32 = 0            /// Its exit code, where it [is_ran].
+  is_read: bool = false    // Whether somebody asked how it ended ([until_over]).
+  file: u64 = 0            // The open [log].
+  done: u32 = 0            // Set by the thread that waits for it.
+  bell: u64 = 0            // The address of [Pool.rung].
+}
+
+/// Runs of `puckc`, as many side by side as their cores fit into those of the command. Hand all of them in, then ask
+/// for each in the order of the list ([until_over]), so that what is said of them never hangs on which ended first, and
+/// end with [finish] or [stop]. Leave it where it is: its threads write into it.
+export struct Pool {
+  jobs: Lists.List(Job)
+  most: u32 = 0          /// The cores that all that run have together at most.
+  free: u32 = 0          /// Those of them that no job has.
+  handed: u32 = 0        /// The jobs that were handed in.
+  answered: u32 = 0      /// Those of them whose end somebody asked for.
+  started: u32 = 0       // The threads that ring.
+  rung: u32 = 0          // How many of them rang, which each does as the last thing.
+}
+
+/// Gives [p] the cores of the command ([Commands.cores]).
+export positional fn open(p: &Pool, m: &Shell.Shell) {
+  p.most = Commands.cores(&m)
+  p.free = p.most
+}
+
+/// Hands in a run of this `puckc` with [words], with what this one was told ([Shell.held]) and with [cores] cores of its
+/// own, which says its lines to the file [log]. With [behind] it starts once that job of the list is over.
+export positional fn hand(p: &Pool, m: &Shell.Shell, words: [[u8]], log: [u8], cores: u32, behind: u32?) {
+  let text = stack(Lists.List(u8))
+  for word in words { m.room.push_all(&text, m.room.joined([word, "\0"])) }
+  m.room.push_all(&text, m.held_besides(CommandLine.opt_cores.name))
+  let own = min(max(cores, 1), p.most)
+  m.room.push_all(&text, m.room.joined([CommandLine.opt_cores.name, "\0", m.room.decimal(own), "\0"]))
+  p.hand_exactly(&m, text.used(), log, own, behind)
+}
+
+/// Does [hand] for a run that gets the words [arguments], each with a NUL behind it, and nothing else. They say
+/// themselves how many cores it takes.
+export positional fn hand_exactly(
+  p: &Pool,
+  m: &Shell.Shell,
+  arguments: [u8],
+  log: [u8],
+  cores: u32,
+  behind: u32?,
+) {
+  wrap(p.handed += 1)
+  // The threads hold addresses of the jobs, so the list grows no more. [finish] tells of a job that came too late.
+  if p.started != 0 { return }
+  Shell.make_folders(log)
+  Shell.remove(log)
+  m.room.push(&p.jobs, Job(
+    arguments = arguments,
+    program = m.room.joined([m.own_path(), "\0"]),
+    log = m.room.joined([log, "\0"]),
+    cores = min(max(cores, 1), p.most),
+    behind = behind,
+  ))
+}
+
+// The first job of the list that waits, has room among the free cores and whose job before is over.
+positional fn next_to_start(p: &Pool) -> u32? {
+  for k in 0..p.jobs.count {
+    let one = p.jobs.get(k) else { break }
+    if one.state != .waiting or one.cores > p.free { continue }
+    if let before = one.behind { if not p.is_over(before) { continue } }
+    return k
+  }
+  return none
+}
+
+positional fn is_over(p: &Pool, k: u32) -> bool { return (p.jobs.get(k) else Job()).state == .over }
+
+// Gives the job [k] its cores.
+positional fn take_cores(p: &Pool, k: u32) {
+  let one = &p.jobs.used()[k] else { return }
+  if one.state != .waiting { return }
+  one.state = .running
+  p.free = sat(p.free - one.cores)
+}
+
+// Takes back the cores of the job [k], which ended.
+positional fn give_back(p: &Pool, k: u32) {
+  let one = &p.jobs.used()[k] else { return }
+  if one.state != .running { return }
+  one.state = .over
+  p.free = sat(p.free + one.cores)
+}
+
+// How [one] ended: a job that did not run failed.
+positional fn code_of(one: Job) -> u32 { return if one.state == .over and one.is_ran then one.code else CommandLine.failed }
+
+// Whether the end of every job that was handed in was asked for.
+positional fn is_all_read(p: &Pool) -> bool { return p.answered == p.handed }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let p = stack(Pool)
+  p.most = 4
+  p.free = 4
+  room.push(&p.jobs, Job(cores = 4))
+  room.push(&p.jobs, Job(cores = 2, behind = 0))
+  room.push(&p.jobs, Job(cores = 2, behind = 0))
+  room.push(&p.jobs, Job(cores = 2, behind = 0))
+  room.push(&p.jobs, Job(cores = 1, behind = 1))
+  p.handed = 5
+  // The others stand behind the first.
+  (p.next_to_start() else 9) == 0
+  p.take_cores(0)
+  p.free == 0 and p.next_to_start() == none
+  p.give_back(0)
+  (p.next_to_start() else 9) == 1
+  p.take_cores(1)
+  (p.next_to_start() else 9) == 2
+  p.take_cores(2)
+  // No more than four cores are out at a time.
+  p.free == 0 and p.next_to_start() == none
+  // The later one ends first. It is over, and the one before it in the list is not.
+  p.give_back(2)
+  p.is_over(2) and not p.is_over(1)
+  (p.next_to_start() else 9) == 3
+  p.take_cores(3)
+  p.give_back(3)
+  // The last one stands behind the job that still runs.
+  p.free == 2 and p.next_to_start() == none
+  p.give_back(1)
+  (p.next_to_start() else 9) == 4
+  // Ending a job twice gives nothing back twice.
+  p.give_back(1)
+  p.free == 4
+  // A job that the system did not start failed, whatever its code says.
+  code_of(Job(state = .over, is_ran = false, code = 0)) != 0
+  code_of(Job(state = .over, is_ran = true, code = 0)) == 0
+  // One whose end nobody asked for is not done with.
+  p.answered = 4
+  not p.is_all_read()
+  p.answered = 5
+  p.is_all_read()
+}
+
+// Waits for one job's process, and rings.
+fn follow(given: ptr) -> u32 {
+  let one = &view_from_pointer(&[Job], given, 1)[0]
+  if let code = Os.run_program_into(path = address(one.program), arguments = one.arguments, to = one.file) {
+    one.code = code
+    one.is_ran = true
+  }
+  Os.close(file = one.file)
+  let bell = ptr(one.bell)
+  atomic_exchange(u32, address(one.done), 1)
+  let _ = atomic_add(u32, bell, 1)
+  Os.wake(at = bell, count = 1)
+  return 0
+}
+
+// Starts the job [k]. One that cannot be started rings at once, and has not run.
+positional fn launch(p: &Pool, k: u32) {
+  p.take_cores(k)
+  let one = &p.jobs.used()[k] else { return }
+  one.bell = u64(address(p.rung))
+  wrap(p.started += 1)
+  one.file = Os.open_append(path = address(one.log))
+  if one.file != 0 {
+    if Os.thread(start = address(follow), given = address(one), stack = 1 << 20) { return }
+    Os.close(file = one.file)
+  }
+  one.done = 1
+  let _ = atomic_add(u32, address(p.rung), 1)
+}
+
+// Takes back the cores of the jobs that ended, and says of each that did not run.
+positional fn collect(p: &Pool, m: &Shell.Shell) {
+  for k in 0..p.jobs.count {
+    let one = &p.jobs.used()[k] else { break }
+    if one.state != .running or atomic_add(u32, address(one.done), 0) == 0 { continue }
+    if not one.is_ran {
+      let log = one.log[0..sat(length(one.log) - 1)]
+      Shell.warn(m.room.joined(["puckc: cannot start the run whose lines go to `", log, "`\n"]))
+    }
+    p.give_back(k)
+  }
+}
+
+/// Starts what there is room for until the job [k] is over. Returns `false` if it never will be: somebody asked for the
+/// end, after which nothing more starts, or the job is none that can start, which is said.
+export positional fn until_over(p: &Pool, m: &Shell.Shell, k: u32) -> bool {
+  while true unbounded {
+    let rung = atomic_add(u32, address(p.rung), 0)
+    p.collect(&m)
+    if p.is_over(k) { break }
+    if Os.times_asked() == 0 {
+      for _ in 0..p.jobs.count {
+        let next = p.next_to_start() else { break }
+        p.launch(next)
+      }
+    }
+    if p.free == p.most {
+      if Os.times_asked() == 0 {
+        Shell.warn(m.room.joined(["puckc: run ", m.room.decimal(k), " of those side by side was never made\n"]))
+      }
+      return false
+    }
+    let _ = Os.wait_u32(at = address(p.rung), expected = rung, timeout = greatest(u64))
+  }
+  let one = &p.jobs.used()[k] else { return false }
+  if not one.is_read {
+    one.is_read = true
+    wrap(p.answered += 1)
+  }
+  return true
+}
+
+/// The exit code of the job [k], which [until_over] waited for, or that of a failure for one that did not run.
+export positional fn exit_of(p: &Pool, k: u32) -> u32 { return code_of(p.jobs.get(k) else Job()) }
+
+/// What the job [k] said.
+export positional fn text_of(p: &Pool, m: &Shell.Shell, k: u32) -> [u8] {
+  let one = p.jobs.get(k) else { return "" }
+  return m.read(one.log[0..sat(length(one.log) - 1)]) else ""
+}
+
+/// Does for the job [k], a run of [run_words] that is over, what [play] does with what its run said. Returns its exit
+/// code.
+export positional fn hear_job(p: &Pool, m: &Shell.Shell, k: u32, told: &Lists.List(u8)) -> u32 {
+  return hear(&m, p.text_of(&m, k), p.exit_of(k), &told)
+}
+
+/// Waits for the jobs that run, and starts no more. Whoever ends early does this instead of [finish].
+export positional fn stop(p: &Pool) {
+  while true unbounded {
+    let rung = atomic_add(u32, address(p.rung), 0)
+    if rung >= p.started { break }
+    let _ = Os.wait_u32(at = address(p.rung), expected = rung, timeout = greatest(u64))
+  }
+}
+
+/// Does [stop] once all was asked for. Returns `false`, and says so, if the end of a job that was handed in was never
+/// asked for.
+export positional fn finish(p: &Pool, m: &Shell.Shell) -> bool {
+  p.stop()
+  if p.is_all_read() { return true }
+  let asked = m.room.decimal(p.answered)
+  let all = m.room.decimal(p.handed)
+  Shell.warn(m.room.joined(["puckc: only ", asked, " of ", all, " runs side by side were made and read\n"]))
+  return false
 }
