@@ -213,6 +213,12 @@ instances, state fields and members by key or `was`.
   local play, which reports discarded rows.
 - From T to `T?`, initialize `some` and migrate into its payload.
   The reverse requires an authored migration (`LAY08`).
+- A `T?` can be [one number](#2-sizes-and-alignment) before an edit, after it or both, since an edit of the range or
+  the variants of `T` can change that and the number it leaves out. `none` stays `none`, and every other value keeps
+  what it is: the stored number is worked out anew where its [gap](#2-sizes-and-alignment) or width changes (`shift`
+  and `unless` of the [program](plan.md#7-migration-programs)). The payload follows the rules above for `T`, so a range
+  that does not hold the old one requires an authored migration (`LAY08`), and local play clamps the values and
+  leaves `none` as it is.
 - Match live and retired variants by key or alias, ignoring numbers.
   Several may map to one. A missing variant gives `LAY07`. Initialize
   the new payload, then migrate the old one recursively unless its key

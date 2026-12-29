@@ -10,9 +10,12 @@
 raw module Derivation
 import Arenas
 import Bits
+import Drafts
 import Growable
 import Indexes
+import Interfaces
 import Kinds
+import LayoutWriter
 import Layouts
 import Lists
 import Literals
@@ -89,6 +92,7 @@ struct Type {
   says_bits: bool = false  // Whether an array says how many of its bits are used,
   used: u64 = 0          // and how many: all if it does not.
   room: u32 = 0          // Where the payload or the first slot lies.
+  folded: bool = false   // Whether it is a `T?` that is one number (`spec/layout.md` §2).
   whole: Kinds.Kind = .none   // The kind of its numbers, also of those under an enum.
   lanes: u32 = 0         // How many numbers it is. A set of flags is one, and an enum none.
   bounds: [u8] = ""      // The least and the greatest number, if it says them.
@@ -174,6 +178,13 @@ positional fn since(s: &Opening, first: u32) -> [Part] {
 const held_signed = 1 << 8
 const held_whole = 1 << 9
 
+// The flags of a `shift` of [Migrations], above its two sizes: the number that it reads has a sign, a 0 stays 0, and the
+// number is held between two, which have a sign.
+const shift_extends = 1 << 16
+const shift_stays = 1 << 17
+const shift_holds = 1 << 18
+const shift_ordered = 1 << 19
+
 // Where the number of types stands in a descriptor, as [LayoutWriter] writes it.
 const types_at = 20
 
@@ -217,7 +228,8 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       stride = one.stride(),
       count = one.count,
       of = of,
-      room = one.room,
+      room = if one.folded then 0 else one.room,
+      folded = one.folded,
       whole = whole,
       lanes = if one.kind == .vector then one.count else if whole != .none and not has_of then 1 else 0,
       bounds = if one.kind == .vector then under.bounds else if one.bounds != 0 then s.r.rest else "",
@@ -308,6 +320,183 @@ example {
   fits and right and w.known == 2
   let field = w.type(1).parts[0] else { return false }
   field.key == "x" and field.of == 0 and w.type(field.of).bytes == 4
+}
+
+// A state of one field `n` for the examples of what is carried over: a number from [low] to [high], a `bool`, or with
+// [variants] an enum of names, and what holds it.
+struct Sample {
+  kind: Layouts.Kind
+  low: u32 = 0
+  high: u32 = 0
+  variants: [Interfaces.Variant] = []
+  held: Held = .plain
+}
+// As it is, or as a `T?` that keeps a tag or is one number.
+enum Held: u8 { plain = 0 tagged = 1 folded = 2 }
+
+// The descriptor of the layout of [sample], or nothing.
+positional fn layout_of(sample: Sample, from: &Memory.Source) -> [u8] {
+  let types = room([Interfaces.Type; 1], &from) else { return "" }
+  let ends = room([u8; 8], &from) else { return "" }
+  store(u32, ends, sample.low)
+  store(u32, ends[4..], sample.high)
+  let all = Measures.number(kind = u32(sample.kind)) else { return "" }
+  let width = min(all.bytes, 4)
+  types[0].kind = u32(sample.kind)
+  types[0].count = 1
+  types[0].bytes = all.bytes
+  types[0].align = all.align
+  if length(sample.variants) != 0 {
+    types[0].form = .named
+    types[0].variants = sample.variants
+  } else if sample.kind == .truth {
+    types[0].form = .number
+  } else {
+    types[0].form = .ranged
+    types[0].low = ends[0..width]
+    types[0].high = ends[4..4 + width]
+  }
+  let d = stack(Drafts.Draft)
+  d.begin(&from)
+  var of = Drafts.Part()
+  if sample.held == .plain {
+    of = d.type(types, 0)
+  } else {
+    let tag = d.number(.n8)
+    let inner = d.type(types, 0)
+    of = d.optional(tag, inner, "", false, sample.held == .folded)
+  }
+  let members = room([Drafts.Member; 1], &from) else { return "" }
+  members[0] = Drafts.Member(name = "n", of = of)
+  let whole = d.record(members)
+  // A state begins with a value of its type, so a number that is no optional begins at its low end.
+  let image = room([u8; 16], &from) else { return "" }
+  if sample.held == .plain { store(u32, image, sample.low) }
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), image[0..min(whole.bytes, 16)], &from)
+  return if d.is_whole() and made.fault == .none then made.text else ""
+}
+
+// Carries the state [before], a value of [was], over into [after], which holds what a state of [now] would begin with,
+// and tells of what was held. Returns 0, the code that refuses the edit, or all ones where something else failed.
+positional fn carries(
+  was: Sample,
+  now: Sample,
+  cuts: bool,
+  before: [u8],
+  after: &[u8],
+  told: &Texts.Writer,
+) -> u32 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let a = layout_of(was, &arena.source)
+  let b = layout_of(now, &arena.source)
+  if length(a) == 0 or length(b) == 0 { return nothing }
+  let derived = stack(Derived)
+  let done = derive(
+    before = stack([Block(key = "", at = 0, migrates = false, layout = a)]),
+    after = stack([Block(key = "", at = 0, migrates = false, layout = b)]),
+    cuts = cuts,
+    to = &derived,
+    from = &arena.source,
+  )
+  if not done { return nothing }
+  if derived.refused != 0 { return derived.refused }
+  let steps = derived.program.used()
+  let program = stack([u8; 2048])
+  store(u32, program, derived.steps)
+  Views.copy(to = program[4..], from = steps) else { return nothing }
+  let whole = program[0..4 + length(steps)] else { return nothing }
+  let ran = Migrations.run(program = whole, before = before, after = after, told = &told, rest = (_, _, _) { false })
+  return if ran then 0 else nothing
+}
+
+// `T` into a `T?` that is one number, at both ends: a range without 0 stores its numbers as they are, one with 0 stores
+// the number above its low end by one, and a `bool` counts from 1.
+example {
+  let told = stack(Texts.Writer)
+  let after = stack([u8; 1])
+  let from_one = Sample(kind = .n8, low = 1, high = 9)
+  let may_one = Sample(kind = .n8, low = 1, high = 9, held = .folded)
+  carries(from_one, may_one, false, stack([1u8]), after, &told) == 0 and after[0] == 1
+  carries(from_one, may_one, false, stack([9u8]), after, &told) == 0 and after[0] == 9
+  let from_zero = Sample(kind = .n8, low = 0, high = 9)
+  let may_zero = Sample(kind = .n8, low = 0, high = 9, held = .folded)
+  carries(from_zero, may_zero, false, stack([0u8]), after, &told) == 0 and after[0] == 1
+  carries(from_zero, may_zero, false, stack([9u8]), after, &told) == 0 and after[0] == 10
+  let truth = Sample(kind = .truth)
+  let may_truth = Sample(kind = .truth, held = .folded)
+  carries(truth, may_truth, false, stack([0u8]), after, &told) == 0 and after[0] == 1
+  carries(truth, may_truth, false, stack([1u8]), after, &told) == 0 and after[0] == 2
+}
+
+// Between two `T?` of one number with other numbers left out and other widths, `none` stays `none` over whatever the
+// new state begins with.
+example {
+  let told = stack(Texts.Writer)
+  let one = Sample(kind = .n8, low = 1, high = 9, held = .folded)
+  let zero = Sample(kind = .n8, low = 0, high = 9, held = .folded)
+  let after = stack([7u8])
+  carries(one, zero, false, stack([0u8]), after, &told) == 0 and after[0] == 0
+  carries(one, zero, false, stack([1u8]), after, &told) == 0 and after[0] == 2
+  carries(one, zero, false, stack([9u8]), after, &told) == 0 and after[0] == 10
+  let wide = Sample(kind = .n16, low = 0, high = 300, held = .folded)
+  let two = stack([7u8, 7])
+  carries(zero, wide, false, stack([0u8]), two, &told) == 0 and two == stack([0u8, 0])
+  carries(zero, wide, false, stack([10u8]), two, &told) == 0 and two == stack([10u8, 0])
+  carries(one, wide, false, stack([9u8]), two, &told) == 0 and two == stack([10u8, 0])
+}
+
+// Between a tag and one number, in both directions. A range that takes up its width keeps the tag.
+example {
+  let told = stack(Texts.Writer)
+  let tagged = Sample(kind = .n8, low = 0, high = 255, held = .tagged)
+  let folded = Sample(kind = .n16, low = 0, high = 255, held = .folded)
+  let two = stack([7u8, 7])
+  carries(tagged, folded, false, stack([0u8, 0]), two, &told) == 0 and two == stack([0u8, 0])
+  carries(tagged, folded, false, stack([1u8, 0]), two, &told) == 0 and two == stack([1u8, 0])
+  carries(tagged, folded, false, stack([1u8, 255]), two, &told) == 0 and two == stack([0u8, 1])
+  let small = Sample(kind = .n8, low = 0, high = 9, held = .folded)
+  let whole = Sample(kind = .n8, low = 0, high = 255, held = .tagged)
+  carries(small, whole, false, stack([0u8]), two, &told) == 0 and two == stack([0u8, 0])
+  carries(small, whole, false, stack([1u8]), two, &told) == 0 and two == stack([1u8, 0])
+  carries(small, whole, false, stack([10u8]), two, &told) == 0 and two == stack([1u8, 9])
+}
+
+// What the new range does not hold refuses the edit, and in an author's own run is held and told of, while `none` is
+// left as it is. So does a `T?` that loses its `?`.
+example {
+  let wide = Sample(kind = .n8, low = 0, high = 20, held = .folded)
+  let narrow = Sample(kind = .n8, low = 5, high = 10, held = .folded)
+  let after = stack([7u8])
+  let told = stack(Texts.Writer(to = stack([u8; 64])))
+  carries(wide, narrow, false, stack([1u8]), after, &told) == 8
+  carries(wide, Sample(kind = .n8, low = 0, high = 20), true, stack([1u8]), after, &told) == 8
+  carries(wide, narrow, true, stack([0u8]), after, &told) == 0 and after[0] == 0 and told.used == 0
+  carries(wide, narrow, true, stack([6u8]), after, &told) == 0 and after[0] == 5 and told.used == 0
+  carries(wide, narrow, true, stack([1u8]), after, &told) == 0 and after[0] == 5
+  told.to[0..told.used] == "n: 0 held at 5"
+}
+
+// An enum is found by the keys of its variants: a new variant 0 moves what is left out from 0 to all bits, and back.
+example {
+  let told = stack(Texts.Writer)
+  let two = stack([
+    Interfaces.Variant(name = "north", number = 1),
+    Interfaces.Variant(name = "south", number = 2),
+  ])
+  let three = stack([
+    Interfaces.Variant(name = "still", number = 0),
+    Interfaces.Variant(name = "north", number = 1),
+    Interfaces.Variant(name = "south", number = 2),
+  ])
+  let few = Sample(kind = .n8, variants = two, held = .folded)
+  let more = Sample(kind = .n8, variants = three, held = .folded)
+  let after = stack([7u8])
+  carries(few, more, false, stack([0u8]), after, &told) == 0 and after[0] == 0
+  carries(few, more, false, stack([1u8]), after, &told) == 0 and after[0] == 2
+  carries(few, more, false, stack([2u8]), after, &told) == 0 and after[0] == 3
+  carries(Sample(kind = .n8, low = 1, variants = two), more, false, stack([2u8]), after, &told) == 0 and after[0] == 3
 }
 
 // The number of [pools]: two types have the same one only if they hold the same pools in the same order.
@@ -770,11 +959,8 @@ positional fn value(w: &Work, o: Value, n: Value) -> bool depth deep bound Views
     if was.of == now.of { return w.bits(o, was, n, now) }
   } else if was.kind == .array and now.kind == .array {
     if w.cuts or now.count >= was.count { return w.array(o, was, n, now) }
-  } else if now.form == .optional and was.form != .optional {
-    // The tag and what the payload begins as go first, and then what there was.
-    let some = named(now.parts, "some") else { return false }
-    w.begin_variant(n, now, some)
-    return w.value(o, n.inside(some.of, now.room))
+  } else if now.form == .optional and (was.form != .optional or was.folded or now.folded) {
+    return w.optional(o, was, n, now)
   } else if was.kind == .named and now.kind == .named and was.lanes + now.lanes == 0 {
     if was.form != .optional or now.form == .optional { return w.names(o, was, n, now) }
   } else if was.lanes != 0 and was.lanes == now.lanes {
@@ -794,6 +980,11 @@ positional fn value(w: &Work, o: Value, n: Value) -> bool depth deep bound Views
     // One [repeat] cannot stand in another, so the members of a pool in a member have to stay as they are.
     if not w.repeating or was.of == now.of { return w.pool(o, was, n, now) }
   }
+  return w.stuck(o, n)
+}
+
+// Leaves the field whose value [o] no step carries into [n] to the author, or refuses the edit.
+positional fn stuck(w: &Work, o: Value, n: Value) -> bool {
   if w.to.refused != 0 { return false }
   return w.leave(
     8,
@@ -802,6 +993,194 @@ positional fn value(w: &Work, o: Value, n: Value) -> bool depth deep bound Views
     "Field `&` changed from `$` to `$`, which cannot be migrated automatically. Keep the type or add a `migrate` block.",
     [w.type_text(o.of), w.type_text(n.of)],
   )
+}
+
+// ---- Optional values
+
+// What is added to a stored number of the `T?` [of], which is one number, to get the number of `T`: what `T?` leaves out
+// ([Measures.range_gap], [Measures.enum_gap], [Measures.truth_gap]), with its sign in all the bits above it.
+positional fn offset(w: &Work, of: Type) -> u256 {
+  let some = named(of.parts, "some") else { return 0 }
+  let held = w.type(some.of)
+  let bytes: u32 in 1..=16 = held.bytes else { return 0 }
+  if held.form == .names {
+    let all = Measures.mask(bytes = bytes)
+    let has_zero = any(for v in held.parts { u128(v.number) & all == 0 })
+    let has_top = any(for v in held.parts { u128(v.number) & all == all })
+    let gap = Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top) else 0
+    return if gap == 0 then 0 else greatest(u256)
+  }
+  if held.bounds == "" { return if held.whole == .bool then greatest(u256) else 0 }
+  let ends = ends_of(held)
+  let gap = Measures.range_gap(bytes = bytes, low = wrap(ends.low), high = wrap(ends.high)) else 0
+  // Where it is not 0 it is one below the low end.
+  return if gap == 0 then 0 else wrap(ends.low - 1)
+}
+
+// Carries [o] into [n], a `T?`, where [o] is no optional or one of the two is one number. `none` stays `none`, and what
+// there was is what the new value holds.
+positional fn optional(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
+  let some = named(now.parts, "some") else { return false }
+  let held = w.type(some.of)
+  let to_off = if now.folded then w.offset(now) else 0
+  if was.form != .optional {
+    if now.folded {
+      return w.carried(o, was, n, held, to_off, Stored(off = 0, is_optional = false)) or w.stuck(o, n)
+    }
+    // The tag and what the payload begins as go first, and then what there was.
+    w.begin_variant(n, now, some)
+    return w.value(o, n.inside(some.of, now.room))
+  }
+  let some_was = named(was.parts, "some") else { return false }
+  let held_was = w.type(some_was.of)
+  if not was.folded {
+    // A tag says whether there is one, and the payload is carried into the number. `none` is zeros.
+    w.zeros(n, now.bytes)
+    let head = w.unless(o, was, some_was)
+    let from = payload(o, was, some_was)
+    if not w.carried(from, held_was, n, held, to_off, Stored(off = 0, is_optional = false)) and not w.stuck(o, n) {
+      return false
+    }
+    w.finish(head)
+    return true
+  }
+  let had = Stored(off = w.offset(was), is_optional = true)
+  if now.folded { return w.carried(o, held_was, n, held, to_off, had) or w.stuck(o, n) }
+  // Into a tag and a payload. The number is carried, and then a `none` is made of zeros.
+  w.begin_variant(n, now, some)
+  if not w.carried(o, held_was, n.inside(some.of, now.room), held, 0, had) { return w.stuck(o, n) }
+  if was.bytes <= 8 {
+    let head = w.head(.unless, [o.at, was.bytes, 0, 0, 0])
+    w.zeros(n, now.bytes)
+    w.finish(head)
+    return true
+  }
+  // No step compares 16 bytes, so both halves are asked.
+  let low = w.head(.unless, [o.at, 8, 0, 0, 0])
+  let high = w.head(.unless, [wrap(o.at + 8), 8, 0, 0, 0])
+  w.zeros(n, now.bytes)
+  w.finish(high)
+  w.finish(low)
+  return true
+}
+
+// How the number that is carried lies before: what is added to it to get the number of its type, and whether 0 is `none`.
+struct Stored { off: u256 is_optional: bool }
+
+positional fn zeros(w: &Work, n: Value, bytes: u32) {
+  w.step(.put, [n.at])
+  w.bytes_out(w.supply.zeros(bytes))
+}
+
+// Writes the [number] of [bytes] bytes to [at], behind a tag that says `some` where [tagged] is not 0: it is the bytes
+// of the whole value then, in which the number lies [tagged] bytes in.
+positional fn put_number(w: &Work, at: u32, number: u256, bytes: u32, tagged: u32, total: u32) {
+  let image: &[u8] = w.supply.zeros(if tagged == 0 then bytes else total)
+  if tagged != 0 { if let tag = &image[0] { tag = 1 } }
+  let digits = stack([u8; 32])
+  store(u256, digits, number)
+  if let held = &image[tagged..] { Views.copy(to = held, from = digits[0..min(bytes, 32)]) else { return } }
+  w.step(.put, [at])
+  w.bytes_out(image)
+}
+
+// Carries the number at [o], of the type [q] and lying as [had] says, to [n], where a value of the type [p] is stored as
+// its number less [to_off]. [n] is the place of a `T?` that is one number, or of a payload. Returns `false` where no
+// step can, or if the edit is refused.
+positional fn carried(
+  w: &Work,
+  o: Value,
+  q: Type,
+  n: Value,
+  p: Type,
+  to_off: u256,
+  had: Stored,
+) -> bool {
+  if w.to.refused != 0 { return false }
+  if q.form == .names and p.form == .names { return w.variants_over(o, q, n, p, to_off, had) }
+  if q.lanes != 1 or p.lanes != 1 { return false }
+  let from = q.whole
+  let to = p.whole
+  let wide = widens(from, to)
+  if from != to and not wide { return false }
+  let held = not holds_all(q, p)
+  if held and not w.cuts { return false }
+  let source = from.bytes()
+  let size = to.bytes()
+  // A number is stored as itself, or as how far it lies above one that its type leaves out, which has no sign.
+  let extends = had.off == 0 and is_signed(from)
+  if had.off == to_off and not held {
+    if source == size {
+      w.copy(o, 0, n, 0, size)
+    } else {
+      let act: Migrations.Act = if extends then .sext else .zext
+      w.step(act, [o.at, n.at, 1, source | (size << 8)])
+    }
+    return true
+  }
+  let how = source
+      | (size << 8)
+      | (if extends then shift_extends else 0)
+      | (if had.is_optional then shift_stays else 0)
+      | (if held then shift_holds else 0)
+      | (if is_signed(to) then shift_ordered else 0)
+  w.step(.shift, [o.at, n.at, 1, how])
+  let digits = stack([u8; 32])
+  store(u256, digits, had.off)
+  w.put(&w.to.program, digits)
+  store(u256, digits, to_off)
+  w.put(&w.to.program, digits)
+  if held {
+    let ends = ends_of(p)
+    store(u256, digits, ends.low)
+    w.put(&w.to.program, digits)
+    store(u256, digits, ends.high)
+    w.put(&w.to.program, digits)
+    w.text_out(w.whole(""))
+    w.text_out(w.range(p))
+  }
+  return true
+}
+
+// The same for an enum without payloads: each variant that a save can hold is found by its number and written as the
+// number of the one that continues it.
+positional fn variants_over(
+  w: &Work,
+  o: Value,
+  q: Type,
+  n: Value,
+  p: Type,
+  to_off: u256,
+  had: Stored,
+) -> bool {
+  var alike = q.whole == p.whole and had.off == to_off
+  for v in q.all {
+    let to = heir(p.parts, v.key) else {
+      let say = "Variant `@` has no successor. Keep it or add `from $` to its successor."
+      return w.refuse(7, v.key, v.key, say, [v.key])
+    }
+    if not w.keeps_names("Variant", v, to, p.parts) { return false }
+    if v.number != to.number { alike = false }
+  }
+  let size = p.whole.bytes()
+  if alike {
+    w.copy(o, 0, n, 0, size)
+    return true
+  }
+  let bytes = min(q.whole.bytes(), 8)
+  // What is `none`, and what no variant has, stays zeros.
+  w.zeros(n, size)
+  for v in q.all {
+    let to = heir(p.parts, v.key) else { return false }
+    let stored: u64 = wrap(u256(v.number) - had.off)
+    let number = stored & Bits.low_mask(count = bytes * 8)
+    // A retired number that would be stored as 0 is read as `none`.
+    if had.is_optional and number == 0 { continue }
+    let head = w.head(.unless, [o.at, bytes, wrap(number), number >> 32, 0])
+    w.put_number(n.at, wrap(u256(to.number) - to_off), size, 0, 0)
+    w.finish(head)
+  }
+  return true
 }
 
 // Whether the pool [now] is the one that was called [was].

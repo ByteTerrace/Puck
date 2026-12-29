@@ -1,0 +1,10 @@
+// The new range does not hold every number that a save can have, though `T?` of it is one number as before.
+module Narrowed
+
+state { n: u32 in 5..=10? }
+
+world Bay {
+  rate 60
+  Narrowed()  // says LAY08 by compose "changed from `u32 in 0..=20?` to `u32 in 5..=10?`"
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
