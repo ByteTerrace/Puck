@@ -240,6 +240,9 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    UNFINISHED: `unfinished/slow.py` is to time every tick of a world by itself. It was written and has never run.
    `selfbuilds/`: 133 to 139 by makes.py, and the functions of 134, 136 and 137 by perf (.sym). `match134/`: a `match` in written
    order, by halving and by table, with the patches on 134 that made the compilers; the rule of 140 came of it.
+   The forms of loops-that-leave: `loops-that-leave/forms/`, patches a to g on 979cc559a2 with their rows, read by rows-exits.py.
+   The first turn in front of the loop (a) keeps the gain and takes the loss of one turn away. (b) finds no count in the code that is
+   built, so it is (c). A gap in front of a loop of 38 bytes or more only costs on Zen 2.
 10. Not run, stopped by the owner's word on 2026-12-29: 5e4bac3c81 with the counters for the halves, its self-build and the worlds;
     the self-build of 140; each tick of the 19 worlds by itself; one hot `match` of a real program.
 
