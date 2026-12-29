@@ -1381,14 +1381,20 @@ positional fn held_sum(p: &Pools.Pool, a: u32, least: i128, most: i128) -> u32? 
 }
 
 // A choice between the two numbers that are compared is the smaller or the greater one. So it is of the low bits of one
-// of them and a constant that has those of the other.
+// of them and a constant that has those of the other, where both are whole numbers.
+//
+// Equal whole or fixed-point numbers have the same bits, so which of two is given makes no difference. Floats stay as
+// they are written: of a NaN and of the two zeros `min` and `max` give one operand or the other by their order, which
+// passes change, and a card leaves it open. PIR has no `min` of `snorm16`, and a truth value and an address are no
+// numbers.
 positional fn nearer(p: &Pools.Pool, type: Pir.Type, asks: u32, yes: u32, no: u32) -> u32 {
   let x = p.kid(asks, 0)
   let y = p.kid(asks, 1)
-  if p.node(asks).op != .less or not p.type(x).kind.is_integer() { return nowhere }
+  let of_both = p.type(x).kind
+  if p.node(asks).op != .less or not (of_both.is_integer() or of_both.is_fixed()) { return nowhere }
   if yes == x and no == y { return two(&p, .least, .proved, type, x, y) }
   if yes == y and no == x { return two(&p, .greatest, .proved, type, x, y) }
-  if not type.kind.is_integer() or type.kind.bytes() >= p.type(x).kind.bytes() { return nowhere }
+  if not of_both.is_integer() or not type.kind.is_integer() or type.kind.bytes() >= of_both.bytes() { return nowhere }
   for turned in 0..2 {
     let number = if turned == 0 then yes else no
     let cut = if turned == 0 then no else yes
