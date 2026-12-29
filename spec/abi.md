@@ -111,8 +111,8 @@ and scheduled plan hashes. On decode failure the node logs `ABI06` and returns 5
 ```
 Boot, 8-aligned
 off       field
-0         u32 version = 7
-4         u32 size                152 + 280 n + 40 s + 96 g, s the scheduled switches across all worlds
+0         u32 version = 8
+4         u32 size                288 + 280 n + 40 s + 96 g, s the scheduled switches across all worlds
 8         u32 reason              1 fresh, 2 restart, 3 switch ('run' returned 1; arena reused in place)
 12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §3)
 16        u64 sequence            accepted manifest sequence (spec/release.md §3)
@@ -130,7 +130,11 @@ off       field
                                   (which worlds count: spec/input.md §5); 0 until it is quit
 112       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
 120       D   replay              hash of the text whose players play all worlds (spec/input.md §10), or zero for live devices
-152       n world entries, 280 bytes each, sorted by family then nonce, each once:
+152       u32 gamepads            which gamepads the window takes (spec/input.md §7): 0 those of the machine, 1 none,
+                                  2 what the name stands for
+156       u32 m                   bytes of the name, 1 to 127 if gamepads is 2, and else 0
+160       bytes[128] name         of what stands for devices, UTF-8
+288       n world entries, 280 bytes each, sorted by family then nonce, each once:
   0       D   plan                starting world plan hash
   32      D   replay              hash of the replay in bytes that this world plays alone (spec/input.md §2), or zero
   64      bytes[144] identity     what the WorldId is made of (spec/input.md §1)

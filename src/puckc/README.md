@@ -140,8 +140,8 @@ sources as they are named from there are part of what is compared. Any number of
 `seed` takes nothing from there.
 
 What a command is told it is told by its arguments, not by the environment. A variable whose name begins with `PUCK_`
-and that nothing reads is refused before any command begins, with its name. Those that are read are `PUCK_DEVICES`
-([input](../../spec/input.md)), `PUCK_LIVE_*` of the live trials, whose values are credentials and are never shown, and
+and that nothing reads is refused before any command begins, with its name. Those that are read are `PUCK_LIVE_*` of
+the live trials, whose values are credentials and are never shown, and
 `PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH` of the [push hook](../../.githooks/pre-push).
 
 A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
@@ -412,7 +412,8 @@ script of one or more [lines](../../spec/console.md#1-lines), and gets one answe
 The first line opens the console. From then on all else goes to standard error. `--console` opens it at once, so
 other programs find these worlds, and all but answers goes to standard error from the start. `--json` gives each answer as a
 line of JSON. `--paused` holds the worlds before their first tick until `resume` or `step`, for scripts that name ticks
-from 1 on. `--no-gamepads` keeps a window away from pads, and `quit` ends as Ctrl+C does. The end of the input ends nothing.
+from 1 on. `--devices none` keeps a window away from pads ([which gamepads](../../spec/input.md#7-devices-and-players)),
+and `quit` ends as Ctrl+C does. The end of the input ends nothing.
 With `--record` a recording has what the lines asked for, and a replay needs none of them.
 
 ## Coding agents

@@ -3,11 +3,11 @@
 /// a new host was staged and the record is re-read. No step may leave the machine without a host that starts. Uses raw
 /// pointers for OS paths and argument buffers.
 ///
-///     launcher [<store> [<server>]]
+///     launcher [<store> [<server>]] [--devices none|<name>]
 ///
 /// Launches the game from the launcher's directory and the record's server unless overridden.
 ///
-///     launcher <file>.replay
+///     launcher <file>.replay [--devices none|<name>]
 ///
 /// Launches the same game to show a replay (`spec/input.md` §10), also for a player who drops the file on the program.
 ///
@@ -18,11 +18,15 @@
 ///     launcher setup <dir> <server> <channel> <digest>
 ///
 /// Copies this launcher into <dir>, then performs an initial install there.
+///
+/// `--devices` says which gamepads the window of the game takes (`spec/input.md` §7), and each host that is started
+/// gets it as it was given. It stands behind all other words. `install` and `setup` open no window and do not take it.
 raw module Launcher takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Identities, Installs, Os, Pages, StoreLocks, StorePaths, StoredHosts, Terminal
 import ChannelDownloads
 import ContentStore
 import DurableFiles
 import FileAccess
+import GamepadSources
 import Os
 import Bytes
 import Installs
@@ -43,6 +47,16 @@ const first_words_room = 4096
 const restart_code: u32 = 2
 // Stands for the exit code of a host that did not start.
 const no_code: u32 = greatest(u32)
+// The most words of a command line that are read, far more than any form of it has.
+const words_most = 1024
+
+// What the command line says, beside what its words are.
+struct Told {
+  count: u32           // The words before `--devices`, or all of them.
+  waits: bool          // `--devices` was the last word so far, and its own is still to come.
+  length: u32 in 0..=GamepadSources.name_most      // Of [name], and 0 without `--devices`.
+  name: [u8; GamepadSources.name_most]
+}
 
 // Logs [text], with why the store failed if it did, and gives the exit code.
 fn refused(text: [u8]) -> u32 {
@@ -83,21 +97,98 @@ positional fn put(w: &Texts.Writer, argument: [u8]) {
   w.write(zero)
 }
 
-// Starts host [program] with `run <store> [<server>] [--trial] --selected <name>`. Returns its exit code, or `none` if it
-// did not start. Pass the expected digest as [name] (the active host normally, or the staged trial host during a trial)
-// so the host requests a restart if the record changed.
-fn run_host(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
+// Takes the next word of the command line. `--devices` and its word stand behind all others. Returns `false` for a
+// word that the launcher does not take there.
+positional fn take(told: &Told, word: [u8]) -> bool {
+  if told.waits {
+    told.waits = false
+    let count = length(word)
+    if count > GamepadSources.name_most or not GamepadSources.read(text = word, to = &stack(GamepadSources.Source)) {
+      return false
+    }
+    Views.copy(to = told.name, from = word)
+    told.length = u32(count)
+    return true
+  }
+  if told.length != 0 { return false }
+  if word == "--devices" { told.waits = true } else { told.count = sat(told.count + 1) }
+  return true
+}
+
+// Each of these is refused: an empty name, one over the limit, and a word behind that of `--devices`.
+example {
+  let empty = stack(Told)
+  take(&empty, "--devices")
+  not take(&empty, "")
+  let long = stack(Told)
+  take(&long, "--devices")
+  not take(&long, stack([u8; GamepadSources.name_most + 1]))
+  let behind = stack(Told)
+  take(&behind, "--devices")
+  take(&behind, "none")
+  not take(&behind, "store")
+  not take(&behind, "--devices")
+}
+
+// Writes what the host is told of the gamepads: the two words as the launcher got them, or nothing.
+positional fn put_devices(w: &Texts.Writer, told: &Told) {
+  if told.length == 0 { return }
+  put(&w, "--devices")
+  put(&w, told.name[0..told.length])
+}
+
+example {
+  let told = stack(Told)
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  take(&told, "store")
+  put_devices(&w, &told)
+  (w.written() else "?") == ""
+  take(&told, "--devices")
+  told.waits
+  take(&told, "pipe")
+  not told.waits and told.count == 1
+  put_devices(&w, &told)
+  (w.written() else "") == "--devices\0pipe\0"
+}
+
+// Reads the command line into [told]. Returns `false` for a `--devices` that the launcher does not take.
+fn hear(told: &Told) -> bool {
+  let buffer = stack([u8; path_room])
+  var index: u32 = 1
+  while Terminal.given(index = index) bound words_most {
+    let word = Terminal.argument(index = index, to = buffer) else { return false }
+    if not take(&told, word) { return false }
+    wrap(index += 1)
+  }
+  return not told.waits
+}
+
+// Refuses a command line whose `--devices` is not taken, and gives the exit code.
+fn refuse_devices() -> u32 {
+  let w = stack(Texts.Writer(to = stack([u8; 128])))
+  w.write("refused: ")
+  w.write(GamepadSources.wanted)
+  w.write(" --devices, behind all other words")
+  let _ = refused(text = w.shortened())
+  return 2
+}
+
+// Starts host [program] with `run <store> [<server>] [--trial] [--devices <word>] --selected <name>`. Returns its exit
+// code, or `none` if it did not start. Pass the expected digest as [name] (the active host normally, or the staged trial
+// host during a trial) so the host requests a restart if the record changed.
+fn run_host(told: &Told, trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
   let path = StoredHosts.path_of(name = program, out = stack([u8; path_room]))
   let w = stack(Texts.Writer(to = stack([u8; run_words_room])))
   put(&w, "run")
   put(&w, StorePaths.root())
-  if Terminal.given(index = 2) { put(&w, ChannelDownloads.server()) }
+  if told.count >= 2 { put(&w, ChannelDownloads.server()) }
   if trial { put(&w, "--trial") }
-  let replay = replay_file(stack([u8; path_room]))
+  let replay = replay_file(&told, stack([u8; path_room]))
   if replay != "" {
     put(&w, "--replay")
     put(&w, replay)
   }
+  put_devices(&w, &told)
   // Guards against another launcher promoting between this read and the child's own read.
   put(&w, "--selected")
   w.write_hex(name)
@@ -131,27 +222,32 @@ entry(start: ptr) -> u32 {
 }
 
 // The replay that is to be shown, if the first argument is the name of such a file.
-positional fn replay_file(to: &[u8; path_room]) -> [u8] {
-  if not Terminal.given(index = 1) or Terminal.given(index = 2) { return "" }
+positional fn replay_file(told: &Told, to: &[u8; path_room]) -> [u8] {
+  if told.count != 1 { return "" }
   let first = Terminal.argument(index = 1, to = to) else { return "" }
   return if Texts.ends_with(text = first, end = ".replay") then first else ""
 }
 
 fn begin() -> u32 {
+  let told = stack(Told)
+  if not hear(told = &told) { return refuse_devices() }
   let store = stack([u8; path_room])
   // With no arguments, use the launcher's own directory as the store and the record's server. A replay plays there too.
-  if not Terminal.given(index = 1) or replay_file(store) != "" {
+  if told.count == 0 or replay_file(&told, store) != "" {
     let own = own_directory(to = store) else {
       return refused(text = "refused: the launcher cannot find its own directory")
     }
-    return if Terminal.take_store(root = own) then launch() else 1
+    return if Terminal.take_store(root = own) then launch(told = &told) else 1
   }
   let first = Terminal.argument(index = 1, to = store) else {
     return refused(text = "refused: invalid or oversized argument")
   }
   let alone = first == "setup"
-  if alone or first == "install" { return first_install(alone = alone) }
-  return if Terminal.take_store(root = first) then launch() else 1
+  if alone or first == "install" {
+    if told.length != 0 { return refused(text = "refused: install and setup open no window and take no --devices") }
+    return first_install(alone = alone)
+  }
+  return if Terminal.take_store(root = first) then launch(told = &told) else 1
 }
 
 // When [alone] is true, copies this launcher into the target directory before installing.
@@ -231,7 +327,7 @@ fn unkept(replaced: Installs.Replaced) -> Next {
 const no_world_free: u32 = 3
 
 // Runs the staged trial host if attempts remain; otherwise clears and rolls back the trial.
-fn try_host(r: &Installs.Record) -> Next {
+fn try_host(told: &Told, r: &Installs.Record) -> Next {
   let staged = stack([u8; 32])
   staged = r.trial
   var clear = true
@@ -245,7 +341,7 @@ fn try_host(r: &Installs.Record) -> Next {
     r.attempts = if r.attempts == 0 then 1 else 2
     let marked = r.replace()
     if marked != .kept { return unkept(replaced = marked) }
-    let ended: u32? = run_host(trial = true, program = staged, name = staged)
+    let ended: u32? = run_host(told = &told, trial = true, program = staged, name = staged)
     let code = ended else no_code
     let found = r.read()
     if found != .whole { return .ended(found.refuse()) }
@@ -271,7 +367,7 @@ fn try_host(r: &Installs.Record) -> Next {
 
 // Runs [try_host] while holding <store>/trial, an OS file lock released automatically on exit, so concurrent instances
 // neither double-run nor roll back another instance's trial.
-fn try_alone(r: &Installs.Record) -> Next {
+fn try_alone(told: &Told, r: &Installs.Record) -> Next {
   let lock = StoreLocks.take_trial()
   if lock == 0 {
     Terminal.say(
@@ -280,15 +376,15 @@ fn try_alone(r: &Installs.Record) -> Next {
     )
     return .run_active
   }
-  let next = try_host(r = &r)
+  let next = try_host(told = &told, r = &r)
   Os.close(file = lock)
   return next
 }
 
 // Launch loop: runs any staged trial, then the active host; exit code 2 re-reads the record up to 16 times.
-fn launch() -> u32 {
+fn launch(told: &Told) -> u32 {
   let r = stack(Installs.Record)
-  let given = Terminal.given(index = 2)
+  let given = told.count >= 2
   let server = (Terminal.argument(index = 2, to = stack([u8; path_room])) else "")
   if given and not ChannelDownloads.is_server_address(text = server) {
     return refused(text = "refused: give an IPv4 address and port")
@@ -299,7 +395,7 @@ fn launch() -> u32 {
     let found = r.read()
     if found != .whole { return found.refuse() }
     if not Views.is_zero(of = r.trial) {
-      match try_alone(r = &r) {
+      match try_alone(told = &told, r = &r) {
         again { continue }
         run_active { }
         ended(code) {
@@ -325,7 +421,7 @@ fn launch() -> u32 {
         return 1
       }
     }
-    let code = run_host(trial = false, program = program, name = r.active) else { return 1 }
+    let code = run_host(told = &told, trial = false, program = program, name = r.active) else { return 1 }
     if Terminal.crashed(code = code) { Terminal.tell_end(code = code) }
     if code != restart_code { return code }
   }
