@@ -1505,15 +1505,25 @@ const bool_answer: [u8] = [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u',
   'e', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
-// The answer of one that gives a `u32 in 0..=256?`, which has a tag and behind it one number.
+// The answer of one that gives a `u32 in 0..=256?`: a `T??`, which is one number too.
 const given_answer: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 5, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 5, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
   2, 0, 0, 0, 26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n',
   'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n',
   'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u',
   'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+// The answer of one that gives a `u32?`, which has no number to spare, so that both keep a tag.
+const kept_answer: [u8] = [
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 5, 1, 0, 0, 0, 16, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
+  2, 0, 0, 0, 6, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l',
+  'u', 'e', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 
 // Opens [text] into [l] with [types], has [shape] name it, and returns whether the descriptor was taken.
@@ -1571,34 +1581,42 @@ property(drawn: u32 in 0..=256) {
   layouts[0].holds(state)
 }
 
-// An answer that has to be there is not `none`, which of a `bool` has all bits set and of a `T?` of a `T?` the tag 0.
-// Only `true` or a value that is there takes a player along, also a value of zero, and bytes that are no value take
-// nobody.
+// An answer that has to be there is not `none`: of a `bool` all bits set, of a `T??` that is one number the second
+// pattern that its `T` has to spare, and of one with a tag the tag 0. Only `true` or a value that is there takes a
+// player along, also a value of zero, and bytes that are no value take nobody.
 example {
-  let layouts = stack([Layouts.Layout; 4])
+  let layouts = stack([Layouts.Layout; 5])
   let blocks = stack([Block; 1])
-  let seats = stack([Seat; 2])
-  let answers = stack([Answer; 2])
-  let asks = stack([Ask; 2])
+  let seats = stack([Seat; 3])
+  let answers = stack([Answer; 3])
+  let asks = stack([Ask; 3])
   let block = &blocks[0]
   let yes = &seats[0]
   let given = &seats[1]
   let first = &answers[0]
   let second = &answers[1]
+  let third = &answers[2]
+  let held = &seats[2]
   let ask = &asks[0]
   let other = &asks[1]
+  let last = &asks[2]
   opened(l = &layouts[0], types = stack([Layouts.Type; 32]), text = two_ports, shape = &block.layout)
   opened(l = &layouts[1], types = stack([Layouts.Type; 32]), text = bool_answer, shape = &first.answer)
   opened(l = &layouts[2], types = stack([Layouts.Type; 32]), text = given_answer, shape = &second.answer)
   opened(l = &layouts[3], types = stack([Layouts.Type; 32]), text = fleet_record, shape = &yes.layout)
+  opened(l = &layouts[4], types = stack([Layouts.Type; 32]), text = kept_answer, shape = &third.answer)
   block.bytes = 96
   given.layout = yes.layout
   given.from = 1
-  given.taken = 4
+  held.layout = yes.layout
+  held.from = 2
+  held.taken = 8
   first.stride = 64
   second.stride = 64
+  third.stride = 64
   ask.answer = first.answer
   other.answer = second.answer
+  last.answer = third.answer
   let p = stack(Plan)
   p.blocks = blocks
   p.seats = seats
@@ -1606,6 +1624,7 @@ example {
   p.asks = asks
   ask.stride = 64
   other.stride = 64
+  last.stride = 64
   p.dress() == .none
   p.takes_answer(i = 0, answer = stack([0u8])) == .none
   p.takes_answer(i = 0, answer = stack([1u8])) == .none
@@ -1618,19 +1637,33 @@ example {
   not first.takes_along(seat = &yes, answer = stack([0xffu8]))
   not first.takes_along(seat = &yes, answer = stack([2u8]))
   // `some(none)` of the `u32 in 0..=256?`, then `some` of 0, of 256 and of 257, which it does not have, and `none`.
-  not second.takes_along(seat = &given, answer = stack([1u8, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]))
-  second.takes_along(seat = &given, answer = stack([1u8, 0, 0, 0, 0, 0, 0, 0]))
-  second.takes_along(seat = &given, answer = stack([1u8, 0, 0, 0, 0, 1, 0, 0]))
-  not second.takes_along(seat = &given, answer = stack([1u8, 0, 0, 0, 1, 1, 0, 0]))
-  not second.takes_along(seat = &given, answer = stack([0u8, 0, 0, 0, 0, 0, 0, 0]))
+  not second.takes_along(seat = &given, answer = stack([0xffu8, 0xff, 0xff, 0xff]))
+  second.takes_along(seat = &given, answer = stack([0u8, 0, 0, 0]))
+  second.takes_along(seat = &given, answer = stack([0u8, 1, 0, 0]))
+  not second.takes_along(seat = &given, answer = stack([1u8, 1, 0, 0]))
+  not second.takes_along(seat = &given, answer = stack([0xfeu8, 0xff, 0xff, 0xff]))
   // What the node answers without asking: `some(none)`.
   let full = p.declined(1)
-  full.byte_at(0) == 1 and full.byte_at(1) == 0 and full.byte_at(4) == 0xff and full.byte_at(7) == 0xff
-  let bytes = stack([u8; 8])
-  for k: u32 in 0..8 { bytes[k] = full.byte_at(k) }
+  full.byte_at(0) == 0xff and full.byte_at(3) == 0xff
+  let bytes = stack([u8; 4])
+  for k: u32 in 0..4 { bytes[k] = full.byte_at(k) }
   p.takes_answer(i = 1, answer = bytes) == .none
+  blank(shape = &second.answer, to = bytes)
+  load(u32, bytes) == 0xfffffffe
+  p.takes_answer(i = 1, answer = bytes) == .command_value
   blank(shape = &first.answer, to = bytes[0..1])
   bytes[0] == 0xff
+  // With a tag: `some(none)` of the `u32?`, then `some` of 0 and `none`. The `u32?` has its own tag at byte 8.
+  let tagged = stack([u8; 16])
+  tagged[0] = 1
+  not third.takes_along(seat = &held, answer = tagged)
+  tagged[8] = 1
+  third.takes_along(seat = &held, answer = tagged)
+  tagged[0] = 0
+  tagged[8] = 0
+  not third.takes_along(seat = &held, answer = tagged)
+  let kept = p.declined(2)
+  kept.byte_at(0) == 1 and kept.byte_at(8) == 0
 }
 
 // An answer that was seen is `none` afterwards, which of a `bool` has all bits set, and only the answer is written.
