@@ -274,24 +274,37 @@ export fn next_variant(r: &Readers.Reader, form: Form, to: &Variant) {
   to.bare = r.strings()
 }
 
-// The pattern of `none` where `T?` of the type [of], one of [types] of the descriptor [text], is one number
-// (`spec/layout.md` §2), or `none`. The kind, the width, the sign and the ends of the range or the numbers of the
-// variants say it.
-fn pattern_of(types: [Type], text: [u8], of: Type) -> u128? {
-  let bytes: u32 in 1..=16 = of.bytes else { return none }
+// What a number or an enum without payloads has to spare for the `?` around it (`spec/layout.md` §2): how many patterns,
+// whether their numbers have a sign, and whether 0 is taken.
+struct Claims { count: u32 = 0 signed: bool = false has_zero: bool = false }
+
+// The claims of the type [of], one of [types] of the descriptor [text]. The kind, the width, the sign and the ends of
+// the range or the numbers of the variants say them. Any other type has none.
+fn claims_of(types: [Type], text: [u8], of: Type) -> Claims {
+  let bytes: u32 in 1..=16 = of.bytes else { return Claims() }
   if of.bounds != 0 {
     let is_small = of.kind == .n8 or of.kind == .s8 or of.kind == .n16 or of.kind == .s16 or of.kind == .n32
     let is_large = of.kind == .s32 or of.kind == .n64 or of.kind == .s64 or of.kind == .n128 or of.kind == .s128
-    if not is_small and not is_large { return none }
+    if not is_small and not is_large { return Claims() }
     let at = u64(of.bounds)
-    let low = text[at..at + bytes] else { return none }
-    let high = text[at + bytes..at + 2 * bytes] else { return none }
+    let low = text[at..at + bytes] else { return Claims() }
+    let high = text[at + bytes..at + 2 * bytes] else { return Claims() }
     let signed = Measures.is_signed(kind = u32(of.kind))
-    return Measures.range_none(bytes = bytes, signed = signed, low = low_bits(low), high = low_bits(high))
+    let bottom = low_bits(low)
+    let top = low_bits(high)
+    let first: u128 = Measures.range_none(bytes = bytes, signed = signed, low = bottom, high = top) else 1
+    return Claims(
+      count = Measures.range_spares(bytes = bytes, signed = signed, low = bottom, high = top),
+      signed = signed,
+      has_zero = first != 0,
+    )
   }
-  if of.kind == .truth { return Measures.truth_none() }
-  if of.kind != .named or of.held or of.folded or of.form == .flags or of.form == .optional { return none }
-  let under = types[of.of] else { return none }
+  if of.kind == .truth {
+    let count = Measures.spares(bytes = 1, signed = false, has_zero = true, nearest = 1)
+    return Claims(count = count, has_zero = true)
+  }
+  if of.kind != .named or of.held or of.folded or of.form == .flags or of.form == .optional { return Claims() }
+  let under = types[of.of] else { return Claims() }
   let signed = Measures.is_signed(kind = u32(under.kind))
   let end = Measures.extreme(bytes = bytes, signed = signed)
   let all = Measures.mask(bytes = bytes)
@@ -299,17 +312,35 @@ fn pattern_of(types: [Type], text: [u8], of: Type) -> u128? {
   of.open_variants(text = text, r = &r)
   let part = stack(Variant)
   var has_zero = false
-  var has_extreme = false
+  // It begins at the other end of the type from the extreme.
+  var nearest: u128 = if signed then wrap(end - 1) & all else 0
   // The retired ones follow in a second list, and their numbers are taken too.
   for list in 0..2 {
     for _ in 0..r.entries() {
       next_variant(r = &r, form = of.form, to = &part)
       let bits = u128(part.number) & all
       has_zero = has_zero or bits == 0
-      has_extreme = has_extreme or bits == end
+      nearest = Measures.nearer(bytes = bytes, signed = signed, a = nearest, b = bits)
     }
   }
-  return Measures.enum_none(bytes = bytes, signed = signed, has_zero = has_zero, has_extreme = has_extreme)
+  let count = Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = nearest)
+  return Claims(count = count, signed = signed, has_zero = has_zero)
+}
+
+// The pattern of `none` where `T?` of the type [of], one of [types] of the descriptor [text], is one number, or `none`.
+// Where [of] is itself such a `T?`, each `?` that it has took a pattern of the number inside all of them.
+fn pattern_of(types: [Type], text: [u8], of: Type) -> u128? {
+  var inner = of
+  var layers: u32 = 0
+  for _ in 0..deepest {
+    if not inner.folded { break }
+    inner = types[inner.of] else { return none }
+    wrap(layers += 1)
+  }
+  let claims = claims_of(types = types, text = text, of = inner)
+  if layers >= claims.count { return none }
+  let bytes: u32 in 1..=16 = inner.bytes else { return none }
+  return Measures.spare_at(bytes = bytes, signed = claims.signed, has_zero = claims.has_zero, nth = layers)
 }
 
 /// Returns the number whose bits are the up to 16 [bytes], the lowest first.
@@ -885,12 +916,17 @@ fn stray(block: [u8], from: u64) -> Mistake {
   return Mistake(why = .padding, at = wrap(at))
 }
 
-// Why [number] is no value of [part], a `T?` of one number: it is the pattern of `none`, or a value of `T`.
+// Why [number] is no value of [part], a `T?` of one number: it is the pattern of `none`, or a value of `T`, which can
+// be such a `T?` itself.
 fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
-  let pattern = none_pattern(types = types, text = text, part = part) else { return .size }
-  if low_bits(number) == pattern { return .none }
-  let inner = types[part.of] else { return .size }
-  return unfit(text = text, part = inner, number = number)
+  var one = part
+  for _ in 0..=deepest {
+    let pattern = none_pattern(types = types, text = text, part = one) else { return .size }
+    if low_bits(number) == pattern { return .none }
+    one = types[one.of] else { return .size }
+    if not one.folded { return unfit(text = text, part = one, number = number) }
+  }
+  return .size
 }
 
 /// Returns the bits that stand for `none` in [part], a `T?` of one number ([Type.folded]) of the descriptor [text] with
@@ -924,7 +960,8 @@ export fn fold(types: [Type], text: [u8], part: Type, value: u128?, stored: &[u8
     if number & all != number { return .number }
     store(u128, own, number)
     let inner = types[part.of] else { return .size }
-    let why = unfit(text = text, part = inner, number = own[0..bytes])
+    let why = if inner.folded then unfit_folded(types = types, text = text, part = inner, number = own[0..bytes])
+        else unfit(text = text, part = inner, number = own[0..bytes])
     if why != .none { return why }
     if number == pattern { return .bounds }
   } else {
@@ -955,10 +992,11 @@ export fn begins_none(types: [Type], text: [u8], block: &[u8]) -> bool {
 }
 
 // A `u8 in 0..=9?`, an `i8 in -5..=5?` and a `bool?`, each behind its `T`. The ends of the ranges are in `text`. A
-// value is stored as itself, and `none` as 255, -128 and 255.
+// value is stored as itself, and `none` as 255, -128 and 255. Then a `bool??` and a `u8 in 0..=9??`, whose `none`
+// is 254: the next pattern to spare.
 example {
   let text = stack([0u8, 0, 9, 251, 5])
-  let types = stack([Type; 6])
+  let types = stack([Type; 8])
   types[0].kind = .n8
   types[0].bytes = 1
   types[0].bounds = 1
@@ -996,6 +1034,23 @@ example {
   unfold(types = types, text = text, part = types[5], stored = stored) == 1
   fold(types = types, text = text, part = types[5], value = 2, stored = stored) == .number
   fold(types = types, text = text, part = types[5], value = none, stored = stored) == .none and stored[0] == 255
+  for k: u32 in 6..8 {
+    let one = &types[k]
+    one.kind = .named
+    one.bytes = 1
+    one.form = .optional
+    one.folded = true
+    one.of = if k == 6 then 5 else 1
+  }
+  // `some(none)` is the pattern of the `none` inside.
+  fold(types = types, text = text, part = types[6], value = 255, stored = stored) == .none and stored[0] == 255
+  unfold(types = types, text = text, part = types[6], stored = stored) == 255
+  fold(types = types, text = text, part = types[6], value = 254, stored = stored) == .number
+  fold(types = types, text = text, part = types[6], value = none, stored = stored) == .none and stored[0] == 254
+  unfold(types = types, text = text, part = types[6], stored = stored) == none
+  fold(types = types, text = text, part = types[7], value = 255, stored = stored) == .none and stored[0] == 255
+  fold(types = types, text = text, part = types[7], value = 10, stored = stored) == .bounds
+  fold(types = types, text = text, part = types[7], value = none, stored = stored) == .none and stored[0] == 254
 }
 
 // An enum of a byte with the variant `a = 1` that has retired the number 0, and `T?` of it: 0 is taken, so `none` is 255.
