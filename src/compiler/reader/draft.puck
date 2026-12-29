@@ -959,8 +959,8 @@ export positional fn give_back(d: &Draft, gives: [u32]) {
   d.is_dead = true
 }
 
-/// Notes that the source writes something around [value], also where that leaves the number as it is, as `+ 0` does:
-/// a call that gave it is then no tail call (`Tailcalls.keeps`). A way out of a construct hands the value of a call on,
+/// Notes that the source writes something around [value], also where that leaves the number as it is, as `+ 0` does: a
+/// call that gave it is then no tail call (`Tailcalls.keeps`). A way out of a construct hands the value of a call on,
 /// so the calls of all ways are meant.
 export positional fn computed(d: &Draft, value: u32) {
   let all = stack(Lists.List(u32))

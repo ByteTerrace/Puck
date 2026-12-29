@@ -642,8 +642,8 @@ export positional fn claimed(c: &Code, at: u32, nth: u32) -> i256 in Evaluator.l
 }
 
 /// The most turns that the loop [at] has, or `none` where nothing says: its bound, and no more than the numbers that a
-/// turn proves of a counter of the loop, which is its index or a value that it carries and adds 1 to. A pass that copies
-/// or widens a loop asks this, to make nothing for turns that cannot come.
+/// turn proves of a counter of the loop, which is its index or a value that it carries and adds 1 to. A pass that
+/// copies or widens a loop asks this, to make nothing for turns that cannot come.
 export positional fn most_turns(c: &Code, at: u32) -> u64? {
   let step = c.step(at)
   var most: u64? = none
@@ -1249,7 +1249,8 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
-/// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view of the code of [m] is good behind it.
+/// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view of
+/// the code of [m] is good behind it.
 ///
 /// The rows that stay move where they lie if [m] is the [Code.holder]. Any other module can be a copy that shares them
 /// with one that is still read. So it waits for [now], gets copies of those that stay, and is the holder from then on.

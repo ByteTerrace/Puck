@@ -356,10 +356,7 @@ positional fn parts(c: &Edited.Code, at: u32) -> bool {
     if one[k].at == nowhere or other[k].at == nowhere { return false }
     if one[k] == other[k] { continue }
     let first = c.step(one[k].at)
-    return k > 0
-        or first.answers != .guessed
-        or first.other == 0
-        or not chosen(&c, c.rename(), one[k].at)
+    return k > 0 or first.answers != .guessed or first.other == 0 or not chosen(&c, c.rename(), one[k].at)
   }
   return false
 }
@@ -422,7 +419,8 @@ positional fn trade_places(c: &Edited.Code, renaming: Edited.Renaming, at: u32) 
   let k = first(for i in 0..n where c.now(renaming, c.end_read(step.region, i)) != c.now(
         renaming,
         c.end_read(step.other, i),
-      ) { i }) else n
+      ) { i })
+      else n
   for j in k..n {
     if c.now(renaming, c.end_read(step.region, j)) == c.now(renaming, c.end_read(step.other, j)) or j == k { continue }
     return c.now(renaming, c.end_read(step.region, j)) == c.now(renaming, c.end_read(step.other, k))

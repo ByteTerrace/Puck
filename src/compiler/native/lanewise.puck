@@ -4,9 +4,8 @@
 /// It takes a loop that goes up by 1 to a number that does not change, or that turns by its index as often as its bound
 /// says, whose turn runs straight through: loads and stores of whole numbers of one width, each at the number of the
 /// turn behind an address that does not change, the operators on those that have an instruction for each width,
-/// `popcount` of numbers of eight bytes, and
-/// sums, `and`, `or`, `xor`, least and greatest over all turns. Where the processor has AVX-512, comparisons and
-/// choices too.
+/// `popcount` of numbers of eight bytes, and sums, `and`, `or`, `xor`, least and greatest over all turns. Where the
+/// processor has AVX-512, comparisons and choices too.
 ///
 /// A loop whose counter goes down by 1 is taken too. Its rows are read and written from their ends: a block takes the
 /// elements below the one of its first turn and puts the lanes in the order of the turns. Such a loop gets no masks, on
@@ -18,18 +17,18 @@
 /// are one row, its two stretches have to be apart as two rows are, which is asked in front.
 ///
 /// A loop that looks for the first turn in which something holds, and ends there, is taken as far as its blocks find
-/// nothing: `first(for c in text where c == b)`, `all(for ..)` and `any(for ..)`. A block compares all its lanes at once
-/// and goes on to the next where none of them is the one. Where one is, the loop as it was goes on from the turn that the
-/// lowest mark of the block names, and ends in it. It always does at least one turn, so it makes what the loop hands on.
-/// Nothing is stored in such a loop, and a turn that does not find it changes nothing but the counter and what no turn
-/// reads. The blocks read elements behind the one that ends the loop, which the turns never reach; they lie in front
-/// of the end that the loop counts to, and what the checker proved of a row that the counter goes through holds for
-/// every turn up to that end, whatever lies in memory. So the row has to be proved: its element is at a number that the
-/// checker claims to lie within a length, or the row is a parameter that says how many elements lie behind it and the
-/// loop counts to just that many. A search behind a raw address, which ends where it finds its mark and has no end
-/// else, stays as it is. And the questions ask only about what the turn loads, never about its counter: no proof of an
-/// address can rest on such an answer. Up to four questions may stand one in the other (`x[i] == a and y[i] == b`).
-/// Only lanes without a sign are compared, and only for being the same or not.
+/// nothing: `first(for c in text where c == b)`, `all(for ..)` and `any(for ..)`. A block compares all its lanes at
+/// once and goes on to the next where none of them is the one. Where one is, the loop as it was goes on from the turn
+/// that the lowest mark of the block names, and ends in it. It always does at least one turn, so it makes what the loop
+/// hands on. Nothing is stored in such a loop, and a turn that does not find it changes nothing but the counter and
+/// what no turn reads. The blocks read elements behind the one that ends the loop, which the turns never reach; they
+/// lie in front of the end that the loop counts to, and what the checker proved of a row that the counter goes through
+/// holds for every turn up to that end, whatever lies in memory. So the row has to be proved: its element is at a
+/// number that the checker claims to lie within a length, or the row is a parameter that says how many elements lie
+/// behind it and the loop counts to just that many. A search behind a raw address, which ends where it finds its mark
+/// and has no end else, stays as it is. And the questions ask only about what the turn loads, never about its counter:
+/// no proof of an address can rest on such an answer. Up to four questions may stand one in the other (`x[i] == a and
+/// y[i] == b`). Only lanes without a sign are compared, and only for being the same or not.
 ///
 /// With AVX-512 the turns that the whole blocks leave are one more block under a mask of the lanes that still have a
 /// turn, so they need no loop of their own, and a lane that the mask leaves out neither reads nor writes. Without it
@@ -1601,9 +1600,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     let vector = outs.get((k + 1)) else nowhere
     if sum.op == .bits_and or sum.op == .bits_or or sum.op == .bits_xor {
       // What all lanes give together is one step.
-      let all: Pir.Op = if sum.op == .bits_and then .lanes_and
-          else if sum.op == .bits_or then .lanes_or
-          else .lanes_xor
+      let all: Pir.Op = if sum.op == .bits_and then .lanes_and else if sum.op == .bits_or then .lanes_or else .lanes_xor
       let got = put(&c, &p, Pir.Step(op = all), [vector], type, yes)
       total = two(&c, &p, sum.op, total, got, type, yes)
     } else {

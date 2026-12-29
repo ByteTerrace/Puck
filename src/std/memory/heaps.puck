@@ -27,10 +27,10 @@
 /// push to queue the page on [Heap.woken]. Each push is atomic and can retry. Mimalloc queues the first freed block.
 ///
 /// The header of each segment and of each large block holds a word made of its own address and the secret of the
-/// system. [resize] and [free] compare it before they write anything, and end the program with a fault that says that no
-/// heap gave the block if it is wrong, as for a `stack` array or a block of an arena. This cannot catch every such
-/// address: the header is looked for up to 4 MiB below it, and where no memory is mapped there, reading it is the fault.
-/// Mimalloc calls the word a cookie.
+/// system. [resize] and [free] compare it before they write anything, and end the program with a fault that says that
+/// no heap gave the block if it is wrong, as for a `stack` array or a block of an arena. This cannot catch every such
+/// address: the header is looked for up to 4 MiB below it, and where no memory is mapped there, reading it is the
+/// fault. Mimalloc calls the word a cookie.
 raw module Heaps
 import Bytes
 import Memory

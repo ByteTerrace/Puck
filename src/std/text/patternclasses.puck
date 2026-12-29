@@ -1552,7 +1552,18 @@ example {
   add_named(to = &draft, name = "sc=Hrkt")
   add_named(to = &draft, name = "Katakana_Or_Hiragana")
   draft.count == 0 and not draft.is_full
-  let unknown: [[u8]] = ["Latnn", "Lat", "Xxxx", "sc=Xxxx", "IsLatn", "InLatn", "blk=Latn", "gc=Latn", "scx=Latn", "sc="]
+  let unknown: [[u8]] = [
+    "Latnn",
+    "Lat",
+    "Xxxx",
+    "sc=Xxxx",
+    "IsLatn",
+    "InLatn",
+    "blk=Latn",
+    "gc=Latn",
+    "scx=Latn",
+    "sc=",
+  ]
   for name in unknown {
     not add_named(to = &draft, name = name)
   }

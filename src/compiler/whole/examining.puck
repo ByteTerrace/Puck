@@ -340,11 +340,7 @@ example {
   m.arena.over(stack([u8; 1 << 12]))
   m.room.open(&m.arena.source)
   unpaired_words(&m.room, 2, 2) == ""
-  unpaired_words(
-    &m.room,
-    2,
-    0,
-  ) == m.room.joined([
+  unpaired_words(&m.room, 2, 0) == m.room.joined([
         "The check of two runs with other secrets did not run for 2 of 2 blocks that take secrets, so nothing says ",
         "that secrets are kept there. It runs for a block that holds as x86-64 code, where the processor and the ",
         "system can run one instruction at a time",

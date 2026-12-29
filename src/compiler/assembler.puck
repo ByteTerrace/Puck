@@ -767,14 +767,7 @@ example {
   let to = stack([u8; 2 * Pir.most_ways + 4])
   let placed = stack([Placed; 6])
   let tables = stack([Table(ways = ways, arms = 2)])
-  let made = assemble(
-    notes = notes,
-    vexed = false,
-    to = to,
-    placed = placed,
-    labels = stack([u32; 2]),
-    tables = tables,
-  )
+  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 2]), tables = tables)
   made.wrong == 0 and not made.is_far and tables[0].at == 4
   let last = 4 + 2 * (Pir.most_ways - 1)
   made.length == last + 2

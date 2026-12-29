@@ -316,12 +316,7 @@ example {
 
 // The instructions on vectors that [WebReader] has itself.
 const read_itself: [WebRules.Op] = [
-  .v128_load,
-  .v128_store,
-  .v128_const,
-  .i32x4_extract_lane,
-  .i64x2_extract_lane,
-  .i64x2_replace_lane
+  .v128_load, .v128_store, .v128_const, .i32x4_extract_lane, .i64x2_extract_lane, .i64x2_replace_lane
 ]
 
 positional fn is_read(rule: WebRules.Rule) -> bool {

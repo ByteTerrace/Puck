@@ -2088,8 +2088,7 @@ positional fn works(r: &Run) -> Stop {
   if count == 0 { count = Floats.evaluate(step = step, type = type, a = &a, b = &b, c = &c, to = &out) }
   if count == 0 { return .refused }
   // `raw` only takes bits over, so it makes no number that was not there.
-  if r.same_everywhere and type.kind == .float32 and step.op != .raw
-      and any(for one in out { is_no_number(one) }) {
+  if r.same_everywhere and type.kind == .float32 and step.op != .raw and any(for one in out { is_no_number(one) }) {
     return .unsettled
   }
   if length(r.seen) != 0 { r.watch(step, type, &a, &b, out) }

@@ -117,9 +117,9 @@ export positional fn open(w: &Walk, from: &Memory.Source) {
   w.room.open(&from)
 }
 
-/// Adds a module that the program has, in the order in which the program has them. A name leads to the first module that
-/// has it, as for the reading, so a later one of the same name never counts: a module of the program that has the name of
-/// one of the library stands in front of that. All of them have to be there before [begin].
+/// Adds a module that the program has, in the order in which the program has them. A name leads to the first module
+/// that has it, as for the reading, so a later one of the same name never counts: a module of the program that has the
+/// name of one of the library stands in front of that. All of them have to be there before [begin].
 export positional fn add(w: &Walk, one: Module) {
   let number = w.number(one.name)
   // The place of a module is that of its name, as no two have the same.

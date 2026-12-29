@@ -11,8 +11,8 @@
 ///   } else if a > b { .. }`.
 ///
 /// What is known ends at a label, unless one jump alone goes there, which stands in front of it, and nothing runs into
-/// it: then it is what was known at that jump. The words are those that were given to values: no address leads to
-/// them, so only what names one changes it.
+/// it: then it is what was known at that jump. The words are those that were given to values: no address leads to them,
+/// so only what names one changes it.
 module Reused
 import Arenas
 import Assembler

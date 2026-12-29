@@ -19,8 +19,8 @@
 /// alone, and each instruction of the listing stands behind how often it ran. A function that was asked for stays one,
 /// which its callers call, so what runs of it is what the listing shows. It takes the processor of x86-64 and a system
 /// that can stop behind each instruction, and else says that nothing ran. Each instruction takes some µs, and of each
-/// block the first [most_counted] are counted. Only the thread that runs a block is counted, so a world is refused.
-/// No cost is shown then.
+/// block the first [most_counted] are counted. Only the thread that runs a block is counted, so a world is refused. No
+/// cost is shown then.
 raw module CodeShowing
 import CommandLines
 import Arenas

@@ -864,14 +864,7 @@ positional fn elements_of(c: &Edited.Code, w: &Work, v: u32) -> Elements {
 
 // Says of what was read for [value] out of the context what is known of that: where a function that a turn calls asks
 // for it, the steps in front of the loop do not say it here.
-positional fn claims(
-  c: &Edited.Code,
-  l: &FreeTurns.Loop,
-  w: &Work,
-  renaming: Edited.Renaming,
-  value: u32,
-  root: u32,
-) {
+positional fn claims(c: &Edited.Code, l: &FreeTurns.Loop, w: &Work, renaming: Edited.Renaming, value: u32, root: u32) {
   let type = c.type(value)
   let at = c.maker(value)
   let row = c.step(at)
@@ -906,15 +899,7 @@ positional fn claims(
 }
 
 // Says that [value] and [less] more are at most [other], where both are there.
-positional fn ties(
-  c: &Edited.Code,
-  w: &Work,
-  renaming: Edited.Renaming,
-  value: u32,
-  other: u32,
-  less: i64,
-  root: u32,
-) {
+positional fn ties(c: &Edited.Code, w: &Work, renaming: Edited.Renaming, value: u32, other: u32, less: i64, root: u32) {
   let type = c.type(value)
   if other == nowhere or c.now(renaming, other) == other { return }
   let full = Bounds.whole(type) else { return }

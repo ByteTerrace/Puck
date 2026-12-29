@@ -75,8 +75,8 @@ export enum Outcome {
   absent             /// There is none.
   found(Match)
   /// The search could not be done, and there may be a match. A search of a `Patterns.Pattern` says why in
-  /// `Patterns.Pattern.fault`. A search by a table fails if the room is too small or if
-  /// the words are not as many as their [Table] says.
+  /// `Patterns.Pattern.fault`. A search by a table fails if the room is too small or if the words are not as many as
+  /// their [Table] says.
   failed
 }
 
@@ -739,10 +739,10 @@ positional fn damage_in(words: [u32], table: Table) -> Damage? {
   return none
 }
 
-/// Returns what a check finds in the table that [words] are, or `none` if they are no table that can be matched by,
-/// and [damage_of] says why. It takes one pass over them, a step for each byte of ASCII, each run, each state and
-/// letter, and each state of each column, so make it once, where the words are loaded. For words that are part of the
-/// program see [sealed].
+/// Returns what a check finds in the table that [words] are, or `none` if they are no table that can be matched by, and
+/// [damage_of] says why. It takes one pass over them, a step for each byte of ASCII, each run, each state and letter,
+/// and each state of each column, so make it once, where the words are loaded. For words that are part of the program
+/// see [sealed].
 ///
 /// It cannot tell a table from another one of the same shape: a number that is changed into another that leads to a
 /// place in the table gives other matches. Where that can happen, check the words as a whole, as by a digest.

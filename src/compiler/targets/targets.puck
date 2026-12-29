@@ -106,13 +106,7 @@ export positional fn prepare(
 /// names and the room. The caller says in [Leaves.Work.hides] whether the function has to do with secrets: then each
 /// buffer of its frame is erased before it returns. [outside] says whether code of others calls the function. What is
 /// wrong stands in [w] and in [out].
-export positional fn compile(
-  w: &Isel.Work,
-  m: &Pir.Module,
-  outside: bool,
-  from: &Memory.Source,
-  out: &Emitted.Code,
-) {
+export positional fn compile(w: &Isel.Work, m: &Pir.Module, outside: bool, from: &Memory.Source, out: &Emitted.Code) {
   w.choose(&m)
   let s = &w.s
   if s.fault != .none { return }

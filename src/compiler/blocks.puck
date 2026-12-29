@@ -159,13 +159,7 @@ export struct Work {
 }
 
 /// Does the functions of [m]. Those that [stays] has, by symbol, are called from elsewhere too. [w] is empty.
-export positional fn run(
-  c: &Edited.Code,
-  to: &Edited.Written,
-  m: &Pir.Module,
-  stays: [bool],
-  w: &Work,
-) {
+export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, stays: [bool], w: &Work) {
   w.all = c.rows.zeros(m.symbols.count)
   for s in m.steps.used() { if s.op == .split { if let own = &w.all[s.symbol] { own.touches = true } } }
   for e in m.externals.used() { if let own = &w.all[e.name] { own.secret = Hidden.is_signed_outside(e) } }

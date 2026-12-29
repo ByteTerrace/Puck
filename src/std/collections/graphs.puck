@@ -16,10 +16,9 @@
 /// numbers directly.
 ///
 /// A returned [Graph] or view stays in its source, so use a source such as an arena that you can reset after the last
-/// use of them. Scratch space is given back to the source before a call returns, also where the call
-/// fails. A heap frees it, and an arena has it back at once where it lies at its end. Searches use bounded
-/// stack space independent of graph size. Building and traversing a graph generally takes time proportional to vertices
-/// plus edges.
+/// use of them. Scratch space is given back to the source before a call returns, also where the call fails. A heap
+/// frees it, and an arena has it back at once where it lies at its end. Searches use bounded stack space independent of
+/// graph size. Building and traversing a graph generally takes time proportional to vertices plus edges.
 module Graphs
 import Arenas
 import Growable

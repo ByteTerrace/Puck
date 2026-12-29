@@ -158,7 +158,12 @@ const refusals: [Refusal] = [
   ),
   (.deposit, .gather, "ab", "expects one `u32` or `u64` type for bits, mask and result, found `({a}, {b}) -> {r}`"),
   (.deposit, .gather, "n", "cannot deposit or extract bits in `gpu` code"),
-  (.lanes_equal, .lanes_equal, "ab", "expects two vectors of 32 bytes or two `u32x4` and gives one, found `({a}, {b}) -> {r}`"),
+  (
+    .lanes_equal,
+    .lanes_equal,
+    "ab",
+    "expects two vectors of 32 bytes or two `u32x4` and gives one, found `({a}, {b}) -> {r}`"
+  ),
   (
     .lanes_blend,
     .lanes_blend,

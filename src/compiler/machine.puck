@@ -55,8 +55,8 @@ export flags Ask: u8 {
 }
 
 /// A register of its own that a step would rather have from an operand. Where the step is the last to read the use
-/// `first`, that one's register serves, or else that of `second`, which then changes places with the first: whoever chooses
-/// says which. Otherwise the step gets the first by `mov`.
+/// `first`, that one's register serves, or else that of `second`, which then changes places with the first: whoever
+/// chooses says which. Otherwise the step gets the first by `mov`.
 export struct Take {
   temp: u8 = nowhere   /// Which of the step's general registers of its own it is, or `nowhere` where this is none.
   first: u8 = nowhere  /// The uses whose register it may be, each `nowhere` if that one's may not.

@@ -1,6 +1,6 @@
 /// Code for x86-64 that somebody writes instruction by instruction, as [Thunks] and [Routines] do: one frame at most,
-/// the instructions, and behind them the bytes with what the link and the tables for unwinding need. What was written is
-/// followed on all ways, and refused where the frame does not stand as an instruction needs it.
+/// the instructions, and behind them the bytes with what the link and the tables for unwinding need. What was written
+/// is followed on all ways, and refused where the frame does not stand as an instruction needs it.
 module Handmade
 import Arenas
 import Assembler

@@ -1,6 +1,6 @@
 /// Reads the tables that [Unwinding] writes as the systems do, and finds the caller from any instruction of a function.
-/// [Handmade] and `Readback`, which holds what `Encode` writes, ask for each instruction whether that is the frame
-/// that they follow on the ways through the code, so no function of x86-64 is made whose tables tell something else.
+/// [Handmade] and `Readback`, which holds what `Encode` writes, ask for each instruction whether that is the frame that
+/// they follow on the ways through the code, so no function of x86-64 is made whose tables tell something else.
 ///
 /// For Windows it does what `RtlVirtualUnwind` does with a table of version 1: behind the steps that make a frame it
 /// looks whether the instructions from there on are the end of a function, and else undoes what the table says. Of

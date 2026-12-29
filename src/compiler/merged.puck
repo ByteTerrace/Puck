@@ -464,13 +464,7 @@ positional fn put_kept(c: &Edited.Code, m: &Pir.Module, kept: &Kept) {
 }
 
 // Finds what [keep] leaves. Returns `false` if there is no memory.
-positional fn find_kept(
-  c: &Edited.Code,
-  m: &Pir.Module,
-  roots: [u32],
-  nearest: bool,
-  to: &Kept,
-) -> bool {
+positional fn find_kept(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool, to: &Kept) -> bool {
   let room = &c.room
   let kept = &c.rows
   let rows = by_symbol(&room, &m)

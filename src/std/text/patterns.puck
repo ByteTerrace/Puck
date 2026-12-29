@@ -140,8 +140,8 @@
 /// [make_whole] makes all states at once, or says that the limit does not allow them. From then on matching cannot fail
 /// for want of states and each call costs the same on every machine, whatever came before. Do that where the same
 /// answer has to come out everywhere, as in a simulation. A tick cannot hold a [Pattern], whose tables are views, but
-/// it can read the numbers that [write_table] made of a whole one, which [PatternTables] checks and matches by.
-/// A program, also a world, can have the table of a pattern built into it, see [table_into].
+/// it can read the numbers that [write_table] made of a whole one, which [PatternTables] checks and matches by. A
+/// program, also a world, can have the table of a pattern built into it, see [table_into].
 ///
 /// The design follows Varatalu, Veanes and Ernits, "RE#: High Performance Derivative-Based Regex Matching with
 /// Intersection, Complement, and Lookarounds" (POPL 2025), on Brzozowski, "Derivatives of regular expressions" (JACM
@@ -1411,8 +1411,8 @@ export const most_constant_words: u32 = 1 << 16
 
 /// Returns how many words the table of the pattern [spelling] has, for the length of the constant that [table_into]
 /// fills. It is for constants: it takes more than 1 MiB of stack. A pattern that has no such table is a fault, so a
-/// constant of it does not compile, and the message says what is wrong. While a
-/// program runs, [read] a pattern that may be wrong, which says more.
+/// constant of it does not compile, and the message says what is wrong. While a program runs, [read] a pattern that may
+/// be wrong, which says more.
 export fn table_words(spelling: [u8]) -> u32 {
   return built(stack([u32; most_constant_words]), spelling) else 0
 }
@@ -1977,8 +1977,10 @@ example {
   let table = PatternTables.checked(words = written) else { return false }
   PatternTables.accepts(words = written, table = table, text = "123") == true
   PatternTables.accepts(words = written, table = table, text = "12a") == false
-  PatternTables.longest(words = written, table = table, text = "12a", at = 0, room = [])
-      == .found(PatternTables.Match(at = 0, end = 2))
+  PatternTables.longest(words = written, table = table, text = "12a", at = 0, room = []) == .found(PatternTables.Match(
+        at = 0,
+        end = 2,
+      ))
   PatternTables.longest(words = written, table = table, text = "a", at = 0, room = []) == .absent
   let found = stack(PatternTables.Search(text = "a12b3", room = words))
   PatternTables.next(words = written, table = table, s = &found) == .found(PatternTables.Match(at = 1, end = 3))
