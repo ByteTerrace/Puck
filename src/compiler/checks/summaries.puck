@@ -92,6 +92,9 @@ export const where_gives: u64 = 0x200
 export const where_fails: u64 = 0x400
 
 export const still: u64 = 0x800    /// Of what is put: only where the call did not end it.
+/// Of the first entry of a [Verb.later] that says nothing lies there: a way leaves the place unwritten behind its last
+/// run, so that behind the call what a block left there can be there too.
+export const left_there: u64 = 0x800
 /// Of the second entry of [Verb.after], when what is read was looked up, and in [inner] of the first of what the
 /// function gives, when that was: at the call, or before a block ran,
 export const at_call: u64 = 1

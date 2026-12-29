@@ -1,0 +1,47 @@
+/// A function returns early in front of a block that it hands on and of a release behind it. A run of the block finds
+/// in a member what lay there at the call, as without the early return: the release is behind the run. The other side
+/// is `cases/refused/E019-early-return-ahead-of-a-release.puck`.
+module EarlyReturnAheadOfARelease
+import Arenas
+
+struct Desk { taken: [u32] third: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn renews(a: &Arenas.Arena, d: &Desk, p: bool, do: fn(v: [u32]) -> [u32]) {
+  if p { return }
+  let _ = do(v = d.third)
+  d.third = some(a = &a, n = 2)
+  a.reset(0)
+}
+fn handed_back(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  renews(a = &a, d = &d, p = p, do = (v) { v })
+  return 1
+}
+
+// It returns early behind the run, and what the block left in the member is there.
+fn leaves_it(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  if p { return }
+  d.third = some(a = &a, n = 4)
+}
+fn left_by_the_block(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  leaves_it(a = &a, d = &d, p = p, do = () { d.third = d.taken })
+  return d.third[0] else 0
+}
+
+example {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  handed_back(a = &a, p = false) == 1
+  handed_back(a = &a, p = true) == 1
+  left_by_the_block(a = &a, p = true) == 3
+  left_by_the_block(a = &a, p = false) == 4
+}

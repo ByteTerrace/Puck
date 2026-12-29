@@ -65,8 +65,11 @@ const inner_steps: u32 = 3
 // How many constructs that stand in one another are walked.
 const most_open: u32 = 4096
 
-// The states that are kept for each construct that is open ([Lifetimes.slots]).
-const states_each: u32 = 3
+// The states that are kept for each construct that is open ([Lifetimes.slots]): behind it, at its next turn, where it
+// failed, and for a choice between two answers where it gives `true` and where it does not.
+const states_each: u32 = 5
+const gives_true: u32 = 3
+const gives_false: u32 = 4
 
 // In place of a value: there is more than one.
 const several: u32 = nowhere - 1
@@ -219,7 +222,8 @@ export struct Lifetimes {
   /// where [reach] says that for all of them.
   spread: &[u32] = []
   pieces: Lists.List(u32)
-  slots: &[State] = []    /// Three for each construct that is open: behind it, at its next turn, and where it failed.
+  /// [states_each] for each construct that is open: behind it, at its next turn, where it failed, and by either answer.
+  slots: &[State] = []
   slot_of: &[u32] = []
   /// Of each loop that is in its first turn one more than where [desk] has what the next one begins with
   /// ([lead_words]).
@@ -249,9 +253,11 @@ export struct Lifetimes {
   now: State
   before: State           /// What held before that was written through which [State.pick] says,
   picks: u32 = 0          /// and the places that this may be.
-  yes: State              /// What holds behind the call [split_at] if that gives `true` or something,
+  /// What holds behind the step [split_at], a call or a choice between two answers, if that gives `true` or something,
+  yes: State
   no: State               /// and if not.
   split_at: u32 = nowhere
+  split_from: u32 = 0     // The first step behind all of it.
   put_off: PutOff           // Of the call at hand.
   has_put: Lists.List(u32)  // Pairs of a place and what the call at hand puts there, for [blocks], if [notes_puts].
   notes_puts: bool = false
@@ -587,6 +593,15 @@ positional fn has_found(l: &Lifetimes, set: u32) -> bool {
   for n in 0..size(&l, set) {
     let kind = base_of(&l, member(&l, set, n)).kind
     if kind == .found or kind == .given { return true }
+  }
+  return false
+}
+
+// Whether [set], which lies at the place [k], has memory that another place showed, or that a block gave.
+positional fn has_found_elsewhere(l: &Lifetimes, set: u32, k: u32) -> bool {
+  for n in 0..size(&l, set) {
+    let its = base_of(&l, member(&l, set, n))
+    if its.kind == .given or (its.kind == .found and its.root != k) { return true }
   }
   return false
 }
@@ -2475,8 +2490,15 @@ positional fn say_later(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sh
     if not is_last { there = gone_at_end(&l, &types, k, there, own) }
     if there == empty and not is_last { continue }
     name_there(&l, &types, &facts, of, there)
-    // Where it puts what a block left, that is not known at the call, so it says only that the other lies there too.
-    if is_last and not has_found(&l, own) { say(&l, .later, of, Summaries.Entry()) }
+    // Where it puts what a block left elsewhere, that is not known at the call, so it says only that the other lies
+    // there too. What the place held itself is what a way left unwritten, as one that returns early or one that finds
+    // what it looks for: while a block runs that way has there what `there` has, and only behind the call can what a
+    // block left be there too.
+    if is_last and not has_found(&l, own) {
+      say(&l, .later, of, Summaries.Entry())
+    } else if is_last and not has_found_elsewhere(&l, own, k) {
+      say(&l, .later, Summaries.but(of, of.rest | Summaries.left_there), Summaries.Entry())
+    }
     let flags = if is_last then 0u64 else Summaries.if_over
     took = both(&l, took, say_found(&l, &types, k, of, there, is_known, flags))
   }
@@ -2527,8 +2549,16 @@ positional fn is_named_in(l: &Lifetimes, set: u32, k: u32) -> bool {
 }
 
 // What lies at the place [to] while a block runs by one sentence of the function that runs it, whose flags are [flags]:
-// [set], with [is_sure] alone. [is_alone] says that it is this one place and no other.
-struct Meanwhile { to: u32 = 0 set: u32 = 0 flags: u64 = 0 is_sure: bool = false is_alone: bool = false }
+// [set], with [is_sure] alone. [is_alone] says that it is this one place and no other. With [may_linger] a block may
+// also have left there what is there behind the call.
+struct Meanwhile {
+  to: u32 = 0
+  set: u32 = 0
+  flags: u64 = 0
+  is_sure: bool = false
+  is_alone: bool = false
+  may_linger: bool = false
+}
 
 // Puts what the sentence [one] says of the places [there], where [set] lies, behind [to]: of a struct each member for itself,
 // as it was in [begins].
@@ -2548,7 +2578,10 @@ positional fn part_out(
   let is_alone = is_single(there) and is_one(&l, first_of(&l, there))
   let flags = one.by.rest
   if Summaries.is_empty(one) {
-    if is_alone { l.room.push(&to, Meanwhile(to = first_of(&l, there), is_sure = true, is_alone = true)) }
+    if is_alone {
+      let may_linger = one.what.rest & Summaries.left_there != 0
+      l.room.push(&to, Meanwhile(to = first_of(&l, there), is_sure = true, is_alone = true, may_linger = may_linger))
+    }
     return
   }
   if set == empty { return }
@@ -2584,9 +2617,10 @@ const gone_words: u32 = 3
 
 // Has the places that the callee of the call [step] at [at] writes behind its last run of a block hold what lies there
 // while one runs: what the desk has from [meanwhile] on, or the callee put there. What lies there behind the call goes
-// to [behind], each place and what [State.holds] has for it, and to [gone] each place with what was over there before
-// a run, which is not there behind the call, and with 1 where the function writes over it between two runs or in one
-// way alone. To [absent] goes each place with what of that the last run does not find there.
+// to [behind], each place and what [State.holds] has for it, to [lingers] each of those where a block may have left
+// what is there behind the call, with what it holds where a run begins, and to [gone] each place with what was over
+// there before a run, which is not there behind the call, and with 1 where the function writes over it between two
+// runs or in one way alone. To [absent] goes each place with what of that the last run does not find there.
 // Where the function gives back between two runs what only those ahead of that find in a place, the place goes to [ahead]
 // and holds that as what is there still.
 positional fn while_it_runs(
@@ -2603,6 +2637,7 @@ positional fn while_it_runs(
   behind: &Lists.List(u32),
   gone: &Lists.List(u32),
   absent: &Lists.List(u32),
+  lingers: &Lists.List(u32),
   ahead: &Ahead,
 ) {
   let count = u32(min(length(all), greatest(u32)))
@@ -2669,6 +2704,13 @@ positional fn while_it_runs(
     l.room.push(&gone, if is_passing then more else over_now(&l, &types, &facts, more))
     l.room.push(&gone, u32(is_passing))
   }
+  for nth in 0..behind.count / 2 {
+    let place = behind.get(nth * 2) else 0
+    let is_in = any(for part in parts.used() { part.may_linger and along(&l, place, part.to) == .sure })
+    if not is_in { continue }
+    l.room.push(&lingers, place)
+    l.room.push(&lingers, holds_at(&l, &l.now, place))
+  }
   l.desk.truncate(sets)
 }
 
@@ -2714,12 +2756,29 @@ positional fn take_gone(l: &Lifetimes, gone: &Lists.List(u32), is_sure: bool) {
 }
 
 // Has the places of [behind] and [gone] hold what [while_it_runs] found to be there behind the call.
-positional fn put_behind(l: &Lifetimes, types: &Types.Table, behind: &Lists.List(u32), gone: &Lists.List(u32)) {
+positional fn put_behind(
+  l: &Lifetimes,
+  types: &Types.Table,
+  behind: &Lists.List(u32),
+  lingers: &Lists.List(u32),
+  gone: &Lists.List(u32),
+) {
   take_gone(&l, &gone, false)
+  // What the blocks left is found before anything is put, as what is put at a struct empties its members.
+  for nth in 0..lingers.count / 2 {
+    let place = lingers.get(nth * 2) else 0
+    let begins = lingers.get(nth * 2 + 1) else 0
+    if let what = &lingers.used()[nth * 2 + 1] { what = SetPools.without(&l.sets, holds_at(&l, &l.now, place), begins) }
+  }
   var nth: u32 = 0
   while nth < behind.count bound greatest(u32) {
+    let place = behind.get(nth) else 0
     let value = behind.get((nth + 1)) else 0
-    put_at(&l, &types, behind.get(nth) else 0, value >> 1, value & 1 != 0)
+    var what = value >> 1
+    for other in 0..lingers.count / 2 {
+      if (lingers.get(other * 2) else 0) == place { what = both(&l, what, lingers.get(other * 2 + 1) else 0) }
+    }
+    put_at(&l, &types, place, what, value & 1 != 0)
     nth = (nth + 2)
   }
 }
@@ -4858,6 +4917,7 @@ positional fn calls(
       l.now = behind_it
     }
     l.split_at = at
+    l.split_from = sat(at + 1)
   }
   puts(&l, &types, &m, at, step, f, all, 0, side_at(&l, &types, &m, f, step, all), ended, true, &lies, &here)
   if is_onward {
@@ -4870,8 +4930,9 @@ positional fn calls(
     undo_ends(&l, l.put_off)
     l.early_ends = both(&l, l.early_ends, here.gave_back)
     let absent = stack(Lists.List(u32))
+    let lingers = stack(Lists.List(u32))
     let early = stack(Ahead)
-    while_it_runs(&l, &types, &m, at, step, f, all, while_run, &here, &lies, &behind, &gone, &absent, &early)
+    while_it_runs(&l, &types, &m, at, step, f, all, while_run, &here, &lies, &behind, &gone, &absent, &lingers, &early)
     let _ = join(&l, &types, &lies, &l.at_runs, &l.now)
     let ran = stack(State)
     ran = l.now
@@ -6094,7 +6155,7 @@ positional fn truth_of(l: &Lifetimes, types: &Types.Table, v: u32) -> Truth {
 // Goes on with what holds where the call that the state was split at gave `true` or something, or did not.
 positional fn go(l: &Lifetimes, is_given: bool) { if is_given { l.now = l.yes } else { l.now = l.no } }
 
-// What the condition [v] says of the call that the state was split at: that it gave `true` or something, that it did
+// What the condition [v] says of the step that the state was split at: that it gave `true` or something, that it did
 // not, or nothing. Nothing may have been done between that and the step [at].
 positional fn split_by(l: &Lifetimes, v: u32, at: u32) -> Truth {
   if l.split_at == nowhere or l.split_at >= at { return .unknown }
@@ -6108,8 +6169,44 @@ positional fn split_by(l: &Lifetimes, v: u32, at: u32) -> Truth {
   if value.is == .atom and value.nth != 0 { return .unknown }
   let from = value_of(&l, whole_of(&l, one))
   if from.is != .result or from.of != l.split_at { return .unknown }
-  for k in sat(l.split_at + 1)..at { if not Core.is_quiet(l.body.step(k).op) { return .unknown } }
+  for k in l.split_from..at { if not Core.is_quiet(l.body.step(k).op) { return .unknown } }
   return if is_so then .yes else .no
+}
+
+// Whether [step] is a choice that gives one `bool`, as `a and b`, `a or b` and `if c then f() else g()` do.
+positional fn is_answering(l: &Lifetimes, types: &Types.Table, step: Core.Step) -> bool {
+  return step.op == .branch
+      and step.flags & .choice != .none
+      and step.count == 1
+      and types.row(value_of(&l, step.value).type).is.kind == .bool
+}
+
+// Takes what holds where the way that the step [at] leaves gives such a choice its value into what holds where that
+// gives `true`, into what holds where it does not, or into both. A call in the way says which of its states belongs to
+// which answer, and a number says it itself. So a caller of `return grown() and put()` hears of either answer, and a
+// condition of two calls knows what each did.
+positional fn answered_by(
+  l: &Lifetimes,
+  types: &Types.Table,
+  facts: &Summaries.Shapes,
+  at: u32,
+  step: Core.Step,
+) {
+  if step.operands.count == 0 or not is_answering(&l, &types, l.body.step(step.to)) { return }
+  let v = l.body.read(step, 0)
+  let split = split_by(&l, v, at)
+  let truth = if split == .unknown then truth_of(&l, &types, v) else Truth.unknown
+  let slot = l.slot_of[step.to] else 0
+  for holds in stack([true, false]) {
+    if truth == (if holds then Truth.no else Truth.yes) { continue }
+    let here = stack(State)
+    here = l.now
+    if split != .unknown {
+      if (split == .yes) == holds { here = l.yes } else { here = l.no }
+    }
+    let side = sat(slot + (if holds then gives_true else gives_false))
+    if let to = &l.slots[side] { let _ = join(&l, &types, &facts, &to, &here) }
+  }
 }
 
 // Where a source has no room, as [v] says, nothing moved.
@@ -6332,6 +6429,7 @@ positional fn plain(
           let had = l.times[v] else { break }
           l.times[v] = one_time(had, if its != empty and its == l.now.ran_by then just_now else its) else { break }
         }
+        answered_by(&l, &types, &facts, at, step)
         let slot = l.slot_of[step.to] else 0
         l.now.passed = empty
         for k in 0..step.operands.count {
@@ -6839,10 +6937,27 @@ positional fn blocks(
   let behind = stack(Lists.List(u32))
   let gone_there = stack(Lists.List(u32))
   let absent = stack(Lists.List(u32))
+  let lingers = stack(Lists.List(u32))
   let early = stack(Ahead)
   early.is_open = not runs_outer(&l, &types, &m, at)
   early.was = both(&l, at_call.dead, at_call.asked)
-  while_it_runs(&l, &types, &m, at, step, f, rows, meanwhile, &at_call, &facts, &behind, &gone_there, &absent, &early)
+  while_it_runs(
+    &l,
+    &types,
+    &m,
+    at,
+    step,
+    f,
+    rows,
+    meanwhile,
+    &at_call,
+    &facts,
+    &behind,
+    &gone_there,
+    &absent,
+    &lingers,
+    &early,
+  )
   // The calls in the blocks use the table for their own.
   let sites = stack(Lists.List(Site))
   for one in l.sites { if one.serial == l.serial and one.serial != 0 { l.room.push(&sites, one) } }
@@ -7232,7 +7347,7 @@ positional fn blocks(
     let _ = join(&l, &types, &facts, &ran, &l.now)
     l.now = ran
   }
-  put_behind(&l, &types, &behind, &gone_there)
+  put_behind(&l, &types, &behind, &lingers, &gone_there)
   put_since_run(&l, &types, &m, f, at, step, &facts, rows, true, &at_call, &behind_all)
   // What the blocks give lies where the function puts it.
   if l.given != empty {
@@ -8142,6 +8257,19 @@ positional fn construct(
     if let time = &l.times[wrap(step.value + k)] { if time == just_now { time = l.now.ran_by } }
   }
   spare_passed(&l, &types, &facts, step.value, step.count, l.now.passed)
+  if is_answering(&l, &types, step) {
+    let yes = stack(State)
+    yes = l.slots[sat(slot + gives_true)] else State()
+    let no = stack(State)
+    no = l.slots[sat(slot + gives_false)] else State()
+    // Where one of the answers comes by no way, the state is not split.
+    if yes.is_reached and no.is_reached {
+      l.yes = yes
+      l.no = no
+      l.split_at = at
+      l.split_from = l.body.behind(at)
+    }
+  }
   l.open = sat(l.open - 1)
 }
 
@@ -8231,7 +8359,7 @@ export positional fn walk(
   l.times = supply.zeros(values)
   l.shared = supply.zeros(values)
   l.spread = supply.zeros(values)
-  l.slots = room([State; u64(deepest(&body)) * 3 + 3], &from) else { return false }
+  l.slots = room([State; (u64(deepest(&body)) + 1) * u64(states_each)], &from) else { return false }
   l.slot_of = supply.zeros(steps)
   l.next_of = supply.zeros(steps)
   l.made_at = supply.zeros(steps)

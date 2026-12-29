@@ -1665,7 +1665,14 @@ A view cannot be read, written or handed on after its memory was given back
 (`E019`). The checker follows views in structs, lists, optionals and blocks,
 through loops, single arms and calls: a call also fails if its function reads
 what it was handed after it gave that back. That is judged by what lay there at
-the call, whatever the caller puts there behind it. What a function puts into a
+the call, whatever the caller puts there behind it. What a function does where
+it gives `true` or something is told apart from what it does where it does not,
+also through `a and b` and `a or b`. So a function can take a block, hand it to
+one that keeps it only where that says so, and
+[give it back where it was refused](../cases/freed-on-a-failing-way.puck): no
+caller sees that block
+([`E019`](../cases/refused/E019-freed-on-a-failing-way.puck) where one can).
+What a function puts into a
 struct and gives back before it returns is over for its caller, and so is a
 view that it copies there from a place of the struct whose memory had ended.
 Memory that a function took counts from the call on: it ends with a reset to a
@@ -1689,7 +1696,11 @@ whatever lies in its place by then
 ([`E019`](../cases/refused/E019-held-over-runs.puck)). A function that looks a
 member up [behind the last run](../cases/held-over-runs.puck) reads what that
 left there, and not what lay there at the call. Where no run came, all is as it
-[was before](../cases/blocks-that-run-again.puck). A view
+[was before](../cases/blocks-that-run-again.puck). A way that leaves a member
+unwritten behind the last run, as one that
+[returns early](../cases/early-return-ahead-of-a-release.puck) or finds what it
+looks for, leaves a run what lay there, and the caller what a block put there
+([`E019`](../cases/refused/E019-early-return-ahead-of-a-release.puck)). A view
 that is copied onto itself, or elsewhere and back, stays the same view. An
 element `all[k]` is known to be put back only by the reference that changed
 it: `let one = &all[k]`, then `one.text = new` and `one.text = was`
