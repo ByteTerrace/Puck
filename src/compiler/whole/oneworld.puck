@@ -107,7 +107,9 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
     if pool.exit_of(k) != 0 {
       is_good = false
       // A part that ends so has said what is wrong, unless it died.
-      if count == 0 { let _ = wrong.add(&m, ["`puckc states` did not come to its end with ", part_name(&m, home, one.text)]) }
+      if count == 0 {
+        let _ = wrong.add(&m, ["`puckc states` did not come to its end with ", part_name(&m, home, one.text)])
+      }
     }
     m.arena.reset(mark)
     wrap(k += 1)
