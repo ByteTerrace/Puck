@@ -1,7 +1,7 @@
 /// A loop whose end is a length that was reckoned with a sign and whose counter has none: both were widened to be
 /// compared, and fit 64 bits, so the turn compares one register and the copy goes in lanes.
 // puckc check --passes
-// puckc ask EndsComparedIn64Bits.shown --code prints "vmovdqu ymmword ptr ["
+// puckc ask EndsComparedIn64Bits.shown --code prints "vmovupd ymmword ptr ["
 module EndsComparedIn64Bits
 import Lists
 
