@@ -302,8 +302,8 @@ fn gap_of(text: [u8], of: Type) -> u128? {
 }
 
 /// Writes to [to] what [value] is stored as in [part], a `T?` of one number (`spec/layout.md` §2) among [types] of the
-/// descriptor [text]. [value] is the bytes of a `T` that the type admits. Returns `false` and writes nothing if [part] is
-/// no such `T?`, or if [value] or [to] has not as many bytes as it. `none` is stored as zeros, which needs no call.
+/// descriptor [text]. [value] is the bytes of a `T` that the type admits. Returns `false` and writes nothing if [part]
+/// is no such `T?`, or if [value] or [to] has not as many bytes as it. `none` is stored as zeros, which needs no call.
 export fn folded_of(types: [Type], text: [u8], part: Type, value: [u8], to: &[u8]) -> bool {
   let gap = gap_behind(types = types, text = text, part = part) else { return false }
   if length(value) != u64(part.bytes) or length(to) != u64(part.bytes) { return false }
@@ -1023,8 +1023,8 @@ const three_folded: [u8] = [
   0, 0
 ]
 
-// Each value of the three comes back from what it is stored as, which is not zeros, and what is stored is a value of the
-// struct. `none` is zeros and holds nothing.
+// Each value of the three comes back from what it is stored as, which is not zeros, and what is stored is a value of
+// the struct. `none` is zeros and holds nothing.
 property(a: u8 in 0..=1, b: u32 in 0..=256, c: u8 in 0..=3) {
   let l = stack(Layout)
   l.open(types = stack([Type; 64]), text = three_folded) == .none
