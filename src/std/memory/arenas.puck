@@ -570,7 +570,8 @@ positional fn count_lack(by: &Pages.System) { let _ = atomic_add(u64, address(by
 
 /// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address. Pass the address and size from
 /// [take] or a previous resize. A `null` address or an old size of zero requests a new allocation. On failure the
-/// function returns `null` and leaves the old allocation intact.
+/// function returns `null` and leaves the old allocation intact. Where that is for want of memory, a size above
+/// [Pages.most] included, [Arena.lacks] is set. A block that is refused leaves it as it was.
 ///
 /// The first min([had], [bytes]) bytes keep their values and any new bytes are zero. A block ending at the mark grows
 /// or shrinks in place, up to the end of the range. Other blocks move only to grow. Their old space remains in use
@@ -582,15 +583,20 @@ positional fn count_lack(by: &Pages.System) { let _ = atomic_add(u64, address(by
 ///
 /// A block from elsewhere, such as a `stack` array or another arena, moves here when it grows. Its owner keeps the old
 /// bytes, which stay as they are. An arena can do that because it never frees a block that it leaves. Bytes above the
-/// mark belong to nobody since the last [reset], so a block there is refused.
+/// mark belong to nobody since the last [reset], so a block there is refused. So is one in the first bytes of a further
+/// range, which the arena keeps for itself.
 export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   if at == null or had == 0 { return of.take(bytes) }
   let start = wrap(u64(at) - u64(of.base))
-  let used = of.used
   let is_foreign = start >= of.most
+  // No block begins before the end of the [Past] that a further range has in front.
+  let lowest: u64 = if of.ranges > 1 then head else 0
+  // Zero behind the mark, where no block of this arena begins.
+  let to_mark: u64 = sat(of.used - start)
   // A closed arena takes in nothing, and an own block must lie below the mark.
-  if of.base == null or bytes > Pages.most or (not is_foreign and (start > used or had > used - start)) { return null }
-  if not is_foreign and had == used - start {
+  if of.base == null or (not is_foreign and (start < lowest or had > to_mark)) { return null }
+  if bytes > Pages.most { return of.miss() }
+  if not is_foreign and had == to_mark {
     // What the block gives back goes as after a [reset]: the next allocation sees zeros, and of much the system takes
     // the pages instead of this writing them.
     if bytes < had {
@@ -603,6 +609,32 @@ export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   let to = of.take(bytes)
   if to != null { Bytes.copy(to = to, from = at, count = had) }
   return to
+}
+
+// Only a block that is refused for want of memory is noted.
+example {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 64]))
+  let at = arena.take(8)
+  arena.resize(at = at + 8, had = 1, bytes = 2) == null and not arena.lacks
+  arena.resize(at = at, had = 8, bytes = Pages.most + 1) == null and arena.lacks and arena.in_use() == 8
+}
+
+// A list that ends at the mark doubles where it lies.
+workload grows(had: u64 in 8..=1024) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  let at = arena.take(had)
+  resize(of = &arena, at = at, had = had, bytes = 2 * had)
+}
+
+// One with a block behind it moves.
+workload moves(had: u64 in 8..=1024) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  let at = arena.take(had)
+  let _ = arena.take(16)
+  resize(of = &arena, at = at, had = had, bytes = 2 * had)
 }
 
 /// Returns the current byte offset in [of], through all its ranges. Pass it to [reset] to discard subsequent
@@ -936,6 +968,10 @@ example {
   system.note(kind = 5, bytes = 512)
   arena.go_on(base = address(second), bytes = 512, ready = 512)
   arena.ranges == 2 and arena.in_use() == 224 + head and arena.reserved() == 768 and arena.held() == 768
+  // What leads back is nobody's block, not to grow and not to free.
+  arena.resize(at = address(second), had = 1, bytes = 2) == null
+  arena.resize(at = address(second), had = head, bytes = 0) == null and arena.in_use() == 224 + head
+  arena.resize(at = address(second) + (head - 1), had = 1, bytes = 2) == null
   let to = arena.resize(at = two, had = 160, bytes = 200)
   to == address(second) + head and load(u8, to + 159) == 9 and load(u8, to + 160) == 0
   // The old place can still be read, and both ranges hold what lies in them.
@@ -1011,6 +1047,8 @@ property(seed: u64, steps: u32 in 0..=60) {
       all(for x in one { x == u8(n) + 1 })
       arena.holds(at = places[n], bytes = sizes[n])
     }
+    // What a further range begins with is no block of anybody.
+    arena.ranges == 1 or arena.resize(at = arena.base + (draw >> 40) % head, had = 1, bytes = 2) == null
   }
   arena.held() == u64(arena.ranges) * 512
   arena.close()
