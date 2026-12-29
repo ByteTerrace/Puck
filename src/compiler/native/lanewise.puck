@@ -92,10 +92,12 @@ enum Role: u8 {
 // It goes [down] where the turns take the row from its end.
 struct Access { base: u32 = 0 plus: i64 = 0 stores: bool = false down: bool = false }
 
-// What is carried and gathered over all turns: the [nth] value, by [op], in the step [step]. Where it is added up as
-// another kind than it is carried in, the step [before] makes that of it and the step [after] turns it back: both are
-// `raw`, and no block has them.
-struct Sum { nth: u32 = 0 op: Pir.Op = .add step: u32 = 0 other: u32 = 0 before: u32 = nowhere after: u32 = nowhere }
+// What is carried and gathered over all turns: the [nth] value, by [op], in the step [step].
+struct Sum { nth: u32 = 0 op: Pir.Op = .add step: u32 = 0 other: u32 = 0 }
+
+// So many steps lead at the most from what is carried to the step that gathers it, and from that to what is carried on:
+// `raw`, which keeps the bits, and what is only proved of it.
+const most_links: u32 = 4
 
 /// Why a loop takes one turn after the other.
 export enum Stays: u8 {
@@ -175,6 +177,7 @@ struct Plan {
   ones: u32             // A vector in front of the loop with every bit set, or [nowhere].
   accesses: Lists.List(Access)
   sums: Lists.List(Sum)
+  links: Lists.List(u32)  // The steps between what is carried and the step that gathers it, which no block has.
   apart: Lists.List(Pair)
   why: Stays            // Why [takes] refused the loop that was asked last,
   why_op: Pir.Op        // and the step that it refused it for.
@@ -355,6 +358,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.spare = c.room.zeros(c.values.count)
   p.accesses.clear()
   p.sums.clear()
+  p.links.clear()
   p.apart.clear()
   if c.room.short { return false }
   for s in c.order(0) { for v in c.reads(s) { p.uses[v] = sat(p.uses[v] + 1) else { return false } } }
@@ -955,17 +959,17 @@ positional fn gathers(c: &Edited.Code, p: &Plan) -> bool {
     let param = c.carried(at)[k] else nowhere
     let next = c.read_at(last, k)
     if not is_inside(&c, &p, next) or (p.uses[param] else 0) != 1 or (p.uses[next] else 0) != 1 { return false }
-    var maker = c.maker(next)
-    if maker == nowhere { return false }
-    // A sum of `unit64` is one of `i64` between two `raw`, which keep the bits.
+    // A sum of `unit64` is one of `i64` between two `raw`, and a step can prove something of each of them on the way.
     var made = next
-    var after = nowhere
-    if c.step(maker).op == .raw {
-      after = maker
-      made = c.read_at(maker, 0)
-      maker = c.maker(made)
-      if maker == nowhere or not is_inside(&c, &p, made) or (p.uses[made] else 0) != 1 { return false }
+    for _ in 0..most_links {
+      let link = c.maker(made)
+      if link == nowhere or not is_link(&c, link) { break }
+      c.room.push(&p.links, link)
+      made = c.read_at(link, 0)
+      if not is_inside(&c, &p, made) or (p.uses[made] else 0) != 1 { return false }
     }
+    let maker = c.maker(made)
+    if maker == nowhere { return false }
     let step = c.step(maker)
     let op = step.op
     if op != .add and op != .bits_and and op != .bits_or and op != .bits_xor and op != .least and op != .greatest {
@@ -974,31 +978,48 @@ positional fn gathers(c: &Edited.Code, p: &Plan) -> bool {
     let x = c.read_at(maker, 0)
     let y = c.read_at(maker, 1)
     // What the step reads for what was gathered so far.
-    var had = param
-    var before = nowhere
-    if after != nowhere {
-      for one in stack([x, y]) {
-        let turns = c.maker(one)
-        if turns == nowhere or c.step(turns).op != .raw or c.read_at(turns, 0) != param { continue }
-        if (p.uses[one] else 0) == 1 {
-          had = one
-          before = turns
-        }
-      }
-      if before == nowhere { return false }
+    var had = nowhere
+    for one in stack([x, y]) { if leads_to(&c, &p, one, param) { had = one } }
+    if had == nowhere or x == y { return false }
+    var here = had
+    for _ in 0..most_links {
+      if here == param { break }
+      let link = c.maker(here)
+      if link == nowhere { return false }
+      c.room.push(&p.links, link)
+      here = c.read_at(link, 0)
     }
-    if (x == had) == (y == had) { return false }
     let other = if x == had then y else x
-    let kind = c.type(param).kind
-    // A sum that stops at an end gives the same number in every order only where no order reaches one.
-    let may_stop = op == .add and step.mode != .wrap and (kind.is_fixed() or step.mode == .saturate)
+    // The kind that the step adds in, which is not that of what is carried where `raw` stands between.
+    let kind = c.type(made).kind
     // Nothing adds or gathers numbers of `fixed32`: it is a storage type (`T005`), whose arithmetic a source does in
     // `fixed64`.
     if kind == .fixed32 { return false }
+    // A sum that stops at an end gives the same number in every order only where no order reaches one. One of whole
+    // numbers that is claimed to fit goes round in lanes and comes to the same number behind them.
+    let may_stop = op == .add and step.mode != .wrap and (kind.is_fixed() or step.mode == .saturate)
     if may_stop and not sum_stays(&c, &p, k, other) { return refused(&p, .order) }
-    c.room.push(&p.sums, Sum(nth = k, op = op, step = maker, other = other, before = before, after = after))
+    c.room.push(&p.sums, Sum(nth = k, op = op, step = maker, other = other))
   }
   return true
+}
+
+// Whether the step [at] gives the bits that it reads first: `raw`, or a proof of something of them.
+positional fn is_link(c: &Edited.Code, at: u32) -> bool {
+  let op = c.step(at).op
+  return op == .raw or op == .prove
+}
+
+// Whether [v] is [param] by links alone, each of which nothing else reads.
+positional fn leads_to(c: &Edited.Code, p: &Plan, v: u32, param: u32) -> bool {
+  var here = v
+  for _ in 0..most_links {
+    if here == param { break }
+    let link = c.maker(here)
+    if link == nowhere or not is_link(&c, link) or (p.uses[here] else 0) != 1 { break }
+    here = c.read_at(link, 0)
+  }
+  return here == param
 }
 
 // ---- Where the numbers lie
@@ -1272,7 +1293,7 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   let a = c.read_at(at, 0)
   let b = c.read_at(at, 1)
   if r != nowhere and role_of(&p, r) == .asks { return true }
-  if any(for one in p.sums.used() { one.before == at or one.after == at }) { return true }
+  if any(for one in p.links.used() { one == at }) { return true }
   if op == .prove {
     let role = role_of(&p, a)
     // A claim that the number is at most what another one says is the checker's proof that it lies within a length.
@@ -2913,6 +2934,16 @@ positional fn gathering_of(room: &Supplies.Supply, kind: [u8], does: [u8], claim
   ])
 }
 
+// The same where the checker shows that the sum fits, and says so of it too.
+const added_as_claimed: [u8] = """
+    %sr = raw i64, %s
+    %vr = raw i64, %v
+    %t = add %sr, %vr
+    %u = prove %t, -4611686018427387904, 4611686018427387904
+    %s.2 = raw unit64, %u
+
+"""
+
 // A sum of `unit64` as the steps make it: of the words that the two are stored as, which stops at their ends.
 const added_as_words: [u8] = """
     %sr = raw i64, %s
@@ -2959,4 +2990,6 @@ property(claimed: bool, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) 
   let holds: Holds = if claimed then .narrow else .ends
   let sum: Trial = if claimed then .same else .refused
   tried_gathering("unit64", added_as_words, claim, holds, masks, first, turns) == sum
+  // What is claimed to fit needs no claim on the rows for another order.
+  not claimed or tried_gathering("unit64", added_as_claimed, claim, holds, masks, first, turns) == .same
 }
