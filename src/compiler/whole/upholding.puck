@@ -272,7 +272,8 @@ positional fn limits_uses(
             return false
           }
         }
-        if is_whole { continue }
+        // The last pattern can close the last gap, which no further turn would see.
+        if is_whole or (u256(high) + 1) & all == u256(low) { continue }
         room.push(&bounds, Bounded(param = nth, low = low, high = high))
       }
     }
@@ -315,10 +316,10 @@ example {
   items[4] = Domains.Item(kind = .u32, at = 4, tag = 3, named = 1, low = 1, span = 8)
   let twice = stack(Lists.List(u256))
   folded_around(items, items[2], &room, &twice).pattern == 4294967294
-  twice.count == 2 and twice.used()[0] == 4294967295 and twice.used()[1] == 4294967294
+  twice.count == 2 and (twice.used()[0] else 0) == 4294967295 and (twice.used()[1] else 0) == 4294967294
   let once = stack(Lists.List(u256))
   folded_around(items, items[4], &room, &once).pattern == 0
-  once.count == 1 and once.used()[0] == 0
+  once.count == 1 and (once.used()[0] else 1) == 0
 }
 
 // The bits of a number of [kind] in memory.
