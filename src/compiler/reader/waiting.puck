@@ -187,7 +187,7 @@ positional fn counter(c: &Writing.Writer, node: u32) {
   let end = c.s.tree.node(node).next
   let last = ends_of(&c, node).b
   if last == nowhere { return }
-  let name = counter_of(c, node)
+  let name = counter_of(&c, node)
   declared(&c, name, node, node, end, .counter)
   if not is_number(&c, last) { declared(&c, name, node, node, end, .end) }
 }
