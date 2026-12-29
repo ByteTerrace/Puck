@@ -1158,7 +1158,7 @@ positional fn run_bits(tries: Tries, is_written: bool) -> u32 {
 }
 
 example {
-  let upper = Tries(web = true, upper = true)
+  let upper = Tries(upper = true, web = true)
   run_bits(upper, true) != run_bits(Tries(web = true), true)
   run_bits(upper, false) == run_bits(Tries(web = true), false)
   run_bits(Tries(web = true, scribbles = true), false) != run_bits(Tries(web = true), false)
