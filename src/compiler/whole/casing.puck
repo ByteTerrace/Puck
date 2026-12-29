@@ -108,7 +108,8 @@ export positional fn takes(m: &Shell.Shell, path: [u8]) -> bool {
   let text = m.read(path) else { return false }
   // One whose comments cannot be read is judged here, where that fails.
   let comments = Expectations.comments_of(&m, text) else { return true }
-  return Expectations.speaks(comments)
+  return Expectations.is_wish(path)
+      or Expectations.speaks(comments)
       or is_mended(comments)
       or Texts.find(text = comments, part = command) != none
       or length(before(&m, path)) != 0
@@ -592,6 +593,10 @@ positional fn judge(
   } else {
     for one in found.heard.used() { if not one.is_remark { m.room.push_all(&to, one.shown) } }
     m.room.push_all(&to, found.stops.used())
+  }
+  // A wish that says nothing holds nothing against the checker, and would pass in silence once it is granted.
+  if Expectations.is_wish(path) and not Expectations.speaks(comments) and not any_command(comments) {
+    m.room.push_all(&to, "this file of `missing/` says nothing of a refusal: move it out, its wish is granted\n")
   }
   if is_mended(comments) and found.stops.count == 0 { let _ = mend(&m, path, &found, order, &to) }
   if any_command(comments) { edit(&m, folder, path, text, comments, &to) }

@@ -1350,6 +1350,10 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     let line = w.room.joined(["puckc bug checking code. Report with a minimal program. ", Texts.shortened(w = &told)])
     return refuse(&w, sheet.name, line)
   }
+  let origins = stack(Inspecting.Origins)
+  Inspecting.origins(&origins, &v, &w.room)
+  // Before anything works on the steps: the last check holds the code against what stood here.
+  Inspecting.counted(&origins, &v, &w.room)
   if not passes(&w, &v, &s, stages, order, &sheet) { return false }
   let m = stack(Pir.Module)
   m = v.o.m
@@ -1409,7 +1413,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     again.room.open(&again.arena.source)
     again.rows.open(&w.kept.source)
   }
-  let is_right = emitted(&w, &v, &m, &again, &roots, order, &sheet, &told)
+  let is_right = emitted(&w, &origins, &v, &m, &again, &roots, order, &sheet, &told)
   if is_web { again.arena.close() }
   return is_right
 }
@@ -1417,6 +1421,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
 // Makes the image of the steps [m], whose functions for others are [roots].
 positional fn emitted(
   w: &Maker,
+  origins: &Inspecting.Origins,
   v: &Versions.Versions,
   m: &Pir.Module,
   again: &Edited.Code,
@@ -1425,8 +1430,6 @@ positional fn emitted(
   sheet: &Composing.Sheet,
   told: &Texts.Writer,
 ) -> bool {
-  let origins = stack(Inspecting.Origins)
-  Inspecting.origins(&origins, &v, &w.room)
   let row = Targets.row(order.target)
   // What only a card runs has no WebAssembly, and nothing that is shown to others reaches it.
   if (not row.registers or order.through != .nothing) and not Merged.keep_shared(&again, &m, roots.used(), false) {

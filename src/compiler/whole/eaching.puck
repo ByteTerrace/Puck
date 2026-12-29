@@ -82,6 +82,21 @@ example {
   order.used() == stack([3u32, 1, 0, 2])
 }
 
+// The line about the [count] wishes among the programs that passed.
+positional fn wishes_line(room: &Supplies.Supply, count: u32) -> [u8] {
+  let what = if count == 1 then " of them is a wish" else " of them are wishes"
+  return room.joined([room.decimal(count), what, " (`missing/`), refused as said there.\n"])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  wishes_line(&room, 1) == "1 of them is a wish (`missing/`), refused as said there.\n"
+  wishes_line(&room, 29) == "29 of them are wishes (`missing/`), refused as said there.\n"
+}
+
 // Whether [said], which is what the check of one program says, has [what] in it.
 positional fn says(said: [u8], what: [u8]) -> bool {
   var rest = said
@@ -137,6 +152,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   }
   m.sort_paths(&own.used())
   var wrong: u32 = 0
+  // The wishes that passed, which are refused and so are no programs that work.
+  var wishes: u32 = 0
   var halves: u32 = 0
   var untried: u32 = 0
   var unended: u32 = 0
@@ -215,7 +232,10 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
           m.room.push(&kept, '\n')
         }
       }
-      if one.is_ran and one.code == 0 { continue }
+      if one.is_ran and one.code == 0 {
+        if Expectations.is_wish(m.shown((own.used()[k] else Shell.Path()).text)) { wrap(wishes += 1) }
+        continue
+      }
       wrap(wrong += 1)
       if json {
         Shell.say(kept.used())
@@ -266,6 +286,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       Shell.say_number(own.count)
       Shell.say(" programs say or do otherwise.\n")
     }
+    if wishes != 0 { Shell.say(wishes_line(&m.room, wishes)) }
   }
   if missed != 0 {
     let what = m.room.joined([

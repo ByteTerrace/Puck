@@ -5,8 +5,12 @@ imports. Without expectations, the program and its tests must pass.
 Put refusals under `refused/` by code.
 The files `near-*` there hold many small modules on one subject instead. Each
 module must be refused by itself.
-Keep a reproducer of a missing rule in `missing/` until the compiler accepts
-it, then move it out and remove the expectations.
+A file under `missing/` is a wish. Its first comment says what the language or a
+message lacks, and `// says` what the checker answers today, so the case passes
+while it is refused like that. `check --each` counts the wishes behind its
+summary. A wish that says nothing fails, since nothing is refused: the compiler
+has what it asked for. Once a wish is granted, move the case out: into the folder
+above without its expectations, or under `refused/` where the grant is a message.
 
 With `--json`, `check --each` prints the same JSON Lines as `check` and no
 summary. Differences from a case, including missing messages and unreadable
@@ -53,7 +57,7 @@ A literal that the lexer refuses is no text of the program, so a mark in it is r
 // edits mend it
 module Bag
 fn left(bag: u32, taken: u32) -> u32 {
-  return bag - taken // says R001 placeholder "Narrow the operands"
+  return bag - taken // says R001 placeholder "Use a wider type"
 }
 ```
 
