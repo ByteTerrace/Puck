@@ -115,8 +115,6 @@ export flags Traits: u8 {
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
   /// thread has to do with what it reads and writes while it runs, as none has while that function does.
   quiet = 64
-  /// The [Op.call] stays one, which only who weighs a decision of the inliner asks for ([Inliner.Order]).
-  apart = 128
 }
 
 /// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.
@@ -525,7 +523,6 @@ export enum Sound: u8 {
   new = 0    /// Nothing yet.
   alone = 1  /// It is right by itself: in another module, or in another build.
   here = 2   /// It is right, and so is what it asks of the others that its module had then.
-  gone = 3   /// It was right in another build, and its steps are not here ([CachedSteps]).
 }
 
 /// A function. Its code is the rows that the spans from [steps] on say, and region 0 is its body. The first values are

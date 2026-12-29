@@ -15,7 +15,6 @@ import Bounds
 import Conventions
 import Edited
 import Evaluator
-import Hidden
 import Integers
 import Kinds
 import Lists
@@ -27,7 +26,6 @@ import Spans
 import Supplies
 import Crossroads
 import Texts
-import Views
 
 const nowhere: u32 = Pir.nowhere
 const most_calls: u32 = greatest(u32)
@@ -237,24 +235,6 @@ export positional fn index(room: &Supplies.Supply, m: &Pir.Module) -> [Entry] {
   }
   return all
 }
-
-/// Shows what was chosen as the function that `Emitter` takes. Its operands are those of [s].
-export fn show(s: &Work, ordered: bool, to: &Operations.Function) {
-  to.operations = s.operations.used()
-  to.operands = s.operands.used()
-  to.shapes = s.shapes.used()
-  to.calls = s.calls.used()
-  to.places = s.places.used()
-  to.buffers = s.buffers.used()
-  to.tables = s.tables.used()
-  to.hides = s.hides
-  to.hidden = s.hidden.used()
-  to.labels = s.labels
-  to.outgoing = s.outgoing
-  to.ordered = ordered
-}
-
-// ---- Operands and operations
 
 const no_operand: Operations.Operand = Operations.Operand(value = -1)
 
@@ -573,20 +553,6 @@ positional fn list_scalars(s: &Work, value: u32, to: &Lists.List(Operations.Oper
 
 // ---- Before the choice
 
-positional fn list_steps(s: &Work) {
-  let regions = s.b.regions
-  for r in 0..length(regions) {
-    let region = regions[r]
-    let at = s.own.count
-    var k = region.first
-    while k < region.end bound nowhere {
-      s.room.push(&s.own, k)
-      k = max(Pir.after(of = &s.b, at = k), (k + 1))
-    }
-    if let span = &s.owned[r] { span = Spans.between(at = at, end = s.own.count) }
-  }
-}
-
 positional fn steps_in(s: &Work, region: u32) -> [u32] {
   let span = s.owned[region] else { return [] }
   return span.view(s.own.used()) else []
@@ -599,109 +565,10 @@ positional fn end_of(s: &Work, region: u32) -> Pir.Step {
   return s.step_of(at)
 }
 
-positional fn count_uses(s: &Work) {
-  let b = s.b
-  for step in b.steps {
-    for v in s.reads(step) { if let note = &s.notes[v] { wrap(note.uses += 1) } }
-    let at = if step.op == .store or step.op == .store_lanes then s.read_at(step, 1)
-        else if step.op == .load or step.op == .load_lanes or step.op.within(.exchange, .offset) then s.read_at(step, 0)
-        else nowhere
-    if let note = &s.notes[at] { wrap(note.reached += 1) }
-  }
-}
-
 // What the last operand of the step that ends a loop asks, or [nowhere] if it always goes on.
 positional fn goes_on(s: &Work, step: Pir.Step) -> u32 {
   if step.traits & .optional != .optional { return nowhere }
   return s.read_at(step, wrap(step.operands.count - 1))
-}
-
-// Finds the conditions that only branches and choices read, and steps that their reader does better.
-positional fn find_conditions(s: &Work) {
-  let jumps = stack(Lists.List(u32))
-  let b = s.b
-  var chosen = nowhere
-  for step in b.steps {
-    let value = result(step)
-    let type = s.type_of(value)
-    let kind = type.kind
-    let a = s.read_at(step, 0)
-    let once = s.note(value).uses == 1
-    let op = step.op
-    if op != .select and op != .constant { chosen = nowhere }
-    if op == .root and s.kind_of(a) == .u128 {
-      if once { if let note = &s.notes[value] { note.root = a } }
-    } else if op == .raw and (kind == .fixed64 or kind == .unit64) and s.note(a).root != nowhere {
-      let root = s.note(a).root
-      if once { if let note = &s.notes[value] { note.root = root } }
-    } else if op == .wrap and type.lanes == 1 and (kind == .u32 or kind == .u64 or kind == .i64) {
-      let low = s.word_of(a)
-      if low != nowhere and kind.bytes() < s.kind_of(a).bytes() {
-        if let note = &s.notes[a] { note.low = low }
-        if let note = &s.notes[result(s.step_of(low))] { note.low = low }
-      }
-    } else if op == .narrow and kind == .i64 and type.lanes == 1 {
-      let shift = s.maker(a)
-      let by = s.constant(s.read_at(shift, 1)) else 0
-      if shift.op == .shift_right
-          and s.type_of(a) == Pir.single(kind = .i128)
-          and s.note(a).uses == 1
-          and by > 1
-          and by < 64 {
-        if let note = &s.notes[a] { note.cut = (b.values[a] else Pir.Value()).step }
-      }
-    } else if op == .branch {
-      s.room.push(&jumps, a)
-    } else if op == .select and not is_packed(type) and not s.type_of(a).is_mask() and not s.is_bit(step) {
-      let asked = s.maker(a)
-      let compares = s.kind_of(s.read_at(asked, 0))
-      if asked.op.is_comparison() and compares != .float32 {
-        // One of two words is only repeated where choices beside each other share the flags. Repeating one of a word
-        // costs about as much as testing a truth value.
-        if let note = &s.notes[a] {
-          let apart = is_wide(compares) and note.chosen != 0 and chosen != a
-          note.chosen = if apart or note.chosen == nowhere then nowhere else wrap(note.chosen + 1)
-          if note.chosen == note.uses { note.condition = true }
-        }
-        chosen = a
-      }
-    } else if op == .loop {
-      let asks = s.goes_on(s.end_of(step.region))
-      if asks != nowhere {
-        s.room.push(&jumps, asks)
-        s.find_answers(step.region, asks, 0, asks, &jumps)
-      }
-    }
-  }
-  while jumps.count != 0 bound nowhere {
-    let value = jumps.pop() else { break }
-    let note = &s.notes[value] else { continue }
-    let step = s.maker(value)
-    let joins = s.type_of(value) == Pir.single(kind = .bool)
-        and (step.op == .bits_and or step.op == .bits_or or step.op == .complement)
-    if note.uses != 1 or note.condition or not (joins or step.op.is_comparison()) { continue }
-    note.condition = true
-    if joins { for v in s.reads(step) { s.room.push(&jumps, v) } }
-  }
-}
-
-// The step that works out [value] of 64 or 128 bits and can do so in fewer, or [nowhere]. It looks through a proof,
-// since a wide number that is proved to fit would still be made wide.
-positional fn word_of(s: &Work, value: u32) -> u32 {
-  var at = (s.b.values[value] else Pir.Value(step = nowhere)).step
-  var step = s.step_of(at)
-  let type = s.type_of(value)
-  if s.note(value).uses != 1 or type.lanes != 1 { return nowhere }
-  if step.op == .prove and is_wide(type.kind) {
-    let before = s.read_at(step, 0)
-    if s.note(before).uses != 1 { return nowhere }
-    at = (s.b.values[before] else Pir.Value(step = nowhere)).step
-    step = s.step_of(at)
-  }
-  let kind = type.kind
-  let known = kind == .u64 or kind == .i64 or is_wide(kind)
-  let works = step.op == .add or step.op == .subtract or step.op == .multiply or step.op.within(.bits_and, .bits_xor)
-  return if known and works and step.mode != .saturate then at else nowhere
 }
 
 // Whether a choice gives 1 for true and 0 for false in one register, as the condition already is.
@@ -848,29 +715,6 @@ positional fn answer(s: &Work, step: Pir.Step, arm: u32, goes_on: u32) -> u32 {
   return s.read_at(s.end_of(arm), wrap(goes_on - step.results.at))
 }
 
-// Has the conditions stay with their branch that arms hand on for whether a loop goes on.
-positional fn find_answers(
-  s: &Work,
-  region: u32,
-  goes_on: u32,
-  way: u32,
-  asks: u32,
-  jumps: &Lists.List(u32),
-) depth deepest bound most_calls {
-  let at = s.splits(region, goes_on, way, asks)
-  if at == nowhere or s.note(goes_on).uses != 1 { return }
-  let step = s.step_of(s.steps_in(region)[at] else 0)
-  for k in 0..2 {
-    let arm = if k == 0 then step.region else step.other
-    let value = s.answer(step, arm, goes_on)
-    if value == nowhere { continue }
-    s.room.push(&jumps, value)
-    s.find_answers(arm, value, s.new_way(region, at, arm, way), asks, &jumps)
-  }
-}
-
-// ---- Vectors, before the choice
-
 // The vector that [value] is one lane of, for one that lies in a register, or [nowhere].
 positional fn taken_from(s: &Work, value: u32) -> u32 {
   let step = s.maker(value)
@@ -879,24 +723,6 @@ positional fn taken_from(s: &Work, value: u32) -> u32 {
 }
 
 positional fn taken_lane(s: &Work, value: u32) -> u32 { return wrap(u32(s.maker(value).number)) }
-
-// Vectors that are only taken apart or returned stay in their lanes.
-positional fn find_loose(s: &Work) {
-  let b = s.b
-  let fixed: &[bool] = s.room.zeros(length(b.values))
-  for step in b.steps {
-    if step.op == .extract or step.op == .leave { continue }
-    for v in s.reads(step) { if v < length(fixed) { fixed[v] = true } }
-  }
-  for v in 0..length(b.values) {
-    let value: u32 = v else { break }
-    if not is_packed(b.values[v].type) or (fixed[v] else true) { continue }
-    let step = s.maker(value)
-    let made = step.op == .vector and all(for p in s.reads(step) { s.type_of(p).lanes == 1 })
-    let given = b.values[v].step == nowhere and b.values[v].region == 0
-    if made or given { if let note = &s.notes[v] { note.loose = true } }
-  }
-}
 
 // The one instruction that makes a vector whose lanes are the operands of `step`, or `none`.
 positional fn shuffle_of(s: &Work, step: Pir.Step) -> Shuffled? {
@@ -982,85 +808,6 @@ positional fn twin_of(s: &Work, step: Pir.Step) -> Twin {
   }
   return Twin()
 }
-
-// Has the shift of each value that is spread go, unless something else reads it.
-positional fn find_twins(s: &Work) {
-  for step in s.b.steps {
-    let one = s.twin_of(step)
-    if one.value == nowhere { continue }
-    for v in s.reads(step) {
-      if v == one.value { continue }
-      let note = &s.notes[v] else { continue }
-      wrap(note.uses -= 1)
-      if note.uses != 0 { continue }
-      note.unmade = true
-      if let from = &s.notes[one.value] { wrap(from.uses -= 1) }
-    }
-  }
-}
-
-positional fn find_shuffles(s: &Work) {
-  let b = s.b
-  s.find_loose()
-  if s.upper { s.find_asked() }
-  for step in b.steps {
-    let value = result(step)
-    if step.op != .vector or not is_packed(s.type_of(value)) or s.note(value).loose { continue }
-    if s.shuffle_of(step) == none { continue }
-    for v in s.reads(step) { if let note = &s.notes[v] { wrap(note.shuffled += 1) } }
-  }
-  for step in b.steps {
-    if (step.op == .equal or step.op == .unequal) and s.is_constant(s.read_at(step, 1), 0) { s.find_test(step) }
-  }
-  for step in b.steps {
-    if not s.is_halves(step) { continue }
-    for v in s.reads(step) {
-      let low = s.low_half(v)
-      if low == v { continue }
-      if let note = &s.notes[low] { wrap(note.uses += 1) }
-      var at = v
-      while at != low bound 64 else { break } {
-        let note = &s.notes[at] else { break }
-        wrap(note.uses -= 1)
-        if note.uses != 0 { break }
-        note.unmade = true
-        at = s.read_at(s.maker(at), 0)
-      }
-    }
-  }
-}
-
-// Notes that [step] asks whether all lanes of one vector are zero, if it does.
-positional fn find_test(s: &Work, step: Pir.Step) {
-  let open = stack(Lists.List(u32))
-  let joins = stack(Lists.List(u32))
-  let lanes = stack(Lists.List(u32))
-  s.room.push(&open, s.read_at(step, 0))
-  while open.count != 0 bound 16 else { return } {
-    let value = open.pop() else { break }
-    let from = s.maker(value)
-    if s.note(value).uses == 1 and from.op == .bits_or and s.type_of(value).lanes == 1 {
-      s.room.push(&joins, value)
-      s.room.push(&open, s.read_at(from, 0))
-      s.room.push(&open, s.read_at(from, 1))
-    } else {
-      s.room.push(&lanes, value)
-    }
-  }
-  if lanes.count != 4 { return }
-  let vector = s.taken_from(lanes.get(0) else nowhere)
-  var seen: u32 = 0
-  for v in lanes.used() {
-    if vector == nowhere or s.taken_from(v) != vector { return }
-    seen = seen | (1u32 << min(s.taken_lane(v), 4))
-  }
-  if seen != 15 { return }
-  if let note = &s.notes[result(step)] { note.tested = vector }
-  for v in joins.used() { if let note = &s.notes[v] { note.unmade = true } }
-  for v in lanes.used() { if let note = &s.notes[v] { wrap(note.shuffled += 1) } }
-}
-
-// ---- Words and pairs
 
 // One operation on 64 bits, or less where that gives a constant or an operand.
 positional fn word(
@@ -2010,26 +1757,6 @@ positional fn compare_lanes(s: &Work, value: u32, step: Pir.Step, among: u32) {
       | (if shares then Operations.shared else 0)
       | (if signed then Operations.signed else 0)
   s.give_broad(value, held(own), .compare, i32(u8(how)) | more, uses.used())
-}
-
-// Has the comparison that a mask is joined with go into that step, where nothing else reads it, and the bits that two
-// vectors share into one that asks whether there are any.
-positional fn find_asked(s: &Work) {
-  for step in s.b.steps {
-    let first = s.read_at(step, 0)
-    let is_one = s.type_of(first).is_broad() and s.maker(first).op == .bits_and and s.note(first).uses == 1
-    if is_one and (step.op == .equal or step.op == .unequal) and s.is_zeros(s.read_at(step, 1)) {
-      if let note = &s.notes[first] { note.unmade = true }
-      continue
-    }
-    if step.op != .bits_and or not s.type_of(result(step)).is_mask() { continue }
-    for k in 0..2 {
-      let asked = s.read_at(step, 1 - k)
-      if not s.maker(asked).op.is_comparison() or s.note(asked).uses != 1 { continue }
-      if let note = &s.notes[asked] { note.unmade = true }
-      break
-    }
-  }
 }
 
 // Chooses for a step that works on 64 bytes or on masks. Returns `false` for any other.
@@ -3396,21 +3123,6 @@ positional fn arrived(s: &Work, first: u32, count: u32) {
   }
 }
 
-positional fn parameters(s: &Work) {
-  let entry = s.b.regions[0] else { return }
-  let to = stack(Lists.List(Operations.Operand))
-  let kinds = stack(Lists.List(Kinds.Kind))
-  for k in 0..entry.params.count { s.list_kinds(s.type_of(wrap(entry.params.at + k)), &kinds) }
-  s.arrive(entry.params.at, entry.params.count, &to)
-  if to.count != 0 {
-    let l = stack(Conventions.Locator)
-    let span = s.places_for(&l, kinds.used())
-    let call = s.room.put(&s.calls, Operations.Call(arguments = span))
-    s.add(Operations.Operation(call = call, code = .parameters), to.used(), [])
-  }
-  s.arrived(entry.params.at, entry.params.count)
-}
-
 positional fn places_for(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]) -> Spans.Span {
   let at = s.places.count
   for kind in kinds { s.room.push(&s.places, l.take(.puck, kind)) }
@@ -3422,30 +3134,6 @@ positional fn places_from(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]
   let at = s.places.count
   for kind in kinds { s.room.push(&s.places, l.give(kind)) }
   return Spans.between(at = at, end = s.places.count)
-}
-
-// Gives each buffer that is erased before every return its number, before any operation is chosen: one whose type
-// declares secret bytes, and one of the steps [Work.kept]. A return can stand before the step that makes the buffer
-// and still run after it, in a later turn of a loop, so each return erases all of them.
-positional fn hide_buffers(s: &Work, m: &Pir.Module) {
-  for at: u32 in 0..length(s.b.steps) {
-    let step = s.b.steps[at] else { break }
-    if step.op != .stack { continue }
-    let found = stack(Lists.List(Hidden.Range))
-    Hidden.ranges(&m, &s.room, step.shape, 0, &found)
-    if found.count == 0 and not any(for kept in s.kept { kept == at }) { continue }
-    let number = s.room.put(&s.buffers, buffer_bytes(step))
-    for one in found.used() {
-      let from = u32(min(one.from, 0xFFFFFF))
-      s.room.push(&s.hidden, Operations.Hidden(buffer = number, from = from, to = u32(min(one.to, 0xFFFFFF))))
-    }
-    s.room.push(&s.erased, Erased(step = at, buffer = number))
-  }
-}
-
-// The bytes of the buffer that [step] makes, a multiple of 16.
-positional fn buffer_bytes(step: Pir.Step) -> u32 {
-  return wrap(u32((clamp(step.number, 0, 1 << 32) + 15) / 16 * 16))
 }
 
 positional fn leave(s: &Work, step: Pir.Step) {
@@ -4814,51 +4502,4 @@ export positional fn begin(s: &Work) {
   s.arena = kept
   s.arena.reset(0)
   s.room.open(&s.arena.source)
-}
-
-/// Chooses the operations for a function of [m], after [begin]. [Work.b] shows its code, [Work.names] is set, and so is
-/// how `c` functions are called.
-export positional fn choose_shown(s: &Work, m: &Pir.Module) {
-  let notes: &[Note] = s.room.zeros(length(s.b.values))
-  Views.fill(to = notes, value = Note())
-  s.notes = notes
-  s.owned = s.room.zeros(length(s.b.regions))
-  s.list_steps()
-  s.count_uses()
-  s.find_conditions()
-  s.find_shuffles()
-  s.find_twins()
-  s.parameters()
-  if s.hides { s.hide_buffers(&m) }
-  s.region(&m, 0)
-  var done: u32 = 0
-  while done < s.later.count bound nowhere {
-    let one = s.later.get(done) else { break }
-    wrap(done += 1)
-    s.mark(one.label, false)
-    if one.end == nowhere {
-      s.region(&m, one.region)
-      continue
-    }
-    let results = stack(Lists.List(Operations.Operand))
-    s.room.push_all(&results, one.results.view(s.lanes.used()) else [])
-    s.arm(&m, one.region, results.used())
-    s.jump(one.end)
-  }
-  // The constants of each outermost loop take the place that was left for them.
-  let all = stack(Lists.List(Operations.Operation))
-  var next: u32 = 0
-  for k in 0..s.operations.count {
-    let row = s.operations.get(k) else { break }
-    let empty = row.code == .moves and row.defines == 0
-    if not empty { s.room.push(&all, row) }
-    while next < s.early.count bound nowhere {
-      let one = s.early.get(next) else { break }
-      if one.marker != k { break }
-      s.room.push(&all, one.operation)
-      wrap(next += 1)
-    }
-  }
-  s.operations = all
-  if s.room.short { s.fault = .room }
 }

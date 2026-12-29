@@ -426,7 +426,7 @@ for code:
 | `rename` | `folder`, `name`, `to`, `root`, `paths`, `wait_ms` | [Renames](#renaming) in all files or none. |
 | `edit` | `folder`, `edits`, `root`, `paths`, `wait_ms` | [Replaces, adds and removes](#editing-by-name) declarations by name, in all files or none, and checks them. |
 | `ask` | `folder`, `name`, `root`, `paths`, `source`, `code`, `called`, `isa`, `wait_ms` | Tells what a name is, what uses it and what it costs. With `source`, shows its text and the code that `edit` takes. |
-| `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `invited`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
+| `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
 | `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
 
 Each call says the `folder` that it works in, so one server is enough for all worktrees. A command
@@ -773,7 +773,7 @@ gone. Where only the body of a function is another one, the files that use it ar
 - **Constants.** Restrict constant folding to
   simulation calls. Node code can query the processor.
 - **Several cores.** Split runs before inlining, so the
-  function of a range is inlined, priced and cached like any other. A pass that
+  function of a range is inlined and cached like any other. A pass that
   follows it may not assume that a `stack` buffer is untouched by a call that
   does not get its address: the context hands addresses on.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only

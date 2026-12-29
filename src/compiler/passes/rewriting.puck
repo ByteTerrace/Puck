@@ -63,8 +63,7 @@ export struct Order {
   /// How many steps may be left of one of whose arguments some are known, once what hangs on these is worked out.
   known: u32 = 0
   /// How many steps a function may have with what goes in. Registers are chosen for all of it at once, so a loop loses
-  /// them to code beside it. One of at most [most] steps goes in all the same. `Inliner` has a limit of the same number
-  /// in costs and not in steps, and neither hangs on the other.
+  /// them to code beside it. One of at most [most] steps goes in all the same.
   whole: u32 = 2048
 }
 

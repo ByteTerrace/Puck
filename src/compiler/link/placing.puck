@@ -222,12 +222,6 @@ positional fn make(l: &Linker, m: &Pir.Module, asked: Asked, made: &Linked.Fresh
     return Coding.other(&l.bench, &m, l.names, text, l.goal, which, first, &made, &told)
   }
   var f = m.functions.get(asked.row - 1) else { return false }
-  if f.sound == .gone {
-    told.write("puckc bug generating code for `")
-    told.write(text)
-    told.write("` after a cache miss. Report with the smallest failing program")
-    return false
-  }
   // Its code cannot follow from its name, nor from more of the other functions than callers may ask.
   f.name = 0
   l.see(&m)
@@ -284,7 +278,6 @@ positional fn make_ahead(l: &Linker, m: &Pir.Module, cache: &BuildCaches.Cache, 
   let jobs = stack(Lists.List(Waves.Job))
   for row in 0..m.functions.count {
     let f = m.functions.get(row) else { break }
-    if f.sound == .gone { continue }
     l.room.push(&jobs, Waves.Job(row = row, which = u8(l.target_of(f.name, false))))
   }
   let ahead: &[[u8]] = l.room.zeros(m.functions.count)
@@ -318,7 +311,6 @@ positional fn together(l: &Linker, m: &Pir.Module, wave: &[Asked], cache: &Build
     let one = wave[k]
     if one.row == 0 or (one.there != "" and not cache.verifies) { continue }
     let f = m.functions.get(one.row - 1) else { continue }
-    if f.sound == .gone { continue }
     let which = l.target_of(one.name, one.wide)
     if which == l.target_of(one.name, false) {
       let had = l.ahead[one.row - 1] else ""
