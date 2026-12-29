@@ -3,9 +3,9 @@
 /// WebAssembly and back ([WebReader]), and once with each tick played twice. A mistake in what the worlds use is a
 /// number like any other, and only this comparison hears it. Then it plays each `*.replay` that lies beside a world and
 /// holds it to the states that it says itself (`spec/input.md` §10). It also asks whether each world is one for every
-/// code that is made of it, which compares each replay tick by tick in every form ([OneWorld]), saves into worlds that run
-/// ([Followed]), and looks at what a replay leaves that somebody watches ([Watched]). Worlds that are asked for by name
-/// are not compared so, and then each replay is played in the three ways.
+/// code that is made of it, which compares each replay tick by tick in every form ([OneWorld]), saves into worlds that
+/// run ([Followed]), and looks at what a replay leaves that somebody watches ([Watched]). Worlds that are asked for by
+/// name are not compared so, and then each replay is played in the three ways.
 ///
 /// The runs that need nothing of each other go side by side, as many as the cores hold ([Apart.Pool]), and what is said
 /// of them stands in the order in which they were asked for.
@@ -84,7 +84,9 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   wrong.kept.open(&kept_arena.source)
-  if let part = CommandLines.value(&typed, CommandLine.opt_states_part) { return OneWorld.try_part(&m, &wrong, home, part) }
+  if let part = CommandLines.value(&typed, CommandLine.opt_states_part) {
+    return OneWorld.try_part(&m, &wrong, home, part)
+  }
   // Before anything is composed or played, what the runs of the last time said goes.
   let said = Apart.said_folder(&m, home)
   if not m.clear(said) { return 1 }
@@ -294,7 +296,9 @@ positional fn play_replays(
       for word in stack([tape.folder, "--fresh", "--headless", "--replay", tape.file, "--out", place]) {
         m.room.push(&all, Shell.Path(text = word))
       }
-      if form.word != "" { for word in OneWorld.form_words(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) } }
+      if form.word != "" {
+        for word in OneWorld.form_words(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) }
+      }
       let log = m.room.joined([said, "/", way_name(form), "-", own, ".txt"])
       pool.hand(&m, Apart.run_words(&m, all.used()), log, Apart.few_cores, none)
     }

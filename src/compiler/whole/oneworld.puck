@@ -135,10 +135,10 @@ export positional fn try_part(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8],
       else if name == edits_part then are_told_apart(&m, &wrong, home, m.room.joined([out, "/edits"]))
       else if name == wakes_part then wakes(&m, &wrong, home, out)
       else if name == undone_part then undone(&m, &wrong, home, out)
-      else if Texts.ends_with(text = name, end = replay_end) then
-          replayed(&m, &wrong, name, m.room.joined([out, "/", part_name(&m, name)]))
-      else if Texts.starts_with(text = name, front = worlds_below) then
-          plays(&m, &wrong, m.room.joined([home, "/", name]), m.room.joined([out, "/", Paths.name_of(name)]))
+      else if Texts.ends_with(text = name, end = replay_end)
+      then replayed(&m, &wrong, name, m.room.joined([out, "/", part_name(&m, name)]))
+      else if Texts.starts_with(text = name, front = worlds_below)
+      then plays(&m, &wrong, m.room.joined([home, "/", name]), m.room.joined([out, "/", Paths.name_of(name)]))
       else wrong.add(&m, ["`", name, "` is no part of `puckc states`\n"])
   let is_written = wrong.write_to(&m, wrong_file(&m, home, name))
   return if is_good and is_written then 0 else CommandLine.failed
