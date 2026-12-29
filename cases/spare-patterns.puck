@@ -2,7 +2,7 @@
 /// Over a number with a pattern left to spare it is one number, whose outer `none` is the second pattern. A fresh state
 /// holds that pattern, and not zeros, which are a value of some of these.
 // puckc check --passes
-// puckc ask SparePatterns.unanswered --code prints "cmp {..}, -2"
+// puckc ask SparePatterns.unanswered --code prints "cmp {..}, 254"
 // puckc build
 module SparePatterns
 

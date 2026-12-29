@@ -2,7 +2,7 @@
 /// the `none` of the `T?` inside is the first. Neither pattern takes a value that lies beside it, fresh memory holds
 /// the outer one, and a `T` with less to spare keeps a tag.
 // puckc check --passes
-// puckc ask OptionalOfOptional.is_outer --code prints "cmp {..}, -2"
+// puckc ask OptionalOfOptional.is_outer --code prints "cmp {..}, 254"
 // puckc build
 module OptionalOfOptional
 
