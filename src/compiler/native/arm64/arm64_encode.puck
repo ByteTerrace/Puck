@@ -1322,7 +1322,8 @@ positional fn end(w: &ArmPlaces.Work) {
 // Has [out] be what was noted, with a frame of [frame] bytes whose cold part begins at the label [cold].
 positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Source, out: &Emitted.Code) {
   if w.m.wrong or w.refused or w.large or not w.m.n.finish() {
-    out.fault = if w.m.n.room.short then .room else if w.large then .large
+    out.fault = if w.m.n.room.short then .room
+        else if w.large then .large
         else if w.m.n.far then .frame
         else .instruction
     return

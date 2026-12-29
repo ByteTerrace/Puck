@@ -37,13 +37,7 @@ export positional fn open(m: &Shell.Shell, out: [u8], s: &Store) {
 }
 
 /// The key of the result [what], which follows from [words] and [sources].
-export positional fn key(
-  m: &Shell.Shell,
-  s: &Store,
-  what: [u8],
-  words: [[u8]],
-  sources: [Assembling.Source],
-) -> [u8] {
+export positional fn key(m: &Shell.Shell, s: &Store, what: [u8], words: [[u8]], sources: [Assembling.Source]) -> [u8] {
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
   let _ = p.long_text(s.own)
@@ -82,8 +76,8 @@ export positional fn recall(m: &Shell.Shell, s: &Store, key: [u8]) -> [u8] {
   return there(&m, &s, key)
 }
 
-/// Keeps [bytes] under [key]. The first [given] of them say what the rest was made from beside what the key says.
-/// With `--cache-verify` they are held against what was there, where that was made from the same.
+/// Keeps [bytes] under [key]. The first [given] of them say what the rest was made from beside what the key says. With
+/// `--cache-verify` they are held against what was there, where that was made from the same.
 export positional fn keep(m: &Shell.Shell, s: &Store, key: [u8], bytes: [u8], given: u64) {
   if not s.is_on or length(key) == 0 { return }
   if m.verifies_cache {
