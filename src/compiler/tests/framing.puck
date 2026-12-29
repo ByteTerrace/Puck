@@ -19,7 +19,7 @@ export positional fn write(i: &Domains.Inputs, from: &Domains.Input, frame: &[u8
     // pattern of that `none`.
     if one.at == Domains.nowhere {
       if Domains.number_of(&from, k) != 0 { continue }
-      let value = value_behind(i.items.used(), k) else { break }
+      let value = Domains.value_behind(i.items.used(), k) else { break }
       if let pattern = one.pattern { Views.write_number(&frame, value.at, value.kind.bytes(), pattern) }
       continue
     }
@@ -44,7 +44,7 @@ export positional fn write(i: &Domains.Inputs, from: &Domains.Input, frame: &[u8
           continue
         }
         if number != 0 { continue }
-        let value = value_behind(i.inner.used(), at) else { break }
+        let value = Domains.value_behind(i.inner.used(), at) else { break }
         if let pattern = part.pattern {
           Views.write_number(&frame, sat(from_here + value.at), value.kind.bytes(), pattern)
         }
@@ -97,23 +97,13 @@ example {
   ~read_number(bytes, 31, .i8) == 127
 }
 
-// The item of the number that the flag [nth] of [all] is about: the next one that has a byte, behind the flags of the
-// `?` inside.
-positional fn value_behind(all: [Domains.Item], nth: u32) -> Domains.Item? {
-  for k in sat(u64(nth) + 1)..length(all) {
-    let one = all[k] else { break }
-    if one.at != Domains.nowhere { return one }
-  }
-  return none
-}
-
 // The number of the item [nth] of [all], which lies so many bytes behind [from] of [frame]. Of whether a `T?` that is
 // one number is there, which stands in front of the item of that number, it is whether the frame has not the pattern of
 // that `none` there.
 positional fn number_at(all: [Domains.Item], nth: u32, frame: [u8], from: u32) -> u256 {
   let one = all[nth] else { return 0 }
   if one.at != Domains.nowhere { return read_number(frame, sat(from + one.at), one.kind) }
-  let value = value_behind(all, nth) else { return 0 }
+  let value = Domains.value_behind(all, nth) else { return 0 }
   let pattern = one.pattern else { return 0 }
   return if Views.read_number(frame, sat(from + value.at), value.kind.bytes(), 0u128) != pattern then 1 else 0
 }

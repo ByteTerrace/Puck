@@ -120,7 +120,8 @@ export struct Limit {
   ties: [Tied] = []
   plus: i128 = 0
   by: [Named] = []
-  or_none: u128? = none    /// One number beside them that it can be too: `none` of a `T?` that is one number.
+  /// Numbers beside them that it can be too: the `none` of each `?` of a `T?` that is one number.
+  beside: [u256] = []
 }
 
 /// The number of [kind] in the low bits of a lane of the parameters, and how many times it counts.
@@ -372,9 +373,7 @@ positional fn within(w: &Walk, limit: Limit) -> u32? {
     }
     if is_even { is = Circuits.both(&c, is, is_least(&w, word) ^ 1) }
   }
-  if let pattern = limit.or_none {
-    is = Circuits.either(&c, is, Circuits.same(&c, word, Circuits.number(&c, u256(pattern), wide)))
-  }
+  for one in limit.beside { is = Circuits.either(&c, is, Circuits.same(&c, word, Circuits.number(&c, one, wide))) }
   return is
 }
 

@@ -148,6 +148,16 @@ export positional fn within(one: Item, n: u256) -> u256 {
   return wrap(one.low + past % max((one.span + 1), 1))
 }
 
+/// The item of the number that the flag [nth] of [all] is about, of a `T?` that is one number: the next one that has a
+/// byte, behind the flags of the `?` inside.
+export positional fn value_behind(all: [Item], nth: u32) -> Item? {
+  for k in sat(u64(nth) + 1)..length(all) {
+    let one = all[k] else { break }
+    if one.at != nowhere { return one }
+  }
+  return none
+}
+
 /// Whether [one] is not always there, or says whether others are.
 export positional fn is_loose(one: Item) -> bool { return one.tag != nowhere or one.chooses }
 
