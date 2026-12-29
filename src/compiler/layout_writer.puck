@@ -28,8 +28,8 @@ const named: u32 = u32(Layouts.Kind.named)
 const bounded: u32 = Layouts.bounded_kind
 const factual: u32 = Layouts.factual_kind
 const nothing: u32 = Layouts.nothing
-// The first bytes, of version 2, and how many stand before the first type record.
-const magic: [u8] = "PUCKLAY\u{2}"
+// The first bytes, of version 3, and how many stand before the first type record.
+const magic: [u8] = "PUCKLAY\u{3}"
 const head: u32 = 32
 // Where the size of the block stands there, and the number of types.
 const bytes_at: u32 = 12
@@ -48,7 +48,7 @@ const often: u32 = 1 << 31
 export enum Fault: u32 {
   none = 0
   cut = 1              /// it ends within a record
-  magic = 2            /// it does not begin as a descriptor of version 2 does
+  magic = 2            /// it does not begin as a descriptor of version 3 does
   order = 3            /// a type names one that does not stand before it
   kind = 4             /// a type that its rule or its place does not allow
   size = 5             /// a count, a size, a start value or a fact that does not fit its type
@@ -306,7 +306,13 @@ positional fn one_type(s: &Work) -> Known {
     }
     let is_integer = one.kind >= 2 and one.kind <= 9 or one.kind == 22 or one.kind == 23
     let bytes: u32 in 1..=16 = one.all.bytes else { return one }
-    one.folds = is_integer and Measures.range_gap(bytes = bytes, low = low_bits(low), high = low_bits(high)) != none
+    let signed = Measures.is_signed(kind = one.kind)
+    one.folds = is_integer and Measures.range_none(
+      bytes = bytes,
+      signed = signed,
+      low = low_bits(low),
+      high = low_bits(high),
+    ) != none
     return one
   }
   // An array says how many bits of its last element are used.
@@ -446,10 +452,10 @@ positional fn enum_type(s: &Work, one: &Known) {
   let held = stack(Measures.Extent)
   var holds = false
   var bare = false
-  // What `T?` has for `T`, and whether a variant has the number 0 and the one with all bits set.
+  // What `T?` has for `T`, and whether a variant has the number 0 and the one of [Measures.extreme].
   var payload = Known()
   var has_zero = false
-  var has_top = false
+  var has_extreme = false
   // The variants first, and then the retired ones. Both lists are in order, so the second is read beside the first to
   // see that they have no number in common: `ahead` is the last that was read there.
   let live = stack(Readers.Reader)
@@ -471,8 +477,9 @@ positional fn enum_type(s: &Work, one: &Known) {
       // A retired number is taken too.
       if under.all.bytes >= 1 and under.all.bytes <= 8 {
         let all = greatest(u64) >> (64 - 8 * under.all.bytes)
+        let end = if signed then all ^ (all >> 1) else all
         has_zero = has_zero or bits & all == 0
-        has_top = has_top or bits & all == all
+        has_extreme = has_extreme or bits & all == end
       }
       let order = bits ^ flip
       while left > 0 and ahead < order bound greatest(u32) {
@@ -508,8 +515,8 @@ positional fn enum_type(s: &Work, one: &Known) {
   if not holds {
     one.all = under.all
     let bytes: u32 in 1..=16 = under.all.bytes else { return }
-    let gap = Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top)
-    one.folds = form != .flags and form != .optional and gap != none
+    let pattern = Measures.enum_none(bytes = bytes, signed = signed, has_zero = has_zero, has_extreme = has_extreme)
+    one.folds = form != .flags and form != .optional and pattern != none
     return
   }
   if under.kind != 2 { s.refuse(.size) }
@@ -824,7 +831,7 @@ const drafted: [u8] = [
   'a', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 const described: [u8] = [
-  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 2, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 2, 0,
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 3, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 2, 0,
   0, 0, 6, 0, 0, 0, 17, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 2, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 4, 0, 0, 0, 1, 0,
   0, 128, 3, 0, 0, 0, 4, 0, 0, 0, 5
