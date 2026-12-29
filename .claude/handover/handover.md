@@ -18,7 +18,7 @@ DONE AND REPORTED since 142
 | worlds, instructions, 144 by 143 | court x1.009, moon x1.005; stroll x0.981, gloves x0.983, harbor x0.986, undermoon x0.988, slice x0.990 |
 | worlds, instructions, 145 by 144 | none moved |
 | court by 144 | the loop of `BroadPhase.run`: 3 nops before it, a jmp behind it, 2,419 entries a tick |
-| suite, 144 by 143, ISA 2, six rounds | 58 of 63 rows overlap; find 64MiB x0.980, big_from_text 256bit x0.972; sort_u64_sorted 1MiB x1.013; map_remove 2M x1.002 |
+| suite, 144 by 143, ISA 2, six rounds | 56 of 63 rows overlap; find 64MiB x0.980, big_from_text 256bit x0.972; sort_u64_sorted 1MiB x1.013; map_remove 2M x1.002 |
 | loops that end early, 144 by 143 | x0.505, x0.506; `whiles` x1.001; an end at the first place x1.007, at up to 64 places x0.670 |
 | self-build, 144 by 143 | x0.990 on one core (83.50 s), x0.985 on all (34.40 s) |
 
