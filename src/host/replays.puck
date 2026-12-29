@@ -137,36 +137,54 @@ fn says_text(text: [u8]) -> bool {
   return false
 }
 
-/// Makes the entries of the worlds that the text [name] plays, with nothing before their first tick, for a launch that
-/// keeps them apart from the worlds that somebody plays. Returns how many there are, or 0 after logging a refusal.
+/// Makes the entries for the text [name], with nothing before the first tick, of a launch that keeps them apart from the
+/// worlds that somebody plays: one for each world of the release, as a launch without a replay has them. The node begins
+/// those that the text names, and the others when a world asks for one. Returns how many there are, or 0 after logging a
+/// refusal.
 export fn worlds(
   text: [u8],
   name: [u8; 32],
   to: &[Boots.Entry; Boots.worlds_most],
-) -> u32 in 0..=ReplayFiles.worlds_most {
+) -> u32 in 0..=Boots.worlds_most {
   let r = stack(ReplayFiles.Reader)
   let head = stack(ReplayFiles.Head)
   r.open(lent(name = name))
   var good = r.read_head(&head)
+  let plan = stack([u8; 32])
   for i in 0..head.count {
-    let entry = &to[i]
     let family = head.worlds[i]
-    Heads.federation(to = entry.identity.federation)
-    Views.copy(to = entry.identity.family, from = family) else { good = false }
-    // The digits of a seed are the first of a nonce, with zeros behind them.
-    let digits = stack([u8; 32])
-    for k in 0..32 { digits[k] = head.seed[k] else '0' }
-    good = good and Texts.read_hex(text = digits, to = entry.identity.nonce)
-    if not Release.plan_of(text = text, kind = "world", name = family, plan = entry.plan) {
+    if not Release.plan_of(text = text, kind = "world", name = family, plan = plan) {
       good = refused("refused: the manifest names no plan for a world of the replay\n")
       continue
     }
+    let entry = &to[i]
+    good = enter(entry = &entry, family = family, seed = head.seed, plan = plan) and good
     let made = stack([u8; 32])
     if head.rules[i] != "" and Texts.read_hex(text = head.rules[i], to = made) {
       as_made(family = family, rules = made, to = entry.plan)
     }
   }
-  return if good then head.count else 0
+  var count: u32 in 0..=Boots.worlds_most = head.count
+  let lines = stack(Texts.Cursor(rest = text))
+  while good bound ChannelDownloads.text_most {
+    let family = Release.next_plan(r = &lines, kind = "world", plan = plan) else { break }
+    if head.world_in(family) != none { continue }
+    let entry = &to[count] else { return 0 }
+    good = enter(entry = &entry, family = family, seed = head.seed, plan = plan)
+    count = clamp(count + 1)
+  }
+  return if good then count else 0
+}
+
+// Makes the entry of the world [family] of a replay with the seed [seed], which plays by [plan].
+fn enter(entry: &Boots.Entry, family: [u8], seed: [u8], plan: [u8; 32]) -> bool {
+  Heads.federation(to = entry.identity.federation)
+  Views.copy(to = entry.identity.family, from = family) else { return false }
+  // The digits of a seed are the first of a nonce, with zeros behind them.
+  let digits = stack([u8; 32])
+  for k in 0..32 { digits[k] = seed[k] else '0' }
+  entry.plan = plan
+  return Texts.read_hex(text = digits, to = entry.identity.nonce)
 }
 
 // Puts the plan of [family] that plays by [rules], those of a replay, into [to] if the store has it and the release goes
