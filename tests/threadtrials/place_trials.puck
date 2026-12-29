@@ -248,6 +248,8 @@ fn worker_edit(t: &EditTrial) {
     store_release(u32, address(t.edit_active), 0)
     let _ = Places.clear_edit(edit_waits = address(t.edit_waits))
     wrap(t.edits += 1)
+    // Without this the next claim can win every time, and a short trial ends before any question got in.
+    Os.step_aside()
   }
   let _ = Places.clear_edit(edit_waits = address(t.edit_waits))
 }
