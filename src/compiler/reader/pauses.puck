@@ -432,7 +432,7 @@ export struct Waiter {
 
 /// Begins the `for` [node] over [over] in which the script waits, with the limit [own]. What it counts and where that
 /// ends are variables that the state keeps. A loop over elements keeps its position alone: it can wait where what it goes
-/// over is there again behind a `wait` ([lasting]), and is asked for again with [asks_again] in each turn. What another
+/// over is there again behind a `wait` ([is_there_again]), and is asked for again with [asks_again] in each turn. What another
 /// goes over cannot be kept. That is told, and returns false. [opens_each] stands behind this, and the body behind that.
 export positional fn begins_each(
   c: &Writing.Writer,
@@ -446,7 +446,7 @@ export positional fn begins_each(
     Scripting.no_place(&c, node)
     return false
   }
-  if over.is_right and over.over != .numbers and not lasting(&c, parts.from) {
+  if over.is_right and over.over != .numbers and not is_there_again(&c, parts.from) {
     Scripting.no_elements(&c, node)
     return false
   }
@@ -574,7 +574,7 @@ export positional fn reads_again(c: &Writing.Writer, walk: Writing.Walk, parts: 
 
 // Whether what the node [from] names is there again behind a `wait`: a place of a state, or a constant, which the source
 // names with no call in it. A local holds a view, or lies on the frame of a tick that is over.
-positional fn lasting(c: &Writing.Writer, from: u32) -> bool {
+positional fn is_there_again(c: &Writing.Writer, from: u32) -> bool {
   if any(for at in from..max(from, c.s.tree.node(from).next) { c.s.kind(at) == .Invoke }) { return false }
   var base = from
   while c.s.kind(base) == .Select or c.s.kind(base) == .Element or c.s.kind(base) == .Part
