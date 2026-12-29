@@ -1082,6 +1082,42 @@ positional fn put_number(w: &Work, at: u32, number: u256, bytes: u32) {
   w.bytes_out(digits[0..min(bytes, 32)])
 }
 
+// Carries [o] into [n] where what a `T?` of one number holds is such a `T?` itself. Its bytes stay as they are where
+// each `?` keeps its pattern and the number inside can hold what it held. Any other edit is the author's: a step writes
+// one pattern for another, and here each `?` has one.
+positional fn nested_over(
+  w: &Work,
+  o: Value,
+  q: Type,
+  was_none: u128,
+  n: Value,
+  p: Type,
+  now_none: u128,
+) -> bool {
+  if was_none != now_none { return false }
+  var a = q
+  var b = p
+  for _ in 0..deep {
+    if a.form != .optional or b.form != .optional { break }
+    if not a.folded or not b.folded or none_of(of = a) != none_of(of = b) { return false }
+    let one = named(a.parts, "some") else { return false }
+    let two = named(b.parts, "some") else { return false }
+    a = w.type(one.of)
+    b = w.type(two.of)
+  }
+  if a.form != b.form or a.whole != b.whole { return false }
+  if a.form == .names {
+    for v in a.all {
+      let to = heir(b.parts, v.key) else { return false }
+      if v.number != to.number or not w.keeps_names("Variant", v, to, b.parts) { return false }
+    }
+  } else if a.lanes != 1 or b.lanes != 1 or not holds_all(a, b) {
+    return false
+  }
+  w.copy(o, 0, n, 0, q.bytes)
+  return true
+}
+
 // Carries [o], a `T?` of one number whose `none` is [was_none] and whose values are of [q], to [n], where a value of
 // [p] lies and `none` is written as [now_none]. Returns `false` where no step can, or if the edit is refused.
 positional fn folded_over(
@@ -1094,6 +1130,7 @@ positional fn folded_over(
   now_none: u128,
 ) -> bool {
   if w.to.refused != 0 { return false }
+  if q.form == .optional or p.form == .optional { return w.nested_over(o, q, was_none, n, p, now_none) }
   if q.form == .names and p.form == .names { return w.variants_over(o, q, was_none, n, p, now_none) }
   if q.lanes != 1 or p.lanes != 1 { return false }
   let from = q.whole
