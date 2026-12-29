@@ -277,8 +277,9 @@ positional fn note(
 
 // Puts the constant [at], with its numbers, wherever they lie.
 positional fn put_constant(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), at: u32) {
-  if let had = r.constants.get(at) {
-    c.s.kept.push_all(&to, r.digests.used()[had..sat(had + 32)] else "")
+  if let noted = r.constants.get(at) {
+    let made: [u8] = r.digests.used()[noted..sat(noted + 32)] else ""
+    c.s.kept.push_all(&to, made)
     return
   }
   let had = c.s.m.constants.get(at) else {
@@ -300,8 +301,8 @@ positional fn put_constant(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), at
   put_hashes(&c, &all, hash(own, first_seed), hash(own, second_seed))
   put_text(&c, &all, c.s.text(had.name))
   for type in stack([had.type, had.shown, had.by]) { put_text(&c, &all, type_digest(&c, &r, type)) }
-  let heads = c.s.m.heads(c.s.others)
-  for number in heads.numbers_of(had) {
+  var heads = c.s.m.heads(c.s.others)
+  for number in Modules.numbers_of(&heads, had) {
     put_hashes(&c, &all, hash(number, first_seed), hash(number, second_seed))
   }
   c.s.kept.push_all(&to, note(&c, &r.constants, &r.digests, at, all.used()))
