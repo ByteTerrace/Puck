@@ -499,13 +499,51 @@ export fn widen(of: &Arena, bytes: u64) -> bool {
 }
 
 /// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. A full arena takes another range if it has a
-/// system. Returns `null` if [of] is closed, or if the system cannot reserve the range or commit enough pages. Even a
-/// zero-byte request can consume padding.
+/// system. Returns `null` if [of] is closed, and if there is no memory: [bytes] exceeds [Pages.most], a buffer is full,
+/// or the system cannot reserve the range or commit enough pages. [Arena.lacks] is set then. A request for zero bytes
+/// takes no room, not even padding: it returns the address of the range, also in a full arena.
 export fn take(of: &Arena, bytes: u64) -> ptr {
-  if bytes > Pages.most { return null }
+  // A closed arena has the address `null`.
+  if bytes == 0 { return of.base }
+  if bytes > Pages.most { return of.miss() }
   let start = (of.used + (aligned - 1)) / aligned * aligned
-  // A closed arena has no capacity. Only zero bytes get past its mark, and their address is the `null` base.
   return if of.move_mark(start + bytes) then of.base + start else of.take_beyond(bytes)
+}
+
+// No bytes take no room, also where none is left.
+example {
+  let arena = stack(Arena)
+  arena.over(view_from_pointer(&[u8], address(stack([u128; 2])), 20))
+  let base = arena.base
+  arena.take(1) == base
+  arena.take(0) == base and arena.in_use() == 1
+  arena.close()
+  arena.take(0) == null and not arena.lacks
+}
+
+example {
+  let arena = stack(Arena)
+  arena.over(view_from_pointer(&[u8], address(stack([u128; 2])), 20))
+  arena.take(20) == arena.base
+  arena.take(0) == arena.base and arena.in_use() == 20 and not arena.lacks
+}
+
+// What no range can hold is missing memory like any other, and nothing is asked of the system for it.
+example {
+  let system = stack(Pages.System)
+  let arena = stack(Arena)
+  arena.over(stack([u8; 64]))
+  arena.by = address(system)
+  arena.take(Pages.most + 1) == null and arena.lacks
+  system.lacks == 1 and system.highest.bytes == 0 and arena.in_use() == 0
+}
+
+// A small block behind others, as most are.
+workload(before: u64 in 0..=1024, bytes: u64 in 1..=1024) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  let _ = arena.take(before)
+  take(of = &arena, bytes = bytes)
 }
 
 fn take_beyond(of: &Arena, bytes: u64 in 0..=Pages.most) -> ptr {
@@ -698,8 +736,10 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
       let is_new = k == blocks
       let (at, had) = if is_new then (0u32, 0u32) else (starts[k], sizes[k])
       let is_last = had > 0 and at + had == used
-      let to = if had == 0 or (size > had and not is_last) then next else at
-      let end = if had == 0 or is_last or size > had then to + size else used
+      // No bytes take no room, and lie where the range begins.
+      let is_empty = had == 0 and size == 0
+      let to = if is_empty then 0 else if had == 0 or (size > had and not is_last) then next else at
+      let end = if is_empty then used else if had == 0 or is_last or size > had then to + size else used
       let got = if is_new then arena.take(size) else arena.resize(at = base + at, had = had, bytes = size)
       if end > most {
         got == null
