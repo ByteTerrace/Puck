@@ -8,6 +8,9 @@
 /// - Whether what is kept of blocks that passed notices an edit of what they follow from. Three modules pass, and then
 ///   each edit of one that the blocks of another reach has to fail, and to pass once it is taken back. A result that is
 ///   kept under a key that leaves something out would pass both times.
+/// - Whether a build takes a proof for its own function alone, where two have one text: the stages of two passes, of
+///   which only the first is right, and a function beside the one that answers for it, with `--cache-verify`.
+/// - Whether an example that does not hold is told once where `check --passes` runs it in several ways.
 /// - Whether a mistake is told by what is kept beside it: in an example, a property and the body of a function, of a
 ///   module that others import and of one that imports it.
 /// - Whether a module that is known is read as when it was checked, where the check of another one reads it.
@@ -103,6 +106,8 @@ fn command(start: ptr) -> u32 {
   }
   try_edits(&r)
   try_mistakes(&r)
+  try_once(&r)
+  try_shared(&r)
   try_known(&r)
   try_unsettled(&r)
   try_link(&r)
@@ -289,6 +294,74 @@ positional fn try_mistakes(r: &Run) {
     hold(&r, m.room.joined([one.what, " is told"]), is_told, v.said)
     write(&r, name, text)
     hold(&r, "  and it passes once that is taken back", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
+  }
+}
+
+// An example that does not hold in any way of running it.
+const failing: [u8] = """
+module Failing
+fn two() -> u32 { return 2 }
+example { two() == 3 }
+
+"""
+
+positional fn try_once(r: &Run) {
+  write(&r, "once/failing.puck", failing)
+  let one = said_of(&r, stack(["check", path(&r, "once/failing.puck"), "--passes", "--cache-at", path(&r, "once/kept")]))
+  let first = Texts.find(text = one.text, part = "error X004")
+  let is_once = if let at = first then Texts.find(text = one.text[at + 1..], part = "error X004") == none else false
+  hold(&r, "an example that fails is told once with `--passes`", one.code == 1 and is_once, one.text)
+}
+
+// ---- Functions of one text
+
+// The vertex stages of the two passes are one text, and each draws as many instances as its pass says: the table has a
+// row for each of the first alone.
+const stages: [u8] = """
+module Stages
+const near: [float32; 4] = [0.1, 0.2, 0.3, 0.4]
+pass one: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> position { (near[n], 0, 0, 1) }
+  fragment() -> color0 { (1, 1, 1, 1) }
+  draw 3, instances = 4
+}
+pass other: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> position { (near[n], 0, 0, 1) }
+  fragment() -> color0 { (1, 1, 1, 1) }
+  draw 3, instances = 400
+}
+world stages { rate 60 Stages() budget { cpu 64 KiB, gpu 1 MiB } }
+
+"""
+
+// `add` and the function that the checker writes to answer another world for it have one text, and only the first has a
+// loop, whose turns its proof keeps.
+const answered: [u8] = """
+module Answered
+state { sum: u32 = 0 }
+export fn add(own: &State, who: asker in 0..2, count: u32 in 0..=8) -> u32 {
+  for k in 0..count { wrap(own.sum += k + who) }
+  return own.sum
+}
+world answered { rate 60 Answered() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+positional fn try_shared(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let kept = path(&r, "shared/kept")
+  let out = path(&r, "shared/out")
+  write(&r, "shared/stages.puck", stages)
+  let words = stack(["compose", path(&r, "shared/stages.puck"), "--platform", system, "--out", out, "--cache-at", kept])
+  says(&r, "a stage with the text of a proved one is proved for its own pass", words, false, "error R005")
+  write(&r, "shared/answered.puck", answered)
+  let source = path(&r, "shared/answered.puck")
+  for nth in 0..2u32 {
+    let again = stack([
+      "compose", source, "--platform", system, "--out", out, "--cache-at", kept,
+      stack(["--cache-report", "--cache-verify"])[nth]
+    ])
+    says(&r, stack(["a world with an exported function is composed", "  and `--cache-verify` agrees"])[nth], again, true, "")
   }
 }
 
