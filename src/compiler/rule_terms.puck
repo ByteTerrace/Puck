@@ -1,0 +1,194 @@
+/// The terms of the rules of the operators ([OperatorRules.table]), which [Rules.read] makes of their text once, while
+/// the compiler is compiled: no run of the passes reads the text. [put] gives them.
+///
+/// `puckc check` proves the rules line by line from the same text (`whole/ruling.puck`), and these are read from it line
+/// by line, so what is proved is what the passes use.
+module RuleTerms
+import Arenas
+import Kinds
+import Lists
+import OperatorRules
+import Pir
+import Rules
+import Supplies
+
+// The text is read in this many parts, each into a constant of its own, since one constant has a limit of steps
+// (4,194,304) and the whole text takes more. A part that passes the limit is refused with those words: then more parts
+// are needed.
+const slices: u32 = 8
+
+// The most terms of one part, over twice what an eighth of the text has now. [make] says where it is passed.
+const part_room: u32 = 1024
+
+// The memory in which one part is read.
+const scratch_bytes: u32 = 1 << 19
+
+// What stands behind the last rule of a part: a term that is no rule.
+const no_term: Rules.Term = Rules.Term(
+  is = .number,
+  op = .nothing,
+  kind = .none,
+  parts = 0,
+  wraps = false,
+  size = 1,
+  number = 0,
+)
+
+// Where the first line begins that does not begin in front of the byte [at], or the length of the text.
+positional fn begins(at: u64) -> u64 {
+  if at == 0 { return 0 }
+  let text = OperatorRules.table
+  for k in 0..length(text) {
+    if k + 1 >= at and text[k] == '\n' { return k + 1 }
+  }
+  return length(text)
+}
+
+// The lines of the part [nth]: those that begin in the [nth] of [slices] equal pieces of the text.
+positional fn lines(nth: u32 in 0..slices) -> [u8] {
+  let text = OperatorRules.table
+  let from = begins(u64(nth) * length(text) / slices)
+  let end = begins(u64(nth + 1) * length(text) / slices)
+  return text[from..end] else ""
+}
+
+// Puts the terms of the part [nth] into [out], one rule behind the other, and [no_term] behind them.
+positional fn make(nth: u32 in 0..slices, out: &[Rules.Term]) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; scratch_bytes]))
+  let terms = stack(Lists.List(Rules.Term))
+  if Rules.read(text = lines(nth), to = &terms, from = &arena.source) != none {
+    fault("a line of the rules of the operators cannot be read")
+  }
+  let made = terms.used()
+  if length(made) > length(out) { fault("a part of the rules of the operators has more terms than `part_room`") }
+  for k in 0..length(out) { out[k] = made[k] else no_term }
+}
+
+const part_0: [Rules.Term; part_room] = {
+  let t = stack([Rules.Term; part_room])
+  make(0, t)
+  t
+}
+const part_1: [Rules.Term; part_room] = {
+  let t = stack([Rules.Term; part_room])
+  make(1, t)
+  t
+}
+const part_2: [Rules.Term; part_room] = {
+  let t = stack([Rules.Term; part_room])
+  make(2, t)
+  t
+}
+const part_3: [Rules.Term; part_room] = {
+  let t = stack([Rules.Term; part_room])
+  make(3, t)
+  t
+}
+const part_4: [Rules.Term; part_room] = {
+  let t = stack([Rules.Term; part_room])
+  make(4, t)
+  t
+}
+const part_5: [Rules.Term; part_room] = {
+  let t = stack([Rules.Term; part_room])
+  make(5, t)
+  t
+}
+const part_6: [Rules.Term; part_room] = {
+  let t = stack([Rules.Term; part_room])
+  make(6, t)
+  t
+}
+const part_7: [Rules.Term; part_room] = {
+  let t = stack([Rules.Term; part_room])
+  make(7, t)
+  t
+}
+
+// The term [k] of the part [nth].
+positional fn term(nth: u32 in 0..slices, k: u32 in 0..part_room) -> Rules.Term {
+  return if nth == 0 then part_0[k]
+      else if nth == 1 then part_1[k]
+      else if nth == 2 then part_2[k]
+      else if nth == 3 then part_3[k]
+      else if nth == 4 then part_4[k]
+      else if nth == 5 then part_5[k]
+      else if nth == 6 then part_6[k]
+      else part_7[k]
+}
+
+// How many terms the rules of the part [nth] are.
+positional fn taken(nth: u32 in 0..slices) -> u32 in 0..=part_room {
+  var at: u32 = 0
+  while at < part_room bound part_room {
+    let one = term(nth, at)
+    if one.is != .rule { break }
+    wrap(at += max(one.size, 1))
+  }
+  return min(at, part_room)
+}
+
+/// Puts the terms of all rules behind [to], in the order in which the rules are written, with memory of [room]. Where
+/// that has too little, [room] says so.
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(Rules.Term)) {
+  var total: u32 = 0
+  for nth in 0..slices { wrap(total += taken(nth)) }
+  room.reserve(&to, u64(to.count) + total)
+  for nth in 0..slices {
+    for k in 0..taken(nth) { room.push(&to, term(nth, k)) }
+  }
+}
+
+// There is a rule for each line of the text, so no part is left out.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let terms = stack(Lists.List(Rules.Term))
+  put(&room, &terms)
+  var many: u32 = 0
+  var at: u32 = 0
+  while at < terms.count bound greatest(u32) {
+    let one = terms.get(at) else { break }
+    if one.is != .rule { return false }
+    wrap(many += 1)
+    wrap(at += max(one.size, 1))
+  }
+  many == count(for c in OperatorRules.table where c == '\n')
+  at == terms.count
+  not room.short
+}
+
+// Whether [put] has, where the part [nth] belongs, what the lines of that part say when they are read by a program that
+// runs.
+positional fn holds(nth: u32 in 0..slices) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; scratch_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let kept = stack(Lists.List(Rules.Term))
+  put(&room, &kept)
+  let now = stack(Lists.List(Rules.Term))
+  if Rules.read(text = lines(nth), to = &now, from = &arena.source) != none { return false }
+  var at: u32 = 0
+  for before in 0..nth { wrap(at += taken(before)) }
+  for k in 0..now.count {
+    let one = now.get(k) else { return false }
+    let had = kept.get(i64(at) + k) else { return false }
+    if one.is != had.is or one.op != had.op or one.kind != had.kind or one.parts != had.parts { return false }
+    if one.wraps != had.wraps or one.size != had.size or one.number != had.number { return false }
+  }
+  return now.count == taken(nth) and not room.short
+}
+
+// A block for each part, so that the interpreter comes to the end of each.
+example { holds(0) }
+example { holds(1) }
+example { holds(2) }
+example { holds(3) }
+example { holds(4) }
+example { holds(5) }
+example { holds(6) }
+example { holds(7) }
