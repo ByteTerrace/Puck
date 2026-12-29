@@ -106,6 +106,7 @@ export const why_stops: [[u8]; Stop] = [
 ]
 
 export struct Work {
+  only_judges: bool             /// Whether it only says if the code is right, and no function is put into the module.
   shapes: Lists.List(Shape)
   functions: Lists.List(Function)  // Those of others come first.
   others: u32
@@ -1469,7 +1470,7 @@ export positional fn read_function(
     w.close_guards(&c, frame)
   }
   w.must(WebBytes.is_whole(&b), "extra code follows the end of a function")
-  if w.refusal != "" { return }
+  if w.refusal != "" or w.only_judges { return }
   if f.stacks {
     // A page has one stack for all, so whoever moves its end puts it back.
     w.live = true

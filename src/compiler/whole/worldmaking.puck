@@ -1689,7 +1689,9 @@ positional fn web(
   // By their numbers, which is how a host finds them, with `begin` and `migrate` behind the others.
   let exports = WebTarget.numbered(&w.room, roots)
   let made = stack(WebTarget.Made)
-  if not WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(), &told, &made) {
+  let is_written = WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(), &told, &made)
+      and WebModules.holds(&by, made.bytes, length(exports), &m, &told)
+  if not is_written {
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }
   sheet.functions = web_counts(&w, &m, roots, &made)
@@ -1715,7 +1717,9 @@ positional fn web(
   if not made.has_wide { return true }
   // For the browsers with wide arithmetic. It takes the same of others in the same order.
   let wide = stack(WebTarget.Made)
-  if not WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(is_wide = true), &told, &wide) {
+  let is_wide_written = WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(is_wide = true), &told, &wide)
+      and WebModules.holds(&by, wide.bytes, length(exports), &m, &told)
+  if not is_wide_written {
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }
   let own = w.room.copy(wide.bytes)
