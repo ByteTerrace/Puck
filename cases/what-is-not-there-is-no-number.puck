@@ -1,0 +1,74 @@
+// What is inside a `T?` that is `none`, or in a variant that an enum is not, is no number: nothing is claimed of it, not
+// even the range of its type. Behind a loop that carries such a member the function does what it says.
+module Ranged
+struct S { a: u8 in 1..=9? b: u32 }
+fn f(n: u32) -> u32 {
+  var v: S = S(b = 6)
+  for i in 0..n { v.b = 3 }
+  return v.b
+}
+example { f(n = 1) == 3 }
+example { f(n = 0) == 6 }
+
+module Held
+struct P { x: u8 in 1..=9 y: u8 in 2..=9 } where x < y
+struct S { a: P? b: u32 }
+const start: S = S(b = 6)
+fn f(n: u32) -> u32 {
+  var v: S = start
+  for i in 0..n { v.b = 3 }
+  return v.b
+}
+example { f(n = 1) == 3 }
+
+module Variant
+enum E { some(u8 in 1..=9) other }
+struct S { a: E b: u32 }
+fn f(n: u32) -> u32 {
+  var v: S = S(a = .other, b = 6)
+  for i in 0..n { v.b = 3 }
+  return v.b
+}
+example { f(n = 1) == 3 }
+
+module InAConstant
+struct Q { q: u8 in 1..=9? }
+enum E { some(Q) other }
+struct S { a: E b: u32 }
+const start: S = S(a = .some(Q()), b = 6)
+fn f(n: u32) -> u32 {
+  var v: S = start
+  for i in 0..n { v.b = 3 }
+  return v.b + (match v.a {
+        some(r) { if let z = r.q then u32(z) else 50 }
+        other { 60 }
+      })
+}
+example { f(n = 1) == 53 }
+
+module Named
+id Row: u32 with Named
+struct S { a: Row? b: u32 }
+fn f(n: u32) -> u32 {
+  var v: S = S(b = 6)
+  for i in 0..n { v.b = 3 }
+  return v.b
+}
+example { f(n = 1) == 3 }
+
+// A range with 0, whose `none` is a pattern outside it.
+module Carried
+struct S { y: u32 in 0..=9? c: u32 = 0 }
+fn f(p: u32 in 0..=9?, n: u32) -> u32 {
+  var v: S = S(y = p)
+  var w: S = S(y = 4)
+  for _ in 0..min(n, 2) {
+    w.y = none
+    v.c = 3
+  }
+  if p != none { w.y = 7 }
+  return v.c + (if let z = w.y then z else 100)
+}
+example { f(p = none, n = 1) == 103 }
+example { f(p = none, n = 0) == 4 }
+example { f(p = 2, n = 1) == 10 }

@@ -41,7 +41,8 @@ positional fn one(s: &Subjects.Subject, node: u32, before: [u8]) -> bool {
   walk(&s, w, block, given)
   if length(before) == 0 { return true }
   let after = stack(Lists.List(u8))
-  if not Planfaces.layout(&s, &after) { return true }
+  // A state that no layout has is refused where its module is made. Without memory nothing was compared.
+  if let why = Planfaces.layout(&s, &after) { return why != .no_room }
   let derived = stack(Derivation.Derived)
   if not Derivation.derive(
     before = [Derivation.Block(key = "", at = 0, migrates = false, layout = before)],

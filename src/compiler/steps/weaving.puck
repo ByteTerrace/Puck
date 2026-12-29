@@ -806,7 +806,8 @@ export positional fn says(w: &Loom, v: u32) {
   if x == nowhere or w.l.type_at(v) != 0 or w.l.words_in(v) != 0 { return }
   // Of an enum with a payload the prover knows which variant it is, and its one word holds the payload too.
   if w.l.plain(w.l.body.value(v).type).kind == .none { return }
-  // What only one variant holds is any number while the enum is another one.
+  // What is inside a `T?` or what only one variant holds is no number while that is not there, so nothing is claimed of
+  // it, not even the range of its type: in memory `none` is a pattern outside of it.
   if w.l.body.value(v).is_held { return }
   let type = w.l.c.type(x)
   let is_whole = type.kind.is_integer() and type.lanes <= 1 and type.kind.bytes() <= 16

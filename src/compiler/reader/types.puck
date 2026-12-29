@@ -1097,28 +1097,54 @@ export positional fn firsts(t: &Table, type: u32) -> [u32] {
   return t.types(t.noted(&t.firsts_of, type))
 }
 
-/// Whether the atom [nth] of a value of [type] is something that one variant of an enum holds, so that it counts only
-/// where the enum is that one. Which variant it is counts always.
+/// Whether the atom [nth] of a value of [type] is inside a `T?` or something that one variant of an enum holds, so that
+/// it is there only where the `T?` is or the enum is that one. Whether it is there and which variant it is counts
+/// always.
 export positional fn is_held(t: &Table, type: u32, nth: u32) -> bool {
   var of = type
   var left = nth
   for _ in 0..=2 * most_deep {
     let is = t.row(of).is
-    if is.form == .choice { return left != 0 }
-    if is.form == .maybe {
-      if left == 0 { return false }
-      left -= 1
-      of = is.of
-      continue
-    }
+    if is.form == .choice or is.form == .maybe { return left != 0 }
     if is.form != .record { return false }
     let firsts = t.firsts(of)
-    var which: u64 = 0
-    for k in 0..length(firsts) { if firsts[k] <= left { which = k } }
+    let which = holding(firsts, left)
     left = sat(left - (firsts[which] else 0))
     of = (t.parts(is.parts)[which] else Part()).type
   }
   return false
+}
+
+// Which part holds the atom [nth], where the atoms of each begin at [firsts]. One that has none begins where the next
+// one does.
+positional fn holding(firsts: [u32], nth: u32) -> u64 {
+  var which: u64 = 0
+  for k in 0..length(firsts) { if firsts[k] <= nth { which = k } }
+  return which
+}
+
+/// Whether the atom [nth] of a value of [type] is there, where [numbers] has the number of each atom in front of it:
+/// each `T?` around it is there, and each enum around it is the variant that holds it.
+export positional fn is_there(t: &Table, type: u32, nth: u32, numbers: [Edges.End]) -> bool {
+  var of = type
+  var left = nth
+  for _ in 0..=2 * most_deep {
+    let is = t.row(of).is
+    if is.form == .maybe {
+      if left == 0 { return true }
+      if (numbers[nth - left] else Edges.End()) == Edges.End() { return false }
+      left -= 1
+      of = is.of
+      continue
+    }
+    if (is.form == .choice and left == 0) or (is.form != .record and is.form != .choice) { return true }
+    let firsts = t.firsts(of)
+    let which = holding(firsts, left)
+    if is.form == .choice and (numbers[nth - left] else Edges.End()) != Edges.of(which) { return false }
+    left = sat(left - (firsts[which] else 0))
+    of = (t.parts(is.parts)[which] else Part()).type
+  }
+  return true
 }
 
 /// Whether the atom [nth] of a value of [type] says whether a `T?` is there that is one number ([Row.none]), by a path
@@ -1137,8 +1163,7 @@ export positional fn is_folded(t: &Table, type: u32, nth: u32) -> bool {
     }
     if is.form != .record { return false }
     let firsts = t.firsts(of)
-    var which: u64 = 0
-    for k in 0..length(firsts) { if firsts[k] <= left { which = k } }
+    let which = holding(firsts, left)
     left = sat(left - (firsts[which] else 0))
     of = (t.parts(is.parts)[which] else Part()).type
   }
@@ -1198,16 +1223,10 @@ export positional fn atom_in(t: &Table, open: u32, type: u32, nth: u32) -> u32 {
       continue
     }
     if x.form != .record and x.form != .choice { break }
-    var which: u64 = 0
-    var first: u32 = 0
     let firsts = t.firsts(a)
-    for k in 0..length(firsts) {
-      if firsts[k] > left { break }
-      which = k
-      first = firsts[k]
-    }
+    let which = holding(firsts, left)
     found = sat(found + (t.firsts(b)[which] else 0))
-    left = sat(left - first)
+    left = sat(left - (firsts[which] else 0))
     a = (t.parts(x.parts)[which] else Part()).type
     b = (t.parts(y.parts)[which] else Part()).type
   }

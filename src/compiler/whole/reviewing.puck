@@ -281,7 +281,7 @@ struct Round {
   untried: Examining.Untried = Examining.Untried()
   unended: Examining.Untried = Examining.Untried()
   more: More = More()
-  partial: [u8] = ""      /// Which blocks did not run both ways ([Examining.one_way_words]),
+  partial: [u8] = ""      /// Which blocks did not run both ways, or in part ([Examining.one_way_words]),
   apart: [u8] = ""        /// and a line for each of them ([Examining.Session.apart]).
 }
 
@@ -383,8 +383,8 @@ positional fn reading(
   return holds_still
 }
 
-// Puts behind [Round.partial] which blocks did not run both ways in [way], where that is not what [first] says of the
-// first way. The interpreter gives up the same ones for all, and the code of a block takes more stack in one than in another.
+// Puts behind [Round.partial] which blocks did not run both ways, or in part, in [way], where that is not what [first]
+// says of the first way. The interpreter gives up the same ones for all, and the code of a block takes more stack in one than in another.
 positional fn say_partial(
   m: &Shell.Shell,
   round: &Round,
@@ -393,9 +393,10 @@ positional fn say_partial(
   way: Examining.Way,
   steps: u32,
 ) {
-  var own = Examining.Told(stacked = found.stacked, halted = found.halted)
+  var own = Examining.Told(stacked = found.stacked, halted = found.halted, parted = found.parted)
   if own.stacked.count == first.stacked.count and own.stacked.at == first.stacked.at { own.stacked.count = 0 }
   if own.halted.count == first.halted.count and own.halted.at == first.halted.at { own.halted.count = 0 }
+  if own.parted.count == first.parted.count and own.parted.at == first.parted.at { own.parted.count = 0 }
   let words = Examining.one_way_words(&m.room, own, steps)
   if words == "" { return }
   let front: [u8] = if round.partial == "" then "" else ". "

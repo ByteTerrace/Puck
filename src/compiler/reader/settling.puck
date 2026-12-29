@@ -219,7 +219,7 @@ export positional fn nothing_of(c: &Writing.Writer, type: u32, node: u32) -> Wri
   let d = &c.draft
   let types = d.atoms_of(type)
   let all = stack(Lists.List(u32))
-  for one in types { d.room.push(&all, d.number(one, 0)) }
+  for one in types { d.room.push(&all, d.unheld(one)) }
   return Operators.value(&c, d.make(type, all.used()), type)
 }
 

@@ -328,38 +328,60 @@ export positional fn unread_words(room: &Supplies.Supply, count: u32, at: [u8], 
 /// What says that blocks ran in one way only. [Eaching] looks for it too.
 export const one_way_here: [u8] = " not run both ways"
 
-// Says that the blocks of [some] did not run both ways, for the reason [why], or nothing for none.
-positional fn one_way(room: &Supplies.Supply, some: Named, why: [u8]) -> [u8] {
+/// What says that blocks ran both ways for some of their inputs and in one way for the others. [Eaching] looks for it.
+export const in_part_here: [u8] = " ran both ways for some of "
+
+// Says [how] the blocks of [some] ran, behind their number and in front of where they are, and [why], or nothing for
+// none.
+positional fn named_words(room: &Supplies.Supply, some: Named, how: [[u8]], why: [u8]) -> [u8] {
   if some.count == 0 { return "" }
   let more: [u8] = if some.count <= most_named then ""
       else room.joined([" and ", room.decimal(some.count - most_named), " more"])
-  let were: [u8] = if some.count == 1 then " block was" else " blocks were"
-  return room.joined([room.decimal(some.count), were, one_way_here, ", at ", some.at, more, ": ", why])
+  let said: [u8] = room.joined(how)
+  return room.joined([room.decimal(some.count), said, ", at ", some.at, more, ": ", why])
 }
 
-/// Says in [room] which blocks did not run both in the interpreter and as machine code, and why, or nothing where all
-/// did. The interpreter gives a call up after [steps] steps.
+/// Says in [room] which blocks did not run both in the interpreter and as machine code, or did for some of their inputs
+/// only, and why, or nothing where all did for all. The interpreter gives a call up after [steps] steps.
 export positional fn one_way_words(room: &Supplies.Supply, told: Told, steps: u32) -> [u8] {
-  let first = one_way(
+  let is_one = told.stacked.count == 1
+  let first = named_words(
     &room,
     told.stacked,
+    stack([if is_one then " block was" else " blocks were", one_way_here]),
     room.joined([
       "the machine code is reckoned to take more than the ",
       room.decimal(Trapping.most_needed - u64(report_bytes)),
       " bytes of stack that a test has"
     ]),
   )
-  let second = one_way(
+  let gives_up: [u8] = room.joined([
+    "the interpreter gives a call up after ",
+    room.decimal(steps),
+    " steps, so only the "
+  ])
+  let second = named_words(
     &room,
     told.halted,
-    room.joined([
-      "the interpreter gives a call up after ",
-      room.decimal(steps),
-      " steps, so only the machine code ran to the end"
-    ]),
+    stack([if told.halted.count == 1 then " block was" else " blocks were", one_way_here]),
+    room.joined([gives_up, "machine code ran to the end"]),
   )
-  if first == "" or second == "" { return if first == "" then second else first }
-  return room.joined([first, ". ", second])
+  let third = named_words(
+    &room,
+    told.parted,
+    stack([
+      if told.parted.count == 1 then " block" else " blocks", in_part_here,
+      if told.parted.count == 1 then "its inputs only" else "their inputs only"
+    ]),
+    room.joined([gives_up, "machine code ran the others"]),
+  )
+  let all = stack(Lists.List(u8))
+  for one in stack([first, second, third]) {
+    if one == "" { continue }
+    if all.count != 0 { room.push_all(&all, ". ") }
+    room.push_all(&all, one)
+  }
+  return all.used()
 }
 
 // Counts a block that stands at [at] among [some], and names it if it is one of the first.
@@ -367,6 +389,23 @@ positional fn count_named(room: &Supplies.Supply, some: &Named, at: [u8]) {
   some.count = sat(some.count + 1)
   if some.count > most_named { return }
   some.at = if some.count == 1 then at else room.joined([some.at, ", ", at])
+}
+
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 12]))
+  m.room.open(&m.arena.source)
+  one_way_words(&m.room, Told(), 25) == ""
+  let both = Told(halted = Named(count = 1, at = "a.puck:3"), parted = Named(count = 2, at = "b.puck:4, b.puck:9"))
+  one_way_words(&m.room, both, 25) == m.room.joined([
+        "1 block was not run both ways, at a.puck:3: the interpreter gives a call up after 25 steps, so only the ",
+        "machine code ran to the end. 2 blocks ran both ways for some of their inputs only, at b.puck:4, b.puck:9: ",
+        "the interpreter gives a call up after 25 steps, so only the machine code ran the others",
+      ])
+  one_way_words(&m.room, Told(parted = Named(count = 1, at = "c.puck:1")), 7) == m.room.joined([
+        "1 block ran both ways for some of its inputs only, at c.puck:1: the interpreter gives a call up after 7 ",
+        "steps, so only the machine code ran the others",
+      ])
 }
 
 example {
@@ -481,7 +520,8 @@ export struct Told {
   twice_cut: u32 = 0       /// and of how many of them a run had more instructions than are written down.
   unread: Named = Named()  /// Those that the ARM64 reader did not run to their end in the time that they may take,
   stacked: Named = Named()  /// those that have no machine code here, since it would take more stack than a test has,
-  halted: Named = Named()  /// and those that the interpreter gave up, which machine code alone ran.
+  halted: Named = Named()  /// those that the interpreter gave up without one input done, which machine code alone ran,
+  parted: Named = Named()  /// and those that it gave up behind some, which ran both ways for these.
 }
 
 /// How many blocks of one kind there are, and where the first of them stand, in memory of the program.
@@ -620,8 +660,8 @@ export struct Session {
   has_passed: bool     // Whether they ran,
   has_again: bool      // and whether the interpreter ran what they made ([Tries.passes]).
   hidden: u32          // How many blocks take secrets.
-  /// A line for each block that did not run both ways, for each way in which it did not ([put_apart]), in memory of the
-  /// session.
+  /// A line for each block that did not run both ways, or did for some of its inputs only, for each way in which it did
+  /// so ([put_apart]), in memory of the session.
   apart: Lists.List(u8)
 }
 
@@ -629,6 +669,7 @@ export struct Session {
 export struct Found {
   failed: &[bool] = []  // Whether it did not hold, so that it is not told of twice,
   left: &[bool] = []    // or was given up, so that only machine code can say something of it,
+  came: &[Trying.Progress] = []  // how many inputs it had done then, the fewest of the runs that gave it up,
   lines: &[u32] = []    // where it stopped then,
   meets: &[Needs] = []  // the instructions that not every processor has, which it met,
   steps: &[u64] = []    // and how many steps it took if it came to its end.
@@ -639,6 +680,7 @@ positional fn nothing_found(room: &Supplies.Supply, count: u32) -> Found {
   return Found(
     failed = room.zeros(count),
     left = room.zeros(count),
+    came = room.zeros(count),
     lines = room.zeros(count),
     meets = room.zeros(count),
     steps = room.zeros(count),
@@ -650,6 +692,7 @@ positional fn found_again(room: &Supplies.Supply, of: Found) -> Found {
   return Found(
     failed = room.copy(of.failed),
     left = room.copy(of.left),
+    came = room.copy(of.came),
     lines = room.copy(of.lines),
     meets = room.copy(of.meets),
     steps = room.copy(of.steps),
@@ -868,22 +911,29 @@ positional fn order_of(host: Hosting.Host, tries: Tries, crew: Crews.Crew) -> Ma
   )
 }
 
-/// What each line of [Session.apart] begins with. Whoever holds the lists of two checks against each other looks for it
-/// ([Landings]).
+/// What a line of [Session.apart] begins with for a block that did not run both ways,
 export const apart_front: [u8] = "one way: "
+/// and for one that did for some of its inputs only. Whoever holds the lists of two checks against each other looks for
+/// both ([Landings]).
+export const part_front: [u8] = "in part: "
+
+/// What stands in front of why a block did not run both ways, at the end of such a line. A line of a block that ran in
+/// part ends with the block and then says how many inputs ran, so who holds the two against each other cuts here.
+export const reason_front: [u8] = " for its "
 
 // Why a block did not run both ways, as such a line says it.
-const apart_stack: [u8] = "for its stack"
-const apart_steps: [u8] = "for its steps"
+const apart_stack: [u8] = " for its stack"
+const apart_steps: [u8] = " for its steps"
 
-// Puts the line of [Session.apart] for the block [one], which did not run both ways in [way] for the reason [why],
-// behind [to]. It names the block by its file, its function and its kind, and not by a line, which moves with each edit.
+// Puts the line of [Session.apart] for the block [one], which ran so in [way], behind [to]: [front], the way, the block
+// by its file, its function and its kind, and not by a line, which moves with each edit, and [behind].
 positional fn put_apart(
   h: &Making.Making,
   room: &Supplies.Supply,
   one: Trying.Block,
   way: Way,
-  why: [u8],
+  front: [u8],
+  behind: [u8],
   to: &Lists.List(u8),
 ) {
   let t = &Sourcing.table(&h.program)[0] else { return }
@@ -896,10 +946,7 @@ positional fn put_apart(
     identity { "identity" }
     else { "block" }
   }
-  room.push_all(
-    &to,
-    room.joined([apart_front, name_of(way), ": ", unit.path, " ", t.run(own.name), " ", kind, " ", why, "\n"]),
-  )
+  room.push_all(&to, room.joined([front, name_of(way), ": ", unit.path, " ", t.run(own.name), " ", kind, behind, "\n"]))
 }
 
 // Counts a block of the unit [home] that was tried with all of its inputs and held.
@@ -1072,6 +1119,7 @@ struct Outcome {
   outside: Outside = Outside()
   meets: Needs = Needs()  // What it met that not every processor has.
   steps: u64 = 0          // How many steps it took where it came to its end.
+  came: Trying.Progress = Trying.Progress()  // How far it came where the interpreter gave it up.
   is_known: bool = false  // Whether that was known, so that it does not run.
 }
 
@@ -1081,16 +1129,20 @@ const stepped: u32 = 0x73746570
 
 positional fn words_of_steps(room: &Supplies.Supply, out: Outcome) -> [u32] {
   let says = bit(out.meets.sha) | (bit(out.meets.aes) << 1) | (bit(out.stop == .tired) << 2)
-  return room.copy(stack([stepped, says, out.line, wrap(u32(out.steps)), wrap(u32(out.steps >> 32))]))
+  // No block has more inputs than a `u32` counts, since the table of them is one of the program.
+  let done = u32(min(out.came.done, u64(greatest(u32))))
+  let inputs = u32(min(out.came.all, u64(greatest(u32))))
+  return room.copy(stack([stepped, says, out.line, wrap(u32(out.steps)), wrap(u32(out.steps >> 32)), done, inputs]))
 }
 
 positional fn steps_of_words(words: [u32]) -> Outcome? {
-  if length(words) != 5 or words[0] != stepped or words[1] > 7 { return none }
+  if length(words) != 7 or words[0] != stepped or words[1] > 7 { return none }
   return Outcome(
     stop = if words[1] & 4 != 0 then .tired else .done,
     line = words[2],
     meets = Needs(sha = words[1] & 1 != 0, aes = words[1] & 2 != 0),
     steps = u64(words[3]) | (u64(words[4]) << 32),
+    came = Trying.Progress(done = u64(words[5]), all = u64(words[6])),
     is_known = true,
   )
 }
@@ -1107,12 +1159,13 @@ example {
   arena.over(stack([u8; 4096]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let one = Outcome(stop = .tired, line = 7, meets = Needs(aes = true), steps = 5 << 32)
+  let came = Trying.Progress(done = 3, all = 400)
+  let one = Outcome(stop = .tired, line = 7, meets = Needs(aes = true), steps = 5 << 32, came = came)
   let back = steps_of_words(words_of_steps(&room, one)) else { return false }
   back.stop == .tired and back.line == 7 and back.meets.aes and not back.meets.sha and back.steps == 5 << 32
-  back.is_known and is_right(back)
+  back.is_known and is_right(back) and back.came.done == 3 and back.came.all == 400
   not is_right(Outcome(stop = .fault)) and not is_right(Outcome(kept = Trying.Kept(what = 1)))
-  steps_of_words(stack([stepped ^ 1, 0, 0, 0, 0u32])) == none and steps_of_words([stepped]) == none
+  steps_of_words(stack([stepped ^ 1, 0, 0, 0, 0, 0, 0u32])) == none and steps_of_words([stepped]) == none
 }
 
 // What a block is handed by an address, for its key: how it lies in the input, and where that begins.
@@ -1252,8 +1305,9 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     out.meets = Needs(sha = r.meets_sha, aes = r.meets_aes)
     if let cell = cell_of(&room, &m, cells, k, r.cells) {
       out.kept = Trying.read(cell)
-      // A block that stopped wrote nothing of its input. Its loop had counted as far as that one.
+      // A block that stopped wrote nothing of its input. Its loop had counted as far as that one, and so many are done.
       if out.stop != .done { out.kept.input = input_at(Trying.progress(cell)) }
+      if out.stop == .tired { out.came = Trying.progress(cell) }
     } else {
       out.stop = .none
     }
@@ -1347,6 +1401,7 @@ positional fn run_all(
 ) {
   let failed = found.failed
   let left = found.left
+  let came = found.came
   let lines = found.lines
   let meets = found.meets
   let steps = found.steps
@@ -1445,7 +1500,10 @@ positional fn run_all(
     if is_done and out.kept.what == 0 and not is_outside { continue }
     // What the interpreter gives up on has not failed.
     if out.stop == .tired {
+      let was_left = left[k] else false
       left[k] = true else { break }
+      // Of two runs that gave it up, only what both finished ran every way.
+      if not was_left or out.came.done < (came[k] else Trying.Progress()).done { came[k] = out.came else { break } }
       // What the passes made of a block no longer says where it is, so the line of the first run stays.
       if out.line != 0 { lines[k] = out.line else { break } }
       continue
@@ -2001,7 +2059,7 @@ positional fn run_coded(
         if let own = &told.units[block.version.home] { own.untried = true }
         let at = Sourcing.place_of(&h.program, block.version.home, block.test.node, 0)
         count_named(&h.program.room, &told.stacked, at)
-        put_apart(&h, &room, block, way, apart_stack, &apart)
+        put_apart(&h, &room, block, way, apart_front, apart_stack, &apart)
       }
       continue
     }
@@ -2202,8 +2260,16 @@ positional fn run_coded(
         if got.is_run and (left[k] else false) {
           if let own = &told.units[one.version.home] { own.untried = true }
           let at = Sourcing.place_of(&h.program, one.version.home, one.test.node, 0)
-          count_named(&h.program.room, &told.halted, at)
-          put_apart(&h, &room, one, way, apart_steps, &apart)
+          // The code runs the inputs that the interpreter ran, in their order, and more.
+          let done = found.came[k] else Trying.Progress()
+          if done.done == 0 {
+            count_named(&h.program.room, &told.halted, at)
+            put_apart(&h, &room, one, way, apart_front, apart_steps, &apart)
+          } else {
+            count_named(&h.program.room, &told.parted, at)
+            let of: [u8] = room.joined([": ", room.decimal(done.done), " of ", room.decimal(done.all), " inputs"])
+            put_apart(&h, &room, one, way, part_front, of, &apart)
+          }
         }
         continue
       }

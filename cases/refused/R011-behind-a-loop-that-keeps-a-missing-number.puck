@@ -1,0 +1,9 @@
+// The struct that the loop carries has a member that is `none`, with a range that leaves 0 out. What stands behind
+// the loop is reached, and asked.
+module Refused
+struct S { a: u8 in 1..=9? b: u32 }
+fn f(n: u32, all: [u32]) -> u32 {
+  var v: S = S(b = 6)
+  for i in 0..n { v.b = 3 }
+  return all[n]  // says R011
+}

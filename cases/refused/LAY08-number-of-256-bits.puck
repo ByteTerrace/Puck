@@ -1,0 +1,12 @@
+// A number of 128 bits widens to one of 256 by itself, and one of 256 does not go back.
+module Purse
+
+export struct Coin { worth: u128 = 1 debt: i256 = -1 }
+
+state { coin: Coin }
+
+world w {
+  rate 60
+  Purse()  // says LAY08 by compose "changed from `u256` to `u128`"
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

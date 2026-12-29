@@ -34,8 +34,15 @@ struct Face {
   numbers: Lists.List(u32)   // Which row of the table of types each of them is.
 }
 
-/// Writes the interface of the module that [s] read to [to]. Returns `false` where there is no room for it.
-export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
+/// Why an interface or the layout of a state was not written.
+export enum Unwritten: u8 {
+  /// Memory ran out, or a name or a text is too long for its place in the bytes.
+  no_room = 0
+  fault = 1            /// of the compiler: what it wrote is no interface or layout
+}
+
+/// Writes the interface of the module that [s] read to [to]. Returns why, where it could not.
+export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwritten? {
   let f = stack(Face)
   f.it.module = s.text(s.m.name)
   if s.m.is_raw { f.it.marks = Interfaces.raw }
@@ -44,20 +51,24 @@ export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
   functions(&s, &f)
   f.it.scripts = scripts(&s, &f)
   f.it.exported = exported(&s, &f)
-  if not start_values(&s, &f) { return false }
+  if let why = start_values(&s, &f) { return why }
   f.it.types = f.types.used()
   let pen = stack(Pens.Pen)
   pen.write(&s.kept.from)
-  if not Interfaces.pass(&pen, &f.it) { return false }
+  if not Interfaces.pass(&pen, &f.it) { return unpassed(&pen) }
   to = pen.text
-  return true
+  return none
 }
 
-// An interface says as many start values as the type that it names has numbers. What a variant holds begins as a value
-// of its type does, with what that declares for its members. A count differs besides where the numbers are those of a `T?`, which the interface has as an enum that
-// counts in words. Only the pass that measures the types knows how many there are, so it goes over those in front.
-// What begins as zeros gets as many zeros. Costs a pass over the types for each type that says start values.
-positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
+// Why [Interfaces.pass] did not write through [pen].
+positional fn unpassed(pen: &Pens.Pen) -> Unwritten { return if pen.short then .no_room else .fault }
+
+// An interface says as many start values as the type that it names has numbers, in memory: a number of 256 bits is four
+// words there, a `T?` or a payload has its tag beside what it holds. So each is read from the bytes that a state has
+// for it. What a variant holds begins as a value of its type does, with what that declares for its members. Only the
+// pass that measures the types knows how many numbers there are, so it goes over those in front. What begins as zeros
+// gets as many zeros. Costs a pass over the types for each type that says start values.
+positional fn start_values(s: &Subjects.Subject, f: &Face) -> Unwritten? {
   let all = f.types.used()
   for i in 0..length(all) {
     let of = all[i]
@@ -67,7 +78,7 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
     measured.types = all[0..i]
     let pen = stack(Pens.Pen)
     pen.write(&s.kept.from)
-    if not Interfaces.pass(&pen, &measured) { return false }
+    if not Interfaces.pass(&pen, &measured) { return unpassed(&pen) }
     // The row of the reader that this type was written from, whose parts have the values.
     let own = s.listed(s.row(f.numbers.get(i) else 0).is.parts)
     if holds {
@@ -75,14 +86,10 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
       for k in 0..min(length(ways), length(of.variants)) {
         var way = of.variants[k]
         if way.type != 0 {
-          let held = measured.types[way.type - 1] else { return false }
-          // A variant that says nothing begins as its type does.
-          let said = if length(way.lanes) == 0 then held.start else way.lanes
-          let part = own[k] else Types.Part()
-          let fills = s.row(part.type).traits & .fills != .none
-          way.lanes = if (length(way.lanes) != 0 or fills) and is_tagged(&s, part.type)
-              then worded(&s, part, held.parts, 1, 1)
-              else as_many(&s, said, Interfaces.lanes(held.parts))
+          let held = measured.types[way.type - 1] else { return .fault }
+          // The `some` of a `T?` is no part of a row of the reader: it begins as its type does.
+          way.lanes = if let part = own[k] then worded(&s, part, held.parts, 1)
+              else or_zeros(&s, held.start, Interfaces.lanes(held.parts))
           if of.marks == Interfaces.is_optional { way.begins = held.begins }
         }
         ways[k] = way
@@ -97,59 +104,39 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
         // One value for all elements of an array, or one for each.
         var at = one.type
         var times: u32 = 1
-        var elements: u32 = 1
         for _ in 0..Views.most {
-          let part = measured.types[at] else { return false }
+          let part = measured.types[at] else { return .fault }
           if part.form != .array { break }
           if one.begins == 2 { sat(times *= part.count) }
-          sat(elements *= part.count)
           at = part.of
         }
-        let element = measured.types[at] else { return false }
-        let part = own[k] else Types.Part()
-        one.lanes = if is_tagged(&s, part.type) then worded(&s, part, element.parts, times, elements)
-            else as_many(&s, one.lanes, sat(times * Interfaces.lanes(element.parts)))
+        let element = measured.types[at] else { return .fault }
+        let part = own[k] else { return .fault }
+        one.lanes = worded(&s, part, element.parts, times)
       }
       members[k] = one
     }
     all[i].members = members
   }
-  return true
+  return none
 }
 
-// Whether something in [type] has a tag beside what it holds: an enum with payloads or a `T?`. The reader has a number
-// of such a value for the tag and for each number of each variant, and an interface has the words that it takes in
-// memory.
-positional fn is_tagged(s: &Subjects.Subject, type: u32) -> bool depth Desks.most_nested bound greatest(u32) {
-  let row = s.row(type)
-  if row.is.form == .maybe or (row.is.form == .choice and row.traits & .holds != .none) { return true }
-  if row.is.form == .array { return is_tagged(&s, row.is.of) else false }
-  return row.is.form == .record and any(for one in s.listed(row.is.parts) { is_tagged(&s, one.type) else false })
-}
-
-// The numbers [parts] of the first [times] of the [elements] that the value of [of] begins with, read from the bytes.
-positional fn worded(
-  s: &Subjects.Subject,
-  of: Types.Part,
-  parts: [Interfaces.Part],
-  times: u32,
-  elements: u32,
-) -> [Interfaces.Lane] {
-  let image = begun(&s, of.type, of.start)
-  let stride = length(image) / max(elements, 1)
-  let all: &[Interfaces.Lane] = s.kept.zeros(u64(times) * Interfaces.lanes(parts))
+// The numbers [parts] of what the member or payload [of] begins with, read from the bytes: of its value, or of each of
+// the [times] elements of an array that says one for each. One value for all elements is laid once.
+positional fn worded(s: &Subjects.Subject, of: Types.Part, parts: [Interfaces.Part], times: u32) -> [u256] {
+  var type = of.type
+  if times == 1 {
+    while s.row(type).is.form == .array bound Desks.most_nested { type = s.row(type).is.of }
+  }
+  let image = begun(&s, type, of.start)
+  let stride = length(image) / max(times, 1)
+  let all: &[u256] = s.kept.zeros(u64(times) * Interfaces.lanes(parts))
   var at: u64 = 0
   for nth in 0..times {
     for part in parts {
       for lane in 0..part.lanes {
         let from = sat((u64(nth) * stride) + (part.at + (u64(lane) * part.bytes)))
-        var low: u64 = 0
-        var high: u64 = 0
-        for k in 0..min(part.bytes, size(u128)) {
-          let byte = u64(image[sat(from + k)] else 0)
-          if k < size(u64) { low = low | (byte << (8 * k)) } else { high = high | (byte << (8 * (k - size(u64)))) }
-        }
-        if let to = &all[at] { to = Interfaces.Lane(low = low, high = high) }
+        if let to = &all[at] { to = Views.read_number(image, clamp(from), part.bytes, 0u256) }
         wrap(at += 1)
       }
     }
@@ -157,10 +144,10 @@ positional fn worded(
   return all
 }
 
-// [said], or as many zeros as are wanted if it says nothing else than zero.
-positional fn as_many(s: &Subjects.Subject, said: [Interfaces.Lane], wanted: u32) -> [Interfaces.Lane] {
-  if length(said) == wanted or any(for one in said where one.low != 0 or one.high != 0) { return said }
-  let zeros: &[Interfaces.Lane] = s.kept.zeros(wanted)
+// [said], or as many zeros as are wanted where it says nothing.
+positional fn or_zeros(s: &Subjects.Subject, said: [u256], wanted: u32) -> [u256] {
+  if length(said) != 0 { return said }
+  let zeros: &[u256] = s.kept.zeros(wanted)
   return zeros
 }
 
@@ -184,8 +171,8 @@ export positional fn exports(s: &Subjects.Subject) -> [u32] {
 }
 
 /// Puts the descriptor of the state (`spec/layout.md` §4), of its fields and what they begin with, into [to]. A module
-/// without a state has one without fields. Returns `false` if no layout has it.
-export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
+/// without a state has one without fields. Returns why, where it could not.
+export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwritten? {
   let d = stack(Drafts.Draft)
   d.begin(&s.kept.from)
   var image: [u8] = ""
@@ -195,11 +182,11 @@ export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
     let f = stack(Face)
     f.it.module = s.text(s.m.name)
     let root = type(&s, &f, s.m.state)
-    if not start_values(&s, &f) { return false }
+    if let why = start_values(&s, &f) { return why }
     f.it.types = f.types.used()
     let pen = stack(Pens.Pen)
     pen.write(&s.kept.from)
-    if not Interfaces.pass(&pen, &f.it) { return false }
+    if not Interfaces.pass(&pen, &f.it) { return unpassed(&pen) }
     // Who saves a population has to know what a member of it begins as.
     let starts: &[[u8]] = s.kept.zeros(length(f.it.types))
     for k in 0..length(starts) {
@@ -210,12 +197,12 @@ export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
     let _ = d.type(f.it.types, root)
     image = begun(&s, s.m.state, 0)
   }
-  if not d.is_whole() { return false }
+  if not d.is_whole() { return if d.pen.short then .no_room else .fault }
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, d.count, d.pen.text.used(), image, &s.kept.from)
-  if made.fault != .none { return false }
+  if made.fault != .none { return .fault }
   s.kept.push_all(&to, made.text)
-  return true
+  return none
 }
 
 // The bytes that a place of [type] begins as, with the numbers in the run [run], or what its type says for 0.
@@ -376,14 +363,13 @@ positional fn numbers(s: &Subjects.Subject, f: &Face) -> [Interfaces.Constant] {
 }
 
 // The numbers of the constant [at].
-positional fn numbers_of(s: &Subjects.Subject, at: u32) -> [Interfaces.Lane] {
+positional fn numbers_of(s: &Subjects.Subject, at: u32) -> [u256] {
   let own = s.m.constants.get(at) else { return [] }
   let values = own.numbers.view(s.m.numbers.used()) else []
-  let all: &[Interfaces.Lane] = s.kept.zeros(length(values))
+  let all: &[u256] = s.kept.zeros(length(values))
   for k in 0..length(all) {
     let value = values[k] else { break }
-    let bits = value.bits()
-    all[k] = Interfaces.Lane(low = wrap(bits), high = wrap(bits >> 64))
+    all[k] = value.bits()
   }
   return all
 }
@@ -928,21 +914,8 @@ positional fn names(s: &Subjects.Subject, run: u32) -> [[u8]] {
   return texts
 }
 
-// The bytes of one number in a run of constants, which is as wide as the widest, and of one in an interface.
+// The bytes of one number in a run of constants, which is as wide as the widest.
 const run_lane: u64 = size(u256)
-const face_lane: u64 = size(u128)
-
-// The values of the run [start].
-positional fn lanes(s: &Subjects.Subject, start: u32) -> [Interfaces.Lane] {
-  if start == 0 { return [] }
-  let bytes = s.text(start)
-  let all: &[Interfaces.Lane] = s.kept.zeros(length(bytes) / run_lane)
-  for nth in 0..length(all) {
-    let one = bytes[run_lane * nth..run_lane * nth + face_lane] else { break }
-    all[nth] = Interfaces.Lane(low = load(u64, one[0..size(u64)]), high = load(u64, one[size(u64)..face_lane]))
-  }
-  return all
-}
 
 positional fn variants(s: &Subjects.Subject, f: &Face, run: u32) -> [Interfaces.Variant] {
   let parts = s.listed(run)
@@ -957,7 +930,6 @@ positional fn variants(s: &Subjects.Subject, f: &Face, run: u32) -> [Interfaces.
       bare = names(&s, one.bare),
       type = if one.type == 0 then 0 else wrap(type(&s, &f, one.type) + 1),
       begins = one.begins != 0,
-      lanes = lanes(&s, one.start),
       called = s.text(one.called),
     )
   }
@@ -988,8 +960,7 @@ positional fn members(s: &Subjects.Subject, f: &Face, run: u32, says_fills: bool
   let all: &[Interfaces.Member] = s.kept.zeros(length(parts))
   for k in 0..min(length(all), length(parts)) {
     let one = parts[k]
-    // Only of one that can be left out: an interface takes a member that says a value as one that can be. It has zeros
-    // for what says nothing, so [start_values] reads this one out of the bytes.
+    // Only of one that can be left out: an interface takes a member that says a value as one that can be.
     let traits = s.row(one.type).traits
     let is_unsaid = says_fills and one.start == 0 and traits & .fills != .none and traits & .begins != .none
     all[k] = Interfaces.Member(
@@ -997,7 +968,6 @@ positional fn members(s: &Subjects.Subject, f: &Face, run: u32, says_fills: bool
       type = type(&s, &f, one.type),
       was = names(&s, one.was),
       begins = if is_unsaid then 1 else begins(&s, one),
-      lanes = lanes(&s, one.start),
       called = s.text(one.called),
       by = if one.by == 0 then 0 else wrap(type(&s, &f, one.by) + 1),
       bits = if one.bits == 0 then 0 else wrap(type(&s, &f, one.bits) + 1),

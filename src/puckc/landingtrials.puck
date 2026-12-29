@@ -162,14 +162,21 @@ export positional fn under_old_seed(m: &Shell.Shell, of: &LandingRuns.Setup, t: 
 
 // ---- The systems
 
-// Links the program of [sources] for this system with the host under it into the file [name] of the landing, runs it
-// with a folder of its own, which it empties, and returns how many trials held.
+// What a trial program is linked with to run under a host on this system.
+positional fn host_sources(m: &Shell.Shell) -> [[u8]] {
+  return m.room.copy(stack(["src/host/gates.puck", "src/host/faults.puck", m.room.joined(["src/host/", Shell.system])]))
+}
+
+// Links the program of [sources] and [beside] for this system into the file [name] of the landing, runs it with the
+// words [given] and behind them a folder of its own, which it empties, and returns how many trials held.
 positional fn trial(
   m: &Shell.Shell,
   of: &LandingRuns.Setup,
   t: &LandingRuns.Tally,
   name: [u8],
   sources: [[u8]],
+  beside: [[u8]],
+  given: [[u8]],
   folder: [u8],
 ) -> u64 {
   let program = of.in_folder(&m, m.room.joined([name, Shell.suffix]))
@@ -177,17 +184,8 @@ positional fn trial(
   let all = stack(Lists.List(u8))
   for word in stack(["link", "--cores", "1"]) { LandingRuns.put_word(&m, &all, word) }
   for source in sources { LandingRuns.put_word(&m, &all, source) }
-  for word in stack([
-    "src/host/gates.puck",
-    "src/host/faults.puck",
-    m.room.joined(["src/host/", Shell.system]),
-    "--platform",
-    platform,
-    "--cache-at",
-    of.cache,
-    "--out-file",
-    program
-  ]) {
+  for source in beside { LandingRuns.put_word(&m, &all, source) }
+  for word in stack(["--platform", platform, "--cache-at", of.cache, "--out-file", program]) {
     LandingRuns.put_word(&m, &all, word)
   }
   let link_log = m.room.joined([name, "-link.txt"])
@@ -199,7 +197,10 @@ positional fn trial(
   let under = of.in_folder(&m, folder)
   Shell.make_folders(m.room.joined([under, "/one"]))
   let log = m.room.joined([name, ".out"])
-  let ran = LandingRuns.run_into(&m, program, LandingRuns.words(&m, [m.shown(under)]), of.in_folder(&m, log)) else {
+  let words = stack(Lists.List(u8))
+  for word in given { LandingRuns.put_word(&m, &words, word) }
+  LandingRuns.put_word(&m, &words, m.shown(under))
+  let ran = LandingRuns.run_into(&m, program, words.used(), of.in_folder(&m, log)) else {
     t.tells_bad(&m, [name, " does not run"])
     return 0
   }
@@ -220,7 +221,7 @@ export positional fn system_trials(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
       "tests/systemtrials/promises.puck",
       "tests/systemtrials/childpromises.puck",
       "tests/systemtrials/systemtrials.puck",
-    ], "f")
+    ], host_sources(&m), [], "f")
   if not Shell.is_file(m.room.joined([of.home, "/tests/systemtrials/hoststops.puck"])) {
     t.tells_bad(&m, ["tests/systemtrials/hoststops.puck is not there"])
     return
@@ -231,9 +232,28 @@ export positional fn system_trials(m: &Shell.Shell, of: &LandingRuns.Setup, t: &
     &t,
     "hoststops",
     ["tests/systemtrials/promises.puck", "tests/systemtrials/hoststops.puck"],
+    host_sources(&m),
+    [],
     "hs",
   )
   t.compared(&m, sat(promised + stopped))
+}
+
+/// `trials`: the programs that try the compiler as a command: what `check` says and keeps, and the depth of cycles of
+/// calls. Each is linked by the seed and handed the seed to run.
+export positional fn compiler_trials(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let checked = trial(
+    &m,
+    &of,
+    &t,
+    "checktrials",
+    ["tests/checktrials", "tools/fuzz/verdicts.puck"],
+    [],
+    [of.program],
+    "ct",
+  )
+  let deep = trial(&m, &of, &t, "depthtrials", ["tests/depthtrials"], [], [of.program], "dt")
+  t.compared(&m, sat(checked + deep))
 }
 
 // ---- Programs that are held and kept

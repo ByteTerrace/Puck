@@ -521,10 +521,12 @@ nobody's baseline.
 
 A group that runs a `check` passes it where that ends with 0 and reports either `All checks passed.` or
 `No check failed, but not every block ran every way.`. It asks with `--one-way` for the list of the blocks that did not
-run both in the interpreter and as machine code, which names each by its file, function, kind and why, and keeps it. A
-block that the landing before did not have there, or one more of a name, makes the group `BAD`; a landing before that
-kept no list only has this noted. `explain` holds the cases that fail in the same way: one that fails anew or says
-something else is `BAD`, and one that fails no longer is noted.
+run both in the interpreter and as machine code, which names each by its file, function, kind and why, and also for
+those that ran both ways for some of their inputs only, and keeps both. A block that did not run both ways and that the
+landing before did not have among those, or one more of a name, makes the group `BAD`; a landing before that kept no
+list only has this noted. One that ran both ways for all its inputs before and does for some now is noted by name and
+is no fault, since how many inputs the interpreter finishes moves with every change of code. `explain` holds the cases
+that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
 
 `worlds-counted` has the processor count the instructions of each world's ticks on one core, in three runs of a minute.
 A world that takes 1 percent more a tick than in the landing before is `BAD` and named with both numbers, until
