@@ -29,17 +29,20 @@ export enum Group: u8 {
   kept = 13
   format = 14
   links = 15
-  worlds_8 = 16
-  own = 17
-  scribble = 18
-  states = 19
-  pages = 20
+  covered = 16
+  worlds_8 = 17
+  own = 18
+  programs = 19
+  scribble = 20
+  states = 21
+  pages = 22
 }
 
 /// All of them, in that order.
 export const groups: [Group] = [
   .seed, .cases, .std_web, .std_web_upper, .passes, .old_cases, .explain, .worlds_1, .worlds_check, .web_link,
-  .web_compose, .systemtrials, .hold, .kept, .format, .links, .worlds_8, .own, .scribble, .states, .pages
+  .web_compose, .systemtrials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .programs, .scribble, .states,
+  .pages
 ]
 
 /// When a group runs: [Lane.ahead] of all others, then the lanes [Lane.a] to [Lane.d] side by side, and then each group
@@ -197,6 +200,15 @@ export const rows: [Row; Group] = [
     "other words than before, or an end that is no success and no refusal"
   ),
   links = ("links", .d, 1, "check --links", "", "nothing: it has to pass by itself", "a broken link"),
+  covered = (
+    "covered",
+    .d,
+    1,
+    "no program: it holds the Puck files that Git has under src, tools and tests to those of `--program`",
+    "",
+    "nothing: each file has to be in a program, or in the list of those that no check takes here, with why",
+    "a file in neither, one listed without a reason or for nothing, or a program that names a file which is not there"
+  ),
   worlds_8 = (
     "worlds-8",
     .alone,
@@ -210,9 +222,18 @@ export const rows: [Row; Group] = [
     "own",
     .alone,
     8,
-    "check of the compiler, puckc, the library and what a system runs of src/system and src/host",
+    "check --program puckc: the compiler, puckc, the library and what this system runs of src/system and src/host",
     "",
     "nothing: it has to pass by itself",
+    "a failed check"
+  ),
+  programs = (
+    "programs",
+    .alone,
+    8,
+    "check --program of each other program of the checkout, one after the other",
+    "",
+    "nothing: each has to pass by itself",
     "a failed check"
   ),
   scribble = (
@@ -438,6 +459,85 @@ example {
   Texts.find(text = other.used(), part = "own            BAD  did not run\n") != none
   table(&room, [Line(name = "own", ran = true)], 1, &other) == 1
   table(&room, [], 1, &other) == 1
+}
+
+// ---- The files that a check takes
+
+/// A Puck file that no check takes on the machine of a landing, and why.
+export struct Unchecked { file: [u8] why: [u8] }
+
+/// Those of the checkout, of which there is none. Every other file is in a program of `--program`.
+export fn unchecked() -> [Unchecked] { return [] }
+
+/// Puts behind [to] a line for each file of [tracked] that neither [checked] nor [listed] has, and one for each of
+/// [listed] that needs no place there or says no reason. [tracked] and [checked] are a path in each line, in the order
+/// of their bytes, and [checked] may say one twice. Returns how many files [tracked] has.
+export positional fn uncovered(
+  room: &Supplies.Supply,
+  tracked: [u8],
+  checked: [u8],
+  listed: [Unchecked],
+  to: &Lists.List(u8),
+) -> u64 {
+  let left = stack(Texts.Cursor(rest = tracked))
+  let right = stack(Texts.Cursor(rest = checked))
+  var had: [u8] = ""
+  var files: u64 = 0
+  let met = stack(Lists.List([u8]))
+  while left.rest != "" bound greatest(u32) {
+    let file = left.read_part('\n')
+    if file == "" { continue }
+    wrap(files += 1)
+    while right.rest != "" and Views.is_less(a = had, b = file) bound greatest(u32) { had = right.read_part('\n') }
+    let is_checked = had == file
+    var why: [u8] = ""
+    var is_listed = false
+    for one in listed {
+      if one.file != file { continue }
+      is_listed = true
+      why = one.why
+    }
+    if not is_listed {
+      if not is_checked { room.push_all(&to, room.joined(["no program has `", file, "`\n"])) }
+      continue
+    }
+    room.push(&met, file)
+    if is_checked {
+      room.push_all(&to, room.joined(["`", file, "` is listed as unchecked, and a program has it\n"]))
+    } else if why == "" {
+      room.push_all(&to, room.joined(["`", file, "` is listed as unchecked without a reason\n"]))
+    }
+  }
+  for one in listed {
+    if any(for file in met.used() { file == one.file }) { continue }
+    room.push_all(&to, room.joined(["`", one.file, "` is listed as unchecked, and Git has no such file\n"]))
+  }
+  return files
+}
+
+// A file that no program has is named. One that is listed with a reason is not, and a list that says what does not hold
+// is told.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let none_listed = stack(Lists.List(u8))
+  uncovered(&room, "a\nb\nc\n", "a\na\nc", [], &none_listed) == 3
+  none_listed.used() == "no program has `b`\n"
+  let with_why = stack(Lists.List(u8))
+  uncovered(&room, "a\nb\nc", "a\nc", [Unchecked(file = "b", why = "needs a phone")], &with_why) == 3
+  with_why.count == 0
+  let without = stack(Lists.List(u8))
+  uncovered(&room, "b", "", [Unchecked(file = "b", why = "")], &without) == 1
+  without.used() == "`b` is listed as unchecked without a reason\n"
+  let stale = stack(Lists.List(u8))
+  let both: [Unchecked] = [Unchecked(file = "c", why = "old"), Unchecked(file = "d", why = "gone")]
+  uncovered(&room, "c", "c", both, &stale) == 1
+  stale.used() == room.joined([
+        "`c` is listed as unchecked, and a program has it\n",
+        "`d` is listed as unchecked, and Git has no such file\n",
+      ])
 }
 
 // ---- The kept folder

@@ -388,6 +388,12 @@ export const opt_links: CommandLines.Option = CommandLines.Option(
   name = "--links",
   says = "Check local links and headings in documents and source comments. Omit paths for the checkout. No network access. Accepts only paths and shared options.",
 )
+export const opt_program: CommandLines.Option = CommandLines.Option(
+  name = "--program",
+  value = "<name>",
+  kind = .text,
+  says = "Check the files of this program of the checkout, beside the paths: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds or worlds-fall.",
+)
 export const opt_fix: CommandLines.Option = CommandLines.Option(
   name = "--fix",
   says = "Apply automatic fixes in place before checking. Writes all changed files or none; unfixable errors remain.",
@@ -842,8 +848,8 @@ export positional fn with_command(
       summary = "Check sources and run their tests, or check links with --links.",
       details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
-        opt_links, opt_root, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged, opt_passes, upper_only,
-        opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_links, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged, opt_passes,
+        upper_only, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
@@ -1245,7 +1251,8 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       // Cases are rewritten one after the other in this process.
       if CommandLines.given(&parsed, opt_each) { return conflict(opt_update_cases, opt_each) }
     }
-    if n == 0 and not CommandLines.given(&parsed, opt_root) and not CommandLines.given(&parsed, opt_worker) {
+    let is_named = CommandLines.given(&parsed, opt_root) or CommandLines.given(&parsed, opt_program)
+    if n == 0 and not is_named and not CommandLines.given(&parsed, opt_worker) {
       return refused("supply paths or", opt_root.name)
     }
   }

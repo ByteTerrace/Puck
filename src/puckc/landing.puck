@@ -30,6 +30,7 @@ import Landings
 import Lists
 import Os
 import Shell
+import Systems
 import Texts
 
 /// Does the command with the words behind its name. Returns the exit code.
@@ -342,7 +343,9 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     hold { LandingTrials.held_programs(&m, &of, &t) }
     kept { LandingTrials.reproductions(&m, &of, &t) }
     links { linked(&m, &of, &t) }
+    covered { coverage(&m, &of, &t) }
     own { own_check(&m, &of, &t, false) }
+    programs { other_programs(&m, &of, &t) }
     scribble { own_check(&m, &of, &t, true) }
     states { LandingTrials.every_state(&m, &of, &t) }
     pages { LandingTrials.page_played(&m, &of, &t) }
@@ -475,38 +478,74 @@ positional fn passes_check(
   t.compared(&m, 1)
 }
 
-// The compiler, `puckc`, the library and what this system runs of `src/system` and `src/host`, all in one check, and
-// with [scribbles] once more with `--scribble`, which has the prover hold what it knew at a mark against what it knows
-// when it comes back to it.
+// The check of the program that `puckc` is, and with [scribbles] once more with `--scribble`, which has the prover hold
+// what it knew at a mark against what it knows when it comes back to it.
 positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, scribbles: bool) {
   let all = stack(Lists.List(u8))
-  for word in stack(["check", "--cores", "8", "src/compiler", "src/puckc", "src/std"]) {
-    LandingRuns.put_word(&m, &all, word)
-  }
-  let files = stack(Lists.List(Shell.Path))
-  if not m.list(m.room.joined([of.home, "/src/system"]), false, &files) or files.count == 0 {
-    t.tells_bad(&m, ["cannot list src/system"])
-    return
-  }
-  m.sort_paths(&files.used())
-  for one in files.used() {
-    if Texts.ends_with(text = one.text, end = ".puck") { LandingRuns.put_word(&m, &all, m.shown(one.text)) }
-  }
-  LandingRuns.put_word(&m, &all, m.room.joined(["src/system/", Shell.system]))
-  LandingRuns.put_word(&m, &all, m.room.joined(["src/host/", Shell.system]))
-  for word in stack([
-    "src/host/gates.puck",
-    "src/host/faults.puck",
-    "src/host/installs.puck",
-    "src/host/terminal.puck",
-    "src/host/letters.puck",
-    "src/host/store",
-    "src/host/test-root/root.puck",
-  ]) {
+  for word in stack(["check", "--cores", "8", "--program", Systems.program_word(.puckc)]) {
     LandingRuns.put_word(&m, &all, word)
   }
   if scribbles { LandingRuns.put_word(&m, &all, "--scribble") }
   passes_check(&m, &of, &t, all.used(), if scribbles then "scribble.txt" else "own.txt", "")
+}
+
+// Every other program of the checkout, each with a check of its own.
+positional fn other_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  var count: u64 = 0
+  for which in Systems.programs {
+    if which == .puckc { continue }
+    let word = Systems.program_word(which)
+    let all = LandingRuns.words(&m, ["check", "--cores", "8", "--program", word])
+    passes_check(&m, &of, &t, all, m.room.joined(["program-", word, ".txt"]), "")
+    wrap(count += 1)
+  }
+  t.compared(&m, count)
+}
+
+// Puts the files that the programs of the checkout at [home] have behind [to], one in a line, in the order of their
+// bytes. Returns `false` once it told which program names a file that is not there.
+positional fn put_checked(m: &Shell.Shell, t: &LandingRuns.Tally, home: [u8], to: &Lists.List(u8)) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  var is_whole = true
+  for which in Systems.programs {
+    let paths = stack(Lists.List(Shell.Path))
+    Systems.program(&m, home, which, &paths)
+    for one in paths.used() {
+      if Shell.is_folder(one.text) {
+        if not m.list_all(one.text, ".puck", &files) { is_whole = false }
+      } else if Shell.is_file(one.text) {
+        m.room.push(&files, one)
+      } else {
+        t.tells_bad(&m, ["`", Systems.program_word(which), "` names `", m.shown(one.text), "`, which is not there"])
+        is_whole = false
+      }
+    }
+  }
+  m.sort_paths(&files.used())
+  for one in files.used() {
+    m.room.push_all(&to, m.shown(one.text))
+    m.room.push(&to, '\n')
+  }
+  return is_whole
+}
+
+// Holds the Puck files that Git has under `src`, `tools` and `tests` to those of the programs ([Landings.uncovered]).
+positional fn coverage(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let tracked = of.git_says(
+    &m,
+    ["ls-files", "src/*.puck", "tools/*.puck", "tests/*.puck"],
+    of.in_folder(&m, "tracked.txt"),
+  ) else {
+    t.tells_bad(&m, ["Git does not say which files the checkout has"])
+    return
+  }
+  let checked = stack(Lists.List(u8))
+  if not put_checked(&m, &t, of.home, &checked) { t.tells_bad(&m, ["the programs could not be listed whole"]) }
+  let faults = stack(Lists.List(u8))
+  let files = Landings.uncovered(&m.room, tracked, checked.used(), Landings.unchecked(), &faults)
+  if faults.count != 0 { t.tells_bad(&m, [faults.used()]) }
+  t.tells(&m, [m.room.decimal(files), " files"])
+  t.compared(&m, files)
 }
 
 // Holds what a command said, [code] its exit code, against the landing before, its failures and all.
