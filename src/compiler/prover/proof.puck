@@ -122,7 +122,7 @@ export positional fn push_taken(k: &Knowledge, row: Taken) {
 /// Forgets the rows of [Knowledge.takens] from the number [count] on.
 export positional fn cut_takens(k: &Knowledge, count: u32) {
   for n in 0..sat(k.takens.count - count) {
-    let row = k.takens.get(sat(k.takens.count - 1 - n)) else { break }
+    let row = k.takens.get(i64(k.takens.count) - 1 - i64(n)) else { break }
     if row.value != nowhere { let _ = k.taken_last.set(index = row.value, item = row.before) }
   }
   k.takens.truncate(count)
