@@ -837,7 +837,7 @@ positional fn next_told(r: &Texts.Cursor, front: [u8]) -> Told {
   return Told()
 }
 
-// Whether [text] tells of the program with the head of [one], and whether with what [one] says of it too: a program can
+// Whether `text` tells of the program with the head of `one`, and whether with what `one` says of it too: a program can
 // be told of twice.
 struct Had { head: bool = false body: bool = false }
 
