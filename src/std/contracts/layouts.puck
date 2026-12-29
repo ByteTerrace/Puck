@@ -32,6 +32,8 @@ export struct Type {
   used: u32 = 0        /// how many of the lowest bits of its last element an array uses, or 0 if it does not say it
   of: u32              // Element/underlying type index, or descriptor offset of struct field definitions.
   pools: bool = false  /// Whether a pool lies in it, so that a pool of it counts the pools it makes.
+  /// Whether it is a `T?` that is one number (`spec/layout.md` §2). Then [Type.of] is the type of `T`.
+  folded: bool = false
 }
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
@@ -270,6 +272,46 @@ export fn next_variant(r: &Readers.Reader, form: Form, to: &Variant) {
 }
 
 // Parses type entry i and computes its size and alignment (`spec/layout.md` §2). Results are invalid if r.cut is set.
+// The number that the type [of] of the descriptor [text] leaves out, where `T?` of it is one number (`spec/layout.md`
+// §2), or `none`.
+fn gap_of(text: [u8], of: Type) -> u128? {
+  let bytes: u32 in 1..=16 = of.bytes else { return none }
+  if of.bounds != 0 {
+    let is_small = of.kind == .n8 or of.kind == .s8 or of.kind == .n16 or of.kind == .s16 or of.kind == .n32
+    let is_large = of.kind == .s32 or of.kind == .n64 or of.kind == .s64 or of.kind == .n128 or of.kind == .s128
+    if not is_small and not is_large { return none }
+    let at = u64(of.bounds)
+    let low = text[at..at + bytes] else { return none }
+    let high = text[at + bytes..at + 2 * bytes] else { return none }
+    return Measures.range_gap(bytes = bytes, low = low_bits(low), high = low_bits(high))
+  }
+  if of.kind == .truth { return Measures.truth_gap() }
+  if of.kind != .named or of.held or of.folded or of.form == .flags or of.form == .optional { return none }
+  let all = Measures.mask(bytes = bytes)
+  let r = stack(Readers.Reader)
+  of.open_variants(text = text, r = &r)
+  let part = stack(Variant)
+  var has_zero = false
+  var has_top = false
+  for _ in 0..r.entries() {
+    next_variant(r = &r, form = of.form, to = &part)
+    let bits = u128(part.number) & all
+    has_zero = has_zero or bits == 0
+    has_top = has_top or bits == all
+  }
+  return Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top)
+}
+
+// The number whose bits are the up to 16 [bytes], the lowest first.
+fn low_bits(bytes: [u8]) -> u128 {
+  var bits: u128 = 0
+  for k in 0..min(length(bytes), 16) {
+    let one = bytes[k] else { break }
+    bits = bits | u128(one) << (8 * k)
+  }
+  return bits
+}
+
 fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   let types = v.types
   let one = &types[i] else { return .order }
@@ -290,6 +332,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   one.zeros = true
   one.form = .names
   one.used = used
+  one.folded = false
   if bounded {
     let n = width(kind = kind)
     if n == 0 or known == .truth or known == .snorm16 { return .kind }
@@ -347,6 +390,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
     one.names = false
     one.held = false
     one.zeros = one.form == .flags  // Else a variant has to have the number 0.
+    var payload = nothing
     let most = stack(Measures.Extent)
     let part = stack(Variant)
     for list in 0..2 {
@@ -360,6 +404,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
         if list == 1 { return .form }              // Who is gone holds nothing.
         let of = &types[part.type]
         one.held = true
+        payload = part.type
         if part.number == 0 { one.zeros = of.zeros }
         one.depth = max(one.depth, wrap(of.depth + 1))
         let held = extent(of = of) else { return .size }
@@ -378,6 +423,17 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
     if one.held {
       // 1-byte discriminant followed by aligned payload storage sized to the largest variant (`spec/layout.md` §2).
       if of.bytes != 1 or one.names { return .kind }
+      if one.form == .optional and payload < i {
+        let inner = &types[payload]
+        if gap_of(text = v.text, of = inner) != none {
+          one.held = false
+          one.folded = true
+          one.of = payload
+          one.bytes = inner.bytes
+          one.align = inner.align
+          return if one.depth > deepest then .deep else .none
+        }
+      }
       let tagged = Measures.tagged(held = most) else { return .size }
       one.room = tagged.room
       one.align = tagged.all.align
@@ -759,7 +815,8 @@ export fn mistake(types: [Type], text: [u8], block: [u8], w: &Walk) -> Mistake {
     for lane in 0..(if vector then one.count else 1) bound 4 {
       let from = value[wrap(lane * part.bytes)..] else { return w.here(.size) }
       let number = from[0..if part.held then 1 else part.bytes] else { return w.here(.size) }
-      let why = unfit(text = text, part = part, number = number)
+      let why = if part.folded then unfit_folded(types = types, text = text, part = part, number = number)
+          else unfit(text = text, part = part, number = number)
       if why != .none {
         let found = w.here(why)
         return Mistake(why = why, at = wrap(found.at + lane * part.bytes), levels = found.levels)
@@ -814,6 +871,18 @@ fn here(w: &Walk, why: Wrong) -> Mistake { return Mistake(why = why, at = w.at, 
 fn stray(block: [u8], from: u64) -> Mistake {
   let at = min(for i in from..length(block) where block[i] != 0) else from
   return Mistake(why = .padding, at = wrap(at))
+}
+
+// Why [number] is no value of [part], a `T?` of one number: it is 0, or what a value of `T` is stored as.
+fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
+  if Views.is_zero(of = number) { return .none }
+  let inner = types[part.of] else { return .size }
+  let gap = gap_of(text = text, of = inner) else { return .size }
+  let value: u128 = wrap(low_bits(number) + gap)
+  let bytes = stack([u8; 16])
+  store(u128, bytes, value)
+  let own = bytes[0..min(length(number), 16)] else { return .size }
+  return unfit(text = text, part = inner, number = own)
 }
 
 // Why [number] is no value of [part], a type of the descriptor [text] that is a number.

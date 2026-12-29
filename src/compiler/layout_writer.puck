@@ -83,6 +83,7 @@ export struct Known {
   used: u32 = 0        /// how many it names
   makes: bool = false  /// whether a pool lies in it
   limited: bool = false  /// whether it is a number with a range of its own
+  folds: bool = false    /// whether `T?` of it is one number (`spec/layout.md` §2)
 }
 
 /// A type on a way down from the last one. For a struct in a block: the byte of the descriptor at which the next member
@@ -303,6 +304,9 @@ positional fn one_type(s: &Work) -> Known {
         or not Measures.ordered(a = low, b = high, signed = Measures.is_signed(kind = one.kind)) {
       s.refuse(.kind)
     }
+    let is_integer = one.kind >= 2 and one.kind <= 9 or one.kind == 22 or one.kind == 23
+    let bytes: u32 in 1..=16 = one.all.bytes else { return one }
+    one.folds = is_integer and Measures.range_gap(bytes = bytes, low = low_bits(low), high = low_bits(high)) != none
     return one
   }
   // An array says how many bits of its last element are used.
@@ -354,9 +358,10 @@ positional fn one_type(s: &Work) -> Known {
     if kind == factual { s.carry_facts(one) }
     one.all = taken(all = s.sized(members.closed()))
   } else if kind == named {
-    one.all = taken(all = s.enum_type())
+    s.enum_type(&one)
   } else {
     one.all = taken(all = s.number(kind, .form))
+    one.folds = kind == 1
   }
   return one
 }
@@ -418,8 +423,18 @@ positional fn in_width(number: u64, bytes: u32, signed: bool) -> bool {
   return wrap(number + low) >> (8 * bytes) == 0
 }
 
-// Writes the rest of an enum, and returns what it takes.
-positional fn enum_type(s: &Work) -> Measures.Extent {
+// The number whose bits are the up to 16 [bytes], the lowest first.
+fn low_bits(bytes: [u8]) -> u128 {
+  var bits: u128 = 0
+  for k in 0..min(length(bytes), 16) {
+    let one = bytes[k] else { break }
+    bits = bits | u128(one) << (8 * k)
+  }
+  return bits
+}
+
+// Writes the rest of an enum, and notes in [one] what it takes.
+positional fn enum_type(s: &Work, one: &Known) {
   let under = s.known_at(s.carry_type())
   if under.limited or under.kind < 2 or under.kind > 9 { s.refuse(.kind) }
   let signed = Measures.is_signed(kind = under.kind)
@@ -431,6 +446,10 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
   let held = stack(Measures.Extent)
   var holds = false
   var bare = false
+  // What `T?` has for `T`, and whether a variant has the number 0 and the one with all bits set.
+  var payload = Known()
+  var has_zero = false
+  var has_top = false
   // The variants first, and then the retired ones. Both lists are in order, so the second is read beside the first to
   // see that they have no number in common: `ahead` is the last that was read there.
   let live = stack(Readers.Reader)
@@ -449,6 +468,11 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
       let key = s.carry_key()
       if form == .optional and key != (if k == 0 then "none" else "some") { s.refuse(.form) }
       let bits = load(u64, s.carry(8)) else 0
+      if list == 0 and under.all.bytes >= 1 and under.all.bytes <= 8 {
+        let all = greatest(u64) >> (64 - 8 * under.all.bytes)
+        has_zero = has_zero or bits & all == 0
+        has_top = has_top or bits & all == all
+      }
       let order = bits ^ flip
       while left > 0 and ahead < order bound greatest(u32) {
         Layouts.next_variant(r = &live, form = form, to = &next)
@@ -471,6 +495,7 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
           let of = s.known_at(s.carry_type())
           if s.carry_word() > 1 { s.refuse(.form) }
           s.carry_start(of.all.bytes)
+          payload = of
           holds = true
           held.hold(extent(of = of.all))
         }
@@ -479,10 +504,23 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
     })
   }
   if form == .payloads and not holds and not bare { s.refuse(.form) }
-  if not holds { return extent(of = under.all) }
-  let all = held.tagged() else { return s.sized(none) }
+  if not holds {
+    one.all = under.all
+    let bytes: u32 in 1..=16 = under.all.bytes else { return }
+    let gap = Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top)
+    one.folds = form != .flags and form != .optional and gap != none
+    return
+  }
   if under.kind != 2 { s.refuse(.size) }
-  return all.all
+  if form == .optional and payload.folds {
+    one.all = payload.all
+    return
+  }
+  let all = held.tagged() else {
+    one.all = taken(all = s.sized(none))
+    return
+  }
+  one.all = taken(all = all.all)
 }
 
 // ---- The descriptor
