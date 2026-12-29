@@ -774,7 +774,7 @@ const rules: [[u8]; Code] = [
   T053 = "A decimal in a divisor that no step of its type is makes the divisor finer, and the division longer.",
   T054 = "An id names a row: compare it, hash it, take its `rank` or give it to the table that made it, and nothing else.",
   T055 = "Only the module that declares an id type and those it names behind `with` convert its ids.",
-  T056 = "An id is not kept in state yet, and does not cross from one world to another or into a file.",
+  T056 = "JSON cannot carry an id, since who reads it would make one of a number.",
   X001 = """
   order: Put `property` and `example` in any order before `workload`.
   owner: Tests follow a function, `tick` or `begin`.

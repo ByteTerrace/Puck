@@ -1,0 +1,17 @@
+/// The state that `LAY08-ids.puck` takes over.
+module Marks
+export id Step: u16
+export id Move: u16
+
+module Carried
+import Marks
+
+state {
+  kept: Marks.Step?
+}
+
+world Bay {
+  rate 60
+  Carried()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

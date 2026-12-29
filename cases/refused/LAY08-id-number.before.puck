@@ -1,0 +1,13 @@
+/// The state that `LAY08-id-number.puck` takes over.
+module Carried
+id Step: u16
+
+state {
+  kept: Step?
+}
+
+world Bay {
+  rate 60
+  Carried()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
