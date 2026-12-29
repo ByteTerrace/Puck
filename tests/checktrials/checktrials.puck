@@ -877,6 +877,7 @@ positional fn try_names(r: &Run) {
   let wrong = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong"])
   hold(&r, "  and one of its name that is wrong for one of them is refused", wrong.word == not_held, wrong.said)
   try_systems(&r)
+  try_choices(&r)
 }
 
 // Whether a command ended with [code] because one module is declared in a file at [first] and in one at [second].
@@ -906,6 +907,35 @@ positional fn try_systems(r: &Run) {
   write(&r, "nearest/web/host/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
   let shared = stack(["link", path(&r, "nearest"), "--platform", "windows", "--out-file", out])
   says(&r, "  and one for no system goes before that of another system", shared, true, "")
+}
+
+positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
+
+// Two modules that implement one interface: nothing but a `takes` says which of them a program has.
+positional fn try_choices(r: &Run) {
+  write(&r, "choices/all/i.puck", "interface I {\n  fn one() -> u32\n}\n")
+  write(&r, "choices/all/a.puck", "module A implements I\nexport fn one() -> u32 { return nothing }\n")
+  write(&r, "choices/all/b.puck", "module B implements I\nexport fn one() -> u32 { return 2 }\n")
+  write(&r, "choices/open.puck", "module Main\nimport I\nfn two() -> u32 { return I.one() }\n")
+  write(&r, "choices/said.puck", "raw module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n")
+  let all = path(&r, "choices/all")
+  let open = path(&r, "choices/open.puck")
+  let said = path(&r, "choices/said.puck")
+  let checked = said_of(&r, stack(["check", "--root", open, all]))
+  hold(&r, "`check --root` refuses two implementers of which none is named", is_open(checked), checked.text)
+  let renamed = said_of(&r, stack(["rename", "I.one", "uno", "--root", open, all]))
+  hold(&r, "  and so does `rename`", is_open(renamed), renamed.text)
+  let chosen = stack(["check", "--root", said, all])
+  says(&r, "  and `check --root` takes the one that a `takes` names", chosen, true, "passed")
+  let written = stack(["rename", "I.one", "uno", "--root", said, all])
+  says(&r, "  and `rename` goes on with it", written, true, "I.one -> uno")
+}
+
+positional fn is_open(one: Result) -> bool {
+  return one.code != 0
+      and has(one.text, "`I` is implemented by `A` (")
+      and has(one.text, "a.puck) and by `B` (")
+      and has(one.text, "b.puck): say which")
 }
 
 positional struct Damage { what: [u8] from: u64 to: u64 flips: bool = false }
