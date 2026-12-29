@@ -38,20 +38,32 @@ export positional fn read_number(bytes: [u8], at: u32, count: u32, zero: T) -> T
   return number
 }
 
-/// Writes the [count] bytes of [number] into [to] from [at] on, the lowest first, as [read_number] reads them. Where
-/// [count] is more than `T` has, zeros follow. It stops at the end of [to].
-export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
-  let into = &to[min(at, length(to))..]
-  for k in 0..min(count, size(T), length(into)) { into[k] = wrap(u8(number >> (8 * k))) }
-  for k in size(T)..min(count, length(into)) { into[k] = 0 }
-}
-
 // Beside `load`, which reads a whole width, of bytes that are followed by zeros as far as anything reads.
 property(bytes: [u8; 24], n: u32 in 0..=24, at: u32 in 0..=30, count: u32 in 0..=20) {
   let padded = stack([u8; 64])
   for i in 0..24 { if i < n and i >= at and i < at + count { padded[i] = bytes[i] } }
   read_number(bytes[0..n], at, count, 0u128) == load(u128, padded[at..])
   read_number(bytes[0..n], at, count, 0u32) == load(u32, padded[at..])
+}
+
+example {
+  read_number("\u{1}\u{2}\u{3}", 0, 2, 0u32) == 0x0201 and read_number("\u{1}\u{2}\u{3}", 1, 8, 0u64) == 0x0302
+  read_number("\u{1}", greatest(u32), 4, 0u32) == 0
+}
+
+// A field of 4 or 8 bytes of a record, or a part of one.
+workload usual(at: u32 in 0..=64, count: u32 in 1..=8) { let _ = read_number(stack([u8; 72]), at, count, 0u64) }
+
+/// Writes the [count] bytes of [number] into [to] from [at] on, the lowest first, as [read_number] reads them. Where
+/// [count] is more than `T` has, zeros follow. It stops at the end of [to].
+export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
+  let into = &to[min(at, length(to))..]
+  if count == size(T) and length(into) >= size(T) {
+    store(T, into, number)
+    return
+  }
+  for k in 0..min(count, size(T), length(into)) { into[k] = wrap(u8(number >> (8 * k))) }
+  for k in size(T)..min(count, length(into)) { into[k] = 0 }
 }
 
 // Beside `store`: the bytes of the number, then zeros, and no byte outside them or behind the end.
@@ -67,12 +79,32 @@ property(number: u64, n: u32 in 0..=24, at: u32 in 0..=30, count: u32 in 0..=20)
   }
 }
 
+// A whole width at once: the lowest byte first, and no byte more where the view is shorter.
+property(number: u32, n: u32 in 0..=8, at: u32 in 0..=8) {
+  let to = stack([u8; 8])
+  for i in 0..8 { to[i] = 0xAA }
+  write_number(&to[0..n], at, 4, number)
+  for i in 0..8 {
+    to[i] == (if i < n and i >= at and i < at + 4 then wrap(u8(number >> (8 * (i - at)))) else 0xAA)
+  }
+}
+
 example {
-  read_number("\u{1}\u{2}\u{3}", 0, 2, 0u32) == 0x0201 and read_number("\u{1}\u{2}\u{3}", 1, 8, 0u64) == 0x0302
-  read_number("\u{1}", greatest(u32), 4, 0u32) == 0
   let to = stack([u8; 4])
   write_number(&to, 1, 2, 0x030201u32)
   to == "\0\u{1}\u{2}\0"
+  write_number(&to, 0, 4, 0x04030201u32)
+  to == "\u{1}\u{2}\u{3}\u{4}"
+}
+
+// A whole field of 8 bytes, or a part of one.
+workload whole(nth: u32 in 0..8, number: u64) {
+  let to = stack([u8; 64])
+  write_number(&to, 8 * nth, 8, number)
+}
+workload part(at: u32 in 0..=64, count: u32 in 1..=7, number: u64) {
+  let to = stack([u8; 72])
+  write_number(&to, at, count, number)
 }
 
 // ---- Elements of any type
