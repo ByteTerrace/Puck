@@ -38,20 +38,32 @@ export positional fn read_number(bytes: [u8], at: u32, count: u32, zero: T) -> T
   return number
 }
 
-/// Writes the [count] bytes of [number] into [to] from [at] on, the lowest first, as [read_number] reads them. Where
-/// [count] is more than `T` has, zeros follow. It stops at the end of [to].
-export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
-  let into = &to[min(at, length(to))..]
-  for k in 0..min(count, size(T), length(into)) { into[k] = wrap(u8(number >> (8 * k))) }
-  for k in size(T)..min(count, length(into)) { into[k] = 0 }
-}
-
 // Beside `load`, which reads a whole width, of bytes that are followed by zeros as far as anything reads.
 property(bytes: [u8; 24], n: u32 in 0..=24, at: u32 in 0..=30, count: u32 in 0..=20) {
   let padded = stack([u8; 64])
   for i in 0..24 { if i < n and i >= at and i < at + count { padded[i] = bytes[i] } }
   read_number(bytes[0..n], at, count, 0u128) == load(u128, padded[at..])
   read_number(bytes[0..n], at, count, 0u32) == load(u32, padded[at..])
+}
+
+example {
+  read_number("\u{1}\u{2}\u{3}", 0, 2, 0u32) == 0x0201 and read_number("\u{1}\u{2}\u{3}", 1, 8, 0u64) == 0x0302
+  read_number("\u{1}", greatest(u32), 4, 0u32) == 0
+}
+
+// A field of 4 or 8 bytes of a record, or a part of one.
+workload usual(at: u32 in 0..=64, count: u32 in 1..=8) { let _ = read_number(stack([u8; 72]), at, count, 0u64) }
+
+/// Writes the [count] bytes of [number] into [to] from [at] on, the lowest first, as [read_number] reads them. Where
+/// [count] is more than `T` has, zeros follow. It stops at the end of [to].
+export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
+  let into = &to[min(at, length(to))..]
+  if count == size(T) and length(into) >= size(T) {
+    store(T, into, number)
+    return
+  }
+  for k in 0..min(count, size(T), length(into)) { into[k] = wrap(u8(number >> (8 * k))) }
+  for k in size(T)..min(count, length(into)) { into[k] = 0 }
 }
 
 // Beside `store`: the bytes of the number, then zeros, and no byte outside them or behind the end.
@@ -67,12 +79,32 @@ property(number: u64, n: u32 in 0..=24, at: u32 in 0..=30, count: u32 in 0..=20)
   }
 }
 
+// A whole width at once: the lowest byte first, and no byte more where the view is shorter.
+property(number: u32, n: u32 in 0..=8, at: u32 in 0..=8) {
+  let to = stack([u8; 8])
+  for i in 0..8 { to[i] = 0xAA }
+  write_number(&to[0..n], at, 4, number)
+  for i in 0..8 {
+    to[i] == (if i < n and i >= at and i < at + 4 then wrap(u8(number >> (8 * (i - at)))) else 0xAA)
+  }
+}
+
 example {
-  read_number("\u{1}\u{2}\u{3}", 0, 2, 0u32) == 0x0201 and read_number("\u{1}\u{2}\u{3}", 1, 8, 0u64) == 0x0302
-  read_number("\u{1}", greatest(u32), 4, 0u32) == 0
   let to = stack([u8; 4])
   write_number(&to, 1, 2, 0x030201u32)
   to == "\0\u{1}\u{2}\0"
+  write_number(&to, 0, 4, 0x04030201u32)
+  to == "\u{1}\u{2}\u{3}\u{4}"
+}
+
+// A whole field of 8 bytes, or a part of one.
+workload whole(nth: u32 in 0..8, number: u64) {
+  let to = stack([u8; 64])
+  write_number(&to, 8 * nth, 8, number)
+}
+workload part(at: u32 in 0..=64, count: u32 in 1..=7, number: u64) {
+  let to = stack([u8; 72])
+  write_number(&to, at, count, number)
 }
 
 // ---- Elements of any type
@@ -121,13 +153,24 @@ example {
   partition_point(items = mixed, before = (it) { it == 7 }) == 9
 }
 
+// Sorted tables from a few entries to a thousand.
+workload(n: u32 in 0..=1024, one: u32 in 0..1024) {
+  let keys = stack([u32; 1024])
+  for i in 0..1024 { keys[i] = i }
+  let _ = partition_point(items = keys[0..n], before = (it) { it < one })
+}
+
 /// Turns the order of the elements around.
 export fn reverse(items: &[T]) where T in any {
-  let n = length(items)
-  for i in 0..n / 2 {
+  // Two indices that close in on each other: the compiler takes many pairs of such a loop at once.
+  var i: u64 = 0
+  var j = length(items)
+  while i + 1 < j bound most {
+    j -= 1
     let it = items[i]
-    items[i] = items[n - 1 - i]
-    items[n - 1 - i] = it
+    items[i] = items[j]
+    items[j] = it
+    i += 1
   }
 }
 
@@ -139,6 +182,18 @@ property(of: [T]) {
   reverse(items = turned[0..n])
   all(for i in 0..n { turned[i] == of[n - 1 - i] }) and all(for i in n..most_tried { turned[i] == was[i] })
 }
+
+// Bytes, past two registers of 64 lanes: odd rows and even ones, and nothing behind the row changes.
+property(n: u32 in 0..=longest_tried) {
+  let some = stack([u8; longest_tried])
+  for i in 0..longest_tried { some[i] = i }
+  reverse(items = some[0..n])
+  for i in 0..longest_tried { some[i] == (if i < n then n - 1 - i else i) }
+}
+
+// Ends of lines, a few dozen, and bytes of a text.
+workload usual(n: u32 in 0..=64) { reverse(items = stack([u32; 64])[0..n]) }
+workload text(n: u32 in 0..=256) { reverse(items = stack([u8; 256])[0..n]) }
 
 /// Copies all elements of [from] to the start of [to]. What stands behind them in [to] stays. [from] has to be known to
 /// fit; where it is not, the call needs an `else`, and then nothing is copied:
@@ -175,17 +230,30 @@ workload long(n: u32 in 1000..=1024) {
   copy_items(to = stack([u32; 1024]), from = stack([u32; 1024])[0..n])
 }
 
+// A prime, so that bytes which count up to it do not repeat in step with any width of a lane.
+const period: u64 = 251
+// Past twice the 64 lanes that a register of 64 bytes has, and lengths on both sides of each width.
+const most_apart: u32 = 130
+const tried_lengths: [u32] = [0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 200]
+const longest_moved: u32 = tried_lengths[length(tried_lengths) - 1]
+
 /// Copies [count] elements in [items] from [from] to [to] as they were on entry, even on overlap. Takes at most linear
 /// time in [count]. Returns `false` without writing if either range is outside [items] or [count] is negative. An empty
 /// range may start just past the last element.
 export fn copy_within(items: &[T], to: i64, from: i64, count: i64) -> bool where T in any {
-  if count < 0 or count > length(items) { return false }
-  let source = items[from..from + count] else { return false }
-  let target = &items[to..to + count] else { return false }
-  let n = length(source)
-  if to < from {
+  if count < 0 or from < 0 or to < 0 { return false }
+  // In `u64`, where no sum of the three is taken: as `i64` the ends of the ranges would need 128 bits.
+  let n = u64(count)
+  let start = u64(from)
+  let place = u64(to)
+  if n > length(items) or start > length(items) - n or place > length(items) - n { return false }
+  let source = items[start..start + n]
+  let target = &items[place..place + n]
+  // From the first on is right unless [to] begins inside the range that is read, further up. Ranges that are apart go
+  // this way too, and only for them can the machine code take many elements at once.
+  if place < start or place - start >= n {
     for i in 0..n { target[i] = source[i] }
-  } else if to > from {
+  } else if place > start {
     for i in 0..n { target[n - 1 - i] = source[n - 1 - i] }
   }
   return true
@@ -221,6 +289,21 @@ example {
   not copy_within(items = bytes, to = 0, from = 4294967296, count = 1)
   not copy_within(items = bytes, to = 4294967296, from = 0, count = 1)
   bytes[..] == "abcdd"
+}
+
+// Bytes, up and down by every distance.
+property(which: u32 in 0..length(tried_lengths)) {
+  let n = tried_lengths[which]
+  let some = stack([u8; longest_moved + most_apart])
+  for by in 1..=most_apart {
+    for up in 0..2 {
+      for i in 0..length(some) { some[i] = u8(i % period) }
+      let from = if up == 1 then 0 else by
+      let to = if up == 1 then by else 0
+      copy_within(items = some, to = to, from = from, count = n)
+      for i in 0..length(some) { some[i] == u8((if i >= to and i < to + n then from + (i - to) else i) % period) }
+    }
+  }
 }
 
 // Up or down by a few places, as a gap opens or closes.
@@ -274,20 +357,33 @@ const longest_recorded: u32 = recorded[length(recorded) - 1]
 export fn copy(to: &[B], from: [B]) where B in u8, secret u8 where length(from) <= length(to) {
   let n = length(from)
   let there = &to[0..n]
+  // Two words of the widest size that fits cover [from], one from each end, which may lie over each other. Both are
+  // read before either is stored, for the two views may overlap. Each width is written out here: a function that takes
+  // secrets is never put into its caller, so a helper for all widths would be called at each.
   if n > vector {
     long_copy(to = there, from = from)
-  } else {
-    // A word of each width, which is a secret where the bytes are.
-    let by16: secret_as(B, u128) = 0
-    let by8: secret_as(B, u64) = 0
-    let by4: secret_as(B, u32) = 0
-    let by2: secret_as(B, u16) = 0
-    let by1: B = 0
-    let _ = short_copy(to = there, from = from, by = by16)
-        or short_copy(to = there, from = from, by = by8)
-        or short_copy(to = there, from = from, by = by4)
-        or short_copy(to = there, from = from, by = by2)
-        or short_copy(to = there, from = from, by = by1)
+  } else if n >= size(u128) {
+    let first = load(u128, from)
+    let last = load(u128, from[n - size(u128)..n])
+    store(u128, there, first)
+    store(u128, there[n - size(u128)..n], last)
+  } else if n >= size(u64) {
+    let first = load(u64, from)
+    let last = load(u64, from[n - size(u64)..n])
+    store(u64, there, first)
+    store(u64, there[n - size(u64)..n], last)
+  } else if n >= size(u32) {
+    let first = load(u32, from)
+    let last = load(u32, from[n - size(u32)..n])
+    store(u32, there, first)
+    store(u32, there[n - size(u32)..n], last)
+  } else if n >= size(u16) {
+    let first = load(u16, from)
+    let last = load(u16, from[n - size(u16)..n])
+    store(u16, there, first)
+    store(u16, there[n - size(u16)..n], last)
+  } else if n != 0 {
+    there[0] = from[0]
   }
 }
 
@@ -337,22 +433,6 @@ workload(which: u32 in 0..length(recorded)) {
   let from = stack([u8; longest_recorded])
   let to = stack([u8; longest_recorded])
   copy(to = to[0..n], from = from[0..n])
-}
-
-// [copy] tries the widest word first, so two words the size of [by] cover [from]. Read both before either store
-// in case they overlap. Return `false` without writing if even one word cannot fit.
-fn short_copy(
-  to: &[secret_as(T, u8)],
-  from: [secret_as(T, u8)],
-  by: T,
-) -> bool where T in u8, u16, u32, u64, u128, secret u8, secret u16, secret u32, secret u64, secret u128 where length(to) == length(from) {
-  let n = length(from)
-  if n < size(T) { return false }
-  let first = load(T, from)
-  let last = load(T, from[n - size(T)..n])
-  store(T, to, first)
-  store(T, to[n - size(T)..n], last)
-  return true
 }
 
 // Save the tail vectors before an overlapping store can overwrite them.
@@ -410,6 +490,10 @@ property(n: u32 in 0..=longest_tried) {
   for i in 0..length(some) { some[i] == (if i >= 1 and i <= n then 0 else 255) }
 }
 
+// Values of a few bytes, and frames.
+workload usual(n: u32 in 0..=64) { clear(of = stack([u8; 64])[0..n]) }
+workload long(n: u32 in 1000..=4096) { clear(of = stack([u8; 4096])[0..n]) }
+
 // Store [zero] at both ends to clear up to `2 * size(T)` bytes. Return `false` without writing if one store cannot fit.
 fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
   let n = length(of)
@@ -459,6 +543,18 @@ property(n: u32 in 0..=longest_tried) {
 }
 
 example { not equal(a = "a", b = "ab") }
+
+// Two names, some of which begin alike, and two long texts that are the same.
+workload usual(n: u32 in 1..=31, same: u32 in 0..=31) {
+  let a = stack([u8; 31])
+  let b = stack([u8; 31])
+  for i in 0..31 {
+    a[i] = 'a' + u8(i % 26)
+    b[i] = if i < same then a[i] else 'z'
+  }
+  let _ = equal(a = a[0..n], b = b[0..n])
+}
+workload long(n: u32 in 64..=1024) { let _ = equal(a = stack([u8; 1024])[0..n], b = stack([u8; 1024])[0..n]) }
 
 // Finish with 64 bytes or, for views shorter than that, two overlapping 32-byte vectors.
 fn long_equal(a: [u8], b: [u8]) -> bool where length(a) > vector and length(a) == length(b) {
@@ -533,6 +629,11 @@ export fn equal_revealed(a: [secret u8], b: [secret u8]) -> bool { return reveal
 
 property(a: [u8], b: [u8]) { equal_revealed(a = a, b = b) == (a == b) and equal_revealed(a = a, b = a) }
 
+// A tag of 32 bytes, and one of 64.
+workload(n: u32 in 32..=64) {
+  let _ = equal_revealed(a = stack([secret u8; 64])[0..n], b = stack([secret u8; 64])[0..n])
+}
+
 /// Returns `true` if [a] comes before [b] by the first byte in which they differ, or because it ends there. That is the
 /// order of numbers with the first digit first, and in UTF-8 that of the code points. It is no order of words.
 export fn is_less(a: [u8], b: [u8]) -> bool {
@@ -563,7 +664,13 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
     let q = load(u32, b) | (u64(load(u32, b[n - size(u32)..n])) << bits(u32))
     return if p != q then first_less(a = p, b = q) else length(a) < length(b)
   }
-  return first(for i in 0..n where a[i] != b[i] { a[i] < b[i] }) else length(a) < length(b)
+  if n >= size(u16) {
+    // Two or three bytes as one number, the first the most significant. Of two, the last one counts twice.
+    let p = (u32(bswap(load(u16, a))) << bits(u8)) | u32(a[n - 1])
+    let q = (u32(bswap(load(u16, b))) << bits(u8)) | u32(b[n - 1])
+    return if p != q then p < q else length(a) < length(b)
+  }
+  return if n != 0 and a[0] != b[0] then a[0] < b[0] else length(a) < length(b)
 }
 
 // Later differences favor the opposite order. Length decides only if the shorter view is a prefix.
@@ -657,6 +764,9 @@ fn short_zero(of: [u8], by: T) -> bool? where T in unsigned {
 /// How many bytes [block_at] gives.
 export const size_of_block: u32 = 64
 
+// A word with 1 in each of its bytes: a byte times it stands in all of them.
+const each_byte: u64 = greatest(u64) / greatest(u8)
+
 // How many whole blocks the texts of the properties have at most. This is a choice, and at least two, so that one of them
 // has another in front of it. A word follows them, so that the longest texts end inside a block.
 const blocks_tried: u32 = 3
@@ -673,8 +783,10 @@ export positional fn block_at(
 ) -> [u8] where length(result) == size_of_block {
   let rest = text[min(from, length(text))..]
   if let whole = rest[0..size_of_block] { return whole }
-  for i in 0..size_of_block { room[i] = pad }
-  for i in 0..min(length(rest), size_of_block) { room[i] = rest[i] }
+  let padding = u64x4(u64(pad) * each_byte)
+  store(u64x4, room, padding)
+  store(u64x4, room[vector..], padding)
+  copy(to = room, from = rest[0..min(length(rest), size_of_block)])
   return room
 }
 
@@ -694,4 +806,10 @@ property(start: u32 in 0..size(u64), n: u32 in 0..=longest_text, nth: u32 in 0..
   all(for i in 0..size_of_block {
     block[i] == (if from + i < n then u8((start + from + i) % (greatest(u8) + 1)) else greatest(u8))
   })
+}
+
+// The last block of a text, or one before it.
+workload(n: u32 in 0..=256, nth: u32 in 0..=3, pad: u8) {
+  let text = stack([u8; 256])
+  let _ = block_at(text[0..n], nth * size_of_block, pad, stack([u8; size_of_block]))
 }
