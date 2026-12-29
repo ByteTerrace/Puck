@@ -891,7 +891,8 @@ positional fn answer(w: &Work, d: &Drafts.Draft, types: [Interfaces.Type], gives
   let value = d.type(types, type)
   let folds = Interfaces.none_of(types, type) != none
   let one = d.optional(tag, value, w.start(types, type), types[type].begins else false, folds)
-  return if of.form == .optional then d.optional(tag, one, "", true, false) else one
+  let twice = Interfaces.none_around(types, type, 2) != none
+  return if of.form == .optional then d.optional(tag, one, "", true, twice) else one
 }
 
 // Makes the optional struct of what a question says: the parameters of the function without who asks, and without the
