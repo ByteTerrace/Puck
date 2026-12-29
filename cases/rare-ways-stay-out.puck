@@ -1,13 +1,15 @@
-// The way of `bump` that nearly every call takes saves no register of its caller. The short way of `move_mark` is
-// written into it, although three functions call that one. What runs where there is no room stays behind calls:
-// `take_beyond` has one caller, and stands on a side that seldom runs. `Arenas.take` has the same shape.
+// The way of `bump` that nearly every call takes saves no register of its caller: the one `push` is that of the frame.
+// The short way of `move_mark` is written into it, although three functions call that one. What runs where there is no
+// room stays behind calls, laid behind the body, and what these need waits in the frame around them. `take_beyond` has
+// one caller, and stands on a side that seldom runs. `Arenas.take` has the same shape.
 // puckc check --passes
-// puckc ask RareWays.bump --code lacks "push"
+// puckc ask RareWays.bump --code prints 1 times "push"
 // puckc ask RareWays.bump --code lacks "call move_mark"
 // puckc ask RareWays.bump --code lacks "call widen"
 // puckc ask RareWays.bump --code prints "call take_beyond"
 // puckc ask RareWays.bump --code prints "call grow"
 // puckc ask Arenas.take --code lacks "call move_mark"
+// puckc ask Arenas.take --code prints 1 times "push"
 module RareWays
 import Arenas
 
@@ -18,6 +20,8 @@ struct Room {
   peak: u64 = 0
   last: u64 = 0
   base: u64 = 0
+  asked: u64 = 0
+  high: u64 = 0
   lacks: bool = false
 }
 
@@ -54,6 +58,8 @@ fn move_mark(of: &Room, end: u64) -> bool {
 }
 
 fn take_beyond(of: &Room, bytes: u64) -> u64 {
+  of.asked = wrap(of.asked + bytes)
+  of.high = max(of.high, of.peak)
   if of.widen(bytes) {
     if of.move_mark(bytes) { return of.base }
     of.go_back()

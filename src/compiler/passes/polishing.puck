@@ -707,13 +707,17 @@ positional fn counts(
   of.reads = s.reads
   of.goes_beyond = s.goes_beyond
   of.keeps = s.keeps
-  // Where it stays itself each call adds a copy, but a function that nobody keeps leaves one behind.
+  // A function that nobody keeps leaves one copy fewer than it has calls. These are the calls as written: a caller
+  // that goes into others itself copies it again. The rare ways are copied too, so they are held to as much as the
+  // common one, and all copies to half of what a function without calls may add.
   let added = u64(of.size) * u64(sat(of.calls - 1))
-  of.short_way = s.common <= order.common
+  of.short_way = of.has_calls
       and not s.common_calls
       and not of.has_loops
       and of.buffers == 0
-      and added <= u64(order.copies)
+      and s.common <= order.common
+      and of.size <= 2 * u64(order.common)
+      and added <= u64(order.copies / 2)
   let touches = stack(Lists.List(Scouting.Touch))
   // With the places that are written, and if they are many without them.
   for round in 0..2 {
