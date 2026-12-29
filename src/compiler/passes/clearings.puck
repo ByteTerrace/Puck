@@ -159,8 +159,9 @@ positional fn drops(p: &Pools.Pool) {
   // What a loop writes whole needs no zeros. A buffer that is cleared of nothing is one whose address nobody keeps.
   for k in 1..length(u.until) {
     if not (u.is_covered[k] else false) or (u.until[k] else escaped) == escaped { continue }
-    let none_ = p.number(Pir.single(kind = .u64), 0)
-    if let item = &p.items.used()[u.made[k] else nowhere] { item.reads = p.room.put_all(&p.kids, [none_]) }
+    let nothing = p.number(Pir.single(kind = .u64), 0)
+    let maker = u.made[k] else { continue }
+    if let item = &p.items.used()[maker] { item.reads = p.room.put_all(&p.kids, [nothing]) }
   }
   if is_less { let _ = idles(&p, 0) }
 }
