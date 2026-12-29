@@ -1,0 +1,65 @@
+/// A loop that can end early, written with a `return` inside and with a mark that is asked behind the loop.
+module Leaves
+import SplitMix64
+
+export fn returns(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  for x in of {
+    if x == bad { return 0 }
+    sum = wrap(sum * 3 + x)
+  }
+  return sum
+}
+
+workload returns_4096(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 { of[k] = SplitMix64.at(seed = seed, index = k) | 1 }
+  returns(of = of, bad = 0)
+}
+
+export fn breaks(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  var is_bad = false
+  for x in of {
+    if x == bad {
+      is_bad = true
+      break
+    }
+    sum = wrap(sum * 3 + x)
+  }
+  return if is_bad then 0 else sum
+}
+
+workload breaks_4096(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 { of[k] = SplitMix64.at(seed = seed, index = k) | 1 }
+  breaks(of = of, bad = 0)
+}
+
+export fn marks(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  var is_bad = false
+  for x in of {
+    is_bad = is_bad or x == bad
+    sum = wrap(sum * 3 + x)
+  }
+  return if is_bad then 0 else sum
+}
+
+workload marks_4096(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 { of[k] = SplitMix64.at(seed = seed, index = k) | 1 }
+  marks(of = of, bad = 0)
+}
+
+export fn never(of: [u64]) -> u64 {
+  var sum: u64 = 0
+  for x in of { sum = wrap(sum * 3 + x) }
+  return sum
+}
+
+workload never_4096(seed: u64) {
+  let of = stack([u64; 4096])
+  for k in 0..4096 { of[k] = SplitMix64.at(seed = seed, index = k) | 1 }
+  never(of = of)
+}
