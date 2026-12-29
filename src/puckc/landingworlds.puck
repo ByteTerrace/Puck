@@ -11,6 +11,7 @@ import LandingRuns
 import Landings
 import Lists
 import Paths
+import Settlements
 import Sha256
 import Shell
 import Texts
@@ -339,11 +340,21 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
   for one in worlds.used() {
     let name = Paths.name_of(one.text)
     let world = m.room.joined(["worlds/", name])
-    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--cache-at", of.cache, "--one-way"])
+    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--cache-at", of.cache, "--one-way", "--settled"])
     let log = of.in_folder(&m, m.room.joined(["checks/", name, ".txt"]))
     m.room.push(&jobs, LandingRuns.job(&m, all, log))
   }
   LandingRuns.run_beside(&m, of.program, &jobs.used(), 2)
+  // A run of each world whose code stops on the side of a settled claim, which lists those of its program.
+  let trapping = stack(Lists.List(LandingRuns.Job))
+  for one in worlds.used() {
+    let name = Paths.name_of(one.text)
+    let place = m.room.joined(["checked/", name])
+    var run = run_of(&m, &of, name, first_ticks, "1", place, m.room.joined([place, ".txt"]))
+    run.arguments = m.room.joined([run.arguments, LandingRuns.words(&m, ["--checked"])])
+    m.room.push(&trapping, run)
+  }
+  LandingRuns.run_beside(&m, of.program, &trapping.used(), 2)
   let failures = stack(Lists.List(u8))
   let apart = stack(Lists.List(u8))
   var ran: u64 = 0
@@ -375,6 +386,21 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
   if ran != length(done) {
     t.tells_bad(&m, [m.room.decimal(ran), " of ", m.room.decimal(length(done)), " checked"])
   }
+  let listed = stack(Lists.List(u8))
+  let checked_runs = trapping.used()
+  for k in 0..length(done) {
+    let name = Paths.name_of((names[k] else Shell.Path()).text)
+    let run = checked_runs[k] else LandingRuns.Job()
+    let log = m.room.joined(["checked/", name, ".txt"])
+    if not run.ran or run.code != 0 {
+      t.tells_bad(&m, [name, ": the checked run ended with ", code_of(&m, run), " (", log, ")"])
+    }
+    let both = m.room.joined([of.text_in(&m, m.room.joined(["checks/", name, ".txt"])), of.text_in(&m, log)])
+    let own = stack(Lists.List(u8))
+    Landings.put_settled(&m.room, both, m.room.joined([name, ", "]), &own)
+    m.room.push_all(&listed, Settlements.sorted(&m.room, own.used()))
+  }
+  LandingRuns.holds_settled(&t, &m, &of, "settled-worlds.txt", listed.used())
   t.keeps_file(&m, &of, "check-failures.txt", failures.used())
   t.keeps_file(&m, &of, "worlds-apart.txt", apart.used())
   let apart_before: [u8]? = m.read(of.in_baseline(&m, "worlds-apart.txt"))

@@ -310,7 +310,10 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       let low = ends[0] else 0
       let high = ends[1] else 0
       let top = reads[1] else nowhere
-      set(&g, result, Folds.claim(&p, reads[0] else 0, low, high, step.traits & .nonzero != .none, top, step.number))
+      let nonzero = step.traits & .nonzero != .none
+      let n = reads[0] else 0
+      set(&g, result, Folds.claim(&p, n, low, high, nonzero, top, step.number, step.mark, step.symbol))
+      traps(&w)
     }
     load { set(&g, result, load(&w, &g, step, type, reads[0] else 0, at)) }
     store { store(&w, &g, step, reads[0] else 0, reads[1] else 0, at) }
@@ -446,6 +449,25 @@ positional fn item(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], gives_on
   if not gives_only { p.acts() }
   if step.op == .call { claims_of(&w, step, gives) }
   wrap(w.still += 1)
+}
+
+// Puts a fault with its words where the walk is, if the claim that was just settled is to stop there, as the checked
+// way of making code has it ([Arming.arm]).
+positional fn traps(w: &Walker) {
+  let p = &w.p
+  if p.owes == 0 { return }
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .address
+  like.type = Pir.single(kind = .ptr)
+  like.symbol = p.owes
+  let at = p.ask(&like, [], [])
+  let row = stack(Pools.Item)
+  row = Pools.Item(step = Pir.Step(op = .fault, mark = p.mark))
+  let _ = p.put(&row, stack([at]), p.here)
+  p.acts()
+  p.bars()
+  p.owes = 0
 }
 
 // What the types of a called function say of its results holds of what the call gives. It says no more yet.
@@ -987,7 +1009,11 @@ positional fn there(w: &Walker, which: u32, r: u32, n: u32, is_open: bool, from:
     let ends = one.extra.view(p.numbers.used()) else []
     let low = ends[0] else 0
     let high = ends[1] else 0
-    return Folds.claim(&p, kids[0] else n, low, high, one.traits & .nonzero != .none, kids[1] else nowhere, one.number)
+    let nonzero = one.traits & .nonzero != .none
+    let top = kids[1] else nowhere
+    let made = Folds.claim(&p, kids[0] else n, low, high, nonzero, top, one.number, one.mark, one.symbol)
+    traps(&w)
+    return made
   }
   let like = stack(Pools.Node)
   like = Pools.Node()
@@ -2145,7 +2171,8 @@ positional fn inline_(w: &Walker, g: &Frame, step: Pir.Step) {
     let param = body.params[k] else Pir.Param()
     if param.ends.is_said {
       // The function rests on that, so it stands here as a claim.
-      n = Folds.claim(&p, n, param.ends.low, param.ends.high, false, nowhere, 0)
+      n = Folds.claim(&p, n, param.ends.low, param.ends.high, false, nowhere, 0, step.mark, 0)
+      traps(&w)
     }
     set(&h, v, n)
   }

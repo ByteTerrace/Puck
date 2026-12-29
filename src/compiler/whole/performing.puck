@@ -307,7 +307,8 @@ positional fn planned(
   Assembling.start(&m, one.name, &asked, folder, &order)
   let before: [u8] = if length(order.before) == 0 then "" else Assembling.digest_of(&m, order.before)
   let key = plan_key(&m, &s, sources, one, &asked, before, m.room.hex(order.before_table))
-  if takes_again(&m, &s, key, one, &asked, folder, &to) {
+  // A plan of the checked way is made each time and not kept: a run without `--checked` is not to take it.
+  if not asked.checked and takes_again(&m, &s, key, one, &asked, folder, &to) {
     tell_cached(&m, m.room.joined(["the plan of ", one.name]), true)
     return true
   }
@@ -329,7 +330,7 @@ positional fn planned(
   let _ = pen.long_text(to.warned)
   let _ = pen.word(wrap(u32(length(to.objects))))
   for bytes in to.objects { let _ = pen.long_text(bytes) }
-  if not pen.is_whole() { return true }
+  if asked.checked or not pen.is_whole() { return true }
   Standing.keep(&m, &s, key, pen.text.used(), given)
   let plan = m.room.hex(to.digest)
   if plan != before {
@@ -359,6 +360,7 @@ positional fn worlds(
     cache = s.folder,
   ))
   asked.through = if p.through == .web then .web else if p.through == .wide then .wide else .nothing
+  asked.checked = p.checked
   for one in names {
     if one.is_node { continue }
     let made = stack(Assembling.Planned)

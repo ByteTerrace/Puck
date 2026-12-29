@@ -222,6 +222,11 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32, re
     }
     g.function(&m, &n, one, first, number)
   }
+  for one in m.settled.used() {
+    var row = one
+    row.function = g.symbol(Pir.text(of = &m, symbol = one.function))
+    g.room.push(&g.to.settled, row)
+  }
 }
 
 positional fn is_wanted(reached: [u32], symbol: u32) -> bool {

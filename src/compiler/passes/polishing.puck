@@ -9,7 +9,6 @@ raw module Polishing
 import Arenas
 import Clearings
 import Crews
-import Evaluator
 import Forks
 import Graphs
 import Lists
@@ -63,14 +62,10 @@ export struct Polish {
   kept: u32 = 0
   /// A line `name: why` for each function that [left] counts.
   untaken: [u8] = ""
-  /// A line `name: ..` for each claim that the walk of a function settled, since its value is one that breaks it
-  /// ([Folds.claim]). Nothing gets to such a place, so a claim in this list of a place that something does get to is a
-  /// fault of who made it.
-  settled: [u8] = ""
 }
 
-// Lines of text.
-struct Lines { text: [u8] }
+// The claims that the walks of one function settled.
+struct Claims { all: [Pir.Settled] }
 
 // Why the walks could not take a function.
 enum Why: u8 { none = 0 memory = 1 walk = 2 deep = 3 }
@@ -87,7 +82,7 @@ struct Desk {
   bodies: &[Pir.Body]           // By the row of the function its code, and whether that is new.
   is_new: &[bool]
   why: &[Why]                   // By row why the walks could not take it.
-  settled: &[Lines]             // By row the lines of [Polish.settled] that are of it.
+  settled: &[Claims]            // By row the claims that were settled in it, which go into [Pir.Module.settled].
   calls: [Spans.Span]           // By row the functions that wait for that one, in [callers].
   callers: [u32]
   gate: Crews.Gate
@@ -339,26 +334,20 @@ fn work(given: ptr) -> u32 {
   return 0
 }
 
-// Puts the lines of [Polish.settled] that the walk [p] of the function [f] in the row [at] adds into [Desk.settled].
+// Puts the claims that the walk [p] of the function [f] in the row [at] settled into [Desk.settled].
 positional fn lists(d: &Desk, h: &Hand, f: Pir.Function, at: u32, p: &Pools.Pool) {
   if p.settled.count == 0 { return }
-  let m = &d.m[0] else { return }
   let of = &d.settled[at] else { return }
   let kept = stack(Supplies.Supply)
   kept.open(&h.kept.source)
+  let all = stack(Lists.List(Pir.Settled))
+  for one in of.all { kept.push(&all, one) }
   for one in p.settled.used() {
-    of.text = kept.joined([
-      of.text,
-      Pir.text(of = &m, symbol = f.name),
-      ": a claim of ",
-      kept.decimal(Evaluator.number(one.kind, one.low)),
-      "..=",
-      kept.decimal(Evaluator.number(one.kind, one.high)),
-      " is settled over ",
-      kept.decimal(Evaluator.number(one.kind, one.given)),
-      "\n"
-    ])
+    var row = one
+    row.function = f.name
+    kept.push(&all, row)
   }
+  of.all = all.used()
   if kept.short { h.is_short = true }
 }
 
@@ -381,12 +370,10 @@ positional fn names(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, told: &Pol
     }
   }
   if lines.count != 0 { told.untaken = rows.joined([told.untaken, lines.used()]) }
-  let settled = stack(Lists.List(u8))
   for k in 0..m.functions.count {
     let of = d.settled[k] else { break }
-    rows.push_all(&settled, of.text)
+    for one in of.all { rows.push(&m.settled, one) }
   }
-  if settled.count != 0 { told.settled = rows.joined([told.settled, settled.used()]) }
 }
 
 /// What a command that makes a program says of the functions of [Polish.untaken], or nothing where there are none.

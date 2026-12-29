@@ -154,11 +154,30 @@ holds it to both.
 A pass that puts a constant or a narrower value in the place of an operand can
 leave such a claim in an arm that is dead there, as `y` = 0 does in
 `if y != 0 then x / y else x`. Later passes trust claims without looking at the
-condition, so the pass turns a `prove` of a constant that breaks it, of any width and in every lane, into a constant
-within its bounds, or into 1 for a claim of nonzero whose lower bound is zero ([Folds](../src/compiler/passes/folds.puck)).
-`puckc ask --steps` lists each claim that the passes settled, behind the steps of the function whose walk did. A claim
-that is wrong would be settled in the same way, so a run of the steps as they are written stops at a claim that does not
-hold, and tests run them before any pass.
+condition, so the claim is **settled**: a number that it allows takes the place of what it claims, the least one, or 1
+for a claim of nonzero whose lower bound is zero. Four settle, and nobody else:
+
+| Who | Where it finds the claim broken |
+|---|---|
+| `fold` | A walk of the passes comes to a constant that breaks it, of any width and in every lane, or to a range that shares no number with it ([Folds](../src/compiler/passes/folds.puck), [Pourings](../src/compiler/passes/pourings.puck)). |
+| `lowering` | A copy of code that is written for one of its ways, such as what stands behind a `match` ([Lowering](../src/compiler/steps/lowering.puck)). |
+| `swap` | The right side of a line with `=>` that was put where the left one stood ([Swaps](../src/compiler/passes/swaps.puck)). |
+| `weighing` | A side of such a line in the copy that only its price is asked of ([Weighed](../src/compiler/prices/weighed.puck)). No code of that copy runs, so none of what is below holds or lists it. |
+
+A claim that is wrong would be settled in the same way, and live code would go with it. So settling is one function
+([Settlements](../src/compiler/settlements.puck)) that records the function, the claim, the number, the `mark` of the
+step and who settled, in the module. Where code is made the record is told and held:
+
+- `puckc ask --steps` lists those of the functions that it shows, and `puckc check --settled` those of all that the check
+  made code of, a line `settled: <function> <file>:<line> <claim> over <number> by <who>` each. `check`, `link`, `build`,
+  `compose` and `run` say how many there are.
+- A [landing](../src/puckc/README.md#landing) keeps the list of the compiler, of each program and of each world, and a
+  new one is wrong until somebody says why its side is dead.
+- A run of the steps as they are written stops at a claim that does not hold. Tests run them in the interpreter before
+  any pass. Where lowering settled a claim, those steps have the number already.
+- **The checked way of making code** ([Arming](../src/compiler/arming.puck)) keeps a `fault` on a settled side, with the
+  words `a claim of the checker did not hold at <file>:<line>`, instead of dropping it. `puckc check` makes what it runs
+  this way and `puckc run --checked` a world. The code that ships keeps nothing of the side.
 
 - Fixed-point `sqrt` needs a nonnegative operand.
 - Integer and fixed-point divisors must be nonzero. For signed `div` and

@@ -429,6 +429,8 @@ export struct Options {
   console: bool = false
   paused: bool = false
   json: bool = false
+  // Whether the code of the worlds is made the checked way ([Arming.arm]).
+  checked: bool = false
   // What `--devices` says of the gamepads of the window, or empty for those of the machine.
   devices: [u8] = ""
   // The number of an [Os.Bond]: the run ends as by Ctrl+C once the program that holds the other end is gone.
@@ -454,6 +456,7 @@ export struct Play {
   goes_on: bool  // Whether one of the worlds goes on from its save.
   from: u64      // How much of the records lies behind it, where the worlds played before.
   through: Through  // Whether the images of the worlds go through WebAssembly.
+  checked: bool  // Whether the code of the worlds is made the checked way ([Arming.arm]).
   said: u64      // The file that the host says things to, or 0 for where this program does.
   bond: Os.Bond  // By which the host hears that this program ends, or wants it to.
 }
@@ -707,6 +710,7 @@ export positional fn take_store(
   p.root = store_of(&m.room, out, names)
   p.objects = m.room.joined([p.root, "/objects"])
   p.through = o.through
+  p.checked = o.checked
   if length(p.root) + Installs.deepest > Os.longest_path {
     return Checkouts.refuse(
       first = "paths under `",
@@ -996,6 +1000,7 @@ export positional fn read_options(
   to.paused = CommandLines.given(&typed, CommandLine.opt_paused)
   to.console = to.paused or CommandLines.given(&typed, CommandLine.opt_console)
   to.json = CommandLines.given(&typed, CommandLine.opt_json)
+  to.checked = CommandLines.given(&typed, CommandLine.opt_checked)
   to.devices = CommandLines.value(&typed, CommandLine.opt_devices) else ""
   to.headless = CommandLines.given(&typed, CommandLine.opt_headless)
       or CommandLines.given(&typed, CommandLine.opt_ticks)
