@@ -232,13 +232,12 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
     Views.copy(to = place, from = r.string()) else { return }
   }
   for i in 0..Readers.half(r = &r) {
-    let port = &p.ports[r.half()] else { return }
+    let number = r.half()
+    let port = &p.ports[number] else { return }
     let tick = arena[port.offset + 32..] else { return }
     if length(tick) < 8 { return }
     store(u64, tick, r.long())
-    arena[port.tag] = 1 else { return }
-    let place = arena[port.value..] else { return }
-    Views.copy(to = place, from = r.long_text()) else { return }
+    p.receive(i = number, record = r.long_text(), state = arena)
   }
   for i in 0..Readers.half(r = &r) {
     let answer = &p.answers[r.half()] else { return }

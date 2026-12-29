@@ -3083,7 +3083,9 @@ positional fn put_answers(line: &Texts.Writer, node: &State, w: &World) {
     // An answer that is there, and that is `false` or `none`.
     let bytes = w.asks_of()[q.ask].answer.bytes else 0
     line.write_value(u32(bytes))
-    for i in 0..bytes bound greatest(u16) { line.write([if i == 0 then 1 else 0]) }
+    let k = &view_from_pointer(&[Kit], w.kit_of(), 1)[0]
+    let lead = k.plan.declined(q.ask)
+    for i in 0..bytes bound greatest(u16) { line.write([if i == 0 then lead else 0]) }
   }
 }
 

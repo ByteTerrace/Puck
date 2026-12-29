@@ -223,7 +223,7 @@ u32 n   schedule            each module instance block index once, in tick order
 u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
                              optional), D layout of the record of one place, u32 offset of the marks of its
                              players, u32 answer whose askers bring players here (or 0xFFFFFFFF),
-                             u32 offset in that optional answer of the byte that is 0 if the player stays (PLN16)}, sorted by key
+                             u32 offset in that optional answer of what the function gives, a bool or a T? (PLN16)}, sorted by key
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
@@ -309,7 +309,8 @@ Hash blocks in plan order. Inputs point into `_world` or an earlier scheduled
 block (`PLN07`, `PLN08`). Seats, [ports and question rows](input.md#5-ports)
 fit `_world`. Seat lengths fit `u16`. Exports fit the arena.
 
-Ports and exports use layout `T`. Questions and answers use optional layouts.
+Ports and exports use layout `T`. Questions and answers use optional layouts. An optional of a `bool`, an enum or a
+number with a range can be [one number without a tag](layout.md#2-sizes-and-alignment).
 A wrapper for a non-struct uses the field `value`, or `places` for arrays.
 `source` names `World.export`.
 
