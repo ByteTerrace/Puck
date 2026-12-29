@@ -28,6 +28,10 @@ import Memory
 import Spans
 import Views
 
+// The most vertices that a graph can have, since a view of their spans has at most [Views.most] bytes. A vertex
+// number is below it, so one more than a vertex number is a `u32` without a check.
+const most_vertices: u32 = Views.most / size(Spans.Span)
+
 /// A directed edge from vertex `from` to vertex `to`. Use two opposite edges for a two-way connection.
 export struct Edge { from: u32 to: u32 }
 
@@ -153,16 +157,16 @@ export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
 /// another 4 per vertex, which it gives back. Returns `none` if allocation fails. An unknown [start] or [goal] gives an
 /// empty view and takes nothing, and a search that finds no path gives back all that it took.
 export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]? {
-  let n: u32 = length(of.ways) else { return none }
+  let n: u32 in 0..=most_vertices = length(of.ways) else { return none }
   if start >= n or goal >= n { return [] }
   // The queue of the search, then the result. An arena starts the next block on a multiple of 16 bytes, so the queue
   // is rounded up to one: that costs nothing more, and lets both blocks go back where no path is found.
   let spare = 3 - u64(n) % 4
-  let block = room([u32; u64(n) + 1 + spare], &from) else { return none }
+  let block = room([u32 in 0..most_vertices; u64(n) + 1 + spare], &from) else { return none }
   let places = block[0..u64(n) + 1]
   // Predecessor indices plus one, so zero means unseen. Leave [start] unseen initially to detect cycles. It alone can
   // enter the queue twice. This block lies behind the queue, and goes back on every way out.
-  let before = room([u32; n], &from) else {
+  let before = room([u32 in 0..=most_vertices; n], &from) else {
     Growable.free_room(block = block, from = &from)
     return none
   }
@@ -172,9 +176,9 @@ export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]?
     if k >= count or before[goal] != 0 { break }
     let at = places[k]
     for end in of.leads(at) {
-      let was = before[end] else { continue }
-      if was != 0 { continue }
-      before[end] = sat(at + 1)
+      if end >= n { continue }
+      if before[end] != 0 { continue }
+      before[end] = at + 1
       places[count] = end else { break }
       count += 1
     }
@@ -187,7 +191,7 @@ export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]?
   // Reuse the queue for the result. Following predecessors backward fills a suffix in forward path order.
   var first: u64 = n
   places[n] = goal
-  var at = goal
+  var at: u32 in 0..most_vertices = goal
   for _ in 0..n {
     at = before[at] - 1 else { break }
     first = first - 1
@@ -231,33 +235,48 @@ export fn order(of: &Graph, from: &Memory.Source) -> [u32]? {
     var last: u32 = n - 1
     places[last] = root
     while last < n bound greatest(u32) {
+      let at = places[last]
+      var next: u32 = looked[at] else {
+        is_whole = false
+        break
+      }
+      // The vertex on top is asked for its destinations once, and follows them from where it was left up to the first
+      // that nobody has visited.
+      let ends = of.leads(at)
+      var child: u32? = none
+      for _ in 0..length(ends) {
+        let end = ends[next - 1] else { break }
+        left = left - 1 else {
+          is_whole = false
+          break
+        }
+        next = next + 1
+        let was = looked[end] else { continue }
+        if was != 0 { continue }
+        looked[end] = 1
+        child = end
+        break
+      }
+      if not is_whole { break }
+      looked[at] = next
+      if let end = child {
+        last = last - 1 else {
+          is_whole = false
+          break
+        }
+        places[last] = end
+        continue
+      }
       left = left - 1 else {
         is_whole = false
         break
       }
-      let at = places[last]
-      let next = looked[at] else {
+      last += 1
+      places[done] = at else {
         is_whole = false
         break
       }
-      let end = of.leads(at)[next - 1] else {
-        last += 1
-        places[done] = at else {
-          is_whole = false
-          break
-        }
-        done += 1
-        continue
-      }
-      looked[at] = next + 1
-      let was = looked[end] else { continue }
-      if was != 0 { continue }
-      looked[end] = 1
-      last = last - 1 else {
-        is_whole = false
-        break
-      }
-      places[last] = end
+      done += 1
     }
     if not is_whole { break }
   }
@@ -267,22 +286,23 @@ export fn order(of: &Graph, from: &Memory.Source) -> [u32]? {
   return none
 }
 
-// Per-vertex search state. [waiting] and [above] are one-based links with zero for no link.
+// Per-vertex search state, 24 bytes. [waiting] and [above] are one-based links with zero for no link.
 struct Node {
   // Discovery order starting at one, or zero before discovery.
   order: u32
   // Tarjan low-link value. Tree edges propagate a child's low link, while edges to open vertices use discovery
   // [order].
   lowest: u32
-  // Open vertices await component assignment. [waiting] links to the preceding open vertex.
-  open: bool
+  // The preceding open vertex, while this one is open.
   waiting: u32
-  // A self-loop makes even a singleton component cyclic.
-  itself: bool
   // Number of outgoing edges already examined.
   next: u32
   // Parent in the depth-first search tree.
   above: u32
+  // Open vertices await component assignment.
+  open: bool
+  // A self-loop makes even a singleton component cyclic.
+  itself: bool
 }
 
 // The search of [cycles], with its state in [nodes], one for each vertex. It is apart so that the state goes back on
@@ -358,7 +378,7 @@ fn label(of: &Graph, numbers: &[u32], nodes: &[Node]) -> u32? {
 /// Labels start at one in component completion order. The search starts at unvisited vertices in increasing number
 /// order and follows outgoing edges in stored order.
 ///
-/// Provide one output slot per vertex. The search takes 28 bytes per vertex of scratch space from [from] and gives it
+/// Provide one output slot per vertex. The search takes 24 bytes per vertex of scratch space from [from] and gives it
 /// back. A short output, allocation failure or a total of more than 4,294,967,295 vertices and edges returns `none`.
 /// Discard [numbers] on failure because it may be partly written. A graph without vertices has no cycle and takes
 /// nothing.
