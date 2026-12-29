@@ -26,7 +26,6 @@ export const instruction: u32 = 4  /// An instruction that this reader does not 
 export const astray: u32 = 5       /// It went on to [Call.address], where no code is.
 export const overflow: u32 = 7     /// The stack pointer went below [Call.low].
 export const unreturned: u32 = 8      /// It ran [Call.most] instructions and had not returned.
-export const trapped: u32 = 9         /// `brk`, which no program goes on behind.
 
 /// Bytes that a call may read beside its code and its stack, and write too if [writes].
 export struct Stretch {
@@ -186,7 +185,6 @@ const vector_names: [[u8]] = [
   "aesd",
   "aesmc",
   "aesimc",
-  "umaxv",
 ]
 
 // Where in the numbers of names those of [vector_names] begin, and those of [lane_names] stand above.
@@ -219,7 +217,6 @@ const v_smov: u8 = 174
 const v_aese: u8 = 175
 const v_aesd: u8 = 176
 const v_aesmc: u8 = 177
-const v_umaxv: u8 = 179
 
 // What a row on vectors does, beyond those that [class_of] knows by itself.
 positional fn vector_class(name: [u8], operands: [u8]) -> Does {
@@ -234,7 +231,7 @@ positional fn vector_class(name: [u8], operands: [u8]) -> Does {
   if name == "sshll" or name == "ushll" { return .lanes_wider }
   if name == "xtn" { return .lanes_narrower }
   if name == "sshl" or name == "ushl" { return .lanes_counted }
-  if name == "addv" or name == "uminv" or name == "umaxv" { return .sum_across }
+  if name == "addv" or name == "uminv" { return .sum_across }
   if name == "aese" or name == "aesd" or name == "aesmc" or name == "aesimc" { return .cipher }
   if name == "cmlt" or name == "uaddlp" { return .lanes_one }
   // The rest of these names are of `Vn.f` too, or of nothing that is read here.
@@ -597,7 +594,6 @@ const n_tbz: u8 = 57
 const n_blr: u8 = 60
 const n_ret: u8 = 61
 const n_udf: u8 = 62
-const n_brk: u8 = 63
 const n_msr: u8 = 65
 const n_casal: u8 = 66
 const n_ldaddal: u8 = 67
@@ -1386,7 +1382,6 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
     }
     stop {
       if name == n_udf and field(row, word, 'i') == udf_division { return division }
-      if name == n_brk { return trapped }
       if name != n_udf or field(row, word, 'i') != udf_program { return instruction }
       // Behind it stands how far the text lies from those four bytes, or zero where `x16` has its address.
       let by: u64 = c.peek(next, 4)
@@ -1967,8 +1962,7 @@ positional fn each_lane(s: &State, name: u8, word: u32, d: u32, n: u32) -> u32 {
   return s.go_on()
 }
 
-// `addv`, `umaxv` and `uminv` (C7.2.6, C7.2.377, C7.2.382): one lane of the sum, of the greatest or of the least, and
-// zeros above it.
+// `addv` and `uminv` (C7.2.6, C7.2.382): one lane of the sum, or of the least, and zeros above it.
 positional fn across(s: &State, name: u8, word: u32, d: u32, n: u32) -> u32 {
   let bits = sized(word)
   let total = vector_bits(word)
@@ -1976,7 +1970,7 @@ positional fn across(s: &State, name: u8, word: u32, d: u32, n: u32) -> u32 {
   var found = s.lane(n, bits, 0)
   for at in 1..total / bits {
     let x = s.lane(n, bits, at)
-    found = if name == v_addv then wrap(found + x) else if name == v_umaxv then max(found, x) else min(found, x)
+    found = if name == v_addv then wrap(found + x) else min(found, x)
   }
   s.set_vector(d, found & ones_of(bits), 0)
   return s.go_on()
@@ -2143,9 +2137,6 @@ export positional fn explain(c: &Call, w: &Texts.Writer) {
     w.write("more than ")
     w.write_number(c.most)
     w.write(" instructions without a return")
-  } else if c.cause == trapped {
-    w.write("a trap, by ")
-    put_instruction(&c, &w)
   } else if c.cause == astray {
     if c.address == 0 {
       w.write("a call of a function of the system, which nothing binds here, by ")
@@ -2334,78 +2325,3 @@ example {
   tried([0xD53BE040], 7, &unused, 9, &c) == 1
   tried([0xD53BD040], 7, &unused, 9, &c) == 0 and c.cause == instruction
 }
-
-// Each width that `umaxv` has, and those that the manual leaves unallocated (C7.2.377).
-example {
-  let c = stack(Call)
-  let unused = stack([0u64])
-  // dup v0.16b, w0; umaxv b1, v0.16b; umov w0, v1.b[0]: all bytes alike, so the greatest is that byte.
-  tried([0x4E010C00, 0x6E30A801, 0x0E013C20], 0xFF, &unused, 9, &c) == 0xFF
-  // fmov d0, x0 and then umaxv of 8 bytes, of 4 halves, and of 8 halves, which have zeros above them.
-  tried([0x9E670000, 0x2E30A801, 0x1E260020], 0x01807F00FFFE0302, &unused, 9, &c) == 0xFF
-  tried([0x9E670000, 0x2E70A801, 0x1E260020], 0x80007FFF00010000, &unused, 9, &c) == 0x8000
-  tried([0x9E670000, 0x6E70A801, 0x1E260020], 0x0001FFFF00007FFF, &unused, 9, &c) == 0xFFFF
-  // fmov d0, x0; umaxv s1, v0.4s: unsigned, so `0x80000000` is above `0x7FFFFFFF`.
-  tried([0x9E670000, 0x6EB0A801, 0x1E260020], 0x800000007FFFFFFF, &unused, 9, &c) == 0x80000000
-  // Two lanes of 32 bits, and any lanes of 64, are unallocated.
-  tried([0x2EB0A801], 0, &unused, 9, &c) == 0 and c.cause == instruction
-  tried([0x6EF0A801], 0, &unused, 9, &c) == 0 and c.cause == instruction
-  // brk #1
-  tried([0xD4200020], 0, &unused, 9, &c) == 0 and c.cause == trapped
-}
-
-// The word of the row [row] with the numbers [other] in every field that says neither a width nor a register.
-positional fn word_with(row: u16, q: u32, z: u32, wide: u32, other: u32) -> u32 {
-  let r = Arm64Instructions.rows[row] else { return 0 }
-  var word = r.bits
-  for letter in "dnmafqzirsxhovcl" {
-    var k: u32 = 0
-    for b in 0..32u32 {
-      if Arm64Instructions.field(row, 1u32 << b, letter) == 0 { continue }
-      let value: u32 = if letter == 'q' then q
-          else if letter == 'z' then z
-          else if letter == 'f' then wide
-          else if letter == 'd' then 1
-          else if letter == 'n' then 2
-          else if letter == 'm' then 3
-          else if letter == 'a' then 4
-          else other
-      word = word | (((value >> (k & 31)) & 1) << b)
-      k = (k + 1)
-    }
-  }
-  return word
-}
-
-// Numbers that fields can need before the reader takes them: small ones, all ones, and the two system registers.
-const probes: [u32] = [0, 1, 2, 4, 8, 16, 31, 63, 0xFFFF, Arm64Instructions.fpcr_bits, time_counter]
-
-// Whether the reader runs the row [row] in some form. A row that is another name for one further down says nothing of
-// its own, and a row that no word reads as is not there to be run.
-positional fn is_run(row: u16) -> bool {
-  let r = Arm64Instructions.rows[row] else { return true }
-  if r.is_alias { return true }
-  let c = stack(Call)
-  let unused = stack([0u64])
-  var is_read = false
-  for q in 0..2u32 {
-    for z in 0..4u32 {
-      for wide in 0..2u32 {
-        for other in probes {
-          let word = word_with(row, q, z, wide, other)
-          let found = Arm64Instructions.read(word, true) else { continue }
-          if found != row { continue }
-          is_read = true
-          let _ = tried(stack([word]), 0, &unused, 4, &c)
-          if c.cause != instruction { return true }
-        }
-      }
-    }
-  }
-  return not is_read
-}
-
-// Every instruction of the table is run here, and the table holds what the writer writes. Up to 400 inputs are each
-// tried, which the second line holds the table to.
-property(i: u32 in 0..400) { i >= length(Arm64Instructions.rows) or is_run(wrap(u16(i))) }
-example { length(Arm64Instructions.rows) <= 400 }

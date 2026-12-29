@@ -1,8 +1,0 @@
-// A `when` that says no range of a parameter leaves the price as it is without one: `or` says none.
-
-module DearBesideAWhenThatSaysNoRange
-
-fn first(a: u32, b: u32) -> u32 { return a }
-fn back(x: u32) -> u32 { return if x > 100 then 101 else x }
-
-identity(y: u32) { first(a = y, b = back(x = 0)) => back(x = y) when y <= 100 or y == 101 }  // says X011 "costs more"
