@@ -8,6 +8,7 @@ import Lists
 import Pir
 import CodeNames
 import Spans
+import Supplies
 import Targets
 import Unwinding
 
@@ -89,6 +90,28 @@ export struct Piece {
   body: u32                     /// Where what seldom runs begins.
   differs: bool
   points: bool
+}
+
+/// Puts behind [to] all that decides what the function [one] is where it lies: what it begins on, its frame, its bytes
+/// and what each place of them names. The pair `of[2 * k]`, `of[2 * k + 1]` is what the caller has the place `k` stand
+/// for, so two functions that name the same put the same.
+export positional fn put_made(room: &Supplies.Supply, to: &Lists.List(u8), one: Piece, of: [u32]) {
+  room.push_number(&to, one.line)
+  room.push(&to, ' ')
+  room.push_number(&to, one.frame)
+  room.push(&to, ' ')
+  room.push_number(&to, length(one.bytes))
+  room.push_all(&to, one.bytes)
+  for k in 0..length(one.fixups) {
+    let x = one.fixups[k] else { break }
+    let first = of[2 * k] else 0
+    let second = of[2 * k + 1] else 0
+    let how = u32(u8(x.sort)) | (u32(x.kind) << 8) | (if x.called then 1u32 << 16 else 0)
+    for word in stack([x.at, x.next, wrap(u32(x.past)), how, first, second]) {
+      room.push_number(&to, word)
+      room.push(&to, ' ')
+    }
+  }
 }
 
 /// How many bytes of [of] are code: what stands behind them are the tables of its jumps.

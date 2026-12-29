@@ -699,8 +699,10 @@ and `check --each` does not start. What it links knows itself.
 
 The linker also puts into a program a [digest of the code](../compiler/own_code.puck) of each part of the compiler that
 is in it: what proves a line with `=>`, what prices its two sides, what tries blocks, what makes machine code and what
-makes WebAssembly. It is of all that [this code reaches](../compiler/cache/code_reach.puck), so no comment and no other
-name changes it. The maker proves the lines with `=>` to rewrite by them, so its digest changes with the prover's.
+makes WebAssembly. It is of the machine code of all that [this part reaches](../compiler/cache/code_reach.puck), as it
+was linked, so no comment and no other name changes it, and another pass or back end does where it makes other code of
+it. A puckc for another system or processor has other digests. The maker proves the lines with `=>` to rewrite by them,
+so its digest changes with the prover's.
 `link --cache-report` says of each part which modules its digest is of, by which chain of names each of them is reached,
 and whether the puckc that links has the same one. A part for which not all code can be shown has no digest, and `link`
 says why. What is kept of a line goes by two of these, and all else that is cached by the whole puckc.
