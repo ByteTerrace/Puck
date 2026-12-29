@@ -23,3 +23,17 @@ struct Hen { egg: Egg }  // says N006
 
 module ArrayOfItself
 struct Tree { sides: [Tree; 2] act: fn(n: i32) -> i32 }  // says N006
+
+// A buffer of `stack` is a variable.
+module Buffered
+struct Monster { x: i32 = 0 act: fn(n: i32) -> i32 }
+fn inc(n: i32) -> i32 { return wrap(n + 1) }
+const one: Monster = Monster(x = 1, act = inc)
+fn alone() -> i32 {
+  let m = stack(one)  // says T045
+  return m.act(n = m.x)
+}
+fn listed() -> i32 {
+  let m = stack([one, one])  // says T045
+  return m[0].act(n = 1) else 0
+}

@@ -1027,15 +1027,26 @@ positional fn ends_elements(c: &Writing.Writer, state: &Invoked) -> Writing.Foun
   return Operators.value(&c, d.make(view, stack([at, count])), view)
 }
 
+// A buffer is a variable, which holds no function.
+positional fn refused_function(c: &Writing.Writer, node: u32) -> Writing.Found {
+  Dispatching.no_value(&c, node)
+  return c.broken()
+}
+
 positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let node = state.node
   let one = argument(&c, &state, 0)
   let given = state.found[0] else Writing.Found()
-  if state.number == 2 { return given }
+  if state.number == 2 {
+    let of = c.s.row(given.type).is.of
+    if c.s.row(of).traits & .entries != .none { return refused_function(&c, one) }
+    return given
+  }
   if state.number == 1 { return ends_elements(&c, &state) }
   let d = &c.draft
   if state.number == 3 {
     let type = state.due
+    if c.s.row(type).traits & .entries != .none { return refused_function(&c, one) }
     let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true)), [])
     var made = Settling.place(&c, at, type, true)
     made.is_made = true
@@ -1052,6 +1063,7 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let own = Settling.value(&c, given, one)
   let found = Settling.named_value(&c, Settling.settled(&c, own, 0, one), one)
   if found.is != .value { return c.broken() }
+  if c.s.row(found.type).traits & .entries != .none { return refused_function(&c, one) }
   // A whole number here says how many bytes there are, which takes a constant.
   let of = c.s.row(found.type).is
   if of.form == .plain and of.lanes <= 1 and of.kind.is_integer() {
