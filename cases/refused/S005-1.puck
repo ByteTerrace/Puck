@@ -2,6 +2,6 @@
 raw module Main
 // says A007
 entry(start: ptr) -> u32 {
-  // says S005 suggestion, R009, N008, N008, N008
+  // says S005 suggestion, N008, N008, N008
   while sum > 100 { sum = sum / 2 }
 module Math

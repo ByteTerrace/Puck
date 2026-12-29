@@ -27,7 +27,7 @@ tick { n = Keys.next(own = keys) }
 module Plain
 input keys: Keys
 state { n: u32 = 0 v: [u8; 4] }
-// says T018 placeholder "This call needs 0 arguments but has 1"
+// says N010 placeholder
 tick { n = keys.plain(more = 3) }
 
 module Given

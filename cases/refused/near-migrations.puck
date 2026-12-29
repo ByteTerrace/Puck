@@ -36,7 +36,7 @@ migrate { n = old }
 module OldOut
 struct Dog { barks: u32 = 0 }
 state { height: fixed64 = 0 n: u32 = 0 list: [u32; 4] pack: [Dog; ..=8] }
-// says N007 placeholder
+// says N007 no edit
 fn f() -> u32 { return old.n }
 
 module Overs

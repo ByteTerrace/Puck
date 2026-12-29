@@ -68,7 +68,7 @@ fn f(a: i32 in -9..=9) -> i32 in -9..=9 { return a }
 example {
   let x = f(a = 3)
   f(a = 3) == 3
-  // says S010, T001
+  // says S010
   -x == -3
 }
 
