@@ -3,21 +3,21 @@
 /// so that nothing has to be said again.
 ///
 /// What a result hangs on is the stamp of its module and what its proof and its checks read of the function: its text,
-/// and all that they are handed of it. The stamp is the text of the module without the bodies of its functions, what the
-/// summaries say of them, and the stamps of the modules that it imports. So a change in a body proves and checks that
-/// function again, and one in a declaration all of its module and of those that import it. A module that ran code to
-/// make a constant, and a function whose result a type can take, keep their bodies in the stamp, since declarations hang
-/// on them.
+/// and all that they are handed of it. The stamp is the text of the module without the bodies of its functions, what
+/// the summaries say of them, and the stamps of the modules that it imports. So a change in a body proves and checks
+/// that function again, and one in a declaration all of its module and of those that import it. A module that ran code
+/// to make a constant, and a function whose result a type can take, keep their bodies in the stamp, since declarations
+/// hang on them.
 ///
 /// A text does not say what a function is: the stages of two passes, a function and the one that answers for it, the
-/// functions that the elements of one table choose and a `tick` beside the script that it was written from can each have
-/// one. So the key is made of what a walk can reach ([key]): the code, the function's own head, and behind each number
-/// of a step what that number names, which is the head of a function that is called, a constant with its numbers, a
-/// type with all its rows, a text. Each row goes in whole, through `hash`, which takes each member of it, so that one
-/// that somebody adds is in the key without anybody saying so. Left out is only what another program or an edit
-/// elsewhere gives another number without a change in what is meant: numbers of types, of texts and of rows, and places
-/// in the tree, which count from the function's. Which numbers of a step name something is said by [Core.numbers]. A
-/// function that something else is left out of is proved again, never wrongly taken.
+/// functions that the elements of one table choose and a `tick` beside the script that it was written from can each
+/// have one. So the key is made of what a walk can reach ([key]): the code, the function's own head, and behind each
+/// number of a step what that number names, which is the head of a function that is called, a constant with its
+/// numbers, a type with all its rows, a text. Each row goes in whole, through `hash`, which takes each member of it, so
+/// that one that somebody adds is in the key without anybody saying so. Left out is only what another program or an
+/// edit elsewhere gives another number without a change in what is meant: numbers of types, of texts and of rows, and
+/// places in the tree, which count from the function's. Which numbers of a step name something is said by
+/// [Core.numbers]. A function that something else is left out of is proved again, never wrongly taken.
 ///
 /// It costs for each function a walk of its code, and for each type and constant that it reaches one digest in its
 /// module.
@@ -199,11 +199,8 @@ const second_seed: u64 = 0x13198A2E03707344
 
 // The digest of the type [type] by all that its row and its runs say, and by no number that another program would give
 // it: nothing for none. A type is made of types that were there before it, so this comes to an end.
-positional fn type_digest(
-  c: &Writing.Writer,
-  r: &Read,
-  type: u32,
-) -> [u8] depth Types.most_deep + 1 bound greatest(u32) {
+positional fn type_digest(c: &Writing.Writer, r: &Read, type: u32) -> [u8] depth Types.most_deep
+    + 1 bound greatest(u32) {
   if type == 0 { return "" }
   if let at = r.types.get(type) { return r.digests.used()[at..sat(at + 32)] else "" }
   let row = c.s.row(type)
