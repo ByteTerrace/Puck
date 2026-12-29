@@ -16,10 +16,10 @@ import Carries
 import CardTarget
 import Chips
 import Conventions
-import Emitter
 import Emitted
 import Encode
 import Features
+import Handmade
 import Isel
 import KnownWays
 import Leaves
@@ -187,7 +187,7 @@ export positional fn aim(kind: u8, own: &[u8], by: i64, at: u64) -> bool where l
 export positional fn routine(which: Which, name: [u8], called: u32, from: &Memory.Source, out: &Emitted.Code) {
   match row(which).chip {
     x64 {
-      let made = stack(Emitter.Made)
+      let made = stack(Handmade.Code)
       Routines.make(name = name, called = called, made = &made, from = &from)
       taken(&made, &from, &out)
     }
@@ -199,7 +199,7 @@ export positional fn routine(which: Which, name: [u8], called: u32, from: &Memor
 export positional fn outbound(which: Which, s: &Conventions.Signature, from: &Memory.Source, out: &Emitted.Code) {
   match row(which).chip {
     x64 {
-      let made = stack(Emitter.Made)
+      let made = stack(Handmade.Code)
       Thunks.make_outbound(s = &s, made = &made, from = &from)
       taken(&made, &from, &out)
     }
@@ -218,7 +218,7 @@ export positional fn inbound(
 ) {
   match row(which).chip {
     x64 {
-      let made = stack(Emitter.Made)
+      let made = stack(Handmade.Code)
       Thunks.make_inbound(s = &s, called = called, made = &made, from = &from)
       taken(&made, &from, &out)
     }
@@ -243,7 +243,7 @@ export positional fn start(
         out.fault = .instruction
         return
       }
-      let made = stack(Emitter.Made)
+      let made = stack(Handmade.Code)
       Thunks.make_start(windows = windows, entry = entry, exit = exit, made = &made, from = &from)
       taken(&made, &from, &out)
     }
@@ -292,12 +292,10 @@ export positional fn veneer(which: Which, symbol: u32, from: &Memory.Source, out
   out.fault = if supply.short then .room else .none
 }
 
-// What the old modules of x86-64 made, as [Emitted.Code] has it. A fault of theirs other than these two is a note or a
-// move that does not fit.
-positional fn taken(made: &Emitter.Made, from: &Memory.Source, out: &Emitted.Code) {
-  let code = &made.code
+// What was written by hand, as [Emitted.Code] has it. A fault other than a shortage is a note or a move that does not fit.
+positional fn taken(code: &Handmade.Code, from: &Memory.Source, out: &Emitted.Code) {
   if code.fault != .none {
-    out.fault = if code.fault == .room then .room else if code.fault == .frame then .frame else .instruction
+    out.fault = if code.fault == .room then .room else .instruction
     return
   }
   let room = stack(Supplies.Supply)

@@ -1,9 +1,8 @@
 /// What the tables of the systems say of the frames of a function: how whoever stops in its code finds the caller.
 ///
 /// A function makes its frame by some [Step]s one after another, and undoes them in the other order. The code says at
-/// which places how many of them stand ([Change]). A function that needs its frame in some parts of it alone makes it
-/// in each ([Frames]), so that the code around has none, and what stands behind a jump or a return may have another
-/// number than what stands in front of it.
+/// which places how many of them stand ([Change]). What stands behind a jump or a return may have another number than
+/// what stands in front of it.
 module Unwinding
 import Arenas
 import Lists

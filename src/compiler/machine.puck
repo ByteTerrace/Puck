@@ -8,6 +8,8 @@ module Machine
 
 /// The registers for whole numbers,
 export const generals: u64 = 0xFFFF
+/// The registers that a function has to leave as they were, but for rbp.
+export const preserved: u64 = (1 << 3) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15)
 /// the vector registers that every instruction reaches, and those that only one with EVEX does,
 export const near_vectors: u64 = 0xFFFF << 16
 export const far_vectors: u64 = 0xFFFF << 32

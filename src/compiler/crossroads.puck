@@ -561,7 +561,7 @@ positional fn arm_for(s: &Search, number: i256) -> u32 {
 // Where the subject of [Work.main] is a list of constants over another number, has the stretches be those of that one. The
 // subject is there before the search and nothing changes it, so it is what the first of the two gave. Returns `false` where
 // a search in front gives it that has to stay for others: with a table the same number would be told apart twice, and
-// without one each way of it goes on to its arm ([Shortcuts]).
+// without one each way of it goes on to its arm ([KnownWays]).
 positional fn compose(c: &Edited.Code, w: &Work, facts: &Facts.Facts) -> bool {
   let s = &w.main
   w.is_composed = false
@@ -767,7 +767,7 @@ positional fn pays(c: &Edited.Code, w: &Work, to: Window) -> bool {
 struct Asks { questions: fixed64 = 0 missed: fixed64 = 0 }
 
 // What the usual way asks. The search in front, if there is one, tells the arms apart: each of its ways goes on to the arm
-// itself ([Shortcuts]).
+// itself ([KnownWays]).
 positional fn asked(c: &Edited.Code, w: &Work) -> Asks {
   return followed(&c, if w.has_first then &w.first else &w.main, c.room.zeros(0))
 }
@@ -906,7 +906,7 @@ positional fn mark_with(c: &Edited.Code, w: &Work, tables: [Spans.Span], asked: 
     walk = c.next(walk)
     if not is_new { continue }
     // Who asks for what a list of constants gives comes behind it, and is composed with it or goes on from each of its
-    // ways ([Shortcuts]). With a table for the list alone the same number would be told apart twice.
+    // ways ([KnownWays]). With a table for the list alone the same number would be told apart twice.
     if is_list(&c, &w, at) and is_asked(&c, &w, c.result(at), false) {
       for one in c.order(c.step(at).region) { set(&is_met, one, true) }
       for one in c.order(c.step(at).other) { set(&is_met, one, true) }

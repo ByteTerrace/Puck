@@ -41,7 +41,7 @@ export enum Mark: u32 {
   /// marks of its buffers.
   secrets = 18
   /// Here begins a copy of what runs from a place of a loop up to its jump through a table, and that with it
-  /// ([ThreadedJumps]). [Said.number] is the label of that place, and in [Emitter.Told] where in the code it is.
+  /// ([ThreadedJumps]). [Said.number] is the label of that place, and in [Handmade.Told] where in the code it is.
   again = 19
 }
 

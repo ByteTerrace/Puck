@@ -766,8 +766,8 @@ gone. Where only the body of a function is another one, the files that use it ar
   compare structurally. Hoist work across a guard only if its proofs
   still hold. Before selecting a shared continuation for the second
   branch, clear the first branch’s deferred values and addresses.
-  A path goes past the tests it [answers](../compiler/shortcuts.puck), but never
-  past a loop’s head: a loop entered further in would have two.
+  A jump goes on behind the question whose [answer it knows](../compiler/native/knownways.puck), but leads into no loop
+  but at its first instruction.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
 - **Constants.** Restrict constant folding to
@@ -777,14 +777,12 @@ gone. Where only the body of a function is another one, the files that use it ar
   follows it may not assume that a `stack` buffer is untouched by a call that
   does not get its address: the context hands addresses on.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
-  when it cannot wrap. Views may overlap. Preserve [load order](../compiler/joins.puck)
-  and the width of each read, but for the vector lanes that
-  packed.puck reads or writes as one access
+  when it cannot wrap. Views may overlap. Preserve load order and the width of each read
   ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte
   the program does not. Only `lookup` proves a read stays in an
   immutable table.
 - **Allocation.** A result can reuse a dying operand’s register, and so can
-  a register that a [form](../compiler/forms.puck) takes for itself. Check
+  a register that an instruction takes for itself. Check
   every operand and address still to be read before overwriting it.
   Include implicit writes to `rdx`. Check displacements after adding the
   frame offset and for each word of a multiword operand.
