@@ -1,0 +1,801 @@
+/// A `match` of 10, 12 and 16 runs whose arms call nothing (`none`), of which the second calls (`one`) or all call (`all`), in
+/// a loop and outside one. All arms are drawn evenly, or the first or the last is taken in 80 or 95 of 100 cases.
+module Eleven
+import SplitMix64
+
+/// Too long to be put into its callers.
+export fn far(of: u32, by: u32) -> u32 {
+  var x = of
+  for k in 0..by {
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    x = wrap(x * 0x9E3779B1 + k)
+    x = x ^ (x >> 15)
+    x = wrap(x * 0x85EBCA77)
+    x = x ^ (x >> 13)
+    x = wrap(x * 0xC2B2AE3D)
+    x = x ^ (x >> 16)
+  }
+  return x
+}
+
+export fn in_none_11_even_0(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_none_11_even_0(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = u8((x >> 32) % 11)
+  }
+  in_none_11_even_0(program = program, first = first)
+}
+
+export fn out_none_11_even_0(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_none_11_even_0(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_none_11_even_0(op = u8((x >> 32) % 11), first = first)
+}
+
+export fn in_none_11_first_80(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_none_11_first_80(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 80 then 0 else u8((x >> 32) % 10) + 1
+  }
+  in_none_11_first_80(program = program, first = first)
+}
+
+export fn out_none_11_first_80(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_none_11_first_80(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_none_11_first_80(op = if x % 100 < 80 then 0 else u8((x >> 32) % 10) + 1, first = first)
+}
+
+export fn in_none_11_first_95(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_none_11_first_95(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 95 then 0 else u8((x >> 32) % 10) + 1
+  }
+  in_none_11_first_95(program = program, first = first)
+}
+
+export fn out_none_11_first_95(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_none_11_first_95(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_none_11_first_95(op = if x % 100 < 95 then 0 else u8((x >> 32) % 10) + 1, first = first)
+}
+
+export fn in_none_11_last_80(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_none_11_last_80(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 80 then 10 else u8((x >> 32) % 10)
+  }
+  in_none_11_last_80(program = program, first = first)
+}
+
+export fn out_none_11_last_80(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_none_11_last_80(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_none_11_last_80(op = if x % 100 < 80 then 10 else u8((x >> 32) % 10), first = first)
+}
+
+export fn in_none_11_last_95(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 0x5A5A5A5A }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_none_11_last_95(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 95 then 10 else u8((x >> 32) % 10)
+  }
+  in_none_11_last_95(program = program, first = first)
+}
+
+export fn out_none_11_last_95(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = sum ^ 0x5A5A5A5A }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_none_11_last_95(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_none_11_last_95(op = if x % 100 < 95 then 10 else u8((x >> 32) % 10), first = first)
+}
+
+export fn in_one_11_even_0(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_one_11_even_0(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = u8((x >> 32) % 11)
+  }
+  in_one_11_even_0(program = program, first = first)
+}
+
+export fn out_one_11_even_0(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_one_11_even_0(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_one_11_even_0(op = u8((x >> 32) % 11), first = first)
+}
+
+export fn in_one_11_first_80(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_one_11_first_80(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 80 then 0 else u8((x >> 32) % 10) + 1
+  }
+  in_one_11_first_80(program = program, first = first)
+}
+
+export fn out_one_11_first_80(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_one_11_first_80(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_one_11_first_80(op = if x % 100 < 80 then 0 else u8((x >> 32) % 10) + 1, first = first)
+}
+
+export fn in_one_11_first_95(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_one_11_first_95(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 95 then 0 else u8((x >> 32) % 10) + 1
+  }
+  in_one_11_first_95(program = program, first = first)
+}
+
+export fn out_one_11_first_95(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_one_11_first_95(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_one_11_first_95(op = if x % 100 < 95 then 0 else u8((x >> 32) % 10) + 1, first = first)
+}
+
+export fn in_one_11_last_80(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_one_11_last_80(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 80 then 10 else u8((x >> 32) % 10)
+  }
+  in_one_11_last_80(program = program, first = first)
+}
+
+export fn out_one_11_last_80(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_one_11_last_80(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_one_11_last_80(op = if x % 100 < 80 then 10 else u8((x >> 32) % 10), first = first)
+}
+
+export fn in_one_11_last_95(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { wrap(sum += 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 77) }
+      5 { sum = sum | 0x1001 }
+      6 { sum = sum & 0xFFFF7FFF }
+      7 { sum = wrap(sum * 9) }
+      8 { sum = sum >> 1 }
+      9 { sum = wrap(0 - sum) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+  }
+  return sum
+}
+
+workload w_in_one_11_last_95(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 95 then 10 else u8((x >> 32) % 10)
+  }
+  in_one_11_last_95(program = program, first = first)
+}
+
+export fn out_one_11_last_95(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { wrap(sum += 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = wrap(sum * 3) }
+    3 { sum = (sum << 5) | (sum >> 27) }
+    4 { wrap(sum -= 77) }
+    5 { sum = sum | 0x1001 }
+    6 { sum = sum & 0xFFFF7FFF }
+    7 { sum = wrap(sum * 9) }
+    8 { sum = sum >> 1 }
+    9 { sum = wrap(0 - sum) }
+    else { sum = (sum << 11) | (sum >> 21) }
+  }
+  return sum
+}
+
+workload w_out_one_11_last_95(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_one_11_last_95(op = if x % 100 < 95 then 10 else u8((x >> 32) % 10), first = first)
+}
+
+export fn in_all_11_even_0(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { sum = far(of = sum, by = 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = far(of = sum, by = 3) }
+      3 { sum = far(of = sum, by = 1) }
+      4 { sum = far(of = sum, by = 2) }
+      5 { sum = far(of = sum, by = 3) }
+      6 { sum = far(of = sum, by = 1) }
+      7 { sum = far(of = sum, by = 2) }
+      8 { sum = far(of = sum, by = 3) }
+      9 { sum = far(of = sum, by = 1) }
+      else { sum = far(of = sum, by = 2) }
+    }
+  }
+  return sum
+}
+
+workload w_in_all_11_even_0(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = u8((x >> 32) % 11)
+  }
+  in_all_11_even_0(program = program, first = first)
+}
+
+export fn out_all_11_even_0(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { sum = far(of = sum, by = 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = far(of = sum, by = 3) }
+    3 { sum = far(of = sum, by = 1) }
+    4 { sum = far(of = sum, by = 2) }
+    5 { sum = far(of = sum, by = 3) }
+    6 { sum = far(of = sum, by = 1) }
+    7 { sum = far(of = sum, by = 2) }
+    8 { sum = far(of = sum, by = 3) }
+    9 { sum = far(of = sum, by = 1) }
+    else { sum = far(of = sum, by = 2) }
+  }
+  return sum
+}
+
+workload w_out_all_11_even_0(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_all_11_even_0(op = u8((x >> 32) % 11), first = first)
+}
+
+export fn in_all_11_first_80(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { sum = far(of = sum, by = 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = far(of = sum, by = 3) }
+      3 { sum = far(of = sum, by = 1) }
+      4 { sum = far(of = sum, by = 2) }
+      5 { sum = far(of = sum, by = 3) }
+      6 { sum = far(of = sum, by = 1) }
+      7 { sum = far(of = sum, by = 2) }
+      8 { sum = far(of = sum, by = 3) }
+      9 { sum = far(of = sum, by = 1) }
+      else { sum = far(of = sum, by = 2) }
+    }
+  }
+  return sum
+}
+
+workload w_in_all_11_first_80(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 80 then 0 else u8((x >> 32) % 10) + 1
+  }
+  in_all_11_first_80(program = program, first = first)
+}
+
+export fn out_all_11_first_80(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { sum = far(of = sum, by = 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = far(of = sum, by = 3) }
+    3 { sum = far(of = sum, by = 1) }
+    4 { sum = far(of = sum, by = 2) }
+    5 { sum = far(of = sum, by = 3) }
+    6 { sum = far(of = sum, by = 1) }
+    7 { sum = far(of = sum, by = 2) }
+    8 { sum = far(of = sum, by = 3) }
+    9 { sum = far(of = sum, by = 1) }
+    else { sum = far(of = sum, by = 2) }
+  }
+  return sum
+}
+
+workload w_out_all_11_first_80(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_all_11_first_80(op = if x % 100 < 80 then 0 else u8((x >> 32) % 10) + 1, first = first)
+}
+
+export fn in_all_11_first_95(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { sum = far(of = sum, by = 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = far(of = sum, by = 3) }
+      3 { sum = far(of = sum, by = 1) }
+      4 { sum = far(of = sum, by = 2) }
+      5 { sum = far(of = sum, by = 3) }
+      6 { sum = far(of = sum, by = 1) }
+      7 { sum = far(of = sum, by = 2) }
+      8 { sum = far(of = sum, by = 3) }
+      9 { sum = far(of = sum, by = 1) }
+      else { sum = far(of = sum, by = 2) }
+    }
+  }
+  return sum
+}
+
+workload w_in_all_11_first_95(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 95 then 0 else u8((x >> 32) % 10) + 1
+  }
+  in_all_11_first_95(program = program, first = first)
+}
+
+export fn out_all_11_first_95(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { sum = far(of = sum, by = 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = far(of = sum, by = 3) }
+    3 { sum = far(of = sum, by = 1) }
+    4 { sum = far(of = sum, by = 2) }
+    5 { sum = far(of = sum, by = 3) }
+    6 { sum = far(of = sum, by = 1) }
+    7 { sum = far(of = sum, by = 2) }
+    8 { sum = far(of = sum, by = 3) }
+    9 { sum = far(of = sum, by = 1) }
+    else { sum = far(of = sum, by = 2) }
+  }
+  return sum
+}
+
+workload w_out_all_11_first_95(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_all_11_first_95(op = if x % 100 < 95 then 0 else u8((x >> 32) % 10) + 1, first = first)
+}
+
+export fn in_all_11_last_80(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { sum = far(of = sum, by = 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = far(of = sum, by = 3) }
+      3 { sum = far(of = sum, by = 1) }
+      4 { sum = far(of = sum, by = 2) }
+      5 { sum = far(of = sum, by = 3) }
+      6 { sum = far(of = sum, by = 1) }
+      7 { sum = far(of = sum, by = 2) }
+      8 { sum = far(of = sum, by = 3) }
+      9 { sum = far(of = sum, by = 1) }
+      else { sum = far(of = sum, by = 2) }
+    }
+  }
+  return sum
+}
+
+workload w_in_all_11_last_80(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 80 then 10 else u8((x >> 32) % 10)
+  }
+  in_all_11_last_80(program = program, first = first)
+}
+
+export fn out_all_11_last_80(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { sum = far(of = sum, by = 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = far(of = sum, by = 3) }
+    3 { sum = far(of = sum, by = 1) }
+    4 { sum = far(of = sum, by = 2) }
+    5 { sum = far(of = sum, by = 3) }
+    6 { sum = far(of = sum, by = 1) }
+    7 { sum = far(of = sum, by = 2) }
+    8 { sum = far(of = sum, by = 3) }
+    9 { sum = far(of = sum, by = 1) }
+    else { sum = far(of = sum, by = 2) }
+  }
+  return sum
+}
+
+workload w_out_all_11_last_80(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_all_11_last_80(op = if x % 100 < 80 then 10 else u8((x >> 32) % 10), first = first)
+}
+
+export fn in_all_11_last_95(program: [u8], first: u32) -> u32 where length(program) == 256 {
+  var sum = first
+  for at in 0..256 {
+    match program[at] {
+      0 { sum = far(of = sum, by = 1) }
+      1 { sum = far(of = sum, by = 2) }
+      2 { sum = far(of = sum, by = 3) }
+      3 { sum = far(of = sum, by = 1) }
+      4 { sum = far(of = sum, by = 2) }
+      5 { sum = far(of = sum, by = 3) }
+      6 { sum = far(of = sum, by = 1) }
+      7 { sum = far(of = sum, by = 2) }
+      8 { sum = far(of = sum, by = 3) }
+      9 { sum = far(of = sum, by = 1) }
+      else { sum = far(of = sum, by = 2) }
+    }
+  }
+  return sum
+}
+
+workload w_in_all_11_last_95(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 {
+    let x = SplitMix64.at(seed = seed, index = k)
+    program[k] = if x % 100 < 95 then 10 else u8((x >> 32) % 10)
+  }
+  in_all_11_last_95(program = program, first = first)
+}
+
+export fn out_all_11_last_95(op: u8, first: u32) -> u32 {
+  var sum = first
+  match op {
+    0 { sum = far(of = sum, by = 1) }
+    1 { sum = far(of = sum, by = 2) }
+    2 { sum = far(of = sum, by = 3) }
+    3 { sum = far(of = sum, by = 1) }
+    4 { sum = far(of = sum, by = 2) }
+    5 { sum = far(of = sum, by = 3) }
+    6 { sum = far(of = sum, by = 1) }
+    7 { sum = far(of = sum, by = 2) }
+    8 { sum = far(of = sum, by = 3) }
+    9 { sum = far(of = sum, by = 1) }
+    else { sum = far(of = sum, by = 2) }
+  }
+  return sum
+}
+
+workload w_out_all_11_last_95(seed: u64, first: u32) {
+  let x = SplitMix64.at(seed = seed, index = 0)
+  out_all_11_last_95(op = if x % 100 < 95 then 10 else u8((x >> 32) % 10), first = first)
+}

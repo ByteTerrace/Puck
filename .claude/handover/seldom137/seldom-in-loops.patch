@@ -1,0 +1,28 @@
+diff --git a/src/compiler/native/isel.puck b/src/compiler/native/isel.puck
+index 9a5daa371f..339ac32320 100644
+--- a/src/compiler/native/isel.puck
++++ b/src/compiler/native/isel.puck
+@@ -1141,11 +1141,21 @@ positional fn behind(w: &Work, step: Pir.Step) -> Behind {
+     return if step.other != 0 and w.is_aside(step.other, step.region) then .other else .neither
+   }
+   if step.other == 0 { return .neither }
+-  if w.is_rare(step.other, step.region) { return .other }
+-  if w.is_rare(step.region, step.other) { return .first }
++  if w.is_rare(step.other, step.region) or w.is_seldom(step.other, step.region) { return .other }
++  if w.is_rare(step.region, step.other) or w.is_seldom(step.region, step.other) { return .first }
+   return .neither
+ }
+ 
++// To clock it alone: the question of `Scouting.is_beside`, asked of the body that is left. What the passes kept as a call
++// on a side that seldom runs hides its writes from [is_rare].
++const most_beside: u32 = 4
++
++positional fn is_seldom(w: &Work, calling: u32, usual: u32) -> bool {
++  if w.in_region(w.calls, calling) == 0 or w.in_region(w.loops, calling) != 0 { return false }
++  if w.in_region(w.calls, usual) != 0 or w.in_region(w.loops, usual) != 0 { return false }
++  return w.in_region(w.timed, calling) <= most_beside
++}
++
+ // How many writes the usual way may have. An element of a struct and the count of a list are some, and each is looked
+ // for among all steps of the other way.
+ const most_writes: u32 = 8
