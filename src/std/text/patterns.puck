@@ -1392,7 +1392,7 @@ export const most_constant_words: u32 = 1 << 16
 
 /// Returns how many words the table of the pattern [spelling] has, for the length of the constant that [table_into]
 /// fills. It is for constants: it takes more than 1 MiB of stack. A pattern that has no such table is a fault, so a
-/// constant of it does not compile, and the message names the function of this module that says what is wrong. While a
+/// constant of it does not compile, and the message says what is wrong. While a
 /// program runs, [read] a pattern that may be wrong, which says more.
 export fn table_words(spelling: [u8]) -> u32 {
   return built(stack([u32; most_constant_words]), spelling) else 0
@@ -1419,22 +1419,15 @@ positional fn built(into: &[u32], spelling: [u8]) -> u32? {
   return u32(count)
 }
 
-// Faults in a function whose name says what is wrong. The language has no fault that takes a text, and what the
-// compiler shows of a constant that ends in a fault is the name of the function, where a loop that passes its bound is
-// one.
-positional fn refuse_constant(fault: PatternSyntax.Fault) {
-  match fault {
-    no_memory { the_pattern_needs_more_memory_than_a_constant_has() }
-    many_states, many_terms { the_pattern_needs_more_states_or_terms_than_the_limit_allows() }
-    no_room { the_table_of_the_pattern_does_not_fit_into_the_words() }
-    else { patterns_cannot_read_the_pattern_and_read_at_run_time_says_why() }
+// Ends with what [why] says of the pattern. While a constant is worked out that refuses it.
+positional fn refuse_constant(why: PatternSyntax.Fault) {
+  match why {
+    no_memory { fault("the pattern needs more memory than a constant has") }
+    many_states, many_terms { fault("the pattern needs more states or terms than the limit allows") }
+    no_room { fault("the table of the pattern does not fit into the words") }
+    else { fault("`Patterns` cannot read the pattern, and `read` at run time says why") }
   }
 }
-
-fn the_pattern_needs_more_memory_than_a_constant_has() { while true bound 1 { } }
-fn the_pattern_needs_more_states_or_terms_than_the_limit_allows() { while true bound 1 { } }
-fn the_table_of_the_pattern_does_not_fit_into_the_words() { while true bound 1 { } }
-fn patterns_cannot_read_the_pattern_and_read_at_run_time_says_why() { while true bound 1 { } }
 
 // What a constant is made with writes a table of as many words as it says.
 example {
