@@ -1,6 +1,7 @@
 /// The product of two words without carries is two words wide, and code that reads the low one alone takes only that
 /// one out of its vector register.
 // puckc check --passes
+// puckc ask ProductsWithoutCarries.high_of --code prints "pextrq "
 module ProductsWithoutCarries
 
 fn low_of(a: u64, b: u64) -> u64 { return wrap(clmul(a, b)) }

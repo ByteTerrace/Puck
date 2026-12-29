@@ -1,6 +1,18 @@
 /// What works on single bits of a word, each by one instruction of the processor, beside the same worked out by a
 /// division. `puckc ask OneInstruction.<function> --code` shows what each is made of.
 // puckc check --passes
+// puckc ask OneInstruction.with_far --code prints "bts "
+// puckc ask OneInstruction.without_far --code prints "btr "
+// puckc ask OneInstruction.turned_far --code prints "btc "
+// puckc ask OneInstruction.has_far --code prints "bt "
+// puckc ask OneInstruction.has_low --code prints "test "
+// puckc ask OneInstruction.has_bit --code prints "bt "
+// puckc ask OneInstruction.below --code prints "bzhi "
+// puckc ask OneInstruction.field --code prints "bextr "
+// puckc ask OneInstruction.except --code prints "andn "
+// puckc ask OneInstruction.without_lowest --code prints "blsr "
+// puckc ask OneInstruction.lowest --code prints "blsi "
+// puckc ask OneInstruction.up_to_lowest --code prints "blsmsk "
 module OneInstruction
 
 // Bit 40 and bit 63 of a word, which no number in an instruction holds.

@@ -2,9 +2,11 @@
 /// Unrolling Loops in FORTRAN, 1979). Zen 2 takes one jump back in a cycle, so a turn of a few steps waits for its own
 /// jump.
 ///
-/// A loop is taken if it has no condition, so that how often it turns is its bound, if that is even and at least
-/// [many], and if a turn costs no more than [short] and has no loop, call, buffer or `switch` in it. It counts its own
-/// turns then, two at a time. A turn still sees what the one before it stored, so no rule about memory is asked.
+/// A loop is taken if it is known to turn exactly as often as its bound says, if that is even and at least [many], and
+/// if a turn costs no more than [short] and has no loop, call, buffer or `switch` in it. That is known of a loop without
+/// a condition, and of one whose condition compares a count with a constant (`counts_to`), as a `for` over a constant
+/// range is in the steps. No turn between two can then be the last, so only the second one asks. A turn still sees what
+/// the one before it stored, so no rule about memory is asked.
 ///
 /// **Behind all that reads a loop.** It comes over the steps of one function just in front of the choosing of
 /// instructions, behind the passes of `Polishing` and behind what the processor has for loops (`Wider`). A doubled loop
@@ -21,6 +23,7 @@ import Arenas
 import Edited
 import Interpreter
 import Kinds
+import Lists
 import Pages
 import Pir
 import PirText
@@ -86,9 +89,11 @@ positional fn pairs(c: &Edited.Code) {
   for at in c.order(0) {
     c.settle(at)
     let step = c.step(at)
-    // One with a condition may end in any turn, also between the two.
-    if step.op != .loop or c.step(c.ends(step.region).last).traits & .optional == .optional { continue }
+    if step.op != .loop { continue }
     let turns = min(u64(max(step.number, 0)), nowhere)
+    // One with any other condition may end in any turn, also between the two.
+    let asks = c.step(c.ends(step.region).last).traits & .optional == .optional
+    if asks and not counts_to(&c, at, u32(turns)) { continue }
     let cost = cost_of_turn(&c, step.region) else { continue }
     if cost <= short and turns >= many and turns % 2 == 0 {
       pair(&c, at)
@@ -120,6 +125,71 @@ positional fn cost_of_turn(c: &Edited.Code, region: u32) -> u32? {
 }
 
 positional fn is_whole(kind: Kinds.Kind) -> bool { return kind.is_integer() or kind == .bool }
+
+// Whether the condition of the loop [at] has it turn exactly [turns] times: a count that begins as a constant and grows
+// by a constant in each turn is compared with a constant at the end of each. The count is carried, or it is the index.
+positional fn counts_to(c: &Edited.Code, at: u32, turns: u32) -> bool {
+  let step = c.step(at)
+  let ask = c.maker(claimed(&c, c.end_read(step.region, step.operands.count)))
+  let op = c.step(ask).op
+  if op != .less and op != .greater and op != .unequal { return false }
+  let one = claimed(&c, c.read_at(ask, 0))
+  let other = claimed(&c, c.read_at(ask, 1))
+  // The count is the smaller side of an order, and either side of `!=`.
+  let is_turned = op == .greater or (op == .unequal and constant_of(&c, one) != none)
+  let next = if is_turned then other else one
+  let end = constant_of(&c, if is_turned then one else other) else { return false }
+  // Of a narrow type with a sign the bits of a constant do not say which number is the greater one.
+  let kind = c.type(next).kind
+  if kind.is_signed() and kind.bytes() < 4 { return false }
+  let sum = c.maker(next)
+  if c.step(sum).op != .add { return false }
+  let by = constant_of(&c, claimed(&c, c.read_at(sum, 1))) else { return false }
+  let from = claimed(&c, c.read_at(sum, 0))
+  // The index is one more in each turn, from 0 on.
+  if indexes(step) == 1 and from == (c.params(step.region)[0] else nowhere) { return by == 1 and end == turns }
+  let params = c.carried(at)
+  for k in 0..step.operands.count {
+    if (params[k] else nowhere) != from or claimed(&c, c.end_read(step.region, k)) != next { continue }
+    let start = constant_of(&c, claimed(&c, c.read_at(at, k))) else { return false }
+    return by != 0 and u64(start) + u64(turns) * u64(by) == u64(end)
+  }
+  return false
+}
+
+// [value], or what it is a claim of the prover about.
+positional fn claimed(c: &Edited.Code, value: u32) -> u32 {
+  var now = value
+  for _ in 0..8 {
+    let maker = c.maker(now)
+    if c.step(maker).op != .prove { break }
+    now = c.read_at(maker, 0)
+  }
+  return now
+}
+
+// The number that [value] is, if it is a constant that a signed word of 32 bits holds too.
+positional fn constant_of(c: &Edited.Code, value: u32) -> u32? {
+  let step = c.step(c.maker(value))
+  if step.op != .constant { return none }
+  let number = c.numbers.get(step.extra.at) else { return none }
+  if number > u128(greatest(i32)) { return none }
+  return u32(number)
+}
+
+// What the turn that [one_turn] put down last, which gave [next], asked at its end: whether another one comes. That is
+// [nowhere] for a loop without a condition.
+positional fn question_of(c: &Edited.Code, next: Spans.Span) -> u32 {
+  return c.operands.used()[u64(next.at) + next.count] else nowhere
+}
+
+// Takes out the step that asked [question] in a turn that now stands in [region] and is not the last one, if nothing
+// there reads the answer. The count has said it.
+positional fn drop_question(c: &Edited.Code, question: u32, region: u32) {
+  if question == nowhere { return }
+  if any(for at in c.order(region) { any(for v in c.reads(at) { v == question }) }) { return }
+  c.remove(c.maker(question))
+}
 
 // Whether each turn of [region] sets the bit of its number by a word of four bytes. Eight of these fill the lanes of
 // a vector.
@@ -178,9 +248,15 @@ positional fn write_out(c: &Edited.Code, at: u32, turns: u32) {
   let flat = c.region(at)
   let like = c.params(step.region)[0] else nowhere
   var given = step.operands
+  let questions = stack(Lists.List(u32))
   for k in 0..turns {
     let index = if indexes(step) == 1 then number(&c, like, k, flat) else nowhere
     given = one_turn(&c, step, flat, index, given, "^")
+    c.room.push(&questions, question_of(&c, given))
+  }
+  for question in questions.used() {
+    // One that the loop also hands on stays.
+    if not any(for v in c.listed(given) { v == question }) { drop_question(&c, question, flat) }
   }
   for k in 0..given.count { c.replace(c.give_at(at, k), c.listed(given)[k] else nowhere) }
   c.splice(flat, at)
@@ -196,10 +272,15 @@ positional fn pair(c: &Edited.Code, at: u32) {
   let index = c.params(step.region)[0] else nowhere
   let carried = Spans.Span(at = wrap(params.at + first), count = step.operands.count)
   let between = one_turn(&c, step, made, index, carried, "^t")
+  let question = question_of(&c, between)
   let odd = if first == 1 then plus(&c, index, 1, made) else nowhere
   let after = one_turn(&c, step, made, odd, between, "^t")
-  let nexts = if first == 1 then behind(&c, plus(&c, index, 2, made), c.listed(after)) else after
+  // Behind what the loop carries stands what the second turn asked, if the loop asks.
+  let more = if question_of(&c, after) == nowhere then 0u32 else 1
+  let ends = Spans.Span(at = after.at, count = wrap(after.count + more))
+  let nexts = if first == 1 then behind(&c, plus(&c, index, 2, made), c.listed(ends)) else ends
   let _ = c.append(c.step(c.ends(step.region).last), c.listed(nexts), c.no_values(), made)
+  drop_question(&c, question, made)
   c.set_params(made, c.listed(params))
   if first == 1 {
     let front = c.region(at)
@@ -285,13 +366,46 @@ positional fn sample(room: &Supplies.Supply, turns: u32, turn: [u8]) -> [u8] {
 }
 
 positional fn tried(turns: u32, turn: [u8]) -> Shape? {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 12]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  return tried_of(sample(&room, turns, turn))
+}
+
+// What a `for` over a constant count is in the steps: the count is carried, and each turn ends with the question whether
+// it has reached its end. The turn is that of `doubled` in `cases/two-turns-in-one.puck`, with [most] for the bound of
+// the loop, [upto] for the constant that the count is compared with and [asked] for what is compared.
+positional fn counted_loop(room: &Supplies.Supply, most: u32, upto: u32, asked: [u8]) -> [u8] {
+  return room.joined([
+    "module m\n\nfn @main(%a: ptr, %x: u32) -> (u32) effect sim {\n  %zero = const u32 0\n",
+    "  %one = const u32 1\n  %two = const u32 2\n  %end = const u32 ",
+    room.decimal(upto),
+    "\n  %all, %n = loop bound ",
+    room.decimal(most),
+    " ends carry(%s: u32 = %zero, %i: u32 = %zero) -> (u32, u32) {\n",
+    "    %d = mul.wrap %s, %two\n    %t = add.wrap %d, %x\n    %j = add %i, %one\n",
+    "    %more = lt ",
+    asked,
+    ", %end\n    next %t, %j while %more\n  }\n  return %all\n}\n"
+  ])
+}
+
+positional fn tried_counted(most: u32, upto: u32, asked: [u8]) -> Shape? {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 12]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  return tried_of(counted_loop(&room, most, upto, asked))
+}
+
+positional fn tried_of(source: [u8]) -> Shape? {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 19]))
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  let source = sample(&room, turns, turn)
   if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return none }
   if not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
   let c = stack(Edited.Code)
@@ -336,6 +450,17 @@ example {
   few.turns == 14 and few.loads == 1 and few.is_alike
   let odd = tried(63, chain) else { return false }
   odd.turns == 63 and odd.loads == 1 and odd.is_alike
+}
+
+example {
+  // The loop of a `for`: 32 turns are 16.
+  let whole = tried_counted(32, 32, "%j") else { return false }
+  whole.loops == 1 and whole.turns == 16 and whole.is_alike
+  // A condition that ends the loop in front of its bound, and one that is not of the count, leave it as it is.
+  let early = tried_counted(32, 24, "%j") else { return false }
+  early.turns == 32 and early.is_alike
+  let other = tried_counted(32, 32, "%t") else { return false }
+  other.turns == 32 and other.is_alike
 }
 
 example {
