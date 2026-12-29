@@ -840,8 +840,9 @@ positional fn answer(w: &Work, d: &Drafts.Draft, types: [Interfaces.Type], gives
   let of = types[gives] else { return Drafts.Part() }
   let type = if of.form == .optional then of.of else gives
   let value = d.type(types, type)
-  let one = d.optional(tag, value, w.start(types, type), types[type].begins else false)
-  return if of.form == .optional then d.optional(tag, one, "", true) else one
+  let folds = Interfaces.gap_of(types, type) != none
+  let one = d.optional(tag, value, w.start(types, type), types[type].begins else false, folds)
+  return if of.form == .optional then d.optional(tag, one, "", true, false) else one
 }
 
 // Makes the optional struct of what a question says: the parameters of the function without who asks, and without the
@@ -869,7 +870,7 @@ positional fn question(
     let type = f.takes[own[k]] else Blueprints.none
     if let to = &image[members[k].at..] { Views.copy(to = to, from = w.start(types, type)) else { break } }
   }
-  return d.optional(tag, record, image, begins)
+  return d.optional(tag, record, image, begins, false)
 }
 
 // Finds where the parts of the state lie that others read.

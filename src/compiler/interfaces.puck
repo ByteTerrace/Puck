@@ -318,6 +318,43 @@ export positional fn is_given(types: [Type], at: u32) -> bool {
   return of.holds & ~(.name | .place) == .none
 }
 
+/// The number that the type [at] of [types] leaves out, where `T?` of it is one number (`spec/layout.md` §2), or
+/// `none`.
+export positional fn gap_of(types: [Type], at: u32) -> u128? {
+  let of = types[at] else { return none }
+  let bytes: u32 in 1..=16 = of.bytes else { return none }
+  if of.form == .number {
+    let is_plain = of.kind == truth and of.count <= 1 and of.marks & (is_secret | follows) == 0
+    return if is_plain then Measures.truth_gap() else none
+  }
+  if of.form == .ranged {
+    let is_integer = of.kind >= 2 and of.kind <= 9 or of.kind == 22 or of.kind == 23
+    if not is_integer or of.count > 1 or of.marks & (is_secret | follows) != 0 { return none }
+    return Measures.range_gap(bytes = bytes, low = low_bits(of.low), high = low_bits(of.high))
+  }
+  if of.form != .named or of.marks == is_set or of.marks == is_optional { return none }
+  if any(for one in of.variants { one.type != 0 }) { return none }
+  let all = Measures.mask(bytes = bytes)
+  var has_zero = false
+  var has_top = false
+  for one in of.variants {
+    let bits = u128(one.number) & all
+    has_zero = has_zero or bits == 0
+    has_top = has_top or bits == all
+  }
+  return Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top)
+}
+
+// The number whose bits are the up to 16 [bytes], the lowest first.
+fn low_bits(bytes: [u8]) -> u128 {
+  var bits: u128 = 0
+  for k in 0..min(length(bytes), 16) {
+    let one = bytes[k] else { break }
+    bits = bits | u128(one) << (8 * k)
+  }
+  return bits
+}
+
 /// The type in the optional of a state that the type [at] of [types] is, or `none`.
 export positional fn held_by(types: [Type], at: u32) -> u32? {
   let of = types[at] else { return none }
@@ -552,8 +589,10 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
     }
     optional {
       put(&p, &to, types, t.of)
-      // A view of any number of things says by its length that there is none.
-      if (types[t.of].form else .none) != .view or (types[t.of].count else 0) != 0 { put_number(&p, &to, truth, 1) }
+      // A view of any number of things says by its length that there is none, and a number that leaves a value out
+      // says it itself.
+      let is_view = (types[t.of].form else .none) == .view and (types[t.of].count else 0) == 0
+      if not is_view and gap_of(types, t.of) == none { put_number(&p, &to, truth, 1) }
       t.holds = .loose | (types[t.of].holds else .none)
     }
     entry {
@@ -617,6 +656,13 @@ positional fn measure_named(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
   if not holds {
     put_number(&p, &to, t.kind, 1)
     return
+  }
+  if t.marks == is_optional {
+    let some = (t.variants[1] else Variant(name = "", number = 0)).type
+    if some != 0 and gap_of(types, wrap(some - 1)) != none {
+      put(&p, &to, types, wrap(some - 1))
+      return
+    }
   }
   let all = held.tagged() else {
     spoil(&p)
