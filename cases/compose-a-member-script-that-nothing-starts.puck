@@ -1,0 +1,11 @@
+// The script of a struct that the state holds is a part of the world, also where nothing starts it.
+// puckc compose --out out/own
+module Parked
+struct Car { km: u32 = 0 }
+state { cars: [Car; 2] }
+// says E018
+script ride(car: &Car) {
+  car.km = 1
+  wait 1
+}
+world parked { rate 60 Parked() budget { cpu 64 KiB, gpu 0 } }

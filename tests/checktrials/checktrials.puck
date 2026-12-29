@@ -371,6 +371,18 @@ world paced { rate 60 Paced() budget { cpu 64 KiB, gpu 0 } }
 
 """
 
+// The same where nothing starts the script, which is a part of the world all the same.
+const unstarted: [u8] = """
+module Paced
+state { sum: u32 = 0 }
+script count() {
+  for k in 0..3 { wrap(sum += k) }
+  wait 1
+}
+world paced { rate 60 Paced() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
 // `pick` is one text in each pair of these, and only the first of a pair proves its index.
 const short_table: [u8] = """
 module Sized
@@ -473,6 +485,7 @@ positional fn try_shared(r: &Run) {
   hold(&r, "a stage with the text of a proved one is proved for its own pass", is_told, staged.text)
   agrees(&r, "a world with an exported function", "answered", answered)
   agrees(&r, "a world whose `tick` is written from a script", "paced", paced)
+  agrees(&r, "a world with a script that nothing starts", "unstarted", unstarted)
   follows(
     &r,
     "a table of another length",
