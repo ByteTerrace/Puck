@@ -226,6 +226,16 @@ export positional fn name_token(of: &Tree, id: u32) -> u32? {
   return of.own_token_of(id = id, kind = .Name, nth = if of.is_positional(id) then first + 2 else first + 1)
 }
 
+/// The first token of `without ==` on the struct [id], if present.
+export positional fn without_at(of: &Tree, id: u32) -> u32? {
+  if of.kind(id) != .Struct { return none }
+  let name = of.name_token(id) else { return none }
+  let at = sat(name + 1)
+  if sat(at + 1) >= of.node(id).end { return none }
+  if of.tokens.text(at) != "without" or (of.tokens.kinds[sat(at + 1)] else .End) != .Equal { return none }
+  return at
+}
+
 /// The name that the item [id] of a module or an interface declares, or nothing.
 export positional fn declared(of: &Tree, id: u32) -> [u8] {
   let at = of.name_token(id) else { return "" }
@@ -2332,7 +2342,19 @@ positional fn typed(p: &Parser, what: [u8]) {
 positional fn fields(p: &Parser, from: Mark) {
   let is_state = p.word == "state"
   p.take()
-  if not is_state { p.name("the struct", "Record") }
+  if not is_state {
+    p.one_name("the struct", "Record")
+    // In `struct without without ==` only the first `without` is the name.
+    if p.word != "without" { p.drop_name() }
+    if p.accept_word("without") and not p.accept(.Equal) {
+      if p.next == .OpenBrace and p.kind != .OpenBrace {
+        p.tell(.S001, p.start, p.end, "Expected `==` after `without`, found `{}`\nsuggestion: ==", "", "")
+        p.take()
+      } else {
+        p.lacks("==")
+      }
+    }
+  }
   p.need(.OpenBrace)
   while p.goes_on() and not (p.fresh and p.starts_item()) bound Views.most {
     p.resume(2)

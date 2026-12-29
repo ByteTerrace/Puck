@@ -1,0 +1,45 @@
+module Keys
+export positional struct Key without == { value: u32 hint: u32 }
+
+export fn equal(a: Key, b: Key) -> bool { return a.value == b.value }
+
+struct without without == { x: u32 }
+
+module Plain
+export struct without { x: u32 }
+
+module Storage
+import Keys
+import Maps
+import Plain
+struct Box { item: T } where T in any
+struct Pair { value: u32 hint: u32 }
+enum Wrap { empty some(Keys.Key) }
+state { saved: Keys.Key = Keys.Key(0, 0) }
+
+migrate { saved = without(item = Keys.Key(1, 0)) }
+
+fn without(item: T) -> T where T in any { return item }
+
+example {
+  let items = stack([Keys.Key; 2])
+  let one = Keys.Key(7, 1)
+  let values = stack(Maps.Map(u32, Keys.Key))
+  not values.contains(1)
+  let box: Box(Keys.Key) = Box(item = without(item = one))
+  items[1] = box.item
+  let pair = Pair(value = 7, hint = 1)
+  let other = Pair(value = 7, hint = 2)
+  let missing: Keys.Key? = none
+  let wrapped = Wrap.some(one)
+  let plain_named = Plain.without(x = 3)
+  let extracted = match wrapped { empty { 0 } some(k) { k.value } }
+  items[0].value == 0
+      and Keys.equal(a = items[1], b = Keys.Key(7, 2))
+      and size(Keys.Key) == size(Pair)
+      and pair != other
+      and hash(pair) == hash(without(item = pair))
+      and missing == none
+      and extracted == 7
+      and plain_named == Plain.without(x = 3)
+}

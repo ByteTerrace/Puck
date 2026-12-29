@@ -36,6 +36,13 @@ export positional fn compared(
   let is_order = op != .equal and op != .unequal
   let from = c.s.row(a.type)
   let to = c.s.row(b.type)
+  if not is_order {
+    let barred: u32? = if from.without_equality != none then from.without_equality else to.without_equality
+    if let name = barred {
+      c.s.tell(.T011, node, Types.no_equality, c.s.text(name), "")
+      return c.broken()
+    }
+  }
   let left_id = Ids.of(&c, a.type)
   let right_id = Ids.of(&c, b.type)
   if left_id != 0 or right_id != 0 {

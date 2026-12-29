@@ -1,0 +1,7 @@
+module Invalid
+// says S001 suggestion "after `without`"
+struct Wrong without != { x: u32 }
+// says S001 suggestion "after `without`"
+struct Name without hash { x: u32 }
+// says S001 "Expected `==`"
+struct Missing without { x: u32 }

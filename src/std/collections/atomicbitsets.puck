@@ -24,7 +24,8 @@
 /// numbers. Bit `k` of the summary means that word `k` has had a member at some time. A walk skips the words that never
 /// had one: [each], [first], [next], [first_from], [is_empty] and [clear] do. [first_from], and [first], [next] and
 /// [is_empty] with it, read the word that they start in without asking. A set bit promises no member, because the word
-/// can have become empty again.
+/// can have become empty again. Sets with the same members can therefore have different summaries. Use [equal] to
+/// compare them. `==` also compares the summaries.
 ///
 /// The bit is set by a step of its own, behind the one that puts the member into its word. A walk finds every member
 /// whose addition returned before the walk began, unless it is removed meanwhile. While a call that adds a number still
@@ -511,8 +512,7 @@ workload(number: u32 in 0..usual, at: u32 in 0..usual / 2, count: u32 in 0..=usu
 
 // ---- Two sets
 
-/// Returns whether a scan finds the same members in both sets. Use this and not `==`, which also compares the
-/// summaries.
+/// Returns whether a scan finds the same members in both sets. It ignores the summaries.
 export fn equal(a: &Set(N), b: &Set(N)) -> bool where N in 1..=most {
   for at in 0..words_of(N) { if word(of = &a, at = at) != word(of = &b, at = at) { return false } }
   return true
@@ -714,7 +714,10 @@ example {
 example {
   let set = stack(Set(4096))
   set.add(70) and set.add(4095)
+  let empty = stack(Set(4096))
+  not set.equal(&empty)
   set.clear()
+  set.words != empty.words and set.equal(&empty)
   set.is_empty() and set.first() == none and set.last() == none and set.count() == 0
   set.add(71) and set.add(3000)
   set.first() == 71 and set.next(71) == 3000 and set.next(3000) == none
