@@ -25,10 +25,28 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | struct | members in declaration order at `round(previous end, member alignment)`, size `round(end, alignment)` | largest member alignment (1 if empty) |
 | `pool<T, N>` (state format only) | [§3](#3-pools-handles-generations) | `max(8, a)` |
 | `handle<pool>` (state format only) | 16 (`u32 index`, `u32 generation`, `u64 number`) | 8 |
-| enum with payloads or optional value `T?` (state only) | below | below |
+| optional value `T?` of one number that leaves a value out (state only) | that of `T` | that of `T` |
+| enum with payloads or any other optional value `T?` (state only) | below | below |
 | payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
 
-For enums with payloads and optional values, store the one-byte tag at offset 0. Let `a` and
+`T?` is one number of the width of `T` where `T` is a number that leaves a value of that width out:
+
+| `T` | The number left out, `gap` |
+|---|---|
+| whole number with a range that does not take up its width | 0 if the range leaves out 0, else one below its low end |
+| payload-free enum | 0 if no variant has the number 0, else the number with all bits set if no variant has that |
+| `bool` | the number with all bits set |
+
+`none` is stored as 0, and a value `n` as `n - gap` in that width. So a range with a low end of 1, or any range
+without 0, stores its numbers as they are, `u32 in 0..n?` holds `n + 1`, and a `bool?` is 0 for `none`, 1 for `false`
+and 2 for `true`. [Measures](../src/std/contracts/measures.puck) works `gap` out from the bits of a range's ends, so this
+holds for signed numbers too. A stored number is 0 or `n - gap` for a value `n` of `T` (`LAY10`). Every other `T` keeps a
+tag, and so does a secret, since whether it is there is public and its number is not: a whole number without a range or
+with one that takes up its width, a fixed-point or floating-point number, a number of 256 bits, a vector, a struct, a
+flag set, an enum with payloads, and an enum without payloads that leaves out neither of those two numbers. Zero bytes
+are `none` in both forms.
+
+For enums with payloads and optional values that keep a tag, store the one-byte tag at offset 0. Let `a` and
 `s` be the largest alignment and largest size among the payloads.
 Reserve `s` bytes at `round(1, a)`. For an end offset up to 8, size and
 alignment are the smallest power of two covering it. Otherwise align
@@ -116,7 +134,8 @@ forms 2 and 3 only:
 
 `bare` lists aliases in `was` whose payloads are discarded (`LAY06`).
 Even without payloads, any bare alias requires form 2.
-Form 3 has exactly `none` (no payload) and `some` (T).
+Form 3 has exactly `none` (no payload) and `some` (T). Its size and alignment are those of §2 for `T?`, which follow
+from the record of `T`. Where that is one number, the element is read for nothing but to be `u8`.
 
 Start with a zero block. Default runs give the sorted maximal stretches of nonzero bytes inside it (`LAY12`).
 Flatten nested arrays. If all elements are identical, nonzero and number at least two,
@@ -230,6 +249,7 @@ Seats must accept all zeros.
   admits all bits and `snorm16` excludes −32768.
 - A flag set admits every underlying integer. An enum requires a live or retired number.
   Validate its payload and treat the remaining space as padding.
+- A `T?` of one number (§2) is 0, or one that is `n - gap` for a value `n` that `T` admits.
 - A bit that an array does not use can be 1, since code can write it. No restore is refused for it.
 - Enforce §7’s zeros, including padding inside live slots and the four bytes
   between the generations of a pool and its number where `N` is odd.

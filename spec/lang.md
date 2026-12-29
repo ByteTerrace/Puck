@@ -1617,7 +1617,18 @@ An `else` behind what cannot fail is refused (`T032`), but not in a
 function for several types or lane counts, where [another of them](../cases/else-for-some-types.puck) can need it.
 An `else` whose question can never hold is told too (`T052`), since what stands behind the question is never reached.
 
-`T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
+`T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`, and zero
+bytes are `none`.
+
+**What it costs.** Where `T` is a whole number with a range that leaves out a value of its width, a `bool`, or an enum
+without payloads that leaves out 0 or the number with all bits set, `T?` is one number of the size and alignment of `T`,
+in memory and as a value: `size([u32 in 0..9?; 4])` is 16. `x == none` is one test of that number against 0. A range
+with a low end of 1, or any range without 0, stores its numbers as they are, so write `u32 in 1..=n?` for an index that
+may be missing and counts from 1. A range with 0 in it stores a number above its low end by one, as `u32 in 0..n?` does,
+which a read takes off again. Every other `T?`, and that of a secret, is a tag beside the value
+([layout](layout.md#2-sizes-and-alignment)).
+
+So views and references of `T?` with two ranges show different memory: neither goes where the other is due (`T001`).
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function
 can also give a view or a floating-point number that may be missing, as in `-> [T]?`, which its caller opens at once. Compare directly with `none` or compare a call with a value, as in
 `previous_prime(n = 3) == 2`. Both sides run, in written order, also where the call gives `none`.

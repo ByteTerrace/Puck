@@ -177,6 +177,9 @@ export struct Row {
   bytes: u32 = 0
   align: u32 = 1
   room: u32 = 0
+  /// Of a `T?` that is one number the number that `T` leaves out, as its bits: `none` is 0 there, and `n` is `n - gap`
+  /// ([Measures.range_gap]). `none` for every other type.
+  gap: u128? = none
   /// Where the parts of a struct or a population lie in it ([Measures.place]), and where the numbers of any type do, a
   /// u32 for each. An array is one number, whatever it holds.
   offsets: u32 = 0
@@ -635,21 +638,29 @@ positional fn know(t: &Table, row: &Row) {
       (some & (.open | .broken)) | .entries
     }
     maybe {
-      // An optional view has a length that no view has where it is none. Others take a truth value.
-      t.take_leaves(of)
-      if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
-      // A member keeps it as an enum of two variants: whether it is there in the first byte, and then what it is.
-      let held = stack(Measures.Extent)
-      var fits = false
-      if let one = extent(of) {
-        held.hold(one)
-        fits = true
-      }
-      if let all = tagged(held, fits) {
-        row.take(all.all)
-        row.room = all.room
+      if let gap = t.gap_of(of) {
+        // One number, of which 0 is `none`. That of a `bool` is a byte, since it counts to 2.
+        if of.is.kind == .bool { t.leaf(.u8, 1, 0) } else { t.take_leaves(of) }
+        row.gap = gap
+        row.bytes = of.bytes
+        row.align = of.align
       } else {
-        row.bytes = too_large
+        // An optional view has a length that no view has where it is none. Others take a truth value.
+        t.take_leaves(of)
+        if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
+        // A member keeps it as an enum of two variants: whether it is there in the first byte, and then what it is.
+        let held = stack(Measures.Extent)
+        var fits = false
+        if let one = extent(of) {
+          held.hold(one)
+          fits = true
+        }
+        if let all = tagged(held, fits) {
+          row.take(all.all)
+          row.room = all.room
+        } else {
+          row.bytes = too_large
+        }
       }
       // Whoever says nothing of one means `none`.
       // By a size that is not known lie the bytes of what may be none of an open type.
@@ -710,6 +721,51 @@ positional fn know(t: &Table, row: &Row) {
       | when(lodges, .lodges)
       | when(fits, .fits)
       | when(stands, .stands)
+}
+
+// The number that the type [of] leaves out, where `T?` of it is one number: a whole number with a range, a `bool`, or
+// an enum without payloads. A secret keeps the tag, since whether it is there is public and its number is not. One
+// whose range is left open has no code.
+positional fn gap_of(t: &Table, of: Row) -> u128? {
+  let it = of.is
+  if of.traits & (.hides | .leads) != .none or it.by != 0 { return none }
+  if it.form == .choice {
+    if it.marks & (.set | .optional) != .none or of.traits & .holds != .none { return none }
+    let bytes: u32 in 1..=16 = of.bytes else { return none }
+    let all = Measures.mask(bytes = bytes)
+    let listed = t.parts(it.parts)
+    var has_zero = false
+    var has_top = false
+    if it.marks & .numbered == .none {
+      // Their numbers count from 0.
+      has_zero = length(listed) > 0
+      has_top = length(listed) > all
+    } else {
+      for one in listed {
+        let bits = t.bits_of(one.number) & all
+        has_zero = has_zero or bits == 0
+        has_top = has_top or bits == all
+      }
+    }
+    return Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top)
+  }
+  if it.form != .plain or it.lanes > 1 { return none }
+  if it.kind == .bool { return Measures.truth_gap() }
+  if not Kinds.is_integer(of = it.kind) or it.low == 0 { return none }
+  let bytes: u32 in 1..=16 = Kinds.bytes(of = it.kind) else { return none }
+  return Measures.range_gap(bytes = bytes, low = t.bits_of(it.low), high = t.bits_of(it.high))
+}
+
+// The low 128 bits of the whole number in the run [number].
+positional fn bits_of(t: &Table, number: u32) -> u128 {
+  let bytes = t.run(number)
+  let above: u8 = if t.is_negative(number) then greatest(u8) else 0
+  var bits: u128 = 0
+  for k in 0..16u32 {
+    let one = bytes[k] else above
+    bits = bits | u128(one) << (8 * k)
+  }
+  return bits
 }
 
 positional fn array(of: Row, count: u32) -> Measures.Extent? {
@@ -958,6 +1014,30 @@ export positional fn is_held(t: &Table, type: u32, nth: u32) -> bool {
     if is.form == .choice { return left != 0 }
     if is.form == .maybe {
       if left == 0 { return false }
+      left -= 1
+      of = is.of
+      continue
+    }
+    if is.form != .record { return false }
+    let firsts = t.firsts(of)
+    var which: u64 = 0
+    for k in 0..length(firsts) { if firsts[k] <= left { which = k } }
+    left = sat(left - (firsts[which] else 0))
+    of = (t.parts(is.parts)[which] else Part()).type
+  }
+  return false
+}
+
+/// Whether the atom [nth] of a value of [type] says whether a `T?` is there that is one number ([Row.gap]), by a path
+/// of members alone. Such an atom is no number of its own where the value is handed over or lies.
+export positional fn is_folded(t: &Table, type: u32, nth: u32) -> bool {
+  var of = type
+  var left = nth
+  for _ in 0..=2 * most_deep {
+    let row = t.row(of)
+    let is = row.is
+    if is.form == .maybe {
+      if left == 0 { return row.gap != none }
       left -= 1
       of = is.of
       continue

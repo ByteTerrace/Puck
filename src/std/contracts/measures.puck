@@ -114,6 +114,45 @@ export fn tagged(held: Extent) -> Tagged? {
   return Tagged(all = all, room = held.align)
 }
 
+/// Returns the bits that a whole number of [bytes] bytes has.
+export fn mask(bytes: u32 in 1..=16) -> u128 { return greatest(u128) >> (128 - 8 * bytes) }
+
+// Where `T` is one number of [bytes] bytes that leaves a value of that width out, `T?` is one number of the same kind.
+// `none` is 0 there, and a value `n` is `n - gap` in that width, where `gap` is a number that `T` leaves out
+// (`spec/layout.md` §2). These say the gap, as its bits, or `none` where `T?` keeps a tag.
+
+/// Returns the gap of a whole number of [bytes] bytes from [low] to [high], which are given by their bits.
+export fn range_gap(bytes: u32 in 1..=16, low: u128, high: u128) -> u128? {
+  let all = mask(bytes = bytes)
+  let span: u128 = wrap(high - low)
+  if span & all == all { return none }
+  // 0 is within the range where it lies no further above the low end than the high end does.
+  let below: u128 = wrap(0 - low)
+  if below & all > span & all { return 0 }
+  let gap: u128 = wrap(low - 1)
+  return gap & all
+}
+
+/// Returns the gap of an enum without payloads in [bytes] bytes, of which [has_zero] says whether a variant has the
+/// number 0 and [has_top] whether one has the number whose bits are all set.
+export fn enum_gap(bytes: u32 in 1..=16, has_zero: bool, has_top: bool) -> u128? {
+  if not has_zero { return 0 }
+  if has_top { return none }
+  return mask(bytes = bytes)
+}
+
+/// Returns the gap of a `bool`: `false` is 1 and `true` is 2.
+export fn truth_gap() -> u128 { return mask(bytes = 1) }
+
+// Ranges of a byte: one from 1, one from 0, one from -5, and one that leaves nothing out.
+example {
+  range_gap(bytes = 1, low = 1, high = 255) == 0
+  range_gap(bytes = 1, low = 0, high = 254) == 255
+  range_gap(bytes = 1, low = 251, high = 5) == 250
+  range_gap(bytes = 1, low = 0, high = 255) == none
+  range_gap(bytes = 1, low = 128, high = 127) == none
+}
+
 /// Returns the bytes of a pool before the generations of its slots: a bit for each slot, in words of 64.
 export fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=most_slots / bits(u8) + word_bytes {
   return (slots + (word_bits - 1)) / word_bits * word_bytes
