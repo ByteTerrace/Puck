@@ -1,0 +1,335 @@
+/// Each drawbar has one pin. The end going first steers, and each following axle turns towards its pin before taking
+/// the slack out. Reverse works the same way from the tail.
+module Train
+import Angles
+import Boxes
+import Headings
+import Land
+import Lattices
+import Springs
+import Vectors
+
+/// Cab, sleeper, store and greenhouse, in that order regardless of where they are in a train.
+export const cars = 4
+export const bunk = 1
+export const store = 2
+export const garden = 3
+/// Dimensions from the centre in metres.
+export const pin = 4.5
+export const end = 3.6
+export const side = 1.8
+export const track = 1.85
+export const axle = 2.38
+export const tyre = 0.82
+export const roof = 2.4
+export const rate = 60
+
+/// On the map, local x points right and local y points back.
+export struct Frame {
+  at: fixed64x2 = (0, 0)
+  right: fixed64x2 = (1, 0)
+}
+
+/// The spring holds floor height, cross slope and lengthwise slope.
+export struct Car {
+  frame: Frame
+  front: u32 in 0..cars? = none
+  back: u32 in 0..cars? = none
+  live: bool = false
+  ride: Springs.Spring(3)
+  hubs: [fixed64; 4] = 0
+  travel: fixed64 = 0
+}
+
+/// [near] names the free socket that is answering the tail.
+export struct Rig {
+  units: [Car; cars]
+  count: u32 in 1..=cars = 1
+  tail: u32 in 0..cars = 0
+  speed: fixed64 in -7..=21 = 0
+  steer: fixed64 in -1..=1 = 0
+  work: fixed64 in 0..=1 = 0
+  near: u32 in 0..cars? = none
+  knock: u32 in 0..=18 = 0
+  caught: bool = false
+}
+
+/// A displacement in the axes of a car, turned onto the map.
+export positional fn out(right: Tx2, p: Tx2) -> Tx2 where T in fixed64, float32 {
+  return right * p.x + (-right.y, right.x) * p.y
+}
+
+/// A displacement on the map in a car's axes.
+export positional fn inside(right: Tx2, p: Tx2) -> Tx2 where T in fixed64, float32 {
+  return (Vectors.dot(a = right, b = p), Vectors.cross(a = right, b = p))
+}
+
+/// Where a place on the floor is on the map.
+export positional fn place(f: Frame, p: fixed64x2) -> fixed64x2 { return f.at + out(f.right, p) }
+
+/// Where a map point lies relative to a car.
+export positional fn local(f: Frame, p: fixed64x2) -> fixed64x2 { return inside(f.right, p - f.at) }
+
+/// Height of the floor including suspension travel.
+export positional fn deck(c: Car, p: fixed64x2) -> fixed64 {
+  let s = c.ride.position
+  return s.x + p.x * s.y + p.y * s.z
+}
+
+/// Envelope above the roof on one side. Include the lids and overhangs so a camera or a head cannot pass through them
+/// beside the narrow centre walk.
+export positional fn rack(i: u32 in 0..cars, left: bool) -> Boxes.Box(3) {
+  let s: fixed64 = if left then -1 else 1
+  if i == bunk { return Boxes.around(center = (s * 1.34, 1.7, 3.035), half = (0.29, 1.1, 0.635)) }
+  if i == store { return Boxes.around(center = (s * 1.31, 0, 3.195), half = (0.38, 3.07, 0.795)) }
+  if i == garden { return Boxes.around(center = (s * 1.34, 0, 3.99), half = (0.54, 1.21, 1.59)) }
+  return Boxes.around(center = (s * 1.46, -2.79, 2.69), half = (0.14, 0.29, 0.29))
+}
+
+positional fn suspension(c: &Car, lean: fixed64, dip: fixed64, first_time: bool) {
+  var sum_height: fixed64 = 0
+  var slope: fixed64x2 = (0, 0)
+  for i in 0..4 {
+    let x: fixed64 = if i % 2 == 0 then -1 else 1
+    let y: fixed64 = if i < 2 then -1 else 1
+    let h = Land.sand(place(c.frame, (x * track, y * axle)))
+    c.hubs[i] = h + tyre
+    sum_height += h
+    slope = slope + (x, y) * h
+  }
+  let to: fixed64x3 = (sum_height / 4 + 1.38, slope.x / (4 * track) + lean, slope.y / (4 * axle) - dip)
+  if first_time {
+    c.ride = Springs.Spring(position = to, target = to)
+  } else {
+    c.ride = c.ride.follow(target = to, frequency_hz = 2.4, bounce = 0.42, response = 0.74, ticks_per_second = rate)
+  }
+}
+
+/// Puts a new rig down on its tyres, facing the pass.
+export positional fn start(r: &Rig) {
+  r.units[0].live = true
+  r.units[bunk].frame.at = (0.75, 22)
+  r.units[store].frame.at = (-112, -89)
+  r.units[garden].frame.at = (128, 80)
+  for i in 0..cars { suspension(&r.units[i], 0, 0, true) }
+}
+
+// Project the second rectangle on both axes of the first. The tyres count too.
+const width = 2.24
+positional fn apart(a: Frame, b: Frame, x: fixed64, y: fixed64, u: fixed64, v: fixed64) -> bool {
+  let d = abs(local(a, b.at))
+  let h = abs(inside(a.right, b.right))
+  return d.x >= x + h.x * u + h.y * v or d.y >= y + h.y * u + h.x * v
+}
+
+/// True if the two car footprints share any interior.
+export positional fn overlap(a: Frame, b: Frame) -> bool {
+  return not apart(a, b, width, end, width, end) and not apart(b, a, width, end, width, end)
+}
+
+positional fn clear(r: &Rig) -> bool {
+  for i in 0..cars {
+    let a = r.units[i].frame
+    if any(abs(a.at) > Land.edge) { return false }
+    for rock in Land.rocks {
+      let b = Frame(at = (rock.x, rock.y))
+      if not apart(a, b, width, end, rock.z, rock.z) and not apart(b, a, rock.z, rock.z, width, end) { return false }
+    }
+    for j in 0..i { if overlap(a, r.units[j].frame) { return false } }
+  }
+  return true
+}
+
+positional fn power(r: &Rig) {
+  for i in 0..cars { r.units[i].live = false }
+  var c: u32 in 0..cars = 0
+  for i in 0..cars {
+    r.units[c].live = true
+    r.count = i + 1
+    r.tail = c
+    c = r.units[c].back else { break }
+  }
+  r.knock = 18
+  r.near = none
+}
+
+/// Releases the pin in front of [i]. A dropped string keeps its internal connections.
+export positional fn release(r: &Rig, i: u32 in 0..cars) {
+  let ahead = r.units[i].front else { return }
+  r.units[ahead].back = none
+  r.units[i].front = none
+  if r.units[i].live and r.speed < 0 { r.speed = 0 }
+  power(&r)
+}
+
+// The angle between neighbours stays below 39 degrees. At half that angle the
+// inside corners still have clearance: 0.9 cos(19.5) > 2.24 sin(19.5).
+positional fn follow(lead: Frame, previous: Frame, sign: fixed64) -> Frame {
+  let joint = place(lead, (0, pin * sign))
+  let to = inside(lead.right, (previous.at - joint) * sign)
+  let angle = clamp(to.x / max(to.y, 0.1), -0.78, 0.78)
+  let right = out(lead.right, (1, -angle)) / sqrt(1 + angle * angle)
+  return Frame(at = joint + out(right, (0, pin * sign)), right = right)
+}
+
+positional fn move(r: &Rig) {
+  let reverse = r.speed < 0
+  var i = if reverse then r.tail else 0
+  var f = r.units[i].frame
+  let turn = r.steer * r.speed / (rate * (39 + 17 * (r.count - 1) + abs(r.speed) * 2))
+  let rot = Headings.from_angle(turns = unit64(clamp(turn, -0.02, 0.02)))
+  let right = Vectors.unit(v = out(f.right, (fixed64(rot.x), fixed64(rot.y)))) else (1, 0)
+  f.right = (fixed64(right.x), fixed64(right.y))
+  f.at = place(f, (0, -r.speed / rate))
+  r.near = none
+  if reverse {
+    var best: fixed64 = 7
+    for j in 1..cars {
+      let other = &r.units[j]
+      if other.front != none or other.live { continue }
+      let off = local(f, place(other.frame, (0, -pin))) - (0, pin)
+      if off.y < -1 or abs(off.x) > 2.9 or Vectors.dot(a = f.right, b = other.frame.right) < 0.81 { continue }
+      let dist = Vectors.magnitude(v = off)
+      if dist < best {
+        best = dist
+        r.near = j
+      }
+    }
+    if let j = r.near {
+      let socket = r.units[j].frame
+      let goal = place(socket, (0, -pin))
+      let delta = goal - place(f, (0, pin))
+      let across = Vectors.dot(a = delta, b = f.right)
+      let toward = Vectors.unit(v = f.right * 0.92 + socket.right * 0.08) else (1, 0)
+      f.right = (fixed64(toward.x), fixed64(toward.y))
+      f.at = f.at + f.right * clamp(across * 0.16, -0.08, 0.08)
+      r.speed = max(r.speed, -max(1.35, best))
+      if best < 0.52 {
+        f.at = goal - out(f.right, (0, pin))
+        r.units[i].back = j
+        r.units[j].front = i
+        power(&r)
+        r.caught = true
+        r.speed = 0
+      }
+    }
+  }
+  r.units[i].frame = f
+  for _ in 1..cars {
+    let j = (if reverse then r.units[i].front else r.units[i].back) else { break }
+    f = follow(f, r.units[j].frame, if reverse then -1 else 1)
+    r.units[j].frame = f
+    i = j
+  }
+}
+
+/// A tick of throttle, service brake and steering. Reject a blocked move as a whole so a trailer cannot push through a
+/// wall or leave a pin behind.
+export positional fn drive(r: &Rig, gas: fixed64, steering: fixed64, brake: bool) {
+  r.knock = sat(r.knock - 1)
+  r.caught = false
+  let mass: fixed64 = 1 + (r.count - 1) * 0.56
+  r.steer = clamp(r.steer + clamp(steering - r.steer, -0.13, 0.13))
+  let was = r.speed
+  let grade = -r.units[0].ride.target.z
+  let climb = grade * gas
+  r.work = clamp(abs(gas) * 0.6 + climb)
+  let stopping = brake or was * gas < 0
+  let friction: fixed64 = if stopping then 15 / sqrt(mass) else if gas == 0 then 2.8 else 0
+  let thrust = if stopping or gas == 0 then 0 else gas * 8 / mass - grade * 11 - was * 0.37
+  let wanted = was + thrust / rate
+  r.speed = clamp(wanted - clamp(wanted, -friction / rate, friction / rate))
+  // The wheel brakes hold a stalled climb. Otherwise alternate ticks of brake
+  // and rollback can bring the rear socket to life under forward throttle.
+  if r.speed * gas < 0 and not stopping { r.speed = 0 }
+  if r.speed != 0 {
+    let before = stack(Rig)
+    before = r
+    move(&r)
+    if not clear(&r) {
+      r = before
+      r.speed = 0
+      if abs(was) > 1 { r.knock = 10 }
+    }
+  } else {
+    r.near = none
+  }
+  for i in 0..cars {
+    let speed: fixed64 = if r.units[i].live then r.speed else 0
+    r.units[i].travel += speed / rate
+    let lean = speed * speed * r.steer * 0.00028
+    let dip = if r.units[i].live then (r.speed - was) * 0.13 + fixed64(r.knock) * 0.006 else 0
+    suspension(&r.units[i], lean, dip, false)
+  }
+}
+
+// A standing start on the steep face. The cab has traction to spare, the long rig stalls.
+example {
+  let one = stack(Rig)
+  start(&one)
+  one.units[0].frame.at = (0, -117)
+  suspension(&one.units[0], 0, 0, true)
+  let loaded = stack(Rig)
+  loaded = one
+  for i in 1..cars {
+    loaded.units[i].frame.at = (0, -117 + fixed64(i) * pin * 2)
+    loaded.units[i].front = i - 1
+    loaded.units[i - 1].back = i
+    suspension(&loaded.units[i], 0, 0, true)
+  }
+  power(&loaded)
+  for _ in 0..12 {
+    drive(&one, 1, 0, false)
+    drive(&loaded, 1, 0, false)
+  }
+  one.speed > 0.12 and loaded.speed <= 0
+}
+
+// Come down the steep face in a bend with a full train. Check pairs even when
+// the cars are not neighbours. A parked string must stay put after the split.
+example {
+  let r = stack(Rig)
+  for i in 0..cars {
+    r.units[i].frame = Frame(at = (0, -114 - fixed64(i) * pin * 2), right = (-1, 0))
+    if i > 0 {
+      r.units[i].front = i - 1
+      r.units[i - 1].back = i
+    }
+    suspension(&r.units[i], 0, 0, true)
+  }
+  power(&r)
+  r.speed = 16
+  var steep: fixed64 = 0
+  for _ in 0..32 {
+    drive(&r, 1, 1, false)
+    r.count == cars
+    for i in 1..cars {
+      let a = place(r.units[i - 1].frame, (0, pin))
+      let b = place(r.units[i].frame, (0, -pin))
+      Vectors.distance(a = a, b = b) < 0.002
+      r.units[i].front == i - 1 and r.units[i - 1].back == i
+      for j in 0..i { not overlap(r.units[i].frame, r.units[j].frame) }
+      steep = max(steep, abs(r.units[i].ride.position.z))
+    }
+  }
+  steep > 0.4 and abs(r.units[0].frame.at.x) > 0.5
+  release(&r, store)
+  let parked = r.units[store].frame
+  for _ in 0..4 { drive(&r, 1, 0, false) }
+  r.count == 2 and r.units[store].frame.at == parked.at and r.units[store].frame.right == parked.right
+  r.units[store].back == garden and not r.units[garden].live
+}
+
+// A loose car across the road is a barrier, even with no free pin facing us.
+example {
+  let r = stack(Rig)
+  start(&r)
+  r.speed = 20
+  r.units[store].frame = Frame(at = (0, -8), right = (0, 1))
+  for _ in 0..14 {
+    drive(&r, 1, 0, false)
+    not overlap(r.units[0].frame, r.units[store].frame)
+  }
+  r.units[0].frame.at.y < -1.7 and r.units[0].frame.at.y > -2.2
+  overlap(Frame(), Frame(at = (1, 0)))
+}

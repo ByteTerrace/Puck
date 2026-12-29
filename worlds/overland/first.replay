@@ -1,0 +1,25 @@
+# Back up the slope to the red sleeper. Check the cab, cross the pin and use the side door.
+world overland
+seed 7
+
+1 gamepad 1
+15 stick 1 left 0 1
+240 stick 1 left 0 0
+270 holds overland f56867fa2ee622b98ad1a913196d7d2f
+280 press 1 east
+283 release 1 east
+320 press 1 north
+323 release 1 north
+338 press 1 east
+341 release 1 east
+355 stick 1 left 0 1
+480 holds overland c8bb02d8b963e07647814f8756b2c873
+482 stick 1 left 0 0
+490 stick 1 left 1 0
+508 stick 1 left 0 0
+520 press 1 north
+523 release 1 north
+560 press 1 east
+563 release 1 east
+600 holds overland a8e455a20cd8e1f7e65f1c53021be100
+620 end

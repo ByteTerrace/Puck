@@ -1,0 +1,485 @@
+/// A low sun, striped sandstone and enamel bodies. The far wall stays up in the cutaway so that the windows frame the
+/// ground moving past the room.
+module Picture
+import Cameras
+import Cels
+import Controls
+import Glyphs
+import Land
+import Paints
+import Rooms
+import Train
+import Vectors
+
+input game: Overland
+
+const hidden: float32x4 = (2, 2, 0, 1)
+const quad: [float32x2; 6] = [(0, 0), (1, 0), (0, 1), (0, 1), (1, 0), (1, 1)]
+
+const glass: float32x3 = (0.045, 0.26, 0.36)
+const lamp: float32x3 = (1.8, 1.27, 0.36)
+const salt: float32x3 = (1, 0.88, 0.66)
+const horizon: float32x3 = (1, 0.64, 0.42)
+
+pass lens: compute(2) {
+  kernel(i: element_index) -> float32x4 {
+    let e = shown(game.eyes[0])
+    if i == 0 { return (e.spot, e.far) }
+    return (e.yaw, e.pitch, if e.first then 0.69 else 0.51, 0)
+  }
+}
+
+positional fn view(a: float32x4, b: float32x4, screen: float32x2) -> Cameras.View {
+  return Cameras.view(spot = (a.x, a.y, a.z), turn = b.x, tilt = b.y, far = a.w, field = b.z, screen = screen)
+}
+
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, uv: float32x2) {
+    let uv = quad[i] * 4 - (1, 1)
+    ((uv, 0, 1), uv)
+  }
+  fragment(uv: float32x2) -> color0 {
+    let ray = Cameras.ray(view(lens[0], lens[1], screen_size), uv)
+    let d = ray / Vectors.magnitude(v = ray)
+    let angle = angle_turns((d.x, d.y))
+    let ridge = abs(sin_turns(angle * 13)) * 0.034 + abs(sin_turns(angle * 37)) * 0.013
+    var c = Cels.mix(horizon, (0.064, 0.24, 0.51), smoothstep(-0.04, 0.32, d.z))
+    let sun = Vectors.dot(a = d, b = (0.64, -0.739, 0.21))
+    if sun > 0.987 { c = Cels.mix(c, lamp, 0.22) }
+    if sun > 0.995 { c = lamp }
+    if d.z < ridge + sin_turns(angle * 5) * 0.028 + 0.04 { c = (0.64, 0.36, 0.38) }
+    if d.z < ridge * 0.8 + cos_turns(angle * 9) * 0.018 { c = (0.48, 0.26, 0.32) }
+    (c, 1)
+  }
+  draw 3
+}
+
+const cells = 352
+const row = cells + 1
+pass sand: compute(row * row) {
+  kernel(i: element_index) -> float32x4 {
+    let p: float32x2 = (float32(i % row) * 2 - cells, float32(i / row) * 2 - cells)
+    let z = Land.sand(p)
+    let slope = (Land.sand(p + (1, 0)) - z) * 0.62 + (Land.sand(p + (0, 1)) - z)
+    return (p, z, slope)
+  }
+}
+
+pass dunes: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, place: float32x4) {
+    let k = n + n / cells + (if i == 1 or i >= 4 then 1 else 0) + (if i == 2 or i == 3 or i == 5 then row else 0)
+    let p = sand[min(k, row * row - 1)]
+    (Cameras.project(view(lens[0], lens[1], screen_size), (p.x, p.y, p.z)), p)
+  }
+  fragment(place: float32x4) -> color0 {
+    let p: float32x2 = (place.x, place.y)
+    let distance = Vectors.magnitude(v = p - (lens[0].x, lens[0].y))
+    let drift = sin_turns(p.x * 0.071 + p.y * 0.12)
+    let line = sin_turns(p.y * 1.7 + p.x * 0.43 + drift * 0.42)
+    let grain = (1 - smoothstep(5, 42, distance)) * line * 0.03
+    let base = Cels.mix((0.86, 0.46, 0.2), (1, 0.76, 0.405), 0.58 + place.w * 2.6 + drift * 0.07 + grain)
+    var c = Cels.mix((0.51, 0.26, 0.29), base, smoothstep(-0.104, -0.09, place.w))
+    var shade: float32 = 0
+    for j in 0..Train.cars {
+      let f = shown(game.rig.units[j].frame)
+      let a = p - f.at
+      let local = abs(Train.inside(f.right, a + (0.76, -1.14)))
+      if local.x < 2.44 and local.y < 4.22 { shade = 0.75 }
+      let under = abs(Train.inside(f.right, a))
+      if under.x < 2.08 and under.y < 3.29 { shade = 1 }
+    }
+    for j in 0..Land.towers {
+      let rock = shown(Land.rocks[j])
+      let gap = p - (rock.x, rock.y)
+      let reach = clamp(gap.y / 0.74, 0, rock.w)
+      let d = abs(gap + (0.64, -0.74) * reach)
+      if max(d.x, d.y) < rock.z { shade = max(shade, 0.54) }
+    }
+    let boots = shown(game.soles)
+    let foot = p - (boots.x, boots.y)
+    if Vectors.dot(a = foot, b = foot) < 0.26 and shown(game.people[0].car) == none { shade = 1 }
+    c = Cels.mix(c, (0.21, 0.108, 0.205), shade) * (1 + grain + drift * 0.022)
+    (Cels.mix(c, horizon, smoothstep(60, 460, distance) * 0.87), 1)
+  }
+  draw 6, instances = cells * cells
+}
+
+struct Block { at: float32x3 = (0, 0, 0) half: float32x3 = (0, 0, 0) paint: float32x3 = (0, 0, 0) }
+positional fn box(at: float32x3, half: float32x3, paint: float32x3) -> Block {
+  return Block(at = at, half = half, paint = paint)
+}
+
+positional fn paint_of(car: u32) -> float32x3 {
+  if car == Train.bunk { return (0.83, 0.045, 0.12) }
+  if car == Train.store { return (0.065, 0.27, 0.94) }
+  if car == Train.garden { return (0.018, 0.63, 0.28) }
+  return (1, 0.32, 0.025)
+}
+
+positional fn shell(
+  k: u32,
+  car: u32 in 0..Train.cars,
+  live: bool,
+  near: bool,
+  open: float32,
+  front: bool,
+  back: bool,
+  cut: bool,
+  eye: float32x2,
+) -> Block {
+  let enamel = paint_of(car)
+  let bright = if live or near then lamp else Paints.teal
+  let s: float32 = if k % 2 == 0 then -1 else 1
+  let along: float32 = if k % 4 < 2 then -1 else 1
+  let linked = if s < 0 then front else back
+  let hide_side = cut and eye.x * s > 0.2
+  let hide_end = cut and eye.y * s > 0.2
+  if k == 0 { return box((0, 0, -0.27), (1.83, 3.6, 0.19), Paints.ink) }
+  if k == 1 { return box((0, 0, -0.065), (1.8, 3.59, 0.065), (0.23, 0.29, 0.32)) }
+  if k < 4 { return box((s * 1.56, 0, 0.01), (0.09, 3.52, 0.01), Paints.brass) }
+  if k < 8 { return box((s * 1.84, along * 2.29, 0.52), (0.39, 1.27, 0.085), enamel) }
+  if k < 12 {
+    return box(
+      (s * 1.7, along * 2.17, if hide_side then 0.09 else 0.48),
+      (0.1, 1.42, if hide_side then 0.09 else 0.48),
+      enamel,
+    )
+  }
+  if k < 16 {
+    if hide_side { return Block() }
+    return box((s * 1.71, along * 0.81, 1.13), (0.12, 0.09, 1.13), salt)
+  }
+  if k < 20 {
+    if hide_side or (cut and eye.y * along > 0.2) { return Block() }
+    return box((s * 1.65, along * 3.49, 1.13), (0.14, 0.13, 1.13), Paints.teal)
+  }
+  if k < 22 {
+    if cut { return Block() }
+    return box((s * 1.73, 0, 2.12), (0.12, 3.58, 0.17), enamel)
+  }
+  if k < 24 {
+    if hide_side { return Block() }
+    return box((s * 1.69, open * 1.47, 0.99), (0.068, 0.72, 0.99), Paints.teal)
+  }
+  if k < 26 {
+    if hide_side { return Block() }
+    return box((s * 1.77, open * 1.47, 1.24), (0.034, 0.39, 0.067), bright)
+  }
+  if k < 28 {
+    return box((s * 2, 0, -0.69), (0.23, 0.73, 0.065), Paints.brass)
+  }
+  if k < 32 {
+    if cut and eye.y * along > 0.2 { return Block() }
+    return box((s * 1.27, along * 3.48, 0.42), (0.45, 0.12, 0.42), enamel)
+  }
+  if k < 34 {
+    if linked or hide_end { return Block() }
+    return box((0, s * 3.49, 0.42), (0.83, 0.11, 0.42), enamel)
+  }
+  if k < 36 {
+    if cut { return Block() }
+    return box((0, s * 3.46, 2.14), (1.73, 0.14, 0.13), enamel)
+  }
+  if k < 40 {
+    if cut and eye.y * along > 0.2 { return Block() }
+    return box((s * 1.34, along * 3.63, 0.55), (0.22, 0.06, 0.13), bright)
+  }
+  if k < 44 and linked { return Block() }
+  if k < 42 { return box((0, s * 4.04, -0.29), (0.25, 0.46, 0.16), Paints.ink) }
+  if k < 44 {
+    return box(
+      (0, s * 4.38, -0.19),
+      (0.33, 0.12, 0.16),
+      if near then lamp else if s < 0 then Cels.kingfisher else Paints.brass,
+    )
+  }
+  if k < 46 {
+    if k == 45 and back { return box((0, Train.pin, -0.05), (0.84, Train.pin - Train.end, 0.05), Paints.brass) }
+    return Block()
+  }
+  if cut { return Block() }
+  if k == 46 { return box((0, 0, 2.31), (1.87, 3.64, 0.09), salt) }
+  if k == 47 { return box((0, 0, 2.406), (1.36, 3.36, 0.012), enamel) }
+  if k < 50 { return box((s * 1.6, 0, 2.51), (0.075, 3.47, 0.12), Paints.ink) }
+  if k < 54 { return box((s * 1.36, along * 3.61, 2.22), (0.112, 0.07, 0.082), bright) }
+  if k < 56 {
+    if car == 0 { return box((s * 1.46, -2.79, 2.71), (0.14, 0.29, 0.27), bright) }
+    if car == Train.bunk { return box((s * 1.34, 1.7, 2.91), (0.29, 1.1, 0.49), enamel) }
+    if car == Train.store { return box((s * 1.31, 0, 3.14), (0.35, 3.02, 0.73), enamel) }
+    return box((s * 1.34, 0, 3.86), (0.13, 0.13, 1.47), Paints.teal)
+  }
+  if k < 58 {
+    if car == Train.garden { return box((s * 1.34, 0, 5.05), (0.54, 1.21, 0.53), enamel) }
+    if car == Train.bunk { return box((s * 1.34, 1.7, 3.52), (0.21, 0.72, 0.15), salt) }
+    if car == Train.store { return box((s * 1.31, 0, 3.92), (0.38, 3.07, 0.07), salt) }
+    return box((s * 1.99, -2.55, 1.47), (0.17, 0.08, 0.24), glass)
+  }
+  return Block()
+}
+
+positional fn furniture(
+  k: u32,
+  car: u32,
+  shutter: float32,
+  crate: float32,
+  sprouts: float32,
+  rain: float32,
+  glow: float32,
+  seated: bool,
+) -> Block {
+  let s: float32 = if k % 2 == 0 then -1 else 1
+  let lit = Cels.mix(Paints.brass, lamp, glow)
+  if car == 0 {
+    if k == 0 { return box((0, -2.99, 0.5), (1.52, 0.36, 0.5), Paints.teal) }
+    if k == 1 { return box((0, -2.61, 0.96), (0.55, 0.075, 0.23), Paints.ink) }
+    if k == 2 { return box((0, -2, 0.35), (0.44, 0.42, 0.35), Paints.teal) }
+    if k == 3 { return box((0, -1.66, 0.89), (0.43, 0.085, 0.46), paint_of(0)) }
+    if k < 6 { return box((s * 0.32, -2.46, 1.04), (0.054, 0.07, 0.2), if seated then lamp else lit) }
+    if k < 10 {
+      return box(
+        ((float32(k) - 7.5) * 0.11, -2.52, 1.066),
+        (0.039, 0.027, 0.031),
+        Cels.mix(Cels.kingfisher, lamp, glow),
+      )
+    }
+  } else if car == Train.bunk {
+    if k == 0 { return box((-1.14, -2, 0.21), (0.49, 1.19, 0.21), Paints.teal) }
+    if k == 1 { return box((-1.14, -2, 0.5), (0.49, 1.17, 0.1), salt) }
+    if k == 2 { return box((-1.14, -2.84, 0.67), (0.41, 0.27, 0.07), Paints.cream) }
+    if k == 3 { return box((-1.14, -1.52, 0.64), (0.51, 0.68, 0.047), paint_of(car)) }
+    if k == 4 { return box((-1.33, -2.94, 1.51), (0.18, 0.18, 0.19), lit) }
+  } else if car == Train.store {
+    if k == 0 { return box((-1.5, -2.16, 0.91), (0.12, 0.93, 0.91), Paints.ink) }
+    if k < 3 { return box((-1.16, -2.16 + s * 0.91, 0.91), (0.44, 0.075, 0.91), paint_of(car)) }
+    if k == 3 { return box((-0.75, -2.16, 0.94 + shutter * 0.43), (0.056, 0.86, 0.88 - shutter * 0.43), glass) }
+    if k == 4 { return box((-0.67, -2.16, 0.21 + shutter * 0.84), (0.05, 0.65, 0.044), lit) }
+    if k == 5 { return box((-1.08, -0.87 - crate * 1.21, 0.355), (0.31, 0.3, 0.35), Paints.brass) }
+    if k == 6 { return box((-1.08, -0.87 - crate * 1.21, 0.55), (0.32, 0.31, 0.04), salt) }
+  } else {
+    if k == 0 { return box((-1.12, -2.03, 0.32), (0.48, 1.09, 0.32), Paints.teal) }
+    if k == 1 { return box((-1.12, -2.03, 1.95), (0.084, 1.09, 0.051), lit) }
+    let y = -2.84 + float32(k % 5) * 0.4
+    let high = 0.24 + sprouts * 0.21 + s * 0.056
+    if k < 7 { return box((-1.12, y, 0.64 + high), (0.05, 0.04, high), paint_of(car)) }
+    if k < 12 { return box((-1.12 + s * 0.12, y, 0.62 + high * 2), (0.22, 0.12, 0.12), (0.29, 0.78, 0.086)) }
+    if rain > 0 { return box((-1.07, y, 0.8 + fract(rain * 0.052 + y)), (0.04, 0.04, 0.09), (0.21, 0.81, 1)) }
+  }
+  return Block()
+}
+
+// A half stride ends when the other boot touches. Its length is measured on the floor.
+positional fn suit(k: u32, gait: float32, step: float32, grounded: bool, lying: bool, driving: bool) -> Block {
+  let s: float32 = if k % 2 == 0 then -1 else 1
+  let phase = fract((gait + (if k % 2 == 0 then 0 else 1)) * 0.5)
+  let stride = if step == 0 then 0 else if grounded then (0.5 - abs(phase - 0.5) * 2) * step else 0.18 * s
+  let lift = if step == 0 then 0 else if grounded then max(0, -sin_turns(phase)) * 0.24 else 0.19
+  if lying {
+    if k == 0 { return box((0, -0.68, 0.28), (0.24, 0.21, 0.22), salt) }
+    if k == 1 { return box((0, 0.06, 0.22), (0.29, 0.52, 0.17), Cels.kingfisher) }
+    if k < 4 { return box((s * 0.14, 0.72, 0.18), (0.11, 0.29, 0.12), Paints.ink) }
+    return Block()
+  }
+  let shift: float32 = if driving then -0.25 else 0
+  if k == 0 { return box((0, 0, 1.03 + shift), (0.25, 0.18, 0.34), Cels.kingfisher) }
+  if k == 1 { return box((0, 0, 1.58 + shift), (0.261, 0.23, 0.236), salt) }
+  if k == 2 { return box((0, -0.145, 1.59 + shift), (0.27, 0.125, 0.113), Paints.ink) }
+  if k == 3 { return box((0, 0.21, 1.09 + shift), (0.19, 0.09, 0.24), paint_of(0)) }
+  if k < 6 {
+    return box(
+      (s * 0.32, if driving then -0.27 else -stride * 0.54, 1.04 + shift),
+      (0.08, if driving then 0.26 else 0.11, if driving then 0.09 else 0.26),
+      salt,
+    )
+  }
+  if driving { return Block() }
+  if k < 8 { return box((s * 0.133, stride * 0.68, 0.41 + lift * 0.5), (0.11, 0.122, 0.35 - lift * 0.5), Paints.teal) }
+  return box((s * 0.133, stride - 0.036, 0.105 + lift), (0.12, 0.18, 0.105), Paints.ink)
+}
+
+const panels = 62
+const pieces = panels + 17
+const vehicle_parts = Train.cars * pieces
+const towers_end = vehicle_parts + Land.towers * 4
+pass models: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, colour: float32x3, edge: float32x2, size: float32x2) {
+    let v = view(lens[0], lens[1], screen_size)
+    let j = u32(n)
+    let w = shown(game.people[0])
+    var part = Block()
+    var bridge: u32 in 0..Train.cars? = none
+    var origin: float32x3 = (0, 0, 0)
+    var right: float32x2 = (1, 0)
+    var slope: float32x2 = (0, 0)
+    if j < vehicle_parts {
+      let c = min(j / pieces, Train.cars - 1)
+      let k = j % pieces
+      let f = shown(game.rig.units[c].frame)
+      let spring = shown(game.rig.units[c].ride.position)
+      right = f.right
+      origin = (f.at, spring.x)
+      slope = (spring.y, spring.z)
+      let cut = w.car != none and not w.driving and not shown(game.eyes[0].first)
+      if k >= panels - 4 and k < panels {
+        // The doors on both ends read distance to the same pin. They are clear
+        // before the walker reaches either sill, even on the inside of a turn.
+        let front = k < panels - 2
+        let s: float32 = if front then -1 else 1
+        let connected = if front then latest(game.rig.units[c].front) != none
+            else latest(game.rig.units[c].back) != none
+        let boots = shown(game.soles)
+        let joint = f.at + Train.out(right, (0, s * Train.pin))
+        let far = Vectors.magnitude(v = joint - (boots.x, boots.y))
+        let closed = smoothstep(2.1, 3.55, far)
+        if connected and closed > 0.01 and not (cut and s * Train.inside(right, (-v.right.y, v.right.x)).y > 0.2) {
+          let x: float32 = if k % 2 == 0 then -1 else 1
+          part = box((x * (0.82 - 0.41 * closed), s * 3.51, 1), (0.41 * closed, 0.052, 1), glass)
+        }
+      } else if k < panels {
+        let near = latest(game.rig.near) == c or (latest(game.rig.near) != none and latest(game.rig.tail) == c)
+        if k == 45 { bridge = latest(game.rig.units[c].back) }
+        part = shell(
+          k,
+          c,
+          latest(game.rig.units[c].live),
+          near,
+          shown(game.home.doors[c]),
+          latest(game.rig.units[c].front) != none,
+          latest(game.rig.units[c].back) != none,
+          cut,
+          Train.inside(right, (-v.right.y, v.right.x)),
+        )
+      } else {
+        part = furniture(
+          k - panels,
+          c,
+          shown(game.home.locker),
+          shown(game.home.crate),
+          shown(game.home.growth),
+          float32(latest(game.home.rain)),
+          if c == 0 and latest(game.rig.near) != none then 1 else shown(game.home.light[c]),
+          w.driving,
+        )
+      }
+    } else if j < towers_end {
+      let rock = shown(Land.rocks[min((j - vehicle_parts) / 4, Land.towers - 1)])
+      let tier = float32((j - vehicle_parts) % 4)
+      let half = rock.z * (1 - tier * 0.076)
+      let colour = if j % 4 == 3 then (0.81, 0.34, 0.14)
+          else if j % 4 == 1 then (0.42, 0.126, 0.072)
+          else (0.59, 0.19, 0.079)
+      part = box(
+        (rock.x, rock.y, Land.sand((rock.x, rock.y)) + rock.w * (tier * 0.25 + 0.09) - 1.6),
+        (half, half, rock.w * 0.14 + 1.6),
+        colour,
+      )
+    } else {
+      if not shown(game.eyes[0].first) and lens[0].w > 0.85 {
+        origin = shown(game.soles)
+        right = shown(game.right)
+        if not w.driving and not w.sleeping { right = Train.out(right, w.facing) }
+        part = suit(
+          j - towers_end,
+          w.gait,
+          if Vectors.magnitude(v = w.velocity) < 0.001 and w.grounded then 0 else if w.car == none then 1.28 else 0.88,
+          w.grounded,
+          w.sleeping,
+          w.driving,
+        )
+      }
+    }
+    if part.half.x == 0 { return (hidden, (0, 0, 0), (0, 0), (0, 0)) }
+    let axis = i / 12
+    let uv = quad[i % 6] * 2 - (1, 1)
+    let s: float32 = if i % 12 < 6 then -1 else 1
+    let a: float32x3 = if axis == 0 then (s, uv.x, uv.y) else if axis == 1 then (uv.x, s, uv.y) else (uv, s)
+    let h = part.half
+    let size = if axis == 0 then (h.y, h.z) else if axis == 1 then (h.x, h.z) else (h.x, h.y)
+    let p = part.at + h * a
+    // The far edge of this plank belongs to the other room, even on a bend.
+    var xy: float32x2 = (p.x, p.y)
+    if let next = bridge {
+      if a.y > 0 {
+        let other = shown(game.rig.units[next].frame)
+        let ride = shown(game.rig.units[next].ride.position)
+        origin = (other.at, ride.x)
+        slope = (ride.y, ride.z)
+        right = other.right
+        xy.y = -Train.end
+      }
+    }
+    let at = origin + (Train.out(right, xy), p.z + Vectors.dot(a = slope, b = xy))
+    let pos = Cameras.project(v, at)
+    let sun = Train.inside(right, (0.64, -0.74))
+    let light = (if axis == 0 then sun.x else if axis == 1 then sun.y else 1) * s
+    let lit = if part.paint.x > 1 then part.paint
+        else Cels.lit(Cels.noon, part.paint, clamp(0.55 + light * 0.6, 0.16, 1))
+    (pos, Cels.mix(lit, horizon, smoothstep(90, 550, pos.w) * 0.73), uv, size)
+  }
+  fragment(colour: float32x3, edge: float32x2, size: float32x2) -> color0 {
+    let gap = (float32x2(1) - abs(edge)) * size
+    (if min(gap.x, gap.y) < 0.014 then colour * 0.41 else colour, 1)
+  }
+  draw 36, instances = towers_end + 10
+}
+
+const slices = 24
+pass tyres: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, paint: float32x3, rim: float32x2) {
+    let c = u32(n) / 4
+    let k = u32(n) % 4
+    let s: float32 = if k % 2 == 0 then -1 else 1
+    let y: float32 = if k < 2 then -1 else 1
+    let f = shown(game.rig.units[c].frame)
+    let uv = quad[i % 6]
+    let face = i / (slices * 6)
+    let angle = (float32(i / 6 % slices) + uv.x) / slices
+    let turn = angle + shown(game.rig.units[c].travel) / 5.152
+    let r = if face == 1 then 1 else uv.y
+    let ring = (cos_turns(turn), sin_turns(turn)) * r
+    let width = if face == 1 then uv.y * 2 - 1 else if face == 0 then -1 else 1
+    let tread: float32 = Train.tyre
+    let xy = f.at + Train.out(f.right, (s * (Train.track + width * 0.356), y * Train.axle + ring.x * tread))
+    let high = shown(game.rig.units[c].hubs[k]) + ring.y * tread
+    let base = if i / 6 % 2 == 0 and face == 1 then Paints.ink else (0.072, 0.049, 0.086)
+    (Cameras.project(view(lens[0], lens[1], screen_size), (xy, high)), base, (cos_turns(angle), sin_turns(angle)) * r)
+  }
+  fragment(paint: float32x3, rim: float32x2) -> color0 {
+    let rad = Vectors.magnitude(v = rim)
+    if rad < 0.18 { return (Paints.brass, 1) }
+    if rad < 0.5 { return (if abs(rim.x) < 0.049 or abs(rim.y) < 0.049 then salt else glass, 1) }
+    if rad < 0.57 { return (Paints.ink, 1) }
+    (paint, 1)
+  }
+  draw slices * 18, instances = Train.cars * 4
+}
+
+const north: Glyphs.Look = Glyphs.look(control = Controls.first_button + 3, family = .gamepad)
+const west: Glyphs.Look = Glyphs.look(control = Controls.first_button + 4, family = .gamepad)
+pass button: graphics(screen, blend = over) {
+  vertex(i: vertex_index) -> (position, uv: float32x2) {
+    let o = shown(game.prompt)
+    if u32(o.action) == 0 or latest(game.people[0].driving) { return (hidden, (0, 0)) }
+    let c = min(o.car, Train.cars - 1)
+    let f = shown(game.rig.units[c].frame)
+    let h = shown(game.rig.units[c].ride.position)
+    let p = o.point
+    let spot = (f.at + Train.out(f.right, (p.x, p.y)), p.z + h.x + p.x * h.y + p.y * h.z)
+    let clip = Cameras.project(view(lens[0], lens[1], screen_size), spot)
+    let uv = quad[i] * 2.4 - (1.2, 1.2)
+    let offset: float32 = if u32(o.action) == u32(Rooms.Action.split) then 0.127 else 0
+    let at = clamp((clip.x, clip.y) / max(clip.w, 0.4) + (offset, -0.075), -0.89, 0.89)
+    ((at + uv * 36 / screen_size, 0, 1), uv)
+  }
+  fragment(uv: float32x2) -> color0 {
+    let split = u32(latest(game.prompt.action)) == u32(Rooms.Action.split)
+    let ink = Glyphs.ink(
+      shape = u32(north.shape),
+      points = if split then west.points else north.points,
+      at = uv,
+      point = 0.048,
+    )
+    let colour = if split then (0.25, 0.81, 1) else lamp
+    (Paints.ink * ink.x + colour * ink.y, ink.x)
+  }
+  draw 6
+}

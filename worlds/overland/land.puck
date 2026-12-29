@@ -1,0 +1,22 @@
+/// The two needles on the saddle leave a straight passage. The high shelf lies north of them.
+module Land
+import Lattices
+import Perlin
+
+/// Limit for vehicle centres. Sand continues past the last place a person can stand.
+export const edge = 300
+/// Centres, half widths and heights of the rock towers.
+export const towers = 5
+export const rocks: [fixed64x4; towers] = [
+  (-8, -64, 5, 26), (8, -64, 5, 32), (-173, -104, 9, 43), (143, -148, 7, 35), (62, 169, 12, 56)
+]
+
+/// Metres above the basin. The same surface supports the tyres and the mesh.
+export positional fn sand(p: Tx2) -> T where T in fixed64, float32 {
+  let wind = Lattices.Lattice(seed = 318)
+  let dune = Perlin.value(on = wind, cell = (0, 0), at = (p.x / 73 + p.y / 118, p.y / 46))
+  let ripple = Perlin.value(on = wind, cell = (13, 7), at = p / 19)
+  let d = p + (0, 158)
+  let shelf = clamp(1 - (d.x * d.x + d.y * d.y) / 4900, 0, 1)
+  return dune * 7 + ripple + shelf * shelf * 28
+}
