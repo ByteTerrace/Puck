@@ -85,8 +85,8 @@ export struct Had { cycle: u32 = 0 most_open: u32 = 0 too_deep: u32 = 0 too_many
 
 /// Numbers and counts the cycles among the functions that [codes] reach, which is what the steps of these are made by,
 /// for a run while the module is read. Their bodies are read, as those of all that they call, and their headers, which
-/// is all that a count asks. Nothing is told here, since [all] tells it of the whole module, and what each function said
-/// goes to [had], for [forgets]. A module whose cycles [all] has counted is left as it is.
+/// is all that a count asks. Nothing is told here, since [all] tells it of the whole module, and what each function
+/// said goes to [had], for [forgets]. A module whose cycles [all] has counted is left as it is.
 export positional fn counts_for(c: &Writing.Writer, codes: [Core.Code], had: &Lists.List(Had)) {
   if c.s.m.cycles.count != 0 { return }
   let count = c.s.m.functions.count

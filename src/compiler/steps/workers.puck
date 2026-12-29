@@ -1485,8 +1485,8 @@ positional fn writes_loop(
   own: u32,
 ) {
   t.w.looped.takes_late = cycle.depth != 0 and any(for edge in circle.edges {
-    edge.is_jump and Modules.takes_level(counts_of(&m, circle, edge.from), counts_of(&m, circle, edge.to), true)
-  })
+        edge.is_jump and Modules.takes_level(counts_of(&m, circle, edge.from), counts_of(&m, circle, edge.to), true)
+      })
   Lowering.opens_loop(&t.w)
   let blocks = stack(Lists.List(Block))
   let body = stack(Core.Body)

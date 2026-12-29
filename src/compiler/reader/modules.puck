@@ -205,8 +205,8 @@ export positional fn counts(f: Function) -> bool {
 // [Cycle.unheld].
 
 /// Whether a call of a function, which [counts_] says of it, can take a level of the depth, from a function of which
-/// [from] says the same. A call that stays open makes a new frame, which takes one. A tail call takes one only where its
-/// frame holds none, which is never so behind a caller that counts.
+/// [from] says the same. A call that stays open makes a new frame, which takes one. A tail call takes one only where
+/// its frame holds none, which is never so behind a caller that counts.
 export positional fn takes_level(from: bool, counts_: bool, is_tail: bool) -> bool {
   return counts_ and not (is_tail and from)
 }
