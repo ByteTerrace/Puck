@@ -35,16 +35,18 @@ export enum Group: u8 {
   covered = 15
   worlds_8 = 16
   own = 17
-  programs = 18
-  scribble = 19
-  states = 20
-  pages = 21
+  own_web = 18
+  programs = 19
+  scribble = 20
+  states = 21
+  pages = 22
 }
 
 /// All of them, in that order.
 export const groups: [Group] = [
   .seed, .cases, .std_web, .passes, .old_cases, .explain, .worlds_1, .worlds_check, .web_link, .web_compose,
-  .systemtrials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .programs, .scribble, .states, .pages
+  .systemtrials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .own_web, .programs, .scribble, .states,
+  .pages
 ]
 
 /// What a group is: its name as `--only` and the table say it, the group that has to be over before it starts, if one
@@ -219,6 +221,15 @@ export const rows: [Row; Group] = [
     "own-apart.txt",
     "the blocks that did not run both ways: no more of them and no other one",
     "a failed check, or a block that runs one way only and did not before"
+  ),
+  own_web = (
+    "own-web",
+    none,
+    4,
+    "the check of `own` with --passes --platform web: what the passes make of it, and as WebAssembly",
+    "own-web-apart.txt",
+    "the blocks that did not run both ways: no more of them and no other one",
+    "a failed check, one that does not say that it ran as WebAssembly, or a block that runs one way only and did not before"
   ),
   programs = (
     "programs",

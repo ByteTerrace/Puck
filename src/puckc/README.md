@@ -506,7 +506,8 @@ worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else 
 makes the first seed with another compiler than the one in the checkout. Where `--only` leaves the seed out, that
 compiler runs the groups, so a landing can be tried without touching the seed.
 
-The group `own` checks the program `puckc`, `programs` each other program of `check --program`, and `covered` holds the
+The group `own` checks the program `puckc`, `own-web` checks it once more with `--passes --platform web` and
+`scribble` with `--scribble`, `programs` each other program of `check --program`, and `covered` holds the
 Puck files that Git has under `src`, `tools` and `tests` to those programs. A file in no program makes the landing `BAD`
 and is named, unless [the list](landings.puck) of those that no check takes on the machine of a landing has it with why.
 The list is empty.
