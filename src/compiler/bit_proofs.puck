@@ -125,7 +125,8 @@ export struct Limit {
   ties: [Tied] = []
   plus: i128 = 0
   by: [Named] = []
-  or_none: bool = false    /// Whether 0 is one too, which is `none` of a `T?` that is one number (`spec/layout.md` §2).
+  or_none: bool = false    /// Whether [Limit.empty] is one too, which is `none` of a `T?` that is one number,
+  empty: u256 = 0          /// stored as that pattern (`spec/layout.md` §2).
 }
 
 /// The number of [kind] in the low bits of a lane of the parameters, and how many times it counts.
@@ -425,7 +426,7 @@ positional fn within(w: &Walk, limit: Limit) -> u32? {
     }
     if is_even { is = Circuits.both(&c, is, is_least(&w, word) ^ 1) }
   }
-  if limit.or_none { is = Circuits.either(&c, is, Circuits.same(&c, word, Circuits.number(&c, 0, wide))) }
+  if limit.or_none { is = Circuits.either(&c, is, Circuits.same(&c, word, Circuits.number(&c, limit.empty, wide))) }
   return is
 }
 
