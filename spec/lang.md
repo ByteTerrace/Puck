@@ -915,8 +915,8 @@ fn by_chain(op: u8, x: u32) -> u32 {
 - Every question that goes into it compares one and the same whole number of up to 64 bits with constants, by `==`, `!=`, `<`
   and the like, with up to 256 of them joined by `and`, `or` and `not`. The first question about anything else ends it, as
   does a call, a write or a loop between two questions, and what stands behind that can be a table of its own.
-  A number that two arms both work out does not end it if working it out cannot fail: it is worked out ahead. A read or
-  an arithmetic that claims to fit, shared that way, does.
+  A number that two arms both work out does not end it if working it out cannot fail: it is worked out ahead. An
+  arithmetic that claims to fit, shared that way, does.
 - A table has all numbers from the first one that is named to the last one, up to twelve for each stretch, though always up
   to 256 and never more than 65,519. If numbers that lie [far off](../cases/jumps-through-tables.puck) make it longer than
   that, the whole search stays comparisons, one after the other as they are written.
