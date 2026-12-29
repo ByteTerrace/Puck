@@ -123,6 +123,7 @@ fn command(start: ptr) -> u32 {
   try_constants(&r)
   try_scribbled(&r)
   try_given_up(&r)
+  try_in_part(&r)
   try_many(&r)
   try_compared(&r)
   try_files(&r)
@@ -1215,6 +1216,87 @@ positional fn try_given_up(r: &Run) {
         else "  and the same is known of it behind another block"
     hold(&r, what, holds, v.said)
   }
+}
+
+// A block of each kind of run: one that the interpreter finishes, one that it gives up behind some of its inputs, each
+// of which takes the same steps, and one that it gives up within all that it does.
+const parts: [u8] = """
+module Parts
+fn spin(x: u32, turns: u32 in 0..=4000000) -> u32 {
+  var sum: u32 = x
+  for i in 0..turns { sum = wrap(sum * 3 + i) }
+  return sum & 1
+}
+
+fn cheap(x: u32) -> u32 { return x }
+property(x: u32) { cheap(x = x) == x }
+
+fn near(x: u32) -> u32 { return spin(x = x, turns = 20000) }
+property(x: u32) { near(x = x) < 2 }
+
+fn never() -> u32 { return spin(x = 1, turns = 4000000) }
+example { never() < 2 }
+
+"""
+
+// Twice as far as `near` in `parts`, so half as many inputs fit into the steps of a block.
+const further: [u8] = """
+module Further
+fn spin(x: u32, turns: u32 in 0..=4000000) -> u32 {
+  var sum: u32 = x
+  for i in 0..turns { sum = wrap(sum * 3 + i) }
+  return sum & 1
+}
+
+fn far(x: u32) -> u32 { return spin(x = x, turns = 40000) }
+property(x: u32) { far(x = x) < 2 }
+
+"""
+
+// How many of its inputs the line of [said] for the `property` of [function] says ran both ways, or 0 where no line
+// does.
+positional fn part_of(said: [u8], function: [u8]) -> u64 {
+  let lines = stack(Texts.Cursor(rest = said))
+  while lines.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    if not Texts.starts_with(text = line, front = "in part: ") { continue }
+    let at = Texts.find(text = line, part = function) else { continue }
+    let words = stack(Texts.Cursor(rest = line[at + length(function)..] else ""))
+    return Texts.parse_u64(text = words.read_part(' ')) else 0
+  }
+  return 0
+}
+
+example {
+  part_of("in part: As native code: a.puck near property: 99 of 410 inputs\n", " near property: ") == 99
+  part_of("one way: As native code: a.puck near property for its steps\n", " near property") == 0
+}
+
+positional fn try_in_part(r: &Run) {
+  write(&r, "part/parts.puck", parts)
+  write(&r, "part/further.puck", further)
+  let kept = path(&r, "part/kept")
+  let words = stack(["check", path(&r, "part/parts.puck"), "--one-way", "--cache-at", kept])
+  let cold = result_of(&r, words)
+  let said = cold.text
+  let is_apart = Texts.find(text = said, part = "1 block was not run both ways") != none
+      and Texts.find(text = said, part = " never example for its steps") != none
+  hold(&r, "a block that the interpreter finished no input of did not run both ways", cold.code == 0 and is_apart, said)
+  let is_part = Texts.find(text = said, part = "1 block ran both ways for some of its inputs only") != none
+      and part_of(said, " near property: ") > 0
+  hold(&r, "  and one that it gave up behind some ran both ways in part", is_part, said)
+  hold(&r, "  and one that it finished is in neither list", Texts.find(text = said, part = " cheap ") == none, said)
+  let warm = result_of(&r, words)
+  let counted = said_of(&r, stack(["check", path(&r, "part/parts.puck"), "--cache-at", kept, "--cache-report"]))
+  let runs = runs_in(counted.text) else Runs()
+  hold(&r, "  and the runs are known to the next check", runs.known > 0 and runs.anew == 0, counted.text)
+  hold(&r, "  which says the same with them", warm.text == said, warm.text)
+  let other = result_of(&r, stack(["check", path(&r, "part/further.puck"), "--one-way", "--cache-at", kept]))
+  // Both are the steps of a block by the steps of an input, rounded down, so twice the one is the other within 2.
+  let near = part_of(said, " near property: ")
+  let far = part_of(other.text, " far property: ")
+  let is_half = far > 0 and sat(2 * far) <= sat(near + 2) and near <= sat(sat(2 * far) + 2)
+  hold(&r, "  and twice the steps of an input leave half as many of them", is_half, other.text)
 }
 
 // So many commands at once.
