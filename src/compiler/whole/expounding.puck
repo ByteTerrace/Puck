@@ -134,7 +134,7 @@ positional fn tell(m: &Shell.Shell, one: Codebook.Entry, folder: [u8]) -> u32 {
   p.write(it.found.messages.used())
   p.write(it.found.stops.used())
   let text = right(&m, one, folder, &it)
-  p.write(if Casing.is_mended(it.whole) then "\nAccepted, as puckc mends it:\n" else "\nAccepted:\n")
+  p.write(if Casing.is_mended(&m, it.whole) then "\nAccepted, as puckc mends it:\n" else "\nAccepted:\n")
   Codebook.say_program(&p, text)
   Shell.say(p.text.used())
   return 0
@@ -195,7 +195,7 @@ positional fn lacks(m: &Shell.Shell, one: Codebook.Entry, folder: [u8]) -> [u8] 
     return m.room.joined(["it does not say of itself that it is refused with ", one.code])
   }
   let has_right = Shell.is_file(path_of(&m, folder, one, ".fixed"))
-  if Casing.is_mended(text) == has_right {
+  if Casing.is_mended(&m, text) == has_right {
     return if has_right
         then "its edits mend it, so the `.fixed.puck` beside it says nothing more: leave out one of the two"
         else "nothing shows how it is right: let it say `// edits mend it`, or put a `.fixed.puck` beside it"
