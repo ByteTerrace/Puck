@@ -49,6 +49,9 @@ const most_others: u32 = 6
 const most_copied: u32 = 48
 // How many branches in each other are followed.
 const most_deep: u32 = 30
+// How many branches a step may lie inside the body of its loop: [follow] and [walked] begin at the body with
+// [most_deep] and give up where none is left, so they reach one level less.
+const most_inside: u32 = most_deep - 1
 // The most that a number of a turn lies behind its counter, the most bytes from one element to the next, and the most
 // turns that the question reckons with. Together they stay far inside 64 bits.
 const most_ahead: u64 = 1 << 20
@@ -162,7 +165,7 @@ positional fn is_quiet(c: &Edited.Code, body: u32) -> bool {
     if not is_known and not Edited.is_expression(op) { return false }
     var region = c.place(one).region
     var deep: u32 = 0
-    while region != body and deep <= most_deep bound most_deep + 2 {
+    while region != body and deep < most_inside bound most_deep + 2 {
       region = c.place((c.regions.get(region) else Pir.Region()).owner).region
       deep = sat(deep + 1)
     }
