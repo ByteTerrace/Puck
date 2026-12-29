@@ -95,6 +95,7 @@ fn command(start: ptr) -> u32 {
   try_mistakes(&r)
   try_known(&r)
   try_learned(&r)
+  try_one_way(&r)
   try_unsettled(&r)
   try_link(&r)
   try_recall(&r)
@@ -384,6 +385,52 @@ positional fn try_learned(r: &Run) {
   says(&r, "  and behind a mistake in that one", words, false, "error E019")
   write(&r, "learned/filler.puck", room.joined([empty, "fn less() -> u32 { return 1 }\n"]))
   says(&r, "  and it passes once nobody does", words, true, "All checks passed")
+}
+
+// ---- What did not run both ways
+
+// The interpreter gives the first of them up, and a landing holds the list of such blocks against the one before.
+const long: [u8] = """
+module Long
+fn turned(n: u32) -> u32 {
+  var x: u32 = 1
+  for i in 0..n { x = x * 5 % 65521 + i % 2 }
+  return x
+}
+example { turned(n = 6000000) > 0 }
+example { turned(n = 0) == 1 }
+
+"""
+
+// The lines of [text] that begin with "one way: ".
+positional fn one_way_lines(r: &Run, text: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let rest = stack(Texts.Cursor(rest = text))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if not Texts.starts_with(text = line, front = "one way: ") { continue }
+    r.program.room.push_all(&all, line)
+    r.program.room.push(&all, '\n')
+  }
+  return all.used()
+}
+
+positional fn try_one_way(r: &Run) {
+  let room = &r.program.room
+  let words = stack(["check", path(&r, "ways"), "--cache-at", path(&r, "ways/kept"), "--passes", "--one-way"])
+  let count: [u8] = "not run both ways"
+  write(&r, "ways/long.puck", long)
+  let cold = said_of(&r, words)
+  let first = one_way_lines(&r, cold.text)
+  hold(&r, "a block that the interpreter gives up is listed", cold.code == 0 and first != "", cold.text)
+  says(&r, "  and counted", words, true, count)
+  let warm = said_of(&r, words)
+  let is_same = warm.code == 0 and one_way_lines(&r, warm.text) == first
+  hold(&r, "  and the list is the same where what came of it is known", is_same, warm.text)
+  write(&r, "ways/long.puck", room.joined([long, "fn other() -> u32 { return 1 }\n"]))
+  let edited_one = said_of(&r, words)
+  let is_kept = edited_one.code == 0 and one_way_lines(&r, edited_one.text) == first
+  hold(&r, "  and behind an edit of something else", is_kept, edited_one.text)
 }
 
 struct Result { code: u32 = 1 text: [u8] = "" }
