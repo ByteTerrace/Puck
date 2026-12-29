@@ -355,14 +355,22 @@ positional fn nothing_silent(s: &Subjects.Subject) {
     let m = &s.home_of(k)[0] else { continue }
     if m.is_broken { return }
   }
-  let say = "Checking this declaration failed without a diagnostic"
-  for one in s.m.declared.used() { if one.state == .broken { s.stop(one.node, say) } }
+  for one in s.m.declared.used() { if one.state == .broken { untold_stop(&s, one.node, one.name) } }
   // Who makes such a struct is not told that it lacks the member, so a mistake has to have been told of the default.
   for one in s.m.declared.used() {
-    if one.state == .known and one.type != 0 and s.row(one.type).is.marks & .unsaid != .none { s.stop(one.node, say) }
+    if one.state == .known and one.type != 0 and s.row(one.type).is.marks & .unsaid != .none {
+      untold_stop(&s, one.node, one.name)
+    }
   }
-  for one in s.m.constants.used() { if one.state == .broken { s.stop(one.node, say) } }
-  for one in s.m.functions.used() { if one.state == .broken { s.stop(one.node, say) } }
+  for one in s.m.constants.used() { if one.state == .broken { untold_stop(&s, one.node, one.name) } }
+  // A function that lacks a part of its code is not judged for memory, which is said to be for a mistake that was told.
+  for one in s.m.functions.used() {
+    if one.state == .broken or one.is_wrong { untold_stop(&s, one.node, one.name) }
+  }
+}
+
+positional fn untold_stop(s: &Subjects.Subject, node: u32, name: u32) {
+  s.stop(node, s.kept.joined(["Checking `", s.text(name), "` failed without a diagnostic"]))
 }
 
 positional fn has_room(s: &Subjects.Subject) -> bool {

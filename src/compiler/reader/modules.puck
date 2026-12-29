@@ -140,6 +140,9 @@ export struct Function {
   state: State = .unknown   /// How far its code is.
   /// Whether a mistake took a part of its code, or a proof of it failed, so that nobody runs it.
   is_wrong: bool = false
+  /// Whether it is a `migrate` that reads `old` where no state before is known. It has no code, and nothing is wrong
+  /// with it.
+  awaits_before: bool = false
   params: Spans.Span = Spans.Span()  /// In [Module.params].
   gives: u32 = 0            /// The type of its result, or 0,
   said: u32 = 0             /// and that of which its claims speak where types were put in for what it leaves open.

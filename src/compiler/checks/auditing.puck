@@ -145,6 +145,8 @@ positional fn keeps(
   let f = m.functions.get(at) else { return false }
   let room = stack(Supplies.Supply)
   room.open(&from)
+  // Nobody calls a `migrate`, so nothing has to be said of one that has no code.
+  if f.awaits_before { return false }
   // What the code that is there does says nothing of what the whole of it does.
   if f.is_wrong {
     let lost = stack(Lists.List(Modules.Kept))
@@ -284,7 +286,7 @@ export positional fn function(
   Comparables.check(&types, &m, &body, &tree, &book)
   // A module that stopped has no summaries, so nothing is known of what its functions keep. It is refused anyway. And
   // of a function that lacks a part of its code nothing is said but that.
-  if m.stops != 0 or f.is_wrong { return true }
+  if m.stops != 0 or f.is_wrong or f.awaits_before { return true }
   let l = stack(Lifetimes.Lifetimes)
   l.effort = effort
   if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return false }

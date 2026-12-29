@@ -1,4 +1,9 @@
-// Without a state before nobody knows what `old` holds, so what comes from it is right wherever it stands.
+// Without a state before nobody knows what `old` holds, so what comes from it is right wherever it stands. A `migrate`
+// that reads it is not judged for memory, which is said, and nothing is wrong with what it calls.
+// puckc check prints "2 `migrate` blocks read `old` where no state before is known"
+// puckc check prints "not judged for memory: Olden.migrate, Tank.migrate"
+// puckc check lacks "there are mistakes in"
+// puckc check lacks "not judged whole"
 module Whole
 state { n: u32 = 0 m: u32 = 0 }
 fn change(own: &State) { own.n = 1 }
@@ -73,3 +78,8 @@ module Numbered
 input most: u32
 state { n: u32 = 0 }
 migrate { n = most }
+
+// A field that this state never had may be one that the older state has.
+module Tank
+state { millilitres: u64 = 0 }
+migrate { millilitres = u64(old.gallons) * 1000 }
