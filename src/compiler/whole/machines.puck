@@ -159,7 +159,8 @@ export positional fn calls(m: &Machine, room: &Supplies.Supply, to: &Lists.List(
   for nth in 0..Interpreter.open_calls(&m.run) {
     let at = Interpreter.open_function(&m.run, nth) else { continue }
     for one in m.made.all.used() {
-      if (m.made.row_of(one.symbol) else nowhere) != at { continue }
+      // All code that was handed in has one name, so its row is found by each of them.
+      if one.function == nowhere or (m.made.row_of(one.symbol) else nowhere) != at { continue }
       room.push(&to, Halt(home = one.home, function = one.function))
     }
   }

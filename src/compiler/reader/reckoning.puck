@@ -165,9 +165,19 @@ export positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
     c.s.quoted(node, "This expression"),
     doubt.why,
   )
-  var whole = node
-  while whole != 0 and c.s.kind(whole) != .Constant bound nowhere { whole = c.s.tree.parent(whole) }
-  Naming.instead(&c.s, if whole == 0 then node else c.s.part(whole, sat(c.s.count(whole) - 1)), "\nplaceholder: 0")
+  var mended = node
+  if let whole = constant_around(&c, node) { mended = c.s.part(whole, sat(c.s.count(whole) - 1)) }
+  Naming.instead(&c.s, mended, "\nplaceholder: 0")
+}
+
+/// The constant in which [node] stands, or `none` for what stands in none, as a default of a member does.
+export positional fn constant_around(c: &Writing.Writer, node: u32) -> u32? {
+  var at = node
+  while at != 0 bound nowhere {
+    if c.s.kind(at) == .Constant { return at }
+    at = c.s.tree.parent(at)
+  }
+  return none
 }
 
 /// Puts the numbers behind [to] that [node] gives as a value of the type [type], one for each lane of each of its
