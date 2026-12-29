@@ -807,8 +807,10 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       Sourcing.learned_of_others(&p, k, &m.room, &said)
       unjudged = sat(unjudged + Making.halves_of(&h, k, &names))
     }
-    // One that nothing leads to after all says nothing, unless another command knows better.
-    if not is_read and (v.lies[at] else Learned()).is_known { continue }
+    // One that nothing leads to after all says nothing, and one with a mistake, or that names a module with one, says
+    // only a part. What is known of its code holds all the same: the mistake can be in a test, which [lie_key] leaves
+    // out. If this forgot it, [still_hold] would let sources fall that [decide] finds again, in each reading anew.
+    if (not is_read or not is_right) and (v.lies[at] else Learned()).is_known { continue }
     let all = stack(Lists.List(Lie))
     for one in said.used() { m.room.push(&all, Lie(home = v.names.find(one.home), said = one.said)) }
     let now = Learned(is_known = is_right, all = all.used(), unjudged = unjudged, names = m.room.copy(names.used()))

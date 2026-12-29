@@ -803,8 +803,8 @@ positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
   return seen
 }
 
-/// How many modules the language calls by itself ([Relied]), and the name of each. One that is asked has them read in
-/// front of it, whether it names them or not.
+/// How many modules the language calls by itself ([Relied]), and the name of each. One that is asked, or that an
+/// earlier command asked, has them read in front of it, whether it names them or not.
 export const relied_count: u32 = 4
 export positional fn relied(nth: u32 in 0..relied_count) -> [u8] {
   return match nth {
@@ -868,7 +868,8 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
   let end = tree.node(unit.node).next
   let t = &table(&p)[0] else { return false }
   let needs = stack(Lists.List(u32))
-  if unit.is_asked {
+  // One that is known has bodies to read too, with the same calls in them as when it was asked.
+  if unit.is_asked or unit.is_known {
     for nth in 0..relied_count {
       let at = names.modules.get(t.enter_run(relied(nth))) else { continue }
       if at == k { continue }
