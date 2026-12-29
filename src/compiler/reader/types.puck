@@ -353,18 +353,23 @@ export positional fn move_fact_term(fact: &[u8], nth: u32, atom: u32) {
   Views.write_number(&fact, at, 8, u64(atom))
 }
 
-/// The most bytes of one room of a frame: what `stack(..)` makes, a list or a local array. A thread that Windows begins
-/// has so much stack in all, unless it is asked for more: a larger room fits on no such thread. Room of that size comes
-/// from a source, such as an arena over pages of the system. What all rooms of all open calls take together is known
-/// once there is code, where the linker holds it to the stack of a thread.
+/// The most bytes of one room of a frame in a function that is not a test: what `stack(..)` makes, a list or a local
+/// array. Such a function may run on a thread that `Os.thread` starts with 1 MiB of stack, as the threads of the
+/// compiler do (`whole/apart.puck`, `whole/performing.puck` and others), and the linker holds no chain of such a thread
+/// to its size. A test runs on the thread that `check` starts with `Os.deep_stack`, which `whole/establishing.puck`
+/// holds it to instead. Room of more than this comes from a source, such as an arena over pages of the system.
 export const most_stack_bytes: u32 = 1 << 20
 
 /// Tells of a buffer that `stack(..)` would make with more than [most_stack_bytes], which stands for `{number}`, where
 /// `{a}` is the number of its elements that fit.
-export const stack_too_long: [u8] = "This stack buffer may exceed {number} bytes\nnote: At most {a} elements fit. A thread that Windows begins has no more stack than that in all.\nhelp: Limit the length, or take the room from a source, such as an arena over pages."
+export const stack_too_long: [u8] = "This stack buffer may exceed {number} bytes\nnote: At most {a} elements fit. A buffer is held to 1 MiB, the stack of a thread that `Os.thread` starts with 1 MiB.\nhelp: Limit the length, or take the room from a source, such as an arena over pages."
 
-/// The same for any other room, of `{a}` bytes.
-export const room_too_large: [u8] = "This takes {a} bytes of the stack, and one room of a frame takes at most {number}\nnote: A thread that Windows begins has no more stack than that in all.\nhelp: Take the room from a source, such as an arena over pages."
+/// The same for one room of a function that is not a test, of `{a}` bytes, in the function `{b}`.
+export const room_too_large: [u8] = "`{b}` takes {a} bytes of the stack in one room, and one room of a frame takes at most {number}\nnote: Such a function may run on a thread that `Os.thread` starts with 1 MiB of stack.\nhelp: Take the room from a source, such as an arena over pages."
+
+/// The same for one room of a test of `{a}` bytes, in the test `{b}`. A test runs on the thread that `check` starts
+/// with `Os.deep_stack` bytes of stack, which is `{number}`.
+export const test_room_too_large: [u8] = "`{b}` takes {a} bytes of the stack in one room, and a test has {number} bytes of stack in all\nnote: `check` runs each test on a thread that has that much stack.\nhelp: Take the room from a source, such as an arena over pages."
 
 /// Between which numbers the count of elements lies that a view of the type [type] can show, or for which there is room
 /// in the frame of a function if [is_room]. That takes [most_stack_bytes] at most.
