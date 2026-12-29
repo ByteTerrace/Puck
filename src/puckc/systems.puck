@@ -1,6 +1,7 @@
 /// What puckc knows of each system that it makes programs for: what it is called, and which files of the checkout are
-/// its compiler, its host and its node. A page of the web is one of them. The module is raw because [Os] is, which says
-/// the system that puckc itself runs on.
+/// its compiler, its host and its node. A page of the web is one of them. And which files each program of the checkout
+/// is made of, those that are no system's too. The module is raw because [Os] is, which says the system that puckc
+/// itself runs on.
 raw module Systems
 import Lists
 import Os
@@ -19,7 +20,7 @@ positional struct Row {
   compiler: [u8]
 }
 
-const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/test-root/root.puck"
+const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck"
 // A node takes of these what its declaration names, so the files of all systems lie among those of each.
 const node_everywhere: [u8] = "src/node src/os src/gpu"
 
@@ -132,6 +133,119 @@ export positional fn paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.L
     m.sort_paths(&found)
     for one in files.used() { if Texts.ends_with(text = one.text, end = ".puck") { m.room.push(&to, one) } }
   }
+}
+
+// ---- The programs of the checkout
+
+/// The programs of the checkout, each by the files that `check` needs together. A module name stands once in a program,
+/// so files that share one are of two. Every Puck file under `src`, `tools` and `tests` is in one
+/// ([Landings.uncovered]).
+export enum Program: u8 {
+  puckc = 0
+  channel = 1
+  node = 2
+  host_windows = 3
+  host_linux = 4
+  host_web = 5
+  launcher = 6
+  system_memory = 7
+  net = 8
+  net_page = 9
+  tools = 10
+  trials = 11
+  worlds = 12
+  worlds_fall = 13
+}
+
+/// All of them, by their numbers.
+export const programs: [Program] = [
+  .puckc, .channel, .node, .host_windows, .host_linux, .host_web, .launcher, .system_memory, .net, .net_page, .tools,
+  .trials, .worlds, .worlds_fall
+]
+
+// What `--program` calls a program, and the files that it has beside those which [program] adds for its systems, as a
+// line for [paths].
+positional struct Whole { word: [u8] files: [u8] }
+
+const wholes: [Whole; Program] = [
+  puckc = ("puckc", ""),
+  channel = (
+    "channel",
+    "src/channel src/node/plans.puck src/node/players.puck src/node/refusals.puck src/host/channeldownloads.puck src/host/release.puck"
+  ),
+  node = ("node", "src/std"),
+  host_windows = ("host-windows", "src/std"),
+  host_linux = ("host-linux", "src/std"),
+  host_web = ("host-web", "src/std src/host/web/sampler.puck"),
+  launcher = (
+    "launcher",
+    "src/launcher src/host/gates.puck src/host/faults.puck src/host/store src/host/channeldownloads.puck src/host/storedhosts.puck src/host/installs.puck src/host/terminal.puck src/host/win src/std"
+  ),
+  system_memory = ("system-memory", "src/system/* src/system/memory/* src/std"),
+  net = ("net", "src/azure src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"),
+  // The trials of `src/azure` in a page, and those of `src/system` there.
+  net_page = (
+    "net-page",
+    "src/azure src/net/web src/host/web/os.puck src/host/gates.puck src/host/faults.puck tests/pagetrials tests/nettrials/azure_trials.puck tests/nettrials/storage_trials.puck tests/nettrials/trial_runs.puck tests/nettrials/judges.puck tests/nettrials/stands.puck tests/nettrials/thing_stand.puck tests/nettrials/entra_stand.puck tests/nettrials/blob_stand.puck tests/systemtrials/promises.puck tests/systemtrials/page_of_system.puck src/std"
+  ),
+  tools = (
+    "tools",
+    "tools src/puckc/repositories.puck src/host/letters.puck src/host/team.puck src/host/gates.puck src/host/faults.puck src/host/win src/compiler/files.puck src/compiler/form.puck src/compiler/grammar.puck src/compiler/kinds.puck src/compiler/purposes.puck src/compiler/said.puck src/compiler/words.puck src/std"
+  ),
+  trials = (
+    "trials",
+    "tests/agenttrials tests/checktrials tests/consoletrials tests/datagramtrials/peer.puck tests/datagramtrials/relay.puck tests/jumptrials tests/losstrials tests/nettrials tests/pages tests/rivals tests/systemtrials/childpromises.puck tests/systemtrials/hoststops.puck tests/systemtrials/promises.puck tests/systemtrials/systemtrials.puck tests/threadtrials tools/fuzz/verdicts.puck src/puckc/datagramserving.puck src/puckc/httpconnections.puck src/node/plans.puck src/node/players.puck src/node/refusals.puck src/node/seats.puck src/node/stages.puck src/os/datagramsockets.puck src/os/linux/datagramsockets.puck src/os/web/datagramsockets.puck src/os/win/datagramsockets.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/azure src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
+  ),
+  // Two worlds of one name are two programs.
+  worlds = (
+    "worlds",
+    "tests/datagramtrials/echo tests/edits tests/instants tests/pagevisits tests/rows/* !tests/rows/fall.puck tests/shadertrials src/std"
+  ),
+  worlds_fall = ("worlds-fall", "tests/rows/fall.puck src/std")
+]
+
+/// What `--program` calls it.
+export positional fn program_word(which: Program) -> [u8] { return wholes[which].word }
+
+/// The program that [word] names, or `none`.
+export positional fn program_named(word: [u8]) -> Program? {
+  for which in programs { if wholes[which].word == word { return which } }
+  return none
+}
+
+/// Puts the files of the program [which] behind [to], from the checkout at [root]. The compiler and what is linked with
+/// it are those of the system that puckc runs on.
+export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &Lists.List(Shell.Path)) {
+  match which {
+    puckc, channel {
+      compiler(&m, root, own, &to)
+      services(&m, root, own, &to)
+    }
+    node { node(&m, root, &to) }
+    host_windows { hosted(&m, root, .windows, &to) }
+    host_linux { hosted(&m, root, .linux, &to) }
+    host_web { hosted(&m, root, .web, &to) }
+    launcher, net, tools, trials { services(&m, root, .windows, &to) }
+    net_page { services(&m, root, .web, &to) }
+    system_memory, worlds, worlds_fall { }
+  }
+  paths(&m, root, wholes[which].files, &to)
+}
+
+positional fn hosted(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
+  host(&m, root, system, &to)
+  services(&m, root, system, &to)
+}
+
+example {
+  (program_named("puckc") else .node) == .puckc and (program_named("worlds-fall") else .node) == .worlds_fall
+  program_named("") == none and program_named("host") == none
+}
+
+// Each program is called by one word, which names it again.
+property(one: u32 in 0..=13) {
+  let which = programs[one] else { return }
+  u32(which) == one and (program_named(program_word(which)) else .puckc) == which
 }
 
 example {

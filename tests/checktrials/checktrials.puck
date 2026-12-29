@@ -320,8 +320,9 @@ positional fn try_known(r: &Run) {
   hold(&r, "  and where only that module is changed", said.code == 0, said.text)
 }
 
-// The code of `puckc` and its result with the arguments [words], without what it says beside that.
 struct Result { code: u32 = 1 text: [u8] = "" }
+
+// The code of `puckc` and its result with the arguments [words], without what it says beside that.
 positional fn result_of(r: &Run, words: [[u8]]) -> Result {
   let said = stack(Lists.List(u8))
   let order = Children.Order(path = r.puckc, output = .pipe)
