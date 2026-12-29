@@ -152,6 +152,11 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   Trapping.words(&host, m.lessens, &processor)
   let v = stack(Verdicts.Book)
   Verdicts.open(&m, &v, sources.used(), processor, true, asked.tries.effort)
+  // The usual way comes first, and in front of it the plain one if that is another, since a verdict tells of it.
+  let ways = stack(Lists.List(Examining.Way))
+  if asked.tries.upper or asked.tries.scribbles { m.room.push(&ways, .plain) }
+  Examining.ways_of(&m.room, asked.tries, &ways)
+  v.asks_all = ways.count > 1
   var code: u32 = 0
   var is_done = false
   var is_settled = true
@@ -165,7 +170,7 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     Verdicts.decide(&m, &v)
     if m.reports_cache { report(&m, &v) }
     let round = stack(Round())
-    if not reading(&m, &v, asked, host, &round) { continue }
+    if not reading(&m, &v, asked, ways.used(), host, &round) { continue }
     is_done = true
     code = round.code
     // It is told in front of any praise and where that goes, so that nobody reads the praise alone.
@@ -175,8 +180,12 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
       tell(m.room.joined([first, fell, last]), asked.json)
     }
     say_unjudged(&m, &v, asked)
-    let told = stack(Examining.Told)
-    if code == 0 and not tried_again(&m, sources.used(), asked, host, &told) { code = wrong }
+    let told = round.more
+    if code == 0 and asked.tries.arm64 != "" {
+      let why = Emulating.wrong(&m, sources.used(), asked.tries.arm64)
+      tell(why, asked.json)
+      if why != "" { code = wrong }
+    }
     let untried = Examining.untried_words(&m.room, round.untried)
     let unended = Examining.unended_words(&m.room, round.unended)
     let seconds = asked.tries.effort.test_seconds
@@ -232,11 +241,23 @@ struct Round {
   ran: Verdicts.Counts = Verdicts.Counts()
   untried: Examining.Untried = Examining.Untried()
   unended: Examining.Untried = Examining.Untried()
+  more: More = More()
 }
 
-// Checks the sources that [v] asks for, says what is wrong with them, and has [v] keep what is right. Returns `false`,
-// and says nothing, if another one has to be checked with them after all.
-positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Hosting.Host, round: &Round) -> bool {
+// What the ways of a check tell beside what is wrong (`Examining.Told`), in memory of the command.
+struct More { cut: u32 = 0 stays: u32 = 0 untaken: [u8] = "" unread: u32 = 0 unread_at: [u8] = "" }
+
+// Checks the sources that [v] asks for, runs their blocks in each of [ways], says what is wrong with them, and has [v]
+// keep what is right. The ways behind the first one run where that found nothing wrong. Returns `false`, and says
+// nothing, if another one has to be checked with them after all.
+positional fn reading(
+  m: &Shell.Shell,
+  v: &Verdicts.Book,
+  asked: Asked,
+  ways: [Examining.Way],
+  host: Hosting.Host,
+  round: &Round,
+) -> bool {
   let h = stack(Making.Making)
   let w = stack(Worldmaking.Maker)
   if not Making.open(&h, &m.system) or not Worldmaking.open(&w, &m.system) {
@@ -258,10 +279,30 @@ positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Ho
   let has_plans = any(for at in v.plans.used() { Verdicts.how_of(&v, at) == .asked })
   var holds_still = true
   let told = stack(Examining.Told)
-  let tries = Examining.Tries(least = asked.tries.least)
-  let is_right = Examining.check_tried(&h, Commands.deep_crew(&m), &told, host, &m.system, tries)
+  let crew = Commands.deep_crew(&m)
+  let s = stack(Examining.Session)
+  let has_begun = Examining.begin(&s, &h, crew, &told, host, &m.system, asked.tries, ways)
+  if has_begun { let _ = Examining.go(&s, &h, crew, &told, host, &m.system, ways[0] else .plain) }
   Verdicts.learns(&m, &v, &h)
   holds_still = Verdicts.still_hold(&m, &v)
+  add(&m, &round.more, told)
+  for way in (ways[1..] else []) {
+    if not holds_still or not has_begun or h.program.wrong != 0 { break }
+    let found = stack(Examining.Told)
+    let own = stack(host)
+    if way == .reads and not ReaderHosting.open(&own) {
+      Sourcing.complain(
+        &h.program,
+        "puckc",
+        "no block ran as ARM64 code: the reader needs machine code of this processor to run in",
+      )
+      break
+    }
+    let _ = Examining.go(&s, &h, crew, &found, own, &m.system, way)
+    add(&m, &round.more, found)
+  }
+  Examining.end(&s)
+  let is_right = has_begun and h.program.wrong == 0
   // The declarations of worlds and nodes are held against the modules where those are right.
   var are_held = false
   var hold = true
@@ -297,83 +338,14 @@ positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Ho
   return holds_still
 }
 
-// Runs all blocks again in each way that [asked] asks for beside the usual one. What a way finds is a fault of `puckc`,
-// since the blocks hold by themselves, so nothing of it is kept for the next time. Returns whether all hold.
-positional fn tried_again(
-  m: &Shell.Shell,
-  sources: [Assembling.Source],
-  asked: Asked,
-  host: Hosting.Host,
-  told: &Examining.Told,
-) -> bool {
-  let all = asked.tries
-  let usual = Examining.Tries(
-    passes = all.passes,
-    upper = all.upper,
-    scribbles = all.scribbles,
-    least = all.least,
-    effort = all.effort,
-  )
-  var as_web = usual
-  as_web.web = true
-  let ways = stack([usual, Examining.as_written(all), as_web])
-  let is_asked = stack([all.passes or all.upper or all.scribbles, all.passes, all.web])
-  for nth in 0..3 {
-    if not is_asked[nth] { continue }
-    let tries = ways[nth]
-    let h = stack(Making.Making)
-    if not Making.open(&h, &m.system) {
-      return Checkouts.refuse(first = "out of memory", second = "", third = "") == 0
-    }
-    h.program.effort = all.effort
-    h.program.lines_known = LineBooks.of(&m)
-    for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
-    let found = stack(Examining.Told)
-    let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
-    if not holds { say(&m, &h.program, asked.json) }
-    told.cut = sat(told.cut + found.cut)
-    // Each way has the passes go over the same calls, so they are not added.
-    told.stays = max(told.stays, found.stays)
-    // Each way says the same of the same functions, so one of them is kept.
-    if told.untaken == "" { told.untaken = m.room.copy(found.untaken) }
-    Making.close(&h)
-    if not holds { return false }
-  }
-  if all.reads and not read_again(&m, sources, asked, &told) { return false }
-  if all.arm64 == "" { return true }
-  let why = Emulating.wrong(&m, sources, all.arm64)
-  tell(why, asked.json)
-  return why == ""
-}
-
-// Runs all blocks once more as ARM64 code in the reader of `puckc` ([ReaderHosting]). Returns whether all hold, and
-// says why where none can run.
-positional fn read_again(m: &Shell.Shell, sources: [Assembling.Source], asked: Asked, told: &Examining.Told) -> bool {
-  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
-  if not ReaderHosting.open(&host) {
-    tell("no block ran as ARM64 code: the reader needs machine code of this processor to run in\n", asked.json)
-    return false
-  }
-  let h = stack(Making.Making)
-  if not Making.open(&h, &m.system) {
-    return Checkouts.refuse(first = "out of memory", second = "", third = "") == 0
-  }
-  h.program.effort = asked.tries.effort
-  for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
-  let tries = Examining.Tries(
-    passes = asked.tries.passes,
-    reads = true,
-    least = asked.tries.least,
-    effort = asked.tries.effort,
-  )
-  let found = stack(Examining.Told)
-  let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
-  if not holds { say(&m, &h.program, asked.json) }
-  told.unread = found.unread
-  // Their places lie in memory of the program, which goes now.
-  told.unread_at = m.room.copy(found.unread_at)
-  Making.close(&h)
-  return holds
+// Adds to [to] what one way told of.
+positional fn add(m: &Shell.Shell, to: &More, told: Examining.Told) {
+  to.cut = sat(to.cut + told.cut)
+  // Each way has the passes go over the same calls and functions, so they are not added.
+  to.stays = max(to.stays, told.stays)
+  if to.untaken == "" { to.untaken = m.room.copy(told.untaken) }
+  to.unread = sat(to.unread + told.unread)
+  if to.unread_at == "" { to.unread_at = m.room.copy(told.unread_at) }
 }
 
 positional fn is_told(p: &Sourcing.Program, one: Sourcing.Told) -> bool {

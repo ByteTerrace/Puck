@@ -135,6 +135,10 @@ export struct Making {
   aside: [u32] = []                // The symbols of the functions that were made for the lines alone.
   kept_calls: u32 = 0              /// The calls that a line may fit and that stay since `Swaps` came to a limit.
   untaken: [u8] = ""               /// The functions that the passes could not finish ([Polishing.Polish.untaken]).
+  written: Pir.Module              // The steps as they are written, and
+  passed: Pir.Module               // what the passes made of them, for who runs them in several ways ([begin_way]).
+  is_shared: bool                  // Whether somebody does,
+  has_passed: bool                 // and whether [passed] is there.
   again: Edited.Code               // What [through_web] works in, which holds steps until [close].
   is_again: bool
 }
@@ -556,6 +560,41 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
   let how = Polishing.Order(roots = roots.used(), crew = crew)
   if not passed(&h, how) { return false }
   return verified(&h, &told)
+}
+
+/// Has the steps, whose lines with `=>` are decided, be run in several ways, each between [begin_way] and [end_way].
+export positional fn share_steps(h: &Making) {
+  h.written = h.steps
+  h.is_shared = true
+}
+
+/// Has [steps] be those that the next way begins with: as they are written, or, where [polishes] says so, what [polish]
+/// made of them. Returns whether they are there. If not they are as written, and [polish] has to follow. What a way
+/// does to the steps, and to the names and tables with them, reaches no other: each has rows of its own.
+export positional fn begin_way(h: &Making, polishes: bool) -> bool {
+  if not h.is_shared { return not polishes }
+  let is_there = not polishes or h.has_passed
+  h.steps = if polishes and h.has_passed then h.passed else h.written
+  h.is_polished = polishes and h.has_passed
+  Edited.own_rows(&h.versions.o.room, &h.steps)
+  return is_there
+}
+
+/// Has the steps that [polish] made stay for the ways behind this one.
+export positional fn keep_polished(h: &Making) {
+  if not h.is_shared { return }
+  h.passed = h.steps
+  h.has_passed = true
+  Edited.own_rows(&h.versions.o.room, &h.steps)
+}
+
+/// Gives back what a way made for itself, so that the next one can link a program and go through the web again.
+export positional fn end_way(h: &Making) {
+  forgets_linked(&h)
+  if h.is_again { h.again.arena.close() }
+  h.is_again = false
+  let fresh = stack(Printing.Press)
+  h.press = fresh
 }
 
 /// Puts the functions of the [text] behind the steps of [steps], and has [program] make code for those of the names

@@ -92,6 +92,8 @@ export struct Book {
   keeps: bool                    /// and whether it has the verdicts too, and not the facts alone.
   verifies: bool                 /// Whether each source is checked all the same, and held against what was kept.
   faults: u32                    /// How much of that was wrong.
+  /// Whether [decide] asks for every source, since its blocks run in more ways than those of which a verdict tells.
+  asks_all: bool
   /// Whether no reading settles, to try that: [still_hold] doubts one that holds, and [keep] keeps none.
   unsettles: bool
   fell: Lists.List(u32)          /// The sources that were known and are not, as [still_hold] found last.
@@ -649,7 +651,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
       if keeps {
         v.stamps[at] = stamp(&m, &v, at, marks) else { break }
         if let had = found(&m, &v, at, marks, taken) {
-          if not v.verifies {
+          if not v.verifies and not v.asks_all {
             how = .known
             v.counts[at] = had.counts else { break }
             v.remarks[at] = Remarks(all = had.remarks) else { break }
