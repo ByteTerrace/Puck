@@ -49,7 +49,7 @@ import Texts
 const nowhere: u32 = Pir.nowhere
 
 // Another way to make a key or to say what was found gets another number, for a line and for a price.
-const form: u32 = 2
+const form: u32 = 3
 const price_form: u32 = 2
 
 /// How a line was found to hold: by a proof, or since no input is left that was not tried. No other word says anything,
@@ -167,12 +167,16 @@ positional fn put_inputs(s: &StepKeys.Keys, i: &Domains.Inputs) {
   for one in i.known.used() { put_wide(&s, one) }
 }
 
+// All that the prover, the trial or the weighing reads of an item: a member that one of them reads and the key lacks
+// is a stale proof.
 positional fn put_item(s: &StepKeys.Keys, one: Domains.Item) {
   let says = bit(one.many) | (bit(one.closed) << 1) | (bit(one.chooses) << 2) | (bit(one.partial) << 3)
   // The number of a type is another one in each program. All that is asked of it stands in the other members.
   s.put(stack([says, u32(u8(one.kind)), one.at, one.tag, one.facts, one.owner, one.length_at, one.stride]))
   for number in stack([one.named, one.low, one.span]) { put_wide(&s, number) }
   for span in stack([one.known, one.names, one.element]) { put_span(&s, span) }
+  s.put(stack([bit(one.pattern != none)]))
+  put_wide(&s, u256((one.pattern else 0)))
 }
 
 positional fn put_span(s: &StepKeys.Keys, one: Spans.Span) { s.put(stack([one.at, one.count])) }
@@ -350,7 +354,7 @@ example {
   one_input(&room, &i)
   let key = key_with(&room, "main", "", "", front, &i)
   // Each number that the prover or the trial asks of the inputs is in the key.
-  for k in 0..22 {
+  for k in 0..24 {
     let other = stack(Domains.Inputs)
     one_input(&room, &other)
     let item = &other.items.used()[0] else { return false }
@@ -378,6 +382,9 @@ example {
     if k == 19 { let _ = other.inner.set(index = 0, item = Domains.Item(kind = .u8, span = 8)) }
     if k == 20 { other.bytes = 64 }
     if k == 21 { other.filters = true }
+    // The pattern of a `none`, which one that is all zeros has too.
+    if k == 22 { item.pattern = 4294967295 }
+    if k == 23 { item.pattern = 0 }
     let there = key_with(&room, "main", "", "", front, &other)
     length(there) == Pens.digest_bytes and there != key
   }
