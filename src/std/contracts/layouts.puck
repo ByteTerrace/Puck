@@ -876,13 +876,86 @@ fn stray(block: [u8], from: u64) -> Mistake {
 // Why [number] is no value of [part], a `T?` of one number: it is 0, or what a value of `T` is stored as.
 fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
   if Views.is_zero(of = number) { return .none }
+  let value = unfold(types = types, text = text, part = part, stored = number) else { return .size }
+  let inner = types[part.of] else { return .size }
+  let bytes: u32 in 1..=16 = part.bytes else { return .size }
+  let own = stack([u8; 16])
+  store(u128, own, value)
+  return unfit(text = text, part = inner, number = own[0..bytes])
+}
+
+/// Returns what [stored] says, the bytes of [part], a `T?` of one number ([Type.folded]) of the descriptor [text] with
+/// the types [types]: `none`, or the bits of the value in the width of `T`. It does not ask whether `T` has that value
+/// ([mistake] does).
+export fn unfold(types: [Type], text: [u8], part: Type, stored: [u8]) -> u128? {
+  if Views.is_zero(of = stored) { return none }
+  let inner = types[part.of] else { return none }
+  let gap = gap_of(text = text, of = inner) else { return none }
+  let bytes: u32 in 1..=16 = part.bytes else { return none }
+  let sum: u128 = wrap(low_bits(stored) + gap)
+  return sum & Measures.mask(bytes = bytes)
+}
+
+/// Puts to [stored] the bytes of [part], a `T?` of one number as for [unfold], that say [value]: `none`, or the bits of
+/// a value of `T`. Returns why `T` has no such value, and [stored] is then as it was, or `.none`.
+export fn fold(types: [Type], text: [u8], part: Type, value: u128?, stored: &[u8]) -> Wrong {
+  if length(stored) != part.bytes { return .size }
+  let number = value else {
+    Views.clear(of = stored)
+    return .none
+  }
   let inner = types[part.of] else { return .size }
   let gap = gap_of(text = text, of = inner) else { return .size }
-  let value: u128 = wrap(low_bits(number) + gap)
-  let bytes = stack([u8; 16])
-  store(u128, bytes, value)
-  let own = bytes[0..min(length(number), 16)] else { return .size }
-  return unfit(text = text, part = inner, number = own)
+  let bytes: u32 in 1..=16 = part.bytes else { return .size }
+  let all = Measures.mask(bytes = bytes)
+  if number & all != number { return .number }
+  let own = stack([u8; 16])
+  store(u128, own, number)
+  let why = unfit(text = text, part = inner, number = own[0..bytes])
+  if why != .none { return why }
+  let less: u128 = wrap(number - gap)
+  store(u128, own, less & all)
+  for k in 0..min(length(stored), 16) { stored[k] = own[k] }
+  return .none
+}
+
+// A `u8 in 0..=9?`, an `i8 in -5..=5?` and a `bool?`, each behind its `T`. The ends of the ranges are in [text].
+example {
+  let text = stack([0u8, 0, 9, 251, 5])
+  let types = stack([Type; 6])
+  types[0].kind = .n8
+  types[0].bytes = 1
+  types[0].bounds = 1
+  types[2].kind = .s8
+  types[2].bytes = 1
+  types[2].bounds = 3
+  types[4].kind = .truth
+  types[4].bytes = 1
+  for k: u32 in 0..3 {
+    let one = &types[2 * k + 1]
+    one.kind = .named
+    one.bytes = 1
+    one.form = .optional
+    one.folded = true
+    one.of = 2 * k
+  }
+  let stored = stack([u8; 1])
+  unfold(types = types, text = text, part = types[1], stored = stored) == none
+  fold(types = types, text = text, part = types[1], value = 0, stored = stored) == .none and stored[0] == 1
+  fold(types = types, text = text, part = types[1], value = 9, stored = stored) == .none and stored[0] == 10
+  unfold(types = types, text = text, part = types[1], stored = stored) == 9
+  fold(types = types, text = text, part = types[1], value = 10, stored = stored) == .bounds and stored[0] == 10
+  fold(types = types, text = text, part = types[1], value = 256, stored = stored) == .number and stored[0] == 10
+  fold(types = types, text = text, part = types[1], value = none, stored = stored) == .none and stored[0] == 0
+  // -5 is stored as 1 and 5 as 11, and -6 is no value.
+  fold(types = types, text = text, part = types[3], value = 251, stored = stored) == .none and stored[0] == 1
+  fold(types = types, text = text, part = types[3], value = 5, stored = stored) == .none and stored[0] == 11
+  unfold(types = types, text = text, part = types[3], stored = stored) == 5
+  fold(types = types, text = text, part = types[3], value = 250, stored = stored) == .bounds
+  fold(types = types, text = text, part = types[5], value = 0, stored = stored) == .none and stored[0] == 1
+  fold(types = types, text = text, part = types[5], value = 1, stored = stored) == .none and stored[0] == 2
+  unfold(types = types, text = text, part = types[5], stored = stored) == 1
+  fold(types = types, text = text, part = types[5], value = 2, stored = stored) == .number
 }
 
 // Why [number] is no value of [part], a type of the descriptor [text] that is a number.
