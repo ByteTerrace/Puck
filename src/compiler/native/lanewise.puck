@@ -4,15 +4,23 @@
 /// It takes a loop that goes up by 1 to a number that does not change, or that turns by its index as often as its bound
 /// says, whose turn runs straight through: loads and stores of whole and fixed-point numbers of one width, each at the
 /// number of the turn behind an address that does not change, the operators on those that have an instruction for each
-/// width, `popcount` of numbers of eight bytes, and sums, `and`, `or`, `xor`, least and greatest over all turns. Where
-/// the processor has AVX-512, comparisons and choices too.
+/// width, `clamp`, the product of two `fixed64`, `popcount` of numbers of eight bytes, and sums, `and`, `or`, `xor`,
+/// least and greatest over all turns. Where the processor has AVX-512, comparisons and choices too.
 ///
 /// A lane of a fixed-point number holds the whole number that it is stored as ([Kinds.stored_as]), which is what its
 /// comparisons, `min`, `max` and choices look at (`spec/arithmetic.md` §2). Its sum and difference stop at the ends of
 /// its type, where the lanes of a whole number go round, so a block takes the sum as it is only where the claims of the
 /// checker show that no end is reached, and else works out in each lane whether it was passed. A sum over all turns is
 /// added up in another order than the turns have, which gives the same number only where no order can reach an end: the
-/// bound of the loop and the claims on what is added have to show that.
+/// bound of the loop and the claims on what is added have to show that. That holds for the saturating sum of whole
+/// numbers too, and for one that is added up as `i64` between two `raw`, as that of `unit64` is.
+///
+/// A product of two `fixed64` is rounded to a step, so each lane needs all 64 bits of the exact product and the
+/// rounding: it is taken only where the two can be no further from 0 than 2^62 between them. A processor without
+/// AVX-512 multiplies the low halves of two lanes (`vpmuldq`), so there each factor has to lie within 32 bits with a
+/// sign too. A product with a `unit64` takes 128 bits, and stays one at a time. So does a sum that rounds in each turn,
+/// as `t += x * y` of `fixed64` does: of two the even one is taken, which hangs on what was gathered before, so no
+/// other order gives the same number.
 ///
 /// A loop whose counter goes down by 1 is taken too. Its rows are read and written from their ends: a block takes the
 /// elements below the one of its first turn and puts the lanes in the order of the turns. Such a loop gets no masks, on
@@ -53,6 +61,7 @@
 module Lanewise
 import Arenas
 import Edited
+import Evaluator
 import Facts
 import Interpreter
 import IselRanges
@@ -83,8 +92,33 @@ enum Role: u8 {
 // It goes [down] where the turns take the row from its end.
 struct Access { base: u32 = 0 plus: i64 = 0 stores: bool = false down: bool = false }
 
-// What is carried and gathered over all turns: the [nth] value, by [op], in the step [step].
-struct Sum { nth: u32 = 0 op: Pir.Op = .add step: u32 = 0 other: u32 = 0 }
+// What is carried and gathered over all turns: the [nth] value, by [op], in the step [step]. Where it is added up as
+// another kind than it is carried in, the step [before] makes that of it and the step [after] turns it back: both are
+// `raw`, and no block has them.
+struct Sum { nth: u32 = 0 op: Pir.Op = .add step: u32 = 0 other: u32 = 0 before: u32 = nowhere after: u32 = nowhere }
+
+/// Why a loop takes one turn after the other.
+export enum Stays: u8 {
+  none = 0      /// It does not: it runs in blocks.
+  inner = 1     /// A turn has a branch or a loop of its own.
+  ending = 2    /// It may end the program in a turn, or has no bound to end by.
+  counter = 3   /// Its turns are not counted by one, up or down.
+  carried = 4   /// Something that it carries is not gathered over all turns by one operator.
+  order = 5     /// What it gathers hangs on the order of the turns: an end could be reached in another one.
+  step = 6      /// A step of it has no lanes.
+  widths = 7    /// Its values are of several widths, or are vectors themselves.
+  product = 8   /// A product of fixed-point numbers is not shown to fit a lane.
+  long = 9      /// A value of it has more than 64 bits, as a product with a `unit64` has.
+  rows = 10     /// It does not go through rows element by element.
+  overlap = 11  /// A turn writes what another one reads or writes.
+  short = 12    /// It never has as many turns as a block.
+  masks = 13    /// Only a processor with AVX-512 takes it.
+  secret = 14   /// Its function has to do with secrets.
+  node = 15     /// Its function is code of a node, whose order of writes other threads may see.
+}
+
+/// What [judge] finds of a loop: why it stays, and for [Stays.step] which step it is.
+export struct Judged { stays: Stays = .none op: Pir.Op = .nothing }
 
 // Two addresses whose bytes have to be apart.
 struct Pair { x: u32 = 0 y: u32 = 0 x_down: bool = false y_down: bool = false }
@@ -142,6 +176,8 @@ struct Plan {
   accesses: Lists.List(Access)
   sums: Lists.List(Sum)
   apart: Lists.List(Pair)
+  why: Stays            // Why [takes] refused the loop that was asked last,
+  why_op: Pir.Op        // and the step that it refused it for.
 }
 
 /// Widens the loops of [c] that it can, for registers of 64 bytes if [masks], else of 32. Returns whether a processor
@@ -185,6 +221,38 @@ export positional fn widening(c: &Edited.Code, at: u32, masks: bool, params: [Pi
   p.params = params
   if not takes(&c, &p, at) { return .stays }
   return if widens(&p) then .blocks else .masked_only
+}
+
+/// Adds to [to], whose room is [room], what [run] would find of each loop of [c] on a processor that has masks if
+/// [masks]. As [run] does, it can move steps of a loop in front of it.
+export positional fn judge(
+  c: &Edited.Code,
+  masks: bool,
+  params: [Pir.Param],
+  room: &Supplies.Supply,
+  to: &Lists.List(Judged),
+) {
+  let loops = stack(Lists.List(u32))
+  for at in c.order(0) { if c.step(at).op == .loop { c.room.push(&loops, at) } }
+  let p = stack(Plan)
+  p.masks = masks
+  p.params = params
+  for at in loops.used() {
+    if c.room.short { break }
+    var found = Judged()
+    if not takes(&c, &p, at) {
+      found = Judged(stays = p.why, op = p.why_op)
+    } else if not widens(&p) {
+      found.stays = if p.needs_masks then .masks else .short
+    }
+    room.push(&to, found)
+  }
+}
+
+// Notes why the loop is refused, if nothing said so before, and returns `false`.
+positional fn refused(p: &Plan, why: Stays) -> bool {
+  if p.why == .none { p.why = why }
+  return false
 }
 
 // Whether the blocks of the loop stand under masks.
@@ -251,19 +319,21 @@ positional fn lift(c: &Edited.Code, p: &Plan) {
 // Whether the loop [at] is one that [widen] can take, and notes in [p] what it needs of it.
 positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   let step = c.step(at)
-  if step.op != .loop or step.number <= 0 { return false }
+  p.why = .none
+  p.why_op = .nothing
+  if step.op != .loop or step.number <= 0 { return refused(&p, .ending) }
   p.loop_ = at
   p.body = step.region
   let last = c.ends(p.body).last
-  if c.step(last).op != .next { return false }
+  if c.step(last).op != .next { return refused(&p, .ending) }
   // A loop with a condition has to end by it: one that runs into its bound is a fault, which blocks would not make.
-  if c.step(last).traits & .optional == .optional and step.traits & .ends != .ends { return false }
+  if c.step(last).traits & .optional == .optional and step.traits & .ends != .ends { return refused(&p, .ending) }
   find_limit(&c, &p)
   find_seek(&c, &p)
   var walk = c.ends(p.body).first
   while walk != nowhere bound nowhere {
     let is_asked = p.seeks and walk == (p.questions.get(0) else Question()).asks
-    if walk != p.limit_ends and not is_asked and c.step(walk).region != 0 { return false }
+    if walk != p.limit_ends and not is_asked and c.step(walk).region != 0 { return refused(&p, .inner) }
     walk = c.place(walk).after
   }
   lift(&c, &p)
@@ -288,13 +358,20 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.apart.clear()
   if c.room.short { return false }
   for s in c.order(0) { for v in c.reads(s) { p.uses[v] = sat(p.uses[v] + 1) else { return false } } }
-  let is_found = if p.seeks then seeks_on(&c, &p) and classifies(&c, &p)
-      else counts(&c, &p) and gathers(&c, &p) and classifies(&c, &p) and is_free(&c, &p)
-  if not is_found { return false }
+  if p.seeks {
+    if not seeks_on(&c, &p) { return refused(&p, .counter) }
+    if not classifies(&c, &p) { return refused(&p, .step) }
+  } else {
+    if not counts(&c, &p) { return refused(&p, .counter) }
+    if not gathers(&c, &p) { return refused(&p, .carried) }
+    if not classifies(&c, &p) { return refused(&p, .step) }
+    if not is_free(&c, &p) { return refused(&p, .overlap) }
+  }
   p.fills = true
   if let most = c.most_turns(at) { p.fills = most >= u64(p.lanes) }
   // A loop that neither has a whole block nor can have a mask stays on every processor.
-  return p.fills or can_be_masked(&p)
+  if not p.fills and not can_be_masked(&p) { return refused(&p, .short) }
+  return true
 }
 
 // Finds the question with which a turn ends the program where it is one too many, as each turn of a `while .. bound`
@@ -878,23 +955,45 @@ positional fn gathers(c: &Edited.Code, p: &Plan) -> bool {
     let param = c.carried(at)[k] else nowhere
     let next = c.read_at(last, k)
     if not is_inside(&c, &p, next) or (p.uses[param] else 0) != 1 or (p.uses[next] else 0) != 1 { return false }
-    let maker = c.maker(next)
+    var maker = c.maker(next)
     if maker == nowhere { return false }
+    // A sum of `unit64` is one of `i64` between two `raw`, which keep the bits.
+    var made = next
+    var after = nowhere
+    if c.step(maker).op == .raw {
+      after = maker
+      made = c.read_at(maker, 0)
+      maker = c.maker(made)
+      if maker == nowhere or not is_inside(&c, &p, made) or (p.uses[made] else 0) != 1 { return false }
+    }
     let step = c.step(maker)
     let op = step.op
     if op != .add and op != .bits_and and op != .bits_or and op != .bits_xor and op != .least and op != .greatest {
       return false
     }
-    if op == .add and step.mode == .saturate { return false }
     let x = c.read_at(maker, 0)
     let y = c.read_at(maker, 1)
-    if (x == param) == (y == param) { return false }
-    let other = if x == param then y else x
+    // What the step reads for what was gathered so far.
+    var had = param
+    var before = nowhere
+    if after != nowhere {
+      for one in stack([x, y]) {
+        let turns = c.maker(one)
+        if turns == nowhere or c.step(turns).op != .raw or c.read_at(turns, 0) != param { continue }
+        if (p.uses[one] else 0) == 1 {
+          had = one
+          before = turns
+        }
+      }
+      if before == nowhere { return false }
+    }
+    if (x == had) == (y == had) { return false }
+    let other = if x == had then y else x
     let kind = c.type(param).kind
-    // What is gathered goes back into its kind behind the blocks, which `raw` does for 64 bits alone.
-    if kind == .fixed32 { return false }
-    if op == .add and kind.is_fixed() and not sum_stays(&c, &p, k, other) { return false }
-    c.room.push(&p.sums, Sum(nth = k, op = op, step = maker, other = other))
+    // A sum that stops at an end gives the same number in every order only where no order reaches one.
+    let may_stop = op == .add and step.mode != .wrap and (kind.is_fixed() or step.mode == .saturate)
+    if may_stop and not sum_stays(&c, &p, k, other) { return refused(&p, .order) }
+    c.room.push(&p.sums, Sum(nth = k, op = op, step = maker, other = other, before = before, after = after))
   }
   return true
 }
@@ -905,19 +1004,30 @@ positional fn gathers(c: &Edited.Code, p: &Plan) -> bool {
 struct Ends { low: i128 high: i128 }
 
 // Between which numbers the stored number of [v] lies, by what the steps that make it say: the claims of the checker,
-// the constants and the operators. Where nothing says, the numbers of its type.
-positional fn ends_of(c: &Edited.Code, v: u32, left: u32 in 0..=8) -> Ends depth left + 1 {
+// the constants, the operators, and for a parameter of the function what is said of it in [params]. Where nothing says,
+// the numbers of its type.
+positional fn ends_of(c: &Edited.Code, params: [Pir.Param], v: u32, left: u32 in 0..=8) -> Ends depth left + 1 {
   let type = c.type(v)
   let limits = IselRanges.limits(type.kind)
   let all = Ends(low = limits.low, high = limits.high)
   let at = c.maker(v)
-  if left == 0 or type.lanes != 1 or type.kind.bytes() > 8 or at == nowhere { return all }
+  if type.lanes != 1 or type.kind.bytes() > 8 { return all }
+  if at == nowhere {
+    let nth = Edited.place_in(c.params(0), v)
+    if nth == nowhere { return all }
+    let said = params[nth] else { return all }
+    if not said.ends.is_said { return all }
+    let low: i128 = Evaluator.number(type.kind, u128(said.ends.low)) else { return all }
+    let high: i128 = Evaluator.number(type.kind, u128(said.ends.high)) else { return all }
+    return Ends(low = max(all.low, low), high = min(all.high, high))
+  }
+  if left == 0 { return all }
   if let number = Facts.constant(&c, v) { return Ends(low = number, high = number) }
   let step = c.step(at)
   let op = step.op
   let x = c.read_at(at, 0)
   if op == .prove {
-    let of = ends_of(&c, x, left - 1)
+    let of = ends_of(&c, params, x, left - 1)
     let low: i128 = c.claimed(at, 0) else { return of }
     let high: i128 = c.claimed(at, 1) else { return of }
     return Ends(low = max(of.low, low), high = min(of.high, high))
@@ -925,19 +1035,44 @@ positional fn ends_of(c: &Edited.Code, v: u32, left: u32 in 0..=8) -> Ends depth
   // `raw` keeps the bits. A `convert` or `wrap` between whole numbers keeps the number where it fits.
   let is_same = op == .raw or ((op == .convert or op == .wrap) and type.kind.is_integer() and c.type(x).kind.is_integer())
   if is_same {
-    let of = ends_of(&c, x, left - 1)
+    let of = ends_of(&c, params, x, left - 1)
     return if of.low >= all.low and of.high <= all.high then of else all
   }
   if op == .select {
-    let one = ends_of(&c, c.read_at(at, 1), left - 1)
-    let two = ends_of(&c, c.read_at(at, 2), left - 1)
+    let one = ends_of(&c, params, c.read_at(at, 1), left - 1)
+    let two = ends_of(&c, params, c.read_at(at, 2), left - 1)
     return Ends(low = min(one.low, two.low), high = max(one.high, two.high))
   }
-  if op != .add and op != .subtract and op != .least and op != .greatest { return all }
-  let a = ends_of(&c, x, left - 1)
-  let b = ends_of(&c, c.read_at(at, 1), left - 1)
+  if op != .add and op != .subtract and op != .multiply and op != .least and op != .greatest and op != .clamp {
+    return all
+  }
+  let a = ends_of(&c, params, x, left - 1)
+  let b = ends_of(&c, params, c.read_at(at, 1), left - 1)
   if op == .least { return Ends(low = min(a.low, b.low), high = min(a.high, b.high)) }
   if op == .greatest { return Ends(low = max(a.low, b.low), high = max(a.high, b.high)) }
+  if op == .clamp {
+    let top = ends_of(&c, params, c.read_at(at, 2), left - 1)
+    return Ends(low = min(max(a.low, b.low), top.low), high = min(max(a.high, b.high), top.high))
+  }
+  if op == .multiply {
+    if type.kind.is_fixed() {
+      if not is_of_fixed64(&c, type.kind, x, c.read_at(at, 1)) { return all }
+      let far: u128 = sat(far_of(a) * far_of(b))
+      if far > most_product { return all }
+      // Rounded to a step, so one more at most.
+      let most: i128 = i128(min(far, most_product) >> 16) + 1
+      return Ends(low = if a.low >= 0 and b.low >= 0 then 0 else 0 - most, high = most)
+    }
+    let one: i128 = sat(a.low * b.low)
+    let two: i128 = sat(a.low * b.high)
+    let three: i128 = sat(a.high * b.low)
+    let four: i128 = sat(a.high * b.high)
+    let low = min(min(one, two), min(three, four))
+    let high = max(max(one, two), max(three, four))
+    if low >= all.low and high <= all.high { return Ends(low = low, high = high) }
+    if step.mode == .wrap { return all }
+    return Ends(low = min(max(low, all.low), all.high), high = min(max(high, all.low), all.high))
+  }
   let low = if op == .add then sat(a.low + b.low) else sat(a.low - b.high)
   let high = if op == .add then sat(a.high + b.high) else sat(a.high - b.low)
   if low >= all.low and high <= all.high { return Ends(low = low, high = high) }
@@ -949,12 +1084,39 @@ positional fn ends_of(c: &Edited.Code, v: u32, left: u32 in 0..=8) -> Ends depth
 // How far from 0 a number of [ends] can be.
 positional fn far_of(ends: Ends) -> u128 { return u128(max(sat(0 - ends.low), ends.high, 0)) }
 
+// The furthest that a product of two stored `fixed64` may lie from 0 for a lane to hold it and what its rounding adds.
+const most_product: u128 = 1 << 62
+
+// Whether [kind], which a product gives, and both of its factors are `fixed64`.
+positional fn is_of_fixed64(c: &Edited.Code, kind: Kinds.Kind, a: u32, b: u32) -> bool {
+  return kind == .fixed64 and c.type(a).kind == .fixed64 and c.type(b).kind == .fixed64
+}
+
+// Whether all numbers of [ends] are numbers of 32 bits with a sign, which the product of two halves of lanes takes.
+positional fn is_short(ends: Ends) -> bool { return ends.low >= -0x80000000 and ends.high <= 0x7FFFFFFF }
+
+// Whether the step [at], a product of fixed-point numbers, can be worked out in lanes, and notes why not.
+positional fn multiplies_fixed(c: &Edited.Code, p: &Plan, at: u32) -> bool {
+  let a = c.read_at(at, 0)
+  let b = c.read_at(at, 1)
+  let kind = c.type(c.result(at)).kind
+  // A `unit64` has 62 places, so a product with one takes 128 bits, which no lane has. No source makes such a step:
+  // theirs are worked out in 128 bits.
+  if c.type(a).kind == .unit64 or c.type(b).kind == .unit64 { return refused(&p, .long) }
+  if not is_of_fixed64(&c, kind, a, b) { return false }
+  let x = ends_of(&c, p.params, a, most_back)
+  let y = ends_of(&c, p.params, b, most_back)
+  let far: u128 = sat(far_of(x) * far_of(y))
+  if far > most_product or not (p.masks or (is_short(x) and is_short(y))) { return refused(&p, .product) }
+  return true
+}
+
 // Whether the sum or difference that the step [at] makes is shown to stay within the numbers of its type, so that the
 // sum that goes round is the same.
-positional fn stays(c: &Edited.Code, at: u32) -> bool {
+positional fn stays(c: &Edited.Code, params: [Pir.Param], at: u32) -> bool {
   let limits = IselRanges.limits(c.type(c.result(at)).kind)
-  let a = ends_of(&c, c.read_at(at, 0), most_back)
-  let b = ends_of(&c, c.read_at(at, 1), most_back)
+  let a = ends_of(&c, params, c.read_at(at, 0), most_back)
+  let b = ends_of(&c, params, c.read_at(at, 1), most_back)
   let is_sum = c.step(at).op == .add
   let low = if is_sum then sat(a.low + b.low) else sat(a.low - b.high)
   let high = if is_sum then sat(a.high + b.high) else sat(a.high - b.low)
@@ -969,9 +1131,9 @@ const most_back: u32 = 8
 positional fn sum_stays(c: &Edited.Code, p: &Plan, k: u32, other: u32) -> bool {
   let start = c.reads(p.loop_)[k] else { return false }
   let turns = c.most_turns(p.loop_) else (u64(max(c.step(p.loop_).number, 0)))
-  let added = sat(u128(turns) * far_of(ends_of(&c, other, most_back)))
+  let added = sat(u128(turns) * far_of(ends_of(&c, p.params, other, most_back)))
   let limits = IselRanges.limits(c.type(start).kind)
-  return sat(far_of(ends_of(&c, start, most_back)) + added) <= u128(max(limits.high, 0))
+  return sat(far_of(ends_of(&c, p.params, start, most_back)) + added) <= u128(max(limits.high, 0))
 }
 
 positional fn role_of(p: &Plan, v: u32) -> Role { return Role(p.role[v] else 0) else .none }
@@ -980,13 +1142,15 @@ positional fn role_of(p: &Plan, v: u32) -> Role { return Role(p.role[v] else 0) 
 positional fn fits_lane(c: &Edited.Code, p: &Plan, v: u32) -> bool {
   let type = c.type(v)
   let sort = type.kind.stored_as().sort()
-  if type.lanes != 1 or (sort != .unsigned and sort != .signed) or type.kind.bytes() > 8 { return false }
+  if type.lanes != 1 or (sort != .unsigned and sort != .signed) or type.kind.bytes() > 8 {
+    return refused(&p, if type.lanes != 1 then .widths else if type.kind.bytes() > 8 then .long else .step)
+  }
   let bytes: u32 = type.kind.bytes()
   if p.width == 0 {
     p.width = min(bytes, 8)
     p.lanes = clamp((if is_masked(&p) then 64u32 else 32u32) / max(bytes, 1), 1, 64)
   }
-  return bytes == p.width
+  return bytes == p.width or refused(&p, .widths)
 }
 
 // Whether [v] can be an operand of an operator on lanes: a lane itself, or a number that does not change.
@@ -1008,15 +1172,19 @@ positional fn classifies(c: &Edited.Code, p: &Plan) -> bool {
     let last = c.ends(region).last
     while at != last and at != asked and at != nowhere bound nowhere {
       if at != p.limit_asks and at != p.limit_ends {
-        if not classify(&c, &p, at) { return false }
+        if not classify(&c, &p, at) {
+          if p.why == .none { p.why_op = c.step(at).op }
+          return refused(&p, .step)
+        }
         falls_with(&c, &p, at)
       }
       at = c.place(at).after
     }
-    if of.cond != nowhere and role_of(&p, of.cond) != .mask { return false }
+    if of.cond != nowhere and role_of(&p, of.cond) != .mask { return refused(&p, .step) }
   }
-  if p.seeks and any(for one in p.accesses.used() { one.stores }) { return false }
-  return p.accesses.count != 0 and all(for one in p.sums.used() { is_operand(&c, &p, one.other) })
+  if p.seeks and any(for one in p.accesses.used() { one.stores }) { return refused(&p, .step) }
+  if p.accesses.count == 0 { return refused(&p, .rows) }
+  return all(for one in p.sums.used() { is_operand(&c, &p, one.other) }) or refused(&p, .carried)
 }
 
 positional fn gives_role(p: &Plan, v: u32, role: Role, base: u32, plus: i64) -> bool {
@@ -1101,6 +1269,7 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   let a = c.read_at(at, 0)
   let b = c.read_at(at, 1)
   if r != nowhere and role_of(&p, r) == .asks { return true }
+  if any(for one in p.sums.used() { one.before == at or one.after == at }) { return true }
   if op == .prove {
     let role = role_of(&p, a)
     // A claim that the number is at most what another one says is the checker's proof that it lies within a length.
@@ -1126,8 +1295,10 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     return gives_role(&p, r, .counted, 0, sat((p.plus[a] else 0) + i64(more)))
   }
   if op == .index {
-    if step.shape != 0 or is_inside(&c, &p, a) or role_of(&p, b) != .counted or step.number <= 0 { return false }
-    if step.number > 8 { return false }
+    if step.shape != 0 or is_inside(&c, &p, a) or role_of(&p, b) != .counted or step.number <= 0 {
+      return refused(&p, .rows)
+    }
+    if step.number > 8 { return refused(&p, .widths) }
     // By a claim the element itself lies in the row, and nothing behind it is known to.
     if (p.sure[b] else false) {
       p.sure[r] = true else { return false }
@@ -1148,7 +1319,8 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   if op == .load or op == .store {
     let address = if op == .load then a else b
     let value = if op == .load then r else a
-    if role_of(&p, address) != .address or step.extra.count != 0 or not fits_lane(&c, &p, value) { return false }
+    if role_of(&p, address) != .address or step.extra.count != 0 { return refused(&p, .rows) }
+    if not fits_lane(&c, &p, value) { return false }
     // The blocks of a search read behind the turn that ends it, so each row has to be proved up to the end.
     if p.seeks and not (p.sure[address] else false) { return false }
     // And so far behind the element as this reads, the row has to be known to go.
@@ -1156,7 +1328,7 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     if op == .store and not is_operand(&c, &p, value) { return false }
     // Each turn has the element behind the one of the turn before it.
     let maker = stride_of(&c, address)
-    if maker != i64(p.width) { return false }
+    if maker != i64(p.width) { return refused(&p, .rows) }
     let plus = sat((p.plus[address] else 0) + step.number)
     let down = p.down or (p.falls[address] else false)
     c.room.push(&p.accesses, Access(base = p.base[address] else 0, plus = plus, stores = op == .store, down = down))
@@ -1195,6 +1367,10 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     }
   } else if op == .complement {
     if role_of(&p, a) != .lane { return false }
+  } else if op == .clamp {
+    let top = c.read_at(at, 2)
+    if not is_operand(&c, &p, a) or not is_operand(&c, &p, b) or not is_operand(&c, &p, top) { return false }
+    if role_of(&p, a) != .lane and role_of(&p, b) != .lane and role_of(&p, top) != .lane { return false }
   } else if op == .shift_left or op == .shift_right {
     // By a number that the code says. A byte that is shifted down with its sign has no instruction.
     let by = number_of(&c, b) else { return false }
@@ -1202,14 +1378,15 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     if p.width == 1 and op == .shift_right and c.type(r).kind.sort() == .signed { return false }
   } else {
     let kind = c.type(r).kind
-    // The end that a sum of 8 bytes with a sign passes is found in its lanes ([stopping]). A fixed-point sum of 4 bytes
-    // is written by no source.
+    // The end that a sum of 4 or 8 bytes with a sign passes is found in its lanes ([stopping]).
     let is_one = match op {
       add, subtract {
-        if kind.is_fixed() then p.width == 8
-            else step.mode != .saturate or p.width <= 2 or (p.width == 8 and kind.is_signed())
+        if kind.is_fixed() then p.width >= 4
+            else step.mode != .saturate or p.width <= 2 or (p.width >= 4 and kind.is_signed())
       }
-      multiply { step.mode != .saturate and p.width >= 2 and not kind.is_fixed() }
+      multiply {
+        if kind.is_fixed() then multiplies_fixed(&c, &p, at) else step.mode != .saturate and p.width >= 2
+      }
       least, greatest, bits_and, bits_or, bits_xor { true }
       else { false }
     }
@@ -1329,10 +1506,12 @@ positional fn same_bits(c: &Edited.Code, p: &Plan, x: u32, type: Pir.Type, regio
   return put(&c, &p, Pir.Step(op = .wrap, mode = .wrap), [x], type, region)
 }
 
-// The lanes of 8 bytes of [x] without a sign, which is what the steps on lanes without masks are of (`spec/pir.md`
-// §3.10). It takes no instruction.
+// The lanes of 4 or 8 bytes of [x] without a sign, which is what the steps on lanes without masks are of
+// (`spec/pir.md` §3.10). It takes no instruction.
 positional fn without_sign(c: &Edited.Code, p: &Plan, x: u32, region: u32) -> u32 {
-  return same_bits(&c, &p, x, Pir.vector(kind = .u64, lanes = c.type(x).lanes), region)
+  let type = c.type(x)
+  let kind: Kinds.Kind = if type.kind.bytes() == 4 then .u32 else .u64
+  return same_bits(&c, &p, x, Pir.vector(kind = kind, lanes = type.lanes), region)
 }
 
 // The lanes in which [x] is below [y], both with a sign: a mask where the blocks stand under masks, else a vector with
@@ -1359,11 +1538,11 @@ positional fn chosen_lanes(c: &Edited.Code, p: &Plan, which: u32, yes: u32, no: 
   return same_bits(&c, &p, chosen, type, region)
 }
 
-// The sum, or the difference for [op] `.subtract`, of the lanes [x] and [y], of 8 bytes with a sign, held at the ends
-// of its type where it passes one. It goes round, and then it passed an end where its sign is wrong: for a sum where
-// both operands have the other one, for a difference where they differ and the result does not have that of [x]. Which
-// end it passed, the sign of [x] says. No fixed-point type but `unit64` has the least number of its bits, which a result
-// of one is lifted from if [floor].
+// The sum, or the difference for [op] `.subtract`, of the lanes [x] and [y], of 4 or 8 bytes with a sign, held at the
+// ends of its type where it passes one. It goes round, and then it passed an end where its sign is wrong: for a sum
+// where both operands have the other one, for a difference where they differ and the result does not have that of [x].
+// Which end it passed, the sign of [x] says. No fixed-point type but `unit64` has the least number of its bits, which a
+// result of one is lifted from if [floor].
 positional fn stopping(
   c: &Edited.Code,
   p: &Plan,
@@ -1381,14 +1560,74 @@ positional fn stopping(
   let wrong = two(&c, &p, .bits_and, from_x, other, type, region)
   let zero = number(&c, &p, type, 0, nowhere)
   let is_wrong = below_lanes(&c, &p, wrong, zero, region)
-  let most = number(&c, &p, type, 0x7FFFFFFFFFFFFFFF, nowhere)
-  let least = number(&c, &p, type, 0x8000000000000000, nowhere)
+  let end_bits: u128 = if type.kind.bytes() == 4 then 0x7FFFFFFF else 0x7FFFFFFFFFFFFFFF
+  let most = number(&c, &p, type, end_bits, nowhere)
+  let least = number(&c, &p, type, end_bits + 1, nowhere)
   let is_low = below_lanes(&c, &p, x, zero, region)
   let end = chosen_lanes(&c, &p, is_low, least, most, region)
   let held = chosen_lanes(&c, &p, is_wrong, end, made, region)
   if not floor { return held }
-  let lifted = number(&c, &p, type, 0x8000000000000001, nowhere)
+  let lifted = number(&c, &p, type, end_bits + 2, nowhere)
   return two(&c, &p, .greatest, held, lifted, type, region)
+}
+
+// The lanes [x] with a claim that they lie in [ends], which the choosing of instructions reads.
+positional fn claimed_lanes(c: &Edited.Code, p: &Plan, x: u32, ends: Ends, region: u32) -> u32 {
+  let type = c.type(x)
+  let numbers = stack([Evaluator.bits(type.kind, i256(ends.low)), Evaluator.bits(type.kind, i256(ends.high))])
+  let row = Pir.Step(op = .prove, extra = c.room.put_all(&c.numbers, numbers))
+  return put(&c, &p, row, [x], type, region)
+}
+
+// The vector that stands for [v] in a block, as a factor of a product of lanes of 8 bytes. Where all its numbers lie
+// within 32 bits with a sign, a claim says so: x64 then multiplies two such lanes by one instruction (`vpmuldq`).
+// AVX-512 has one for any lanes of 8 bytes, so a processor with masks needs no claim.
+positional fn factor_lanes(c: &Edited.Code, p: &Plan, v: u32, region: u32) -> u32 {
+  let made = lanes_for(&c, &p, v)
+  let ends = ends_of(&c, p.params, v, most_back)
+  if p.masks or not is_short(ends) { return made }
+  return claimed_lanes(&c, &p, made, ends, region)
+}
+
+// The products of two `fixed64` in each lane, which [multiplies_fixed] holds to 2^62 from 0, rounded to the nearest
+// step and of two to the even one, as one at a time rounds it (`IselWords.rounded_near`): half a step less one and the
+// lowest bit that stays are added, and the bits below go. They go with the sign, and without AVX-512 no instruction
+// does that for a lane of 8 bytes: 2^63 is added, the lane is shifted without a sign, and as much of 2^63 as is left is
+// taken away.
+positional fn fixed_products(c: &Edited.Code, p: &Plan, a: u32, b: u32, region: u32) -> u32 {
+  let x = factor_lanes(&c, &p, a, region)
+  let y = factor_lanes(&c, &p, b, region)
+  let type = c.type(x)
+  let exact = two(&c, &p, .multiply, x, y, type, region)
+  let bare = Pir.vector(kind = .u64, lanes = type.lanes)
+  let bits = same_bits(&c, &p, exact, bare, region)
+  let kind: Kinds.Kind = .fixed64
+  let places: u32 = kind.fraction()
+  let by = number(&c, &p, Pir.single(kind = .u64), u128(places), nowhere)
+  let one = number(&c, &p, bare, 1, nowhere)
+  let half = number(&c, &p, bare, (1u128 << (sat(places - 1) & 63)) - 1, nowhere)
+  let shifted = put(&c, &p, Pir.Step(op = .shift_right), [bits, by], bare, region)
+  let odd = two(&c, &p, .bits_and, shifted, one, bare, region)
+  let sum = two(&c, &p, .add, two(&c, &p, .add, bits, odd, bare, region), half, bare, region)
+  if p.masks {
+    let signed_by = number(&c, &p, Pir.single(kind = .i64), u128(places), nowhere)
+    let signed = same_bits(&c, &p, sum, type, region)
+    return put(&c, &p, Pir.Step(op = .shift_right), [signed, signed_by], type, region)
+  }
+  let top = number(&c, &p, bare, 1u128 << 63, nowhere)
+  let raised = two(&c, &p, .add, sum, top, bare, region)
+  let down = put(&c, &p, Pir.Step(op = .shift_right), [raised, by], bare, region)
+  let left = number(&c, &p, bare, 1u128 << (sat(63 - places) & 63), nowhere)
+  return same_bits(&c, &p, two(&c, &p, .subtract, down, left, bare, region), type, region)
+}
+
+// The number [x], which a sum was gathered in, as one of the type [to] that it is carried in.
+positional fn as_carried(c: &Edited.Code, p: &Plan, x: u32, to: Pir.Type, region: u32) -> u32 {
+  if to.kind != .fixed32 { return put(&c, &p, Pir.Step(op = .raw), [x], to, region) }
+  // `raw` makes a fixed-point number of 8 bytes alone.
+  let word = put(&c, &p, Pir.Step(op = .convert), [x], Pir.single(kind = .i64), region)
+  let long = put(&c, &p, Pir.Step(op = .raw), [word], Pir.single(kind = .fixed64), region)
+  return put(&c, &p, Pir.Step(op = .narrow), [long], to, region)
 }
 
 // The vector that stands for [v] in a block: what was made of it, or [v] in every lane.
@@ -1537,12 +1776,23 @@ positional fn block(
       // Whether this sum or difference stops at the ends of its type, where a lane goes round.
       let stops = (op == .add or op == .subtract)
           and step.mode != .wrap
-          and (kind.is_fixed() or (step.mode == .saturate and p.width == 8))
-      if stops and stays(&c, at) { row.mode = .wrap }
-      if stops and not stays(&c, at) {
+          and (kind.is_fixed() or (step.mode == .saturate and p.width >= 4 and kind.is_signed()))
+      let is_within = stops and stays(&c, p.params, at)
+      if is_within { row.mode = .wrap }
+      if stops and not is_within {
         let x = lanes_for(&c, &p, a)
         let y = lanes_for(&c, &p, b)
-        made = stopping(&c, &p, op, x, y, kind == .fixed64, region)
+        // No fixed-point type but `unit64` has the least number of its bits.
+        made = stopping(&c, &p, op, x, y, kind.is_fixed() and kind != .unit64, region)
+      } else if op == .multiply and kind.is_fixed() {
+        made = fixed_products(&c, &p, a, b, region)
+      } else if op == .multiply and p.width == 8 {
+        let x = factor_lanes(&c, &p, a, region)
+        made = put(&c, &p, row, [x, factor_lanes(&c, &p, b, region)], type, region)
+      } else if op == .clamp {
+        let x = lanes_for(&c, &p, a)
+        let low = lanes_for(&c, &p, b)
+        made = put(&c, &p, row, [x, low, lanes_for(&c, &p, c.read_at(at, 2))], type, region)
       } else if op == .raw {
         made = lanes_for(&c, &p, a)
       } else if op == .select {
@@ -1802,7 +2052,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
         total = two(&c, &p, sum.op, total, got, type, yes)
       }
     }
-    if c.type(begun) != type { total = put(&c, &p, Pir.Step(op = .raw), [total], c.type(begun), yes) }
+    if c.type(begun) != type { total = as_carried(&c, &p, total, c.type(begun), yes) }
     let _ = gives.set(index = sum.nth, item = total)
   }
   var all_done = nowhere
@@ -1901,15 +2151,37 @@ enum Holds: u8 {
   bytes = 0   // Bytes of any value, some of them an end.
   ends = 1    // Words at the ends of the numbers of 8 bytes, but the least one, around 0 and at halves of a step.
   small = 2   // Words from -100 to 100 in steps of 2^-16: the ends of that, around 0, halves and anywhere between.
+  short = 3   // The same from -32767 to 32767, whose steps are numbers of 32 bits with a sign.
+  narrow = 4  // Words from -2^50 to 2^50, which is 2^-12 as a `unit64`.
+  halves = 5  // Numbers of 4 bytes at their ends, but the least one, around 0, at halves of a step and any other.
+  tiny = 6    // Numbers of 4 bytes from -1 to 1 in steps of 2^-16.
+}
+
+// The number of 4 bytes [k] of a memory that [holds] halves or tiny ones.
+positional fn half_at(holds: Holds, k: u32) -> u64 {
+  let drawn: u64 = wrap(u64(k) * 0x9E3779B97F4A7C15)
+  let pick: u32 = wrap(u32((drawn >> 59) & 31))
+  let near: u64 = wrap(drawn & 7)
+  if holds == .tiny {
+    let most: u64 = 1 << 16
+    let of: [u64] = [0, 1, 0xFFFFFFFF, most, 0xFFFF0000, 0x8000, 0xFFFF8000, 0x7FFF]
+    return if pick < 16 then of[near] else wrap(((drawn >> 7) % (2 * most + 1)) - most) & 0xFFFFFFFF
+  }
+  let of: [u64] = [0x7FFFFFFF, 0x80000001, 0, 1, 0xFFFFFFFF, 0x7FFFFFFE, 0x80000002, 0x8000]
+  let any = drawn >> 33
+  return if pick < 16 then of[near] else if pick < 24 then any else wrap(0 - any) & 0xFFFFFFFF
 }
 
 // The word [k] of a memory that [holds] such words.
 positional fn word_at(holds: Holds, k: u32) -> u64 {
+  if holds == .halves or holds == .tiny {
+    return half_at(holds, wrap(2 * k)) | (half_at(holds, wrap(2 * k + 1)) << 32)
+  }
   let drawn: u64 = wrap(u64(k) * 0x9E3779B97F4A7C15)
   let pick: u32 = wrap(u32((drawn >> 59) & 31))
   let near: u64 = wrap(drawn & 7)
-  if holds == .small {
-    let most: u64 = 100 << 16
+  if holds == .small or holds == .short or holds == .narrow {
+    let most: u64 = if holds == .small then 100 << 16 else if holds == .short then 32767 << 16 else 1 << 50
     let of: [u64] = [0, 1, 0xFFFFFFFFFFFFFFFF, most, wrap(0 - most), 0x8000, 0xFFFFFFFFFFFF8000, 0x18000]
     return if pick < 16 then of[near] else wrap(((drawn >> 7) % (2 * most + 1)) - most)
   }
@@ -2062,11 +2334,11 @@ const turns_with: [[u8]] = [
 ]
 const gathering: u32 = 6
 
-// A saturating sum of more than two bytes, but of 8 with a sign, a product of one byte and a shift of one byte with its
-// sign have no way, and a choice needs a mask.
+// A saturating sum of more than two bytes without a sign, a product of one byte and a shift of one byte with its sign
+// have no way, and a choice needs a mask.
 positional fn has_way(how: u32 in 0..20, nth: u32 in 0..8, masks: bool) -> bool {
   let bytes = 1u32 << (nth / 2)
-  return if how == 8 or how == 9 then bytes <= 2 or nth == 7
+  return if how == 8 or how == 9 then bytes <= 2 or nth == 5 or nth == 7
       else if how == 10 then bytes >= 2
       else if how == 18 then nth != 1
       else if how == 19 then masks
@@ -2564,7 +2836,8 @@ property(wide: u32 in 0..4, form: u32 in 0..4, masks: bool, turns: u32 in 1..=25
 
 // ---- Trials of fixed-point numbers
 
-// What a turn makes of `%v`, an element of the first row, and `%w`, one of the second, both of a fixed-point kind.
+// What a turn makes of `%v`, an element of the first row, and `%w`, one of the second, both of a fixed-point kind, and
+// of `%lo` and `%hi`, which are -0.5 and 0.5.
 const fixed_turns: [[u8]] = [
   "add %v, %w",
   "sub %v, %w",
@@ -2573,20 +2846,35 @@ const fixed_turns: [[u8]] = [
   // These two only where the processor has masks.
   "select %c, %w, %v",
   "select %c, %v, %w",
+  "clamp %v, %lo, %hi",
+  // And these two only for `fixed64` whose claims show that the product fits.
+  "mul %v, %w",
+  "mul %v, %v",
 ]
+const selects: u32 = 4
+const products: u32 = 7
 
-// A loop over two rows of [kind], which writes what [does] makes of `%v` and `%w`, a pair of their elements, to the first
-// one. It carries its counter and nothing else, so it takes any step on a kind, and as `u64` it gives where that ended
-// and what it counted to. If [claimed], a sum of the two cannot pass an end of `fixed64`.
-positional fn fixed_loop(room: &Supplies.Supply, kind: [u8], does: [u8], claimed: bool, compares: bool) -> [u8] {
+// A loop over two rows of [kind], whose numbers have [bytes] bytes, which writes what [does] makes of `%v` and `%w`,
+// a pair of their elements, to the first one. It carries its counter and nothing else, so it takes any step on a kind,
+// and as `u64` it gives where that ended and what it counted to. Each element is claimed to lie within [claim], if
+// that is two numbers.
+positional fn fixed_loop(
+  room: &Supplies.Supply,
+  kind: [u8],
+  bytes: [u8],
+  does: [u8],
+  claim: [u8],
+  compares: bool,
+) -> [u8] {
+  let claimed = claim != ""
   return room.joined([
     "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u64, u64) effect sim {\n",
-    "  %one = const u64 1\n",
+    "  %one = const u64 1\n  %lo = const ", kind, " -0.5\n  %hi = const ", kind, " 0.5\n",
     "  %i.3 = loop bound 4096 ends carry(%i: u64 = %first) -> (u64) {\n",
-    "    %p = index %a, %i, 8\n    %q = index %b, %i, 8\n",
+    "    %p = index %a, %i, ", bytes, "\n    %q = index %b, %i, ", bytes, "\n",
     "    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
     "    ", if claimed then "%y" else "%w", " = load ", kind, ", %q + 0\n",
-    if claimed then "    %v = prove %x, -100, 100\n    %w = prove %y, -100, 100\n" else "",
+    if claimed then room.joined(["    %v = prove %x, ", claim, "\n    %w = prove %y, ", claim, "\n"]) else "",
     if compares then "    %c = lt %v, %w\n" else "",
     "    %t = ", does, "\n    store %t, %p + 0\n",
     "    %i.2 = add %i, %one\n    %more = lt %i.2, %until\n    next %i.2 while %more\n  }\n",
@@ -2594,58 +2882,133 @@ positional fn fixed_loop(room: &Supplies.Supply, kind: [u8], does: [u8], claimed
   ])
 }
 
-positional fn tried_fixed(how: u32 in 0..6, is_unit: bool, claimed: bool, masks: bool, first: u64, turns: u32) -> Trial {
+// The loop of [how] over numbers of [kind], in a memory that [holds] them.
+positional fn tried_fixed(
+  how: u32 in 0..9,
+  kind: [u8],
+  claim: [u8],
+  holds: Holds,
+  masks: bool,
+  first: u64,
+  turns: u32,
+) -> Trial {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 8192]))
   let room = stack(Supplies.Supply)
   room.open(&from.source)
-  let kind: [u8] = if is_unit then "unit64" else "fixed64"
-  let source = fixed_loop(&room, kind, fixed_turns[how], claimed, how >= 4)
-  return tries_over(source, masks, if claimed then .small else .ends, 1200, first, wrap(first + turns))
+  let bytes: [u8] = if kind == "fixed32" then "4" else "8"
+  let source = fixed_loop(&room, kind, bytes, fixed_turns[how], claim, how >= selects and how < 6)
+  return tries_over(source, masks, holds, 1200, first, wrap(first + turns))
+}
+
+// What the pass does to the loop of [how] where it takes a product only if [fits]: a choice needs a mask.
+positional fn expected(how: u32, fits: bool, masks: bool) -> Trial {
+  if how >= selects and how < 6 and not masks { return .refused }
+  return if how >= products and not fits then .refused else .same
 }
 
 // Every step on two fixed-point numbers gives in lanes what it gives one number at a time, on both processors and over
 // every length from one turn to more than three blocks: at the ends of the types, where a sum and a difference stop, and
-// where claims show that they cannot.
-property(how: u32 in 0..6, claimed: bool, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
-  // A choice needs a mask.
-  let came = tried_fixed(how, false, claimed, masks, first, turns)
-  came == (if how >= 4 and not masks then Trial.refused else .same)
+// where claims show that they cannot. A product goes where the claims show that it fits, and rounds its halves to the
+// even step.
+property(how: u32 in 0..9, claimed: bool, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
+  let claim: [u8] = if claimed then "-100, 100" else ""
+  let holds: Holds = if claimed then .small else .ends
+  tried_fixed(how, "fixed64", claim, holds, masks, first, turns) == expected(how, claimed, masks)
 }
 
-property(how: u32 in 0..6, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
-  let came = tried_fixed(how, true, false, masks, first, turns)
-  came == (if how >= 4 and not masks then Trial.refused else .same)
+// A product of a `unit64` takes 128 bits, and stays one at a time.
+property(how: u32 in 0..9, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
+  tried_fixed(how, "unit64", "", .ends, masks, first, turns) == expected(how, false, masks)
 }
 
-// A loop that gathers into a number of `fixed64`, which begins at 0, what [op] makes of the gathered one and each element
-// of a row. If [claimed], the elements are from -100 to 100.
-positional fn gathering_of(room: &Supplies.Supply, op: [u8], claimed: bool) -> [u8] {
+// So does the product of two `fixed32`, which no source writes.
+property(how: u32 in 0..9, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
+  tried_fixed(how, "fixed32", "", .halves, masks, first, turns) == expected(how, false, masks)
+}
+
+// Factors as far from 0 as the halves of two lanes take them, and one step of the claim further, which only a processor
+// with masks takes: there the product may come to 2^62 itself.
+property(how: u32 in 7..9, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
+  tried_fixed(how, "fixed64", "-32767, 32767", .short, masks, first, turns) == .same
+  tried_fixed(how, "fixed64", "-32768, 32768", .short, masks, first, turns) == expected(how, masks, masks)
+  tried_fixed(how, "fixed64", "-32769, 32769", .short, masks, first, turns) == .refused
+}
+
+// A loop that gathers into a number of [kind], which begins at 0, by the lines [does], which give `%s.2` of the
+// gathered one `%s` and each element `%v` of a row. Each element is claimed to lie within [claim], if that is two
+// numbers.
+positional fn gathering_of(
+  room: &Supplies.Supply,
+  kind: [u8],
+  bytes: [u8],
+  does: [u8],
+  claim: [u8],
+) -> [u8] {
+  let claimed = claim != ""
   return room.joined([
-    "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (fixed64, u64) effect sim {\n",
-    "  %one = const u64 1\n  %begins = const fixed64 0\n",
-    "  %i.3, %s.3 = loop bound 4096 ends carry(%i: u64 = %first, %s: fixed64 = %begins) -> (u64, fixed64) {\n",
-    "    %p = index %a, %i, 8\n    ", if claimed then "%x" else "%v", " = load fixed64, %p + 0\n",
-    if claimed then "    %v = prove %x, -100, 100\n" else "",
-    "    %s.2 = ", op, " %s, %v\n",
+    "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (", kind, ", u64) effect sim {\n",
+    "  %one = const u64 1\n  %begins = const ", kind, " 0\n",
+    "  %i.3, %s.3 = loop bound 4096 ends carry(%i: u64 = %first, %s: ", kind, " = %begins) -> (u64, ", kind, ") {\n",
+    "    %p = index %a, %i, ", bytes, "\n    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
+    if claimed then room.joined(["    %v = prove %x, ", claim, "\n"]) else "",
+    does,
     "    %i.2 = add %i, %one\n    %more = lt %i.2, %until\n    next %i.2, %s.2 while %more\n  }\n",
     "  return %s.3, %i.3\n}\n"
   ])
 }
 
-positional fn tried_gathering(op: [u8], claimed: bool, masks: bool, first: u64, turns: u32) -> Trial {
+// A sum of `unit64` as the steps make it: of the words that the two are stored as, which stops at their ends.
+const added_as_words: [u8] = """
+    %sr = raw i64, %s
+    %vr = raw i64, %v
+    %t = add.sat %sr, %vr
+    %s.2 = raw unit64, %t
+
+"""
+
+positional fn tried_gathering(
+  kind: [u8],
+  does: [u8],
+  claim: [u8],
+  holds: Holds,
+  masks: bool,
+  first: u64,
+  turns: u32,
+) -> Trial {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 8192]))
   let room = stack(Supplies.Supply)
   room.open(&from.source)
-  let source = gathering_of(&room, op, claimed)
-  return tries_over(source, masks, if claimed then .small else .ends, 1200, first, wrap(first + turns))
+  let bytes: [u8] = if kind == "fixed32" then "4" else "8"
+  let source = gathering_of(&room, kind, bytes, does, claim)
+  return tries_over(source, masks, holds, 1200, first, wrap(first + turns))
 }
 
 // The least and the greatest of all turns, and their sum where claims show that no order of adding reaches an end. A sum
 // of numbers of which nothing is claimed stays one number at a time: in another order it may stop at another end.
 property(claimed: bool, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
-  tried_gathering("min", claimed, masks, first, turns) == .same
-  tried_gathering("max", claimed, masks, first, turns) == .same
-  tried_gathering("add", claimed, masks, first, turns) == (if claimed then Trial.same else .refused)
+  let claim: [u8] = if claimed then "-100, 100" else ""
+  let holds: Holds = if claimed then .small else .ends
+  let sum: Trial = if claimed then .same else .refused
+  tried_gathering("fixed64", "    %s.2 = min %s, %v\n", claim, holds, masks, first, turns) == .same
+  tried_gathering("fixed64", "    %s.2 = max %s, %v\n", claim, holds, masks, first, turns) == .same
+  tried_gathering("fixed64", "    %s.2 = add %s, %v\n", claim, holds, masks, first, turns) == sum
+  // The same numbers as whole ones, which is the steps that they count.
+  let whole: [u8] = if claimed then "-6553600, 6553600" else ""
+  tried_gathering("i64", "    %s.2 = add.sat %s, %v\n", whole, holds, masks, first, turns) == sum
+}
+
+// The same for `unit64`, whose sum goes through the words that it is stored as, and for `fixed32`, whose sum goes back
+// into its kind behind the blocks.
+property(claimed: bool, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
+  let long: [u8] = if claimed then "-0.000244140625, 0.000244140625" else ""
+  let long_holds: Holds = if claimed then .narrow else .ends
+  let short: [u8] = if claimed then "-1, 1" else ""
+  let short_holds: Holds = if claimed then .tiny else .halves
+  let sum: Trial = if claimed then .same else .refused
+  tried_gathering("unit64", added_as_words, long, long_holds, masks, first, turns) == sum
+  tried_gathering("fixed32", "    %s.2 = add %s, %v\n", short, short_holds, masks, first, turns) == sum
+  tried_gathering("fixed32", "    %s.2 = min %s, %v\n", short, short_holds, masks, first, turns) == .same
+  tried_gathering("fixed32", "    %s.2 = max %s, %v\n", short, short_holds, masks, first, turns) == .same
 }

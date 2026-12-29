@@ -463,6 +463,18 @@ chooses by a comparison without AVX-512.
 
 Ordinary `u64x4` code also admits saturating sums and differences.
 The x86 selector implements them lane by lane.
+A `mul.wrap` of lanes of 8 bytes is one instruction on ISA 1 too where a `prove` holds each operand within 32 bits
+with a sign (`vpmuldq`), and else is done lane by lane there.
+
+[Lanewise](../src/compiler/native/lanewise.puck) takes the operators of `fixed64` and `unit64` too, on the whole
+numbers that they are stored as. A sum or difference stops at the ends of its type in each lane, as it does one at a
+time; so does that of `fixed32`. A product of two `fixed64` is rounded in the lanes as one at a time rounds it, and is
+taken only where claims show that the two are no further from 0 than 2^62 between them, and on ISA 1 that each lies
+within 32 bits with a sign. A product with a `unit64` takes 128 bits, and stays one at a time. What a loop gathers over
+all turns it adds up in another order, so a sum that stops at an end is taken only where no order reaches one, and a
+sum that rounds in each turn (`t += x * y` in `fixed64`) is not: of two the even one is taken, which hangs on what was
+gathered before. Vectors such as `fixed64x2` as elements stay one at a time: a block has one lane for each turn.
+[`puckc loops`](../src/puckc/README.md#loops-in-lanes) says which loops of a program it takes, and why not the others.
 
 On ISA 2 Lanewise takes 64 bytes, and does the turns that whole blocks leave in one more block under a mask. These vectors support the operations of the table without a gap: `mul.wrap`
 for lanes of 2, 4 and 8 bytes, `add.sat sub.sat` for 1 and 2, shifts from 2 on, and `min max` for all.

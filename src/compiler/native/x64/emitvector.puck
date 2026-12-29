@@ -126,6 +126,7 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
           else by_width(width, "psubusb", "psubusw", "", "")
     }
     multiply { by_width(width, "", "pmullw", "pmulld", "pmullq") }
+    multiply_wide { Seats.named("pmuldq") }
     least {
       if i.signed then by_width(width, "pminsb", "pminsw", "pminsd", "pminsq")
           else by_width(width, "pminub", "pminuw", "pminud", "pminuq")
