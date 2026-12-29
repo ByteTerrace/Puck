@@ -746,10 +746,10 @@ positional fn constants(f: &Finder, at: u32, value: u32) -> Source? {
 positional fn compose(f: &Finder, m: &Pir.Module, of: &Fork) {
   let subject = f.core(of.index)
   let at = f.maker(subject)
-  let element = element_of(&f, &m, at)
+  let element: Element? = element_of(&f, &m, at)
   let is_table = element != none
   f.given.clear()
-  let made = if is_table then elements(&f, &m, element else Element()) else constants(&f, at, subject)
+  let made: Source? = if is_table then elements(&f, &m, element else Element()) else constants(&f, at, subject)
   let source = made else { return }
   let had = of.arms.count
   let first = of.arms.at
