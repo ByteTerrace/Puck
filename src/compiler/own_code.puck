@@ -278,7 +278,7 @@ positional fn module_of(name: [u8]) -> [u8] {
   return name[0..dot] else ""
 }
 
-// Puts the module of the function [symbol] of [m] behind [modules] if it is not among them, and says whether it did.
+// Puts the module of the function [symbol] of [m] behind `modules` if it is not among them, and says whether it did.
 positional fn is_new_module(m: &Pir.Module, symbol: u32, work: &Supplies.Supply, modules: &Lists.List([u8])) -> bool {
   let module = module_of(Pir.text(of = &m, symbol = symbol))
   if module == "" or any(for one in modules.used() { one == module }) { return false }
