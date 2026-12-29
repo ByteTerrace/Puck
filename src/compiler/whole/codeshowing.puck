@@ -6,9 +6,9 @@
 /// somebody in the program calls it: a block of any sort, or the `tick`, the `begin` or an export of a world's module.
 /// Each is shown with what it was made for. `Integers.align_up'f83` names one of them.
 ///
-/// With `--arm64` the code is that of ARM64 for Linux ([Arm64Listing]), and else that of x86-64. A function on a cycle
-/// of calls that has a tail call only calls the loop into which the cycle was merged, which is named after one of its
-/// functions, as `even'loop` is. Its line says so, and that loop is shown too.
+/// With `--arm64` the code is that of ARM64 for Linux ([Arm64Listing]), and else that of x86-64. A function that a tail
+/// call on a cycle of calls leaves or enters only calls the loop into which it was merged with the others that tail
+/// calls tie to it, which is named after one of them, as `even'loop` is. Its line says so, and that loop is shown too.
 ///
 /// With a world among the files it is the code of the image of that, so a long loop is handed out to several cores
 /// ([Grains]), and the function of its turns is shown behind: `Rivers.go'steps1`.
@@ -182,7 +182,7 @@ positional fn shown(
     m.room.push(&names, own_name)
     if stays_apart(name, is_one) { m.room.push(&kept, own_name) }
   }
-  // Of each of those that stands for a function of a merged cycle the loop that it calls, which is shown with it.
+  // Of each of those that stands for a function of a merged loop that loop, which is shown with it.
   let loops = stack(Lists.List([u8]))
   let found = names.count
   for k in 0..found {
@@ -414,10 +414,12 @@ positional fn steps_of(m: &Shell.Shell, all: [u8], name: [u8]) -> [u8] {
   return rest[0..end + 3] else rest
 }
 
-// The loop of its cycle that the function [name] of the steps calls, or nothing where it stands for none. Only those
-// that stand for a function of a merged cycle call such a loop, beside the loop itself.
+// The loop that the function [name] of the steps calls in place of running itself, or nothing where it stands for no
+// function of a loop. Others call such a loop too, where the one that stands for a function went into them.
 positional fn loop_of(h: &Making.Making, name: [u8]) -> [u8] {
-  if is_loop(name) { return "" }
+  if not any(for one in h.versions.all.used() {
+    one.is_state and Pir.text(of = &h.versions.o.m, symbol = one.symbol) == name
+  }) { return "" }
   for one in h.steps.functions.used() {
     if Pir.text(of = &h.steps, symbol = one.name) != name { continue }
     let body = stack(Pir.Body)

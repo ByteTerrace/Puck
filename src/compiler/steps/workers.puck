@@ -3,9 +3,10 @@
 /// here, but the table of types, which is made for that. So any number of them work at the same time, and what each
 /// makes of a version does not hang on which of them it is.
 ///
-/// A version costs what its function costs. One of a function on a cycle that is merged into a loop (`spec/pir.md`
-/// §3.11) costs what the functions of the cycle cost: the merged function has them all, and each other version of one
-/// of them finds them to say where its values go.
+/// A version costs what its function costs. One of a function on a cycle of calls with a tail call costs what the
+/// functions of the cycle cost, since it looks through them for those that tail calls tie to it (`spec/pir.md` §3.11).
+/// The function with their loop has them all, and each other version of one of them finds them to say where its values
+/// go.
 raw module Workers
 import Claiming
 import Core
@@ -57,6 +58,7 @@ export struct Version {
   op: u32 = 0               /// and what that does,
   node: u32 = 0             /// and the node of the source that it comes from.
   unproved: u32 = nowhere   /// The node of a check in it that ends the program if it fails, since nobody proved it.
+  is_state: bool = false    /// Whether it only calls the loop into which it was merged, with its state.
 }
 
 /// What a worker made of one version: these functions and externals of its module.
@@ -68,6 +70,7 @@ export struct Unit {
   op: u32 = 0
   node: u32 = 0
   unproved: u32 = nowhere
+  is_state: bool = false
 }
 
 /// What all workers read while they work, and none of them changes.
@@ -178,8 +181,17 @@ export positional fn lowers(t: &Worker, k: &Known, nth: u32) {
     let is_whole = (k.is_sound[one.home] else false) and not f.is_wrong
     if not is_whole or not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
       lacking(&t, 0, 0, 0)
-    } else if is_merged(&t, &m, f.cycle) {
-      lowers_merged(&t, &k, one, &m, f)
+    } else if has_tail_call(&t, &m, f.cycle) {
+      let circle = gathers(&t, &k, one, &m, f.cycle)
+      if length(circle.members) == 0 {
+        t.o.room.mark_short()
+      } else if circle.has_jump {
+        lowers_merged(&t, &k, one, &m, f, circle)
+      } else {
+        // No tail call ties it to another one, so it is a function of its own, on a cycle with the loops of the others.
+        if not Modules.counts(f) and is_split(circle) { f.most_open = uncounted_depth(&m, circle) }
+        lowers_as(&t, &k, one, &m, &body, &f)
+      }
     } else {
       lowers_as(&t, &k, one, &m, &body, &f)
     }
@@ -663,7 +675,7 @@ positional fn reports(t: &Worker, one: Version) {
 // What a function says of the calls of a cycle that it is on.
 struct Limits { depth: u32 = 0 counted: bool = false calls: u64 = 0 }
 
-// Those of the version of [f] on the cycle [cycle], which is not merged: it says them where it [is_on] the cycle still,
+// Those of the version of [f] on the cycle [cycle], which has no loop: it says them where it [is_on] the cycle still,
 // or nothing of the cycle is counted. A block says none.
 positional fn limits(f: Modules.Function, cycle: Modules.Cycle, region: u32, is_on: bool) -> Limits {
   if f.cycle == 0 or region != 0 or not (is_on or not Modules.is_counted(cycle)) { return Limits() }
@@ -764,21 +776,23 @@ struct Member {
 // That the member [from] calls the member [to] at the step [step], or hands it to a call there.
 struct Edge { from: u32 = 0 step: u32 = 0 to: u32 = 0 is_call: bool = false is_jump: bool = false }
 
-// The members that one of them leads to, in the order of their states.
+// The members that tail calls tie to the one that was asked about, in the order of their states. Those of one loop.
 struct Circle {
   members: [Member] = []
-  edges: [Edge] = []
+  edges: [Edge] = []        // What they call and hand over of each other.
+  walked: [Member] = []     // All that the one asked about leads to on the cycle, the members among them.
   root: u32 = 0             // The one that was asked about,
   first: u32 = 0            // and the one by which the merged function of them goes: any that leads to all of them.
-  has_open: bool = false    // Whether some call of it stays open.
+  has_open: bool = false    // Whether some call of a member stays open, also one of who is no member.
+  has_jump: bool = false    // Whether some call of a member is a tail call, so that they are a loop.
 }
 
 // A block that an arm hands over.
 struct Block { member: u32 = 0 region: u32 = 0 }
 
-// Whether the cycle [cycle] of [m] is merged into one function with a loop (`spec/pir.md` §3.11): it has a tail call.
-// This is the one place that says it, so whatever else asks for a merged cycle does it here.
-positional fn is_merged(t: &Worker, m: &Modules.Module, cycle: u32) -> bool {
+// Whether the cycle [cycle] of [m] has a tail call, so that some of its functions are merged into loops (`spec/pir.md`
+// §3.11). Which of them, [gathers] says for one.
+positional fn has_tail_call(t: &Worker, m: &Modules.Module, cycle: u32) -> bool {
   if cycle == 0 or cycle == greatest(u32) { return false }
   let types = &t.o.types[0] else { return false }
   let functions = m.functions.used()
@@ -951,8 +965,8 @@ positional fn scans(
   }
 }
 
-// The members that the version [one] leads to on the cycle [cycle], in the order of their functions and names. So who
-// asks about any of them that leads to all of these gets the same.
+// The members that are tied to the version [one] by tail calls, of all that it leads to on the cycle [cycle], in the
+// order of their functions and names. So who asks about any of them that leads to all of these gets the same.
 positional fn gathers(t: &Worker, k: &Known, one: Version, m: &Modules.Module, cycle: u32) -> Circle {
   let counted = Modules.is_counted(m.cycles.get(cycle - 1) else Modules.Cycle())
   let how: Keyed.Counts = if counted then .goes_on else .begins
@@ -968,7 +982,75 @@ positional fn gathers(t: &Worker, k: &Known, one: Version, m: &Modules.Module, c
   return ordered(&t, members.used(), edges.used())
 }
 
-// Puts [members], of which the first is the one that was asked about, in the order of their states.
+// Marks in [to], which has a place for each member and marks some, every member that tail calls of [edges] tie to a
+// marked one, whichever of the two calls. So each tail call is between two of one group, and takes a turn of its loop;
+// a call that stays open goes into a group or out of it as into any function.
+positional fn ties(edges: [Edge], to: &[bool]) {
+  var is_new = true
+  while is_new bound greatest(u32) {
+    is_new = false
+    for e in edges {
+      if not e.is_jump { continue }
+      let caller = to[e.from] else { continue }
+      let called = to[e.to] else { continue }
+      if caller == called { continue }
+      to[e.from] = true else { continue }
+      to[e.to] = true else { continue }
+      is_new = true
+    }
+  }
+}
+
+// The group of the member [root] of four, a bit for each of them.
+positional fn group_bits(edges: [Edge], root: u32) -> u32 {
+  let to = stack([bool; 4])
+  to[root] = true else { return 0 }
+  ties(edges, to)
+  var bits: u32 = 0
+  for k in 0..length(to) { if to[k] { bits = bits | (1u32 << u32(k)) } }
+  return bits
+}
+
+example {
+  // A function that calls itself as a tail call, and openly another one that calls it back.
+  let own = Edge(from = 0, to = 0, is_call = true, is_jump = true)
+  let away = Edge(from = 0, to = 1, is_call = true)
+  let back = Edge(from = 1, to = 0, is_call = true)
+  group_bits(stack([own, away, back]), 0) == 1 and group_bits(stack([own, away, back]), 1) == 2
+}
+
+example {
+  // Two that tail-call each other are one group, from either of them.
+  let there = Edge(from = 0, to = 1, is_call = true, is_jump = true)
+  let back = Edge(from = 1, to = 0, is_call = true, is_jump = true)
+  group_bits(stack([there, back]), 0) == 3 and group_bits(stack([there, back]), 1) == 3
+}
+
+example {
+  // Three in a circle with one tail call: it ties the two of it, also from the one that is called, and the third is
+  // alone.
+  let self_ = Edge(from = 0, to = 0, is_call = true)
+  let first = Edge(from = 0, to = 1, is_call = true)
+  let tail = Edge(from = 1, to = 2, is_call = true, is_jump = true)
+  let last = Edge(from = 2, to = 0, is_call = true)
+  let all = stack([self_, first, tail, last])
+  group_bits(all, 0) == 1 and group_bits(all, 1) == 6 and group_bits(all, 2) == 6
+}
+
+example {
+  // A function on two cycles. The one of tail calls makes its group, and the other one is open calls.
+  let there = Edge(from = 0, to = 1, is_call = true, is_jump = true)
+  let back = Edge(from = 1, to = 0, is_call = true, is_jump = true)
+  let away = Edge(from = 0, to = 2, is_call = true)
+  let home = Edge(from = 2, to = 0, is_call = true)
+  group_bits(stack([there, back, away, home]), 0) == 3 and group_bits(stack([there, back, away, home]), 2) == 4
+  // Where both are tail calls, all of the two cycles are one group.
+  let other = Edge(from = 0, to = 2, is_call = true, is_jump = true)
+  let again = Edge(from = 2, to = 0, is_call = true, is_jump = true)
+  group_bits(stack([there, back, other, again]), 1) == 7
+}
+
+// Puts those of [members] that tail calls tie to the first, the one that was asked about, in the order of their states.
 positional fn ordered(t: &Worker, members: [Member], edges: [Edge]) -> Circle {
   let count = length(members)
   let back: &[bool] = t.o.now.zeros(count)
@@ -1002,58 +1084,112 @@ positional fn ordered(t: &Worker, members: [Member], edges: [Edge]) -> Circle {
     items = sorted,
     less = (a, b) { a.function < b.function or (a.function == b.function and Views.is_less(a = a.text, b = b.text)) },
   )
-  var first = nowhere
   for n in 0..u32(min(count, greatest(u32))) {
     let row = sorted[n] else { break }
     states[row.was] = n else { break }
-    if first == nowhere and (back[row.was] else false) { first = n }
   }
-  var has_open = false
   for n in 0..length(edges) {
     var e = edges[n] else { break }
     e.from = states[e.from] else 0
     e.to = states[e.to] else 0
-    has_open = has_open or not e.is_jump
     made[n] = e else { break }
   }
-  return Circle(members = sorted, edges = made, root = states[0] else 0, first = first, has_open = has_open)
+  let is_in: &[bool] = t.o.now.zeros(count)
+  let numbers: &[u32] = t.o.now.zeros(count)
+  let tied: &[Member] = t.o.now.zeros(count)
+  let kept: &[Edge] = t.o.now.zeros(length(edges))
+  if length(is_in) != count or length(numbers) != count or length(tied) != count or length(kept) != length(edges) {
+    return Circle()
+  }
+  let root_was = states[0] else 0
+  is_in[root_was] = true else { return Circle() }
+  ties(made, is_in)
+  var held: u32 = 0
+  var first = nowhere
+  for n in 0..u32(min(count, greatest(u32))) {
+    if not (is_in[n] else false) { continue }
+    let row = sorted[n] else { break }
+    numbers[n] = held else { break }
+    tied[held] = row else { break }
+    if first == nowhere and (back[row.was] else false) { first = held }
+    wrap(held += 1)
+  }
+  var has_open = false
+  var has_jump = false
+  var joined: u32 = 0
+  for edge in made {
+    if not (is_in[edge.from] else false) { continue }
+    has_open = has_open or not edge.is_jump
+    has_jump = has_jump or edge.is_jump
+    if not (is_in[edge.to] else false) { continue }
+    var e = edge
+    e.from = numbers[edge.from] else 0
+    e.to = numbers[edge.to] else 0
+    kept[joined] = e else { break }
+    wrap(joined += 1)
+  }
+  return Circle(
+    members = tied[0..held] else [],
+    edges = kept[0..joined] else [],
+    walked = sorted,
+    root = numbers[root_was] else 0,
+    first = first,
+    has_open = has_open,
+    has_jump = has_jump,
+  )
 }
 
-// What the merged function of [circle], on the cycle [cycle], says of its calls: nothing where all are tail calls, since
-// it calls itself nowhere then. Where all of its functions count their calls, that is kept by counting. Else it is a
-// depth that the calls stay within, the counted ones each with all uncounted ones that can be open behind it.
+// What the merged function of [circle], on the cycle [cycle], says of its calls: nothing where all calls of its members
+// are tail calls of each other, since it is on no cycle of calls then. Where all members count their calls, that is
+// kept by counting: each call that stays open enters one counted function. Else it is a depth that the calls stay
+// within ([uncounted_depth]).
 positional fn merged_limits(m: &Modules.Module, cycle: Modules.Cycle, circle: Circle) -> Limits {
   if not circle.has_open { return Limits() }
   var are_all = true
+  var depth: u32 = 0
+  for one in circle.members {
+    let f = m.functions.get(one.function) else { continue }
+    are_all = are_all and Modules.counts(f)
+    depth = max(depth, f.most_open)
+  }
+  return Limits(depth = if are_all then depth else uncounted_depth(&m, circle), counted = are_all, calls = cycle.most)
+}
+
+// Whether the cycle of [circle] has more than the one loop: then a call that stays open can go from one function of the
+// program into another one of the cycle.
+positional fn is_split(circle: Circle) -> bool { return length(circle.walked) > length(circle.members) }
+
+// The depth that each function of the cycle of [circle] states that does not count its calls. They lie on one cycle of
+// calls and state the same, so it is worked out from all of the cycle, whichever group asks.
+positional fn uncounted_depth(m: &Modules.Module, circle: Circle) -> u32 {
   var are_some = false
   var depth: u32 = 0
   var chain: u32 = 0
-  for one in circle.members {
+  for one in circle.walked {
     let f = m.functions.get(one.function) else { continue }
     if Modules.counts(f) {
       are_some = true
       depth = max(depth, f.most_open)
     } else {
-      are_all = false
       chain = max(chain, f.most_open)
     }
   }
-  return Limits(depth = open_depth(are_all, are_some, depth, chain), counted = are_all, calls = cycle.most)
+  let open = open_depth(are_some, depth, chain)
+  // A call into another group goes through the function that calls its loop, which is a frame of the cycle too.
+  return if is_split(circle) then sat(open + open) else open
 }
 
-// How many calls of a merged function can be open: the counted depth where all of its functions count, the greatest
-// proved one where none does, and else each counted call with all uncounted ones that can be open behind it.
-positional fn open_depth(are_all: bool, are_some: bool, depth: u32, chain: u32) -> u32 {
-  if are_all { return depth }
+// How many calls of a cycle that does not only count them can be open: the greatest proved depth where none counts, and
+// else each counted call with all uncounted ones that can be open behind it.
+positional fn open_depth(are_some: bool, depth: u32, chain: u32) -> u32 {
   if not are_some { return max(chain, 1) }
   return sat(sat(depth + 1) * sat(chain + 1))
 }
 
 example {
-  open_depth(true, true, 64, 0) == 64
-  open_depth(false, false, 0, 7) == 7 and open_depth(false, false, 0, 0) == 1
+  open_depth(false, 0, 7) == 7 and open_depth(false, 0, 0) == 1
   // A function of depth 64 and a helper that can be open once behind each of its calls.
-  open_depth(false, true, 64, 1) == 130
+  open_depth(true, 64, 1) == 130
 }
 
 // Has the loom of [t] stand at the member [one] of the cycle of the version [version]: with its body and the types put
@@ -1126,10 +1262,16 @@ positional fn forgets_loop(t: &Worker) {
   t.w.looped.jumps = []
 }
 
-// Makes the code of the version [one] of the function [f], which lies on a cycle of [m] that is merged: the function with
-// the loop of that, or one that stands for [f] and calls it. Either says first where the values of each member lie.
-positional fn lowers_merged(t: &Worker, k: &Known, one: Version, m: &Modules.Module, f: Modules.Function) {
-  let circle = gathers(&t, &k, one, &m, f.cycle)
+// Makes the code of the version [one] of the function [f], which is one of the loop of [circle]: the function with that
+// loop, or one that stands for [f] and calls it. Either says first where the values of each member lie.
+positional fn lowers_merged(
+  t: &Worker,
+  k: &Known,
+  one: Version,
+  m: &Modules.Module,
+  f: Modules.Function,
+  circle: Circle,
+) {
   let cycle = m.cycles.get(f.cycle - 1) else Modules.Cycle()
   let start = circle.members[0] else {
     t.o.room.mark_short()
@@ -1201,6 +1343,7 @@ positional fn wraps(
   t.w.looped.member = circle.root
   Lowering.wraps(&t.w, one.counts == .asks, one.counts == .goes_on)
   reports(&t, one)
+  if let unit = &t.units.used()[t.current] { unit.is_state = true }
   let merged = wants_loop(&t, &k, one.home, circle)
   for link in t.w.links.used() {
     if link.is == .again {
