@@ -1,8 +1,8 @@
 /// The terms of the rules of the operators ([OperatorRules.table]), which [Rules.read] makes of their text once, while
 /// the compiler is compiled: no run of the passes reads the text. [put] gives them.
 ///
-/// `puckc check` proves the rules line by line from the same text (`whole/ruling.puck`), and these are read from it line
-/// by line, so what is proved is what the passes use.
+/// `puckc check` proves the rules line by line from the same text (`whole/ruling.puck`), and these are read from it
+/// line by line, so what is proved is what the passes use.
 module RuleTerms
 import Arenas
 import Kinds
