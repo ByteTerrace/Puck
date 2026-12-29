@@ -51,7 +51,7 @@ export fn explain(w: &Texts.Writer, why: Why) {
 }
 
 /// Appends the code of the refusal [why] to [w], as `PLN10`.
-export fn put_code(w: &Texts.Writer, why: Why) {
+export positional fn put_code(w: &Texts.Writer, why: Why) {
   let families: [u8] = "???PLNLAYINPBUDPKMNOD"
   let family = min(u32(why) / family_codes, last_family)
   let code = u32(why) % family_codes
