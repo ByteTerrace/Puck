@@ -152,8 +152,9 @@ export positional fn walk(
   // What no walk comes by can be any number. Zeros would say that it is 0.
   for v in 0..length(body.values) { k.made[v] = Bounds.any else { continue } }
   k.r.begin(k.room, &k.body, types)
-  Meetings.finds_reads(&k)
   k.c.begin(types, k.room, length(body.values), is_raw)
+  // It asks the types of the values, which the contents hold.
+  Meetings.finds_reads(&k)
   // Behind the construct that made it, where a script can go on, a number still is one of its type.
   for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
     let value = k.body.value(v)
