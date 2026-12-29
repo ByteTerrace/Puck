@@ -1,0 +1,43 @@
+// Beside `cases/early-return-ahead-of-a-release.puck`: here what is over is read.
+module EarlyReturnAheadOfAReleaseRefused
+import Arenas
+import Growable
+
+struct Desk { third: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn renews(a: &Arenas.Arena, d: &Desk, p: bool, do: fn(v: [u32])) {
+  if p { return }
+  do(v = d.third)
+  d.third = some(a = &a)
+  a.reset(0)
+}
+
+// The block keeps what it was handed, which the function gives back behind it.
+fn kept_by_the_block(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.third = some(a = &a)
+  var kept: [u32] = []
+  renews(a = &a, d = &d, p = p, do = (v) { kept = v })
+  return kept[0] else 0  // says E019
+}
+fn read_behind_the_call(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  renews(a = &a, d = &d, p = p, do = (v) { })
+  return d.third[0] else 0  // says E019
+}
+
+// What the block leaves in the member is there where the function returns early.
+fn leaves_it(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  if p { return }
+  d.third = some(a = &a)
+}
+fn left_and_given_back(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  let own = room([u32; 2], &a.source) else { return 0 }
+  leaves_it(a = &a, d = &d, p = p, do = () { d.third = own })
+  Growable.free_room(block = own, from = &a.source)
+  return d.third[0] else 0  // says E019
+}
