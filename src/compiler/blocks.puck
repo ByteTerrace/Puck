@@ -1456,7 +1456,9 @@ positional fn mark_behind(c: &Edited.Code, w: &Work, first: u32) {
     while next != nowhere bound nowhere {
       let _ = w.behind.set(index = next, item = w.asked)
       if c.step(next).region != 0 {
-        for k in (w.step_first[next] else 1)..=(w.step_last[next] else 0) { w.beyond[k] = w.asked else { break } }
+        // No region has the number [nowhere], so the end behind the last one loses none where it stops there.
+        let end: u32 = sat((w.step_last[next] else 0) + 1)
+        for k in (w.step_first[next] else nowhere)..end { w.beyond[k] = w.asked else { break } }
       }
       next = c.place(next).after
     }
@@ -1726,7 +1728,7 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
   let body = block(&w, to).body
   // The regions whose first write was looked at: a later write in one of them says nothing more.
   let sides = stack(Lists.List(u32))
-  // The uses of [into], by where they stand in [uses]: they are the same for every side.
+  // The uses of [into], by where they stand in the list of uses: they are the same for every side.
   let theirs = stack(Lists.List(u32))
   var is_listed = false
   let ways = stack(Lists.List(Level))
