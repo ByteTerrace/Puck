@@ -43,16 +43,24 @@ export positional fn renews_body(w: &Weaving.Loom) {
   w.used = w.l.c.room.zeros(length(w.l.body.values))
   w.brought = w.l.c.room.zeros(count)
   w.indexed = w.l.c.room.zeros(count)
+  w.copying = 0
   w.last_read = w.l.c.room.zeros(length(w.l.body.values))
   w.needed = w.l.c.room.zeros(length(w.l.body.values))
   w.says = Lists.List(memory = [])
+}
+
+// Whether the step at [at] has code that reads its operands. One that is never reached has none, and neither has one
+// whose number nobody reads (`is_idle`). Each walk that counts what is read asks this: a way hands on no value for a
+// step that reads it and is not written.
+positional fn is_written(w: &Weaving.Loom, at: u32) -> bool {
+  return Weaving.is_reached(&w, at) and not w.l.widths.is_idle(w.l.body.step(at))
 }
 
 // Puts behind [to] the values that the region [region] reads and that are made around it.
 export positional fn captures(w: &Weaving.Loom, region: u32, to: &Lists.List(u32)) {
   let own = Weaving.region(&w, region)
   for at in own.first..max(own.first, own.end) {
-    if not Weaving.is_reached(&w, at) { continue }
+    if not is_written(&w, at) { continue }
     let step = w.l.body.step(at)
     for v in w.l.body.reads(step) { captured(&w, own, v, &to) else { break } }
     if step.op == .check and step.to != nowhere {
@@ -153,8 +161,10 @@ export positional fn surveys(w: &Weaving.Loom) {
     if own.op == .turns_left or (own.op == .check and own.asks == .turns and not Weaving.is_proved(&w, at)) {
       if u64(own.number) < length(w.indexed) { w.indexed[own.number] = true }
     }
-    for v in w.l.body.reads(own) {
-      if let last = &w.last_read[v..][0..1] { last[0] = max(last[0], at) }
+    if is_written(&w, at) {
+      for v in w.l.body.reads(own) {
+        if let last = &w.last_read[v..][0..1] { last[0] = max(last[0], at) }
+      }
     }
     match own.op {
       leave {
@@ -198,7 +208,7 @@ export positional fn brings(w: &Weaving.Loom) {
     leaves.last[own.to] = at + 1 else { break }
   }
   for at in 0..u32(min(length(steps), greatest(u32))) {
-    if not Weaving.is_reached(&w, at) { continue }
+    if not is_written(&w, at) { continue }
     let own = steps[at] else { break }
     for v in w.l.body.reads(own) { reads_at(&w, &leaves, at, v, &found) else { break } }
   }
@@ -370,6 +380,7 @@ positional fn taken_by(w: &Weaving.Loom, d: &Demand, v: u32, at: u32) {
 }
 
 positional fn asks_of(w: &Weaving.Loom, d: &Demand, own: Core.Step) {
+  if w.l.widths.is_idle(own) { return }
   let reads = w.l.body.reads(own)
   match own.op {
     leave {
