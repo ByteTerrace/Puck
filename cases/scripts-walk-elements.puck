@@ -1,0 +1,250 @@
+/// A script's loop over elements that waits keeps its position, and reads the element again behind each `wait`.
+module Edited
+export state { items: [u32; 3]  ticks: u32 = 0  sum: u32 = 0  done: bool = false }
+script add() {
+  for x in items {
+    wait 1 tick
+    sum = wrap(wrap(sum * 100) + x)
+  }
+  done = true
+}
+begin { items[0] = 1  items[1] = 2  items[2] = 3  add() }
+// The element that the script waits at, and one that it has not come to.
+tick {
+  ticks = wrap(ticks + 1)
+  if ticks == 2 { items[0] = 9  items[2] = 7 }
+}
+example {
+  let own = stack(State)
+  for i in 0..10 { tick(own = &own) }
+  own.done
+  own.sum == 90207
+}
+
+/// A list that gets shorter ends the loop, also in the middle of a turn.
+module Shortened
+export state {
+  items: [u32; 3]
+  count: u32 in 0..=3 = 3
+  ticks: u32 = 0
+  sum: u32 = 0
+  turns: u32 = 0
+  done: bool = false
+}
+script add() {
+  for x in items[0..count] {
+    wait 1 tick
+    turns = wrap(turns + 1)
+    sum = wrap(sum + x)
+  }
+  done = true
+}
+begin { items[0] = 1  items[1] = 20  items[2] = 300  add() }
+tick {
+  ticks = wrap(ticks + 1)
+  if ticks == 3 { count = 1 }
+}
+example {
+  let own = stack(State)
+  for i in 0..10 { tick(own = &own) }
+  own.done
+  own.turns == 1
+  own.sum == 1
+}
+
+/// None, one and many elements, whose number a parameter says.
+module Few
+export state { items: [u32; 3]  sum: u32 = 0  answers: u32 = 0 }
+script add(n: u32 in 0..=3) -> u32 {
+  var added: u32 = 0
+  for x in items[0..n] {
+    wait 1 tick
+    added = wrap(added + x)
+  }
+  return added
+}
+begin { items[0] = 1  items[1] = 20  items[2] = 300 }
+tick { }
+example {
+  let none_ = stack(State)
+  none_.add(n = 0)
+  for i in 0..10 { tick(own = &none_) }
+  none_.add.answer == 0
+  let one = stack(State)
+  one.add(n = 1)
+  for i in 0..10 { tick(own = &one) }
+  one.add.answer == 1
+  let all = stack(State)
+  all.add(n = 3)
+  for i in 0..10 { tick(own = &all) }
+  all.add.answer == 321
+}
+
+/// `continue` and `break`, with a `wait` in an inner `if`.
+module Picked
+export state { items: [u32; 6]  sum: u32 = 0  waited: u32 = 0  done: bool = false }
+script pick() {
+  for x in items {
+    if x % 2 == 0 { continue }
+    if x > 6 { break }
+    if x > 1 {
+      wait 1 tick
+      waited = wrap(waited + x)
+    }
+    sum = wrap(sum + x)
+  }
+  done = true
+}
+begin { items[0] = 1  items[1] = 2  items[2] = 3  items[3] = 5  items[4] = 7  items[5] = 9  pick() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..10 { tick(own = &own) }
+  own.done
+  own.sum == 9
+  own.waited == 8
+}
+
+/// Constants: a table of numbers, one of rows and one by an enum, and a loop whose element nobody names.
+module Constant
+export enum Good { bread fish }
+struct Row { w: u32 }
+const prices: [u32] = [10, 20, 30]
+const rows: [Row] = [Row(w = 4), Row(w = 5)]
+const costs: [u32; Good] = [bread = 100, fish = 200]
+export state { sum: u32 = 0  turns: u32 = 0  done: bool = false }
+script add() {
+  for p in prices {
+    wait 1 tick
+    sum = wrap(sum + p)
+  }
+  for r in rows {
+    wait 1 tick
+    sum = wrap(sum + r.w)
+  }
+  for c in costs {
+    wait 1 tick
+    sum = wrap(sum + c)
+  }
+  for _ in prices {
+    wait 1 tick
+    turns = wrap(turns + 1)
+  }
+  done = true
+}
+begin { add() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.done
+  own.sum == 369
+  own.turns == 3
+}
+
+/// Two loops, the element of the outer one read again behind each `wait` of the inner one, and a `while` in one.
+module Nested
+export state { items: [u32; 2]  sum: u32 = 0  done: bool = false }
+script add() {
+  for a in items {
+    for b in items {
+      wait 1 tick
+      sum = wrap(sum + a * 10 + b)
+    }
+    var k: u32 = 0
+    while k < 2 bound 2 {
+      wait 1 tick
+      sum = wrap(sum + a * 1000)
+      k = wrap(k + 1)
+    }
+  }
+  done = true
+}
+begin { items[0] = 1  items[1] = 2  add() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.done
+  own.sum == 6066
+}
+
+/// A condition that reads the element is asked of the element as it is then.
+module Asked
+export state { marks: [u32; 2]  gate: u32 = 0  sum: u32 = 0  done: bool = false }
+script pass() {
+  for mark in marks {
+    wait until gate >= mark
+    sum = wrap(wrap(sum * 100) + mark)
+  }
+  done = true
+}
+begin { marks[0] = 50  marks[1] = 60  pass() }
+tick {
+  gate = wrap(gate + 1)
+  if gate == 3 { marks[0] = 5 }
+  if gate == 8 { marks[1] = 9 }
+}
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.done
+  own.sum == 509
+}
+
+/// A loop that stands in an `until`, and an `until` in a loop.
+module Untils
+export state { items: [u32; 3]  ticks: u32 = 0  sum: u32 = 0  left: u32 = 0  done: bool = false }
+script add() {
+  until ticks >= 100 {
+    for x in items {
+      until x == 0 {
+        wait 2 ticks
+        sum = wrap(wrap(sum * 100) + x)
+      } else {
+        left = wrap(left + 1)
+      }
+    }
+  }
+  done = true
+}
+begin { items[0] = 1  items[1] = 2  items[2] = 3  add() }
+tick {
+  ticks = wrap(ticks + 1)
+  if ticks == 4 { items[1] = 0 }
+}
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.done
+  own.left == 1
+  own.sum == 103
+}
+
+/// The elements of the member that a script runs on.
+module Members
+struct Car {
+  seats: [u32; 3]
+  total: u32 = 0
+}
+state { cars: [Car; 2] }
+script ride(car: &Car) {
+  for seat in car.seats {
+    wait 1 tick
+    car.total = wrap(car.total + seat)
+  }
+}
+begin {
+  cars[0].seats[0] = 1
+  cars[0].seats[2] = 3
+  cars[1].seats[1] = 20
+  cars[0].ride()
+  cars[1].ride()
+}
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..10 { tick(own = &own) }
+  own.cars[0].total == 4
+  own.cars[1].total == 20
+}

@@ -113,6 +113,16 @@ export struct Around { step: u32 = nowhere turn: u32 = nowhere is_block: bool = 
 /// An `until` in which a script stands: the construct that is left where it is over.
 export struct Until { node: u32 = nowhere over: u32 = nowhere }
 
+/// A `for` over elements in which a script stands. Behind each `wait` it asks for what it goes over again, and reads
+/// its element again at the position that the state kept.
+export struct Walk {
+  node: u32 = nowhere       /// The `for`.
+  at: u32 = nowhere         /// The construct that is left where it ends,
+  position: u32 = nowhere   /// the variable with the position,
+  element: u32 = nowhere    /// and the one with the element, or [nowhere] where the source names none.
+  untils: u32 = 0           /// How many `until`s stand around the loop.
+}
+
 /// What says a name that a script keeps.
 export enum Declares {
   unsaid        /// A `let` or a loop without a type.
@@ -208,6 +218,7 @@ export struct Writer {
   script: u32               /// The script that goes on, in [Modules.Module.scripts], or [nowhere].
   script_at: u32            /// The place of what the state has for that.
   untils: Lists.List(Until)
+  walks: Lists.List(Walk)   /// The loops over elements that wait and stand around, the outermost first.
   makings: Lists.List(Making)
   scopes: Lists.List(Scoped)
   rests: Lists.List(Stand)

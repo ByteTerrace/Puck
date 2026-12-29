@@ -1,15 +1,33 @@
 module Doors
-const list: [u32] = [1, 2, 3]
-state { sum: u32 = 0 seen: [u32; 3] }
-script count() {
-  // says E015 "A loop over elements cannot wait"
-  for one in list {
-    sum = sat(sum + one)
+struct Row { w: u32 }
+const rows: [Row] = [Row(w = 4), Row(w = 5)]
+state { items: [u32; 3]  boats: [Row; 2]  sum: u32 = 0 }
+// says T011
+script count(of: [u32]) {
+  // says E015 "A loop over a view cannot wait"
+  for one in of {
+    sum = wrap(sum + one)
     wait 1 tick
   }
 }
-script unnamed() {
-  // says E015 "A loop over elements cannot wait"
-  for _ in seen { wait 1 tick }
+script held() {
+  // says E015 "A loop over a view cannot wait"
+  for _ in [sum, 2] { wait 1 tick }
 }
-begin { count() unnamed() }
+script reference() {
+  for boat in boats {
+    // says T026, E015 "`held` refers into `boat`"
+    let held = &boat
+    wait 1 tick
+    sum = wrap(sum + held.w)
+  }
+}
+script row() {
+  for one in rows {
+    // says T026, E015 "`held` refers into `one`"
+    let held = &one
+    wait 1 tick
+    sum = wrap(sum + held.w)
+  }
+}
+begin { count(of = items)  held()  reference()  row() }

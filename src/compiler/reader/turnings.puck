@@ -110,6 +110,8 @@ export positional fn assigned(c: &Writing.Writer, node: u32) -> [u32] {
     if c.ticks != nowhere and Playing.is_tick(&c, at) { noted(&c, &all, c.ticks) }
     if c.s.kind(at) == .Wait and c.script != nowhere {
       waited(&c, at, &all)
+      // Behind it each element of a loop around that goes over elements is read again.
+      for walk in c.walks.used() { if walk.element != nowhere { noted(&c, &all, walk.element) } }
       for one in c.counted.used() { noted(&c, &all, one.local) }
     }
     let counts = Chances.count_of(&c, at)
@@ -452,6 +454,21 @@ export positional fn each_ends(c: &Writing.Writer, turns: &For) {
   let _ = c.draft.close(turns.at, [])
 }
 
+/// The element at the position [i] of what the `for` with the [parts] goes over, as [over] found it: a value, or the
+/// place of a row. One that holds an array stays where it is and is told, and is [Writing.Broken].
+export positional fn element_of(c: &Writing.Writer, over: Range, parts: Each, i: u32) -> Writing.Found {
+  let d = &c.draft
+  if over.over == .table { return Constants.element(&c, over.found, parts.from, i) }
+  let all = Indexing.shown(&c, over.found, parts.from)
+  if c.s.row(all.of).traits & .in_place != .none {
+    c.s.tell(.T048, parts.from, "This loop takes one name for each read-only element", "", "")
+    return c.broken()
+  }
+  let there = d.pure(Core.Step(op = .element, type = d.place_type(all.of, false)), stack([all.address, i]))
+  let value = d.work(Core.Step(op = .load, type = all.of), stack([there]))
+  return Writing.Found(is = .value, type = all.of, value = value)
+}
+
 // Gives the names of the loop [at] what its turn has.
 positional fn name_turn(c: &Writing.Writer, over: Range, parts: Each, at: u32, node: u32) {
   let d = &c.draft
@@ -464,25 +481,17 @@ positional fn name_turn(c: &Writing.Writer, over: Range, parts: Each, at: u32, n
     if parts.second != nowhere and c.s.tree.tokens.text(parts.second) != "_" {
       let _ = Designating.declare(&c, local, parts.second)
     }
-  } else if over.over == .table {
-    let own = Constants.element(&c, over.found, parts.from, i)
-    local.type = own.type
-    local.value = own.value
-    local.stands = if own.is == .value then .value else .place
-    local.of = at
-    local.counts = false
-  } else if over.over == .elements {
-    let all = Indexing.shown(&c, over.found, parts.from)
-    if c.s.row(all.of).traits & .in_place != .none {
-      c.s.tell(.T048, parts.from, "This loop takes one name for each read-only element", "", "")
+  } else if over.over == .table or over.over == .elements {
+    let own = element_of(&c, over, parts, i)
+    if own.is == .broken {
       local.stands = .nothing
       local.type = c.s.desk.unknown
     } else {
-      let there = d.pure(Core.Step(op = .element, type = d.place_type(all.of, false)), stack([all.address, i]))
-      local.type = all.of
-      local.value = d.work(Core.Step(op = .load, type = all.of), stack([there]))
-      local.counts = false
+      local.type = own.type
+      local.value = own.value
+      local.stands = if own.is == .value then .value else .place
       local.of = at
+      local.counts = false
     }
   }
   if is_named { let _ = Designating.declare(&c, local, parts.names) }
