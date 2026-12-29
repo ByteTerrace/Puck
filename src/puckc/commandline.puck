@@ -744,12 +744,13 @@ export const verb_worktree: [u8] = "worktree"
 export const verb_mcp: [u8] = "mcp"
 export const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
+export const verb_loops: [u8] = "loops"
 
 /// The names of the commands, in the order of the general and compiler help pages.
 export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
-  verb_move, verb_edit, verb_plant, verb_seed, verb_land, verb_worktree, verb_mcp, verb_measure
+  verb_move, verb_edit, verb_plant, verb_seed, verb_land, verb_worktree, verb_mcp, verb_measure, verb_loops
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -983,6 +984,17 @@ export positional fn with_command(
       summary = "Compare world states, replays and live edits across targets.",
       details = "Defaults to all worlds, 36000 ticks each. Keeping results writes spec/states.txt and replay expectations.",
       options = [opt_keep, opt_one, opt_states_part],
+    ))
+    return does(command = command, shared = shared)
+  }
+  if name == verb_loops {
+    let command = stack(CommandLines.Command(
+      name = verb_loops,
+      operands = "<path>...",
+      summary = "Count the loops that run in lanes and say why the others do not.",
+      details = "Counts the loops of the made code of these files. Defaults to the baseline target (Zen 2).",
+      least = 1,
+      options = [opt_isa],
     ))
     return does(command = command, shared = shared)
   }
