@@ -312,7 +312,8 @@ export positional fn none_around(types: [Type], at: u32, times: u32) -> u128? {
   }
   let claims = claims_of(types, inner)
   if layers == 0 or layers > claims.count { return none }
-  let bytes: u32 in 1..=16 = (types[inner] else { return none }).bytes else { return none }
+  let innermost = types[inner] else { return none }
+  let bytes: u32 in 1..=16 = innermost.bytes else { return none }
   return Measures.spare_at(
     bytes = bytes,
     signed = claims.signed,
