@@ -10,4 +10,11 @@ module Counter
 fn left(coins: u32 in 0..=9) -> u32 {
   return if coins != 0 then coins - 1 else fault("the counter is empty")
 }
-property(coins: u32 in 0..=9) { left(coins = coins) < 9 }  // says X004 "Counter.left faults: the counter is empty"
+property(coins: u32 in 0..=9) { left(coins = coins) < 9 }  // says X004 "Counter.left faults: the counter is empty", "`coins = 0`"
+
+module Halves
+fn half(n: u32 in 0..=9) -> u32 {
+  if n == 9 { fault("nine has no half here") }
+  return n / 2
+}
+identity(n: u32 in 0..=9) { half(n = n) == n / 2 }  // says X004 "Halves.half faults: nine has no half here", "`n = 9`"
