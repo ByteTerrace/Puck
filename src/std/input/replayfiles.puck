@@ -601,7 +601,7 @@ example {
   r.open(text)
   r.read_head(&head) and r.read_step(&s)
   s.line == 5 and s.after == 15000 and s.state_ends == s.world_ends + 33
-  text[s.world_ends..s.state_ends] == " 0123456789abcdef0123456789abcdef"
+  (text[s.world_ends..s.state_ends] else "") == " 0123456789abcdef0123456789abcdef"
   r.read_step(&s) and s.line == 6 and s.state_ends == s.world_ends
 }
 example {
