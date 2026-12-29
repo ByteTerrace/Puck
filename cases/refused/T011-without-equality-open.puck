@@ -23,3 +23,12 @@ fn pass(item: T) -> u64 where T in any { return apply(item = item, read = Querie
 fn handed(a: Key) -> u64 { return apply(item = a, read = Queries.code) }
 // says T011 "Key"
 fn forwarded(a: Key) -> u64 { return pass(item = a) }
+// says T011 "Key"
+const table: [fn(a: Key) -> u64; 1] = [Queries.code]
+// says T011 "Key"
+const entry: fn(a: Key) -> u64 = Queries.code
+
+example {
+  let k = Key(value = 1)
+  Queries.same(a = k, b = k)  // says T011 "Key"
+}

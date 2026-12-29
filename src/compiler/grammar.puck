@@ -231,7 +231,9 @@ export positional fn without_at(of: &Tree, id: u32) -> u32? {
   if of.kind(id) != .Struct { return none }
   let name = of.name_token(id) else { return none }
   let at = sat(name + 1)
-  return if of.tokens.text(at) == "without" then at else none
+  if sat(at + 1) >= of.node(id).end { return none }
+  if of.tokens.text(at) != "without" or (of.tokens.kinds[sat(at + 1)] else .End) != .Equal { return none }
+  return at
 }
 
 /// The name that the item [id] of a module or an interface declares, or nothing.

@@ -231,26 +231,31 @@ export positional fn check(
   for step in body.steps {
     for nth in 0..Callorder.runs(&types, &m, step) {
       let number = Callorder.run_by(&body, step, nth) else { continue }
-      let to = m.functions.get(number) else { continue }
+      var to = m.functions.get(number) else { continue }
+      var given = Callorder.given_to(&body, step, nth)
+      // A function table entry closes an open callee into a row whose `whole` holds the summary.
+      if to.marks & .closed != .none and to.whole != nowhere {
+        given = to.given
+        to = m.functions.get(to.whole) else { continue }
+      }
       if to.compares == 0 and to.ranks == 0 and to.converts == 0 { continue }
-      if barred(&types, &body, step, to, nth, &tree, &book) { break }
-      if lacks_one(&types, &body, step, to, nth, &tree, &book) { break }
+      if barred(&types, step, to, given, &tree, &book) { break }
+      if lacks_one(&types, &body, step, to, nth, given, &tree, &book) { break }
     }
   }
 }
 
-// Tells the first id type that [to], which [step] runs as the one [nth], would make ids of for a module that the type
+// Tells the first id type that [to], given [given_run] at [step], would make ids of for a module that the type
 // does not name. Returns whether there is one.
 positional fn barred(
   types: &Types.Table,
-  body: &Core.Body,
   step: Core.Step,
   to: Modules.Function,
-  nth: u32,
+  given_run: u32,
   tree: &Grammar.Tree,
   book: &Said.Book,
 ) -> bool {
-  let given = types.types(Callorder.given_to(&body, step, nth))
+  let given = types.types(given_run)
   let pairs = types.types(to.converts)
   for k in 0..length(pairs) / 2 {
     let n = pairs[2 * k] else { break }
@@ -272,17 +277,19 @@ positional fn barred(
   return false
 }
 
-// Tells the first type that lacks something for [to], which [step] runs as the one [nth]. Returns whether one does.
+// Tells the first type that lacks something for [to], which [step] runs as the one [nth] with [given_run]. Returns
+// whether one does.
 positional fn lacks_one(
   types: &Types.Table,
   body: &Core.Body,
   step: Core.Step,
   to: Modules.Function,
   nth: u32,
+  given_run: u32,
   tree: &Grammar.Tree,
   book: &Said.Book,
 ) -> bool {
-  let given = types.types(Callorder.given_to(&body, step, nth))
+  let given = types.types(given_run)
   for n in 0..length(given) {
     let type = given[n]
     if to.compares & bit(n) != 0 {

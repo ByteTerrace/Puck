@@ -1,9 +1,15 @@
 module Keys
 export struct Key without == { value: u32 }
 export struct Set without == { words: [u64; N] } where N in 1..=4096
+export struct Vec without == { x: u32xN } where N in 2..=3
+
+interface Store {
+  fn get() -> Keys.Key pure
+}
 
 module Uses
 import Keys
+import Store
 struct Box { item: T } where T in any
 enum Result { empty some(Keys.Key) }
 positional struct Pair { key: Keys.Key value: u32 }
@@ -28,6 +34,10 @@ fn tuple(a: Pair, b: Keys.Key) -> bool {
   let other: Pair = (b, 1)
   return a == other  // says T011 "Key"
 }
+fn tuple_hash(a: Keys.Key) -> u64 {
+  let p: Pair = (a, 1)
+  return hash(p)  // says T011 "Key"
+}
 // says T011 "Key"
 fn arm(a: Result, b: Keys.Key) -> bool { return match a { empty { false } some(x) { x == b } } }
 // says T011 "Key"
@@ -36,6 +46,10 @@ fn fact(a: Keys.Key, b: Keys.Key) -> bool where a == b { return true }
 fn large(a: &Keys.Set(4096), b: &Keys.Set(4096)) -> bool { return a == b }
 // says T011 "Set"
 fn summary(a: &Keys.Set(4096)) -> u64 { return hash(a) }
+// says T011 "Vec(2)"
+fn laned(a: Keys.Vec(2), b: Keys.Vec(2)) -> bool { return a == b }
+// says T011 "Key"
+fn through_interface() -> bool { return Store.get() == Store.get() }
 // says T011 "Key"
 const folded = Keys.Key(value = 1) == Keys.Key(value = 1)
 // says T011 "Key"
