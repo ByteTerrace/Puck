@@ -259,8 +259,8 @@ positional fn limits_uses(
         // pattern stands right beside what the range holds by then: a wider one would let a use hand over what is no
         // value. The outermost is nearest to the values, and behind it in the list are those further in.
         var is_whole = false
-        for nth in 0..nones.count {
-          let pattern = nones.used()[sat(nones.count - 1 - nth)] else { break }
+        for around in 0..nones.count {
+          let pattern = nones.used()[sat(nones.count - 1 - around)] else { break }
           let past = (u256(high) + 1) & all
           if past == u256(low) {
             is_whole = true
