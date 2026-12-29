@@ -548,7 +548,7 @@ positional fn callees_first(l: &Linker, p: &Plan) -> [u32] {
     ways[k] = own else { break }
   }
   let graph = stack(Graphs.Graph(ways = ways, ends = ends.used()))
-  if let made = Graphs.order(of = &graph, from = &l.room.from) { return made }
+  if let made = Graphs.postorder(of = &graph, from = &l.room.from) { return made }
   l.room.mark_short()
   return []
 }

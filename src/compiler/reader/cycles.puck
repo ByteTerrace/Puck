@@ -188,9 +188,9 @@ positional fn group(c: &Writing.Writer, calls: [Call], count: u32, found: &Found
   }
   // A graph drops an edge to a number that is no vertex: each of these is one.
   let most = max(functions, u32(length(calls)))
-  let is_grouped = found.members.join(edges = of_members.used(), count = (functions + 1), from = &c.work.from)
-      and found.within.join(edges = of_calls.used(), count = (most + 1), from = &c.work.from)
-      and found.inward.join(edges = inward.used(), count = functions, from = &c.work.from)
+  let is_grouped = found.members.build(edges = of_members.used(), count = (functions + 1), from = &c.work.from)
+      and found.within.build(edges = of_calls.used(), count = (most + 1), from = &c.work.from)
+      and found.inward.build(edges = inward.used(), count = functions, from = &c.work.from)
   found.inner = parts(&c, kept.used(), .counted)
   let deep: &[u32] = c.work.zeros((functions + 1))
   let chooses: &[bool] = c.work.zeros((functions + 1))
@@ -424,7 +424,7 @@ positional fn parts(c: &Writing.Writer, calls: [Call], without: Without) -> [u32
   }
   let from = &c.work.from
   let graph = stack(Graphs.Graph)
-  let is_known = graph.join(edges = edges.used(), count = c.s.m.functions.count, from = &from)
+  let is_known = graph.build(edges = edges.used(), count = c.s.m.functions.count, from = &from)
       and graph.cycles(numbers = &numbers, from = &from) != none
   if not is_known { c.work.mark_short() }
   return numbers
@@ -445,7 +445,7 @@ struct Together {
 positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
   let own = stack(Modules.Cycle)
   let said = stack(Together)
-  let members = found.members.leads(cycle)
+  let members = found.members.outgoing(cycle)
   for k in members {
     let f = at(&c, k)
     if Modules.counts(f) and own.depth == 0 { own.depth = f.depth }
@@ -472,7 +472,7 @@ positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
   let why = stack(Lists.List(Tailcalls.Keeps))
   if not judge(&c, cycle, &found, &why) { return }
   for one in why.used() { if one == .nothing { said.tails = true } else { said.kept = true } }
-  for nth in found.within.leads(cycle) {
+  for nth in found.within.outgoing(cycle) {
     if c.s.book.mistakes.count != told { return }
     held(&c, found.calls[nth] else Call())
   }
@@ -517,7 +517,7 @@ positional fn judge(c: &Writing.Writer, cycle: u32, found: &Found, to: &Lists.Li
   let body = stack(Core.Body)
   var of = nowhere
   var frame: &[bool] = []
-  for nth in found.within.leads(cycle) {
+  for nth in found.within.outgoing(cycle) {
     let one = found.calls[nth] else Call()
     var why: Tailcalls.Keeps = .used
     let types = &c.s.desk.types[0] else { return false }
@@ -539,7 +539,7 @@ positional fn judge(c: &Writing.Writer, cycle: u32, found: &Found, to: &Lists.Li
 // Holds the headers of the functions of the cycle [cycle] to what its calls are. Returns `false` where that was told.
 positional fn headers(c: &Writing.Writer, cycle: u32, found: &Found, said: Together) -> bool {
   let told = c.s.book.mistakes.count
-  let members = found.members.leads(cycle)
+  let members = found.members.outgoing(cycle)
   let branches = any(for k in members { at(&c, k).falls_in_bound }) and most_made(&c, cycle, &found) > 1
   for k in members {
     let f = at(&c, k)
@@ -577,7 +577,7 @@ positional fn headers(c: &Writing.Writer, cycle: u32, found: &Found, said: Toget
 
 // The most calls of its cycle [cycle] that one way through one of its functions makes.
 positional fn most_made(c: &Writing.Writer, cycle: u32, found: &Found) -> u64 {
-  let members = found.members.leads(cycle)
+  let members = found.members.outgoing(cycle)
   for k in members { found.is_free[k] = true else { continue } }
   var most: u64 = 0
   for k in members { most = max(most, made(&c, k, found.is_free)) }
@@ -630,7 +630,7 @@ positional fn held(c: &Writing.Writer, one: Call) {
 // state formulas that each call makes smaller.
 positional fn ends(c: &Writing.Writer, cycle: u32, found: &Found) {
   let kept = stack(Lists.List(Call))
-  for nth in found.within.leads(cycle) { c.work.push(&kept, found.calls[nth] else Call()) }
+  for nth in found.within.outgoing(cycle) { c.work.push(&kept, found.calls[nth] else Call()) }
   let numbers = parts(&c, kept.used(), .stopped)
   let told = c.s.book.mistakes.count
   for one in kept.used() {
@@ -670,7 +670,7 @@ positional fn only_tails(c: &Writing.Writer, cycle: u32, found: &Found) -> bool 
 // function states a depth.
 positional fn keeps_none(c: &Writing.Writer, cycle: u32, found: &Found, why: [Tailcalls.Keeps]) {
   let kept = stack(Lists.List(Call))
-  for nth in found.within.leads(cycle) { c.work.push(&kept, found.calls[nth] else Call()) }
+  for nth in found.within.outgoing(cycle) { c.work.push(&kept, found.calls[nth] else Call()) }
   let numbers = parts(&c, kept.used(), .deep)
   for k in 0..length(why) {
     let one = kept.get(sat(u32(k))) else { break }
@@ -734,7 +734,7 @@ struct Shares { counted: u32 = 0 bounded: u32 = 0 members: u32 = 0 own: Modules.
 // To how many calls of the cycle [cycle] one from outside leads at most.
 positional fn in_all(c: &Writing.Writer, cycle: u32, found: &Found, of: Shares) -> u64 {
   // Those that say how many they are count apart.
-  let members = found.members.leads(cycle)
+  let members = found.members.outgoing(cycle)
   for k in members { found.is_free[k] = at(&c, k).most_calls == 0 else { continue } }
   var each: u64 = 0
   for k in members { each = max(each, made(&c, k, found.is_free)) }
@@ -776,18 +776,18 @@ positional fn opened(c: &Writing.Writer, count: u32, calls: [Call], found: &Foun
   let ways: &[u64] = c.work.zeros(vertices)
   let most: &[u64] = c.work.zeros(u64(count) + 1)
   let graph = stack(Graphs.Graph)
-  let sorted = graph.join(edges = edges.used(), count = vertices, from = &c.work.from)
+  let sorted = graph.build(edges = edges.used(), count = vertices, from = &c.work.from)
   if c.work.short or not sorted {
     c.work.mark_short()
     return most
   }
-  let order = graph.order(&c.work.from) else {
+  let order = graph.postorder(&c.work.from) else {
     c.work.mark_short()
     return most
   }
   for v in order {
     var further: u64 = 0
-    for to in graph.leads(v) { further = max(further, ways[to] else 0) }
+    for to in graph.outgoing(v) { further = max(further, ways[to] else 0) }
     // A vertex behind the functions is the part with its number, any other the function, which counts 1.
     let weight: u32 = if v < functions then 1u32 else max(found.deep[sat(v - functions + 1)] else 0, 1)
     ways[v] = sat(further + weight) else { continue }
@@ -808,7 +808,7 @@ positional fn vertices_of(functions: u32) -> u32 { return sat(functions * 2) }
 // cycle. 0 where all count or none does. Those that call each other without a counted call are one vertex, in which only
 // a formula leaves a call open; what is left has no circle. A walk in their order visits each call once.
 positional fn unheld(c: &Writing.Writer, cycle: u32, found: &Found, why: [Tailcalls.Keeps]) -> u32 {
-  let members = found.members.leads(cycle)
+  let members = found.members.outgoing(cycle)
   if all(for k in members { not Modules.counts(at(&c, k)) }) { return 0 }
   let functions = c.s.m.functions.count
   // The vertices of these, numbered from 1 on, each with the frames that it can have in a row by itself.
@@ -824,7 +824,7 @@ positional fn unheld(c: &Writing.Writer, cycle: u32, found: &Found, why: [Tailca
   if own.count == 0 { return 0 }
   let edges = stack(Lists.List(Graphs.Edge))
   let open = stack(Lists.List(Graphs.Edge))
-  let within = found.within.leads(cycle)
+  let within = found.within.outgoing(cycle)
   for n in 0..u32(min(length(within), greatest(u32))) {
     let nth = within[n] else { break }
     let one = found.calls[nth] else Call()
@@ -838,15 +838,15 @@ positional fn unheld(c: &Writing.Writer, cycle: u32, found: &Found, why: [Tailca
   }
   let graph = stack(Graphs.Graph)
   let opens = stack(Graphs.Graph)
-  let is_joined = graph.join(edges = edges.used(), count = own.count, from = &c.work.from)
-      and opens.join(edges = open.used(), count = own.count, from = &c.work.from)
+  let is_joined = graph.build(edges = edges.used(), count = own.count, from = &c.work.from)
+      and opens.build(edges = open.used(), count = own.count, from = &c.work.from)
   let more: &[u32] = c.work.zeros(own.count)
   var most: u32 = 0
-  if let order = if is_joined then graph.order(&c.work.from) else none {
+  if let order = if is_joined then graph.postorder(&c.work.from) else none {
     for v in order {
       var further: u32 = 0
-      for to in graph.leads(v) { further = max(further, more[to] else 0) }
-      for to in opens.leads(v) { further = max(further, sat((more[to] else 0) + 1)) }
+      for to in graph.outgoing(v) { further = max(further, more[to] else 0) }
+      for to in opens.outgoing(v) { further = max(further, sat((more[to] else 0) + 1)) }
       let here: u32 = sat(further + (own.get(v) else 0))
       more[v] = here else { continue }
       most = max(most, here)
@@ -1081,7 +1081,7 @@ positional fn past(c: &Writing.Writer, of: u32, inward: &Graphs.Graph, cycle: Mo
   let to = stack(Lists.List(u8))
   c.work.push_all(&to, c.s.text(c.s.m.name))
   c.work.push_all(&to, ": ")
-  let way = inward.way(start = of, goal = of, from = &c.work.from) else []
+  let way = inward.shortest_path(start = of, goal = of, from = &c.work.from) else []
   for k in 0..length(way) {
     if k != 0 { c.work.push_all(&to, " -> ") }
     c.work.push_all(&to, name_of(&c, at(&c, way[k])))

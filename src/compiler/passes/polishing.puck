@@ -626,7 +626,7 @@ positional fn orders(m: &Pir.Module, room: &Supplies.Supply, callees: [Scouting.
     calls[k] = Spans.between(at = from, end = ends.count) else { break }
   }
   let graph = stack(Graphs.Graph(ways = calls, ends = ends.used()))
-  if let made = Graphs.order(of = &graph, from = &room.from) { room.push_all(&to, made) } else { room.mark_short() }
+  if let made = Graphs.postorder(of = &graph, from = &room.from) { room.push_all(&to, made) } else { room.mark_short() }
 }
 
 // Whether [f] is walked through, and what is known of its steps.
