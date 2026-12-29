@@ -315,9 +315,9 @@ example {
   b.index.slots = stack([u64; example_slots])
   for key in 0..4u32 { a.add(key) == true }
   b.add(1) == true and b.add(2) == true
-  a.difference_with(other = &b)
+  a.difference_with(other = &b) == 2
   a.count() == 2 and a.contains(0) and a.contains(3)
-  a.intersect_with(other = &b)
+  a.intersect_with(other = &b) == 2
   a.is_empty()
 }
 

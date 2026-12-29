@@ -1112,8 +1112,9 @@ example {
   keep_ranges(by = &s, at = address(slots), ready = true)
   s.guard == address(slots) and s.strict
   // A further call keeps the table that there is, and asks the system for nothing.
+  let had = s.reserved.all
   guard(by = &s)
-  s.guard == address(slots) and s.reserved.all == Pages.Count()
+  s.guard == address(slots) and s.reserved.all == had
 }
 
 example {
