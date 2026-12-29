@@ -4,7 +4,7 @@
 ///
 /// Of the modules that implement an interface the program has those that it names, in a `takes`, an instance of a world
 /// or in front of a dot. Where it names none and only one is there, that one is meant, and where several are, it is
-/// refused ([refuse_choice]). A `takes` names modules and implementations (`spec/lang.md` §5), so one that names the
+/// refused. A `takes` names modules and implementations (`spec/lang.md` §5), so one that names the
 /// interface itself names no implementer.
 ///
 ///     let paths = Rooting.files(&m, "src/compiler/whole/commanding.puck", folders, none) else { return 1 }
@@ -30,11 +30,11 @@ struct Search {
   interfaces: Lists.List([u8])  // Those that a file of the program names.
 }
 
-/// A module that implements an interface, and the path of its file.
-export struct Choice { name: [u8] = "" path: [u8] = "" }
+// A module that implements an interface, and the path of its file.
+struct Choice { name: [u8] = "" path: [u8] = "" }
 
-/// Says that nothing names which of [found] the program has for the interface [wanted].
-export positional fn refuse_choice(m: &Shell.Shell, wanted: [u8], found: [Choice]) {
+// Says that nothing names which of [found] the program has for the interface [wanted].
+positional fn refuse_choice(m: &Shell.Shell, wanted: [u8], found: [Choice]) {
   var all: [u8] = ""
   for k in 0..length(found) {
     let one = found[k]
