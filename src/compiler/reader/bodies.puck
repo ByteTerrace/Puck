@@ -19,6 +19,7 @@ import Draft
 import Exits
 import Expressing
 import Gathering
+import Grammar
 import Handing
 import IdentityLines
 import Ids
@@ -54,9 +55,11 @@ import Written
 
 const nowhere: u32 = Core.nowhere
 
-// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and each of
-// those takes a few.
-const most_deep: u32 = 1600
+// How many calls of this walk can be open at once. It goes a call or a few deeper for each level that a statement or an
+// expression stands inside another, which `Entering` refuses with its number past the 100th, and for each `else if`,
+// which the parser ends at [Grammar.max_depth]. Operators that follow each other, as in `a + b + c`, add no level and
+// take no call: [sums] and [joins] go along them. So 8 for each of the parser's levels is more than they need.
+const most_deep: u32 = 8 * Grammar.max_depth
 
 // ---- Statements
 
@@ -1673,27 +1676,97 @@ positional fn unary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
 positional fn condition(c: &Writing.Writer, node: u32) -> u32 {
   let sense = Settling.begins_condition(&c)
   let given = expression(&c, node, c.s.plain(.bool))
+  return concluded(&c, sense, given, node)
+}
+
+// What the condition [node] says, which gave [given]. [sense] is what stood around it.
+positional fn concluded(c: &Writing.Writer, sense: Writing.Sense, given: Writing.Found, node: u32) -> u32 {
   let asked = Settling.condition(&c, sense, given, node)
   if asked == nowhere and not c.draft.is_dead and not c.is_constant { c.s.missed(node) }
   return asked
 }
 
 positional fn binary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
-  if Operating.is_joined(&c, node) {
-    let state = stack(Operating.begins_joined(&c, node, condition(&c, c.s.first(node))))
-    let other = condition(&c, c.s.part(node, 1))
-    return Operating.joined(&c, &state, other)
-  }
-  let x = c.s.first(node)
-  let y = c.s.part(node, 1)
+  if Operating.is_joined(&c, node) { return joins(&c, node) }
   if Operating.is_compared(&c, node) {
+    let x = c.s.first(node)
+    let y = c.s.part(node, 1)
     return written_around(&c, compared(&c, Operating.signed(c.s.own(node)), x, y, node))
   }
-  let state = stack(Operating.begins_sum(&c, node, want))
-  var first = value(&c, x, unmade(&c, x, Operating.wants_left(&c, &state)))
+  return sums(&c, node, want)
+}
+
+// A chain as `a + b + c` stands in the tree as `(a + b) + c`, and is as long as the source writes it, since it adds no
+// level of nesting. So [sums] and [joins] go down its left operands in a loop, do in front of each what [expression]
+// does, and come back up from the innermost one. Only a right operand is read by a call of its own.
+
+// An operator of a chain of sums whose left side is being read.
+struct Link {
+  sum: Operating.Sum = Operating.Sum()
+  outer: Writing.Sense = Writing.Sense()  /// What [expression] restores behind it.
+}
+
+// An operator of a chain of `and` or `or` whose left side is being read.
+struct Joint {
+  node: u32 = nowhere
+  outer: Writing.Sense = Writing.Sense()  /// What [expression] restores behind it,
+  sense: Writing.Sense = Writing.Sense()  /// and [condition] behind that.
+}
+
+// Whether [node] is an operator that is neither `and` or `or` nor a comparison.
+positional fn is_arithmetic(c: &Writing.Writer, node: u32) -> bool {
+  return c.s.kind(node) == .Binary and not Operating.is_joined(&c, node) and not Operating.is_compared(&c, node)
+}
+
+positional fn sums(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let chain = stack(Lists.List(Link))
+  var at = node
+  var due = want
+  var outer = Writing.Sense()
+  var first = Writing.Found()
+  while true bound nowhere {
+    let state = stack(Operating.begins_sum(&c, at, due))
+    let x = c.s.first(at)
+    let wants = unmade(&c, x, Operating.wants_left(&c, &state))
+    c.work.push(&chain, Link(sum = state, outer = outer))
+    if not is_arithmetic(&c, x) {
+      first = value(&c, x, wants)
+      break
+    }
+    // What [expression] and [expressed] do in front of the parts of [x].
+    outer = Expressing.begins(&c, x, wants)
+    if wants == 0 and Calling.bare_of(&c, x) == .hangs {
+      first = left_value(&c, x, Settling.waiting(&c, x), outer)
+      break
+    }
+    at = x
+    due = wants
+  }
+  var found = Writing.Found()
+  while chain.count != 0 bound nowhere {
+    let link = chain.pop() else { break }
+    let state = stack(link.sum)
+    found = written_around(&c, summed(&c, &state, first))
+    if chain.count != 0 { first = left_value(&c, state.node, found, link.outer) }
+  }
+  return found
+}
+
+// What the operator [node] of a chain, which gave [found], is as the left side of the one around it: what [expression]
+// does behind the parts, and [value]. [outer] is what stood around.
+positional fn left_value(c: &Writing.Writer, node: u32, found: Writing.Found, outer: Writing.Sense) -> Writing.Found {
+  c.s.note(node, found.type)
+  c.sense = outer
+  return Settling.value(&c, found, node)
+}
+
+// The sum [state], whose left side gave [left]: reads the right side.
+positional fn summed(c: &Writing.Writer, state: &Operating.Sum, left: Writing.Found) -> Writing.Found {
+  let x = c.s.first(state.node)
+  let y = c.s.part(state.node, 1)
   let look = Calling.hint(&c, y)
   let looked = if look == 0 then Writing.Found(is = .nothing) else Writing.Found(is = .value, type = look)
-  first = kept_lanes(&c, first, looked, state.want, Operating.due_beside(&c, state.op, look, state.want))
+  var first = kept_lanes(&c, left, looked, state.want, Operating.due_beside(&c, state.op, look, state.want))
   first = again(&c, first, Operating.again_left(&c, &state, first))
   first = rested(&c, first, 0)
   var second = value(&c, y, unmade(&c, y, Operating.wants_right(&c, &state, first)))
@@ -1701,7 +1774,38 @@ positional fn binary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
   second = again(&c, second, Operating.again_right(&c, &state, second))
   first = kept_lanes(&c, first, second, state.want, Operating.due_beside(&c, state.op, second.type, state.want))
   first = again(&c, first, Operating.again_first(&c, &state, second))
-  return written_around(&c, Operating.sum(&c, &state, first, second))
+  return Operating.sum(&c, &state, first, second)
+}
+
+positional fn joins(c: &Writing.Writer, node: u32) -> Writing.Found {
+  let chain = stack(Lists.List(Joint))
+  var at = Joint(node = node)
+  var one = nowhere
+  while true bound nowhere {
+    c.work.push(&chain, at)
+    let x = c.s.first(at.node)
+    if c.s.kind(x) != .Binary or not Operating.is_joined(&c, x) {
+      one = condition(&c, x)
+      break
+    }
+    // What [condition] and [expression] do in front of the parts of [x].
+    let sense = Settling.begins_condition(&c)
+    let outer = Expressing.begins(&c, x, c.s.plain(.bool))
+    at = Joint(node = x, outer = outer, sense = sense)
+  }
+  var found = Writing.Found()
+  while chain.count != 0 bound nowhere {
+    let link = chain.pop() else { break }
+    let state = stack(Operating.begins_joined(&c, link.node, one))
+    let other = condition(&c, c.s.part(link.node, 1))
+    found = Operating.joined(&c, &state, other)
+    if chain.count != 0 {
+      c.s.note(link.node, found.type)
+      c.sense = link.outer
+      one = concluded(&c, link.sense, found, link.node)
+    }
+  }
+  return found
 }
 
 // [found], which an operator, a conversion or a built-in of the source gives. Where that is the value of a call as it
