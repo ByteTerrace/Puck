@@ -1,4 +1,5 @@
-/// No one buffer of `stack(..)` takes more than 1 MiB, where the source says its length and where the code works it out.
+/// No one buffer of `stack(..)` takes more than 1 MiB, where the source says its length and where the code works it
+/// out.
 module Frames
 const many: u32 = 3000000
 struct Pair { a: u32 b: u64 }

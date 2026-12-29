@@ -1,7 +1,7 @@
 module Doors
 struct Row { w: u32 }
 const rows: [Row] = [Row(w = 4), Row(w = 5)]
-state { items: [u32; 3]  boats: [Row; 2]  sum: u32 = 0 }
+state { items: [u32; 3] boats: [Row; 2] sum: u32 = 0 }
 script local() {
   // says A013
   let view: [u32] = items[0..2]
@@ -28,7 +28,7 @@ script row() {
     sum = wrap(sum + part.w)
   }
 }
-begin { local()  written()  reference()  row() }
+begin { local() written() reference() row() }
 
 // A view that a script would take is refused where it is said.
 module Given

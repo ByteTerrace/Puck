@@ -459,7 +459,9 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
   let row = Targets.row(order.target)
   // In front of what goes behind the steps, which calls `entry` and would leave a callee that nobody defines.
-  if not order.examples and row.way != .module and row.way != .none
+  if not order.examples
+      and row.way != .module
+      and row.way != .none
       and h.versions.row_of(h.versions.symbol("entry")) == none {
     h.lacks_entry = true
     return refuse(&h, "no module declares an `entry` function, where a program begins")

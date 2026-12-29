@@ -1,4 +1,5 @@
-/// A missing struct that holds a view has no number that its type rules out: two are compared only where both are there.
+/// A missing struct that holds a view has no number that its type rules out: two are compared only where both are
+/// there.
 module ViewsThatAreMissingAreNotRead
 
 struct Named { name: [u8] = "" rank: u32 in 5..=9 = 5 }

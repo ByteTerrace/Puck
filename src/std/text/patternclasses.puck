@@ -1579,7 +1579,16 @@ example {
 property(nth: u32 in 0..10) {
   let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
   let unknown = stack([
-    "Latnn", "Lat", "Xxxx", "sc=Xxxx", "IsLatn", "InLatn", "blk=Latn", "gc=Latn", "scx=Latn", "sc="
+    "Latnn",
+    "Lat",
+    "Xxxx",
+    "sc=Xxxx",
+    "IsLatn",
+    "InLatn",
+    "blk=Latn",
+    "gc=Latn",
+    "scx=Latn",
+    "sc=",
   ])
   not add_named(to = &draft, name = unknown[nth])
 }

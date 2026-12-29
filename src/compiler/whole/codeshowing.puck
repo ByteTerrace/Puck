@@ -2,9 +2,10 @@
 /// it that calls it: behind the passes, with what was put into it. A block that the function hands over is shown too
 /// where it stayed a function.
 ///
-/// A function that leaves a type or a number open, or that each call hands a function, has no code of its own. There is a
-/// copy of it for each with which somebody in the program calls it: a block of any sort, or the `tick`, the `begin` or an
-/// export of a world's module. Each is shown with what it was made for. `Integers.align_up'f83` names one of them.
+/// A function that leaves a type or a number open, or that each call hands a function, has no code of its own. There is
+/// a copy of it for each with which somebody in the program calls it: a block of any sort, or the `tick`, the `begin`
+/// or an export of a world's module. Each is shown with what it was made for. `Integers.align_up'f83` names one of
+/// them.
 ///
 /// With `--arm64` the code is that of ARM64 for Linux ([Arm64Listing]), and else that of x86-64. A function that was
 /// merged with others of its cycle of calls into a loop (`spec/pir.md` §3.11) only calls that loop, which is named

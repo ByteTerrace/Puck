@@ -958,13 +958,14 @@ positional fn element_reached(c: &Writing.Writer, value: u32) -> u32 {
   let is_reference = c.s.kind(value) == .Unary and c.s.own(value) == "&"
   if not is_reference and c.s.kind(value) != .Part { return nowhere }
   var base = if is_reference then c.s.first(value) else value
-  while c.s.kind(base) == .Select or c.s.kind(base) == .Element or c.s.kind(base) == .Part
+  while c.s.kind(base) == .Select
+      or c.s.kind(base) == .Element
+      or c.s.kind(base) == .Part
       or c.s.kind(base) == .Group bound 4096 {
     base = c.s.first(base)
   }
   if c.s.kind(base) != .Name { return nowhere }
-  return first(for walk in c.walks.used() where c.s.name(walk.node, 1) == c.s.name(base, 0) { walk.node })
-      else nowhere
+  return first(for walk in c.walks.used() where c.s.name(walk.node, 1) == c.s.name(base, 0) { walk.node }) else nowhere
 }
 
 /// Tells that what [node] names cannot be kept at the `wait` [pause]: nothing says its type, or the type that it says

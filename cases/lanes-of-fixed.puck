@@ -93,7 +93,9 @@ positional fn sum_of(a: [fixed64 in -100..=100]) -> fixed64 {
 // A stored number at an end of the type, around 0, or with any bits.
 positional fn drawn(seed: u64, k: u64) -> i64 {
   let mixed: u64 = wrap((seed + k * 0x9E3779B97F4A7C15) * 0xD6E8FEB86659FD93)
-  let ends = stack([0x7FFFFFFFFFFFFFFFi64, -0x7FFFFFFFFFFFFFFF, 0, 1, -1, 0x7FFFFFFFFFFFFFFE, -0x7FFFFFFFFFFFFFFE, 32768])
+  let ends = stack([
+    0x7FFFFFFFFFFFFFFFi64, -0x7FFFFFFFFFFFFFFF, 0, 1, -1, 0x7FFFFFFFFFFFFFFE, -0x7FFFFFFFFFFFFFFE, 32768
+  ])
   let pick = mixed >> 60
   let any: i64 = wrap(mixed ^ (mixed << 29))
   return if pick < 8 then ends[pick] else any

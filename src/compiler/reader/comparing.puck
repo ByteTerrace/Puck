@@ -445,8 +445,7 @@ positional fn with_none(
   let shows = (c.s.row(of).traits | c.s.row(other).traits) & .holds_view != .none
   let around = c.in_lanes
   c.in_lanes = 0
-  let same = if shows then compared_where(&c, both, one, two, node, x, y)
-      else compared_inside(&c, one, two, node, x, y)
+  let same = if shows then compared_where(&c, both, one, two, node, x, y) else compared_inside(&c, one, two, node, x, y)
   c.in_lanes = around
   if same.is != .value { return c.broken() }
   var made = if shows then same.value

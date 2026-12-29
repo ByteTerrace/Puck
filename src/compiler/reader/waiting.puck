@@ -195,9 +195,9 @@ positional fn counter(c: &Writing.Writer, node: u32) {
 /// Whether the `for` [node] goes over what holds elements or members, and not over numbers.
 export positional fn goes_over(c: &Writing.Writer, node: u32) -> bool { return ends_of(&c, node).b == nowhere }
 
-/// The name of the variable that holds the counter of the `for` [node]. One that the source does not name, with `_`, and
-/// the position in a loop over elements, whose name is that of the element, get a name of their own that no source can
-/// write.
+/// The name of the variable that holds the counter of the `for` [node]. One that the source does not name, with `_`,
+/// and the position in a loop over elements, whose name is that of the element, get a name of their own that no source
+/// can write.
 export positional fn counter_of(c: &Writing.Writer, node: u32) -> u32 {
   if not goes_over(&c, node) and c.s.word(node, 1) != "_" { return c.s.name(node, 1) }
   return c.s.run(c.s.kept.joined([unnamed, c.s.kept.decimal(node)]))
@@ -378,9 +378,7 @@ positional fn member(c: &Writing.Writer, one: Writing.Scoped, from: u32) -> u32 
   let counts = one.sort == .counter or one.sort == .end
   let word = if counts then c.s.word(one.node, 1) else ""
   let is_position = counts and goes_over(&c, one.node) and word != "_" and word != "("
-  let said = if is_position then word
-      else if word == "_" or word == "(" then "turn"
-      else c.s.text(one.name)
+  let said = if is_position then word else if word == "_" or word == "(" then "turn" else c.s.text(one.name)
   for byte in said { c.s.kept.push(&line, if byte == '\'' then '_' else byte) }
   if is_position { c.s.kept.push_all(&line, "_at") }
   if one.sort == .end { c.s.kept.push_all(&line, if is_reached(&c, one.node) then "_last" else "_end") }

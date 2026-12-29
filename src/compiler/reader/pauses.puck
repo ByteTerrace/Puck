@@ -440,9 +440,10 @@ export struct Waiter {
 }
 
 /// Begins the `for` [node] over [over] in which the script waits, with the limit [own]. What it counts and where that
-/// ends are variables that the state keeps. A loop over elements keeps its position alone: it can wait where what it goes
-/// over is there again behind a `wait` ([is_there_again]), and is asked for again with [asks_again] in each turn. What another
-/// goes over cannot be kept. That is told, and returns false. [opens_each] stands behind this, and the body behind that.
+/// ends are variables that the state keeps. A loop over elements keeps its position alone: it can wait where what it
+/// goes over is there again behind a `wait` ([is_there_again]), and is asked for again with [asks_again] in each turn.
+/// What another goes over cannot be kept. That is told, and returns false. [opens_each] stands behind this, and the
+/// body behind that.
 export positional fn begins_each(
   c: &Writing.Writer,
   state: &Waiter,
@@ -588,7 +589,9 @@ export positional fn reads_again(c: &Writing.Writer, walk: Writing.Walk, parts: 
 positional fn is_there_again(c: &Writing.Writer, from: u32) -> bool {
   if any(for at in from..max(from, c.s.tree.node(from).next) { c.s.kind(at) == .Invoke }) { return false }
   var base = from
-  while c.s.kind(base) == .Select or c.s.kind(base) == .Element or c.s.kind(base) == .Part
+  while c.s.kind(base) == .Select
+      or c.s.kind(base) == .Element
+      or c.s.kind(base) == .Part
       or c.s.kind(base) == .Group bound 4096 {
     base = c.s.first(base)
   }

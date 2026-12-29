@@ -1,6 +1,6 @@
 /// A script's loop over elements that waits keeps its position, and reads the element again behind each `wait`.
 module Edited
-export state { items: [u32; 3]  ticks: u32 = 0  sum: u32 = 0  done: bool = false }
+export state { items: [u32; 3] ticks: u32 = 0 sum: u32 = 0 done: bool = false }
 script add() {
   for x in items {
     wait 1 tick
@@ -8,11 +8,11 @@ script add() {
   }
   done = true
 }
-begin { items[0] = 1  items[1] = 2  items[2] = 3  add() }
+begin { items[0] = 1 items[1] = 2 items[2] = 3 add() }
 // The element that the script waits at, and one that it has not come to.
 tick {
   ticks = wrap(ticks + 1)
-  if ticks == 2 { items[0] = 9  items[2] = 7 }
+  if ticks == 2 { items[0] = 9 items[2] = 7 }
 }
 example {
   let own = stack(State)
@@ -39,7 +39,7 @@ script add() {
   }
   done = true
 }
-begin { items[0] = 1  items[1] = 20  items[2] = 300  add() }
+begin { items[0] = 1 items[1] = 20 items[2] = 300 add() }
 tick {
   ticks = wrap(ticks + 1)
   if ticks == 3 { count = 1 }
@@ -54,7 +54,7 @@ example {
 
 /// None, one and many elements, whose number a parameter says.
 module Few
-export state { items: [u32; 3]  sum: u32 = 0  answers: u32 = 0 }
+export state { items: [u32; 3] sum: u32 = 0 answers: u32 = 0 }
 script add(n: u32 in 0..=3) -> u32 {
   var added: u32 = 0
   for x in items[0..n] {
@@ -63,7 +63,7 @@ script add(n: u32 in 0..=3) -> u32 {
   }
   return added
 }
-begin { items[0] = 1  items[1] = 20  items[2] = 300 }
+begin { items[0] = 1 items[1] = 20 items[2] = 300 }
 tick { }
 example {
   let none_ = stack(State)
@@ -82,7 +82,7 @@ example {
 
 /// `continue` and `break`, with a `wait` in an inner `if`.
 module Picked
-export state { items: [u32; 6]  sum: u32 = 0  waited: u32 = 0  done: bool = false }
+export state { items: [u32; 6] sum: u32 = 0 waited: u32 = 0 done: bool = false }
 script pick() {
   for x in items {
     if x % 2 == 0 { continue }
@@ -95,7 +95,7 @@ script pick() {
   }
   done = true
 }
-begin { items[0] = 1  items[1] = 2  items[2] = 3  items[3] = 5  items[4] = 7  items[5] = 9  pick() }
+begin { items[0] = 1 items[1] = 2 items[2] = 3 items[3] = 5 items[4] = 7 items[5] = 9 pick() }
 tick { }
 example {
   let own = stack(State)
@@ -112,7 +112,7 @@ struct Row { w: u32 }
 const prices: [u32] = [10, 20, 30]
 const rows: [Row] = [Row(w = 4), Row(w = 5)]
 const costs: [u32; Good] = [bread = 100, fish = 200]
-export state { sum: u32 = 0  turns: u32 = 0  done: bool = false }
+export state { sum: u32 = 0 turns: u32 = 0 done: bool = false }
 script add() {
   for p in prices {
     wait 1 tick
@@ -144,7 +144,7 @@ example {
 
 /// Two loops, the element of the outer one read again behind each `wait` of the inner one, and a `while` in one.
 module Nested
-export state { items: [u32; 2]  sum: u32 = 0  done: bool = false }
+export state { items: [u32; 2] sum: u32 = 0 done: bool = false }
 script add() {
   for a in items {
     for b in items {
@@ -160,7 +160,7 @@ script add() {
   }
   done = true
 }
-begin { items[0] = 1  items[1] = 2  add() }
+begin { items[0] = 1 items[1] = 2 add() }
 tick { }
 example {
   let own = stack(State)
@@ -171,7 +171,7 @@ example {
 
 /// A condition that reads the element is asked of the element as it is then.
 module Asked
-export state { marks: [u32; 2]  gate: u32 = 0  sum: u32 = 0  done: bool = false }
+export state { marks: [u32; 2] gate: u32 = 0 sum: u32 = 0 done: bool = false }
 script pass() {
   for mark in marks {
     wait until gate >= mark
@@ -179,7 +179,7 @@ script pass() {
   }
   done = true
 }
-begin { marks[0] = 50  marks[1] = 60  pass() }
+begin { marks[0] = 50 marks[1] = 60 pass() }
 tick {
   gate = wrap(gate + 1)
   if gate == 3 { marks[0] = 5 }
@@ -194,7 +194,7 @@ example {
 
 /// A loop that stands in an `until`, and an `until` in a loop.
 module Untils
-export state { items: [u32; 3]  ticks: u32 = 0  sum: u32 = 0  left: u32 = 0  done: bool = false }
+export state { items: [u32; 3] ticks: u32 = 0 sum: u32 = 0 left: u32 = 0 done: bool = false }
 script add() {
   until ticks >= 100 {
     for x in items {
@@ -208,7 +208,7 @@ script add() {
   }
   done = true
 }
-begin { items[0] = 1  items[1] = 2  items[2] = 3  add() }
+begin { items[0] = 1 items[1] = 2 items[2] = 3 add() }
 tick {
   ticks = wrap(ticks + 1)
   if ticks == 4 { items[1] = 0 }
