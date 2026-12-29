@@ -134,6 +134,7 @@ export struct Making {
   decided: bool                    // Whether the functions of the lines with `=>` that hold are marked in [steps].
   aside: [u32] = []                // The symbols of the functions that were made for the lines alone.
   kept_calls: u32 = 0              /// The calls that a line may fit and that stay since `Swaps` came to a limit.
+  untaken: [u8] = ""               /// The functions that the passes could not finish ([Polishing.Polish.untaken]).
   again: Edited.Code               // What [through_web] works in, which holds steps until [close].
   is_again: bool
 }
@@ -328,6 +329,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   let did = stack(Polishing.Polish)
   let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
   h.kept_calls = sat(h.kept_calls + did.kept)
+  h.untaken = h.room.joined([h.untaken, did.untaken])
   if came != .done { return refuse(&h, Swaps.said(came)) }
   h.is_polished = true
   return true
@@ -367,7 +369,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
   if length(key) != 0 and recalls(&h, key) { return true }
   if not made(&h, order) { return false }
   let unjudged = Sourcing.unjudged_line(&h.program, &h.room)
-  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls)])
+  let left = Polishing.untaken_words(&h.room, h.untaken)
+  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls), left])
   if length(key) != 0 { keeps(&h, key) }
   return true
 }

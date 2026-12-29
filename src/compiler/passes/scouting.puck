@@ -63,6 +63,8 @@ export struct Callee {
   calls: u32 = 0               /// How many calls of it there are.
   has_loops: bool = false
   has_calls: bool = false
+  /// How many regions of its code stand in each other, the whole function among them.
+  nests: u32 = 0
   /// Whether it goes into each caller although rare ways make it long: its common way is short and calls nothing, and
   /// all copies add little.
   short_way: bool = false
@@ -120,6 +122,7 @@ export struct Scout {
   /// else and has no loop, and the other side does none of the three. So a processor guesses where nobody counted (Ball
   /// and Larus, Branch Prediction for Free, 1993, the heuristic of calls).
   seldom: &[bool]
+  nests: &[u32]                /// By region how many regions stand in each other there, itself among them.
   common: u32                  /// How many steps that take time the function has outside these sides,
   common_calls: bool           /// and whether it makes a call there, or stops.
 }
@@ -159,8 +162,8 @@ positional fn stays_call(one: Callee) -> bool {
 }
 
 // What a step, or a region, holds: the steps that take time outside of the sides that seldom run, whether a call or a
-// stop stands there, and whether a loop stands anywhere in it.
-struct Way { common: u32 = 0 calls: bool = false loops: bool = false }
+// stop stands there, whether a loop stands anywhere in it, and how many regions stand in each other in it.
+struct Way { common: u32 = 0 calls: bool = false loops: bool = false nests: u32 = 0 }
 
 // What the steps of the region [r] hold, each of which [ways] says.
 positional fn way_of(b: &Pir.Body, r: u32, ways: [Way]) -> Way {
@@ -172,6 +175,7 @@ positional fn way_of(b: &Pir.Body, r: u32, ways: [Way]) -> Way {
     made.common = sat(made.common + one.common)
     made.calls = made.calls or one.calls
     made.loops = made.loops or one.loops
+    made.nests = max(made.nests, one.nests)
     at = Pir.after(of = &b, at = at)
   }
   return made
@@ -182,11 +186,12 @@ positional fn is_beside(own: Way, other: Way) -> bool {
   return own.calls and own.common <= most_beside and not own.loops and not other.calls and not other.loops
 }
 
-// Finds [Scout.seldom], [Scout.common] and [Scout.common_calls]. A step stands before those of its regions, so one walk
-// from the end has them done.
+// Finds [Scout.seldom], [Scout.nests], [Scout.common] and [Scout.common_calls]. A step stands before those of its
+// regions, so one walk from the end has them done.
 positional fn weighs_ways(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, known: [Callee]) {
   let ways: &[Way] = room.zeros(length(b.steps))
   s.seldom = room.zeros(length(b.regions))
+  s.nests = room.zeros(length(b.regions))
   let count = length(b.steps)
   for back in 0..count {
     let at = count - 1 - back
@@ -197,6 +202,11 @@ positional fn weighs_ways(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, known
       let no = if step.other != 0 then way_of(&b, step.other, ways) else Way()
       for side in 0..2 {
         let one = if side == 0 then yes else no
+        let r = if side == 0 then step.region else step.other
+        if r != 0 {
+          Pools.note(&s.nests, r, sat(one.nests + 1))
+          own.nests = max(own.nests, sat(one.nests + 1))
+        }
         own.loops = own.loops or one.loops
         if is_beside(one, if side == 0 then no else yes) {
           Pools.note(&s.seldom, if side == 0 then step.region else step.other, true)
@@ -210,6 +220,8 @@ positional fn weighs_ways(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, known
       while r != 0 bound greatest(u32) {
         let region = b.regions[r] else { break }
         let one = way_of(&b, r, ways)
+        Pools.note(&s.nests, r, sat(one.nests + 1))
+        own.nests = max(own.nests, sat(one.nests + 1))
         own.common = sat(own.common + one.common)
         own.calls = own.calls or one.calls
         own.loops = own.loops or one.loops or step.op == .loop
@@ -221,6 +233,7 @@ positional fn weighs_ways(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, known
     if let to = &ways[at] { to = own }
   }
   let whole = way_of(&b, 0, ways)
+  Pools.note(&s.nests, 0, sat(whole.nests + 1))
   s.common = whole.common
   s.common_calls = whole.calls
 }
@@ -277,6 +290,7 @@ example {
   let _ = Pir.show(of = &m, function = m.functions.get(1) else Pir.Function(), to = &body)
   scout(&s, &room, &body, known, false)
   count(for one in s.seldom where one) == 1 and not s.common_calls and s.common == 2
+  (s.nests[0] else 0) == 2
   let _ = Pir.show(of = &m, function = m.functions.get(2) else Pir.Function(), to = &body)
   scout(&s, &room, &body, known, false)
   not any(for one in s.seldom { one }) and s.common_calls

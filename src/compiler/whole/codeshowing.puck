@@ -43,6 +43,7 @@ import Merged
 import Modules
 import Pir
 import PirText
+import Polishing
 import Pricing
 import Purposes
 import Shell
@@ -212,6 +213,7 @@ positional fn shown(
   }
   // A limit of the search for where a line with `=>` fits, which is told where it is reached.
   Shell.warn(Swaps.kept_line(&m.room, h.kept_calls))
+  Shell.warn(Polishing.untaken_words(&m.room, h.untaken))
   // A block that went into all that called it is gone.
   let left = stack(Lists.List([u8]))
   for name in names.used() {

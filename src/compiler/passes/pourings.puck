@@ -102,7 +102,7 @@ export positional fn pour(p: &Pools.Pool, body: &Pir.Body, to: &Rows) -> bool {
 // ---- Who is needed
 
 // Gives each item of the region [r], and the end of that, its place among all.
-positional fn orders(p: &Pools.Pool, q: &Pour, r: u32) depth 250 bound greatest(u32) {
+positional fn orders(p: &Pools.Pool, q: &Pour, r: u32) depth Pir.most_region_calls bound greatest(u32) {
   numbers(&p, &q, p.region(r).params)
   var at = p.region(r).first
   while at != nowhere bound greatest(u32) {
@@ -501,7 +501,7 @@ positional fn writes(
   r: u32,
   owner: u32,
   parent: u32,
-) depth 250 bound greatest(u32) {
+) depth Pir.most_region_calls bound greatest(u32) {
   let region = p.region(r)
   let mine = to.regions.count
   p.room.push(&to.regions, Pir.Region(owner = owner, parent = parent))
@@ -528,7 +528,7 @@ positional fn writes(
       in_front(&p, &q, &to, q.order[at] else 0, mine)
       // A buffer stands in front of who needs it first.
       if one.step.op != .stack {
-        item(&p, &q, &body, &to, one, mine) else { q.is_lost = true }
+        item(&p, &q, &body, &to, one, mine)
         for n in p.listed(one.gives) { told(&p, &q, &to, n, mine) }
       }
     }
@@ -553,14 +553,7 @@ positional fn writes(
   if let ended = &to.regions.used()[mine] { ended.end = to.steps.count }
 }
 
-positional fn item(
-  p: &Pools.Pool,
-  q: &Pour,
-  body: &Pir.Body,
-  to: &Rows,
-  one: Pools.Item,
-  r: u32,
-) depth 250 bound greatest(u32) {
+positional fn item(p: &Pools.Pool, q: &Pour, body: &Pir.Body, to: &Rows, one: Pools.Item, r: u32) {
   let here = plain(&p, &q, &to, one, r)
   if one.side == nowhere { return }
   let first = to.regions.count

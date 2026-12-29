@@ -171,6 +171,7 @@ export struct Maker {
   called: Lists.List(Called)     // and what the code of that reaches, which the digest may not leave out.
   blocks: u64                    // How many blocks the running plan has.
   kept_calls: u32                /// The calls of all modules that stay since `Swaps` came to a limit.
+  untaken: [u8]                  /// The functions that the passes could not finish ([Polishing.Polish.untaken]).
 }
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
@@ -1383,6 +1384,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
       return refuse(&w, sheet.name, no_memory)
     }
+    w.untaken = w.room.joined([w.untaken, did.untaken])
     if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
       let line = w.room.joined(["puckc bug optimizing. Report with a minimal program. ", Texts.shortened(w = &told)])
       return refuse(&w, sheet.name, line)
