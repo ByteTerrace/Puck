@@ -748,8 +748,8 @@ example {
   let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = labels, tables = tables)
   // Three returns and a byte that nobody runs, and then the distances from byte 4 back to 0, 1 and 2.
   made.wrong == 0 and not made.is_far and made.code == 3 and tables[0].at == 4
-  let wanted: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 3, 0, 2, 0, 3, 0]
-  to[0..min(made.length, 64)] == wanted
+  let bytes: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 3, 0, 2, 0, 3, 0]
+  to[0..min(made.length, 64)] == bytes
 }
 
 // As many numbers as a [Pir.Op.switch] has at most, of which only the last one has the second way.

@@ -1377,7 +1377,7 @@ positional fn put_member(w: &Work, c: &Writing.Writer, name: [u8], is_first: boo
 
 // ---- All of it
 
-/// Has the names `json__type_1` and so on stand for the [types] of the reading before, in the order of [Made.types].
+/// Has the names `json__type_1` and so on stand for the [types] of the reading before, in the order in which that reading made them.
 export positional fn name_types(c: &Writing.Writer, types: [u32]) {
   for k in 0..length(types) {
     let name = c.s.run(c.s.kept.joined(["json__type_", number(&c, (wrap(u32(k)) + 1))]))
