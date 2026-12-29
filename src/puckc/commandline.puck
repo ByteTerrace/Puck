@@ -186,7 +186,7 @@ const upper_only: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
   value = "upper",
   kind = .choice,
-  says = "Run the tests again as code of ISA 2, with --passes as the passes leave them for it. Needs a processor with ISA 2.",
+  says = "Run the tests again as code of ISA 2. Needs a processor with ISA 2.",
 )
 const baseline_only: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
@@ -402,7 +402,7 @@ export const opt_unjudged: CommandLines.Option = CommandLines.Option(
 )
 export const opt_passes: CommandLines.Option = CommandLines.Option(
   name = "--passes",
-  says = "Run the tests again as the optimization passes leave them, with calls inlined as in a linked program.",
+  says = "Also interpret what the optimization passes make of the tests, and run the tests as native code without the passes.",
 )
 export const opt_scribble: CommandLines.Option = CommandLines.Option(
   name = "--scribble",

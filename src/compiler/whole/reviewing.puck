@@ -305,22 +305,26 @@ positional fn tried_again(
   told: &Examining.Told,
 ) -> bool {
   let all = asked.tries
-  for web in stack([false, true]) {
-    if (web and not all.web) or (not web and not all.passes and not all.upper and not all.scribbles) { continue }
+  let usual = Examining.Tries(
+    passes = all.passes,
+    upper = all.upper,
+    scribbles = all.scribbles,
+    least = all.least,
+    effort = all.effort,
+  )
+  var as_web = usual
+  as_web.web = true
+  let ways = stack([usual, Examining.as_written(all), as_web])
+  let is_asked = stack([all.passes or all.upper or all.scribbles, all.passes, all.web])
+  for nth in 0..3 {
+    if not is_asked[nth] { continue }
+    let tries = ways[nth]
     let h = stack(Making.Making)
     if not Making.open(&h, &m.system) {
       return Checkouts.refuse(first = "out of memory", second = "", third = "") == 0
     }
     h.program.effort = all.effort
     for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
-    let tries = Examining.Tries(
-      passes = all.passes,
-      upper = all.upper,
-      web = web,
-      scribbles = all.scribbles,
-      least = all.least,
-      effort = all.effort,
-    )
     let found = stack(Examining.Told)
     let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
     if not holds { say(&m, &h.program, asked.json) }
@@ -334,7 +338,7 @@ positional fn tried_again(
   }
   if all.reads and not read_again(&m, sources, asked, &told) { return false }
   if all.arm64 == "" { return true }
-  let why = Emulating.wrong(&m, sources, all.arm64, all.passes)
+  let why = Emulating.wrong(&m, sources, all.arm64)
   tell(why, asked.json)
   return why == ""
 }
@@ -529,9 +533,9 @@ positional fn praise(
   Shell.say(if not coded then "ran only in the interpreter"
       else if untried == "" then "ran in the interpreter and as native code"
       else "ran in the interpreter")
-  if tries.passes { Shell.say(", and so did what the passes make of them") }
+  if tries.passes { Shell.say(", with and without the optimization passes") }
   if tries.upper { Shell.say(", all of it for ISA 2 too") }
-  if tries.web and coded { Shell.say(if tries.passes then ", also as WebAssembly" else ", and as WebAssembly") }
+  if tries.web and coded { Shell.say(", and as WebAssembly") }
   if tries.reads {
     Shell.say(if unread == "" then ", and as ARM64 code in the reader of `puckc`"
         else ", and the others as ARM64 code in the reader of `puckc`")

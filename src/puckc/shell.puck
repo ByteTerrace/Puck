@@ -41,7 +41,8 @@ export struct Shell {
   unsettles_cache: bool  /// Whether no reading of `check` settles what the cache knows.
   lessens: bool       /// Whether `check` takes the processor for one of ISA 1 without SHA instructions.
   tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
-  tries_passes: bool  /// Whether the interpreter also runs what the passes make of the blocks.
+  /// Whether the interpreter also runs what the passes make of the blocks, and the processor what is written.
+  tries_passes: bool
   scribbles: bool     /// Whether the memory below the stack is overwritten behind each instruction of a block.
   last: u64           /// When the last phase ended.
   most: u32           /// The threads that the command may work on, or 0 if nobody said a number ([hold]).

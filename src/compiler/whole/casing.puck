@@ -186,17 +186,19 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
       let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew))
     }
     put_all(&m, &h.program, 0, &to)
-    if order.tests and order.tries.web {
-      let web = stack(Making.Making)
-      if not Making.open(&web, &m.system) { return no_memory() }
-      web.program.effort = order.tries.effort
-      for one in sources { Examining.add(&m, &web, one.path, one.text, one.is_asked) }
-      for one in ran.used() { Sourcing.runs(&web.program, one.name, one.state) }
+    // `--passes` adds the machine code of the steps as they are written.
+    for web in stack([false, true]) {
+      if not order.tests or not (if web then order.tries.web else order.tries.passes) { continue }
+      let more = stack(Making.Making)
+      if not Making.open(&more, &m.system) { return no_memory() }
+      more.program.effort = order.tries.effort
+      for one in sources { Examining.add(&m, &more, one.path, one.text, one.is_asked) }
+      for one in ran.used() { Sourcing.runs(&more.program, one.name, one.state) }
       var paged = order.tries
       paged.reads = false
-      tried(&m, &web, crew, host, paged)
-      put_all(&m, &web.program, to.heard.count, &to)
-      Making.close(&web)
+      tried(&m, &more, crew, host, if web then paged else Examining.as_written(order.tries))
+      put_all(&m, &more.program, to.heard.count, &to)
+      Making.close(&more)
     }
     // And `--arm64` without a program adds their run in the ARM64 reader.
     if order.tests and order.tries.reads and h.program.wrong == 0 {
@@ -222,7 +224,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     }
     // A program has all of its modules or none, so one with a mistake has nothing to run.
     if order.tests and order.tries.arm64 != "" and h.program.wrong == 0 {
-      m.room.push_all(&to.stops, Emulating.wrong(&m, sources, order.tries.arm64, order.tries.passes))
+      m.room.push_all(&to.stops, Emulating.wrong(&m, sources, order.tries.arm64))
     }
     if w.homes.count != 0 {
       let _ = Worldmaking.declarations(&w, crew)
