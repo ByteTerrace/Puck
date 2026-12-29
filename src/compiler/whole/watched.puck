@@ -17,6 +17,7 @@ import Lists
 import Os
 import Paths
 import Readers
+import RunRecords
 import Shell
 import Stores
 import Systems
@@ -49,7 +50,8 @@ export positional fn leaves_nothing(m: &Shell.Shell, wrong: &Wrongs.Wrong, home:
   let mark = m.arena.mark()
   let first = tried(&m, home)
   let second = if first == "" then misses_data(&m, home) else first
-  let why = if second == "" then plays_bottles(&m, home) else second
+  let third = if second == "" then plays_bottles(&m, home) else second
+  let why = if third == "" then quits_early(&m, home) else third
   let is_good = why == ""
   if is_good {
     Shell.say("a replay that somebody watches leaves nothing in his store, and does not play without its data\n")
@@ -131,10 +133,8 @@ positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> 
   if code != 4 { return m.room.joined(["the host ends with ", m.room.decimal(code), " for a plan without code"]) }
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
   while length(lines.rest) > 0 bound greatest(u32) {
-    let line = lines.read_part('\n')
-    if Texts.find(text = line, part = "refused prepare") != none and Texts.find(text = line, part = plan) != none {
-      return ""
-    }
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    if record.kind == .refused and Texts.starts_with(text = record.digest, front = plan) { return "" }
   }
   return "the node does not name the plan that has no code"
 }
@@ -164,7 +164,8 @@ positional fn plays_bottles(m: &Shell.Shell, home: [u8]) -> [u8] {
   let lines = stack(Texts.Cursor(rest = m.read(log) else ""))
   var held_count: u32 = 0
   while length(lines.rest) > 0 bound greatest(u32) {
-    if Texts.ends_with(text = lines.read_part('\n'), end = ", as that says") { sat(held_count += 1) }
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    if record.kind == .held and record.verdict == .same { sat(held_count += 1) }
   }
   if held_count != 4 {
     return m.room.joined(["the host held ", m.room.decimal(held_count), " of the 4 states of the harbor"])
@@ -179,6 +180,36 @@ positional fn plays_bottles(m: &Shell.Shell, home: [u8]) -> [u8] {
   let parted = launched(&m, store, other, words, "1200") else { return "cannot start the host" }
   return if parted == 1 then ""
       else m.room.joined(["the host ends with ", m.room.decimal(parted), " for a replay that does not hold"])
+}
+
+// Plays by the host a replay whose world the players quit before its `holds`. The code has to say that it does not hold,
+// and has not to where the ticks that are asked for end before the world does. Returns what went wrong, or nothing.
+positional fn quits_early(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let out = m.room.joined([root, "/early"])
+  let all = stack(Lists.List(Shell.Path))
+  let folder = m.room.joined([home, "/worlds/gloves"])
+  for word in stack([folder, "--fresh", "--headless", "--ticks", "1", "--seed", seed, "--out", out]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  if Apart.play(&m, all.used(), stack(Lists.List(u8))) != 0 { return "the gloves did not play" }
+  let store = store_of(&m, out)
+  let file = m.room.joined([root, "/files/early.replay"])
+  // Back and start held quit the gloves at tick 69.
+  let early = m.room.joined([
+    "world gloves\nseed 7\n\n1 gamepad 1 steam\n10 press 1 back\n10 press 1 start\n",
+    "100 holds gloves 00000000000000000000000000000000\n100 end\n",
+  ])
+  if not m.write(file, early, false) { return m.room.joined(["cannot write `", file, "`: ", m.why()]) }
+  let words = "--devices\0none\0"
+  let quit = launched(&m, store, file, words, "1200") else { return "cannot start the host" }
+  if Os.times_asked() != 0 { return "ended as asked" }
+  if quit != 1 {
+    return m.room.joined(["the host ends with ", m.room.decimal(quit), " for a world that quits before a `holds`"])
+  }
+  let short = launched(&m, store, file, words, "50") else { return "cannot start the host" }
+  return if short == 0 then ""
+      else m.room.joined(["the host ends with ", m.room.decimal(short), " for ticks that end before a `holds`"])
 }
 
 // Runs the host of [store] with the replay [file] and [more] words, each with a zero behind it, for [ticks] at most.
@@ -305,9 +336,8 @@ positional fn recorded(m: &Shell.Shell, told: [u8], name: [u8]) -> [u8] {
 positional fn recorded_at(told: [u8], name: [u8]) -> [u8] {
   let rest = stack(Texts.Cursor(rest = told))
   while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_part('\n')
-    if Texts.nth_part(line, ' ', 0) != "recorded" or Texts.nth_part(line, ' ', 1) != name { continue }
-    return line[length("recorded ") + length(name) + 1..] else ""
+    let record = RunRecords.read(rest.read_part('\n')) else { continue }
+    if record.kind == .recorded and record.world == name { return record.file }
   }
   return ""
 }

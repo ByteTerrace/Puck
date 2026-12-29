@@ -36,7 +36,7 @@ import Wrongs
 
 // Ten minutes at 60 ticks a second.
 const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
-const head: [u8] = "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n"
+const head: [u8] = "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is. Where several worlds have one name, one line says one digest over all of them and how many they are: `puckc states --keep` writes this.\n"
 
 // What a page would run of a world: the target of the test, and how it is said. Most browsers take the first
 // form, and those with wide arithmetic the second, which has code of its own.
@@ -375,6 +375,8 @@ positional fn play_replay(
   if not is_same { return false }
   let known = Shell.version(file)
   let text = m.read(file) else ""
+  let left = Stores.unheld(&m, text, native)
+  if left != "" { return wrong.add(&m, [m.shown(file), ": ", left]) }
   let now = Stores.with_states(&m, text, native)
   if now == text { return true }
   if keep {
