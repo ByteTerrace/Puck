@@ -323,14 +323,74 @@ positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
     // A broken module has its mistakes told, and [Worlds] says nothing of what is missing behind it.
     if s.m.is_broken { continue }
     let bytes = stack(Lists.List(u8))
-    if let why = Planfaces.write(&s, &bytes) {
-      let _ = refuse(&w, one.name, Planfaces.unwritten(why, false))
-    } else {
-      one.bytes = bytes.used()
-    }
+    let state = stack(Lists.List(u8))
+    if face_of(&w.program, k, &bytes, &state) { one.bytes = bytes.used() }
   }
   return known
 }
+
+// ---- What others read of a module
+
+/// Writes to [face] the interface of the unit [k] of [p] and to [state] the layout of its state, as a world has them.
+/// Returns `false` for a module with mistakes, and where one of the two cannot be written, which is told as a mistake
+/// of the module at the declaration that does not fit.
+export positional fn face_of(p: &Sourcing.Program, k: u32, face: &Lists.List(u8), state: &Lists.List(u8)) -> bool {
+  let read = &Sourcing.read_of(&p, k)[0] else { return false }
+  let s = &read.writer.s
+  if s.m.is_broken { return false }
+  if let refused = Planfaces.write_placed(&s, &face) {
+    tells_unwritten(&p, k, refused, false)
+    return false
+  }
+  if let refused = Planfaces.layout_placed(&s, &state) {
+    tells_unwritten(&p, k, refused, true)
+    return false
+  }
+  return true
+}
+
+// Tells at its declaration that [refused] kept the interface of the unit [k], or with [is_state] the layout of its state,
+// from being written.
+positional fn tells_unwritten(p: &Sourcing.Program, k: u32, refused: Planfaces.Refused, is_state: bool) {
+  let read = &Sourcing.read_of(&p, k)[0] else { return }
+  let s = &read.writer.s
+  let unit = p.units.get(k) else { return }
+  let source = s.tree.tokens.source
+  let at = s.tree.span(refused.node)
+  let words = unwritten_says(refused, is_state)
+  let b = stack(Said.Book)
+  b.source = source
+  let fits = b.supply.run(from = &p.room.from, work = () {
+    Said.tell(&b, .LAY09, at.start, at.end, words, "", "")
+  })
+  if not fits {
+    p.room.mark_short()
+    return
+  }
+  for one in b.mistakes.used() {
+    Sourcing.say(&p, unit.path, source, one, b.edits.used(), b.words.used())
+  }
+  // What is said goes into the messages only when settled, which is what `check` prints.
+  Sourcing.settle(&p)
+}
+
+// What is told where an interface or a layout cannot be written: the cause, and what to do about it.
+positional fn unwritten_says(refused: Planfaces.Refused, is_state: bool) -> [u8] {
+  if refused.why == .too_long {
+    if is_state { return layout_name }
+    return if refused.is_signature then face_signature else face_name
+  }
+  if refused.why == .no_room { return if is_state then layout_memory else face_memory }
+  return if is_state then layout_fault else face_fault
+}
+
+const face_signature: [u8] = "This function cannot be part of the interface that other modules read: its signature is longer than 65535 bytes, so it takes or gives more numbers than an interface can count.\nhelp: Pass fewer numbers, such as a view of an array in place of a struct with many fields."
+const face_name: [u8] = "This declaration cannot be part of the interface that other modules read: a name or a text in it is longer than 65535 bytes.\nhelp: Give it a shorter name."
+const face_memory: [u8] = "The interface of this module cannot be written: memory ran out while it was made.\nhelp: Move the types and functions that other modules do not use into a module of their own."
+const face_fault: [u8] = "The interface of this module cannot be written. This is a bug of puckc, not of the program.\nhelp: Report it with the source of the module."
+const layout_name: [u8] = "This declaration cannot be part of the layout by which a save of the state is read: a name or a text in it is longer than 65535 bytes.\nhelp: Give it a shorter name."
+const layout_memory: [u8] = "The layout of the state of this module cannot be written: memory ran out while it was made.\nhelp: Keep less in the state."
+const layout_fault: [u8] = "The layout of the state of this module cannot be written: no layout has what the state says, or puckc has a bug.\nhelp: Report it with the source of the module."
 
 // ---- Modules without a plan
 
@@ -377,7 +437,7 @@ positional fn unread(w: &Maker, name: [u8]) -> [u8] {
   pen.write(&w.room.from)
   if not Interfaces.pass(&pen, &face) {
     let why: Planfaces.Unwritten = if pen.short then .no_room else .fault
-    let _ = refuse(&w, name, Planfaces.unwritten(why, false))
+    let _ = refuse(&w, name, Planfaces.unwritten(why))
     return ""
   }
   return pen.text.used()
@@ -432,16 +492,19 @@ export positional fn ran_before(w: &Maker, files: [Added], crew: Crews.Crew, to:
       let read = &Sourcing.read_of(&earlier, k)[0] else { continue }
       if read.writer.s.m.state == 0 { continue }
       let bytes = stack(Lists.List(u8))
-      // A state that no layout has was never saved, so no `migrate` has to take it over.
-      if let why = Planfaces.layout(&read.writer.s, &bytes) {
-        if why == .no_room { is_listed = refuse(&w, t.run(unit.name), Planfaces.unwritten(why, true)) }
+      // A state that no layout has was never saved, so no `migrate` has to take it over. One that could not be written
+      // here may have been.
+      if let refused = Planfaces.layout_placed(&read.writer.s, &bytes) {
+        if refused.why != .fault {
+          tells_unwritten(&earlier, k, refused, true)
+          is_listed = false
+        }
         continue
       }
       w.room.push(&to, Ran(name = w.room.copy(t.run(unit.name)), state = w.room.copy(bytes.used())))
     }
-  } else {
-    w.room.push_all(&w.program.messages, earlier.messages.used())
   }
+  if not is_listed { w.room.push_all(&w.program.messages, earlier.messages.used()) }
   Sourcing.close(&earlier)
   return is_listed
 }
@@ -1258,8 +1321,7 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let name = s.text(s.m.name)
   let shown = stack(Lists.List(u8))
   let state = stack(Lists.List(u8))
-  if let why = Planfaces.write(&s, &shown) { return refuse(&w, name, Planfaces.unwritten(why, false)) }
-  if let why = Planfaces.layout(&s, &state) { return refuse(&w, name, Planfaces.unwritten(why, true)) }
+  if not face_of(&w.program, k, &shown, &state) { return false }
   sheet.name = name
   sheet.implements = s.text(s.m.implements)
   sheet.binding = digest(&w, shown.used())
@@ -1270,9 +1332,8 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
       if not unit.is_interface or unit.name != s.m.implements { continue }
       let face = &Sourcing.read_of(&w.program, n)[0] else { continue }
       let bytes = stack(Lists.List(u8))
-      if let why = Planfaces.write(&face.writer.s, &bytes) {
-        return refuse(&w, face.writer.s.text(face.writer.s.m.name), Planfaces.unwritten(why, false))
-      }
+      let none_of_it = stack(Lists.List(u8))
+      if not face_of(&w.program, n, &bytes, &none_of_it) { return false }
       sheet.binding = digest(&w, bytes.used())
     }
   }
@@ -1786,10 +1847,8 @@ positional fn others(w: &Maker, m: &Pir.Module, module: [u8]) -> [Modimage.Other
       if types.run(unit.name) != library { continue }
       let read = &Sourcing.read_of(&w.program, k)[0] else { continue }
       let shown = stack(Lists.List(u8))
-      if let why = Planfaces.write(&read.writer.s, &shown) {
-        let _ = refuse(&w, library, Planfaces.unwritten(why, false))
-        return none
-      }
+      let state = stack(Lists.List(u8))
+      if not face_of(&w.program, k, &shown, &state) { return none }
       binding = digest(&w, shown.used())
       ordinal = Planfaces.ordinal_of(&read.writer.s, symbol)
       break

@@ -53,32 +53,18 @@ export struct Refused {
   is_signature: bool = false
 }
 
-/// What is told of a module whose interface, or with [is_state] the layout of its state, [why] kept from being written.
-/// Whoever goes on without it composes a world that has no such module, and loses what it saved.
-export positional fn unwritten(why: Unwritten, is_state: bool) -> [u8] {
-  if why == .no_room {
-    return if is_state then "its state layout could not be written: memory ran out, or a name or a text is too long"
-        else "its interface could not be written: memory ran out"
-  }
-  if why == .too_long {
-    return if is_state then "its state layout could not be written: a name or a text in it is longer than 65535 bytes"
-        else "its interface could not be written: a name or a text in it is longer than 65535 bytes"
-  }
-  return if is_state then "its state layout could not be written: no layout has what its state says, or puckc has a bug"
-      else "its interface could not be written. This is a puckc bug: report it with the source of the module"
+/// What is told of a module of which only the name is known and whose interface [why] kept from being written. Such a
+/// module has no declaration to tell it at.
+export positional fn unwritten(why: Unwritten) -> [u8] {
+  if why == .no_room { return "its interface could not be written: memory ran out" }
+  if why == .too_long { return "its interface could not be written: its name is longer than 65535 bytes" }
+  return "its interface could not be written. This is a puckc bug: report it with the source of the module"
 }
 
 example {
-  unwritten(
-    .fault,
-    false,
-  ) == "its interface could not be written. This is a puckc bug: report it with the source of the module"
-  unwritten(.no_room, false) != unwritten(.fault, false)
-  unwritten(.too_long, false) != unwritten(.no_room, false)
-  unwritten(.no_room, true) != unwritten(.no_room, false)
-  unwritten(.fault, true) != unwritten(.no_room, true)
-  // The name of the module is the home of its types too, so it is noted first, or one of those would be blamed.
-  if too_long(f.it.module) { note_long(&f, s.node, false) }
+  unwritten(.fault) == "its interface could not be written. This is a puckc bug: report it with the source of the module"
+  unwritten(.no_room) != unwritten(.fault)
+  unwritten(.too_long) != unwritten(.no_room)
 }
 
 /// Writes the interface of the module that [s] read to [to]. Returns why, where it could not.
@@ -91,6 +77,8 @@ export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwritt
 export positional fn write_placed(s: &Subjects.Subject, to: &Lists.List(u8)) -> Refused? {
   let f = stack(Face)
   f.it.module = s.text(s.m.name)
+  // The name of the module is the home of its types too, so it is noted first, or one of those would be blamed.
+  if too_long(f.it.module) { note_long(&f, s.node, false) }
   if s.m.is_raw { f.it.marks = Interfaces.raw }
   f.it.inputs = inputs(&s, &f)
   f.it.numbers = numbers(&s, &f)
@@ -269,6 +257,13 @@ export positional fn exports(s: &Subjects.Subject) -> [u32] {
 /// Puts the descriptor of the state (`spec/layout.md` §4), of its fields and what they begin with, into [to]. A module
 /// without a state has one without fields. Returns why, where it could not.
 export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwritten? {
+  if let refused = layout_placed(&s, &to) { return refused.why }
+  return none
+}
+
+/// As [layout], but says also the declaration that does not fit, or the module where the reason is about all of it. A
+/// state that is not exported is no part of the interface, so what is too long in it is found here alone.
+export positional fn layout_placed(s: &Subjects.Subject, to: &Lists.List(u8)) -> Refused? {
   let d = stack(Drafts.Draft)
   d.begin(&s.kept.from)
   var image: [u8] = ""
@@ -278,11 +273,12 @@ export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwrit
     let f = stack(Face)
     f.it.module = s.text(s.m.name)
     let root = type(&s, &f, s.m.state)
-    if let why = start_values(&s, &f) { return why }
+    if f.long != nowhere { return Refused(why = .too_long, node = f.long) }
+    if let why = start_values(&s, &f) { return Refused(why = why, node = s.node) }
     f.it.types = f.types.used()
     let pen = stack(Pens.Pen)
     pen.write(&s.kept.from)
-    if not Interfaces.pass(&pen, &f.it) { return unpassed(&pen) }
+    if not Interfaces.pass(&pen, &f.it) { return Refused(why = unpassed(&pen), node = s.node) }
     // Who saves a population has to know what a member of it begins as.
     let starts: &[[u8]] = s.kept.zeros(length(f.it.types))
     for k in 0..length(starts) {
@@ -293,10 +289,10 @@ export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwrit
     let _ = d.type(f.it.types, root)
     image = begun(&s, s.m.state, 0)
   }
-  if not d.is_whole() { return if d.pen.short then .no_room else .fault }
+  if not d.is_whole() { return Refused(why = if d.pen.short then .no_room else .fault, node = s.node) }
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, d.count, d.pen.text.used(), image, &s.kept.from)
-  if made.fault != .none { return .fault }
+  if made.fault != .none { return Refused(why = .fault, node = s.node) }
   s.kept.push_all(&to, made.text)
   return none
 }
@@ -417,11 +413,11 @@ positional fn inputs(s: &Subjects.Subject, f: &Face) -> [Interfaces.Input] {
   let all: &[Interfaces.Input] = s.kept.zeros(count(for one in s.m.inputs.used() where not one.is_number))
   // By their places, which the types that they bring in follow too.
   for k in 0..length(all) {
-    if too_long(all[k].name) { note_long(&f, one.node, false) }
     let one = Modules.placed(s.m.inputs.used(), clamp(k), false) else { break }
     // The state of another module is named by that module, and by none of its types.
     let of = if one.is_owner then owner(&s, &f, one.type) else supplied(&s, &f, one.type)
     all[k] = Interfaces.Input(name = s.text(one.name), type = of)
+    if too_long(all[k].name) { note_long(&f, one.node, false) }
   }
   return all
 }
@@ -451,11 +447,11 @@ positional fn numbers(s: &Subjects.Subject, f: &Face) -> [Interfaces.Constant] {
   for k in 0..length(all) {
     let one = Modules.placed(s.m.inputs.used(), clamp(k), true) else { break }
     all[k] = Interfaces.Constant(
-    if too_long(all[k].name) { note_long(&f, one.node, false) }
       name = s.text(one.name),
       type = type(&s, &f, one.type),
       lanes = if one.is_begun then numbers_of(&s, one.constant) else [],
     )
+    if too_long(all[k].name) { note_long(&f, one.node, false) }
   }
   return all
 }

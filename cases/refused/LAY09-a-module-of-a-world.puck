@@ -1,0 +1,22 @@
+/// A world reads the interface of each module that it has, and one that cannot be written is told once, at its
+/// declaration, as of a module that no world has (`cases/refused/LAY09-long-signature.puck`).
+module Wide
+export struct Row {
+  a0: u32 a1: u32 a2: u32 a3: u32 a4: u32 a5: u32 a6: u32 a7: u32 a8: u32 a9: u32 a10: u32 a11: u32 a12: u32 a13: u32
+  a14: u32 a15: u32 a16: u32 a17: u32 a18: u32 a19: u32 a20: u32 a21: u32 a22: u32 a23: u32 a24: u32 a25: u32 a26: u32
+  a27: u32 a28: u32 a29: u32 a30: u32 a31: u32
+}
+export struct Tile {
+  r0: Row r1: Row r2: Row r3: Row r4: Row r5: Row r6: Row r7: Row r8: Row r9: Row r10: Row r11: Row r12: Row r13: Row
+  r14: Row r15: Row r16: Row r17: Row r18: Row r19: Row r20: Row r21: Row r22: Row r23: Row r24: Row r25: Row r26: Row
+  r27: Row r28: Row r29: Row r30: Row r31: Row
+}
+export struct Block {
+  t0: Tile t1: Tile t2: Tile t3: Tile t4: Tile t5: Tile t6: Tile t7: Tile t8: Tile t9: Tile t10: Tile t11: Tile
+  t12: Tile t13: Tile t14: Tile t15: Tile
+}
+/// The first number of [all].
+export fn first_of(all: Block) -> u32 { return all.t0.r0.a0 }  // says LAY09 "its signature is longer than 65535 bytes"
+export state { a: u32 = 0 }
+tick { a = 1 }
+world wide { rate 60 Wide() budget { cpu 1 MiB, gpu 1 MiB } }
