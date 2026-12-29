@@ -729,17 +729,18 @@ struct Outcome {
   outside: Outside = Outside()
   meets: Needs = Needs()  // What it met that not every processor has.
   steps: u64 = 0          // How many steps it took where it came to its end.
-  said: [u8; said_bytes]  // The words of the fault that stopped it, with a zero behind them.
 }
 
-// The most bytes of the words of a fault, with the zero: the compiler refuses a `fault` that tells more ([Faults]).
+// The most bytes of the words of a fault, with the zero: the compiler refuses a `fault` that tells more ([Faults]). Each
+// block has so many for the words that stopped it, behind those of the block before, beside the outcomes.
 const said_bytes = 257
 
 // Puts into [to] the words of the fault that ended the last run of [r].
-positional fn keep_words(r: &Interpreter.Run, to: &[u8; said_bytes]) {
-  for k in 0..said_bytes {
+positional fn keep_words(r: &Interpreter.Run, to: &[u8]) {
+  let last = length(to) - 1 else { return }
+  for k in 0..length(to) {
     to[k] = 0
-    if k + 1 == said_bytes { return }
+    if k == last { return }
     let place = r.bytes(wrap(r.asked + k), 1) else { return }
     let one = place[0] else 0
     if one == 0 { return }
@@ -748,7 +749,7 @@ positional fn keep_words(r: &Interpreter.Run, to: &[u8; said_bytes]) {
 }
 
 // What is told of the fault whose words are [said], as machine code has it told.
-positional fn described(room: &Supplies.Supply, said: &[u8; said_bytes]) -> [u8] {
+positional fn described(room: &Supplies.Supply, said: [u8]) -> [u8] {
   let fault = stack(Faults.Call)
   fault.cause = .program
   fault.text = address(said)
@@ -763,7 +764,8 @@ struct Trials {
   rows: ptr          // By symbol the row of each function, from 1,
   cells: ptr         // and the number of each cell, from 1.
   symbols: u32
-  outcomes: ptr      // One for each block.
+  outcomes: ptr      // One for each block,
+  said: ptr          // and the words of the fault that stopped each, [said_bytes] for one.
   count: u32
   next: u32          // The next block that nobody has taken.
   by: ptr
@@ -811,6 +813,7 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
   let rows = view_from_pointer([u32], t.rows, min(t.symbols, most_blocks))
   let cells = view_from_pointer([u32], t.cells, min(t.symbols, most_blocks))
   let outcomes = view_from_pointer(&[Outcome], t.outcomes, min(t.count, most_blocks))
+  let said = view_from_pointer(&[u8], t.said, u64(min(t.count, most_blocks)) * said_bytes)
   let r = stack(Interpreter.Run)
   r.module = m
   r.memory = room.zeros(max(report_bytes, t.largest))
@@ -831,6 +834,8 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     has_run = true
     let k = atomic_add(u32, address(t.next), 1)
     let out = &outcomes[k] else { break }
+    let from = u64(k) * said_bytes
+    let own_said = &said[from..from + said_bytes] else { break }
     let row = rows[(Pir.find(of = &m, name = asking(&room, k)) else 0)] else 0
     if row == 0 {
       out.stop = .none
@@ -839,7 +844,7 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     r.meets_sha = false
     r.meets_aes = false
     out.stop = run(&r, &room, row - 1, t.steps)
-    if out.stop == .fault { keep_words(&r, &out.said) }
+    if out.stop == .fault { keep_words(&r, own_said) }
     out.steps = if out.stop == .done then max(sat(t.steps - r.left), 1) else 0
     // [guard] runs the same inputs again, so this has all of them.
     out.meets = Needs(sha = r.meets_sha, aes = r.meets_aes)
@@ -864,7 +869,7 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     let own = rows[one] else 0
     if own != 0 {
       guard(&r, &room, own - 1, plan, registers, frames, t.steps, &out.outside)
-      if out.outside.is_there and out.outside.stop == .fault { keep_words(&r, &out.said) }
+      if out.outside.is_there and out.outside.stop == .fault { keep_words(&r, own_said) }
     }
   }
   if room.short { atomic_exchange(u32, address(t.is_short), 1) }
@@ -950,6 +955,7 @@ positional fn run_all(
   let cells = numbered_cells(&room, &m)
   let count: u32 = u32(min(length(all), most_blocks))
   let outcomes: &[Outcome] = room.zeros(count)
+  let said: &[u8] = room.zeros(u64(count) * said_bytes)
   let many = min(min(max(crew.cores, 1), count), most_testers)
   let words: &[u64] = room.zeros(size(Trials) / 8 + 1)
   let held: &[u64] = room.zeros(u64(many) * (size(Tester) / 8 + 1))
@@ -963,6 +969,7 @@ positional fn run_all(
   t.cells = address(cells)
   t.symbols = m.symbols.count
   t.outcomes = address(outcomes)
+  t.said = address(said)
   t.count = count
   t.by = address(by)
   t.steps = u64(h.program.effort.test_steps)
@@ -1028,8 +1035,8 @@ positional fn run_all(
       deep, many { " stopped in the interpreter, in calls that go deeper than they say" }
       full { " stopped in the interpreter, which has no more memory" }
       fault {
-        let had = &outcomes[k] else { break }
-        room.joined([" failed in the interpreter: ", described(&room, &had.said)])
+        let from = u64(k) * said_bytes
+        room.joined([" failed in the interpreter: ", described(&room, said[from..from + said_bytes] else "")])
       }
       else { " stopped early in the interpreter" }
     }
