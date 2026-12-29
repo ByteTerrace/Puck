@@ -1,0 +1,140 @@
+// puckc check --passes
+// puckc ask MatchesInWrittenOrder.eleven --code lacks "jmp r"
+// puckc ask MatchesInWrittenOrder.twelve --code prints 1 time "jmp r"
+// puckc ask MatchesInWrittenOrder.eleven --code --isa upper lacks "jmp r"
+// puckc ask MatchesInWrittenOrder.twelve --code --isa upper prints 1 time "jmp r"
+// puckc ask MatchesInWrittenOrder.six --code lacks "jmp r"
+// puckc ask MatchesInWrittenOrder.seven --code prints "jmp r"
+// puckc ask MatchesInWrittenOrder.six --code --isa upper lacks "jmp r"
+// puckc ask MatchesInWrittenOrder.seven --code --isa upper prints "jmp r"
+// puckc ask MatchesInWrittenOrder.behind --code prints "cmp {..}, 200"
+// puckc ask MatchesInWrittenOrder.behind --code prints 8 times "jmp r"
+/// The two forms of a `match` by its count of runs: the written order below 12 outside a loop and below 7 in one, and
+/// a table from there on. And an `if` for one number in front of a `match` over the same value, which stays in front.
+/// Each result is said a second time, by an array.
+module MatchesInWrittenOrder
+
+// Ten numbered arms and the rest: 11 runs.
+fn eleven(k: u32, a: u32, b: u32) -> u32 {
+  match k {
+    0 { return a ^ b }
+    1 { return wrap(a * b) }
+    2 { return a / (b | 1) }
+    3 { return a & b }
+    4 { return a % (b | 1) }
+    5 { return a | b }
+    6 { return a / 7 }
+    7 { return ~b }
+    8 { return a >> 3 }
+    9 { return b / 11 }
+    else { return wrap(a - b) }
+  }
+}
+
+// One arm more: 12 runs. The arms for 2 and 4 share a number, which the passes in front work out between the questions.
+fn twelve(k: u32, a: u32, b: u32) -> u32 {
+  match k {
+    0 { return a ^ b }
+    1 { return wrap(a * b) }
+    2 { return a / (b | 1) }
+    3 { return a & b }
+    4 { return a % (b | 1) }
+    5 { return a | b }
+    6 { return a / 7 }
+    7 { return ~b }
+    8 { return a >> 3 }
+    9 { return b / 11 }
+    10 { return a % 13 }
+    else { return wrap(a - b) }
+  }
+}
+
+property(k: u32, near: u32 in 0..=12, a: u32, b: u32) {
+  let all = stack([
+    a ^ b, wrap(a * b), a / (b | 1), a & b, a % (b | 1), a | b, a / 7, ~b, a >> 3, b / 11, a % 13
+  ])
+  for one in stack([k, near, greatest(u32)]) {
+    let rest = wrap(a - b)
+    eleven(k = one, a = a, b = b) == (if one < 10 then (all[one] else rest) else rest)
+    twelve(k = one, a = a, b = b) == (all[one] else rest)
+  }
+}
+
+// Five numbered arms and the rest in a loop: 6 runs.
+fn six(code: [u8], by: u32) -> u32 {
+  var sum = by
+  for op in code {
+    match op {
+      0 { sum = wrap(sum + 1) }
+      1 { sum = sum / (by | 1) }
+      2 { sum = sum % (by | 3) }
+      3 { sum = sum ^ 0xFF }
+      4 { sum = sum / 7 }
+      else { sum = wrap(sum * 3) }
+    }
+  }
+  return sum
+}
+
+// One arm more: 7 runs.
+fn seven(code: [u8], by: u32) -> u32 {
+  var sum = by
+  for op in code {
+    match op {
+      0 { sum = wrap(sum + 1) }
+      1 { sum = sum / (by | 1) }
+      2 { sum = sum % (by | 3) }
+      3 { sum = sum ^ 0xFF }
+      4 { sum = sum / 7 }
+      5 { sum = wrap(sum + by) }
+      else { sum = wrap(sum * 3) }
+    }
+  }
+  return sum
+}
+
+// The 7 runs of [seven] behind an `if` that asks for 200, and each way has the jump through the table for itself all the
+// same. One table for all would have 201 places and no
+// question for 200.
+fn behind(code: [u8], by: u32) -> u32 {
+  var sum = by
+  for op in code {
+    if op == 200 {
+      sum = wrap(sum + 9)
+    } else {
+      match op {
+        0 { sum = wrap(sum + 1) }
+        1 { sum = sum / (by | 1) }
+        2 { sum = sum % (by | 3) }
+        3 { sum = sum ^ 0xFF }
+        4 { sum = sum / 7 }
+        5 { sum = wrap(sum + by) }
+        else { sum = wrap(sum * 3) }
+      }
+    }
+  }
+  return sum
+}
+
+// What one turn makes of [sum] for the number [op], where [arms] numbers are named and 200 stands apart if [apart].
+fn turned(sum: u32, op: u8, by: u32, arms: u32, apart: bool) -> u32 {
+  if apart and op == 200 { return wrap(sum + 9) }
+  if u32(op) >= arms { return wrap(sum * 3) }
+  let all = stack([wrap(sum + 1), sum / (by | 1), sum % (by | 3), sum ^ 0xFF, sum / 7, wrap(sum + by)])
+  return all[op] else 0
+}
+
+property(a: u8 in 0..=8, b: u8 in 0..=8, c: u8, by: u32) {
+  let code = stack([a, b, c, 200, 5])
+  var short = by
+  var long = by
+  var apart = by
+  for op in code {
+    short = turned(sum = short, op = op, by = by, arms = 5, apart = false)
+    long = turned(sum = long, op = op, by = by, arms = 6, apart = false)
+    apart = turned(sum = apart, op = op, by = by, arms = 6, apart = true)
+  }
+  six(code = code, by = by) == short
+  seven(code = code, by = by) == long
+  behind(code = code, by = by) == apart
+}

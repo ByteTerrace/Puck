@@ -258,10 +258,14 @@ export positional fn put_function(
   }
   for one in body.values { put(&room, &to, stack([word_of(one.type), one.step, one.region])) }
   for one in body.regions {
+    // In parts of 2^31 and one more, as [Pir.Region.often], or 0 where it is not known.
+    let frequent: u32 = if let share = one.frequent then sat(share + 1) else 0
     put(
       &room,
       &to,
-      stack([one.params.at, one.params.count, one.first, one.end, one.owner, one.parent, one.beside, one.often]),
+      stack(
+        [one.params.at, one.params.count, one.first, one.end, one.owner, one.parent, one.beside, one.often, frequent],
+      ),
     )
   }
   put(&room, &to, body.operands)
