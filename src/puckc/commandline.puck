@@ -186,7 +186,7 @@ const upper_only: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
   value = "upper",
   kind = .choice,
-  says = "Run the tests again as code of ISA 2, with --passes as the passes leave them for it. Needs a processor with ISA 2.",
+  says = "Run the tests again as code of ISA 2. Needs a processor with ISA 2.",
 )
 const baseline_only: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
@@ -388,6 +388,12 @@ export const opt_links: CommandLines.Option = CommandLines.Option(
   name = "--links",
   says = "Check local links and headings in documents and source comments. Omit paths for the checkout. No network access. Accepts only paths and shared options.",
 )
+export const opt_program: CommandLines.Option = CommandLines.Option(
+  name = "--program",
+  value = "<name>",
+  kind = .text,
+  says = "Check the files of this program of the checkout, beside the paths: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds or worlds-fall.",
+)
 export const opt_fix: CommandLines.Option = CommandLines.Option(
   name = "--fix",
   says = "Apply automatic fixes in place before checking. Writes all changed files or none; unfixable errors remain.",
@@ -400,9 +406,13 @@ export const opt_unjudged: CommandLines.Option = CommandLines.Option(
   name = "--unjudged",
   says = "List the functions that the memory check left before their end, each with the module it is in.",
 )
+export const opt_one_way: CommandLines.Option = CommandLines.Option(
+  name = "--one-way",
+  says = "List each block that did not run both in the interpreter and as native code, with the way it ran in.",
+)
 export const opt_passes: CommandLines.Option = CommandLines.Option(
   name = "--passes",
-  says = "Run the tests again as the optimization passes leave them, with calls inlined as in a linked program.",
+  says = "Also interpret what the optimization passes make of the tests, and run the tests as native code without the passes.",
 )
 export const opt_scribble: CommandLines.Option = CommandLines.Option(
   name = "--scribble",
@@ -842,8 +852,8 @@ export positional fn with_command(
       summary = "Check sources and run their tests, or check links with --links.",
       details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
-        opt_links, opt_root, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged, opt_passes, upper_only,
-        opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_links, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
+        opt_one_way, opt_passes, upper_only, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
@@ -1239,13 +1249,15 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       if CommandLines.given(&parsed, opt_fix) { return conflict(opt_each, opt_fix) }
       // The workers of `--each` tell what is wrong with each file and no more.
       if CommandLines.given(&parsed, opt_unjudged) { return conflict(opt_each, opt_unjudged) }
+      if CommandLines.given(&parsed, opt_one_way) { return conflict(opt_each, opt_one_way) }
     }
     if CommandLines.given(&parsed, opt_update_cases) {
       if CommandLines.given(&parsed, opt_fix) { return conflict(opt_update_cases, opt_fix) }
       // Cases are rewritten one after the other in this process.
       if CommandLines.given(&parsed, opt_each) { return conflict(opt_update_cases, opt_each) }
     }
-    if n == 0 and not CommandLines.given(&parsed, opt_root) and not CommandLines.given(&parsed, opt_worker) {
+    let is_named = CommandLines.given(&parsed, opt_root) or CommandLines.given(&parsed, opt_program)
+    if n == 0 and not is_named and not CommandLines.given(&parsed, opt_worker) {
       return refused("supply paths or", opt_root.name)
     }
   }
@@ -1577,6 +1589,7 @@ example {
   not accepts("check", ["a", "--update-cases", "--fix"])
   not accepts("check", ["a", "--update-cases", "--each"])
   not accepts("check", ["a", "--each", "--unjudged"])
+  not accepts("check", ["a", "--each", "--one-way"])
   not accepts("check", ["--worker", "pipe"])
   accepts("check", ["--each", "--worker", "pipe"])
   not accepts("help", ["nonsense"])

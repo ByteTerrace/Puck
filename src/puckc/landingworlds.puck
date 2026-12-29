@@ -200,12 +200,13 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
   for one in worlds.used() {
     let name = Paths.name_of(one.text)
     let world = m.room.joined(["worlds/", name])
-    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--cache-at", of.cache])
+    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--cache-at", of.cache, "--one-way"])
     let log = of.in_folder(&m, m.room.joined(["checks/", name, ".txt"]))
     m.room.push(&jobs, LandingRuns.job(&m, all, log))
   }
   LandingRuns.run_beside(&m, of.program, &jobs.used(), 2)
   let failures = stack(Lists.List(u8))
+  let apart = stack(Lists.List(u8))
   var ran: u64 = 0
   let done = jobs.used()
   let names = worlds.used()
@@ -214,10 +215,10 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
     let name = Paths.name_of((names[k] else Shell.Path()).text)
     let said = of.text_in(&m, m.room.joined(["checks/", name, ".txt"]))
     if one.ran { wrap(ran += 1) }
+    Landings.put_apart(&m.room, said, m.room.joined([name, ", "]), &apart)
     if one.ran and one.code == 0 {
-      if Landings.line_with(said, "All checks passed") == "" {
-        t.tells_bad(&m, [name, ": exit 0 without `All checks passed`"])
-      }
+      let why = Landings.not_passed(&m.room, said, "")
+      if why != "" { t.tells_bad(&m, [name, ": exit 0, and it ", why]) }
       continue
     }
     var told: u32 = 0
@@ -236,6 +237,17 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
     t.tells_bad(&m, [m.room.decimal(ran), " of ", m.room.decimal(length(done)), " checked"])
   }
   t.keeps_file(&m, &of, "check-failures.txt", failures.used())
+  t.keeps_file(&m, &of, "worlds-apart.txt", apart.used())
+  let apart_before: [u8]? = m.read(of.in_baseline(&m, "worlds-apart.txt"))
+  Landings.judge_apart(
+    &m.room,
+    apart_before else "",
+    apart_before != none,
+    apart.used(),
+    "worlds-apart.txt",
+    &t.bad,
+    &t.notes,
+  )
   let known = m.read(m.room.joined([of.home, "/out/known-world-checks.txt"])) else ""
   let new_ones = stack(Lists.List(u8))
   let gone = stack(Lists.List(u8))
@@ -334,6 +346,19 @@ positional fn manifest_of(m: &Shell.Shell, t: &LandingRuns.Tally, folder: [u8]) 
   return lines.used()
 }
 
+// Whether two manifests name the same digests of the same paths.
+positional fn is_same_manifest(m: &Shell.Shell, before: [u8], now: [u8]) -> bool {
+  let was = stack(Lists.List(u8))
+  let is_now = stack(Lists.List(u8))
+  Landings.put_manifest(&m.room, before, &was)
+  Landings.put_manifest(&m.room, now, &is_now)
+  let lost = stack(Lists.List(u8))
+  let anew = stack(Lists.List(u8))
+  Landings.put_surplus(&m.room, was.used(), is_now.used(), &lost)
+  Landings.put_surplus(&m.room, is_now.used(), was.used(), &anew)
+  return lost.count == 0 and anew.count == 0
+}
+
 /// `web-compose`: the images, shaders and plans of each world, as a page has them, by their digests.
 export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let worlds = stack(Lists.List(Shell.Path))
@@ -373,7 +398,7 @@ export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
     t.keeps_file(&m, &of, file, manifest)
     let before = m.read(of.in_baseline(&m, file)) else { continue }
     wrap(held += 1)
-    if before != manifest { m.room.push_all(&differ, m.room.joined([" ", name])) }
+    if not is_same_manifest(&m, before, manifest) { m.room.push_all(&differ, m.room.joined([" ", name])) }
   }
   let earlier = of.in_baseline(&m, "compose")
   if Shell.is_folder(earlier) {

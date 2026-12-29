@@ -66,7 +66,8 @@ property(k: u32 in 0..16, a: u32) {
   kept(k = k, a = a) == wanted[k]
 }
 
-// Numbers into a class by questions, with gaps between them, and then questions about the class.
+// Numbers into a class by questions, with gaps between them, and then questions about the class. The gaps make the 13
+// runs, one more than it takes for a table outside a loop.
 fn in_two(k: u32, a: u32) -> u32 {
   let class: u8 = match k {
     10 { 1 }
@@ -75,6 +76,8 @@ fn in_two(k: u32, a: u32) -> u32 {
     14 { 1 }
     15..=17 { 4 }
     20 { 0 }
+    22 { 2 }
+    24 { 3 }
     else { 5 }
   }
   match class {
@@ -88,9 +91,9 @@ fn in_two(k: u32, a: u32) -> u32 {
 }
 
 // Below the least arm, the arms, the gaps between them, the number behind the greatest one, and far from all.
-property(k: u32, near: u32 in 0..=24, a: u32) {
-  // What the numbers from 10 to 20 give.
-  let all = stack([~a, a >> 3, 1, a / 7, ~a, wrap(a * 5), wrap(a * 5), wrap(a * 5), 1, 1, a])
+property(k: u32, near: u32 in 0..=28, a: u32) {
+  // What the numbers from 10 to 24 give.
+  let all = stack([~a, a >> 3, 1, a / 7, ~a, wrap(a * 5), wrap(a * 5), wrap(a * 5), 1, 1, a, 1, a >> 3, 1, a / 7])
   for one in stack([k, near, greatest(u32)]) {
     in_two(k = one, a = a) == (if one >= 10 then (all[one - 10] else 1) else 1)
   }

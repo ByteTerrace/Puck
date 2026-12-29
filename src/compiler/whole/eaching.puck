@@ -17,11 +17,70 @@ import Sourcing
 import Supplies
 import Texts
 
+/// How the summary of a run ends where all of its programs passed, behind their number: each of them ran all of its
+/// blocks every way, or some did not. `puckc land` looks for these ([Landings]).
+export const all_say: [u8] = " programs say and do what they should"
+export const not_every_way_of: [u8] = " said or did otherwise than it should, but not every block ran every way."
+
 // Where the runs have their folders, from the folder that the command runs in.
 const root: [u8] = "out/each"
 
 // The most files of a run, far more than a checkout has. More of them are refused.
 const most_files: u32 = 1 << 20
+
+// What the lines of a case begin with that have it make and run worlds, which takes far longer than a check of its
+// sources.
+const long_commands: [[u8]] = ["// puckc hand ", "// puckc run ", "// puckc compose ", "// puckc states"]
+
+// So many such lines of a file are told apart, far more than a case has, and so many of its bytes, far more than a
+// source has.
+const most_long: u64 = 1 << 20
+const most_bytes: u64 = 1 << 40
+
+// How long the program of [text] is reckoned to take, which only says which of two starts first: one with more of the
+// [long_commands] takes longer, and of two with as many the longer file does.
+positional fn weight_of(text: [u8]) -> u64 {
+  var long: u64 = 0
+  var rest = text
+  while length(rest) > 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    let line = rest[0..end]
+    for front in long_commands { if Texts.starts_with(text = line, front = front) { long = sat(long + 1) } }
+    rest = rest[end + 1..] else ""
+  }
+  return sat(min(long, most_long) * most_bytes + min(length(text), most_bytes - 1))
+}
+
+example {
+  weight_of("") == 0 and weight_of("abc") == 3
+  weight_of("// puckc run .\n") > weight_of("module A // a much longer file than that one, which only is checked\n")
+  weight_of("// puckc hand .\n// puckc states\n") > weight_of("// puckc compose . and a long line behind it\n")
+  weight_of("// puckc ask F\n") < weight_of("module Longer_than_that_line\n")
+}
+
+// A program by its place in the order of the names, and its weight.
+struct Weighed { weight: u64 = 0 at: u32 = 0 }
+
+// Puts behind [to] the places of [weights] in the order in which their programs start: the heaviest first, and those of
+// one weight in the order of their names.
+positional fn starting_order(room: &Supplies.Supply, weights: [u64], to: &Lists.List(u32)) {
+  let all = stack(Lists.List(Weighed))
+  for k in 0..u32(min(length(weights), u64(most_files))) {
+    room.push(&all, Weighed(weight = weights[k] else 0, at = k))
+  }
+  room.sort(items = &all.used(), less = (a, b) { a.weight > b.weight or (a.weight == b.weight and a.at < b.at) })
+  for one in all.used() { room.push(&to, one.at) }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let order = stack(Lists.List(u32))
+  starting_order(&room, [3u64, 9, 3, 12], &order)
+  order.used() == stack([3u32, 1, 0, 2])
+}
 
 // Whether [said], which is what the check of one program says, has [what] in it.
 positional fn says(said: [u8], what: [u8]) -> bool {
@@ -72,6 +131,10 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   let own = stack(Lists.List(Shell.Path))
   m.room.push_all(&own, files.used())
   m.room.push_all(&own, pages.used())
+  if own.count == 0 {
+    Shell.warn("puckc: there is no `.puck` file or page to check\n")
+    return 2
+  }
   m.sort_paths(&own.used())
   var wrong: u32 = 0
   var halves: u32 = 0
@@ -79,6 +142,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   var unended: u32 = 0
   var unpaired: u32 = 0
   var unread: u32 = 0
+  var partial: u32 = 0
   // The lines of cases that could not run here, each behind its file.
   var missed: u32 = 0
   let unrun = stack(Lists.List(u8))
@@ -104,7 +168,16 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     ])
     let pool = stack(Apart.Pool)
     pool.open(&m)
-    for k in 0..own.count {
+    // The long ones start first, so that none of them is left to run alone at the end. What they say still comes in the
+    // order of their names.
+    let weights: &[u64] = m.room.zeros(own.count)
+    for k in 0..length(weights) { weights[k] = weight_of(m.read((own.used()[k] else Shell.Path()).text) else "") }
+    let order = stack(Lists.List(u32))
+    starting_order(&m.room, weights, &order)
+    // By the place of a program in the order of the names, the job of the pool that checks it.
+    let jobs: &[u32] = m.room.zeros(own.count)
+    for k in order.used() {
+      jobs[k] = pool.jobs.count else { continue }
       let path = m.shown((own.used()[k] else Shell.Path()).text)
       let arguments = m.room.joined(["check\0--each\0--worker\0", path, "\0", held, "--cores\0", "1\0"])
       pool.hand_exactly(&m, arguments, m.room.joined([folder, "/", m.room.decimal(k), ".txt"]), 1, none)
@@ -112,19 +185,21 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     // Whoever asks for the end means all the programs, and one that was not checked says nothing.
     var is_cut = false
     for k in 0..own.count {
-      let is_there = pool.until_over(&m, k)
+      let job = jobs[k] else { break }
+      let is_there = pool.until_over(&m, job)
       if not is_there or Os.times_asked() != 0 {
         pool.stop()
         is_cut = true
         break
       }
-      let one = pool.jobs.get(k) else { break }
-      var said = pool.text_of(&m, k)
+      let one = pool.jobs.get(job) else { break }
+      var said = pool.text_of(&m, job)
       if says(said, Sourcing.untold) { wrap(halves += 1) }
       if says(said, Examining.untried_here) { wrap(untried += 1) }
       if says(said, Examining.unended_here) { wrap(unended += 1) }
       if says(said, Examining.unpaired_here) { wrap(unpaired += 1) }
       if says(said, Examining.unread_here) { wrap(unread += 1) }
+      if says(said, Examining.one_way_here) { wrap(partial += 1) }
       // These are no JSON, so they are taken out and told with those of the other files.
       let kept = stack(Lists.List(u8))
       let lines = stack(Texts.Cursor(rest = said))
@@ -170,14 +245,19 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     }
   }
   if not json {
-    if wrong == 0 and unread != 0 {
+    if wrong == 0 and (unread != 0 or partial != 0) {
       Shell.say("No program of ")
       Shell.say_number(own.count)
-      Shell.say(" said or did otherwise than it should, but not every block was held.\n")
+      if unread != 0 {
+        Shell.say(" said or did otherwise than it should, but not every block was held.")
+      } else {
+        Shell.say(not_every_way_of)
+      }
+      Shell.say("\n")
     } else if wrong == 0 {
       Shell.say("All ")
       Shell.say_number(own.count)
-      Shell.say(" programs say and do what they should")
+      Shell.say(all_say)
       if tries.reads { Shell.say(", their blocks also as ARM64 code in the reader of `puckc`") }
       Shell.say(".\n")
     } else {
@@ -220,6 +300,15 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       some_have(&m.room, unpaired),
       " blocks that take secrets and for which the check of two runs with other secrets did not run. ",
       "`puckc check <file>` says for how many.\n"
+    ])
+    if json { Shell.warn(what) } else { Shell.say(what) }
+  }
+  if partial != 0 {
+    let what = m.room.joined([
+      some_have(&m.room, partial),
+      " blocks that were",
+      Examining.one_way_here,
+      ". `puckc check <file>` names them and says why.\n"
     ])
     if json { Shell.warn(what) } else { Shell.say(what) }
   }

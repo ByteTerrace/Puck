@@ -22,6 +22,7 @@ import PlanDigests
 import ReplayFiles
 import Retracing
 import Root
+import RunRecords
 import Saves
 import Sha256
 import Shell
@@ -473,11 +474,9 @@ positional fn recorded(
   let _ = Performing.play_watched(&m, words.used(), &told, address(watcher))
   let lines = stack(Texts.Cursor(rest = told.used()))
   while length(lines.rest) > 0 bound greatest(u32) {
-    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
-    if line.read_part(' ') != "recorded" { continue }
-    let of = line.read_part(' ')
-    if family != "" and of != family { continue }
-    return m.read(line.rest) else ""
+    let record = RunRecords.read(lines.read_part('\n')) else { continue }
+    if record.kind != .recorded or (family != "" and record.world != family) { continue }
+    return m.read(record.file) else ""
   }
   let _ = Checkouts.refuse(first = "the replay `", second = file, third = "` gave no ticks of that world")
   return ""

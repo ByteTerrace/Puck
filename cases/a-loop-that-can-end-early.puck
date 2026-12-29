@@ -7,6 +7,7 @@
 // puckc ask Early.breaks --code lacks "setb"
 // puckc ask Early.breaks --code lacks "jne"
 // puckc ask Early.returns --code --arm64 lacks "cset"
+// puckc ask Early.fill --code lacks "jmp" behind "pop rbp"
 module Early
 import Arenas
 
@@ -80,6 +81,31 @@ export fn kept(of: [u64], bad: u64) -> u64 {
   return if goes then sum else wrap(sum + 1)
 }
 
+// Every search for a new key ends on an empty slot, once in every turn of the loop around it. The way goes on behind
+// the search, so that is where it stands: nothing lies behind the whole function to jump back from.
+export fn fill(keys: [u64], slots: &[u64; 64]) -> u64 {
+  var placed: u64 = 0
+  for key in keys {
+    var found = false
+    var at: u64 = key & 63
+    for i in 0..64 {
+      let k = wrap(key + u64(i)) & 63
+      let word = slots[k]
+      if word == 0 {
+        at = k
+        found = true
+        break
+      }
+      if word == key { break }
+    }
+    if found {
+      slots[at & 63] = key
+      placed = wrap(placed + 1)
+    }
+  }
+  return placed
+}
+
 // A comparison of floats asks two flags where one side is a NaN.
 export fn floats(of: [u32], bad: float32) -> u32 {
   var n: u32 = 0
@@ -146,6 +172,17 @@ example {
   gives_back(of = of, bad = 2, a = &a) == 0
   gives_back(of = of, bad = 7, a = &a) == 0
   a.in_use() == 0
+}
+
+example {
+  let keys = stack([u64; 4])
+  keys[0] = 5
+  keys[1] = 69
+  keys[2] = 5
+  keys[3] = 69
+  let slots = stack([u64; 64])
+  fill(keys = keys, slots = slots) == 2
+  slots[5] == 5 and slots[6] == 69
 }
 
 // What each of them gives, without a loop that ends early.

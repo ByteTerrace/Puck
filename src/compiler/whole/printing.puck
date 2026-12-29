@@ -15,6 +15,7 @@ raw module Printing
 import Binaries
 import BuildCaches
 import Crews
+import Edited
 import Elffile
 import Guarding
 import Inspecting
@@ -104,6 +105,9 @@ export positional fn link_up(
 ) -> bool {
   let l = &p.linker
   m = steps
+  // The linker adds names. A table of names that [m] shares with [steps] would be written where [steps] looks a name up,
+  // and growing it can give back what [steps] still shows.
+  Edited.own_names(&l.room, &m)
   put_exit(&p, &m)
   let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
   l.first = Merged.symbol_in(&l.room, &m, begins)

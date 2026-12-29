@@ -33,6 +33,11 @@ const most_tables: u32 = 256
 // So many `jmp` a copy goes over.
 const hops: u32 = 4
 
+// So many questions whose two sides both go on are tried both ways in one look for the way back, which is up to 16
+// walks of [longest] instructions. One such question is a way asked ahead of a jump through a table, and in front of
+// it an author's `if` for one number can be a second.
+const most_forks: u32 = 4
+
 const nowhere: u32 = greatest(u32)
 
 // A note of a copy: the one that it is like, and whether it is a jump on the other condition, to [label].
@@ -112,15 +117,28 @@ positional fn spread(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], way: u3
   }
 }
 
-// Whether the code from the note [from] on comes to the jump [way] if no condition sends it elsewhere. A condition
-// that skips what does not come back, as a check does its fault, sends it where it goes on.
-positional fn leads(w: &Work, notes: [Assembler.Note], from: u32, way: u32) -> bool {
+// Whether the code from the note [from] on comes to the jump [way] within [left] instructions, without passing the note
+// [avoid], which is the question whose side is asked about: what comes back to it has made a turn of the loop.
+//
+// A condition that skips what does not come back, as a check does its fault, sends it where it goes on. Behind one that
+// leads forward to code of its own, as the question for a way that is asked ahead does, both sides are tried, [forks]
+// times at most. A condition that leads back is the end of a loop, and only what stands behind it is tried.
+positional fn leads(
+  w: &Work,
+  notes: [Assembler.Note],
+  from: u32,
+  way: u32,
+  avoid: u32,
+  left: u32 in 0..=longest,
+  forks: u32 in 0..=most_forks,
+) -> bool depth forks + 1 {
   var at = from
   var jumped: u32 = 0
-  var steps: u32 = 0
-  while steps < longest and at != way bound nowhere {
+  var steps = left
+  while steps > 0 and at != way bound nowhere {
+    if at == avoid { return false }
     let own = notes[at] else { return false }
-    if own.what != .bind { steps += 1 }
+    if own.what != .bind { steps -= 1 }
     if own.what == .jump and own.row == Notes.jump_always {
       let to = w.places[own.label] else 0
       if to == 0 or jumped == hops { return false }
@@ -130,11 +148,15 @@ positional fn leads(w: &Work, notes: [Assembler.Note], from: u32, way: u32) -> b
     }
     if own.what == .jump and own.row != Notes.table_way {
       let next = notes[u64(at) + 1] else { return false }
+      let to = w.places[own.label] else 0
       if next.what == .instruction and not Notes.goes_on(next) {
-        let to = w.places[own.label] else 0
         if to == 0 { return false }
         at = to - 1
         continue
+      }
+      if forks > 0 and to > at {
+        return leads(&w, notes, at + 1, way, avoid, steps, forks - 1)
+            or leads(&w, notes, to - 1, way, avoid, steps, forks - 1)
       }
     }
     if not Notes.goes_on(own) { return false }
@@ -212,14 +234,14 @@ positional fn copy(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], at: u32, 
     }
     // A step of the frame stands where the unwinder knows of it, and the label of the short jump has to be near.
     if own.frame != 0 or not Notes.goes_on(own) or (own.what == .jump and own.row == Notes.jump_near) { return false }
-    if own.what != .jump or leads(&w, notes, here + 1, way) {
+    if own.what != .jump or leads(&w, notes, here + 1, way, here, longest, most_forks) {
       n.supply.push(&w.parts, Part(from = here))
       here += 1
       continue
     }
     // The way back is the one that the condition sends there: the copy leaves on the other one.
     let to = w.places[own.label] else 0
-    if to == 0 or not leads(&w, notes, to - 1, way) { return false }
+    if to == 0 or not leads(&w, notes, to - 1, way, here, longest, most_forks) { return false }
     let next = &w.binds[u64(here) + 1..][0..1] else { return false }
     if next[0] == 0 { next[0] = wrap(n.new_label() + 1) }
     n.supply.push(&w.parts, Part(from = here, turned = true, label = wrap(next[0] - 1)))
@@ -331,8 +353,9 @@ positional fn on(name: [u8], a: u8, b: u8) -> Assembler.Note {
 }
 
 // A loop with a jump through a table of two ways. The first one jumps to the end of the loop, and the second one too,
-// or it [runs] into that. With [checked] the head asks first whether to leave, as that of a loop with a bound does.
-positional fn two_ways(n: &Notes.Notes, runs: bool, checked: bool) {
+// or it [runs] into that. With [checked] the head asks first whether to leave, as that of a loop with a bound does. With
+// [asked] it asks for a way ahead of the table, which jumps to the end of the loop on its own.
+positional fn two_ways(n: &Notes.Notes, runs: bool, checked: bool, asked: bool) {
   let head = n.new_label()
   let end = n.new_label()
   let ways = stack([n.new_label(), n.new_label()])
@@ -343,6 +366,13 @@ positional fn two_ways(n: &Notes.Notes, runs: bool, checked: bool) {
     n.jump_if_so(.unequal, over)
     n.put(ret, 4, 0, 0, 0)
     n.bind(over, 0)
+  }
+  if asked {
+    let past = n.new_label()
+    n.jump_if_so(.unequal, past)
+    n.add(on("add", 3, 1))
+    n.jump(end)
+    n.bind(past, 0)
   }
   n.reach_table(0)
   n.add(on("mov", 3, 2))
@@ -375,7 +405,7 @@ example {
   for runs in stack([true, false]) {
     let n = stack(Notes.Notes)
     n.supply.open(&arena.source)
-    two_ways(&n, runs, false)
+    two_ways(&n, runs, false, false)
     // One that neither runs into the end nor jumps there would leave nobody at the place that the copies stand for, so
     // where both jump the first one still does.
     let made = run(&n, 0)
@@ -409,6 +439,16 @@ example {
   arena.over(stack([u8; 65536]))
   let n = stack(Notes.Notes)
   n.supply.open(&arena.source)
-  two_ways(&n, true, true)
+  two_ways(&n, true, true, false)
   run(&n, 0) and jumps_through(n.body.used()) == 2
+}
+
+// Behind a way that is asked ahead the ways of the table have the jump too, and so has that way.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  two_ways(&n, true, false, true)
+  run(&n, 0) and jumps_through(n.body.used()) == 3
 }

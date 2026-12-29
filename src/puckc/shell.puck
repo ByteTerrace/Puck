@@ -43,7 +43,8 @@ export struct Shell {
   unsettles_cache: bool  /// Whether no reading of `check` settles what the cache knows.
   lessens: bool       /// Whether `check` takes the processor for one of ISA 1 without SHA instructions.
   tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
-  tries_passes: bool  /// Whether the interpreter also runs what the passes make of the blocks.
+  /// Whether the interpreter also runs what the passes make of the blocks, and the processor what is written.
+  tries_passes: bool
   scribbles: bool     /// Whether the memory below the stack is overwritten behind each instruction of a block.
   last: u64           /// When the last phase ended.
   most: u32           /// The threads that the command may work on, or 0 if nobody said a number ([hold]).
@@ -54,6 +55,7 @@ export struct Shell {
   hashes: [u8]        /// The number of `--hashes` in digits, or nothing.
   refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
+  lines: ptr      /// The lines with `=>` that are known (`LineBooks`), or `null` as long as nobody asked.
   kept: ptr       /// The programs that stay read and checked between commands, or `null`.
   within: [u8]    /// The folder outside of which the command writes nothing but the cache, or nothing for no limit.
   running: u64          /// The file that keeps other runs from the store that this one plays, or 0.
@@ -98,6 +100,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.start = start
   m.most = 0
   m.shared = ""
+  m.lines = null
   m.only_reads_cache = false
   if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
   m.hashes = ""
