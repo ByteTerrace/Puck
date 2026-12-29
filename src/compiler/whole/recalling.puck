@@ -183,8 +183,10 @@ export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, o
   cache.put(name, made.used())
 }
 
-/// Does what the walk of the function [at] would leave behind, if the store has that. Returns `false` if it has not.
+/// Does what the walk of the function [at] would leave behind, if the store has that. Returns `false` if it has not, and
+/// where the store is verified ([BuildCaches.Cache.verifies]), so that the walk is made again.
 export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, of: [u8], at: u32) -> bool {
+  if cache.verifies { return false }
   let f = c.s.m.functions.get(at) else { return false }
   let name = key(&c, "proof", of, at)
   if length(name) == 0 { return false }

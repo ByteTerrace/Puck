@@ -14,7 +14,8 @@
 /// Bytes come out only behind the last check for secrets: [Inspecting] stands between each target and [Making.image].
 ///
 /// With a [Making.cache] that is open, a second [make] of the same files and order gives back the bytes and messages of
-/// the first one and reads no module: it costs one digest of the sources.
+/// the first one and reads no module further than [add] did: it costs one digest of the sources. Where the sources are
+/// other ones, what the cache has of proofs and checks of functions and of their code is not made again.
 raw module Making
 import Arenas
 import Binaries
@@ -104,7 +105,7 @@ export struct Making {
   room: Supplies.Supply
   by: ptr
   steps: Pir.Module               /// What the target was given.
-  /// Where the code of functions is kept between builds. Whoever wants that opens it before [make].
+  /// What is kept between builds. Whoever wants that opens it before [make].
   cache: BuildCaches.Cache
   /// What a file for Windows says of itself. Whoever wants that sets it before [make].
   who: Resources.Identity
@@ -191,7 +192,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   let by = &system(&h)[0]
   h.image = []
   let p = &h.program
-  h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1)
+  if h.cache.is_open { h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1) }
   // The passes use the lines with `=>` of every module that the program has, also of one that it only names.
   p.lines = order.polishes or order.lines
   p.checks_trials = order.checks_trials
@@ -371,7 +372,7 @@ export positional fn make(h: &Making, order: Order) -> bool {
   // Nobody reads the files as they were added any more.
   h.texts = Lists.List(memory = [])
   h.noted.close()
-  if length(key) != 0 and recalls(&h, key) { return true }
+  if length(key) != 0 and not h.cache.verifies and recalls(&h, key) { return true }
   if not made(&h, order) { return false }
   let unjudged = Sourcing.unjudged_line(&h.program, &h.room)
   let left = Polishing.untaken_words(&h.room, h.untaken)
@@ -383,7 +384,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
 // The key of all that [make] gives for [order], or nothing where the cache does not serve. The cache itself takes only
 // what this build of the compiler wrote. A `migrate` reads a state that no file here holds.
 positional fn whole_key(h: &Making, order: Order) -> [u8] {
-  if not h.cache.is_open or h.cache.verifies or h.program.befores.count != 0 { return "" }
+  // The counted rows are not kept, so who asks for them has the passes run.
+  if not h.cache.is_open or h.counts_rows or h.program.befores.count != 0 { return "" }
   // A file that was noted only in part would give the key of another one.
   if h.notes.short { return "" }
   let all = stack(Lists.List(u8))
@@ -395,10 +397,13 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push(&all, u8(order.target))
   for one in stack([
     order.windows, order.polishes, order.window, order.examples, order.is_library, order.shaders, order.keeps_on,
-    order.callers, order.runs_here
+    order.callers, order.runs_here, order.workloads, order.tells, order.lines, order.checks_trials
   ]) {
     h.room.push(&all, u8(one))
   }
+  h.room.push_number(&all, length(order.also))
+  h.room.push(&all, ' ')
+  h.room.push_all(&all, order.also)
   let who = h.who
   // What is said of functions that were not judged whole hangs on it.
   for at in 0..Effort.marked { h.room.push_number(&all, u64(Effort.mark(h.program.effort, at))) }
