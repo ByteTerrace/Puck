@@ -164,10 +164,10 @@ export positional fn put(
         came_from(&w, &s, symbol, true)
       }
       if step.op == .call {
-        if let one = handed_to(&m, step.symbol) {
-          let is_own = if Texts.starts_with(text = one.function, front = threads) then is_threads
+        if let handed = handed_to(&m, step.symbol) {
+          let is_own = if Texts.starts_with(text = handed.function, front = threads) then is_threads
               else CodeKeys.stem_of(name) == hands_on
-          if not is_own and not names_task(&m, &body, what, step, one.parameter) {
+          if not is_own and not names_task(&m, &body, what, step, handed.parameter) {
             return Missed(why = .task, at = symbol)
           }
         }
@@ -212,7 +212,8 @@ positional fn names_task(
   for k in 0..min(length(operands), f.params.count) {
     let own = shown.values[k] else { return false }
     if (own.name.view(shown.names) else "") != parameter { continue }
-    let value = body.values[operands[k] else nowhere] else { return false }
+    let v = operands[k] else { return false }
+    let value = body.values[v] else { return false }
     if value.step == nowhere { return false }
     let made = body.steps[value.step] else { return false }
     return made.op == .address and (what[made.symbol] else CodeNames.Entry()).what == .function
