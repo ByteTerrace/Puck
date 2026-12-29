@@ -4,8 +4,8 @@
 ///
 /// Whoever links a program knows its code. So each digest has a place in the program that waits for it: a text that
 /// begins with [mark] and goes on with a name. [fill] puts the digest of the code of a part of the compiler, and of all
-/// that it reaches ([CodeReach]), over the mark of that part. Nobody lists what that is: a module that the prover begins
-/// to use is part of it by itself. What is listed is where each part begins (`entries`):
+/// that it reaches ([CodeReach]), over the mark of that part. Nobody lists what that is: a module that the prover
+/// begins to use is part of it by itself. What is listed is where each part begins (`entries`):
 ///
 /// - [prover]: what decides whether a line with `=>` holds, the limits of its inputs included, and the walk that proves
 ///   ranges. A result is no other while this is the same: whether there is an answer at all can hang on memory, and
@@ -43,7 +43,7 @@ import StepKeys
 import Supplies
 import Texts
 
-/// What stands where a digest will be, in as many bytes.
+// What stands where a digest will be, in as many bytes.
 const mark: [u8] = "puckc puts a digest here, for > "
 
 // The places of the parts: [mark] and the name of the part.
@@ -79,7 +79,7 @@ const entries: [Entry] = [
   Entry(part = "trier", function = "Trying.put"),
   Entry(part = "maker", function = "Making.polish"),
   Entry(part = "maker", function = "Making.program"),
-  Entry(part = "web", function = "Making.through_web"),
+  Entry(part = "web", function = "Making.through_web")
 ]
 
 // The arena of [fill] begins with this much: what a walk keeps of some tens of thousands of functions.
@@ -175,8 +175,8 @@ struct Taken { part: [u8] = "" digest: [u8] = "" }
 /// Puts the digests of the parts into the places of [m] that wait for them. [m] is the code of a program that no pass
 /// has seen yet. A part without a digest keeps the mark, and [faults] gets a line that says why. With [reports], [told]
 /// gets a line for each part, which says how many functions its digest is of, of which modules, and whether the
-/// compiler that runs has the same one. A program that has no place and none of the parts is left as it is. Returns
-/// `false` if the system gives no memory.
+/// compiler that runs has the same one, and for each of the modules a line that says why it is one. A program that has
+/// no place and none of the parts is left as it is. Returns `false` if the system gives no memory.
 export positional fn fill(
   m: &Pir.Module,
   by: &Pages.System,
@@ -242,7 +242,7 @@ positional fn fill_in(
       continue
     }
     work.push(&made, Taken(part = part, digest = digest))
-    if reports { tell(&k, &m, what, part, digest, &work, &room, &told) }
+    if reports { tell(&w, &k, &m, what, part, digest, &work, &room, &told) }
   }
   if work.short or k.room.short { return false }
   for one in m.tables.used() {
@@ -272,8 +272,25 @@ positional fn say(room: &Supplies.Supply, to: &Lists.List(u8), texts: [[u8]]) {
   for one in texts { room.push_all(&to, one) }
 }
 
-// Says behind [told] what the last key of [k], the one of [part], is of.
+// The module of a function of the name [name], or nothing for one that is in none.
+positional fn module_of(name: [u8]) -> [u8] {
+  let dot = first_position(for c in name where c == '.') else { return "" }
+  return name[0..dot] else ""
+}
+
+// Puts the module of the function [symbol] of [m] behind [modules] if it is not among them, and says whether it did.
+positional fn is_new_module(m: &Pir.Module, symbol: u32, work: &Supplies.Supply, modules: &Lists.List([u8])) -> bool {
+  let module = module_of(Pir.text(of = &m, symbol = symbol))
+  if module == "" or any(for one in modules.used() { one == module }) { return false }
+  work.push(&modules, module)
+  return true
+}
+
+// Says behind [told] what the last key of [k], the one of [part] that [w] walked for, is of: a line with the modules, and
+// for each of them a line with a chain of names from where the part begins to a function of it, `>` where the one before
+// names the next and `~>` where it calls by address what may be that.
 positional fn tell(
+  w: &CodeReach.Walker,
   k: &StepKeys.Keys,
   m: &Pir.Module,
   what: [CodeNames.Entry],
@@ -284,23 +301,71 @@ positional fn tell(
   told: &Lists.List(u8),
 ) {
   let modules = stack(Lists.List([u8]))
+  // Where the first function of each of [modules] stands among what was met.
+  let firsts = stack(Lists.List(u32))
   var count: u32 = 0
-  for symbol in k.names.met.used() {
+  // By symbol its place among what was met, from 1.
+  let places: &[u32] = work.zeros(m.symbols.count)
+  let met = k.names.met.used()
+  for n in 0..u32(length(met)) {
+    let symbol = met[n] else { break }
+    places[symbol] = sat(n + 1) else { continue }
     if (what[symbol] else CodeNames.Entry()).what != .function { continue }
-    count = sat(count + 1)
-    let name = Pir.text(of = &m, symbol = symbol)
-    let dot = first_position(for c in name where c == '.') else { continue }
-    let module = name[0..dot]
-    if not any(for one in modules.used() { one == module }) { work.push(&modules, module) }
+    count = (count + 1) else { break }
+    if is_new_module(&m, symbol, &work, &modules) { work.push(&firsts, n) }
   }
+  let all = stack(Lists.List([u8]))
+  for f in m.functions.used() { let _ = is_new_module(&m, f.name, &work, &all) }
   var same: [u8] = "of which this puckc has none"
   if let had = running(part) { same = if had == digest then "as in this puckc" else "new to this puckc" }
   say(&room, &told, stack(["own code: ", part, ": the digest of "]))
   room.push_number(&told, count)
   room.push_all(&told, " functions of ")
   room.push_number(&told, modules.count)
+  room.push_all(&told, " of ")
+  room.push_number(&told, all.count)
   say(&room, &told, stack([" modules, ", same, ":"]))
   for one in modules.used() { say(&room, &told, stack([" ", one])) }
+  room.push(&told, '\n')
+  for n in firsts.used() { tell_chain(w, k, &m, part, places, n, &work, &room, &told) }
+}
+
+// Says the line of the chain to the name that stands at [last] among what was met.
+positional fn tell_chain(
+  w: &CodeReach.Walker,
+  k: &StepKeys.Keys,
+  m: &Pir.Module,
+  part: [u8],
+  places: [u32],
+  last: u32,
+  work: &Supplies.Supply,
+  room: &Supplies.Supply,
+  told: &Lists.List(u8),
+) {
+  // The places of the chain, from [last] back to where the walk began. Each was met behind the one that named it.
+  let chain = stack(Lists.List(u32))
+  var at = last
+  while at < w.came.count bound greatest(u32) {
+    work.push(&chain, at)
+    let came = w.came.used()[at] else { break }
+    if came.symbol == 0 { break }
+    let before: u32 = (places[came.symbol] else 0)
+    if before == 0 or before > at { break }
+    at = before - 1
+  }
+  say(
+    &room,
+    &told,
+    stack(["own code: ", part, ": ", module_of(Pir.text(of = &m, symbol = k.names.met.get(last) else 0)), ":"]),
+  )
+  var left = chain.count
+  while left > 0 bound greatest(u32) {
+    left -= 1
+    let n = chain.used()[left] else { break }
+    let came = w.came.used()[n] else { break }
+    if left + 1 != chain.count { room.push_all(&told, if came.by_address then " ~>" else " >") }
+    say(&room, &told, stack([" ", Pir.text(of = &m, symbol = k.names.met.get(n) else 0)]))
+  }
   room.push(&told, '\n')
 }
 
@@ -431,7 +496,11 @@ example {
   // A digest stands over the mark.
   not Texts.starts_with(text = there.prover, front = mark) and not Texts.starts_with(text = there.price, front = mark)
   there.prover != there.price
-  Texts.starts_with(text = there.told, front = "own code: prover: the digest of 6 functions of 3 modules, ")
+  Texts.starts_with(text = there.told, front = "own code: prover: the digest of 6 functions of 3 of 4 modules, ")
+  // How the walk came to the module of what is called by address.
+  any(for at in 0..length(there.told) {
+    Texts.starts_with(text = there.told[at..] else "", front = "Other: Upholding.settle > Other.own\n")
+  })
   // Another number changes the parts that reach it and no other: what is called, what an address is taken of, what
   // a call by address can be of, and a table that is read.
   for one in stack(["u32 7", "u32 11", "u32 13", "1, 2, 3"]) {

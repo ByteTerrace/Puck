@@ -55,8 +55,13 @@ export enum Why: u8 {
 /// Why, and the symbol of the function or the name where that was found.
 export struct Missed { why: Why = .whole at: u32 = 0 }
 
+/// How the last walk came to a name: from the function of the symbol [symbol], which is 0 for where it began, and
+/// whether by a call by address.
+export struct Came { symbol: u32 = 0 by_address: bool = false }
+
 /// What the walks through one module share. It is for one module at a time.
 export struct Walker {
+  came: Lists.List(Came)  /// For each name of the last walk, in the order in which its key names them.
   taken: Lists.List(u32)  // The functions whose address the module takes anywhere, by their names,
   is_listed: bool         // once a call by address asked for them.
 }
@@ -95,7 +100,9 @@ export positional fn put(
   from: [u32],
   follows: bool,
 ) -> Missed {
+  w.came.truncate(0)
   for symbol in from { s.put(stack([s.place(symbol)])) }
+  came_from(&w, &s, 0, false)
   var next: u32 = 0
   while next < s.names.met.count bound nowhere {
     let symbol = s.names.met.get(next) else { break }
@@ -116,6 +123,7 @@ export positional fn put(
     if not follows and f.takes.count != 0 { return Missed(why = .open, at = symbol) }
     s.put(stack([u8(one.what), u8(f.effect)]))
     s.put_code(&m, f)
+    came_from(&w, &s, symbol, false)
     let body = stack(Pir.Body)
     if not Pir.show(of = &m, function = f, to = &body) { return Missed(why = .unread, at = symbol) }
     let is_threads = Texts.starts_with(text = Pir.text(of = &m, symbol = symbol), front = threads)
@@ -129,14 +137,27 @@ export positional fn put(
       if step.op == .call_pointer and step.convention == .puck {
         if not follows { return Missed(why = .pointer, at = symbol) }
         if is_threads { continue }
+        // What the steps in front of this one named, the function names itself.
+        came_from(&w, &s, symbol, false)
         if not put_called(&w, &s, &m, what, &body, step) { return Missed(why = .pointer, at = symbol) }
+        came_from(&w, &s, symbol, true)
       }
       if step.op == .call and not is_threads and is_handing(&m, step.symbol) and not names_task(&body, what, step) {
         return Missed(why = .task, at = symbol)
       }
     }
+    came_from(&w, &s, symbol, false)
   }
   return Missed()
+}
+
+// Notes that the names which the key got since the last note were named by [symbol].
+positional fn came_from(w: &Walker, s: &StepKeys.Keys, symbol: u32, by_address: bool) {
+  while w.came.count < s.names.met.count bound nowhere {
+    let had = w.came.count
+    s.room.push(&w.came, Came(symbol = symbol, by_address = by_address))
+    if w.came.count == had { return }
+  }
 }
 
 positional fn is_handing(m: &Pir.Module, symbol: u32) -> bool {

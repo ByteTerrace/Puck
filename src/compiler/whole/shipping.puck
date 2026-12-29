@@ -6,7 +6,7 @@
 ///                [--version-text <text>]
 ///
 /// What is made is not kept for the next time. With `--cache-report` a line says of each part of the compiler that the
-/// program has which modules its digest is of.
+/// program has which modules its digest is of, and lines for why each is one.
 raw module Shipping
 import CommandLines
 import Assembling
