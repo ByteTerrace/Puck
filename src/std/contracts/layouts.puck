@@ -937,21 +937,21 @@ export fn fold(types: [Type], text: [u8], part: Type, value: u128?, stored: &[u8
 /// Writes into [block], which is all zeros, each `none` that is not 0, as a member that was never given one begins with
 /// it. [types] and [text] are those of an opened layout of the block. Returns whether there is one.
 export fn begins_none(types: [Type], text: [u8], block: &[u8]) -> bool {
-  var any = false
+  var found = false
   let w = stack(Walk)
   w.begin(types = types, text = text, block = block)
   while w.advance() bound greatest(u32) {
-    let one = types[w.type] else { return any }
+    let one = types[w.type] else { return found }
     let pattern = none_pattern(types = types, text = text, part = one) else {
       let _ = w.pass_array()
       continue
     }
     if pattern == 0 { continue }
-    let to = &block[w.at..w.at + one.bytes] else { return any }
+    let to = &block[w.at..w.at + one.bytes] else { return found }
     for k in 0..min(length(to), 16) { to[k] = wrap(u8(pattern >> (8 * k))) }
-    any = true
+    found = true
   }
-  return any
+  return found
 }
 
 // A `u8 in 0..=9?`, an `i8 in -5..=5?` and a `bool?`, each behind its `T`. The ends of the ranges are in [text]. A

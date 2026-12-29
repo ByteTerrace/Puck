@@ -158,14 +158,18 @@ export fn truth_none() -> u128 { return mask(bytes = 1) }
 property(bytes: u32 in 1..=16) {
   let all = mask(bytes = bytes)
   let least = extreme(bytes = bytes, signed = true)
+  let below: u128 = wrap(all - 1)
+  let minus_five: u128 = wrap(all - 4)
+  let lowest_but_one: u128 = wrap(least + 1)
+  let highest: u128 = wrap(least - 1)
   range_none(bytes = bytes, signed = false, low = 1, high = 9) == 0
   range_none(bytes = bytes, signed = false, low = 0, high = 9) == all
-  range_none(bytes = bytes, signed = false, low = 0, high = all - 1) == all
+  range_none(bytes = bytes, signed = false, low = 0, high = below) == all
   range_none(bytes = bytes, signed = false, low = 0, high = all) == none
   range_none(bytes = bytes, signed = false, low = 1, high = all) == 0
   range_none(bytes = bytes, signed = true, low = 1, high = 9) == 0
-  range_none(bytes = bytes, signed = true, low = all - 4, high = 5) == least
-  range_none(bytes = bytes, signed = true, low = least + 1, high = least - 1) == least
+  range_none(bytes = bytes, signed = true, low = minus_five, high = 5) == least
+  range_none(bytes = bytes, signed = true, low = lowest_but_one, high = highest) == least
   range_none(bytes = bytes, signed = true, low = least, high = 5) == none
   range_none(bytes = bytes, signed = true, low = least, high = all) == 0
   enum_none(bytes = bytes, signed = false, has_zero = false, has_extreme = true) == 0

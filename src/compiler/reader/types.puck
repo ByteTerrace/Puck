@@ -808,7 +808,9 @@ positional fn spares_of(t: &Table, row: Row) -> u32 {
   let all = Measures.mask(bytes = bytes)
   let low = t.bits_of(it.low) & all
   let high = t.bits_of(it.high) & all
-  let has_zero = wrap(0 - low) & all <= wrap(high - low) & all
+  let below: u128 = wrap(0 - low)
+  let span: u128 = wrap(high - low)
+  let has_zero = below & all <= span & all
   return Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = if signed then low else high)
 }
 
