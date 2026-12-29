@@ -609,7 +609,7 @@ With `--processor least`, `check` takes the processor for one of ISA 1 without S
 it chooses which blocks run as machine code. A block that meets an SHA instruction in the interpreter is left there and
 counted, and one that the interpreter gives up is counted as not tried to its end. One that asks the processor first
 runs as machine code, where the processor answers as it is. What such a check finds is cached apart from what one
-without the variable finds.
+without the option finds.
 
 Which compiler a puckc is, for all that it caches, [the linker puts into it](../compiler/own_code.puck): the digest of
 the whole program as it is without that. So a new puckc makes, proves and tries everything again. No command reads its
@@ -619,6 +619,13 @@ file that somebody changes after the link still takes itself for what was linked
 instead.
 A puckc that was linked by one without this knows no name for itself. It caches nothing, takes nothing that others cached,
 and `check --each` does not start. What it links knows itself.
+
+The linker also puts into a program a [digest of the code](../compiler/own_code.puck) of each part of the compiler that
+is in it: what proves a line with `=>`, what prices its two sides, what tries blocks, what makes machine code and what
+makes WebAssembly. It is of all that [this code reaches](../compiler/cache/code_reach.puck), so no comment and no other
+name changes it. `link --cache-report` says of each part which modules its digest is of, and whether the puckc that
+links has the same one. A part for which not all code can be shown has no digest, and `link` says why. No command keys
+what it caches by these: that goes by the whole puckc.
 
 `check` proves each line with `=>` of an `identity` for every version of its function, or tries all inputs where these are
 few, and tells one that nothing shows to hold. Where a module declares the `rules` of the operators it proves each for
