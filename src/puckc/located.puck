@@ -558,12 +558,12 @@ positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bou
   let two = type_at(&b, y)
   if one.kind != two.kind or one.bytes != two.bytes or one.count != two.count { return false }
   if one.folded != two.folded { return false }
-  // Two of one number are alike only where `none` is the same pattern and `T` has the same range: else the same bytes can
-  // say `none` in one and a value in the other.
+  // Two of one number are alike only where `none` is the same pattern and `T` has the same range: else the same bytes
+  // can say `none` in one and a value in the other.
   if one.folded {
-    let here = Layouts.none_pattern(types = a.layout.types, text = a.layout.text, part = one)
-    let there = Layouts.none_pattern(types = b.layout.types, text = b.layout.text, part = two)
-    if (here else 0) != (there else 0) { return false }
+    let here = Layouts.none_pattern(types = a.layout.types, text = a.layout.text, part = one) else 0
+    let there = Layouts.none_pattern(types = b.layout.types, text = b.layout.text, part = two) else 0
+    if here != there { return false }
     if range_of(&a, type_at(&a, one.of)) != range_of(&b, type_at(&b, two.of)) { return false }
   }
   if one.kind == .array or one.kind == .vector or one.kind == .pool { return are_alike(&a, one.of, &b, two.of) }

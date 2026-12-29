@@ -885,8 +885,8 @@ export fn forget(p: &Plan, i: u32, state: &[u8]) {
   let _ = Layouts.fold(types = layout[0].types, text = layout[0].text, part = part, value = none, stored = own)
 }
 
-// The type of the optional that [shape], the layout of a question or an answer, has as its one member, or `none` for one
-// without content.
+// The type of the optional that [shape], the layout of a question or an answer, has as its one member, or `none` for
+// one without content.
 fn optional_of(shape: &Shape) -> u32? {
   let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
   return member_at(layout = &layout[0], type = layout[0].root, offset = 0)
@@ -1490,8 +1490,8 @@ const wanted_record: [u8] = [
 ]
 
 // A sample reaches a port as its layout has the record: one number that is the value itself, or a tag and behind it the
-// value. The lowest and the highest come back, and a forgotten sample leaves `none`, which of the one number has all bits
-// set.
+// value. The lowest and the highest come back, and a forgotten sample leaves `none`, which of the one number has all
+// bits set.
 property(drawn: u32 in 0..=256) {
   let layouts = stack([Layouts.Layout; 3])
   let blocks = stack([Block; 1])

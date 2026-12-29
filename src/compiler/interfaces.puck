@@ -327,7 +327,7 @@ export positional fn none_of(types: [Type], at: u32) -> u128? {
     return if is_plain then Measures.truth_none() else none
   }
   if of.form == .ranged {
-    let is_integer = of.kind >= 2 and of.kind <= 9 or of.kind == 22 or of.kind == 23
+    let is_integer = (of.kind >= 2 and of.kind <= 9) or of.kind == 22 or of.kind == 23
     if not is_integer or of.count > 1 or of.marks & (is_secret | follows) != 0 { return none }
     let signed = Measures.is_signed(kind = of.kind)
     return Measures.range_none(bytes = bytes, signed = signed, low = low_bits(of.low), high = low_bits(of.high))
@@ -350,11 +350,11 @@ export positional fn none_of(types: [Type], at: u32) -> u128? {
 }
 
 // The number whose bits are the up to 16 [bytes], the lowest first.
-fn low_bits(bytes: [u8]) -> u128 {
+positional fn low_bits(bytes: [u8]) -> u128 {
   var bits: u128 = 0
   for k in 0..min(length(bytes), 16) {
     let one = bytes[k] else { break }
-    bits = bits | u128(one) << (8 * k)
+    bits = bits | (u128(one) << (8 * k))
   }
   return bits
 }
@@ -596,7 +596,7 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
       // A view of any number of things says by its length that there is none, and a number that leaves a value out
       // says it itself.
       let is_view = (types[t.of].form else .none) == .view and (types[t.of].count else 0) == 0
-      let pattern = none_of(types, t.of)
+      let pattern: u128? = none_of(types, t.of)
       if not is_view and pattern == none { put_number(&p, &to, truth, 1) }
       // One number begins as `none`, which need not be zeros.
       if let empty = pattern {

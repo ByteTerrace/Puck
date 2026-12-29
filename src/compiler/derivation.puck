@@ -428,8 +428,8 @@ example {
   carries(truth, may_truth, false, stack([1u8]), after, &told) == 0 and after[0] == 1
 }
 
-// Between two `T?` of one number `none` stays `none`: it is copied where both write it the same, and else written as the
-// new one, when a range gains or loses 0 or the width changes. A wider range of the same width changes nothing.
+// Between two `T?` of one number `none` stays `none`: it is copied where both write it the same, and else written as
+// the new one, when a range gains or loses 0 or the width changes. A wider range of the same width changes nothing.
 example {
   let told = stack(Texts.Writer)
   let one = Sample(kind = .n8, low = 1, high = 9, held = .folded)
@@ -1032,29 +1032,29 @@ positional fn optional(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bo
   let held_was = w.type(some_was.of)
   if not was.folded {
     // From a tag into one number: `none` first, over which the payload is carried where the tag says that there is one.
-    w.put_number(n.at, u256(none_of(now)), now.bytes)
+    w.put_number(n.at, u256(none_of(of = now)), now.bytes)
     let head = w.unless(o, was, some_was)
     let from = payload(o, was, some_was)
     if not w.payload_over(from, held_was, n.inside(some.of, 0), held) and not w.stuck(o, n) { return false }
     w.finish(head)
     return true
   }
-  let old = none_of(was)
+  let was_none = none_of(of = was)
   if now.folded {
-    return w.folded_over(o, held_was, old, n.inside(some.of, 0), held, none_of(now)) or w.stuck(o, n)
+    return w.folded_over(o, held_was, was_none, n.inside(some.of, 0), held, none_of(of = now)) or w.stuck(o, n)
   }
   // Into a tag and a payload. The number is carried, and then a `none` is made of zeros.
   w.begin_variant(n, now, some)
-  if not w.folded_over(o, held_was, old, n.inside(some.of, now.room), held, 0) { return w.stuck(o, n) }
+  if not w.folded_over(o, held_was, was_none, n.inside(some.of, now.room), held, 0) { return w.stuck(o, n) }
   if was.bytes <= 8 {
-    let head = w.head(.unless, [o.at, was.bytes, wrap(u32(old)), wrap(u32(old >> 32)), 0])
+    let head = w.head(.unless, [o.at, was.bytes, wrap(u32(was_none)), wrap(u32(was_none >> 32)), 0])
     w.zeros(n, now.bytes)
     w.finish(head)
     return true
   }
   // No step compares 16 bytes, so both halves are asked.
-  let low = w.head(.unless, [o.at, 8, wrap(u32(old)), wrap(u32(old >> 32)), 0])
-  let high = w.head(.unless, [wrap(o.at + 8), 8, wrap(u32(old >> 64)), wrap(u32(old >> 96)), 0])
+  let low = w.head(.unless, [o.at, 8, wrap(u32(was_none)), wrap(u32(was_none >> 32)), 0])
+  let high = w.head(.unless, [wrap(o.at + 8), 8, wrap(u32(was_none >> 64)), wrap(u32(was_none >> 96)), 0])
   w.zeros(n, now.bytes)
   w.finish(high)
   w.finish(low)
@@ -1081,19 +1081,19 @@ positional fn put_number(w: &Work, at: u32, number: u256, bytes: u32) {
   w.bytes_out(digits[0..min(bytes, 32)])
 }
 
-// Carries [o], a `T?` of one number whose `none` is [old] and whose values are of [q], to [n], where a value of [p] lies
-// and `none` is written as [new]. Returns `false` where no step can, or if the edit is refused.
+// Carries [o], a `T?` of one number whose `none` is [was_none] and whose values are of [q], to [n], where a value of
+// [p] lies and `none` is written as [now_none]. Returns `false` where no step can, or if the edit is refused.
 positional fn folded_over(
   w: &Work,
   o: Value,
   q: Type,
-  old: u128,
+  was_none: u128,
   n: Value,
   p: Type,
-  new: u128,
+  now_none: u128,
 ) -> bool {
   if w.to.refused != 0 { return false }
-  if q.form == .names and p.form == .names { return w.variants_over(o, q, old, n, p, new) }
+  if q.form == .names and p.form == .names { return w.variants_over(o, q, was_none, n, p, now_none) }
   if q.lanes != 1 or p.lanes != 1 { return false }
   let from = q.whole
   let to = p.whole
@@ -1104,7 +1104,7 @@ positional fn folded_over(
   let source = from.bytes()
   let size = to.bytes()
   // Where `none` is written the same in both, it is carried like a value. In two widths only 0 is the same.
-  if old == new and not held {
+  if was_none == now_none and not held {
     if source == size {
       w.copy(o, 0, n, 0, size)
     } else {
@@ -1120,9 +1120,9 @@ positional fn folded_over(
       | (if is_signed(to) then some_ordered else 0)
   w.step(.some_or, [o.at, n.at, 1, how])
   let digits = stack([u8; 32])
-  store(u256, digits, u256(old))
+  store(u256, digits, u256(was_none))
   w.put(&w.to.program, digits)
-  store(u256, digits, u256(new))
+  store(u256, digits, u256(now_none))
   w.put(&w.to.program, digits)
   if held {
     let ends = ends_of(p)
@@ -1142,12 +1142,12 @@ positional fn variants_over(
   w: &Work,
   o: Value,
   q: Type,
-  old: u128,
+  was_none: u128,
   n: Value,
   p: Type,
-  new: u128,
+  now_none: u128,
 ) -> bool {
-  var alike = q.whole == p.whole and old == new
+  var alike = q.whole == p.whole and was_none == now_none
   for v in q.all {
     let to = heir(p.parts, v.key) else {
       let say = "Variant `@` has no successor. Keep it or add `from $` to its successor."
@@ -1163,7 +1163,7 @@ positional fn variants_over(
   }
   let bytes = min(q.whole.bytes(), 8)
   // `none` first, which also stays where the number is one that no variant has.
-  w.put_number(n.at, u256(new), size)
+  w.put_number(n.at, u256(now_none), size)
   for v in q.all {
     let to = heir(p.parts, v.key) else { return false }
     let number: u64 = v.number & Bits.low_mask(count = bytes * 8)

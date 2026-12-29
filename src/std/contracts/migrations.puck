@@ -502,8 +502,8 @@ property(
   narrow: u32 in 0..=5,
   more: u32 in 0..=5,
   stored: u64,
-  old: u64,
-  new: u64,
+  was: u64,
+  becomes: u64,
   is_none: bool,
   extends: bool,
 ) {
@@ -515,17 +515,17 @@ property(
   program[20] = wrap(from)
   program[21] = wrap(to)
   program[22] = wrap(if extends then extends_flag else 0)
-  store(u64, program[24..], old)
-  store(u64, program[56..], new)
-  let given = if is_none then old else stored
+  store(u64, program[24..], was)
+  store(u64, program[56..], becomes)
+  let given = if is_none then was else stored
   let before = stack([u8; 32])
   store(u64, before, given)
   let spare: u32 = sat(256 - 8 * from)
   let mask: u256 = greatest(u256) >> min(spare, 255)
   var read = u256(given) & mask
-  let is_old = read == u256(old) & mask
+  let is_old = read == u256(was) & mask
   if extends and read > mask >> 1 { read = read | ~mask }
-  let wanted: u256 = if is_old then u256(new) else read
+  let wanted: u256 = if is_old then u256(becomes) else read
   let after = stack([u8; 33])
   after[32] = 43
   let told = stack(Texts.Writer)
@@ -697,8 +697,8 @@ fn some_or(to: &[u8], from: [u8], op: &Op, notes: &Notes) -> bool {
     let part = from[i * op.narrow..i * op.narrow + op.narrow] else { return false }
     let out = to[i * op.wide..i * op.wide + op.wide] else { return false }
     let number = stack([u8; Layouts.widest])
-    let old = op.old_none[0..op.narrow] else { return false }
-    if part == old {
+    let was = op.old_none[0..op.narrow] else { return false }
+    if part == was {
       Views.copy(to = number, from = op.new_none) else { return false }
     } else {
       let highest = part[wrap(length(part) - 1)] else { return false }

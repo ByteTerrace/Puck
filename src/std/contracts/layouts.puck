@@ -313,11 +313,11 @@ fn pattern_of(types: [Type], text: [u8], of: Type) -> u128? {
 }
 
 /// Returns the number whose bits are the up to 16 [bytes], the lowest first.
-export fn low_bits(bytes: [u8]) -> u128 {
+export positional fn low_bits(bytes: [u8]) -> u128 {
   var bits: u128 = 0
   for k in 0..min(length(bytes), 16) {
     let one = bytes[k] else { break }
-    bits = bits | u128(one) << (8 * k)
+    bits = bits | (u128(one) << (8 * k))
   }
   return bits
 }
@@ -1220,5 +1220,4 @@ example {
   fold(types = l.types, text = l.text, part = bare, value = 1, stored = to[0..1]) == .part and to[0] == 0
   fold(types = l.types, text = l.text, part = folded, value = 1, stored = to) == .size and to[0] == 0
   unfold(types = l.types, text = l.text, part = bare, stored = stack([1u8])) == none
-}
 }

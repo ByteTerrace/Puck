@@ -250,7 +250,7 @@ positional fn limits_uses(
             and u32(one.kind.bytes()) == width
             and (kind.is_integer() or kind.is_fixed() or kind == .bool)
         if not is_word { return false }
-        let all = all_of(one.kind)
+        let all = all_of(kind = one.kind)
         var low: u64 = wrap(one.low & all)
         var high: u64 = wrap((one.low + one.span) & all)
         if let pattern = one.pattern {

@@ -824,7 +824,7 @@ positional fn bits_of(t: &Table, number: u32) -> u128 {
   var bits: u128 = 0
   for k in 0..16u32 {
     let one = bytes[k] else above
-    bits = bits | u128(one) << (8 * k)
+    bits = bits | (u128(one) << (8 * k))
   }
   return bits
 }

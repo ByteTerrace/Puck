@@ -304,7 +304,7 @@ positional fn one_type(s: &Work) -> Known {
         or not Measures.ordered(a = low, b = high, signed = Measures.is_signed(kind = one.kind)) {
       s.refuse(.kind)
     }
-    let is_integer = one.kind >= 2 and one.kind <= 9 or one.kind == 22 or one.kind == 23
+    let is_integer = (one.kind >= 2 and one.kind <= 9) or one.kind == 22 or one.kind == 23
     let bytes: u32 in 1..=16 = one.all.bytes else { return one }
     let signed = Measures.is_signed(kind = one.kind)
     one.folds = is_integer and Measures.range_none(
@@ -364,7 +364,10 @@ positional fn one_type(s: &Work) -> Known {
     if kind == factual { s.carry_facts(one) }
     one.all = taken(all = s.sized(members.closed()))
   } else if kind == named {
-    s.enum_type(&one)
+    let noted = stack(Known)
+    s.enum_type(&noted)
+    one.all = noted.all
+    one.folds = noted.folds
   } else {
     one.all = taken(all = s.number(kind, .form))
     one.folds = kind == 1
@@ -430,11 +433,11 @@ positional fn in_width(number: u64, bytes: u32, signed: bool) -> bool {
 }
 
 // The number whose bits are the up to 16 [bytes], the lowest first.
-fn low_bits(bytes: [u8]) -> u128 {
+positional fn low_bits(bytes: [u8]) -> u128 {
   var bits: u128 = 0
   for k in 0..min(length(bytes), 16) {
     let one = bytes[k] else { break }
-    bits = bits | u128(one) << (8 * k)
+    bits = bits | (u128(one) << (8 * k))
   }
   return bits
 }
@@ -515,7 +518,12 @@ positional fn enum_type(s: &Work, one: &Known) {
   if not holds {
     one.all = under.all
     let bytes: u32 in 1..=16 = under.all.bytes else { return }
-    let pattern = Measures.enum_none(bytes = bytes, signed = signed, has_zero = has_zero, has_extreme = has_extreme)
+    let pattern: u128? = Measures.enum_none(
+      bytes = bytes,
+      signed = signed,
+      has_zero = has_zero,
+      has_extreme = has_extreme,
+    )
     one.folds = form != .flags and form != .optional and pattern != none
     return
   }
@@ -916,12 +924,18 @@ example {
   l.bytes == 16 and l.align == 8
   l.offset_of(member = 0) == 0 and l.offset_of(member = 1) == 4 and l.offset_of(member = 2) == 5
   l.offset_of(member = 3) == 6 and l.offset_of(member = 4) == 7 and l.offset_of(member = 5) == 8
-  let a = l.types[l.type_of(key = "a") else 0] else { return false }
-  let b = l.types[l.type_of(key = "b") else 0] else { return false }
-  let c = l.types[l.type_of(key = "c") else 0] else { return false }
-  let d = l.types[l.type_of(key = "d") else 0] else { return false }
-  let w = l.types[l.type_of(key = "w") else 0] else { return false }
-  let e = l.types[l.type_of(key = "e") else 0] else { return false }
+  let at_a = l.type_of(key = "a") else 0
+  let a = l.types[at_a] else { return false }
+  let at_b = l.type_of(key = "b") else 0
+  let b = l.types[at_b] else { return false }
+  let at_c = l.type_of(key = "c") else 0
+  let c = l.types[at_c] else { return false }
+  let at_d = l.type_of(key = "d") else 0
+  let d = l.types[at_d] else { return false }
+  let at_w = l.type_of(key = "w") else 0
+  let w = l.types[at_w] else { return false }
+  let at_e = l.type_of(key = "e") else 0
+  let e = l.types[at_e] else { return false }
   a.folded and a.bytes == 4 and a.align == 4
   b.folded and b.bytes == 1 and c.folded and c.bytes == 1
   d.folded and d.bytes == 1 and w.folded and w.bytes == 1

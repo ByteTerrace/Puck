@@ -412,7 +412,7 @@ positional fn with_none(
   let second = if q.form == .maybe then d.atom(b.value, 0) else yes
   // Two that are each one number, with one `none`, are compared as those numbers.
   if p.form == .maybe and q.form == .maybe and d.constant(first) == none and d.constant(second) == none {
-    let pattern = c.s.row(a.type).none
+    let pattern: u128? = c.s.row(a.type).none
     if pattern != none and pattern == c.s.row(b.type).none and is_stored_alike(&c, of, other) {
       let bytes: u32 in 1..=16 = c.s.row(of).bytes else { return c.broken() }
       let kind = c.s.row(of).is.kind

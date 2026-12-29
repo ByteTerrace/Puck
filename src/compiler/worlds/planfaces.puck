@@ -79,7 +79,9 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
           // A variant that says nothing begins as its type does.
           let said = if length(way.lanes) == 0 then held.start else way.lanes
           let part = own[k] else Types.Part()
-          way.lanes = if length(way.lanes) != 0 and is_tagged(&s, part.type) then worded(&s, part, held.parts, 1, 1)
+          let fills = s.row(part.type).traits & .fills != .none
+          way.lanes = if (length(way.lanes) != 0 or fills) and is_tagged(&s, part.type)
+              then worded(&s, part, held.parts, 1, 1)
               else as_many(&s, said, Interfaces.lanes(held.parts))
           if of.marks == Interfaces.is_optional { way.begins = held.begins }
         }
@@ -778,7 +780,7 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
   } else if row.is.form == .record {
     made.home = if s.text(row.is.home) == "" then f.it.module else s.text(row.is.home)
     made.name = s.text(row.is.name)
-    made.members = members(&s, &f, row.is.parts)
+    made.members = members(&s, &f, row.is.parts, row.is.marks & .asks == .none)
     // What each field of the state begins with stands in the image of its layout, and not in its type.
     if of == s.m.state { made.members = bared(&s, made.members) }
     made.gone = names(&s, row.is.retired)
@@ -834,7 +836,7 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
     made.given = given(&s, &f, row.is.given)
   } else if row.is.form == .behaviour or row.is.form == .entry {
     made.form = if row.is.form == .entry then .entry else .behaviour
-    made.members = members(&s, &f, row.is.parts)
+    made.members = members(&s, &f, row.is.parts, false)
     made.of = type(&s, &f, row.is.of)
   } else if row.is.form == .open {
     let is_zeroed = row.is.marks & .zeroed != .none
@@ -967,16 +969,22 @@ positional fn begins(s: &Subjects.Subject, part: Types.Part) -> u32 {
   return if length(s.text(part.start)) > (run_lane * lanes) then 2 else 1
 }
 
-positional fn members(s: &Subjects.Subject, f: &Face, run: u32) -> [Interfaces.Member] {
+// The members that the run [run] lists. With [says_fills], as a struct of which values are made has them, one that
+// begins as other than zeros without saying so has that said for it.
+positional fn members(s: &Subjects.Subject, f: &Face, run: u32, says_fills: bool) -> [Interfaces.Member] {
   let parts = s.listed(run)
   let all: &[Interfaces.Member] = s.kept.zeros(length(parts))
   for k in 0..min(length(all), length(parts)) {
     let one = parts[k]
+    // Only of one that can be left out: an interface takes a member that says a value as one that can be. It has zeros
+    // for what says nothing, so [start_values] reads this one out of the bytes.
+    let traits = s.row(one.type).traits
+    let is_unsaid = says_fills and one.start == 0 and traits & .fills != .none and traits & .begins != .none
     all[k] = Interfaces.Member(
       name = s.text(one.name),
       type = type(&s, &f, one.type),
       was = names(&s, one.was),
-      begins = begins(&s, one),
+      begins = if is_unsaid then 1 else begins(&s, one),
       lanes = lanes(&s, one.start),
       called = s.text(one.called),
       by = if one.by == 0 then 0 else wrap(type(&s, &f, one.by) + 1),

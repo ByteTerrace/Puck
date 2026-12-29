@@ -37,14 +37,14 @@ export positional fn write(i: &Domains.Inputs, from: &Domains.Input, frame: &[u8
         let at: u32 = sat(one.element.at + m)
         let part = i.inner.get(at) else { break }
         if not Domains.is_given(i.inner.used(), numbers, one.element.at, at) { continue }
-        let from_here = sat(one.at + sat(n * one.stride))
+        let from_here: u32 = sat(one.at + sat(n * one.stride))
         let number = numbers[m] else 0
         if part.at != Domains.nowhere {
           Views.write_number(&frame, sat(from_here + part.at), part.kind.bytes(), number)
           continue
         }
         if number != 0 { continue }
-        let value = i.inner.get(sat(at + 1)) else { break }
+        let value = i.inner.get(i64(at) + 1) else { break }
         if let pattern = value.pattern {
           Views.write_number(&frame, sat(from_here + value.at), value.kind.bytes(), pattern)
         }
