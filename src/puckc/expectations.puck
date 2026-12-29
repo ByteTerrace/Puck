@@ -273,6 +273,9 @@ export struct Command {
   words: [u8] = ""       /// and of it the words of the command.
   does: Does = .ends
   part: [u8] = ""        /// The text in quotes, without them. `{..}` in it stands for any bytes of one line.
+  /// What `behind ".."` names: only what stands behind the first line that holds it counts, such as behind the `ret` of
+  /// a listing, where the code that seldom runs is laid.
+  behind: [u8] = ""
   times: u32? = none     /// How often it is printed, where the line says that,
   at_least: bool = false  /// and whether it may be more often.
   sound: bool = true     /// Whether what stands behind the word could be read.
@@ -330,6 +333,12 @@ export positional fn command_of(line: [u8]) -> Command {
       made.sound = not made.at_least
     }
   }
+  if let at = Texts.find(text = rest, part = "\" behind \"") {
+    let named = rest[at + 10..] else ""
+    made.sound = made.sound and length(named) > 1 and Texts.ends_with(text = named, end = "\"")
+    made.behind = named[0..sat(length(named) - 1)] else ""
+    rest = rest[0..at + 1] else ""
+  }
   let quoted = length(rest) > 2
       and Texts.starts_with(text = rest, front = "\"")
       and Texts.ends_with(text = rest, end = "\"")
@@ -352,6 +361,8 @@ example {
   command_of("ask A.b lacks \"x\"").does == .lacks and command_of("ask A.b fails \"x\"").does == .fails
   not command_of("ask A.b lacks x").sound and not command_of("ask A.b prints 2 \"x\"").sound
   not command_of("ask A.b prints at least \"x\"").sound and not command_of("ask A.b prints \"\"").sound
+  let six = command_of("ask A.b --code prints \"call\" behind \"ret\"")
+  six.sound and six.part == "call" and six.behind == "ret"
 }
 
 // Where the first stretch of [line] from [from] on ends that holds [part], or `none` if none does.
@@ -424,11 +435,16 @@ export positional fn judged(m: &Shell.Shell, asked: Command, code: u32, said: [u
   if asked.does == .ends { return true }
   var found: u32 = 0
   var is_run = false
+  var is_ahead = asked.behind != ""
   // The lines that hold the text.
   let held = stack(Lists.List(u8))
   let lines = stack(Texts.Cursor(rest = said))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
+    if is_ahead {
+      is_ahead = occurrences(line, asked.behind) == 0
+      continue
+    }
     let here = occurrences(line, asked.part)
     if here == 0 { continue }
     if asked.does == .ran {
