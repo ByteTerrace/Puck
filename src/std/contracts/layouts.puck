@@ -954,7 +954,7 @@ export fn begins_none(types: [Type], text: [u8], block: &[u8]) -> bool {
   return found
 }
 
-// A `u8 in 0..=9?`, an `i8 in -5..=5?` and a `bool?`, each behind its `T`. The ends of the ranges are in [text]. A
+// A `u8 in 0..=9?`, an `i8 in -5..=5?` and a `bool?`, each behind its `T`. The ends of the ranges are in `text`. A
 // value is stored as itself, and `none` as 255, -128 and 255.
 example {
   let text = stack([0u8, 0, 9, 251, 5])

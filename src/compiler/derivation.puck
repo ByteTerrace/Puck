@@ -486,7 +486,7 @@ example {
   carries(wide, narrow, true, stack([0xffu8]), after, &told) == 0 and after[0] == 0 and told.used == 0
   carries(wide, narrow, true, stack([6u8]), after, &told) == 0 and after[0] == 6 and told.used == 0
   carries(wide, narrow, true, stack([0u8]), after, &told) == 0 and after[0] == 5
-  told.to[0..told.used] == "n: 0 held at 5"
+  (told.to[0..told.used] else "") == "n: 0 held at 5"
 }
 
 // An enum is found by the keys of its variants: a new variant 0 moves `none` from 0 to all bits. One that goes without
