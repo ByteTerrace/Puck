@@ -194,7 +194,7 @@ positional fn bases() -> Assembler.Note { return Assembler.stepped(copies(rbp, r
 
 // mov rax, [rbp - 8]
 positional fn reads_frame() -> Assembler.Note {
-  return Assembler.Note(row = Notes.mov, size = 8, a = rax, b = Assembler.memory, count = 2, base = rbp, disp = -8)
+  return Assembler.Note(disp = -8, row = Notes.mov, size = 8, a = rax, b = Assembler.memory, count = 2, base = rbp)
 }
 
 // je, jmp and the label that they lead to.
@@ -384,7 +384,7 @@ example {
   let first = pushes(rbp, 0)
   let right = stack([first, bases(), pushes(rbx, 2), reads_frame(), pops(rbx, 3), pops(rbp, 2), returned()])
   let early = stack([first, bases(), reads_frame(), pushes(rbx, 2), pops(rbx, 3), pops(rbp, 2), returned()])
-  let through = Assembler.Note(row = call_row, size = 8, a = Assembler.memory, count = 1, base = rbp, disp = -8)
+  let through = Assembler.Note(disp = -8, row = call_row, size = 8, a = Assembler.memory, count = 1, base = rbp)
   let called = stack([first, bases(), through, pushes(rbx, 2), pops(rbx, 3), pops(rbp, 2), returned()])
   let frameless = stack([reads_frame(), returned()])
   let pushed = stack([Unwinding.Step(register = rbp)])
