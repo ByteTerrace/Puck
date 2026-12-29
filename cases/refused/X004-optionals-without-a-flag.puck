@@ -1,0 +1,46 @@
+// A failing input that holds a `T?` that is one number is written as its author writes it, never as the number that is
+// stored for it. All inputs are tried where there are few, `none` once and each value once.
+module Sevens
+fn passes(x: u32 in 0..=9?) -> bool { return x != 7 }
+property(x: u32 in 0..=9?) { passes(x = x) }  // says X004 "`x = 7`"
+
+module Missing
+fn is_there(x: u32 in 0..=9?) -> bool { return x != none }
+property(x: u32 in 0..=9?) { is_there(x = x) }  // says X004 "`x = none`"
+
+module Least
+fn is_missing(c: u32 in 3..=9?) -> bool { return c == none }
+property(c: u32 in 3..=9?) { is_missing(c = c) }  // says X004 "`c = 3`"
+
+module Truths
+fn is_not_true(b: bool?) -> bool { return b != true }
+property(b: bool?) { is_not_true(b = b) }  // says X004 "`b = true`"
+
+module Ways
+enum Way: u8 { north south }
+fn is_not_south(w: Way?) -> bool { return w != .south }
+property(w: Way?) { is_not_south(w = w) }  // says X004 "`w = .south`"
+
+module Negative
+fn is_other(d: i8 in -9..=-3?) -> bool { return d != -5 }
+property(d: i8 in -9..=-3?) { is_other(d = d) }  // says X004 "`d = -5`"
+
+module Beside
+fn is_apart(a: u8 in 0..=254?, d: u32?) -> bool { return a != none or d == none }
+property(a: u8 in 0..=254?, d: u32?) { is_apart(a = a, d = d) }  // says X004 "`a = none, d = .some(0)`"
+
+module Rows
+fn has_no_nine(v: [u32 in 0..=9?]) -> bool { return not any(for x in v { x == 9 }) }
+property(v: [u32 in 0..=9?]) { has_no_nine(v = v) }  // says X004 "`v = [9]`"
+fn has_no_gap(v: [u32 in 0..=9?]) -> bool { return not any(for x in v { x == none }) }
+property(v: [u32 in 0..=9?]) { has_no_gap(v = v) }  // says X004 "`v = [none]`"
+
+module Counted
+fn byte_of(a: u8 in 0..=254?) -> u32 { return if a == none then 1000 else u32(a else 0) }
+identity(a: u8 in 0..=254?) {
+  byte_of(a = a) == 1 when byte_of(a = a) == 999999  // says X004 "0 of 256 inputs meet it, and it takes 1."
+}
+fn truth_of(b: bool?) -> u32 { return if b == none then 0 else 1 }
+identity(b: bool?) {
+  truth_of(b = b) == 1 when truth_of(b = b) == 999999  // says X004 "0 of 3 inputs meet it, and it takes 1."
+}
