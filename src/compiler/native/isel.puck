@@ -48,14 +48,19 @@ export struct Work {
   buffer: &[u32]       // By value of a `stack` the number of its buffer.
   tests: &[u32]        // By value how many branches, ends of loops and choices ask it.
   exits: &[Behind]     // By the first result of a branch the way that leaves the loop around it ([plan_exits]).
+  later: Lists.List(Later)  // The ways out of the loop that is being written, which stand behind it.
   calls: &[u32]        // By step how many calls stand in front of it,
   stores: &[u32]       // how many writes,
   loops: &[u32]        // how many loops,
   timed: &[u32]        // and how many steps that take time.
 }
 
+// A way out of a loop that waits to be written behind it: the region, the label that leads there, the one that it goes
+// back to, and where its end leads.
+export struct Later { region: u32 = 0 from: u32 = 0 done: u32 = 0 inner: End = End() }
+
 // Where the end of a region leads.
-struct End {
+export struct End {
   targets: Spans.Span = Spans.Span()  // What gets the values that it hands on, in the leaves.
   head: u32 = 0                       // For a loop: where it begins again,
   counter: Lir.Arg = Lir.Arg()        // what counts its turns, if anything does,
@@ -1307,6 +1312,15 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
   // A way that is rarely taken stands behind the body, where its calls cost the other one no register.
   if behind != .neither {
     s.code.bind(&s.room, done)
+    let way = if behind == .first then step.region else step.other
+    // A way out of the loop goes on behind it, so there it stands, not behind all of the body: a search that ends on
+    // an empty slot in every turn of a loop around it falls into what comes next.
+    if s.code.loop != Lir.none_such and (w.exits[step.results.at] else .neither) == behind {
+      if w.in_region(w.loops, way) == 0 {
+        s.room.push(&w.later, Later(region = way, from = other, done = done, inner = inner))
+        return
+      }
+    }
     let was = s.code.cold
     s.code.cold = true
     s.code.bind(&s.room, other)
@@ -1499,10 +1513,26 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
     s.set(wrap(step.results.at + k), s.leaves_of(param))
   }
   at.head = s.code.label()
+  let waits = w.later.count
   let number = s.code.open_loop(&s.room)
   let told = Tallying.turns(step)
   let _ = s.code.add(&s.room, Lir.Ins(op = .label, label = at.head, number = i64(step.number), told = told), [], [])
   w.region(&m, step.region, at)
+  if w.later.count > waits {
+    // Leaving by the condition goes over them.
+    let past = s.code.label()
+    s.code.jump(&s.room, past)
+    var k = waits
+    while k < w.later.count bound greatest(u32) {
+      let one = w.later.get(k) else { break }
+      s.code.bind(&s.room, one.from)
+      w.region(&m, one.region, one.inner)
+      s.code.jump(&s.room, one.done)
+      k += 1
+    }
+    w.later.truncate(waits)
+    s.code.bind(&s.room, past)
+  }
   s.code.close_loop(number)
 }
 
