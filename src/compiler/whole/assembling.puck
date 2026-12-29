@@ -141,6 +141,7 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     for image in w.images.used() { is_made = is_made and put(&m, folder, image.bytes) != "" }
   }
   Packs.close(&m, &w.cache, "the modules")
+  LineBooks.give(&m)
   Worldmaking.close(&w)
   if not is_made { return m.cache_judged(1) }
   Shell.say(m.room.joined(["object directory ", folder, "\n"]))
@@ -383,6 +384,7 @@ export positional fn made(
   if is_made and not asked.is_store { say_modules(&m, w.said.used()) }
   let is_written = is_made and write(&m, &w, one, &asked, folder, &to)
   Packs.close(&m, &w.cache, one.name)
+  LineBooks.give(&m)
   Worldmaking.close(&w)
   return is_written
 }

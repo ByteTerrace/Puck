@@ -6,8 +6,9 @@
 ///                [--version-text <text>]
 ///
 /// The program and the code of its functions are kept in the shared cache folder, or in `cache` beside what is written
-/// ([Packs]): the same sources give the same program again without being read further. With `--cache-report` a line says
-/// of each part of the compiler that the program has which modules its digest is of, and lines for why each is one.
+/// ([Packs]): the same sources give the same program again without being read further. With `--cache-report` a line
+/// says of each part of the compiler that the program has which modules its digest is of, and lines for why each is
+/// one.
 raw module Shipping
 import CommandLines
 import Assembling
@@ -108,6 +109,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   h.tells_own = m.reports_cache
   let is_made = Making.make(&h, order)
   Packs.close(&m, &h.cache, "the program")
+  LineBooks.give(&m)
   Shell.say(h.program.messages.used())
   Shell.warn(h.rows_counted.used())
   Shell.warn(h.own_code.used())

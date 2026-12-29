@@ -21,8 +21,8 @@
 /// whoever asks for such a module is told what is wrong with it, and one of its lines that nothing shows to hold
 /// changes no code here.
 ///
-/// A line that a command before this one proved is not proved again ([Sourcing.Program.lines_known], [CachedLines]).
-/// All else here is worked out each time.
+/// A line that a command before this one proved is not proved again, and one that it weighed is not weighed again
+/// ([Sourcing.Program.lines_known], [CachedLines]). All else here is worked out each time.
 ///
 /// Every limit counts steps or gates and never time, so any number of cores gives the same answer. The cost is that of
 /// the proofs, most of which are some thousand gates, and for each line that holds that of weighing it.
@@ -643,16 +643,23 @@ export positional fn uphold(
   return found
 }
 
-// What was asked of the book for one claim: its key, or nothing where it has none, whether the book has
-// anything there, and what that says. A word that says nothing is there and no answer.
-struct Asked { key: [u8] = "" is_there: bool = false had: CachedLines.How? = none }
+// What was asked of the book for one claim: its key, or nothing where it has none, whether the book has anything there,
+// and what that says, where a word that says nothing is there and no answer. The same of its price: its key, and the
+// words that are there.
+struct Asked {
+  key: [u8] = ""
+  is_there: bool = false
+  had: CachedLines.How? = none
+  price: [u8] = ""
+  cost: [u32] = []
+}
 
-// Asks for each open one of [all] whether it is known, and has those that are be decided, unless the book is to be held
-// against what is found now. Returns what was asked, by the places of the claims.
+// Asks for each open one of [all] whether it is known and what it costs, and has those that are be decided and weighed,
+// unless the book is to be held against what is found now. Returns what was asked, by the places of the claims.
 positional fn remember(room: &Supplies.Supply, p: &Sourcing.Program, m: &Pir.Module, all: &[Claim]) -> [Asked] {
   let book = &p.lines_known[0] else { return [] }
   let asked: &[Asked] = room.zeros(length(all))
-  let front = CachedLines.front_of(&room, book.compiler, p.effort)
+  let front = CachedLines.front_of(&room, book.by, p.effort)
   let keys = stack(CachedLines.Keys)
   keys.begin(&m, front, &room)
   for k in 0..length(asked) {
@@ -660,8 +667,23 @@ positional fn remember(room: &Supplies.Supply, p: &Sourcing.Program, m: &Pir.Mod
     if one.verdict != .open { continue }
     let key = keys.key_of(&m, (m.functions.get(one.row) else Pir.Function()).name, &one.inputs)
     let had: CachedLines.How? = CachedLines.find(&book, key)
-    asked[k] = Asked(key = key, is_there = CachedLines.has(&book, key), had = had)
+    let cost_key = CachedLines.price_key(&room, book.by, key, bound_words(&room, one.bounds))
+    // Of a module that is only named nothing is weighed, and of a version that nobody uses neither.
+    let is_weighed = not one.is_along and not one.fit.is_left_out
+    var cost: [u32] = []
+    if is_weighed { cost = CachedLines.find_price(&book, cost_key) }
+    if book.injects and not book.price_planted and length(cost) != 0 {
+      let changed: &[u32] = room.copy(cost)
+      if let word = &changed[0] { word = word ^ 1 }
+      book.price_planted = true
+      cost = changed
+    }
+    asked[k] = Asked(key = key, is_there = CachedLines.has(&book, key), had = had, price = cost_key, cost = cost)
     if book.verifies { continue }
+    if let both = price_in(cost) {
+      one.price = both
+      book.priced = sat(book.priced + 1)
+    }
     let how = had else { continue }
     one.verdict = if how == .proved then .proved else .tried
     book.known = sat(book.known + 1)
@@ -669,25 +691,135 @@ positional fn remember(room: &Supplies.Supply, p: &Sourcing.Program, m: &Pir.Mod
   return asked
 }
 
-// Has the book know those of [all] that hold, and says where it knew something else of one than what was found now.
+// Has the book know those of [all] that hold and their prices, and says where it knew something else of one than what
+// was found now.
 positional fn note(room: &Supplies.Supply, p: &Sourcing.Program, asked: [Asked], all: &[Claim]) {
   let book = &p.lines_known[0] else { return }
   for k in 0..length(asked) {
     let was = asked[k]
     let one = &all[k] else { break }
+    note_price(&room, &p, &book, was, &one)
     if was.key == "" or (was.had != none and not book.verifies) { continue }
     let now: CachedLines.How? = if one.verdict == .proved then .proved
         else if one.verdict == .tried then .tried
         else none
     book.anew = sat(book.anew + 1)
     if book.verifies and was.is_there and was.had != now {
-      let at = Sourcing.place_of(&p, one.home, one.test.line, 0)
-      let what: [u8] = if book.injects then "the changed word of a cached proof was found, as it has to be"
-          else "puckc bug: a cached proof of this `=>` is not what its code gives. It was made again. Report a minimal program"
-      Sourcing.complain(&p, at, what)
+      differs(
+        &p,
+        &book,
+        &one,
+        "the changed word of a cached proof was found, as it has to be",
+        "puckc bug: a cached proof of this `=>` is not what its code gives. It was made again. Report a minimal program",
+      )
     }
     if let how = now { CachedLines.put(&book, was.key, how) } else { book.results.drop(was.key) }
   }
+}
+
+// The same of the price of [c], of which the book had [was].
+positional fn note_price(room: &Supplies.Supply, p: &Sourcing.Program, book: &CachedLines.Book, was: Asked, c: &Claim) {
+  let is_taken = not book.verifies and price_in(was.cost) != none
+  if was.price == "" or is_taken or c.price.state != .priced { return }
+  let now = price_words(&room, c.price)
+  book.weighed = sat(book.weighed + 1)
+  if book.verifies and length(was.cost) != 0 and was.cost != now {
+    differs(
+      &p,
+      &book,
+      &c,
+      "the changed word of a cached price was found, as it has to be",
+      "puckc bug: a cached price of this `=>` is not what its code gives. It was made again. Report a minimal program",
+    )
+  }
+  CachedLines.put_price(&book, was.price, now)
+}
+
+// Says at the line of [c] that what [book] had of it is not what was found: [planted] where that was changed on purpose,
+// and [wrong] where not.
+positional fn differs(p: &Sourcing.Program, book: &CachedLines.Book, c: &Claim, planted: [u8], wrong: [u8]) {
+  if book.injects { book.planted = true } else { book.differed = true }
+  Sourcing.complain(&p, Sourcing.place_of(&p, c.home, c.test.line, 0), if book.injects then planted else wrong)
+}
+
+// The bounds as words of a key.
+positional fn bound_words(room: &Supplies.Supply, bounds: [Bounded]) -> [u32] {
+  let words = stack(Lists.List(u32))
+  for one in bounds {
+    room.push(&words, one.param)
+    put_long(&room, &words, one.low)
+    put_long(&room, &words, one.high)
+  }
+  return words.used()
+}
+
+positional fn put_long(room: &Supplies.Supply, to: &Lists.List(u32), number: u64) {
+  room.push(&to, wrap(u32(number)))
+  room.push(&to, wrap(u32(number >> 32)))
+}
+
+// What stands in front of the words of a price, and how many words one has: that, how the branches were counted, and
+// for each side the two times and the bytes.
+const price_mark: u32 = 0x70726963
+const price_length: u32 = 14
+
+// The words of [both], which has prices.
+positional fn price_words(room: &Supplies.Supply, both: Weighed.Both) -> [u32] {
+  let words = stack(Lists.List(u32))
+  room.push(&words, price_mark)
+  room.push(&words, u32(both.branches))
+  for side in stack([both.left, both.right]) {
+    put_long(&room, &words, side.usual)
+    put_long(&room, &words, side.longest)
+    put_long(&room, &words, side.bytes)
+  }
+  return words.used()
+}
+
+positional fn long_at(words: [u32], at: u32 in 0..price_length) -> u64 {
+  return u64(words[at] else 0) | (u64(words[at + 1] else 0) << 32)
+}
+
+positional fn side_at(words: [u32], at: u32 in 0..=8) -> Weighed.Weight {
+  return Weighed.Weight(usual = long_at(words, at), longest = long_at(words, at + 2), bytes = long_at(words, at + 4))
+}
+
+// The way of counting whose number is [how].
+positional fn branches_of(how: u32) -> Weighed.Branches? {
+  if how == u32(Weighed.Branches.counted) { return .counted }
+  if how == u32(Weighed.Branches.few_cases) { return .few_cases }
+  if how == u32(Weighed.Branches.long_case) { return .long_case }
+  return none
+}
+
+// The price that [words] are, or `none` where they are none.
+positional fn price_in(words: [u32]) -> Weighed.Both? {
+  if length(words) != price_length or (words[0] else 0) != price_mark { return none }
+  let branches = branches_of(words[1] else 0) else { return none }
+  return Weighed.Both(left = side_at(words, 2), right = side_at(words, 8), state = .priced, branches = branches)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let both = Weighed.Both(
+    left = Weighed.Weight(usual = 900, longest = greatest(u64), bytes = 20),
+    right = Weighed.Weight(usual = 1 << 40, longest = 7, bytes = 3),
+    state = .priced,
+    branches = .long_case,
+  )
+  let words = price_words(&room, both)
+  length(words) == price_length
+  let back = price_in(words) else { return false }
+  back.state == .priced and back.branches == .long_case
+  price_words(&room, back) == words and back.right.usual == 1u64 << 40 and back.left.longest == greatest(u64)
+  price_in(words[1..]) == none and price_in([]) == none
+  // A changed mark or way of counting is no price.
+  let changed: &[u32] = room.copy(words)
+  if let word = &changed[0] { word = word ^ 1 }
+  price_in(changed) == none
 }
 
 // Decides all of [claims], whose steps are in [m], on the cores of [crew], and has [tell] read them while what was found
@@ -895,6 +1027,8 @@ positional fn register(r: &Interpreter.Run, leaf: Domains.Leaf, lane: u32 in 0..
 // `false` if there was too little memory for an answer that is the same anywhere.
 positional fn price(own: &Worker, by: &Pages.System, m: &Pir.Module, c: &Claim) -> bool {
   if (c.verdict != .proved and c.verdict != .tried) or c.fit.is_left_out or c.is_along { return true }
+  // A command before this one weighed it.
+  if c.price.state == .priced { return true }
   own.work.reset(0)
   let work = stack(Supplies.Supply)
   work.open(&own.work.source)

@@ -20,6 +20,8 @@
 /// - Whether a proof of a line with `=>` that is kept is found again for its own code alone: where two folders have a
 ///   module of one name, in either order; where the file of the proofs is damaged, cut or empty; and where many
 ///   commands keep theirs at once, or somebody else has the lock.
+/// - Whether the price of a line that is kept is taken with its proof, whether `--cache-verify` then decides and weighs
+///   all again and agrees, and whether `--cache-fault` changes a proof and a price and has both found.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
@@ -99,6 +101,7 @@ fn command(start: ptr) -> u32 {
   try_names(&r)
   try_damage(&r)
   try_many(&r)
+  try_compared(&r)
   try_files(&r)
   try_ended(&r)
   try_rights(&r)
@@ -572,13 +575,16 @@ struct Proofs { code: u32 = 0 word: [u8] = "" anew: u64? = none said: [u8] = "" 
 const decided: [u8] = " decided anew"
 
 // How many lines were decided anew by all that [text] says.
-positional fn anew_in(text: [u8]) -> u64? {
+positional fn anew_in(text: [u8]) -> u64? { return number_in(text, decided) }
+
+// The sum of the numbers that stand in front of [end] where a line of [text] ends with it, or `none` if none does.
+positional fn number_in(text: [u8], end: [u8]) -> u64? {
   var all: u64? = none
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let line = Texts.trimmed(lines.read_part('\n'))
-    if not Texts.ends_with(text = line, end = decided) { continue }
-    let front = line[0..sat(length(line) - length(decided))]
+    if not Texts.ends_with(text = line, end = end) { continue }
+    let front = line[0..sat(length(line) - length(end))]
     var count: u64 = 0
     for c in front { count = if c < '0' or c > '9' then 0 else sat(count * 10 + (c - '0')) }
     all = sat((all else 0) + count)
@@ -719,6 +725,43 @@ positional fn try_many(r: &Run) {
     let what = m.room.joined(["  and the proofs of number ", m.room.decimal(k), " are kept"])
     holds_proofs(&r, what, proofs(&r, "many/kept", [number_path(&r, k)]), 0)
   }
+}
+
+// The check of [paths] as [proofs] has it, with [option] too.
+positional fn compared(r: &Run, kept: [u8], paths: [[u8]], option: [u8]) -> Proofs {
+  let words = stack(Lists.List([u8]))
+  r.program.room.push(&words, option)
+  r.program.room.push_all(&words, words_of(&r, kept, paths))
+  let all = words.used()
+  let last = sat(length(all) - 1)
+  let v = stack(Verdicts.Verdict)
+  let _ = Verdicts.check(&r.program, r.puckc, all[0..last], all[last] else "", &v)
+  return Proofs(code = v.code, word = v.word, anew = anew_in(v.said), said = v.said)
+}
+
+// How many prices were weighed anew by all that [got] says, or `none` if it does not say so.
+positional fn weighed_in(got: Proofs) -> u64? { return number_in(got.said, " weighed anew") }
+
+positional fn try_compared(r: &Run) {
+  write(&r, "compared/same.puck", same_of(&r, 2))
+  let program = stack(["compared/same.puck"])
+  let first = proofs(&r, "compared/kept", program)
+  let anew = first.anew else 0
+  let weighed = (weighed_in(first) else 0) == anew
+  hold(&r, "the first check decides its lines and weighs them", first.code == 0 and anew >= 2 and weighed, first.said)
+  let next = proofs(&r, "compared/kept", program)
+  holds_proofs(&r, "  and the next one decides none", next, 0)
+  hold(&r, "  and weighs none, since it takes their prices", (weighed_in(next) else 1) == 0, next.said)
+  let verified = compared(&r, "compared/kept", program, "--cache-verify")
+  let again = verified.anew else 0
+  let is_whole = verified.code == 0 and again >= anew and (weighed_in(verified) else 0) == again
+  hold(&r, "  and `--cache-verify` decides and weighs them anew and agrees", is_whole, verified.said)
+  let fault = compared(&r, "compared/kept", program, "--cache-fault")
+  let proof = Texts.find(text = fault.said, part = "the changed word of a cached proof was found") != none
+  hold(&r, "  and `--cache-fault` has a changed proof found", fault.code != 0 and proof, fault.said)
+  let price = Texts.find(text = fault.said, part = "the changed word of a cached price was found") != none
+  hold(&r, "  and a changed price", fault.code != 0 and price, fault.said)
+  holds_proofs(&r, "  and what was kept is as before behind that", proofs(&r, "compared/kept", program), 0)
 }
 
 // ---- What the threads have

@@ -1,5 +1,6 @@
-/// Which lines with `=>` hold, for the next command that asks. None of them is proved again as long as all that the
-/// proof read is the same:
+/// Which lines with `=>` hold, and what their two sides cost, for the next command that asks. None of them is proved
+/// again as long as all that the proof read is the same, and none weighed again as long as all that the price follows
+/// from is:
 ///
 ///     let k = stack(CachedLines.Keys)
 ///     k.begin(&m, front, &room)
@@ -10,22 +11,28 @@
 ///
 /// Each version of a line has a function of its own, which is both sides and what stands behind `when`. The key has
 ///
-/// - the compiler, the whole of it, and how hard it was told to look ([front_of]): with the compiler go the rules that
-///   the prover knows, how far it looks, and the interpreter that tries inputs,
-/// - the code of that function, of all that it calls and what they call, and the tables that these read,
+/// - the code of the prover (`OwnCode.prover`) and how hard it was told to look ([front_of]): with that code go the
+///   rules that the prover knows, how far it looks, and the interpreter that tries inputs. So a compiler that differs
+///   elsewhere takes what this one proved,
+/// - the code of that function, of all that it calls and what they call, and the tables that these read ([CodeReach]),
 /// - what its parameters can be ([Domains.Inputs]), from which the prover has its limits and the trial its inputs.
 ///
 /// Names say nothing, nor does the order of functions. A line has no key, and is proved each time, where its code
 /// reaches what the key cannot show whole: a function from outside, a cell, a step that calls without a name, or a type
 /// that is left open.
 ///
-/// Only that a line holds is ever kept. What does not hold is found and told each time. What a side costs is not kept,
-/// nor whether a use can take it, which hangs on the other code of the program too.
+/// What the sides cost has a key of its own ([price_key]): that of the line, the values whose range a use has to show,
+/// and the code that prices (`OwnCode.price`), which is the passes, the back end and the linker as far as the price
+/// model reaches them. So a change there weighs every line again and proves none.
+///
+/// Only that a line holds is ever kept, and only a price that the model came to. What does not hold, or has no price,
+/// is found and told each time. Whether a use can take a line is not kept, which hangs on the other code of the program
+/// too.
 module CachedLines
 import Arenas
 import CacheDigests
-import CachedCode
 import CodeNames
+import CodeReach
 import Domains
 import Effort
 import Lists
@@ -40,37 +47,49 @@ import Texts
 
 const nowhere: u32 = Pir.nowhere
 
-// Another way to make a key or to say what was found gets another number.
-const form: u32 = 1
+// Another way to make a key or to say what was found gets another number, for a line and for a price.
+const form: u32 = 2
+const price_form: u32 = 1
 
 /// How a line was found to hold: by a proof, or since no input is left that was not tried. No other word says anything,
 /// so a changed one is no answer.
 export enum How: u32 { proved = 0x70726f76 tried = 0x74726965 }
 
+/// The digests by which a compiler is known, each nothing where it has none: that of all of it, which no key here has,
+/// that of what proves a line, and that of what prices its sides.
+export struct Compiler { whole: [u8] = "" prover: [u8] = "" price: [u8] = "" }
+
 /// The lines that are known, for all programs of one command.
 export struct Book {
   results: ResultCaches.Cache
-  compiler: [u8]   /// The digest of the compiler, or nothing. Then nothing is known and nothing kept.
-  verifies: bool   /// Whether each line is proved all the same, and held against what is known.
-  injects: bool    /// Whether one of these was changed on purpose, which has to be found.
-  known: u32       /// How many lines were taken from here,
-  anew: u32        /// and how many had to be decided, whatever came of them.
+  by: Compiler       /// The compiler that asks. Without a prover nothing is known and nothing kept.
+  verifies: bool     /// Whether each line is proved and weighed all the same, and held against what is known.
+  injects: bool      /// Whether a proof and a price of these are changed on purpose, which has to be found,
+  price_planted: bool  /// whether that of a price was,
+  planted: bool      /// whether a changed one was found,
+  differed: bool     /// and whether another one was not what was made again.
+  known: u32         /// How many lines were taken from here,
+  anew: u32          /// how many had to be decided, whatever came of them,
+  priced: u32        /// how many prices were taken,
+  weighed: u32       /// and how many were weighed.
 }
 
 /// What the keys of the lines of one program are made with.
 export struct Keys {
+  walk: CodeReach.Walker
   steps: StepKeys.Keys
   front: [u8]
   what: [CodeNames.Entry]
 }
 
-/// What stands in front of the keys of all lines: the digest [compiler], and [effort]. Nothing if there is none.
-export positional fn front_of(room: &Supplies.Supply, compiler: [u8], effort: Effort.Effort) -> [u8] {
-  if compiler == "" { return "" }
+/// What stands in front of the keys of all lines that [by] proves: the digest of its prover, and [effort]. Nothing if
+/// it has none.
+export positional fn front_of(room: &Supplies.Supply, by: Compiler, effort: Effort.Effort) -> [u8] {
+  if by.prover == "" { return "" }
   let p = stack(Pens.Pen)
   p.write(&room.from)
   let _ = p.word(form)
-  let _ = p.long_text(compiler)
+  let _ = p.long_text(by.prover)
   for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
   return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
 }
@@ -90,33 +109,21 @@ export positional fn key_of(k: &Keys, m: &Pir.Module, root: u32, inputs: &Domain
   s.begin()
   s.room.push_all(&s.text, k.front)
   put_inputs(&s, &inputs)
-  return if put_reached(&s, &m, k.what, root) then s.done() else ""
+  let missed = CodeReach.put(&k.walk, &s, &m, k.what, stack([root]), false)
+  return if missed.why == .whole then s.done() else ""
 }
 
-// Puts all code that [root] reaches into the key under way in [s], each function once and in the order in which it is
-// named. Returns `false` where the key would not show all of it.
-positional fn put_reached(s: &StepKeys.Keys, m: &Pir.Module, what: [CodeNames.Entry], root: u32) -> bool {
-  s.put(stack([s.place(root)]))
-  var next: u32 = 0
-  while next < s.names.met.count bound nowhere {
-    let symbol = s.names.met.get(next) else { break }
-    next += 1
-    let one = what[symbol] else CodeNames.Entry()
-    if one.what == .table or one.what == .nothing {
-      CachedCode.put_other(&s, &m, symbol, one)
-      continue
-    }
-    if one.what != .function { return false }
-    let f = m.functions.get(one.row) else { return false }
-    if f.takes.count != 0 or f.push != 0 { return false }
-    s.put(stack([u8(one.what), u8(f.effect)]))
-    s.put_code(&m, f)
-    // The step does not name the function that it calls.
-    let body = stack(Pir.Body)
-    if not Pir.show(of = &m, function = f, to = &body) { return false }
-    if any(for step in body.steps { step.op == .hash_values }) { return false }
-  }
-  return true
+/// The key of the price that [by] comes to for the line with the key [line], of whose values [bounds] says which lie in
+/// which ranges, or nothing where the line has no key or [by] no digest of what prices.
+export positional fn price_key(room: &Supplies.Supply, by: Compiler, line: [u8], bounds: [u32]) -> [u8] {
+  if line == "" or by.price == "" { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.word(price_form)
+  let _ = p.long_text(by.price)
+  let _ = p.long_text(line)
+  let _ = p.list(items = bounds, each = (one) { p.word(one) })
+  return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
 }
 
 // Puts all of [i] that was listed before anybody drew an input of it into the key under way in [s].
@@ -184,6 +191,16 @@ export positional fn put(b: &Book, key: [u8], how: How) {
   }
   b.results.drop(key)
   b.results.put(key, stack([u32(how)]))
+}
+
+/// The words of the price with [key], or nothing if nobody knows one.
+export positional fn find_price(b: &Book, key: [u8]) -> [u32] { return b.results.find(key) else [] }
+
+/// Notes [words] as the price with [key]. They take the place of what was there.
+export positional fn put_price(b: &Book, key: [u8], words: [u32]) {
+  if key == "" or find_price(&b, key) == words { return }
+  b.results.drop(key)
+  b.results.put(key, words)
 }
 
 const sample: [u8] = """
@@ -255,8 +272,10 @@ positional fn key_with(
   return k.key_of(&m, m.find(root) else 0, &inputs)
 }
 
-const some_compiler: [u8] = "a digest of thirty-two bytes, or"
-const other_compiler: [u8] = "another digest of so many bytes."
+const some_digest: [u8] = "a digest of thirty-two bytes, or"
+const other_digest: [u8] = "another digest of so many bytes."
+
+const some_compiler: Compiler = Compiler(whole = some_digest, prover = some_digest, price = some_digest)
 
 example {
   let arena = stack(Arenas.Arena)
@@ -284,10 +303,22 @@ example {
     let there = key_with(&room, "main", one, now, front, &i)
     length(there) == Pens.digest_bytes and there != key
   }
-  // Another compiler and another effort do. A compiler that does not know itself has no key.
-  key_with(&room, "main", "", "", front_of(&room, other_compiler, Effort.Effort()), &i) != key
+  // A compiler that differs outside of its prover finds what the other one kept, and one with another prover does not.
+  // Nor does another effort. A compiler without a digest of its prover has no key.
+  let elsewhere = Compiler(whole = other_digest, prover = some_digest, price = other_digest)
+  key_with(&room, "main", "", "", front_of(&room, elsewhere, Effort.Effort()), &i) == key
+  let prover = Compiler(whole = some_digest, prover = other_digest, price = some_digest)
+  key_with(&room, "main", "", "", front_of(&room, prover, Effort.Effort()), &i) != key
   key_with(&room, "main", "", "", front_of(&room, some_compiler, Effort.Effort(draws = 1600)), &i) != key
-  key_with(&room, "main", "", "", front_of(&room, "", Effort.Effort()), &i) == ""
+  key_with(&room, "main", "", "", front_of(&room, Compiler(whole = some_digest), Effort.Effort()), &i) == ""
+  // A price goes by what prices, by the line and by the values that a use has to show, and by nothing else.
+  let cost = price_key(&room, some_compiler, key, [0, 1, 9])
+  length(cost) == Pens.digest_bytes and cost != key
+  price_key(&room, prover, key, [0, 1, 9]) == cost
+  price_key(&room, elsewhere, key, [0, 1, 9]) != cost
+  price_key(&room, some_compiler, key, [0, 1, 8]) != cost
+  price_key(&room, some_compiler, some_digest, [0, 1, 9]) != cost
+  price_key(&room, some_compiler, "", []) == "" and price_key(&room, Compiler(prover = some_digest), key, []) == ""
   // What comes from outside is not here to be read.
   key_with(&room, "outside", "", "", front, &i) == ""
   key_with(&room, "nowhere", "", "", front, &i) != key
@@ -342,18 +373,25 @@ example {
   let b = stack(Book)
   b.results.room.open(&arena.source)
   b.results.is_open = true
-  find(&b, some_compiler) == none and not has(&b, some_compiler)
-  put(&b, some_compiler, .tried)
+  find(&b, some_digest) == none and not has(&b, some_digest)
+  put(&b, some_digest, .tried)
   put(&b, "", .proved)
-  find(&b, some_compiler) == How.tried and find(&b, other_compiler) == none and find(&b, "") == none
-  put(&b, some_compiler, .proved)
-  find(&b, some_compiler) == How.proved
+  find(&b, some_digest) == How.tried and find(&b, other_digest) == none and find(&b, "") == none
+  put(&b, some_digest, .proved)
+  find(&b, some_digest) == How.proved
   // A changed word is there and no answer, whichever bit it is, and the next proof takes its place.
   for bit in 0..32 {
-    b.results.drop(some_compiler)
-    b.results.put(some_compiler, stack([u32(How.proved) ^ (1u32 << bit)]))
-    has(&b, some_compiler) and find(&b, some_compiler) == none
+    b.results.drop(some_digest)
+    b.results.put(some_digest, stack([u32(How.proved) ^ (1u32 << bit)]))
+    has(&b, some_digest) and find(&b, some_digest) == none
   }
-  put(&b, some_compiler, .proved)
-  find(&b, some_compiler) == How.proved
+  put(&b, some_digest, .proved)
+  find(&b, some_digest) == How.proved
+  // A price stands beside the lines, and the next one takes its place.
+  length(find_price(&b, other_digest)) == 0
+  put_price(&b, other_digest, [1, 2])
+  put_price(&b, "", [3])
+  find_price(&b, other_digest) == [1u32, 2] and length(find_price(&b, "")) == 0
+  put_price(&b, other_digest, [4])
+  find_price(&b, other_digest) == [4u32]
 }
