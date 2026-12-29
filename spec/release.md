@@ -295,6 +295,9 @@ across worlds. The first tick to modify an uncopied page must copy it first.
    entries, remove the old pair only after writing the new pair.
 5. Reclaim eligible saves as described below.
 
+A path in a store can be longer than the 259 characters that Windows takes as they stand: the host and `puckc` then
+open it in its extended form, `\\?\`, so a store lies as deep as its folder does.
+
 Before reading the index at launch and after the final save, finish
 `round` under `lock`. Before replay, sync `round` and its rename.
 Replay each entry unless the index has a higher number. Sync the index,
