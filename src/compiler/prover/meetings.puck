@@ -641,7 +641,9 @@ positional fn range_in(k: &Proof.Knowledge, way: Proof.Way, atom: u32) -> Bounds
 // What lies at [spot] where the way [way] leaves.
 //
 // Every way has the rows in one order but for what it wrote, and they are asked for in that order. So the search goes on
-// where the last one ended, and comes round.
+// where the last one ended, and comes round. It begins where it last found a row, also one that it came round to, or else
+// every search behind that one would walk to the end first. A way has one row of a spot at most, since whoever holds a
+// spot wrote there first or knew nothing there: where the search begins says nothing of what it finds.
 positional fn lies(k: &Proof.Knowledge, way: Proof.Way, spot: u32) -> u32 {
   let all = way.held.view(k.held.used()) else []
   let from = min(k.held_next, length(all))
@@ -650,7 +652,29 @@ positional fn lies(k: &Proof.Knowledge, way: Proof.Way, spot: u32) -> u32 {
     k.held_next = n
     return all[n].atom
   }
-  return first(for it in all[0..from] where it.spot == spot { it.atom }) else nowhere
+  for n in 0..from {
+    if all[n].spot != spot { continue }
+    k.held_next = n
+    return all[n].atom
+  }
+  return nowhere
+}
+
+example {
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  for spot in 1..=4u32 { k.room.push(&k.held, Contents.Held(spot = spot, atom = spot + 10)) }
+  let way = Proof.Way(held = Spans.between(at = 0, end = k.held.count))
+  let low = lies(&k, way, 1)
+  let high = lies(&k, way, 4)
+  let from_high = k.held_next
+  // This one lies in front of where the search begins.
+  let again = lies(&k, way, 2)
+  let from_again = k.held_next
+  let absent = lies(&k, way, 9)
+  low == 11 and high == 14 and from_high == 3 and again == 12 and from_again == 1 and absent == nowhere
+      and k.held_next == 1
 }
 
 // Has [it], which the first way knows of memory, lie there behind all of them: the same number, or one that lies where
