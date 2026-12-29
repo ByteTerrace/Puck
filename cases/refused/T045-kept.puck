@@ -2,6 +2,5 @@ module Handed
 fn both(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool {
   // says T045
   let kept = test
-  // says N008, N008
   return kept(v = a) and kept(v = b)
 }

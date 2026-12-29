@@ -82,6 +82,12 @@ positional fn note(c: &Writing.Writer, all: &Lists.List(u32), name: [u8], node: 
         name,
         "",
       )
+      // Where it is the only one that the clause names, the clause goes with it.
+      let lineage = c.s.tree.parent(node)
+      if c.s.kind(lineage) == .Lineage and c.s.count(lineage) == 1 {
+        let from = c.s.tree.tokens.gap(c.s.tree.node(lineage).first)
+        c.s.book.more(from, c.s.tree.span(lineage).end, "\nplaceholder: ")
+      }
     }
   }
   c.s.work.push(&all, run)

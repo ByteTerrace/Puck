@@ -164,6 +164,13 @@ positional fn array(
   own.marks = if writes then .sized | .writes else .sized
   if at == .local and (s.kind(s.tree.parent(node)) == .Let or s.kind(s.tree.parent(node)) == .Var) {
     s.tell(.T011, node, "A local holds a view of the buffer\nhelp: Omit the type here.", "", "")
+    // Where `stack` makes the buffer, the name has the type of its view by itself.
+    let local = s.tree.parent(node)
+    let value = s.part(local, max(s.count(local), 1) - 1)
+    if s.kind(value) == .Invoke and s.word(value, 0) == "stack" {
+      let colon = sat(s.tree.node(node).first - 1)
+      s.book.more(s.tree.tokens.gap(colon), s.tree.span(node).end, "\nfix: ")
+    }
     return s.desk.unknown
   }
   if at != .parameter and at != .behaviour {

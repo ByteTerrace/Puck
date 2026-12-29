@@ -148,7 +148,7 @@ export positional fn untyped(c: &Writing.Writer, found: Writing.Found, node: u32
     // The bits that `~` turns are those of a width, which its operand does not say here.
     Unary {
       if c.s.own(at) == "~" {
-        let _ = Operators.complement(&c, Operators.exact(Exacts.Number()), at, c.s.first(at))
+        let _ = Operators.complement(&c, Operators.exact(Exacts.Number()), at, c.s.first(at), 0)
       } else {
         no_type(&c, at)
       }

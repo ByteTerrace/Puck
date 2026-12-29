@@ -251,6 +251,10 @@ positional fn named_arm(c: &Writing.Writer, m: &Asked, arm: u32, region: u32, to
           name,
           "",
         )
+        // An arm that names others too keeps those.
+        if c.s.count(arm) == 2 {
+          c.s.book.more(c.s.tree.tokens.gap(c.s.tree.node(arm).first), c.s.tree.span(arm).end, "\nplaceholder: ")
+        }
       }
       m.named[nth] = one else { break }
       last = nth

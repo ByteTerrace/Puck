@@ -1,0 +1,14 @@
+// The state that runs under an earlier name of an instance is what the `migrate` of its module has to read.
+module Tank
+state {
+  millilitres: u64 = 0
+  level: u8 = 0
+  retired litres
+}
+migrate { millilitres = u64(old.litres) * 1000 }  // says F005 by compose
+world Yard {
+  rate 60
+  main: Tank()
+  extra: Tank() from spare
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

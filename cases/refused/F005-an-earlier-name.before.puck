@@ -1,10 +1,13 @@
+module Cask
+state { litres: u32 = 0 }
 module Tank
 state {
   litres: u32 = 0
   level: u8 = 0
 }
-world B {
+world Yard {
   rate 60
-  Tank()
+  spare: Cask()
+  main: Tank()
   budget { cpu 32 KiB, gpu 1 MiB }
 }

@@ -202,10 +202,15 @@ export positional fn word(s: &Subject, node: u32, at: u32) -> [u8] {
   return s.tree.tokens.text(wrap(s.tree.node(node).first + at))
 }
 
-/// The text of the operator or name that belongs to [node] itself.
+/// The text of the operator or name that belongs to [node] itself. Of `&&` and `||`, which the parser refuses, it is
+/// the `and` or `or` that the fix writes, so that the operands are read as that says.
 export positional fn own(s: &Subject, node: u32) -> [u8] {
   let token = s.tree.own_token(node) else { return "" }
-  return s.tree.tokens.text(token)
+  let text = s.tree.tokens.text(token)
+  if (text != "&" and text != "|") or s.tree.kind(node) != .Binary { return text }
+  let next = wrap(token + 1)
+  let is_doubled = s.tree.tokens.token(next).start == s.tree.tokens.gap(next) and s.tree.tokens.text(next) == text
+  return if not is_doubled then text else if text == "&" then "and" else "or"
 }
 
 // The most bytes of code that a message quotes, so that it stays one line of a terminal.

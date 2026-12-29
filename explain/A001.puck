@@ -4,4 +4,3 @@ fn last(n: u32) -> u32 {
   if n > 0 { x = n }
   return x  // says A001
 }
-// edits mend it

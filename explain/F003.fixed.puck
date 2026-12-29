@@ -1,0 +1,2 @@
+module Long
+state { a_shorter_name: u8 = 0 }

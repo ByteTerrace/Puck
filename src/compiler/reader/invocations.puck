@@ -103,7 +103,7 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
   }
   if let vector = Typing.vector_named(&c.s, c.s.word(callee, 0)) { return Route(means = .conversion, at = vector) }
   if local != nowhere {
-    not_callable(&c, callee)
+    if (c.draft.locals.get(local) else Draft.Local()).type != c.s.desk.unknown { not_callable(&c, callee) }
     return Route()
   }
   if what.means == .constant {
@@ -163,6 +163,11 @@ positional fn is_named(c: &Writing.Writer, type: u32, callee: u32) -> bool {
 
 positional fn called_constant(c: &Writing.Writer, callee: u32, name: [u8]) {
   c.s.tell(.N008, callee, "Cannot call constant `{a}` as a function\nhelp: Remove the parentheses.", name, "")
+  // Arguments would go with the parentheses, so those are left to the author.
+  let call = c.s.tree.parent(callee)
+  if c.s.count(c.s.part(call, 1)) == 0 {
+    c.s.book.more(c.s.tree.span(callee).end, c.s.tree.span(call).end, "\nsuggestion: ")
+  }
 }
 
 // A call of what another module exports.
