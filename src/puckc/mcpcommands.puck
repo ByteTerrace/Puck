@@ -77,7 +77,7 @@ example {
 positional fn is_writer(words: [[u8]]) -> bool {
   let writers: [[u8]] = [
     CommandLine.verb_rename, CommandLine.verb_change, CommandLine.verb_move, CommandLine.verb_edit,
-    CommandLine.verb_format, CommandLine.verb_seed, CommandLine.verb_worktree
+    CommandLine.verb_format, CommandLine.verb_seed, CommandLine.verb_land, CommandLine.verb_worktree
   ]
   let first = words[0] else ""
   return any(for one in writers { one == first }) or any(for one in words {

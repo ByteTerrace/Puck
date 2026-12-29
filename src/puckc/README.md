@@ -477,6 +477,52 @@ Git checks out a text file instead. Follow the link in [AGENTS.md](../../AGENTS.
 [ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link
 that folder alone, and run it at the root.
 
+## Landing
+
+    puckc land 140
+
+runs what a landing runs, in the same way on every system, and holds it against landing 139: `--before <M>` names another
+one, which is needed where the name is no number. The landing keeps its results in `out/t140`, and the builds of its
+worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
+[seed](../../bootstrap/seed/README.md), so run it whole on the machine that is meant for that. `--seed-by <compiler>`
+makes the first seed with another compiler than the one in the checkout.
+
+The groups are [a table](landings.puck): the name of each, when it runs and on how many cores, what it runs, what it
+keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone. The seed that
+was made does the rest: the lanes `a` to `d` side by side where the machine has the cores of all of them, else one after
+the other, and then the groups that take all cores. `--only <group>`, as often as wanted, runs those alone in
+`out/t140-only`, which is nobody's baseline.
+
+Each group says `name: ok` or `name: BAD why` and how long it took. A group that compared nothing, ended without a
+verdict or did not run is `BAD`. The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
+
+The folder of a landing is what the next one is held against:
+
+| File | What it holds |
+|---|---|
+| `commit` | The commit that the landing began at |
+| `puckc.exe` or `puckc` | The seed that it made, which that commit does not have |
+| What the table names under what a group keeps | What that group found |
+| `landed` | The names of these, written once all groups have run, whatever their verdicts |
+
+All of that is looked for before anything is removed. A commit that is no ancestor of HEAD, or a file that `landed` names
+and that is not there, is `NO BASELINE`, and nothing changes. A folder without `landed` needs `commit` and
+`cases-new.txt`, and with a file `by-land` its seed and what its groups compare. A group that `landed` does not name keeps
+its first result and says so.
+
+Each group writes what the programs said to files of the landing, and the words of a verdict say where to look. Some
+groups read files of the checkout that Git does not have:
+
+| Path | Group | |
+|---|---|---|
+| `out/held/<folder>/*.puck` | `hold` | Small programs whose first line says `// wrong` or `// right`. Without a folder it is `BAD`. |
+| `out/reproductions/*.puck` | `kept` | Programs that have to be answered as they were. Without one it is `BAD`. |
+| `out/known-world-checks.txt` | `worlds-check` | The failures of the worlds that are known. Without the file none is. |
+| `out/known-states.txt` | `states` | The lines in short of `states` that are known. Without the file none is. |
+
+`pages` needs `node`, and is `BAD` without it. Where the layout of states changed with intent, `--keep-states <why>` has
+`states` write what it expects anew: review and commit what it wrote.
+
 ## A page of the web
 
     puckc page --serve
