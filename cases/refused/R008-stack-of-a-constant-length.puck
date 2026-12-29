@@ -1,0 +1,10 @@
+// The most that one stack buffer holds is a mebibyte, also where its length is a constant.
+raw module Rooms
+fn whole() -> u64 { return length(stack([u8; 1048576])) }
+fn more() -> u64 {
+  return length(stack([u8; 1048577]))  // says R008 "more than 1048576 bytes"
+}
+struct Wide { a: [u64; 131073] }
+fn made() {
+  let _ = stack(Wide)  // says R008 "more than 1048576 bytes"
+}

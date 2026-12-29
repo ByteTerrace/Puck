@@ -162,17 +162,19 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   let ran = stack(Lists.List(Worldmaking.Ran))
   if has_plans {
     Assembling.add_all(&m, &w, sources)
-    if let last = earlier[sat(length(earlier) - 1)] {
+    // Each of them ran by itself, so two can have left the same module in different layouts.
+    for last in earlier {
       let text = m.read(last.text) else ""
       let files = stack([Worldmaking.Added(path = m.shown(last.text), text = text, is_asked = true)])
       if not Worldmaking.ran_before(&w, files, Commands.deep_crew(&m), &ran) {
         m.room.push_all(&to.stops, w.program.messages.used())
         can_go = false
+        break
       }
-      for one in ran.used() {
-        Sourcing.runs(&h.program, one.name, one.state)
-        Sourcing.runs(&w.program, one.name, one.state)
-      }
+    }
+    for one in ran.used() {
+      Sourcing.runs(&h.program, one.name, one.state)
+      Sourcing.runs(&w.program, one.name, one.state)
     }
   }
   if can_go {
@@ -195,9 +197,11 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     }
   }
   to.went = to.wrong == 0 and to.stops.count == 0 and order.by != .check
-  Worldmaking.close(&w)
   let edits = stack(Lists.List(Edit))
   put_edits(&m, first.path, h.program.told.used(), &edits)
+  // What is wrong with a world is told by the maker of worlds, with edits of its own.
+  put_edits(&m, first.path, w.program.told.used(), &edits)
+  Worldmaking.close(&w)
   if to.went and order.by == .measure {
     let again = stack(Making.Making)
     if not Making.open(&again, &m.system) { return no_memory() }

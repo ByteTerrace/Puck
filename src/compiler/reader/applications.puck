@@ -58,7 +58,10 @@ export positional fn begins(
   let f = c.s.m.functions.get(at) else { return c.broken() }
   if f.state == .broken { return c.broken() }
   let leads: u32 = if led.is == .nothing then 0 else 1
-  if leads == 1 and f.params.count == 0 {
+  // A struct or an enum is never a number, a `bool` or a vector, so such a first parameter does not take it.
+  let takes_first = if let first = c.s.m.params.get(f.params.start) then c.s.row(first.type).is.form != .plain else true
+  let is_taken = f.params.count != 0 and (takes_first or c.s.row(led.type).is.form == .plain)
+  if leads == 1 and not is_taken {
     let callee = c.s.first(node)
     Naming.no_method(&c, callee, led, c.s.tree.tokens.text(sat(c.s.tree.node(callee).end - 1)), true)
     return c.broken()

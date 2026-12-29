@@ -899,7 +899,7 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
   // `stack(size(T))` is so many bytes too.
   let is_size = c.s.m.is_raw and kind == .Invoke and c.s.word(one, 0) == "size" and is_of_type(&c, one)
   if kind == .Number or bytes_said.is_there or is_size {
-    let bytes = Typing.counted(&c.s, one, 1 << 20)
+    let bytes = Typing.counted(&c.s, one, Types.most_stack_bytes)
     let type = c.s.typed(Types.Type(form = .array, of = c.s.plain(.u8), count = max(c.s.row(bytes).is.count, 1)))
     let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true)), [])
     let pointer = c.s.plain(.ptr)
@@ -929,7 +929,7 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     takes_parts(&c, &state, 1)
     return
   }
-  if not Rooms.can_begin(&c, type, one, node) {
+  if not Rooms.can_begin(&c, type, one, node) or not fits_stack(&c, node, type) {
     is_all(&state, c.broken())
     return
   }
@@ -947,6 +947,22 @@ positional fn is_of_type(c: &Writing.Writer, node: u32) -> bool {
   if c.s.count(args) != 1 { return false }
   let of = c.s.first(c.s.first(args))
   return c.s.kind(of) != .Name or c.draft.find(c.s.name(of, 0)) == nowhere
+}
+
+// Whether one stack buffer of the type [type] is within its limit, which the call [node] of `stack` is told if not.
+// Of a type that is left open nobody knows here how large it is.
+positional fn fits_stack(c: &Writing.Writer, node: u32, type: u32) -> bool {
+  let row = c.s.row(type)
+  if row.traits & .open != .none or row.bytes <= Types.most_stack_bytes { return true }
+  c.s.book.number = Types.most_stack_bytes
+  c.s.tell(
+    .R008,
+    node,
+    "This stack buffer takes more than {number} bytes\nhelp: Limit the length.",
+    "",
+    "",
+  )
+  return false
 }
 
 // `stack([T; n])`: a view of as many, of which the greatest number has to be known.
@@ -975,6 +991,10 @@ positional fn begins_elements(c: &Writing.Writer, state: &Invoked, type: u32) {
     var array = Types.Type(form = .array, of = of, count = c.s.row(count).is.count)
     if Opens.is_open(&c.s.desk, count) { array.by = c.s.list_of([count]) }
     let whole = c.s.typed(array)
+    if not fits_stack(&c, node, whole) {
+      is_all(&state, c.broken())
+      return
+    }
     let at = d.work(Core.Step(op = .stack, type = d.place_type(whole, true), node = node), [])
     let _ = d.put(Core.Step(op = .begin, flags = .made, type = whole), stack([at]))
     let shown = Settling.whole_view(&c, at, whole, true)
@@ -1055,7 +1075,7 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   // A whole number here says how many bytes there are, which takes a constant.
   let of = c.s.row(found.type).is
   if of.form == .plain and of.lanes <= 1 and of.kind.is_integer() {
-    Typing.no_count(&c.s, one, 1 << 20)
+    Typing.no_count(&c.s, one, Types.most_stack_bytes)
     return c.broken()
   }
   let at = d.work(Core.Step(op = .stack, type = d.place_type(found.type, true)), [])

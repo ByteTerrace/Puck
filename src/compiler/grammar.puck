@@ -1765,8 +1765,10 @@ positional fn while_statement(p: &Parser) {
       let say = "`while` loop requires `bound N` (or `unbounded` in node code)\nhelp: Write how many iterations it takes at most. One more is a fault."
       p.report(.S005, p.start, p.end, say, "", "")
       p.book.more(p.before, p.before, "\nsuggestion:  bound 64")
+      p.close(most, .Error)
+    } else {
+      p.close(most, .Missing)
     }
-    p.close(most, .Missing)
   }
   p.block()
   p.close(from, .While)

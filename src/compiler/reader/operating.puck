@@ -270,12 +270,12 @@ export positional fn unary(c: &Writing.Writer, state: &Sign, given: Writing.Foun
   let is_plain = sign == "~" and c.s.row(state.want).is.form == .plain
   if is_plain and given.is == .waiting and (around == .Conditional or around == .Match) {
     c.sense = state.sense
-    return Operators.complement(&c, Operators.exact(Exacts.Number()), state.node, x)
+    return Operators.complement(&c, Operators.exact(Exacts.Number()), state.node, x, state.want)
   }
   let found = Settling.asked(&c, given, x)
   c.sense = state.sense
   if found.is == .broken { return found }
-  if sign == "~" { return Operators.complement(&c, Operators.typed(&c, found, x), state.node, x) }
+  if sign == "~" { return Operators.complement(&c, Operators.typed(&c, found, x), state.node, x, state.want) }
   return Operators.negated(&c, found, state.node, x)
 }
 
@@ -704,9 +704,15 @@ export positional fn rests_first(c: &Writing.Writer, state: &Compared, first: Wr
   return beside_due(&c, first, Writing.Found(is = .value, type = type), 0, formula_in(&c, said))
 }
 
+// Whether [x], on the left of a comparison, is a comparison itself, which the parser told (`S008`).
+positional fn is_chained(c: &Writing.Writer, x: u32) -> bool {
+  return c.s.kind(x) == .Binary and is_compared(&c, x)
+}
+
 /// Takes the left side, and says what the right one is wanted as.
 export positional fn wants_second(c: &Writing.Writer, state: &Compared, first: Writing.Found) -> u32 {
   state.first = side(&c, first, state.x)
+  if is_chained(&c, state.x) { return 0 }
   let has = if state.first.is == .value or state.first.is == .place then Operators.bare(&c, state.first.type) else 0
   c.sense.exact_lanes = state.first.is == .value and state.first.is_formula and c.s.kind(state.y) == .Group
   if state.first.is_cut and Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, state.y)) { return c.s.plain(.i64) }
@@ -734,7 +740,7 @@ export positional fn compared(
   let one = if first.is == .constant then Constants.value_of(&c, first, x) else first
   let other = side(&c, second, y)
   let two = if other.is == .constant then Constants.value_of(&c, other, y) else other
-  if one.is == .broken or two.is == .broken { return c.broken() }
+  if one.is == .broken or two.is == .broken or is_chained(&c, x) { return c.broken() }
   if one.is == .nothing or two.is == .nothing {
     c.s.tell(
       .T007,
