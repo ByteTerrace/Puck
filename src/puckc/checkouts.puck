@@ -145,10 +145,10 @@ export positional fn add_services(m: &Shell.Shell, system: Systems.System, paths
       m.room.push(&paths, one)
     }
   }
-  // No program imports this one: the linker calls it in front of `entry` in a program for x86-64.
+  // No program imports this one: the linker calls it in front of `entry` in a program for x86-64. It goes along also
+  // where the program has a module of that name of its own, which the linker then refuses.
   if let at = first_position(for it in names.used() where it.text == StopWords.hearer) {
-    let is_theirs = any(for it in files.used() { declares(text_of(&m, it), StopWords.hearer) })
-    if let one = there.get(at) { if not is_theirs { m.room.push(&paths, one) } }
+    if let one = there.get(at) { m.room.push(&paths, one) }
   }
 }
 

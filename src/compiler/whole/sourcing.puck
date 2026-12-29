@@ -434,6 +434,24 @@ export positional fn needs(p: &Program, name: [u8]) {
   }
 }
 
+/// Whether two modules called [name] were added whose files do not have the same text. The same file from two places,
+/// as two checkouts give it, is one module.
+export positional fn has_two(p: &Program, name: [u8]) -> bool {
+  let t = &table(&p)[0] else { return false }
+  for k in 0..p.units.count {
+    let one = p.units.get(k) else { break }
+    if t.run(one.name) != name { continue }
+    let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
+    for n in 0..k {
+      let other = p.units.get(n) else { break }
+      if t.run(other.name) != name { continue }
+      let before = &view_from_pointer(&[Files.File], ptr(other.file), 1)[0]
+      if before.tree.tokens.source != file.tree.tokens.source { return true }
+    }
+  }
+  return false
+}
+
 /// Has each module of the name [name] that was added be read, though nobody asks what is wrong with it.
 export positional fn reads(p: &Program, name: [u8]) {
   let t = &table(&p)[0] else { return }

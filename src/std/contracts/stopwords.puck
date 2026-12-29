@@ -7,6 +7,9 @@ import Texts
 /// The exit code of a linked program that stops itself.
 export const exit_code: u32 = 70
 
+/// The name of this module, which a program with another one of it cannot be linked with.
+export const own_name: [u8] = "StopWords"
+
 /// The module of each system in `src/system` that hears the stops of a linked program.
 export const hearer: [u8] = "Stops"
 

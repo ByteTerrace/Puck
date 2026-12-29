@@ -12,9 +12,6 @@ export const first: [u8] = "stop'begin"
 /// The function of the system's module [StopWords.hearer] that hears.
 export const hears: [u8] = "hear_stops"
 
-/// A program with a module of this name brings a handler of its own, as the host and `puckc` do, and gets no other one.
-export const own: [u8] = "Faults"
-
 /// Puts behind [to] the steps of the function. [hear] is the name that [hears] has in the steps of the program, and
 /// [behind] that of the function that it calls then.
 export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), hear: [u8], behind: [u8]) {

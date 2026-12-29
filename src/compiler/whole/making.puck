@@ -196,6 +196,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   p.lines = order.polishes or order.lines
   p.checks_trials = order.checks_trials
   if is_guarded(order) { Sourcing.needs(&p, Guarding.asker) }
+  if may_hear(order) { Sourcing.needs(&p, StopWords.hearer) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
   if p.wrong > 0 and not order.keeps_on { return false }
@@ -216,6 +217,10 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   }
   if is_guarded(order) and (asked.older == 0 or asked.newer == 0) {
     return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")
+  }
+  if may_hear(order) {
+    let why = unheard(&h, order, asked)
+    if why != "" { return refuse(&h, why) }
   }
   h.versions.make()
   if not tells_difference(&h) { return false }
@@ -682,23 +687,27 @@ positional fn deepens(order: Order) -> bool {
   return not order.windows and Targets.row(order.target).way != .module
 }
 
-// Whether a handler of stops is put in front of the program: in one for x86-64 that the system starts and that brings no
-// handler of its own. ARM64 and the web have none.
-positional fn may_hear(h: &Making, order: Order) -> bool {
+// Whether a handler of stops is put in front of the program: in each one for x86-64 that the system starts. ARM64 and
+// the web have none.
+positional fn may_hear(order: Order) -> bool {
   let row = Targets.row(order.target)
   if order.examples or order.workloads or order.is_library or order.runs_here { return false }
-  return row.way != .module and row.chip == .x64 and not has_read(&h, Hearing.own)
+  return row.way != .module and row.chip == .x64
 }
 
-// Whether the program has the module [name].
-positional fn has_read(h: &Making, name: [u8]) -> bool {
-  let p = &h.program
-  let types = &Sourcing.table(&p)[0] else { return false }
-  for k in 0..p.units.count {
-    let unit = p.units.get(k) else { break }
-    if unit.read != 0 and types.run(unit.name) == name { return true }
+// Why the stops of such a program cannot be told, or nothing. The linker finds its handler by the name of a module, so a
+// program that has another module of such a name is refused and never takes the place of the handler.
+positional fn unheard(h: &Making, order: Order, asked: Asked) -> [u8] {
+  if Sourcing.has_two(&h.program, StopWords.hearer) {
+    return "a module of the program is called `Stops`, as the one of `src/system` is that `puckc link` calls in front of `entry`. Give it another name"
   }
-  return false
+  if Sourcing.has_two(&h.program, StopWords.own_name) {
+    return "a module of the program is called `StopWords`, as one of `src/std` is that the handler of stops is made of. Give it another name"
+  }
+  if asked.hear != 0 { return "" }
+  return if order.windows
+      then "a program says why it stops by `src/system/win/stops.puck`. Include that file"
+      else "a program says why it stops by `src/system/linux/stops.puck`. Include that file"
 }
 
 // Whether something runs first that asks for the processor ([Guarding]): in a program for ISA 2 that goes elsewhere.
@@ -760,7 +769,7 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
     asked.older = asks_of(&h, Guarding.asker, Guarding.baseline)
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
   }
-  if may_hear(&h, order) { asked.hear = asks_of(&h, StopWords.hearer, Hearing.hears) }
+  if may_hear(order) { asked.hear = asks_of(&h, StopWords.hearer, Hearing.hears) }
   if order.examples or order.workloads {
     for k in 0..p.units.count {
       let unit = p.units.get(k) else { break }

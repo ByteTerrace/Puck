@@ -500,7 +500,8 @@ file that one of them wrote.
 
 `puckc link` puts the modules of [`src/system`](../system/README.md) that a program imports to it by itself, those of the
 system behind `--platform`. A path on the command line that has a module of that name goes before them. It adds `Stops`
-too, by which [a program that stops itself says why](../../spec/executables.md#4-a-program-that-stops-itself).
+too, by which [every linked program for x86-64 says why it stops](../../spec/executables.md#4-a-program-that-stops-itself),
+and refuses a program with another module of that name.
 
 Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
 twice, and what a pass reads six times more, once for each pass that reads it.
