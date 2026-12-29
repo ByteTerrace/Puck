@@ -305,10 +305,8 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
   var name: [u8] = ""
   for i in 0..length(known) {
     w.world.open(i)
-    if w.world.is_unreadable {
-      let unread: [u8] = known[i].name
-      w.halt(.order, w.supply.joined(["cannot read the interface of `", unread, "`"]))
-    }
+    let unread: [u8] = w.world.unreadable
+    if unread != "" { w.halt(.order, w.supply.joined(["cannot read the interface of `", unread, "`"])) }
     let one = &known[i]
     if one.bytes != "" and w.digest(one.bytes) == binding { name = one.face.module }
   }

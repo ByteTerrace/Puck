@@ -1,0 +1,20 @@
+/// The state that `widened-past-sixteen-bytes.puck` takes over.
+module Purse
+
+export struct Coin { worth: u128 = 7 }
+export enum Held { empty big }
+
+state {
+  count: u32 = 0
+  coin: Coin
+  owed: [i128; 2] = -3
+  held: Held = .big
+}
+
+tick { count = sat(count + 1) }
+
+world w {
+  rate 60
+  Purse()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

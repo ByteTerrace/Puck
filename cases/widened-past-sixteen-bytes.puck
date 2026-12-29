@@ -1,0 +1,24 @@
+// An edit that takes numbers of 128 bits to 256 carries them over, and gives a variant that had no value the one that
+// it says, in all four words. `widened-past-sixteen-bytes.before.puck` is the program before.
+module Purse
+
+const high: u256 = (1u256 << 192) | (2u256 << 128) | (3u256 << 64) | 4
+
+export struct Coin { worth: u256 = 7 }
+export enum Held { empty big(u256 = high) }
+
+state {
+  count: u32 = 0
+  coin: Coin
+  owed: [i256; 2] = -3
+  held: Held = .big(high)
+}
+
+tick { count = sat(count + 1) }
+
+world w {
+  rate 60
+  Purse()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+// puckc run --headless --fresh --ticks 3 --out out/own prints "Purse.held.big = 6277101735386680764516354157049543343084444891548699590660"

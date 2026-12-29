@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 24]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 25]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -93,8 +93,6 @@ const long: u32 = 8
 const float16: u32 = 13
 const float32: u32 = 14
 
-/// The bits of one number, whatever its size.
-export struct Lane { low: u64 high: u64 }
 /// Numbers in a value of a type: the byte at which the first lies, the bytes of each, and how many follow each other.
 export struct Part { at: u32 bytes: u32 lanes: u32 }
 
@@ -116,7 +114,9 @@ export struct Member {
   /// As what it begins: 0 if the declaration does not say it, 1 for a value, which each element of an array has, and 2
   /// for the values of all elements.
   begins: u32 = 0
-  lanes: [Lane] = []   /// that value, or those values
+  /// That value, or those values: the bits of each number of [Type.parts], so that a number that lies in several words,
+  /// as one of 256 bits does, has one for each.
+  lanes: [u256] = []
   called: [u8] = ""    /// what JSON calls it, if not by its name
   by: u32 = 0          /// 1 more than the number left open that it begins as, as a type, or 0
   bits: u32 = 0        /// 1 more than the number of the bits of an array that are used, as a type, or 0
@@ -129,7 +129,7 @@ export struct Variant {
   bare: [[u8]] = []    /// the earlier names of which the value is not kept
   type: u32 = 0        /// 1 more than the type of the value that it holds, or 0
   begins: bool = false  /// whether that value can be left out
-  lanes: [Lane] = []   /// as what it begins
+  lanes: [u256] = []   /// as what it begins, as [Member.lanes]
   called: [u8] = ""    /// what JSON calls it, if not by its name
 }
 
@@ -169,7 +169,7 @@ export struct Type {
   align: u32 in 0..=Measures.most_align = 0          /// 0 for a type of which there is no value
   parts: [Part]        /// its numbers. An array has none.
   begins: bool         /// whether a value of it can be left out
-  start: [Lane]        /// as what it begins, or nothing where that is all zeros
+  start: [u256]        /// as what it begins, as [Member.lanes], or nothing where that is all zeros
   makes: bool          /// whether a population lies in it
   holds: Holds         /// what else lies in it
   zero: bool           /// whether all zeros are a value of it
@@ -228,7 +228,7 @@ export struct Version { kind: u32 lanes: u32 as: Function }
 export struct Generic { name: [u8] type: [u8] lanes: [u8] versions: [Version] }
 
 export struct Input { name: [u8] type: u32 }
-export struct Constant { name: [u8] type: u32 lanes: [Lane] }
+export struct Constant { name: [u8] type: u32 lanes: [u256] }   /// [lanes] has each number whole
 
 /// The marks of an interface: its module works with raw memory, it implements a declared interface, and that is raw.
 export const raw: u32 = 1
@@ -516,17 +516,13 @@ export positional fn member_at(types: [Type], record: u32, member: u32) -> u32 {
 }
 
 /// Writes [value], which are the numbers in the [parts] of a type, into [to] as a state holds a value of it.
-export positional fn write_value(to: &[u8], parts: [Part], value: [Lane]) {
+export positional fn write_value(to: &[u8], parts: [Part], value: [u256]) {
   var next: u32 = 0
   for part in parts {
     for i in 0..part.lanes {
       let lane = value[next] else { return }
-      let bytes = stack([u8; 16])
-      store(u64, bytes[0..8], lane.low)
-      store(u64, bytes[8..16], lane.high)
       let from = part.at + u64(i) * part.bytes
-      let number = bytes[0..part.bytes] else { return }
-      if let place = &to[from..from + part.bytes] { Views.copy(to = place, from = number) }
+      if let place = &to[from..from + part.bytes] { Views.write_number(place, 0, part.bytes, lane) }
       next += 1
     }
   }
@@ -622,11 +618,11 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
       // One number begins as `none`, which need not be zeros.
       if let empty = pattern {
         if empty != 0 {
-          let start = room([Lane; 1], &p.from) else {
+          let start = room([u256; 1], &p.from) else {
             p.short = true
             return
           }
-          start[0] = Lane(low = wrap(u64(empty)), high = wrap(u64(empty >> 64)))
+          start[0] = u256(empty)
           t.start = start
         }
       }
@@ -717,7 +713,7 @@ positional fn measure_named(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
 }
 
 positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
-  let start = stack(Lists.List(Lane))
+  let start = stack(Lists.List(u256))
   var begins = true
   t.holds = if t.form == .asking then .place else .none
   // What it says of its members holds for zeros if that is what is added to them.
@@ -734,11 +730,11 @@ positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) 
     t.zero = t.zero and of.zero
     let own = if m.begins != 0 then m.lanes else of.start
     for i in 0..lanes(of.parts) {
-      if not Growable.push(to = &start, item = own[i] else Lane(low = 0, high = 0), from = &p.from) { p.short = true }
+      if not Growable.push(to = &start, item = own[i] else 0, from = &p.from) { p.short = true }
     }
   }
   t.begins = begins
-  if any(for one in start.used() { one.low | one.high != 0 }) { t.start = start.used() }
+  if any(for one in start.used() { one != 0 }) { t.start = start.used() }
 }
 
 // ---- The bytes
@@ -746,22 +742,18 @@ positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) 
 positional fn names(p: &Pens.Pen, it: [[u8]]) -> [[u8]] {
   return p.list(items = it, each = (one) { p.string(one) })
 }
-positional fn some_lanes(p: &Pens.Pen, count: u32, it: [Lane]) -> [Lane] {
+positional fn some_lanes(p: &Pens.Pen, count: u32, it: [u256]) -> [u256] {
   need(&p, not p.writes or length(it) == count)
-  return p.rows(count = count, items = it, each = (one) { Lane(low = p.long(one.low), high = p.long(one.high)) })
+  return p.rows(count = count, items = it, each = (one) { some_mask(&p, one) })
 }
 
 positional fn some_facts(p: &Pens.Pen, it: [Fact]) -> [Fact] {
-  return p.rows(count = p.byte(clamp(length(it))), items = it, each = (one) {
+  return p.list(items = it, each = (one) {
     let said = p.string(one.said)
     let plus = p.string(one.plus)
-    Fact(
-      said = said,
-      plus = plus,
-      terms = p.rows(count = p.byte(clamp(length(one.terms))), items = one.terms, each = (n) {
+    Fact(said = said, plus = plus, terms = p.list(items = one.terms, each = (n) {
         Term(of = p.byte(n.of), leaf = p.word(n.leaf), times = p.string(n.times), lane = p.byte(n.lane))
-      }),
-    )
+      }))
   })
 }
 
@@ -1097,13 +1089,19 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
   let types = room([Type; 5], &arena.source) else { return }
-  let lanes = room([Lane; 1], &arena.source) else { return }
+  let lanes = room([u256; 1], &arena.source) else { return }
   let one = room([Member; 2], &arena.source) else { return }
   let two = room([Member; 2], &arena.source) else { return }
   let variants = room([Variant; 2], &arena.source) else { return }
   let takes = room([u32; 1], &arena.source) else { return }
   let functions = room([Function; 1], &arena.source) else { return }
-  lanes[0] = Lane(low = 7, high = 0)
+  // More than a byte counts.
+  let facts = room([Fact; 300], &arena.source) else { return }
+  let numbers = room([Constant; 1], &arena.source) else { return }
+  let whole = room([u256; 1], &arena.source) else { return }
+  whole[0] = (1u256 << 200) | 7
+  numbers[0] = Constant(name = "much", type = 1, lanes = whole)
+  lanes[0] = 7
   types[0].form = .number
   types[0].kind = 2
   types[0].count = 1
@@ -1136,7 +1134,7 @@ example {
     positional = false,
     names = [],
     outside = "",
-    facts = [],
+    facts = facts,
     keeping = keeps_all,
     keeps = [],
     tells = [],
@@ -1146,11 +1144,12 @@ example {
   it.module = "Door"
   it.types = types
   it.functions = functions
+  it.numbers = numbers
   let p = stack(Pens.Pen)
   p.write(&arena.source)
   // The default inside the optional has the two numbers of the record, and no fewer.
   not pass(&p, &it)
-  let inside = room([Lane; 2], &arena.source) else { return }
+  let inside = room([u256; 2], &arena.source) else { return }
   inside[1] = lanes[0]
   variants[1].lanes = inside
   p.write(&arena.source)
@@ -1162,7 +1161,9 @@ example {
   r.read(text, &arena.source)
   pass(&r, &back)
   let first = back.functions[0] else { return }
-  first.asker == 1 and first.name == "open"
+  first.asker == 1 and first.name == "open" and length(first.facts) == 300
+  let much = back.numbers[0] else { return }
+  (much.lanes[0] else 0) == (1u256 << 200) | 7
   // Behind the first number the optional begins at a multiple of 8, and its value 4 bytes behind that.
   extent(back.types, 4) == Measures.Extent(bytes = 24, align = 8)
   let pair = back.types[2] else { return }

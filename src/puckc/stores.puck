@@ -1871,7 +1871,7 @@ positional fn say_all(
       }
       let arena = Holdings.arena_of(bytes)
       if chosen.count != 1 { m.room.push_all(&whole, m.room.joined(["# ", called, "\n"])) }
-      let _ = Holdings.say(&m, &laid, layouts.used(), arena, &whole, shows)
+      if not Holdings.say(&m, &laid, layouts.used(), arena, &whole, shows).whole { is_all = false }
       let id = stack([u8; 32])
       c.identity.world_id(id)
       let print = Holdings.fingerprint(&m, id, c.tick, zeros, arena)
