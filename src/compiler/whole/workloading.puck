@@ -241,10 +241,10 @@ example {
   not addresses(&r, here, there, &found)
 }
 
-/// Runs the block [f] of [m], which takes what [i] says, until [most] inputs reach the call of [copy] that ends it,
-/// and for no more than twice as many draws. They hang on [name] and on [seed], and are the same for the same two. With [places] each
-/// runs a second time with all buffers and tables lying further on, which says where the first one has addresses.
-/// Returns `false` if the system gives no memory.
+/// Runs the block [f] of [m], which takes what [i] says, until [most] inputs reach the call of [copy] that ends it, and
+/// for no more than twice as many draws. They hang on [name] and on [seed], and are the same for the same two. With
+/// [places] each runs a second time with all buffers and tables lying further on, which says where the first one has
+/// addresses. Returns `false` if the system gives no memory.
 export positional fn gather(
   i: &Domains.Inputs,
   m: &Pir.Module,

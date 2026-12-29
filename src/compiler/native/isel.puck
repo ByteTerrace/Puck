@@ -1211,14 +1211,7 @@ positional fn way(
 
 // Goes on at the label [to] if the condition of the branch at [place] is [holds], and else right behind, with the one
 // way of it written where the condition holds ([echoed]).
-positional fn echo(
-  w: &Work,
-  m: &Pir.Module,
-  place: u32,
-  holds: bool,
-  to: u32,
-  at: End,
-) depth deepest bound most_calls {
+positional fn echo(w: &Work, m: &Pir.Module, place: u32, holds: bool, to: u32, at: End) depth deepest bound most_calls {
   let s = &w.s
   let step = s.body.steps[place] else { return }
   if step.mark != 0 { s.code.statement = step.mark }
