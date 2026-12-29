@@ -466,8 +466,9 @@ fn @main(%k: u32, %a: u32) -> (u32) effect pure {
   %one = const u32 1
   %three = const u32 3
   %low = const u32 255
+  %j = prove %k, 0, 15
   %t = address @classes
-  %at = index %t, %k, 1
+  %at = index %t, %j, 1
   %class = load u8, %at + 0
   %q0 = eq %class, %c0
   %r0 = if guessed %q0 -> (u32) {
