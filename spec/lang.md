@@ -1599,6 +1599,10 @@ See [switch order](input.md#under-an-edit) and [what survives](layout.md#7-zeroi
 
 Call the functions of an interface by its name, as those of a module; implement it after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
 
+The instances of a world or a node bind an interface to the module that implements it. A program that `link` makes has
+no instances and binds none, so a call of a function of an interface [is refused](../cases/link-binds-no-interface.puck)
+there.
+
 ```puck
 interface Tides {
   fn now() -> u64
