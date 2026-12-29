@@ -222,8 +222,8 @@ positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
     for page in (b.facts.facts[at] else SourceFacts.Facts()).pages {
       if page.is_plan { continue }
       if let first = on_shelf(&to, page.name) {
-        let one = b.files.files.get(first) else continue
-        let two = b.files.files.get(at) else continue
+        let one = b.files.files.get(first) else { continue }
+        let two = b.files.files.get(at) else { continue }
         if one.text != two.text {
           m.room.push(&to.others, Other(name = page.name, at = at))
         }
