@@ -1,4 +1,4 @@
-// puckc ask Deep.half --code --arm64 fails "R008 The stack frame of `half` is too large for arm64"
+// puckc ask Deep.half --code --arm64 fails "R008 The stack frame of `half` is 16 MiB or more, which arm64 does not take"
 module Deep
 // As many bytes as a frame of ARM64 may not hold.
 const n: u32 = 16777216
