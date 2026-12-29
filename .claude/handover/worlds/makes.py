@@ -1,12 +1,12 @@
 # Two compilers make the compiler in turn, each into a fresh folder with a fresh cache: python3 makes.py <checkout> <out folder> <one|all> <order, such as ABABBA> A=<puckc> B=<puckc>
-# one: on thread 2 alone with PUCK_CORES=1. all: on all threads, PUCK_CORES unset. No other PUCK_ variable is handed on. A digit in the order repeats nothing: each letter is one run.
+# one: on thread 2 alone with PUCK_CORES=1 and --cores 1, for 133 and later read only the option; CORES=0 leaves it out for compilers that do not take it. all: on all threads, PUCK_CORES unset. No other PUCK_ variable is handed on. A digit in the order repeats nothing: each letter is one run.
 # Times are of wait4 for the command and what it waited for, user and system apart. The peak is ru_maxrss, the largest resident size of one process, and the most
 # that all processes of the command held together, looked at every 0.25 s from thread 0. It appends to <out folder>/makes-<way>.jsonl.
 import collections,glob,hashlib,json,os,shutil,statistics as st,subprocess,sys,time
 W,O,WAY,ORDER=sys.argv[1],os.path.abspath(sys.argv[2]),sys.argv[3],sys.argv[4]; P=dict(a.split('=') for a in sys.argv[5:]); os.makedirs(O,exist_ok=True)
 read=lambda p:open(p).read().strip()
 F='/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq'
-ENV={k:v for k,v in os.environ.items() if not k.startswith('PUCK_')}|({'PUCK_CORES':'1'} if WAY=='one' else {})
+ENV={k:v for k,v in os.environ.items() if not k.startswith('PUCK_') and k!='CORES'}|({'PUCK_CORES':'1'} if WAY=='one' else {})
 os.sched_setaffinity(0,{0})
 def ticks():
     r={}
@@ -27,7 +27,7 @@ print(state(),flush=True); print({b:hashlib.sha256(open(p,'rb').read()).hexdiges
 for i,b in enumerate(ORDER):
     d='%s/%s-%d-%s'%(O,WAY,i,b); shutil.rmtree(d,ignore_errors=True); os.makedirs(d); time.sleep(5)
     log=open(d+'.log','w'); busy=ticks(); clock=[]; most=0; many=0; a=time.time()
-    q=subprocess.Popen(['taskset','-c','2' if WAY=='one' else '0-7',P[b],'seed','--make',d,'--cache-at',d+'/cache'],cwd=W,env=ENV,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+    q=subprocess.Popen(['taskset','-c','2' if WAY=='one' else '0-7',P[b],'seed','--make',d,'--cache-at',d+'/cache',*(['--cores','1'] if WAY=='one' and os.environ.get('CORES')!='0' else [])],cwd=W,env=ENV,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
     while True:
         p,s,u=os.wait4(q.pid,os.WNOHANG)
         if p: break

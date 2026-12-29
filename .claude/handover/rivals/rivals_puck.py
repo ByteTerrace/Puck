@@ -1,7 +1,7 @@
-# Three whole runs of several programs of the suite in turn, on thread 2 of the Deck: python3 rivals_puck.py <out folder> <name=command>...
-# Run it at the root of the checkout of tests/rivals. It writes <name>-1.txt to -3.txt and runs-<names>.json into the out folder.
+# Three whole runs of several programs of the suite in turn, or as many as RUNS says, on thread 2 of the Deck: python3 rivals_puck.py <out folder> <name=command>...
+# Run it at the root of the checkout of tests/rivals. It writes <name>-1.txt and so on and runs-<names>.json into the out folder.
 import glob,json,os,statistics as st,subprocess,sys,time
-C=os.path.abspath(sys.argv[1])+'/'; os.makedirs(C,exist_ok=True); CORE,SIBLING,RUNS=2,3,3
+C=os.path.abspath(sys.argv[1])+'/'; os.makedirs(C,exist_ok=True); CORE,SIBLING,RUNS=2,3,int(os.environ.get('RUNS','3'))
 P={a.split('=',1)[0]:a.split('=',1)[1].split() for a in sys.argv[2:]}; NAME='-'.join(P)
 read=lambda p:open(p).read().strip()
 F='/sys/devices/system/cpu/cpu%d/cpufreq/'%CORE

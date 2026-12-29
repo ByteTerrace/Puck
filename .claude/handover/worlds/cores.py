@@ -35,11 +35,12 @@ def look(root,seen):
             name=s[s.index('(')+1:s.rindex(')')]; f=s[s.rindex(')')+2:].split()
             seen.setdefault((name,p,int(t.split('/')[4])),[]).append((time.time(),int(f[11])+int(f[12]),int(f[36])))
 def run(w,by,way):
-    e={k:v for k,v in os.environ.items() if k!='PUCK_CORES'}; pin=[]
-    if way=='pinned': e['PUCK_CORES']='1'; pin=['taskset','-c',str(CORE)]
+    e={k:v for k,v in os.environ.items() if k!='PUCK_CORES'}; pin=[]; one=[]
+    # Up to landing 132 the variable says how many threads, from 133 on only the option does.
+    if way=='pinned': e['PUCK_CORES']='1'; pin=['taskset','-c',str(CORE)]; one=['--cores','1']
     b=busy(); a=time.time(); seen={}; clock=[]
     log=open(C+'log.txt','w+')
-    q=subprocess.Popen(['perf','stat','-x,','-e','cycles:u,task-clock','-o',C+'stat.txt',*pin,P[by],'run','worlds/'+w,'--fresh','--ticks',str(TICKS[w]),'--seed','7','--out',C+by+'-'+way],stdout=log,stderr=subprocess.STDOUT,cwd=FROM[by],env=e)
+    q=subprocess.Popen(['perf','stat','-x,','-e','cycles:u,task-clock','-o',C+'stat.txt',*pin,P[by],'run','worlds/'+w,'--fresh','--ticks',str(TICKS[w]),'--seed','7','--out',C+by+'-'+way,*one],stdout=log,stderr=subprocess.STDOUT,cwd=FROM[by],env=e)
     while q.poll() is None:
         look(q.pid,seen); f=sorted(int(read(p)) for p in glob.glob('/sys/devices/system/cpu/cpu[0-7]/cpufreq/scaling_cur_freq')) if way=='unpinned' else [int(read('/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq'%CORE))]
         clock.append((time.time(),f[-1]/1e6)); time.sleep(STEP)

@@ -1,4 +1,4 @@
-# Hand-over of the Deck, 2026-12-28 13:30, at landing 127
+# Hand-over of the Deck, 2026-12-28 20:15, at landing 134
 
 ## Read this first
 
@@ -15,7 +15,7 @@ The first row of each start of `rows.py` is some 5 % high, since the clock is st
 Run `git fetch` first and look at the hash of each compiler: on 2026-12-28 a series ran with an empty file for one of them.
 
 WHERE: worktree of this branch `.worktrees/zen2`. Scripts beside this page; each says at its top how it is called:
-- `rivals/rivals_puck.py` whole runs of the suite in turn (three; RUNS stands in the script), read by `rivals/suite3.py`. `rivals/rows.py`
+- `rivals/rivals_puck.py` whole runs of the suite in turn (three, or RUNS of the environment), read by `rivals/suite3.py`. `rivals/rows.py`
   some rows in many rounds. `rivals/whichloop.py`, `rivals/loops.py`, `rivals/fdiff.py` say which loop or function moved a row.
   `rivals/table.py` puts runs into the table.
 - `worlds/images.py` and `worlds/imdiff.py` which worlds have other code. Pieces that all worlds have are the host and the library, and those of
@@ -23,22 +23,35 @@ WHERE: worktree of this branch `.worktrees/zen2`. Scripts beside this page; each
 - `worlds/makes.py` times `seed --make` in turn, with processor time, clock and peak from getrusage; there is no /usr/bin/time.
 - The suite is linked by `<puckc> link tests/rivals/puck/rivals.puck --platform linux --isa baseline --out-file <file>` in a worktree. The C# is
   `.worktrees/rivals-deck/out/rivals/dotnet/bin/rivals/release/rivals.dll`, run by `dotnet`.
-In `out/bench` of the main checkout, not in git: the programs and the raw folders l115, l117, l118, l121, l124, memory, memory2, lines.
-Worktrees of the compilers: t-118, t-stops, t-p24, t-seldom, t-121, t-124, t-125, t-126, t-lineA, t-lineB, m116, mem, t-c60f, t-c634. All are
-detached and clean. The relay asked for m116 and mem to stay until the lead has decided; the memory branch has landed with 127.
+In `out/bench` of the main checkout, not in git: the programs and the raw folders l115, l117, l118, l121, l124, l129, l134, memory, memory2, lines.
+Worktrees of the compilers: t-118, t-stops, t-p24, t-seldom, t-121, t-124, t-125, t-126, t-lineA, t-lineB, m116, mem, t-c60f, t-c634, t-127 to t-134, t-130try, t-ten, t-134T, t-134H. All are
+detached, and clean but for the last two, which hold the patches of the `match`. The relay asked for m116 and mem to stay until the lead has decided; the memory branch has landed with 127.
 
 ### OPEN, in this order
-1. Self-build by 127 (0875206f94, seed puckc ab63360b8d45, with the memory branch) against 126 (a3a621d62e), in turn, each building one and the
-   same tree (that of 121, `.worktrees/t-121`, as before): processor time, clock on all cores, peak. NOT BEGUN. 121, 124, 125 and 126 are done, below.
-2. The suite beside its rivals by 126 against 121, with 118 as a third one for the searches (`find`): five runs, C# beside it, both numbers,
-   the spread, digests, and the faster rows as well, since the owner wants to know what became faster. NOT BEGUN. The programs are linked:
-   `out/bench/l124/suite-118`, `-121`, `-126`, all from the tree of 121. 124, 125 and 126 make the same bytes. `suite-126own` is from the tree of 126:
-   its sorts are others, so it shows what the library changed. 124 differs from 121 in 45 of 154 functions.
-3. The branch `lines`: base 123 (1dc3336ec3), A 9c24112eed (a function with a loop begins at a line of 64 bytes), B eacdde410c (A, and a loop of
-   65 to 128 bytes gets a gap). The suite, five runs, and a self-build. big_from_text of 256 bits first: if it comes back by A, the place of
-   run_from_text was the cause. NOT BEGUN. The three compilers are made: `out/bench/lines/bin/123`, `A` and `B`.
+1. The self-build of 134 is slower than that of 133, 1.108 on one core and 1.152 on all. The causes are below; a mend comes from the lead as a commit,
+   then the same series again. Why fewer threads are busy on all cores (2.82 to 2.70) was not looked at.
+2. The suite by 134: big_to_text of 256 bits 1.102 and big_from_text of 4096 bits 1.028. No single loop is to blame; the cause is not found.
+3. The threshold for the table of a `match`: measured, the lead decides.
 4. Announced, wait for the commit: what it costs to have the memory check judge all functions whole.
-5. Not asked: why ambertide on one core takes 1.012 by `stops`; why big_divide of 121 has two speeds.
+5. A wrong result is known in 134: the identity calls two worlds the same where two variables exchange values. Compare landings by `holds`, never
+   by `state`.
+
+### DONE after landing 127, and reported
+- 134 (b404bd2c90, 6f8f66fb216c) against 133 (80362caa87, 23c22bcdf1c0), `worlds/landing-134/`. Worlds: wilds 0.999 on all cores and 0.984 on
+  thread 2, ambertide 0.968 and 0.962, `holds` the same. Suite, both from the tree of 134: 25 rows faster, sorted rows at one speed again, since the
+  spill beside the `cmov` in Sorts.near is gone. Self-build of the tree of 134 (134 refuses that of 133): 149.0 to 165.1 s on one core. 134's source
+  compiled by 133 takes 159.6 s, so 1.071 is new work, most of it Blocks.is_late with Edited.within and stands_under, and 1.033 is slower code,
+  most of it Relations.short_goes, whose frame grew from 536 to 3224 bytes by inlining, and Grounds.abode.
+- A `match` in three forms, `match/` there: a table from 4 runs on beats halving nearly everywhere on Zen 2. The written order beats the table for 6
+  drawn runs, and by little for some outside a loop.
+- 133 against 131 and 129, `worlds/landing-133/`: wilds 0.993 and ambertide 0.991 of 129, so the loss of 130 is mended. The court by 133,
+  `worlds/court-133/`: court.puck:722 takes 53.6 s natively and 161.9 s as WebAssembly; no input comes near ten seconds.
+- 129 against 128 and 127 against 126 (self-build), 130 against 129 (worlds, 1.69 and 1.55 on all cores): `worlds/landings-129-130/`.
+- The suite by 127 against 121: no row slower, 11 faster, `rivals/suite-127/`.
+- The branch `lines`, `rivals/lines/`: big_from_text of 256 bits 0.84, list_append of 16KiB 1.17 to 1.18, self-build even.
+
+From 133 on `PUCK_CORES` is ignored in silence: pass `--cores N`. Call graphs of `perf` need `--user-callchains` at paranoid 2. In `measure` a
+`workload` stands directly behind its function.
 
 ### DONE on 2026-12-28, and reported unless it says otherwise
 - Self-build of the tree of 121, `worlds/makes-126/`, medians: processor time on one core 121 127.69 s, 124 131.41 (1.029), 125 137.14 (1.074), 126
