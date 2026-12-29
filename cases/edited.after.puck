@@ -4,7 +4,7 @@
 
 /// The nearest word, as `Spellings.is_closer` finds it:
 ///
-///     let best = Spellings.best(n = 3, of = (k) { Spellings.is_closer(a = k, b = 1) })
+///     let best = Spellings.best(n = 3, all = (k) { Spellings.is_closer(a = k, b = 1) })
 ///
 /// See [is_closer] and [Spellings.best], and not Other.Near.closer.
 module Spellings
