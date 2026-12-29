@@ -669,7 +669,14 @@ positional fn lay_out(c: &Writing.Writer, read: &Lists.List(Modules.Snapped)) {
     let at = ((offset + (align - 1)) / align * align)
     offset = (at + row.bytes)
     if offset > greatest(u32) {
-      c.s.tell(.R013, c.s.node, "The shader snapshot exceeds 4294967295 bytes", "", "")
+      c.s.book.number = greatest(u32)
+      c.s.tell(
+        .R013,
+        c.s.node,
+        "The shader snapshot takes at least {a} bytes, and can take {number}\nnote: A shader reads it by offsets of 32 bits.\nhelp: Read fewer or smaller fields of the state in shaders.",
+        c.s.kept.decimal(offset),
+        "",
+      )
       return
     }
     var own = one

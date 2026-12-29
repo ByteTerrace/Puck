@@ -2,5 +2,5 @@ module ListOfOneNumber
 export struct S { turns: [u64; 12] }
 positional fn f(n: u64) {
   let s = stack(S)
-  s.turns = [n; 12]  // says R013
+  s.turns = [n; 12]  // says T022
 }
