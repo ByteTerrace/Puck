@@ -949,7 +949,15 @@ export fn declined(p: &Plan, i: u32) -> Declined {
   let layout = view_from_pointer(&[Layouts.Layout], ask.answer.view, 1)
   let type = ask.answer.optional_of() else { return Declined() }
   let whole = layout[0].types[type] else { return Declined() }
-  if whole.folded { return Declined() }           // A `bool`, of which `false` is 0.
+  if whole.folded {
+    // A `bool`, of which `false` is 0, or a `T??` that is one number, of which `some(none)` is the pattern of the
+    // `none` inside.
+    let under = layout[0].types[whole.of] else { return Declined() }
+    if not under.folded { return Declined() }
+    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under)
+        else { return Declined() }
+    return Declined(lead = wrap(u8(pattern)), size = min(under.bytes, 16), pattern = pattern)
+  }
   let inner = payload_of(layout = &layout[0], part = whole) else { return Declined() }
   let given = layout[0].types[inner] else { return Declined() }
   if not given.folded { return Declined(lead = 1) }
@@ -974,8 +982,14 @@ fn takes_along(one: &Answer, seat: &Seat, answer: [u8]) -> bool {
   let layout = view_from_pointer(&[Layouts.Layout], one.answer.view, 1)
   let whole = layout[0].types[seat.gives] else { return false }
   if whole.folded {
-    // Only a `bool` is given as one number, of which `true` is 1.
-    return Layouts.unfold(types = layout[0].types, text = layout[0].text, part = whole, stored = answer) == 1
+    let value = Layouts.unfold(types = layout[0].types, text = layout[0].text, part = whole, stored = answer)
+        else { return false }
+    let under = layout[0].types[whole.of] else { return false }
+    // A `bool` is 1 where it is `true`. A `T?` inside is there where it is not its own `none`.
+    if not under.folded { return value == 1 }
+    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under)
+        else { return false }
+    return value != pattern
   }
   let tag = answer[0] else { return false }
   if tag == 0 { return false }
