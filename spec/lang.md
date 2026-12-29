@@ -140,12 +140,16 @@ A program stays within these limits (`R013`), and the message names the one that
 - [Statements and expressions](../cases/refused/R013-nesting.puck) stand at most 100 one inside another. A block, a
   statement and an operand inside another each count one, while `a + b + c` and `else if` add none. Each walk over a
   program goes a call deeper for each, and has its stack for so many.
-- At most 1,000 `else if` and lines that may leave their block stand one behind another, since the compiled code puts
-  what follows each of them one level deeper. A line may leave if it has a `return`, a `break` or a `continue` in it,
-  and every line of a test may. Those that count at a place are the `else if` that it stands behind, and the lines in
-  front of it in its block and in the blocks around it, and itself, that have lines behind them. [One line too
-  many](../cases/refused/R013-lines-that-leave.puck) and [one `else if` too many](../cases/refused/R013-else-if.puck)
-  are mended by moving a run of them into a function, or by writing them as a `match` or a table.
+- At most 1,000 `else if`, arms of a `match` and lines that may leave their block stand one behind another, since the
+  compiled code puts what follows each of them one level deeper. A line may leave if it has a `return`, a `break` or a
+  `continue` in it, and every line of a test may. A `match` of up to 129 arms is asked arm after arm, so what stands in
+  one of its arms has the arms in front of that one behind it, as an `else if` has those in front of it. A longer `match`
+  finds its arm by halves, and there the arm counts for as many as the count of the arms, less one, has bits. Those that
+  count at a place are the `else if` and arms that it stands behind, and the lines in front of it in its block and in the
+  blocks around it, and itself, that have lines behind them. [One line too
+  many](../cases/refused/R013-lines-that-leave.puck), [one `else if` too many](../cases/refused/R013-else-if.puck) and
+  [arms in arms](../cases/refused/R013-arms-in-arms.puck) are mended by moving a run of them into a function, or a run of
+  `else if` or lines by writing it as a `match` or a table.
 - Where a module passes the second or the third of these limits, nothing else in it is checked until that is mended.
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.

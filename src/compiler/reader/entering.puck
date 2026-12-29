@@ -39,7 +39,9 @@ struct Open {
   leaving: u32 = 0          // how many lines of the block so far do, this one included,
   around: u32 = 0           // and how many of the blocks around it, in front of the line that the block stands in.
   is_test: bool = false     // Whether each line of the block may end it, as a line of a test.
-  links: u32 = 0            // How many `else if` it stands behind,
+  arms: u32 = 0             // Of a `match` how many arms it has,
+  asked: u32 = 0            // and how many of them the walk has met.
+  links: u32 = 0            // How many `else if` and arms of a `match` it stands behind,
   under: u32 = 0            // and how many lines that may leave, up to the line that it is in.
 }
 
@@ -57,8 +59,8 @@ export positional fn all(c: &Writing.Writer, node: u32) -> bool {
   return true
 }
 
-// Returns `false` once it told the first node of the module that stands too deep, or the first `else if` or line that
-// may leave behind too many others. Operators that follow each other and `else if` add no level. Costs one walk over
+// Returns `false` once it told the first node of the module that stands too deep, or the first `else if`, arm or line
+// that may leave behind too many others. Operators that follow each other and `else if` add no level. Costs one walk over
 // the nodes of the module, and for each `return`, `break` and `continue` one look at what is open.
 positional fn nesting(c: &Writing.Writer, node: u32) -> bool {
   let open = stack(Lists.List(Open))
@@ -84,8 +86,16 @@ positional fn nesting(c: &Writing.Writer, node: u32) -> bool {
     }
     var one = Open(at = at, next = next, kind = kind, level = level, links = above.links)
     one.under = if above.kind == .Block then sat(above.around + above.leaving) else above.under
-    if is_chain and kind != .Binary {
-      one.links = sat(one.links + 1)
+    var behind: u32 = if is_chain and kind != .Binary then 1 else 0
+    if kind == .Match { one.arms = arms_of(&c, at) }
+    if kind == .Arm or kind == .Otherwise {
+      if let choice = &open.used()[sat(open.count - 1)] {
+        behind = Pir.arm_depth(choice.asked, choice.arms)
+        choice.asked = sat(choice.asked + 1)
+      }
+    }
+    if behind != 0 {
+      one.links = sat(one.links + behind)
       if sat(one.links + one.under) > Pir.most_leaving {
         too_many(&c, at)
         return false
@@ -116,6 +126,18 @@ positional fn nesting(c: &Writing.Writer, node: u32) -> bool {
     }
   }
   return true
+}
+
+// How many arms the `match` [node] has.
+positional fn arms_of(c: &Writing.Writer, node: u32) -> u32 {
+  var count: u32 = 0
+  var part = c.s.first(node)
+  while part != nowhere bound nowhere {
+    let kind = c.s.kind(part)
+    if kind == .Arm or kind == .Otherwise { count = sat(count + 1) }
+    part = c.s.after(node, part)
+  }
+  return count
 }
 
 // Counts for each block in [open] the line that the walk is in as one that may leave it, if lines stand behind it:
@@ -570,13 +592,13 @@ positional fn led_by(c: &Writing.Writer, given: u32, first: u32) -> u32 {
   return if is_name and next != nowhere and c.s.kind(c.s.first(next)) == .ReferenceType then next else nowhere
 }
 
-// Tells the `else if` or the line at [at] that is one too many behind each other.
+// Tells the `else if`, the arm or the line at [at] that is one too many behind each other.
 positional fn too_many(c: &Writing.Writer, at: u32) {
   c.s.book.number = Pir.most_leaving
   c.s.tell(
     .R013,
     at,
-    "This is one more than the {number} `else if` and lines that may leave their block that can stand one behind another\nnote: Counted are each `else if`, and the lines with a `return`, a `break`, a `continue` or a condition of a test that have lines behind them, in this block and in the blocks around it. The compiled code puts what follows each of them one level deeper.\nnote: Nothing else in this module is checked until this is mended.\nhelp: Move a run of them into a function of its own, or write them as one `match` or a table.",
+    "This is one more than the {number} `else if`, arms of a `match` and lines that may leave their block that can stand one behind another\nnote: Counted are each `else if`, each arm of a `match` in front of the one that this stands in (beyond 129 arms, the bits of their count), and the lines with a `return`, a `break`, a `continue` or a condition of a test that have lines behind them, in this block and in the blocks around it. The compiled code puts what follows each of them one level deeper.\nnote: Nothing else in this module is checked until this is mended.\nhelp: Move a run of them into a function of its own, or write them as one `match` or a table.",
     "",
     "",
   )

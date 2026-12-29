@@ -1,0 +1,921 @@
+// puckc check --passes
+// puckc ask LongMatches.mixed --code prints 1 time "jmp r"
+// Matches of more than 129 arms, which find their arm by halves: of numbers in no order, over an enum with payloads,
+// and with arms that leave a loop. The first of the two marks holds the two searches to one jump through a table.
+module LongMatches
+
+// Each arm does something else with [a] and [b], so no table of numbers can stand for the arms.
+fn mixed(x: u32, a: u32, b: u32) -> u32 {
+  match x {
+    0 { return a ^ wrap(b + 2) }
+    1 { return wrap(a * 3) ^ b }
+    2 { return wrap(a - b) | 4 }
+    3 { return (a & b) ^ 5 }
+    4 { return a ^ wrap(b + 6) }
+    5 { return wrap(a * 7) ^ b }
+    6 { return wrap(a - b) | 8 }
+    7 { return (a & b) ^ 9 }
+    8 { return a ^ wrap(b + 10) }
+    9 { return wrap(a * 11) ^ b }
+    10 { return wrap(a - b) | 12 }
+    11 { return (a & b) ^ 13 }
+    12 { return a ^ wrap(b + 14) }
+    13 { return wrap(a * 15) ^ b }
+    14 { return wrap(a - b) | 16 }
+    15 { return (a & b) ^ 17 }
+    16 { return a ^ wrap(b + 18) }
+    17 { return wrap(a * 19) ^ b }
+    18 { return wrap(a - b) | 20 }
+    19 { return (a & b) ^ 21 }
+    20 { return a ^ wrap(b + 22) }
+    21 { return wrap(a * 23) ^ b }
+    22 { return wrap(a - b) | 24 }
+    23 { return (a & b) ^ 25 }
+    24 { return a ^ wrap(b + 26) }
+    25 { return wrap(a * 27) ^ b }
+    26 { return wrap(a - b) | 28 }
+    27 { return (a & b) ^ 29 }
+    28 { return a ^ wrap(b + 30) }
+    29 { return wrap(a * 31) ^ b }
+    30 { return wrap(a - b) | 32 }
+    31 { return (a & b) ^ 33 }
+    32 { return a ^ wrap(b + 34) }
+    33 { return wrap(a * 35) ^ b }
+    34 { return wrap(a - b) | 36 }
+    35 { return (a & b) ^ 37 }
+    36 { return a ^ wrap(b + 38) }
+    37 { return wrap(a * 39) ^ b }
+    38 { return wrap(a - b) | 40 }
+    39 { return (a & b) ^ 41 }
+    40 { return a ^ wrap(b + 42) }
+    41 { return wrap(a * 43) ^ b }
+    42 { return wrap(a - b) | 44 }
+    43 { return (a & b) ^ 45 }
+    44 { return a ^ wrap(b + 46) }
+    45 { return wrap(a * 47) ^ b }
+    46 { return wrap(a - b) | 48 }
+    47 { return (a & b) ^ 49 }
+    48 { return a ^ wrap(b + 50) }
+    49 { return wrap(a * 51) ^ b }
+    50 { return wrap(a - b) | 52 }
+    51 { return (a & b) ^ 53 }
+    52 { return a ^ wrap(b + 54) }
+    53 { return wrap(a * 55) ^ b }
+    54 { return wrap(a - b) | 56 }
+    55 { return (a & b) ^ 57 }
+    56 { return a ^ wrap(b + 58) }
+    57 { return wrap(a * 59) ^ b }
+    58 { return wrap(a - b) | 60 }
+    59 { return (a & b) ^ 61 }
+    60 { return a ^ wrap(b + 62) }
+    61 { return wrap(a * 63) ^ b }
+    62 { return wrap(a - b) | 64 }
+    63 { return (a & b) ^ 65 }
+    64 { return a ^ wrap(b + 66) }
+    65 { return wrap(a * 67) ^ b }
+    66 { return wrap(a - b) | 68 }
+    67 { return (a & b) ^ 69 }
+    68 { return a ^ wrap(b + 70) }
+    69 { return wrap(a * 71) ^ b }
+    70 { return wrap(a - b) | 72 }
+    71 { return (a & b) ^ 73 }
+    72 { return a ^ wrap(b + 74) }
+    73 { return wrap(a * 75) ^ b }
+    74 { return wrap(a - b) | 76 }
+    75 { return (a & b) ^ 77 }
+    76 { return a ^ wrap(b + 78) }
+    77 { return wrap(a * 79) ^ b }
+    78 { return wrap(a - b) | 80 }
+    79 { return (a & b) ^ 81 }
+    80 { return a ^ wrap(b + 82) }
+    81 { return wrap(a * 83) ^ b }
+    82 { return wrap(a - b) | 84 }
+    83 { return (a & b) ^ 85 }
+    84 { return a ^ wrap(b + 86) }
+    85 { return wrap(a * 87) ^ b }
+    86 { return wrap(a - b) | 88 }
+    87 { return (a & b) ^ 89 }
+    88 { return a ^ wrap(b + 90) }
+    89 { return wrap(a * 91) ^ b }
+    90 { return wrap(a - b) | 92 }
+    91 { return (a & b) ^ 93 }
+    92 { return a ^ wrap(b + 94) }
+    93 { return wrap(a * 95) ^ b }
+    94 { return wrap(a - b) | 96 }
+    95 { return (a & b) ^ 97 }
+    96 { return a ^ wrap(b + 98) }
+    97 { return wrap(a * 99) ^ b }
+    98 { return wrap(a - b) | 100 }
+    99 { return (a & b) ^ 101 }
+    100 { return a ^ wrap(b + 102) }
+    101 { return wrap(a * 103) ^ b }
+    102 { return wrap(a - b) | 104 }
+    103 { return (a & b) ^ 105 }
+    104 { return a ^ wrap(b + 106) }
+    105 { return wrap(a * 107) ^ b }
+    106 { return wrap(a - b) | 108 }
+    107 { return (a & b) ^ 109 }
+    108 { return a ^ wrap(b + 110) }
+    109 { return wrap(a * 111) ^ b }
+    110 { return wrap(a - b) | 112 }
+    111 { return (a & b) ^ 113 }
+    112 { return a ^ wrap(b + 114) }
+    113 { return wrap(a * 115) ^ b }
+    114 { return wrap(a - b) | 116 }
+    115 { return (a & b) ^ 117 }
+    116 { return a ^ wrap(b + 118) }
+    117 { return wrap(a * 119) ^ b }
+    118 { return wrap(a - b) | 120 }
+    119 { return (a & b) ^ 121 }
+    120 { return a ^ wrap(b + 122) }
+    121 { return wrap(a * 123) ^ b }
+    122 { return wrap(a - b) | 124 }
+    123 { return (a & b) ^ 125 }
+    124 { return a ^ wrap(b + 126) }
+    125 { return wrap(a * 127) ^ b }
+    126 { return wrap(a - b) | 128 }
+    127 { return (a & b) ^ 129 }
+    128 { return a ^ wrap(b + 130) }
+    129 { return wrap(a * 131) ^ b }
+    130 { return wrap(a - b) | 132 }
+    131 { return (a & b) ^ 133 }
+    132 { return a ^ wrap(b + 134) }
+    133 { return wrap(a * 135) ^ b }
+    134 { return wrap(a - b) | 136 }
+    135 { return (a & b) ^ 137 }
+    136 { return a ^ wrap(b + 138) }
+    137 { return wrap(a * 139) ^ b }
+    138 { return wrap(a - b) | 140 }
+    139 { return (a & b) ^ 141 }
+    140 { return a ^ wrap(b + 142) }
+    141 { return wrap(a * 143) ^ b }
+    142 { return wrap(a - b) | 144 }
+    143 { return (a & b) ^ 145 }
+    144 { return a ^ wrap(b + 146) }
+    145 { return wrap(a * 147) ^ b }
+    146 { return wrap(a - b) | 148 }
+    147 { return (a & b) ^ 149 }
+    148 { return a ^ wrap(b + 150) }
+    149 { return wrap(a * 151) ^ b }
+    150 { return wrap(a - b) | 152 }
+    151 { return (a & b) ^ 153 }
+    152 { return a ^ wrap(b + 154) }
+    153 { return wrap(a * 155) ^ b }
+    154 { return wrap(a - b) | 156 }
+    155 { return (a & b) ^ 157 }
+    156 { return a ^ wrap(b + 158) }
+    157 { return wrap(a * 159) ^ b }
+    158 { return wrap(a - b) | 160 }
+    159 { return (a & b) ^ 161 }
+    160 { return a ^ wrap(b + 162) }
+    161 { return wrap(a * 163) ^ b }
+    162 { return wrap(a - b) | 164 }
+    163 { return (a & b) ^ 165 }
+    164 { return a ^ wrap(b + 166) }
+    165 { return wrap(a * 167) ^ b }
+    166 { return wrap(a - b) | 168 }
+    167 { return (a & b) ^ 169 }
+    168 { return a ^ wrap(b + 170) }
+    169 { return wrap(a * 171) ^ b }
+    170 { return wrap(a - b) | 172 }
+    171 { return (a & b) ^ 173 }
+    172 { return a ^ wrap(b + 174) }
+    173 { return wrap(a * 175) ^ b }
+    174 { return wrap(a - b) | 176 }
+    175 { return (a & b) ^ 177 }
+    176 { return a ^ wrap(b + 178) }
+    177 { return wrap(a * 179) ^ b }
+    178 { return wrap(a - b) | 180 }
+    179 { return (a & b) ^ 181 }
+    180 { return a ^ wrap(b + 182) }
+    181 { return wrap(a * 183) ^ b }
+    182 { return wrap(a - b) | 184 }
+    183 { return (a & b) ^ 185 }
+    184 { return a ^ wrap(b + 186) }
+    185 { return wrap(a * 187) ^ b }
+    186 { return wrap(a - b) | 188 }
+    187 { return (a & b) ^ 189 }
+    188 { return a ^ wrap(b + 190) }
+    189 { return wrap(a * 191) ^ b }
+    190 { return wrap(a - b) | 192 }
+    191 { return (a & b) ^ 193 }
+    192 { return a ^ wrap(b + 194) }
+    193 { return wrap(a * 195) ^ b }
+    194 { return wrap(a - b) | 196 }
+    195 { return (a & b) ^ 197 }
+    196 { return a ^ wrap(b + 198) }
+    197 { return wrap(a * 199) ^ b }
+    198 { return wrap(a - b) | 200 }
+    199 { return (a & b) ^ 201 }
+    else { return wrap(a + b) }
+  }
+}
+
+// The same said by numbers alone.
+fn told(x: u32, a: u32, b: u32) -> u32 {
+  if x >= 200 { return wrap(a + b) }
+  let n: u32 = x + 2
+  if x % 4 == 0 { return a ^ wrap(b + n) }
+  if x % 4 == 1 { return wrap(a * n) ^ b }
+  if x % 4 == 2 { return wrap(a - b) | n }
+  return (a & b) ^ n
+}
+
+example {
+  mixed(x = 0, a = 5, b = 9) == told(x = 0, a = 5, b = 9)
+  mixed(x = 101, a = 5, b = 9) == told(x = 101, a = 5, b = 9)
+  mixed(x = 199, a = 5, b = 9) == told(x = 199, a = 5, b = 9)
+  mixed(x = 200, a = 5, b = 9) == 14
+}
+
+property(x: u32 in 0..=220, a: u32, b: u32) {
+  mixed(x = x, a = a, b = b) == told(x = x, a = a, b = b)
+}
+
+// The arms stand from the greatest number down, and each has a second number beyond all of the first ones.
+fn backwards(x: u32) -> u32 {
+  match x {
+    597, 1000 { return 1 }
+    594, 1001 { return 2 }
+    591, 1002 { return 3 }
+    588, 1003 { return 4 }
+    585, 1004 { return 5 }
+    582, 1005 { return 6 }
+    579, 1006 { return 7 }
+    576, 1007 { return 8 }
+    573, 1008 { return 9 }
+    570, 1009 { return 10 }
+    567, 1010 { return 11 }
+    564, 1011 { return 12 }
+    561, 1012 { return 13 }
+    558, 1013 { return 14 }
+    555, 1014 { return 15 }
+    552, 1015 { return 16 }
+    549, 1016 { return 17 }
+    546, 1017 { return 18 }
+    543, 1018 { return 19 }
+    540, 1019 { return 20 }
+    537, 1020 { return 21 }
+    534, 1021 { return 22 }
+    531, 1022 { return 23 }
+    528, 1023 { return 24 }
+    525, 1024 { return 25 }
+    522, 1025 { return 26 }
+    519, 1026 { return 27 }
+    516, 1027 { return 28 }
+    513, 1028 { return 29 }
+    510, 1029 { return 30 }
+    507, 1030 { return 31 }
+    504, 1031 { return 32 }
+    501, 1032 { return 33 }
+    498, 1033 { return 34 }
+    495, 1034 { return 35 }
+    492, 1035 { return 36 }
+    489, 1036 { return 37 }
+    486, 1037 { return 38 }
+    483, 1038 { return 39 }
+    480, 1039 { return 40 }
+    477, 1040 { return 41 }
+    474, 1041 { return 42 }
+    471, 1042 { return 43 }
+    468, 1043 { return 44 }
+    465, 1044 { return 45 }
+    462, 1045 { return 46 }
+    459, 1046 { return 47 }
+    456, 1047 { return 48 }
+    453, 1048 { return 49 }
+    450, 1049 { return 50 }
+    447, 1050 { return 51 }
+    444, 1051 { return 52 }
+    441, 1052 { return 53 }
+    438, 1053 { return 54 }
+    435, 1054 { return 55 }
+    432, 1055 { return 56 }
+    429, 1056 { return 57 }
+    426, 1057 { return 58 }
+    423, 1058 { return 59 }
+    420, 1059 { return 60 }
+    417, 1060 { return 61 }
+    414, 1061 { return 62 }
+    411, 1062 { return 63 }
+    408, 1063 { return 64 }
+    405, 1064 { return 65 }
+    402, 1065 { return 66 }
+    399, 1066 { return 67 }
+    396, 1067 { return 68 }
+    393, 1068 { return 69 }
+    390, 1069 { return 70 }
+    387, 1070 { return 71 }
+    384, 1071 { return 72 }
+    381, 1072 { return 73 }
+    378, 1073 { return 74 }
+    375, 1074 { return 75 }
+    372, 1075 { return 76 }
+    369, 1076 { return 77 }
+    366, 1077 { return 78 }
+    363, 1078 { return 79 }
+    360, 1079 { return 80 }
+    357, 1080 { return 81 }
+    354, 1081 { return 82 }
+    351, 1082 { return 83 }
+    348, 1083 { return 84 }
+    345, 1084 { return 85 }
+    342, 1085 { return 86 }
+    339, 1086 { return 87 }
+    336, 1087 { return 88 }
+    333, 1088 { return 89 }
+    330, 1089 { return 90 }
+    327, 1090 { return 91 }
+    324, 1091 { return 92 }
+    321, 1092 { return 93 }
+    318, 1093 { return 94 }
+    315, 1094 { return 95 }
+    312, 1095 { return 96 }
+    309, 1096 { return 97 }
+    306, 1097 { return 98 }
+    303, 1098 { return 99 }
+    300, 1099 { return 100 }
+    297, 1100 { return 101 }
+    294, 1101 { return 102 }
+    291, 1102 { return 103 }
+    288, 1103 { return 104 }
+    285, 1104 { return 105 }
+    282, 1105 { return 106 }
+    279, 1106 { return 107 }
+    276, 1107 { return 108 }
+    273, 1108 { return 109 }
+    270, 1109 { return 110 }
+    267, 1110 { return 111 }
+    264, 1111 { return 112 }
+    261, 1112 { return 113 }
+    258, 1113 { return 114 }
+    255, 1114 { return 115 }
+    252, 1115 { return 116 }
+    249, 1116 { return 117 }
+    246, 1117 { return 118 }
+    243, 1118 { return 119 }
+    240, 1119 { return 120 }
+    237, 1120 { return 121 }
+    234, 1121 { return 122 }
+    231, 1122 { return 123 }
+    228, 1123 { return 124 }
+    225, 1124 { return 125 }
+    222, 1125 { return 126 }
+    219, 1126 { return 127 }
+    216, 1127 { return 128 }
+    213, 1128 { return 129 }
+    210, 1129 { return 130 }
+    207, 1130 { return 131 }
+    204, 1131 { return 132 }
+    201, 1132 { return 133 }
+    198, 1133 { return 134 }
+    195, 1134 { return 135 }
+    192, 1135 { return 136 }
+    189, 1136 { return 137 }
+    186, 1137 { return 138 }
+    183, 1138 { return 139 }
+    180, 1139 { return 140 }
+    177, 1140 { return 141 }
+    174, 1141 { return 142 }
+    171, 1142 { return 143 }
+    168, 1143 { return 144 }
+    165, 1144 { return 145 }
+    162, 1145 { return 146 }
+    159, 1146 { return 147 }
+    156, 1147 { return 148 }
+    153, 1148 { return 149 }
+    150, 1149 { return 150 }
+    147, 1150 { return 151 }
+    144, 1151 { return 152 }
+    141, 1152 { return 153 }
+    138, 1153 { return 154 }
+    135, 1154 { return 155 }
+    132, 1155 { return 156 }
+    129, 1156 { return 157 }
+    126, 1157 { return 158 }
+    123, 1158 { return 159 }
+    120, 1159 { return 160 }
+    117, 1160 { return 161 }
+    114, 1161 { return 162 }
+    111, 1162 { return 163 }
+    108, 1163 { return 164 }
+    105, 1164 { return 165 }
+    102, 1165 { return 166 }
+    99, 1166 { return 167 }
+    96, 1167 { return 168 }
+    93, 1168 { return 169 }
+    90, 1169 { return 170 }
+    87, 1170 { return 171 }
+    84, 1171 { return 172 }
+    81, 1172 { return 173 }
+    78, 1173 { return 174 }
+    75, 1174 { return 175 }
+    72, 1175 { return 176 }
+    69, 1176 { return 177 }
+    66, 1177 { return 178 }
+    63, 1178 { return 179 }
+    60, 1179 { return 180 }
+    57, 1180 { return 181 }
+    54, 1181 { return 182 }
+    51, 1182 { return 183 }
+    48, 1183 { return 184 }
+    45, 1184 { return 185 }
+    42, 1185 { return 186 }
+    39, 1186 { return 187 }
+    36, 1187 { return 188 }
+    33, 1188 { return 189 }
+    30, 1189 { return 190 }
+    27, 1190 { return 191 }
+    24, 1191 { return 192 }
+    21, 1192 { return 193 }
+    18, 1193 { return 194 }
+    15, 1194 { return 195 }
+    12, 1195 { return 196 }
+    9, 1196 { return 197 }
+    6, 1197 { return 198 }
+    3, 1198 { return 199 }
+    0, 1199 { return 200 }
+    else { return 0 }
+  }
+}
+
+fn placed(x: u32) -> u32 {
+  if x < 600 and x % 3 == 0 { return 200 - x / 3 }
+  return if x >= 1000 and x < 1200 then x - 999 else 0
+}
+
+property(x: u32 in 0..=1300) {
+  backwards(x = x) == placed(x = x)
+}
+
+enum Part {
+  p0(u32)
+  p1
+  p2
+  p3(u32)
+  p4
+  p5
+  p6(u32)
+  p7
+  p8
+  p9(u32)
+  p10
+  p11
+  p12(u32)
+  p13
+  p14
+  p15(u32)
+  p16
+  p17
+  p18(u32)
+  p19
+  p20
+  p21(u32)
+  p22
+  p23
+  p24(u32)
+  p25
+  p26
+  p27(u32)
+  p28
+  p29
+  p30(u32)
+  p31
+  p32
+  p33(u32)
+  p34
+  p35
+  p36(u32)
+  p37
+  p38
+  p39(u32)
+  p40
+  p41
+  p42(u32)
+  p43
+  p44
+  p45(u32)
+  p46
+  p47
+  p48(u32)
+  p49
+  p50
+  p51(u32)
+  p52
+  p53
+  p54(u32)
+  p55
+  p56
+  p57(u32)
+  p58
+  p59
+  p60(u32)
+  p61
+  p62
+  p63(u32)
+  p64
+  p65
+  p66(u32)
+  p67
+  p68
+  p69(u32)
+  p70
+  p71
+  p72(u32)
+  p73
+  p74
+  p75(u32)
+  p76
+  p77
+  p78(u32)
+  p79
+  p80
+  p81(u32)
+  p82
+  p83
+  p84(u32)
+  p85
+  p86
+  p87(u32)
+  p88
+  p89
+  p90(u32)
+  p91
+  p92
+  p93(u32)
+  p94
+  p95
+  p96(u32)
+  p97
+  p98
+  p99(u32)
+  p100
+  p101
+  p102(u32)
+  p103
+  p104
+  p105(u32)
+  p106
+  p107
+  p108(u32)
+  p109
+  p110
+  p111(u32)
+  p112
+  p113
+  p114(u32)
+  p115
+  p116
+  p117(u32)
+  p118
+  p119
+  p120(u32)
+  p121
+  p122
+  p123(u32)
+  p124
+  p125
+  p126(u32)
+  p127
+  p128
+  p129(u32)
+  p130
+  p131
+  p132(u32)
+  p133
+  p134
+  p135(u32)
+  p136
+  p137
+  p138(u32)
+  p139
+  p140
+  p141(u32)
+  p142
+  p143
+  p144(u32)
+  p145
+  p146
+  p147(u32)
+  p148
+  p149
+}
+
+fn worth(part: Part) -> u32 {
+  match part {
+    p0(n) { return wrap(n + 0) }
+    p1 { return 2 }
+    p2 { return 4 }
+    p3(n) { return wrap(n + 3) }
+    p4 { return 8 }
+    p5 { return 10 }
+    p6(n) { return wrap(n + 6) }
+    p7 { return 14 }
+    p8 { return 16 }
+    p9(n) { return wrap(n + 9) }
+    p10 { return 20 }
+    p11 { return 22 }
+    p12(n) { return wrap(n + 12) }
+    p13 { return 26 }
+    p14 { return 28 }
+    p15(n) { return wrap(n + 15) }
+    p16 { return 32 }
+    p17 { return 34 }
+    p18(n) { return wrap(n + 18) }
+    p19 { return 38 }
+    p20 { return 40 }
+    p21(n) { return wrap(n + 21) }
+    p22 { return 44 }
+    p23 { return 46 }
+    p24(n) { return wrap(n + 24) }
+    p25 { return 50 }
+    p26 { return 52 }
+    p27(n) { return wrap(n + 27) }
+    p28 { return 56 }
+    p29 { return 58 }
+    p30(n) { return wrap(n + 30) }
+    p31 { return 62 }
+    p32 { return 64 }
+    p33(n) { return wrap(n + 33) }
+    p34 { return 68 }
+    p35 { return 70 }
+    p36(n) { return wrap(n + 36) }
+    p37 { return 74 }
+    p38 { return 76 }
+    p39(n) { return wrap(n + 39) }
+    p40 { return 80 }
+    p41 { return 82 }
+    p42(n) { return wrap(n + 42) }
+    p43 { return 86 }
+    p44 { return 88 }
+    p45(n) { return wrap(n + 45) }
+    p46 { return 92 }
+    p47 { return 94 }
+    p48(n) { return wrap(n + 48) }
+    p49 { return 98 }
+    p50 { return 100 }
+    p51(n) { return wrap(n + 51) }
+    p52 { return 104 }
+    p53 { return 106 }
+    p54(n) { return wrap(n + 54) }
+    p55 { return 110 }
+    p56 { return 112 }
+    p57(n) { return wrap(n + 57) }
+    p58 { return 116 }
+    p59 { return 118 }
+    p60(n) { return wrap(n + 60) }
+    p61 { return 122 }
+    p62 { return 124 }
+    p63(n) { return wrap(n + 63) }
+    p64 { return 128 }
+    p65 { return 130 }
+    p66(n) { return wrap(n + 66) }
+    p67 { return 134 }
+    p68 { return 136 }
+    p69(n) { return wrap(n + 69) }
+    p70 { return 140 }
+    p71 { return 142 }
+    p72(n) { return wrap(n + 72) }
+    p73 { return 146 }
+    p74 { return 148 }
+    p75(n) { return wrap(n + 75) }
+    p76 { return 152 }
+    p77 { return 154 }
+    p78(n) { return wrap(n + 78) }
+    p79 { return 158 }
+    p80 { return 160 }
+    p81(n) { return wrap(n + 81) }
+    p82 { return 164 }
+    p83 { return 166 }
+    p84(n) { return wrap(n + 84) }
+    p85 { return 170 }
+    p86 { return 172 }
+    p87(n) { return wrap(n + 87) }
+    p88 { return 176 }
+    p89 { return 178 }
+    p90(n) { return wrap(n + 90) }
+    p91 { return 182 }
+    p92 { return 184 }
+    p93(n) { return wrap(n + 93) }
+    p94 { return 188 }
+    p95 { return 190 }
+    p96(n) { return wrap(n + 96) }
+    p97 { return 194 }
+    p98 { return 196 }
+    p99(n) { return wrap(n + 99) }
+    p100 { return 200 }
+    p101 { return 202 }
+    p102(n) { return wrap(n + 102) }
+    p103 { return 206 }
+    p104 { return 208 }
+    p105(n) { return wrap(n + 105) }
+    p106 { return 212 }
+    p107 { return 214 }
+    p108(n) { return wrap(n + 108) }
+    p109 { return 218 }
+    p110 { return 220 }
+    p111(n) { return wrap(n + 111) }
+    p112 { return 224 }
+    p113 { return 226 }
+    p114(n) { return wrap(n + 114) }
+    p115 { return 230 }
+    p116 { return 232 }
+    p117(n) { return wrap(n + 117) }
+    p118 { return 236 }
+    p119 { return 238 }
+    p120(n) { return wrap(n + 120) }
+    p121 { return 242 }
+    p122 { return 244 }
+    p123(n) { return wrap(n + 123) }
+    p124 { return 248 }
+    p125 { return 250 }
+    p126(n) { return wrap(n + 126) }
+    p127 { return 254 }
+    p128 { return 256 }
+    p129(n) { return wrap(n + 129) }
+    p130 { return 260 }
+    p131 { return 262 }
+    p132(n) { return wrap(n + 132) }
+    p133 { return 266 }
+    p134 { return 268 }
+    p135(n) { return wrap(n + 135) }
+    p136 { return 272 }
+    p137 { return 274 }
+    p138(n) { return wrap(n + 138) }
+    p139 { return 278 }
+    p140 { return 280 }
+    p141(n) { return wrap(n + 141) }
+    p142 { return 284 }
+    p143 { return 286 }
+    p144(n) { return wrap(n + 144) }
+    p145 { return 290 }
+    p146 { return 292 }
+    p147(n) { return wrap(n + 147) }
+    p148 { return 296 }
+    p149 { return 298 }
+  }
+}
+
+example {
+  worth(part = .p0(7)) == 7 and worth(part = .p1) == 2
+  worth(part = .p75(1000)) == 1075 and worth(part = .p77) == 154
+  worth(part = .p147(1)) == 148 and worth(part = .p149) == 298
+}
+
+// The number 140 ends the loop, each other one below it adds what its arm says, and those behind are passed over.
+fn walked(end: u32 in 0..=1000) -> u32 {
+  var sum: u32 = 0
+  for i in 0..end {
+    match i {
+      0 { sum = wrap(sum + 1) }
+      1 { sum = wrap(sum + 6) }
+      2 { sum = wrap(sum + 11) }
+      3 { sum = wrap(sum + 16) }
+      4 { sum = wrap(sum + 21) }
+      5 { sum = wrap(sum + 26) }
+      6 { sum = wrap(sum + 31) }
+      7 { sum = wrap(sum + 36) }
+      8 { sum = wrap(sum + 41) }
+      9 { sum = wrap(sum + 46) }
+      10 { sum = wrap(sum + 51) }
+      11 { sum = wrap(sum + 56) }
+      12 { sum = wrap(sum + 61) }
+      13 { sum = wrap(sum + 66) }
+      14 { sum = wrap(sum + 71) }
+      15 { sum = wrap(sum + 76) }
+      16 { sum = wrap(sum + 81) }
+      17 { sum = wrap(sum + 86) }
+      18 { sum = wrap(sum + 91) }
+      19 { sum = wrap(sum + 96) }
+      20 { sum = wrap(sum + 101) }
+      21 { sum = wrap(sum + 106) }
+      22 { sum = wrap(sum + 111) }
+      23 { sum = wrap(sum + 116) }
+      24 { sum = wrap(sum + 121) }
+      25 { sum = wrap(sum + 126) }
+      26 { sum = wrap(sum + 131) }
+      27 { sum = wrap(sum + 136) }
+      28 { sum = wrap(sum + 141) }
+      29 { sum = wrap(sum + 146) }
+      30 { sum = wrap(sum + 151) }
+      31 { sum = wrap(sum + 156) }
+      32 { sum = wrap(sum + 161) }
+      33 { sum = wrap(sum + 166) }
+      34 { sum = wrap(sum + 171) }
+      35 { sum = wrap(sum + 176) }
+      36 { sum = wrap(sum + 181) }
+      37 { sum = wrap(sum + 186) }
+      38 { sum = wrap(sum + 191) }
+      39 { sum = wrap(sum + 196) }
+      40 { sum = wrap(sum + 201) }
+      41 { sum = wrap(sum + 206) }
+      42 { sum = wrap(sum + 211) }
+      43 { sum = wrap(sum + 216) }
+      44 { sum = wrap(sum + 221) }
+      45 { sum = wrap(sum + 226) }
+      46 { sum = wrap(sum + 231) }
+      47 { sum = wrap(sum + 236) }
+      48 { sum = wrap(sum + 241) }
+      49 { sum = wrap(sum + 246) }
+      50 { sum = wrap(sum + 251) }
+      51 { sum = wrap(sum + 256) }
+      52 { sum = wrap(sum + 261) }
+      53 { sum = wrap(sum + 266) }
+      54 { sum = wrap(sum + 271) }
+      55 { sum = wrap(sum + 276) }
+      56 { sum = wrap(sum + 281) }
+      57 { sum = wrap(sum + 286) }
+      58 { sum = wrap(sum + 291) }
+      59 { sum = wrap(sum + 296) }
+      60 { sum = wrap(sum + 301) }
+      61 { sum = wrap(sum + 306) }
+      62 { sum = wrap(sum + 311) }
+      63 { sum = wrap(sum + 316) }
+      64 { sum = wrap(sum + 321) }
+      65 { sum = wrap(sum + 326) }
+      66 { sum = wrap(sum + 331) }
+      67 { sum = wrap(sum + 336) }
+      68 { sum = wrap(sum + 341) }
+      69 { sum = wrap(sum + 346) }
+      70 { sum = wrap(sum + 351) }
+      71 { sum = wrap(sum + 356) }
+      72 { sum = wrap(sum + 361) }
+      73 { sum = wrap(sum + 366) }
+      74 { sum = wrap(sum + 371) }
+      75 { sum = wrap(sum + 376) }
+      76 { sum = wrap(sum + 381) }
+      77 { sum = wrap(sum + 386) }
+      78 { sum = wrap(sum + 391) }
+      79 { sum = wrap(sum + 396) }
+      80 { sum = wrap(sum + 401) }
+      81 { sum = wrap(sum + 406) }
+      82 { sum = wrap(sum + 411) }
+      83 { sum = wrap(sum + 416) }
+      84 { sum = wrap(sum + 421) }
+      85 { sum = wrap(sum + 426) }
+      86 { sum = wrap(sum + 431) }
+      87 { sum = wrap(sum + 436) }
+      88 { sum = wrap(sum + 441) }
+      89 { sum = wrap(sum + 446) }
+      90 { sum = wrap(sum + 451) }
+      91 { sum = wrap(sum + 456) }
+      92 { sum = wrap(sum + 461) }
+      93 { sum = wrap(sum + 466) }
+      94 { sum = wrap(sum + 471) }
+      95 { sum = wrap(sum + 476) }
+      96 { sum = wrap(sum + 481) }
+      97 { sum = wrap(sum + 486) }
+      98 { sum = wrap(sum + 491) }
+      99 { sum = wrap(sum + 496) }
+      100 { sum = wrap(sum + 501) }
+      101 { sum = wrap(sum + 506) }
+      102 { sum = wrap(sum + 511) }
+      103 { sum = wrap(sum + 516) }
+      104 { sum = wrap(sum + 521) }
+      105 { sum = wrap(sum + 526) }
+      106 { sum = wrap(sum + 531) }
+      107 { sum = wrap(sum + 536) }
+      108 { sum = wrap(sum + 541) }
+      109 { sum = wrap(sum + 546) }
+      110 { sum = wrap(sum + 551) }
+      111 { sum = wrap(sum + 556) }
+      112 { sum = wrap(sum + 561) }
+      113 { sum = wrap(sum + 566) }
+      114 { sum = wrap(sum + 571) }
+      115 { sum = wrap(sum + 576) }
+      116 { sum = wrap(sum + 581) }
+      117 { sum = wrap(sum + 586) }
+      118 { sum = wrap(sum + 591) }
+      119 { sum = wrap(sum + 596) }
+      120 { sum = wrap(sum + 601) }
+      121 { sum = wrap(sum + 606) }
+      122 { sum = wrap(sum + 611) }
+      123 { sum = wrap(sum + 616) }
+      124 { sum = wrap(sum + 621) }
+      125 { sum = wrap(sum + 626) }
+      126 { sum = wrap(sum + 631) }
+      127 { sum = wrap(sum + 636) }
+      128 { sum = wrap(sum + 641) }
+      129 { sum = wrap(sum + 646) }
+      130 { sum = wrap(sum + 651) }
+      131 { sum = wrap(sum + 656) }
+      132 { sum = wrap(sum + 661) }
+      133 { sum = wrap(sum + 666) }
+      134 { sum = wrap(sum + 671) }
+      135 { sum = wrap(sum + 676) }
+      136 { sum = wrap(sum + 681) }
+      137 { sum = wrap(sum + 686) }
+      138 { sum = wrap(sum + 691) }
+      139 { sum = wrap(sum + 696) }
+      140 { break }
+      else { continue }
+    }
+  }
+  return sum
+}
+
+example {
+  walked(end = 0) == 0 and walked(end = 1) == 1
+  walked(end = 100) == 24850
+  walked(end = 1000) == 48790
+}

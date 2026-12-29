@@ -153,7 +153,7 @@ positional fn tell_fault(
     told.write(name)
     told.write("` has more than ")
     told.write_number(Pir.most_regions)
-    told.write(" ways that stand one inside another, to which each arm of a `match` and each line that may leave")
+    told.write(" ways that stand one inside another, to which each line that may leave and each `else if`")
     return begins(&told, " can add one. Move part into a function", "", "")
   }
   if chosen == .shader {
