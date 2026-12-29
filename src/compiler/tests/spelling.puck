@@ -93,9 +93,9 @@ positional fn write_value(
   }
   if is.form == .maybe {
     let there = read(&from, &at) != 0
-    // A `T?` that is one number is written as its value alone, as an author writes it, and each other one with what
-    // says that it is there.
-    let is_bare = row.none != none
+    // A `T?` of one number is written as its value alone, as an author writes it, and each other one with what says
+    // that it is there: so is a `?` around a `T?`, whose `none` could not be told from that of the outer one.
+    let is_bare = row.none != none and t.row(is.of).is.form != .maybe
     if shows { r.push_all(&to, if not there then "none" else if is_bare then "" else ".some(") }
     write_value(&t, &r, &to, &from, &at, is.of, shows and there)
     if shows and there and not is_bare { r.push(&to, ')') }
