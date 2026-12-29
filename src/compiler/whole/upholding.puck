@@ -255,9 +255,9 @@ positional fn limits_uses(
         let all = all_of(kind = one.kind)
         var low: u64 = wrap(one.low & all)
         var high: u64 = wrap((one.low + one.span) & all)
-        // What the code takes is a value or the pattern of a `none`. One range says all of these only where each pattern
-        // stands right beside what the range holds by then: a wider one would let a use hand over what is no value. The
-        // outermost is nearest to the values, and behind it in the list are those further in.
+        // What the code takes is a value or the pattern of a `none`. One range says all of these only where each
+        // pattern stands right beside what the range holds by then: a wider one would let a use hand over what is no
+        // value. The outermost is nearest to the values, and behind it in the list are those further in.
         var is_whole = false
         for k in 0..nones.count {
           let pattern = nones.used()[sat(nones.count - 1 - k)] else { break }
@@ -446,8 +446,8 @@ positional fn list_limits(room: &Supplies.Supply, c: &Claim) {
     let nones = stack(Lists.List(u256))
     named = folded_around(items, one, &room, &nones)
     if nones.count != 0 {
-      // The lane has a value or the pattern of a `none`. Whether each is there is in the lane itself, so only what names
-      // the outermost says when the limit counts. A `bool` that may be `none` is a byte there.
+      // The lane has a value or the pattern of a `none`. Whether each is there is in the lane itself, so only what
+      // names the outermost says when the limit counts. A `bool` that may be `none` is a byte there.
       if one.kind == .bool { limit.kind = .u8 }
       limit.beside = nones.used()
     }
