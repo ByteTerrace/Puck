@@ -22,7 +22,6 @@ import Assembler
 import Instructions
 import Lists
 import Notes
-import Operations
 
 // A copy has at most so many instructions, those that arms share in front of the end of the loop with them. The loop of
 // `Shapes.dispatched` has 18 between its end and the jump, and up to 5 more in front of these.
@@ -71,8 +70,6 @@ export positional fn run(n: &Notes.Notes, first: u32) -> bool {
   for i in first..count {
     if not is_way(notes, i) or tables == most_tables { continue }
     tables += 1
-    let table = n.tables[(notes[i + 1] else Assembler.Note()).disp] else { continue }
-    if table.is_single { continue }
     spread(&n, &w, notes, i)
     repeat_for(&n, &w, notes, i, first)
     if n.supply.short { return false }
@@ -378,7 +375,6 @@ example {
   for runs in stack([true, false]) {
     let n = stack(Notes.Notes)
     n.supply.open(&arena.source)
-    n.tables = stack([Operations.Table(ways = stack([0u32, 1]), arms = 2, by_bytes = false)])
     two_ways(&n, runs, false)
     // One that neither runs into the end nor jumps there would leave nobody at the place that the copies stand for, so
     // where both jump the first one still does.
@@ -407,24 +403,12 @@ example {
   true
 }
 
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 65536]))
-  let n = stack(Notes.Notes)
-  n.supply.open(&arena.source)
-  // Somebody asked for one jump.
-  n.tables = stack([Operations.Table(ways = stack([0u32, 1]), arms = 2, by_bytes = false, is_single = true)])
-  two_ways(&n, true, false)
-  not run(&n, 0) and jumps_through(n.body.used()) == 1
-}
-
 // The copy goes past what the check at the head skips.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
   let n = stack(Notes.Notes)
   n.supply.open(&arena.source)
-  n.tables = stack([Operations.Table(ways = stack([0u32, 1]), arms = 2, by_bytes = false)])
   two_ways(&n, true, true)
   run(&n, 0) and jumps_through(n.body.used()) == 2
 }

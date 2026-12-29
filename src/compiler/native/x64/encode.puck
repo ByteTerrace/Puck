@@ -562,10 +562,6 @@ positional fn finish(
   out: &Emitted.Code,
 ) {
   w.n.gather()
-  // [ThreadedJumps] asks of each table whether its jump stands once, and leaves alone a table of which nothing is said.
-  // No code asks for one jump.
-  let said: &[Operations.Table] = w.n.supply.zeros(s.code.tables)
-  w.n.tables = said
   tidy(&w, &homes, first)
   let tables = tables_of(&s)
   let done = stack(Written)

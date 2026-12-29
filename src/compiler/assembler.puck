@@ -74,20 +74,19 @@ export struct Placed {
 }
 
 /// A table behind the code of a function: for each of its ways how many bytes the label of that lies in front of the
-/// table, in two bytes, or in four if [is_long]. The numbers of [ways] choose among them. If [by_bytes] they stand
-/// behind the distances, a byte each, and else there is a distance for each of them.
+/// table, in two bytes, or in four if [is_long]. There is a distance for each of the [ways].
 ///
 /// Distances count from the table, so nobody who loads the code has to change them, and it can lie anywhere. They lead
 /// back, since all tables stand behind all code, and mostly fit two bytes. The table lies beside the code and not among
 /// the constants, so that it is a part of the function, wherever that is placed, kept or found equal to another one.
-export struct Table { ways: [u32] arms: u32 by_bytes: bool = false is_long: bool = false at: u32 = 0 }
+export struct Table { ways: [u32] arms: u32 is_long: bool = false at: u32 = 0 }
 
 /// The bytes of each distance.
 export positional fn each_of(t: Table) -> u32 in 2..=4 { return if t.is_long then 4 else 2 }
 
 /// How many distances [t] has.
 export positional fn distances(t: Table) -> u32 in 0..=most_distances {
-  return clamp(if t.by_bytes then t.arms else length(t.ways))
+  return clamp(length(t.ways))
 }
 
 // More than [Pir.most_ways].
@@ -96,7 +95,6 @@ const most_distances: u32 = 1 << 20
 /// How many bytes it takes.
 export positional fn bytes_of(t: Table) -> u32 {
   return t.distances() * t.each_of()
-      + (if t.by_bytes then min(u32(min(length(t.ways), most_distances)), most_distances) else 0)
 }
 
 // The row of a note that stands for no instruction: a way of the jump through a table in front of it.
@@ -118,7 +116,6 @@ const ret: u16 = first_of("ret")
 const stop: u16 = first_of("ud1")
 const jmp: u16 = first_of("jmp")
 const test: u16 = first_of("test")
-const cmp: u16 = first_of("cmp")
 /// The number of `xor` in the family of add, which is the first of the rows.
 export const with_xor: u8 = 6
 
@@ -694,16 +691,13 @@ export fn assemble(
         return made
       }
       for nth: u32 in 0..last {
-        let which = if own.by_bytes then nth else (ways[nth] else 0)
+        let which = ways[nth] else 0
         let own_nth: u32 = wrap(n.number)
         if which != own_nth { continue }
         t.used = sat(own.at + nth * each)
         t.put_number(past, u8(each))
       }
     }
-    if not own.by_bytes { continue }
-    t.used = sat(own.at + last * each)
-    for one in ways { t.put(u8(one & 0xFF)) }
   }
   made.wrong = 0
   return made
@@ -733,64 +727,58 @@ positional fn is_way_of(n: Note, table: u64) -> bool { return n.what == .jump an
 
 example { size(Note) == 32 }
 
-// Three ways of which the second one has all numbers but two, once with a distance for each number and once with a byte.
+// Three ways of which the second one has all numbers but two.
 example {
   let ways = stack([0u32, 1, 1, 2, 1])
-  for by_bytes in stack([false, true]) {
-    let notes: &[Note] = stack([
-      Note(number = 0, label = 0, what = .jump, row = way),
-      Note(number = 1, label = 1, what = .jump, row = way),
-      Note(number = 2, label = 2, what = .jump, row = way, member = 1),
-      Note(label = 0, what = .bind),
-      Note(row = ret),
-      Note(label = 1, what = .bind),
-      Note(row = ret),
-      Note(label = 2, what = .bind),
-      Note(row = ret)
-    ])
-    let to = stack([u8; 64])
-    let placed = stack([Placed; 9])
-    let tables = stack([Table(ways = ways, arms = 3, by_bytes = by_bytes)])
-    let labels = stack([u32; 3])
-    let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = labels, tables = tables)
-    // Three returns and a byte that nobody runs, and then the distances from byte 4 back to 0, 1 and 2.
-    if made.wrong != 0 or made.is_far or made.code != 3 or tables[0].at != 4 { return false }
-    let far: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 3, 0, 2, 0, 3, 0]
-    let near: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 2, 0, 0, 1, 1, 2, 1]
-    if to[0..min(made.length, 64)] != (if by_bytes then near else far) { return false }
-  }
-  true
+  let notes: &[Note] = stack([
+    Note(number = 0, label = 0, what = .jump, row = way),
+    Note(number = 1, label = 1, what = .jump, row = way),
+    Note(number = 2, label = 2, what = .jump, row = way, member = 1),
+    Note(label = 0, what = .bind),
+    Note(row = ret),
+    Note(label = 1, what = .bind),
+    Note(row = ret),
+    Note(label = 2, what = .bind),
+    Note(row = ret)
+  ])
+  let to = stack([u8; 64])
+  let placed = stack([Placed; 9])
+  let tables = stack([Table(ways = ways, arms = 3)])
+  let labels = stack([u32; 3])
+  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = labels, tables = tables)
+  // Three returns and a byte that nobody runs, and then the distances from byte 4 back to 0, 1 and 2.
+  made.wrong == 0 and not made.is_far and made.code == 3 and tables[0].at == 4
+  let wanted: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 3, 0, 2, 0, 3, 0]
+  to[0..min(made.length, 64)] == wanted
 }
 
 // As many numbers as a [Pir.Op.switch] has at most, of which only the last one has the second way.
 example {
   let ways = stack([u32; Pir.most_ways])
   ways[Pir.most_ways - 1] = 1
-  for by_bytes in stack([false, true]) {
-    let notes: &[Note] = stack([
-      Note(number = 0, label = 0, what = .jump, row = way),
-      Note(number = 1, label = 1, what = .jump, row = way, member = 1),
-      Note(label = 0, what = .bind),
-      Note(row = ret),
-      Note(label = 1, what = .bind),
-      Note(row = ret)
-    ])
-    let to = stack([u8; 2 * Pir.most_ways + 4])
-    let placed = stack([Placed; 6])
-    let tables = stack([Table(ways = ways, arms = 2, by_bytes = by_bytes)])
-    let made = assemble(
-      notes = notes,
-      vexed = false,
-      to = to,
-      placed = placed,
-      labels = stack([u32; 2]),
-      tables = tables,
-    )
-    made.wrong == 0 and not made.is_far and tables[0].at == 4
-    let last = if by_bytes then 4 + 4 + Pir.most_ways - 1 else 4 + 2 * (Pir.most_ways - 1)
-    made.length == last + (if by_bytes then 1 else 2)
-    if by_bytes { to[last] == 1 and to[last - 1] == 0 } else { to[last] == 3 and to[last - 2] == 4 }
-  }
+  let notes: &[Note] = stack([
+    Note(number = 0, label = 0, what = .jump, row = way),
+    Note(number = 1, label = 1, what = .jump, row = way, member = 1),
+    Note(label = 0, what = .bind),
+    Note(row = ret),
+    Note(label = 1, what = .bind),
+    Note(row = ret)
+  ])
+  let to = stack([u8; 2 * Pir.most_ways + 4])
+  let placed = stack([Placed; 6])
+  let tables = stack([Table(ways = ways, arms = 2)])
+  let made = assemble(
+    notes = notes,
+    vexed = false,
+    to = to,
+    placed = placed,
+    labels = stack([u32; 2]),
+    tables = tables,
+  )
+  made.wrong == 0 and not made.is_far and tables[0].at == 4
+  let last = 4 + 2 * (Pir.most_ways - 1)
+  made.length == last + 2
+  to[last] == 3 and to[last - 2] == 4
 }
 
 // add rax, qword ptr [rbp + rcx], with the base and the index in each other's place; and a loop of add ecx, -1; jne; jmp.
