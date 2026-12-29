@@ -42,16 +42,14 @@ const own_folder: [u8] = "out/own"
 const most_before: u32 = 9
 const corrected: [u8] = ".fixed.puck"
 
-/// Whether the case [text] says that its edits mend it.
-export positional fn is_mended(m: &Shell.Shell, text: [u8]) -> bool {
-  return Texts.find(text = Expectations.comments_of(&m, text), part = mends) != none
-}
+/// Whether the case with the [comments] says that its edits mend it.
+export positional fn is_mended(comments: [u8]) -> bool { return Texts.find(text = comments, part = mends) != none }
 
-/// The program [text] without what it says of itself as a case. A line that says nothing else is gone.
-export positional fn plain(m: &Shell.Shell, text: [u8]) -> [u8] {
+/// The program [text] without what its [marked] comments say of it as a case. A line that says nothing else is gone.
+export positional fn plain(m: &Shell.Shell, text: [u8], marked: [u8]) -> [u8] {
   let made = stack(Lists.List(u8))
   let lines = stack(Texts.Cursor(rest = text))
-  let comments = stack(Texts.Cursor(rest = Expectations.comments_of(&m, text)))
+  let comments = stack(Texts.Cursor(rest = marked))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
     let said = comments.read_part('\n')
@@ -106,9 +104,11 @@ positional fn case_of(m: &Shell.Shell, path: [u8]) -> [u8] {
 export positional fn takes(m: &Shell.Shell, path: [u8]) -> bool {
   if Texts.ends_with(text = path, end = ".md") or Texts.ends_with(text = path, end = corrected) { return true }
   let text = m.read(path) else { return false }
-  return Expectations.speaks(&m, text)
-      or is_mended(&m, text)
-      or Texts.find(text = Expectations.comments_of(&m, text), part = command) != none
+  // One whose comments cannot be read is judged here, where that fails.
+  let comments = Expectations.comments_of(&m, text) else { return true }
+  return Expectations.speaks(comments)
+      or is_mended(comments)
+      or Texts.find(text = comments, part = command) != none
       or length(before(&m, path)) != 0
 }
 
@@ -481,6 +481,10 @@ export positional fn judge_file(m: &Shell.Shell, path: [u8], json: bool, tries: 
     let _ = m.remove_all(own)
     Shell.remove_folder("out/each")
   }
+  // What there was no memory to say is not nothing.
+  if text.count == 0 and m.lacks() {
+    return Checkouts.refuse(first = "the system gives no memory to check `", second = path, third = "`")
+  }
   if text.count == 0 { return CommandLine.success }
   if json { say_line(&m, m.shown(path), text.used()) } else { Shell.say(text.used()) }
   return CommandLine.failed
@@ -513,6 +517,24 @@ positional fn put_differences(m: &Shell.Shell, sources: [Assembling.Source], fou
   m.room.push_all(&to, found.stops.used())
 }
 
+// The comments of the [text] of the case at [path], or `none` once this said behind [to] that they cannot be read, so
+// that nothing the case says of itself is held against it.
+positional fn marks_of(m: &Shell.Shell, path: [u8], text: [u8], to: &Lists.List(u8)) -> [u8]? {
+  if let comments = Expectations.comments_of(&m, text) { return comments }
+  for part in stack([Expectations.unread, path, "`\n"]) { m.room.push_all(&to, part) }
+  return none
+}
+
+// A system that was never opened gives no memory.
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 10]))
+  m.room.open(&m.arena.source)
+  let to = stack(Lists.List(u8))
+  marks_of(&m, "a.puck", "// says R008\n", &to) == none
+  to.used() == "the system gives no memory to read the comments of `a.puck`\n"
+}
+
 positional fn judge(
   m: &Shell.Shell,
   path: [u8],
@@ -521,13 +543,16 @@ positional fn judge(
   tries: Examining.Tries,
   to: &Lists.List(u8),
 ) {
+  let comments = marks_of(&m, path, text, &to) else { return }
   let sources = sources_of(&m, path, text) else {
     m.room.push_all(&to, "the program cannot be read\n")
     return
   }
   // What corrects a case is asked by the same command.
   let asked = case_of(&m, path)
-  let by = Expectations.by_of(&m, if asked == path then text else (m.read(asked) else text))
+  let corrects: [u8] = if asked == path then text else (m.read(asked) else text)
+  let theirs = marks_of(&m, asked, corrects, &to) else { return }
+  let by = Expectations.by_of(&m, corrects, theirs)
   let order = stack(Order(by = by, out = m.room.joined([folder, "/before"]), tries = tries))
   let found = stack(Look)
   if not look(&m, sources, order, &found) {
@@ -544,18 +569,18 @@ positional fn judge(
       ]),
     )
   }
-  if Expectations.speaks(&m, text) {
+  if Expectations.speaks(comments) {
     put_differences(&m, sources, &found, &to)
   } else {
     for one in found.heard.used() { if not one.is_remark { m.room.push_all(&to, one.shown) } }
     m.room.push_all(&to, found.stops.used())
   }
-  if is_mended(&m, text) and found.stops.count == 0 { let _ = mend(&m, path, &found, order, &to) }
-  if any_command(&m, text) { edit(&m, folder, path, text, &to) }
+  if is_mended(comments) and found.stops.count == 0 { let _ = mend(&m, path, &found, order, &to) }
+  if any_command(comments) { edit(&m, folder, path, text, comments, &to) }
 }
 
-positional fn any_command(m: &Shell.Shell, text: [u8]) -> bool {
-  let lines = stack(Texts.Cursor(rest = Expectations.comments_of(&m, text)))
+positional fn any_command(comments: [u8]) -> bool {
+  let lines = stack(Texts.Cursor(rest = comments))
   while lines.rest != "" bound greatest(u32) {
     if Texts.starts_with(text = lines.read_part('\n'), front = command) { return true }
   }
@@ -570,9 +595,14 @@ export positional fn together(
   json: bool,
   tries: Examining.Tries,
 ) -> u32 {
-  let by = first(for one in sources where one.is_asked and Expectations.by_of(&m, one.text) != .check {
-    Expectations.by_of(&m, one.text)
-  }) else .check
+  var by: Expectations.By = .check
+  for one in sources {
+    if not one.is_asked or by != .check { continue }
+    let comments = Expectations.comments_of(&m, one.text) else {
+      return Checkouts.refuse(first = Expectations.unread, second = one.path, third = "`")
+    }
+    by = Expectations.by_of(&m, one.text, comments)
+  }
   let found = stack(Look)
   if not look(&m, sources, Order(by = by, out = "out/before", tries = tries), &found) { return CommandLine.failed }
   let text = stack(Lists.List(u8))
@@ -593,13 +623,20 @@ export positional fn together(
 // where the copy differs from the file `NAME.after.puck` then. Each is made by a process, as it is for an author, so
 // that a fault in it is told of this case. The copy lies under [folder], which nobody else has: what the process
 // caches of it would be of no use to anyone, so it caches nothing.
-positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &Lists.List(u8)) {
+positional fn edit(
+  m: &Shell.Shell,
+  folder: [u8],
+  path: [u8],
+  text: [u8],
+  marked: [u8],
+  to: &Lists.List(u8),
+) {
   let copy = m.room.joined([folder, "/edited/", Paths.name_of(path)])
   let log = m.room.joined([copy, ".txt"])
   let asked = stack(Lists.List([u8]))
   let rest = stack(Lists.List(u8))
   let lines = stack(Texts.Cursor(rest = text))
-  let comments = stack(Texts.Cursor(rest = Expectations.comments_of(&m, text)))
+  let comments = stack(Texts.Cursor(rest = marked))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
     if Texts.starts_with(text = comments.read_part('\n'), front = command) {
@@ -828,14 +865,17 @@ export positional fn update(m: &Shell.Shell, paths: [Shell.Path], json: bool, tr
     let known = Shell.version(one.text)
     let text = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
     let sources = sources_of(&m, one.text, text) else { return CommandLine.failed }
-    let by = Expectations.by_of(&m, text)
+    let comments = Expectations.comments_of(&m, text) else {
+      return Checkouts.refuse(first = Expectations.unread, second = one.text, third = "`")
+    }
+    let by = Expectations.by_of(&m, text, comments)
     let found = stack(Look)
     if not look(&m, sources, Order(by = by, out = "out/said", tries = tries), &found) { return CommandLine.failed }
     if found.stops.count != 0 {
       Shell.warn(found.stops.used())
       return CommandLine.failed
     }
-    let made = spoken(&m, text, found.heard.used(), if found.went then by else .check)
+    let made = spoken(&m, text, comments, found.heard.used(), if found.went then by else .check)
     if made == text { continue }
     m.room.push(&pending, Overwriting.Rewrite(path = one.text, was = text, now = made, known = known))
   }
@@ -848,12 +888,18 @@ export positional fn update(m: &Shell.Shell, paths: [Shell.Path], json: bool, tr
 
 // The [text] of a case with what the check says of it above each line. The texts in quotes that a comment said of a
 // code on a line stay with that.
-positional fn spoken(m: &Shell.Shell, text: [u8], heard: [Expectations.Heard], by: Expectations.By) -> [u8] {
+positional fn spoken(
+  m: &Shell.Shell,
+  text: [u8],
+  marked: [u8],
+  heard: [Expectations.Heard],
+  by: Expectations.By,
+) -> [u8] {
   let kept = stack(Lists.List(Expectations.Expected))
-  Expectations.read(&m, text, 0, &kept)
+  Expectations.read(&m, text, marked, 0, &kept)
   let made = stack(Lists.List(u8))
   var rest = text
-  let comments = stack(Texts.Cursor(rest = Expectations.comments_of(&m, text)))
+  let comments = stack(Texts.Cursor(rest = marked))
   var number: u32 = 0
   // What begins at a line that goes is said above the next one that stays.
   var from: u32 = 1
