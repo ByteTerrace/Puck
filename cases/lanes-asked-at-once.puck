@@ -1,0 +1,60 @@
+/// Whether the lanes of a vector are 0 together is one instruction on the vector, where an `or` takes each of them once
+/// or more and nothing else: as a value, with a branch, and by either comparison. `--code` shows it.
+// puckc check --passes
+// puckc ask LanesAtOnce.is_zero --code prints "vptest"
+// puckc ask LanesAtOnce.is_not_zero --code prints "vptest"
+// puckc ask LanesAtOnce.sum_unless_zero --code prints "vptest"
+// puckc ask LanesAtOnce.halves_are_zero --code prints "vptest"
+// puckc ask LanesAtOnce.is_zero --code --isa upper prints "vptest"
+module LanesAtOnce
+
+fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
+
+// Halves of words, one of them twice and in another order.
+fn joined_halves(of: u32x4) -> u32 { return of.w | of.y | (of.x | of.z) | of.y }
+
+fn is_zero(bytes: [u8; 32]) -> bool { return joined(of = load(u64x4, bytes)) == 0 }
+
+fn is_not_zero(bytes: [u8; 32]) -> bool { return 0 != joined(of = load(u64x4, bytes)) }
+
+fn halves_are_zero(bytes: [u8; 16]) -> bool { return joined_halves(of = load(u32x4, bytes)) == 0 }
+
+// Three lanes are not the vector, so the fourth one may hold anything.
+fn three_are_zero(bytes: [u8; 32]) -> bool {
+  let words = load(u64x4, bytes)
+  return words.x | words.y | words.z == 0
+}
+
+// Each bit of each lane is seen, and the lane that is left out of three of them is not.
+property(at: u32 in 0..32, bit: u32 in 0..8) {
+  let bytes = stack([u8; 32])
+  is_zero(bytes = bytes[0..32])
+  not is_not_zero(bytes = bytes[0..32])
+  three_are_zero(bytes = bytes[0..32])
+  bytes[at] = u8(1u32 << bit)
+  not is_zero(bytes = bytes[0..32])
+  is_not_zero(bytes = bytes[0..32])
+  three_are_zero(bytes = bytes[0..32]) == (at >= 24)
+}
+
+property(at: u32 in 0..16, bit: u32 in 0..8) {
+  let bytes = stack([u8; 16])
+  halves_are_zero(bytes = bytes[0..16])
+  bytes[at] = u8(1u32 << bit)
+  not halves_are_zero(bytes = bytes[0..16])
+}
+
+// A branch with work on one of its ways.
+fn sum_unless_zero(bytes: [u8; 32], n: u32 in 0..=32) -> u32 {
+  if joined(of = load(u64x4, bytes)) == 0 { return 7 }
+  var sum: u32 = 0
+  for i in 0..n { sum = wrap(sum + u32(bytes[i])) }
+  return sum
+}
+
+property(at: u32 in 0..32) {
+  let bytes = stack([u8; 32])
+  sum_unless_zero(bytes = bytes[0..32], n = 32) == 7
+  bytes[at] = 9
+  sum_unless_zero(bytes = bytes[0..32], n = 32) == 9
+}

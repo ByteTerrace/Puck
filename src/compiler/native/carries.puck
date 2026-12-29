@@ -283,7 +283,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
       if carry.what != .value { return false }
       if (w.reads[carry.value] else 0) != 1 or (w.writes[carry.value] else 0) != 1 { return false }
     } else if i.op == .compare {
-      if t.asked != 0 or i.takes != 0 or i.size < 4 { return false }
+      if t.asked != 0 or i.takes != 0 or i.size < 4 or i.size > 8 { return false }
       t.asked = n
     } else if not (keeps(&c, i) or can_keep(&c, i) or is_multiple(&c, i)) {
       return false
