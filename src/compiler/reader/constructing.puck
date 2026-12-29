@@ -788,7 +788,8 @@ export positional fn numbered(c: &Writing.Writer, node: u32, type: u32, given: W
       let _ = d.check(.holds, stack([holds]), c.s.plain(.bool), node, c.fails)
     }
   }
-  return Operators.value(&c, d.pure(Core.Step(op = .raw, type = type), stack([made])), type)
+  let held = Operators.in_type(&c, made, c.s.plain(is.kind))
+  return Operators.value(&c, d.pure(Core.Step(op = .raw, type = type), stack([held])), type)
 }
 
 // Whether the numbers of the enum [type] follow each other in the order of its variants, so that the two ends of them

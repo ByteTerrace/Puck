@@ -1,0 +1,60 @@
+/// A sum or a difference of whole numbers is exact, so it can leave the type of what it is made of. Where it goes into
+/// something that reads the number as it stands, it is worked out as a number of what that asks for.
+module ASumThatLeavesItsType
+
+// The steps of a fixed-point number, out of numbers without a sign that come to less than nothing.
+fn low(x: u64) -> fixed64 { return from_raw(wrap((x >> 7) % 13107201) - 6553600) }
+example { low(x = 0) == -100 }
+example { low(x = 13107200 << 7) == 100 }
+fn held(x: u64) -> fixed64 in -100..=100 { return from_raw(wrap((x >> 7) % 13107201) - 6553600) }
+example { held(x = 0) == -100 }
+fn stopped(x: u64) -> fixed64 { return from_raw(sat(x + 1) % 13107201 - 6553600) }
+example { raw(stopped(x = 0)) == -6553599 }
+fn tripled(x: u64) -> fixed64 { return from_raw((x % 7) * 3 - 9) }
+example { raw(tripled(x = 0)) == -9 and raw(tripled(x = 6)) == 9 }
+fn two_cuts(x: u64) -> fixed64 { return from_raw(wrap(x % 7) + wrap(x % 5) - 9) }
+example { raw(two_cuts(x = 0)) == -9 }
+fn of_units(x: u64) -> unit64 { return unit_from_raw(x % 3 - 1) }
+example { raw(of_units(x = 0)) == -1 and raw(of_units(x = 2)) == 1 }
+
+// Out of narrower numbers, whose own type does not have what comes of them.
+fn apart(a: u8, b: u8) -> fixed64 { return from_raw(a - b) }
+example { raw(apart(a = 1, b = 3)) == -2 }
+fn past(a: i32, b: i32) -> fixed64 { return from_raw(a + b) }
+example { raw(past(a = greatest(i32), b = greatest(i32))) == 4294967294 }
+fn bits_of_two(a: i32 in 0.., b: i32 in 0..) -> float32 { return float32_from_raw(a + b) }
+example { bits_of_two(a = 0x3F000000, b = 0x800000) == 1.0 }
+
+fn gap(a: u32, b: u32) -> float32 { return (a % 8) - (b % 8) }
+example { gap(a = 1, b = 3) == -2.0 and gap(a = 7, b = 0) == 7.0 }
+
+enum Side: i8 { left = -1 middle = 0 right = 1 }
+fn side(x: u64) -> Side { return Side(x % 3 - 1) }
+example { side(x = 0) == .left and side(x = 2) == .right }
+
+// What a processor takes as it is: the masks of `deposit` and `extract`, and the number that `crc32` goes on from.
+fn put(x: u64, a: u32, b: u32) -> u64 { return deposit(x, a + b) }
+example { put(x = 3, a = greatest(u32), b = greatest(u32)) == 6 }
+fn taken(x: u64, a: u32, b: u32) -> u64 { return extract(x, a + b) }
+example { taken(x = 6, a = greatest(u32), b = greatest(u32)) == 3 }
+fn summed(a: u16, b: u16) -> u32 { return crc32(a + b, 7) }
+example { summed(a = 0xFFFF, b = 1) == crc32(0x10000u32, 7) }
+fn highest(a: u16, b: u16) -> u32 { return cpuid(a + b, 0).x }
+example { highest(a = 0, b = 0) == cpuid(leaf = 0, subleaf = 0).x }
+
+property(x: u64) {
+  raw(low(x = x)) == i64((x >> 7) % 13107201) - 6553600
+  held(x = x) == low(x = x)
+  side(x = x) == Side(i64(x % 3) - 1)
+}
+
+property(a: u8, b: u8) { raw(apart(a = a, b = b)) == i64(a) - i64(b) }
+
+property(a: i32, b: i32) { raw(past(a = a, b = b)) == i64(a) + i64(b) }
+
+property(x: u64, a: u32, b: u32) {
+  put(x = x, a = a, b = b) == deposit(x, u64(a) + u64(b))
+  taken(x = x, a = a, b = b) == extract(x, u64(a) + u64(b))
+}
+
+property(a: u16, b: u16) { summed(a = a, b = b) == crc32(u32(a) + u32(b), 7) }

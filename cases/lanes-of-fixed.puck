@@ -107,8 +107,7 @@ positional fn small(seed: u64, k: u64) -> fixed64 in -100..=100 {
   let pick = mixed >> 60
   if pick == 0 { return 100 }
   if pick == 1 { return -100 }
-  let part: i64 = wrap((mixed >> 7) % 13107201)
-  return clamp(from_raw(part - 6553600), -100, 100)
+  return clamp(from_raw(wrap((mixed >> 7) % 13107201) - 6553600), -100, 100)
 }
 
 // Over every length from none to three blocks and what is left, on both targets.

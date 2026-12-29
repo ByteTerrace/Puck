@@ -1247,8 +1247,9 @@ positional fn given_addressed(c: &Writing.Writer, state: &Invoked, k: u64) {
   }
   if one.found.is == .broken { state.is_wrong = true }
   if is_value and not state.is_wrong {
-    one.value = Settling.stored(&c, one.found, state.due, one.node)
-    if one.value == nowhere { state.is_wrong = true }
+    let made = Settling.stored(&c, one.found, state.due, one.node)
+    // An atomic operation takes the number as one of its own type.
+    if made == nowhere { state.is_wrong = true } else { one.value = Operators.in_type(&c, made, state.due) }
   }
   if not is_place and not is_value and not state.is_wrong {
     one.value = Indexing.index(&c, c.sense, one.found, one.node)
@@ -1318,7 +1319,10 @@ positional fn drawn(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     let part = argument(&c, &state, 1)
     let is_timeless = source != nowhere and (c.s.m.randoms.get(source) else Modules.Random()).is_timeless
     let given = state.found[0] else Writing.Found()
-    at = Settling.stored(&c, given, if is_timeless then c.s.plain(.u64) else word, part)
+    let index = if is_timeless then c.s.plain(.u64) else word
+    let made = Settling.stored(&c, given, index, part)
+    // A draw takes its index as a number of the index's own type.
+    at = if made == nowhere then nowhere else Operators.in_type(&c, made, index)
   }
   if source == nowhere or (own.does == .draw_at and at == nowhere) { return c.broken() }
   if own.does == .draw_at {
