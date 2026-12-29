@@ -1038,6 +1038,9 @@ positional fn assemble(
     let layout = &view_from_pointer(&[Layouts.Layout], at, 1)[0]
     let types = view_from_pointer(&[Layouts.Type], at + size(Layouts.Layout), min(length(text) / 4, types_most))
     why = misread(layout.open(types = types, text = text))
+    // Behind the types, in the room that [Layouts.room] has for it: a tick judges values without reading the text.
+    let past = at + size(Layouts.Layout) + length(text) / 4 * size(Layouts.Type)
+    if why == .none and not layout.tabulate(view_from_pointer(&[u8], past, length(text))) { why = .room }
     if why != .none {
       close(host, &node, text)
       return why

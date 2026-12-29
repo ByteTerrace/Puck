@@ -254,6 +254,8 @@ positional fn list_areas(h: &History, w: &Worldmaking.Maker, work: &Worlds.Work)
     area.bytes = b.bytes
     area.part = first(for one in work.world.instances.used() where one.key == b.key { one.module }) else nowhere
     if not h.layout_of(b.layout, &area.layout) { return h.refuse(["the layout of `", b.key, "` is not there"]) }
+    let table: &[u8] = h.room.zeros(length(area.layout.text))
+    let _ = area.layout.tabulate(table)      // Without room it judges by the text.
     if let unit = w.program.units.get(area.part) {
       let tree = &Sourcing.tree_of(unit)[0]
       area.scripts = Located.scripts(&h.room, &tree, unit.node)
