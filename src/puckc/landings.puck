@@ -526,6 +526,17 @@ positional fn split_apart(room: &Supplies.Supply, text: [u8], one: &Lists.List(u
   }
 }
 
+// Puts behind [to] each of [lines] up to why its block did not run both ways, as a line of one in part names it.
+positional fn put_named_blocks(room: &Supplies.Supply, lines: [u8], to: &Lists.List(u8)) {
+  let r = stack(Texts.Cursor(rest = lines))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    let end = Texts.find(text = line, part = Examining.reason_front) else length(line)
+    room.push_all(&to, line[0..end] else line)
+    room.push(&to, '\n')
+  }
+}
+
 // Puts the first [most_apart_named] of [lines] behind [to], and how many more there are.
 positional fn put_named(room: &Supplies.Supply, lines: [u8], to: &Lists.List(u8)) {
   let r = stack(Texts.Cursor(rest = lines))
@@ -587,8 +598,10 @@ export positional fn judge_apart(
     return
   }
   // What ran in part before, or ran no longer in one way alone, can be in part now.
+  let left = stack(Lists.List(u8))
+  put_surplus(&room, one_before.used(), one.used(), &left)
   let was_apart = stack(Lists.List(u8))
-  put_surplus(&room, one_before.used(), one.used(), &was_apart)
+  put_named_blocks(&room, left.used(), &was_apart)
   room.push_all(&was_apart, part_before.used())
   let fallen = stack(Lists.List(u8))
   put_surplus(&room, part.used(), was_apart.used(), &fallen)
@@ -640,7 +653,8 @@ example {
   room.open(&arena.source)
   let bad = stack(Lists.List(u8))
   let notes = stack(Lists.List(u8))
-  judge_apart(&room, "w: a\nw: b\n", true, "w: a\nin part: w: b\n", "f", &bad, &notes)
+  let were = "w: a property for its steps\nw: b property for its stack\n"
+  judge_apart(&room, were, true, "w: a property for its steps\nin part: w: b property\n", "f", &bad, &notes)
   bad.count == 0
   notes.used() == "w: 1 not run both ways, before 2\nw: 1 run both ways in part, before 0\n"
   notes.clear()

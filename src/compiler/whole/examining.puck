@@ -914,6 +914,10 @@ export const apart_front: [u8] = "one way: "
 /// both ([Landings]).
 export const part_front: [u8] = "in part: "
 
+/// What stands in front of why a block did not run both ways, at the end of such a line. A line of a block that ran in
+/// part ends with the block and then says how many inputs ran, so who holds the two against each other cuts here.
+export const reason_front: [u8] = " for its "
+
 // Why a block did not run both ways, as such a line says it.
 const apart_stack: [u8] = " for its stack"
 const apart_steps: [u8] = " for its steps"
