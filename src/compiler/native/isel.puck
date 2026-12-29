@@ -86,8 +86,9 @@ struct Due {
   done: u32 = 0
 }
 
-// A test of two numbers, ready for a branch or a choice.
-struct Test { a: Lir.Arg b: Lir.Arg size: u8 cond: Notes.Condition }
+// A test of two numbers, ready for a branch or a choice, or of two vectors of more than 8 [size] bytes, which asks
+// what [Lir.Ins.tests] says.
+struct Test { a: Lir.Arg b: Lir.Arg size: u8 cond: Notes.Condition tests: u8 = 0 }
 
 positional fn condition_of(op: Pir.Op, signed: bool) -> Notes.Condition {
   return match op {
@@ -308,6 +309,93 @@ positional fn can_wait(w: &Work, value: u32, step: Pir.Step) -> bool {
   return of.lanes == 1 and of.kind != .float32 and of.kind.bytes() <= 8
 }
 
+// So many values at most are looked at to see which lanes a value joins: an `or` of each of the 8 lanes of 4 bytes of
+// a vector of 32 once is 15 values, each with a `prove` behind it at most. Behind that the value is not seen to join
+// lanes, and is asked in a general register as any number.
+const most_joined: u32 = 30
+
+// The vector whose lanes [value] joins, all of them and nothing else, by `lanes.or` or by an `or` of each lane taken out
+// of it, in any order. `none` for every other value.
+positional fn joined_vector(s: &Leaves.Work, value: u32) -> u32? {
+  // The values that are still to be looked at.
+  let waiting = stack([u32; most_joined])
+  waiting[0] = value
+  var count: u32 = 1
+  var of: u32? = none
+  var lanes: u64 = 0
+  for _ in 0..most_joined {
+    if count == 0 { break }
+    count = sat(count - 1)
+    let v = waiting[count] else { return none }
+    let own = s.body.values[v] else { return none }
+    let maker = s.body.steps[own.step] else { return none }
+    if maker.results.at != v { return none }
+    let reads = s.body.reads(maker)
+    let from = reads[0] else { return none }
+    if maker.op == .bits_or or maker.op == .prove {
+      // A `prove` hands on its first operand alone.
+      for k in 0..(if maker.op == .prove then 1u32 else 2) {
+        let part = reads[k] else { return none }
+        waiting[count] = part else { return none }
+        count = sat(count + 1)
+      }
+      continue
+    }
+    if maker.op == .extract {
+      let lane: u32 in 0..64 = maker.number else { return none }
+      lanes = lanes | (1u64 << lane)
+    } else if maker.op == .lanes_or {
+      lanes = lanes | all_lanes_of(s.type_of(from))
+    } else {
+      return none
+    }
+    if let had = of { if had != from { return none } }
+    of = from
+  }
+  if count != 0 { return none }
+  let found = of else { return none }
+  let type = s.type_of(found)
+  if not Leaves.is_packed(type) or s.pieces(type) != 1 or lanes != all_lanes_of(type) { return none }
+  return found
+}
+
+// A bit for each lane of [type].
+positional fn all_lanes_of(type: Pir.Type) -> u64 {
+  let lanes: u32 = max(u32(min(type.lanes, 64)), 1)
+  return greatest(u64) >> ((64 - lanes) & 63)
+}
+
+// Whether all lanes of a vector together are 0, or are not, is one instruction on the vector: its zero flag says that no
+// bit of it is set (Intel SDM Vol. 2, PTEST). The steps that join the lanes are then read by nobody, and
+// [Lir.drop_unread] takes them away. ARM64 has no such instruction and joins the lanes.
+positional fn vector_test(w: &Work, step: Pir.Step) -> Test? {
+  let s = &w.s
+  if s.chip != .x64 or (step.op != .equal and step.op != .unequal) { return none }
+  let reads = s.body.reads(step)
+  for slot in 0..2u32 {
+    let joined = reads[slot] else { return none }
+    let other = reads[1 - slot] else { return none }
+    if s.type_of(joined).lanes > 1 { continue }
+    let zero = s.leaf(other, 0)
+    if zero.what != .number or zero.number != 0 { continue }
+    let of = joined_vector(&s, joined) else { continue }
+    let type = s.type_of(of)
+    let bytes: u32 = type.kind.bytes() * u32(type.lanes)
+    // No `ptest` takes the 64 bytes that only a pass makes, and no pass joins the lanes of those to compare them.
+    if bytes > 32 { continue }
+    let vector = s.leaf(of, 0)
+    let cond = condition_of(step.op, false)
+    return Test(a = vector, b = vector, size = wrap(u8(min(bytes, 32))), cond = cond, tests = 1)
+  }
+  return none
+}
+
+// Sets the flags to what [test] asks.
+positional fn set_flags(w: &Work, test: Test) {
+  let ins = Lir.Ins(op = .compare, size = test.size, tests = test.tests)
+  let _ = w.s.code.add(&w.s.room, ins, [], [test.a, test.b])
+}
+
 // What a branch or a choice on [value] asks, lane [k] of it.
 positional fn test(w: &Work, value: u32, k: u32) -> Test {
   let s = &w.s
@@ -316,6 +404,7 @@ positional fn test(w: &Work, value: u32, k: u32) -> Test {
   let step = s.body.steps[at - 1] else {
     return Test(a = s.leaf(value, k), b = Lir.number(0), size = 4, cond = .unequal)
   }
+  if let one = w.vector_test(step) { return one }
   let reads = s.body.reads(step)
   let kind = s.type_of(reads[0] else 0).kind
   return Test(
@@ -515,6 +604,11 @@ positional fn root_comparison(w: &Work, step: Pir.Step) -> bool {
 positional fn comparison(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
+  if let test = w.vector_test(step) {
+    let ins = Lir.Ins(op = .set, size = test.size, cond = test.cond, tests = test.tests)
+    s.set(value, [s.make(ins, [test.a, test.b])])
+    return
+  }
   let reads = s.body.reads(step)
   let a = reads[0] else 0
   let b = reads[1] else 0
@@ -548,7 +642,7 @@ positional fn choice(w: &Work, step: Pir.Step) {
   let each: u32 = if Leaves.is_pair(type.kind) then 2 else 1
   for k in 0..count {
     let test = w.test(c, if lanes > 1 then k / each else 0)
-    let ins = Lir.Ins(op = .select, size = test.size, cond = test.cond)
+    let ins = Lir.Ins(op = .select, size = test.size, cond = test.cond, tests = test.tests)
     let out = s.new_leaf(type)
     s.put(ins, [out], [test.a, test.b, s.leaf(a, k), s.leaf(b, k)])
     s.room.push(&made, out)
@@ -1014,7 +1108,7 @@ positional fn jump_part(w: &Work, one: Due, waiting: &Lists.List(Due)) {
     }
   }
   let test = w.test(one.value, 0)
-  s.code.compare(&s.room, test.size, test.a, test.b)
+  w.set_flags(test)
   let cond = if holds then test.cond else Notes.other(test.cond)
   let told = Tallying.jump(odds, holds)
   let _ = s.code.add(&s.room, Lir.Ins(op = .jcc, cond = cond, guessed = guessed, label = to, told = told), [], [])
@@ -1409,7 +1503,7 @@ positional fn turn_over(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth
       return
     }
     let test = w.test(value, 0)
-    s.code.compare(&s.room, test.size, test.a, test.b)
+    w.set_flags(test)
     cond = if holds then test.cond else Notes.other(test.cond)
   }
   s.moves(to.used(), from.used())
