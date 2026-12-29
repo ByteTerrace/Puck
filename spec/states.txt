@@ -24,7 +24,7 @@ tide tick 18000 holds ef735f3621cac45a0412a7b3ee525f1a
 twin tick 36000 holds ecb5c66b5e8cdc7c31d6d39878793d81
 undermoon tick 36000 holds 212768b43fa362fbb3d491ab06b4d383
 undertow tick 36000 holds fc06714d14b10da4f74c89afa62ed23b
-voyage tick 145 holds a35e8c0d93b6d0e58f06d089f088af82 over 8 worlds
+voyage tick 164 holds 97ffe538b64e006656bfc0472070b5ab over 1536 worlds
 warden tick 6000 holds 344a1132f2dec97a3f5b757417d37df5
 west tick 36000 holds ff0350c189b7e00339034f16fa38ab2e
 wilds tick 36000 holds c32080ca90ba9aac726f428d7d46ebed
