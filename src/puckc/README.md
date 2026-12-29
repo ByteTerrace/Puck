@@ -714,9 +714,9 @@ a [key](../compiler/cache/cached_lines.puck) of its own:
 
 - That a line holds goes by the code of the prover, by how hard it was told to look, by the code of both sides and of
   all that they reach, and by what the parameters can be. So another puckc takes it as long as its prover is the same.
-- What the sides cost goes by that key, by the values whose range a use has to show, and by the code that prices, which
-  has the passes, the back end and the linker as far as the price model reaches them. So a change there weighs every line
-  again and proves none.
+- What the sides cost goes by that key, by the values whose range a use has to show, by which values of the line's code
+  are its two sides, and by the code that prices, which has the passes, the back end and the linker as far as the price
+  model reaches them. So a change there weighs every line again and proves none.
 
 A line that does not hold is never cached, nor is a price that the model did not come to, and `puckc seed` proves and
 weighs every line anew. `--cache-report` says how many lines and prices were taken and how many were made. Where a module
