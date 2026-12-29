@@ -8,6 +8,11 @@ struct Written {
 struct Named {
   items: [u8; words(n = N)]
 } where N in 1..=4
+// As deep as a formula can be.
+struct Deepest {
+  items: [u8; N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N + N]
+} where N in 1..=4
+fn deepest(of: &Deepest(2)) -> u64 { return length(of.items) }
 fn written(of: &Written(2)) -> u64 { return length(of.items) }
 fn named(of: &Named(2)) -> u64 { return length(of.items) }
-example { written(of = stack(Written(2))) == 204 and named(of = stack(Named(2))) == 202 }
+example { written(of = stack(Written(2))) == 204 and named(of = stack(Named(2))) == 202 and deepest(of = stack(Deepest(2))) == 130 }

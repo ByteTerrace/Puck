@@ -135,7 +135,8 @@ A program stays within these limits (`R013`), and the message names the one that
 
 - A type is at most [64 types deep](../cases/refused/R013-deep-types.puck). Arrays, views, structs and enums stand in
   each other, and the number at the bottom counts as one, so `[[u8; 2]; 3]` is 3 deep. All that walks through a type
-  counts on this.
+  counts on this. So is a [number that a type takes](../cases/refused/R013-formula.puck) at most 64 operations deep,
+  where its operands are numbers that are left open; a chain that adds constants to one stays one operation.
 - [Statements and expressions](../cases/refused/R013-nesting.puck) stand at most 100 one inside another. A block, a
   statement and an operand inside another each count one, while `a + b + c` and `else if` add none. Each walk over a
   program goes a call deeper for each, and has its stack for so many.

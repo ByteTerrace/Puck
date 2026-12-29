@@ -1319,6 +1319,17 @@ export positional fn amount(s: &Subjects.Subject, node: u32) -> u32 {
       "",
     )
   }
+  if made != 0 and Amounts.is_too_deep(&s.desk, made) {
+    s.book.number = Types.most_deep
+    s.tell(
+      .R013,
+      node,
+      "This number is made of more than {number} operations one inside another\nnote: A number that a type takes is kept as the formula that makes it of those that are left open, and all that walks through a type goes down it.\nhelp: Write a sum of one number with itself as a product.",
+      "",
+      "",
+    )
+    return 0
+  }
   return made
 }
 
@@ -1443,7 +1454,8 @@ export positional fn formula_of(s: &Subjects.Subject, node: u32, params: [Module
   let made = amount_by(&s, s.first(line), true) else 0
   s.given.truncate(begun)
   let form = s.row(made).is.form
-  return if form == .measure or form == .open then made else 0
+  // A formula that is too deep for a type is none. Who writes it in one is told that it is no number.
+  return if (form == .measure or form == .open) and not Amounts.is_too_deep(&s.desk, made) then made else 0
 }
 
 // ---- Constants

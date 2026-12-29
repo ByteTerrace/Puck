@@ -88,6 +88,7 @@ positional fn made(desk: &Desks.Desk, op: Pir.Op, a: u32, b: u32, loose: bool) -
     low = desk.limit(range.low),
     high = desk.limit(range.high),
     by = desk.list_of([a, b]),
+    called = sat(max(desk.row(a).is.called, desk.row(b).is.called) + 1),
   ))
 }
 
@@ -107,6 +108,13 @@ positional fn moved(desk: &Desks.Desk, op: Pir.Op, a: u32, b: u32) -> Moved? {
   let more = known(&desk, b) else { return none }
   let first = if was == .add then i64(had) else -i64(had)
   return Moved(of = parts[0], by = if op == .add then first + more else first - more)
+}
+
+/// Whether the number [type] has more operations one inside another than any type has types in each other
+/// ([Types.most_deep]). A walk of a type goes down both, so one that is no further than this in either fits the
+/// [Desks.most_nested] calls of such a walk.
+export positional fn is_too_deep(desk: &Desks.Desk, type: u32) -> bool {
+  return desk.row(type).is.called > Types.most_deep
 }
 
 /// Which operation the number [is] is made by.
