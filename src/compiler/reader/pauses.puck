@@ -575,31 +575,15 @@ export positional fn reads_again(c: &Writing.Writer, walk: Writing.Walk, parts: 
   if d.is_dead or not over.is_right { return }
   let now = d.standing(walk.position)
   let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([now, over.until]))
-  leaves_walk(&c, walk, asked)
+  // Where it leaves, a script that may end behind the loop is marked as running first, as [leaves_until] does.
+  let marks = if c.can_restart then standing(&c) else Writing.Found(is = .nothing)
+  Settling.leave_marked(&c, walk.at, asked, walk.node, marks)
   let own = d.locals.get(walk.element) else { return }
   if own.stands != .value { return }
   let made = copy_of(&c, over, parts, now)
   if made.is != .value { return }
   d.set(walk.element, made.value)
   d.call_value(made.value, own.name)
-}
-
-// Behind a `wait`, leaves the loop [walk] over elements unless [asked] holds. The script is marked as running on that
-// way out, as [leaves_until] does: what stands behind the loop may end it, and the end is written only if the mark is
-// still there.
-positional fn leaves_walk(c: &Writing.Writer, walk: Writing.Walk, asked: u32) {
-  let d = &c.draft
-  if asked == nowhere { return }
-  if let known = d.constant(asked) { if known != Edges.End() { return } }
-  let test = d.begin_way(Core.Step(op = .branch, flags = .made, node = walk.node), stack([asked]))
-  let _ = d.enter(test)
-  d.leave(test, [])
-  d.end()
-  let _ = d.enter(test)
-  if c.can_restart { Scripting.mark(&c, standing(&c)) }
-  d.leave(walk.at, [])
-  d.end()
-  let _ = d.close(test, [])
 }
 
 // Whether a call stands anywhere in the node [from].
