@@ -442,7 +442,10 @@ positional fn order(c: &Writing.Writer, args: u32, places: [u32], is_struct: boo
   c.s.tell(.T033, args, "These values are out of order\nhelp: Use the declaration order.", "", "")
   // The values as they have to stand, one for each place that is written.
   var nth: u32 = 0
-  for place in 0..c.s.count(args) {
+  // One that is left out has a place too, so there can be more places than values.
+  var past: u32 = 0
+  for one in places { if one != nowhere { past = max(past, sat(one + 1)) } }
+  for place in 0..past {
     let from = first_position(for one in places where one == place) else { continue }
     let here = c.s.part(args, nth)
     let due = c.s.part(args, from)

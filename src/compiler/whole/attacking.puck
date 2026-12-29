@@ -15,6 +15,7 @@ import Lists
 import Paths
 import Performing
 import Replaying
+import RunRecords
 import Shell
 import Stores
 import Texts
@@ -85,11 +86,10 @@ export positional fn hand(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     let all = stack(Lists.List(u8))
     let lines = stack(Texts.Cursor(rest = names.used()))
     while length(lines.rest) > 0 bound greatest(u32) {
-      let line = lines.read_part('\n')
-      let is_kept = Texts.nth_part(line, ' ', 1) == "tick" and Texts.nth_part(line, ' ', 3) == "state"
-      if not is_kept and Texts.nth_part(line, ' ', 1) != "waits" { continue }
+      let record = RunRecords.read(lines.read_part('\n')) else { continue }
+      if record.kind != .ended and record.kind != .waits { continue }
       if all.count > 0 { m.room.push(&all, '+') }
-      m.room.push_all(&all, Texts.nth_part(line, ' ', 0))
+      m.room.push_all(&all, record.world)
     }
     o.plan.world = m.room.copy(all.used())
   }
@@ -200,11 +200,11 @@ positional fn count_heard(m: &Shell.Shell, told: [u8], to: &Lists.List(Heard)) -
   var is_named = false
   let lines = stack(Texts.Cursor(rest = told))
   while length(lines.rest) > 0 bound greatest(u32) {
-    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
-    if line.read_part(' ') != "recorded" { continue }
+    let record = RunRecords.read(lines.read_part('\n')) else { continue }
+    if record.kind != .recorded { continue }
     is_named = true
-    let world = line.read_part(' ')
-    let bytes = m.read(line.rest) else ""
+    let world = record.world
+    let bytes = m.read(record.file) else ""
     let ticks = Replaying.changes_in(bytes[size(Identities.ReplayHead)..] else "")
     if ticks == 0 { continue }
     let nth = first_position(for it in to.used() where it.world == world) else {
@@ -231,13 +231,12 @@ positional fn unread_in(m: &Shell.Shell, t: &FieldTimes.Times, told: [u8]) -> [u
   return ""
 }
 
-// The last tick of [world] in the run that said [told], as `west tick 900, state ...`.
+// The last tick of [world] in the run that said [told], of the one that came furthest where several have its name.
 positional fn ended_at(told: [u8], world: [u8]) -> u64? {
   let lines = stack(Texts.Cursor(rest = told))
   while length(lines.rest) > 0 bound greatest(u32) {
-    let line = lines.read_part('\n')
-    if Texts.nth_part(line, ' ', 0) != world or Texts.nth_part(line, ' ', 1) != "tick" { continue }
-    return Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(line, ' ', 2), ',', 0))
+    let record = RunRecords.read(lines.read_part('\n')) else { continue }
+    if record.kind == .ended and record.world == world { return record.tick }
   }
   return none
 }
@@ -300,7 +299,7 @@ positional fn written(m: &Shell.Shell, room: &[u8], plan: Hands.Plan) -> [u8]? {
 }
 
 // Plays the world from its first tick, and returns the lines of its last state that begin with the field, which are none
-// if it has no such, or `none` if it did not end. Each line that is added to [told] begins with a world that played. The
+// if it has no such, or `none` if it did not end. What is added to [told] are records ([RunRecords]). The
 // [Stores.Watcher] at [watcher] looks on, or nobody if that is null.
 positional fn held(
   m: &Shell.Shell,

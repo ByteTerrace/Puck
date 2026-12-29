@@ -11,6 +11,7 @@ import Map
 import Plan
 import Readers
 import Release
+import RunRecords
 import Replays
 import Cpu
 import Endpoint
@@ -219,16 +220,26 @@ fn map_images(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
 }
 
 // log: writes lines under 4,096 bytes with their trailing newline in one call so driver output does not interleave.
+// A record ([RunRecords]) is data for whoever reads the file of the log, so it goes there alone.
 fn log(bytes: ptr, count: u64) {
-  Endpoint.note(view_from_pointer([u8], bytes, min(count, greatest(u32))))
-  let last = State(address(state)).last
-  store(u64, last, min(count, log_line_most))
-  Bytes.copy(to = last + 8, from = bytes, count = min(count, log_line_most))
+  let given = view_from_pointer([u8], bytes, min(count, greatest(u32)))
+  let is_record = RunRecords.is_logged(given)
+  if not is_record {
+    Endpoint.note(given)
+    let last = State(address(state)).last
+    store(u64, last, min(count, log_line_most))
+    Bytes.copy(to = last + 8, from = bytes, count = min(count, log_line_most))
+  }
   let short = stack(short_line)
   if count < short_line {
     Bytes.copy(to = short, from = bytes, count = count)
     store(u8, short + count, '\n')
-    Terminal.write(text = view_from_pointer([u8], short, count + 1), newline = false)
+    let line = view_from_pointer([u8], short, count + 1)
+    if is_record {
+      Terminal.note(text = line)
+    } else {
+      Terminal.write(text = line, newline = false)
+    }
   } else {
     Terminal.write(text = view_from_pointer([u8], bytes, min(count, greatest(u32))), newline = true)
   }

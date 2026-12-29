@@ -1,6 +1,6 @@
 /// Publishes a release to a channel: it uploads the objects that the server lacks, signs a manifest that follows the
 /// head, and puts it in the place of that head (`spec/release.md`, `spec/channel.md`). If another release came first,
-/// it starts over from that one. The module is raw because [Signing] and the connection are.
+/// it starts over from that one. The module is raw because [CodeSigning] and the connection are.
 raw module Publishing
 import ChannelDownloads
 import Console
@@ -14,7 +14,7 @@ import Pefile
 import Program
 import Release
 import Sha256
-import Signing
+import CodeSigning
 import Texts
 
 // How often a head is put anew after others changed it, and how often one try puts it: the second time with the
@@ -30,7 +30,7 @@ const lines_most = 1 << 20
 export struct Product { kind: [u8] = "" name: [u8] = "" plan: [u8] = "" bytes: [u8] = "" digits: [u8] = "" }
 
 /// How the Windows host gets the version of its release: not at all unless [stamps], and signed if [signs].
-export struct Stamping { stamps: bool = false signs: bool = false by: Signing.Settings }
+export struct Stamping { stamps: bool = false signs: bool = false by: CodeSigning.Settings }
 
 /// Who publishes where.
 export struct Publisher {
@@ -344,7 +344,9 @@ positional fn host(
     let is_signed = Pefile.is_signed(file = held.body)
     if let was = stamped(&m, held.body, "0.0.0.0", "0.0.0.0") {
       let now = stamped(&m, given, "0.0.0.0", "0.0.0.0") else ""
-      if was == now and (not stamping.signs or (is_signed and Signing.is_trusted(&m, held.body))) { return held.body }
+      if was == now and (not stamping.signs or (is_signed and CodeSigning.is_trusted(&m, held.body))) {
+        return held.body
+      }
     }
     if is_signed and not stamping.signs {
       let _ = refused("REL30 the Windows host before is signed, so this one needs `signing=<settings-file>`")
@@ -371,5 +373,5 @@ positional fn host(
     return none
   }
   if not stamping.signs { return made }
-  return Signing.sign(&m, "host win", made, &stamping.by) else none
+  return CodeSigning.sign(&m, "host win", made, &stamping.by) else none
 }

@@ -18,6 +18,7 @@ import CodeTables
 import Commands
 import Grammar
 import Holdings
+import LineBooks
 import Lists
 import Packs
 import Paths
@@ -140,6 +141,7 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     for image in w.images.used() { is_made = is_made and put(&m, folder, image.bytes) != "" }
   }
   Packs.close(&m, &w.cache, "the modules")
+  LineBooks.give(&m)
   Worldmaking.close(&w)
   if not is_made { return m.cache_judged(1) }
   Shell.say(m.room.joined(["object directory ", folder, "\n"]))
@@ -211,6 +213,7 @@ export positional fn gather(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.Lis
 
 // Has [w] take each of [sources] and the files beside them that their constants name.
 export positional fn add_all(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [Source]) {
+  w.program.lines_known = LineBooks.of(&m)
   for one in sources {
     Worldmaking.add(&w, one.path, one.text, one.is_asked)
     let names = stack(Lists.List([u8]))
@@ -381,6 +384,7 @@ export positional fn made(
   if is_made and not asked.is_store { say_modules(&m, w.said.used()) }
   let is_written = is_made and write(&m, &w, one, &asked, folder, &to)
   Packs.close(&m, &w.cache, one.name)
+  LineBooks.give(&m)
   Worldmaking.close(&w)
   return is_written
 }

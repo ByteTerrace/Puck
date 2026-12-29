@@ -13,6 +13,7 @@ import Os
 import Readers
 import Release
 import ReplayFiles
+import RunRecords
 import Sha256
 import Terminal
 import Texts
@@ -216,16 +217,48 @@ fn unvouched(family: [u8], plan: [u8; 32]) -> [u8] {
   return if found == .got then "" else ", and what would show that this release goes back to it cannot be had"
 }
 
-// Whether the release vouches for the [plan] of [family]. Says what [names] it if not.
-fn is_vouched(names: [u8], family: [u8], plan: [u8; 32]) -> bool {
-  let why = unvouched(family = family, plan = plan)
+// Whether the release vouches for the [plan] of the world [of]. Says what [names] it if not.
+fn is_vouched(names: [u8], of: &Identities.Identity, plan: [u8; 32]) -> bool {
+  let why = unvouched(family = Identities.family(of = &of), plan = plan)
   if why == "" { return true }
+  refuse_plan(names = names, of = &of, plan = plan, why = why)
+  return false
+}
+
+// Says for people and as data ([RunRecords]), from the same values, that the world [of] does not come to take [plan],
+// which [names] it, for [why]: `, ` and the words.
+fn refuse_plan(names: [u8], of: &Identities.Identity, plan: [u8; 32], why: [u8]) {
   let w = stack(Texts.Writer(to = stack([u8; said_room])))
   w.write(names)
   w.write_hex(plan)
   w.write(why)
   w.write("\n")
   Terminal.say_written(w = &w)
+  let id = stack([u8; 32])
+  of.world_id(id)
+  let digits = stack(Texts.Writer(to = stack([u8; digest_digits])))
+  digits.write_hex(id)
+  let digest = stack(Texts.Writer(to = stack([u8; digest_digits])))
+  digest.write_hex(plan)
+  let line = stack(Texts.Writer(to = stack([u8; said_room])))
+  RunRecords.put_logged(
+    &line,
+    RunRecords.Record(
+      kind = .refused,
+      world = Identities.family(of = &of),
+      id = digits.shortened(),
+      digest = digest.shortened(),
+      why = why[min(2, length(why))..],
+    ),
+  )
+  line.write("\n")
+  Terminal.note(text = line.shortened())
+}
+
+// Whether the store has the [plan] of the world [of]. Says what [names] it if not.
+fn has_plan(names: [u8], of: &Identities.Identity, plan: [u8; 32]) -> bool {
+  if ContentStore.Folder.objects.has(plan) { return true }
+  refuse_plan(names = names, of = &of, plan = plan, why = ", which is not in the store")
   return false
 }
 
@@ -265,7 +298,7 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
     return refused("refused: the manifest names no world plan for the played family\n")
   }
   if not followed { as_made(family = family, rules = head.rules, to = to.plan) }
-  if not has(folder = .objects, refusal = "refused: the replay goes by the plan ", name = to.plan) { return false }
+  if not has_plan(names = "refused: the replay goes by the plan ", of = &identity, plan = to.plan) { return false }
   let ticks = tape[size(Identities.ReplayHead)..] else { return false }
   if not in_order(ticks = ticks) { return false }
   for i in 0..play.switches {
@@ -275,8 +308,8 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
     w.write_number(next.at)
     w.write(" names plan ")
     let names = w.shortened()
-    if not followed and not is_vouched(names = names, family = family, plan = next.plan) { return false }
-    if not has(folder = .objects, refusal = names, name = next.plan) { return false }
+    if not followed and not is_vouched(names = names, of = &identity, plan = next.plan) { return false }
+    if not has_plan(names = names, of = &identity, plan = next.plan) { return false }
   }
   if not Views.is_zero(of = play.from) and not resumable(checkpoint = play.from, followed = followed, of = &identity) {
     return false
@@ -303,8 +336,8 @@ fn resumable(checkpoint: [u8; 32], followed: bool, of: &Identities.Identity) -> 
   let saved = &Identities.Checkpoint(address(opened.rest))
   let names: [u8] = "refused: the checkpoint names plan "
   let good = if Identities.is_checkpoint(bytes = opened.rest, id = id)
-      then (followed or is_vouched(names = names, family = Identities.family(of = &of), plan = saved.plan))
-          and has(folder = .objects, refusal = names, name = saved.plan)
+      then (followed or is_vouched(names = names, of = &of, plan = saved.plan))
+          and has_plan(names = names, of = &of, plan = saved.plan)
           and has(folder = .saves, refusal = "refused: the checkpoint names snapshot ", name = saved.snapshot)
       else refused(
         "refused INP01: the checkpoint is none, or is another world's than the replay's; resume a replay from a checkpoint of its world\n",

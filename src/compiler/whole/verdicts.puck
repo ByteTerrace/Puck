@@ -45,12 +45,12 @@ import Graphs
 import Lists
 import Making
 import Interners
-import Os
 import OwnCode
 import Pages
 import Paths
 import Pens
 import ResultCaches
+import ResultFiles
 import Said
 import Shell
 import SourceFacts
@@ -92,6 +92,8 @@ export struct Book {
   keeps: bool                    /// and whether it has the verdicts too, and not the facts alone.
   verifies: bool                 /// Whether each source is checked all the same, and held against what was kept.
   faults: u32                    /// How much of that was wrong.
+  /// Whether [decide] asks for every source, since its blocks run in more ways than those of which a verdict tells.
+  asks_all: bool
   /// Whether no reading settles, to try that: [still_hold] doubts one that holds, and [keep] keeps none.
   unsettles: bool
   fell: Lists.List(u32)          /// The sources that were known and are not, as [still_hold] found last.
@@ -649,7 +651,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
       if keeps {
         v.stamps[at] = stamp(&m, &v, at, marks) else { break }
         if let had = found(&m, &v, at, marks, taken) {
-          if not v.verifies {
+          if not v.verifies and not v.asks_all {
             how = .known
             v.counts[at] = had.counts else { break }
             v.remarks[at] = Remarks(all = had.remarks) else { break }
@@ -987,31 +989,7 @@ export positional fn close(m: &Shell.Shell, v: &Book) {
   }
   v.trees = []
   if not v.is_on { return }
-  give(&m, &v.results, file)
+  ResultFiles.give(&m, &v.results, file)
   v.results.close()
   v.is_on = false
-}
-
-// How often a command asks for the lock of the folder, and how many milliseconds it waits in between.
-const most_waits: u32 = 400
-const each_wait: u32 = 5
-
-/// Joins what is new in [results] with what the file [name] of their folder has by now, under the lock of the folder.
-/// Where that or the file cannot be had the file stays as it is, and the next command finds out the same.
-export positional fn give(m: &Shell.Shell, results: &ResultCaches.Cache, name: [u8]) {
-  if m.only_reads_cache or not results.has_news() { return }
-  let path = m.room.joined([results.folder, name])
-  Shell.make_folders(path)
-  let lock_path = m.room.joined([results.folder, "/lock\0"])
-  var lock: u64 = 0
-  for _ in 0..most_waits {
-    lock = Os.lock_file(path = address(lock_path))
-    if lock != 0 or not Os.in_use() { break }
-    Os.sleep_ms(milliseconds = each_wait)
-  }
-  if lock != 0 or Os.no_locks() {
-    let bytes = results.write(m.read(path) else "", &m.room)
-    if bytes != "" and m.replace(path, bytes) { results.settle() }
-  }
-  if lock != 0 { Os.close(file = lock) }
 }

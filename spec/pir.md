@@ -560,8 +560,12 @@ subtraction and the jump. The table lies behind the code of its function
 ([executables](executables.md#1-the-image)) and has two bytes for each number, or four where a way lies further back
 than two say. The distances lead back from the table, so nobody who loads the code changes them. Eight-byte addresses
 would save the subtraction, for four times the first cache and a list of places that a loader has to mend. Where the
-list has few runs of equal ways, the processor halves them by comparisons in place of the table
+list has few runs of equal ways, the processor asks for one way after the other by comparisons in place of the table,
+in the order of the regions, and on ARM64, which has no table, it always does
 ([the choice](../src/compiler/native/isel.puck)). WebAssembly has `br_table` ([modules](web.md#4-modules)).
+
+An `if` that the source wrote for one number stays a branch in front of a `switch` that a `match` over the same value
+becomes.
 
 In a loop each arm that goes back to such a jump has one for itself, with all that runs before it, in place of a `jmp`
 ([ThreadedJumps](../src/compiler/threadedjumps.puck)). All of them read one table. Nothing of it is seen here: it is done

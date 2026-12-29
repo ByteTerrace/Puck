@@ -87,8 +87,8 @@ export positional fn put_code(k: &Keys, m: &Pir.Module, f: Pir.Function) {
   for symbol in met { k.put(stack([k.place(symbol)])) }
 }
 
-// The place of [symbol] among what the key names, from 1. It is there from now on.
-positional fn place(k: &Keys, symbol: u32) -> u32 { return CodeKeys.named(&k.names, &k.room, symbol) / 8 }
+/// The place of [symbol] among what the key names, from 1. It is there from now on.
+export positional fn place(k: &Keys, symbol: u32) -> u32 { return CodeKeys.named(&k.names, &k.room, symbol) / 8 }
 
 /// The digest of the key, or nothing if something that it is of has no text.
 export positional fn done(k: &Keys) -> [u8] {
