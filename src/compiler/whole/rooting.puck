@@ -4,8 +4,8 @@
 ///
 /// Of the modules that implement an interface the program has those that it names, in a `takes`, an instance of a world
 /// or in front of a dot. Where it names none and only one is there, that one is meant, and where several are, it is
-/// refused. A `takes` names modules and implementations (`spec/lang.md` §5), so one that names the
-/// interface itself names no implementer.
+/// refused. A `takes` names modules and implementations (`spec/lang.md` §5), so one that names the interface itself
+/// names no implementer.
 ///
 ///     let paths = Rooting.files(&m, "src/compiler/whole/commanding.puck", folders, none) else { return 1 }
 raw module Rooting

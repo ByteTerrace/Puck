@@ -2831,9 +2831,8 @@ positional fn fixed_loop(room: &Supplies.Supply, kind: [u8], does: [u8], claim: 
     "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u64, u64) effect sim {\n",
     "  %one = const u64 1\n  %lo = const ", kind, " -0.5\n  %hi = const ", kind, " 0.5\n",
     "  %i.3 = loop bound 4096 ends carry(%i: u64 = %first) -> (u64) {\n",
-    "    %p = index %a, %i, 8\n    %q = index %b, %i, 8\n",
-    "    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
-    "    ", if claimed then "%y" else "%w", " = load ", kind, ", %q + 0\n",
+    "    %p = index %a, %i, 8\n    %q = index %b, %i, 8\n", "    ", if claimed then "%x" else "%v", " = load ", kind,
+    ", %p + 0\n", "    ", if claimed then "%y" else "%w", " = load ", kind, ", %q + 0\n",
     if claimed then room.joined(["    %v = prove %x, ", claim, "\n    %w = prove %y, ", claim, "\n"]) else "",
     if compares then "    %c = lt %v, %w\n" else "", "    %t = ", does, "\n    store %t, %p + 0\n",
     "    %i.2 = add %i, %one\n    %more = lt %i.2, %until\n    next %i.2 while %more\n  }\n",
@@ -2898,8 +2897,7 @@ positional fn gathering_of(room: &Supplies.Supply, kind: [u8], does: [u8], claim
     "  %one = const u64 1\n  %begins = const ", kind, " 0\n",
     "  %i.3, %s.3 = loop bound 4096 ends carry(%i: u64 = %first, %s: ", kind, " = %begins) -> (u64, ", kind, ") {\n",
     "    %p = index %a, %i, 8\n    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
-    if claimed then room.joined(["    %v = prove %x, ", claim, "\n"]) else "",
-    does,
+    if claimed then room.joined(["    %v = prove %x, ", claim, "\n"]) else "", does,
     "    %i.2 = add %i, %one\n    %more = lt %i.2, %until\n    next %i.2, %s.2 while %more\n  }\n",
     "  return %s.3, %i.3\n}\n"
   ])

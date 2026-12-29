@@ -1106,9 +1106,10 @@ positional fn try_comments(r: &Run) {
   let is_written = parameters.code == 0 and has(made, "Things.raise_by_one(at = &one)")
   hold(&r, "  and the label of a parameter that it renames", is_written, made)
   let changed = said_of(&r, stack(["change", "Things.raise_by_one", "(at: &Thing, by: u32 = 1)", folder]))
-  let is_told = has(changed.text, "things.puck:3: a comment names `raise_by_one`")
-      and has(changed.text, "things.puck:4: a comment names `raise_by_one`")
+  let is_told = has(changed.text, "things.puck:4: a comment names `raise_by_one`")
       and has(changed.text, "things.puck:5: a comment names `raise_by_one`")
+      and has(changed.text, "things.puck:9: a comment names `raise_by_one`")
+      and not has(changed.text, "things.puck:3:")
   hold(&r, "`change` lists each call in a comment", changed.code == 0 and is_told, changed.text)
 }
 
