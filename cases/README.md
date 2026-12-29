@@ -79,13 +79,46 @@ copy of `NAME.puck` in the folder of the run, without these lines. After all of
 them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
 `change` work, and `edit` with `--edits <file>`. Without that file any command that takes a path last does,
 such as `// puckc ask Boat.tick --code`: it has to end without an error and leave
-the program as it is. A command that has to fail says so behind it, with a
-text that it has to say, as in `// puckc link --platform windows --out-file out/each fails "it is a folder"`.
-One that has to succeed and print a text says `prints` instead, as in
-`// puckc check prints "ran twice more"`.
+the program as it is.
 A command works on one thread, unless its line says `--cores`.
 A command that writes has `--out out/own`: that stands for a folder which no other
 run of the cases has.
+
+## What a command says
+
+Behind the command may stand one of these, with a text in double quotes. The command is what stands in front of the
+first of these words outside of quotes.
+
+| Line ends with | The command has to |
+|---|---|
+| `fails "text"` | end with an error and say the text |
+| `prints "text"` | succeed and print the text |
+| `prints 2 times "text"` | succeed and print it exactly so often (`1 time`) |
+| `prints at least 2 times "text"` | succeed and print it so often or more often |
+| `lacks "text"` | succeed and not print it |
+| `ran "text"` | succeed, and have run at least once an instruction whose line holds the text |
+
+```
+// puckc link --platform windows --out-file out/each fails "it is a folder"
+// puckc ask Lows.low_of --code lacks "pextrq"
+// puckc ask Sums.total --code --ran ran "vpaddd ymm"
+```
+
+A text stands within one line of what the command prints, and `{..}` in it stands for any bytes of that line, as in
+`"popcnt {..}qword ptr ["` for an instruction that reads memory into any register. Where a line does not hold, the run
+shows what was printed: the lines that have the text for a count or for `lacks` and `ran`, and else all of it.
+
+A listing of `--code` has the lines of the source above their instructions, so take a text that no source line has:
+`lacks "sqrtsd"` and not `lacks "sqrt"`.
+
+A line that holds a choice of the compiler fails where the compiler does not make it. Ask of each: would it still
+pass if the technique did nothing? A result alone does, since a pass that does nothing leaves results as they were,
+and so does an instruction that stands there either way. Where the text of a listing cannot tell, since the code is
+there and nothing comes to it, say `ran` with `ask --code --ran` ([the tool](../src/puckc/README.md#what-a-program-uses)):
+it counts what the examples, properties and identities of the case run. Only `ran` looks at the counts.
+
+Where no instruction can run alone, a `ran` line is neither passed nor failed. `check --each` counts such lines at its
+end and names each.
 
 `check` runs the tests of a case and makes no image of it, so a pass that runs
 for an image alone is not tried by them. `// puckc build` has the case built as

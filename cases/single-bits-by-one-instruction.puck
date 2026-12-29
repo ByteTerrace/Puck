@@ -5,7 +5,7 @@
 // puckc ask OneInstruction.without_far --code prints "btr "
 // puckc ask OneInstruction.turned_far --code prints "btc "
 // puckc ask OneInstruction.has_far --code prints "bt "
-// puckc ask OneInstruction.has_low --code prints "test "
+// puckc ask OneInstruction.has_low --code prints "test e"
 // puckc ask OneInstruction.has_bit --code prints "bt "
 // puckc ask OneInstruction.below --code prints "bzhi "
 // puckc ask OneInstruction.field --code prints "bextr "

@@ -1,7 +1,7 @@
 /// Two blocks go into a search and the search into its caller. A block that went in everywhere is no function any more,
 /// and `ask --code` and `ask --steps` show the caller without it.
-// puckc ask Tags.place --code
-// puckc ask Tags.place --steps
+// puckc ask Tags.place --code lacks "call "
+// puckc ask Tags.place --steps lacks "call @"
 module Tags
 
 fn search(tags: [u32], hash: fn(seed: u32) -> u32, same: fn(at: u64) -> bool) -> u64? {

@@ -1,6 +1,7 @@
 /// Loops that look for the first turn in which something holds: whole blocks of turns are asked at once, and the place
 /// that is found is the one that turn after turn finds, wherever it lies and whatever stands behind it.
 // puckc check --passes
+// puckc ask FoundAtTheFirstTurn.where_is --code --ran ran "vpcmpeqb ymm"
 module FoundAtTheFirstTurn
 import Lists
 

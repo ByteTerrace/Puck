@@ -3,11 +3,14 @@
 /// its bytes turned. `puckc ask ShorterWays.<function> --code` shows the instructions.
 // puckc check --passes
 // puckc ask ShorterWays.within --code prints "mulx "
+// puckc ask ShorterWays.within --code lacks "sqrtsd"
 // puckc ask ShorterWays.beyond --code prints "mulx "
+// puckc ask ShorterWays.beyond --code lacks "sqrtsd"
 // puckc ask ShorterWays.counted --code prints "adc "
 // puckc ask ShorterWays.counted_beyond --code prints "sbb "
 // puckc ask ShorterWays.taken --code prints "sbb "
 // puckc ask ShorterWays.shifted --code prints "shrx "
+// puckc ask ShorterWays.shifted --code lacks "and "
 // puckc ask ShorterWays.size --code prints "cmovs "
 // puckc ask ShorterWays.turned --code prints "movbe "
 // puckc ask ShorterWays.keep_turned --code prints "movbe "

@@ -302,6 +302,10 @@ export const opt_steps: CommandLines.Option = CommandLines.Option(
   name = "--steps",
   says = "Show the steps of the function behind the passes, as the text of PIR.",
 )
+export const opt_ran: CommandLines.Option = CommandLines.Option(
+  name = "--ran",
+  says = "Run the examples and properties of the files, and show how often each instruction ran.",
+)
 export const opt_source: CommandLines.Option = CommandLines.Option(
   name = "--source",
   says = "Show the text of the declaration with its comment and tests, and the code that puckc edit takes for it.",
@@ -885,10 +889,13 @@ export positional fn with_command(
       summary = "Show a declaration, its uses or its machine code.",
       details = "Ask about Module.function or an enum variant. Request code to select an instruction set. Defaults to baseline.",
       least = 1,
-      options = [opt_root, opt_and, opt_source, opt_code, opt_steps, opt_isa, arm64_code],
+      options = [opt_root, opt_and, opt_source, opt_code, opt_steps, opt_ran, opt_isa, arm64_code],
       rules = [
         wants(opt_isa, opt_code),
         wants(arm64_code, opt_code),
+        wants(opt_ran, opt_code),
+        CommandLines.Rule(option = opt_ran.name, other = opt_steps.name, relation = .excludes),
+        CommandLines.Rule(option = opt_ran.name, other = arm64_code.name, relation = .excludes),
         CommandLines.Rule(option = arm64_code.name, other = opt_isa.name, relation = .excludes)
       ],
     ))
@@ -1333,6 +1340,8 @@ example {
   accepts("check", ["a.puck", "--arm64"]) and accepts("check", ["--arm64", "a.puck"])
   accepts("check", ["--arm64", "qemu-aarch64", "a.puck"]) and not accepts("check", ["--arm64", "qemu-aarch64"])
   accepts("ask", ["A.x", "--code", "--arm64"])
+  accepts("ask", ["A.x", "--code", "--ran", "a.puck"]) and not accepts("ask", ["A.x", "--ran"])
+  not accepts("ask", ["A.x", "--code", "--ran", "--arm64"])
   not accepts("ask", ["A.x", "--arm64"]) and not accepts("ask", ["A.x", "--code", "--arm64", "--isa", "upper"])
   accepts("explain", ["T011.stack"])
   accepts("format", ["a", "--check"])

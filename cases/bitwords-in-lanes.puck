@@ -4,11 +4,13 @@
 /// still takes a word in a turn.
 // puckc check --passes
 // puckc ask BitWords.is_empty --code prints "vpcmpeq"
+// puckc ask BitWords.is_empty --code --ran ran "vpcmpeq"
 // puckc ask BitWords.intersects --code prints "vpcmpeq"
 // puckc ask BitWords.intersects_range --code prints "vpcmpeq"
 // puckc ask BitWordsInLanes.same_words --code prints "vpcmpeq"
 // puckc ask BitWordsInLanes.none_outside --code prints "vpcmpeq"
 // puckc ask BitWords.count --code prints "vpshufb"
+// puckc ask BitWords.count --code --ran ran "vpshufb ymm"
 // puckc ask BitWords.count_range --code prints "vpshufb"
 // puckc ask BitWords.intersection_count --code prints "vpshufb"
 // puckc ask BitWords.count --code --isa upper prints "vpopcnt"

@@ -1,6 +1,7 @@
 /// Loops whose counter goes down go through their rows from the end, many turns at once, and give what turn after turn
 /// gives: also where they write a row that they read, and where the element is the one below the counter.
 // puckc check --passes
+// puckc ask RowsGoneDown.summed --code --ran ran "vpaddd ymm"
 module RowsGoneDown
 
 fn summed(v: [u32]) -> u32 {
