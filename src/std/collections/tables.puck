@@ -90,10 +90,10 @@ fn fill_table(of: &Table(Row, u32), held: u32) {
 export fn push(to: &Table(I, T), item: T, from: &Memory.Source) -> I? where I in id, T in zeroed {
   let at = max(to.rows.count, 1)
   let made = I.named(number = at) else { return none }
-  if not Growable.reserve(of = &to.rows, least = u64(at) + 1, from = &from) { return none }
-  // Row 0 is never read, so it takes what there is at hand.
-  if to.rows.count == 0 { let _ = to.rows.push(item) }
-  if not to.rows.push(item) { return none }
+  // An empty table goes the other way, which puts the row 0 in front.
+  if not (to.rows.count > 0 and to.rows.push(item)) and not push_grown(to = &to, item = item, from = &from) {
+    return none
+  }
   to.newest = made
   return made
 }
@@ -147,8 +147,29 @@ workload(held: u32 in least_rows..=most_rows, item: u32) {
   push(to = &table, item = item, from = &bare)
 }
 
+// Behind [push], for rows that are full or empty, so that a push to a table with room calls nothing. Room is taken
+// first: a source that has none changes nothing.
+fn push_grown(to: &Table(I, T), item: T, from: &Memory.Source) -> bool where I in id, T in zeroed {
+  let least = u64(max(to.rows.count, 1)) + 1
+  if not Growable.reserve(of = &to.rows, least = least, from = &from) { return false }
+  if to.rows.count == 0 and not extend_zeroed(of = &to.rows, end = 1, from = &from) { return false }
+  return to.rows.push(item)
+}
+
+// Makes [of] longer, to [end] elements, the new ones zero bytes. Returns `false` without changes if [from] cannot grow
+// it. [end] is not below the count. Where the memory holds [end] elements, [from] is not asked.
+fn extend_zeroed(of: &Lists.List(T), end: u32, from: &Memory.Source) -> bool where T in zeroed {
+  if end > length(of.memory) and not Growable.reserve(of = &of, least = end, from = &from) { return false }
+  let memory = of.memory
+  let fresh = &memory[of.count..end] else { return false }
+  // Memory that the list was longer in before still has what it held.
+  erase(&fresh)
+  of = Lists.List(memory = memory, count = end)
+  return true
+}
+
 /// Appends [items] as new rows in order and returns their ids as a run, which is empty for no items. Returns `none`
-/// without changes to the rows if [from] cannot grow the table, or if `I` has too few numbers left.
+/// without changes if [from] cannot grow the table, or if `I` has too few numbers left.
 export fn push_all(to: &Table(I, T), items: [T], from: &Memory.Source) -> Run(I)? where I in id, T in zeroed {
   if length(items) == 0 { return Run() }
   let count: u32 = length(items) else { return none }
@@ -157,8 +178,17 @@ export fn push_all(to: &Table(I, T), items: [T], from: &Memory.Source) -> Run(I)
   let end: u32 = at + (count - 1) else { return none }
   let last = I.named(number = end) else { return none }
   let first = I.named(number = at) else { return none }
-  if to.rows.count == 0 and not Growable.push(to = &to.rows, item = items[0], from = &from) { return none }
-  if not Growable.push_all(to = &to.rows, items = items, from = &from) { return none }
+  let was_empty = to.rows.count == 0
+  // Without memory, one step takes room for the row 0 and all of [items].
+  if length(to.rows.memory) == 0 and not Growable.reserve(of = &to.rows, least = u64(count) + 1, from = &from) {
+    return none
+  }
+  if was_empty and not extend_zeroed(of = &to.rows, end = 1, from = &from) { return none }
+  // [items] can be a view of a row, also of one that [clear] removed. [Growable.push_all] copies such before it grows.
+  if not Growable.push_all(to = &to.rows, items = items, from = &from) {
+    if was_empty { to.rows.clear() }
+    return none
+  }
   to.newest = last
   return Run(start = first, count = count)
 }
@@ -184,6 +214,28 @@ example {
   few.count() == 253
   let two = few.push_all(items = three[0..2], from = &arena.source) else { return false }
   two.count == 2 and few.count() == 255
+}
+
+// A source with room for a row and not for all of them changes nothing, in a new table.
+example {
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 8]))
+  let table = stack(Table(Row, u32))
+  let numbers = stack([7u32, 8, 9])
+  if let _ = table.push_all(items = numbers, from = &small.source) { return false }
+  table.rows.count == 0 and table.newest == none and small.in_use() == 0
+}
+
+// The same in a table that was cleared, which keeps room for one row.
+example {
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 8]))
+  let table = stack(Table(Row, u32))
+  let numbers = stack([7u32, 8, 9])
+  table.push(item = 1, from = &small.source) != none
+  table.clear()
+  if let _ = table.push_all(items = numbers, from = &small.source) { return false }
+  table.rows.count == 0 and table.newest == none and small.in_use() == 8
 }
 
 workload(held: u32 in least_rows..=most_rows / 2, n: u32 in 1..=64) {
@@ -452,12 +504,7 @@ export fn cover(of: &Beside(I, T), last: I, from: &Memory.Source) -> bool where 
   let end: u32 = u32(last.number) + 1 else { return false }
   let had = of.rows.count
   if end <= had { return true }
-  if not Growable.reserve(of = &of.rows, least = end, from = &from) { return false }
-  let memory = of.rows.memory
-  let fresh = &memory[had..end] else { return false }
-  // Memory that held rows before [follow] or [clear_beside] still has them.
-  erase(&fresh)
-  of.rows = Lists.List(memory = memory, count = end)
+  if not extend_zeroed(of = &of.rows, end = end, from = &from) { return false }
   of.covered = last
   return true
 }
@@ -610,8 +657,8 @@ property(steps: [u8x2; 64]) {
 export fn cover_set(of: &IdSet(I), last: I, from: &Memory.Source) -> bool where I in id {
   if u32(last.number) <= number_of(of.covered) { return true }
   let words = BitWords.words_for(count = u64(last.number) + 1)
-  if not Growable.reserve(of = &of.words, least = words, from = &from) { return false }
-  for _ in u64(of.words.count)..words { if not of.words.push(0) { return false } }
+  // An id in a word that the set has needs no more.
+  if words > of.words.count and not extend_zeroed(of = &of.words, end = u32(words), from = &from) { return false }
   of.covered = last
   return true
 }
