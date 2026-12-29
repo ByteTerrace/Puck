@@ -5,7 +5,39 @@ Its cores differ: pin to thread 4 (4.84 GHz alone) and name thread and clock wit
 SteamOS 3.9.10, build 20261217.1, since the restart of 2026-12-27 18:56; all rows here are of 3.9.8, build 20261208.2. Six worlds and
 the self-link take the same time on both, within 1.2 %. A comparison still takes the old compiler and landing 66 along.
 
-## Read this first: the state at 2026-12-29, 08:58, landing 145 (00cfc54544)
+## Read this first: the state at 2026-12-29, 11:30, landing 145 (00cfc54544), batch-146 counted
+
+Nothing runs. The checkouts left are `l136`, `l143`, `l144b`, `l146` (ed42e2db2d, compiler f24bc7c0b9ba in `out/two`) and `zen4`.
+
+| what | result |
+|---|---|
+| worlds, instructions, batch-146 by 145 | none more; ambertide x0.957, wilds x0.970; `holds` the same, also Zen 2 by ISA 2 (`worlds-counted/146.txt`) |
+
+The forms of `loops-that-leave` (origin/vnext-deck 5fe8feb8f9) on 979cc559a2, by 144, ISA 2, thread 4. (e) alone was timed on the loops only.
+
+| what | (e) | (a) with (e) | gap for at most 32 bytes |
+|---|---|---|---|
+| puckc, second generation | fd8dc65632e1 | 3df6dfbfaf30 | e144f22f4e98 |
+| a search that ends in turn 1, always | x1.000 | x0.666 | x1.314 |
+| in turn 4, always | x1.000 | x1.334 | x1.176 |
+| at up to 64 places | x1.000 | x1.025 | x1.033 |
+| `whiles` | x1.000 | x1.001 | x1.083 |
+| sort_u64_random 16KiB, 1MiB, 64MiB | not run | x1.016, x1.001, x1.001 | x1.113, x1.037, x1.030 |
+| map_find 512, map_miss 32768, map_remove 2M | not run | x0.959, x0.974, x0.986 | x0.971, x1.000, x0.997 |
+| court, instructions and time of a tick | x0.996, not run | x0.988, x1.004 | x0.981, x1.003 |
+| harbor, instructions and time of a tick | x1.000, not run | x1.002, x0.996 | x0.999, x1.016 |
+| wilds, instructions and time of a tick | x1.000, not run | x1.000, x0.998 | x1.000, x0.990 |
+| self-build, one core | not run | x1.001 | x0.998 |
+
+No digest moved by any form. Proposed to the lead: (e) yes, the 32 bytes no, (a) a choice.
+
+OPEN, all of it waiting for a word
+1. The listing of the end in turn 4 by (a), and of sort_u64_random with the gap for 32 bytes: no cause read.
+2. `states` was BAD in the trial landing of 143 for millipede/coupling.replay; whether that is known is asked again.
+3. moon by 144, x1.005: no cause found, and no form mends it.
+4. The count of landing 146, should it differ from the batch.
+
+## Before that: the state at 2026-12-29, 08:58, landing 145 (00cfc54544)
 
 Cleaned up on the owner's word. Nothing runs. Of the checkouts that the sections below name, only these are left: `l136` (scripts and raw rows in `out/bench`), `l143` (seed of 143, uncommitted; the same as in 6501c575bf), `l144b` and `l145` (the candidates 4f4de6060e and 855bc60a55, whose compilers lie in `out/two`), `zen4` (this branch).
 What the removed ones held is in `l136/out/bench/saved`: programs, patches, and what the trial landings of 143 and 144 said.
@@ -21,12 +53,6 @@ DONE AND REPORTED since 142
 | suite, 144 by 143, ISA 2, six rounds | 56 of 63 rows overlap; find 64MiB x0.980, big_from_text 256bit x0.972; sort_u64_sorted 1MiB x1.013; map_remove 2M x1.002 |
 | loops that end early, 144 by 143 | x0.505, x0.506; `whiles` x1.001; an end at the first place x1.007, at up to 64 places x0.670 |
 | self-build, 144 by 143 | x0.990 on one core (83.50 s), x0.985 on all (34.40 s) |
-
-OPEN, all of it waiting for a word
-1. `lanes-fixed`, when its commit is named: no digest may move, by the code for Zen 2 and by that for ISA 2; then the count and the clocks of the 19 worlds by 145.
-2. The forms of `loops-that-leave` in origin/vnext-deck f5e8d6600d, `.claude/handover/loops-that-leave/forms/`: d.patch and e.patch first, against 143 and 144.
-3. `states` was BAD in the trial landing of 143 for millipede/coupling.replay; whether that is known is asked.
-4. moon by 144, x1.005: no cause found.
 
 ## Before that: the state at 2026-12-29, 05:52, landing 142 (c1c6ab66b6)
 

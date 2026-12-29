@@ -1,0 +1,51 @@
+WORLDS-COUNTED batch-146 ed42e2db2d AGAINST 145 00cfc54544: NO WORLD MORE; LESS: ambertide x0.957, wilds x0.970
+The batch, not the landing: it had not landed when it was counted.
+Zen 4 Steam Machine, --cores 1, seed 7; 2026-12-29 10:00, code of ISA 2
+puckc of 145: fbaab05b00db, as landed; puckc of 146: f24bc7c0b9ba, second generation, by `seed --make` twice from the seed of 145; puckc.exe 8aac49279d3e
+instructions of a tick, in user code: runs of 60 and of 3660 ticks, the least of three each, their difference by 3600
+<world> <ticks> <145> -> <146> x<factor>   (spread of the three long runs)
+
+ambertide 3600 3817223 -> 3653404 x0.957   <-- moved   (spread 0.0009% 0.0004%)
+cells 3600 436308 -> 435944 x0.999   (spread 0.0034% 0.0019%)
+court 3600 634138 -> 629991 x0.993   (spread 0.0030% 0.0031%)
+gloves 3600 14620 -> 14620 x1.000   (spread 0.0002% 0.0001%)
+harbor 3600 490884 -> 490859 x1.000   (spread 0.0095% 0.0073%)
+marks 3600 194929 -> 194914 x1.000   (spread 0.0016% 0.0017%)
+meadow 3600 387321 -> 387309 x1.000   (spread 0.0005% 0.0010%)
+millipede 3600 2103535 -> 2103694 x1.000   (spread 0.0008% 0.0006%)
+moon 3600 79009 -> 79006 x1.000   (spread 0.0012% 0.0011%)
+moonbreaker 3600 265671 -> 265673 x1.000   (spread 0.0013% 0.0028%)
+nightshift 3600 240755 -> 240761 x1.000   (spread 0.0015% 0.0007%)
+pinball 3600 924099 -> 924100 x1.000   (spread 0.0026% 0.0015%)
+shoal 3600 11686 -> 11685 x1.000   (spread 0.0001% 0.0007%)
+slice 3600 20394 -> 20394 x1.000   (spread 0.0005% 0.0001%)
+stroll 3600 43655 -> 43655 x1.000   (spread 0.0001% 0.0001%)
+undermoon 3600 726453 -> 724506 x0.997   (spread 0.0021% 0.0003%)
+undertow 3600 264599 -> 263854 x0.997   (spread 0.0002% 0.0014%)
+wilds 3600 2302222 -> 2232990 x0.970   <-- moved   (spread 0.0001% 0.0002%)
+wolf 3600 447090 -> 447090 x1.000   (spread 0.0003% 0.0002%)
+
+The same by the code for Zen 2 (`run --isa baseline`), run on this Zen 4, 10:03
+
+ambertide 3600 4126875 -> 3968138 x0.962   <-- moved   (spread 0.0006% 0.0002%)
+cells 3600 486809 -> 486444 x0.999   (spread 0.0026% 0.0036%)
+court 3600 650849 -> 646706 x0.994   (spread 0.0006% 0.0002%)
+gloves 3600 15006 -> 15007 x1.000   (spread 0.0001% 0.0001%)
+harbor 3600 506257 -> 506269 x1.000   (spread 0.0075% 0.0055%)
+marks 3600 200444 -> 200426 x1.000   (spread 0.0015% 0.0004%)
+meadow 3600 430524 -> 430513 x1.000   (spread 0.0019% 0.0007%)
+millipede 3600 2112256 -> 2112445 x1.000   (spread 0.0014% 0.0010%)
+moon 3600 82827 -> 82824 x1.000   (spread 0.0005% 0.0005%)
+moonbreaker 3600 266072 -> 266076 x1.000   (spread 0.0017% 0.0026%)
+nightshift 3600 255050 -> 255055 x1.000   (spread 0.0019% 0.0006%)
+pinball 3600 1155623 -> 1155289 x1.000   (spread 0.0011% 0.0004%)
+shoal 3600 12169 -> 12169 x1.000   (spread 0.0009% 0.0003%)
+slice 3600 24614 -> 24614 x1.000   (spread 0.0005% 0.0001%)
+stroll 3600 44875 -> 44873 x1.000   (spread 0.0001% 0.0016%)
+undermoon 3600 756394 -> 754445 x0.997   (spread 0.0019% 0.0006%)
+undertow 3600 264770 -> 264035 x0.997   (spread 0.0024% 0.0019%)
+wilds 3600 2644522 -> 2577448 x0.975   <-- moved   (spread 0.0002% 0.0002%)
+wolf 3600 447489 -> 447489 x1.000   (spread 0.0002% 0.0008%)
+
+Digests after 60, 3660 and 36600 ticks, all exits 0: `holds` is the same in all 19 worlds, 145 as 146 and Zen 2 as ISA 2.
+The digest of the plan and `state`, which has the digest of the rules in it, differ between 145 and 146 in all 19. The tag puck.source.v6 would explain it; no build without the tag was made to prove it.
