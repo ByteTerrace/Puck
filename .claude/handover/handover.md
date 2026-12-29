@@ -230,6 +230,14 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
 8. `table140/`: a `match` in a loop as a table from 5 and from 6 runs on (q8.sh makes and runs it, trows.py reads it).
    `loops-that-leave/`: 4d0105de2e against 139. `worlds/series/`: the 19 worlds, 134 and 136, 139 and 4d0105de2e, by cores.py.
    In cores.json `instant` less `own` is what the node takes: 96 % of harbor and 87 % of meadow by 139.
+   `mended/` is 953f67afa6 and `trap/` 5e4bac3c81, both against 140. With the trap behind, Light.whiles still ran at half speed
+   at one of 16 places in two of three seeds (24,574 and 24,576 cycles for 13,800).
+9. A landing against the one before: worlds/cand.sh runs the 19 worlds, worlds/two.py reads them (three turns on all cores, a world
+   is named from 5 % on). `seed --make` gives the first generation, and what lands is the second: make it twice.
+   meadow lost x3.8 in 138 and has it back in 142. harbor lost x1.047 in 142: `worlds/harbor142/`, where `wide.patch` alone, two
+   words in Layouts.Type that nothing reads, costs x1.030 on all cores.
+10. Not run, stopped by the owner's word on 2026-12-29: 5e4bac3c81 with the counters for the halves, its self-build and the worlds;
+    the self-build of 140; each tick of the 19 worlds by itself; one hot `match` of a real program.
 
 Answers go to `puckc-surface-laptop`; jobs come from the lead. The noise, in series-2026-12-27.txt: real from 1% for the
 self-link, 2% for `cells`, 5% for shoal in cycles, wall and node, 10% for its own tick, in times only at the same clock.
