@@ -1,7 +1,7 @@
-/// A side whose question no rule decides stays where a function goes into a caller, though no number of the caller leads
-/// there, and it brings what was claimed for it. Where that meets a number that the caller has, the passes have it give a
-/// number of the claim. Nothing here decides `min(p, q)` of a `u128`, so a `q` of 1 stands beside sides that say it is
-/// at least 2.
+/// A side whose question no rule decides stays where a function goes into a caller, though no number of the caller
+/// leads there, and it brings what was claimed for it. Where that meets a number that the caller has, the passes have
+/// it give a number of the claim. Nothing here decides `min(p, q)` of a `u128`, so a `q` of 1 stands beside sides that
+/// say it is at least 2.
 module ClaimsOnSidesThatACallerNeverTakes
 
 const table: [u128; 2] = [5, 6]
@@ -43,10 +43,10 @@ fn declared(p: u128, q: u128 in 1..=9) -> u128 { return if min(p, q) >= 2 then d
 // A rest by 1, which decides the question or does not.
 fn rest(p: u128, q: u128 in 1..=9) -> u128 { return if p % q == 0 then q else p / q }
 
-property (p: u128) { asked(p = p, q = 1) == p }
-property (p: u128) { behind(p = p, q = 1) == p }
-property (p: u128) { chosen(p = p, q = 1) == p }
-property (p: u128) { indexed(p = p, q = 1) == p }
-property (p: u128) { looped(p = p, q = 1) == p }
-property (p: u128) { declared(p = p, q = 1) == p }
-property (p: u128) { rest(p = p, q = 1) == 1 }
+property(p: u128) { asked(p = p, q = 1) == p }
+property(p: u128) { behind(p = p, q = 1) == p }
+property(p: u128) { chosen(p = p, q = 1) == p }
+property(p: u128) { indexed(p = p, q = 1) == p }
+property(p: u128) { looped(p = p, q = 1) == p }
+property(p: u128) { declared(p = p, q = 1) == p }
+property(p: u128) { rest(p = p, q = 1) == 1 }
