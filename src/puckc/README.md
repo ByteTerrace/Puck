@@ -139,6 +139,11 @@ edit checks and makes only what differs. Commands have to run from the root of t
 sources as they are named from there are part of what is compared. Any number of commands can use the folder at once.
 `seed` takes nothing from there.
 
+What a command is told it is told by its arguments, not by the environment. A variable whose name begins with `PUCK_`
+and that nothing reads is refused before any command begins, with its name. Those that are read are `PUCK_DEVICES`
+([input](../../spec/input.md)), `PUCK_LIVE_*` of the live trials, whose values are credentials and are never shown, and
+`PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH` of the [push hook](../../.githooks/pre-push).
+
 A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
 processor: with twice as many as there are cores each core has two. It checks
 modules at the same time, each once all that it needs is checked, and settles their lines

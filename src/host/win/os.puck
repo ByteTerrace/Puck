@@ -222,6 +222,8 @@ foreign win64 "kernel32.dll" {
   fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
   fn SetCurrentDirectoryW(path: ptr) -> i32
   fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
+  fn GetEnvironmentStringsW() -> ptr
+  fn FreeEnvironmentStringsW(block: ptr) -> i32
   fn CreateDirectoryW(path: ptr, security: ptr) -> i32
   fn RemoveDirectoryW(path: ptr) -> i32
   fn GetLastError() -> u32
@@ -878,6 +880,42 @@ export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   let units = GetEnvironmentVariableW(name = address(wanted), value = address(value), size = variable_units)
   if units == 0 or units >= variable_units { return none }
   return Utf16.to_utf8(units = value[0..units], to = &to)
+}
+
+/// Writes to [to] the name of the variable number [nth], from 0 on, among those of the process whose names begin with
+/// [front], and returns it, or `none` behind the last. Windows takes a name in any case, so this does too. No value is
+/// read. [start] says where Linux has the variables, and nothing here.
+export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? {
+  let block = GetEnvironmentStringsW()
+  if block == null { return none }
+  // Each is `name=value` with a NUL behind it, and a NUL more ends the block.
+  var at = block
+  var left = nth
+  var found: u64 = 0
+  let units = stack([u16; name_units])
+  while load(u16, at) != 0 unbounded {
+    var n: u32 = 0
+    var is_name = true
+    while load(u16, at) != 0 unbounded {
+      let c = load(u16, at)
+      if c == '=' { is_name = false }
+      if is_name and n < name_units {
+        units[n] = c else { break }
+        n += 1
+      }
+      at += 2
+    }
+    at += 2
+    let name = Utf16.to_utf8(units = units[0..min(n, name_units)] else "", to = &to) else { continue }
+    if not Texts.is_same_word(a = name[0..length(front)] else "", b = front) { continue }
+    if left == 0 {
+      found = length(name)
+      break
+    }
+    left = sat(left - 1)
+  }
+  let _ = FreeEnvironmentStringsW(block = block)
+  return if found == 0 then none else to[0..found] else none
 }
 
 /// Has [to] take memory from this system.

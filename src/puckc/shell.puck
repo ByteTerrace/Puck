@@ -227,6 +227,14 @@ export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
   return m.room.copy(there)
 }
 
+/// The name of the variable number [nth], from 0 on, among those of the environment whose names begin with [front], or
+/// nothing behind the last. Its value stays unread.
+export positional fn variable_named(m: &Shell, front: [u8], nth: u32) -> [u8] {
+  // A unit of UTF-16 takes three bytes at most, and Windows gives at most 256 of them here.
+  let there = Os.variable_named(start = m.start, front = front, nth = nth, to = stack([u8; 768])) else { return "" }
+  return m.room.copy(there)
+}
+
 /// The path of the program [name] in the first folder of `PATH` that has it, or nothing.
 export positional fn find_program(m: &Shell, name: [u8]) -> [u8] {
   let rest = stack(Texts.Cursor(rest = m.variable("PATH")))

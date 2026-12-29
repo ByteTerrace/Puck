@@ -7,6 +7,31 @@ import Os
 import Spellings
 import Texts
 
+/// What the names of the variables of the environment begin with that are Puck's. `puckc` refuses one that nothing
+/// reads, so that nobody takes it to have told it something ([reads_variable]).
+export const variable_front: [u8] = "PUCK_"
+
+/// Those that are read, each by its whole name: `PUCK_DEVICES` by the gamepads of a program that runs, and the two
+/// others by the push hook of this repository.
+export const read_variables: [[u8]] = ["PUCK_DEVICES", "PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH"]
+
+/// What the names of the credentials and places of the live trials begin with, which stay in the environment.
+export const live_front: [u8] = "PUCK_LIVE_"
+
+/// Whether something reads the variable [name]. [any_case] says that the system takes a name in any case.
+export positional fn reads_variable(name: [u8], any_case: bool) -> bool {
+  let front = name[0..length(live_front)] else ""
+  if front == live_front or (any_case and Texts.is_same_word(a = front, b = live_front)) { return true }
+  return any(for one in read_variables { one == name or (any_case and Texts.is_same_word(a = one, b = name)) })
+}
+
+example {
+  reads_variable("PUCK_DEVICES", false) and reads_variable("PUCK_LIVE_VAULT_TOKEN", false)
+  not reads_variable("PUCK_CORES", false) and not reads_variable("PUCK_DEVICES_", false)
+  reads_variable("Puck_Devices", true) and reads_variable("puck_live_mib", true)
+  not reads_variable("puck_devices", false) and not reads_variable("puck_cores", true)
+}
+
 /// Process results. A difference found by a test is a failure of the work.
 export const success: u32 = 0
 export const failed: u32 = 1
