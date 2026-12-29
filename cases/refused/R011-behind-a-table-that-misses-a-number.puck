@@ -1,0 +1,9 @@
+// A column of a table misses its number in every row, with a range that leaves 0 out. What stands behind a read of it
+// is reached, and asked.
+module Refused
+struct S { a: u32 in 1..=9? b: u32 }
+const tab: [S; 2] = [S(b = 3), S(b = 4)]
+fn f(n: u32, all: [u32]) -> u32 {
+  if let x = tab[n % 2].a { return x }
+  return all[n]  // says R011
+}
