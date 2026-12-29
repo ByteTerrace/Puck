@@ -55,8 +55,10 @@ code of that machine. Its program is linked for Linux, and [the reader](../src/c
 runs it one instruction after the other, from the manual, by the table that wrote it. So it needs no emulator and no
 device.
 
-- A block has the ten seconds that it has as machine code. The reader takes some hundred instructions for one, so a
-  block that it does not finish does not fail: `check` says how many there were.
+- A block has the time that it has as machine code: ten seconds for one input, and half an hour for all. The reader
+  takes some hundred instructions for one, so a block that it does not finish does not fail, as what another part of a
+  check does not judge does not fail one. `check` then does not say that all checks passed: it names the first five such
+  blocks and says how many there are.
 - Each load and store is held against the code, which is only read, the data of the program, the stack of the call, the
   frame and the pages of the views. An access outside of these, an instruction that the reader does not know and a jump
   out of the code are faults that name the instruction and its place.

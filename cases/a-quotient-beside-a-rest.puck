@@ -2,6 +2,7 @@
 /// knows and by constants. A processor gives both at once, so the second is what is left of the first where that ran on
 /// each way to it: not behind a side of a branch, a part of a condition or a turn of a loop that may not have run, and
 /// not after one of the two numbers has changed. What must come out is told by a product in twice the bits.
+// puckc ask AQuotientBesideARest.of_u64 --code prints 2 times "div "
 module AQuotientBesideARest
 
 // Whether x is q * y + r, with r nearer to 0 than y and with the sign of x.

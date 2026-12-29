@@ -47,7 +47,7 @@ positional fn counts_by_name(c: &Writing.Writer, node: u32) {
     if c.s.kind(value) != .Number { return }
   }
   c.s.tell(
-    .R013,
+    .T040,
     node,
     "A numeric type argument needs a named constant\nhelp: Declare it with `const` and pass its name.\nplaceholder: 1",
     "",

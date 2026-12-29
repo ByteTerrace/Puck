@@ -15,6 +15,7 @@ import Spans
 import Lists
 import Misfits
 import Modules
+import Naming
 import Overruns
 import Phrasing
 import Premises
@@ -607,6 +608,31 @@ positional fn call_behind(body: &Core.Body, at: u32, own: Core.Step) -> u32 {
       else nowhere
 }
 
+// Whether the check at [node] is that of a `sat` that asks whether a product inside of it, which [maker] made, fits.
+positional fn is_held(s: &Subjects.Subject, node: u32, maker: Core.Step) -> bool {
+  return maker.op == .multiply
+      and maker.node != 0
+      and maker.node != node
+      and s.kind(node) == .Invoke
+      and s.word(node, 0) == "sat"
+}
+
+// The product that may not fit is told where it is written, not at the `sat` around it, which limits its own operation
+// alone.
+positional fn product(s: &Subjects.Subject, body: &Core.Body, node: u32, one: Proven.Shortfall, v: u32) {
+  let kind = Phrasing.kind_at(&s, &body, v)
+  s.tell(.R001, node, "{a} may fall outside the range of `{b}`", s.quoted(node, "This product"), kind.name())
+  if not one.first.is_empty() {
+    s.book.c = Phrasing.shown(&s, kind, one.first)
+    s.book.more(0, 0, "\nnote: The inferred range is {c}.")
+  }
+  Naming.instead(
+    &s,
+    node,
+    "\nhelp: `sat` limits only the operation that it goes around. Give this product its own `sat`, or use a wider type.\nplaceholder: sat({})",
+  )
+}
+
 positional fn asked(
   s: &Subjects.Subject,
   body: &Core.Body,
@@ -617,7 +643,14 @@ positional fn asked(
   let a = body.read(own, 0)
   let b = body.read(own, 1)
   match own.asks {
-    fits { Misfits.fit(&s, &body, own, one, a) }
+    fits {
+      let inner = body.maker(a)
+      if is_held(&s, own.node, inner) {
+        product(&s, &body, inner.node, one, a)
+      } else {
+        Misfits.fit(&s, &body, own, one, a)
+      }
+    }
     widens {
       if one.cut != nowhere { Misfits.widened(&s, body.step(one.cut), Phrasing.kind_of(&s, own.type)) }
     }

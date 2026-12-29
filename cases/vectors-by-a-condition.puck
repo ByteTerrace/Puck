@@ -1,5 +1,7 @@
-/// One of two vectors by a comparison of numbers is a blend, whose mask is the answer in every lane. The processor
+/// One of two vectors that were read, by a comparison of numbers, is a blend, whose mask is the answer in every lane. The processor
 /// would guess a jump wrong as often as the data says something else.
+// puckc ask VectorsByACondition.one --code prints "blend"
+// puckc ask VectorsByACondition.half --code prints "blend"
 module VectorsByACondition
 fn one(a: [u64x4; 2], x: u64, y: u64, to: &[u64x4; 1]) {
   let first = a[0]

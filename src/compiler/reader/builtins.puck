@@ -62,6 +62,7 @@ export enum Does: u8 {
   reveal = 46     /// Gives a secret as a value that all may know.
   stamp = 47      /// Reads the time-stamp counter of the processor.
   cycles = 48     /// Reads the counter of the cycles that the core ran.
+  fail = 49       /// Ends the program with words, and gives nothing.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -166,6 +167,7 @@ export const rows: [Row] = [
   Row(text = "keep_stores", is = BuiltIn(does = .keep, op = .keep_stores, is_raw = true)),
   Row(text = "erase", is = BuiltIn(does = .erase, op = .erase)),
   Row(text = "reveal", is = BuiltIn(does = .reveal, op = .reveal)),
+  Row(text = "fault", is = BuiltIn(does = .fail)),
   Row(text = "time_stamp", is = BuiltIn(does = .stamp, op = .stamp, takes = 0, is_raw = true)),
   Row(text = "core_cycles", is = BuiltIn(does = .cycles, op = .stamp, takes = 0, is_raw = true)),
   Row(text = "xcr0", is = BuiltIn(does = .ask, op = .enabled_state, takes = 0)),

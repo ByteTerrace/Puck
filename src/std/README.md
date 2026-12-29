@@ -56,8 +56,8 @@ Which of two neighbours to take:
   terms and the machine under it read letters that are small numbers, apart from text.
   [PatternTables](text/patterntables.puck) matches by a written table, also in a world's tick, with nothing raw. For a
   table that is built into a program, `Patterns.table_words` and `Patterns.table_into` make it of the pattern's text in a
-  constant, and `PatternTables.sealed` checks it there. A world cannot import `Patterns`, so it lists the numbers or
-  reads them from a file. A table that is loaded is checked once, where it is loaded.
+  constant, and `PatternTables.sealed` checks it there, also in a world, where `Patterns` runs only for the constant. A
+  table that is loaded is checked once, where it is loaded.
 - [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, one
   part by its number, the line and the column of a byte, a search for a text or a whole word, and numbers from digits and
   to them. Of the numbers with a point, `decimal_steps` is for who counts in steps such as hundredths, and rounds nothing.
@@ -182,7 +182,8 @@ Which of two neighbours to take:
   on.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
-  reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.
+  reached from some of them, the shortest way from one to another, how many edges away each is, and an order with each
+  behind what it leads to or in front of it.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
   places where the lines of a text begin.

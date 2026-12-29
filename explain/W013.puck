@@ -1,8 +1,9 @@
 raw module Peek
-export fn read(p: ptr) -> u32 { return load(u32, p) }
+export fn one() -> u32 { return 1 }
 module Tank
 import Peek
-state { level: u8 = 0 }
+state { level: u32 = 0 }
+tick { level = Peek.one() }
 world Bay {
   rate 60
   Tank()  // says W013

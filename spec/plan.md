@@ -123,6 +123,9 @@ whichever module, the library too:
   composes a world holds that against the code of its roots, and makes no plan where one is missing.
 - `hash` leads to `MulCrc.fold_word`, a population to all functions of `Populations`, and JSON to the `read_json` and
   `write_json` of the types and to all functions of `Json` and `JsonRooms`, which the language calls.
+- A constant counts with all that its code names, also in a `raw` module that
+  [only the compiler runs](lang.md#what-makes-a-constant). An edit there makes another world, whether or not it changes
+  the value.
 - A constant from a [file](lang.md#data) counts with what the file has.
 
 **What a name counts for.** A world does the same whatever its source calls the things that only the source can see. So

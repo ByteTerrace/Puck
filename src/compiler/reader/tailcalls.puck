@@ -1,6 +1,7 @@
 /// Which calls are tail calls (`spec/lang.md`, "Tail calls"): those behind which a function does nothing but give back
-/// what they gave. It is asked of the core of a body, in the body as it was read and again in each version of it, so
-/// that no step carries a mark.
+/// what they gave. It is asked of the core of a body, in the body as it was read and again in each version of it. One
+/// mark is made for it as a body is read, on a call around whose result the source writes what may leave no step, as
+/// `+ 0` (`Draft.computed`).
 ///
 ///     let frame: &[bool] = room.zeros(length(body.values))
 ///     Tailcalls.framed(&types, &body, frame)
@@ -88,6 +89,8 @@ export positional fn keeps(types: &Types.Table, b: &Core.Body, at: u32, due: u32
   if types.row(due).same != types.row(given).same { return .converted }
   let own = b.step(at)
   if any(for v in b.reads(own) { frame[v] else false }) { return .frame }
+  // What the source writes around the result keeps the caller, also where no step is left of it ([Draft.computed]).
+  if own.op == .call and own.sort != 0 { return .used }
   let way = onward(&b, at, if due != 0 and own.count > 0 then own.value else nowhere)
   // A rounding on the way gives the number itself only in numbers of the kind that it came from.
   if way.rounded != 0 and types.row(way.rounded).is.kind != types.row(given).is.kind { return .used }

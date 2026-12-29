@@ -2,7 +2,9 @@
 /// the machine code has them in a register, and writes them once behind the loop: also where a turn leaves early, and
 /// where only one way of a turn writes. Where another address may be the same, it asks first, and the elements that a
 /// turn reads and writes can be the place itself.
-// puckc ask CountsHeldInLoops.total --code prints "vpaddd"
+// puckc ask CountsHeldInLoops.total --code --ran ran "vpaddd ymm"
+// puckc ask CountsHeldInLoops.tell --code lacks "add qword ptr ["
+// puckc ask CountsHeldInLoops.tell_until --code lacks "add dword ptr ["
 module CountsHeldInLoops
 import Lists
 

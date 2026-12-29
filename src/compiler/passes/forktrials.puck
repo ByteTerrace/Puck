@@ -448,3 +448,264 @@ property(k: u32 in 0..8, x: u32, walks: bool) {
   RunTrials.held(classes, given, 0, Polishing.Order(), stages) == .same
   RunTrials.held(composed, given, 0, Polishing.Order(), stages) == .same
 }
+
+// The steps that `ask --steps` shows of `by_table` of the case `cases/matches-composed-with-tables.puck`: a `match` on
+// an element of a constant table of 16 numbers into 7 classes. It is the address, the element and the load, a question
+// for each arm, and a choice for the last one.
+const by_table: [u8] = """
+module m
+
+table @classes u8 [0, 1, 2, 3, 4, 5, 0, 1, 6, 5, 4, 3, 2, 1, 6, 6]
+
+fn @by_table(%k: u32 in 0 to 15, %a: u32) -> (u32) effect sim {
+  %v..2 = const u8 0
+  %v..3 = const u8 1
+  %v..4 = const u8 2
+  %v..5 = const u32 3
+  %v..6 = const u8 3
+  %v..7 = const u32 7
+  %v..8 = const u8 4
+  %v..9 = const u32 5
+  %v..10 = const u8 5
+  %v..11 = const u32 255
+  %v..12 = const u32 1
+  %v..13 = address @classes
+  %v..14 = index %v..13, %k, 1
+  %v..15 = load u8, %v..14 + 0
+  %v..16 = eq %v..15, %v..2
+  %v..17 = if guessed %v..16 -> (u32) {
+    yield %a
+  } else {
+    %v..18 = eq %v..15, %v..3
+    %v..19 = if guessed %v..18 -> (u32) {
+      %v..20 = not %a
+      yield %v..20
+    } else {
+      %v..21 = eq %v..15, %v..4
+      %v..22 = if guessed %v..21 -> (u32) {
+        %v..23 = shr %a, %v..5
+        yield %v..23
+      } else {
+        %v..24 = eq %v..15, %v..6
+        %v..25 = if guessed %v..24 -> (u32) {
+          %v..26 = div %a, %v..7
+          yield %v..26
+        } else {
+          %v..27 = eq %v..15, %v..8
+          %v..28 = if guessed %v..27 -> (u32) {
+            %v..29 = mul.wrap %a, %v..9
+            yield %v..29
+          } else {
+            %v..30 = eq %v..15, %v..10
+            %v..31 = and %a, %v..11
+            %v..32 = select %v..30, %v..31, %v..12
+            yield %v..32
+          }
+          yield %v..28
+        }
+        yield %v..25
+      }
+      yield %v..22
+    }
+    yield %v..19
+  }
+  return %v..17
+}
+"""
+
+// The steps of `in_two` of that case: questions, the last two of them as choices, give a class, and questions about
+// the class follow.
+const in_two: [u8] = """
+module m
+
+fn @in_two(%k: u32, %a: u32) -> (u32) effect pure {
+  %v..2 = const u32 10
+  %v..3 = const u8 1
+  %v..4 = const u32 11
+  %v..5 = const u8 2
+  %v..6 = const u32 13
+  %v..7 = const u8 3
+  %v..8 = const u32 14
+  %v..9 = const u32 15
+  %v..10 = const u32 17
+  %v..11 = const u8 4
+  %v..12 = const u32 20
+  %v..13 = const u8 0
+  %v..14 = const u8 5
+  %v..15 = const u32 3
+  %v..16 = const u32 7
+  %v..17 = const u32 5
+  %v..18 = const u32 1
+  %v..19 = eq %k, %v..2
+  %v..20 = if guessed %v..19 -> (u8) {
+    yield %v..3
+  } else {
+    %v..21 = eq %k, %v..4
+    %v..22 = if guessed %v..21 -> (u8) {
+      yield %v..5
+    } else {
+      %v..23 = eq %k, %v..6
+      %v..24 = if guessed %v..23 -> (u8) {
+        yield %v..7
+      } else {
+        %v..25 = eq %k, %v..8
+        %v..26 = if guessed %v..25 -> (u8) {
+          yield %v..3
+        } else {
+          %v..27 = ge %k, %v..9
+          %v..28 = le %k, %v..10
+          %v..29 = and %v..27, %v..28
+          %v..30 = eq %k, %v..12
+          %v..31 = select %v..30, %v..13, %v..14
+          %v..32 = select %v..29, %v..11, %v..31
+          yield %v..32
+        }
+        yield %v..26
+      }
+      yield %v..24
+    }
+    yield %v..22
+  }
+  %v..33 = eq %v..20, %v..13
+  %v..34 = if guessed %v..33 -> (u32) {
+    yield %a
+  } else {
+    %v..35 = eq %v..20, %v..3
+    %v..36 = if guessed %v..35 -> (u32) {
+      %v..37 = not %a
+      yield %v..37
+    } else {
+      %v..38 = eq %v..20, %v..5
+      %v..39 = if guessed %v..38 -> (u32) {
+        %v..40 = shr %a, %v..15
+        yield %v..40
+      } else {
+        %v..41 = eq %v..20, %v..7
+        %v..42 = if guessed %v..41 -> (u32) {
+          %v..43 = div %a, %v..16
+          yield %v..43
+        } else {
+          %v..44 = eq %v..20, %v..11
+          %v..45 = mul.wrap %a, %v..17
+          %v..46 = select %v..44, %v..45, %v..18
+          yield %v..46
+        }
+        yield %v..42
+      }
+      yield %v..39
+    }
+    yield %v..36
+  }
+  return %v..34
+}
+"""
+
+// Behind the passes of a build each is one jump, and the table is not loaded any more.
+example {
+  let stages = RunTrials.Stages()
+  RunTrials.left_of(by_table, .switch, Polishing.Order(), stages) == 1
+  RunTrials.left_of(by_table, .load, Polishing.Order(), stages) == 0
+  RunTrials.left_of(in_two, .switch, Polishing.Order(), stages) == 1
+}
+
+property(k: u32 in 0..16, a: u32) {
+  RunTrials.held(by_table, stack([u64(k), u64(a)]), 0, Polishing.Order(), RunTrials.Stages()) == .same
+}
+
+// The numbers up to 31 meet each arm, the gaps between them and what lies behind.
+property(k: u32 in 0..32, a: u32) {
+  RunTrials.held(in_two, stack([u64(k), u64(a)]), 0, Polishing.Order(), RunTrials.Stages()) == .same
+}
+
+// Ways that give a view, an address and a length, whose last question is a choice for each of the two.
+const views: [u8] = """
+module m
+
+fn @main(%m: ptr, %n: ptr, %x: u32) -> (ptr, u64) effect pure {
+  %c0 = const u32 0
+  %c1 = const u32 1
+  %c2 = const u32 2
+  %c3 = const u32 3
+  %one = const u64 1
+  %two = const u64 2
+  %three = const u64 3
+  %four = const u64 4
+  %five = const u64 5
+  %q0 = eq %x, %c0
+  %p, %len = if %q0 -> (ptr, u64) {
+    yield %m, %one
+  } else {
+    %q1 = eq %x, %c1
+    %p1, %len1 = if %q1 -> (ptr, u64) {
+      yield %n, %two
+    } else {
+      %q2 = eq %x, %c2
+      %p2, %len2 = if %q2 -> (ptr, u64) {
+        yield %m, %three
+      } else {
+        %q3 = eq %x, %c3
+        %p3 = select %q3, %n, %m
+        %len3 = select %q3, %four, %five
+        yield %p3, %len3
+      }
+      yield %p2, %len2
+    }
+    yield %p1, %len1
+  }
+  return %p, %len
+}
+"""
+
+// A choice in front of the questions that the first of them hands on beside what the others give: each way behind it
+// gives that choice, so it stays one.
+const handed_past: [u8] = """
+module m
+
+fn @main(%m: ptr, %n: ptr, %x: u32) -> (ptr, u64) effect pure {
+  %c0 = const u32 0
+  %c1 = const u32 1
+  %c2 = const u32 2
+  %c9 = const u32 9
+  %one = const u64 1
+  %two = const u64 2
+  %three = const u64 3
+  %four = const u64 4
+  %q9 = eq %x, %c9
+  %s = select %q9, %n, %m
+  %q0 = eq %x, %c0
+  %p, %len = if %q0 -> (ptr, u64) {
+    yield %m, %one
+  } else {
+    %q1 = eq %x, %c1
+    %p1, %len1 = if %q1 -> (ptr, u64) {
+      yield %n, %two
+    } else {
+      %q2 = eq %x, %c2
+      %p2, %len2 = if %q2 -> (ptr, u64) {
+        yield %n, %three
+      } else {
+        yield %n, %four
+      }
+      yield %p2, %len2
+    }
+    yield %s, %len1
+  }
+  return %p, %len
+}
+"""
+
+// The pass alone, so that the choices stand where they are written.
+example {
+  let stages = RunTrials.Stages(walks = false, pairs = false)
+  RunTrials.left_of(views, .switch, Polishing.Order(), stages) == 1
+  RunTrials.left_of(views, .select, Polishing.Order(), stages) == 0
+  RunTrials.left_of(handed_past, .switch, Polishing.Order(), stages) == 1
+  RunTrials.left_of(handed_past, .select, Polishing.Order(), stages) == 1
+}
+
+property(x: u32 in 0..12, walks: bool) {
+  let stages = RunTrials.Stages(walks = walks, pairs = false)
+  let given = stack([u64(100), u64(200), u64(x)])
+  RunTrials.held(views, given, 0, Polishing.Order(), stages) == .same
+  RunTrials.held(handed_past, given, 0, Polishing.Order(), stages) == .same
+}

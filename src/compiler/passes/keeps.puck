@@ -49,6 +49,9 @@ const most_others: u32 = 6
 const most_copied: u32 = 48
 // How many branches in each other are followed.
 const most_deep: u32 = 30
+// How many branches a step may lie inside the body of its loop: [follow] and [walked] begin at the body with
+// [most_deep] and give up where none is left, so they reach one level less.
+const most_inside: u32 = most_deep - 1
 // The most that a number of a turn lies behind its counter, the most bytes from one element to the next, and the most
 // turns that the question reckons with. Together they stay far inside 64 bits.
 const most_ahead: u64 = 1 << 20
@@ -162,7 +165,7 @@ positional fn is_quiet(c: &Edited.Code, body: u32) -> bool {
     if not is_known and not Edited.is_expression(op) { return false }
     var region = c.place(one).region
     var deep: u32 = 0
-    while region != body and deep <= most_deep bound most_deep + 2 {
+    while region != body and deep < most_inside bound most_deep + 2 {
       region = c.place((c.regions.get(region) else Pir.Region()).owner).region
       deep = sat(deep + 1)
     }
@@ -644,10 +647,10 @@ positional fn copies(c: &Edited.Code, own: &Loop, masks: bool, params: [Pir.Para
 export positional fn copied(c: &Edited.Code, at: u32) -> u32 {
   wrap(c.copies += 1)
   let made = c.region(nowhere)
-  c.begin()
-  c.copy_step(at, made, "^k", c.copies)
+  let renaming = c.rename()
+  c.copy_step(renaming, at, made, "^k", c.copies)
   let gives = stack(Lists.List(u32))
-  for v in c.gives(at) { c.room.push(&gives, c.now(v)) }
+  for v in c.gives(at) { c.room.push(&gives, c.now(renaming, v)) }
   let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), made)
   return made
 }
@@ -723,7 +726,11 @@ positional fn asked(c: &Edited.Code, own: &Loop, at: u32) -> u32 {
         count = two(&c, .add, count, wide(&c, one.start, at), word, at)
       }
       count = two(&c, .add, count, number(&c, one.plus, at), word, at)
-      long = two(&c, .add, two(&c, .multiply, count, number(&c, one.each, at), word, at), long, word, at)
+      // The last element that a turn touches is that of the number `count - 1`, which is there: a loop takes a turn
+      // before it asks whether to take another. Where an element is wider than the step or narrower, its bytes end
+      // where they end, and not where the next one begins.
+      let last = two(&c, .subtract, count, number(&c, 1, at), word, at)
+      long = two(&c, .add, two(&c, .multiply, last, number(&c, one.each, at), word, at), long, word, at)
     }
     for k in 0..own.count {
       if one.places & (1u32 << (k & 3)) == 0 { continue }
@@ -799,6 +806,7 @@ positional fn kept_of(c: &Edited.Code, m: &Pir.Module, source: [u8], ordered: bo
 }
 
 // Holds the loop of [source] against what the pass makes of it, with the places [b] bytes into the memory.
+
 positional fn tries(source: [u8], b: u32, first: u64, until: u64) -> Trial {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 19]))
@@ -1049,6 +1057,235 @@ fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
 }
 """
 
+// A count beside a row of bytes, and beside rows of the other widths.
+const bytes_row: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %n = or %until, %zero
+  %i.3 = loop bound 4096 ends carry(%i: u64 = %zero) -> (u64) {
+    %p = index %a, %i, 1
+    %x = load u8, %p + 0
+    %y = convert u32, %x
+    %v = load u32, %b + 0
+    %w = add.wrap %v, %y
+    store %w, %b + 0
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  %e = load u32, %b + 0
+  return %e
+}
+"""
+
+// Elements of two bytes.
+const halves_row: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %n = or %until, %zero
+  %i.3 = loop bound 4096 ends carry(%i: u64 = %zero) -> (u64) {
+    %p = index %a, %i, 2
+    %x = load u16, %p + 0
+    %y = convert u32, %x
+    %v = load u32, %b + 0
+    %w = add.wrap %v, %y
+    store %w, %b + 0
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  %e = load u32, %b + 0
+  return %e
+}
+"""
+
+// Elements of four.
+const words_row: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %n = or %until, %zero
+  %i.3 = loop bound 4096 ends carry(%i: u64 = %zero) -> (u64) {
+    %p = index %a, %i, 4
+    %x = load u32, %p + 0
+    %y = or %x, %x
+    %v = load u32, %b + 0
+    %w = add.wrap %v, %y
+    store %w, %b + 0
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  %e = load u32, %b + 0
+  return %e
+}
+"""
+
+// Elements of eight.
+const doubles_row: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %n = or %until, %zero
+  %i.3 = loop bound 4096 ends carry(%i: u64 = %zero) -> (u64) {
+    %p = index %a, %i, 8
+    %x = load u64, %p + 0
+    %y = wrap u32, %x
+    %v = load u32, %b + 0
+    %w = add.wrap %v, %y
+    store %w, %b + 0
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  %e = load u32, %b + 0
+  return %e
+}
+"""
+
+// Elements of sixteen, of which the count takes no part.
+const lanes_row: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %n = or %until, %zero
+  %i.3 = loop bound 4096 ends carry(%i: u64 = %zero) -> (u64) {
+    %p = index %a, %i, 16
+    %x = load u32x4, %p + 0
+    %y = const u32 1
+    %v = load u32, %b + 0
+    %w = add.wrap %v, %y
+    store %w, %b + 0
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  %e = load u32, %b + 0
+  return %e
+}
+"""
+
+// Elements that lie further apart than they are wide.
+const spread_row: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %n = or %until, %zero
+  %i.3 = loop bound 4096 ends carry(%i: u64 = %zero) -> (u64) {
+    %p = index %a, %i, 8
+    %x = load u32, %p + 0
+    %y = or %x, %x
+    %v = load u32, %b + 0
+    %w = add.wrap %v, %y
+    store %w, %b + 0
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  %e = load u32, %b + 0
+  return %e
+}
+"""
+
+// Elements that are wider than they lie apart.
+const shingled_row: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %n = or %until, %zero
+  %i.3 = loop bound 4096 ends carry(%i: u64 = %zero) -> (u64) {
+    %p = index %a, %i, 4
+    %x = load u64, %p + 0
+    %y = wrap u32, %x
+    %v = load u32, %b + 0
+    %w = add.wrap %v, %y
+    store %w, %b + 0
+    %i.2 = add %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  %e = load u32, %b + 0
+  return %e
+}
+"""
+
+// What the question in front of the loop of [source] answers: whether the count, which lies [behind] bytes from the
+// start of a row of 64 elements, is apart from all that the loop reaches. The answer is stored in front of the row, and
+// no copy of the loop is made for it, so it is asked of rows that the lanes do not take as well.
+positional fn answers(source: [u8], behind: i64) -> bool? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return none }
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return none }
+  if not Pir.show(of = &m, function = f, to = &body) { return none }
+  c.read(&body)
+  let at = first(for one in c.order(0) where c.step(one).op == .loop) else { return none }
+  let buffers = stack(OwnBuffers.Known)
+  let own = stack(Loop)
+  if not look(&c, &own, &buffers, body.params, false, at) { return none }
+  let holds = asked(&c, &own, at)
+  let to = behind_of(&c, c.params(0)[0] else nowhere, -256, at)
+  let _ = c.add(Pir.Step(op = .store), [holds, to], c.no_values(), at)
+  let written = stack(Edited.Written)
+  if not c.write(0, &written) or c.is_short() { return none }
+  let now = stack(Pir.begin(of = &m))
+  written.put_into(&m, &c, &room)
+  Pir.finish(of = &m, function = &now)
+  if let one = &m.functions.used()[0] { Pir.take_code(function = &one, rows = now) }
+  if room.short or not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
+  let memory = stack([u8; trial_bytes])
+  let place = wrap(u64(sat(i64(trial_base + trial_row) + behind)) else 0)
+  if ran(&m, &memory, stack([trial_base + trial_row, place, 0, 64]), &from).how != .done { return none }
+  return memory[trial_row - 256] != 0
+}
+
+// The count, of 4 bytes, is apart from a row where it lies directly behind the last element or directly in front of the
+// first, and not where it is in either of them: not at its first byte and not at its last. The row reaches from 0 up to
+// `end`.
+example {
+  for row in stack([0u32, 1, 2, 3, 4, 5, 6]) {
+    let source = match row {
+      0 { bytes_row }
+      1 { halves_row }
+      2 { words_row }
+      3 { doubles_row }
+      4 { lanes_row }
+      5 { spread_row }
+      else { shingled_row }
+    }
+    let width: i64 = match row { 0 { 1 } 1 { 2 } 2 { 4 } 3 { 8 } 4 { 16 } 5 { 4 } else { 8 } }
+    let stride: i64 = match row { 0 { 1 } 1 { 2 } 2 { 4 } 3 { 8 } 4 { 16 } 5 { 8 } else { 4 } }
+    let end = 63 * stride + width
+    answers(source, end) == true and answers(source, -4) == true
+    // The last element, and the first.
+    answers(source, end - 1) == false and answers(source, end - width - 3) == false
+    answers(source, width - 1) == false and answers(source, -3) == false
+  }
+}
 // What the pass leaves of [source]: the stores that stand in loops, the questions whether bytes are apart, and how many
 // values the first loop carries.
 positional fn left_of(source: [u8], ordered: bool) -> u32x3 {
@@ -1097,4 +1334,38 @@ property(first: u64 in 0..=130, until: u64 in 0..=120, b: u32 in 0..64) {
   }
   tries(sums_a_row, trial_row - 64 + at * 4, first, until) == .same
   tries(sums_a_part, trial_row - 64 + at * 4, first, until) == .same
+}
+
+// A loop whose steps read what it carries and what each other give, so that a step read by a copy's values shows.
+const read_again: [u8] = """
+module m
+
+fn @main(%x: u32) -> (u32) effect sim {
+  %one = const u32 1
+  %all = loop %i bound 4 carry(%s: u32 = %x) -> (u32) {
+    %d = add.wrap %s, %one
+    %t = xor %d, %s
+    next %t
+  }
+  return %all
+}
+"""
+
+// What comes behind a copy of a loop reads the loop as it was, not what the copy made of its values.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = read_again, to = &m, told = &told, from = &from.source) { return false }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 16]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  let at = first(for one in c.order(0) where c.step(one).op == .loop { one }) else nowhere
+  let _ = copied(&c, at)
+  c.reads_its_own(c.step(at).region)
 }

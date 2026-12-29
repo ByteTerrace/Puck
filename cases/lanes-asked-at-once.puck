@@ -1,0 +1,91 @@
+/// A question about all lanes of a vector together asks the vector as a whole: whether all are 0 or any is not, and
+/// whether two vectors are the same in all lanes, in some or in none. `--code` shows one `ptest` for each.
+// puckc check --passes
+// puckc ask LanesAtOnce.is_zero --code prints "vptest"
+// puckc ask LanesAtOnce.is_zero --code lacks "vpextrq"
+// puckc ask LanesAtOnce.is_zero --code --isa upper prints "vptest"
+// puckc ask LanesAtOnce.is_not_zero --code prints "vptest"
+// puckc ask LanesAtOnce.sum_unless_zero --code prints "vptest"
+// puckc ask LanesAtOnce.are_same --code prints "vptest"
+// puckc ask LanesAtOnce.are_same --code lacks "vpextrq"
+// puckc ask LanesAtOnce.are_different --code prints "vptest"
+// puckc ask LanesAtOnce.has_same_lane --code prints "vptest"
+// puckc ask LanesAtOnce.has_no_same_lane --code prints "vptest"
+// puckc ask LanesAtOnce.halves_are_zero --code prints "ptest"
+// puckc ask LanesAtOnce.halves_have_same_lane --code prints "ptest"
+module LanesAtOnce
+
+fn is_zero(bytes: [u8; 32]) -> bool { return load(u64x4, bytes) == 0 }
+
+fn is_not_zero(bytes: [u8; 32]) -> bool { return load(u64x4, bytes) != 0 }
+
+fn are_same(a: [u8; 32], b: [u8; 32]) -> bool { return load(u64x4, a) == load(u64x4, b) }
+
+fn are_different(a: [u8; 32], b: [u8; 32]) -> bool { return load(u64x4, a) != load(u64x4, b) }
+
+fn has_same_lane(a: [u8; 32], b: [u8; 32]) -> bool { return any(load(u64x4, a) == load(u64x4, b)) }
+
+fn has_no_same_lane(a: [u8; 32], b: [u8; 32]) -> bool { return all(load(u64x4, a) != load(u64x4, b)) }
+
+// Every bit of every lane, in a vector that is else all zeros, and between two that are else the same.
+property(at: u32 in 0..32, bit: u32 in 0..8) {
+  let a = stack([u8; 32])
+  let b = stack([u8; 32])
+  is_zero(bytes = a[0..32])
+  not is_not_zero(bytes = a[0..32])
+  are_same(a = a[0..32], b = b[0..32])
+  not are_different(a = a[0..32], b = b[0..32])
+  has_same_lane(a = a[0..32], b = b[0..32])
+  not has_no_same_lane(a = a[0..32], b = b[0..32])
+  a[at] = u8(1u32 << bit)
+  not is_zero(bytes = a[0..32])
+  is_not_zero(bytes = a[0..32])
+  not are_same(a = a[0..32], b = b[0..32])
+  are_different(a = a[0..32], b = b[0..32])
+  has_same_lane(a = a[0..32], b = b[0..32])
+  not has_no_same_lane(a = a[0..32], b = b[0..32])
+}
+
+// Vectors that differ in all lanes but one, or in all of them.
+property(lane: u32 in 0..4, bit: u32 in 0..8) {
+  let a = stack([u8; 32])
+  let b = stack([u8; 32])
+  for k in 0..4 { a[k * 8] = 255 }
+  has_no_same_lane(a = a[0..32], b = b[0..32])
+  not has_same_lane(a = a[0..32], b = b[0..32])
+  b[lane * 8] = 255
+  has_same_lane(a = a[0..32], b = b[0..32])
+  not has_no_same_lane(a = a[0..32], b = b[0..32])
+  b[lane * 8] = u8(255 ^ (1u32 << bit))
+  not has_same_lane(a = a[0..32], b = b[0..32])
+}
+
+fn halves_are_zero(bytes: [u8; 16]) -> bool { return load(u32x4, bytes) == 0 }
+
+fn halves_have_same_lane(a: [u8; 16], b: [u8; 16]) -> bool { return any(load(u32x4, a) == load(u32x4, b)) }
+
+property(at: u32 in 0..16, bit: u32 in 0..8) {
+  let a = stack([u8; 16])
+  let b = stack([u8; 16])
+  halves_are_zero(bytes = a[0..16])
+  a[at] = u8(1u32 << bit)
+  not halves_are_zero(bytes = a[0..16])
+  halves_have_same_lane(a = a[0..16], b = b[0..16])
+  for k in 0..4 { a[k * 4] = 255 }
+  not halves_have_same_lane(a = a[0..16], b = b[0..16])
+}
+
+// A branch with work on one of its ways.
+fn sum_unless_zero(bytes: [u8; 32], n: u32 in 0..=32) -> u32 {
+  if load(u64x4, bytes) == 0 { return 7 }
+  var sum: u32 = 0
+  for i in 0..n { sum = wrap(sum + u32(bytes[i])) }
+  return sum
+}
+
+property(at: u32 in 0..32) {
+  let bytes = stack([u8; 32])
+  sum_unless_zero(bytes = bytes[0..32], n = 32) == 7
+  bytes[at] = 9
+  sum_unless_zero(bytes = bytes[0..32], n = 32) == 9
+}

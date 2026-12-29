@@ -122,7 +122,7 @@
 /// for want of states and each call costs the same on every machine, whatever came before. Do that where the same
 /// answer has to come out everywhere, as in a simulation. A tick cannot hold a [Pattern], whose tables are views, but
 /// it can read the numbers that [write_table] made of a whole one, which [PatternTables] checks and matches by.
-/// A program that is no world can have the table of a pattern built into it, see [table_into].
+/// A program, also a world, can have the table of a pattern built into it, see [table_into].
 ///
 /// The design follows Varatalu, Veanes and Ernits, "RE#: High Performance Derivative-Based Regex Matching with
 /// Intersection, Complement, and Lookarounds" (POPL 2025), on Brzozowski, "Derivatives of regular expressions" (JACM
@@ -1379,7 +1379,8 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
 //     }
 //
 // The compiler reads the pattern while it checks the program, with the room of an arena over a buffer of its own, and
-// [PatternTables.sealed] then checks the table. A world cannot import this module, which imports raw ones.
+// [PatternTables.sealed] then checks the table. A world can have such constants: this module, which runs raw ones, is
+// then run by the compiler alone.
 
 // The room in which a pattern is read for a constant: the most that one buffer of `stack` has. A short pattern takes
 // about 860 KB of it at the limit of states that a pattern has unless it says another.

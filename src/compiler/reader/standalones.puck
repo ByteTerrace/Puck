@@ -42,15 +42,21 @@ export positional fn stands_alone(c: &Writing.Writer, found: Writing.Found, node
 
 /// Tells that the line [node] leaves a value that is no call unused.
 export positional fn unused(c: &Writing.Writer, node: u32) {
-  c.s.tell(
-    .T022,
+  leaves_unused(
+    &c,
     node,
     if c.s.after(c.s.tree.parent(node), node) == nowhere
         then "This value is unused\nhelp: Return the value.\nsuggestion: return {}"
         else "This value is unused\nhelp: Remove it or give it a name.\nplaceholder: ",
-    "",
-    "",
   )
+}
+
+/// Tells `T022` with [say] of the line [node], which leaves something unused. The code does all that the line says, so
+/// the function is as whole as without the mistake: others run it and know what it does.
+export positional fn leaves_unused(c: &Writing.Writer, node: u32, say: [u8]) {
+  let told = c.s.book.mistakes.count
+  c.s.tell(.T022, node, say, "", "")
+  c.kept_whole = sat(c.kept_whole + sat(c.s.book.mistakes.count - told))
 }
 
 /// Tells that nobody takes what the call of the line [node] gives, unless its function says that it may be left.
@@ -62,15 +68,13 @@ export positional fn dropped(c: &Writing.Writer, found: Writing.Found, node: u32
     return
   }
   if found.is == .value and c.s.row(found.type).is.form == .maybe and found.is_asked {
-    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Check for `none`.", "", "")
+    leaves_unused(&c, node, "This call leaves its result unused\nhelp: Check for `none`.")
     return
   }
-  c.s.tell(
-    .T022,
+  leaves_unused(
+    &c,
     node,
     "This call leaves its result unused\nhelp: Save the result or discard it explicitly.\nsuggestion: let _ = {}",
-    "",
-    "",
   )
 }
 

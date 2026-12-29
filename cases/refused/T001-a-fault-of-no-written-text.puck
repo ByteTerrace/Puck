@@ -1,0 +1,6 @@
+// The words of a `fault` are written out: they lie in the data of the program.
+module Unwritten
+const why: [u8] = "gone"
+fn gone(is_gone: bool) {
+  if is_gone { fault(why) }  // says T001 "`fault` takes a text that is written out"
+}

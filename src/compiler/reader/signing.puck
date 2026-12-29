@@ -504,7 +504,13 @@ positional fn begun_result(c: &Writing.Writer, node: u32) -> u32 {
   var is = c.s.row(of).is
   let made = Typing.constant(&c.s, sides.low, is.kind) else Typing.Constant()
   if not made.is_there or not c.s.m.exacts.is_whole(made.number) or not is.kind.is_integer() {
-    c.s.tell(.R013, sides.low, "The lower bound must be a constant integer", "", "")
+    c.s.tell(
+      .T035,
+      sides.low,
+      "The lower bound must be a constant integer\nhelp: Write a number or the name of a constant.",
+      "",
+      "",
+    )
     return c.s.desk.unknown
   }
   let low = c.s.m.exacts.end(made.number)

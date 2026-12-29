@@ -1,6 +1,9 @@
 /// A vector of four words that is made of words that lie side by side, and whose lanes are written word behind word:
 /// one read and one write, which give what word after word gives.
 // puckc check --passes
+// puckc ask FourWordsInOneVector.joined --code prints "ymmword ptr ["
+// puckc ask FourWordsInOneVector.joined --code lacks "pinsr"
+// puckc ask FourWordsInOneVector.joined --code lacks "pextr"
 module FourWordsInOneVector
 
 fn joined(to: &[u64; 4], a: [u64; 4], b: [u64; 4]) {

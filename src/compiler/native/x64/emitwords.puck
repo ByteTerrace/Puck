@@ -41,6 +41,7 @@ const the_neg: Instructions.Named = Seats.named("neg")
 const the_rorx: Instructions.Named = Seats.named("rorx")
 const the_sar: Instructions.Named = Seats.named("sar")
 const the_test: Instructions.Named = Seats.named("test")
+const the_ptest: Instructions.Named = Seats.named("ptest")
 const the_stc: Instructions.Named = Seats.named("stc")
 
 /// The row of the family of add with the member [member]: 0 add, 1 or, 2 adc, 3 sbb, 4 and, 5 sub, 6 xor, 7 cmp.
@@ -390,6 +391,13 @@ positional fn tested(w: &Seats.Work, i: Lir.Ins, a: Lir.Arg, b: Lir.Arg) {
   w.pair(the_test, i.size, register, w.held(b))
 }
 
+// The zero flag says whether the vectors [a] and [b] of [size] bytes, 16 or 32, have no bit set in common.
+positional fn vectors_tested(w: &Seats.Work, size: u8, a: Lir.Arg, b: Lir.Arg) {
+  let x = w.vector_held(a, Seats.xmm14)
+  let y = w.vector_held(b, Seats.xmm15)
+  w.pair(the_ptest, size, x, y)
+}
+
 // The instruction of [Lir.Bit] that [i] says.
 positional fn single(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
@@ -466,7 +474,7 @@ positional fn flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let a = uses[0] else { return }
   let b = uses[1] else { return }
   if i.tests != 0 {
-    tested(&w, i, a, b)
+    if i.size > 8 { vectors_tested(&w, i.size, a, b) } else { tested(&w, i, a, b) }
     return
   }
   let at = w.spot(a)

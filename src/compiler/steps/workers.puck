@@ -365,11 +365,10 @@ positional fn resolved(t: &Worker, k: &Known, one: Version, own: u32, link: Weav
       }
       let step = t.w.l.c.step(link.row)
       let results = t.w.l.c.listed(step.results)
-      var most: u32 = 0
-      for had in handed.used() { most = max(most, sat(had.from + had.count)) }
-      // The last of its results are what the blocks change.
+      // The last of its results are what the blocks change. The call says how many: a parameter whose function changes
+      // nothing has a place among them too, so the places do not tell.
       let count = u32(min(length(results), greatest(u32)))
-      if handed.count > 0 { for n in sat(count - most)..count { t.o.now.push(&threads, t.w.l.c.type(results[n])) } }
+      for n in sat(count - link.changed)..count { t.o.now.push(&threads, t.w.l.c.type(results[n])) }
       let how = counts_on(&k, one, link.number, .goes_on)
       let given = Filling.closed_run(&t.w.desk, link.other, one.given)
       return wants(&t, &k, one.home, link.number, given, handed.used(), threads.used(), how, false, link.veiled)
@@ -917,8 +916,6 @@ positional fn scans(
     // What it is handed is what the caller was handed, and goes on as it is.
     let handings = stack(Lists.List(Weaving.Handing))
     let taken = stack(Lists.List(Pir.Type))
-    var goes_on = false
-    var most: u32 = 0
     nth = 0
     for p in 0..callee.params.count {
       let param = m.params.get(i64(callee.params.at) + p) else { break }
@@ -933,22 +930,20 @@ positional fn scans(
         row.from = had.from
         row.count = had.count
         row.taken = t.o.now.put_all(&taken, had.taken.view(one.taken) else [])
-        goes_on = goes_on or had.count > 0
       } else {
         row.taken = Spans.Span(at = taken.count)
       }
-      most = max(most, sat(row.from + row.count))
       t.o.now.push(&handings, row)
     }
-    var threads: [Pir.Type] = []
-    if goes_on { threads = one.threads[sat(length(one.threads) - u64(most))..] else [] }
+    // A call on the cycle makes no block, and all members of a loop change alike: it takes all that its caller was
+    // handed.
     let row = Member(
       function = own.number,
       given = closes(&t, own.other, one.given),
       handings = handings.used(),
       taken = taken.used(),
-      threads = threads,
-      veiled = if goes_on then one.veiled else 0,
+      threads = one.threads,
+      veiled = one.veiled,
     )
     let to = enters_member(&t, &k, home, &m, &members, row, how)
     let is_jump = Tailcalls.keeps(&types, &body, step, callee.gives, f.gives, frame) == .nothing

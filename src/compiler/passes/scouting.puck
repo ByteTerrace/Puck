@@ -5,16 +5,26 @@
 /// two such places are the same or have no byte in common. Each of them is a *cell* then: a value that changes, as a
 /// variable of the source does. It is *private* as long as nothing but loads and stores has its address, so no call and
 /// no other address leads there.
+///
+/// The same walk finds the sides of branches that seldom run ([Scout.seldom]), and how long the way is that a function
+/// usually takes ([Scout.common]).
 module Scouting
+import Arenas
 import Lists
 import Pir
+import PirText
 import Pools
 import Spans
 import Supplies
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 // The most bytes of a buffer that is taken apart. A larger one is a row that is gone through by an index.
 const most_bytes: i64 = 4096
+// The most steps of its own that a side of a branch with a call has and still is a way beside the work of the function:
+// the call, a question about what it gave, and what that hands on. A side that does more is the work itself, as what
+// stands behind a guard that returns early. Nothing has measured it on Zen 2 or Zen 4.
+const most_beside: u32 = 4
 
 /// Where an address leads: so many bytes behind the value [base], if that is known.
 export struct Origin { base: u32 = nowhere at: i64 = 0 is_fixed: bool = true }
@@ -54,6 +64,9 @@ export struct Callee {
   calls: u32 = 0               /// How many calls of it there are.
   has_loops: bool = false
   has_calls: bool = false
+  /// Whether it goes into each caller although rare ways make it long: its common way is short and calls nothing, and
+  /// all copies add little.
+  short_way: bool = false
   buffers: u64 = 0             /// The bytes of the buffers in its frame, and of those that went in with others.
   stays: bool = false          /// Whether it never goes into another: its header, a secret, a depth or a system.
   is_done: bool = false        /// Whether it has been worked on. What follows is known then, and all may be before.
@@ -104,6 +117,12 @@ export struct Scout {
   reads: bool                  /// Whether memory is read that is no own buffer and no table,
   goes_beyond: bool            /// and whether something is done that no [Write] says.
   keeps: u64                   /// As [Callee.keeps], of the function itself.
+  /// By region whether it is a side of a branch that seldom runs: it makes a call or stops the program, does little
+  /// else and has no loop, and the other side does none of the three. So a processor guesses where nobody counted (Ball
+  /// and Larus, Branch Prediction for Free, 1993, the heuristic of calls).
+  seldom: &[bool]
+  common: u32                  /// How many steps that take time the function has outside these sides,
+  common_calls: bool           /// and whether it makes a call there, or stops.
 }
 
 /// The bytes that a value of [type] takes in memory.
@@ -131,6 +150,137 @@ export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, know
   s.cell_of = if splits then room.zeros(length(b.steps)) else []
   for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), known) }
   if splits { parts(&s, &room) }
+  weighs_ways(&s, &room, &b, known)
+}
+
+// Whether a call of [one] is likely to stay one. One that stays a function of its own does, and so does one that has
+// calls itself and does not go in for its short way.
+positional fn stays_call(one: Callee) -> bool {
+  return one.row == 0 or not one.is_done or one.stays or (one.has_calls and not one.short_way)
+}
+
+// What a step, or a region, holds: the steps that take time outside of the sides that seldom run, whether a call or a
+// stop stands there, and whether a loop stands anywhere in it.
+struct Way { common: u32 = 0 calls: bool = false loops: bool = false }
+
+// What the steps of the region [r] hold, each of which [ways] says.
+positional fn way_of(b: &Pir.Body, r: u32, ways: [Way]) -> Way {
+  let made = stack(Way)
+  let region = b.regions[r] else { return Way() }
+  var at = region.first
+  while at < region.end bound greatest(u32) {
+    let one = ways[at] else { break }
+    made.common = sat(made.common + one.common)
+    made.calls = made.calls or one.calls
+    made.loops = made.loops or one.loops
+    at = Pir.after(of = &b, at = at)
+  }
+  return made
+}
+
+// Whether a side that holds [own] seldom runs beside one that holds [other].
+positional fn is_beside(own: Way, other: Way) -> bool {
+  return own.calls and own.common <= most_beside and not own.loops and not other.calls and not other.loops
+}
+
+// Finds [Scout.seldom], [Scout.common] and [Scout.common_calls]. A step stands before those of its regions, so one walk
+// from the end has them done.
+positional fn weighs_ways(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, known: [Callee]) {
+  let ways: &[Way] = room.zeros(length(b.steps))
+  s.seldom = room.zeros(length(b.regions))
+  let count = length(b.steps)
+  for back in 0..count {
+    let at = count - 1 - back
+    let step = b.steps[at] else { break }
+    let own = stack(Way(common = if takes_time(step.op) then 1 else 0))
+    if step.op == .branch {
+      let yes = if step.region != 0 then way_of(&b, step.region, ways) else Way()
+      let no = if step.other != 0 then way_of(&b, step.other, ways) else Way()
+      for side in 0..2 {
+        let one = if side == 0 then yes else no
+        own.loops = own.loops or one.loops
+        if is_beside(one, if side == 0 then no else yes) {
+          Pools.note(&s.seldom, if side == 0 then step.region else step.other, true)
+          continue
+        }
+        own.common = sat(own.common + one.common)
+        own.calls = own.calls or one.calls
+      }
+    } else {
+      var r = step.region
+      while r != 0 bound greatest(u32) {
+        let region = b.regions[r] else { break }
+        let one = way_of(&b, r, ways)
+        own.common = sat(own.common + one.common)
+        own.calls = own.calls or one.calls
+        own.loops = own.loops or one.loops or step.op == .loop
+        r = Pir.next_region(step, r, region)
+      }
+      if step.op == .call { own.calls = stays_call(known[step.symbol] else Callee()) }
+      if step.op == .call_pointer or step.op == .split or step.op == .fault { own.calls = true }
+    }
+    if let to = &ways[at] { to = own }
+  }
+  let whole = way_of(&b, 0, ways)
+  s.common = whole.common
+  s.common_calls = whole.calls
+}
+
+// A way that calls beside one that does not. What stands behind a guard is not beside it, however many calls it makes.
+const two_ways: [u8] = """
+module m
+
+fn @far(%a: u64) -> (u64) effect pure discrete {
+  %b = add.wrap %a, %a
+  return %b
+}
+
+fn @rare(%a: u64, %c: bool) -> (u64) effect pure {
+  %r = if %c -> (u64) {
+    %f = call @far(%a) -> (u64)
+    yield %f
+  } else {
+    yield %a
+  }
+  %s = add.wrap %r, %a
+  return %s
+}
+
+fn @guarded(%a: u64, %c: bool) -> (u64) effect pure {
+  %r = if %c -> (u64) {
+    yield %a
+  } else {
+    %b = add.wrap %a, %a
+    %d = add.wrap %b, %a
+    %e = add.wrap %d, %a
+    %g = add.wrap %e, %a
+    %f = call @far(%g) -> (u64)
+    yield %f
+  }
+  return %r
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = two_ways, to = &m, told = &told, from = &arena.source)
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let known: &[Callee] = room.zeros(m.symbols.count)
+  let far_at = m.find("far") else 0
+  if let far = &known[far_at] { far = Callee(row = 1, stays = true, is_done = true) }
+  let body = stack(Pir.Body)
+  let s = stack(Scout)
+  let _ = Pir.show(of = &m, function = m.functions.get(1) else Pir.Function(), to = &body)
+  scout(&s, &room, &body, known, false)
+  count(for one in s.seldom where one) == 1 and not s.common_calls and s.common == 2
+  let _ = Pir.show(of = &m, function = m.functions.get(2) else Pir.Function(), to = &body)
+  scout(&s, &room, &body, known, false)
+  not any(for one in s.seldom { one }) and s.common_calls
 }
 
 // The number that the value [v] is, if it is a constant.

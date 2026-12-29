@@ -115,7 +115,8 @@ positional fn spread(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], way: u3
   }
 }
 
-// Whether the code from the note [from] on comes to the jump [way] if no condition sends it elsewhere.
+// Whether the code from the note [from] on comes to the jump [way] if no condition sends it elsewhere. A condition
+// that skips what does not come back, as a check does its fault, sends it where it goes on.
 positional fn leads(w: &Work, notes: [Assembler.Note], from: u32, way: u32) -> bool {
   var at = from
   var jumped: u32 = 0
@@ -129,6 +130,15 @@ positional fn leads(w: &Work, notes: [Assembler.Note], from: u32, way: u32) -> b
       jumped += 1
       at = to - 1
       continue
+    }
+    if own.what == .jump and own.row != Notes.table_way {
+      let next = notes[u64(at) + 1] else { return false }
+      if next.what == .instruction and not Notes.goes_on(next) {
+        let to = w.places[own.label] else 0
+        if to == 0 { return false }
+        at = to - 1
+        continue
+      }
     }
     if not Notes.goes_on(own) { return false }
     at += 1
@@ -324,13 +334,19 @@ positional fn on(name: [u8], a: u8, b: u8) -> Assembler.Note {
 }
 
 // A loop with a jump through a table of two ways. The first one jumps to the end of the loop, and the second one too,
-// or it [runs] into that.
-positional fn two_ways(n: &Notes.Notes, runs: bool) {
+// or it [runs] into that. With [checked] the head asks first whether to leave, as that of a loop with a bound does.
+positional fn two_ways(n: &Notes.Notes, runs: bool, checked: bool) {
   let head = n.new_label()
   let end = n.new_label()
   let ways = stack([n.new_label(), n.new_label()])
   n.bind(head, 8)
   n.mark(.begin, 5)
+  if checked {
+    let over = n.new_label()
+    n.jump_if_so(.unequal, over)
+    n.put(ret, 4, 0, 0, 0)
+    n.bind(over, 0)
+  }
   n.reach_table(0)
   n.add(on("mov", 3, 2))
   n.put(Notes.jump_always, 8, 1, 3, 0)
@@ -363,7 +379,7 @@ example {
     let n = stack(Notes.Notes)
     n.supply.open(&arena.source)
     n.tables = stack([Operations.Table(ways = stack([0u32, 1]), arms = 2, by_bytes = false)])
-    two_ways(&n, runs)
+    two_ways(&n, runs, false)
     // One that neither runs into the end nor jumps there would leave nobody at the place that the copies stand for, so
     // where both jump the first one still does.
     let made = run(&n, 0)
@@ -398,6 +414,17 @@ example {
   n.supply.open(&arena.source)
   // Somebody asked for one jump.
   n.tables = stack([Operations.Table(ways = stack([0u32, 1]), arms = 2, by_bytes = false, is_single = true)])
-  two_ways(&n, true)
+  two_ways(&n, true, false)
   not run(&n, 0) and jumps_through(n.body.used()) == 1
+}
+
+// The copy goes past what the check at the head skips.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  n.tables = stack([Operations.Table(ways = stack([0u32, 1]), arms = 2, by_bytes = false)])
+  two_ways(&n, true, true)
+  run(&n, 0) and jumps_through(n.body.used()) == 2
 }

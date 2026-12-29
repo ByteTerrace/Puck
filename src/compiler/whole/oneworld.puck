@@ -271,9 +271,13 @@ positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
 
 // ---- What of a source counts
 
-// A world with something of each that a name can stand for, and two modules that have the same functions.
+// A world with something of each that a name can stand for, two modules that have the same functions, and a raw one
+// that only a constant runs.
 const walk = """
+raw module Cast
+export fn reach() -> u32 { return 40 }
 module Walk
+import Cast
 import Fast
 import Gamepads
 import Slow
@@ -288,9 +292,10 @@ tick {
   at = done(do = near, from = from, by = held)
   total = Slow.next(at)
   let pace = Slow.Pace(steps = at)
-  total = pace.turn(total)
+  total = wrap(pace.turn(total) + offset)
 }
 const most = 9
+const offset: u32 = Cast.reach()
 fn far(at: u32) -> u32 { return at % most }
 fn near(at: u32) -> u32 { return at % 3 }
 fn done(do: fn(at: u32) -> u32, from: u32, by: u32) -> u32 { return ended(do = far, of = do(at = wrap(from - by))) }
@@ -415,6 +420,12 @@ const edits: [Edit] = [
     last = "= far(",
   ),
   Edit(what = "a number one greater", leaves = .nothing, was = "+ 16", now = "+ 17"),
+  Edit(
+    what = "a number of a raw module that only a constant runs",
+    leaves = .nothing,
+    was = "return 40",
+    now = "return 41",
+  ),
   Edit(what = "another name of a field of the state", leaves = .nothing, was = "total", now = "score"),
   Edit(
     what = "another name of a seat",

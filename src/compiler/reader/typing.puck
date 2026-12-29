@@ -60,7 +60,14 @@ export positional fn said(s: &Subjects.Subject, node: u32, at: Place) -> u32 {
 }
 
 positional fn too_nested(s: &Subjects.Subject, node: u32) {
-  s.tell(.R013, node, "This type exceeds the nesting limit\nhelp: Reduce the number of nested types.", "", "")
+  s.book.number = Types.most_deep
+  s.tell(
+    .R013,
+    node,
+    "This type is more than {number} types deep, the one at the bottom among them\nnote: Arrays, views, structs and enums stand in each other, and all that walks through a type counts on the limit.\nhelp: Make one array of `N * M` elements in place of an array of arrays, or put fewer types inside each other.",
+    "",
+    "",
+  )
 }
 
 positional fn nested_said(
@@ -993,7 +1000,7 @@ positional fn ranged(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth De
   if not s.is_known(of) { return s.desk.unknown }
   var own = s.row(of).is
   if own.form != .plain or own.kind == .bool or own.kind == .ptr or own.low != 0 {
-    s.tell(.R013, node, "Only numbers can have a range\nhelp: Leave the range out.", "", "")
+    s.tell(.T035, node, "Only numbers can have a range\nhelp: Leave the range out.", "", "")
     return s.desk.unknown
   }
   if own.kind == .float32 or own.kind == .float16 {
@@ -1047,7 +1054,15 @@ export positional fn ends_of(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) 
 // it.
 positional fn end_at(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) -> Edges.End? {
   let made = constant(&s, node, kind) else {
-    if not waits_for_code(&s, node) { s.tell(.R013, node, "Both bounds of this range must be known numbers.", "", "") }
+    if not waits_for_code(&s, node) {
+      s.tell(
+        .T035,
+        node,
+        "Both bounds of this range must be known numbers\nhelp: Write a number or the name of a constant.",
+        "",
+        "",
+      )
+    }
     return none
   }
   if made.is_broken { return none }
@@ -1128,7 +1143,7 @@ export positional fn shown_range(s: &Subjects.Subject, kind: Kinds.Kind, all: Bo
 positional fn open_range(s: &Subjects.Subject, node: u32, of: Types.Type) -> u32 {
   let sides = sides_of(&s, node)
   if of.lanes != 1 or not of.kind.is_integer() or sides.low == nowhere or sides.high == nowhere {
-    s.tell(.R013, node, "This range needs two integer bounds\nhelp: Write both, as in `u32 in 0..N`.", "", "")
+    s.tell(.T035, node, "This range needs two integer bounds\nhelp: Write both, as in `u32 in 0..N`.", "", "")
     return s.desk.unknown
   }
   let low = amount(&s, sides.low)

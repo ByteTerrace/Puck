@@ -74,12 +74,13 @@ to the effect limits in §4.
 - `sqrt` on `u128` rounds to nearest and caps at `i64.MAX`. `isqrt` on
   `u64` rounds down. `direction` takes a `unit64` vector.
 - `hash` and `rank` require an open operand (`PIR04`).
-- `lanes.eq` gives all ones for equal lanes and zero otherwise.
+- `lanes.eq` gives all ones for equal lanes and zero otherwise. It and `lanes.or` take a `u32x4` too. Two vectors
+  are compared as a whole by `lanes.or` of their `xor`, or of their `lanes.eq`, and one comparison with 0.
   `lanes.blend` selects the first data lane for all ones and the second
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
   eight-byte group into `u64x4` or `u64x8`, and `lanes.ones` counts the set bits of each. `lanes.bits` packs the top bit of each
   byte into `u32`. `lanes.marks` packs the top bit of each lane. `lanes.least` returns the smallest lane,
-  and `lanes.and`, `lanes.or` and `lanes.xor` return what all lanes give together.
+  and `lanes.and`, `lanes.or` and `lanes.xor` return what all lanes give together, with a sign or without.
 - `lanes.upper` gives the upper half of the product of each two lanes of 16 or 32 bits, by the sign of their type.
 - `lanes.zeros` counts the zero bits from the top of each `u32` or `u64`.
 - `lanes.roots` gives the square root of each `u32` or `u64`, rounded down.
@@ -133,7 +134,7 @@ Only [executables](executables.md) can import OS symbols directly. An
 `lookup` reads a proved table index. `index %p, %i, s` computes
 `%p + %i × s` modulo 2⁶⁴ with `s ≥ 1`. `stack N[, %u]` reserves `N` bytes
 at 16-byte alignment and clears all or the first `%u` bytes. `fault %p`
-uses `ud1` with a zero-terminated location string.
+uses `ud1` with zero-terminated words that say where the program stops and why.
 
 World code converts pointers to `u64` for overlap checks. Conversion back,
 cell and function addresses, atomics and indirect `callptr` calls require
@@ -469,7 +470,7 @@ places that a source does not look at. LaneTrials holds it to that.
 Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Depths](../src/compiler/depths.puck)); interpreter enforces them.
 
 **PIR has no tail call.** The [tail calls](lang.md#tail-calls) of a cycle arrive as turns of a loop, so no back end has
-any code for them. The core has no mark for them either: a `call` step is a tail call where
+any code for them. The core marks no call as one: a `call` step is a tail call where
 [`Tailcalls.keeps`](../src/compiler/reader/tailcalls.puck) says `nothing` of it, in the body as it was read and in each
 version of it.
 
@@ -514,10 +515,11 @@ Only [Forks](../src/compiler/passes/forks.puck) makes one, behind all other pass
 an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
 others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
 The pass reads off the branches which numbers lead to which arm, and hands stretches of numbers down from branch to
-branch. All branches of a search ask for one value, and the first that asks for another one ends it. Where that value is
-the element of a constant table, or what a search in front gives that has a constant at each end and that nobody else
-reads, the list is that of the number behind it, composed entry by entry. The interpreter runs the branches, so each
-trial of machine code or of WebAssembly holds the switch against them.
+branch. All branches of a search ask for one value, and the first that asks for another one ends it. A `select` by that
+value which an arm hands on, as the passes in front make one of a last branch whose sides only give a value, asks
+further: the arm is two. Where that value is the element of a constant table, or what a search in front gives that has a
+constant at each end and that nobody else reads, the list is that of the number behind it, composed entry by entry. The
+interpreter runs the branches, so each trial of machine code or of WebAssembly holds the switch against them.
 
 **A jump through a table has a comparison in front of it.** So a number outside of what its type says runs one of the
 arms, the last one of the list, and never leaves the function. What a type promises can come from outside of the
