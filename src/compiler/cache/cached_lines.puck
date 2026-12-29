@@ -23,10 +23,9 @@
 /// nor whether a use can take it, which hangs on the other code of the program too.
 module CachedLines
 import Arenas
-import BuildCaches
 import CacheDigests
 import CachedCode
-import CachedSteps
+import CodeNames
 import Domains
 import Effort
 import Lists
@@ -34,8 +33,8 @@ import Pens
 import Pir
 import PirText
 import ResultCaches
-import Selection
 import Spans
+import StepKeys
 import Supplies
 import Texts
 
@@ -60,9 +59,9 @@ export struct Book {
 
 /// What the keys of the lines of one program are made with.
 export struct Keys {
-  steps: CachedSteps.Keys
+  steps: StepKeys.Keys
   front: [u8]
-  what: [Selection.Entry]
+  what: [CodeNames.Entry]
 }
 
 /// What stands in front of the keys of all lines: the digest [compiler], and [effort]. Nothing if there is none.
@@ -79,16 +78,16 @@ export positional fn front_of(room: &Supplies.Supply, compiler: [u8], effort: Ef
 /// Begins [k] for the lines of [m], with [front] of [front_of]. It works in memory of [room].
 export positional fn begin(k: &Keys, m: &Pir.Module, front: [u8], room: &Supplies.Supply) {
   k.front = front
-  k.what = Selection.index(&room, &m)
+  k.what = CodeNames.index(&room, &m)
   k.steps.room.open(&room.from)
-  k.steps.open(&m, stack(BuildCaches.Cache))
+  k.steps.open(&m)
 }
 
 /// The key of the line whose code is the function [root] of [m], which takes [inputs], or nothing where it has none.
 export positional fn key_of(k: &Keys, m: &Pir.Module, root: u32, inputs: &Domains.Inputs) -> [u8] {
   if k.front == "" { return "" }
   let s = &k.steps
-  s.begin(.line)
+  s.begin()
   s.room.push_all(&s.text, k.front)
   put_inputs(&s, &inputs)
   return if put_reached(&s, &m, k.what, root) then s.done() else ""
@@ -96,13 +95,13 @@ export positional fn key_of(k: &Keys, m: &Pir.Module, root: u32, inputs: &Domain
 
 // Puts all code that [root] reaches into the key under way in [s], each function once and in the order in which it is
 // named. Returns `false` where the key would not show all of it.
-positional fn put_reached(s: &CachedSteps.Keys, m: &Pir.Module, what: [Selection.Entry], root: u32) -> bool {
+positional fn put_reached(s: &StepKeys.Keys, m: &Pir.Module, what: [CodeNames.Entry], root: u32) -> bool {
   s.put(stack([s.place(root)]))
   var next: u32 = 0
   while next < s.names.met.count bound nowhere {
     let symbol = s.names.met.get(next) else { break }
     next += 1
-    let one = what[symbol] else Selection.Entry()
+    let one = what[symbol] else CodeNames.Entry()
     if one.what == .table or one.what == .nothing {
       CachedCode.put_other(&s, &m, symbol, one)
       continue
@@ -113,13 +112,15 @@ positional fn put_reached(s: &CachedSteps.Keys, m: &Pir.Module, what: [Selection
     s.put(stack([u8(one.what), u8(f.effect)]))
     s.put_code(&m, f)
     // The step does not name the function that it calls.
-    if (s.codes[symbol] else CachedSteps.Code()).hashes { return false }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = f, to = &body) { return false }
+    if any(for step in body.steps { step.op == .hash_values }) { return false }
   }
   return true
 }
 
 // Puts all of [i] that was listed before anybody drew an input of it into the key under way in [s].
-positional fn put_inputs(s: &CachedSteps.Keys, i: &Domains.Inputs) {
+positional fn put_inputs(s: &StepKeys.Keys, i: &Domains.Inputs) {
   s.put(stack([
     i.bytes, i.leaves.count, i.items.count, i.inner.count, i.facts.count, i.names.count, i.known.count, i.most,
     bit(i.turns) | (bit(i.filters) << 1)
@@ -148,7 +149,7 @@ positional fn put_inputs(s: &CachedSteps.Keys, i: &Domains.Inputs) {
   for one in i.known.used() { put_wide(&s, one) }
 }
 
-positional fn put_item(s: &CachedSteps.Keys, one: Domains.Item) {
+positional fn put_item(s: &StepKeys.Keys, one: Domains.Item) {
   let says = bit(one.many) | (bit(one.closed) << 1) | (bit(one.chooses) << 2) | (bit(one.partial) << 3)
   // The number of a type is another one in each program. All that is asked of it stands in the other members.
   s.put(stack([says, u32(u8(one.kind)), one.at, one.tag, one.facts, one.owner, one.length_at, one.stride]))
@@ -156,9 +157,9 @@ positional fn put_item(s: &CachedSteps.Keys, one: Domains.Item) {
   for span in stack([one.known, one.names, one.element]) { put_span(&s, span) }
 }
 
-positional fn put_span(s: &CachedSteps.Keys, one: Spans.Span) { s.put(stack([one.at, one.count])) }
+positional fn put_span(s: &StepKeys.Keys, one: Spans.Span) { s.put(stack([one.at, one.count])) }
 
-positional fn put_wide(s: &CachedSteps.Keys, number: u256) {
+positional fn put_wide(s: &StepKeys.Keys, number: u256) {
   for k in 0..8 { s.put(stack([wrap(u32(number >> (32 * k)))])) }
 }
 
