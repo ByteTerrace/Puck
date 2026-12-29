@@ -3,6 +3,7 @@
 raw module Expectations
 import Arenas
 import Memory
+import Paths
 import Texts
 import Shell
 import Lists
@@ -156,6 +157,14 @@ export positional fn speaks(comments: [u8]) -> bool {
     rest = rest[end + 1..] else ""
   }
   return false
+}
+
+/// Whether the case at [path] is a wish: a file of a folder `missing` (`cases/README.md`).
+export positional fn is_wish(path: [u8]) -> bool { return Paths.name_of(Paths.folder_of(path)) == "missing" }
+
+example {
+  is_wish("cases/missing/a.puck") and is_wish("missing/a.puck")
+  not is_wish("cases/a.puck") and not is_wish("cases/missing.puck") and not is_wish("missing/more/a.puck")
 }
 
 // Reads one part of a comment that says something: a code, how its edit is trusted, and texts.
