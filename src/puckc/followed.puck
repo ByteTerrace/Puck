@@ -109,8 +109,8 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   if c.code != 0 { return m.room.joined(["the run after it ended with ", code_text(&m, c.code)]) }
   let again = heard(&m, &c, 0, "store")
   if again.line.goes_on != true { return "the run after it began anew" }
-  // That run has made the plans of the last save by itself.
-  let taken = stack(Texts.Cursor(rest = (m.read(log) else "")[length(before)..] else ""))
+  // That run has made the plans of the last save by itself. Its records are of it alone.
+  let taken = stack(Texts.Cursor(rest = Saves.records_of(&m, store.root)))
   while length(taken.rest) > 0 bound greatest(u32) {
     let record = RunRecords.read_logged(taken.read_part('\n')) else { continue }
     let plan = if record.kind == .accepted then record.digest else ""
@@ -237,7 +237,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
       if not logged(&m, &c, log, part, 1) { return stopped(&m, &c, own.root, nth) }
     }
   }
-  let lines = stack(Texts.Cursor(rest = m.read(log) else ""))
+  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, own.root)))
   while lines.rest != "" bound greatest(u32) {
     let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
     let plan = if record.kind == .accepted then record.digest else ""

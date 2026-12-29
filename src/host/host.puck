@@ -220,7 +220,7 @@ fn map_images(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
 }
 
 // log: writes lines under 4,096 bytes with their trailing newline in one call so driver output does not interleave.
-// A record ([RunRecords]) is data for whoever reads the file of the log, so it goes there alone.
+// A record ([RunRecords]) is data for whoever reads the store's file of records, so it goes there alone.
 fn log(bytes: ptr, count: u64) {
   let given = view_from_pointer([u8], bytes, min(count, greatest(u32)))
   let is_record = RunRecords.is_logged(given)
@@ -236,10 +236,12 @@ fn log(bytes: ptr, count: u64) {
     store(u8, short + count, '\n')
     let line = view_from_pointer([u8], short, count + 1)
     if is_record {
-      Terminal.note(text = line)
+      Terminal.record(text = line)
     } else {
       Terminal.write(text = line, newline = false)
     }
+  } else if is_record {
+    Terminal.record(text = given)      // Longer than any record may be, so it is told as lost.
   } else {
     Terminal.write(text = view_from_pointer([u8], bytes, min(count, greatest(u32))), newline = true)
   }

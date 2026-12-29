@@ -822,13 +822,11 @@ positional fn open_recording(m: &Shell.Shell, p: &Program, out: [u8], id: [u8], 
   let at = stack(Shell.Path)
   let tape = recording_in(&m, &p, out, id, &at)
   if not Identities.is_replay(bytes = tape) {
-    let log = m.read(m.room.joined([store_of(&m, &p, out), "/log.txt"])) else ""
     return refuse(
       &m,
       [
         "`", out, "` has no recording of ", p.plan.family, " ", id,
-        ". Make the run with --record to be told the first tick at which they differ. If it was, its log ",
-        if Saves.is_full(log) then "is full, and may lack the line." else "says why."
+        ". Make the run with --record to be told the first tick at which they differ. If it was, its log says why."
       ],
     )
   }
@@ -881,8 +879,8 @@ positional fn stopped_at(m: &Shell.Shell, h: &Retracing.History, path: [u8]) -> 
 
 // ---- A world that stopped
 
-// What a node logs of a world that stopped: the last whole tick, the beginnings of its id and of its plan, why the next
-// tick failed, and the digest of the input of that, if it was stored.
+// What a node records of a world that stopped: the last whole tick, the beginnings of its id and of its plan, why the
+// next tick failed, and the digest of the input of that, if it was stored.
 struct Stopped { world: [u8] id: [u8] tick: u64 plan: [u8] cause: [u8] input: [u8] }
 
 positional fn is_hex(text: [u8], digits: u64) -> bool {
@@ -891,15 +889,15 @@ positional fn is_hex(text: [u8], digits: u64) -> bool {
 
 const input_front: [u8] = "; its input is "
 
-// Reads a line of the log. Returns `false` if it tells of nothing that stopped.
+// Reads a line of the records of a store. Returns `false` if it tells of nothing that stopped.
 positional fn read_stop(line: [u8], to: &Stopped) -> bool {
-  let r = stack(Texts.Cursor(rest = line))
-  if not r.consume_prefix("world ") { return false }
-  to.world = r.read_until(' ') else { return false }
-  to.id = r.read_until(':') else { return false }
-  if not is_hex(to.id, 8) or not r.consume_prefix(" stopped after tick ") { return false }
-  to.tick = Texts.parse_u64(text = r.read_until(':') else "") else { return false }
-  if not r.consume_prefix(" tick ") { return false }
+  let record = RunRecords.read_logged(line) else { return false }
+  if record.kind != .stopped { return false }
+  to.world = record.world
+  to.id = record.id[0..8] else { return false }
+  to.tick = record.tick
+  let r = stack(Texts.Cursor(rest = record.why))
+  if not r.consume_prefix("tick ") { return false }
   let _ = r.read_until(' ') else { return false }
   if not r.consume_prefix("of plan ") { return false }
   to.plan = r.read_until(' ') else { return false }
@@ -914,6 +912,15 @@ positional fn read_stop(line: [u8], to: &Stopped) -> bool {
     to.cause = to.cause[0..tail] else ""
   }
   return true
+}
+
+example {
+  let line: [u8] = "puck.record.v1 stopped a 0123456701234567012345670123456701234567012345670123456701234567 5 tick 6 of plan 1f2e3d4c failed: x; its input is 0123456701234567012345670123456701234567012345670123456701234567 ."
+  let stop = stack(Stopped)
+  read_stop(line, &stop) and stop.world == "a" and stop.id == "01234567" and stop.tick == 5 and stop.plan == "1f2e3d4c"
+  stop.cause == "x" and length(stop.input) == 64
+  // The words for people tell it nothing.
+  not read_stop("world a 01234567: stopped after tick 5: tick 6 of plan 1f2e3d4c failed: x", &stop)
 }
 
 // Of the text of a fault in the code of a program: the function, and what it draws from, or nothing for a loop. A
@@ -1085,10 +1092,10 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   }
   if not choose(&m, &p, o.world) { return false }
   let root = store_of(&m, &p, o.out)
-  let log = m.read(m.room.joined([root, "/log.txt"])) else {
+  if not Saves.is_store(&m, root) {
     return refuse(&m, ["There is no run in `", root, "`. Give the directory of the run with --out."])
   }
-  let rest = stack(Texts.Cursor(rest = Saves.last_run(log)))
+  let rest = stack(Texts.Cursor(rest = Saves.records_of(&m, root)))
   let stop = stack(Stopped)
   var is_there = false
   while rest.rest != "" bound nowhere {

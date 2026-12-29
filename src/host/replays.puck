@@ -252,7 +252,7 @@ fn refuse_plan(names: [u8], of: &Identities.Identity, plan: [u8; 32], why: [u8])
     ),
   )
   line.write("\n")
-  Terminal.note(text = line.shortened())
+  Terminal.record(text = line.shortened())
 }
 
 // Whether the store has the [plan] of the world [of]. Says what [names] it if not.

@@ -5,6 +5,7 @@ import Bytes
 import ContentStore
 import FileErrors
 import Os
+import RunRecords
 import StorePaths
 import Texts
 
@@ -65,7 +66,10 @@ fn spelled(to: &[u8], used: u64, text: [u8]) -> u64 {
 struct Ending {
   line: [u8; line_room] line_used: u64 unfinished: bool
   plain: [u8; plain_room] plain_used: u64
-  log: u64 full: bool root: [u8; root_room] root_used: u64
+  log: u64 root: [u8; root_room] root_used: u64
+  records: u64     // The file of records, or 0 where it could not be opened.
+  lost: u32        // 1 once a record could not be written.
+  full: u32        // 1 once the log has said that it is full.
 }
 cell ending
 
@@ -204,28 +208,34 @@ export fn enter(create: bool, who: [u8]) -> bool {
   return false
 }
 
-/// Log size limits (bytes): rotate to log-before.txt above 128 KiB on startup; drop non-ending lines above 256 KiB.
-/// Whoever starts a host and reads its log from the end of the old one has to know the first, and whoever misses a line
-/// the second.
+/// The sizes of the log and of the file of records (bytes). Each is put aside at a start once it is over [log_aside], so
+/// that neither grows with every start of a game, and whoever reads the log from the end of the old one has to know that.
+/// The log takes no more lines once it has [log_most], which is room for many starts, but for why a run ends; it says so
+/// once. Records are data, and none is ever left out.
 export const log_aside: u64 = 131072
-export const log_most: u64 = 262144
+const log_most: u64 = 262144
+const full_line: [u8] = "the log is full: no more lines are written to it, but for why a run ends\n"
 
 fn open_log() {
   let at = ending_at()
   if at == null { return }
   let e = &Ending(at)
   e.root_used = append(to = &e.root, used = 0, text = StorePaths.root())
-  let path = StorePaths.path_of(after = "/log.txt", name = "", out = stack([u8; Os.path_room]))
-  e.log = Os.open_append(path = path)
-  if e.log == 0 { return }
-  let there = Os.file_size(file = e.log) else { return }
-  if there <= log_aside { return }
-  Os.close(file = e.log)
-  let _ = Os.rename(
-    from = path,
-    to = StorePaths.path_of(after = "/log-before.txt", name = "", out = stack([u8; Os.path_room])),
-  )
-  e.log = Os.open_append(path = path)
+  e.log = opened(after = "/log.txt", before = "/log-before.txt")
+  e.records = opened(after = RunRecords.file, before = "/records-before.txt")
+}
+
+// Opens the file of the store that ends in [after] to append to it, and puts a long one aside as [before] first.
+// Returns 0 if it cannot be opened.
+fn opened(after: [u8], before: [u8]) -> u64 {
+  let path = StorePaths.path_of(after = after, name = "", out = stack([u8; Os.path_room]))
+  let file = Os.open_append(path = path)
+  if file == 0 { return 0 }
+  let there = Os.file_size(file = file) else { return file }
+  if there <= log_aside { return file }
+  Os.close(file = file)
+  let _ = Os.rename(from = path, to = StorePaths.path_of(after = before, name = "", out = stack([u8; Os.path_room])))
+  return Os.open_append(path = path)
 }
 
 /// Writes [text] to the store log file only, without printing to stdout.
@@ -234,19 +244,50 @@ export fn note(text: [u8]) {
   if at != null { Ending(at).log_line(text = text, ends = false) }
 }
 
-// Appends text (capped at [log_line_most] bytes) in one write so processes do not interleave. Replaces the store
-// root with <game>, because that path can contain the player's name.
+/// Appends the record [text], a line with its end, to the file of records of the store. Where that cannot be, the run
+/// says so once and fails ([records_lost]).
+export fn record(text: [u8]) {
+  let at = ending_at()
+  if at == null { return }
+  let e = &Ending(at)
+  if e.records != 0 and length(text) <= log_line_most {
+    let w = stack(Texts.Writer(to = stack([u8; log_room])))
+    e.redact(line = text, w = &w)
+    if Os.write(file = e.records, bytes = w.shortened()) { return }
+  }
+  if atomic_compare_exchange(u32, at = address(e.lost), expected = 0, value = 1) == 0 {
+    say(text = "a record of this run cannot be written to records.txt in the game's folder, so the run fails\n")
+  }
+}
+
+/// Returns `true` if a record could not be written.
+export fn records_lost() -> bool {
+  let at = ending_at()
+  return at != null and load_acquire(u32, address(Ending(at).lost)) != 0
+}
+
+// Appends text (capped at [log_line_most] bytes) in one write so processes do not interleave.
 fn log_line(e: &Ending, text: [u8], ends: bool) {
-  if e.log == 0 or (e.full and not ends) { return }
+  if e.log == 0 { return }
   if not ends {
     let there = Os.file_size(file = e.log) else { return }
-    if there >= log_most {
-      e.full = true
-      return
-    }
+    if there >= log_most { return }
   }
   let w = stack(Texts.Writer(to = stack([u8; log_room])))
   let line = text[0..min(length(text), log_line_most)]
+  e.redact(line = line, w = &w)
+  if length(text) > log_line_most { w.write(" ...\n") }
+  let _ = Os.write(file = e.log, bytes = w.shortened())
+  if ends { return }
+  // The line that fills the log is the last one, and the log says that behind it.
+  let there = Os.file_size(file = e.log) else { return }
+  if there >= log_most and atomic_compare_exchange(u32, at = address(e.full), expected = 0, value = 1) == 0 {
+    let _ = Os.write(file = e.log, bytes = full_line)
+  }
+}
+
+// Writes [line] to [w] with <game> in the place of the store's root, because that path can contain the player's name.
+fn redact(e: &Ending, line: [u8], w: &Texts.Writer) {
   let root = e.root[0..min(e.root_used, root_room)]
   var from: u64 = 0
   for i in 0..length(line) {
@@ -260,8 +301,6 @@ fn log_line(e: &Ending, text: [u8], ends: bool) {
     from = i + length(root)
   }
   w.write(line[min(from, length(line))..])
-  if length(text) > log_line_most { w.write(" ...\n") }
-  let _ = Os.write(file = e.log, bytes = w.shortened())
 }
 
 // What the OS gave this program at its start.

@@ -342,7 +342,9 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   let ready = l.prepare(asked = &asked, text = accepted.rest)
   FileAccess.drop(file = accepted.rest)
-  return if ready == .good then l.run_node(&asked.plays) else u32(ready)
+  let code: u32 = if ready == .good then l.run_node(&asked.plays) else u32(ready)
+  // A run of which a record is missing did not say what it did.
+  return if code == u32(Exit.good) and Terminal.records_lost() then u32(Exit.refused) else code
 }
 
 fn refused(text: [u8], plain: [u8]) -> u32 {

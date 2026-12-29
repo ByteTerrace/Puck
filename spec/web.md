@@ -263,7 +263,7 @@ its own that a browser on this machine shows.
 ## 11. What stays
 
 The page keeps the files under `/out/run/<store>` in IndexedDB (database `puck`, store `files`, by path), but for
-`running` and `log.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were
+`running`, `log.txt` and `records.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were
 at one moment, and the [saves](release.md) hold as on a disk. The file `link` there has a line for what the player
 took of a link for that world, with its name and its words. It keeps the edited sources under `/worlds` and what the
 compiler made under `/out/cache`, which goes with another `version`. A lock with the name `puck` lets one page keep files

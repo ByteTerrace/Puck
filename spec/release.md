@@ -256,7 +256,9 @@ messages while fallback is possible. The launcher reports its own failures.
 The host reports its own and the node’s.
 
 Every process appends whole lines to `log.txt` in the store. On startup replace
-`log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome.
+`log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome, and say once that the log is full.
+`records.txt` beside it holds [what a program reads of a run](input.md#11-what-a-run-says-as-data), has no such limit
+and is put aside in the same way.
 Once the [console](console.md) is open they also go to standard error in the place of standard output.
 Replace the store path with `<game>`. The log includes world and save hashes and the graphics card.
 
