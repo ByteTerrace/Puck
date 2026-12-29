@@ -708,8 +708,8 @@ positional fn try_systems(r: &Run) {
   write(&r, "shared/main.puck", "raw module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
   write(&r, "shared/pick.puck", "module Pick\nexport fn which() -> u32 { return 0 }\n")
   write(&r, "shared/web/host/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
-  let beside = stack(["link", path(&r, "shared"), "--platform", "windows", "--out-file", out])
-  says(&r, "  and one for no system goes before that of another system", beside, true, "")
+  let shared = stack(["link", path(&r, "shared"), "--platform", "windows", "--out-file", out])
+  says(&r, "  and one for no system goes before that of another system", shared, true, "")
 }
 
 positional struct Damage { what: [u8] from: u64 to: u64 flips: bool = false }
