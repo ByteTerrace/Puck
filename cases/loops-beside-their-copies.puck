@@ -25,25 +25,33 @@ fn shifted(all: [u8], to: &[u8; 80], high: bool) {
   for i in 0..min(length(all), 80) { to[i] = wrap(all[i] + (if high then 100 else 1)) }
 }
 
-// Whether all of them give for the first [size] of the numbers from 1 on what is worked out here.
+// Whether [gathered] adds to its cell what is worked out here. It stands alone: the pass that keeps its cell copies
+// its loops once more, behind the copies that the others are about.
+fn holds_cell(size: u32 in 0..=80, doubles: bool) -> bool {
+  let row = stack([u32; 80])
+  for k in 0..80 { row[k] = k + 1 }
+  let once = size * (size + 1) / 2
+  let cell = stack([u32; 1])
+  gathered(all = row[0..size], doubles = doubles, cell = &cell)
+  return cell[0] == (if doubles then 2 * once else once)
+}
+
+// Whether the others give for the first [size] of the numbers from 1 on what is worked out here.
 fn holds(size: u32 in 0..=80, doubles: bool) -> bool {
   let row = stack([u32; 80])
-  let bytes = stack([u8; 80])
+  let narrow = stack([u8; 80])
   for k in 0..80 {
     row[k] = k + 1
-    bytes[k] = wrap(k + 1)
+    narrow[k] = wrap(k + 1)
   }
   let once = size * (size + 1) / 2
   let whole = if doubles then 2 * once else once
-  let cell = stack([u32; 1])
-  gathered(all = row[0..size], doubles = doubles, cell = &cell)
   let to = stack([u32; 80])
   added(all = row[0..size], to = &to, doubles = doubles)
   let small = stack([u8; 80])
-  shifted(all = bytes[0..size], to = &small, high = doubles)
+  shifted(all = narrow[0..size], to = &small, high = doubles)
   let more: u32 = if doubles then 100 else 1
   return summed(all = row[0..size], doubles = doubles) == whole
-      and cell[0] == whole
       and all(for k in 0..80 {
         to[k] == (if k < size then (if doubles then 2 * (k + 1) else k + 8) else 0)
       })
@@ -55,7 +63,12 @@ example {
   for size in stack([0u32, 1, 7, 8, 9, 15, 16, 17, 23, 24, 31, 32, 33, 47, 48, 49, 63, 64, 65, 79, 80]) {
     holds(size = min(size, 80), doubles = false)
     holds(size = min(size, 80), doubles = true)
+    holds_cell(size = min(size, 80), doubles = false)
+    holds_cell(size = min(size, 80), doubles = true)
   }
 }
 
-property(size: u32 in 0..=80, doubles: bool) { holds(size = size, doubles = doubles) }
+property(size: u32 in 0..=80, doubles: bool) {
+  holds(size = size, doubles = doubles)
+  holds_cell(size = size, doubles = doubles)
+}
