@@ -269,7 +269,21 @@ positional fn lay(
     }
     return
   }
-  // An enum with payloads and a `T?` have the number that says which way it is, and behind it the numbers of each way.
+  // A `T?` that is one number holds the number of its value less the one that it leaves out, and `none` is zeros
+  // (`spec/layout.md` §2). Its run has whether there is one, and behind that the value.
+  if row.is.form == .maybe {
+    if let gap = row.gap {
+      let bytes = s.text(run)
+      if (bytes[0] else 0) == 0 { return }
+      let size = run_bytes(&s, row.is.of)
+      lay(&s, to, at, row.is.of, s.run(bytes[run_lane..][0..size] else ""))
+      let width = min(row.bytes, 16)
+      Views.write_number(to, at, width, wrap(Views.read_number(to, at, width, 0u128) - gap))
+      return
+    }
+  }
+  // An enum with payloads and any other `T?` have the number that says which way it is, and behind it the numbers of
+  // each way.
   // In memory only those of that way lie, where the payload begins (`spec/layout.md` §2).
   if row.is.form == .maybe or (row.is.form == .choice and row.traits & .holds != .none) {
     let bytes = s.text(run)
@@ -604,8 +618,15 @@ positional fn words(
     s.kept.push_all(&line, "i32")
     return ","
   }
-  // Behind what may be missing stands whether it is there (`spec/abi.md` §1). A view says that by its length.
+  // Behind what may be missing stands whether it is there (`spec/abi.md` §1). A view says that by its length, and a
+  // `T?` that is one number by that number, which for a `bool` is a byte.
   if row.is.form == .maybe {
+    if row.gap != none {
+      if inner.form != .plain or inner.kind != .bool { return words(&s, &line, row.is.of, before) }
+      s.kept.push_all(&line, before)
+      s.kept.push_all(&line, "u8")
+      return ","
+    }
     let next = words(&s, &line, row.is.of, before)
     if inner.form == .view { return next }
     s.kept.push_all(&line, next)
