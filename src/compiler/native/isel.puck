@@ -47,6 +47,7 @@ export struct Work {
   forms: Lists.List(Address)
   buffer: &[u32]       // By value of a `stack` the number of its buffer.
   tests: &[u32]        // By value how many branches, ends of loops and choices ask it.
+  exits: &[Behind]     // By the first result of a branch the way that leaves the loop around it ([plan_exits]).
   calls: &[u32]        // By step how many calls stand in front of it,
   stores: &[u32]       // how many writes,
   loops: &[u32]        // how many loops,
@@ -844,6 +845,55 @@ positional fn buffers(w: &Work, m: &Pir.Module) {
   }
 }
 
+// ---- Ways that leave a loop
+
+// Says in [Work.exits] of each branch that one way of it ends the loop around it, which way that is: a `break`, a
+// `return` and the end of a `while` all have the loop's condition be `false`. A loop goes round far more often than it
+// ends (Ball and Larus, as [Scouting] has them), so that way is laid behind its body.
+positional fn plan_exits(w: &Work) {
+  let s = &w.s
+  let makers: &[u32] = s.room.zeros(length(s.body.values))
+  if s.room.short { return }
+  for at in 0..length(s.body.steps) {
+    let step = s.body.steps[at] else { break }
+    for k in 0..step.results.count {
+      makers[wrap(step.results.at + k)] = wrap(u32(at + 1)) else { continue }
+    }
+  }
+  for at in 0..length(s.body.steps) {
+    let step = s.body.steps[at] else { break }
+    if step.op != .next or step.traits & .optional != .optional { continue }
+    let reads = s.body.reads(step)
+    let asked = reads[sat(length(reads) - 1)] else { continue }
+    let _ = w.ends_loop(makers, asked)
+  }
+}
+
+// Whether the loop is over whenever [value] is what it asks to go on. Marks the branches on the way.
+positional fn ends_loop(w: &Work, makers: [u32], value: u32) -> bool depth deepest bound most_calls {
+  let s = &w.s
+  let made = makers[value] else { return false }
+  if made == 0 { return false }
+  let step = s.body.steps[made - 1] else { return false }
+  if step.op == .constant {
+    let all = step.extra.view(s.body.numbers) else []
+    return (all[0] else 0) == 0
+  }
+  if step.op != .branch or step.other == 0 { return false }
+  let k = sat(value - step.results.at)
+  let first = w.last_of(step.region) else { return false }
+  let second = w.last_of(step.other) else { return false }
+  let one = s.body.steps[first] else { return false }
+  let two = s.body.steps[second] else { return false }
+  if one.op != .yield or two.op != .yield { return false }
+  let yielded = s.body.reads(one)[k] else { return false }
+  let last = s.body.reads(two)[k] else { return false }
+  let is_first = w.ends_loop(makers, yielded)
+  let is_second = w.ends_loop(makers, last)
+  if is_first != is_second { w.exits[step.results.at] = if is_first then .first else .other else { return false } }
+  return is_first and is_second
+}
+
 // ---- Conditions that stay jumps
 
 // Has each condition that one jump alone reads wait for it: an `and` or an `or`, which is a branch that gives a truth
@@ -944,8 +994,8 @@ positional fn plan_part(w: &Work, value: u32, reader: u32, waiting: &Lists.List(
   w.s.room.push(&waiting, Asks(value = value, reader = reader))
 }
 
-// The place of the `yield` that ends the region [number], or `none` where it ends otherwise.
-positional fn yield_of(w: &Work, number: u32) -> u32? {
+// The place of the last step of the region [number].
+positional fn last_of(w: &Work, number: u32) -> u32? {
   let own = w.s.body.regions[number] else { return none }
   var k = own.first
   while k < own.end bound greatest(u32) {
@@ -953,6 +1003,12 @@ positional fn yield_of(w: &Work, number: u32) -> u32? {
     if next >= own.end { break }
     k = next
   }
+  return k
+}
+
+// The place of the `yield` that ends the region [number] and hands on one value, or `none` where it ends otherwise.
+positional fn yield_of(w: &Work, number: u32) -> u32? {
+  let k = w.last_of(number) else { return none }
   let last = w.s.body.steps[k] else { return none }
   return if last.op == .yield and length(w.s.body.reads(last)) == 1 then k else none
 }
@@ -1102,7 +1158,7 @@ positional fn way(
 // ---- Control flow
 
 // Which way of a branch stands behind the body.
-enum Behind: u8 { neither = 0 first = 1 other = 2 }
+export enum Behind: u8 { neither = 0 first = 1 other = 2 }
 
 // How many steps of the region [number] [before] counts, which says of each step how many there are in front of it.
 positional fn in_region(w: &Work, before: [u32], number: u32) -> u32 {
@@ -1141,6 +1197,11 @@ positional fn behind(w: &Work, step: Pir.Step) -> Behind {
     return if step.other != 0 and w.is_aside(step.other, step.region) then .other else .neither
   }
   if step.other == 0 { return .neither }
+  // A way with a loop of its own is one that does the work.
+  let out = w.exits[step.results.at] else .neither
+  if out != .neither and w.in_region(w.loops, if out == .first then step.region else step.other) == 0 {
+    return out
+  }
   if w.is_rare(step.other, step.region) { return .other }
   if w.is_rare(step.region, step.other) { return .first }
   return .neither
@@ -1804,6 +1865,7 @@ export positional fn choose(w: &Work, m: &Pir.Module) {
   let spans: &[Spans.Span] = s.room.zeros(length(s.body.values))
   s.spans = spans
   w.tests = s.room.zeros(length(s.body.values))
+  w.exits = s.room.zeros(length(s.body.values))
   if s.room.short {
     s.refuse(.room)
     return
@@ -1826,6 +1888,7 @@ export positional fn choose(w: &Work, m: &Pir.Module) {
   s.asked = []
   s.code.hides = s.hides
   w.plan_conditions()
+  w.plan_exits()
   w.buffers(&m)
   IselCalls.parameters(&s)
   w.region(&m, 0, End())

@@ -1,0 +1,221 @@
+// A loop that can end early goes round by the flags of its count, with no truth value put into a register for the jump,
+// and the way that ends it stands behind the body: each turn takes one jump beside the one back.
+// puckc check prints "All checks passed"
+// puckc check --passes prints "All checks passed"
+// puckc ask Early.returns --code lacks "setb"
+// puckc ask Early.returns --code lacks "jne"
+// puckc ask Early.breaks --code lacks "setb"
+// puckc ask Early.breaks --code lacks "jne"
+// puckc ask Early.returns --code --arm64 lacks "cset"
+module Early
+import Arenas
+
+export fn returns(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  for x in of {
+    if x == bad { return 0 }
+    sum = sum ^ x
+  }
+  return sum
+}
+
+export fn breaks(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  for x in of {
+    if x == bad { break }
+    sum = sum ^ x
+  }
+  return sum
+}
+
+// The way out writes something, which is read behind the loop.
+export fn told(of: [u64], bad: u64, at: &[u32; 1]) -> u64 {
+  var sum: u64 = 0
+  var k: u32 = 0
+  for x in of {
+    if x == bad {
+      at[0] = k
+      sum = wrap(sum * 3)
+      break
+    }
+    sum = sum ^ x
+    k = wrap(k + 1)
+  }
+  return sum
+}
+
+// One way leaves both loops, and another the inner one alone.
+export fn two(of: [u64], bad: u64, stop: u64) -> u64 {
+  var sum: u64 = 0
+  for x in of {
+    for y in of {
+      if y == stop { break }
+      if x == bad { return sum }
+      sum = wrap(sum + (x ^ y))
+    }
+  }
+  return sum
+}
+
+export fn whiles(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  var i: u64 = 0
+  while i < length(of) and of[i] != bad bound greatest(u32) {
+    sum = sum ^ of[i]
+    i += 1
+  }
+  return wrap(sum + i)
+}
+
+// The truth that the loop asks to go on is read in its body and behind it too.
+export fn kept(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  var goes = true
+  var i: u64 = 0
+  while goes and i < length(of) bound greatest(u32) {
+    goes = of[i] != bad
+    sum = wrap(sum * 3 + of[i])
+    i += 1
+  }
+  return if goes then sum else wrap(sum + 1)
+}
+
+// A comparison of floats asks two flags where one side is a NaN.
+export fn floats(of: [u32], bad: float32) -> u32 {
+  var n: u32 = 0
+  for x in of {
+    if float32(x) / float32(x) != bad { break }
+    n = wrap(n + 1)
+  }
+  return n
+}
+
+// A comparison of floats that is `<` or `==` asks other flags than `!=`, and a NaN none of them the same way.
+export fn below(of: [u32], bad: float32) -> u32 {
+  var n: u32 = 0
+  for x in of {
+    if float32(x) / float32(x) < bad { break }
+    n = wrap(n + 1)
+  }
+  return n
+}
+
+export fn same(of: [u32], bad: float32) -> u32 {
+  var n: u32 = 0
+  for x in of {
+    if float32(x) / float32(x) == bad { break }
+    n = wrap(n + 1)
+  }
+  return n
+}
+
+// Each turn takes room and gives it back, the one that returns too. What is still taken then is what comes back.
+export fn gives_back(of: [u64], bad: u64, a: &Arenas.Arena) -> u64 {
+  for x in of {
+    let mark = a.mark()
+    let held = room([u64; 4], &a.source) else { return 1 }
+    held[0] = x
+    if held[0] == bad {
+      a.reset(mark)
+      return a.in_use()
+    }
+    a.reset(mark)
+  }
+  return a.in_use()
+}
+
+example {
+  let of = stack([u32; 3])
+  of[0] = 1
+  of[2] = 3
+  below(of = of, bad = 0.5) == 3
+  below(of = of, bad = 2.0) == 0
+  same(of = of, bad = 1.0) == 0
+  same(of = of, bad = 0.0) == 3
+  let nans = stack([u32; 2])
+  below(of = nans, bad = 2.0) == 2
+  same(of = nans, bad = 1.0) == 2
+}
+
+example {
+  let of = stack([u64; 3])
+  of[1] = 1
+  of[2] = 2
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 4096]))
+  gives_back(of = of, bad = 2, a = &a) == 0
+  gives_back(of = of, bad = 7, a = &a) == 0
+  a.in_use() == 0
+}
+
+// What each of them gives, without a loop that ends early.
+fn sum_until(of: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  var is_over = false
+  for x in of {
+    is_over = is_over or x == bad
+    sum = if is_over then sum else sum ^ x
+  }
+  return sum
+}
+
+fn place_of(of: [u64], bad: u64) -> u64 {
+  var at: u64 = 0
+  var is_over = false
+  for x in of {
+    is_over = is_over or x == bad
+    at = if is_over then at else wrap(at + 1)
+  }
+  return at
+}
+
+fn both(of: [u64], bad: u64, stop: u64) -> u64 {
+  var sum: u64 = 0
+  var is_left = false
+  for x in of {
+    var is_over = false
+    for y in of {
+      is_over = is_over or y == stop
+      if not is_over and x == bad { is_left = true }
+      if not is_over and not is_left { sum = wrap(sum + (x ^ y)) }
+    }
+  }
+  return sum
+}
+
+property(a: u64 in 0..5, b: u64 in 0..5, c: u64 in 0..5, bad: u64 in 0..6, stop: u64 in 0..6) {
+  let of = stack([u64; 3])
+  of[0] = a
+  of[1] = b
+  of[2] = c
+  let at = stack([u32; 1])
+  let found = place_of(of = of, bad = bad)
+  let sum = sum_until(of = of, bad = bad)
+  let written = told(of = of, bad = bad, at = at)
+  returns(of = of, bad = bad) == (if found < 3 then 0 else sum)
+      and breaks(of = of, bad = bad) == sum
+      and written == (if found < 3 then wrap(sum * 3) else sum)
+      and u64(at[0]) == (if found < 3 then found else 0)
+      and two(of = of, bad = bad, stop = stop) == both(of = of, bad = bad, stop = stop)
+      and whiles(of = of, bad = bad) == wrap(sum + found)
+}
+
+example {
+  let of = stack([u64; 3])
+  of[1] = 1
+  of[2] = 2
+  kept(of = of, bad = 9) == 5
+  kept(of = of, bad = 1) == 2
+  kept(of = of, bad = 2) == 6
+}
+
+example {
+  let of = stack([u32; 3])
+  of[0] = 1
+  of[1] = 2
+  of[2] = 3
+  floats(of = of, bad = 1.0) == 3
+  floats(of = of, bad = 2.0) == 0
+  of[1] = 0
+  floats(of = of, bad = 1.0) == 1
+}
