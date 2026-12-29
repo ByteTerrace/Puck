@@ -11,6 +11,9 @@ const unicode_data: [u8] = file("unicode/UnicodeData.txt")
 const derived_core: [u8] = file("unicode/DerivedCoreProperties.txt")
 const read_me: [u8] = file("unicode/ReadMe.txt")
 
+// The three trials that go over every code point or the whole of `UnicodeData.txt` take many times the steps that the
+// interpreter gives a block, so only the machine code runs them.
+
 // One past the last code point.
 const code_points: u32 = 0x110000
 

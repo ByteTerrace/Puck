@@ -1726,35 +1726,67 @@ example {
 //
 // The module `PatternClassesTrials` holds the tables against files that they were not made from.
 
-// Every line of each file can be read, the parts of a file give all of it, and there is room for all of it.
+// Every line of each file can be read, the parts of a file give all of it, and there is room for all of it. The
+// interpreter gives one block a bound of steps, a property's inputs all together too, so the work lies in several.
 example {
-  first_bad_line(text = category_file) == none and first_bad_line(text = property_file) == none
-  first_bad_line(text = folding_file) == none
-  first_bad_line(text = script_file) == none and first_bad_line(text = block_file) == none
+  first_bad_line(text = category_file) == none
   length(category_file) <= u64(category_parts) * part_bytes
-  length(property_file) <= u64(property_parts) * part_bytes
-  length(folding_file) <= u64(folding_parts) * part_bytes
-  length(script_file) <= u64(script_parts) * part_bytes and length(block_file) <= u64(block_parts) * part_bytes
-  length(script_file) <= number_mask and length(block_file) <= number_mask
+}
+
+// Every part of the categories gives its lines, the first three here and the others below.
+example {
   let spans = stack([u64; most_part])
-  var categorized: u32 = 0
-  for part in 0..category_parts {
-    let given = gather_categories(spans, category_file, part) else { return false }
-    categorized = sat(categorized + given)
-  }
-  categorized == 4202
+  for part in 0..3 { gather_categories(spans, category_file, part) != none }
+}
+
+// The table holds all 4,202: a part ends at its first zero, so what was lost from one is missing here.
+example {
+  let spans = stack([u64; most_part])
+  for part in 3..category_parts { gather_categories(spans, category_file, part) != none }
+  used_ranges(category_spans) == 4202
+}
+
+example {
+  first_bad_line(text = property_file) == none
+  length(property_file) <= u64(property_parts) * part_bytes
+}
+
+example {
+  let spans = stack([u64; most_part])
   var told: u32 = 0
   for part in 0..property_parts {
     let given = gather_properties(spans, property_file, part) else { return false }
     told = sat(told + given)
   }
   told == 482
+}
+
+example {
+  first_bad_line(text = folding_file) == none
+  length(folding_file) <= u64(folding_parts) * part_bytes
+  let spans = stack([u64; most_part])
   var folding: u32 = 0
   for part in 0..folding_parts {
     let given = gather_folds(spans, folding_file, part) else { return false }
     folding = sat(folding + given)
   }
   folding == 1533
+}
+
+example {
+  let entries = stack([u64; most_folds])
+  let folded = build_folds(entries, fold_part_0, fold_part_1) else { return false }
+  folded > 1533 and folded <= 3066
+}
+
+example {
+  first_bad_line(text = script_file) == none and first_bad_line(text = block_file) == none
+  length(script_file) <= u64(script_parts) * part_bytes and length(block_file) <= u64(block_parts) * part_bytes
+  length(script_file) <= number_mask and length(block_file) <= number_mask
+}
+
+example {
+  let spans = stack([u64; most_part])
   var scripted: u32 = 0
   for part in 0..script_parts {
     let given = gather_listed(spans, script_file, part) else { return false }
@@ -1762,10 +1794,17 @@ example {
   }
   scripted == 2321
   gather_listed(spans, block_file, 0) == 353
+}
+
+example {
   used_ranges(script_ranges) == 999 and used_names(script_begins) == 177
   used_ranges(block_ranges) == 353 and used_names(block_begins) == 353
   range_scripts(stack([u64; most_script_ranges]))
   range_blocks(stack([u64; most_block_ranges]))
+}
+
+// There is room for the blocks that are mixed and for those that differ.
+example {
   let blocks = stack([Surveyed; block_count])
   let covered = survey(blocks, category_spans, property_spans) else { return false }
   covered > 100 and covered <= most_mixed
@@ -1774,26 +1813,33 @@ example {
   let made = stack([u8; table_bytes])
   let differ = pack(made, mixed_bytes) else { return false }
   differ > 100 and differ <= most_distinct
-  let entries = stack([u64; most_folds])
-  let folded = build_folds(entries, fold_part_0, fold_part_1) else { return false }
-  folded > 1533 and folded <= 3066
 }
 
-// The names of the scripts are of the same version, there is room for them, each name that `Scripts.txt` writes is a
-// long one among them, and none of them is also a name that is asked for first. Beside the scripts of that file the
-// property has `Unknown` and `Katakana_Or_Hiragana`.
+// Whether each script of `Scripts.txt` from the number [from] up to before [to] is written there as the long name that
+// the aliases give it.
+positional fn are_long_names(from: u32, to: u32) -> bool {
+  for n in from..to {
+    let begin = script_begins[n] else { return false }
+    let end = script_begins[sat(n + 1)] else { return false }
+    let name = script_spelled[begin..end] else ""
+    if (script_called(script_aliases, name) else "") != name { return false }
+  }
+  return true
+}
+
+// A name is found by reading the aliases from their beginning, so all of them are too many steps for one block.
+example { are_long_names(0, 90) }
+
+example { are_long_names(90, used_names(script_begins)) }
+
+// The names of the scripts are of the same version, there is room for them, and none of them is also a name that is
+// asked for first. Beside the scripts of `Scripts.txt` the property has `Unknown` and `Katakana_Or_Hiragana`.
 example {
   Texts.find(text = alias_file, part = "PropertyValueAliases-18.0.0") != none
   length(alias_file) <= u64(alias_parts) * part_bytes
   let held = stack([u8; most_alias_bytes])
   for part in 0..alias_parts { gather_aliases(held, alias_file, part) != none }
   count(for c in script_aliases where c == '\n') == used_names(script_begins) + 2
-  for n in 0..used_names(script_begins) {
-    let begin = script_begins[n] else { return false }
-    let end = script_begins[sat(n + 1)] else { return false }
-    let name = script_spelled[begin..end] else ""
-    (script_called(script_aliases, name) else "") == name
-  }
   let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 4096])))
   var rest: [u8] = script_aliases
   var shadowed: u32 = 0

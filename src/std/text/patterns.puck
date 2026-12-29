@@ -1673,11 +1673,19 @@ example {
   says("\\p{Letter}\\p{gc=Nd}", "a١", true)
   says("\\p{Lu}", "a", false)
   says("\\P{L}", "1", true)
+}
+
+// And scripts by theirs.
+example {
   says("\\p{Greek}+", "αβγ", true)
   says("\\p{Script=Latin}", "α", false)
   says("\\p{Grek}+\\p{sc=Latn}", "αβa", true)
   says("\\p{Dsrt}+", "\u{10400}\u{1044F}", true)
   says("\\P{Dsrt}", "\u{10400}", false)
+}
+
+// A block by its name, and classes of Unicode within a class.
+example {
   says("\\p{InBasicLatin}", "é", false)
   says("[\\p{L}-[\\p{Lu}]]", "a", true)
   says("[\\p{L}-[\\p{Lu}]]", "A", false)
@@ -2011,6 +2019,16 @@ example {
   p.count(text = text[0..1000], room = words[0..64]) == 1000
   p.count(text = text[0..1000], room = words[0..63]) == none
   p.fault == .no_room
+}
+
+// The same for the second of the two.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 64))
+  let text = stack([u8; 2000])
+  for i in 0..2000 { text[i] = 'a' }
+  let words = stack([u64; 256])
   p.read(spelling = "a|(aaa)*b", from = &arena.source)
   p.room_for(bytes = 2000) == 127
   p.count(text = text, room = words[0..127]) == 2000
@@ -2388,11 +2406,19 @@ positional fn is_made_whole(seed: u64) -> bool {
   return p.make_whole()
 }
 
-// The draws that the property skips are few: at most one in eight of these.
+// The draws that the property skips are few: at most one in eight of these. These guard that it does not skip most of
+// its inputs. So many are more steps than the interpreter gives one block, so only the machine code runs them.
 example {
   var beyond: u32 = 0
   for seed: u64 in 0..128 { if not is_made_whole(seed) { beyond += 1 } }
   beyond <= 16
+}
+
+// The same of the first eight, which the interpreter runs too.
+example {
+  var beyond: u32 = 0
+  for seed: u64 in 0..8 { if not is_made_whole(seed) { beyond += 1 } }
+  beyond <= 1
 }
 
 // What stands around and between the two bodies of a law: [Law.open], [Law.between] and [Law.close] make its left side,
