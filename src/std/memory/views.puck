@@ -123,11 +123,15 @@ example {
 
 /// Turns the order of the elements around.
 export fn reverse(items: &[T]) where T in any {
-  let n = length(items)
-  for i in 0..n / 2 {
+  // Two indices that close in on each other: the compiler takes many pairs of such a loop at once.
+  var i: u64 = 0
+  var j = length(items)
+  while i + 1 < j bound most {
+    j -= 1
     let it = items[i]
-    items[i] = items[n - 1 - i]
-    items[n - 1 - i] = it
+    items[i] = items[j]
+    items[j] = it
+    i += 1
   }
 }
 
@@ -139,6 +143,18 @@ property(of: [T]) {
   reverse(items = turned[0..n])
   all(for i in 0..n { turned[i] == of[n - 1 - i] }) and all(for i in n..most_tried { turned[i] == was[i] })
 }
+
+// Bytes, past two registers of 64 lanes: odd rows and even ones, and nothing behind the row changes.
+property(n: u32 in 0..=longest_tried) {
+  let some = stack([u8; longest_tried])
+  for i in 0..longest_tried { some[i] = i }
+  reverse(items = some[0..n])
+  for i in 0..longest_tried { some[i] == (if i < n then n - 1 - i else i) }
+}
+
+// Ends of lines, a few dozen, and bytes of a text.
+workload usual(n: u32 in 0..=64) { reverse(items = stack([u32; 64])[0..n]) }
+workload text(n: u32 in 0..=256) { reverse(items = stack([u8; 256])[0..n]) }
 
 /// Copies all elements of [from] to the start of [to]. What stands behind them in [to] stays. [from] has to be known to
 /// fit; where it is not, the call needs an `else`, and then nothing is copied:
