@@ -405,7 +405,7 @@ example {
 /// what it says in short, if it says any, names the file of the states, and with 1 it says in short what is wrong.
 export positional fn states_ended(code: u32, said: [u8]) -> bool {
   if code == 0 {
-    let short = Texts.find(text = said, part = "\nIn short:")
+    let short: u64? = Texts.find(text = said, part = "\nIn short:")
     let front: [u8] = if let at = short then said[0..min(at, length(said))] else said
     return Texts.find(text = last_line(front), part = "spec/states.txt") != none
   }
@@ -1024,11 +1024,11 @@ example {
   arena.over(stack([u8; 4096]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let old = stack(Lists.List(u8))
-  let new = stack(Lists.List(u8))
-  put_manifest(&room, "0f3a *./a b.wasm\n12 *./c\n", &old)
-  put_manifest(&room, "0f3a  ./a b.wasm\n12  ./c\n", &new)
-  old.used() == new.used() and new.used() == "0f3a ./a b.wasm\n12 ./c\n"
+  let marked = stack(Lists.List(u8))
+  let spaced = stack(Lists.List(u8))
+  put_manifest(&room, "0f3a *./a b.wasm\n12 *./c\n", &marked)
+  put_manifest(&room, "0f3a  ./a b.wasm\n12  ./c\n", &spaced)
+  marked.used() == spaced.used() and spaced.used() == "0f3a ./a b.wasm\n12 ./c\n"
 }
 
 // What stands in front of a digest in what `run` says of a world.
