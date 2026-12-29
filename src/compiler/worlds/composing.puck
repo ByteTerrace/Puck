@@ -500,8 +500,22 @@ const line: u64 = 64
 positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, count, draft, "", &w.supply.from)
+  // What no one has given yet is `none`, which need not be zeros: then the descriptor says what the members begin with.
+  if made.fault == .none {
+    let image = w.empty(made.text)
+    if length(image) != 0 { LayoutWriter.state(&made, count, draft, image, &w.supply.from) }
+  }
   if made.fault == .room { w.supply.mark_short() } else if made.fault != .none { w.halt(.wrong, "") }
   return made.text
+}
+
+// The bytes that a value of the layout [text] begins with where not all of them are zeros, or nothing.
+positional fn empty(w: &Work, text: [u8]) -> [u8] {
+  let opened = stack(Layouts.Layout)
+  let types: &[Layouts.Type] = w.supply.zeros(length(text) / 4)
+  if opened.open(types = types, text = text) != .none { return "" }
+  let image: &[u8] = w.supply.zeros(opened.bytes)
+  return if Layouts.begins_none(types = opened.types, text = opened.text, block = image) then image else ""
 }
 
 // ---- The world's own part
@@ -840,7 +854,7 @@ positional fn answer(w: &Work, d: &Drafts.Draft, types: [Interfaces.Type], gives
   let of = types[gives] else { return Drafts.Part() }
   let type = if of.form == .optional then of.of else gives
   let value = d.type(types, type)
-  let folds = Interfaces.gap_of(types, type) != none
+  let folds = Interfaces.none_of(types, type) != none
   let one = d.optional(tag, value, w.start(types, type), types[type].begins else false, folds)
   return if of.form == .optional then d.optional(tag, one, "", true, false) else one
 }

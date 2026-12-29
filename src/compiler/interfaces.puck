@@ -318,33 +318,35 @@ export positional fn is_given(types: [Type], at: u32) -> bool {
   return of.holds & ~(.name | .place) == .none
 }
 
-/// The number that the type [at] of [types] leaves out, where `T?` of it is one number (`spec/layout.md` §2), or
-/// `none`.
-export positional fn gap_of(types: [Type], at: u32) -> u128? {
+/// The pattern of `none` where `T?` of the type [at] of [types] is one number (`spec/layout.md` §2), or `none`.
+export positional fn none_of(types: [Type], at: u32) -> u128? {
   let of = types[at] else { return none }
   let bytes: u32 in 1..=16 = of.bytes else { return none }
   if of.form == .number {
     let is_plain = of.kind == truth and of.count <= 1 and of.marks & (is_secret | follows) == 0
-    return if is_plain then Measures.truth_gap() else none
+    return if is_plain then Measures.truth_none() else none
   }
   if of.form == .ranged {
     let is_integer = of.kind >= 2 and of.kind <= 9 or of.kind == 22 or of.kind == 23
     if not is_integer or of.count > 1 or of.marks & (is_secret | follows) != 0 { return none }
-    return Measures.range_gap(bytes = bytes, low = low_bits(of.low), high = low_bits(of.high))
+    let signed = Measures.is_signed(kind = of.kind)
+    return Measures.range_none(bytes = bytes, signed = signed, low = low_bits(of.low), high = low_bits(of.high))
   }
   if of.form != .named or of.marks == is_set or of.marks == is_optional { return none }
   if any(for one in of.variants { one.type != 0 }) { return none }
+  let signed = Measures.is_signed(kind = of.kind)
+  let end = Measures.extreme(bytes = bytes, signed = signed)
   let all = Measures.mask(bytes = bytes)
   var has_zero = false
-  var has_top = false
+  var has_extreme = false
   for list in 0..2 {
     for one in (if list == 0 then of.variants else of.retired) {
       let bits = u128(one.number) & all
       has_zero = has_zero or bits == 0
-      has_top = has_top or bits == all
+      has_extreme = has_extreme or bits == end
     }
   }
-  return Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top)
+  return Measures.enum_none(bytes = bytes, signed = signed, has_zero = has_zero, has_extreme = has_extreme)
 }
 
 // The number whose bits are the up to 16 [bytes], the lowest first.
@@ -594,7 +596,19 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
       // A view of any number of things says by its length that there is none, and a number that leaves a value out
       // says it itself.
       let is_view = (types[t.of].form else .none) == .view and (types[t.of].count else 0) == 0
-      if not is_view and gap_of(types, t.of) == none { put_number(&p, &to, truth, 1) }
+      let pattern = none_of(types, t.of)
+      if not is_view and pattern == none { put_number(&p, &to, truth, 1) }
+      // One number begins as `none`, which need not be zeros.
+      if let empty = pattern {
+        if empty != 0 {
+          let start = room([Lane; 1], &p.from) else {
+            p.short = true
+            return
+          }
+          start[0] = Lane(low = wrap(u64(empty)), high = wrap(u64(empty >> 64)))
+          t.start = start
+        }
+      }
       t.holds = .loose | (types[t.of].holds else .none)
     }
     entry {
@@ -661,7 +675,7 @@ positional fn measure_named(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
   }
   if t.marks == is_optional {
     let some = (t.variants[1] else Variant(name = "", number = 0)).type
-    if some != 0 and gap_of(types, wrap(some - 1)) != none {
+    if some != 0 and none_of(types, wrap(some - 1)) != none {
       put(&p, &to, types, wrap(some - 1))
       return
     }
@@ -1032,15 +1046,15 @@ positional fn pass_rest(p: &Pens.Pen, it: &Interface) -> bool {
   return p.is_whole() and p.bytes.rest == ""
 }
 
-// A number that a variant had is still taken: with 0 retired, `T?` leaves out the number with all bits set.
+// A number that a variant had is still taken: with 0 retired, the `none` of `T?` is the number with all bits set.
 example {
   let types = stack([Type; 1])
   types[0].form = .named
   types[0].bytes = 1
   types[0].variants = stack([Variant(name = "a", number = 1)])
-  (gap_of(types = types, at = 0) else 1) == 0
+  (none_of(types = types, at = 0) else 1) == 0
   types[0].retired = stack([Variant(name = "old", number = 0)])
-  (gap_of(types = types, at = 0) else 1) == 255
+  (none_of(types = types, at = 0) else 1) == 255
 }
 
 // A record of a number and an optional record that begins as something, which is what a module gives and takes: it goes

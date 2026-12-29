@@ -101,7 +101,7 @@ export positional fn record(d: &Draft, members: &[Member]) -> Part { return d.wh
 
 /// Makes the optional of [of] in a state, which holds [start] when it gets a value of which nothing is said. [tag] is a
 /// [number] of 8 bits that was made before [of], [begins] says whether the value can be left out, and [folds] whether
-/// `T?` of it is one number ([Interfaces.gap_of]).
+/// `T?` of it is one number ([Interfaces.none_of]).
 export positional fn optional(d: &Draft, tag: Part, of: Part, start: [u8], begins: bool, folds: bool) -> Part {
   d.put_kind(.named)
   d.put(tag.number)
