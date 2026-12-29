@@ -234,16 +234,16 @@ export positional fn lays(
     // `none` of the outermost `?` that has nothing.
     var of = type
     var empty: u128? = none
-    var flags: u64 = 0
+    var layers: u64 = 0
     for _ in 0..Types.most_deep {
       let one = t.row(of)
       if one.is.form != .maybe { break }
-      let flag = numbers[min(sat(next + flags), greatest(u32))] else Edges.End()
+      let flag = numbers[min(sat(next + layers), greatest(u32))] else Edges.End()
       if empty == none and flag == Edges.End() { empty = one.none }
-      flags = sat(flags + 1)
+      layers = sat(layers + 1)
       of = one.is.of
     }
-    let value = numbers[min(sat(next + flags), greatest(u32))] else Edges.End()
+    let value = numbers[min(sat(next + layers), greatest(u32))] else Edges.End()
     let made = if empty == none then value else Edges.of(i256(empty else 0))
     puts(&image, at, min(row.bytes, 16), made)
     return sat(next + numbers_in(&t, type))
