@@ -475,10 +475,28 @@ export positional fn number_in(c: &Writing.Writer, found: Writing.Found, type: u
     if from.kind == .float32 { return found.value }
     let limits = Bounds.between(-most_float_whole, most_float_whole)
     beside(&c, found.value, limits, .float32, node)
-    return c.draft.pure(Core.Step(op = .to_float, type = type), stack([found.value]))
+    let signed = in_type(&c, found.value, c.s.plain(.i32))
+    return c.draft.pure(Core.Step(op = .to_float, type = type), stack([signed]))
   }
   if from.kind.is_integer() { beside(&c, found.value, Bounds.between(-most_whole, most_whole), to.kind, node) }
   return rounded(&c, found.value, type, node)
+}
+
+/// The same ([number_in]) for a step that takes a number as one of the number's own type, which [Core.takes_loose] does
+/// not name: what comes back is one of [type] ([in_type]).
+export positional fn number_as(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
+  let at = number_in(&c, found, type, node)
+  return if at == nowhere then nowhere else in_type(&c, at, type)
+}
+
+/// The number [at], which was asked to lie in [type], as a value that such a step can take. A sum can leave the type
+/// that it was made in, as `a - b` of two `u64` does where a `from_raw` takes it, so the asking alone does not make it
+/// one: the code would work it out in the type of `a` and `b`. Such a sum is a value of [type] from here on.
+export positional fn in_type(c: &Writing.Writer, at: u32, type: u32) -> u32 {
+  if not c.draft.is_loose(at) { return at }
+  let to = bare(&c, type)
+  if let number = c.draft.constant(at) { return c.draft.number_in(to, number, 0) }
+  return c.draft.pure(Core.Step(op = .wrap, type = to), stack([at]))
 }
 
 /// Asks that the whole number [at] lies in [limits], so that it can be one of [kind], as a check of a type with these.
