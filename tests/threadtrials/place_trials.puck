@@ -30,6 +30,7 @@ export struct ReturnTrial {
 // The values of Scheduler.WorldState that a frame can meet here.
 const active: u32 = 2
 const leaving: u32 = 6
+const gone: u32 = 7
 
 /// Starts worker, tick and frame threads exercising [Places.return_place], [Places.free_place], [Places.watch_enter]
 /// and [Places.leaving_watched] on the last place of a full table.
@@ -101,6 +102,7 @@ fn tick_return(t: &ReturnTrial) {
       return
     }
     let _ = t.finished.remove(last_place)
+    store_release(u32, address(t.state), gone)
     Places.free_place(
       state = address(t.state),
       coming = &t.coming,
@@ -136,16 +138,23 @@ fn frame_watch(t: &ReturnTrial) {
   // Time the attempts, so even a worker that never returns a place cannot hang the trial.
   var attempts: u64 = 0
   while not Crews.is_over(crew = &t.crew) unbounded {
-    if Places.watch_enter(watched = &t.watched, going = &t.going, at = last_place)
-        and load_acquire(u32, address(t.state)) == active {
-      for _ in 0..8 {
-        if load_acquire(u32, address(t.freed)) != 0 {
-          Crews.wrong(&t.crew, "worker freed a world while a frame watched it")
-          let _ = t.watched.remove(last_place)
-          return
-        }
+    if Places.watch_enter(watched = &t.watched, going = &t.going, at = last_place) {
+      let state = load_acquire(u32, address(t.state))
+      if state == gone {
+        Crews.wrong(&t.crew, "watch saw a gone world after going was cleared")
+        let _ = t.watched.remove(last_place)
+        return
       }
-      store_release(u64, address(t.watches), wrap(t.watches + 1))
+      if state == active {
+        for _ in 0..8 {
+          if load_acquire(u32, address(t.freed)) != 0 {
+            Crews.wrong(&t.crew, "worker freed a world while a frame watched it")
+            let _ = t.watched.remove(last_place)
+            return
+          }
+        }
+        store_release(u64, address(t.watches), wrap(t.watches + 1))
+      }
     }
     let _ = t.watched.remove(last_place)
     wrap(attempts += 1)

@@ -4646,14 +4646,15 @@ positional fn found_no_room(host: Host, node: &State, can_pass: bool) {
   }
 }
 
-// Returns true if a run without a clock has to wait for the worker or for the place of a world that is gone.
+// Returns true if a run without a clock has to wait for the worker, for a save under way, or for a returned place.
 positional fn is_unsettled(node: &State) -> bool {
+  if load_acquire(u32, address(node.saver.word)) != save_free or node.saver.filed { return true }
   var next: u32 = 0
   for _ in 0..worlds_most {
     let at = node.going.first_from(next) else { break }
     next = at + 1
-    // Only [free_gone] sets gone, for places the index still holds. Nobody else can free one as we look.
-    if node.worlds[at].standing() != .gone { return true }
+    // Only [free_gone] sets gone, for places the index still holds. Wait too if a save just returned one.
+    if node.worlds[at].standing() != .gone or node.saver.finished.contains(at) { return true }
   }
   next = 0
   for _ in 0..worlds_most {
@@ -6011,7 +6012,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     if not replays() { node.hear_people(ring.time_at(now)) }
     if ring.leaves {
       ring.leaves = false
-      node.saver.at = 0
+      if not is_timeless() { node.saver.at = 0 }
     }
     var next = turn(host, &node, now, quit)
     if node.ends_by_itself() {

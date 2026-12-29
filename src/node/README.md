@@ -31,9 +31,10 @@ again after releasing its places, so a return put off then cannot be missed. In 
 place from `used` last makes it free. The next occupant replaces its link in the chain
 of ids and leaves the state word alone until `seat`. Lost and refused worlds keep their places.
 
-In a counted run or a text replay, a timer must not decide which place is free.
-These runs save on request, including the one retry for a shortage, and at exit
-when the run keeps saves. In a run by the clock the minute timer also requests saves.
+In a counted run or a text replay, neither a timer nor window focus may decide which place is
+free. These runs save on request (such as a shortage retry or a failed tick), wait for any save
+under way and its returned places in `is_unsettled`, and save at exit when the run keeps saves.
+In a run by the clock the minute timer and leaving the window also request saves.
 
 | Candidate | Who moves it here | What happens next |
 |---|---|---|
