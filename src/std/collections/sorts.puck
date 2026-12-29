@@ -49,9 +49,9 @@ fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) 
 ///
 /// For a nonempty input of n elements the comparison path calls [less] at most `n * ceil(log2(n))` times. The number of
 /// moves can be higher. A sorted input needs one scan. A strictly descending one is read through and reversed. A short
-/// unsorted tail can trigger insertion. After at most n shifts, any remaining work uses merging. The main merge selects
-/// elements without branching on each comparison, so a simple rule without short-circuit `and` or `or` can avoid
-/// unpredictable branches.
+/// unsorted tail can trigger insertion. When inserting the tail would exceed n shifts with more than one element left,
+/// the remaining elements are merged. The main merge selects elements without branching on each comparison, so a simple
+/// rule without short-circuit `and` or `or` can avoid unpredictable branches.
 ///
 ///     Sorts.sort(items = times, room = stack([u32; 300]))
 ///     Sorts.sort(items = hand, room = stack([Card; 8]), less = (a, b) { a.suit < b.suit })
@@ -327,10 +327,32 @@ property(n: u32 in 2..=most_asked, prefix: u32 in 1..=most_asked, descending: bo
 }
 
 example {
-  // Two long shifts exceed the insertion budget. Exercise both directions and a tail spanning multiple runs.
+  // Two long shifts exceed the insertion budget when more than one element remains. Exercise both directions and a tail
+  // spanning multiple runs.
   property(n = 64, prefix = 62, descending = false)
+  property(n = 128, prefix = 124, descending = false)
+  property(n = 256, prefix = 248, descending = false)
   property(n = 600, prefix = 582, descending = true)
   property(n = 600, prefix = 582, descending = false)
+  // Exact tightest point: six prefix comparisons plus 18 for an eight-element block equal 24 = 8 * ceil(log2(8)).
+  let tight = stack([1u32, 2, 3, 4, 5, 6, 0, 7])
+  var asked: u32 = 0
+  sort(items = tight, room = stack([u32; 8]), less = (a, b) {
+    wrap(asked += 1)
+    a < b
+  })
+  asked == 24 and tight[0] == 0 and tight[7] == 7
+  // Two trailing elements belonging in the middle exceed `n` shifts, yet finish in-place on the final element.
+  let mid = stack([u32; 64])
+  for i in 0..62 { mid[i] = i * 2 }
+  mid[62] = 59
+  mid[63] = 57
+  asked = 0
+  sort(items = mid, room = stack([u32; 64]), less = (a, b) {
+    wrap(asked += 1)
+    a < b
+  })
+  asked <= 74 and mid[29] == 57 and mid[30] == 58 and mid[31] == 59
   // Seven prefix comparisons plus a fresh eight-element sort would cost 25 instead of at most 24.
   property(n = 8, prefix = 7, descending = false)
   property(n = 16, prefix = 14, descending = false)
@@ -359,11 +381,12 @@ fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in an
   if falls and (ready > 0 or done > n / 2) { Views.reverse(items = &items[0..done]) }
   if done == n { return }
   if n - done <= max(n / few_behind, 1) {
-    if insert_tail(items = items, done = done, before = before) { return }
-    // Completed insertions leave the first `done` elements sorted. Only the tail needs sorting before the final merge.
+    let sorted = insert_tail(items = items, done = done, before = before)
+    if sorted == n { return }
+    // Completed insertions leave the first `sorted` elements ordered. Sort only the untouched tail before merging.
     let spare = &room[0..n]
-    merge_bottom_up(items = &items[done..], room = &spare[done..], ready = 0, before = before)
-    merge_any(from = items, middle = done, to = spare, before = before)
+    merge_bottom_up(items = &items[sorted..], room = &spare[sorted..], ready = 0, before = before)
+    merge_any(from = items, middle = sorted, to = spare, before = before)
     Views.copy_items(to = items, from = spare)
     return
   }
@@ -371,28 +394,53 @@ fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in an
 }
 
 // A short tail can still cost quadratic work if every new element precedes the prefix. Stop before opening a gap
-// that would take the total beyond one shift per input element on average.
-fn insert_tail(items: &[T], done: u64, before: fn(a: T, b: T) -> bool) -> bool where T in any {
-  var left = length(items)
-  for i in done..length(items) {
+// that would take the total beyond one shift per element when more than one element remains, since inserting a lone
+// final element always costs less than merging and copying the whole view. Return the sorted prefix length.
+fn insert_tail(
+  items: &[T],
+  done: u64,
+  before: fn(a: T, b: T) -> bool,
+) -> u64 where T in any where result <= length(items) {
+  let n = length(items)
+  var left = n
+  for i in done..n {
     let one = items[i]
     let at = Views.partition_point(items = items[0..i], before = (it) { not before(a = one, b = it) })
     let shifts = i - at
-    if shifts > left { return false }
-    left -= shifts
+    if shifts > left and i + 1 < n { return i }
+    left = sat(left - shifts)
     let _ = Views.copy_within(items = items, to = i64(at) + 1, from = i64(at), count = i64(shifts))
-    items[at] = one else { return false }
+    items[at] = one else { return i }
   }
-  return true
+  return n
 }
 
 example {
-  // The first two insertions shift exactly six elements. The next would need three more.
-  let items = stack([3u32, 4, 5, 0, 1, 2])
-  not insert_tail(items = items, done = 3, before = (a, b) { a < b })
-  items[0] == 0 and items[1] == 1 and items[2] == 3 and items[3] == 4 and items[4] == 5 and items[5] == 2
-  insert_tail(items = items, done = 5, before = (a, b) { a < b })
-  for i in 0..6 { items[i] == i }
+  // Exact budget (`3 + 3 = 6`) with one element left finishes all six elements.
+  let exact = stack([3u32, 4, 5, 0, 1, 2])
+  insert_tail(items = exact, done = 3, before = (a, b) { a < b }) == 6
+  for i in 0..6 { exact[i] == i }
+  // The first two insertions shift six elements, leaving one of seven. The third needs three with another behind it.
+  let items = stack([4u32, 5, 6, 0, 1, 2, 3])
+  insert_tail(items = items, done = 3, before = (a, b) { a < b }) == 5
+  items[0] == 0 and items[1] == 1 and items[2] == 4 and items[3] == 5 and items[4] == 6
+  items[5] == 2 and items[6] == 3
+  insert_tail(items = items, done = 5, before = (a, b) { a < b }) == 7
+  for i in 0..7 { items[i] == i }
+}
+
+example {
+  // The first pair of 16-element runs is already ordered after `eights`, while the second pair is inverted.
+  let items = stack([u32; 64])
+  items[0] = 1
+  items[1] = 0
+  for i in 2..32 { items[i] = i }
+  for i in 0..16 {
+    items[32 + i] = 48 + i
+    items[48 + i] = 32 + i
+  }
+  sort(items = items, room = stack([u32; 64]), less = (a, b) { a < b })
+  for i in 0..64 { items[i] == i }
 }
 
 example {
@@ -786,6 +834,23 @@ example {
   // Two disjoint ranges leave the lower half entirely in the right run.
   let separate = stack([4u32, 5, 6, 7, 0, 1, 2, 3])
   not merge_cut(from = separate, to = to[0..8], middle = 4, before = (a, b) { a < b })
+  // Large elements copy through `right_at` in `put`, exercising `b.right_at` across a split.
+  let big_from = stack([Large; 235])
+  let big_to = stack([Large; 235])
+  for i in 0..128 { big_from[i] = record(id = i, rank = u64(2 * i)) }
+  for i in 0..107 { big_from[128 + i] = record(id = 128 + i, rank = u64(2 * i + 1)) }
+  merge_cut(from = big_from, to = big_to, middle = 128, before = (a, b) { a.rank < b.rank })
+  for i in 0..214 {
+    let want = if i % 2 == 0 then i / 2 else 128 + i / 2
+    is_record(got = big_to[i], id = want, rank = u64(i))
+  }
+  for i in 214..235 { is_record(got = big_to[i], id = i - 107, rank = u64(2 * (i - 107))) }
+  // In `merge_rest`, leave `i > 0` and the left run strictly shorter than the right so `sat(i_end - i)` bounds the batch.
+  let uneven = stack([0u32, 3, 4, 1, 2, 5, 6, 7, 8, 9, 20, 21, 22])
+  let out = stack([u32; 13])
+  merge_any(from = uneven, middle = 3, to = out, before = (a, b) { a < b })
+  for i in 0..10 { out[i] == i }
+  out[10] == 20 and out[11] == 21 and out[12] == 22
 }
 
 // Find how many elements of [from] before [middle] belong in the lower half of the output. Reject an unbalanced split
@@ -1419,8 +1484,8 @@ fn member_of_most(keys: [T], high: u64, number: fn(it: T) -> u64) -> u64? where 
 }
 
 example {
-  // The first pair disagrees. Exactly six of eight keys share the next pair's prefix.
-  let keys = stack([0u64, 9, 10, 11, 8, 12, 13, 7])
+  // The first pair disagrees and the last entry of the first half is also an outlier. Six of eight share bit 3.
+  let keys = stack([0u64, 9, 10, 7, 8, 12, 13, 11])
   let member = member_of_most(keys = keys, high = 8, number = (it) { it }) else { return false }
   member & 8 == 8
   keys[6] = 2
@@ -1647,6 +1712,58 @@ example {
   for i in 1..120 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
   // 0 and 105 have the key 0, and 104 has the greatest one.
   ids[0] == 0 and ids[1] == 105 and ids[119] == 104
+}
+
+example {
+  // Exercise `together` (at most 36 pairs, unsorted with ties) including index 0 and stability.
+  let small_keys = stack([u64; 20])
+  let small_ids = stack([u32; 20])
+  for i in 0..20 {
+    small_keys[i] = u64((i * 7 + 3) % 5)
+    small_ids[i] = i
+  }
+  sort_by_key(keys = small_keys, ids = small_ids, room = stack([u64; 20]), room_ids = stack([u32; 20]))
+  for i in 0..20 { small_ids[i] < 20 and small_keys[i] == u64((small_ids[i] * 7 + 3) % 5) }
+  for i in 1..20 {
+    small_keys[i - 1] < small_keys[i] or (small_keys[i - 1] == small_keys[i] and small_ids[i - 1] < small_ids[i])
+  }
+  // Exercise non-multiple-of-4 radix tails (`n = 99`, where `99 % 4 != 99 % 5`) across 1, 2 and 8 varying digits.
+  let keys = stack([u64; 99])
+  let ids = stack([u32; 99])
+  let room = stack([u64; 99])
+  let room_ids = stack([u32; 99])
+  // 1 digit (`by_one` + `scatter` tail with IDs).
+  for i in 0..99 {
+    keys[i] = u64((i * 37 + 5) % 13)
+    ids[i] = i
+  }
+  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  for i in 0..99 { ids[i] < 99 and keys[i] == u64((ids[i] * 37 + 5) % 13) }
+  for i in 1..99 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
+  // 2 digits (`by_two` tail + even digit count).
+  for i in 0..99 {
+    keys[i] = (u64(i % 4) << 8) | u64((i * 53 + 7) % 17)
+    ids[i] = i
+  }
+  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  for i in 0..99 { ids[i] < 99 and keys[i] == ((u64(ids[i] % 4) << 8) | u64((ids[i] * 53 + 7) % 17)) }
+  for i in 1..99 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
+  // 8 digits with 7 equal top-16-bit groups (`49 % 7 == 0` defeats `alike`, 1/7 < 3/4 defeats `member_of_most`).
+  for i in 0..99 {
+    let g = u64(i % 7)
+    let high = ((g & 1) << 63) | (((g >> 1) & 1) << 55) | (((g >> 2) & 1) << 48)
+    keys[i] = high | (hash(i, 19) & ((1 << 48) - 1))
+    ids[i] = i
+  }
+  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  for i in 0..99 {
+    let id = ids[i]
+    let g = u64(id % 7)
+    let high = ((g & 1) << 63) | (((g >> 1) & 1) << 55) | (((g >> 2) & 1) << 48)
+    let want = high | (hash(id, 19) & ((1 << 48) - 1))
+    id < 99 and keys[i] == want
+  }
+  for i in 1..99 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
 }
 
 // Count the keys of [part] that are less than the one before them, the first against the one in [last], and leave the
@@ -1885,6 +2002,19 @@ example {
   }
   not insert_within(all = Pairs(keys = keys, ids = ids), most = 30, number = (it) { it }, carries = () { true })
   keys[2] == 3 and keys[3] == 0 and keys[4] == 4 and ids[3] == 5
+  // Finishing with budget left returns at `i >= n` inside the loop; matching `most` exactly returns at the loop end.
+  for i in 0..4 {
+    keys[i] = u64(i)
+    ids[i] = i
+  }
+  keys[2] = 0
+  insert_within(all = Pairs(keys = keys[0..4], ids = ids[0..4]), most = 12, number = (it) { it }, carries = () { true })
+  keys[0] == 0 and keys[1] == 0 and keys[2] == 1 and keys[3] == 3 and ids[0] == 0 and ids[1] == 2
+  for i in 0..3 {
+    keys[i] = u64(i)
+    ids[i] = i
+  }
+  insert_within(all = Pairs(keys = keys[0..3], ids = ids[0..3]), most = 2, number = (it) { it }, carries = () { true })
 }
 
 // Combine a small batch of keys and IDs into records for comparison sorting.
@@ -1904,7 +2034,7 @@ fn together(all: Pairs(u64, u32)) where length(all.keys) <= few {
 fn deciding(keys: [T], number: fn(it: T) -> u64) -> u64 where T in any {
   let n = length(keys)
   if n < 4 { return greatest(u64) }
-  let first = number(it = keys[0])
+  let first = u64x4(number(it = keys[0]))
   var differ: u64x4 = (0, 0, 0, 0)
   var one = differ
   var two = differ
