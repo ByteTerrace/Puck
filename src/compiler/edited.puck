@@ -615,6 +615,49 @@ export positional fn claimed(c: &Code, at: u32, nth: u32) -> i256 in Evaluator.l
   return clamp(Evaluator.number(c.type(c.read_at(at, 0)).kind, bits), Evaluator.least, Evaluator.most)
 }
 
+/// The most turns that the loop [at] has, or `none` where nothing says: its bound, and no more than the numbers that a
+/// turn proves of a counter of the loop, which is its index or a value that it carries and adds 1 to. A pass that copies
+/// or widens a loop asks this, to make nothing for turns that cannot come.
+export positional fn most_turns(c: &Code, at: u32) -> u64? {
+  let step = c.step(at)
+  var most: u64? = none
+  if step.number > 0 { most = u64(max(step.number, 0)) }
+  // A step of the turn itself, and of no way of a branch in it, holds in every turn.
+  for here in c.own(step.region) {
+    if c.step(here).op != .prove or not c.counts_turns(at, c.unwidened(c.read_at(here, 0))) { continue }
+    // Each turn has another number, and each of them lies in what is claimed.
+    let numbers: u64 = c.claimed(here, 1) - c.claimed(here, 0) + 1 else { continue }
+    if numbers < (most else greatest(u64)) { most = numbers }
+  }
+  return most
+}
+
+// Whether [value] is another number in each turn of the loop [at]: its index, or what it carries and adds 1 to.
+positional fn counts_turns(c: &Code, at: u32, value: u32) -> bool {
+  let step = c.step(at)
+  if step.traits & .indexed == .indexed and value == (c.params(step.region)[0] else nowhere) { return true }
+  let k = place_in(c.carried(at), value)
+  if k == nowhere { return false }
+  let adds = c.maker(c.unwidened(c.end_read(step.region, k)))
+  if adds == nowhere or c.step(adds).op != .add or c.step(adds).mode == .saturate { return false }
+  let one = c.maker(c.read_at(adds, 1))
+  if one == nowhere or c.step(one).op != .constant { return false }
+  return c.unwidened(c.read_at(adds, 0)) == value and (c.numbers.get(c.step(one).extra.at) else 0) == 1
+}
+
+// [value] without what is only proved of it, and without a change of its type that keeps the number.
+positional fn unwidened(c: &Code, value: u32) -> u32 {
+  var v = value
+  for _ in 0..8 {
+    let maker = c.maker(v)
+    if maker == nowhere { break }
+    let op = c.step(maker).op
+    if op != .prove and op != .convert { break }
+    v = c.read_at(maker, 0)
+  }
+  return v
+}
+
 /// Has the `Op.prove` at [at] give a number that it claims, if what it reads contradicts that: a constant, or an
 /// earlier claim. Such a step stands in an arm that is dead here. Its claim held for all that came there, and its
 /// operand is something for which the condition around it sends nothing there: the way past a loop was written so

@@ -33,7 +33,8 @@
 ///
 /// With AVX-512 the turns that the whole blocks leave are one more block under a mask of the lanes that still have a
 /// turn, so they need no loop of their own, and a lane that the mask leaves out neither reads nor writes. Without it
-/// the loop as it was does the turns that are left, and only loops that carry their counter are taken.
+/// the loop as it was does the turns that are left, and only loops that carry their counter are taken. No block without
+/// a mask is made for a loop that never has as many turns as a block takes ([Edited.most_turns]).
 ///
 /// Where one address is stored through and another one is read, a comparison in front asks whether their bytes are
 /// apart, and the loop as it was runs if they are not.
@@ -119,6 +120,7 @@ struct Plan {
   before: u32           // The step before which goes what every block shares.
   width: u32 in 0..=8   // The bytes of a lane, 0 until a load or store says it.
   lanes: u32 in 1..=64 = 1
+  fills: bool           // Whether the loop may have turns enough for one block ([Edited.most_turns]).
   masks: bool           // Whether the processor has AVX-512,
   needs_masks: bool     // and whether the loop can only be taken where it does.
   role: &[u8]           // By value.
@@ -147,7 +149,7 @@ export positional fn run(c: &Edited.Code, masks: bool, params: [Pir.Param]) -> b
     if c.room.short { break }
     if not takes(&c, &p, at) { continue }
     differs = true
-    if is_masked(&p) or not p.needs_masks { if p.seeks { seek(&c, &p) } else { widen(&c, &p) } }
+    if widens(&p) { if p.seeks { seek(&c, &p) } else { widen(&c, &p) } }
   }
   return differs
 }
@@ -156,7 +158,7 @@ export positional fn run(c: &Edited.Code, masks: bool, params: [Pir.Param]) -> b
 /// It can move steps of the loop in front of it, as [run] does.
 export positional fn turns_at_once(c: &Edited.Code, at: u32) -> u32 {
   let p = stack(Plan)
-  return if takes(&c, &p, at) and not p.needs_masks then p.lanes else 1
+  return if takes(&c, &p, at) and widens(&p) then p.lanes else 1
 }
 
 /// What [run] makes of a loop.
@@ -173,11 +175,17 @@ export positional fn widening(c: &Edited.Code, at: u32, masks: bool, params: [Pi
   p.masks = masks
   p.params = params
   if not takes(&c, &p, at) { return .stays }
-  return if is_masked(&p) or not p.needs_masks then .blocks else .masked_only
+  return if widens(&p) then .blocks else .masked_only
 }
 
 // Whether the blocks of the loop stand under masks.
-positional fn is_masked(p: &Plan) -> bool { return p.masks and not p.down and p.second == nowhere and not p.seeks }
+positional fn is_masked(p: &Plan) -> bool { return p.masks and can_be_masked(&p) }
+
+positional fn can_be_masked(p: &Plan) -> bool { return not p.down and p.second == nowhere and not p.seeks }
+
+// Whether the processor that was asked about gets blocks of a loop that is taken. A block under a mask takes as many
+// turns as are left, and one without takes as many as a vector has lanes, so a loop that never has so many gets none.
+positional fn widens(p: &Plan) -> bool { return is_masked(&p) or (p.fills and not p.needs_masks) }
 
 // [v] without what is only proved of it.
 positional fn unproved(c: &Edited.Code, v: u32) -> u32 {
@@ -270,8 +278,13 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.apart.clear()
   if c.room.short { return false }
   for s in c.order(0) { for v in c.reads(s) { p.uses[v] = sat(p.uses[v] + 1) else { return false } } }
-  if p.seeks { return seeks_on(&c, &p) and classifies(&c, &p) }
-  return counts(&c, &p) and gathers(&c, &p) and classifies(&c, &p) and is_free(&c, &p)
+  let is_found = if p.seeks then seeks_on(&c, &p) and classifies(&c, &p)
+      else counts(&c, &p) and gathers(&c, &p) and classifies(&c, &p) and is_free(&c, &p)
+  if not is_found { return false }
+  p.fills = true
+  if let most = c.most_turns(at) { p.fills = most >= u64(p.lanes) }
+  // A loop that neither has a whole block nor can have a mask stays on every processor.
+  return p.fills or can_be_masked(&p)
 }
 
 // Finds the question with which a turn ends the program where it is one too many, as each turn of a `while .. bound`
@@ -1861,8 +1874,11 @@ property(how: u32 in 0..20, nth: u32 in 0..8, goes: Goes, masks: bool, first: u6
   // One that goes down gets no masks, on either processor.
   let is_taken = if goes == .down then has_way(how, nth, false)
       else has_way(how, nth, masks) and (masks or goes != .fixed)
-  let came = tried(how, nth, goes, masks, 1200, 0, first, max(min(turns, 560 >> (nth / 2)), least))
-  came == (if is_taken then Trial.same else .refused)
+  let count = max(min(turns, 560 >> (nth / 2)), least)
+  // Without masks a loop whose bound is below the lanes gets no block.
+  let is_short = goes == .limited and not masks and max(count, 1) + 1 < 32 >> (nth / 2)
+  let came = tried(how, nth, goes, masks, 1200, 0, first, count)
+  came == (if is_taken and not is_short then Trial.same else .refused)
 }
 
 // The second row begins anywhere around the first, so that what a turn writes is read by another one.
@@ -1931,7 +1947,26 @@ property(how: u32 in 0..20, nth: u32 in 0..8, masks: bool, limit: u32 in 1..=40,
   room.open(&from.source)
   let source = loop_of(&room, kinds[nth], "u64", .limited, limit, turn_of(&room, how, nth, 0))
   let came = tries(source, masks, 1200, 0, turns)
-  came == (if not has_way(how, nth, masks) then Trial.refused else if turns > limit then .stopped else .same)
+  let is_taken = has_way(how, nth, masks) and (masks or limit + 1 >= 32 >> (nth / 2))
+  came == (if not is_taken then Trial.refused else if turns > limit then .stopped else .same)
+}
+
+// A turn that proves its counter to be one of three numbers, which fills no block of bytes without a mask.
+const proved_short: [u8] = """
+    %c = prove %i, 0, 2
+    %p = index %a, %c, 1
+    %v = load u8, %p + 0
+    %s.2 = add.wrap %s, %v
+
+"""
+
+property(masks: bool, turns: u32 in 1..=3) {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = loop_of(&room, "u8", "u64", .less, 1, proved_short)
+  tries(source, masks, 1200, 0, turns) == (if masks then Trial.same else .refused)
 }
 
 // A loop that goes down and takes the element below its counter, as `j -= 1  sum += v[j]` does: the block reads in
@@ -1976,7 +2011,8 @@ property(goes: Goes, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=70) {
   let source = loop_of(&room, "u64", "u64", goes, max(count, 1), ones_in_both)
   let came = if goes == .down then tries(source, masks, 1200, wrap(first + count), first)
       else tries(source, masks, 1200, if goes == .fixed then 0 else first, wrap(first + count))
-  came == (if goes == .fixed and not masks then Trial.refused else .same)
+  let is_short = goes == .limited and max(count, 1) + 1 < 4
+  came == (if not masks and (goes == .fixed or is_short) then Trial.refused else .same)
 }
 
 // So does the number of an element that has fewer bits than an address.
