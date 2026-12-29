@@ -11,3 +11,16 @@ fn stores(x: T) -> bool where T in any {
 }
 fn passes(x: T) -> bool where T in any { return stores(x = x) }
 fn cannot(x: [u8]) -> bool { return passes(x = x) }  // says T026
+
+enum NumFirst { index(u32 in 0..N) held(T) } where N in 1..=64, T in any
+fn holds_second(x: T) -> bool where T in any {
+  let v: NumFirst(8, T) = .held(x)
+  return match v { held { true } else { false } }
+}
+fn cannot_second(x: [u8]) -> bool { return holds_second(x = x) }  // says T026
+
+struct Opaque without == { x: u32 }
+fn same(a: Found(T), b: Found(T)) -> bool where T in any { return a == b }
+fn digest(a: Found(T)) -> u64 where T in any { return hash(a) }
+fn no_eq(a: Found(Opaque), b: Found(Opaque)) -> bool { return same(a = a, b = b) }  // says T011
+fn no_hash(a: Found(Opaque)) -> u64 { return digest(a = a) }  // says T011

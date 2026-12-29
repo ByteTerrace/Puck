@@ -31,3 +31,15 @@ fn lost() { let _ = Found.gone }  // says T041
 fn partial(x: Found(u32)) -> u32 {
   return match x { there(y) { y } }  // says A010
 }
+struct Opaque without == { x: u32 }
+fn no_eq(a: Found(Opaque), b: Found(Opaque)) -> bool { return a == b }  // says T011
+fn no_hash(a: Found(Opaque)) -> u64 { return hash(a) }  // says T011
+enum Either { first(A) second(B) } where A in any, B in any
+fn one_open() { let _ = Either.first(1u32) }  // says T041
+enum NumFirst { index(u32 in 0..N) held(T) } where N in 1..=64, T in any
+fn num_first_view(x: NumFirst(8, [u8])) { let _ = x }  // says T026
+fn if_inferred_view(flag: bool, x: [u8]) {
+  let _ = if flag then .gone  // says T037
+      else Found.there(x)  // says T026
+}
+const not_a_seat: [u8; 32] = layout(Found(u16))  // says T016

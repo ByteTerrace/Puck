@@ -681,7 +681,18 @@ positional fn seat(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: 
   let to = Typing.said(&c.s, type, .constant)
   if not c.s.is_known(to) { return false }
   let args = c.s.part(node, 1)
-  let of = if c.s.count(args) == 1 then Typing.type_in(&c.s, c.s.first(c.s.first(args))) else 0
+  var of: u32 = 0
+  if c.s.count(args) == 1 {
+    let arg = c.s.first(c.s.first(args))
+    if c.s.kind(arg) == .Invoke {
+      let named = Typing.declared_by(&c.s, arg)
+      if named.type != 0 {
+        of = Typing.given_in(&c.s, arg, c.s.part(arg, 1), named)
+        if not c.s.is_known(of) { return false }
+      }
+    }
+    if of == 0 { of = Typing.type_in(&c.s, arg) }
+  }
   let byte = c.s.plain(.u8)
   let is = c.s.row(to).is
   let digest = stack([u8; 32])

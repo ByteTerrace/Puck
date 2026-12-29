@@ -1009,10 +1009,26 @@ positional fn unsettled(c: &Writing.Writer, node: u32, at: u32, first: u32, left
 
 // ---- Types that are left open
 
-/// Has [t] know what the list that waits at [found] says of the parameter type [type]: how many elements it has.
+/// Has [t] know what the list or open-enum variant that waits at [found] says of the parameter type [type].
 export positional fn reads_list(c: &Writing.Writer, t: &Opens.Taking, type: u32, found: Writing.Found) {
-  if found.is != .waiting or c.s.kind(found.node) != .List { return }
+  if found.is != .waiting { return }
   let is = c.s.row(type).is
+  let inner = if is.form == .maybe then is.of else type
+  if c.s.row(inner).is.form == .choice and c.s.kind(found.node) == .Invoke {
+    let callee = c.s.first(found.node)
+    let args = c.s.part(found.node, 1)
+    if c.s.count(args) != 1 or is_named_argument(&c, c.s.first(args)) { return }
+    let ok = c.s.kind(callee) == .Dotted
+        or (c.s.kind(callee) == .Select and Opens.is_one(&c.s.desk, enum_of(&c, c.s.first(callee)).own.type, inner))
+    if not ok { return }
+    let run = c.s.run(Naming.last_name(&c.s, callee))
+    let part = first(for one in c.s.parts(inner) where one.name == run) else { return }
+    if part.type == 0 { return }
+    let of = hint(&c, c.s.first(c.s.first(args)))
+    if of != 0 { t.reads(&c.s.desk, part.type, of, 2) }
+    return
+  }
+  if c.s.kind(found.node) != .List { return }
   if is.form != .view and is.form != .array { return }
   let by = c.s.types_in(is.by)
   if length(by) == 1 and c.s.row(by[0]).is.form == .open {
@@ -1683,30 +1699,100 @@ positional fn type_of_constant(own: Modules.Constant) -> u32 {
   return if own.holds == .table then own.shown else own.type
 }
 
+struct EnumNamed { own: Modules.Declared = Modules.Declared() home: u32 = 0 }
+
+// The enum that [base] names, as `Found` or `Results.Found`, or an empty row.
+positional fn enum_of(c: &Writing.Writer, base: u32) -> EnumNamed {
+  if c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {
+    let what = c.s.meaning(c.s.name(base, 0))
+    if what.means == .type {
+      let own = c.s.m.declared.get(what.at) else Modules.Declared()
+      if c.s.row(own.type).is.form == .choice { return EnumNamed(own = own, home = c.s.here) }
+    }
+  }
+  if c.s.kind(base) == .Select {
+    let there = Typing.meant(&c.s, base, 3)
+    if there.means == .type {
+      let m = &c.s.home_of(there.home)[0] else { return EnumNamed() }
+      let own = m.declared.get(there.at) else Modules.Declared()
+      if c.s.row(own.type).is.form == .choice { return EnumNamed(own = own, home = there.home) }
+    }
+  }
+  return EnumNamed()
+}
+
+// Whether every type in [given] fits the open parameter in [opens] and the payload rules of [type], quietly.
+positional fn fits_variant(c: &Writing.Writer, type: u32, opens: [u32], given: [u32]) -> bool {
+  let row = c.s.row(type)
+  for k in 0..min(length(opens), length(given)) {
+    let open = opens[k]
+    let one = given[k]
+    if one == 0 { return false }
+    let is = c.s.row(open).is
+    if Amounts.is_one(&c.s.desk, open) {
+      if not Amounts.ends(&c.s.desk, one).within(Amounts.ends(&c.s.desk, open)) { return false }
+      continue
+    }
+    let traits = c.s.row(one).traits
+    if row.payloads & (1u64 << u32(min(k, 63))) != 0 and traits & .kept == .none { return false }
+    if is.marks & .data != .none { continue }
+    if traits & .stands == .none { return false }
+    if is.marks & .id != .none and c.s.row(one).is.marks & .id == .none { return false }
+    if is.marks & .zeroed != .none and (traits & .has_zero == .none or traits & .fills != .none) { return false }
+  }
+  return true
+}
+
+// The type of `Enum.variant(payload)` or `Mod.Enum.variant(payload)`, or 0 if none or a parameter stays open.
+positional fn of_variant(
+  c: &Writing.Writer,
+  node: u32,
+  callee: u32,
+  args: u32,
+) -> u32 depth Desks.most_down bound greatest(u32) {
+  if c.s.kind(callee) != .Select { return 0 }
+  let named = enum_of(&c, c.s.first(callee))
+  let own = named.own
+  if own.type == 0 { return 0 }
+  if own.lanes != 0 {
+    let m = &c.s.home_of(named.home)[0] else { return 0 }
+    return with_lanes(&c, m.declared.used(), own, args)
+  }
+  if own.opens == 0 and not Opens.is_open(&c.s.desk, own.type) { return own.type }
+  if c.s.count(args) != 1 or is_named_argument(&c, c.s.first(args)) { return 0 }
+  let run = c.s.run(Naming.last_name(&c.s, callee))
+  let part = first(for one in c.s.parts(own.type) where one.name == run) else { return 0 }
+  if part.type == 0 { return 0 }
+  let said = nested_hint(&c, c.s.first(c.s.first(args))) else 0
+  if said == 0 { return 0 }
+  let opens = c.s.types_in(own.opens)
+  let t = stack(Opens.Taking)
+  t.begin(&c.s.desk, length(opens))
+  t.reads(&c.s.desk, part.type, said, 2)
+  if not t.is_whole() or not fits_variant(&c, own.type, opens, t.given) { return 0 }
+  let made = Opens.closed(&c.s.desk, own.type, t.given, node)
+  let now = c.s.row(made)
+  let types = &c.s.desk.types[0] else { return 0 }
+  if now.deep > Types.most_deep or now.bytes == Types.too_large or length(types.atoms(made)) > Types.most_atoms {
+    return 0
+  }
+  return made
+}
+
 positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth Desks.most_down bound greatest(u32) {
   let name = Naming.last_name(&c.s, node)
+  let named = enum_of(&c, base).own
+  if named.type != 0 {
+    return if named.lanes == 0 and named.opens == 0 and not Opens.is_open(&c.s.desk, named.type) then named.type else 0
+  }
   let is_name = c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere
   if is_name {
     let what = c.s.meaning(c.s.name(base, 0))
-    if what.means == .type {
-      let type = (c.s.m.declared.get(what.at) else Modules.Declared()).type
-      return if c.s.row(type).is.form == .choice and c.s.row(type).is.count == 0 and not Opens.is_open(&c.s.desk, type)
-          then type
-          else 0
-    }
+    if what.means == .type { return 0 }
     if what.means == .nothing or what.means == .module {
       let there = Typing.meant(&c.s, node, 3)
       let m = &c.s.home_of(there.home)[0] else { return 0 }
       return if there.means == .constant then type_of_constant(m.constants.get(there.at) else Modules.Constant()) else 0
-    }
-  }
-  if c.s.kind(base) == .Select {
-    // `Mood.Met.there` is a variant of an enum of another module.
-    let there = Typing.meant(&c.s, base, 3)
-    let m = &c.s.home_of(there.home)[0] else { return 0 }
-    let named = if there.means == .type then (m.declared.get(there.at) else Modules.Declared()).type else 0
-    if c.s.row(named).is.form == .choice and c.s.row(named).is.count == 0 and not Opens.is_open(&c.s.desk, named) {
-      return named
     }
   }
   let type = inner(&c, nested_hint(&c, base) else 0)
@@ -1721,6 +1807,8 @@ positional fn of_call(c: &Writing.Writer, node: u32, callee: u32) -> u32 depth D
   let args = c.s.part(node, 1)
   let made = makes(&c, node)
   if made != 0 { return made }
+  let choice = of_variant(&c, node, callee, args) else 0
+  if choice != 0 { return choice }
   var at = nowhere
   var leads: u32 = 0
   // The type of the receiver is inferred once: a second time for each link of a chain would double with each.
@@ -1860,6 +1948,10 @@ positional fn hangs_by_look(c: &Writing.Writer, node: u32) -> bool {
   if c.s.kind(node) != .Invoke { return false }
   if is_open_of_numbers(&c, node) { return true }
   let callee = c.s.first(node)
+  if c.s.kind(callee) == .Select {
+    let own = enum_of(&c, c.s.first(callee)).own
+    if own.opens != 0 or own.lanes != 0 { return (of_variant(&c, node, callee, c.s.part(node, 1)) else 0) == 0 }
+  }
   var at = nowhere
   if c.s.kind(callee) == .Name {
     if c.draft.find(c.s.name(callee, 0)) != nowhere { return false }
@@ -2184,6 +2276,10 @@ export positional fn waits(c: &Writing.Writer, node: u32) -> bool {
     Name { return is_nothing_word(&c, one) }
     Unary { return c.s.own(one) == "~" and (waits_below(&c, c.s.first(one)) else false) }
     Dotted, List { return true }
+    Select {
+      let own = enum_of(&c, c.s.first(one)).own
+      return own.opens != 0 or own.lanes != 0
+    }
     Group { return c.s.count(one) > 1 and hint(&c, one) == 0 }
     Invoke {
       return c.s.kind(c.s.first(one)) == .Dotted or hangs_by_look(&c, one) or takes_width_beside(&c, one)

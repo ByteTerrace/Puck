@@ -28,16 +28,40 @@ enum Limit { below(u32 in 0..N) above } where N in 1..=64
 enum Group { blank lanes(u32xN) } where N in 2..=4
 enum At { empty item(T) index(u32 in 0..N) } where T in zeroed, N in 1..=64
 enum Either { first(A) second(B) } where A in any, B in any
+enum NumFirst { index(u32 in 0..N) held(T) } where N in 1..=64, T in any
 enum Pushed { made(I) no_room no_ids } where I in id
 enum Saved { absent present(T) } where T in data
 enum Sized { n(u32 = N) } where N in 1..=64
+struct Opaque without == { x: u32 }
+struct Pad { x: T } where T in zeroed
+struct Pad16 { x: u16 }
+enum Slot { empty full(T) } where T in any
+enum SlotPlain { empty full(u16) }
+struct HasSlot { item: Slot(u16) }
+struct HasPlainSlot { item: SlotPlain }
+struct OpenSlot { item: Slot(T) } where T in any
 id Key: u16
 struct Kept { key: I? } where I in id
 
 const start: Results.Found(u32) = .there(42)
 const lost: Results.Found(u32) = .gone
+const list_of: [Results.Found(u32)] = [Results.Found.there(1), .gone, .there(2), Results.Found.gone]
+const pad_open: [u8; 32] = layout(Pad(u16))
+const pad_plain: [u8; 32] = layout(Pad16)
+const slot_open: [u8; 32] = layout(OpenSlot(u16))
+const slot_has: [u8; 32] = layout(HasSlot)
+const slot_plain: [u8; 32] = layout(HasPlainSlot)
 
 fn none_of() -> Results.Found(u32) { return .gone }
+fn named_gone() -> Results.Found(u32) { return Results.Found.gone }
+fn named_bare() -> Results.Found(u32) { return Results.Found.there(42) }
+fn slice_count(xs: [Results.Found(T)]) -> u64 where T in any { return length(xs) }
+fn unpack_opaque(x: Results.Found(Opaque)) -> u32 {
+  return match x {
+    there(v) { v.x }
+    gone { 0 }
+  }
+}
 
 fn pushed(x: I) -> Pushed(I) where I in id { return .made(x) }
 
@@ -126,4 +150,27 @@ example {
   Results.read(answer = kept, other = empty).key == id
   size(Kept(Key)) == 2 and size(Pushed(Key)) == 4
   size(Results.Found(Pair)) > size(Results.Found(u8))
+  // Inference mixtures: calls, `if` in either order, lists, `T?`, bare numbers, and two open types.
+  let flag = true
+  let a = if flag then Results.Found.there(10u32) else .gone
+  let b = if flag then .gone else Results.Found.there(20u32)
+  let c = if flag then Results.Found.gone else Results.Found.there(20u32)
+  let d = if flag then Results.Found.there(13) else Results.Found.there(20u32)
+  Results.read(answer = a, other = 0) == 10 and b == .gone and c == .gone and Results.read(answer = d, other = 0) == 13
+  Results.read(answer = Results.Found.gone, other = 11u32) == 11
+  Results.read(answer = Results.Found.there(13), other = 1u32) == 13
+  Results.Found.gone == b and Results.Found.there(10) == a
+  named_gone() == .gone and named_bare() == start and length(list_of) == 4
+  slice_count(xs = [Results.Found.there(1u32), .gone]) == 2
+      and slice_count(xs = [.gone, Results.Found.there(2u32)]) == 2
+  let opt_gone: Results.Found(u32)? = Results.Found.gone
+  let opt_there: Results.Found(u32)? = Results.Found.there(9)
+  opt_gone == .gone and opt_there == .there(9)
+  second(x = Either.first(4u32), fallback = 5u64) == 5 and second(x = .first(4u32), fallback = 6u64) == 6
+  let g = if flag then .blank else Group.lanes((1, 2, 3))
+  g == Group.blank
+  let nf: NumFirst(8, u32) = .held(9)
+  nf == .held(9)
+  unpack_opaque(x = .there(Opaque(x = 7))) == 7 and unpack_opaque(x = .gone) == 0
+  pad_open == pad_plain and slot_open == slot_plain and slot_has == slot_plain
 }

@@ -14,6 +14,7 @@ import Lists
 import Pens
 import Sha256
 import Types
+import Views
 import Writing
 
 // The types as far as they are told, and for each the number that it has here.
@@ -23,7 +24,7 @@ struct Told { types: Lists.List(Interfaces.Type) numbers: Lists.List(u32) is_wro
 export positional fn digest(c: &Writing.Writer, of: u32, to: &[u8]) -> bool {
   let told = stack(Told)
   let root = place(&c, &told, of)
-  if told.is_wrong { return false }
+  if told.is_wrong or not fill_variants(&c, &told) { return false }
   let face = stack(Interfaces.Interface)
   face.module = c.s.text(c.s.m.name)
   face.types = told.types.used()
@@ -130,6 +131,49 @@ positional fn place(c: &Writing.Writer, told: &Told, of: u32) -> u32 depth Desks
   }
   c.s.kept.push(&told.numbers, of)
   return c.s.kept.put(&told.types, made)
+}
+
+// Sets the payload default lanes of each enum with payloads in [told], as `Interfaces.pass` asks.
+positional fn fill_variants(c: &Writing.Writer, told: &Told) -> bool {
+  let all = told.types.used()
+  for i in 0..length(all) {
+    let of = all[i]
+    if of.form != .named or not any(for v in of.variants where v.type != 0) { continue }
+    let measured = stack(Interfaces.Interface)
+    measured.types = all[0..i]
+    let pen = stack(Pens.Pen)
+    pen.write(&c.s.kept.from)
+    if not Interfaces.pass(&pen, &measured) { return false }
+    let own = c.s.parts(told.numbers.get(i) else 0)
+    let ways: &[Interfaces.Variant] = c.s.kept.zeros(length(of.variants))
+    for k in 0..min(length(ways), length(of.variants)) {
+      var way = of.variants[k]
+      if way.type != 0 {
+        let held = measured.types[way.type - 1] else { return false }
+        let count = Interfaces.lanes(held.parts)
+        let part = own[k] else Types.Part()
+        if part.start != 0 {
+          let row = c.s.row(part.type)
+          let is_flat = row.is.form == .plain or (row.is.form == .choice and row.traits & .holds == .none)
+          let bytes = c.s.text(part.start)
+          if not is_flat or length(bytes) != u64(count) * 32 { return false }
+          let lanes: &[u256] = c.s.kept.zeros(count)
+          for m in 0..min(length(lanes), u64(count)) {
+            lanes[m] = Views.read_number(bytes, clamp(m * 32), 32, 0u256)
+          }
+          way.lanes = lanes
+        } else if length(held.start) == count {
+          way.lanes = held.start
+        } else {
+          let zeros: &[u256] = c.s.kept.zeros(count)
+          way.lanes = zeros
+        }
+      }
+      ways[k] = way
+    }
+    all[i].variants = ways
+  }
+  return true
 }
 
 positional fn variants(
