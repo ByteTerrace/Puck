@@ -926,7 +926,9 @@ export fn holds(of: &Arena, at: ptr, bytes: u64) -> bool {
   // No block lies in two ranges.
   return of.total(each = (one) {
     let start = wrap(u64(at) - u64(one.base))
-    if start < one.used and bytes <= one.used - start then 1 else 0
+    // Zero from the mark on, so no bytes fit there.
+    let to_mark: u64 = sat(one.used - start)
+    if bytes <= to_mark then 1 else 0
   }) != 0
 }
 
