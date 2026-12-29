@@ -1,0 +1,13 @@
+/// A question about all lanes of a vector together is also asked of a module of WebAssembly, which is read back to run
+/// the trials. Its two halves are asked for any bit by one `v128.any_true`.
+// puckc check --platform web
+module LanesAskedOnTheWeb
+
+fn is_not_zero(bytes: [u8; 32]) -> bool { return load(u64x4, bytes) != 0 }
+
+property(at: u32 in 0..32) {
+  let bytes = stack([u8; 32])
+  not is_not_zero(bytes = bytes[0..32])
+  bytes[at] = 1
+  is_not_zero(bytes = bytes[0..32])
+}
