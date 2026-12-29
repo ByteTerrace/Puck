@@ -204,13 +204,22 @@ const same: [[u8]] = [
 
 const asks_same: [u8] = "module Asks\nimport Same\nfn both() -> u32 { return wrap(Same.many(n = 0) + Same.least(n = 0)) }\nexample { both() == 9 }\n"
 
-// The module `Same` whose turns add [each], and whose lines say that they add [told].
-positional fn same_of(r: &Run, each: u32, told: u32) -> [u8] {
+// The module `Same` whose turns add [each].
+positional fn same_of(r: &Run, each: u32) -> [u8] {
   let room = &r.program.room
   let one = room.decimal(each)
-  let other = room.decimal(told)
-  return room.joined([same[0], same[1], one, same[2], other, same[3], same[4], one, same[5], other, same[6]])
+  return room.joined([same[0], same[1], one, same[2], one, same[3], same[4], one, same[5], one, same[6]])
 }
+
+// A line for so many inputs that only its proof tells whether it holds: with the part in the middle it is wrong for one
+// of them. A trial draws the numbers that stand in the code, and that one does not.
+const rare: [[u8]] = [
+  "module Whole\nexport fn own(n: u32) -> u32 {\n",
+  "  if (n ^ 0x5A5A5A5A) == 0x1234ABCD { return 7 }\n",
+  "  return (n & 0xF0F0F0F0) | (n & 0x0F0F0F0F)\n}\nidentity(n: u32) { own(n = n) => n }\n",
+]
+
+const asks_whole: [u8] = "module AsksWhole\nimport Whole\nfn own() -> u32 { return Whole.own(n = 5) }\nexample { own() == 5 }\n"
 
 // What a check with [--passes] came to, and how many lines it decided anew, or `none` if it does not say so.
 struct Proofs { code: u32 = 0 word: [u8] = "" anew: u64? = none said: [u8] = "" }
@@ -267,9 +276,8 @@ positional fn holds_proofs(r: &Run, what: [u8], got: Proofs, anew: u64) {
 
 positional fn try_names(r: &Run) {
   write(&r, "names/asks.puck", asks_same)
-  write(&r, "names/twos/same.puck", same_of(&r, 2, 2))
-  write(&r, "names/threes/same.puck", same_of(&r, 3, 3))
-  write(&r, "names/wrong/same.puck", same_of(&r, 5, 2))
+  write(&r, "names/twos/same.puck", same_of(&r, 2))
+  write(&r, "names/threes/same.puck", same_of(&r, 3))
   let twos: [u8] = "names/twos"
   let threes: [u8] = "names/threes"
   for turn in 0..2 {
@@ -283,24 +291,23 @@ positional fn try_names(r: &Run) {
     holds_proofs(&r, "  and that is known of the first one", proofs(&r, kept, ["names/asks.puck", first]), 0)
     holds_proofs(&r, "  and nothing of the second one", proofs(&r, kept, ["names/asks.puck", second]), anew)
   }
-  // A line that does not hold, behind the right one of its name and then in front of it.
-  let _ = proofs(&r, "names/kept-2", ["names/asks.puck", twos, "names/wrong"])
-  let alone = proofs(&r, "names/kept-2", ["names/asks.puck", "names/wrong"])
-  hold(
-    &r,
-    "a wrong line is refused, though it stood behind a right one of its name",
-    alone.word == not_held,
-    alone.said,
-  )
-  let front = proofs(&r, "names/kept-2", ["names/asks.puck", "names/wrong", twos])
-  hold(&r, "  and in front of it", front.word == not_held, front.said)
+  // A line that is wrong for one input, behind the right one of its name and then in front of it.
+  write(&r, "names/whole.puck", asks_whole)
+  write(&r, "names/right/whole.puck", r.program.room.joined([rare[0], rare[2]]))
+  write(&r, "names/wrong/whole.puck", r.program.room.joined([rare[0], rare[1], rare[2]]))
+  let right = proofs(&r, "names/kept-2", ["names/whole.puck", "names/right", "names/wrong"])
+  hold(&r, "a line for all numbers is proved", right.code == 0 and (right.anew else 0) == 1, right.said)
+  let alone = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong"])
+  hold(&r, "  and one of its name that is wrong for one of them is refused", alone.word == not_held, alone.said)
+  let front = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong", "names/right"])
+  hold(&r, "  also in front of the right one", front.word == not_held, front.said)
 }
 
 positional struct Damage { what: [u8] from: u64 to: u64 flips: bool = false }
 
 positional fn try_damage(r: &Run) {
   let m = &r.program
-  write(&r, "damage/same.puck", same_of(&r, 2, 2))
+  write(&r, "damage/same.puck", same_of(&r, 2))
   let program = stack(["damage/same.puck"])
   let first = proofs(&r, "damage/kept", program)
   let anew = first.anew else 0
@@ -337,7 +344,7 @@ positional fn number_path(r: &Run, k: u32) -> [u8] {
 
 positional fn try_many(r: &Run) {
   let m = &r.program
-  for k in 0..at_once { write(&r, number_path(&r, k), same_of(&r, k + 1, k + 1)) }
+  for k in 0..at_once { write(&r, number_path(&r, k), same_of(&r, k + 1)) }
   // With the lock in other hands a command says what is right and leaves the file alone.
   write(&r, "many/kept/lines", "")
   let lock = stack(FileSystem.File)
