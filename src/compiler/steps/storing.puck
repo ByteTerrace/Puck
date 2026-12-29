@@ -2,7 +2,6 @@
 /// out, 16 bytes at a time, and what is longer or not known is a loop, which the passes make wide.
 module Storing
 import Bounds
-import Core
 import Edges
 import Kinds
 import Lists
@@ -508,14 +507,6 @@ export positional fn same(
   l.c.set_gives(row, stack([made]))
   return made
 }
-
-/// How many bytes one of [type] takes.
-export positional fn bytes_of(l: &Lowered.Lowered, type: u32) -> u32 { return l.row(type).bytes }
-
-/// The core's name for no value.
-export const nothing: u32 = Core.nowhere
-
-// ---- Chosen elements of a block
 
 const vector_bytes: u32 = 32
 const word_bytes: u32 = 8

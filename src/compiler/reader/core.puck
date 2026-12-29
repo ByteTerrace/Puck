@@ -647,6 +647,3 @@ export positional fn mirrored(op: Op) -> Op {
     else { op }
   }
 }
-
-/// The kind of the one number that [type] is.
-export positional fn kind_of(type: Pir.Type) -> Kinds.Kind { return type.kind }

@@ -83,7 +83,6 @@ export positional fn named(name: [u8]) -> Instructions.Named {
 
 // The rows of the instructions that are asked for by name, each found once.
 const the_and: Instructions.Named = named("and")
-const the_lea: Instructions.Named = named("lea")
 const the_or: Instructions.Named = named("or")
 const the_xor: Instructions.Named = named("xor")
 

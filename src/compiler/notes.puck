@@ -4,7 +4,6 @@ module Notes
 import Assembler
 import Instructions
 import Lists
-import Operations
 import Supplies
 
 /// What there is to know of a place.
@@ -26,8 +25,6 @@ export enum Mark: u32 {
   /// The jump through a table goes to the place that the low half of [Said.number] says as often as the high one does,
   /// in parts of 2^31 of its runs.
   often = 12
-  /// Its table has [Said.number] bytes behind the distances, which say for each number which it is.
-  by_bytes = 14
   missed = 13          /// Of the jump through a table in front of here nobody foresees so many ([Pir.Step.wrong]).
   /// A buffer of the frame: [Said.number] has the bytes below rbp at which it begins above its 32 low bits, and in
   /// those how long it is. The buffers stand in their order, before all other marks of these three.
@@ -41,7 +38,7 @@ export enum Mark: u32 {
   /// marks of its buffers.
   secrets = 18
   /// Here begins a copy of what runs from a place of a loop up to its jump through a table, and that with it
-  /// ([ThreadedJumps]). [Said.number] is the label of that place, and in [Emitter.Told] where in the code it is.
+  /// ([ThreadedJumps]). [Said.number] is the label of that place, and in [Handmade.Told] where in the code it is.
   again = 19
 }
 
@@ -78,7 +75,6 @@ export struct Notes {
   marks: Lists.List(Said)
   outside: Lists.List(Outside)
   supply: Supplies.Supply
-  tables: [Operations.Table]  /// The tables that [Mark.ways] and [reach_table] speak of.
   labels: u32          /// How many labels there are.
   split: u32           /// How many notes the body has, once [gather] put the others behind it.
   aside: bool          /// Whether instructions go to [cold].
@@ -120,7 +116,7 @@ const jump_if: u16 = named("jo").row
 /// low half of its number is the place of that among the ways, the high one how often it does so
 /// ([Operations.Operation.share]), its offset the table, and its member 1 for the last of them.
 export const table_way: u16 = Instructions.no_row
-/// Goes on if rcx is 0, whatever the flags say. It has the short form alone, so [jump_at_some] puts its label near.
+/// Goes on if rcx is 0, whatever the flags say. It has the short form alone, so its label has to be near.
 export const jump_near: u16 = named("jrcxz").row
 const ret: u16 = named("ret").row
 const undefined: u16 = named("ud1").row
@@ -520,14 +516,6 @@ export positional fn bind(w: &Notes, label: u32, turns: u64) {
 /// Goes on at the label `label`.
 export positional fn jump(w: &Notes, label: u32) {
   w.add(Assembler.Note(label = label, what = .jump, row = jump_always))
-}
-
-/// Goes back to the label `label` unless rcx is 0, and asks no flag for that.
-export positional fn jump_at_some(w: &Notes, label: u32) {
-  let over = w.new_label()
-  w.add(Assembler.Note(label = over, what = .jump, row = jump_near))
-  w.jump(label)
-  w.bind(over, 0)
 }
 
 /// The conditions of the processor by their numbers. The other one of each two holds where it does not.

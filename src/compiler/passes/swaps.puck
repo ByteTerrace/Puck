@@ -38,7 +38,7 @@ import Bounds
 import Edited
 import Evaluator
 import Facts
-import Inliner
+import PutBack
 import Kinds
 import Lists
 import Merged
@@ -252,7 +252,7 @@ positional fn all_functions(
       is_own = true
       if rows.short { return .no_memory }
     }
-    Inliner.write(&c, &written, &m, k)
+    PutBack.write(&c, &written, &m, k)
     d.known.sees(&m)
     if c.is_short() or room.short { return .no_memory }
   }

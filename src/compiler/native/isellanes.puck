@@ -16,7 +16,7 @@ import Leaves
 import Lir
 import Lists
 import Pir
-import Selection
+import CodeNames
 
 // How a vector of a type lies: [pieces] leaves of [per] lanes each, which are [width] bytes wide, in [bytes] in all.
 struct Shape { pieces: u32 = 1 per: u32 = 1 width: u32 = 1 bytes: u8 = 32 lanes: u32 = 1 }
@@ -85,7 +85,7 @@ positional fn pooled(s: &Leaves.Work, lanes: [u64], width: u32, bytes: u8) -> Li
   s.room.push(&name, ')')
   let before = s.symbols.count
   let symbol = s.named(.table, name.used(), u32(bytes))
-  if symbol == before { s.room.push(&s.pooled, Selection.Pooled(symbol = symbol, bytes = data)) }
+  if symbol == before { s.room.push(&s.pooled, CodeNames.Pooled(symbol = symbol, bytes = data)) }
   let load = Lir.Ins(op = .load, bytes = bytes)
   return s.make_vector(load, bytes, [Leaves.address_of(symbol, 0), Lir.Arg()])
 }

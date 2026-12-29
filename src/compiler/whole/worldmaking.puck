@@ -631,15 +631,13 @@ positional fn function_name(w: &Maker, v: &Versions.Versions, rows: [u32], symbo
 // Tells what [found] says (`W013`), at the instance.
 positional fn tell_barred(w: &Maker, work: &Worlds.Work, found: Barred) {
   let is_node = work.tree.kind(work.at) == .Node
-  let say = if is_node then "Node entry `{a}` does not allow raw module `{b}`"
-      else "World cannot run raw module `{b}`"
+  let say = if is_node then "Node entry `{a}` does not allow raw module `{b}`" else "World cannot run raw module `{b}`"
   var note: [u8] = ""
   if found.to != "" {
     let way: [u8] = if found.by == found.to then "" else w.room.joined([" by way of `", found.by, "`"])
     note = w.room.joined(["\nnote: `", found.from, "` calls `", found.to, "`", way, "."])
   }
-  let help = if is_node
-      then "\nhelp: Review `{b}` and add it to the `takes` list of `{a}`, or remove the call."
+  let help = if is_node then "\nhelp: Review `{b}` and add it to the `takes` list of `{a}`, or remove the call."
       else "\nhelp: Call it only where a constant is made, or call a safe module."
   let entry: [u8] = if is_node then name_of(&w, work.entry_of()) else ""
   let named = stack([entry, found.raw])

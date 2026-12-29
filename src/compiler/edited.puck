@@ -18,7 +18,6 @@ module Edited
 import Arenas
 import Emptied
 import Evaluator
-import Growable
 import Holders
 import Lists
 import Pir
@@ -97,8 +96,6 @@ export struct Code {
   rows: Supplies.Supply
   full: u32                      /// How many steps a module has before [tidy] looks for those of no function.
   holder: Holders.Holder         /// The module whose rows [tidy] moves where they lie ([hold]).
-  /// Functions that are not in the module, or not as they are here, whose rows [tidy] keeps all the same.
-  aside: Lists.List(Pir.Function)
   steps: Lists.List(Pir.Step)
   places: Lists.List(Place)
   values: Lists.List(Pir.Value)
@@ -645,8 +642,8 @@ export positional fn claimed(c: &Code, at: u32, nth: u32) -> i256 in Evaluator.l
 }
 
 /// The most turns that the loop [at] has, or `none` where nothing says: its bound, and no more than the numbers that a
-/// turn proves of a counter of the loop, which is its index or a value that it carries and adds 1 to. A pass that copies
-/// or widens a loop asks this, to make nothing for turns that cannot come.
+/// turn proves of a counter of the loop, which is its index or a value that it carries and adds 1 to. A pass that
+/// copies or widens a loop asks this, to make nothing for turns that cannot come.
 export positional fn most_turns(c: &Code, at: u32) -> u64? {
   let step = c.step(at)
   var most: u64? = none
@@ -723,17 +720,6 @@ export positional fn settle_claim(c: &Code, at: u32) {
   let number = c.fresh(c.type(from), from, "'settled", at)
   let _ = c.add(settled, c.no_values(), [number], at)
   c.operands.used()[u64(step.operands.at)] = number else { return }
-}
-
-/// Has each `Op.prove` say only between which numbers its operand lies. What it says it is at most is for the passes
-/// that ask [Facts], and would otherwise be worked out for nobody.
-export positional fn untie(c: &Code) {
-  for at in c.order(0) {
-    let step = &c.steps.used()[at] else { continue }
-    if step.op != .prove or step.operands.count < 2 { continue }
-    step.operands.count = 1
-    step.number = 0
-  }
 }
 
 /// The same as [settle_claim] for all of the code, once a pass has put constants or other values in the place of what
@@ -1114,21 +1100,6 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
   return not c.room.short
 }
 
-/// Puts behind [to], for each of the steps [of] that stand in [root], the row that [write] gives it among the steps
-/// that it writes.
-export positional fn written_at(c: &Code, root: u32, of: [u32], to: &Lists.List(u32)) {
-  var walk = c.walk(root)
-  var here: u32 = 0
-  while walk.at != nowhere bound nowhere {
-    // A step with regions is written where the walk comes to it first.
-    if c.step(walk.at).region == 0 or not walk.done {
-      if any(for one in of { one == walk.at }) { c.room.push(&to, here) }
-      wrap(here += 1)
-    }
-    walk = c.next(walk)
-  }
-}
-
 // Gives the values of a list their numbers, one after another.
 positional fn numbered(
   c: &Code,
@@ -1273,55 +1244,21 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
     set_part(&f, part, span)
     end = max(end, wrap(span.at + span.count))
   }
-  // The memory behind them stays with the list, which soon grows there again. [give_back] has it go.
+  // The memory behind them stays with the list, which soon grows there again.
   list.truncate(end)
 }
 
-/// Gives the memory that the lists of code of [m] have beyond what they hold back to the system, if [m] is the
-/// [Code.holder]. That is for when a pass is over, as the next one takes some of it again. It ends every view of the
-/// code of [m], and of any copy of it.
-export positional fn give_back(c: &Code, m: &Pir.Module) {
-  if not c.holder.is(&m) { return }
-  shorten(&c, &m.steps)
-  shorten(&c, &m.values)
-  shorten(&c, &m.regions)
-  shorten(&c, &m.operands)
-  shorten(&c, &m.numbers)
-  shorten(&c, &m.distances)
-  shorten(&c, &m.fillers)
-  shorten(&c, &m.names)
-}
-
-positional fn shorten(c: &Code, list: &Lists.List(T)) where T in zeroed {
-  let stays = Growable.shrink_room(block = list.memory, count = list.count, from = &c.rows.from)
-  list = Lists.List(memory = stays, count = u32(min(list.count, length(stays))))
-}
-
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
-/// changed it, but for [Code.aside]. It does so if [now] says so, and else once there are a quarter more steps than the
-/// last time. No view of the code of [m] is good behind it.
+/// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view of
+/// the code of [m] is good behind it.
 ///
 /// The rows that stay move where they lie if [m] is the [Code.holder]. Any other module can be a copy that shares them
 /// with one that is still read. So it waits for [now], gets copies of those that stay, and is the holder from then on.
 export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
   let is_holder = c.holder.is(&m)
   if not now and (not is_holder or m.steps.count < c.full) { return }
-  if c.aside.count == 0 {
-    c.tidy_rows(&m, m.functions.used(), is_holder)
-  } else {
-    // Those of the module and those aside, which may share rows.
-    let all: &[Pir.Function] = c.room.zeros(u64(m.functions.count) + c.aside.count)
-    if c.room.short { return }
-    let own = m.functions.used()
-    let aside = c.aside.used()
-    for k in 0..length(own) { all[k] = own[k] else { break } }
-    for k in 0..length(aside) { all[length(own) + k] = aside[k] else { break } }
-    c.tidy_rows(&m, &all, is_holder)
-    for k in 0..length(own) { own[k] = all[k] else { break } }
-    for k in 0..length(aside) { aside[k] = all[length(own) + k] else { break } }
-  }
-  // With more than one of some functions there is less room to spare.
-  c.full = (m.steps.count + m.steps.count / (if c.aside.count == 0 then 4 else 10))
+  c.tidy_rows(&m, m.functions.used(), is_holder)
+  c.full = m.steps.count + m.steps.count / 4
 }
 
 positional fn tidy_rows(c: &Code, m: &Pir.Module, functions: &[Pir.Function], is_holder: bool) {

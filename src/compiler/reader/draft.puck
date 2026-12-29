@@ -225,12 +225,6 @@ export positional fn unit(d: &Draft, at: u32) -> Edges.End {
   return if is.form == .plain and is.kind.is_fixed() then Edges.power(is.kind.fraction()) else Edges.of(1)
 }
 
-/// Has the value [at] count steps of which the number [unit] of the function says how many are 1, or those of its type
-/// for 0.
-export positional fn set_unit(d: &Draft, at: u32, unit: u32) {
-  if let one = &d.values.used()[at] { one.unit = unit }
-}
-
 // Whether the number of the value [at] may lie outside of the type [type].
 positional fn leaves(d: &Draft, at: u32, type: u32) -> bool {
   let own = d.value(at)
@@ -965,8 +959,8 @@ export positional fn give_back(d: &Draft, gives: [u32]) {
   d.is_dead = true
 }
 
-/// Notes that the source writes something around [value], also where that leaves the number as it is, as `+ 0` does:
-/// a call that gave it is then no tail call (`Tailcalls.keeps`). A way out of a construct hands the value of a call on,
+/// Notes that the source writes something around [value], also where that leaves the number as it is, as `+ 0` does: a
+/// call that gave it is then no tail call (`Tailcalls.keeps`). A way out of a construct hands the value of a call on,
 /// so the calls of all ways are meant.
 export positional fn computed(d: &Draft, value: u32) {
   let all = stack(Lists.List(u32))

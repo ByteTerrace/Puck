@@ -249,20 +249,6 @@ export positional fn came(c: &Writing.Writer, at: Writing.Found, slot: u32, ther
   store(&c, marks, both(&c, .bits_or, load(&c, marks), bit(&c, slot)))
 }
 
-/// Notes that all members of the population at [at] are others now, whose scripts came with them.
-export positional fn replaced(c: &Writing.Writer, at: Writing.Found) {
-  let rows = rows_of(&c, at.type)
-  let long = c.s.plain(.u64)
-  let d = &c.draft
-  for k in 0..sat(2 * rows) {
-    let row = word(&c, at, d.number(long, k))
-    if row == nowhere { return }
-    store(&c, row, d.number(long, if k < rows then 0 else greatest(u64)))
-  }
-}
-
-// ---- What a reference leads into
-
 struct Slot { at: Writing.Found slot: u32 = nowhere there: Writing.Found }
 
 // The member of a population that the place [value] leads into, by the way to it, or one without a slot.

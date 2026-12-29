@@ -204,6 +204,7 @@ Which of two neighbours to take:
   [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
   [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
+  [GamepadSources](input/gamepadsources.puck) is which gamepads a window was told to take.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, which rows
   changed, or which places are taken, of which `first_absent` gives the first free one. `BitSets.Set(361)` lies in state
   and takes a number of the type `u32 in 0..361` without a check. They go over their numbers up and down, take or ask

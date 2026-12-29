@@ -5,8 +5,8 @@
 /// allocation. Reusing a slot increments its generation, so a removed member's ID cannot name its replacement.
 ///
 /// Supply one generation counter per slot and one `u64` occupancy word per 64 slots, rounding up. Slot zero uses the
-/// low bit of the first word. Keep unused bits clear. Extra words waste work. [clear], [snapshot_ids] and [count]
-/// take at most [most_words] words, and their callers prove it.
+/// low bit of the first word. Keep unused bits clear. Extra words waste work. [clear], [snapshot_ids] and [count] take
+/// at most [most_words] words, and their callers prove it.
 module Populations
 import Multipliers
 import Views
@@ -280,4 +280,3 @@ example {
   // Exercise both sides of the first word boundary.
   for size in word_bits - 2..word_bits + 3 { property(todo = "", size = size) }
 }
-

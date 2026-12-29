@@ -6303,8 +6303,8 @@ positional fn splits_within(l: &Lifetimes, m: &Modules.Module, others: &[Modules
   return any(for k in at..l.body.behind(at) {
     let step = l.body.step(k)
     step.op == .call and any(for row in Summaries.rows(&m, others, step.number) {
-      Summaries.verb(Summaries.said(row).what) == u32(Summaries.Verb.splits)
-    })
+          Summaries.verb(Summaries.said(row).what) == u32(Summaries.Verb.splits)
+        })
   })
 }
 
@@ -6312,13 +6312,7 @@ positional fn splits_within(l: &Lifetimes, m: &Modules.Module, others: &[Modules
 // gives `true`, into what holds where it does not, or into both. A call in the way says which of its states belongs to
 // which answer, and a number says it itself. So a caller of `return grown() and put()` hears of either answer, and a
 // condition of two calls knows what each did.
-positional fn answered_by(
-  l: &Lifetimes,
-  types: &Types.Table,
-  facts: &Summaries.Shapes,
-  at: u32,
-  step: Core.Step,
-) {
+positional fn answered_by(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, at: u32, step: Core.Step) {
   if step.operands.count == 0 or not (l.keeps_answers[step.to] else false) { return }
   let v = l.body.read(step, 0)
   let split = split_by(&l, v, at)

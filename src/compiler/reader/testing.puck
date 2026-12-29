@@ -6,8 +6,8 @@
 ///
 /// In front of each line it writes the number of that into the report, so that whoever runs it knows where it was if
 /// the program ended. Where two numbers should be the same and are not it writes both, and a `property` writes what its
-/// first names stand for. A secret is never written: what writes it is a `reveal`, and behind a `reveal` of what differs
-/// the two runs for secrets compare nothing.
+/// first names stand for. A secret is never written: what writes it is a `reveal`, and behind a `reveal` of what
+/// differs the two runs for secrets compare nothing.
 module Testing
 import Writing
 import Core

@@ -81,8 +81,6 @@ export const is_one: u32 = 2
 /// (`spec/secrets.md`), or they are just if those of the type [Type.of] are, which a struct leaves open.
 export const is_secret: u32 = 64
 export const follows: u32 = 128
-/// The mark of a [Form.exact] that is a whole number and no fraction, which takes other types.
-export const is_whole: u32 = 1
 
 /// The kinds of numbers that no layout has: an open one, and an address.
 export const open_kind: u32 = 254
@@ -265,27 +263,6 @@ export positional fn read(bytes: [u8], known: [Interface], from: &Memory.Source,
   p.read(bytes, &from)
   return pass(&p, &to)
 }
-
-/// Does [read], but only the types lie in memory of [from], and all else in that of [stays]. The types take most of it.
-export positional fn read_apart(
-  bytes: [u8],
-  known: [Interface],
-  from: &Memory.Source,
-  stays: &Memory.Source,
-  to: &Interface,
-) -> bool {
-  if let there = known[0] {
-    to = there
-    return true
-  }
-  let p = stack(Pens.Pen)
-  p.read(bytes, &from)
-  if not pass_types(&p, &to) { return false }
-  p.from = stays
-  return pass_rest(&p, &to)
-}
-
-// ---- What follows from a type
 
 /// What a value of the type [at] of [types] takes, or no bytes if there is no value of it.
 export positional fn extent(types: [Type], at: u32) -> Measures.Extent {

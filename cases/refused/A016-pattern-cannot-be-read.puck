@@ -1,0 +1,13 @@
+// A constant of a pattern that cannot be read does not compile, and the refusal says what is wrong.
+module SurrogatePattern
+import Patterns
+
+// says A016 "an escape of the pattern names a surrogate, D800 to DFFF, which is no character", "`Patterns.refuse_constant`"
+const words: u32 = Patterns.table_words(spelling = "a\\u{D800}")
+
+/// A script that is not known.
+module UnknownScript
+import Patterns
+
+// says A016 "`\p` or `\P` of the pattern has no known name in braces", "`Patterns.refuse_constant`"
+const words: u32 = Patterns.table_words(spelling = "\\p{sc=Xxxx}")

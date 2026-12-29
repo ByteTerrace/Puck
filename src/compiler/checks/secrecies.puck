@@ -195,9 +195,6 @@ export positional fn is_secret_atom(s: &Secrecies, b: &Core.Body, at: u32, nth: 
   return mask(&s, &b, at) & SecretShapes.bit(nth) != 0
 }
 
-/// Whether a secret chose the way to the step [at].
-export positional fn is_secret_way(s: &Secrecies, at: u32) -> bool { return s.ways[at] else false }
-
 /// Whether what the function returns is a secret.
 export positional fn is_secret_result(s: &Secrecies) -> bool { return s.result != 0 }
 

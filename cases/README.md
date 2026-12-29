@@ -122,6 +122,10 @@ it counts what the examples, properties and identities of the case run. Only `ra
 Where no instruction can run alone, a `ran` line is neither passed nor failed. `check --each` counts such lines at its
 end and names each.
 
+A case for a pass has a line `// puckc check --passes`, since plain `check` runs no pass. Its blocks hand the pass
+numbers that are not known before they run: a `property` draws them. Say what is expected in a way that the same pass
+does not make into the same code, such as an array or the rows of a table, or a fault can change both alike.
+
 `check` runs the tests of a case and makes no image of it, so a pass that runs
 for an image alone is not tried by them. `// puckc build` has the case built as
 well.

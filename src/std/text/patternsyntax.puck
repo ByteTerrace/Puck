@@ -78,6 +78,11 @@ export enum Fault: u8 {
   not_read = 36             /// A call needs a pattern that was read, and none was.
   not_whole = 37            /// A table is asked of a pattern whose states are not all made.
   capture = 38              /// A replacement names a capture, such as `$1`, `$&` or `${x}`.
+  unclosed_escape = 39      /// A `\u{` has no `}` behind its digits.
+  empty_escape = 40         /// No hexadecimal digit follows a `\u{`.
+  long_escape = 41          /// A `\u{..}` has more than six digits.
+  large_escape = 42         /// A `\u{..}` is above 10FFFF, the last scalar value.
+  surrogate_escape = 43     /// An escape names a surrogate, D800 to DFFF.
 }
 
 const said: [[u8]; Fault] = [
@@ -120,6 +125,11 @@ const said: [[u8]; Fault] = [
   not_read = "No pattern has been read",
   not_whole = "A table takes a pattern whose states are all made",
   capture = "A replacement has no capture to name: `$0` is the match and `$$` a `$`",
+  unclosed_escape = "This `\\u{` has no `}` behind its hexadecimal digits",
+  empty_escape = "No hexadecimal digit follows this `\\u{`",
+  long_escape = "A `\\u{..}` takes six hexadecimal digits at most",
+  large_escape = "No character has a number above 10FFFF",
+  surrogate_escape = "A surrogate, D800 to DFFF, is no character",
 ]
 
 /// Returns what [fault] says in words, without a place. Of a limit that was passed it says no number: see [limit_of].
@@ -587,21 +597,63 @@ positional fn is_alphanumeric(c: u8) -> bool {
   return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
 }
 
+// What the hexadecimal digit [c] counts, or `none` for another byte.
+positional fn hex_digit(c: u8) -> u32? {
+  if c >= '0' and c <= '9' { return c - '0' }
+  if c >= 'a' and c <= 'f' { return c - 'a' + 10 }
+  if c >= 'A' and c <= 'F' { return c - 'A' + 10 }
+  return none
+}
+
+// The number of the [digits] hexadecimal digits of the escape whose `\` is at [at].
 positional fn hex(r: &Reader, digits: u32 in 1..=4, at: u64) -> u32 {
   var value: u32 = 0
   for i in 0..digits {
-    let c = byte(&r, r.at)
-    let digit: u32 = if c >= '0' and c <= '9' then c - '0'
-        else if c >= 'a' and c <= 'f' then c - 'a' + 10
-        else if c >= 'A' and c <= 'F' then c - 'A' + 10
-        else 16
-    if digit >= 16 {
+    let digit = hex_digit(byte(&r, r.at)) else {
       stop(&r, .escape, at)
       return 0
     }
     value = sat(sat(value * 16) + digit)
     r.at = sat(r.at + 1)
   }
+  return value
+}
+
+// How many digits `\u{..}` takes at most: those of 10FFFF.
+const most_digits: u32 = 6
+
+// The number in the braces of the escape whose `\` is at [at], from its `{` on.
+positional fn braced(r: &Reader, at: u64) -> u32 {
+  r.at = sat(r.at + 1)
+  var value: u32 = 0
+  var digits: u32 = 0
+  while r.at < length(r.text) bound most_spelling {
+    let digit = hex_digit(byte(&r, r.at)) else { break }
+    // Past the last scalar value it stays there, however many digits follow.
+    value = min(sat(sat(value * 16) + digit), Utf8.scalar_end)
+    digits = sat(digits + 1)
+    r.at = sat(r.at + 1)
+  }
+  let is_closed = byte(&r, r.at) == '}'
+  if not is_closed and (digits > 0 or r.at >= length(r.text)) {
+    stop(&r, .unclosed_escape, at)
+  } else if digits == 0 {
+    stop(&r, .empty_escape, at)
+  } else if digits > most_digits {
+    stop(&r, .long_escape, at)
+  } else if value >= Utf8.scalar_end {
+    stop(&r, .large_escape, at)
+  } else {
+    r.at = sat(r.at + 1)
+  }
+  return value
+}
+
+// The scalar value of the `\u` whose `\` is at [at], written with four digits or in braces.
+positional fn unicode(r: &Reader, at: u64) -> u32 {
+  let value = if byte(&r, r.at) == '{' then braced(&r, at) else hex(&r, 4, at)
+  // A text of UTF-8 holds no surrogate, so a pattern that names one could never match it.
+  if Utf8.is_surrogate(value) { stop(&r, .surrogate_escape, at) }
   return value
 }
 
@@ -646,7 +698,7 @@ positional fn escaped(r: &Reader, at: u64) -> Escaped {
       else 0
   if letter != 0 { return Escaped(kind = .letter, letter = letter) }
   if c == 'x' { return Escaped(kind = .letter, letter = hex(&r, 2, at)) }
-  if c == 'u' { return Escaped(kind = .letter, letter = hex(&r, 4, at)) }
+  if c == 'u' { return Escaped(kind = .letter, letter = unicode(&r, at)) }
   return Escaped(kind = .other, letter = c)
 }
 

@@ -434,14 +434,7 @@ struct Choice {
 // The first of the values that the way [one] hands on that is a choice which asks for [subject] alone and is of its
 // [own]: what its region yields, and the sides of its choices. Nothing else may read it, but for the ways that were
 // parted from this one and hand it on too, which have it in [gone] once one of them has parted it.
-positional fn choice_in(
-  f: &Finder,
-  one: Arm,
-  subject: u32,
-  all: Stretch,
-  own: [u32],
-  gone: [u32],
-) -> Choice? {
+positional fn choice_in(f: &Finder, one: Arm, subject: u32, all: Stretch, own: [u32], gone: [u32]) -> Choice? {
   for k in 0..one.gives.count {
     let v = f.outs.get(i64(one.gives.at) + k) else { continue }
     let at = f.maker(v)

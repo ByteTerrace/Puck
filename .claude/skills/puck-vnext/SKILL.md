@@ -37,7 +37,9 @@ Run `puckc check <path>` on changed Puck sources. Use `--each` for separate
 [cases](../../../cases/README.md). To check formatting without rewriting files, use `puckc format --check`.
 After changing links, headings or file names, run `puckc check --links`.
 
-- Before a merge, add `--platform web --passes` to the check. `--passes` runs the tests as a linked program has them.
+- Before a merge, add `--platform web --passes` to the check. Plain `check` runs no pass, so it tries no jump through
+  a table and no loop in lanes. `--passes` also runs the tests as a linked program has them
+  ([what that leaves out](../../../src/puckc/README.md)).
 - For compiler changes, add `--scribble` too. Then run `puckc seed` to rebuild the [seed](../../../bootstrap/seed/README.md).
 - After a change of what lanes do, check once more with `--passes --isa upper` on a processor that has ISA 2.
 - After changing diagnostics or their examples, run `puckc explain --check`.

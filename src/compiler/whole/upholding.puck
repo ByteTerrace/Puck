@@ -792,6 +792,9 @@ positional fn price(own: &Worker, by: &Pages.System, m: &Pir.Module, c: &Claim) 
   draw_cases(&r, &work, &c, &lanes, &cases)
   if work.short { return false }
   cases.lanes = lanes.used()
+  // Both sides are made and weighed for the numbers that a use has to show, since it takes the right side only with
+  // those: what the left side learns from a branch of its own, the right side has no other way to know.
+  says_bounds(&m, &c)
   c.price = Weighed.weigh(&by, &m, c.row, c.fit.lefts, c.fit.rights, &cases, &stays)
   return c.price.state != .no_memory and not stays.short
 }
@@ -953,10 +956,16 @@ positional fn tell(
   }
 }
 
-// Marks the function of the version [c] of a line, and has its parameters say what a use has to show of them.
+// Marks the function of the version [c] of a line.
 positional fn mark(m: &Pir.Module, c: &Claim) {
   let f = &m.functions.used()[c.row] else { return }
   f.holds = true
+  says_bounds(&m, &c)
+}
+
+// Has the parameters of the function of the version [c] of a line say what a use has to show of them.
+positional fn says_bounds(m: &Pir.Module, c: &Claim) {
+  let f = &m.functions.used()[c.row] else { return }
   for one in c.bounds {
     let param = &m.params.used()[u64(f.params.at) + one.param] else { continue }
     param.ends = Pir.Ends(is_said = true, low = one.low, high = one.high)

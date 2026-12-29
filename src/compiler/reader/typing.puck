@@ -28,9 +28,6 @@ const nowhere: u32 = Core.nowhere
 /// Where a type is written, which decides which types can stand there.
 export enum Place { local parameter behaviour result member field input constant payload element said }
 
-/// The most elements of a table.
-export const most_elements: u32 = 1 << 24
-
 /// How many elements of the type [of] an array or a view can have.
 export positional fn most_of(s: &Subjects.Subject, of: u32) -> u32 {
   let row = s.row(of)
@@ -124,12 +121,6 @@ export positional fn declared_by(s: &Subjects.Subject, node: u32) -> Modules.Dec
   }
   return own
 }
-
-positional fn below(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
-  return nested_said(&s, node, at) else s.desk.unknown
-}
-
-// ---- Views, arrays and references
 
 positional fn view(s: &Subjects.Subject, node: u32, of: u32, writes: bool) -> u32 {
   if not s.is_known(of) { return s.desk.unknown }

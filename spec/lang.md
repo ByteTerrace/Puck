@@ -2147,10 +2147,8 @@ change. For that the difference has to grow past the margin, which a small corre
 not do to a line that pays.
 
 This is decided whenever the module of the line is checked, so also by `run`, `build`,
-`compose` and `link`. That a line holds is [cached](../src/puckc/README.md#what-a-save-does-again)
-until its code or that of something it calls changes, whatever the names and the comments say.
-It goes by the source alone. The limits
-count steps and gates, never time, so every machine makes the same code.
+`compose` and `link`. It goes by the source alone. The limits count steps and gates, never time,
+so every machine makes the same code.
 
 `puckc check` tells a line that nothing shows to hold, and asks the same of the
 [rules of the built-in operators](../src/std/maths/operatorrules.puck).
@@ -2287,7 +2285,7 @@ Where another one could be used, no code is made (`RUL01`): what it is would han
 The refusal names the function, the place, the expression that it began with, and the last rules.
 
 What the order refuses can often be said the other way round. A form that only a processor likes
-is no rule: [Selection](../src/compiler/selection.puck) makes instructions of what the rules leave.
+is no rule: [Isel](../src/compiler/native/isel.puck) makes instructions of what the rules leave.
 
 A block is a constant `[u8]` with one line of text for each rule, which the compiler reads when it
 starts. The compiler has the rules that it was made with, and not those of the program that it compiles.

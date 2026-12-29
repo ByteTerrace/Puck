@@ -63,8 +63,7 @@ export struct Order {
   /// How many steps may be left of one of whose arguments some are known, once what hangs on these is worked out.
   known: u32 = 0
   /// How many steps a function may have with what goes in. Registers are chosen for all of it at once, so a loop loses
-  /// them to code beside it. One of at most [most] steps goes in all the same. `Inliner` has a limit of the same number
-  /// in costs and not in steps, and neither hangs on the other.
+  /// them to code beside it. One of at most [most] steps goes in all the same.
   whole: u32 = 2048
 }
 
@@ -479,13 +478,6 @@ positional fn are_apart(w: &Walker, x: Pools.Node, y: Pools.Node) -> bool {
   if one.root != .buffer { return false }
   if other.root == .given or other.root == .cell { return true }
   return (w.buffers.get(one.slot) else Kept()).is_private
-}
-
-// Whether nobody but this function reaches what lies at [base]: numbers that are never written, or a buffer whose
-// address went nowhere.
-positional fn is_own(w: &Walker, base: u32) -> bool {
-  let one = w.p.node(base)
-  return one.root == .table or (one.root == .buffer and (w.buffers.get(one.slot) else Kept()).is_private)
 }
 
 // Whether the write [way] can reach these bytes. One of which nothing is known leads to all that others know.

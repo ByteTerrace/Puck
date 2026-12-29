@@ -4,8 +4,7 @@
 ///
 ///     rows[Meaning.at].does == .load       // What `load` stands for before a `(`.
 ///
-/// `u32(x)` and the other conversions are no rows here, since [Kinds] has their names. [converts] gives what a row for
-/// one of them would say.
+/// `u32(x)` and the other conversions are no rows here, since [Kinds] has their names.
 module Builtins
 import Kinds
 import Pir
@@ -233,11 +232,6 @@ export const rows: [Row] = [
 
 /// The row [at], or that of none.
 export positional fn row(at: u32) -> BuiltIn { return rows[if at < length(rows) then at else 0].is }
-
-/// What the name of [kind] does before a `(`.
-export positional fn converts(kind: Kinds.Kind) -> BuiltIn {
-  return BuiltIn(does = .convert, kind = kind, passes = true, stays = true, reads = true)
-}
 
 /// The name that the value [nth] of a call of the row [at] has there, or no text if it has none.
 export positional fn word(at: u32, nth: u32) -> [u8] {

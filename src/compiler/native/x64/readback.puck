@@ -368,9 +368,7 @@ example {
   let right = stack([first, bases(), pushes(rbx, 2), goes(0), lands(0), pops(rbx, 3), pops(rbp, 2), returned()])
   let early = stack([first, bases(), goes(0), lands(0), pushes(rbx, 2), pops(rbx, 3), pops(rbp, 2), returned()])
   let found = held(early, early, steps, &r)
-  held(right, right, steps, &r).fault == .none
-      and found.fault == .stands
-      and found.name == Instructions.letters("jmp")
+  held(right, right, steps, &r).fault == .none and found.fault == .stands and found.name == Instructions.letters("jmp")
 }
 
 // `.stands` at an access by rbp before the frame is whole, also that of a call, without a frame, and where rbp is

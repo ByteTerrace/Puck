@@ -786,8 +786,6 @@ positional fn outside(w: &Work, at: u64) -> [u8] {
   return "code that was gone"
 }
 
-struct Row { group: [u8] function: [u8] path: [u8] line: u32 samples: u64 }
-
 positional fn share(p: &Excerpts.Page, part: u64, whole: u64, width: u32) {
   let made = stack(Excerpts.Page)
   made.room.open(&p.room.from)

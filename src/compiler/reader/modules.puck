@@ -255,13 +255,13 @@ export struct Input {
   constant: u32 = nowhere   /// What it is without a world, in [Module.constants].
   /// For an array of another world the type of what reading it gives, a view that may be none.
   shows: u32 = 0
-  /// Its place among the inputs that are numbers as it is one, or among all the others, as [place] gives it. A face, the
-  /// code of a tick, what a pass reads and a plan have an input by this place and by nothing else.
+  /// Its place among the inputs that are numbers as it is one, or among all the others, as [place] gives it. A face,
+  /// the code of a tick, what a pass reads and a plan have an input by this place and by nothing else.
   place: u32 = 0
 }
 
-/// Gives each of [inputs] its place ([Input.place]): in the order of the names, so that where a source declares an input
-/// says nothing of what its module does. [names] has the name of each at the same index.
+/// Gives each of [inputs] its place ([Input.place]): in the order of the names, so that where a source declares an
+/// input says nothing of what its module does. [names] has the name of each at the same index.
 export positional fn place(inputs: &[Input], names: [[u8]]) {
   for k in 0..length(inputs) {
     let number = inputs[k].is_number

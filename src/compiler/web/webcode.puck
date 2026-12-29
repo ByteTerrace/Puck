@@ -10,7 +10,7 @@ import Integers
 import Kinds
 import Lists
 import Pir
-import Selection
+import CodeNames
 import WebBytes
 import WebDesk
 import WebFolds
@@ -110,7 +110,7 @@ positional fn get_constant(w: &WebDesk.Work, at: u32) {
 
 // The number of the function that [symbol] names.
 positional fn function_of(w: &WebDesk.Work, symbol: u32) -> u32 {
-  let what = w.plan.names[symbol] else Selection.Entry()
+  let what = w.plan.names[symbol] else CodeNames.Entry()
   if what.what == .function { return wrap(w.plan.first_function + what.row) }
   if what.what == .external { return w.plan.imports[what.row] else 0 }
   w.refuse("no module defines the called function")
@@ -118,7 +118,7 @@ positional fn function_of(w: &WebDesk.Work, symbol: u32) -> u32 {
 }
 
 positional fn get_address(w: &WebDesk.Work, symbol: u32) {
-  let what = w.plan.names[symbol] else Selection.Entry()
+  let what = w.plan.names[symbol] else CodeNames.Entry()
   if what.what == .table {
     get_constant(&w, w.plan.tables_at[what.row] else 0)
     return
@@ -199,7 +199,7 @@ positional fn call(w: &WebDesk.Work, step: Pir.Step) {
 
 // Whether [symbol] is a function of the page.
 positional fn is_foreign(w: &WebDesk.Work, symbol: u32) -> bool {
-  let what = w.plan.names[symbol] else Selection.Entry()
+  let what = w.plan.names[symbol] else CodeNames.Entry()
   return what.what == .external and (w.plan.foreign[what.row] else false)
 }
 
