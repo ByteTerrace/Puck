@@ -210,6 +210,7 @@ export struct Loom {
   /// goes on there, so they are there. In [Loom.values].
   brought: &[Spans.Span]
   indexed: &[bool]          // Of each loop whether somebody asks how often it has turned.
+  copying: u32              // In how many copies for one way, each inside the one before, what is written stands.
   last_read: &[u32]         // Of each value the last step that reads it.
   needed: &[bool]           // What `rewrites` is after, for as long as that runs.
   exits: Lists.List(Exit)

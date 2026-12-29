@@ -1,0 +1,11 @@
+// A view says its type, and still no script keeps it.
+module Kept
+state {
+  h: u32 = 0
+}
+script go() {
+  let v: [u8]? = "a"  // says A013 "cannot be kept across a `wait`"
+  wait 1 tick
+  h = if v != none then 1 else 0
+}
+tick { go() }

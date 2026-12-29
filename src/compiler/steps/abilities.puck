@@ -37,7 +37,9 @@ export positional fn settle(o: &Output.Output) {
   let changed = stack(Lists.List(u32))
   for k in 0..u32(min(length(all), greatest(u32) - 1)) {
     let f = all[k]
-    var made = f.effect
+    // What is called from outside runs when its caller says, and as often: that is no part of a simulation, whatever the
+    // steps do, and no pass may take such a call for one that it can do without (PIR08).
+    var made = if f.inbound == .puck then f.effect else .node
     let body = stack(Pir.Body)
     // A stage runs on a card, and so does its block that reads what every stage is pushed.
     if f.stage != .none or f.push != 0 { made = .gpu }

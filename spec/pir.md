@@ -588,7 +588,7 @@ Effects propagate transitively across imports and are stored in interfaces.
 | `node` | all CPU ops | all | all |
 | `gpu` | float + GPU ops | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` + vectors, scalar `i128/u128` intermediates | push blocks, `shown`/`computed` in entries and inlined callees that declare `push` |
 
-Foreign externals require `node`. Verifier checks types, counts, terminators, cycle depths, forbids calls to entries/`inbound`, and duplicate push names. Functions/externals share one namespace; tables/cells/CPU functions share another.
+Foreign externals require `node`, and so does an `inbound` function, whatever its steps do; it is no stage. Verifier checks types, counts, terminators, cycle depths, forbids calls to entries/`inbound`, and duplicate push names. Functions/externals share one namespace; tables/cells/CPU functions share another.
 
 ## 5. GPU entries, bindings and push blocks
 

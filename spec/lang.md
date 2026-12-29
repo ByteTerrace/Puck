@@ -1513,8 +1513,9 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   script. A self-removing script can continue to its next wait without the
   member (`E014`). Members cannot contain arrays of structs with scripts.
 - One instance runs at a time. The wait point, deadline and live locals
-  contribute to the state hash and survive saves and replay. Those locals need declared types (`A013`) and
-  cannot hold views or references. State proofs expire across a wait.
+  contribute to the state hash and survive saves and replay. Those locals need declared types (`A013`).
+  What a script keeps of its parameters and locals is what a struct in its state can hold, a `T?` among them: no view
+  and no reference (`T011` for a parameter, `A013` for a local). State proofs expire across a wait.
   Loop bounds count iterations per tick. A script has at most 254 waits, since which one it stands at is one byte of
   the state (`R013`). Only scripts wait (`E015`),
   outside callees, `else`, population loops and handed blocks. A `for` that waits counts numbers: one over a view,

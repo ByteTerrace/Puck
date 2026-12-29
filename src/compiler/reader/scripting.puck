@@ -953,7 +953,8 @@ export positional fn no_wait(c: &Writing.Writer, node: u32, body: u32) {
   Naming.before(&c.s, body, "\nplaceholder: bound 100 ")
 }
 
-/// Tells that what [node] names cannot be kept at the `wait` [pause], since nothing says its type.
+/// Tells that what [node] names cannot be kept at the `wait` [pause]: nothing says its type, or the type that it says
+/// is none that a script keeps ([Waiting.can_keep]).
 export positional fn unsaid(c: &Writing.Writer, node: u32, pause: u32) {
   let name = c.s.word(node, 1)
   let value = c.s.part(node, sat(c.s.count(node) - 1))
@@ -967,6 +968,17 @@ export positional fn unsaid(c: &Writing.Writer, node: u32, pause: u32) {
     )
     let after = c.s.tree.span(pause).end
     c.s.book.more(after, after, "\nplaceholder:  {}")
+    return
+  }
+  // The counter of a `for` says a type of numbers, which is kept.
+  if c.s.kind(node) != .For and Typing.is_type(c.s.kind(c.s.first(node))) {
+    c.s.tell(
+      .A013,
+      node,
+      "`{a}` cannot be kept across a `wait`\nnote: Its type holds what a script cannot keep: a view, a reference or a number that depends on the machine.\nhelp: Keep a position or a count, and take the value again behind the `wait`.\nplaceholder: ",
+      name,
+      "",
+    )
     return
   }
   c.s.tell(.A013, node, "`{a}` needs a type across `wait`\nhelp: Declare its type to save it between ticks.", name, "")

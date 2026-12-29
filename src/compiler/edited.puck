@@ -686,8 +686,8 @@ positional fn unwidened(c: &Code, value: u32) -> u32 {
 
 /// Has the `Op.prove` at [at] give a number that it claims, if what it reads contradicts that: a constant, or an
 /// earlier claim. Such a step stands in an arm that is dead here. Its claim held for all that came there, and its
-/// operand is something for which the condition around it sends nothing there: the way past a loop was written so
-/// ([Lowering]), or a pass put that in the operand's place:
+/// operand is something for which the condition around it sends nothing there: it was written so into a copy of code
+/// for one of its ways ([Lowering]), or a pass put that in the operand's place:
 ///
 ///     if y != 0 then x / y else x      // for a `y` of 0
 ///
