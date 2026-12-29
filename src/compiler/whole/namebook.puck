@@ -222,8 +222,9 @@ positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
     for page in (b.facts.facts[at] else SourceFacts.Facts()).pages {
       if page.is_plan { continue }
       if let first = on_shelf(&to, page.name) {
-        let text = (b.files.files.get(at) else return).text
-        if (b.files.files.get(first) else return).text != text {
+        let one = b.files.files.get(first) else continue
+        let two = b.files.files.get(at) else continue
+        if one.text != two.text {
           m.room.push(&to.others, Other(name = page.name, at = at))
         }
         continue
@@ -248,7 +249,7 @@ positional fn on_shelf(s: &Shelf, name: [u8]) -> u32? {
 
 // Says of the first name that the program of [g] has from two files of its own where these are, and returns whether
 // there is none.
-positional fn has_one_each(b: &Book, g: &Gathering) -> bool {
+positional fn has_one_each(b: &Book, m: &Shell.Shell, g: &Gathering) -> bool {
   for other in g.own.others.used() {
     let first = on_shelf(&g.own, other.name) else { continue }
     if not (g.is_in[first] else false) { continue }
@@ -360,7 +361,7 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
       for name in facts.tests { ask_for(&b, &m, &g, &library, name) }
       wrap(next += 1)
     }
-    if not has_one_each(&b, &g) { return false }
+    if not has_one_each(&b, &m, &g) { return false }
     m.room.push(&whole, m.room.copy(g.files.used()))
   }
   let is_open = list_sources(&b, &m, whole.used(), m.room.joined([front, "/"]))

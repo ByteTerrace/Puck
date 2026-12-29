@@ -179,7 +179,8 @@ positional fn front(text: [u8]) -> [u8] {
 example { front("Lists implements A") == "Lists" and front("Lists") == "Lists" and front(" x") == "" }
 
 positional fn take(m: &Shell.Shell, s: &Search, file: u32) {
-  if s.is_taken[file] else true { return }
+  let is_had = s.is_taken[file] else true
+  if is_had { return }
   s.is_taken[file] = true else { return }
   m.room.push(&s.taken, file)
 }
