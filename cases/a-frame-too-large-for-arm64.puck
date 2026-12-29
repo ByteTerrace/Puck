@@ -1,0 +1,11 @@
+// puckc ask Deep.half --code --arm64 fails "R008 The stack frame of `half` is too large for arm64"
+module Deep
+// As many bytes as a frame of ARM64 may not hold.
+const n: u32 = 16777216
+/// Half of [x], by way of a buffer of [n] bytes.
+export fn half(x: u32) -> u32 {
+  let room = stack([u8; n])
+  room[x % n] = 1
+  return x / 2 + u32(room[(x + 1) % n])
+}
+example { half(x = 8) == 4 }
