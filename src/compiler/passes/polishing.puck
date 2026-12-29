@@ -34,6 +34,10 @@ export struct Order {
   /// The same in loops, for one without loops and calls. `Inliner` has 80 for this too, in costs and not in steps.
   leaf: u32 = 80
   copies: u32 = 160            /// How many steps all copies of a larger one may add.
+  /// Up to how many steps the common way of a function has that goes into all its callers for that way, where rare ones
+  /// make it longer than [most]: about what a call, its moves and the registers that its caller saves for it cost.
+  /// Nothing has measured it on Zen 2 or Zen 4.
+  common: u32 = 16
   known: u32 = 480             /// How many may be left of one of whose arguments some are known.
   /// The symbols of the functions that somebody calls from outside. What none of them reaches is left out. Without any
   /// all functions stay.
@@ -580,7 +584,7 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
     // What it holds is said in its own steps, and would be said nowhere in a caller.
     of.stays = true
   }
-  counts(&h, f, &body, d.callees, &of)
+  counts(&h, f, &body, d.callees, d.order, &of)
 }
 
 // What one walk of a function came to.
@@ -672,7 +676,14 @@ export positional fn ways(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.Sys
 const most_touches: u32 = 16
 
 // Says of the function [f], which is done and has the code [body], what its callers ask, in its row [to] of [callees].
-positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scouting.Callee], to: &Scouting.Callee) {
+positional fn counts(
+  h: &Hand,
+  f: Pir.Function,
+  body: &Pir.Body,
+  callees: [Scouting.Callee],
+  order: Order,
+  to: &Scouting.Callee,
+) {
   var of = to
   of.size = 0
   for step in body.steps {
@@ -696,6 +707,13 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
   of.reads = s.reads
   of.goes_beyond = s.goes_beyond
   of.keeps = s.keeps
+  // Where it stays itself each call adds a copy, but a function that nobody keeps leaves one behind.
+  let added = u64(of.size) * u64(sat(of.calls - 1))
+  of.short_way = s.common <= order.common
+      and not s.common_calls
+      and not of.has_loops
+      and of.buffers == 0
+      and added <= u64(order.copies)
   let touches = stack(Lists.List(Scouting.Touch))
   // With the places that are written, and if they are many without them.
   for round in 0..2 {
