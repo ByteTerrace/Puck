@@ -133,8 +133,9 @@ export fn range_gap(bytes: u32 in 1..=16, low: u128, high: u128) -> u128? {
   return gap & all
 }
 
-/// Returns the gap of an enum without payloads in [bytes] bytes, of which [has_zero] says whether a variant has the
-/// number 0 and [has_top] whether one has the number whose bits are all set.
+/// Returns the gap of an enum without payloads in [bytes] bytes, of which [has_zero] says whether a variant has or had
+/// the number 0 and [has_top] whether one has or had the number whose bits are all set. A retired number stays taken,
+/// since what was saved can hold it: stored as 0 it would read as `none`.
 export fn enum_gap(bytes: u32 in 1..=16, has_zero: bool, has_top: bool) -> u128? {
   if not has_zero { return 0 }
   if has_top { return none }

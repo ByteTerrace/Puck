@@ -468,7 +468,8 @@ positional fn enum_type(s: &Work, one: &Known) {
       let key = s.carry_key()
       if form == .optional and key != (if k == 0 then "none" else "some") { s.refuse(.form) }
       let bits = load(u64, s.carry(8)) else 0
-      if list == 0 and under.all.bytes >= 1 and under.all.bytes <= 8 {
+      // A retired number is taken too.
+      if under.all.bytes >= 1 and under.all.bytes <= 8 {
         let all = greatest(u64) >> (64 - 8 * under.all.bytes)
         has_zero = has_zero or bits & all == 0
         has_top = has_top or bits & all == all

@@ -34,7 +34,7 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | `T` | The number left out, `gap` |
 |---|---|
 | whole number with a range that does not take up its width | 0 if the range leaves out 0, else one below its low end |
-| payload-free enum | 0 if no variant has the number 0, else the number with all bits set if no variant has that |
+| payload-free enum | 0 if no variant, live or retired, has the number 0, else the number with all bits set if none has that |
 | `bool` | the number with all bits set |
 
 `none` is stored as 0, and a value `n` as `n - gap` in that width. So a range with a low end of 1, or any range

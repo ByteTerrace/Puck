@@ -741,10 +741,12 @@ positional fn gap_of(t: &Table, of: Row) -> u128? {
       has_zero = length(listed) > 0
       has_top = length(listed) > all
     } else {
-      for one in listed {
-        let bits = t.bits_of(one.number) & all
-        has_zero = has_zero or bits == 0
-        has_top = has_top or bits == all
+      for run in stack([it.parts, it.retired]) {
+        for one in t.parts(run) {
+          let bits = t.bits_of(one.number) & all
+          has_zero = has_zero or bits == 0
+          has_top = has_top or bits == all
+        }
       }
     }
     return Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top)

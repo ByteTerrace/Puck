@@ -1005,8 +1005,8 @@ positional fn offset(w: &Work, of: Type) -> u256 {
   let bytes: u32 in 1..=16 = held.bytes else { return 0 }
   if held.form == .names {
     let all = Measures.mask(bytes = bytes)
-    let has_zero = any(for v in held.parts { u128(v.number) & all == 0 })
-    let has_top = any(for v in held.parts { u128(v.number) & all == all })
+    let has_zero = any(for v in held.all { u128(v.number) & all == 0 })
+    let has_top = any(for v in held.all { u128(v.number) & all == all })
     let gap = Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top) else 0
     return if gap == 0 then 0 else greatest(u256)
   }
