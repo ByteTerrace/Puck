@@ -514,11 +514,10 @@ Only [Forks](../src/compiler/passes/forks.puck) makes one, behind all other pass
 an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
 others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
 The pass reads off the branches which numbers lead to which arm, and hands stretches of numbers down from branch to
-branch. All branches of a search ask for one value, and the first that asks for another one ends it. A `select` by that
-value which an arm hands on, as the passes in front make one of a last branch whose sides only give a value, asks
-further: the arm is two. Where that value is the element of a constant table, or what a search in front gives that has a
-constant at each end and that nobody else reads, the list is that of the number behind it, composed entry by entry. The
-interpreter runs the branches, so each trial of machine code or of WebAssembly holds the switch against them.
+branch. All branches of a search ask for one value, and the first that asks for another one ends it. Where that value is
+the element of a constant table, or what a search in front gives that has a constant at each end and that nobody else
+reads, the list is that of the number behind it, composed entry by entry. The interpreter runs the branches, so each
+trial of machine code or of WebAssembly holds the switch against them.
 
 **A jump through a table has a comparison in front of it.** So a number outside of what its type says runs one of the
 arms, the last one of the list, and never leaves the function. What a type promises can come from outside of the
