@@ -259,7 +259,7 @@ export positional fn function(
   if not Pairing.run(&b.pairing, &w.s.body) { return tell_fault(&told, name, which, .room, .none, 0) }
   let out = stack(Emitted.Code)
   // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
-  Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
+  Targets.compile(&w, &m, f.inbound != .puck, &b.emitting.source, &out)
   if out.fault == .stands or out.fault == .tables or out.fault == .unsaved {
     return tell_frame(&told, name, which, &out)
   }

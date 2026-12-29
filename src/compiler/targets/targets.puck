@@ -35,7 +35,6 @@ import CodeNames
 import Supplies
 import Texts
 import Thunks
-import WebTarget
 
 /// Which target.
 export enum Which: u8 {
@@ -105,17 +104,16 @@ export positional fn prepare(
 
 /// Makes the code of the function that [w] shows, for the processor in [w], into [out]. [Leaves.Work] has the body, the
 /// names and the room. The caller says in [Leaves.Work.hides] whether the function has to do with secrets: then each
-/// buffer of its frame is erased before it returns. [kept] are steps whose buffers are erased beside. [outside] says
-/// whether code of others calls the function. What is wrong stands in [w] and in [out].
+/// buffer of its frame is erased before it returns. [outside] says whether code of others calls the function. What is
+/// wrong stands in [w] and in [out].
 export positional fn compile(
   w: &Isel.Work,
   m: &Pir.Module,
-  kept: [u32],
   outside: bool,
   from: &Memory.Source,
   out: &Emitted.Code,
 ) {
-  w.choose(&m, kept)
+  w.choose(&m)
   let s = &w.s
   if s.fault != .none { return }
   Lir.drop_unread(&s.code, &s.room)
@@ -137,21 +135,6 @@ export positional fn compile(
     x64 { Encode.encode(&s, &homes, &lives, outside, &from, &out) }
     arm64 { ArmEncode.encode(&s, &homes, outside, &from, &out) }
   }
-}
-
-/// Makes the code of all of [m] for [Which.web], which has no code of one function by itself: a module of WebAssembly
-/// with the functions [exports] for others, in [made] ([WebTarget.write]). Returns `false`, and tells why, where there
-/// is no code for it.
-export positional fn assembled(
-  room: &Supplies.Supply,
-  by: &Pages.System,
-  m: &Pir.Module,
-  exports: [WebTarget.Export],
-  order: WebTarget.Order,
-  told: &Texts.Writer,
-  made: &WebTarget.Made,
-) -> bool {
-  return WebTarget.write(&room, &by, &m, exports, order, &told, &made)
 }
 
 /// Makes the shader of the stage [stage] of [m] for [Which.shader], in [made] ([CardTarget.write]). Returns `false`,

@@ -820,7 +820,7 @@ positional fn frame_bytes(w: &Work, step: Pir.Step) {
 
 // Gives each buffer its number before any step is chosen: the return erases those that held a secret, also one that a
 // later step of a loop makes.
-positional fn buffers(w: &Work, m: &Pir.Module, kept: [u32]) {
+positional fn buffers(w: &Work, m: &Pir.Module) {
   let s = &w.s
   for at: u32 in 0..length(s.body.steps) {
     let step = s.body.steps[at] else { return }
@@ -834,7 +834,7 @@ positional fn buffers(w: &Work, m: &Pir.Module, kept: [u32]) {
     if step.shape != 0 { Hidden.ranges(&m, &s.room, step.shape, 0, &found) }
     // In a function that has to do with secrets each buffer is erased: one that no type says anything of may get one by
     // a store or a call, and zeros over a buffer that got none change nothing but the time.
-    if found.count == 0 and not s.hides and not any(for one in kept { one == at }) { continue }
+    if found.count == 0 and not s.hides { continue }
     for one in found.used() {
       let from = u32(min(one.from, 0xFFFFFF))
       let hidden = Operations.Hidden(buffer = number, from = from, to = u32(min(one.to, 0xFFFFFF)))
@@ -1792,9 +1792,8 @@ positional fn lookup(w: &Work, m: &Pir.Module, step: Pir.Step) {
   w.fetch(Address(base = from, index = strided.index, scale = strided.scale), 0, type, to)
 }
 
-/// Chooses the instructions of the function that [w] shows in [Leaves.Work.body]. [kept] are the steps that make a
-/// buffer which a secret may come to though no type says so.
-export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
+/// Chooses the instructions of the function that [w] shows in [Leaves.Work.body].
+export positional fn choose(w: &Work, m: &Pir.Module) {
   w.survey()
   IselLanes.fold(&w.s)
   if w.s.room.short {
@@ -1827,7 +1826,7 @@ export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
   s.asked = []
   s.code.hides = s.hides
   w.plan_conditions()
-  w.buffers(&m, kept)
+  w.buffers(&m)
   IselCalls.parameters(&s)
   w.region(&m, 0, End())
   if s.room.short { s.refuse(.room) }
