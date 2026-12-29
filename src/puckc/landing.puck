@@ -328,8 +328,8 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
   match one {
     seed { seeded(&m, &of, &t) }
     cases { cased(&m, &of, &t) }
-    std_web { library(&m, &of, &t, "std-web.txt", "also as WebAssembly", false) }
-    std_web_upper { library(&m, &of, &t, "std-web-upper.txt", "all of it for ISA 2 too", true) }
+    std_web { library(&m, &of, &t, "std-web", "as WebAssembly", false) }
+    std_web_upper { library(&m, &of, &t, "std-web-upper", "all of it for ISA 2 too", true) }
     passes { LandingTrials.through_passes(&m, &of, &t) }
     old_cases { LandingTrials.under_old_seed(&m, &of, &t) }
     explain { explained(&m, &of, &t) }
@@ -425,7 +425,7 @@ positional fn cased(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tal
   let anew = stack(Lists.List(u8))
   let other = stack(Lists.List(u8))
   let gone = stack(Lists.List(u8))
-  Landings.changes(&m.room, was.used(), is_now.used(), &anew, &other, &gone)
+  Landings.changes(&m.room, was.used(), is_now.used(), "cases/", &anew, &other, &gone)
   if anew.count != 0 { t.tells_bad(&m, ["newly failing:", anew.used()]) }
   if other.count != 0 { t.tells_bad(&m, ["says something else:", other.used()]) }
   if gone.count != 0 { t.tells(&m, ["no longer failing:", gone.used()]) }
@@ -433,12 +433,12 @@ positional fn cased(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tal
   t.compared(&m, total)
 }
 
-// The library once more for the web, which has to say [praise] behind `All checks passed`.
+// The library once more for the web, which has to say [praise] in its report. [name] is that of the group.
 positional fn library(
   m: &Shell.Shell,
   of: &LandingRuns.Setup,
   t: &LandingRuns.Tally,
-  log: [u8],
+  name: [u8],
   praise: [u8],
   upper: bool,
 ) {
@@ -450,10 +450,28 @@ positional fn library(
     LandingRuns.put_word(&m, &all, "--isa")
     LandingRuns.put_word(&m, &all, "upper")
   }
-  passes_check(&m, &of, &t, all.used(), log, praise)
+  lone_check(&m, &of, &t, all.used(), name, praise)
 }
 
-// Runs the check with the words [all], which passes if it ends with 0 and says `All checks passed` with [praise].
+// Runs the one check of a group, [name], with the words [all].
+positional fn lone_check(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  all: [u8],
+  name: [u8],
+  praise: [u8],
+) {
+  let kept = m.room.joined([name, "-apart.txt"])
+  let apart = stack(Lists.List(u8))
+  if not passes_check(&m, &of, &t, all, m.room.joined([name, ".txt"]), praise, "", kept, &apart) { return }
+  hold_apart(&m, &of, &t, kept, apart.used())
+}
+
+// Runs the check with the words [all] into the file [log], which passes if it ends with 0 and reports that nothing
+// failed, with [praise] in it ([Landings.not_passed]). Puts behind [apart] the blocks that it did not run both ways,
+// each behind [front]. Of one that does not pass the list is not whole, so it has those that the landing before kept in
+// [kept] with that front, where it did. Returns `false` if the check did not start.
 positional fn passes_check(
   m: &Shell.Shell,
   of: &LandingRuns.Setup,
@@ -461,21 +479,48 @@ positional fn passes_check(
   all: [u8],
   log: [u8],
   praise: [u8],
-) {
-  let code = of.run_seed(&m, &t, all, log) else { return }
+  front: [u8],
+  kept: [u8],
+  apart: &Lists.List(u8),
+) -> bool {
+  let words = m.room.joined([all, LandingRuns.words(&m, ["--one-way"])])
+  let code = of.run_seed(&m, &t, words, log) else { return false }
   let said = of.text_in(&m, log)
+  var why: [u8] = ""
   if code != 0 {
-    var why = Landings.line_with(said, ": error")
-    if why == "" { why = Landings.line_with(said, "puckc") }
-    t.tells_bad(&m, ["exit ", m.room.decimal(code), ": ", why, " (", log, ")"])
-    return
+    var line = Landings.line_with(said, ": error")
+    if line == "" { line = Landings.line_with(said, "puckc") }
+    why = m.room.joined(["exit ", m.room.decimal(code), ": ", line])
+  } else {
+    why = Landings.not_passed(&m.room, said, praise)
   }
-  let praised = Landings.line_with(said, "All checks passed")
-  if praised == "" or Texts.find(text = praised, part = praise) == none {
-    t.tells_bad(&m, ["did not say `All checks passed` with `", praise, "` (", log, ")"])
-    return
+  if why != "" { t.tells_bad(&m, [why, " (", log, ")"]) }
+  let before: [u8] = m.read(of.in_baseline(&m, kept)) else ""
+  let had = stack(Lists.List(u8))
+  if why != "" {
+    let lines = stack(Texts.Cursor(rest = before))
+    while lines.rest != "" bound greatest(u32) {
+      let line = lines.read_part('\n')
+      if line == "" or not Texts.starts_with(text = line, front = front) { continue }
+      m.room.push_all(&had, line)
+      m.room.push(&had, '\n')
+    }
   }
-  t.compared(&m, 1)
+  if had.count != 0 {
+    m.room.push_all(&apart, had.used())
+  } else {
+    Landings.put_apart(&m.room, said, front, &apart)
+    if why == "" { t.compared(&m, 1) }
+  }
+  return true
+}
+
+// Keeps the blocks [now] that did not run both ways in the file [kept] of the landing and holds them against those of
+// the landing before.
+positional fn hold_apart(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, kept: [u8], now: [u8]) {
+  t.keeps_file(&m, &of, kept, now)
+  let before: [u8]? = m.read(of.in_baseline(&m, kept))
+  Landings.judge_apart(&m.room, before else "", before != none, now, kept, &t.bad, &t.notes)
 }
 
 // The check of the program that `puckc` is, and with [scribbles] once more with `--scribble`, which has the prover hold
@@ -486,19 +531,22 @@ positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns
     LandingRuns.put_word(&m, &all, word)
   }
   if scribbles { LandingRuns.put_word(&m, &all, "--scribble") }
-  passes_check(&m, &of, &t, all.used(), if scribbles then "scribble.txt" else "own.txt", "")
+  lone_check(&m, &of, &t, all.used(), if scribbles then "scribble" else "own", "")
 }
 
 // Every other program of the checkout, each with a check of its own.
 positional fn other_programs(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let kept = "programs-apart.txt"
+  let apart = stack(Lists.List(u8))
   var count: u64 = 0
   for which in Systems.programs {
     if which == .puckc { continue }
     let word = Systems.program_word(which)
     let all = LandingRuns.words(&m, ["check", "--cores", "8", "--program", word])
-    passes_check(&m, &of, &t, all, m.room.joined(["program-", word, ".txt"]), "")
-    wrap(count += 1)
+    let log = m.room.joined(["program-", word, ".txt"])
+    if passes_check(&m, &of, &t, all, log, "", m.room.joined([word, ", "]), kept, &apart) { wrap(count += 1) }
   }
+  hold_apart(&m, &of, &t, kept, apart.used())
   t.compared(&m, count)
 }
 
@@ -575,7 +623,42 @@ positional fn held_output(
 positional fn explained(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let all = LandingRuns.words(&m, ["explain", "--cores", "2", "--check"])
   let code = of.run_seed(&m, &t, all, "explain.txt") else { return }
-  held_output(&m, &of, &t, "explain", code, of.text_in(&m, "explain.txt"))
+  held_failures(&m, &of, &t, code, of.text_in(&m, "explain.txt"))
+}
+
+// Holds the cases of `explain --check` that fail, in what it [said] as it ended with [code], against those of the
+// landing before: one that fails anew or says something else is wrong, and one that fails no longer is told.
+positional fn held_failures(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  code: u32,
+  said: [u8],
+) {
+  if code > 1 { t.tells_bad(&m, ["exit ", m.room.decimal(code)]) }
+  let plain = stack(Lists.List(u8))
+  Landings.put_plain(&m.room, said, &plain)
+  let kept = "explain.out"
+  t.keeps_file(&m, &of, kept, plain.used())
+  let total = Landings.programs_of(plain.used()) else {
+    t.tells_bad(&m, ["no summary line (explain.txt)"])
+    return
+  }
+  let before: [u8]? = m.read(of.in_baseline(&m, kept))
+  if let was = before {
+    let anew = stack(Lists.List(u8))
+    let other = stack(Lists.List(u8))
+    let gone = stack(Lists.List(u8))
+    Landings.changes(&m.room, was, plain.used(), "explain/", &anew, &other, &gone)
+    if anew.count != 0 { t.tells_bad(&m, ["newly failing:", anew.used()]) }
+    if other.count != 0 { t.tells_bad(&m, ["says something else:", other.used()]) }
+    if gone.count != 0 { t.tells(&m, ["no longer failing:", gone.used()]) }
+  } else {
+    t.no_baseline(&m, &of, "explain", kept)
+    if code != 0 { t.tells(&m, ["exit ", m.room.decimal(code), ", read explain.txt"]) }
+  }
+  t.tells(&m, [m.room.decimal(total), " programs"])
+  t.compared(&m, total)
 }
 
 positional fn formatted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {

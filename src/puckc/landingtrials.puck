@@ -107,8 +107,7 @@ export positional fn through_passes(m: &Shell.Shell, of: &LandingRuns.Setup, t: 
   let code = of.run_seed(&m, &t, all.used(), "passes.txt") else { return }
   let said = of.text_in(&m, "passes.txt")
   let count = m.room.decimal(programs.count)
-  if code != 0
-      or not Landings.has_line(said, m.room.joined(["All ", count, " programs say and do what they should."])) {
+  if code != 0 or (Landings.programs_of(said) else 0) != programs.count or not Landings.says_all_passed(said) {
     let heads = stack(Lists.List(u8))
     Landings.put_heads(&m.room, said, &heads)
     t.tells_bad(&m, ["exit ", m.room.decimal(code), " (passes.txt): ", heads.used(), Landings.last_line(said)])

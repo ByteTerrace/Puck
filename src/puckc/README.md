@@ -504,6 +504,13 @@ was made does the rest: the lanes `a` to `d` side by side where the machine has 
 the other, and then the groups that take all cores. `--only <group>`, as often as wanted, runs those alone in
 `out/t140-only`, which is nobody's baseline.
 
+A group that runs a `check` passes it where that ends with 0 and reports either `All checks passed.` or
+`No check failed, but not every block ran every way.`. It asks with `--one-way` for the list of the blocks that did not
+run both in the interpreter and as machine code, which names each by its file, function, kind and why, and keeps it. A
+block that the landing before did not have there, or one more of a name, makes the group `BAD`; a landing before that
+kept no list only has this noted. `explain` holds the cases that fail in the same way: one that fails anew or says
+something else is `BAD`, and one that fails no longer is noted.
+
 Each group says `name: ok` or `name: BAD why` and how long it took. A group that compared nothing, ended without a
 verdict or did not run is `BAD`. The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
 
@@ -758,9 +765,9 @@ Whether every world has a plan for each system is asked first. Each world is mad
 that what it took of the system is given back before the next one: on Linux all of them in one process meet the limit
 `vm.max_map_count`. Processes that need nothing of each other run side by side, as many as the cores hold or as
 `--cores` says, and one that plays worlds keeps two cores, so that what runs on several threads is tried. What they say
-comes in the same order every time. Each says it to a file under `out/states/said`, which the last line names, and
-of a run that plays worlds only one that failed says it here as well. What
-was wrong stands once more at the end, with whether `--keep` wrote [the states](../../spec/states.txt). `puckc states
+comes in the same order every time. Each says it to a file under `out/states/said`, which a line near the end names,
+and of a run that plays worlds only one that failed says it here as well. It says whether `--keep` wrote
+[the states](../../spec/states.txt), and what was wrong stands once more at the very end, behind `In short:`. `puckc states
 pinball` plays that world and its replays alone, and with `--keep` changes no line of another. It leaves out what is asked
 of all worlds together, so it is no substitute for the whole before a push.
 

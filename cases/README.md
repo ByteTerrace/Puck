@@ -16,7 +16,9 @@ page fragments, have code `CASE` and a path without a byte range.
 
 `check --each` gives the files to processes of `puckc` itself, one for each
 core or as many as `--cores` says, and says what they found in the order of
-the files. The number changes the time and nothing else.
+the files. The number changes the time and nothing else. The files that are
+reckoned to take long start first: those with more `// puckc` lines that make
+or run worlds (`hand`, `run`, `compose`, `states`), then the longer ones.
 
 `--platform web` runs the tests as WebAssembly beside the native trials, with a case as without one. What a case says
 is held against both: of the second, only a code that the first did not tell of that line counts.

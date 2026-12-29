@@ -47,14 +47,10 @@ const forms: [Form] = [("web", " as WebAssembly"), ("wide", " as WebAssembly wit
 const twice: Form = ("low", " as code for every x86-64 with each tick played twice")
 
 /// `puckc states`.
-export positional fn states(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
-  let code = compared(&m, &typed)
-  // A part says its lines to the run that asked for it, which names the folder itself.
-  if not CommandLines.given(&typed, CommandLine.opt_states_part) { say_folder(&m) }
-  return code
-}
+export positional fn states(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 { return compared(&m, &typed) }
 
-// Says where what the runs said lies, if any went.
+// Says where what the runs said lies, if any went. It stands in front of what was wrong in short, behind which nothing
+// else is said: whoever reads that takes each line for something that is wrong (`Landings.put_in_short`).
 positional fn say_folder(m: &Shell.Shell) {
   let home = Checkouts.home(&m)
   if home == "" { return }
@@ -64,7 +60,13 @@ positional fn say_folder(m: &Shell.Shell) {
   Shell.say(m.room.joined(["What each run side by side said lies in `", m.shown(folder), "`\n"]))
 }
 
-// All of `puckc states` but its last line. Returns the exit code.
+// Says where what the runs said lies, and ends the command, which somebody asked to stop.
+positional fn stopped(m: &Shell.Shell) -> u32 {
+  say_folder(&m)
+  return ended()
+}
+
+// All of `puckc states`. Returns the exit code.
 positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let keep = CommandLines.given(&typed, CommandLine.opt_keep)
   let only_one = CommandLines.given(&typed, CommandLine.opt_one)
@@ -93,6 +95,7 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if only_one {
     let has_plans = OneWorld.has_plans(&m, &wrong, home)
     let is_one = OneWorld.holds(&m, &wrong, home) and has_plans
+    say_folder(&m)
     wrong.say_again()
     return if is_one then 0 else 1
   }
@@ -117,6 +120,7 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   }
   let whole = names.count == 0
   if whole and not OneWorld.has_plans(&m, &wrong, home) {
+    say_folder(&m)
     Shell.say("The worlds have no common plan for all systems: what is wrong stands above. Nothing was played")
     Shell.say(if keep then ", and spec/states.txt stays as it is\n" else "\n")
     return 1
@@ -131,16 +135,16 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if not m.clear(m.shared) { return 1 }
   let pages = stack([Lists.List(Shell.Path); length(forms) + 1])
   let is_whole = play(&m, folders.used(), out, said, &wrong, &now, &pages)
-  if Os.times_asked() != 0 { return ended() }
+  if Os.times_asked() != 0 { return stopped(&m) }
   let pending = stack(Lists.List(Overwriting.Rewrite))
   let replay_ways = ways_of(whole = whole, keep = keep)
   let replays_hold = play_replays(&m, folders.used(), out, said, replay_ways, keep, &wrong, &pending)
-  if Os.times_asked() != 0 { return ended() }
+  if Os.times_asked() != 0 { return stopped(&m) }
   let is_one = not whole or OneWorld.holds(&m, &wrong, home)
-  if Os.times_asked() != 0 { return ended() }
+  if Os.times_asked() != 0 { return stopped(&m) }
   let leaves_nothing = not whole or Watched.leaves_nothing(&m, &wrong, home)
   let takes_saves = not whole or Followed.holds(&m, &wrong, home)
-  if Os.times_asked() != 0 { return ended() }
+  if Os.times_asked() != 0 { return stopped(&m) }
   if Cpu.is_there() and Cpu.isa_level() < 2 {
     Shell.say("This processor has nothing of ISA 2, so no world ran as code for it\n")
   }
@@ -223,14 +227,19 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     is_kept = Overwriting.write_all(&m, &pending.used())
   }
   let is_good = is_whole and apart == 0 and is_one and leaves_nothing and takes_saves and replays_hold
-  wrong.say_again()
+  say_folder(&m)
   if keep {
     Shell.say(if is_kept then "spec/states.txt is written\n"
         else "spec/states.txt stays as it is: nothing is kept while a world does not play or ends apart\n")
+    wrong.say_again()
     return if is_good and is_kept then 0 else 1
   }
   if wrong.differ != 0 { Shell.say("`puckc states --keep` writes the states of now, if they are meant\n") }
-  if wrong.differ != 0 or not is_good { return 1 }
+  if wrong.differ != 0 or not is_good {
+    wrong.say_again()
+    return 1
+  }
+  wrong.say_again()
   if whole { Shell.say("all ") }
   Shell.say_number(now.count)
   Shell.say(if whole then " worlds end in" else " asked for, and each ends in")
