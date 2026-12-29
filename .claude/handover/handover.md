@@ -5,7 +5,46 @@ Its cores differ: pin to thread 4 (4.84 GHz alone) and name thread and clock wit
 SteamOS 3.9.10, build 20261217.1, since the restart of 2026-12-27 18:56; all rows here are of 3.9.8, build 20261208.2. Six worlds and
 the self-link take the same time on both, within 1.2 %. A comparison still takes the old compiler and landing 66 along.
 
-## Read this first: the state at 2026-12-29, 00:40, landing 137 (2f45a4ec5d)
+## Read this first: the state at 2026-12-29, 05:52, landing 142 (c1c6ab66b6)
+
+The relay passed on the owner's word: no more new work. Nothing runs, and nothing here starts again before the owner or the relay says so.
+
+DONE AND REPORTED. Ratios are of time, new by old, unless the row says instructions.
+
+| what | result |
+|---|---|
+| branch `worlds-counted`, 7277165dce, 142 merged | ready: a landing counts the instructions of a tick of 19 worlds, and 1 percent more is BAD without `--moved <world>=<why>`. Its own check ended with 0. Not run: `--scribble`, a whole landing with it, Windows |
+| worlds, instructions, 141 by 140 and 142 by 141 | none has more; `worlds-counted/141.txt` and `142.txt` |
+| self-build, 140 by 139 | level: x1.001 and x0.999 |
+| `loops-that-leave` 953f67afa6 by 140 | loops that end early x0.501 and x0.502; map_insert 32768 x0.996, 2M x0.993; map_remove 32768 x0.981, 2M x1.011 |
+| `match` in a loop, a table from 6 runs on | x0.981 of 139, x0.892 of 140; from 5 runs on x1.020 and x1.027; patches in `match140` |
+| `match` with a frequent run, 140 by 139 | the table below |
+
+`match` of 5 to 9 runs with one frequent run, code of ISA 2, three seeds, cycles of 140 by those of 139, geometric mean of the frequent run written first, in the middle and last:
+
+| | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|
+| in a loop, `if` in front, 80 of 100 | 0.971 | 0.975 | 0.914 | 0.904 | 0.905 |
+| in a loop, `if` in front, 95 of 100 | 0.717 | 0.816 | 0.705 | 0.787 | 0.803 |
+| in a loop, plain, 80 of 100 | 1.007 | 1.104 | 1.011 | not run | not run |
+| in a loop, plain, 95 of 100 | 1.015 | 1.262 | 0.849 | not run | not run |
+| outside, `if` in front, 80 of 100 | 1.038 | 0.998 | 0.934 | 0.936 | 0.932 |
+| outside, `if` in front, 95 of 100 | 0.947 | 0.883 | 0.808 | 0.757 | 0.783 |
+| outside, plain, 80 of 100 | 1.005 | 0.981 | 0.983 | 0.980 | 0.999 |
+| outside, plain, 95 of 100 | 1.029 | 1.028 | 1.024 | 1.074 | 1.099 |
+
+The plain means hide the place: written first the frequent run gains, written last it loses, up to x1.710 (in a loop, 6 runs, 95 of 100) and x1.643 (outside, 9 runs, 95 of 100).
+
+WHERE THINGS LIE. Scripts and raw rows are only on this disk, in `out/bench` of the worktree `l136`: `three.py` (instructions of a tick), `job20.sh` with `aheadrows.py`, `ahead-rows.txt` and `m140/` (the table above), `leave2/` with `leave2rows.py` and `leave2maps.py`. Save them before `l136` is removed.
+`l137` to `l142` are the landings; `l142` holds the seed of the candidate 3c76bed286 uncommitted, never to be committed. `lleave` and `lleave2` are the two states of `loops-that-leave`, `l140t5` and `l140t6` the two throwaway compilers of `match140`.
+
+OPEN, all of it waiting for a word
+1. `loops-that-leave` 5e4bac3c81, the trap behind the function: neither clocked nor read. Then the suite and the self-build by it.
+2. list_append and the self-build on `rare-calls-behind` 34a78c1e8c.
+3. The count of each candidate `origin/landing-<N>` against the landing before, by the second generation of its compiler (`puckc seed`).
+4. The free hunt: map_find 512, map_remove 2M, the thresholds of the compiler that say that nothing has measured them.
+
+## Before that: the state at 2026-12-29, 00:40, landing 137 (2f45a4ec5d)
 
 How to measure stands in the section below. `puckc` from 136 on refuses a `PUCK_*` variable that it does not know: put `env -u PUCK_LLVM_BIN -u PUCK_DXC_BIN` in front.
 Scripts that run now lie in `out/bench` of the worktree `l136`. This branch is the worktree `zen4` (local branch `zen4-136`), pushed to `vnext-steam-machine`.
