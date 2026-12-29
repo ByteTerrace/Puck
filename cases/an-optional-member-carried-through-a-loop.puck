@@ -1,0 +1,84 @@
+// A struct with a member that may be `none` and a plain one goes through a loop, with the member there or not, kept,
+// set or emptied on the way. It gives what the same gives that is counted without the struct.
+module Modelled
+// What `through` has to give: whether the member is there and what it is, as plain numbers.
+fn model(there: bool, x: i32, n: u32, sets: bool, empties: bool, value: i32) -> i32 {
+  var has = there
+  var held = x
+  var b: i32 = 6
+  for i in 0..min(n, 3) {
+    b = 3
+    if sets {
+      has = true
+      held = value
+    }
+    if empties { has = false }
+  }
+  return b * 1000 + (if has then clamp(held, -100, 100) else 500)
+}
+
+struct Small { a: u8 in 0..=9? b: i32 }
+fn small(p: u8 in 0..=9?, n: u32, sets: bool, empties: bool) -> i32 {
+  var v: Small = Small(a = p, b = 6)
+  for i in 0..min(n, 3) {
+    v.b = 3
+    if sets { v.a = 4 }
+    if empties { v.a = none }
+  }
+  return clamp(v.b, 0, 100) * 1000 + (if let z = v.a then i32(z) else 500)
+}
+property(there: bool, x: u8 in 0..=9, n: u32 in 0..=3, sets: bool, empties: bool) {
+  let p: u8 in 0..=9? = if there then x else none
+  small(p = p, n = n, sets = sets, empties = empties) == model(
+        there = there,
+        x = i32(x),
+        n = n,
+        sets = sets,
+        empties = empties,
+        value = 4,
+      )
+}
+
+struct Above { a: u32 in 1..=9? b: i32 }
+fn above(p: u32 in 1..=9?, n: u32, sets: bool, empties: bool) -> i32 {
+  var v: Above = Above(a = p, b = 6)
+  for i in 0..min(n, 3) {
+    v.b = 3
+    if sets { v.a = 4 }
+    if empties { v.a = none }
+  }
+  return clamp(v.b, 0, 100) * 1000 + (if let z = v.a then i32(z) else 500)
+}
+property(there: bool, x: u32 in 1..=9, n: u32 in 0..=3, sets: bool, empties: bool) {
+  let p: u32 in 1..=9? = if there then x else none
+  above(p = p, n = n, sets = sets, empties = empties) == model(
+        there = there,
+        x = i32(x),
+        n = n,
+        sets = sets,
+        empties = empties,
+        value = 4,
+      )
+}
+
+struct Signed { a: i8 in -9..=-1? b: i32 }
+fn signed_one(p: i8 in -9..=-1?, n: u32, sets: bool, empties: bool) -> i32 {
+  var v: Signed = Signed(a = p, b = 6)
+  for i in 0..min(n, 3) {
+    v.b = 3
+    if sets { v.a = -4 }
+    if empties { v.a = none }
+  }
+  return clamp(v.b, 0, 100) * 1000 + (if let z = v.a then i32(z) else 500)
+}
+property(there: bool, x: i8 in -9..=-1, n: u32 in 0..=3, sets: bool, empties: bool) {
+  let p: i8 in -9..=-1? = if there then x else none
+  signed_one(p = p, n = n, sets = sets, empties = empties) == model(
+        there = there,
+        x = i32(x),
+        n = n,
+        sets = sets,
+        empties = empties,
+        value = -4,
+      )
+}

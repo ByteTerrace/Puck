@@ -1,0 +1,26 @@
+// A parameter that may be `none` arrives in a member that a loop carries. Behind the loop it may still be `none`, so
+// the question stands there, and the pattern is never read as a number.
+// puckc ask Second.g --code prints 2 times "cmp {..}, 255"
+module Second
+struct S { a: u8 in 0..=9? b: u32 }
+fn f(p: u8 in 0..=9?, n: u32) -> u32 {
+  var v: S = S(a = p, b = 6)
+  for i in 0..n { v.b = 3 }
+  if v.a != none { v.a = 7 }
+  return if let z = v.a then u32(z) else 100
+}
+example { f(p = none, n = 0) == 100 }
+example { f(p = none, n = 2) == 100 }
+example { f(p = 3, n = 2) == 7 }
+property(p: u8 in 0..=9, n: u32 in 0..=3) {
+  f(p = none, n = n) == 100 and f(p = p, n = n) == 7
+}
+
+fn g(p: u8 in 0..=9?, n: u32, all: [u32; 10]) -> u32 {
+  var v: S = S(a = p, b = 6)
+  for i in 0..n { v.b = 3 }
+  if v.a == none { } else { v.a = 7 }
+  return if let z = v.a then all[z] else 100
+}
+example { g(p = none, n = 2, all = stack([u32; 10])) == 100 }
+example { g(p = 1, n = 2, all = stack([1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10])) == 8 }

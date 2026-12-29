@@ -457,8 +457,8 @@ export struct Value {
   said_of: u32 = nowhere
   /// Whether it is a choice between numbers without a type, which in another choice goes as such a number does.
   is_bare: bool = false
-  /// Whether it is what one variant of an enum holds, in a variable whose members stand apart. It is any number while
-  /// the enum is another one, and what the prover knows of it holds only while it is that one.
+  /// Whether it is inside a `T?` or what one variant of an enum holds, in a variable whose members stand apart. Where
+  /// that is not there it is no number, so nothing is claimed of it: what the prover knows holds only while it is.
   is_held: bool = false
 }
 
