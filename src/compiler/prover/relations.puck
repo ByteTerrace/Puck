@@ -170,8 +170,8 @@ export struct Relations {
   stops: Lists.List(Stop)
   stop_of: &[u32]           // Of each value one more than its place there, or 0. Empty until there is one.
   is_idle: bool             /// Whether nothing gets here, by what is known.
-  /// Of each value the last step that can ask for it (`Meetings.finds_reads`). [join] has the atom that stands for others
-  /// be asked for as long as they are.
+  /// Of each value the last step that can ask for it (`Meetings.finds_reads`). [join] has the atom that stands for
+  /// others be asked for as long as they are.
   read_until: &[u32]
   left: u32                 /// How many more sums the proof may ask that runs.
   // Whether the proof left some sum alone only since it took as many facts as it may one after the other. One that did

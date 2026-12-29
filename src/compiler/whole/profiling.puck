@@ -1,6 +1,7 @@
 /// `puckc profile`: where the time of a run goes. A world plays as `puckc run` plays it, or a program is linked and
-/// started, this compiler too (`--self`), and about once a millisecond somebody looks from outside where each thread is ([Sampler]). Behind the run
-/// the places become functions and lines by what this compiler knows of the code that it made ([CodeMaps]).
+/// started, this compiler too (`--self`), and about once a millisecond somebody looks from outside where each thread is
+/// ([Sampler]). Behind the run the places become functions and lines by what this compiler knows of the code that it
+/// made ([CodeMaps]).
 ///
 /// The host, the node and the images are those of any other run, to the byte: nothing in them asks whether somebody
 /// looks. So whoever does not ask for a profile pays nothing for this.

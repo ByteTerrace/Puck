@@ -20,6 +20,7 @@ import Proof
 import Relations
 import Results
 import Spans
+import Types
 import Whereabouts
 
 const nowhere: u32 = Core.nowhere
@@ -50,10 +51,12 @@ export positional fn finds_leaves(k: &Proof.Knowledge) {
 export positional fn finds_reads(k: &Proof.Knowledge) {
   let values = length(k.body.values)
   let until: &[u32] = k.room.zeros(values)
+  let types = &k.types[0] else { return }
   for v in 0..u32(min(values, nowhere)) {
     let value = k.body.value(v)
     let op = if value.is == .result then k.body.step(value.of).op else .nothing
-    let is_told = Proof.kind_of(&k, value.type) == .bool and (Core.is_comparison(op) or Core.is_way(op))
+    let is = types.row(value.type).is
+    let is_told = is.form == .plain and is.kind == .bool and (Core.is_comparison(op) or Core.is_way(op))
     if not is_told { until[v] = greatest(u32) else { continue } }
   }
   for at in 0..u32(min(length(k.body.steps), nowhere)) {
@@ -84,6 +87,62 @@ positional fn is_spent(k: &Proof.Knowledge, atom: u32, from: u32) -> bool {
   return (k.r.read_until[atom] else greatest(u32)) < from
       and (k.r.uses_of.get(atom) else nowhere) == nowhere
       and (k.r.lanes.get(atom) else nowhere) == nowhere
+}
+
+// Of a chain of [links], each a branch on what the one before it gave around a comparison that it leaves with, how many
+// values each link finds wanted among those from before it, over all links.
+positional fn wanted_in_chain(k: &Proof.Knowledge, bool_type: u32, links: u32 in 1..=16) -> u32 {
+  let values = stack([Core.Value; 33])
+  let steps = stack([Core.Step; 48])
+  let operands = stack([u32; 32])
+  for n in 0..links {
+    let at = n * 3
+    let before = if n == 0 then 32 else n - 1
+    let compared = 16 + n
+    steps[at] = Core.Step(op = .branch, operands = Spans.between(at = n * 2, end = n * 2 + 1), value = n, count = 1)
+    steps[at + 1] = Core.Step(op = .unequal, value = compared, count = 1)
+    steps[at + 2] = Core.Step(op = .leave, operands = Spans.between(at = n * 2 + 1, end = n * 2 + 2), to = at)
+    values[n] = Core.Value(is = .result, type = bool_type, of = at)
+    values[compared] = Core.Value(is = .result, type = bool_type, of = at + 1)
+    operands[n * 2] = before
+    operands[n * 2 + 1] = compared
+  }
+  values[32] = Core.Value(is = .param, type = bool_type)
+  k.body = Core.Body(
+    steps = k.room.copy(steps),
+    values = k.room.copy(values),
+    regions = [],
+    operands = k.room.copy(operands),
+    numbers = [],
+    ways = [],
+    handed = [],
+  )
+  finds_reads(&k)
+  var all: u32 = 0
+  for m in 0..links {
+    for n in 0..m {
+      if not is_spent(&k, n, m * 3) { all = wrap(all + 1) }
+      if not is_spent(&k, 16 + n, m * 3) { all = wrap(all + 1) }
+    }
+  }
+  return all
+}
+
+// Only what the link before gave is wanted by the next, so twice the links are twice the values that ways tell of, and
+// not four times.
+example {
+  let tables = stack([Types.Table; 1])
+  let t = &tables[0]
+  t.arena.over(stack([u8; 16384]))
+  t.rows_room.over(stack([u8; 8192]))
+  t.runs_room.over(stack([u8; 1024]))
+  t.work.over(stack([u8; 256]))
+  t.start()
+  let k = stack(Proof.Knowledge)
+  k.arena.over(stack([u8; 1 << 16]))
+  k.room.open(&k.arena.source)
+  k.types = tables
+  wanted_in_chain(&k, t.plain(.bool), 8) == 7 and wanted_in_chain(&k, t.plain(.bool), 16) == 15
 }
 
 // Whether no other way than the one that the step [step] is can lead where that does, if it is the first. What such a way
