@@ -382,7 +382,7 @@ export fn decommit(by: &System, at: ptr, bytes: u64) {
     advise = (how) { madvise(at = by.third, address = at, length = bytes, advice = how) },
     protect = (mode) { mprotect(at = by.second, address = at, length = bytes, protection = mode) },
   )
-  if not safe { cannot_guard_pages() }
+  if not safe { fault("the system did not forbid access to the pages that are given back") }
 }
 
 // A guard needs the system to forbid access. Otherwise, clearing the bytes is enough.
@@ -452,8 +452,6 @@ example {
     }
   }
 }
-
-fn cannot_guard_pages() { while true bound 1 { } }
 
 /// Releases the whole reservation at [at], including committed pages. Use the size [bytes] passed to [reserve]. A
 /// `null` base does nothing. System errors go unreported.

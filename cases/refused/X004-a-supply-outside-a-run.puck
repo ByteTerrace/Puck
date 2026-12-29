@@ -1,0 +1,9 @@
+// A supply that no job began takes no shortage: the fault says so.
+module Unbegun
+import Supplies
+positional fn note(of: &Supplies.Supply) { of.mark_short() }
+example {  // says X004 "Supplies.mark_short faults: a shortage was recorded outside `run` or `open`"
+  let of = stack(Supplies.Supply)
+  note(&of)
+  true
+}
