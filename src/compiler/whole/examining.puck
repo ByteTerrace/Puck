@@ -577,6 +577,9 @@ export struct Session {
   has_passed: bool     // Whether they ran,
   has_again: bool      // and whether the interpreter ran what they made ([Tries.passes]).
   hidden: u32          // How many blocks take secrets.
+  /// A line for each block that did not run both ways, for each way in which it did not ([put_apart]), in memory of the
+  /// session.
+  apart: Lists.List(u8)
 }
 
 /// What the interpreter found out of each block.
@@ -766,7 +769,7 @@ export positional fn go(
     // compiler tells them apart.
     let image = stack(Binaries.Image)
     if Making.program(&h, order_of(host, tries, crew), &image) {
-      run_coded(&h, &room, &image, host, all, of, handed(&s), web_places, &told, crew, &by, tries)
+      run_coded(&h, &room, &image, host, all, of, handed(&s), web_places, &told, crew, &by, tries, way, &s.apart)
     }
   } else {
     for k in 0..length(of.left) {
@@ -800,6 +803,40 @@ positional fn order_of(host: Hosting.Host, tries: Tries, crew: Crews.Crew) -> Ma
     crew = crew,
     lines = polishes(host, tries),
     checks_trials = tries.scribbles,
+  )
+}
+
+/// What each line of [Session.apart] begins with. Whoever holds the lists of two checks against each other looks for it
+/// ([Landings]).
+export const apart_front: [u8] = "one way: "
+
+// Why a block did not run both ways, as such a line says it.
+const apart_stack: [u8] = "for its stack"
+const apart_steps: [u8] = "for its steps"
+
+// Puts the line of [Session.apart] for the block [one], which did not run both ways in [way] for the reason [why],
+// behind [to]. It names the block by its file, its function and its kind, and not by a line, which moves with each edit.
+positional fn put_apart(
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  one: Trying.Block,
+  way: Way,
+  why: [u8],
+  to: &Lists.List(u8),
+) {
+  let t = &Sourcing.table(&h.program)[0] else { return }
+  let unit = h.program.units.get(one.version.home) else { return }
+  let m = &(h.program.shown.get(one.version.home) else Modules.Shown(name = 0)).module[0] else { return }
+  let own = m.functions.get(one.version.function) else { return }
+  let kind: [u8] = match one.test.sort {
+    example { "example" }
+    property { "property" }
+    identity { "identity" }
+    else { "block" }
+  }
+  room.push_all(
+    &to,
+    room.joined([apart_front, name_of(way), ": ", unit.path, " ", t.run(own.name), " ", kind, " ", why, "\n"]),
   )
 }
 
@@ -1684,6 +1721,8 @@ positional fn run_coded(
   crew: Crews.Crew,
   by: &Pages.System,
   tries: Tries,
+  way: Way,
+  apart: &Lists.List(u8),
 ) {
   let failed = found.failed
   let left = found.left
@@ -1746,6 +1785,7 @@ positional fn run_coded(
         if let own = &told.units[block.version.home] { own.untried = true }
         let at = Sourcing.place_of(&h.program, block.version.home, block.test.node, 0)
         count_named(&h.program.room, &told.stacked, at)
+        put_apart(&h, &room, block, way, apart_stack, &apart)
       }
       continue
     }
@@ -1918,6 +1958,7 @@ positional fn run_coded(
           if let own = &told.units[one.version.home] { own.untried = true }
           let at = Sourcing.place_of(&h.program, one.version.home, one.test.node, 0)
           count_named(&h.program.room, &told.halted, at)
+          put_apart(&h, &room, one, way, apart_steps, &apart)
         }
         continue
       }

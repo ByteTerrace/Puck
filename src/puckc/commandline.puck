@@ -400,6 +400,10 @@ export const opt_unjudged: CommandLines.Option = CommandLines.Option(
   name = "--unjudged",
   says = "List the functions that the memory check left before their end, each with the module it is in.",
 )
+export const opt_one_way: CommandLines.Option = CommandLines.Option(
+  name = "--one-way",
+  says = "List each block that did not run both in the interpreter and as native code, with the way it ran in.",
+)
 export const opt_passes: CommandLines.Option = CommandLines.Option(
   name = "--passes",
   says = "Also interpret what the optimization passes make of the tests, and run the tests as native code without the passes.",
@@ -842,8 +846,8 @@ export positional fn with_command(
       summary = "Check sources and run their tests, or check links with --links.",
       details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
-        opt_links, opt_root, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged, opt_passes, upper_only,
-        opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_links, opt_root, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged, opt_one_way, opt_passes,
+        upper_only, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
@@ -1239,6 +1243,7 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       if CommandLines.given(&parsed, opt_fix) { return conflict(opt_each, opt_fix) }
       // The workers of `--each` tell what is wrong with each file and no more.
       if CommandLines.given(&parsed, opt_unjudged) { return conflict(opt_each, opt_unjudged) }
+      if CommandLines.given(&parsed, opt_one_way) { return conflict(opt_each, opt_one_way) }
     }
     if CommandLines.given(&parsed, opt_update_cases) {
       if CommandLines.given(&parsed, opt_fix) { return conflict(opt_update_cases, opt_fix) }
@@ -1577,6 +1582,7 @@ example {
   not accepts("check", ["a", "--update-cases", "--fix"])
   not accepts("check", ["a", "--update-cases", "--each"])
   not accepts("check", ["a", "--each", "--unjudged"])
+  not accepts("check", ["a", "--each", "--one-way"])
   not accepts("check", ["--worker", "pipe"])
   accepts("check", ["--each", "--worker", "pipe"])
   not accepts("help", ["nonsense"])

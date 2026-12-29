@@ -1,7 +1,7 @@
 /// `puckc check` on the new compiler: says what is wrong with the sources of some paths, runs their `example`,
 /// `property` and `identity` blocks, and holds the worlds and nodes that they declare against their modules.
 ///
-///     puckc check <file or folder>.. [--root <file>] [--each] [--fix] [--update-cases] [--json] [--unjudged]
+///     puckc check <file or folder>.. [--root <file>] [--each] [--fix] [--update-cases] [--json] [--unjudged] [--one-way]
 ///                 [--passes] [--isa upper] [--scribble] [--platform web] [--arm64 [<program>]]
 ///
 /// With one of the last five all blocks run once more ([Examining.Tries]).
@@ -72,6 +72,7 @@ struct Asked {
   fix: bool = false
   json: bool = false
   unjudged: bool = false
+  one_way: bool = false
   update: bool = false
   root: [u8] = ""
   worker: [u8] = ""
@@ -88,6 +89,7 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   asked.fix = CommandLines.given(&typed, CommandLine.opt_fix)
   asked.json = CommandLines.given(&typed, CommandLine.opt_json)
   asked.unjudged = CommandLines.given(&typed, CommandLine.opt_unjudged)
+  asked.one_way = CommandLines.given(&typed, CommandLine.opt_one_way)
   asked.update = CommandLines.given(&typed, CommandLine.opt_update_cases)
   asked.root = CommandLines.value(&typed, CommandLine.opt_root) else ""
   asked.worker = CommandLines.value(&typed, CommandLine.opt_worker) else ""
@@ -216,6 +218,8 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
       let unpaired = Examining.unpaired_words(&m.room, round.ran.hidden, round.ran.twice)
       if unpaired != "" { tell(m.room.joined([unpaired, ".\n"]), asked.json) }
     }
+    // Behind the report, which says how many and why.
+    if asked.one_way and round.apart != "" { tell(round.apart, asked.json) }
     if told.stays != 0 { tell(Swaps.kept_line(&m.room, told.stays), asked.json) }
     if told.untaken != "" { tell(Polishing.untaken_words(&m.room, told.untaken), asked.json) }
     break
@@ -259,7 +263,8 @@ struct Round {
   untried: Examining.Untried = Examining.Untried()
   unended: Examining.Untried = Examining.Untried()
   more: More = More()
-  partial: [u8] = ""      /// Which blocks did not run both ways ([Examining.one_way_words]).
+  partial: [u8] = ""      /// Which blocks did not run both ways ([Examining.one_way_words]),
+  apart: [u8] = ""        /// and a line for each of them ([Examining.Session.apart]).
 }
 
 // What the ways of a check tell beside what is wrong (`Examining.Told`), in memory of the command.
@@ -321,6 +326,7 @@ positional fn reading(
     add(&m, &round.more, found)
     say_partial(&m, &round, told, found, way, h.program.effort.test_steps)
   }
+  round.apart = m.room.copy(s.apart.used())
   Examining.end(&s)
   let is_right = has_begun and h.program.wrong == 0
   // The declarations of worlds and nodes are held against the modules where those are right.
@@ -486,14 +492,19 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
   }
 }
 
+/// How the report of a check ends that found all to pass, and how it does where nothing failed and some blocks did not
+/// run both ways. `puckc land` looks for these ([Landings]).
+export const all_passed: [u8] = "All checks passed."
+export const not_every_way: [u8] = "No check failed, but not every block ran every way."
+
 // How the report of a check in which nothing failed begins. [unread] says which blocks the ARM64 reader did not finish
 // [partial] which did not run both ways and [unrun] the lines of cases that were not run,
 // or nothing: of those it cannot be said that all checks passed. Like a block that another part of a check does not
 // judge, one of these leaves the exit code at 0.
 positional fn opening(unread: [u8], partial: [u8], unrun: [u8]) -> [u8] {
   if unread != "" { return "No check failed, but not every block was held." }
-  if partial != "" { return "No check failed, but not every block ran every way." }
-  return if unrun == "" then "All checks passed." else "No check failed, but not every line of a case was run."
+  if partial != "" { return not_every_way }
+  return if unrun == "" then all_passed else "No check failed, but not every line of a case was run."
 }
 
 example {
