@@ -3147,7 +3147,7 @@ example {
   behind(.bits_and, Odds(holds = part), Odds(holds = half), Odds(holds = part, wrong = 101)).wrong == 201
 }
 
-// What is left to do of the jumps of a condition: a jump by [condition], a jump to [label], or [label] to mark.
+// What is left to do of the jumps of a condition: a jump by `condition`, a jump to `label`, or `label` to mark.
 enum Leap: u8 { asked = 0 away = 1 here = 2 }
 
 struct Leaping {

@@ -70,8 +70,8 @@ const most_calls: u32 = greatest(u32)
 // A value that a condition is made of, and the step that asks it, while [plan] has not looked at it.
 struct Asks { value: u32 = 0 reader: u32 = 0 }
 
-// What is left to do of the jump of a condition: a jump by [value], the label [to] to bind, or what stands behind the
-// condition of the branch that is the step [value].
+// What is left to do of the jump of a condition: a jump by `value`, the label `to` to bind, or what stands behind the
+// condition of the branch that is the step `value`.
 enum Owed: u8 { jump = 0 bind = 1 behind = 2 }
 
 struct Due {
@@ -1067,7 +1067,7 @@ positional fn jump_part(w: &Work, one: Due, waiting: &Lists.List(Due)) {
       let body = &s.body
       let alone = Tallying.held(&body, first, odds)
       let other_odds = Tallying.left_open(step.op, odds, alone, Tallying.held(&body, second, Tallying.Odds()))
-      // Where one part that is [holds] decides it, each part jumps by itself; else the first can only pass.
+      // Where one part that is `holds` decides it, each part jumps by itself; else the first can only pass.
       if (step.op == .bits_or) == holds {
         s.room.push(&waiting, Due(value = second, holds = holds, to = to, odds = other_odds, guessed = guessed))
         s.room.push(&waiting, Due(value = first, holds = holds, to = to, odds = alone))

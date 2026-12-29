@@ -462,7 +462,7 @@ positional fn declaration(w: &Maker, known: &[Worlds.Known], own: u32) {
 }
 
 // Holds the world or node number [own] against its modules in [work], which also says what of a `raw` module its code
-// would run, and tells what is wrong. Returns what [Worlds.Work.check] does.
+// would run, and tells what is wrong. Returns what `Worlds.Work.check` does.
 positional fn held(w: &Maker, work: &Worlds.Work, own: u32) -> bool {
   let is_checked = work.check(own)
   if is_checked and all(for one in work.book.mistakes.used() { Said.remarks(one) }) {

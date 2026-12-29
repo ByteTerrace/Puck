@@ -13,5 +13,5 @@ fn read_late(d: &Wiping.Desk) -> u8 {
   Wiping.clear(d = d, by = 1)
   return new[0]
 }
-export fn above(d: &Wiping.Desk) -> u8 { return read_late(d = d) }
+export fn above(d: &Wiping.Desk) -> u8 { return read_late(d = &d) }
 // puckc check fails "Late.read_late, Late.above"
