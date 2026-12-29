@@ -1,18 +1,19 @@
 /// `puckc land <N>`: what a landing runs, with the same code on every system (`src/puckc/README.md`, "Landing").
 ///
-/// The groups are [Landings.rows]. Each runs `puckc` itself, or another program, keeps what it made in `out/t<N>`, holds
-/// it against `out/t<M>`, the landing before, and says `ok` or `BAD` with why. The command ends with 1 if one is `BAD`.
+/// The groups are [Landings.rows]. Each runs `puckc` itself, or another program, keeps what it made in `out/t<N>`,
+/// holds it against `out/t<M>`, the landing before, and says `ok` or `BAD` with why. The command ends with 1 if one is
+/// `BAD`.
 ///
 /// First the seed, alone, since it decides its threads. The seed that it made then does all the rest, so a landing runs
 /// the groups that the sources at hand declare. Each lane is a process of its own, which keeps what the groups of the
-/// lane find apart from the others. A group writes the file `.status/<name>.row` of the landing, `BAD` while it runs, so
-/// that one whose process dies is not taken for one that held. The table is made of those files.
+/// lane find apart from the others. A group writes the file `.status/<name>.row` of the landing, `BAD` while it runs,
+/// so that one whose process dies is not taken for one that held. The table is made of those files.
 ///
 /// The kept folder is what the next landing is held against:
 ///
 /// - `commit`, the commit that the landing began at,
 /// - `puckc.exe` or `puckc`, the seed that it made, which that commit does not have yet,
-/// - the files that [Landings.Row.keeps] names,
+/// - the files that [Landings.Row] names,
 /// - `landed`, the names of those, written when all groups have run, whatever their verdicts.
 ///
 /// All of that is asked of the folder of the landing before ahead of any removal: without it there is `NO BASELINE` and
@@ -23,6 +24,7 @@ import CommandLine
 import CommandLines
 import Commands
 import LandingRuns
+import LandingTrials
 import LandingWorlds
 import Landings
 import Lists
@@ -129,6 +131,11 @@ positional fn again(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRu
     LandingRuns.put_word(&m, &all, "--keep-states")
     LandingRuns.put_word(&m, &all, of.keeps)
   }
+  // The lanes run side by side or not by the cores that this command was told.
+  if m.most != 0 {
+    LandingRuns.put_word(&m, &all, "--cores")
+    LandingRuns.put_word(&m, &all, m.room.decimal(m.most))
+  }
   m.room.push_all(&all, LandingRuns.handed(&m))
   return all.used()
 }
@@ -202,6 +209,10 @@ positional fn front(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRu
   if not m.write(started, m.room.decimal(Os.now_ns()), false) { return Checkouts.cannot(&m, "write", started) }
   let seed_by = CommandLines.value(&typed, CommandLine.opt_seed_by) else ""
   of.seeds_by = if seed_by == "" then of.program else m.whole(m.room.copy(seed_by))
+  // Ahead of the seed, so that what Git does not give is told at once.
+  if Landings.is_chosen(of.chosen, .passes) or Landings.is_chosen(of.chosen, .old_cases) {
+    if not LandingTrials.prepare(&m, &of) { return CommandLine.failed }
+  }
   if not Landings.is_chosen(of.chosen, .seed) { return rest(&m, &typed, &of) }
   // Without a seed nothing behind it means anything.
   if not run_group(&m, &of, .seed) { return CommandLine.failed }
@@ -306,6 +317,8 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     cases { cased(&m, &of, &t) }
     std_web { library(&m, &of, &t, "std-web.txt", "also as WebAssembly", false) }
     std_web_upper { library(&m, &of, &t, "std-web-upper.txt", "all of it for ISA 2 too", true) }
+    passes { LandingTrials.through_passes(&m, &of, &t) }
+    old_cases { LandingTrials.under_old_seed(&m, &of, &t) }
     explain { explained(&m, &of, &t) }
     worlds_1 { LandingWorlds.on_one_core(&m, &of, &t) }
     worlds_check { LandingWorlds.checked(&m, &of, &t) }
@@ -313,9 +326,14 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     web_compose { LandingWorlds.composed(&m, &of, &t) }
     worlds_8 { LandingWorlds.on_eight_cores(&m, &of, &t) }
     format { formatted(&m, &of, &t) }
+    systemtrials { LandingTrials.system_trials(&m, &of, &t) }
+    hold { LandingTrials.held_programs(&m, &of, &t) }
+    kept { LandingTrials.reproductions(&m, &of, &t) }
     links { linked(&m, &of, &t) }
     own { own_check(&m, &of, &t, false) }
     scribble { own_check(&m, &of, &t, true) }
+    states { LandingTrials.every_state(&m, &of, &t) }
+    pages { LandingTrials.page_played(&m, &of, &t) }
   }
 }
 

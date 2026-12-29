@@ -102,6 +102,13 @@ export positional fn keeps_file(t: &Tally, m: &Shell.Shell, of: &Setup, name: [u
   if not m.write(path, text, false) { t.tells_bad(&m, ["cannot write ", name, ": ", m.why()]) }
 }
 
+/// Ends the group, which had nothing that could be compared, for the reason [why]. Only a group whose rule allows that
+/// says it.
+export positional fn nothing_to_compare(t: &Tally, m: &Shell.Shell, why: [[u8]]) {
+  t.done = m.room.joined(["none: ", m.room.joined(why)])
+  t.is_done = true
+}
+
 // ---- Programs
 
 /// The words [all] as a program takes them: each with a NUL behind it.

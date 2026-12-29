@@ -29,8 +29,9 @@ positional fn code_of(m: &Shell.Shell, one: LandingRuns.Job) -> [u8] {
   return if one.ran then m.room.decimal(one.code) else "?"
 }
 
-// Plays each world for 60 ticks on [cores] cores, [beside] at a time, into the folder [folder] of the landing, and keeps
-// a line for each in the file [result]: its name, its exit code and the digests of what it holds. Returns how many ran.
+// Plays each world for 60 ticks on [cores] cores, [beside] at a time, into the folder [folder] of the landing, and
+// keeps a line for each in the file [result]: its name, its exit code and the digests of what it holds. Returns how
+// many ran.
 positional fn play(
   m: &Shell.Shell,
   of: &LandingRuns.Setup,

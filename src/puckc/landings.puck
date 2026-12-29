@@ -1,6 +1,6 @@
 /// The groups of a landing as data, and how what a group found is judged, which files the next landing is held against,
-/// and what the table at the end says. `puckc land` runs them. Nothing here runs a program or reads a file, so the rules
-/// are tried without a landing.
+/// and what the table at the end says. `puckc land` runs them. Nothing here runs a program or reads a file, so the
+/// rules are tried without a landing.
 ///
 /// A group is `ok` only if it said how much it compared, and that was more than nothing: one that ends early, or finds
 /// nothing to look at, is `BAD`. So is a group that did not run.
@@ -9,6 +9,7 @@ import Arenas
 import Lists
 import Supplies
 import Texts
+import Views
 
 /// The groups of a landing, in the order of the table. Those of one lane run in this order.
 export enum Group: u8 {
@@ -16,22 +17,29 @@ export enum Group: u8 {
   cases = 1
   std_web = 2
   std_web_upper = 3
-  explain = 4
-  worlds_1 = 5
-  worlds_check = 6
-  web_link = 7
-  web_compose = 8
-  format = 9
-  links = 10
-  worlds_8 = 11
-  own = 12
-  scribble = 13
+  passes = 4
+  old_cases = 5
+  explain = 6
+  worlds_1 = 7
+  worlds_check = 8
+  web_link = 9
+  web_compose = 10
+  systemtrials = 11
+  hold = 12
+  kept = 13
+  format = 14
+  links = 15
+  worlds_8 = 16
+  own = 17
+  scribble = 18
+  states = 19
+  pages = 20
 }
 
 /// All of them, in that order.
 export const groups: [Group] = [
-  .seed, .cases, .std_web, .std_web_upper, .explain, .worlds_1, .worlds_check, .web_link, .web_compose, .format,
-  .links, .worlds_8, .own, .scribble
+  .seed, .cases, .std_web, .std_web_upper, .passes, .old_cases, .explain, .worlds_1, .worlds_check, .web_link,
+  .web_compose, .systemtrials, .hold, .kept, .format, .links, .worlds_8, .own, .scribble, .states, .pages
 ]
 
 /// When a group runs: [Lane.ahead] of all others, then the lanes [Lane.a] to [Lane.d] side by side, and then each group
@@ -39,8 +47,8 @@ export const groups: [Group] = [
 export enum Lane: u8 { ahead = 0 a = 1 b = 2 c = 3 d = 4 alone = 5 }
 
 /// What a group is: its name as `--only` and the table say it, when it runs and on how many cores, what it runs, the
-/// files that it keeps in the folder of the landing for the next one (a blank between two, none where [Row.against] says
-/// why), what it holds against the landing before, and what makes it `BAD` beside comparing nothing.
+/// files that it keeps in the folder of the landing for the next one (a blank between two, none where [Row.against]
+/// says why), what it holds against the landing before, and what makes it `BAD` beside comparing nothing.
 export positional struct Row {
   name: [u8]
   lane: Lane
@@ -89,6 +97,24 @@ export const rows: [Row; Group] = [
     "nothing: it has to pass by itself",
     "a failed check, or one that does not say that it ran all of it for ISA 2"
   ),
+  passes = (
+    "passes",
+    .b,
+    2,
+    "check --each --passes of some cases and of those that are new or changed",
+    "",
+    "nothing: they have to pass by themselves",
+    "a case that fails through the passes"
+  ),
+  old_cases = (
+    "old-cases",
+    .b,
+    2,
+    "check --each of the new and changed cases by the seed of the landing before",
+    "",
+    "that seed, under which a case that passes catches nothing by itself, which is told",
+    "a run that does not say how each of these cases fared"
+  ),
   explain = (
     "explain",
     .b,
@@ -134,6 +160,33 @@ export const rows: [Row; Group] = [
     "the digests of what each is composed of, of which other ones are told",
     "a world that is not composed, or that was composed before and is not now"
   ),
+  systemtrials = (
+    "systemtrials",
+    .d,
+    1,
+    "the trials of src/system on this system, and of the stops of a hosted program",
+    "",
+    "nothing: they have to hold by themselves",
+    "a trial that does not hold, or a program that does not link"
+  ),
+  hold = (
+    "hold",
+    .d,
+    1,
+    "check of each program of each folder of out/held, whose first line says whether it is wrong or right",
+    "held.txt",
+    "what is said of each program, in hold-<folder>.txt",
+    "other words than before, a folder that is gone, or a program without a mark or an answer"
+  ),
+  kept = (
+    "kept",
+    .d,
+    1,
+    "check of each program of out/reproductions",
+    "reproductions.txt",
+    "the first answer of each, which has to stay",
+    "a program without an answer, or with another one than before or none any more"
+  ),
   format = (
     "format",
     .d,
@@ -178,6 +231,24 @@ export const rows: [Row; Group] = [
     "",
     "nothing: it has to pass by itself",
     "a failed check"
+  ),
+  states = (
+    "states",
+    .alone,
+    8,
+    "states",
+    "",
+    "the lines in short that out/known-states.txt knows",
+    "a line in short that is not known"
+  ),
+  pages = (
+    "pages",
+    .alone,
+    8,
+    "page, and each of its worlds played under node by tests/pagevisits/plays.mjs",
+    "",
+    "nothing: each world has to play",
+    "a world that does not play, none that plays, or no node"
   )
 ]
 
@@ -245,14 +316,17 @@ export positional fn cores_beside() -> u32 {
   return sum
 }
 
+// The 8 cores that the lanes were laid out for: 3, 2, 2 and 1.
+example { cores_beside() == 8 }
+
 // ---- Verdicts
 
 /// What a group came to: whether it is `ok`, and the words behind that.
 export struct Judgement { ok: bool = false words: [u8] = "" }
 
-/// Judges a group by the lines [bad] that it told of what is wrong, by [done], what it compared, which only one that ran
-/// to its end has ([has_done]), and by its [notes]. [done] is a number in digits, or `none: ` and why there was nothing
-/// that could be compared, which only a group says whose rule allows that.
+/// Judges a group by the lines [bad] that it told of what is wrong, by [done], what it compared, which only one that
+/// ran to its end has ([has_done]), and by its [notes]. [done] is a number in digits, or `none: ` and why there was
+/// nothing that could be compared, which only a group says whose rule allows that.
 export positional fn judge(
   room: &Supplies.Supply,
   bad: [u8],
@@ -362,8 +436,8 @@ export positional fn has_line(text: [u8], line: [u8]) -> bool {
   return false
 }
 
-/// Puts the names of the files that the groups of [chosen] keep behind [to], one in a line. That is the file `landed` of
-/// a landing, with which the next one holds it to them.
+/// Puts the names of the files that the groups of [chosen] keep behind [to], one in a line. That is the file `landed`
+/// of a landing, with which the next one holds it to them.
 export positional fn put_kept(room: &Supplies.Supply, chosen: u32, to: &Lists.List(u8)) {
   for one in groups {
     if not is_chosen(chosen, one) { continue }
@@ -375,9 +449,9 @@ export positional fn put_kept(room: &Supplies.Supply, chosen: u32, to: &Lists.Li
   }
 }
 
-/// Whether a landing before has to have the file [name]. One with a file `landed` ([has_landed], whose text is [landed])
-/// has to have what that names. One without it has to have all if something else says that a landing wrote all of it
-/// ([is_whole]), and else what it lacks is only kept from now on.
+/// Whether a landing before has to have the file [name]. One with a file `landed` ([has_landed], whose text is
+/// [landed]) has to have what that names. One without it has to have all if something else says that a landing wrote
+/// all of it ([is_whole]), and else what it lacks is only kept from now on.
 export positional fn must_have(landed: [u8], has_landed: bool, is_whole: bool, name: [u8]) -> bool {
   return if has_landed then has_line(landed, name) else is_whole
 }
@@ -642,4 +716,183 @@ example {
   let one = failure_of("worlds/a/b.puck:12:3: error T001: not that")
   one.file == "worlds/a/b.puck" and one.said == "error T001: not that"
   failure_of("worlds/a/b.puck: error T001").file == "" and failure_of("All checks passed").said == ""
+}
+
+/// The cases that go through the passes at each landing, beside those that are new or changed.
+export const passed_cases: [[u8]] = [
+  "bits-moved-about", "an-inner-loop-writes-what-the-outer-keeps", "a-long-quotient-that-is-compared",
+  "a-long-quotient-with-an-else", "a-divisor-that-is-always-zero", "an-exact-quotient-before-an-else",
+  "quotients-of-128-bits", "enums-that-a-condition-compares", "payloads-that-leave-out-zero",
+  "a-quotient-beside-a-rest", "quotients-of-long-formulas", "ranges-of-fixed-numbers", "roots-of-numbers-of-any-length",
+  "views-that-a-loop-replaces", "turns-at-once", "a-quotient-that-fills-a-wider-place",
+  "conversions-that-never-fit-before-an-else", "what-never-fits-before-an-else", "quotients-and-roots-of-fixed-numbers",
+  "a-condition-asked-again", "elements-one-behind-the-other", "quotients-by-constants-of-each-type",
+  "small-enums-in-enums", "values-behind-a-limit", "values-of-several-parts"
+]
+
+// What the names of the programs of a case end in, beside the case itself.
+const beside_ends: [[u8]] = [".after", ".fixed", ".before"]
+
+/// Puts the case that a change of the file at [path] under `cases` changes behind [to], with its end: a program beside
+/// a case stands for that. Returns `false` for a file that is neither a source nor a page, which is run by no case.
+export positional fn put_case(room: &Supplies.Supply, path: [u8], to: &Lists.List(u8)) -> bool {
+  if Texts.ends_with(text = path, end = ".md") {
+    room.push_all(&to, path)
+    return true
+  }
+  if not Texts.ends_with(text = path, end = ".puck") { return false }
+  var stem = path[0..sat(length(path) - 5)]
+  let n = length(stem)
+  // `.before-2` is `.before` with a number.
+  let short = stem[0..sat(n - 1)]
+  if Texts.ends_with(text = short, end = "-")
+      and all(for c in stem[min(n, sat(n - 1))..] { Texts.is_digit(c = c) })
+      and Texts.ends_with(text = stem[0..sat(n - 2)], end = ".before") {
+    stem = stem[0..min(n, sat(n - 2))]
+  }
+  for end in beside_ends {
+    if Texts.ends_with(text = stem, end = end) {
+      stem = stem[0..min(length(stem), sat(length(stem) - length(end)))]
+      break
+    }
+  }
+  room.push_all(&to, stem)
+  room.push_all(&to, ".puck")
+  return true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = stack(Lists.List(u8))
+  for path in stack([
+    "cases/a.puck", "cases/b.after.puck", "cases/c.fixed.puck", "cases/d.before.puck", "cases/e.before-2.puck",
+    "cases/f-2.puck", "cases/g.md"
+  ]) {
+    put_case(&room, path, &one)
+    room.push(&one, ' ')
+  }
+  one.used() == "cases/a.puck cases/b.puck cases/c.puck cases/d.puck cases/e.puck cases/f-2.puck cases/g.md "
+  not put_case(&room, "cases/h.txt", &one)
+}
+
+/// Puts the path of each program that [text], what `check --each` said, tells of behind [to], one in a line.
+export positional fn put_heads(room: &Supplies.Supply, text: [u8], to: &Lists.List(u8)) {
+  let r = stack(Texts.Cursor(rest = text))
+  while true bound greatest(u32) {
+    let one = next_told(&r)
+    if one.head == "" { break }
+    room.push_all(&to, one.head)
+    room.push(&to, '\n')
+  }
+}
+
+// What a trial program says in its last line where all held, behind their number.
+const all_held: [u8] = " held, 0 did not."
+
+/// How many trials [line], the last one that a trial program said, says held where none did not, else 0.
+export positional fn held_of(line: [u8]) -> u64 {
+  let count = Texts.nth_part(line, ' ', 0)
+  if not Texts.ends_with(text = line, end = all_held) or length(count) + length(all_held) != length(line) { return 0 }
+  return Texts.parse_u64(text = count) else 0
+}
+
+example {
+  held_of("12 held, 0 did not.") == 12 and held_of("12 held, 1 did not.") == 0
+  held_of("0 held, 0 did not.") == 0 and held_of("x 12 held, 0 did not.") == 0
+}
+
+// How many of the first bytes of [text] are an answer of a check: `error` with its code, `All checks`, a code of PIR or
+// `puckc bug`. It is 0 for none.
+positional fn answer_length(text: [u8]) -> u64 {
+  if Texts.starts_with(text = text, front = "error ") {
+    let code = text[min(6, length(text))..]
+    let n: u64 = first_position(for c in code where (c < 'A' or c > 'Z') and not Texts.is_digit(c = c))
+        else length(code)
+    return if n == 0 then 0 else sat(n + 6)
+  }
+  if Texts.starts_with(text = text, front = "All checks") { return 10 }
+  if Texts.starts_with(text = text, front = "PIR") {
+    let code = text[min(3, length(text))..]
+    let n: u64 = first_position(for c in code where not Texts.is_digit(c = c)) else length(code)
+    return if n == 0 then 0 else sat(n + 3)
+  }
+  return if Texts.starts_with(text = text, front = "puckc bug") then 9 else 0
+}
+
+// An answer of a check.
+struct Answer { text: [u8] = "" }
+
+// Puts each answer of [text] behind [to], as often as it stands there.
+positional fn answers_of(room: &Supplies.Supply, text: [u8], to: &Lists.List(Answer)) {
+  var rest = text
+  while rest != "" bound greatest(u32) {
+    let n = answer_length(rest)
+    if n != 0 { room.push(&to, Answer(text = rest[0..min(n, length(rest))])) }
+    rest = rest[min(max(n, 1), length(rest))..]
+  }
+}
+
+/// The first answer of a check in [said], or nothing.
+export positional fn first_answer(room: &Supplies.Supply, said: [u8]) -> [u8] {
+  let all = stack(Lists.List(Answer))
+  answers_of(&room, said, &all)
+  return (all.used()[0] else Answer()).text
+}
+
+/// Puts the answers of a check in [said] behind [to], each once, in the order of their bytes and with a blank behind
+/// it.
+export positional fn put_answers(room: &Supplies.Supply, said: [u8], to: &Lists.List(u8)) {
+  let all = stack(Lists.List(Answer))
+  answers_of(&room, said, &all)
+  room.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a.text, b = b.text) })
+  var last: [u8] = ""
+  for one in all.used() {
+    if one.text == last { continue }
+    last = one.text
+    room.push_all(&to, one.text)
+    room.push(&to, ' ')
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let said = "a.puck:1:1: error T002: x\nerror T001: y\nerror T002: z\nPIR12 and puckc bug\n"
+  let all = stack(Lists.List(u8))
+  put_answers(&room, said, &all)
+  all.used() == "PIR12 error T001 error T002 puckc bug "
+  first_answer(&room, said) == "error T002" and first_answer(&room, "All checks passed") == "All checks"
+  first_answer(&room, "error : no code, PIRate") == ""
+}
+
+/// Puts the lines behind `In short:` in [said], what `states` said, behind [to], without the blanks around them.
+export positional fn put_in_short(room: &Supplies.Supply, said: [u8], to: &Lists.List(u8)) {
+  let r = stack(Texts.Cursor(rest = said))
+  var is_short = false
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if Texts.starts_with(text = line, front = "In short:") {
+      is_short = true
+      continue
+    }
+    let one = Texts.trimmed(line)
+    if not is_short or one == "" { continue }
+    room.push_all(&to, one)
+    room.push(&to, '\n')
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let short = stack(Lists.List(u8))
+  put_in_short(&room, "a\n  b\n\nIn short:\n  c\n  d\n", &short)
+  short.used() == "c\nd\n"
 }

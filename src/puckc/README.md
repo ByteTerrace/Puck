@@ -510,8 +510,18 @@ and that is not there, is `NO BASELINE`, and nothing changes. A folder without `
 `cases-new.txt`, and with a file `by-land` its seed and what its groups compare. A group that `landed` does not name keeps
 its first result and says so.
 
-Each group writes what the programs said to files of the landing, which its verdict names. The words of a verdict
-say where to look.
+Each group writes what the programs said to files of the landing, and the words of a verdict say where to look. Some
+groups read files of the checkout that Git does not have:
+
+| Path | Group | |
+|---|---|---|
+| `out/held/<folder>/*.puck` | `hold` | Small programs whose first line says `// wrong` or `// right`. Without a folder it is `BAD`. |
+| `out/reproductions/*.puck` | `kept` | Programs that have to be answered as they were. Without one it is `BAD`. |
+| `out/known-world-checks.txt` | `worlds-check` | The failures of the worlds that are known. Without the file none is. |
+| `out/known-states.txt` | `states` | The lines in short of `states` that are known. Without the file none is. |
+
+`pages` needs `node`, and is `BAD` without it. Where the layout of states changed with intent, `--keep-states <why>` has
+`states` write what it expects anew: review and commit what it wrote.
 
 ## A page of the web
 
