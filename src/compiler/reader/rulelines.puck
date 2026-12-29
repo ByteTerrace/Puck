@@ -466,10 +466,10 @@ positional fn asked(s: &Subjects.Subject, l: &Line, node: u32, word: [u8]) -> u3
 // The walks of a side call each other. [given] goes no further than the first of its names, numbers and operations that
 // is one too many for a rule ([Rules.most]), so no more are open at once than [given] and [gives] of each up to that
 // one, and no walk of a side that was read through goes deeper than it has of them.
-const most_open: u32 = 2 * Rules.most + 2
+const most_walking: u32 = 2 * Rules.most + 2
 
 // Goes through [node], and tells the first thing in it that no rule can say.
-positional fn given(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth most_open bound greatest(u32) {
+positional fn given(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth most_walking bound greatest(u32) {
   let at = ungrouped(&s, node)
   let rows = &l.rows[u8(l.side)]
   let nth = s.work.put(&rows, Row(node = at, of = Given(sort = .number), size = 1))
@@ -482,7 +482,7 @@ positional fn given(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth m
   return found
 }
 
-positional fn gives(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth most_open bound greatest(u32) {
+positional fn gives(s: &Subjects.Subject, l: &Line, node: u32) -> Given? depth most_walking bound greatest(u32) {
   let kind = s.kind(node)
   if kind == .Name { return name(&s, &l, node) }
   let word = if kind == .Binary then s.own(node) else s.word(node, 0)
