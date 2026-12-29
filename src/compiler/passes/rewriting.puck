@@ -141,6 +141,8 @@ export struct Walker {
   /// can tell more: how far it counts, and that it is never 0.
   hands: bool
   fails: bool                  /// Whether it met what it does not know. Then the function stays as it was.
+  /// Whether regions stand in each other more deeply than a walk goes ([Pir.most_regions]), and it fails for that.
+  is_deep: bool
   /// Whether the walk is in a side of a branch that seldom runs ([Scouting.Scout.seldom]).
   aside: bool
 }
@@ -275,7 +277,8 @@ positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth Pir.most_
 
 // The same, which gives nothing and stops the walk where regions stand in each other too deep. A call goes in and a
 // branch is threaded only where that leaves room ([goes_in], [has_room]), so this is left for code that has more than
-// [Pir.most_regions] of them as it is written, which no back end takes either.
+// [Pir.most_regions] of them as it is written, as a `match` with so many arms has: each arm stands in the `else` of the
+// one in front of it. No back end of a build takes such code either (R013).
 positional fn through(w: &Walker, g: &Frame, r: u32) -> Spans.Span {
   w.open = sat(w.open + 1)
   let made = steps(&w, &g, r) else lost(&w)
@@ -285,6 +288,7 @@ positional fn through(w: &Walker, g: &Frame, r: u32) -> Spans.Span {
 
 positional fn lost(w: &Walker) -> Spans.Span {
   w.fails = true
+  w.is_deep = true
   return Spans.Span()
 }
 

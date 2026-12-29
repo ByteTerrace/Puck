@@ -43,7 +43,9 @@ export const most_leaving: u32 = 1000
 
 /// How deep the regions of a function can stand in each other. A line that may leave puts the rest of its block into a
 /// region, and each of the 100 levels of blocks and expressions, with the 4 around them, can add one. One line can have
-/// more than one check that leaves, for which there is room for as many again.
+/// more than one check that leaves, for which there is room for as many again. Each arm of a `match` of numbers stands
+/// in the `else` of the arm in front of it, so a long one reaches this too and is refused by a build (R013). Its walks
+/// take a call for each region, which is why there is a limit at all.
 export const most_regions: u32 = 2 * most_leaving + 104
 
 /// The calls that are open at once in a walk that takes one for each region it goes into: one for the whole function
