@@ -322,6 +322,10 @@ export const opt_seconds: CommandLines.Option = CommandLines.Option(
   high = 86400,
   says = "Limit the recording time. Without another limit, worlds play for 10 seconds.",
 )
+export const opt_self: CommandLines.Option = CommandLines.Option(
+  name = "--self",
+  says = "Profile this compiler, built from the checkout. Its own arguments follow --.",
+)
 export const opt_code: CommandLines.Option = CommandLines.Option(name = "--code", says = "Show machine instructions.")
 export const opt_steps: CommandLines.Option = CommandLines.Option(
   name = "--steps",
@@ -801,12 +805,11 @@ export positional fn with_command(
   if name == verb_profile {
     let command = stack(CommandLines.Command(
       name = verb_profile,
-      operands = "<path>...",
-      summary = "Sample a program or world about once a millisecond.",
-      details = "Put paths first. A program runs to completion and takes arguments after --. Only worlds take run options. JSON Lines count samples by function and source line.",
-      least = 1,
+      operands = "[<path>...]",
+      summary = "Sample a program, a world or this compiler about once a millisecond.",
+      details = "Put paths first. A program runs to completion and takes arguments after --. Only worlds take run options. --self takes no paths. JSON Lines count samples by function and source line.",
       options = [
-        opt_seconds, opt_code, opt_function, opt_json, opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed,
+        opt_self, opt_seconds, opt_code, opt_function, opt_json, opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed,
         opt_frames, opt_platform_web_run, opt_isa, opt_data, opt_text, opt_network, opt_find, opt_split_screen,
         opt_record, opt_verify_replay, opt_replay, opt_export, opt_console, opt_paused, opt_devices
       ],
@@ -1177,6 +1180,20 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       return CommandLines.Problem(fault = .unknown_command, word = topic, other = nearest_verb(topic))
     }
   }
+  if name == verb_profile {
+    if CommandLines.given(&parsed, opt_self) {
+      if n > 0 { return refused("omit paths with", opt_self.name) }
+      // All else says how a world runs.
+      let own = stack([opt_self, opt_seconds, opt_code, opt_function, opt_json])
+      for o in command.options {
+        if CommandLines.given(&parsed, o) and not any(for one in own { one.name == o.name }) {
+          return conflict(opt_self, o)
+        }
+      }
+    } else if n == 0 {
+      return refused("supply paths or", opt_self.name)
+    }
+  }
   if name == verb_ask {
     for o in stack([opt_code, opt_steps]) {
       if not CommandLines.given(&parsed, o) { continue }
@@ -1425,6 +1442,9 @@ example {
   accepts("hand", ["a", "--ticks", "2", "--out-file", "a.replay"])
   accepts("replay", ["a.replay"])
   accepts("profile", ["a", "--", "--not-ours"])
+  accepts("profile", ["--self", "--function", "A.x", "--", "check", "a.puck"])
+  not accepts("profile", []) and not accepts("profile", ["a", "--self"])
+  not accepts("profile", ["--self", "--ticks", "2"])
   accepts("why", ["a", "A.x", "--tick", "2", "--compare-path", "abc"])
   accepts("check", ["a", "--platform", "web", "--passes"])
   accepts("check", ["a.puck", "--arm64"]) and accepts("check", ["--arm64", "a.puck"])
