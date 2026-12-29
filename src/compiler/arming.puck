@@ -3,9 +3,9 @@
 /// stops, where the code that ships would go on with a number of the claim.
 ///
 /// [arm] changes the steps in front of the passes: each claim gets the table of its words, which whoever settles it
-/// takes with it ([Folds.claim], [Edited.settle_claim]), and where lowering settled one already, the fault is put there.
-/// `puckc check` makes the machine code of its blocks this way and `puckc run --checked` a world. It costs a call of
-/// the fault and its words for each settled claim, and a table for each line that claims.
+/// takes with it ([Folds.claim], [Edited.settle_claim]), and where lowering settled one already, the fault is put
+/// there. `puckc check` makes the machine code of its blocks this way and `puckc run --checked` a world. It costs a
+/// call of the fault and its words for each settled claim, and a table for each line that claims.
 module Arming
 import Edited
 import Merged

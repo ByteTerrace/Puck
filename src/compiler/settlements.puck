@@ -11,8 +11,8 @@ import Pir
 import Supplies
 import Views
 
-/// The symbol of the table of words that the checked way of making code has a claim without a place of its own stop with
-/// ([Arming.arm]). A module has the table if its code is made that way, and only then.
+/// The symbol of the table of words that the checked way of making code has a claim without a place of its own stop
+/// with ([Arming.arm]). A module has the table if its code is made that way, and only then.
 export const words_name: [u8] = "'claim"
 
 /// What that way says where a settled claim is reached, in front of where the claim stands.
@@ -74,7 +74,7 @@ export positional fn placed(room: &Supplies.Supply, places: &Places, spot: Spot)
   var high = length(ends)
   while low < high bound 64 {
     let middle = low + (high - low) / 2
-    if (ends[middle] else spot.at) < spot.at { low = middle + 1 } else { high = middle }
+    if ends[middle] < spot.at { low = middle + 1 } else { high = middle }
   }
   return room.joined([spot.path, ":", room.decimal(low + 1)])
 }
@@ -121,8 +121,8 @@ positional fn put_line(room: &Supplies.Supply, to: &Lists.List(u8), one: Pir.Set
   room.push_all(&to, room.joined([" by ", who(one.by), "\n"]))
 }
 
-/// The list of the claims that were settled in [m], a line `settled: <function> <file>:<line> <claim> over <constant> by
-/// <who>` each, in the order of their bytes and each once. [place] says where a mark stands, or nothing.
+/// The list of the claims that were settled in [m], a line `settled: <function> <file>:<line> <claim> over <constant>
+/// by <who>` each, in the order of their bytes and each once. [place] says where a mark stands, or nothing.
 export positional fn listed(m: &Pir.Module, room: &Supplies.Supply, place: fn(mark: u32) -> [u8]) -> [u8] {
   let all = stack(Lists.List([u8]))
   for one in m.settled.used() {
@@ -170,7 +170,7 @@ export positional fn count_words(room: &Supplies.Supply, lines: [u8]) -> [u8] {
   return room.joined([
     room.decimal(many),
     if many == 1 then " claim of the checker is" else " claims of the checker are",
-    " settled over a value that breaks it, since nothing gets there. `puckc check --settled` lists those of a check.\n",
+    " settled over a value that breaks it, since nothing gets there. `puckc check --settled` lists those of a check.\n"
   ])
 }
 

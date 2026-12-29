@@ -295,7 +295,9 @@ struct Round {
 }
 
 // What the ways of a check tell beside what is wrong (`Examining.Told`), in memory of the command.
-struct More { cut: u32 = 0 stays: u32 = 0 untaken: [u8] = "" settled: [u8] = "" unread: Examining.Named = Examining.Named() }
+struct More {
+  cut: u32 = 0 stays: u32 = 0 untaken: [u8] = "" settled: [u8] = "" unread: Examining.Named = Examining.Named()
+}
 
 // Checks the sources that [v] asks for, runs their blocks in each of [ways], says what is wrong with them, and has [v]
 // keep what is right. The ways behind the first one run where that found nothing wrong. Returns `false`, and says

@@ -1077,7 +1077,9 @@ export positional fn with_command(
       details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
       least = 1,
       most = 1,
-      options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_answers_settled, opt_land_part],
+      options = [
+        opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_answers_settled, opt_land_part
+      ],
     ))
     return does(command = command, shared = shared)
   }

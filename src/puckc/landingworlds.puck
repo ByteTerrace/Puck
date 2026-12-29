@@ -340,10 +340,7 @@ export positional fn checked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landin
   for one in worlds.used() {
     let name = Paths.name_of(one.text)
     let world = m.room.joined(["worlds/", name])
-    let all = LandingRuns.words(
-      &m,
-      ["check", "--cores", "1", world, "--cache-at", of.cache, "--one-way", "--settled"],
-    )
+    let all = LandingRuns.words(&m, ["check", "--cores", "1", world, "--cache-at", of.cache, "--one-way", "--settled"])
     let log = of.in_folder(&m, m.room.joined(["checks/", name, ".txt"]))
     m.room.push(&jobs, LandingRuns.job(&m, all, log))
   }

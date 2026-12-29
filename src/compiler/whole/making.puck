@@ -414,8 +414,7 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push(&all, u8(order.target))
   for one in stack([
     order.windows, order.polishes, order.window, order.examples, order.is_library, order.shaders, order.keeps_on,
-    order.callers, order.runs_here, order.workloads, order.tells, order.lines, order.checks_trials,
-    order.lists_settled
+    order.callers, order.runs_here, order.workloads, order.tells, order.lines, order.checks_trials, order.lists_settled
   ]) {
     h.room.push(&all, u8(one))
   }

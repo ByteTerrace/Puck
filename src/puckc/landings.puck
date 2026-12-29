@@ -680,8 +680,8 @@ positional fn answer_of(answers: [u8], held: [u8]) -> [u8] {
 }
 
 /// Holds [now], the settled claims of a landing ([put_settled]), against [before], those of the landing before, where
-/// that kept them ([has_before]); [file] is where [now] is kept. A new one is wrong until [answers] says of its function
-/// why, which is then told, and one that is gone is told.
+/// that kept them ([has_before]); [file] is where [now] is kept. A new one is wrong until [answers] says of its
+/// function why, which is then told, and one that is gone is told.
 export positional fn judge_settled(
   room: &Supplies.Supply,
   before: [u8],
