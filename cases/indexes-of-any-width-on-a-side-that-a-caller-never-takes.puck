@@ -1,0 +1,118 @@
+/// A side that no caller takes still has its index where a function goes into a caller, and the numbers of the caller
+/// can make that index one that no table has. So an index of every width says in what range it lies, as one of a word
+/// does, and an address that lies before a table or far behind it, as `index` can count one, is a number like any
+/// other.
+module IndexesOfAnyWidthOnASideThatACallerNeverTakes
+
+const table: [u8; 4] = [10, 11, 12, 13]
+
+struct Cells { at: [u8; 4] = [1, 2, 3, 4] }
+
+struct Row { a: u8 b: u64 }
+
+const rows: [Row; 4] = [Row(a = 10, b = 1), Row(a = 11, b = 2), Row(a = 12, b = 3), Row(a = 13, b = 4)]
+
+// A `u128` that counts: of a table of constants, of an array that is read and of one that is written.
+fn read_u128(p: u128, q: u128 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then table[q - 2] else 7 }
+fn row_u128(p: u128, q: u128 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then rows[q - 2].a else 7 }
+fn held_u128(s: &Cells, p: u128, q: u128 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then s.at[q - 2] else 7 }
+fn written_u128(s: &Cells, p: u128, q: u128 in 1..=4) -> u8 {
+  if min(p, u128(q)) >= 2 {
+    s.at[q - 2] = 40
+    return min(s.at[0], 100) + min(s.at[1], 100)
+  }
+  return 7
+}
+
+// A `u256` that counts: of a table of constants, of an array that is read and of one that is written.
+fn read_u256(p: u128, q: u256 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then table[q - 2] else 7 }
+fn row_u256(p: u128, q: u256 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then rows[q - 2].a else 7 }
+fn held_u256(s: &Cells, p: u128, q: u256 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then s.at[q - 2] else 7 }
+fn written_u256(s: &Cells, p: u128, q: u256 in 1..=4) -> u8 {
+  if min(p, u128(q)) >= 2 {
+    s.at[q - 2] = 40
+    return min(s.at[0], 100) + min(s.at[1], 100)
+  }
+  return 7
+}
+
+// A `i128` that counts: of a table of constants, of an array that is read and of one that is written.
+fn read_i128(p: u128, q: i128 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then table[q - 2] else 7 }
+fn row_i128(p: u128, q: i128 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then rows[q - 2].a else 7 }
+fn held_i128(s: &Cells, p: u128, q: i128 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then s.at[q - 2] else 7 }
+fn written_i128(s: &Cells, p: u128, q: i128 in 1..=4) -> u8 {
+  if min(p, u128(q)) >= 2 {
+    s.at[q - 2] = 40
+    return min(s.at[0], 100) + min(s.at[1], 100)
+  }
+  return 7
+}
+
+// A `i64` that counts: of a table of constants, of an array that is read and of one that is written.
+fn read_i64(p: u128, q: i64 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then table[q - 2] else 7 }
+fn row_i64(p: u128, q: i64 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then rows[q - 2].a else 7 }
+fn held_i64(s: &Cells, p: u128, q: i64 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then s.at[q - 2] else 7 }
+fn written_i64(s: &Cells, p: u128, q: i64 in 1..=4) -> u8 {
+  if min(p, u128(q)) >= 2 {
+    s.at[q - 2] = 40
+    return min(s.at[0], 100) + min(s.at[1], 100)
+  }
+  return 7
+}
+
+// A `i32` that counts: of a table of constants, of an array that is read and of one that is written.
+fn read_i32(p: u128, q: i32 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then table[q - 2] else 7 }
+fn row_i32(p: u128, q: i32 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then rows[q - 2].a else 7 }
+fn held_i32(s: &Cells, p: u128, q: i32 in 1..=4) -> u8 { return if min(p, u128(q)) >= 2 then s.at[q - 2] else 7 }
+fn written_i32(s: &Cells, p: u128, q: i32 in 1..=4) -> u8 {
+  if min(p, u128(q)) >= 2 {
+    s.at[q - 2] = 40
+    return min(s.at[0], 100) + min(s.at[1], 100)
+  }
+  return 7
+}
+
+property(p: u128) { read_u128(p = p, q = 1) == 7 }
+property(p: u128) { row_u128(p = p, q = 1) == 7 }
+property(p: u128) { held_u128(s = stack(Cells()), p = p, q = 1) == 7 }
+property(p: u128) { written_u128(s = stack(Cells()), p = p, q = 1) == 7 }
+property(q: u8 in 2..=4) { read_u128(p = 9, q = u128(q)) == 8 + q }
+property(q: u8 in 2..=4) { row_u128(p = 9, q = u128(q)) == 8 + q }
+property(q: u8 in 2..=4) { held_u128(s = stack(Cells()), p = 9, q = u128(q)) == q - 1 }
+property(q: u8 in 3..=4) { written_u128(s = stack(Cells()), p = 9, q = u128(q)) == 1 + (if q == 3 then 40 else 2) }
+
+property(p: u128) { read_u256(p = p, q = 1) == 7 }
+property(p: u128) { row_u256(p = p, q = 1) == 7 }
+property(p: u128) { held_u256(s = stack(Cells()), p = p, q = 1) == 7 }
+property(p: u128) { written_u256(s = stack(Cells()), p = p, q = 1) == 7 }
+property(q: u8 in 2..=4) { read_u256(p = 9, q = u256(q)) == 8 + q }
+property(q: u8 in 2..=4) { row_u256(p = 9, q = u256(q)) == 8 + q }
+property(q: u8 in 2..=4) { held_u256(s = stack(Cells()), p = 9, q = u256(q)) == q - 1 }
+property(q: u8 in 3..=4) { written_u256(s = stack(Cells()), p = 9, q = u256(q)) == 1 + (if q == 3 then 40 else 2) }
+
+property(p: u128) { read_i128(p = p, q = 1) == 7 }
+property(p: u128) { row_i128(p = p, q = 1) == 7 }
+property(p: u128) { held_i128(s = stack(Cells()), p = p, q = 1) == 7 }
+property(p: u128) { written_i128(s = stack(Cells()), p = p, q = 1) == 7 }
+property(q: u8 in 2..=4) { read_i128(p = 9, q = i128(q)) == 8 + q }
+property(q: u8 in 2..=4) { row_i128(p = 9, q = i128(q)) == 8 + q }
+property(q: u8 in 2..=4) { held_i128(s = stack(Cells()), p = 9, q = i128(q)) == q - 1 }
+property(q: u8 in 3..=4) { written_i128(s = stack(Cells()), p = 9, q = i128(q)) == 1 + (if q == 3 then 40 else 2) }
+
+property(p: u128) { read_i64(p = p, q = 1) == 7 }
+property(p: u128) { row_i64(p = p, q = 1) == 7 }
+property(p: u128) { held_i64(s = stack(Cells()), p = p, q = 1) == 7 }
+property(p: u128) { written_i64(s = stack(Cells()), p = p, q = 1) == 7 }
+property(q: u8 in 2..=4) { read_i64(p = 9, q = i64(q)) == 8 + q }
+property(q: u8 in 2..=4) { row_i64(p = 9, q = i64(q)) == 8 + q }
+property(q: u8 in 2..=4) { held_i64(s = stack(Cells()), p = 9, q = i64(q)) == q - 1 }
+property(q: u8 in 3..=4) { written_i64(s = stack(Cells()), p = 9, q = i64(q)) == 1 + (if q == 3 then 40 else 2) }
+
+property(p: u128) { read_i32(p = p, q = 1) == 7 }
+property(p: u128) { row_i32(p = p, q = 1) == 7 }
+property(p: u128) { held_i32(s = stack(Cells()), p = p, q = 1) == 7 }
+property(p: u128) { written_i32(s = stack(Cells()), p = p, q = 1) == 7 }
+property(q: u8 in 2..=4) { read_i32(p = 9, q = i32(q)) == 8 + q }
+property(q: u8 in 2..=4) { row_i32(p = 9, q = i32(q)) == 8 + q }
+property(q: u8 in 2..=4) { held_i32(s = stack(Cells()), p = 9, q = i32(q)) == q - 1 }
+property(q: u8 in 3..=4) { written_i32(s = stack(Cells()), p = 9, q = i32(q)) == 1 + (if q == 3 then 40 else 2) }

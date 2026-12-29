@@ -380,7 +380,7 @@ positional fn looks_up(w: &Weaving.Loom, own: Core.Step, a: u32) {
     row = l.row(row).is.of
   }
   let within = l.range_here(a).meet(Bounds.between(0, max(all_of_it, 1) - 1))
-  let index = Counting.proved(&l, l.one(a), within)
+  let index = Counting.proved(&l, as_piece(&l, a), within)
   // A column for each piece and each lane of one, so that the variants of an enum, which lie in one place, are one.
   let pieces = stack(Lists.List(Lowered.Piece))
   l.pieces_of(type, 0, &pieces)
@@ -608,6 +608,12 @@ positional fn rooms(l: &Lowered.Lowered, own: Core.Step) {
   l.set_run(own.value, stack([is_there, made, n]))
 }
 
+// The index [v] as one number of the steps. It was proved to say an element of what it indexes, so of a number that
+// stands in words the lowest word is all of it.
+positional fn as_piece(l: &Lowered.Lowered, v: u32) -> u32 {
+  return if l.words_in(v) > 0 then l.as_type(v, Pir.single(kind = .u64)) else l.one(v)
+}
+
 // The place of the element [b] behind the place [a].
 positional fn element(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> Lowered.Place {
   let from = l.place(a)
@@ -620,11 +626,14 @@ positional fn element(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> Lo
       at = clamp(i256(from.at) + clamp(bytes, -(1 << 40), 1 << 40), least(i64), greatest(i64)),
     )
   }
-  // Which one it is was proved to lie there, so of a longer number the lowest word is all of it.
+  // A `prove` cannot name a number in words, and the passes leave a claim behind where a number is narrowed. So of a
+  // number that is longer than a word, what was proved of it is said of the word that stands for it.
   let word = Pir.single(kind = .u64)
-  let x = if l.words_in(b) > 0 then l.as_type(b, word) else l.one(b)
+  let x = as_piece(&l, b)
   let has = l.c.type(x)
-  let index = if has.kind.bytes() < 4 or has.kind.bytes() > 8 then l.into(x, word) else x
+  let narrow = if has.kind.bytes() < 4 or has.kind.bytes() > 8 then l.into(x, word) else x
+  let is_longer = l.words_in(b) > 0 or has.kind.bytes() > 8
+  let index = if is_longer then Counting.proved(&l, narrow, l.range_here(b).meet(Bounds.full(word.kind))) else narrow
   let made = l.give(Pir.Step(op = .index, number = size), stack([from.base, index]), Pir.single(kind = .ptr))
   return Lowered.Place(base = made, at = from.at)
 }
