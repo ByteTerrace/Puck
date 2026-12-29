@@ -347,7 +347,8 @@ export const shapes: [[u8]] = [
   forwarded, loaded_twice, read_between, put_back, written_in_part, read_wider, loaded_in_turns, handed_on,
   hands_on_beside_a_row, written_one_way, asked_twice, checked, called, called_beside, own_cells, own_given_away,
   own_cleared, own_in_turns, written_out, paired, asked_of_memory, read_on_one_way, through_three, read_again_in_turns,
-  read_next_turn, never_read, filled_and_read, written_behind_the_loads, own_or_given
+  read_next_turn, never_read, filled_and_read, written_behind_the_loads, own_or_given, counted_and_read,
+  counted_short
 ]
 
 /// The function with the steps [body], in memory of [room].
@@ -415,6 +416,13 @@ example {
   uncleared(filled_and_read) == 1
 }
 
+// A loop that carries its number, as a `for` does, leaves a buffer nothing to clear where it goes to the last element,
+// and one that stops an element short does not.
+example {
+  uncleared(counted_and_read) == 1
+  uncleared(counted_short) == 0
+}
+
 // What the walks alone leave of [op]: `Pairing` would have two turns of a loop in one, and two stores with them.
 positional fn walked(body: [u8], op: Pir.Op) -> u32? {
   let from = stack(Arenas.Arena)
@@ -442,6 +450,38 @@ const filled_and_read: [u8] = """
     %p = index %own, %i, 4
     store %five, %p + 0
     next
+  }
+  %k = and %x, %seven
+  %q = index %own, %k, 4
+  %m = load u32, %q + 0
+  store %m, %to + 0
+"""
+
+const counted_and_read: [u8] = """
+  %own = stack 256
+  %all = const u32 64
+  %n = loop bound 64 ends carry(%i: u32 = %zero) -> (u32) {
+    %p = index %own, %i, 4
+    store %five, %p + 0
+    %j = add %i, %one
+    %more = lt %j, %all
+    next %j while %more
+  }
+  %k = and %x, %seven
+  %q = index %own, %k, 4
+  %m = load u32, %q + 0
+  store %m, %to + 0
+"""
+
+const counted_short: [u8] = """
+  %own = stack 256
+  %all = const u32 63
+  %n = loop bound 63 ends carry(%i: u32 = %zero) -> (u32) {
+    %p = index %own, %i, 4
+    store %five, %p + 0
+    %j = add %i, %one
+    %more = lt %j, %all
+    next %j while %more
   }
   %k = and %x, %seven
   %q = index %own, %k, 4
