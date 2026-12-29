@@ -931,12 +931,15 @@ export positional fn no_place(c: &Writing.Writer, node: u32) {
   )
 }
 
-/// Tells that the loop [node] waits and goes over what is not there again behind a `wait`.
-export positional fn no_elements(c: &Writing.Writer, node: u32) {
+/// Tells that the loop [node] waits and goes over what is not there again behind a `wait`: what a call stands in, where
+/// [is_call], and else a view.
+export positional fn no_elements(c: &Writing.Writer, node: u32, is_call: bool) {
   c.s.tell(
     .E015,
     node,
-    "A loop over a view cannot wait\nnote: A view cannot be kept across a `wait`. Such a loop keeps its position and reads the elements again from a state or a constant.\nhelp: Go over an array of the state or a constant, or count the positions, as in `for i in 0..length(list)`.\nplaceholder: ",
+    if is_call
+        then "A loop cannot wait over an expression with a call\nnote: Behind a `wait` the loop names what it goes over again, and the call would run again.\nhelp: Name an array of the state or a constant alone, or count the positions, as in `for i in 0..length(list)`.\nplaceholder: "
+        else "A loop over a view cannot wait\nnote: A view cannot be kept across a `wait`. Such a loop keeps its position and reads the elements again from a state or a constant.\nhelp: Go over an array of the state or a constant, or count the positions, as in `for i in 0..length(list)`.\nplaceholder: ",
     "",
     "",
   )
