@@ -114,9 +114,10 @@ positional fn entered(
   marks: Types.Marks,
 ) -> u32 {
   let types = &c.s.desk.types[0] else { return 0 }
+  let lost: Types.Marks = if c.lost_default then .unsaid else .none
   var is = Types.Type(
     form = .record,
-    marks = marks,
+    marks = marks | lost,
     name = name,
     home = c.s.m.name,
     parts = types.enter_parts(parts),
@@ -159,6 +160,7 @@ positional fn retired_names(c: &Writing.Writer, node: u32) -> u32 {
 positional fn members(c: &Writing.Writer, node: u32, kind: Grammar.SyntaxKind, to: &Lists.List(Types.Part)) -> bool {
   var is_right = true
   var part = c.s.first(node)
+  c.lost_default = false
   while part != nowhere bound nowhere {
     if c.s.kind(part) == kind {
       let own = member(&c, part, if kind == .Field then .field else .member)
@@ -214,6 +216,7 @@ positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.P
     c.s.tell(.A004, value, "Arrays use member defaults here\nhelp: Set defaults on the members.", "", "")
     let equals = c.s.tree.tokens.token(sat(c.s.tree.node(value).first - 1))
     c.s.book.more(equals.start, c.s.tree.span(value).end, "\nplaceholder: ")
+    c.lost_default = true
     return own
   }
   if row.traits & .entries != .none {
@@ -224,6 +227,7 @@ positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.P
       "",
       "",
     )
+    c.lost_default = true
     return own
   }
   if row.is.form == .population {
@@ -232,6 +236,7 @@ positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.P
   }
   if row.is.form == .plain and Typing.names_open(&c.s, value) {
     let open = Typing.amount(&c.s, value)
+    if open == 0 { c.lost_default = true }
     return if open == 0 then own else begins_by(&c, value, own, open)
   }
   if row.is.form == .view and row.is.marks & (.one | .sized) == .none {
@@ -265,9 +270,13 @@ positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.P
       "",
       "",
     )
+    c.lost_default = true
     return own
   }
   own.start = Reckoning.start(&c, value, type)
+  // No run came of it. `0` alone gives none where that is right, for a struct and an array of structs.
+  let written = Typing.ungrouped(&c.s, value)
+  if own.start == 0 and not (c.s.kind(written) == .Number and c.s.word(written, 0) == "0") { c.lost_default = true }
   if own.bits != 0 and own.start != 0 { UsedBits.begins(&c, value, own) }
   return own
 }

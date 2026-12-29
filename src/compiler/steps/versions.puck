@@ -62,17 +62,12 @@ export struct Versions {
   handings: Lists.List(Weaving.Handing)
   lists: Lists.List(Pir.Type)
   has_table: Lists.List(bool)  // Of each symbol whether the program has a table or a cell of that name.
-  sound: &[Sound]           // Of each module whether code can be made of it,
-  is_whole_: &[bool]        // and the same as the workers read it.
+  is_whole_: &[bool]        // Of each module whether code can be made of it.
   noted: &[Spans.Span]      // Of each module its functions in the two lists below.
   addressed: Lists.List(bool)
   seconds: Lists.List(bool)
   is_noted: bool            // Whether what is noted is of the modules that there are.
 }
-
-/// Whether a module and all that it names are without a mistake. What one takes from another that has some is missing,
-/// and nobody tells that again.
-export enum Sound: u8 { unasked = 0 asked = 1 whole = 2 broken = 3 }
 
 // What one round works at.
 struct Round {
@@ -98,7 +93,6 @@ export positional fn begin(
 ) -> bool {
   if not v.o.open(types, others, root, &by) { return false }
   v.by = u64(address(by))
-  v.sound = v.o.room.zeros(length(others))
   v.is_whole_ = v.o.room.zeros(length(others))
   v.noted = v.o.room.zeros(length(others))
   return true
@@ -114,8 +108,7 @@ export positional fn close(v: &Versions) {
 export positional fn sees(v: &Versions, others: &[Modules.Shown]) {
   v.o.others = others
   v.is_noted = false
-  if length(v.sound) != length(others) {
-    v.sound = v.o.room.zeros(length(others))
+  if length(v.is_whole_) != length(others) {
     v.is_whole_ = v.o.room.zeros(length(others))
     v.noted = v.o.room.zeros(length(others))
   }
@@ -211,10 +204,12 @@ positional fn notes(v: &Versions) {
   v.addressed.truncate(0)
   v.seconds.truncate(0)
   for home in 0..u32(min(length(v.o.others), greatest(u32))) {
-    let whole = is_sound(&v, home)
-    v.is_whole_[home] = whole else { continue }
     let shown = v.o.others[home] else { continue }
     let m = &shown.module[0] else { continue }
+    // A mistake costs the functions that it took a part of ([Modules.Function.is_wrong]) their code, and no others:
+    // a constant of a module that imports this one still runs what is whole here.
+    let whole = not m.lacks_text and m.stops == 0
+    v.is_whole_[home] = whole else { continue }
     let count = m.functions.count
     let at = v.addressed.count
     for _ in 0..count {
@@ -237,21 +232,6 @@ positional fn notes(v: &Versions) {
     }
     v.noted[home] = Spans.Span(at = at, count = count) else { return }
   }
-}
-
-/// Whether the module [home] and all that it names are without a mistake.
-export positional fn is_sound(v: &Versions, home: u32) -> bool depth 200 bound greatest(u32) {
-  let had = v.sound[home] else { return false }
-  if had != .unasked { return had != .broken }
-  let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return false }
-  v.sound[home] = .asked else { return false }
-  var is_whole = not m.is_broken and m.stops == 0
-  for one in m.sees.used() {
-    let there = first_position(for it in v.o.others where it.name == one.name) else { continue }
-    if not (is_sound(&v, u32(there)) else false) { is_whole = false }
-  }
-  v.sound[home] = if is_whole then .whole else .broken else { return false }
-  return is_whole
 }
 
 // ---- Rounds

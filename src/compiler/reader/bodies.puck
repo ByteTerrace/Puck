@@ -812,7 +812,7 @@ positional fn call_line(c: &Writing.Writer, node: u32) {
   if found.is == .value and not is_maybe { Standalones.dropped(&c, found, node) }
   // An `else` says what happens where there is none, and not what becomes of what there is.
   if is_maybe and not found.can_drop and Invocations.route(&c, part, 0).means == .function {
-    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Bind the result with `let`.", "", "")
+    Standalones.leaves_unused(&c, node, "This call leaves its result unused\nhelp: Bind the result with `let`.")
   }
 }
 

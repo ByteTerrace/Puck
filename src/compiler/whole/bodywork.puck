@@ -47,6 +47,7 @@ export positional fn written(c: &Writing.Writer, at: u32) {
   // No code has a number without a type, so those of this function go when it is written.
   let digits = c.s.m.exacts.pool.used
   let told = c.s.book.mistakes.count
+  let spared = c.kept_whole
   Starting.begin(&c, at, f)
   match f.role {
     tick { Bodies.whole_tick(&c, block) }
@@ -76,8 +77,9 @@ export positional fn written(c: &Writing.Writer, at: u32) {
   }
   Starting.keep(&c, at)
   let new = c.s.book.mistakes.used()[told..] else []
-  // Code with a part that is broken lacks steps, also where the mistake was told in a module that this one uses.
-  let is_wrong = d.is_broken or any(for one in new { not Said.remarks(one) })
+  // Code with a part that is broken lacks steps, also where the mistake was told in a module that this one uses. Some
+  // mistakes take nothing from it ((`Standalones.leaves_unused`)).
+  let is_wrong = d.is_broken or count(for one in new where not Said.remarks(one)) > sat(c.kept_whole - spared)
   if let own = &c.s.m.functions.used()[at] { own.is_wrong = is_wrong }
   c.s.m.exacts.pool.used = digits
 }
