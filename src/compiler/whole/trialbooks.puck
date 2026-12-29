@@ -1,0 +1,73 @@
+/// What came of the blocks that commands before this one tried ([CachedTrials]), for all programs of one command:
+///
+///     s.known = TrialBooks.of(&m)     // before the blocks of a session of [Examining] run,
+///     TrialBooks.give(&m)             // and once what held can go to the file.
+///
+/// The file is read when somebody asks first, so a command that tries no block pays nothing for it.
+raw module TrialBooks
+import CachedTrials
+import Checkouts
+import Hosting
+import OwnCode
+import ResultFiles
+import Shell
+import Trapping
+import Views
+
+// The file of the runs, in the folder of the cache.
+const file: [u8] = "/trials"
+
+/// The book of the command [m], one or none: a compiler without a digest of what tries blocks has none, and neither has
+/// a command without a folder for its cache.
+export positional fn of(m: &Shell.Shell) -> &[CachedTrials.Book] {
+  if m.trials == null {
+    let held: &[u64] = m.room.zeros(size(CachedTrials.Book) / 8 + 1)
+    if length(held) == 0 { return [] }
+    m.trials = address(held)
+    let b = &view_from_pointer(&[CachedTrials.Book], m.trials, 1)[0]
+    b.trier = m.room.copy(OwnCode.trier() else "")
+    let home = Checkouts.home(&m)
+    let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
+    if b.trier != "" and folder != "" and b.results.open(by = &m.system) {
+      let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+      let _ = Trapping.open(&host)
+      let words = stack([u32; Trapping.answers])
+      Trapping.words(&host, m.lessens, &words)
+      b.words = m.room.copy(words[0..])
+      b.results.folder = b.results.room.copy(folder)
+      // Bytes that are not whole give nothing, and then each block runs.
+      let _ = b.results.read(m.read_cached(m.room.joined([folder, file])) else "", false)
+      b.verifies = m.verifies_cache
+      b.injects = m.injects_cache_fault
+      b.results.injects_fault = b.injects
+    }
+  }
+  let all = view_from_pointer(&[CachedTrials.Book], m.trials, 1)
+  return if all[0].results.is_open then all else []
+}
+
+/// Writes what came of the blocks that this command ran, for the next one. It does nothing where nothing is new.
+export positional fn give(m: &Shell.Shell) {
+  if m.trials == null { return }
+  let b = &view_from_pointer(&[CachedTrials.Book], m.trials, 1)[0]
+  if m.reports_cache {
+    if b.trier == "" {
+      Shell.warn("cache: this `puckc` was linked by one that gives no digest of what tries blocks, so each block runs\n")
+    } else if b.results.is_open {
+      let words = stack([
+        "cache: ",
+        m.room.decimal(b.known),
+        " runs of blocks known to hold, ",
+        m.room.decimal(b.anew),
+        " made anew, ",
+        m.room.decimal(b.keyless),
+        " that cannot be kept\n"
+      ])
+      Shell.warn(m.room.joined(words))
+    }
+    b.known = 0
+    b.anew = 0
+    b.keyless = 0
+  }
+  if b.results.is_open { ResultFiles.give(&m, &b.results, file) }
+}

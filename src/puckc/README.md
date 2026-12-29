@@ -687,9 +687,20 @@ counted, and one that the interpreter gives up is counted as not tried to its en
 runs as machine code, where the processor answers as it is. What such a check finds is cached apart from what one
 without the option finds.
 
+What came of each run of a block is in the file `trials`: a `check` that has to look into a file again, and the cases, run
+only the blocks for which something is new. The [key](../compiler/cache/cached_trials.puck) is of what runs. That is the
+machine code of all that the block reaches, as it was made and before it has a place, or in the interpreter its steps,
+and with that the inputs, the way, the limits, what the processor and the system answer, and the digest of what tries
+blocks. So a comment and a new name leave a block known, and so does a new `puckc` that makes the same code for it and
+tries it the same way. A block that reaches the system, a counter of the processor or a question for the processor runs
+each time, and `--cache-report` counts those. Of a program with a mistake nothing is kept. That a block was given up is
+kept with the line where that was, so the counts are the same with the cache as without it.
+The key does not have where the linker puts code, so what goes wrong only at some places is not found again for a block that is known. As WebAssembly all
+constants of a program are one table, and a new one has every block run again that reads memory.
+
 Which compiler a puckc is, for all that it caches, [the linker puts into it](../compiler/own_code.puck): the digest of
-the whole program as it is without that. So a new puckc makes and tries everything again, and proves and weighs again
-[what its own code asks for](#what-is-kept-of-a-line). No command reads its
+the whole program as it is without that. So a new puckc makes everything again. It proves, weighs and tries again only what
+[its own code asks for](#what-is-kept-of-a-line). No command reads its
 own file for it, since `puckc seed` can put another puckc in that place while one starts, and what the old one caches
 would then count as made by the new one. So a copy, a link to it and one that was moved aside are the same compiler. A
 file that somebody changes after the link still takes itself for what was linked, so change the sources and link again
@@ -705,7 +716,8 @@ it. A puckc for another system or processor has other digests. The maker proves 
 so its digest changes with the prover's.
 `link --cache-report` says of each part which modules its digest is of, by which chain of names each of them is reached,
 and whether the puckc that links has the same one. A part for which not all code can be shown has no digest, and `link`
-says why. What is kept of a line goes by two of these, and all else that is cached by the whole puckc.
+says why. What is kept of a line goes by two of these, the runs of blocks by that of what tries them, and all else that
+is cached by the whole puckc.
 
 #### What is kept of a line
 

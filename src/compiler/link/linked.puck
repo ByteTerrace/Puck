@@ -92,15 +92,21 @@ export struct Piece {
   points: bool
 }
 
-/// Puts behind [to] all that decides what the function [one] is where it lies: what it begins on, its frame, its bytes
-/// and what each place of them names. The pair `of[2 * k]`, `of[2 * k + 1]` is what the caller has the place `k` stand
-/// for, so two functions that name the same put the same.
+/// Puts behind [to] all of the made code of the function [one] but its names and the lines of the source that it is
+/// of: what it begins on, its frame, where what seldom runs begins, its bytes and how many of them are code, how each
+/// place of them leads to what it names, and the bytes of its constants. The pair `of[2 * k]`, `of[2 * k + 1]` is what
+/// the caller has the place `k` stand for, so two functions that name the same put the same. A caller that says the
+/// names by itself hands nothing.
+///
+/// It is the one text of made code: the linker tells by it which versions came out the same, and the digests of the
+/// parts of the compiler and the keys of the runs of blocks are taken of it.
 export positional fn put_made(room: &Supplies.Supply, to: &Lists.List(u8), one: Piece, of: [u32]) {
-  room.push_number(&to, one.line)
-  room.push(&to, ' ')
-  room.push_number(&to, one.frame)
-  room.push(&to, ' ')
-  room.push_number(&to, length(one.bytes))
+  let fixups = length(one.fixups)
+  let shape: [u64] = [one.line, one.frame, one.body, code_bytes(one), fixups, length(one.constants), length(one.bytes)]
+  for word in shape {
+    room.push_number(&to, word)
+    room.push(&to, ' ')
+  }
   room.push_all(&to, one.bytes)
   for k in 0..length(one.fixups) {
     let x = one.fixups[k] else { break }
@@ -111,6 +117,11 @@ export positional fn put_made(room: &Supplies.Supply, to: &Lists.List(u8), one: 
       room.push_number(&to, word)
       room.push(&to, ' ')
     }
+  }
+  for x in one.constants {
+    room.push_number(&to, length(x.bytes))
+    room.push(&to, ' ')
+    room.push_all(&to, x.bytes)
   }
 }
 
