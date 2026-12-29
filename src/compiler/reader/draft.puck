@@ -1149,7 +1149,7 @@ positional fn is_held(d: &Draft, own: Local, at: u32) -> bool {
 }
 
 /// Begins a loop that carries the variables [changed], and enters its region. One that counts takes the number that it
-/// begins with and the one that it stays below from [counts], and has the type [type]. Returns its step.
+/// begins with and its end from [counts], and has the type [type]. Returns its step.
 export positional fn begin_loop(d: &Draft, step: Core.Step, counts: [u32], type: u32, changed: [u32]) -> u32 {
   let begins = stack(Lists.List(u32))
   let is_counted = length(counts) == 2
@@ -1183,7 +1183,7 @@ export positional fn begin_loop(d: &Draft, step: Core.Step, counts: [u32], type:
   if let own = &d.regions.used()[d.region] { own.params = Spans.between(at = params, end = d.values.count) }
   if let one = &d.open_ones.used()[sat(d.open_ones.count - 1)] {
     one.carried = carried
-    if is_counted { one.next = d.add(params, d.number(type, 1), type) }
+    if is_counted and step.sort != Core.inclusive { one.next = d.add(params, d.number(type, 1), type) }
   }
   return made
 }
@@ -1203,8 +1203,8 @@ export positional fn begins_with(d: &Draft, local: u32, type: u32, value: u32) {
   for one in d.open_ones.used() {
     if one.step == nowhere or d.step(one.step).op != .loop { continue }
     let nth = first_position(for it in (one.carried.view(d.carried.used()) else []) where it == local) else { continue }
-    let skips: u32 = if one.next == nowhere then 0 else 1
     let step = d.step(one.step)
+    let skips: u32 = if step.flags & .counts == .none then 0 else 1
     let params = (d.regions.get(step.region) else Core.Region()).params
     if let row = &d.values.used()[i64(params.at) + nth + skips] { row.type = type }
     if is_first { let _ = d.operands.set(index = i64(step.operands.at) + nth + skips, item = value) }
@@ -1223,7 +1223,13 @@ export positional fn again(d: &Draft, at: u32) {
   if d.is_dead { return }
   let one = d.opened(at)
   let given = stack(Lists.List(u32))
-  if one.next != nowhere { d.room.push(&given, one.next) }
+  let loop = d.step(at)
+  if loop.sort == Core.inclusive {
+    // The last turn has already left, so the next number fits.
+    d.room.push(&given, d.add(d.counter(at), d.number(loop.type, 1), loop.type))
+  } else if one.next != nowhere {
+    d.room.push(&given, one.next)
+  }
   let params = (d.regions.get(d.step(at).region) else Core.Region()).params
   for k in 0..one.carried.count {
     let local = d.carried.get(one.carried.at + k) else { break }

@@ -187,7 +187,7 @@ export positional fn tested(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
       let long = Counting.beside(&l, .at_most, a, 0, Edges.of(greatest(u32)))
       return l.both(.bits_and, .proved, long, Counting.beside(&l, .greater, b, 0, Edges.End()))
     }
-    trips { return Counting.beside(&l, .at_most, a, 0, Edges.power(32)) }
+    trips { return Counting.beside(&l, .at_most, a, 0, Edges.of(own.number)) }
     apart { return Counting.ask(&l, .unequal, a, b) }
     falls { return Counting.ask(&l, .less, a, b) }
     keeps { return kept(&w, at, own, a) }

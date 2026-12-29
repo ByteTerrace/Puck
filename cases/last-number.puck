@@ -1,0 +1,109 @@
+/// Check each number against its position. The count alone would miss a turn that visited the wrong number.
+// puckc check --passes
+// puckc ask LastNumber.through --code prints 1 time "cmp "
+// puckc ask LastNumber.lanes --code --ran ran "vpaddd ymm"
+module LastNumber
+
+fn extremes(last: T) -> bool where T in integer {
+  var seen: u32 = 0
+  for i: T in least(T)..=least(T) + 2 {
+    if i != least(T) + seen { return false }
+    wrap(seen += 1)
+  }
+  if seen != 3 { return false }
+  seen = 0
+  for i: T in greatest(T) - 2..=greatest(T) {
+    if i != greatest(T) - 2 + seen { return false }
+    wrap(seen += 1)
+  }
+  if seen != 3 { return false }
+  seen = 0
+  for i in greatest(T) - 2..=last {
+    if i != greatest(T) - 2 + seen { return false }
+    wrap(seen += 1)
+    if i == last { continue }
+  }
+  return seen == 3
+}
+example { extremes(last = greatest(u8)) }
+example { extremes(last = greatest(i8)) }
+example { extremes(last = greatest(u16)) }
+example { extremes(last = greatest(i16)) }
+example { extremes(last = greatest(u32)) }
+example { extremes(last = greatest(i32)) }
+example { extremes(last = greatest(u64)) }
+example { extremes(last = greatest(i64)) }
+example { extremes(last = greatest(u128)) }
+example { extremes(last = greatest(i128)) }
+example { extremes(last = greatest(u256)) }
+example { extremes(last = greatest(i256)) }
+
+fn through(n: u8) -> u32 {
+  var total: u32 = 0
+  for i in 0..=n { wrap(total += i) }
+  return total
+}
+property(n: u8) { through(n = n) == u32(n) * (u32(n) + 1) / 2 }
+fn before(n: u8) -> u32 {
+  var total: u32 = 0
+  for i in 0..n { wrap(total += i) }
+  return total
+}
+example { through(n = 255) == 32640 and before(n = 255) == 32385 }
+example { through(n = 4) == 10 and before(n = 4) == 6 }
+
+fn signed() -> i32 {
+  var total: i32 = 0
+  for i: i8 in -128..=127 { wrap(total += i) }
+  return total
+}
+example { signed() == -128 }
+
+fn empty() -> bool {
+  for i: u8 in 5..=4 { return false }
+  return true
+}
+example { empty() }
+
+fn lanes(to: &[u32; 256], from: [u32; 256]) {
+  for i: u8 in 0..=255 { to[i] = wrap(from[i] + 1) }
+}
+example {
+  let to = stack([u32; 256])
+  let from = stack([u32; 256])
+  for i in 0..256 { from[i] = i }
+  lanes(to = &to, from = from)
+  all(for i in 0..256 { to[i] == i + 1 })
+}
+
+fn kept(n: u8) -> u8 in 250..=255 {
+  var seen: u8 = 250
+  for i in 250..=n {
+    if i == 251 { continue }
+    seen = i
+  }
+  return seen
+}
+example { kept(n = 255) == 255 and kept(n = 251) == 250 and kept(n = 249) == 250 }
+
+fn one(n: u256) -> u256 {
+  var seen: u256 = 0
+  for i in n..=n { seen = i }
+  return seen
+}
+example { one(n = greatest(u256)) == greatest(u256) }
+example { positions(for i: u8 in 248..=255 where i == 255) == 128 }
+
+fn limited(first: u32, last: u32) -> u32? {
+  var total: u32 = 0
+  for i in first..=last bound 3 else { return none } { wrap(total += i) }
+  return total
+}
+example {
+  limited(first = 0, last = greatest(u32)) == none
+  limited(first = greatest(u32) - 2, last = greatest(u32)) == greatest(u32) - 5
+  limited(first = 5, last = 4) == 0
+}
+
+const table: [u32; 3] = [for i in 4294967293..=4294967295 { i }]
+example { table[2] == greatest(u32) }

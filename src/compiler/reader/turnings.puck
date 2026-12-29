@@ -6,7 +6,6 @@ import Chances
 import Constants
 import Core
 import Draft
-import Edges
 import Indexing
 import Lists
 import Operators
@@ -312,7 +311,6 @@ export positional fn numbers_over(
   a: Writing.Found,
   b: Writing.Found,
 ) -> Range {
-  let d = &c.draft
   let ends = stack([a, b])
   for k in 0..2 {
     let one = ends[k]
@@ -348,9 +346,8 @@ export positional fn numbers_over(
     }
   }
   let from = end_of(&c, a, type, said, parts.from)
-  var until = end_of(&c, b, type, said, parts.until)
+  let until = end_of(&c, b, type, said, parts.until)
   if from == nowhere or until == nowhere { return Range() }
-  if parts.is_inclusive { until = d.add(until, d.number(type, 1), type) }
   return Range(from = from, until = until, type = type, is_right = true)
 }
 
@@ -373,24 +370,39 @@ export struct For {
   is_round: bool = false
 }
 
-// Asks that a loop over [over] which says no bound takes no more turns than 32 bits count.
-positional fn counted(c: &Writing.Writer, over: Range, parts: Each) {
-  let is_narrow = Operators.kind_of(&c, over.type).bytes() <= 4
-  if over.over != .numbers or (is_narrow and not parts.is_inclusive) { return }
-  let trips = c.draft.subtract(over.until, over.from, over.type)
-  let _ = c.draft.check(.trips, stack([trips]), 0, if parts.until == nowhere then parts.from else parts.until, nowhere)
+/// Asks that the distance between the ends of [over] leaves room in 32 bits for every turn, including the last.
+export positional fn counted(c: &Writing.Writer, over: Range, parts: Each) {
+  if over.over != .numbers { return }
+  let bytes = Operators.kind_of(&c, over.type).bytes()
+  if bytes < 4 or (bytes == 4 and not parts.is_inclusive) { return }
+  let d = &c.draft
+  let distance = d.subtract(over.until, over.from, over.type)
+  let at = d.check(.trips, stack([distance]), 0, parts.until, nowhere)
+  if let step = &d.steps.used()[at] {
+    step.number = if parts.is_inclusive then greatest(u32) - 1 else greatest(u32)
+  }
 }
 
 // Tells a `bound` without an `else` that a range between two known numbers takes more turns than. In a script one that
 // waits can stop in every turn, so it may be right to take fewer.
-positional fn too_short(c: &Writing.Writer, over: Range, own: Limit, node: u32) {
+positional fn too_short(c: &Writing.Writer, over: Range, own: Limit, loop: Core.Step) {
   if own.node == nowhere or own.other != nowhere { return }
   let d = &c.draft
   let from = d.constant(over.from) else { return }
   let until = d.constant(over.until) else { return }
-  let turns = Edges.minus(until, from)
+  let turns = until.minus(from).more(loop.sort)
   if turns.near() <= own.count { return }
-  if any(for at in node..max(node, c.s.tree.node(node).next) { c.s.kind(at) == .Wait }) { return }
+  if any(for at in loop.node..max(loop.node, c.s.tree.node(loop.node).next) { c.s.kind(at) == .Wait }) { return }
+  if turns.near() > greatest(u32) {
+    c.s.tell(
+      .R009,
+      own.node,
+      "This range has more than 4294967295 turns\nhelp: Shorten the range or give the bound an `else`.",
+      "",
+      "",
+    )
+    return
+  }
   c.s.book.number = u32(clamp(turns.near(), 1, greatest(u32)))
   c.s.tell(
     .R009,
@@ -426,12 +438,14 @@ export positional fn each_opens(
     if not over.is_right and not d.is_dead { c.s.missed(node) }
     let until = if over.is_right then over.until else d.unknown_value(type)
     if not own.is_there and over.is_right { counted(&c, over, parts) }
-    if over.is_right and over.over == .numbers { too_short(&c, over, own, node) }
     let flags: Core.Traits = if own.is_there then .counts | .limited else .counts
-    let step = Core.Step(op = .loop, flags = flags, type = type, node = node, number = own.count)
+    let sort: u8 = if parts.is_inclusive then Core.inclusive else 0
+    let step = Core.Step(op = .loop, sort = sort, flags = flags, type = type, node = node, number = own.count)
+    if over.is_right and over.over == .numbers { too_short(&c, over, own, step) }
     let at = d.begin_loop(step, stack([from, until]), type, changed)
     let i = d.counter(at)
-    let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([i, until]))
+    let asks: Core.Op = if parts.is_inclusive then .at_most else .less
+    let asked = d.pure(Core.Step(op = asks, type = c.s.plain(.bool)), stack([i, until]))
     Settling.leave_unless(&c, at, asked, node)
     asks_left(&c, at, own, past, node)
     name_turn(&c, over, parts, at, node)
@@ -442,6 +456,30 @@ export positional fn each_opens(
   d.room.push(&c.around, Writing.Around(step = to.at, turn = to.next))
 }
 
+/// Finishes a turn of the loop [at], also on a `continue`. Leave before stepping past an inclusive end.
+export positional fn next_turn(c: &Writing.Writer, at: u32) {
+  let d = &c.draft
+  if d.is_dead { return }
+  let loop = d.step(at)
+  if loop.sort == Core.inclusive {
+    let last = d.reads(loop)[sat(loop.operands.count - 1)] else nowhere
+    let before = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([d.counter(at), last]))
+    let test = d.begin_way(
+      Core.Step(op = .branch, sort = Core.inclusive, flags = .made, node = loop.node),
+      stack([before]),
+    )
+    let _ = d.enter(test)
+    d.again(at)
+    d.end()
+    let _ = d.enter(test)
+    d.leave(at, [])
+    d.end()
+    let _ = d.close(test, [])
+  } else {
+    d.again(at)
+  }
+}
+
 /// Ends the last turn, and the loop.
 export positional fn each_ends(c: &Writing.Writer, turns: &For) {
   let _ = c.around.pop()
@@ -449,7 +487,7 @@ export positional fn each_ends(c: &Writing.Writer, turns: &For) {
     People.end(&c, turns.round)
     return
   }
-  c.draft.again(turns.at)
+  next_turn(&c, turns.at)
   c.draft.end()
   let _ = c.draft.close(turns.at, [])
 }

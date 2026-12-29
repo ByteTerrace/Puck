@@ -427,7 +427,6 @@ export struct Waiter {
   type: u32 = 0             /// The type of what is counted.
   i: u32 = nowhere          /// The counter,
   end: u32 = nowhere        /// and where it ends, if that is kept.
-  until: u32 = nowhere
   said: u32 = nowhere       /// The end as the source says it, where that is a constant or nothing keeps it.
   least: u32 = nowhere      /// What [Writing.Walk.least]
   most: u32 = nowhere       /// and [Writing.Walk.most] say.
@@ -486,10 +485,8 @@ export positional fn begins_each(
   state.i = if state.is_walk or c.s.word(node, 1) == "_" then d.declare(counter)
       else Designating.declare(&c, counter, parts.names)
   if not over.is_right and not d.is_dead { c.s.missed(node) }
-  state.until = if over.is_right then over.until else d.unknown_value(type)
-  // The end that the source says is the last number where the loop reaches it.
   state.is_reached = parts.is_inclusive
-  let said_end = if state.is_reached then d.subtract(state.until, d.number(type, 1), type) else state.until
+  let said_end = if over.is_right then over.until else d.unknown_value(type)
   let is_kept = any(for one in (own_script.scope.view(c.scopes.used()) else []) {
     one.node == node and one.sort == .end
   })
@@ -520,10 +517,7 @@ export positional fn begins_each(
   })
   let ends_each = not passes(&c, parts.body)
   let flags: Core.Traits = if own.is_there and not ends_each then .limited else .none
-  if not state.is_walk and not own.is_there and not ends_each {
-    let trips = d.subtract(state.until, first, type)
-    let _ = d.check(.trips, stack([trips]), 0, if parts.until == nowhere then parts.from else parts.until, nowhere)
-  }
+  if over.is_right and not own.is_there and not ends_each { Turnings.counted(&c, over, parts) }
   // A loop that waits in each turn counts its turns for one tick, and never gets past a limit.
   state.limit = if flags == .limited then own else Turnings.Limit()
   state.past = Turnings.begin_past(&c, state.limit, node)

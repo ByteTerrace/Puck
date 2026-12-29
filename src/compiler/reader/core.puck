@@ -377,7 +377,6 @@ export positional fn takes_loose(op: Op) -> bool {
     vector, lane, lane_at, insert, total, equal, unequal, less, at_most, greater, at_least, offset { true }
     // In a `wrap` only the low bits of these count.
     bits_or, bits_xor, shift_left { true }
-    // A loop counts to an end that can be one more than its type has.
     check, assume, trust, note, loop, leave, again, answer, nothing { true }
     else { false }
   }
@@ -454,7 +453,7 @@ export enum Check {
   /// asked while the program runs, and one that does not hold ends it, or goes to its `else`.
   turns
   calls              /// The function [Step.number], which counts its calls, can be called once more.
-  trips              /// The first, how often a loop without a `bound` turns, is no more than such a loop may.
+  trips              /// The distance between the ends of a loop is at most [Step.number].
   /// The first, so many ticks, is at most 4294967295, and the second is above zero: how long a `wait` lasts.
   lasts
 }
@@ -539,10 +538,15 @@ export struct Step {
   said: u64 = 0
 }
 
+/// A counted loop whose last operand is included. Its [Step.sort] adds one turn to the distance between the ends. Also
+/// marks the branch that either advances its counter or leaves on the last turn.
+export const inclusive: u8 = 1
+
 /// More that is said of a step.
 export flags Traits: u8 {
   none = 0
-  /// A [Op.loop] counts: its first parameter goes from its first operand on up to before the second one.
+  /// A [Op.loop] counts: its first parameter goes from its first operand up to the last operand. Only a loop of sort
+  /// [inclusive] visits that end.
   counts = 1
   /// It is not in the source, so nothing is told of it.
   made = 2

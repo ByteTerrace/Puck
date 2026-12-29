@@ -1092,8 +1092,12 @@ or agrees with the wider computation (`T050`). A loop that changes a variable wi
 For the high half of a product of two `u64` or two `u128` values, use
 `mul_wide(a, b) >> 64` or `mul_wide(a, b) >> 128` respectively.
 
-`for i in a..b` counts up in the endpoint type, defaulting to `u32`
-or `i32` for negative endpoints. `for d in depths` reads array, view or
+`for i in a..b` counts up to but excludes `b`, in the endpoint type, defaulting to `u32`
+or `i32` for negative endpoints. `for i in a..=b` includes `b`. It takes no turns if `a > b`.
+After the turn with `i == b` it ends without incrementing `i`, even on `continue`.
+So `for i: u8 in 0..=255` takes 256 turns and the counter stays a `u8`.
+
+`for d in depths` reads array, view or
 constant table elements in order, including rows with text and tuples. A view is
 taken once, where the loop begins, with its address and its length: what the body, or a call in it, then puts
 [into the place](../cases/views-that-a-loop-replaces.puck) where the view was changes nothing for the turns that follow.

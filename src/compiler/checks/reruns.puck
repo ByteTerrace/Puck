@@ -555,7 +555,7 @@ positional fn turns_twice(body: &Core.Body, own: Core.Step) -> bool {
   if from.is != .constant or until.is != .constant { return true }
   let first = body.numbers[from.of] else { return true }
   let end = body.numbers[until.of] else { return true }
-  return clamp(end.near(), -(1i128 << 100), 1i128 << 100) - clamp(first.near(), -(1i128 << 100), 1i128 << 100) > 1
+  return end.minus(first).more(own.sort).near() > 1
 }
 
 // Whether a loop around the call of a block [at] can hand it the same in two turns.

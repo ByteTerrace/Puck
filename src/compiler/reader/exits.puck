@@ -8,6 +8,7 @@ import Keeping
 import Launches
 import Modules
 import Testing
+import Turnings
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -73,7 +74,7 @@ export positional fn leave_loop(c: &Writing.Writer, node: u32, goes_on: bool) {
   if not goes_on {
     d.leave(one.step, [])
   } else if d.step(one.turn).op == .loop {
-    d.again(one.turn)
+    Turnings.next_turn(&c, one.turn)
   } else {
     // What counts the turns stands behind the body.
     d.leave(one.turn, [])

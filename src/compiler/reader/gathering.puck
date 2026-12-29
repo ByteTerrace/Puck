@@ -193,7 +193,7 @@ export positional fn counted(
     return d.pure(Core.Step(op = .least, type = Operators.bare(&c, type)), stack([at, at]))
   }
   let ends = d.subtract(until, from, d.type_of(until))
-  let bits = bits_of(d.constant(ends) else Edges.End())
+  let bits = bits_of((d.constant(ends) else Edges.End()).more(d.step(d.value(i).of).sort))
   if bits == 0 {
     c.s.tell(
       .T018,
