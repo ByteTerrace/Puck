@@ -78,6 +78,7 @@ export enum Wrong: u32 {
   generation = 8       /// a slot that is taken has the generation 0
   made = 9             /// a pool in a slot has a number that its pool has not given
   fact = 10            /// what a struct says of its members does not hold
+  part = 11            /// the type is no `T?` of one number, where one is written ([fold])
 }
 
 /// Where bytes are no value of a layout.
@@ -301,8 +302,8 @@ fn gap_of(text: [u8], of: Type) -> u128? {
   return Measures.enum_gap(bytes = bytes, has_zero = has_zero, has_top = has_top)
 }
 
-// The number whose bits are the up to 16 [bytes], the lowest first.
-fn low_bits(bytes: [u8]) -> u128 {
+/// Returns the number whose bits are the up to 16 [bytes], the lowest first.
+export fn low_bits(bytes: [u8]) -> u128 {
   var bits: u128 = 0
   for k in 0..min(length(bytes), 16) {
     let one = bytes[k] else { break }
@@ -886,9 +887,9 @@ fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
 
 /// Returns what [stored] says, the bytes of [part], a `T?` of one number ([Type.folded]) of the descriptor [text] with
 /// the types [types]: `none`, or the bits of the value in the width of `T`. It does not ask whether `T` has that value
-/// ([mistake] does).
+/// ([mistake] does). It is `none` too where [part] is no such `T?`, which [fold] tells apart.
 export fn unfold(types: [Type], text: [u8], part: Type, stored: [u8]) -> u128? {
-  if Views.is_zero(of = stored) { return none }
+  if not part.folded or Views.is_zero(of = stored) { return none }
   let inner = types[part.of] else { return none }
   let gap = gap_of(text = text, of = inner) else { return none }
   let bytes: u32 in 1..=16 = part.bytes else { return none }
@@ -899,6 +900,7 @@ export fn unfold(types: [Type], text: [u8], part: Type, stored: [u8]) -> u128? {
 /// Puts to [stored] the bytes of [part], a `T?` of one number as for [unfold], that say [value]: `none`, or the bits of
 /// a value of `T`. Returns why `T` has no such value, and [stored] is then as it was, or `.none`.
 export fn fold(types: [Type], text: [u8], part: Type, value: u128?, stored: &[u8]) -> Wrong {
+  if not part.folded { return .part }
   if length(stored) != part.bytes { return .size }
   let number = value else {
     Views.clear(of = stored)
@@ -1080,4 +1082,76 @@ property(byte: u8) {
   block[6] = 0
   block[7] = byte
   l.holds(block) == (byte <= 2)
+}
+
+// A struct of `a: bool?`, `b: u32 in 0..=256?` and `c: Word?`, where `enum Word { taken full shut early }`: 12 bytes,
+// with `b` at 4 and `c` at 8. Each of the three is one number.
+const three_folded: [u8] = [
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 12, 0, 0, 0, 4, 0, 0, 0, 8, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0,
+  1, 0, 0, 0,  // 0: `bool`
+  2, 0, 0, 0,  // 1: `u8`
+  26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,  // 2: `u32 in 0..=256`
+  24, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0,  // 3: `Word`
+  5, 0, 't', 'a', 'k', 'e', 'n', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  4, 0, 'f', 'u', 'l', 'l', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  4, 0, 's', 'h', 'u', 't', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  5, 0, 'e', 'a', 'r', 'l', 'y', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,  // 4: `bool?`
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
+  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,  // 5: `u32 in 0..=256?`
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
+  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,  // 6: `Word?`
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
+  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  18, 0, 0, 0, 3, 0, 0, 0,  // 7: the struct
+  1, 0, 'a', 1, 0, 'a', 4, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  1, 0, 'b', 1, 0, 'b', 5, 0, 0, 0, 4, 0, 0, 0, 0, 0,
+  1, 0, 'c', 1, 0, 'c', 6, 0, 0, 0, 8, 0, 0, 0, 0, 0,
+  0, 0
+]
+
+// Each value of the three comes back from what it is stored as, which is not zeros, and what is stored is a value of
+// the struct. `none` is zeros and holds nothing.
+property(a: u8 in 0..=1, b: u32 in 0..=256, c: u8 in 0..=3) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 64]), text = three_folded) == .none
+  let block = stack([u8; 12])
+  l.holds(block)
+  let first = l.types[4] else { return false }
+  let second = l.types[5] else { return false }
+  let third = l.types[6] else { return false }
+  fold(types = l.types, text = l.text, part = first, value = u128(a), stored = block[0..1]) == .none
+  fold(types = l.types, text = l.text, part = second, value = u128(b), stored = block[4..8]) == .none
+  fold(types = l.types, text = l.text, part = third, value = u128(c), stored = block[8..9]) == .none
+  block[0] == a + 1 and load(u32, block[4..]) == b + 1 and block[8] == c + 1
+  l.holds(block)
+  unfold(types = l.types, text = l.text, part = first, stored = block[0..1]) == u128(a)
+  unfold(types = l.types, text = l.text, part = second, stored = block[4..8]) == u128(b)
+  unfold(types = l.types, text = l.text, part = third, stored = block[8..9]) == u128(c)
+  unfold(types = l.types, text = l.text, part = second, stored = stack([u8; 4])) == none
+}
+
+// One past what each admits as stored is no value, and a part that keeps a tag, or a length that is not its own, is
+// refused.
+example {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 64]), text = three_folded) == .none
+  let block = stack([u8; 12])
+  block[0] = 3
+  not l.holds(block)
+  block[0] = 0
+  store(u32, block[4..], 258)
+  not l.holds(block)
+  store(u32, block[4..], 0)
+  block[8] = 5
+  not l.holds(block)
+  let bare = l.types[0] else { return false }
+  let folded = l.types[4] else { return false }
+  let to = stack([u8; 2])
+  fold(types = l.types, text = l.text, part = bare, value = 1, stored = to[0..1]) == .part and to[0] == 0
+  fold(types = l.types, text = l.text, part = folded, value = 1, stored = to) == .size and to[0] == 0
+  unfold(types = l.types, text = l.text, part = bare, stored = stack([1u8])) == none
+}
 }
