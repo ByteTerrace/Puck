@@ -1035,6 +1035,11 @@ constant element, typed vector lane or typed loop bound. Only the final
 value must fit. For `u8`, `heat = max(heat - 180, 0)` works. Otherwise
 handle failure with `else` (`R001`). A call has its declared result type.
 
+On every processor, `min(a, b)` of two `float32` is `a` where `a < b` and else `b`, and `max(a, b)` is `a` where
+`a > b` and else `b`, lane by lane in vectors: where one is no number, and for `0.0` beside `-0.0`, both give `b`, with
+[its bits as they are](../cases/the-least-of-a-float-that-is-no-number.puck). So `clamp(x, lo, hi)` of an `x` that is
+no number is `min(lo, hi)`.
+
 An untyped binding takes the operand type. Mixed operands, branches,
 `min`, `max` and `clamp` use a wider enclosing type when available.
 Incompatible types such as `u32` and `i32` need conversion (`T001`).

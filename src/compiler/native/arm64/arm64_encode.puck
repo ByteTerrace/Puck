@@ -1047,14 +1047,12 @@ positional fn stop(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   }
 }
 
-// The row of a float instruction for the step [op].
+// The row of a float instruction for the step [op], which is `add`, `subtract`, `multiply` or `divide`.
 positional fn float_row(op: Pir.Op) -> u16 {
   return row(if op == .add then "fadd Fd,Fn,Fm"
       else if op == .subtract then "fsub Fd,Fn,Fm"
       else if op == .multiply then "fmul Fd,Fn,Fm"
-      else if op == .divide then "fdiv Fd,Fn,Fm"
-      else if op == .least then "fminnm Fd,Fn,Fm"
-      else "fmaxnm Fd,Fn,Fm")
+      else "fdiv Fd,Fn,Fm")
 }
 
 // `fcmp` sets N for less, Z and C for equal, C for greater, and C and V where one is no number (Arm ARM C7.2.59), so
@@ -1073,7 +1071,18 @@ positional fn float_two(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let a = w.read_in_vector(arg(&s, i, 0), ArmPlaces.first_vector)
   let b = w.read_in_vector(arg(&s, i, 1), ArmPlaces.second_vector)
   let r = w.open_vector(d, ArmPlaces.first_vector)
-  w.m.i(float_row(Pir.Op(i.member) else .nothing), "dnm", [r, a, b])
+  let op = Pir.Op(i.member) else .nothing
+  if op == .least or op == .greatest {
+    // The first where it is the lesser or the greater one, else the second as it is, also where one is no number and
+    // for the two zeros (`spec/lang.md`). No `fmin` or `fmax` does that: `fmin` and `fmax` give a NaN whichever
+    // operand is one, `fminnm` and `fmaxnm` the number beside a quiet one, and all four take -0.0 as the lesser zero
+    // (Arm ARM C7.2). `fcsel` moves bits, so a NaN stays as it came.
+    w.m.by_name("fcmp Fn,Fm", "nm", [a, b])
+    let takes_first: u32 = if op == .least then Arm64Moves.mi else Arm64Moves.gt
+    w.m.by_name("fcsel Fd,Fn,Fm,Cc", "zdnmc", [0, r, a, b, takes_first])
+  } else {
+    w.m.i(float_row(op), "dnm", [r, a, b])
+  }
   w.close_vector(d, r)
 }
 
