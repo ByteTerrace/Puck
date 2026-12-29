@@ -3,6 +3,7 @@
 module Ids
 import Core
 import Modules
+import Subjects
 import Types
 import Typing
 import Writing
@@ -141,6 +142,17 @@ export positional fn private(c: &Writing.Writer, node: u32, type: u32) {
     "Only `{a}` and the modules it names convert `{b}`\nhelp: Get the id from the table that makes it.",
     c.s.text(c.s.row(type).is.home),
     Typing.told(&c.s, type),
+  )
+}
+
+/// Tells at [node] that an id cannot be where no description of a layout has a place for it yet, which [there] says.
+export positional fn not_kept(s: &Subjects.Subject, node: u32, there: [u8]) {
+  s.tell(
+    .T056,
+    node,
+    "An id of a table is not {a} yet\nhelp: Keep a number there, and have the module of the id convert it.",
+    there,
+    "",
   )
 }
 

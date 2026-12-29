@@ -23,6 +23,7 @@ import Core
 import Decimals
 import Desks
 import Edges
+import Ids
 import Json
 import Kinds
 import Lists
@@ -87,6 +88,10 @@ export positional fn stand_in(c: &Writing.Writer, at: u32, opens: u32, node: u32
   }
   if does == .nothing {
     no_data(&c, node, type, "`Json.constant` is the whole value of a constant that says its type")
+    return nowhere
+  }
+  if c.s.row(type).traits & .holds_id != .none {
+    Ids.not_kept(&c.s, node, "written to a file")
     return nowhere
   }
   let asks = stack(Work)

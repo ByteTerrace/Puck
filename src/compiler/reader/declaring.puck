@@ -12,6 +12,7 @@ import Edges
 import Exporting
 import Families
 import Grammar
+import Ids
 import Lists
 import Modules
 import Naming
@@ -383,7 +384,7 @@ positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
   let parts = stack(Lists.List(Types.Part))
   // Scripts without a `state` stand for one that declares nothing.
   if c.s.kind(node) != .State {
-    if not Scripting.members(&c, 0, node, &parts) { return 0 }
+    if not Scripting.members(&c, 0, node, &parts) or not keeps_no_id(&c, node, parts.used()) { return 0 }
     let types = &c.s.desk.types[0] else { return 0 }
     return c.s.typed(Types.Type(
       form = .record,
@@ -404,6 +405,7 @@ positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
     part = c.s.after(node, part)
   }
   if not Scripting.members(&c, 0, node, &parts) { return 0 }
+  if not keeps_no_id(&c, node, parts.used()) { return 0 }
   let fact = c.s.child(node, .Fact)
   if fact != nowhere and c.s.m.is_raw {
     c.s.tell(
@@ -416,6 +418,20 @@ positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
     return 0
   }
   return entered(&c, own, own.name, parts.used(), .state)
+}
+
+// Whether no member of the state of [node], which are [parts], holds an id: the description of a state has no place
+// for one. The field of the source that does is told, or else [node], for what a script keeps.
+positional fn keeps_no_id(c: &Writing.Writer, node: u32, parts: [Types.Part]) -> bool {
+  let at = first_position(for one in parts where c.s.row(one.type).traits & .holds_id != .none) else { return true }
+  var found = node
+  var part = c.s.first(node)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .Field and c.s.name(part, 0) == (parts[at] else Types.Part()).name { found = part }
+    part = c.s.after(node, part)
+  }
+  Ids.not_kept(&c.s, found, "kept in state")
+  return false
 }
 
 // Tells what the field [node] of the state cannot be. A world has to know what it begins with, so where its type does
