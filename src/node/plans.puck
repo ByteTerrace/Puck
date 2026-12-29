@@ -870,34 +870,108 @@ export fn receive(p: &Plan, i: u32, record: [u8], state: &[u8]) -> Refusals.Why 
   return .none
 }
 
-/// Returns the first byte of the answer to ask [i] of [p] that is there and says no, `false` or `none`. All bytes
-/// behind it are zero.
-export fn declined(p: &Plan, i: u32) -> u8 {
-  let ask = &p.asks[i] else { return 0 }
+/// Clears the sample that the port [i] of [p] has in [state], and its tick: the record is then `none`. The caller
+/// writes who sent it. Needs [dress].
+export fn forget(p: &Plan, i: u32, state: &[u8]) {
+  let port = &p.ports[i] else { return }
+  let whole = state[port.offset..port.value + port.bytes] else { return }
+  Views.clear(of = whole)
+  let world = &p.blocks[0] else { return }
+  let layout = view_from_pointer(&[Layouts.Layout], world.layout.view, 1)
+  let part = layout[0].types[port.type] else { return }
+  // Of a record with a tag, zeros are `none`. One that is one number has a pattern for it, which need not be zeros.
+  if not part.folded { return }
+  let own = state[port.value..port.value + port.bytes] else { return }
+  let _ = Layouts.fold(types = layout[0].types, text = layout[0].text, part = part, value = none, stored = own)
+}
+
+// The type of the optional that [shape], the layout of a question or an answer, has as its one member, or `none` for one
+// without content.
+fn optional_of(shape: &Shape) -> u32? {
+  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
+  return member_at(layout = &layout[0], type = layout[0].root, offset = 0)
+}
+
+/// Writes `none` to [to], the bytes of the optional of [shape], a question or an answer: zeros, or the pattern of an
+/// optional that is one number.
+export fn blank(shape: &Shape, to: &[u8]) {
+  if shape.bytes == 0 { return }
+  Views.clear(of = to)
+  let type = shape.optional_of() else { return }
+  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
+  let part = layout[0].types[type] else { return }
+  if not part.folded { return }
+  let _ = Layouts.fold(types = layout[0].types, text = layout[0].text, part = part, value = none, stored = to)
+}
+
+// Returns whether [value], the bytes of the optional of [shape], say `none`.
+fn says_none(shape: &Shape, value: [u8]) -> bool {
+  let type = shape.optional_of() else { return Views.is_zero(of = value) }
+  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
+  let part = layout[0].types[type] else { return Views.is_zero(of = value) }
+  if not part.folded { return Views.is_zero(of = value) }
+  return Layouts.unfold(types = layout[0].types, text = layout[0].text, part = part, stored = value) == none
+}
+
+// The type of what `some` of the optional with a tag [part] holds, among those of [layout].
+fn payload_of(layout: &Layouts.Layout, part: Layouts.Type) -> u32? {
+  if part.form != .optional { return none }
+  let r = stack(Readers.Reader)
+  part.open_variants(text = layout.text, r = &r)
+  let one = stack(Layouts.Variant)
+  for _ in 0..r.entries() {
+    Layouts.next_variant(r = &r, form = part.form, to = &one)
+    if one.type != Layouts.nothing { return one.type }
+  }
+  return none
+}
+
+/// The bytes of an answer that is there and says no, `false` or `some(none)`: the first is [lead], the [size] bytes at
+/// [at] are those of [pattern], the lowest first, and all others are zero.
+export struct Declined { lead: u8 = 0 at: u32 = 0 size: u32 in 0..=16 = 0 pattern: u128 = 0 }
+
+/// Returns what the node answers to ask [i] of [p] where it asks no world (`spec/input.md` §7).
+export fn declined(p: &Plan, i: u32) -> Declined {
+  let ask = &p.asks[i] else { return Declined() }
   let layout = view_from_pointer(&[Layouts.Layout], ask.answer.view, 1)
-  let value = member_at(layout = &layout[0], type = layout[0].root, offset = 0) else { return 0 }
-  let part = layout[0].types[value] else { return 0 }
-  if not part.folded { return 1 }                 // The tag of an optional that is there, and holds zeros.
-  // Only a `bool` is given as one number: any other function that takes players gives an optional.
-  let stored = stack([0u8])
-  let why = Layouts.fold(types = layout[0].types, text = layout[0].text, part = part, value = 0, stored = stored)
-  // A layout that takes no `false` here leaves zeros, which the deciding world's [takes_answer] refuses.
-  return if why == .none then stored[0] else 0
+  let type = ask.answer.optional_of() else { return Declined() }
+  let whole = layout[0].types[type] else { return Declined() }
+  if whole.folded { return Declined() }           // A `bool`, of which `false` is 0.
+  let inner = payload_of(layout = &layout[0], part = whole) else { return Declined() }
+  let given = layout[0].types[inner] else { return Declined() }
+  if not given.folded { return Declined(lead = 1) }
+  let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = given)
+      else { return Declined(lead = 1) }
+  return Declined(lead = 1, at = whole.room, size = min(given.bytes, 16), pattern = pattern)
+}
+
+/// Returns byte [k] of [d].
+export fn byte_at(d: Declined, k: u32) -> u8 {
+  if k == 0 { return d.lead }
+  if k < d.at { return 0 }
+  let past = k - d.at
+  if past >= d.size { return 0 }
+  return wrap(u8(d.pattern >> (8 * past)))
 }
 
 // Returns whether [answer], the bytes that the function of [one] has given, takes a player along: `true`, or a value
-// that is there (`spec/input.md` §7).
+// that is there (`spec/input.md` §7). Bytes that are no value of the answer take nobody.
 fn takes_along(one: &Answer, seat: &Seat, answer: [u8]) -> bool {
+  if one.answer.holds(answer) != .none { return false }
   let layout = view_from_pointer(&[Layouts.Layout], one.answer.view, 1)
-  let part = layout[0].types[seat.gives] else { return false }
-  if part.folded {
-    // `none`, and what says no value, take nobody along.
-    let given = Layouts.unfold(types = layout[0].types, text = layout[0].text, part = part, stored = answer)
-        else { return false }
-    return given != 0
+  let whole = layout[0].types[seat.gives] else { return false }
+  if whole.folded {
+    // Only a `bool` is given as one number, of which `true` is 1.
+    return Layouts.unfold(types = layout[0].types, text = layout[0].text, part = whole, stored = answer) == 1
   }
+  let tag = answer[0] else { return false }
+  if tag == 0 { return false }
+  let inner = payload_of(layout = &layout[0], part = whole) else { return false }
+  let part = layout[0].types[inner] else { return false }
   let given = answer[seat.taken..] else { return false }
-  return not Views.is_zero(of = given)
+  if not part.folded { return (given[0] else 0) != 0 }
+  let own = given[0..part.bytes] else { return false }
+  return Layouts.unfold(types = layout[0].types, text = layout[0].text, part = part, stored = own) != none
 }
 
 /// Returns the index of the function that [p] answers for other worlds with this key and these 32-byte layout digests
@@ -942,8 +1016,7 @@ export fn running(answer: &Answer, state: [u8]) -> u32? {
 /// stopped that script. An answer without content has no bytes.
 export fn answer_in(answer: &Answer, row: [u8]) -> [u8]? {
   let whole = row[answer.answer_at..answer.answer_at + answer.answer.bytes] else { return none }
-  // Zeros are `none`, whether the optional is one number or has a tag (`spec/layout.md` §2).
-  if length(whole) != 0 and Views.is_zero(of = whole) { return none }
+  if length(whole) != 0 and answer.answer.says_none(whole) { return none }
   return whole
 }
 
@@ -974,6 +1047,8 @@ export fn join(answer: &Answer, state: &[u8], asker: u32, world: [u8; 32], place
   Views.clear(of = head)
   Views.copy(to = head, from = world)
   store(u32, head[place_at..], place)
+  let given = head[answer.answer_at..answer.answer_at + answer.answer.bytes] else { return }
+  blank(shape = &answer.answer, to = given)
 }
 
 example {
@@ -1084,12 +1159,12 @@ export fn takes_answer(p: &Plan, i: u32, answer: [u8]) -> Refusals.Why {
   return one.answer.some(answer)
 }
 
-// Validates the bytes of an optional value that has to be there. A question or answer without content has no bytes, and
-// zeros are `none`.
+// Validates the bytes of an optional value that has to be there, so it is not `none`. A question or answer without
+// content has no bytes.
 fn some(shape: &Shape, value: [u8]) -> Refusals.Why {
   if length(value) != u64(shape.bytes) { return .record_size }
   if length(value) == 0 { return .none }
-  return if Views.is_zero(of = value) then .command_value else shape.holds(value)
+  return if shape.says_none(value) then .command_value else shape.holds(value)
 }
 
 /// Returns the maximum serialized TickInput size in bytes (`spec/budget.md` §3).
@@ -1359,7 +1434,7 @@ fn opened(l: &Layouts.Layout, types: &[Layouts.Type], text: [u8], shape: &Shape)
 // `port_wanted`, whose record is a `u32?` with a tag, at 48. Each has a sender of 32 bytes, its tick, and the record at
 // 40.
 const two_ports: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 96, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 96, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0,
   2, 0, 0, 0,  // 0: `u8`
   17, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0,  // 1: `[u8; 32]`
   8, 0, 0, 0,  // 2: `u64`
@@ -1389,20 +1464,21 @@ const two_ports: [u8] = [
 
 // The record layouts of the two ports: `u32 in 0..=256` and `u32`.
 const fleet_record: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
   26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
   18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0
 ]
 const wanted_record: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
   6, 0, 0, 0,
   18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0
 ]
 
-// A sample reaches a port as its layout has the record: one number without a tag, the number one more than the value
-// where 0 is a value of it, or a tag and behind it the value. The lowest and the highest come back.
+// A sample reaches a port as its layout has the record: one number that is the value itself, or a tag and behind it the
+// value. The lowest and the highest come back, and a forgotten sample leaves `none`, which of the one number has all bits
+// set.
 property(drawn: u32 in 0..=256) {
   let layouts = stack([Layouts.Layout; 3])
   let blocks = stack([Block; 1])
@@ -1428,21 +1504,29 @@ property(drawn: u32 in 0..=256) {
     store(u32, sample, value)
     p.takes(port = 0, record = sample) == .none
     p.receive(i = 0, record = sample, state = state) == .none
-    load(u32, state[40..]) == value + 1 and load(u32, state[44..]) == 0
+    load(u32, state[40..]) == value and load(u32, state[44..]) == 0
     layouts[0].holds(state)
     p.receive(i = 1, record = sample, state = state) == .none
     state[88] == 1 and load(u32, state[92..]) == value
   }
-  // One past the range is refused, and the port keeps what it had.
+  // One past the range is refused, and so is the pattern of `none`, and the port keeps what it had.
   store(u32, sample, 257)
   p.receive(i = 0, record = sample, state = state) == .command_value
-  load(u32, state[40..]) == drawn + 1
+  store(u32, sample, greatest(u32))
+  p.takes(port = 0, record = sample) == .command_value
+  p.receive(i = 0, record = sample, state = state) == .command_value
+  load(u32, state[40..]) == drawn
+  p.forget(i = 0, state = state)
+  p.forget(i = 1, state = state)
+  load(u32, state[40..]) == greatest(u32) and load(u64, state[32..]) == 0
+  state[88] == 0 and load(u32, state[92..]) == 0
+  layouts[0].holds(state)
 }
 
 // The answer of a function that gives a `bool`, which is one number, and of one that gives a `u32 in 0..=256?`, which
 // has a tag and behind it one number.
 const bool_answer: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
   1, 0, 0, 0,
   2, 0, 0, 0,
   24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
@@ -1452,7 +1536,7 @@ const bool_answer: [u8] = [
   0, 0
 ]
 const given_answer: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
   2, 0, 0, 0,
   26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
   24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
@@ -1465,60 +1549,85 @@ const given_answer: [u8] = [
   0, 0
 ]
 
-// An answer that has to be there is not zeros, `false` and `true` are both one, and only `true` or a value that is
-// there takes a player along, also where the first byte of that value is zero.
+// An answer that has to be there is not `none`, which of a `bool` has all bits set and of a `T?` of a `T?` the tag 0.
+// Only `true` or a value that is there takes a player along, also a value of zero, and bytes that are no value take
+// nobody.
 example {
-  let layouts = stack([Layouts.Layout; 3])
+  let layouts = stack([Layouts.Layout; 4])
   let blocks = stack([Block; 1])
   let seats = stack([Seat; 2])
   let answers = stack([Answer; 2])
-  let asks = stack([Ask; 1])
+  let asks = stack([Ask; 2])
   let block = &blocks[0]
   let yes = &seats[0]
   let given = &seats[1]
   let first = &answers[0]
   let second = &answers[1]
   let ask = &asks[0]
+  let other = &asks[1]
   opened(l = &layouts[0], types = stack([Layouts.Type; 32]), text = two_ports, shape = &block.layout)
   opened(l = &layouts[1], types = stack([Layouts.Type; 32]), text = bool_answer, shape = &first.answer)
   opened(l = &layouts[2], types = stack([Layouts.Type; 32]), text = given_answer, shape = &second.answer)
+  opened(l = &layouts[3], types = stack([Layouts.Type; 32]), text = fleet_record, shape = &yes.layout)
   block.bytes = 96
-  yes.layout = first.answer
-  given.layout = first.answer
+  given.layout = yes.layout
   given.from = 1
   given.taken = 4
   first.stride = 64
   second.stride = 64
   ask.answer = first.answer
+  other.answer = second.answer
   let p = stack(Plan)
   p.blocks = blocks
   p.seats = seats
   p.answers = answers
   p.asks = asks
   ask.stride = 64
+  other.stride = 64
   p.dress() == .none
-  p.takes_answer(i = 0, answer = stack([0u8])) == .command_value
+  p.takes_answer(i = 0, answer = stack([0u8])) == .none
   p.takes_answer(i = 0, answer = stack([1u8])) == .none
-  p.takes_answer(i = 0, answer = stack([2u8])) == .none
-  p.takes_answer(i = 0, answer = stack([3u8])) == .command_value
-  p.declined(0) == 1
+  p.takes_answer(i = 0, answer = stack([0xffu8])) == .command_value
+  p.takes_answer(i = 0, answer = stack([2u8])) == .command_value
+  let refused = p.declined(0)
+  refused.byte_at(0) == 0
   not first.takes_along(seat = yes, answer = stack([0u8]))
-  not first.takes_along(seat = yes, answer = stack([1u8]))
-  first.takes_along(seat = yes, answer = stack([2u8]))
-  // `some(none)`, then `some` of 0, of 255 and of 256.
-  not second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 0, 0, 0, 0]))
-  second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 1, 0, 0, 0]))
+  first.takes_along(seat = yes, answer = stack([1u8]))
+  not first.takes_along(seat = yes, answer = stack([0xffu8]))
+  not first.takes_along(seat = yes, answer = stack([2u8]))
+  // `some(none)` of the `u32 in 0..=256?`, then `some` of 0, of 256 and of 257, which it does not have, and `none`.
+  not second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]))
+  second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 0, 0, 0, 0]))
   second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 0, 1, 0, 0]))
-  second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 1, 1, 0, 0]))
+  not second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 1, 1, 0, 0]))
+  not second.takes_along(seat = given, answer = stack([0u8, 0, 0, 0, 0, 0, 0, 0]))
+  // What the node answers without asking: `some(none)`.
+  let full = p.declined(1)
+  full.byte_at(0) == 1 and full.byte_at(1) == 0 and full.byte_at(4) == 0xff and full.byte_at(7) == 0xff
+  let bytes = stack([u8; 8])
+  for k: u32 in 0..8 { bytes[k] = full.byte_at(k) }
+  p.takes_answer(i = 1, answer = bytes) == .none
+  let head = bytes[0..1] else { return false }
+  blank(shape = &first.answer, to = head)
+  head[0] == 0xff
 }
 
-// An answer that is one number is there unless all of its bytes are zero: 255 of a `u32 in 0..=256?` begins with one.
+// An answer is there unless it is the pattern of `none`: of a `bool`, `false` is one, though it is zeros. A row that a
+// place joins begins with `none`.
 example {
+  let layout = stack(Layouts.Layout)
   let one = stack(Answer)
+  opened(l = &layout, types = stack([Layouts.Type; 32]), text = bool_answer, shape = &one.answer)
+  one.askers = 1
+  one.stride = 48
   one.answer_at = 44
-  one.answer.bytes = 4
+  one.seat = none
   let row = stack([u8; 48])
+  (one.answer_in(row) else "") == stack([0u8])
+  row[44] = 0xff
   one.answer_in(row) == none
-  row[45] = 1
-  (one.answer_in(row) else "") == stack([0u8, 1, 0, 0])
+  row[44] = 0
+  let world = stack([u8; 32])
+  one.join(state = row, asker = 0, world = world, place = 0)
+  row[44] == 0xff
 }
