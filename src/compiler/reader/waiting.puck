@@ -49,6 +49,8 @@ export const wakes: [u8] = "'wake"
 const until_name: [u8] = "'until"
 
 const end_name: [u8] = "'end"
+// How the name of a counter begins that the source does not name. Behind it stands its loop.
+const unnamed: [u8] = "'turn"
 
 // How many waits have a number in one byte.
 const most_waits: u32 = 254
@@ -179,13 +181,22 @@ positional fn variables(c: &Writing.Writer, script: u32, node: u32) {
   }
 }
 
-// The counter of the `for` [node], and where it ends if that is no number of the source.
+// The counter of the `for` [node], and where it ends if that is no number of the source. A loop over elements has none:
+// one that waits is refused, and one that does not is over before the script stops.
 positional fn counter(c: &Writing.Writer, node: u32) {
   let end = c.s.tree.node(node).next
-  let name = c.s.name(node, 1)
   let last = ends_of(&c, node).b
-  declared(&c, name, node, node, end, if last == nowhere then .unsaid else .counter)
-  if last != nowhere and not is_number(&c, last) { declared(&c, name, node, node, end, .end) }
+  if last == nowhere { return }
+  let name = counter_of(c, node)
+  declared(&c, name, node, node, end, .counter)
+  if not is_number(&c, last) { declared(&c, name, node, node, end, .end) }
+}
+
+/// The name of the variable that holds the counter of the `for` [node]. One that the source does not name, with `_`, is
+/// kept as any other, and gets a name of its own that no source can write.
+export positional fn counter_of(c: &Writing.Writer, node: u32) -> u32 {
+  if c.s.word(node, 1) != "_" { return c.s.name(node, 1) }
+  return c.s.run(c.s.kept.joined([unnamed, c.s.kept.decimal(node)]))
 }
 
 // Whether [node] is a number that says no type.
@@ -315,9 +326,7 @@ positional fn keep(c: &Writing.Writer, script: u32, scope: u32, at: u32) {
 
 // Whether something can still read or write [one] once the script goes on behind [wait].
 positional fn is_kept(c: &Writing.Writer, script: u32, wait: u32, one: Writing.Scoped) -> bool {
-  if one.sort != .variable and one.sort != .parameter and (one.sort != .unsaid or c.s.kind(one.node) == .For) {
-    return true
-  }
+  if one.sort != .variable and one.sort != .parameter and one.sort != .unsaid { return true }
   // What a condition reads is read whenever that is asked.
   let from = if asks(&c, wait) then wait else c.s.tree.node(wait).next
   for node in script..max(script, one.end) {
@@ -359,7 +368,10 @@ positional fn is_again(c: &Writing.Writer, script: u32, wait: u32, from: u32, no
 // What the member is called that keeps [one], beside those from [from] on.
 positional fn member(c: &Writing.Writer, one: Writing.Scoped, from: u32) -> u32 {
   let line = stack(Lists.List(u8))
-  for byte in c.s.text(one.name) { c.s.kept.push(&line, if byte == '\'' then '_' else byte) }
+  // The state calls a counter without a name by what it is, since where its loop stands is no part of the script.
+  let counts = one.sort == .counter or one.sort == .end
+  let said = if counts and c.s.word(one.node, 1) == "_" then "turn" else c.s.text(one.name)
+  for byte in said { c.s.kept.push(&line, if byte == '\'' then '_' else byte) }
   if one.sort == .end { c.s.kept.push_all(&line, if is_reached(&c, one.node) then "_last" else "_end") }
   while any(for k in from..max(from, c.stays.count) {
     c.s.text((c.stays.get(k) else Writing.Keep()).name) == line.used()

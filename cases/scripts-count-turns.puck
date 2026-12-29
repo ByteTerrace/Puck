@@ -1,0 +1,52 @@
+/// A counter that the source does not name is kept across a `wait` as one that it names, and so is where the loop ends.
+module Unnamed
+export state { turns: u32 = 0 }
+script nap(seconds: u32 in 1..=60) -> u32 {
+  for _ in 0..seconds {
+    wait 1 tick
+    turns = sat(turns + 1)
+  }
+  return seconds
+}
+begin { nap(seconds = 3) }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.turns == 3
+  own.nap.answer == 3
+}
+
+module Fixed
+export state { turns: u32 = 0 }
+script nap() {
+  for _: u32 in 0..30 {
+    wait 1 tick
+    turns = sat(turns + 1)
+  }
+}
+begin { nap() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..100 { tick(own = &own) }
+  own.turns == 30
+}
+
+module Nested
+export state { turns: u32 = 0 }
+script nap(rows: u32 in 0..=4, columns: u32 in 0..=4) {
+  for _ in 0..rows {
+    for _ in 0..columns {
+      wait 1 tick
+      turns = sat(turns + 1)
+    }
+  }
+}
+begin { nap(rows = 3, columns = 4) }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..40 { tick(own = &own) }
+  own.turns == 12
+}
