@@ -308,8 +308,8 @@ example { two() == 3 }
 positional fn try_once(r: &Run) {
   write(&r, "once/failing.puck", failing)
   let one = said_of(&r, stack(["check", path(&r, "once/failing.puck"), "--passes", "--cache-at", path(&r, "once/kept")]))
-  let first = Texts.find(text = one.text, part = "error X004")
-  let is_once = if let at = first then Texts.find(text = one.text[at + 1..], part = "error X004") == none else false
+  let first = Texts.find(text = one.text, part = "error X004") else length(one.text)
+  let is_once = first < length(one.text) and Texts.find(text = one.text[first + 1..], part = "error X004") == none
   hold(&r, "an example that fails is told once with `--passes`", one.code == 1 and is_once, one.text)
 }
 
