@@ -447,7 +447,8 @@ positional fn block_type(w: &Weaving.Loom, region: u32) -> u32 {
   for k in 0..f.params.count {
     let param = w.l.heads.params[i64(f.params.at) + k] else { break }
     if w.l.row(param.type).is.form != .behaviour { continue }
-    if (w.l.body.handed[u64(call.extra) + nth] else Core.Handed()).number == region {
+    let one = w.l.body.handed[u64(call.extra) + nth] else Core.Handed()
+    if one.is == .block and one.number == region {
       return Weaving.param_type(&w, param, Filling.closed_run(&w.desk, call.other, w.given))
     }
     wrap(nth += 1)
