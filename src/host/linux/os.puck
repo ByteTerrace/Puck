@@ -650,10 +650,11 @@ export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? 
     at += 8
     let n = Bytes.c_string_length(text = line, limit = length(to))
     Bytes.copy(to = address(to), from = line, count = n)
-    let text: [u8] = to[0..n] else { break }
+    let text: [u8] = to[0..n]
     let end = first_position(for c in text where c == '=') else n
-    if not Texts.starts_with(text = text[0..end] else "", front = front) { continue }
-    if left == 0 { return to[0..end] else none }
+    let own = min(end, length(text))
+    if not Texts.starts_with(text = text[0..own], front = front) { continue }
+    if left == 0 { return to[0..own] }
     left = sat(left - 1)
   }
   return none

@@ -900,13 +900,13 @@ export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? 
       let c = load(u16, at)
       if c == '=' { is_name = false }
       if is_name and n < name_units {
-        units[n] = c else { break }
+        units[n] = c
         n += 1
       }
       at += 2
     }
     at += 2
-    let name = Utf16.to_utf8(units = units[0..min(n, name_units)] else "", to = &to) else { continue }
+    let name = Utf16.to_utf8(units = units[0..min(n, name_units)], to = &to) else { continue }
     if not Texts.is_same_word(a = name[0..length(front)] else "", b = front) { continue }
     if left == 0 {
       found = length(name)
@@ -915,7 +915,8 @@ export fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) -> [u8]? 
     left = sat(left - 1)
   }
   let _ = FreeEnvironmentStringsW(block = block)
-  return if found == 0 then none else to[0..found] else none
+  if found == 0 { return none }
+  return to[0..min(found, length(to))]
 }
 
 /// Has [to] take memory from this system.
