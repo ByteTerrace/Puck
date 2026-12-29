@@ -43,18 +43,22 @@ const most_before: u32 = 9
 const corrected: [u8] = ".fixed.puck"
 
 /// Whether the case [text] says that its edits mend it.
-export positional fn is_mended(text: [u8]) -> bool { return Texts.find(text = text, part = mends) != none }
+export positional fn is_mended(m: &Shell.Shell, text: [u8]) -> bool {
+  return Texts.find(text = Expectations.comments_of(&m, text), part = mends) != none
+}
 
 /// The program [text] without what it says of itself as a case. A line that says nothing else is gone.
 export positional fn plain(m: &Shell.Shell, text: [u8]) -> [u8] {
   let made = stack(Lists.List(u8))
   let lines = stack(Texts.Cursor(rest = text))
+  let comments = stack(Texts.Cursor(rest = Expectations.comments_of(&m, text)))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
+    let said = comments.read_part('\n')
     let ends = lines.rest != "" or Texts.ends_with(text = text, end = "\n")
-    if line == mends or Texts.starts_with(text = line, front = command) { continue }
+    if said == mends or Texts.starts_with(text = said, front = command) { continue }
     var own = line
-    if let at = Expectations.says_at(line) {
+    if let at = Expectations.says_at(said) {
       own = without_end(line[0..at] else "")
       if own == "" { continue }
     }
@@ -102,9 +106,9 @@ positional fn case_of(m: &Shell.Shell, path: [u8]) -> [u8] {
 export positional fn takes(m: &Shell.Shell, path: [u8]) -> bool {
   if Texts.ends_with(text = path, end = ".md") or Texts.ends_with(text = path, end = corrected) { return true }
   let text = m.read(path) else { return false }
-  return Expectations.speaks(text)
-      or is_mended(text)
-      or Texts.find(text = text, part = command) != none
+  return Expectations.speaks(&m, text)
+      or is_mended(&m, text)
+      or Texts.find(text = Expectations.comments_of(&m, text), part = command) != none
       or length(before(&m, path)) != 0
 }
 
@@ -540,18 +544,18 @@ positional fn judge(
       ]),
     )
   }
-  if Expectations.speaks(text) {
+  if Expectations.speaks(&m, text) {
     put_differences(&m, sources, &found, &to)
   } else {
     for one in found.heard.used() { if not one.is_remark { m.room.push_all(&to, one.shown) } }
     m.room.push_all(&to, found.stops.used())
   }
-  if is_mended(text) and found.stops.count == 0 { let _ = mend(&m, path, &found, order, &to) }
-  if any_command(text) { edit(&m, folder, path, text, &to) }
+  if is_mended(&m, text) and found.stops.count == 0 { let _ = mend(&m, path, &found, order, &to) }
+  if any_command(&m, text) { edit(&m, folder, path, text, &to) }
 }
 
-positional fn any_command(text: [u8]) -> bool {
-  let lines = stack(Texts.Cursor(rest = text))
+positional fn any_command(m: &Shell.Shell, text: [u8]) -> bool {
+  let lines = stack(Texts.Cursor(rest = Expectations.comments_of(&m, text)))
   while lines.rest != "" bound greatest(u32) {
     if Texts.starts_with(text = lines.read_part('\n'), front = command) { return true }
   }
@@ -595,9 +599,10 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
   let asked = stack(Lists.List([u8]))
   let rest = stack(Lists.List(u8))
   let lines = stack(Texts.Cursor(rest = text))
+  let comments = stack(Texts.Cursor(rest = Expectations.comments_of(&m, text)))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
-    if Texts.starts_with(text = line, front = command) {
+    if Texts.starts_with(text = comments.read_part('\n'), front = command) {
       m.room.push(&asked, line[length(command)..] else "")
       continue
     }
@@ -848,6 +853,7 @@ positional fn spoken(m: &Shell.Shell, text: [u8], heard: [Expectations.Heard], b
   Expectations.read(&m, text, 0, &kept)
   let made = stack(Lists.List(u8))
   var rest = text
+  let comments = stack(Texts.Cursor(rest = Expectations.comments_of(&m, text)))
   var number: u32 = 0
   // What begins at a line that goes is said above the next one that stays.
   var from: u32 = 1
@@ -858,7 +864,7 @@ positional fn spoken(m: &Shell.Shell, text: [u8], heard: [Expectations.Heard], b
     number = (number + 1)
     var own = line
     var stays = true
-    if let place = Expectations.says_at(line) {
+    if let place = Expectations.says_at(comments.read_part('\n')) {
       own = without_end(line[0..place] else "")
       stays = Texts.trimmed(own) != ""
     }

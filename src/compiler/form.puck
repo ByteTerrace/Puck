@@ -1267,8 +1267,8 @@ example {
 example {
   // A comment at the end of a line stays with its statement where the block that closed behind it is broken for width.
   fmt_eq(
-    "module M\nfn f(is_gone: bool) {\n  if is_gone { fault(\"abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi \") }  // the words\n}\n",
-    "module M\nfn f(is_gone: bool) {\n  if is_gone {\n    fault(\"abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi \")  // the words\n  }\n}\n",
+    "module M\nfn f(is_gone: bool) {\n  if is_gone { fault(\"abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi \") }  // says R008\n}\n",
+    "module M\nfn f(is_gone: bool) {\n  if is_gone {\n    fault(\"abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi abcdefghi \")  // says R008\n  }\n}\n",
   )
   // So too where the author began a line in the block, behind the last statement of all the blocks that close there.
   fmt_eq(
