@@ -307,7 +307,10 @@ example { two() == 3 }
 
 positional fn try_once(r: &Run) {
   write(&r, "once/failing.puck", failing)
-  let one = said_of(&r, stack(["check", path(&r, "once/failing.puck"), "--passes", "--cache-at", path(&r, "once/kept")]))
+  let one = said_of(
+    &r,
+    stack(["check", path(&r, "once/failing.puck"), "--passes", "--cache-at", path(&r, "once/kept")]),
+  )
   let first = Texts.find(text = one.text, part = "error X004") else length(one.text)
   let is_once = first < length(one.text) and Texts.find(text = one.text[first + 1..], part = "error X004") == none
   hold(&r, "an example that fails is told once with `--passes`", one.code == 1 and is_once, one.text)
@@ -361,7 +364,13 @@ positional fn try_shared(r: &Run) {
       "compose", source, "--platform", system, "--out", out, "--cache-at", kept,
       stack(["--cache-report", "--cache-verify"])[nth]
     ])
-    says(&r, stack(["a world with an exported function is composed", "  and `--cache-verify` agrees"])[nth], again, true, "")
+    says(
+      &r,
+      stack(["a world with an exported function is composed", "  and `--cache-verify` agrees"])[nth],
+      again,
+      true,
+      "",
+    )
   }
 }
 
