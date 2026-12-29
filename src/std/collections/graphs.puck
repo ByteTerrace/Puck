@@ -29,9 +29,9 @@ import Spans
 import SplitMix64
 import Views
 
-// The most vertices that a graph can have, since a view of their spans has at most [Views.most] bytes. A vertex
-// number is below it, so one more than a vertex number is a `u32` without a check.
-const most_vertices: u32 = Views.most / size(Spans.Span)
+/// The most vertices that a graph can have, since a view of their spans has at most [Views.most] bytes. A vertex
+/// number is below it, and so is each number of edges on a shortest path.
+export const most_vertices: u32 = Views.most / size(Spans.Span)
 
 // Limit test graphs so each reachability row fits in one bit mask.
 const tried: u32 = 8
@@ -694,28 +694,29 @@ workload(count: u32 in 1..=sampled) {
   topological_order(of = &graph, to = stack([u32; sampled]), from = &arena.source)
 }
 
-/// What [distances] writes for a vertex that no path reaches from any start. A `[u32?]` would take 8 bytes a vertex
-/// where this takes 4. No distance is this large, since a graph has fewer vertices.
-export const unreachable: u32 = greatest(u32)
-
 /// Writes for each vertex into `to[0..n]`, where `n` is the number of them, the fewest edges on a path to it from any
-/// vertex of [starts]: 0 for a start and [unreachable] where no path leads. Starts that name no vertex are ignored, and
-/// so is a start that is named again. Elements of [to] from `n` on stay as they are.
+/// vertex of [starts]: 0 for a start and `none` where no path leads. Starts that name no vertex are ignored, and so is a
+/// start that is named again. Elements of [to] from `n` on stay as they are. An element takes 4 bytes.
 ///
 /// Returns `false` with [to] unchanged if [to] has fewer than `n` elements or if scratch space cannot be taken. The
 /// search takes 4 bytes per vertex from [from] and gives them back. Where no start names a vertex, as in a graph
 /// without vertices, it takes nothing.
-export fn distances(of: &Graph, starts: [u32], to: &[u32], from: &Memory.Source) -> bool {
+export fn distances(
+  of: &Graph,
+  starts: [u32],
+  to: &[u32 in 0..most_vertices?],
+  from: &Memory.Source,
+) -> bool {
   let n: u32 = length(of.ways) else { return false }
   if length(to) < n { return false }
   let far = to[0..n]
   if not any(for start in starts { start < n }) {
-    for k in 0..n { far[k] = unreachable }
+    for k in 0..n { far[k] = none }
     return true
   }
   // Breadth-first search from all starts at once. A vertex enters the queue when it gets its distance.
   let queue = room([u32; n], &from) else { return false }
-  for k in 0..n { far[k] = unreachable }
+  for k in 0..n { far[k] = none }
   var count: u64 = 0
   for start in starts {
     if start >= n { continue }
@@ -729,10 +730,10 @@ export fn distances(of: &Graph, starts: [u32], to: &[u32], from: &Memory.Source)
     let at = queue[head]
     // The queue holds vertices and their distances are below `n`, which the memory does not show the checker.
     let had = far[at] else { break }
-    let next = had + 1 else { break }
+    let next: u32 in 0..most_vertices = had + 1 else { break }
     for end in of.leads(at) {
       if end >= n { continue }
-      if far[end] != unreachable { continue }
+      if far[end] != none { continue }
       far[end] = next
       queue[count] = end else { break }
       count += 1
@@ -749,18 +750,19 @@ example {
   let edges = stack([Edge(from = 0, to = 1), Edge(from = 1, to = 2), Edge(from = 2, to = 3), Edge(from = 4, to = 3)])
   let graph = stack(Graph)
   graph.join(edges = edges, count = 6, from = &arena.source)
-  let far = stack([7u32, 7, 7, 7, 7, 7, 7])
+  let far = stack([u32 in 0..most_vertices?; 7])
+  for k in 0..7u32 { far[k] = 7 }
   let starts = stack([4u32, 0, 4, 9])
   let bare = stack(Arenas.Arena)
   bare.over(stack([u8; 16])[0..0])
   not graph.distances(starts = starts, to = far, from = &bare.source)
   not graph.distances(starts = starts, to = far[0..5], from = &arena.source)
-  far == stack([7u32, 7, 7, 7, 7, 7, 7])
+  all(for one in far { one == 7 })
   graph.distances(starts = starts, to = far, from = &arena.source)
-  far == stack([0u32, 1, 2, 1, 0, unreachable, 7])
+  far[0] == 0 and far[1] == 1 and far[2] == 2 and far[3] == 1 and far[4] == 0 and far[5] == none and far[6] == 7
   // Where no start names a vertex, nothing is searched and nothing taken.
   graph.distances(starts = starts[3..], to = far, from = &bare.source)
-  far == stack([unreachable, unreachable, unreachable, unreachable, unreachable, unreachable, 7])
+  all(for one in far[0..6] { one == none }) and far[6] == 7
 }
 
 // A graph without vertices through every operation.
@@ -779,8 +781,10 @@ example {
   let numbers = stack([7u32])
   graph.cycles(numbers = numbers[0..0], from = &arena.source) == 0
   graph.topological_order(to = numbers, from = &arena.source) == true
-  graph.distances(starts = stack([0u32]), to = numbers, from = &arena.source)
-  numbers[0] == 7 and arena.in_use() == 0
+  let away = stack([u32 in 0..most_vertices?; 1])
+  away[0] = 0
+  graph.distances(starts = stack([0u32]), to = away, from = &arena.source)
+  away[0] == 0 and arena.in_use() == 0
 }
 
 // A chain, and then the ring that one more edge makes of it. Each search is a loop, however long the path.
@@ -805,8 +809,9 @@ example {
   graph.cycles(numbers = numbers, from = &arena.source) == 0
   graph.topological_order(to = numbers, from = &arena.source) == true
   all(for k in 0..chained { numbers[k] == k })
-  graph.distances(starts = stack([0u32]), to = numbers, from = &arena.source)
-  all(for k in 0..chained { numbers[k] == k })
+  let away = stack([u32 in 0..most_vertices?; chained])
+  graph.distances(starts = stack([0u32]), to = away, from = &arena.source)
+  all(for k in 0..chained { away[k] == k })
 
   let ring = stack(Graph)
   ring.join(edges = edges, count = chained, from = &arena.source)
@@ -837,7 +842,8 @@ example {
     let numbers = stack([u32; 5])
     graph.cycles(numbers = numbers, from = &source) == 0 and arena.in_use() == 0
     graph.topological_order(to = numbers, from = &source) == true and arena.in_use() == 0
-    graph.distances(starts = stack([0u32]), to = numbers, from = &source) and arena.in_use() == 0
+    let away = stack([u32 in 0..most_vertices?; 5])
+    graph.distances(starts = stack([0u32]), to = away, from = &source) and arena.in_use() == 0
     length(graph.way(start = 4, goal = 0, from = &source) else [7]) == 0 and arena.in_use() == 0
     // What stays is the result, up to the boundary on which the scratch block began.
     length(graph.way(start = 0, goal = 4, from = &source) else []) == 5 and arena.in_use() == 2 * Memory.aligned
@@ -911,14 +917,20 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
       marks[b] == (b == a or b == other or far[a * tried + b] != 0 or far[other * tried + b] != 0)
     }
     // The nearer of the two starts counts, also with one named twice and one that names no vertex.
-    let away = stack([u32; tried + 1])
+    let away = stack([u32 in 0..most_vertices?; tried + 1])
     for k in 0..=tried { away[k] = 77 }
     graph.distances(starts = stack([other, a, count, other]), to = away, from = &arena.source)
     for b in 0..count {
       let one = far[a * tried + b]
       let two = far[other * tried + b]
       let nearer = if one == 0 then two else if two == 0 then one else min(one, two)
-      away[b] == (if b == a or b == other then 0 else if nearer == 0 then unreachable else nearer)
+      if b == a or b == other {
+        away[b] == 0
+      } else if nearer == 0 {
+        away[b] == none
+      } else {
+        away[b] == nearer
+      }
     }
     for k in count..=tried { away[k] == 77 }
     // Test shortest paths to another vertex and shortest cycles back to the source.
@@ -978,5 +990,5 @@ workload(seed: u64, count: u32 in 1..=sampled, first: u32, second: u32) {
     return
   }
   let starts = stack([first % count, second % count])
-  distances(of = &graph, starts = starts, to = stack([u32; sampled]), from = &arena.source)
+  distances(of = &graph, starts = starts, to = stack([u32 in 0..most_vertices?; sampled]), from = &arena.source)
 }
