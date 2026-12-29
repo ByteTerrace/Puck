@@ -673,7 +673,12 @@ example {
   let again = lies(&k, way, 2)
   let from_again = k.held_next
   let absent = lies(&k, way, 9)
-  low == 11 and high == 14 and from_high == 3 and again == 12 and from_again == 1 and absent == nowhere
+  low == 11
+      and high == 14
+      and from_high == 3
+      and again == 12
+      and from_again == 1
+      and absent == nowhere
       and k.held_next == 1
 }
 
