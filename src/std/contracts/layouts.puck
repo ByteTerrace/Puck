@@ -935,6 +935,8 @@ const number_row: u32 = size(u64)
 // In the place of the number of a type, says that the row is a hole, bytes that belong to no member. No value has as
 // many bytes and no layout as many types.
 const hole: u32 = 1 << 31
+// In the same place, says that the member is a `bool`, which is judged where it stands.
+const truth_member: u32 = hole - 1
 
 /// Writes to [table] what [holds] needs of the opened layout [v] and of its descriptor, which [holds] then does not
 /// read again. A table of as many bytes as the descriptor takes all of it: a copy stands for as many bytes there, and a
@@ -986,7 +988,8 @@ export fn tabulate(v: &Layout, table: &[u8]) -> bool {
         let part = types[member.type] else { return false }
         covered = at + part.bytes
         if part.plain { continue }
-        if not put_row(table = table, end = end, at = member.offset, what = member.type) { return false }
+        let what = if part.kind == .truth and part.bounds == 0 then truth_member else member.type
+        if not put_row(table = table, end = end, at = member.offset, what = what) { return false }
         wrap(end += member_row)
         wrap(one.rows += 1)
       }
@@ -1077,6 +1080,11 @@ fn fits(types: &[Type], table: [u8], t: u32, value: [u8], around: Around, left: 
         if not Views.is_zero(of = between) { return false }
         continue
       }
+      if type == truth_member {
+        let truth = value[at] else { return false }
+        if truth > 1 { return false }
+        continue
+      }
       let part = &types[type] else { return false }
       let own = value[at..at + part.bytes] else { return false }
       if left == 0 { return false }
@@ -1088,6 +1096,7 @@ fn fits(types: &[Type], table: [u8], t: u32, value: [u8], around: Around, left: 
   }
   if one.kind == .array {
     let part = &types[one.of] else { return false }
+    if part.kind == .truth and part.bounds == 0 { return all(for byte in value { byte <= 1 }) }
     if left == 0 { return false }
     let step = u64(part.stride())
     var covered: u64 = 0
@@ -1652,6 +1661,27 @@ const three_folded: [u8] = [
   1, 0, 'a', 1, 0, 'a', 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 1, 0, 'c', 1,
   0, 'c', 6, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0
 ]
+
+// A struct with `a: [bool; 3]`, `b: bool` and `c: u16`: 6 bytes.
+const truths: [u8] = [
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 5, 1, 0, 0, 0, 6, 0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
+  0,  // 0: `bool`
+  17, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0,  // 1: `[bool; 3]`
+  4, 0, 0, 0,  // 2: `u16`
+  18, 0, 0, 0, 3, 0, 0, 0,  // 3: the struct
+  1, 0, 'a', 1, 0, 'a', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 1, 0, 'c', 1,
+  0, 'c', 2, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0
+]
+
+// A `bool` is 0 or 1, alone or in an array, also by the table.
+property(at: u32 in 0..6, byte: u8) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 8]), text = truths) == .none
+  l.tabulate(stack([u8; 256]))
+  let block = stack([u8; 6])
+  block[at] = byte
+  l.holds(block) == (byte <= 1 or at >= 4)
+}
 
 // Each value of the three is stored as itself and comes back, and so does `none`, which is all bits set in each. Zeros
 // are values: `false`, 0 and `Word.taken`.
