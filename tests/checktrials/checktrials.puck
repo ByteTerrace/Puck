@@ -8,8 +8,10 @@
 /// - Whether what is kept of blocks that passed notices an edit of what they follow from. Three modules pass, and then
 ///   each edit of one that the blocks of another reach has to fail, and to pass once it is taken back. A result that is
 ///   kept under a key that leaves something out would pass both times.
-/// - Whether a build takes a proof for its own function alone, where two have one text: the stages of two passes, of
-///   which only the first is right, and a function beside the one that answers for it, with `--cache-verify`.
+/// - Whether a build takes a proof for its own function alone, where two have one text and differ in what the proof
+///   reads beside it: the instances of the passes of two stages, a constant, what a callee promises, the functions of a
+///   table, and the state that a `migrate` takes over, of which only the first is right; and a function beside the one
+///   that answers for it, and a script beside the `tick` that is written from it, with `--cache-verify`.
 /// - Whether an example that does not hold is told once where `check --passes` runs it in several ways.
 /// - Whether a mistake is told by what is kept beside it: in an example, a property and the body of a function, of a
 ///   module that others import and of one that imports it.
@@ -354,28 +356,150 @@ world answered { rate 60 Answered() budget { cpu 64 KiB, gpu 0 } }
 
 """
 
-positional fn try_shared(r: &Run) {
+// A module without a `tick` has one written from its first script, so both have the text of that. Only the script has
+// its loop.
+const paced: [u8] = """
+module Paced
+state { sum: u32 = 0 }
+script count() {
+  for k in 0..3 { wrap(state.sum += k) }
+  wait 1
+}
+world paced { rate 60 Paced() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+// `pick` is one text in each pair of these, and only the first of a pair proves its index.
+const short_table: [u8] = """
+module Sized
+const cells: [u32; 4] = [1, 2, 3, 4]
+fn pick(v: u32 in 0..4) -> u32 { return cells[v] }
+world sized { rate 60 Sized() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+const promised: [u8] = """
+module Promised
+const cells: [u32; 4] = [1, 2, 3, 4]
+fn at() -> u32 in 0..4 { return 3 }
+fn pick() -> u32 { return cells[at()] }
+world promised { rate 60 Promised() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+const chosen: [u8] = """
+module Chosen
+const cells: [u32; 4] = [1, 2, 3, 4]
+fn near(v: u32 in 0..4) -> u32 in 0..4 { return v }
+const ways: [fn(v: u32 in 0..4) -> u32 in 0..4; 1] = [near]
+fn pick(v: u32 in 0..4) -> u32 { return cells[ways[0](v)] }
+world chosen { rate 60 Chosen() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+// The state of a running world, by one of two layouts, and the `migrate` that takes over either.
+const old_world: [u8] = """
+module Moved
+state { nth: u32 in 0..4 = 0 }
+tick { state.nth = 1 }
+world moved { rate 60 Moved() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+const moved_world: [u8] = """
+module Moved
+const cells: [u32; 4] = [1, 2, 3, 4]
+state { held: u32 = 0 }
+migrate { held = cells[old.nth] }
+world moved { rate 60 Moved() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+// The words that compose the program [name] into the cache of its folder [folder], with [more] behind them.
+positional fn composed(r: &Run, folder: [u8], name: [u8], more: [u8]) -> Result {
+  let m = &r.program
   let system: [u8] = if Environment.is_windows() then "windows" else "linux"
-  let kept = path(&r, "shared/kept")
-  let out = path(&r, "shared/out")
-  write(&r, "shared/stages.puck", stages)
-  let words = stack(["compose", path(&r, "shared/stages.puck"), "--platform", system, "--out", out, "--cache-at", kept])
-  says(&r, "a stage with the text of a proved one is proved for its own pass", words, false, "error R005")
-  write(&r, "shared/answered.puck", answered)
-  let source = path(&r, "shared/answered.puck")
-  for nth in 0..2u32 {
-    let again = stack([
-      "compose", source, "--platform", system, "--out", out, "--cache-at", kept,
-      stack(["--cache-report", "--cache-verify"])[nth]
-    ])
-    says(
-      &r,
-      stack(["a world with an exported function is composed", "  and `--cache-verify` agrees"])[nth],
-      again,
-      true,
-      "",
-    )
-  }
+  let source = path(&r, m.room.joined([folder, "/", name]))
+  let kept = path(&r, m.room.joined([folder, "/kept"]))
+  let out = path(&r, m.room.joined([folder, "/out"]))
+  return said_of(&r, stack(["compose", source, "--platform", system, "--out", out, "--cache-at", kept, more]))
+}
+
+// Composes [first] and then [second] into one cache, and holds that the second gets its own verdict: [part].
+positional fn follows(r: &Run, what: [u8], folder: [u8], first: [u8], second: [u8], part: [u8]) {
+  let m = &r.program
+  write(&r, m.room.joined([folder, "/first.puck"]), first)
+  write(&r, m.room.joined([folder, "/second.puck"]), second)
+  let one = composed(&r, folder, "first.puck", "--cache-report")
+  hold(&r, m.room.joined([what, ": the first passes"]), one.code == 0, one.text)
+  let other = composed(&r, folder, "second.puck", "--cache-report")
+  let is_told = other.code != 0 and Texts.find(text = other.text, part = part) != none
+  hold(&r, "  and the second is refused for itself", is_told, other.text)
+}
+
+// Composes [text] twice into one cache, the second time with `--cache-verify`, which makes all proofs again and holds
+// them against what was kept.
+positional fn agrees(r: &Run, what: [u8], folder: [u8], text: [u8]) {
+  let m = &r.program
+  write(&r, m.room.joined([folder, "/world.puck"]), text)
+  let one = composed(&r, folder, "world.puck", "--cache-report")
+  hold(&r, m.room.joined([what, " is composed"]), one.code == 0, one.text)
+  let again = composed(&r, folder, "world.puck", "--cache-verify")
+  hold(&r, "  and `--cache-verify` agrees", again.code == 0, again.text)
+}
+
+// Runs a world of [first] for a tick, then has [second] take over its state.
+positional fn moves(r: &Run, folder: [u8], first: [u8]) -> Result {
+  let m = &r.program
+  let name = m.room.joined([folder, "/moved.puck"])
+  let source = path(&r, name)
+  let out = path(&r, m.room.joined([folder, "/out"]))
+  let kept = path(&r, "moved/kept")
+  let words = stack(["run", source, "--headless", "--ticks", "1", "--out", out, "--cache-at", kept])
+  write(&r, name, first)
+  let one = said_of(&r, words)
+  hold(&r, "a world runs before its state changes", one.code == 0, one.text)
+  write(&r, name, moved_world)
+  return said_of(&r, words)
+}
+
+positional fn try_shared(r: &Run) {
+  let m = &r.program
+  write(&r, "stages/stages.puck", stages)
+  let staged = composed(&r, "stages", "stages.puck", "--cache-report")
+  let is_told = staged.code != 0 and Texts.find(text = staged.text, part = "error R005") != none
+  hold(&r, "a stage with the text of a proved one is proved for its own pass", is_told, staged.text)
+  agrees(&r, "a world with an exported function", "answered", answered)
+  agrees(&r, "a world whose `tick` is written from a script", "paced", paced)
+  follows(
+    &r,
+    "a table of another length",
+    "sized",
+    short_table,
+    edited(&r, short_table, "4] = [1, 2, 3, 4]", "3] = [1, 2, 3]"),
+    "error R011",
+  )
+  follows(
+    &r,
+    "a callee that promises less",
+    "promised",
+    promised,
+    edited(&r, promised, "u32 in 0..4 {", "u32 in 0..8 {"),
+    "error R011",
+  )
+  follows(
+    &r,
+    "a table of functions that promise less",
+    "chosen",
+    chosen,
+    edited(&r, chosen, "-> u32 in 0..4; 1]", "-> u32 in 0..8; 1]"),
+    "error R011",
+  )
+  let fits = moves(&r, "moved/one", old_world)
+  hold(&r, "a `migrate` takes over a state that it fits", fits.code == 0, fits.text)
+  let wide = moves(&r, "moved/two", edited(&r, old_world, "0..4", "0..8"))
+  let is_refused = wide.code != 0 and Texts.find(text = wide.text, part = "error R011") != none
+  hold(&r, "  and is proved again for a state that it does not", is_refused, wide.text)
 }
 
 // ---- What is known and read again

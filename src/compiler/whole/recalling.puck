@@ -2,28 +2,39 @@
 /// of key: the sha-256 of all that the result hangs on. A result is kept only where nothing was told of the function,
 /// so that nothing has to be said again.
 ///
-/// What a result hangs on is the text of the function and, of all else, the stamp of its module: the text of the module
-/// without the bodies of its functions, what the summaries say of them, and the stamps of the modules that it imports.
-/// So a change in a body proves and checks that function again, and one in a declaration all of its module and of those
-/// that import it. A module that ran code to make a constant, and a function whose result a type can take, keep their
-/// bodies in the stamp, since declarations hang on them.
+/// What a result hangs on is the stamp of its module and what its proof and its checks read of the function: its text,
+/// and all that they are handed of it. The stamp is the text of the module without the bodies of its functions, what the
+/// summaries say of them, and the stamps of the modules that it imports. So a change in a body proves and checks that
+/// function again, and one in a declaration all of its module and of those that import it. A module that ran code to
+/// make a constant, and a function whose result a type can take, keep their bodies in the stamp, since declarations hang
+/// on them.
 ///
-/// Functions of one module can have one text: the stages of two passes, a function and the one that answers for it, the
-/// functions that the elements of one table choose. So the key says which of them it is, by its name, its marks and its
-/// place among the versions. Of what the bodies of others say, a proof reads one more thing, which the stamp has not:
-/// whether a counted call goes to a function on the same cycle of calls. A `migrate` reads a state that no source here
-/// holds, so it has no key.
+/// A text does not say what a function is: the stages of two passes, a function and the one that answers for it, the
+/// functions that the elements of one table choose and a `tick` beside the script that it was written from can each have
+/// one. So the key is made of what a walk can reach ([key]): the code, the function's own head, and behind each number
+/// of a step what that number names, which is the head of a function that is called, a constant with its numbers, a
+/// type with all its rows, a text. Each row goes in whole, through `hash`, which takes each member of it, so that one
+/// that somebody adds is in the key without anybody saying so. Left out is only what another program or an edit
+/// elsewhere gives another number without a change in what is meant: numbers of types, of texts and of rows, and places
+/// in the tree, which count from the function's. Which numbers of a step name something is said by [Core.numbers]. A
+/// function that something else is left out of is proved again, never wrongly taken.
 ///
-/// It costs one digest for each function, of its own text and 100 bytes, and for one on a cycle a walk of its code.
+/// It costs for each function a walk of its code, and for each type and constant that it reaches one digest in its
+/// module.
 module Recalling
 import BuildCaches
 import Core
 import Crews
+import Exacts
+import Growable
 import Lists
+import Maps
 import Modules
 import Proven
 import Sha256
+import Spans
 import Subjects
+import Types
 import Views
 import Writing
 
@@ -104,12 +115,7 @@ export positional fn stamp(
     put(&c, &said, f.unsure)
     put(&c, &said, u64(f.keeps.count))
   }
-  for row in c.s.m.kept.used() {
-    put(&c, &said, row.words.x)
-    put(&c, &said, row.words.y)
-    put(&c, &said, row.words.z)
-    put(&c, &said, row.words.w)
-  }
+  for row in c.s.m.kept.used() { put_kept(&c, &said, row) }
   digest(&c, &all, said.used())
   let made = stack(Lists.List(u8))
   digest(&c, &made, all.used())
@@ -133,55 +139,353 @@ export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
   return made.used()
 }
 
-/// The key of what [what] found of the function [at], whose module has the stamp [of], or nothing for one that no
-/// source has.
-export positional fn key(c: &Writing.Writer, what: [u8], of: [u8], at: u32) -> [u8] {
-  let f = c.s.m.functions.get(at) else { return "" }
-  // The head of a generic function has the node of its versions and no code of its own, so it has no key: under one it
-  // would answer for the first of them. A function that was made for the types of a table's element has the text of the
-  // one it was made from and no place among its versions, so under a key one would answer for another.
-  if f.node == nowhere or (f.first != nowhere and f.role != .chosen) or length(of) == 0 { return "" }
-  if f.marks & .closed != .none or f.role == .migrate { return "" }
-  let span = c.s.tree.span(f.node)
-  let source = c.s.tree.tokens.source
-  let all = stack(Lists.List(u8))
-  c.s.kept.push_all(&all, what)
-  c.s.kept.push_all(&all, of)
-  // Versions of one function have one node, and stand in their order. There are few of them.
-  var nth: u64 = 0
-  var whole = f.whole
-  if whole != nowhere {
-    var one = (c.s.m.functions.get(whole) else Modules.Function()).first
-    while one != nowhere and one != at bound nowhere {
-      wrap(nth += 1)
-      one = (c.s.m.functions.get(one) else Modules.Function()).next
-    }
-  }
-  put(&c, &all, nth)
-  // No name holds a zero, so it says where this one ends.
-  c.s.kept.push_all(&all, c.s.text(f.name))
-  c.s.kept.push(&all, 0)
-  // Audits mark a function that a shader calls, which the body of its caller says and no stamp has.
-  put(&c, &all, u64(u32(f.marks)))
-  if f.cycle != 0 {
-    let steps = f.code.steps
-    for k in 0..steps.count {
-      let step = c.s.m.core.steps.used()[u64(steps.at) + k] else { break }
-      if step.op != .check or step.asks != .calls { continue }
-      let other = c.s.m.functions.get(step.number) else { continue }
-      put(&c, &all, if other.cycle == f.cycle then 1u64 else 0u64)
-    }
-  }
-  digest(&c, &all, source[span.start..span.end] else "")
-  // A key of a store is a digest, and one that is longer would keep the whole pack from being written.
-  return hashed(&c, all.used())
+/// What the keys of the functions of one module are made with. A new one serves one module.
+export struct Keys {
+  read: Read               /// The digests that were made.
+  said: Lists.List(u8)     /// What goes into the key under way.
 }
 
-/// Keeps what the walk of the function [at] left behind: how often its loops turn, and the calls that it noted in
-/// [Writing.Writer.loose] from [from] on.
-export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, of: [u8], at: u32, from: u32) {
+/// The digests of the types and constants that were put into keys, each made once.
+export struct Read {
+  types: Maps.Map(u32, u32)      /// By the number of a type where its digest begins in [digests],
+  constants: Maps.Map(u32, u32)  /// and the same by the number of a constant.
+  digests: Lists.List(u8)
+}
+
+/// The key of what [what] found of the function [at], whose module has the stamp [of], or nothing for one that no
+/// source has. It is to be made before the function is proved, which notes in its steps what it found.
+export positional fn key(c: &Writing.Writer, k: &Keys, what: [u8], of: [u8], at: u32) -> [u8] {
+  let f = c.s.m.functions.get(at) else { return "" }
+  // The head of a generic function has no code of its own, and a function that was made for the types of a table's
+  // element is not written in the source: neither is kept.
+  if f.node == nowhere or (f.first != nowhere and f.role != .chosen) or length(of) == 0 { return "" }
+  if f.marks & .closed != .none { return "" }
+  let span = c.s.tree.span(f.node)
+  let source = c.s.tree.tokens.source
+  k.said.truncate(0)
+  put_text(&c, &k.said, what)
+  put_text(&c, &k.said, of)
+  put_text(&c, &k.said, source[span.start..span.end] else "")
+  // What is needless is not told of a function that leaves types open or that is wrong, so it can be silent of one and
+  // not of another.
+  put(&c, &k.said, if f.opens != 0 or f.whole != nowhere or f.is_wrong then 1u64 else 0u64)
+  put(&c, &k.said, if c.s.m.is_raw then 1u64 else 0u64)
+  put_head(&c, &k.read, &k.said, f, f.cycle)
+  put_body(&c, &k.read, &k.said, f)
+  // A key of a store is a digest, and one that is longer would keep the whole pack from being written.
+  return hashed(&c, k.said.used())
+}
+
+// Puts [bytes] with their count in front, so that no two lists of them read as one.
+positional fn put_text(c: &Writing.Writer, to: &Lists.List(u8), bytes: [u8]) {
+  put(&c, &to, length(bytes))
+  c.s.kept.push_all(&to, bytes)
+}
+
+// Puts the two hashes of a row. `hash` takes each member of a struct and none of its padding.
+positional fn put_hashes(c: &Writing.Writer, to: &Lists.List(u8), one: u64, other: u64) {
+  put(&c, &to, one)
+  put(&c, &to, other)
+}
+
+positional fn put_kept(c: &Writing.Writer, to: &Lists.List(u8), row: Modules.Kept) {
+  for word in stack([row.words.x, row.words.y, row.words.z, row.words.w]) { put(&c, &to, word) }
+  for word in stack([row.more.x, row.more.y, row.below.x, row.below.y]) { put(&c, &to, word) }
+}
+
+// The seeds of the two hashes of a row.
+const first_seed: u64 = 0x243F6A8885A308D3
+const second_seed: u64 = 0x13198A2E03707344
+
+// The digest of the type [type] by all that its row and its runs say, and by no number that another program would give
+// it: nothing for none. A type is made of types that were there before it, so this comes to an end.
+positional fn type_digest(
+  c: &Writing.Writer,
+  r: &Read,
+  type: u32,
+) -> [u8] depth Types.most_deep + 1 bound greatest(u32) {
+  if type == 0 { return "" }
+  if let at = r.types.get(type) { return r.digests.used()[at..sat(at + 32)] else "" }
+  let row = c.s.row(type)
+  let is = row.is
+  let all = stack(Lists.List(u8))
+  // The rest of the row follows from the type, but for where its runs are.
+  var rest = row
+  rest.is = Types.Type()
+  rest.same = 0
+  rest.leaves = 0
+  rest.offsets = 0
+  rest.spots = 0
+  put_hashes(&c, &all, hash(rest, first_seed), hash(rest, second_seed))
+  var own = is
+  own.of = 0
+  // What code reads of a function in a constant has as its name the function that chooses.
+  own.name = if is.form == .entry then is.name else 0
+  own.home = 0
+  own.spelled = 0
+  own.low = 0
+  own.high = 0
+  own.parts = 0
+  own.given = 0
+  own.facts = 0
+  own.by = 0
+  // Nothing that is proved asks for the names that a declaration keeps from being used again, or for those in JSON.
+  own.retired = 0
+  own.called = if is.form == .measure then is.called else 0
+  put_hashes(&c, &all, hash(own, first_seed), hash(own, second_seed))
+  if is.form != .entry { put_text(&c, &all, c.s.text(is.name)) }
+  for run in stack([is.home, is.spelled, is.low, is.high, is.facts]) { put_text(&c, &all, c.s.text(run)) }
+  put_text(&c, &all, type_digest(&c, &r, is.of))
+  for run in stack([is.given, is.by]) {
+    let types = c.s.types_in(run)
+    put(&c, &all, length(types))
+    for one in types { put_text(&c, &all, type_digest(&c, &r, one)) }
+  }
+  let parts = c.s.listed(is.parts)
+  put(&c, &all, length(parts))
+  for part in parts {
+    var one = part
+    one.name = 0
+    one.type = 0
+    one.was = 0
+    one.bare = 0
+    one.start = 0
+    one.number = 0
+    one.called = 0
+    one.by = 0
+    one.bits = 0
+    put_hashes(&c, &all, hash(one, first_seed), hash(one, second_seed))
+    for run in stack([part.name, part.start, part.number]) { put_text(&c, &all, c.s.text(run)) }
+    for inner in stack([part.type, part.by, part.bits]) { put_text(&c, &all, type_digest(&c, &r, inner)) }
+  }
+  return note(&c, &r.types, &r.digests, type, all.used())
+}
+
+// Notes the digest of [bytes] as that of [number] and returns it.
+positional fn note(
+  c: &Writing.Writer,
+  places: &Maps.Map(u32, u32),
+  digests: &Lists.List(u8),
+  number: u32,
+  bytes: [u8],
+) -> [u8] {
+  let at = digests.count
+  digest(&c, &digests, bytes)
+  if not Growable.put(into = &places, key = number, value = at, from = &c.s.kept.from) { c.s.kept.mark_short() }
+  return digests.used()[at..sat(at + 32)] else ""
+}
+
+// Puts the constant [at], with its numbers, wherever they lie.
+positional fn put_constant(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), at: u32) {
+  if let had = r.constants.get(at) {
+    c.s.kept.push_all(&to, r.digests.used()[had..sat(had + 32)] else "")
+    return
+  }
+  let had = c.s.m.constants.get(at) else {
+    put(&c, &to, 0)
+    return
+  }
+  let all = stack(Lists.List(u8))
+  var own = had
+  own.name = 0
+  own.node = nowhere
+  own.type = 0
+  own.shown = 0
+  // A constant without a type has its digits elsewhere, and no code reads it: what is made of it is a number there.
+  own.exact = Exacts.Number()
+  own.numbers.at = 0
+  own.by = 0
+  own.home = 0
+  own.there = if had.there == nowhere then nowhere else 0
+  put_hashes(&c, &all, hash(own, first_seed), hash(own, second_seed))
+  put_text(&c, &all, c.s.text(had.name))
+  for type in stack([had.type, had.shown, had.by]) { put_text(&c, &all, type_digest(&c, &r, type)) }
+  let heads = c.s.m.heads(c.s.others)
+  for number in heads.numbers_of(had) {
+    put_hashes(&c, &all, hash(number, first_seed), hash(number, second_seed))
+  }
+  c.s.kept.push_all(&to, note(&c, &r.constants, &r.digests, at, all.used()))
+}
+
+// Puts what the function [f] says to whoever calls it and to its own proof. [around] is the cycle of calls of the
+// function that the key is of.
+positional fn put_head(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Modules.Function, around: u32) {
+  var own = f
+  own.name = 0
+  own.node = nowhere
+  own.home = 0
+  own.there = nowhere
+  // Whether a proof of it failed hangs on what was proved before, and the key says it where it matters.
+  own.is_wrong = false
+  own.params.at = 0
+  own.gives = 0
+  own.said = 0
+  own.opens = 0
+  own.given = 0
+  own.whole = if f.whole == nowhere then nowhere else 0
+  own.next = if f.next == nowhere then nowhere else 0
+  own.first = if f.first == nowhere then nowhere else 0
+  own.twin = if f.twin == nowhere then nowhere else 0
+  own.chooses = if f.chooses == nowhere then nowhere else 0
+  own.claims.at = 0
+  own.ends.at = 0
+  own.converts = 0
+  own.falls.at = 0
+  // Of the cycles only counts whether a function lies on one, and whether on the same one.
+  own.cycle = if f.cycle == 0 then 0 else if f.cycle == around then 1 else if f.cycle == nowhere then nowhere else 2
+  own.too_deep = 0
+  own.too_many = 0
+  own.formula = 0
+  own.library = 0
+  own.symbol = 0
+  own.version = 0
+  own.code = Core.Code()
+  own.keeps.at = 0
+  own.owner_read = 0
+  put_hashes(&c, &to, hash(own, first_seed), hash(own, second_seed))
+  let runs = stack([f.home, f.too_deep, f.too_many, f.library, f.symbol, f.version, f.owner_read])
+  for run in runs { put_text(&c, &to, c.s.text(run)) }
+  for type in stack([f.gives, f.said, f.formula]) { put_text(&c, &to, type_digest(&c, &r, type)) }
+  for run in stack([f.opens, f.given]) {
+    let types = c.s.types_in(run)
+    put(&c, &to, length(types))
+    for one in types { put_text(&c, &to, type_digest(&c, &r, one)) }
+  }
+  put_converts(&c, &to, f.converts)
+  if f.chooses != nowhere { put_constant(&c, &r, &to, f.chooses) }
+  for k in 0..f.params.count {
+    let param = c.s.m.params.get(i64(f.params.at) + k) else { break }
+    var one = param
+    one.name = 0
+    one.type = 0
+    one.node = nowhere
+    one.fills = 0
+    put_hashes(&c, &to, hash(one, first_seed), hash(one, second_seed))
+    put_text(&c, &to, c.s.text(param.name))
+    for type in stack([param.type, param.fills]) { put_text(&c, &to, type_digest(&c, &r, type)) }
+  }
+  for k in 0..f.claims.count {
+    let claim = c.s.m.claims.get(i64(f.claims.at) + k) else { break }
+    var one = claim
+    one.terms.at = 0
+    one.node = nowhere
+    one.said = 0
+    put_hashes(&c, &to, hash(one, first_seed), hash(one, second_seed))
+    put_text(&c, &to, c.s.text(claim.said))
+    put_terms(&c, &r, &to, claim.terms)
+  }
+  put_terms(&c, &r, &to, f.falls)
+  for k in 0..f.ends.count {
+    let end = c.s.m.ends.get(i64(f.ends.at) + k) else { break }
+    var one = end
+    one.path = 0
+    one.node = nowhere
+    put_hashes(&c, &to, hash(one, first_seed), hash(one, second_seed))
+    put_text(&c, &to, c.s.text(end.path))
+  }
+  for k in 0..f.keeps.count {
+    let row = c.s.m.kept.get(i64(f.keeps.at) + k) else { break }
+    put_kept(&c, &to, row)
+  }
+}
+
+positional fn put_terms(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), terms: Spans.Span) {
+  put(&c, &to, u64(terms.count))
+  for k in 0..terms.count {
+    let term = c.s.m.terms.get(i64(terms.at) + k) else { break }
+    var one = term
+    // Of a number that the declaration leaves open this is its type.
+    if term.of == Modules.amount { one.atom = 0 }
+    put_hashes(&c, &to, hash(one, first_seed), hash(one, second_seed))
+    if term.of == Modules.amount { put_text(&c, &to, type_digest(&c, &r, term.atom)) }
+  }
+}
+
+// Puts what the number [number] of a step of the function [f] names, as [Core.numbers] says what it is.
+positional fn put_named(
+  c: &Writing.Writer,
+  r: &Read,
+  to: &Lists.List(u8),
+  f: Modules.Function,
+  named: Core.Named,
+  number: u32,
+) {
+  match named {
+    none { }
+    function { put_head(&c, &r, &to, c.s.m.functions.get(number) else Modules.Function(), f.cycle) }
+    function_after {
+      put(&c, &to, if number == 0 then 0u64 else 1u64)
+      if number != 0 { put_head(&c, &r, &to, c.s.m.functions.get(number - 1) else Modules.Function(), f.cycle) }
+    }
+    constant { put_constant(&c, &r, &to, number) }
+    type { put_text(&c, &to, type_digest(&c, &r, number)) }
+    types {
+      let types = c.s.types_in(number)
+      put(&c, &to, length(types))
+      for one in types { put_text(&c, &to, type_digest(&c, &r, one)) }
+    }
+    text { put_text(&c, &to, c.s.text(number)) }
+    node {
+      let from: u32 = wrap(number - f.node)
+      put(&c, &to, if number == 0 then 0u64 else u64(from) + 1)
+    }
+  }
+}
+
+// Puts the code of [f], list by list. All numbers in it count from its first row, but for those that [put_named] takes
+// and for the places in the tree.
+positional fn put_body(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Modules.Function) {
+  let body = stack(Core.Body)
+  if f.code.steps.count == 0 or not c.s.m.core.show(f.code, &body) { return }
+  put(&c, &to, length(body.steps))
+  for step in body.steps {
+    let held = Core.numbers(step)
+    var own = step
+    own.node = wrap(step.node - f.node)
+    own.type = 0
+    if held.number != .none { own.number = 0 }
+    if held.other != .none { own.other = 0 }
+    put_hashes(&c, &to, hash(own, first_seed), hash(own, second_seed))
+    put_named(&c, &r, &to, f, held.type, step.type)
+    put_named(&c, &r, &to, f, held.number, step.number)
+    put_named(&c, &r, &to, f, held.other, step.other)
+  }
+  put(&c, &to, length(body.values))
+  for value in body.values {
+    var own = value
+    own.type = 0
+    own.name = 0
+    put_hashes(&c, &to, hash(own, first_seed), hash(own, second_seed))
+    put_text(&c, &to, type_digest(&c, &r, value.type))
+    put_text(&c, &to, c.s.text(value.name))
+  }
+  put(&c, &to, length(body.regions))
+  for region in body.regions { put_hashes(&c, &to, hash(region, first_seed), hash(region, second_seed)) }
+  put(&c, &to, length(body.operands))
+  for operand in body.operands { put(&c, &to, u64(operand)) }
+  put(&c, &to, length(body.numbers))
+  for number in body.numbers { put_hashes(&c, &to, hash(number, first_seed), hash(number, second_seed)) }
+  put(&c, &to, length(body.ways))
+  for way in body.ways {
+    var own = way
+    own.node = wrap(way.node - f.node)
+    put_hashes(&c, &to, hash(own, first_seed), hash(own, second_seed))
+  }
+  put(&c, &to, length(body.handed))
+  for handed in body.handed {
+    var own = handed
+    own.types = 0
+    if handed.is == .function { own.number = 0 }
+    put_hashes(&c, &to, hash(own, first_seed), hash(own, second_seed))
+    if handed.is == .function { put_named(&c, &r, &to, f, .function, handed.number) }
+    put_named(&c, &r, &to, f, .types, handed.types)
+  }
+}
+
+/// Keeps under [name], the [key] of the function [at], what its walk left behind: how often its loops turn, and the
+/// calls that it noted in [Writing.Writer.loose] from [from] on.
+export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, name: [u8], at: u32, from: u32) {
   let f = c.s.m.functions.get(at) else { return }
-  let name = key(&c, "proof", of, at)
   if length(name) == 0 { return }
   let made = stack(Lists.List(u8))
   let steps = f.code.steps
@@ -205,13 +509,12 @@ export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, o
   cache.put(name, made.used())
 }
 
-/// Does what the walk of the function [at] would leave behind, if the store has that. Returns `false` if it has not,
-/// and where the store is verified ([BuildCaches.Cache.verifies]), so that the walk is made again.
-export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, of: [u8], at: u32) -> bool {
-  if cache.verifies { return false }
+/// Does what the walk of the function [at], whose [key] is [name], would leave behind, if the store has that. Returns
+/// `false` if it has not, and where the store is verified ([BuildCaches.Cache.verifies]), so that the walk is made
+/// again.
+export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, name: [u8], at: u32) -> bool {
+  if cache.verifies or length(name) == 0 { return false }
   let f = c.s.m.functions.get(at) else { return false }
-  let name = key(&c, "proof", of, at)
-  if length(name) == 0 { return false }
   let had = cache.find(name)
   if length(had) == 0 { return false }
   let steps = f.code.steps

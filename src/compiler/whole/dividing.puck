@@ -122,9 +122,15 @@ export positional fn bodies(
   let many = clamp(crew.cores, 1, min(count, most_hands))
   let hands = Spreading.hands(&c.s.kept, many)
   let known: &[bool] = c.s.kept.zeros(count)
-  if length(found) < count or length(hands) < many or length(known) < count { return false }
+  let names: &[[u8]] = c.s.kept.zeros(count)
+  if length(found) < count or length(hands) < many or length(known) < count or length(names) < count { return false }
   // What the store has is put in place before any core begins.
-  for k in 0..count { if Establishing.recalls(&c, cache, of, k, turn) { known[k] = true } }
+  let keys = stack(Recalling.Keys)
+  for k in 0..count {
+    let name = Establishing.key_of(&c, &keys, cache, of, k)
+    names[k] = name
+    if Establishing.recalls(&c, cache, name, k, turn) { known[k] = true }
+  }
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
   if length(words) == 0 { return false }
@@ -155,10 +161,11 @@ export positional fn bodies(
     if one.differed != 0 { Establishing.differed(&c, one.differed) }
     let from = c.loose.count
     for loose in one.loose { c.s.kept.push(&c.loose, loose) }
-    if length(of) != 0 and length(one.mistakes) == 0 and Establishing.is_proved(&c, k) {
+    let name = names[k]
+    if length(name) != 0 and length(one.mistakes) == 0 {
       if let store = &cache[0] {
         Recalling.take(turn)
-        Recalling.keep_proof(&c, &store, of, k, from)
+        Recalling.keep_proof(&c, &store, name, k, from)
         Recalling.give_up(turn)
       }
     }
