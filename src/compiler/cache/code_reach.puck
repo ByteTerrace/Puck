@@ -20,8 +20,8 @@
 ///   `Crews.run` names, which is asked of each such call, and what starts threads, which decides no result,
 /// - one in the module of the clock (`Clocks`), which is lent from outside and only says how long something took, and
 /// - one in the module of the faults (`Faults`). What it calls are the ways into a call that it lays out itself from
-///   its tables, which the key has. The target that they run is code that was made of what the key stands beside, or a
-///   function whose address the caller takes, which is reached by that.
+///   its tables, which the key has. The target that they run is a function that the caller of `Faults.run` names, which
+///   is asked of each such call, or in `Trapping.call` code that was made of what the key stands beside.
 module CodeReach
 import Arenas
 import CachedCode
@@ -44,6 +44,10 @@ const nowhere: u32 = Pir.nowhere
 const unfollowed: [[u8]] = ["Crews.", "Clocks.", "Faults."]
 const threads: [u8] = "Crews."
 const handing: [[u8]] = ["Crews.run", "Crews.try_run"]
+// The same of the faults. Only [hands_on] hands over what it got itself: a place in the image that was laid out, or what
+// the caller of its host names.
+const trying: [[u8]] = ["Faults.run", "Faults.run_trial", "Faults.run_inside", "Faults.run_tick"]
+const hands_on: [u8] = "Trapping.call"
 
 /// Why a key does not show all code that is reached.
 export enum Why: u8 {
@@ -149,8 +153,10 @@ export positional fn put(
         if not put_called(&w, &s, &m, what, &body, step) { return Missed(why = .pointer, at = symbol) }
         came_from(&w, &s, symbol, true)
       }
-      if step.op == .call and not is_threads and is_handing(&m, step.symbol) and not names_task(&body, what, step) {
-        return Missed(why = .task, at = symbol)
+      if step.op == .call and not names_task(&body, what, step) {
+        let hands_task = not is_threads and is_handing(&m, step.symbol)
+        let hands_trial = CodeKeys.stem_of(name) != hands_on and is_trying(&m, step.symbol)
+        if hands_task or hands_trial { return Missed(why = .task, at = symbol) }
       }
     }
     came_from(&w, &s, symbol, false)
@@ -170,6 +176,11 @@ positional fn came_from(w: &Walker, s: &StepKeys.Keys, symbol: u32, by_address: 
 positional fn is_handing(m: &Pir.Module, symbol: u32) -> bool {
   let name = CodeKeys.stem_of(Pir.text(of = &m, symbol = symbol))
   return any(for one in handing { one == name })
+}
+
+positional fn is_trying(m: &Pir.Module, symbol: u32) -> bool {
+  let name = CodeKeys.stem_of(Pir.text(of = &m, symbol = symbol))
+  return any(for one in trying { one == name })
 }
 
 // Whether one of what the call [step] hands over is the address of a function, taken right there.
@@ -273,6 +284,28 @@ fn @out(%n: u32) -> (u32) effect node {
   return %a
 }
 
+fn @Faults.run_trial(%of: ptr, %n: u32) -> (u32) effect node {
+  %a = callptr puck %of(%n) -> (u32)
+  return %a
+}
+
+fn @shown(%n: u32) -> (u32) effect node {
+  %a = address @own
+  %b = call @Faults.run_trial(%a, %n) -> (u32)
+  return %b
+}
+
+fn @stored(%at: ptr, %n: u32) -> (u32) effect node {
+  %a = load ptr, %at + 0
+  %b = call @Faults.run_trial(%a, %n) -> (u32)
+  return %b
+}
+
+fn @Trapping.call(%at: ptr, %n: u32) -> (u32) effect node {
+  %b = call @Faults.run_trial(%at, %n) -> (u32)
+  return %b
+}
+
 fn @Clocks.now(%of: ptr) -> (u64) effect node {
   %a = callptr puck %of() -> (u64)
   return %a
@@ -311,5 +344,9 @@ example {
   missed_from(&room, "out", false) == .outside
   // Nothing of the program gives a time, so only in the module of the clock is such a call left out.
   missed_from(&room, "Clocks.now", true) == .whole
+  // What runs under the faults is named where it is handed over. An address that somebody stored is named by nobody.
+  missed_from(&room, "shown", true) == .whole
+  missed_from(&room, "stored", true) == .task
+  missed_from(&room, "Trapping.call", true) == .whole
   missed_from(&room, "Other.now", true) == .pointer
 }
