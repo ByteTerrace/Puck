@@ -432,6 +432,7 @@ Each program starts with `u32 count`, then `count` operations. Each starts with 
 | 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign-/zero-extend `count` ints (`1,2,4,8,16` → wider `2,4,8,16,32`) |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity, str path` | refuse switch if any slot `≥ new_capacity` is live |
 | 5 `nullh` | `u32 new_block` | zero handles beyond their pool's new capacity |
+| 6 `shift` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u8 flags (1 sign-extend, 2 zero stays, 4 held, 8 held signed), u8 0, bytes[32] add, bytes[32] less`, with 4 also `bytes[32] low, bytes[32] high, str path, str range` | for `count` numbers (`1,2,4,8,16,32` bytes, `to_size ≥ from_size`): extend, add `add`, hold in `low..=high` where asked, take off `less` and write `to_size` bytes, all modulo 2²⁵⁶. With 2 a 0 stays 0 |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | call `migrate(old, new, env)`; return 1 refuses the switch, and the reason is logged |
 | 8 `begin` | `u32 new_block, u32 ordinal` | call `ordinal` at start of this tick (§5) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skip next `ops` ops unless `1,2,4,8`-byte value at `from` equals `number` |
@@ -442,7 +443,7 @@ Each program starts with `u32 count`, then `count` operations. Each starts with 
 | 14 `mend` | `u32 to, str path, str says, u32 length, bytes start, u32 length, bytes facts` | reset fields named by broken `facts` to `start` |
 | 15 `fewer` | `u32 from, u32 to, u32 length, u32 bits, str path` | copy the first `bits` bits of `length` old bytes, and count those behind them that are 1 |
 
-Opcode 6 is unused. Only `puckc run` emits `hold`, `gone`, `mend` and `fewer` (`puck-channel release` refuses them).
+Only `puckc run` emits `hold`, `gone`, `mend`, `fewer` and a `shift` that holds (`puck-channel release` refuses them).
 Unchanged recomposed worlds keep their existing plan.
 [Derived writes](layout.md#7-zeroing-and-what-migrations-derive) and handle
 clearing precede `call`. A pending `migrate` runs only on a layout change.
