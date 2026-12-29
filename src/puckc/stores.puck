@@ -1414,25 +1414,29 @@ positional fn say_parting(text: [u8]) {
   }
 }
 
-// Puts the entry of every world of the store behind [to]: of those that run by themselves, of those that their questions
-// started, and so on, awake or asleep. Returns `false` if one cannot be read.
-positional fn all_entries(m: &Shell.Shell, to: &Lists.List(Installs.World)) -> bool {
+// What the entry of a world says of it: the name of its family, its WorldId, the digest of its newest checkpoint and
+// whether it sleeps. The bytes lie in the room of the shell, so they stay where the pages of an index are returned.
+struct Entered { family: [u8] id: [u8] newer: [u8] asleep: bool }
+
+// Puts an [Entered] for every world of the store behind [to]: for those that run by themselves, for those that their
+// questions started, and so on, awake or asleep. Returns `false` if one cannot be read.
+positional fn all_entries(m: &Shell.Shell, to: &Lists.List(Entered)) -> bool {
   if not put_entries(&m, zeros, &to) { return false }
   var at: u32 = 0
   while at < to.count bound greatest(u32) {
     let one = to.used()[at] else { break }
     wrap(at += 1)
     // A world sleeps only once all that it started is gone.
-    if one.asleep != 0 { continue }
+    if one.asleep { continue }
     let id = stack([u8; 32])
-    one.identity.world_id(id)
+    Views.copy_items(to = id, from = one.id) else { return false }
     if not put_entries(&m, id, &to) { return false }
   }
   return true
 }
 
 // The same for those that the world [maker] started.
-positional fn put_entries(m: &Shell.Shell, maker: [u8; 32], to: &Lists.List(Installs.World)) -> bool {
+positional fn put_entries(m: &Shell.Shell, maker: [u8; 32], to: &Lists.List(Entered)) -> bool {
   for asleep in stack([false, true]) {
     let all = stack(Installs.List)
     let found = if asleep then Installs.list_asleep(maker = maker, to = &all)
@@ -1440,8 +1444,20 @@ positional fn put_entries(m: &Shell.Shell, maker: [u8; 32], to: &Lists.List(Inst
     if found != .whole { return false }
     let worlds = all.worlds
     for k in 0..length(worlds) {
+      let world = &worlds[k]
       // One that is in both is awake, and came with those.
-      if not asleep or worlds[k].asleep != 0 { m.room.push(&to, worlds[k]) }
+      if asleep and world.asleep == 0 { continue }
+      let id = stack([u8; 32])
+      world.identity.world_id(id)
+      m.room.push(
+        &to,
+        Entered(
+          family = m.room.copy(Identities.family(of = &world.identity)),
+          id = m.room.copy(id),
+          newer = m.room.copy(world.newer),
+          asleep = world.asleep != 0,
+        ),
+      )
     }
     all.drop()
   }
@@ -1453,15 +1469,15 @@ positional fn put_entries(m: &Shell.Shell, maker: [u8; 32], to: &Lists.List(Inst
 positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) -> bool {
   let found: &[bool] = m.room.zeros(length(kept))
   let outputs: &[[u8]] = m.room.zeros(length(kept))
-  let entries = stack(Lists.List(Installs.World))
+  let entries = stack(Lists.List(Entered))
   if not all_entries(&m, &entries) {
     return Checkouts.refuse(first = "cannot read world entries in `", second = p.root, third = "`") == 0
   }
   for name in names {
     for k in 0..entries.count {
-      let entry = &entries.used()[k] else { continue }
-      if Identities.family(of = &entry.identity) != name.text { continue }
-      let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
+      let entry = entries.used()[k] else { continue }
+      if entry.family != name.text { continue }
+      let c = &checkpoint(&m, p.root, entry.newer)[0] else { continue }
       let bytes = m.read(m.room.joined([p.root, saves_below, m.room.hex(c.snapshot)])) else ""
       let layouts = stack(Lists.List(Holdings.Layout))
       let plan = stack(Blueprints.Plan)
@@ -1508,18 +1524,16 @@ positional fn known_of(m: &Shell.Shell, name: [u8], id: [u8], rank: [u8], digest
 // Puts what the index and the [log] know of each world of the store behind [to], in order. Returns whether all of it
 // could be read.
 positional fn gather_worlds(m: &Shell.Shell, p: &Play, log: [u8], to: &Lists.List(Shell.Path)) -> bool {
-  let entries = stack(Lists.List(Installs.World))
+  let entries = stack(Lists.List(Entered))
   var is_read = all_entries(&m, &entries)
   if not is_read { Shell.warn(m.room.joined(["puckc: cannot read the world entries in `", p.root, "`\n"])) }
   for k in 0..entries.count {
-    let one = &entries.used()[k] else { continue }
-    let id = stack([u8; 32])
-    one.identity.world_id(id)
+    let one = entries.used()[k] else { continue }
     let is_saved = not Views.is_zero(of = one.newer)
     m.room.push(&to, known_of(
       &m,
-      Identities.family(of = &one.identity),
-      m.room.hex(id),
+      one.family,
+      m.room.hex(one.id),
       if is_saved then "0" else "2",
       if is_saved then m.room.hex(one.newer) else "",
     ))
@@ -1576,7 +1590,8 @@ positional fn choose(
     } else if rank == '3' or Texts.starts_with(text = next, front = m.room.joined([front, id, "3"])) {
       waits[0] = " has no save because it has never run a tick\n"
     } else {
-      Shell.warn(m.room.joined(["puckc: `", name, "` ", id[0..8] else "", " has no save\n"]))
+      let short = id[0..8] else ""
+      Shell.warn(m.room.joined(["puckc: `", name, "` ", short, " has no save\n"]))
       is_good = false
     }
   }
