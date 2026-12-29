@@ -23,6 +23,7 @@ Do not write down a decision as theirs that they did not make.
 A report has these parts, in this order, each present even when it is "none":
 1. Not done: what is missing or not as good as before.
 2. The code: the lines that matter, quoted, and what each change does in the case it does not handle.
+   For each function you wrote: what you searched the library for, and what you found.
 3. Decisions of taste: each one, with what you chose, what you gave up, and why.
 4. Gave up: every check, test block or tool that stopped before its end or skipped something,
    as its own output said it, and for each whether the change brought it or it was there before.
@@ -49,8 +50,9 @@ It keeps the piece until that argument is written.
 Hand out what stands behind a fixed seam. Give the reasons and what must hold, not the steps.
 Whoever merges has read what is merged, and answers for it.
 Any number of writers can work at once in one checkout, as long as each has files of its own and stays in them.
-A check of your own files is yours to run. A compiler build, the cases, a landing run and anything else
-that takes the machine for minutes runs one at a time, for everything that is ready together.
+Do not copy code. If what you need is in a file that is not yours, stop and ask for it to be shared or for the file.
+A check of your own files is yours to run. The cases, the worlds, a landing run and anything else that takes
+the machine for minutes run one at a time, for everything that is ready together.
 Write the bulk of a change before building it.
 Start helpers on the cheapest model that is proven on this code. Going above it is a cost: ask.
 Whatever is started has an end: a count, a time limit, or a look at it before the turn is over.
@@ -66,6 +68,9 @@ There is no compatibility requirement. Replace a poor abstraction, migrate its c
 together, and remove the old path. Leave no alias and no word about how it was.
 Hashes, keys and save formats may change between builds. Within a build, digests agree across machines.
 Keep game rules in worlds and shared operations in the [standard library](src/std/README.md).
+The library comes first. Before you write a function, search `src/std` for what does it, by the words a programmer
+would use for it, and call that: sorting, hashing, sets and maps, counting bits, parsing numbers, comparing text,
+primes and checksums are all there. If something general is missing, add it to the library with tests.
 Judge a technique by the games that will be ported here, not only by today's callers.
 Optimize where a real program shows the need.
 A number, text or index with a meaning gets a name or is worked out from what it depends on.
