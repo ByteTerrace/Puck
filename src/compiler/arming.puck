@@ -87,7 +87,7 @@ positional fn spot_of(sorted: [u32], spots: [Settlements.Spot], mark: u32) -> Se
   var high = length(sorted)
   while low < high bound 64 {
     let middle = low + (high - low) / 2
-    if (sorted[middle] else mark) < mark { low = middle + 1 } else { high = middle }
+    if sorted[middle] < mark { low = middle + 1 } else { high = middle }
   }
   if (sorted[low] else 0) != mark { return Settlements.Spot() }
   return spots[low] else Settlements.Spot()
