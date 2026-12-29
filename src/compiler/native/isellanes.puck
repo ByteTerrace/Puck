@@ -303,6 +303,43 @@ positional fn is_one(s: &Leaves.Work, op: Pir.Op, width: u32, mode: Pir.Mode) ->
   }
 }
 
+// Whether the least and the greatest of lanes of 8 bytes are chosen by a comparison: x64 has no instruction for them
+// without AVX-512, and has one that compares them and one that chooses by the answer.
+positional fn compares_words(s: &Leaves.Work, op: Pir.Op, width: u32) -> bool {
+  return (op == .least or op == .greatest) and width == 8 and s.chip == .x64 and not s.has(.avx512)
+}
+
+// The least or the greatest, by [op], of each lane of the vectors [a] and [b] of [bytes], with lanes of 8 bytes.
+positional fn of_words(s: &Leaves.Work, op: Pir.Op, signed: bool, a: Lir.Arg, b: Lir.Arg, bytes: u8) -> Lir.Arg {
+  var x = a
+  var y = b
+  // The comparison is one of numbers with a sign. With the top bit turned, those without one lie in the same order.
+  if not signed {
+    let top = all_lanes(&s, Lir.number(0x8000000000000000), 8, bytes)
+    let turns = said(.vector, .bits_xor, 8, false, bytes, 0)
+    x = made(&s, turns, bytes, [a, top])
+    y = made(&s, turns, bytes, [b, top])
+  }
+  let above = made(&s, said(.vector, .lanes_above, 8, true, bytes, 0), bytes, [x, y])
+  let choose = said(.vector_choose, .select, 1, false, bytes, 0)
+  return made(&s, choose, bytes, if op == .greatest then [b, a, above] else [a, b, above])
+}
+
+// The same leaf by leaf, for [value].
+positional fn extreme_words(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
+  let type = s.type_of(value)
+  let h = shape_of(&s, type)
+  let leaves = stack(Lists.List(Lir.Arg))
+  for p in 0..h.pieces {
+    var x = s.leaf(a, p)
+    var y = s.leaf(b, p)
+    if not Leaves.is_packed(s.type_of(a)) { x = all_lanes(&s, x, h.width, h.bytes) }
+    if not Leaves.is_packed(s.type_of(b)) { y = all_lanes(&s, y, h.width, h.bytes) }
+    s.room.push(&leaves, of_words(&s, op, type.kind.is_signed(), x, y, h.bytes))
+  }
+  s.set(value, leaves.used())
+}
+
 // ---- Tables of three
 
 // Whether [step] works on the bits of vectors alone, all of the type of what it gives.
@@ -1073,6 +1110,8 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     if is_one(&s, op, h.width, step.mode) {
       let ins = said(.vector, op, h.width, gives.kind.is_signed(), h.bytes, i64(rank(step.mode)))
       leafwise(&s, value, ins, a, b)
+    } else if is_out and compares_words(&s, op, h.width) {
+      extreme_words(&s, value, op, a, b)
     } else {
       by_lane(&s, value, op, step.mode, a, b)
     }
@@ -1085,6 +1124,9 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
         s.room.push(&out, made(&s, said(.vector, .least, h.width, signed, h.bytes, 0), h.bytes, [up, s.leaf(c, p)]))
       }
       s.set(value, out.used())
+    } else if is_out and compares_words(&s, .greatest, h.width) {
+      extreme_words(&s, value, .greatest, a, b)
+      extreme_words(&s, value, .least, value, c)
     } else {
       by_lane(&s, value, .greatest, .proved, a, b)
       by_lane(&s, value, .least, .proved, value, c)
