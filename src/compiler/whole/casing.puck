@@ -257,8 +257,10 @@ positional fn tried(m: &Shell.Shell, h: &Making.Making, crew: Crews.Crew, host: 
   // The reader runs no two runs, and the run of machine code has told of them.
   if unpaired != "" and not tries.reads { Shell.warn(m.room.joined([unpaired, ".\n"])) }
   let seconds = h.program.effort.test_seconds
-  let unread = Examining.unread_words(&m.room, told.unread, told.unread_at, seconds)
+  let unread = Examining.unread_words(&m.room, told.unread.count, told.unread.at, seconds)
   if unread != "" { Shell.warn(m.room.joined([unread, ".\n"])) }
+  let partial = Examining.one_way_words(&m.room, told, h.program.effort.test_steps)
+  if partial != "" { Shell.warn(m.room.joined([partial, ".\n"])) }
 }
 
 fn no_memory() -> bool {

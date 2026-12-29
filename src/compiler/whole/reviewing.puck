@@ -157,13 +157,14 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     let untried = Examining.untried_words(&m.room, round.untried)
     let unended = Examining.unended_words(&m.room, round.unended)
     let seconds = asked.tries.effort.test_seconds
-    let unread = Examining.unread_words(&m.room, told.unread, told.unread_at, seconds)
+    let unread = Examining.unread_words(&m.room, told.unread.count, told.unread.at, seconds)
     if code == 0 and not asked.json {
-      praise(&m, &v, round.ran, coded, asked.tries, told.cut, untried, unended, unread)
+      praise(&m, &v, round.ran, coded, asked.tries, told.cut, untried, unended, unread, round.partial)
     } else {
       if untried != "" { tell(m.room.joined([untried, ".\n"]), asked.json) }
       if unended != "" { tell(m.room.joined([unended, ".\n"]), asked.json) }
       if unread != "" { tell(m.room.joined([unread, ".\n"]), asked.json) }
+      if round.partial != "" { tell(m.room.joined([round.partial, ".\n"]), asked.json) }
       let unpaired = Examining.unpaired_words(&m.room, round.ran.hidden, round.ran.twice)
       if unpaired != "" { tell(m.room.joined([unpaired, ".\n"]), asked.json) }
     }
@@ -190,6 +191,7 @@ struct Round {
   ran: Verdicts.Counts = Verdicts.Counts()
   untried: Examining.Untried = Examining.Untried()
   unended: Examining.Untried = Examining.Untried()
+  partial: [u8] = ""      /// Which blocks did not run both ways ([Examining.one_way_words]).
 }
 
 // Checks the sources that [v] asks for, says what is wrong with them, and has [v] keep what is right. Returns `false`,
@@ -247,6 +249,7 @@ positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Ho
   )
   round.untried = told.untried
   round.unended = told.unended
+  round.partial = Examining.one_way_words(&m.room, told, h.program.effort.test_steps)
   // They lie in memory of the program.
   told.units = []
   Worldmaking.close(&w)
@@ -321,7 +324,7 @@ positional fn read_again(m: &Shell.Shell, sources: [Assembling.Source], asked: A
   if not holds { say(&m, &h.program, asked.json) }
   told.unread = found.unread
   // Their places lie in memory of the program, which goes now.
-  told.unread_at = m.room.copy(found.unread_at)
+  told.unread.at = m.room.copy(found.unread.at)
   Making.close(&h)
   return holds
 }
@@ -425,21 +428,25 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
   }
 }
 
-// How the report of a check in which nothing failed begins. [unread] says which blocks the ARM64 reader did not finish,
+// How the report of a check in which nothing failed begins. [unread] says which blocks the ARM64 reader did not finish
+// and [partial] which did not run both ways,
 // or nothing: of those it cannot be said that all checks passed. Like a block that another part of a check does not
 // judge, one of these leaves the exit code at 0.
-positional fn opening(unread: [u8]) -> [u8] {
-  return if unread == "" then "All checks passed." else "No check failed, but not every block was held."
+positional fn opening(unread: [u8], partial: [u8]) -> [u8] {
+  if unread != "" { return "No check failed, but not every block was held." }
+  return if partial == "" then "All checks passed." else "No check failed, but not every block ran every way."
 }
 
 example {
-  opening("") == "All checks passed."
-  opening("1 block was not held") == "No check failed, but not every block was held."
+  opening("", "") == "All checks passed."
+  opening("1 block was not held", "") == "No check failed, but not every block was held."
+  opening("", "1 block was not run both ways") == "No check failed, but not every block ran every way."
 }
 
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
 // processor runs the blocks as machine code too, [untried] says which of them it did not, or nothing, [unended] which
-// of them nothing ran to their end, or nothing, and [unread] which the ARM64 reader did not finish, or nothing.
+// of them nothing ran to their end, or nothing, [unread] which the ARM64 reader did not finish, or nothing, and
+// [partial] which did not run both ways, or nothing.
 positional fn praise(
   m: &Shell.Shell,
   v: &Verdicts.Book,
@@ -450,6 +457,7 @@ positional fn praise(
   untried: [u8],
   unended: [u8],
   unread: [u8],
+  partial: [u8],
 ) {
   let told = stack(ran)
   for at in 0..u32(min(length(v.how), greatest(u32))) {
@@ -463,7 +471,7 @@ positional fn praise(
     told.twice = sat(told.twice + one.twice)
     told.twice_cut = sat(told.twice_cut + one.twice_cut)
   }
-  Shell.say(opening(unread))
+  Shell.say(opening(unread, partial))
   if told.examples == 0 and told.properties == 0 and told.identities == 0 {
     Shell.say(" No tests to run.\n")
     return
@@ -482,7 +490,7 @@ positional fn praise(
     Shell.say(". ")
     Shell.say(unended)
   }
-  Shell.say(if unended == "" then ". All " else ". All the others ")
+  Shell.say(if unended == "" and partial == "" then ". All " else ". All the others ")
   Shell.say(if not coded then "ran only in the interpreter"
       else if untried == "" then "ran in the interpreter and as native code"
       else "ran in the interpreter")
@@ -495,6 +503,11 @@ positional fn praise(
   }
   if tries.arm64 != "" { Shell.say(", and as ARM64 code by the program that `--arm64` names") }
   Shell.say(".")
+  if partial != "" {
+    Shell.say(" ")
+    Shell.say(partial)
+    Shell.say(".")
+  }
   if unread != "" {
     Shell.say(" ")
     Shell.say(unread)

@@ -217,11 +217,48 @@ export positional fn unread_words(room: &Supplies.Supply, count: u32, at: [u8], 
   ])
 }
 
-// Counts a block that the reader did not finish, which stands at [at], and names it among the first.
-positional fn count_unread(room: &Supplies.Supply, told: &Told, at: [u8]) {
-  told.unread = sat(told.unread + 1)
-  if told.unread > most_named { return }
-  told.unread_at = if told.unread == 1 then at else room.joined([told.unread_at, ", ", at])
+/// What says that blocks ran in one way only. [Eaching] looks for it too.
+export const one_way_here: [u8] = " not run both ways"
+
+// Says that the blocks of [some] did not run both ways, for the reason [why], or nothing for none.
+positional fn one_way(room: &Supplies.Supply, some: Named, why: [u8]) -> [u8] {
+  if some.count == 0 { return "" }
+  let more: [u8] = if some.count <= most_named then ""
+      else room.joined([" and ", room.decimal(some.count - most_named), " more"])
+  let were: [u8] = if some.count == 1 then " block was" else " blocks were"
+  return room.joined([room.decimal(some.count), were, one_way_here, ", at ", some.at, more, ": ", why])
+}
+
+/// Says in [room] which blocks did not run both in the interpreter and as machine code, and why, or nothing where all
+/// did. The interpreter gives a call up after [steps] steps.
+export positional fn one_way_words(room: &Supplies.Supply, told: Told, steps: u32) -> [u8] {
+  let first = one_way(
+    &room,
+    told.stacked,
+    room.joined([
+      "the machine code is reckoned to take more than the ",
+      room.decimal(Trapping.most_needed - u64(report_bytes)),
+      " bytes of stack that a test has"
+    ]),
+  )
+  let second = one_way(
+    &room,
+    told.halted,
+    room.joined([
+      "the interpreter gives a call up after ",
+      room.decimal(steps),
+      " steps, so only the machine code ran to the end"
+    ]),
+  )
+  if first == "" or second == "" { return if first == "" then second else first }
+  return room.joined([first, ". ", second])
+}
+
+// Counts a block that stands at [at] among [some], and names it if it is one of the first.
+positional fn count_named(room: &Supplies.Supply, some: &Named, at: [u8]) {
+  some.count = sat(some.count + 1)
+  if some.count > most_named { return }
+  some.at = if some.count == 1 then at else room.joined([some.at, ", ", at])
 }
 
 example {
@@ -235,15 +272,18 @@ example {
         "inputs of a block may",
       ])
   let told = stack(Told)
-  count_unread(&m.room, &told, "b.puck:9")
-  count_unread(&m.room, &told, "b.puck:9")
-  count_unread(&m.room, &told, "b.puck:9")
-  count_unread(&m.room, &told, "b.puck:9")
-  count_unread(&m.room, &told, "b.puck:9")
-  count_unread(&m.room, &told, "b.puck:9")
-  count_unread(&m.room, &told, "b.puck:9")
-  told.unread == 7 and told.unread_at == "b.puck:9, b.puck:9, b.puck:9, b.puck:9, b.puck:9"
-  Texts.find(text = unread_words(&m.room, told.unread, told.unread_at, 10), part = "b.puck:9 and 2 more: ") != none
+  count_named(&m.room, &told.unread, "b.puck:9")
+  count_named(&m.room, &told.unread, "b.puck:9")
+  count_named(&m.room, &told.unread, "b.puck:9")
+  count_named(&m.room, &told.unread, "b.puck:9")
+  count_named(&m.room, &told.unread, "b.puck:9")
+  count_named(&m.room, &told.unread, "b.puck:9")
+  count_named(&m.room, &told.unread, "b.puck:9")
+  told.unread.count == 7 and told.unread.at == "b.puck:9, b.puck:9, b.puck:9, b.puck:9, b.puck:9"
+  Texts.find(
+    text = unread_words(&m.room, told.unread.count, told.unread.at, 10),
+    part = "b.puck:9 and 2 more: ",
+  ) != none
 }
 
 /// Says in [room] how many blocks [unended] counts, which nothing tried to their end, and for want of what, or nothing
@@ -329,9 +369,13 @@ export struct Told {
   hidden: u32 = 0          /// How many of the blocks take secrets,
   twice: u32 = 0           /// how many of these ran twice as machine code, with other secrets the second time,
   twice_cut: u32 = 0       /// and of how many of them a run had more instructions than are written down.
-  unread: u32 = 0          /// Those that the ARM64 reader did not run to their end in the time that they may take,
-  unread_at: [u8] = ""     /// and where the first of these stand, in memory of the program.
+  unread: Named = Named()  /// Those that the ARM64 reader did not run to their end in the time that they may take,
+  stacked: Named = Named()  /// those that have no machine code here, since it would take more stack than a test has,
+  halted: Named = Named()  /// and those that the interpreter gave up, which machine code alone ran.
 }
+
+/// How many blocks of one kind there are, and where the first of them stand, in memory of the program.
+export struct Named { count: u32 = 0 at: [u8] = "" }
 
 /// What says that blocks which take secrets did not run twice. [Eaching] looks for it too.
 export const unpaired_here: [u8] = "The check of two runs with other secrets did not run for "
@@ -1510,6 +1554,11 @@ positional fn run_coded(
       if gave_up {
         if let one = &results[k] { one.is_tired = true }
         room.push(&tired, Tired(block = k, needs = entry.stack, on = room.copy(entry.recurses)))
+      } else {
+        let block = all[k] else { break }
+        if let own = &told.units[block.version.home] { own.untried = true }
+        let at = Sourcing.place_of(&h.program, block.version.home, block.test.node, 0)
+        count_named(&h.program.room, &told.stacked, at)
       }
       continue
     }
@@ -1677,11 +1726,17 @@ positional fn run_coded(
         // One that the interpreter gave up has its whole table tried here alone.
         let is_table = (left[k] else false) and (views.inputs[k] else Trying.Coverage()).is_all
         if got.is_run and (got.every or is_table) { count_every(&told, one.version.home) }
+        // It held as machine code, and nothing ran it to its end as written.
+        if got.is_run and (left[k] else false) {
+          if let own = &told.units[one.version.home] { own.untried = true }
+          let at = Sourcing.place_of(&h.program, one.version.home, one.test.node, 0)
+          count_named(&h.program.room, &told.halted, at)
+        }
         continue
       }
       // The reader takes some hundred times as long, so a block that it does not finish says nothing of the block.
       if tries.reads and (got.way == .endless or got.way == .overdue) {
-        count_unread(&h.program.room, &told, Sourcing.place_of(&h.program, one.version.home, one.test.node, 0))
+        count_named(&h.program.room, &told.unread, Sourcing.place_of(&h.program, one.version.home, one.test.node, 0))
         continue
       }
       told.failed = sat(told.failed + 1)

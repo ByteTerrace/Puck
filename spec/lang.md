@@ -1901,7 +1901,9 @@ on every machine, so coverage does not hang on the speed of one. A call of a blo
 leaves each input of the most there are more than a microsecond. The interpreter and WebAssembly try the drawn
 inputs alone: the interpreter gives a call up after 10,000,000 steps, and a page tries what the interpreter
 does. The input that fails is told and made smaller as a drawn one is. `check` says for how many blocks that
-held all inputs were tried.
+held all inputs were tried. It also counts and names the blocks that held one way only, and then does not say that
+all passed: those that the interpreter gave up, and those whose machine code is reckoned to take more stack than a
+test has. A file with one of these is checked again each time.
 
 Machine trials run
 separately and can exercise both targets on a capable processor.
