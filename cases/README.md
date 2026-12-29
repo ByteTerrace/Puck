@@ -53,7 +53,7 @@ A literal that the lexer refuses is no text of the program, so a mark in it is r
 // edits mend it
 module Bag
 fn left(bag: u32, taken: u32) -> u32 {
-  return bag - taken // says R001 placeholder "Narrow the operands"
+  return bag - taken // says R001 placeholder "Use a wider type"
 }
 ```
 
