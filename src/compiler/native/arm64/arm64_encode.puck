@@ -28,7 +28,7 @@ import Memory
 import Notes
 import Operations
 import Pir
-import Selection
+import CodeNames
 import Spans
 import Unwinding
 import Views
@@ -81,7 +81,6 @@ const lslv: u16 = row("lslv Rd,Rn,Rm")
 const lsrv: u16 = row("lsrv Rd,Rn,Rm")
 const asrv: u16 = row("asrv Rd,Rn,Rm")
 const rorv: u16 = row("rorv Rd,Rn,Rm")
-const csel: u16 = row("csel Rd,Rn,Rm,Cc")
 const csinc: u16 = row("csinc Rd,Rn,Rm,Cc")
 const csinv: u16 = row("csinv Rd,Rn,Rm,Cc")
 const csneg: u16 = row("csneg Rd,Rn,Rm,Cc")

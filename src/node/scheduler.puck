@@ -6357,7 +6357,13 @@ export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
 /// frame threads. [argument] supplies the export ordinal of [run] (low 16 bits).
 export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
   let why = if not Os.headless()
-      then Frames.open(host = host, a = window_area(), ring = events(), most = Boots.Boot(boot()).frames)
+      then Frames.open(
+        host = host,
+        a = window_area(),
+        ring = events(),
+        most = Boots.Boot(boot()).frames,
+        gamepads = address(Boots.Boot(boot()).gamepads),
+      )
       else Refusals.Why.none
   if why != .none {
     give_up(host, &node, why)

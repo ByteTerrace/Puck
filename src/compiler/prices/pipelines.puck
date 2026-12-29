@@ -427,16 +427,6 @@ export positional fn arguments(s: &State, to: &Arguments) {
   }
 }
 
-/// Has [s] know what [with] says and nothing else.
-export positional fn know(s: &State, with: &Arguments) {
-  begin_known(&s)
-  for k in 0..6 {
-    let r = min(argument_registers[k], 15)
-    if with.of[k] == 0 { s.registers[r] = Past(by = with.by[k]) }
-    if with.of[k] == -2 { set_limit(&s, s.registers[r].of, with.by[k]) }
-  }
-}
-
 // What is known of a value that a loop changes, which had [was] before.
 positional fn begun(was: Grown) -> Grown {
   return Grown(by = was.by, cut = was.cut, turn = was.turn, is_left = was.is_left)

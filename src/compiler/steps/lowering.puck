@@ -120,7 +120,7 @@ positional fn hands_counts(w: &Weaving.Loom, asks: bool, operands: &Lists.List(u
 
 // ---- The loop of a cycle
 
-/// Writes the function that stands for the one that [w.l] stands at, the one [Weaving.Looped.member] of a merged cycle,
+/// Writes the function that stands for the one that [w.l] stands at, the one [Weaving.Looped.member] of a merged group,
 /// and that calls the merged function. It takes the counts from a function of its cycle that calls it, which [is_inner]
 /// says, or [asks] for them as one that is handed over, or else begins them.
 export positional fn wraps(w: &Weaving.Loom, asks: bool, is_inner: bool) {
@@ -258,7 +258,7 @@ export positional fn closes_arm(w: &Weaving.Loom, nth: u32) {
   Weaving.enters(&w, arm.row, true, arm.kept)
 }
 
-/// Ends the loop of a merged cycle, which turns at most [most] times, or for the greatest number need not end, and the
+/// Ends the loop of a merged group, which turns at most [most] times, or for the greatest number need not end, and the
 /// merged function.
 export positional fn closes_loop(w: &Weaving.Loom, most: u64) {
   while w.looped.arms.count > 0 bound greatest(u32) {
@@ -414,7 +414,7 @@ positional fn runs(w: &Weaving.Loom, from: u32, end: u32) depth Weaving.most_dee
       else {
         if not w.l.widths.is_idle(own) {
           Plain.plain(&w, at, own)
-          // Behind a tail call of a merged cycle the way has gone to the next turn.
+          // Behind a tail call of a merged group the way has gone to the next turn.
           if own.op == .call and Weaving.is_jump(&w, at) { return }
           for nth in 0..own.count { Weaving.says_fixed(&w, sat(own.value + nth)) }
         }
@@ -650,7 +650,7 @@ positional fn is_left_open(w: &Weaving.Loom, at: u32, own: Core.Step) -> bool {
   return all(for v in w.l.body.reads(own) { w.l.widths.words(v) != none })
 }
 
-// Whether a step of [region] is a tail call of the cycle that is merged.
+// Whether a step of [region] is a tail call of the group that is merged.
 positional fn has_jump(w: &Weaving.Loom, region: Core.Region) -> bool {
   for at in region.first..max(region.first, region.end) {
     if Weaving.is_jump(&w, at) and w.l.body.step(at).op == .call { return true }

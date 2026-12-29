@@ -9,12 +9,9 @@
 ///     let flow = stack(Secrecy.Flow)
 ///     flow.begin(&c.room)
 ///     flow.follow(&c, &m, params, rows)
-///     if flow.is_secret(value) { ... }
 ///     flow.find(&c, &m, outcomes, rows, true, &found)
 ///
-/// The checker asks while it writes a function, so that it knows where a choice has to run both ways, and holds the
-/// finished function to the rules. The back end does the same behind its passes, by the same code, and names the pass
-/// that broke a rule.
+/// [Websecrets] holds to the rules by it the steps of what has no machine code that anybody can read.
 module Secrecy
 import Edited
 import Emptied
@@ -71,8 +68,6 @@ export enum Leads: u8 { nowhere = 0 inside = 1 anywhere = 2 }
 /// What is known of a value.
 export struct Info {
   secret: bool = false
-  given: bool = false          // Whether somebody said that it is a secret ([hide]): no step takes that back.
-  shown: bool = false          // Whether somebody said where it leads ([show]).
   reads: bool = false          // Of a root: a parameter of which the function only reads what lies behind it.
   leads: Leads = .nowhere
   exact: bool = false          // Whether [at] is how far into the memory of [root] it leads.
@@ -89,9 +84,6 @@ export struct Flow {
   changed: bool
   done: u32                    // How many steps were looked at.
   is_on: bool                  /// Whether any value of the function is a secret, as far as it was followed.
-  /// Whether memory takes a secret only where a shape says so, as the checker has it of a source: there every buffer
-  /// has a type. Behind the passes a buffer of the frame without a shape takes what is put there.
-  strict: bool
 }
 
 /// Forgets what was known: another function begins.
@@ -101,16 +93,12 @@ export positional fn begin(f: &Flow, room: &Supplies.Supply) {
   f.changed = false
   f.done = 0
   f.is_on = false
-  f.strict = false
 }
 
 positional fn info(f: &Flow, value: u32) -> Info { return f.infos.get(value) else Info() }
 
 // What is known of [value], or of what stands for it where the code is still being written ([Edited.replace]).
 positional fn known(f: &Flow, c: &Edited.Code, value: u32) -> Info { return f.info(c.stand(value)) }
-
-/// Whether [value] is a secret, by what was followed.
-export positional fn is_secret(f: &Flow, value: u32) -> bool { return f.info(value).secret }
 
 // Has room for what is known of each value of [c].
 positional fn fit(f: &Flow, c: &Edited.Code) {
@@ -121,61 +109,14 @@ positional fn fit(f: &Flow, c: &Edited.Code) {
 positional fn note(f: &Flow, value: u32, now: Info) {
   let own = &f.infos.used()[value] else { return }
   var made = now
-  made.given = own.given
-  made.shown = own.shown
   made.reads = now.reads or own.reads
-  made.secret = now.secret or own.secret or own.given
+  made.secret = now.secret or own.secret
   made.holds = now.holds or own.holds
   if made.shape == 0 { made.shape = own.shape }
-  if own.shown {
-    // What somebody said that it shows stays so.
-    made.leads = own.leads
-    made.root = own.root
-    made.at = own.at
-    made.exact = own.exact
-  }
   if made == own { return }
   if made.secret { f.is_on = true }
   own = made
   f.changed = true
-}
-
-/// Says that [value] is a secret, whatever it is worked out of: one that the source declares so.
-export positional fn hide(f: &Flow, c: &Edited.Code, value: u32) {
-  f.fit(&c)
-  if let own = &f.infos.used()[value] {
-    own.given = true
-    own.secret = true
-  }
-  f.is_on = true
-}
-
-/// Says that [value] is an address of memory whose secrets lie as [shape] says, whatever step gave it.
-export positional fn show(f: &Flow, c: &Edited.Code, value: u32, shape: u32) {
-  f.fit(&c)
-  if let own = &f.infos.used()[value] {
-    own.shown = true
-    own.leads = .inside
-    own.root = value
-    own.at = 0
-    own.exact = true
-    own.shape = shape
-  }
-  f.is_on = true
-}
-
-/// Forgets what was worked out, and keeps what [hide] and [show] said: the steps may have changed since.
-export positional fn forget(f: &Flow) {
-  for k in 0..f.infos.count {
-    let own = &f.infos.used()[k] else { break }
-    if own.given or own.shown {
-      own.holds = false
-      own.secret = own.given
-      continue
-    }
-    own = Info()
-  }
-  f.done = 0
 }
 
 // How much of the bytes `from..to` behind the root [root] is secret: none where nobody knows the place, and all of a
@@ -273,8 +214,6 @@ positional fn made_by(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at
     var made = first
     made.shape = 0
     made.holds = false
-    made.given = false
-    made.shown = false
     made.exact = first.exact and step.extra.count == 0
     made.at = wrap(first.at + step.number)
     return made
@@ -328,8 +267,6 @@ positional fn made_by(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at
     var made = first
     made.shape = 0
     made.holds = false
-    made.given = false
-    made.shown = false
     return made
   }
   var made = Info()
@@ -388,7 +325,7 @@ positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u
     // A secret that goes into a buffer without a shape is held there from then on.
     let value = f.known(&c, reads[if op == .store or op == .store_lanes then 0 else 1] else nowhere)
     let to = f.known(&c, reads[if op == .store or op == .store_lanes then 1 else 0] else nowhere)
-    if value.secret and to.leads == .inside and not f.strict {
+    if value.secret and to.leads == .inside {
       let root = f.known(&c, to.root)
       if root.shape == 0 and not root.holds {
         var held = root
@@ -404,7 +341,7 @@ positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u
     for k in 0..length(reads) {
       let param = own.params[k] else Pir.Param()
       let to = f.known(&c, reads[k])
-      if param.hides == 0 or param.reads or to.leads != .inside or f.strict { continue }
+      if param.hides == 0 or param.reads or to.leads != .inside { continue }
       let root = f.known(&c, to.root)
       // Only a buffer of the frame is followed so. Of memory that the function was handed, the check of the bytes
       // knows at each instruction what it holds, and this would call a number read before the call a secret too.
@@ -421,7 +358,7 @@ positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u
 
 /// Works out which values of [c] are secrets, from its parameters [params] on: all of them, until nothing changes any
 /// more. [rows] says for each symbol of [m] which function it is, from 1, or 0: what such a function takes and gives is
-/// read there. What [hide] said of a value stays.
+/// read there.
 export positional fn follow(f: &Flow, c: &Edited.Code, m: &Pir.Module, params: [Pir.Param], rows: [u32]) {
   f.fit(&c)
   let given = c.params(0)
@@ -444,14 +381,6 @@ export positional fn follow(f: &Flow, c: &Edited.Code, m: &Pir.Module, params: [
     for at in 0..c.steps.count { f.look(&c, &m, rows, at) }
     if not f.changed { break }
   }
-  f.done = c.steps.count
-}
-
-/// The same for the steps that came since the last time, where the function is still being written. What a later step
-/// makes of an earlier value is not known before that step is there.
-export positional fn follow_on(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32]) {
-  f.fit(&c)
-  for at in f.done..max(f.done, c.steps.count) { f.look(&c, &m, rows, at) }
   f.done = c.steps.count
 }
 
@@ -505,16 +434,9 @@ positional fn same_within(f: &Flow, c: &Edited.Code, m: &Pir.Module, whole: u32,
   return there == wanted and both == wanted
 }
 
-/// Whether [value] may be handed to a function that takes it as [param] says: a secret only as one, and an address only
-/// where the bytes behind it are secret and public as that function has them.
-export positional fn fits_param(f: &Flow, c: &Edited.Code, m: &Pir.Module, param: Pir.Param, value: u32) -> bool {
-  let own = f.known(&c, value)
-  return (not own.secret or param.secret) and f.fits(&c, &m, param, own)
-}
-
 /// Puts each step of [c] that breaks a rule behind [found], by what [follow] found out. [outcomes] are what the
 /// function gives. What a call hands over is held to the function that [rows] has for it if [calls], and else left to
-/// whoever knows the functions otherwise, as the checker does by their types.
+/// whoever knows the functions otherwise.
 export positional fn find(
   f: &Flow,
   c: &Edited.Code,
@@ -605,7 +527,7 @@ export positional fn find(
 positional fn takes(f: &Flow, c: &Edited.Code, m: &Pir.Module, to: Info, from: i64, size: i64) -> bool {
   if to.leads != .inside { return false }
   let root = f.known(&c, to.root)
-  if root.shape == 0 { return not f.strict and (root.holds or c.step(c.maker(to.root)).op == .stack) }
+  if root.shape == 0 { return root.holds or c.step(c.maker(to.root)).op == .stack }
   return f.much(&c, &m, root, from, sat(from + size), to.exact) == .all
 }
 

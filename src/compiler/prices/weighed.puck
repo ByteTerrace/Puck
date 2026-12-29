@@ -21,7 +21,7 @@ import ByBlock
 import Cores
 import Costs
 import Edited
-import Inliner
+import PutBack
 import Interpreter
 import Kinds
 import Linked
@@ -553,7 +553,7 @@ positional fn settle_side(b: &Bench, m: &Pir.Module, name: u32) -> bool {
   c.renew(&written)
   c.read(&body)
   c.settle_claims()
-  Inliner.write(&c, &written, &m, wrap(row - 1))
+  PutBack.write(&c, &written, &m, wrap(row - 1))
   return true
 }
 

@@ -657,12 +657,12 @@ positional fn words_for(m: &Shell.Shell, of: Mcp.Message, paths: [Shell.Path], o
       "\0"
     ]),
   )
-  m.room.push_all(
-    &words,
-    m.room.joined([
-      if Mcp.truth_given(of, "window") then CommandLine.opt_no_gamepads.name else CommandLine.opt_headless.name, "\0"
-    ]),
-  )
+  // A window of an agent takes no gamepad from whoever sits at the machine.
+  if Mcp.truth_given(of, "window") {
+    m.room.push_all(&words, m.room.joined([CommandLine.opt_devices.name, "\0none\0"]))
+  } else {
+    m.room.push_all(&words, m.room.joined([CommandLine.opt_headless.name, "\0"]))
+  }
   if Mcp.truth_given(of, "paused") { m.room.push_all(&words, m.room.joined([CommandLine.opt_paused.name, "\0"])) }
   let seed = Mcp.text_given(&m.room, of, "seed")
   if seed != "" { m.room.push_all(&words, m.room.joined([CommandLine.opt_seed.name, "\0", seed, "\0"])) }

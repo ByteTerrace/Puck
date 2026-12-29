@@ -14,8 +14,6 @@ import Spans
 import Supplies
 import Types
 
-const nowhere: u32 = greatest(u32)
-
 /// The groups of functions.
 export struct Order {
   functions: &[u32] = []  /// All functions, group by group.

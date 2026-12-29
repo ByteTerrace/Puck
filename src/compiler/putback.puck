@@ -1,0 +1,59 @@
+/// Puts a function that was changed as [Edited.Code] back into its module, behind all others.
+module PutBack
+import Edited
+import Loops
+import Pir
+import Regions
+
+/// Puts the function in row [number] of [m], as [c] has it, behind all others, with only the names and numbers that it
+/// still has.
+export positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, number: u32) {
+  let made = written(&c, &to, &m) else { return }
+  let row = &m.functions.used()[number] else { return }
+  Pir.take_code(function = &row, rows = made)
+}
+
+/// Has the loops of [m] that only ask for a truth value end where the code of them will ([Loops.leave]), by the same
+/// passes in the same order. Whoever runs a function to count how its code goes asks this before.
+export positional fn end_early(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
+  let body = stack(Pir.Body)
+  for k in 0..m.functions.count {
+    c.tidy(&m, false)
+    if not Pir.show(of = &m, function = m.functions.get(k) else Pir.Function(), to = &body) { continue }
+    if not any(for step in body.steps { step.op == .loop }) { continue }
+    if not any(for value in body.values { value.type.kind == .bool }) { continue }
+    c.renew(&to)
+    c.read(&body)
+    Regions.carry(&c)
+    Loops.share(&c)
+    Loops.unroll(&c, false)
+    if Loops.leave(&c) and not c.is_short() { write(&c, &to, &m, k) }
+  }
+}
+
+// Puts the code that [c] has behind that of [m], and returns the rows of it.
+positional fn written(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> Pir.Function? {
+  if not Edited.write(&c, 0, &to) { return none }
+  let made = stack(Pir.Function)
+  made = Pir.begin(of = &m)
+  for v in to.values.used() {
+    var value = v
+    value.name = c.rows.put_all(&m.names, v.name.view(c.names.used()) else "")
+    wrap(value.name.at -= made.names.at)
+    c.rows.push(&m.values, value)
+  }
+  for s in to.steps.used() {
+    var step = s
+    if s.op == .constant or s.op == .prove {
+      step.extra = c.rows.put_all(&m.numbers, s.extra.view(c.numbers.used()) else [])
+      wrap(step.extra.at -= made.numbers.at)
+    }
+    c.rows.push(&m.steps, step)
+  }
+  c.rows.push_all(&m.regions, to.regions.used())
+  c.rows.push_all(&m.operands, to.operands.used())
+  Pir.finish(of = &m, function = &made)
+  // Some of its rows are not there, and what it was before still is.
+  if c.rows.short { return none }
+  return made
+}

@@ -1666,15 +1666,6 @@ export positional fn is_less(r: &Relations, a: u32, gap: i256, b: u32) -> bool {
   return r.proves(&s)
 }
 
-/// Whether two values are the same number by what is known.
-export positional fn is_same(r: &Relations, a: u32, b: u32) -> bool {
-  if r.root(a) == r.root(b) { return true }
-  let s = stack(Sum)
-  add(&r, &s, a, 0, 1)
-  add(&r, &s, b, 0, -1)
-  return not s.is_far and s.count == 0 and s.plus == 0
-}
-
 /// Whether the sum [s] is another number than 0: it is above or below that.
 export positional fn is_apart(r: &Relations, s: &Sum) -> bool {
   let up = stack(Sum)

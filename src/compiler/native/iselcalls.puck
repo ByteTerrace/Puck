@@ -12,7 +12,7 @@ import Notes
 import Operations
 import Pir
 import Routines
-import Selection
+import CodeNames
 import Spans
 
 // The places of words with [kinds] as arguments, taken from [l].
@@ -138,7 +138,7 @@ positional fn outbound(s: &Leaves.Work, step: Pir.Step, from: u32, convention: P
 
 /// Calls the function that [step] names.
 export positional fn call_step(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
-  let entry = s.names[step.symbol] else Selection.Entry()
+  let entry = s.names[step.symbol] else CodeNames.Entry()
   let name = Pir.text(of = &m, symbol = step.symbol)
   if entry.what != .external {
     send(&s, step, 0, Lir.Call(target = s.named(.function, name, 1)), Lir.Arg())
@@ -222,7 +222,7 @@ export positional fn direction(s: &Leaves.Work, value: u32, of: u32) {
 
 /// Gives the address of what [step] names.
 export positional fn address(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
-  let entry = s.names[step.symbol] else Selection.Entry()
+  let entry = s.names[step.symbol] else CodeNames.Entry()
   let name = Pir.text(of = &m, symbol = step.symbol)
   let value = step.results.at
   if entry.what == .cell {

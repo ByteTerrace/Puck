@@ -1,0 +1,31 @@
+// A pattern names characters past U+FFFF by `\u{..}` and scripts by their short names, and matches the same whether
+// its table is built into the program or it is read while the program runs.
+module PastTheBmp
+import Arenas
+import PatternTables
+import Patterns
+
+const face_words: u32 = Patterns.table_words(spelling = "\\p{Dsrt}+[\\u{1F600}-\\u{1F64F}]")
+const faces: [u32; face_words] = {
+  let words = stack([u32; face_words])
+  Patterns.table_into(into = words, spelling = "\\p{Dsrt}+[\\u{1F600}-\\u{1F64F}]")
+  words
+}
+const faces_table: PatternTables.Table = PatternTables.sealed(words = faces)
+
+fn read_and_accepts(text: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let p = stack(Patterns.Pattern(state_limit = 64))
+  if not p.read(spelling = "\\p{Dsrt}+[\\u{1F600}-\\u{1F64F}]", from = &arena.source) { return false }
+  return p.accepts(text = text) == true
+}
+
+example {
+  read_and_accepts(text = "\u{10400}\u{1044F}\u{1F600}")
+  not read_and_accepts(text = "\u{10400}\u{1F650}")
+  not read_and_accepts(text = "a\u{1F600}")
+  PatternTables.accepts(words = faces, table = faces_table, text = "\u{10400}\u{1044F}\u{1F64F}") == true
+  PatternTables.accepts(words = faces, table = faces_table, text = "\u{10400}\u{1F650}") == false
+  PatternTables.accepts(words = faces, table = faces_table, text = "a\u{1F600}") == false
+}

@@ -45,12 +45,12 @@ const words: [u32; 159] = {
   made
 }
 
-// says A004 "Its run ended in `PatternTables.a_step_of_the_pattern_table_leads_to_no_state`", "passes its `bound`"
+// says A016 "a step of the pattern table leads to no state", "`fault` stands in `PatternTables.refuse`", "`PatternTables.sealed`"
 const table: PatternTables.Table = PatternTables.sealed(words = words)
 
 /// A pattern that cannot be read has no table.
 module UnreadPattern
 import Patterns
 
-// says A004 "Its run ended in `Patterns.patterns_cannot_read_the_pattern_and_read_at_run_time_says_why`"
+// says A016 "`Patterns` cannot read the pattern, and `read` at run time says why", "`fault` stands in `Patterns.refuse_constant`"
 const words: u32 = Patterns.table_words(spelling = "(a")

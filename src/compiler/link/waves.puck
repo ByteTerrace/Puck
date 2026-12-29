@@ -13,7 +13,7 @@ import Lists
 import Pages
 import Pir
 import Purposes
-import Selection
+import CodeNames
 import Supplies
 import Targets
 import Texts
@@ -87,7 +87,7 @@ fn work(given: ptr) -> u32 {
   let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
   let m = &view_from_pointer(&[Pir.Module], s.m, 1)[0]
   let seen = &view_from_pointer(&[Pir.Module], s.seen, 1)[0]
-  let names = view_from_pointer([Selection.Entry], s.names, min(s.name_count, most))
+  let names = view_from_pointer([CodeNames.Entry], s.names, min(s.name_count, most))
   let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
   let jobs = view_from_pointer(&[Job], s.jobs, min(s.count, most))
   if not open(&hand, &by) { return 0 }
@@ -118,7 +118,7 @@ export positional fn make(
   hands: &[Hand],
   m: &Pir.Module,
   seen: &Pir.Module,
-  names: [Selection.Entry],
+  names: [CodeNames.Entry],
   goal: Linked.Goal,
   jobs: &[Job],
   room: &Supplies.Supply,

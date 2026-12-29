@@ -533,7 +533,7 @@ fn mul_256(record: ptr) -> u64 {
 }
 
 // Six words times one, added to six: two sums at once, whose carries the code for ISA 1 keeps in two flags with `adcx`
-// and `adox` (`src/compiler/two_carries.puck`). The six words stand at the start of the record, the one behind them,
+// and `adox` (`src/compiler/native/carries.puck`). The six words stand at the start of the record, the one behind them,
 // and the sum behind that.
 fn six_sums(record: ptr) -> u64 {
   let x = view_from_pointer([u64], record, 6)

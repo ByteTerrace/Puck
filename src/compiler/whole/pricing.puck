@@ -23,7 +23,7 @@ import Domains
 import Edited
 import Enrolling
 import Examining
-import Inliner
+import PutBack
 import Interpreter
 import Lists
 import Making
@@ -95,7 +95,7 @@ export positional fn draw(
   if to.cases.stacks.count < most { to.why = "too few draws reached the call" }
 }
 
-/// Has the loops of the steps of [h] end where the code of them will ([Inliner.end_early]) and gives a
+/// Has the loops of the steps of [h] end where the code of them will ([PutBack.end_early]) and gives a
 /// [Interpreter.Seen] for each step, all of them empty, or none if the system gives no memory. Behind [Making.polish]
 /// and in front of [count].
 export positional fn counts(m: &Shell.Shell, h: &Making.Making) -> &[Interpreter.Seen] {
@@ -104,7 +104,7 @@ export positional fn counts(m: &Shell.Shell, h: &Making.Making) -> &[Interpreter
   c.room.open(&c.arena.source)
   c.rows.open(&h.kept.source)
   let written = stack(Edited.Written)
-  Inliner.end_early(&c, &written, &h.steps)
+  PutBack.end_early(&c, &written, &h.steps)
   let is_short = c.is_short()
   c.arena.close()
   return m.room.zeros(if is_short then 0 else h.steps.steps.count)

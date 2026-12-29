@@ -18,9 +18,6 @@ import Memory
 import Spans
 import Texts
 
-// What is not said of a processor: the alignment of the parts, and the size of a page of its code.
-const small_page: u64 = 4096
-
 // The hash of a name by which the loader finds a symbol or a version (System V gABI, "Hash Table").
 positional fn hash_of(name: [u8]) -> u32 {
   var h: u32 = 0

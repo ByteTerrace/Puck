@@ -68,7 +68,6 @@ export const vector_base: u32 = 32
 const x8: u32 = 8
 const x15: u32 = 15
 const zr: u32 = Arm64Moves.zr
-const sp: u32 = Arm64Moves.sp
 const fp: u32 = Arm64Moves.fp
 
 /// The general register [r].

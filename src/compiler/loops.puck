@@ -186,7 +186,7 @@ positional fn end_at(c: &Edited.Code, at: u32, slot: Edited.Slot, nth: u32, trut
   let gives = stack(Lists.List(u32))
   for v in own { c.room.push(&gives, c.fresh(c.type(v), v, "^e", c.copies)) }
   c.room.push(&gives, c.fresh(type, slot.param, "^goes", c.copies))
-  // Where the turns were counted all of them ran, unless [Inliner.end_early] was asked before. How soon one now leaves was
+  // Where the turns were counted all of them ran, unless [PutBack.end_early] was asked before. How soon one now leaves was
   // not counted, so the estimate has none that does.
   let mean: fixed64 = if step.mean == 0 then 0 else if truth then 1 else 2
   let ask = c.add(Pir.Step(op = .branch, mark = step.mark, mean = mean), [found], gives.used(), last)

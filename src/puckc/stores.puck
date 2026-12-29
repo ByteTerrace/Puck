@@ -415,11 +415,12 @@ export struct Options {
   // Whether nothing is said but what goes wrong.
   quiet: bool = false
   // Whether the console is open from the start ([LineChannel]), whether no world ticks before that says so, whether the
-  // answers are lines of JSON, and whether the window takes no gamepad of the machine.
+  // answers are lines of JSON.
   console: bool = false
   paused: bool = false
   json: bool = false
-  no_gamepads: bool = false
+  // What `--devices` says of the gamepads of the window, or empty for those of the machine.
+  devices: [u8] = ""
   // The number of an [Os.Bond]: the run ends as by Ctrl+C once the program that holds the other end is gone.
   owner: u64 = 0
   given: Lists.List(Given) = Lists.List(memory = [])
@@ -832,8 +833,9 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   if o.twice { add(&m, &p, "--verify-replay") }
   if o.console { add(&m, &p, "--console") }
   if o.paused { add(&m, &p, "--paused") }
-  if o.no_gamepads and not Os.set_variable(name = "PUCK_DEVICES", value = "none") {
-    return Checkouts.refuse(first = "cannot disable gamepad input", second = "", third = "")
+  if o.devices != "" {
+    add(&m, &p, "--devices")
+    add(&m, &p, o.devices)
   }
   // What a console needs beside the worlds. A notice of a run that was ended leads nowhere.
   Shell.remove(m.room.joined([p.root, Consoles.notice_name]))
@@ -977,7 +979,7 @@ export positional fn read_options(
   to.paused = CommandLines.given(&typed, CommandLine.opt_paused)
   to.console = to.paused or CommandLines.given(&typed, CommandLine.opt_console)
   to.json = CommandLines.given(&typed, CommandLine.opt_json)
-  to.no_gamepads = CommandLines.given(&typed, CommandLine.opt_no_gamepads)
+  to.devices = CommandLines.value(&typed, CommandLine.opt_devices) else ""
   to.headless = CommandLines.given(&typed, CommandLine.opt_headless)
       or CommandLines.given(&typed, CommandLine.opt_ticks)
   to.ticks = CommandLines.number(&typed, CommandLine.opt_ticks) else 0

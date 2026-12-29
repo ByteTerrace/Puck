@@ -1,6 +1,6 @@
 /// What a `workload` or the runs of a rule counted in the steps of PIR ([Pir.Step.mean], [Pir.Step.wrong]), carried to
 /// the instructions that are made of them ([Lir.Ins.told]) and to the marks in the notes that the price model reads
-/// ([Costs]). Selection asks what each step counted, and the encoder marks the instruction that it writes for it.
+/// ([Costs]). [Isel] asks what each step counted, and the encoder marks the instruction that it writes for it.
 module Tallying
 import Arenas
 import Assembler
