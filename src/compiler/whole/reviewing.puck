@@ -120,6 +120,10 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   if asked.fix and not fix_all(&m, paths.used(), asked.json, asked.tries) { return misused }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return misused }
+  if not any(for one in sources.used() { one.is_asked }) {
+    let _ = Checkouts.refuse(first = "there is no `.puck` file to check", second = "", third = "")
+    return misused
+  }
   // Each reading names a file as messages show it, so that what one tells is what the other tells, and what a case says
   // of it.
   for k in 0..sources.count {

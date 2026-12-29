@@ -113,6 +113,10 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   let own = stack(Lists.List(Shell.Path))
   m.room.push_all(&own, files.used())
   m.room.push_all(&own, pages.used())
+  if own.count == 0 {
+    Shell.warn("puckc: there is no `.puck` file or page to check\n")
+    return 2
+  }
   m.sort_paths(&own.used())
   var wrong: u32 = 0
   var halves: u32 = 0
