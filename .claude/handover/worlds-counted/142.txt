@@ -1,0 +1,25 @@
+WORLDS-COUNTED landing-142 3c76bed286 AGAINST 141 e6be20be70
+Zen 4 Steam Machine, --cores 1, seed 7; 2026-12-29 05:01, 46 s
+puckc of 141: d85a9e3fa97f; puckc of 142: 8c1837ebcba7
+instructions of a tick, in user code: runs of 60 and of 3660 ticks, the least of three each, their difference by 3600
+<world> <ticks> <141> -> <142> x<factor>   (spread of the three long runs)
+
+ambertide 3600 3832664 -> 3832576 x1.000   (spread 0.0004% 0.0010%)
+cells 3600 437405 -> 437384 x1.000   (spread 0.0015% 0.0007%)
+court 3600 628278 -> 628264 x1.000   (spread 0.0008% 0.0005%)
+gloves 3600 15111 -> 14913 x0.987   <-- moved   (spread 0.0001% 0.0000%)
+harbor 3600 2204616 -> 2143692 x0.972   <-- moved   (spread 0.0024% 0.0009%)
+marks 3600 195465 -> 195462 x1.000   (spread 0.0017% 0.0017%)
+meadow 3600 2146892 -> 477393 x0.222   <-- moved   (spread 0.0033% 0.0014%)
+millipede 3600 2104094 -> 2104065 x1.000   (spread 0.0011% 0.0012%)
+moon 3600 81315 -> 81350 x1.000   (spread 0.0005% 0.0013%)
+moonbreaker 3600 265878 -> 265879 x1.000   (spread 0.0011% 0.0011%)
+nightshift 3600 240977 -> 240966 x1.000   (spread 0.0029% 0.0027%)
+pinball 3600 924328 -> 924315 x1.000   (spread 0.0018% 0.0034%)
+shoal 3600 11761 -> 11763 x1.000   (spread 0.0001% 0.0000%)
+slice 3600 20656 -> 20646 x1.000   (spread 0.0000% 0.0000%)
+stroll 3600 44547 -> 44538 x1.000   (spread 0.0004% 0.0008%)
+undermoon 3600 735351 -> 735343 x1.000   (spread 0.0015% 0.0017%)
+undertow 3600 264749 -> 264739 x1.000   (spread 0.0006% 0.0018%)
+wilds 3600 2305723 -> 2305723 x1.000   (spread 0.0019% 0.0025%)
+wolf 3600 447235 -> 447223 x1.000   (spread 0.0009% 0.0024%)
