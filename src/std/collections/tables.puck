@@ -556,6 +556,11 @@ example {
   spent.over(stack([u8; 1]))
   let far = row_at(position = 999) else { return false }
   not beside.cover(last = far, from = &spent.source) and beside.count_beside() == 1 and beside.covered == first
+  // What it covers past the table's last row goes.
+  let fifth = row_at(position = 4) else { return false }
+  beside.cover(last = fifth, from = &arena.source) and beside.count_beside() == 5 and beside.covered == fifth
+  beside.follow(table = &table, from = &arena.source) and beside.count_beside() == 1 and beside.covered == first
+  beside.get_beside(fifth) == none
   beside.free_beside(from = &arena.source)
   beside.count_beside() == 0 and beside.get_beside(first) == none
 }
