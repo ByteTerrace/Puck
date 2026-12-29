@@ -695,8 +695,9 @@ What comes out never hangs on how many threads there are: `puckc seed` makes the
 `puckc states` plays each world four times: as machine code, as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again (WebReader), and as code for every x86-64
 while the node goes back every few ticks and plays them once more, as it does [after a
-fault](../../spec/plan.md#a-tick-that-fails). In the first three ways it plays
-each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
+fault](../../spec/plan.md#a-tick-that-fails). It plays
+each [replay beside a world](../../spec/input.md#a-test-of-a-world) as machine code, and in the first three ways where
+worlds are named or `--keep` writes, since otherwise OneWorld compares each tick of it in every form. It looks at what [a replay that somebody
 watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
 data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) (OneWorld, alone with `--one`): one plan
@@ -711,7 +712,10 @@ A run that dies or hangs is told with its exit code and what it said last. With
 
 Whether every world has a plan for each system is asked first. Each world is made and played in processes of its own, so
 that what it took of the system is given back before the next one: on Linux all of them in one process meet the limit
-`vm.max_map_count`. What
+`vm.max_map_count`. Processes that need nothing of each other run side by side, as many as the cores hold or as
+`--cores` says, and one that plays worlds keeps two cores, so that what runs on several threads is tried. What they say
+comes in the same order every time. Each says it to a file under `out/states/said`, which the last line names, and
+of a run that plays worlds only one that failed says it here as well. What
 was wrong stands once more at the end, with whether `--keep` wrote [the states](../../spec/states.txt). `puckc states
 pinball` plays that world and its replays alone, and with `--keep` changes no line of another. It leaves out what is asked
 of all worlds together, so it is no substitute for the whole before a push.

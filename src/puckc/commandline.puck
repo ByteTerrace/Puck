@@ -511,6 +511,12 @@ export const opt_one: CommandLines.Option = CommandLines.Option(
   name = "--one",
   says = "Check agreement across systems, processors, undone edits and compilers only.",
 )
+export const opt_part: CommandLines.Option = CommandLines.Option(
+  name = "--part",
+  value = "<part>",
+  kind = .text,
+  says = "Worker option. Try one part of what `states` compares, for a run of it.",
+)
 export const opt_and: CommandLines.Option = CommandLines.Option(
   name = "--and",
   multiple = true,
@@ -937,7 +943,7 @@ export positional fn with_command(
       operands = "[<world>...]",
       summary = "Compare world states, replays and live edits across targets.",
       details = "Defaults to all worlds, 36000 ticks each. Keeping results writes spec/states.txt and replay expectations.",
-      options = [opt_keep, opt_one],
+      options = [opt_keep, opt_one, opt_part],
     ))
     return does(command = command, shared = shared)
   }
@@ -1217,6 +1223,10 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
   }
   if name == verb_states and CommandLines.given(&parsed, opt_one) and (CommandLines.given(&parsed, opt_keep) or n > 0) {
     return refused("omit world names and --keep with", opt_one.name)
+  }
+  if name == verb_states and CommandLines.given(&parsed, opt_part) {
+    if n > 0 { return refused("omit world names with", opt_part.name) }
+    for o in stack([opt_keep, opt_one]) { if CommandLines.given(&parsed, o) { return conflict(opt_part, o) } }
   }
   if name == verb_check {
     if CommandLines.given(&parsed, opt_worker) {
