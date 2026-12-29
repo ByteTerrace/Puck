@@ -182,7 +182,8 @@ Which of two neighbours to take:
   on.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
-  reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.
+  reached from some of them, the shortest way from one to another, how many edges away each is, and an order with each
+  behind what it leads to or in front of it.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
   places where the lines of a text begin.

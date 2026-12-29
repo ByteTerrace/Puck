@@ -15,15 +15,33 @@
 /// filters invalid endpoints. For hand-built graphs, supply valid destination numbers. [leads] exposes the stored
 /// numbers directly.
 ///
-/// Use a source such as an arena that you can reset after the last use of the graph and any returned views. These
-/// operations leave scratch allocations in the source, even when a later allocation fails. A source that requires
-/// individual frees gives you no way to reclaim some of that storage. Searches use bounded stack space independent of
-/// graph size. Building and traversing a graph generally takes time proportional to vertices plus edges.
+/// A returned [Graph] or view stays in its source, so use a source such as an arena that you can reset after the last
+/// use of them. Scratch space is given back to the source before a call returns, also where the call
+/// fails. A heap frees it, and an arena has it back at once where it lies at its end. Searches use bounded
+/// stack space independent of graph size. Building and traversing a graph generally takes time proportional to vertices
+/// plus edges.
 module Graphs
 import Arenas
+import Growable
 import Lists
 import Memory
 import Spans
+import SplitMix64
+import Views
+
+// The most vertices that a graph can have, since a view of their spans has at most [Views.most] bytes. A vertex
+// number is below it, so one more than a vertex number is a `u32` without a check.
+const most_vertices: u32 = Views.most / size(Spans.Span)
+
+// Limit test graphs so each reachability row fits in one bit mask.
+const tried: u32 = 8
+
+// The vertices of the chain that shows the searches to be loops, more than calls could be nested.
+const chained: u32 = 300
+
+// The most vertices of a graph of the workloads, and the edges that [scatter] draws for that many.
+const sampled: u32 = 64
+const sampled_edges: u32 = 2 * sampled
 
 /// A directed edge from vertex `from` to vertex `to`. Use two opposite edges for a two-way connection.
 export struct Edge { from: u32 to: u32 }
@@ -36,61 +54,168 @@ export struct Graph {
   ends: [u32]
 }
 
+// The edges of the workloads: two from each of [count] vertices, to vertices that [seed] picks.
+fn scatter(edges: &[Edge; sampled_edges], count: u32 in 1..=sampled, seed: u64) -> [Edge] {
+  for k in 0..2 * count {
+    edges[k] = Edge(from = k / 2, to = u32(SplitMix64.at(seed = seed, index = k) % count))
+  }
+  return edges[0..2 * count]
+}
+
 /// Returns outgoing destinations of vertex [at] in edge order. An unknown vertex or invalid span gives an empty view.
 export fn leads(of: &Graph, at: u32) -> [u32] {
   return Spans.view(span = of.ways[at] else Spans.Span(), items = of.ends) else []
 }
 
+// An unknown vertex and a span that reaches past the destinations give nothing.
+example {
+  let graph = stack(Graph(
+    ways = stack([Spans.Span(at = 0, count = 2), Spans.Span(at = 1, count = 2)]),
+    ends = stack([1u32, 0]),
+  ))
+  graph.leads(0) == stack([1u32, 0])
+  length(graph.leads(1)) == 0 and length(graph.leads(2)) == 0
+}
+
+workload(seed: u64, count: u32 in 1..=sampled, at: u32 in 0..sampled) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
+  let graph = stack(Graph)
+  if not graph.join(edges = scatter(edges = drawn, count = count, seed = seed), count = count, from = &arena.source) {
+    return
+  }
+  leads(of = &graph, at = at)
+}
+
 /// Builds a graph of [count] vertices, returning `false` without replacing [to] if allocation fails. Supply [edges] in
 /// any order. Duplicate edges and their order within each source are preserved. Edges with an endpoint outside
-/// `0..count` are ignored. The source [from] supplies 8 bytes per vertex and 4 per input edge, including ignored edges.
+/// `0..count` are ignored. The source [from] supplies 8 bytes per vertex and 4 per edge that is not ignored. Both stay
+/// with the graph, and a call that fails gives back what it took.
 export fn join(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> bool {
   let ways = room([Spans.Span; count], &from) else { return false }
-  let ends = room([u32; length(edges)], &from) else { return false }
+  // No count and no sum of them passes `length(edges)`, which is below 2^29 since a view has at most [Views.most]
+  // bytes. A count in memory keeps no range, so the checker asks for these `else`s, which are never taken.
   for edge in edges {
     if edge.to >= count { continue }
     let way = &ways[edge.from] else { continue }
-    way.count = sat(way.count + 1)
+    way.count = way.count + 1 else { continue }
   }
   var next: u32 = 0
   for k in 0..count {
-    ways[k].at = next
-    next = sat(next + ways[k].count)
-    ways[k].count = 0
+    let held = ways[k].count
+    ways[k] = Spans.Span(at = next)
+    next = next + held else { break }
+  }
+  let ends = room([u32; next], &from) else {
+    Growable.free_room(block = ways, from = &from)
+    return false
   }
   for edge in edges {
     if edge.to >= count { continue }
     let way = &ways[edge.from] else { continue }
-    ends[u64(way.at) + way.count] = edge.to else { return false }
-    way.count = sat(way.count + 1)
+    // The counts made room for each edge that comes here.
+    ends[u64(way.at) + way.count] = edge.to else { continue }
+    way.count = way.count + 1 else { continue }
   }
   to = Graph(ways = ways, ends = ends)
   return true
 }
 
+// An edge with an end out of range takes no room.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 128]))
+  let graph = stack(Graph)
+  let edges = stack([Edge(from = 0, to = 1), Edge(from = 5, to = 0), Edge(from = 1, to = 9)])
+  graph.join(edges = edges, count = 2, from = &arena.source)
+  arena.in_use() == 2 * size(Spans.Span) + size(u32)
+  graph.leads(0) == stack([1u32]) and length(graph.leads(1)) == 0
+}
+
+workload(seed: u64, count: u32 in 1..=sampled) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
+  let graph = stack(Graph)
+  join(to = &graph, edges = scatter(edges = drawn, count = count, seed = seed), count = count, from = &arena.source)
+}
+
 /// Reverses all valid edges, returning `false` without replacing [to] on allocation or size failure. Each list of
-/// predecessors is in ascending vertex order. The source [from] supplies 8 bytes per vertex and 12 per edge, including
-/// temporary storage. Counts above 4,294,967,295 vertices or edges fail, and each allocation must also fit in a single
-/// view.
+/// predecessors is in ascending vertex order. The source [from] supplies 8 bytes per vertex and 4 per valid edge, which
+/// stay with the new graph, and no scratch space. A call that fails gives back what it took.
+///
+/// Fails also where the lists of [of] hold more destinations together, valid or not, than one view can have, which is
+/// 1,073,741,823. Only a hand-built graph whose spans overlap can get there.
 export fn turn(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
   let count: u32 = length(of.ways) else { return false }
   var all: u64 = 0
   for k in 0..count { all = all + length(of.leads(k)) }
-  let edges = room([Edge; all], &from) else { return false }
-  var next: u64 = 0
+  // With no more than these, no count below and no sum of counts can pass the end of its type.
+  if all > Views.most / size(u32) { return false }
+  let ways = room([Spans.Span; count], &from) else { return false }
   for k in 0..count {
     for end in of.leads(k) {
-      edges[next] = Edge(from = end, to = k) else { return false }
-      next = next + 1
+      let way = &ways[end] else { continue }
+      way.count = way.count + 1 else { continue }
     }
   }
-  return to.join(edges = edges, count = count, from = &from)
+  var next: u32 = 0
+  for k in 0..count {
+    let held = ways[k].count
+    ways[k] = Spans.Span(at = next)
+    next = next + held else { break }
+  }
+  let ends = room([u32; next], &from) else {
+    Growable.free_room(block = ways, from = &from)
+    return false
+  }
+  for k in 0..count {
+    for end in of.leads(k) {
+      let way = &ways[end] else { continue }
+      // The counts made room for each edge that comes here.
+      ends[u64(way.at) + way.count] = k else { continue }
+      way.count = way.count + 1 else { continue }
+    }
+  }
+  to = Graph(ways = ways, ends = ends)
+  return true
+}
+
+// Destinations out of range are left out, an edge that is there twice stays twice, and nothing lies behind the result.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 128]))
+  let graph = stack(Graph(
+    ways = stack([Spans.Span(at = 0, count = 3), Spans.Span(at = 3, count = 2), Spans.Span()]),
+    ends = stack([1u32, 1, 9, 0, 3]),
+  ))
+  let back = stack(Graph)
+  back.turn(of = &graph, from = &arena.source)
+  length(back.ways) == 3
+  back.leads(0) == stack([1u32]) and back.leads(1) == stack([0u32, 0]) and length(back.leads(2)) == 0
+  // The spans, the padding in front of the next block, and three destinations.
+  arena.in_use() == 2 * Memory.aligned + 3 * size(u32)
+}
+
+workload(seed: u64, count: u32 in 1..=sampled) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
+  let graph = stack(Graph)
+  if not graph.join(edges = scatter(edges = drawn, count = count, seed = seed), count = count, from = &arena.source) {
+    return
+  }
+  let back = stack(Graph)
+  turn(to = &back, of = &graph, from = &arena.source)
 }
 
 /// Marks all vertices reachable from the initial marks, returning `false` without changes if allocation fails. Provide
 /// one flag per vertex in [marks]. A shorter view excludes vertices beyond its end, even as intermediate steps. The
-/// search keeps the original marks and requests 4 bytes per flag from the memory source [from].
+/// search keeps the original marks. It takes 4 bytes per flag of scratch space from [from] and gives it back. Where no
+/// flag is set, it takes nothing and cannot fail.
 export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
+  if not any(for one in marks { one }) { return true }
   let places = room([u32; length(marks)], &from) else { return false }
   let open = stack(Lists.List(memory = places))
   // Mark before pushing so each vertex needs at most one worklist slot.
@@ -104,7 +229,40 @@ export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
       let _ = open.push(end)
     }
   }
+  Growable.free_room(block = places, from = &from)
   return true
+}
+
+// A vertex behind the last mark is no step on the way, and where no flag is set nothing is taken.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 128]))
+  let graph = stack(Graph)
+  graph.join(edges = stack([Edge(from = 0, to = 2), Edge(from = 2, to = 1)]), count = 3, from = &arena.source)
+  let two = stack([true, false])
+  graph.spread(marks = two, from = &arena.source)
+  two[0] and not two[1]
+  let three = stack([true, false, false])
+  graph.spread(marks = three, from = &arena.source)
+  three[1] and three[2]
+  let bare = stack(Arenas.Arena)
+  bare.over(stack([u8; 16])[0..0])
+  let unset = stack([false, false, false])
+  graph.spread(marks = unset, from = &bare.source) and not unset[0] and not unset[1] and not unset[2]
+  graph.spread(marks = unset[0..0], from = &bare.source)
+}
+
+workload(seed: u64, count: u32 in 1..=sampled, start: u32 in 0..sampled) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
+  let graph = stack(Graph)
+  if not graph.join(edges = scatter(edges = drawn, count = count, seed = seed), count = count, from = &arena.source) {
+    return
+  }
+  let marks = stack([bool; sampled])
+  marks[start] = true
+  spread(of = &graph, marks = marks[0..count], from = &arena.source)
 }
 
 /// Returns a shortest path including both endpoints, an empty view if unreachable or `none` on resource failure. When
@@ -114,40 +272,74 @@ export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
 /// Breadth-first search visits vertices in discovery order and follows outgoing edges in stored order. The first path
 /// found wins ties.
 ///
-/// Requests 8 bytes per vertex plus 4 bytes from [from]. Returns `none` if allocation fails or the vertex count exceeds
-/// 4,294,967,295.
+/// The returned view stays in [from], with room there for 4 bytes per vertex and at most 16 more, and the search takes
+/// another 4 per vertex, which it gives back. Returns `none` if allocation fails. An unknown [start] or [goal] gives an
+/// empty view and takes nothing, and a search that finds no path gives back all that it took.
 export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]? {
-  let n: u32 = length(of.ways) else { return none }
-  // Store predecessor indices plus one so zero means unseen. Leave [start] unseen initially to detect cycles. It
-  // alone can enter the queue twice.
-  let before = room([u32; n], &from) else { return none }
-  let places = room([u32; u64(n) + 1], &from) else { return none }
-  if goal >= n { return places[0..0] }
+  let n: u32 in 0..=most_vertices = length(of.ways) else { return none }
+  if start >= n or goal >= n { return [] }
+  // The queue of the search, then the result. An arena starts the next block on a multiple of 16 bytes, so the queue
+  // is rounded up to one: that costs nothing more, and lets both blocks go back where no path is found.
+  let spare = 3 - u64(n) % 4
+  let block = room([u32 in 0..most_vertices; u64(n) + 1 + spare], &from) else { return none }
+  let places = block[0..u64(n) + 1]
+  // Predecessor indices plus one, so zero means unseen. Leave [start] unseen initially to detect cycles. It alone can
+  // enter the queue twice. This block lies behind the queue, and goes back on every way out.
+  let before = room([u32 in 0..=most_vertices; n], &from) else {
+    Growable.free_room(block = block, from = &from)
+    return none
+  }
   places[0] = start
   var count: u64 = 1
   for k in 0..length(places) {
     if k >= count or before[goal] != 0 { break }
     let at = places[k]
     for end in of.leads(at) {
-      let was = before[end] else { continue }
-      if was != 0 { continue }
-      before[end] = sat(at + 1)
+      if end >= n { continue }
+      if before[end] != 0 { continue }
+      before[end] = at + 1
       places[count] = end else { break }
       count += 1
     }
   }
-  if before[goal] == 0 { return places[0..0] }
+  if before[goal] == 0 {
+    Growable.free_room(block = before, from = &from)
+    Growable.free_room(block = block, from = &from)
+    return []
+  }
   // Reuse the queue for the result. Following predecessors backward fills a suffix in forward path order.
   var first: u64 = n
   places[n] = goal
-  var at = goal
+  var at: u32 in 0..most_vertices = goal
   for _ in 0..n {
     at = before[at] - 1 else { break }
     first = first - 1
     places[first] = at else { break }
     if at == start { break }
   }
+  Growable.free_room(block = before, from = &from)
   return places[first..]
+}
+
+// An unknown end of the way takes nothing, so it needs no memory.
+example {
+  let graph = stack(Graph(ways = stack([Spans.Span(at = 0, count = 1), Spans.Span()]), ends = stack([1u32])))
+  let bare = stack(Arenas.Arena)
+  bare.over(stack([u8; 16])[0..0])
+  length(graph.way(start = 2, goal = 0, from = &bare.source) else [7]) == 0
+  length(graph.way(start = 0, goal = 2, from = &bare.source) else [7]) == 0
+  graph.way(start = 0, goal = 1, from = &bare.source) == none
+}
+
+workload(seed: u64, count: u32 in 1..=sampled, start: u32, goal: u32) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
+  let graph = stack(Graph)
+  if not graph.join(edges = scatter(edges = drawn, count = count, seed = seed), count = count, from = &arena.source) {
+    return
+  }
+  way(of = &graph, start = start % count, goal = goal % count, from = &arena.source)
 }
 
 /// Returns all vertices in depth-first finishing order, or `none` on resource failure. Destinations precede their
@@ -157,15 +349,23 @@ export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]?
 /// Search starts at each unvisited vertex in increasing number order and follows outgoing edges in stored order. The
 /// prefix ending at vertex 0 contains exactly 0 and the vertices reachable from it.
 ///
-/// Requests 8 bytes per vertex from [from]. Returns `none` if allocation fails or vertices plus edges exceed
-/// 4,294,967,295.
+/// The returned view stays in [from], 4 bytes per vertex, and the search takes another 4 per vertex, which it gives
+/// back. Returns `none` if allocation fails or vertices plus edges exceed 4,294,967,295, and then gives back what it
+/// took, as far as an arena can: the result's block stays there where its bytes are no multiple of 16 and the search
+/// was begun. A graph without vertices gives an empty view and takes nothing.
 export fn order(of: &Graph, from: &Memory.Source) -> [u32]? {
   let n: u32 = length(of.ways) else { return none }
+  if n == 0 { return [] }
   // Finished vertices grow from the front and the active path from the back. The two sets are disjoint, so one slot
   // per vertex suffices.
   let places = room([u32; n], &from) else { return none }
-  // Store the number of examined edges plus one, reserving zero for unvisited vertices.
-  let looked = room([u32; n], &from) else { return none }
+  // Store the number of examined edges plus one, reserving zero for unvisited vertices. This block lies behind
+  // `places`, and goes back on every way out.
+  let looked = room([u32; n], &from) else {
+    Growable.free_room(block = places, from = &from)
+    return none
+  }
+  var is_whole = true
   var done: u32 = 0
   // Budget one iteration per edge examined and one per vertex finished.
   var left: u32 = greatest(u32)
@@ -175,58 +375,91 @@ export fn order(of: &Graph, from: &Memory.Source) -> [u32]? {
     var last: u32 = n - 1
     places[last] = root
     while last < n bound greatest(u32) {
-      left = left - 1 else { return none }
       let at = places[last]
-      let next = looked[at] else { return none }
-      let end = of.leads(at)[next - 1] else {
-        last += 1
-        places[done] = at else { return none }
-        done += 1
+      var next: u32 = looked[at] else {
+        is_whole = false
+        break
+      }
+      // The vertex on top is asked for its destinations once, and follows them from where it was left up to the first
+      // that nobody has visited.
+      let ends = of.leads(at)
+      var child: u32? = none
+      for _ in 0..length(ends) {
+        let end = ends[next - 1] else { break }
+        left = left - 1 else {
+          is_whole = false
+          break
+        }
+        next = next + 1
+        let was = looked[end] else { continue }
+        if was != 0 { continue }
+        looked[end] = 1
+        child = end
+        break
+      }
+      if not is_whole { break }
+      looked[at] = next
+      if let end = child {
+        last = last - 1 else {
+          is_whole = false
+          break
+        }
+        places[last] = end
         continue
       }
-      looked[at] = next + 1
-      let was = looked[end] else { continue }
-      if was != 0 { continue }
-      looked[end] = 1
-      last = last - 1 else { return none }
-      places[last] = end
+      left = left - 1 else {
+        is_whole = false
+        break
+      }
+      last += 1
+      places[done] = at else {
+        is_whole = false
+        break
+      }
+      done += 1
     }
+    if not is_whole { break }
   }
-  return places
+  Growable.free_room(block = looked, from = &from)
+  if is_whole { return places }
+  Growable.free_room(block = places, from = &from)
+  return none
 }
 
-// Per-vertex search state. [waiting] and [above] are one-based links with zero for no link.
+workload(seed: u64, count: u32 in 1..=sampled) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
+  let graph = stack(Graph)
+  if not graph.join(edges = scatter(edges = drawn, count = count, seed = seed), count = count, from = &arena.source) {
+    return
+  }
+  order(of = &graph, from = &arena.source)
+}
+
+// Per-vertex search state, 24 bytes. [waiting] and [above] are one-based links with zero for no link.
 struct Node {
   // Discovery order starting at one, or zero before discovery.
   order: u32
   // Tarjan low-link value. Tree edges propagate a child's low link, while edges to open vertices use discovery
   // [order].
   lowest: u32
-  // Open vertices await component assignment. [waiting] links to the preceding open vertex.
-  open: bool
+  // The preceding open vertex, while this one is open.
   waiting: u32
-  // A self-loop makes even a singleton component cyclic.
-  itself: bool
   // Number of outgoing edges already examined.
   next: u32
   // Parent in the depth-first search tree.
   above: u32
+  // Open vertices await component assignment.
+  open: bool
+  // A self-loop makes even a singleton component cyclic.
+  itself: bool
 }
 
-/// Labels cyclic strongly connected components in [numbers] and returns their count, or `none` on failure. Vertices
-/// belong to the same component if each can reach the other. A lone vertex counts only with a self-loop. Overlapping
-/// cycles share one label. Other vertices get zero.
-///
-/// Labels start at one in component completion order. The search starts at unvisited vertices in increasing number
-/// order and follows outgoing edges in stored order.
-///
-/// Provide one output slot per vertex. Scratch space from [from] takes 28 bytes per vertex. A short output, allocation
-/// failure or a total of more than 4,294,967,295 vertices and edges returns `none`. Discard [numbers] on failure
-/// because it may be partly written.
-export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
-  let n: u32 = length(of.ways) else { return none }
-  if length(numbers) < n { return none }
-  let nodes = room([Node; n], &from) else { return none }
+// The search of [cycles], with its state in [nodes], one for each vertex. It is apart so that the state goes back on
+// every way out.
+fn label(of: &Graph, numbers: &[u32], nodes: &[Node]) -> u32? {
+  let n: u32 = length(nodes) else { return none }
   // Tarjan's algorithm (1972). Parent links and edge cursors replace recursive calls.
   var reached: u32 = 0
   var count: u32 = 0
@@ -289,8 +522,336 @@ export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
   return count
 }
 
-// Limit test graphs so each reachability row fits in one bit mask.
-const tried: u32 = 8
+/// Labels cyclic strongly connected components in [numbers] and returns their count, or `none` on failure. Vertices
+/// belong to the same component if each can reach the other. A lone vertex counts only with a self-loop. Overlapping
+/// cycles share one label. Other vertices get zero.
+///
+/// Labels start at one in component completion order. The search starts at unvisited vertices in increasing number
+/// order and follows outgoing edges in stored order.
+///
+/// Provide one output slot per vertex. The search takes 24 bytes per vertex of scratch space from [from] and gives it
+/// back. A short output, allocation failure or a total of more than 4,294,967,295 vertices and edges returns `none`.
+/// Discard [numbers] on failure because it may be partly written. A graph without vertices has no cycle and takes
+/// nothing.
+export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
+  let n: u32 = length(of.ways) else { return none }
+  if length(numbers) < n { return none }
+  if n == 0 { return 0 }
+  let nodes = room([Node; n], &from) else { return none }
+  let found: u32? = label(of = &of, numbers = numbers, nodes = nodes)
+  Growable.free_room(block = nodes, from = &from)
+  return found
+}
+
+example {
+  // Vertices 0 and 1 form the first completed component. Vertex 2 has a self-loop and 3 points to 0 and an invalid
+  // vertex.
+  let edges = stack([
+    Edge(from = 0, to = 1),
+    Edge(from = 1, to = 0),
+    Edge(from = 2, to = 2),
+    Edge(from = 3, to = 0),
+    Edge(from = 3, to = 9)
+  ])
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let graph = stack(Graph)
+  graph.join(edges = edges, count = 4, from = &arena.source)
+  let numbers = stack([u32; 4])
+  graph.cycles(numbers = numbers, from = &arena.source) == 2
+  numbers[0] == 1 and numbers[1] == 1 and numbers[2] == 2 and numbers[3] == 0
+  graph.cycles(numbers = numbers[0..3], from = &arena.source) == none
+
+  // Check finishing order and break shortest-path ties by edge order.
+  let doors = stack([
+    Edge(from = 0, to = 2),
+    Edge(from = 0, to = 1),
+    Edge(from = 1, to = 3),
+    Edge(from = 2, to = 3),
+    Edge(from = 3, to = 0)
+  ])
+  let rooms = stack(Graph)
+  rooms.join(edges = doors, count = 5, from = &arena.source)
+  (rooms.order(from = &arena.source) else []) == stack([3u32, 2, 1, 0, 4])
+  (rooms.way(start = 0, goal = 3, from = &arena.source) else []) == stack([0u32, 2, 3])
+  (rooms.way(start = 3, goal = 3, from = &arena.source) else []) == stack([3u32, 0, 2, 3])
+  length(rooms.way(start = 0, goal = 4, from = &arena.source) else [7]) == 0
+
+  // A pregrouped graph bypasses [join]. The search skips invalid destinations.
+  let own = stack(Graph(
+    ways = stack([Spans.Span(at = 1, count = 1), Spans.Span(at = 0, count = 2)]),
+    ends = stack([0u32, 7]),
+  ))
+  length(own.leads(0)) == 1 and length(own.leads(1)) == 2 and length(own.leads(2)) == 0
+  own.cycles(numbers = numbers, from = &arena.source) == 0
+
+  // Allocation failure must leave the caller's data unchanged here.
+  let few = stack(Arenas.Arena)
+  few.over(stack([u8; 16]))
+  let marks = stack([true, false, false, false, false, false, false, false])
+  not graph.join(edges = edges, count = 4, from = &few.source) and length(graph.ways) == 4
+  not graph.turn(of = &graph, from = &few.source)
+      and not graph.spread(marks = marks, from = &few.source)
+      and not marks[1]
+  graph.cycles(numbers = numbers, from = &few.source) == none
+  graph.order(from = &few.source) == none and graph.way(start = 0, goal = 1, from = &few.source) == none
+}
+
+workload(seed: u64, count: u32 in 1..=sampled) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
+  let graph = stack(Graph)
+  if not graph.join(edges = scatter(edges = drawn, count = count, seed = seed), count = count, from = &arena.source) {
+    return
+  }
+  cycles(of = &graph, numbers = stack([u32; sampled]), from = &arena.source)
+}
+
+// Kahn (1962). [into] counts for each vertex the edges from vertices that are not yet in [queue], and the queue is
+// also the result, so each vertex stands in it once. Nothing is written to it before the counts are whole.
+fn line_up(of: &Graph, queue: &[u32], into: &[u32]) -> bool? {
+  let n: u32 = length(into) else { return none }
+  for k in 0..n {
+    for end in of.leads(k) {
+      let had = into[end] else { continue }
+      into[end] = had + 1 else { return none }
+    }
+  }
+  var count: u64 = 0
+  for k in 0..n {
+    if into[k] != 0 { continue }
+    queue[count] = k else { break }
+    count += 1
+  }
+  for head in 0..n {
+    if head >= count { break }
+    let at = queue[head] else { break }
+    for end in of.leads(at) {
+      let had = into[end] else { continue }
+      // Each edge that is met here was counted.
+      into[end] = had - 1 else { continue }
+      if had != 1 { continue }
+      queue[count] = end else { break }
+      count += 1
+    }
+  }
+  return count == n
+}
+
+/// Writes all vertices into `to[0..n]`, where `n` is the number of them, in a topological order: for every edge from
+/// `u` to `v` between two of them, `u` stands before `v`. That is sources first, where [order] gives destinations
+/// first. Returns `true` for a graph without a cycle. Returns `false` where there is one, also a vertex that leads to
+/// itself, and `to[0..n]` then means nothing. Elements of [to] from `n` on stay as they are.
+///
+/// Vertices to which no edge leads come first, in ascending order. Each other one follows as soon as all that lead to
+/// it are written, in the order of the stored edges.
+///
+/// Returns `none` with [to] unchanged if [to] has fewer than `n` elements, if scratch space cannot be taken or if more
+/// than 4,294,967,295 edges lead to one vertex. The search takes 4 bytes per vertex from [from] and gives them back. A
+/// graph without vertices takes nothing.
+export fn topological_order(of: &Graph, to: &[u32], from: &Memory.Source) -> bool? {
+  let n: u32 = length(of.ways) else { return none }
+  if length(to) < n { return none }
+  if n == 0 { return true }
+  let into = room([u32; n], &from) else { return none }
+  let found: bool? = line_up(of = &of, queue = to[0..n], into = into)
+  Growable.free_room(block = into, from = &from)
+  return found
+}
+
+// Vertices come as soon as all that lead to them are written. A cycle is told, and a failure writes nothing.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let edges = stack([Edge(from = 2, to = 0), Edge(from = 0, to = 1), Edge(from = 3, to = 1), Edge(from = 1, to = 2)])
+  let graph = stack(Graph)
+  graph.join(edges = edges[0..3], count = 4, from = &arena.source)
+  let line = stack([7u32, 7, 7, 7, 7])
+  let bare = stack(Arenas.Arena)
+  bare.over(stack([u8; 16])[0..0])
+  graph.topological_order(to = line, from = &bare.source) == none
+  graph.topological_order(to = line[0..3], from = &arena.source) == none
+  line == stack([7u32, 7, 7, 7, 7])
+  graph.topological_order(to = line, from = &arena.source) == true
+  line == stack([2u32, 3, 0, 1, 7])
+
+  let ring = stack(Graph)
+  ring.join(edges = edges, count = 4, from = &arena.source)
+  ring.topological_order(to = line, from = &arena.source) == false
+  let own = stack(Graph(ways = stack([Spans.Span(at = 0, count = 1)]), ends = stack([0u32])))
+  own.topological_order(to = line, from = &arena.source) == false
+}
+
+// Each edge leads to one of the next two vertices, so there is an order to find.
+workload(count: u32 in 1..=sampled) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
+  for k in 0..sampled_edges { drawn[k] = Edge(from = k / 2, to = k / 2 + 1 + k % 2) }
+  let graph = stack(Graph)
+  if not graph.join(edges = drawn, count = count, from = &arena.source) { return }
+  topological_order(of = &graph, to = stack([u32; sampled]), from = &arena.source)
+}
+
+/// What [distances] writes for a vertex that no path reaches from any start. A `[u32?]` would take 8 bytes a vertex
+/// where this takes 4. No distance is this large, since a graph has fewer vertices.
+export const unreachable: u32 = greatest(u32)
+
+/// Writes for each vertex into `to[0..n]`, where `n` is the number of them, the fewest edges on a path to it from any
+/// vertex of [starts]: 0 for a start and [unreachable] where no path leads. Starts that name no vertex are ignored, and
+/// so is a start that is named again. Elements of [to] from `n` on stay as they are.
+///
+/// Returns `false` with [to] unchanged if [to] has fewer than `n` elements or if scratch space cannot be taken. The
+/// search takes 4 bytes per vertex from [from] and gives them back. Where no start names a vertex, as in a graph
+/// without vertices, it takes nothing.
+export fn distances(of: &Graph, starts: [u32], to: &[u32], from: &Memory.Source) -> bool {
+  let n: u32 = length(of.ways) else { return false }
+  if length(to) < n { return false }
+  let far = to[0..n]
+  if not any(for start in starts { start < n }) {
+    for k in 0..n { far[k] = unreachable }
+    return true
+  }
+  // Breadth-first search from all starts at once. A vertex enters the queue when it gets its distance.
+  let queue = room([u32; n], &from) else { return false }
+  for k in 0..n { far[k] = unreachable }
+  var count: u64 = 0
+  for start in starts {
+    if start >= n { continue }
+    if far[start] == 0 { continue }
+    far[start] = 0
+    queue[count] = start else { break }
+    count += 1
+  }
+  for head in 0..n {
+    if head >= count { break }
+    let at = queue[head]
+    // The queue holds vertices and their distances are below `n`, which the memory does not show the checker.
+    let had = far[at] else { break }
+    let next = had + 1 else { break }
+    for end in of.leads(at) {
+      if end >= n { continue }
+      if far[end] != unreachable { continue }
+      far[end] = next
+      queue[count] = end else { break }
+      count += 1
+    }
+  }
+  Growable.free_room(block = queue, from = &from)
+  return true
+}
+
+// The nearest of several starts counts. A start that is named twice or names no vertex changes nothing.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let edges = stack([Edge(from = 0, to = 1), Edge(from = 1, to = 2), Edge(from = 2, to = 3), Edge(from = 4, to = 3)])
+  let graph = stack(Graph)
+  graph.join(edges = edges, count = 6, from = &arena.source)
+  let far = stack([7u32, 7, 7, 7, 7, 7, 7])
+  let starts = stack([4u32, 0, 4, 9])
+  let bare = stack(Arenas.Arena)
+  bare.over(stack([u8; 16])[0..0])
+  not graph.distances(starts = starts, to = far, from = &bare.source)
+  not graph.distances(starts = starts, to = far[0..5], from = &arena.source)
+  far == stack([7u32, 7, 7, 7, 7, 7, 7])
+  graph.distances(starts = starts, to = far, from = &arena.source)
+  far == stack([0u32, 1, 2, 1, 0, unreachable, 7])
+  // Where no start names a vertex, nothing is searched and nothing taken.
+  graph.distances(starts = starts[3..], to = far, from = &bare.source)
+  far == stack([unreachable, unreachable, unreachable, unreachable, unreachable, unreachable, 7])
+}
+
+// A graph without vertices through every operation.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let graph = stack(Graph)
+  graph.join(edges = stack([Edge(from = 0, to = 0)]), count = 0, from = &arena.source)
+  let back = stack(Graph)
+  back.turn(of = &graph, from = &arena.source)
+  length(back.ways) == 0 and length(graph.leads(0)) == 0
+  let marks = stack([true])
+  graph.spread(marks = marks[0..0], from = &arena.source)
+  length(graph.way(start = 0, goal = 0, from = &arena.source) else [7]) == 0
+  length(graph.order(from = &arena.source) else [7]) == 0
+  let numbers = stack([7u32])
+  graph.cycles(numbers = numbers[0..0], from = &arena.source) == 0
+  graph.topological_order(to = numbers, from = &arena.source) == true
+  graph.distances(starts = stack([0u32]), to = numbers, from = &arena.source)
+  numbers[0] == 7 and arena.in_use() == 0
+}
+
+// A chain, and then the ring that one more edge makes of it. Each search is a loop, however long the path.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let edges = stack([Edge; chained])
+  for k in 0..chained { edges[k] = Edge(from = k, to = (k + 1) % chained) }
+  let graph = stack(Graph)
+  graph.join(edges = edges[0..chained - 1], count = chained, from = &arena.source)
+  let marks = stack([bool; chained])
+  marks[0] = true
+  graph.spread(marks = marks, from = &arena.source)
+  all(for k in 0..chained { marks[k] })
+  let way = graph.way(start = 0, goal = chained - 1, from = &arena.source) else { return false }
+  length(way) == chained
+  all(for k in 0..length(way) { way[k] == k })
+  let sorted = graph.order(from = &arena.source) else { return false }
+  length(sorted) == chained
+  all(for k in 0..length(sorted) { sorted[k] + k == chained - 1 })
+  let numbers = stack([u32; chained])
+  graph.cycles(numbers = numbers, from = &arena.source) == 0
+  graph.topological_order(to = numbers, from = &arena.source) == true
+  all(for k in 0..chained { numbers[k] == k })
+  graph.distances(starts = stack([0u32]), to = numbers, from = &arena.source)
+  all(for k in 0..chained { numbers[k] == k })
+
+  let ring = stack(Graph)
+  ring.join(edges = edges, count = chained, from = &arena.source)
+  ring.topological_order(to = numbers, from = &arena.source) == false
+  ring.cycles(numbers = numbers, from = &arena.source) == 1
+  all(for k in 0..chained { numbers[k] == 1 })
+}
+
+// Scratch space is given back before each call returns, by a source that keeps what it moves and by one that does not.
+example {
+  let held = stack(Arenas.Arena)
+  held.over(stack([u8; 256]))
+  let edges = stack([Edge(from = 0, to = 1), Edge(from = 1, to = 2), Edge(from = 2, to = 3), Edge(from = 3, to = 4)])
+  let graph = stack(Graph)
+  graph.join(edges = edges, count = 5, from = &held.source)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  // Room for the first block of a call here, and not for the second.
+  let tight = stack(Arenas.Arena)
+  tight.over(stack([u8; 48]))
+  for keeps in stack([true, false]) {
+    let source = stack(arena.source)
+    source.keeps = keeps
+    let short = stack(tight.source)
+    short.keeps = keeps
+    arena.reset(0)
+    graph.spread(marks = stack([true, false, false, false, false]), from = &source) and arena.in_use() == 0
+    let numbers = stack([u32; 5])
+    graph.cycles(numbers = numbers, from = &source) == 0 and arena.in_use() == 0
+    graph.topological_order(to = numbers, from = &source) == true and arena.in_use() == 0
+    graph.distances(starts = stack([0u32]), to = numbers, from = &source) and arena.in_use() == 0
+    length(graph.way(start = 4, goal = 0, from = &source) else [7]) == 0 and arena.in_use() == 0
+    // What stays is the result, up to the boundary on which the scratch block began.
+    length(graph.way(start = 0, goal = 4, from = &source) else []) == 5 and arena.in_use() == 2 * Memory.aligned
+    arena.reset(0)
+    length(graph.order(from = &source) else []) == 5 and arena.in_use() == 2 * Memory.aligned
+
+    let other = stack(Graph)
+    not other.join(edges = edges, count = 5, from = &short) and tight.in_use() == 0
+    not other.turn(of = &graph, from = &short) and tight.in_use() == 0
+    graph.way(start = 0, goal = 4, from = &short) == none and tight.in_use() == 0
+    graph.order(from = &short) == none and tight.in_use() == 0
+    length(other.ways) == 0
+  }
+}
 
 // Compare shortest positive path lengths with an all-pairs table (Floyd, 1962). Zero means unreachable. Include
 // invalid endpoints, duplicate edges and isolated vertices.
@@ -349,6 +910,17 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
     for b in 0..count {
       marks[b] == (b == a or b == other or far[a * tried + b] != 0 or far[other * tried + b] != 0)
     }
+    // The nearer of the two starts counts, also with one named twice and one that names no vertex.
+    let away = stack([u32; tried + 1])
+    for k in 0..=tried { away[k] = 77 }
+    graph.distances(starts = stack([other, a, count, other]), to = away, from = &arena.source)
+    for b in 0..count {
+      let one = far[a * tried + b]
+      let two = far[other * tried + b]
+      let nearer = if one == 0 then two else if two == 0 then one else min(one, two)
+      away[b] == (if b == a or b == other then 0 else if nearer == 0 then unreachable else nearer)
+    }
+    for k in count..=tried { away[k] == 77 }
     // Test shortest paths to another vertex and shortest cycles back to the source.
     for goal in stack([other, a]) {
       let way = graph.way(start = a, goal = goal, from = &arena.source) else { return false }
@@ -368,6 +940,21 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
       end <= own or not direct[a * tried + b] or far[b * tried + a] != 0
     }
   }
+  // There is a topological order exactly where no vertex reaches itself.
+  let line = stack([u32; tried + 1])
+  for k in 0..=tried { line[k] = 77 }
+  let is_free = all(for a in 0..count { far[a * tried + a] == 0 })
+  graph.topological_order(to = line, from = &arena.source) == is_free
+  for k in count..=tried { line[k] == 77 }
+  if is_free {
+    for a in 0..count { count(for k in 0..count where line[k] == a) == 1 }
+    for edge in edges.used() {
+      if edge.from >= count or edge.to >= count { continue }
+      let before = first_position(for one in line where one == edge.from) else { return false }
+      let behind = first_position(for one in line where one == edge.to) else { return false }
+      before < behind
+    }
+  }
   let numbers = stack([u32; tried])
   for k in 0..tried { numbers[k] = 77 }
   let found = graph.cycles(numbers = numbers, from = &arena.source) else { return false }
@@ -382,56 +969,14 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
   for k in count..tried { numbers[k] == 77 }
 }
 
-example {
-  // Vertices 0 and 1 form the first completed component. Vertex 2 has a self-loop and 3 points to 0 and an invalid
-  // vertex.
-  let edges = stack([
-    Edge(from = 0, to = 1),
-    Edge(from = 1, to = 0),
-    Edge(from = 2, to = 2),
-    Edge(from = 3, to = 0),
-    Edge(from = 3, to = 9)
-  ])
+workload(seed: u64, count: u32 in 1..=sampled, first: u32, second: u32) {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 1024]))
+  arena.over(stack([u8; 4096]))
+  let drawn = stack([Edge; sampled_edges])
   let graph = stack(Graph)
-  graph.join(edges = edges, count = 4, from = &arena.source)
-  let numbers = stack([u32; 4])
-  graph.cycles(numbers = numbers, from = &arena.source) == 2
-  numbers[0] == 1 and numbers[1] == 1 and numbers[2] == 2 and numbers[3] == 0
-  graph.cycles(numbers = numbers[0..3], from = &arena.source) == none
-
-  // Check finishing order and break shortest-path ties by edge order.
-  let doors = stack([
-    Edge(from = 0, to = 2),
-    Edge(from = 0, to = 1),
-    Edge(from = 1, to = 3),
-    Edge(from = 2, to = 3),
-    Edge(from = 3, to = 0)
-  ])
-  let rooms = stack(Graph)
-  rooms.join(edges = doors, count = 5, from = &arena.source)
-  (rooms.order(from = &arena.source) else []) == stack([3u32, 2, 1, 0, 4])
-  (rooms.way(start = 0, goal = 3, from = &arena.source) else []) == stack([0u32, 2, 3])
-  (rooms.way(start = 3, goal = 3, from = &arena.source) else []) == stack([3u32, 0, 2, 3])
-  length(rooms.way(start = 0, goal = 4, from = &arena.source) else [7]) == 0
-
-  // A pregrouped graph bypasses [join]. The search skips invalid destinations.
-  let own = stack(Graph(
-    ways = stack([Spans.Span(at = 1, count = 1), Spans.Span(at = 0, count = 2)]),
-    ends = stack([0u32, 7]),
-  ))
-  length(own.leads(0)) == 1 and length(own.leads(1)) == 2 and length(own.leads(2)) == 0
-  own.cycles(numbers = numbers, from = &arena.source) == 0
-
-  // Allocation failure must leave the caller's data unchanged here.
-  let few = stack(Arenas.Arena)
-  few.over(stack([u8; 16]))
-  let marks = stack([true, false, false, false, false, false, false, false])
-  not graph.join(edges = edges, count = 4, from = &few.source) and length(graph.ways) == 4
-  not graph.turn(of = &graph, from = &few.source)
-      and not graph.spread(marks = marks, from = &few.source)
-      and not marks[1]
-  graph.cycles(numbers = numbers, from = &few.source) == none
-  graph.order(from = &few.source) == none and graph.way(start = 0, goal = 1, from = &few.source) == none
+  if not graph.join(edges = scatter(edges = drawn, count = count, seed = seed), count = count, from = &arena.source) {
+    return
+  }
+  let starts = stack([first % count, second % count])
+  distances(of = &graph, starts = starts, to = stack([u32; sampled]), from = &arena.source)
 }
