@@ -159,7 +159,19 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     let seconds = asked.tries.effort.test_seconds
     let unread = Examining.unread_words(&m.room, told.unread.count, told.unread.at, seconds)
     if code == 0 and not asked.json {
-      praise(&m, &v, round.ran, coded, asked.tries, told.cut, untried, unended, unread, round.partial)
+      praise(
+        &m,
+        &v,
+        round.ran,
+        coded,
+        asked.tries,
+        told.cut,
+        untried,
+        unended,
+        unread,
+        round.partial,
+        Casing.unrun_words(&m.room, sources.used()),
+      )
     } else {
       if untried != "" { tell(m.room.joined([untried, ".\n"]), asked.json) }
       if unended != "" { tell(m.room.joined([unended, ".\n"]), asked.json) }
@@ -429,18 +441,20 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
 }
 
 // How the report of a check in which nothing failed begins. [unread] says which blocks the ARM64 reader did not finish
-// and [partial] which did not run both ways,
+// [partial] which did not run both ways and [unrun] the lines of cases that were not run,
 // or nothing: of those it cannot be said that all checks passed. Like a block that another part of a check does not
 // judge, one of these leaves the exit code at 0.
-positional fn opening(unread: [u8], partial: [u8]) -> [u8] {
+positional fn opening(unread: [u8], partial: [u8], unrun: [u8]) -> [u8] {
   if unread != "" { return "No check failed, but not every block was held." }
-  return if partial == "" then "All checks passed." else "No check failed, but not every block ran every way."
+  if partial != "" { return "No check failed, but not every block ran every way." }
+  return if unrun == "" then "All checks passed." else "No check failed, but not every line of a case was run."
 }
 
 example {
-  opening("", "") == "All checks passed."
-  opening("1 block was not held", "") == "No check failed, but not every block was held."
-  opening("", "1 block was not run both ways") == "No check failed, but not every block ran every way."
+  opening("", "", "") == "All checks passed."
+  opening("1 block was not held", "", "") == "No check failed, but not every block was held."
+  opening("", "1 block was not run both ways", "") == "No check failed, but not every block ran every way."
+  opening("", "", "1 line was not run") == "No check failed, but not every line of a case was run."
 }
 
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
@@ -458,6 +472,7 @@ positional fn praise(
   unended: [u8],
   unread: [u8],
   partial: [u8],
+  unrun: [u8],
 ) {
   let told = stack(ran)
   for at in 0..u32(min(length(v.how), greatest(u32))) {
@@ -471,7 +486,7 @@ positional fn praise(
     told.twice = sat(told.twice + one.twice)
     told.twice_cut = sat(told.twice_cut + one.twice_cut)
   }
-  Shell.say(opening(unread, partial))
+  Shell.say(opening(unread, partial, unrun))
   if told.examples == 0 and told.properties == 0 and told.identities == 0 {
     Shell.say(" No tests to run.\n")
     return
@@ -511,6 +526,11 @@ positional fn praise(
   if unread != "" {
     Shell.say(" ")
     Shell.say(unread)
+    Shell.say(".")
+  }
+  if unrun != "" {
+    Shell.say(" ")
+    Shell.say(unrun)
     Shell.say(".")
   }
   if untried != "" {

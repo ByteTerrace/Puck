@@ -551,6 +551,25 @@ positional fn any_command(text: [u8]) -> bool {
   return false
 }
 
+/// Says in [room] how many lines `// puckc ..` of the asked files of [sources] a check that takes them together did not
+/// run, or nothing where there is none.
+export positional fn unrun_words(room: &Supplies.Supply, sources: [Assembling.Source]) -> [u8] {
+  var count: u32 = 0
+  for one in sources {
+    if not one.is_asked { continue }
+    let lines = stack(Texts.Cursor(rest = one.text))
+    while lines.rest != "" bound greatest(u32) {
+      if Texts.starts_with(text = lines.read_part('\n'), front = command) { count = sat(count + 1) }
+    }
+  }
+  if count == 0 { return "" }
+  return room.joined([
+    room.decimal(count),
+    if count == 1 then " line `// puckc ..` was" else " lines `// puckc ..` were",
+    " not run: `puckc check --each` runs them"
+  ])
+}
+
 /// Checks the program of [sources], among which some are cases, and says where what is told is not what they say.
 /// Returns the exit code.
 export positional fn together(
@@ -569,7 +588,13 @@ export positional fn together(
   // What was not tried or judged is said beside the verdict, so that no run passes over it in silence.
   if json { Shell.warn(found.notes.used()) } else { Shell.say(found.notes.used()) }
   if text.count == 0 {
-    if not json { Shell.say("All checks passed. The diagnostics match the case.\n") }
+    let unrun = unrun_words(&m.room, sources)
+    if not json {
+      Shell.say(if unrun == "" then "All checks passed. The diagnostics match the case.\n"
+          else m.room.joined(["No check failed. The diagnostics match the case. ", unrun, ".\n"]))
+    } else if unrun != "" {
+      Shell.warn(m.room.joined([unrun, ".\n"]))
+    }
     return CommandLine.success
   }
   if json { say_line(&m, (sources[0] else Assembling.Source()).path, text.used()) } else { Shell.say(text.used()) }

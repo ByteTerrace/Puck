@@ -1,0 +1,6 @@
+// A check of files taken together runs none of the lines `// puckc ..` in them, and says so.
+// puckc check cases/a-case-with-a-line-of-its-own.puck prints "No check failed, but not every line of a case was run"
+// puckc check cases/a-case-with-a-line-of-its-own.puck prints "1 line `// puckc ..` was not run"
+module Told
+fn one() -> u32 { return 1 }
+example { one() == 1 }
