@@ -133,7 +133,7 @@ export positional fn put(
     if not Pir.show(of = &m, function = f, to = &body) { return Missed(why = .unread, at = symbol) }
     let name = Pir.text(of = &m, symbol = symbol)
     let is_threads = Texts.starts_with(text = name, front = threads)
-    let is_unfollowed = any(for one in unfollowed { Texts.starts_with(text = name, front = one) })
+    let is_unfollowed = any(for front in unfollowed { Texts.starts_with(text = name, front = front) })
     for step in body.steps {
       // The step does not name the function that it calls.
       if step.op == .hash_values {
