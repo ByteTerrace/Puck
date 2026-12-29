@@ -364,7 +364,7 @@ entry(start: ptr) -> u32 { return twice(n = 4) }
 
 const narrow: [u8] = "fn small(x: u32) -> u32 in 0..=3 { return min(x, 3) }\n"
 const wide: [u8] = "fn small(x: u32) -> u32 in 0..=9 { return min(x, 3) }\n"
-const start: [u8] = "entry(start: ptr) -> u32 { return use_it(x = 5) }\n"
+const begins: [u8] = "entry(start: ptr) -> u32 { return use_it(x = 5) }\n"
 
 // The two sides of a callee that is small enough to be written into its caller, around the number that it adds.
 const added: [[u8]] = [
@@ -462,14 +462,14 @@ positional fn try_recall(r: &Run) {
   let out = path(&r, "recall/built.exe")
   let near = path(&r, "recall/near.puck")
   let near_words = stack(["link", near, "--platform", system, "--out-file", out, "--cache-at", kept])
-  write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", narrow, r.user("small"), start]))
+  write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", narrow, r.user("small"), begins]))
   says(&r, "a proof is kept", near_words, true, "")
-  write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", wide, r.user("small"), start]))
+  write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", wide, r.user("small"), begins]))
   says(&r, "  and not taken once the callee says more", near_words, false, "error R011")
   let far = path(&r, "recall/far.puck")
   let small = path(&r, "recall/small.puck")
   let far_words = stack(["link", far, small, "--platform", system, "--out-file", out, "--cache-at", kept])
-  write(&r, "recall/far.puck", r.program.room.joined(["module Far\nimport Small\n", r.user("Small.small"), start]))
+  write(&r, "recall/far.puck", r.program.room.joined(["module Far\nimport Small\n", r.user("Small.small"), begins]))
   write(&r, "recall/small.puck", r.program.room.joined(["module Small\nexport ", narrow]))
   says(&r, "  nor of a callee in another module", far_words, true, "")
   write(&r, "recall/small.puck", r.program.room.joined(["module Small\nexport ", wide]))
@@ -477,7 +477,7 @@ positional fn try_recall(r: &Run) {
   let inlined = path(&r, "recall/inlined.puck")
   for nth in 0..3u32 {
     let body: [u8] = if nth == 0 then "1" else "2"
-    write(&r, "recall/inlined.puck", r.program.room.joined(["module Inlined\n", added[0], body, added[1], start]))
+    write(&r, "recall/inlined.puck", r.program.room.joined(["module Inlined\n", added[0], body, added[1], begins]))
     let cache = if nth == 2 then path(&r, "recall/empty") else kept
     let to = path(&r, stack(["recall/one.exe", "recall/two.exe", "recall/cold.exe"])[nth])
     says(
