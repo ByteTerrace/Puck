@@ -41,6 +41,14 @@ identity(p: u32 in 0..=9?) { is_long_of(p = p) => false }
 fn use(p: u32 in 0..=9?) -> bool { return is_long_of(p = p) }
 property(p: u32 in 0..=9?) { use(p = p) == false }
 
+// Numbers too many to try are proved from what the type says of a `T?` that is one number.
+module Far
+fn is_long(p: u32 in 0..=1_000_000?) -> bool { return ((p else 0) ^ 1_048_575) < 48_575 }
+fn is_long_of(p: u32 in 0..=1_000_000?) -> bool { return is_long(p = p) }
+identity(p: u32 in 0..=1_000_000?) { is_long_of(p = p) => false }
+fn use(p: u32 in 0..=1_000_000?) -> bool { return is_long_of(p = p) }
+property(p: u32 in 0..=1_000_000?) { use(p = p) == false }
+
 // for an optional enum,
 module Rarely
 enum Sort: u8 { tool = 0 food = 1 toy = 2 }
