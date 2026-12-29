@@ -909,7 +909,9 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
 
 positional fn is_named(w: &Refactors.Work, line: [u8], one: Wish) -> bool {
   if one.name.member != "" or one.start != nowhere { return false }
-  if one.name.of == "" { return Refactors.says(line, one.was, "`[") or has_word(line, file_of(&w, one.was)) }
+  if one.name.of == "" {
+    return Refactors.says(line, one.was, "`[") or calls_module(line, one.was) or has_word(line, file_of(&w, one.was))
+  }
   return has_word(line, text_of(&w, one.name)) or Refactors.says(line, one.was, "`")
 }
 
@@ -918,7 +920,7 @@ positional fn has_word(line: [u8], word: [u8]) -> bool {
 }
 
 // Whether the document at [path], whose text is [text], may mean what [one] names. It must name the module that
-// declares it, link to its file, or lie in a folder on the way from that file to the root. Else no line of it is
+// declares it or its file, or lie in a folder on the way from that file to the root. Else no line of it is
 // looked at, whatever word it has: a document about another module can use the same bare name. The file of the
 // declaration is kept as it was typed, so it is made whole from [here], the folder the command runs in.
 positional fn may_mean(w: &Refactors.Work, text: [u8], path: [u8], one: Wish, here: [u8]) -> bool {
@@ -934,7 +936,9 @@ positional fn may_mean(w: &Refactors.Work, text: [u8], path: [u8], one: Wish, he
   let declared = stack(Lists.List([u8]))
   declared_of(&w, one.name.page, &declared)
   if names_module(text, decl.name, declared.used()) { return true }
-  return links_to(text, folder, source, &w.names.now.table.room)
+  if names_file(text, folder, source, &room) { return true }
+  // The file of a module that gets another name has it by now, and documents have the old one.
+  return one.name.of == "" and names_file(text, folder, room.joined([own_folder, file_of(&w, one.was)]), &room)
 }
 
 // Puts the names that the module of the page [at] declares behind [to]: a document names the module by these.
@@ -949,15 +953,15 @@ positional fn declared_of(w: &Refactors.Work, at: u32, to: &Lists.List([u8])) {
   }
 }
 
-// Whether [text] names the module [module], which declares [declared]: as `module` and its name, or with a dot behind
-// it and a name that the module declares. The bare name settles nothing, since a single letter is a word of prose and
-// of other modules' code too often.
+// Whether [text] names the module [module], which declares [declared]: calls it a module ([calls_module]), or has its
+// name with a dot behind it and a name that the module declares. The bare name settles nothing, since many modules are
+// called by words that prose uses (`Lists`, `Views`), and a single letter is in other modules' code too often.
 positional fn names_module(text: [u8], module: [u8], declared: [[u8]]) -> bool {
+  if calls_module(text, module) { return true }
   var from: u64 = 0
   while from < length(text) bound greatest(u32) {
     let at = Texts.find_word(text = text, word = module, from = from) else { return false }
     let after = at + length(module)
-    if at >= 7 and text[at - 7..at] == "module " { return true }
     if (text[after..after + 1] else "") == "." {
       var end = after + 1
       while end < length(text) and Texts.is_name_byte(c = text[end]) bound greatest(u32) { end += 1 }
@@ -969,44 +973,61 @@ positional fn names_module(text: [u8], module: [u8], declared: [[u8]]) -> bool {
   return false
 }
 
-// Whether a link in [text], of a document in [folder], goes to the file [source]. A link is `[words](target)` or
-// `[name]: target`, and its target ends at a `#` or a blank; a target that goes through `..` is resolved the way
-// Paths.whole does it, from [folder].
-positional fn links_to(text: [u8], folder: [u8], source: [u8], room: &Supplies.Supply) -> bool {
-  for k in 0..length(text) {
-    if text[k] != ']' { continue }
-    var start = k + 1
-    if (text[start] else ' ') == '(' {
-      start += 1
-    } else if (text[start] else ' ') == ':' {
-      start += 1
-      while (text[start] else 'x') == ' ' bound greatest(u32) { start += 1 }
-    } else {
-      continue
+// Whether [text] calls [module] a module in words: `module` in front of its name or behind it, with or without
+// backticks around the name.
+positional fn calls_module(text: [u8], module: [u8]) -> bool {
+  var from: u64 = 0
+  while from < length(text) bound greatest(u32) {
+    let at = Texts.find_word(text = text, word = module, from = from) else { return false }
+    let front = text[0..at]
+    let behind = text[at + length(module)..length(text)] else ""
+    if Texts.ends_with(text = front, end = "module ")
+        or Texts.ends_with(text = front, end = "module `")
+        or Texts.starts_with(text = behind, front = " module")
+        or Texts.starts_with(text = behind, front = "` module") {
+      return true
     }
-    var end = start
-    while end < length(text) and not is_target_end(text[end]) bound greatest(u32) { end += 1 }
-    let target = text[start..end]
-    if target == "" or Texts.find(text = target, part = "://") != none { continue }
-    let to: &[u8] = room.zeros(length(folder) + length(target) + 2)
-    if (Paths.whole(path = target, here = folder, to = &to) else "") == source { return true }
+    from = at + 1
   }
   return false
 }
 
-positional fn is_target_end(c: u8) -> bool {
-  return c == ')' or c == '#' or c == '"' or c == ' ' or c == '\t' or c == '\n' or c == '\r'
+// Whether [text], of a document in [folder], writes the file [source]: by its name alone, or by a path that goes to it
+// from [folder] or that it ends with. So it takes a link of any form, such as `[words](target)` or `<target>`. A path
+// that goes to another file of the same name is not it.
+positional fn names_file(text: [u8], folder: [u8], source: [u8], room: &Supplies.Supply) -> bool {
+  let name = Paths.name_of(source)
+  var from: u64 = 0
+  while from < length(text) bound greatest(u32) {
+    let at = Texts.find_word(text = text, word = name, from = from) else { return false }
+    var start = at
+    while start > 0 and is_path_byte(text[start - 1]) bound greatest(u32) { start -= 1 }
+    let written = text[start..at + length(name)] else ""
+    if written == name or Texts.ends_with(text = source, end = room.joined(["/", written])) { return true }
+    let to: &[u8] = room.zeros(length(folder) + length(written) + 2)
+    if (Paths.whole(path = written, here = folder, to = &to) else "") == source { return true }
+    from = at + 1
+  }
+  return false
 }
+
+positional fn is_path_byte(c: u8) -> bool { return Texts.is_name_byte(c = c) or c == '/' or c == '.' or c == '-' }
 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1 << 12]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  links_to("See [it](../src/i.puck).", "/r/spec/", "/r/src/i.puck", &room)
-  links_to("[it]: ../src/i.puck#one", "/r/spec/", "/r/src/i.puck", &room)
-  not links_to("See [it](../src/j.puck).", "/r/spec/", "/r/src/i.puck", &room)
-  not links_to("`one(x)` and `I.one`", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("See [it](../src/i.puck).", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("[it]: ../src/i.puck#one", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("See <../src/i.puck>.", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("[it](<../src/i.puck>)", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("`i.puck` holds it.", "/r/spec/", "/r/src/i.puck", &room)
+  names_file("It is in src/i.puck.", "/r/spec/", "/r/src/i.puck", &room)
+  not names_file("See [it](../src/j.puck).", "/r/spec/", "/r/src/i.puck", &room)
+  not names_file("See <../lib/i.puck>.", "/r/spec/", "/r/src/i.puck", &room)
+  not names_file("`hi.puck` and `x-i.puck`", "/r/spec/", "/r/src/i.puck", &room)
+  not names_file("`one(x)` and `I.one`", "/r/spec/", "/r/src/i.puck", &room)
 }
 
 example {
@@ -1014,4 +1035,7 @@ example {
   names_module("The module I holds it.", "I", ["one"])
   not names_module("`I?` and `I.named` and `one(x)`", "I", ["one"])
   not names_module("See I.named.", "I", ["one"])
+  names_module("The I module holds it.", "I", ["one"])
+  names_module("The module `I` and the `I` module.", "I", [])
+  not names_module("I hold `I` and Lists.", "I", ["one"])
 }
