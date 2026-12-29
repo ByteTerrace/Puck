@@ -924,13 +924,7 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
       let one = far[a * tried + b]
       let two = far[other * tried + b]
       let nearer = if one == 0 then two else if two == 0 then one else min(one, two)
-      if b == a or b == other {
-        away[b] == 0
-      } else if nearer == 0 {
-        away[b] == none
-      } else {
-        away[b] == nearer
-      }
+      (if b == a or b == other then away[b] == 0 else if nearer == 0 then away[b] == none else away[b] == nearer)
     }
     for k in count..=tried { away[k] == 77 }
     // Test shortest paths to another vertex and shortest cycles back to the source.
@@ -990,5 +984,6 @@ workload(seed: u64, count: u32 in 1..=sampled, first: u32, second: u32) {
     return
   }
   let starts = stack([first % count, second % count])
-  distances(of = &graph, starts = starts, to = stack([u32 in 0..most_vertices?; sampled]), from = &arena.source)
+  let away = stack([u32 in 0..most_vertices?; sampled])
+  distances(of = &graph, starts = starts, to = away, from = &arena.source)
 }
