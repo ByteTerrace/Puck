@@ -1186,9 +1186,10 @@ positional fn is_aside(w: &Work, calling: u32, usual: u32) -> bool {
   return w.in_region(w.timed, calling) <= most_aside
 }
 
-// In a loop a way that seldom runs is laid behind: one that ends the loop ([plan_exits]), and one that the passes marked
-// ([Pir.seldom_of], which [Scouting] decides). A way with a loop of its own is one that does the work, and behind the
-// body its loop would get what registers are left.
+// In a loop a way that seldom runs is laid out of the lines that a turn walks: one that ends the loop ([plan_exits])
+// behind that loop, and one that the passes marked ([Pir.seldom_of], which [Scouting] decides) behind the body of the
+// function. A way with a loop of its own is one that does the work, and behind the body its loop would get what
+// registers are left.
 //
 // That is a guess, and a wrong one costs two jumps in a turn. A right one leaves the call and what it needs out of the
 // lines that a turn walks, and out of what the registers are chosen by.
