@@ -28,8 +28,8 @@ import Spans
 import SplitMix64
 import Views
 
-/// The most vertices that a graph can have, since a view of their spans has at most [Views.most] bytes. A vertex
-/// number is below it, and so is each number of edges on a shortest path.
+/// The most vertices that a graph can have, since a view of their spans has at most [Views.most] bytes. A vertex number
+/// is below it, and so is each number of edges on a shortest path.
 export const most_vertices: u32 = Views.most / size(Spans.Span)
 
 // Limit test graphs so each reachability row fits in one bit mask.
@@ -694,18 +694,13 @@ workload(count: u32 in 1..=sampled) {
 }
 
 /// Writes for each vertex into `to[0..n]`, where `n` is the number of them, the fewest edges on a path to it from any
-/// vertex of [starts]: 0 for a start and `none` where no path leads. Starts that name no vertex are ignored, and so is a
-/// start that is named again. Elements of [to] from `n` on stay as they are. An element takes 4 bytes.
+/// vertex of [starts]: 0 for a start and `none` where no path leads. Starts that name no vertex are ignored, and so is
+/// a start that is named again. Elements of [to] from `n` on stay as they are. An element takes 4 bytes.
 ///
 /// Returns `false` with [to] unchanged if [to] has fewer than `n` elements or if scratch space cannot be taken. The
 /// search takes 4 bytes per vertex from [from] and gives them back. Where no start names a vertex, as in a graph
 /// without vertices, it takes nothing.
-export fn distances(
-  of: &Graph,
-  starts: [u32],
-  to: &[u32 in 0..most_vertices?],
-  from: &Memory.Source,
-) -> bool {
+export fn distances(of: &Graph, starts: [u32], to: &[u32 in 0..most_vertices?], from: &Memory.Source) -> bool {
   let n: u32 = length(of.ways) else { return false }
   if length(to) < n { return false }
   let far = to[0..n]

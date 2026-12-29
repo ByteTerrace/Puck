@@ -1,6 +1,6 @@
 /// `T??` is one number of the size of `T` where `T` has two patterns to spare: the outer `none` is the second one and
-/// the `none` of the `T?` inside is the first. Neither pattern takes a value that lies beside it, fresh memory holds the
-/// outer one, and a `T` with less to spare keeps a tag.
+/// the `none` of the `T?` inside is the first. Neither pattern takes a value that lies beside it, fresh memory holds
+/// the outer one, and a `T` with less to spare keeps a tag.
 // puckc check --passes
 // puckc ask OptionalOfOptional.is_outer --code prints "cmp {..}, -2"
 // puckc build

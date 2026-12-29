@@ -293,7 +293,12 @@ example {
   to.clear()
   write(&room, h, there.type, there.at, &to)
   to.used() == "7"
-  follow(&room, h, Reach(type = root(h)), stack([Part(name = "a"), Part(name = "x")])).wrong == "it has no parts, so no `x`"
+  follow(
+    &room,
+    h,
+    Reach(type = root(h)),
+    stack([Part(name = "a"), Part(name = "x")]),
+  ).wrong == "it has no parts, so no `x`"
   // The lowest value of a range from 0 is zeros and not `none`.
   block[0] = 0
   to.clear()

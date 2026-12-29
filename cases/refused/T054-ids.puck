@@ -1,68 +1,68 @@
 // Each module does with an id what no module does.
 module Sum
 id Value: u32
-fn f(a: Value, b: Value) { let x = a + b } // says T054 "takes part in no arithmetic"
+fn f(a: Value, b: Value) { let x = a + b }  // says T054 "takes part in no arithmetic"
 
 module Order
 id Value: u32
-fn f(a: Value, b: Value) -> bool { return a < b } // says T054 "ids have no order"
+fn f(a: Value, b: Value) -> bool { return a < b }  // says T054 "ids have no order"
 
 module OrderOfOptional
 id Value: u32
-fn f(a: Value?, b: Value?) -> bool { return a < b } // says T054 "ids have no order"
+fn f(a: Value?, b: Value?) -> bool { return a < b }  // says T054 "ids have no order"
 
 module Against
 id Value: u32
-fn f(a: Value) -> bool { return a == 3 } // says T054 "A number is no `Value`"
+fn f(a: Value) -> bool { return a == 3 }  // says T054 "A number is no `Value`"
 
 module From
 id Value: u32
-fn f() -> Value? { return 3 } // says T054 "A number is no `Value`"
+fn f() -> Value? { return 3 }  // says T054 "A number is no `Value`"
 
 module Into
 id Value: u32
-fn f(a: Value) -> u32 { return a } // says T054 "is an id and not a number"
+fn f(a: Value) -> u32 { return a }  // says T054 "is an id and not a number"
 
 module Converted
 id Value: u32
-fn f(a: Value) -> u32 { return u32(a) } // says T054 "is an id and not a number"
+fn f(a: Value) -> u32 { return u32(a) }  // says T054 "is an id and not a number"
 
 module Index
 id Value: u32
-fn f(a: Value, list: [u32]) -> u32 { return list[a] else 0 } // says T054 "indexes no list, view or array"
+fn f(a: Value, list: [u32]) -> u32 { return list[a] else 0 }  // says T054 "indexes no list, view or array"
 
 module Range
 id Value: u32
 fn f(a: Value) {
-  for i in 0..a { } // says T054 "no count and no end of a range"
+  for i in 0..a { }  // says T054 "no count and no end of a range"
 }
 
 module Least
 id Value: u32
-fn f(a: Value, b: Value) { let x = min(a, b) } // says T054 "takes part in no arithmetic"
+fn f(a: Value, b: Value) { let x = min(a, b) }  // says T054 "takes part in no arithmetic"
 
 module Matched
 id Value: u32
 fn f(a: Value) -> u32 {
-  return match a { 1 { 2 } else { 3 } } // says T054 "`match` reads no id"
+  return match a { 1 { 2 } else { 3 } }  // says T054 "`match` reads no id"
 }
 
 module Built
 id Value: u32
-fn f() -> Value { return Value(number = 1) } // says T054 "is made by its number"
+fn f() -> Value { return Value(number = 1) }  // says T054 "is made by its number"
 
 module Stored
-id Value: i32 // says T054 "stored as `u8`, `u16` or `u32`"
+id Value: i32  // says T054 "stored as `u8`, `u16` or `u32`"
 
 module Parts
 struct Unit { hp: u32 = 9 }
 state { units: [Unit; ..=8] }
-fn f(id: units.Id) -> u32 { return id.slot } // says T054 "has no members"
+fn f(id: units.Id) -> u32 { return id.slot }  // says T054 "has no members"
 
 module Written
 struct Unit { hp: u32 = 9 }
 state { units: [Unit; ..=8] }
 fn f(id: units.Id) {
   var one = id
-  one.generation = 2 // says T054 "has no members"
+  one.generation = 2  // says T054 "has no members"
 }

@@ -2,8 +2,8 @@
 module Zeros
 id Value: u32
 fn keeps(one: T) -> bool where T in zeroed { return true }
-fn f(a: Value) -> bool { return keeps(one = a) } // says T011 "allows all zero bytes"
+fn f(a: Value) -> bool { return keeps(one = a) }  // says T011 "allows all zero bytes"
 
 module NoId
 fn same(a: I, b: I) -> bool where I in id { return a == b }
-fn f(a: u32) -> bool { return same(a = a, b = a) } // says T011 "stands for an id type"
+fn f(a: u32) -> bool { return same(a = a, b = a) }  // says T011 "stands for an id type"

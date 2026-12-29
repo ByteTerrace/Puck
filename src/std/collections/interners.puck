@@ -356,8 +356,8 @@ export positional fn text(n: &Interner, name: Name) -> [u8]? { return n.texts.ge
 export positional fn contains(n: &Interner, text: [u8]) -> bool { return n.find(text) != none }
 
 /// Ensures that the table can hold [least] texts, growing its list and its index from [from]. Returns `false` if either
-/// allocation fails, which preserves all texts and their names, though the index may have grown. Growth can
-/// invalidate the view that [used] gave.
+/// allocation fails, which preserves all texts and their names, though the index may have grown. Growth can invalidate
+/// the view that [used] gave.
 export fn reserve(n: &Interner, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
   return Growable.reserve_numbers(of = &n.index, least = least, from = &from)
       and Growable.reserve(of = &n.texts, least = least, from = &from)
@@ -380,8 +380,8 @@ example {
   for k in 0..20u32 { names.find(letters[k..k + 1]) == name_of(at = k) }
 }
 
-/// Removes all texts, retaining capacity and seed. The names that were given are given again, to other texts: keep
-/// none across this.
+/// Removes all texts, retaining capacity and seed. The names that were given are given again, to other texts: keep none
+/// across this.
 export fn clear(n: &Interner) {
   n.texts.clear()
   n.index.clear()

@@ -387,14 +387,7 @@ enum Came: u8 { failed = 0 carried = 1 lay07 = 2 lay08 = 3 }
 
 // Carries the state [before], a value of [was], over into [after], which holds what a state of [now] would begin with,
 // and tells of what was held.
-positional fn carries(
-  was: Sample,
-  now: Sample,
-  cuts: bool,
-  before: [u8],
-  after: &[u8],
-  told: &Texts.Writer,
-) -> Came {
+positional fn carries(was: Sample, now: Sample, cuts: bool, before: [u8], after: &[u8], told: &Texts.Writer) -> Came {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
   let a = layout_of(was, &arena.source)
@@ -505,12 +498,12 @@ example {
   let told = stack(Texts.Writer)
   let two = stack([
     Interfaces.Variant(name = "north", number = 1),
-    Interfaces.Variant(name = "south", number = 2),
+    Interfaces.Variant(name = "south", number = 2)
   ])
   let three = stack([
     Interfaces.Variant(name = "still", number = 0),
     Interfaces.Variant(name = "north", number = 1),
-    Interfaces.Variant(name = "south", number = 2),
+    Interfaces.Variant(name = "south", number = 2)
   ])
   let few = Sample(kind = .n8, variants = two, held = .folded)
   let more = Sample(kind = .n8, variants = three, held = .folded)
@@ -518,7 +511,8 @@ example {
   carries(few, more, false, stack([0u8]), after, &told) == .carried and after[0] == 0xff
   carries(few, more, false, stack([1u8]), after, &told) == .carried and after[0] == 1
   carries(few, more, false, stack([2u8]), after, &told) == .carried and after[0] == 2
-  carries(Sample(kind = .n8, low = 1, variants = two), more, false, stack([2u8]), after, &told) == .carried and after[0] == 2
+  carries(Sample(kind = .n8, low = 1, variants = two), more, false, stack([2u8]), after, &told) == .carried
+      and after[0] == 2
   carries(more, few, false, stack([0xffu8]), after, &told) == .lay07
 }
 
@@ -1106,15 +1100,7 @@ positional fn put_number(w: &Work, at: u32, number: u256, bytes: u32) {
 // Carries [o] into [n] where what a `T?` of one number holds is such a `T?` itself. Its bytes stay as they are where
 // each `?` keeps its pattern and the number inside can hold what it held. Any other edit is the author's: a step writes
 // one pattern for another, and here each `?` has one.
-positional fn nested_over(
-  w: &Work,
-  o: Value,
-  q: Type,
-  was_none: u128,
-  n: Value,
-  p: Type,
-  now_none: u128,
-) -> bool {
+positional fn nested_over(w: &Work, o: Value, q: Type, was_none: u128, n: Value, p: Type, now_none: u128) -> bool {
   if was_none != now_none { return false }
   var a = q
   var b = p
@@ -1141,15 +1127,7 @@ positional fn nested_over(
 
 // Carries [o], a `T?` of one number whose `none` is [was_none] and whose values are of [q], to [n], where a value of
 // [p] lies and `none` is written as [now_none]. Returns `false` where no step can, or if the edit is refused.
-positional fn folded_over(
-  w: &Work,
-  o: Value,
-  q: Type,
-  was_none: u128,
-  n: Value,
-  p: Type,
-  now_none: u128,
-) -> bool {
+positional fn folded_over(w: &Work, o: Value, q: Type, was_none: u128, n: Value, p: Type, now_none: u128) -> bool {
   if w.to.refused != none { return false }
   if q.form == .optional or p.form == .optional { return w.nested_over(o, q, was_none, n, p, now_none) }
   if q.form == .names and p.form == .names { return w.variants_over(o, q, was_none, n, p, now_none) }
@@ -1197,15 +1175,7 @@ positional fn folded_over(
 
 // The same for an enum without payloads: each variant that a save can hold is found by its number and written as the
 // number of the one that continues it.
-positional fn variants_over(
-  w: &Work,
-  o: Value,
-  q: Type,
-  was_none: u128,
-  n: Value,
-  p: Type,
-  now_none: u128,
-) -> bool {
+positional fn variants_over(w: &Work, o: Value, q: Type, was_none: u128, n: Value, p: Type, now_none: u128) -> bool {
   var alike = q.whole == p.whole and was_none == now_none
   for v in q.all {
     let to = heir(p.parts, v.key) else {
@@ -1437,7 +1407,8 @@ positional fn flag(w: &Work, was: Type, v: Part, now: Type, gone: bool) -> bool 
     return w.refuse(.LAY07, other.key, v.key, say, [w.at(v.key), other.key, had, other.key, had])
   }
   let next = heir(now.parts, v.key) else named(now.gone, v.key) else {
-    let say = if gone then "Retired flag `@` is missing, and saved state may still contain it\nhelp: Keep `retired # = $`."
+    let say = if gone
+        then "Retired flag `@` is missing, and saved state may still contain it\nhelp: Keep `retired # = $`."
         else "Flag `@` has no successor\nhelp: Keep it or add `retired # = $`."
     return w.refuse(.LAY07, v.key, v.key, say, [had])
   }

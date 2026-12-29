@@ -532,12 +532,7 @@ positional fn start(w: &Work, types: [Interfaces.Type], type: u32) -> [u8] {
 
 // Puts what the elements of each array in [to], a value of the type [type], begin as: an array has no numbers of its
 // own, and `none` in one need not be zeros.
-positional fn elements(
-  w: &Work,
-  types: [Interfaces.Type],
-  type: u32,
-  to: &[u8],
-) depth 64 bound greatest(u32) {
+positional fn elements(w: &Work, types: [Interfaces.Type], type: u32, to: &[u8]) depth 64 bound greatest(u32) {
   let of = types[type] else { return }
   if of.form == .array {
     let element = types[of.of] else { return }

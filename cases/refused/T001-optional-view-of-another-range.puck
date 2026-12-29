@@ -5,5 +5,5 @@ fn count(items: [u32?]) -> u64 { return length(items) }
 
 export fn mixed() -> u64 {
   let kept = stack([u32 in 0..=9?; 1])
-  return count(items = kept) // says T001
+  return count(items = kept)  // says T001
 }

@@ -1,6 +1,6 @@
-/// A `property` and an `identity` take a `T?` that is one number: `none` and each value arrive as themselves,
-/// also beside a `T?` that keeps its tag and inside what holds one. A condition of an `identity` that no input meets
-/// fails the block, so each input that a condition here names was tried.
+/// A `property` and an `identity` take a `T?` that is one number: `none` and each value arrive as themselves, also
+/// beside a `T?` that keeps its tag and inside what holds one. A condition of an `identity` that no input meets fails
+/// the block, so each input that a condition here names was tried.
 module OptionalsAsInputs
 
 enum Way: u8 { north = 0 south = 1 }

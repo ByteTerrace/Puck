@@ -192,8 +192,8 @@ export struct Row {
   /// stored as itself. `none` for every other type.
   none: u128? = none
   /// How many patterns of its width a number, an enum without payloads or a declared id type leaves to what is around
-  /// it, which claims them in the order of [Measures.spare_at]; each `?` of a `T?` that is one number has claimed one of
-  /// them.
+  /// it, which claims them in the order of [Measures.spare_at]; each `?` of a `T?` that is one number has claimed one
+  /// of them.
   spare: u32 = 0
   /// Where the parts of a struct or a population lie in it ([Measures.place]), and where the numbers of any type do, a
   /// u32 for each. An array is one number, whatever it holds.

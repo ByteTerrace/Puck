@@ -954,15 +954,17 @@ export fn declined(p: &Plan, i: u32) -> Declined {
     // `none` inside.
     let under = layout[0].types[whole.of] else { return Declined() }
     if not under.folded { return Declined() }
-    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under)
-        else { return Declined() }
+    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under) else {
+      return Declined()
+    }
     return Declined(lead = wrap(u8(pattern)), size = min(under.bytes, 16), pattern = pattern)
   }
   let inner = payload_of(layout = &layout[0], part = whole) else { return Declined() }
   let given = layout[0].types[inner] else { return Declined() }
   if not given.folded { return Declined(lead = 1) }
-  let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = given)
-      else { return Declined(lead = 1) }
+  let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = given) else {
+    return Declined(lead = 1)
+  }
   return Declined(lead = 1, at = whole.room, size = min(given.bytes, 16), pattern = pattern)
 }
 
@@ -982,13 +984,15 @@ fn takes_along(one: &Answer, seat: &Seat, answer: [u8]) -> bool {
   let layout = view_from_pointer(&[Layouts.Layout], one.answer.view, 1)
   let whole = layout[0].types[seat.gives] else { return false }
   if whole.folded {
-    let value = Layouts.unfold(types = layout[0].types, text = layout[0].text, part = whole, stored = answer)
-        else { return false }
+    let value = Layouts.unfold(types = layout[0].types, text = layout[0].text, part = whole, stored = answer) else {
+      return false
+    }
     let under = layout[0].types[whole.of] else { return false }
     // A `bool` is 1 where it is `true`. A `T?` inside is there where it is not its own `none`.
     if not under.folded { return value == 1 }
-    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under)
-        else { return false }
+    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under) else {
+      return false
+    }
     return value != pattern
   }
   let tag = answer[0] else { return false }
@@ -1469,65 +1473,47 @@ const two_ports: [u8] = [
   26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,  // 3: `u32 in 0..=256`
   6, 0, 0, 0,  // 4: `u32`
   24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,  // 5: `u32 in 0..=256?`
-  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
-  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,  // 6: `u32?`
-  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
-  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  18, 0, 0, 0, 3, 0, 0, 0,  // 7: the first port
-  1, 0, 's', 1, 0, 's', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  1, 0, 't', 1, 0, 't', 2, 0, 0, 0, 32, 0, 0, 0, 0, 0,
-  1, 0, 'r', 1, 0, 'r', 5, 0, 0, 0, 40, 0, 0, 0, 0, 0,
-  0, 0,
-  18, 0, 0, 0, 3, 0, 0, 0,  // 8: the second port
-  1, 0, 's', 1, 0, 's', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  1, 0, 't', 1, 0, 't', 2, 0, 0, 0, 32, 0, 0, 0, 0, 0,
-  1, 0, 'r', 1, 0, 'r', 6, 0, 0, 0, 40, 0, 0, 0, 0, 0,
-  0, 0,
-  18, 0, 0, 0, 2, 0, 0, 0,  // 9: the state
-  1, 0, 'f', 1, 0, 'f', 7, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  1, 0, 'w', 1, 0, 'w', 8, 0, 0, 0, 48, 0, 0, 0, 0, 0,
-  0, 0
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2,
+  0, 0, 0,  // 6: `u32?`
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 3, 0, 0, 0,  // 7: the first port
+  1, 0, 's', 1, 0, 's', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 't', 1, 0, 't', 2, 0, 0, 0, 32, 0, 0, 0, 0, 0, 1, 0, 'r', 1,
+  0, 'r', 5, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 3, 0, 0, 0,  // 8: the second port
+  1, 0, 's', 1, 0, 's', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 't', 1, 0, 't', 2, 0, 0, 0, 32, 0, 0, 0, 0, 0, 1, 0, 'r', 1,
+  0, 'r', 6, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0,  // 9: the state
+  1, 0, 'f', 1, 0, 'f', 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'w', 1, 0, 'w', 8, 0, 0, 0, 48, 0, 0, 0, 0, 0, 0, 0
 ]
 
 // The record layouts of the two ports: `u32 in 0..=256` and `u32`.
 const fleet_record: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-  26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
-  18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0
+  26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u',
+  'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 const wanted_record: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-  6, 0, 0, 0,
-  18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0
+  6, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0
 ]
 
 // The answer of a function that gives a `bool`, which is one number.
 const bool_answer: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
-  1, 0, 0, 0,
-  2, 0, 0, 0,
-  24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
-  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
-  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0
+  1, 0, 0, 0, 2, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u',
+  'e', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 // The answer of one that gives a `u32 in 0..=256?`, which has a tag and behind it one number.
 const given_answer: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
-  2, 0, 0, 0,
-  26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
-  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
-  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
-  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
-  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
-  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0
+  2, 0, 0, 0, 26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n',
+  'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n',
+  'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u',
+  'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 
 // Opens [text] into [l] with [types], has [shape] name it, and returns whether the descriptor was taken.

@@ -23,7 +23,8 @@ const word_bits: u32 = bits(u64)
 
 /// Operation kind for a migration instruction.
 export enum Act: u32 {
-  none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 some_or = 6 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
+  none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 some_or = 6 call = 7 begin = 8 unless = 9 put = 10
+  repeat = 11
   hold = 12 gone = 13 mend = 14 fewer = 15
 }
 
@@ -498,15 +499,7 @@ property(bits: u64, kept: u32 in 0..64) {
 }
 
 // A number of each width goes into each width that holds it, and the one that says `none` becomes the new one.
-property(
-  narrow: u32 in 0..=5,
-  more: u32 in 0..=5,
-  stored: u64,
-  was: u64,
-  becomes: u64,
-  is_none: bool,
-  extends: bool,
-) {
+property(narrow: u32 in 0..=5, more: u32 in 0..=5, stored: u64, was: u64, becomes: u64, is_none: bool, extends: bool) {
   let from = 1u32 << narrow
   let to = 1u32 << min(narrow + more, 5)
   let program = stack([u8; 88])

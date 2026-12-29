@@ -189,5 +189,9 @@ export positional fn open_number(c: &Writing.Writer, type: u32, value: u32) -> W
   let word = d.pure(Core.Step(op = .rank, type = long, number = type), stack([value]))
   let types = &c.s.desk.types[0] else { return c.broken() }
   let counted = types.enter_whole(.u32, 1, greatest(u32))
-  return Writing.Found(is = .value, type = counted, value = d.pure(Core.Step(op = .wrap, type = counted), stack([word])))
+  return Writing.Found(
+    is = .value,
+    type = counted,
+    value = d.pure(Core.Step(op = .wrap, type = counted), stack([word])),
+  )
 }

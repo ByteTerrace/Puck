@@ -132,8 +132,8 @@ export struct Part { code: [u8] = "" heads: [u8] = "" }
 /// end ([Making.halves_of]), how many and a line for each.
 export struct Learned { is_known: bool = false all: [Lie] = [] unjudged: u32 = 0 names: [u8] = "" }
 
-/// Such a sentence, and the name in [Book.names] of the module of the type, or `none` where no source has a page of that
-/// name.
+/// Such a sentence, and the name in [Book.names] of the module of the type, or `none` where no source has a page of
+/// that name.
 export struct Lie { home: Interners.Name? = none said: [u8] = "" }
 
 // More sources than this a command does not take in, so that the number behind that of each is still a `u32`.

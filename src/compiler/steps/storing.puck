@@ -145,7 +145,9 @@ export positional fn fills(l: &Lowered.Lowered, to: Lowered.Place, type: u32, v:
   let size = max(l.row(type).bytes, 1)
   let known = l.range(count)
   // Zeros are not the `none` of a type that fills.
-  let is_zero = l.body.value(v).is == .constant and l.range(v) == Bounds.exactly(0) and l.row(type).traits & .fills == .none
+  let is_zero = l.body.value(v).is == .constant
+      and l.range(v) == Bounds.exactly(0)
+      and l.row(type).traits & .fills == .none
   if known.is_one() {
     let n = u32(clamp(known.low.near(), 0, greatest(u32)))
     let bytes = u64(n) * size
@@ -298,8 +300,8 @@ positional fn numbered(l: &Lowered.Lowered, type: u32, to: Lowered.Place, first:
 }
 
 /// Has the elements of [type] from the one with the number [had] up to [count], which is at most [most], at [to] begin
-/// as their type says, where they are zeros that do not say it: those that a source has just given, if [is_there] holds.
-/// Both numbers are `u64`. Where no `T?` in [type] has a `none` other than 0 they stay zeros.
+/// as their type says, where they are zeros that do not say it: those that a source has just given, if [is_there]
+/// holds. Both numbers are `u64`. Where no `T?` in [type] has a `none` other than 0 they stay zeros.
 export positional fn begins_given(
   l: &Lowered.Lowered,
   to: Lowered.Place,
@@ -319,14 +321,7 @@ export positional fn begins_given(
 
 /// The same for each of the [count] elements from the one with the number [first] on, of at most [most], whatever its
 /// type begins with that is not zero.
-export positional fn begins_each(
-  l: &Lowered.Lowered,
-  to: Lowered.Place,
-  type: u32,
-  first: u32,
-  count: u32,
-  most: u64,
-) {
+export positional fn begins_each(l: &Lowered.Lowered, to: Lowered.Place, type: u32, first: u32, count: u32, most: u64) {
   let types = &l.types[0] else { return }
   let row = types.row(type)
   if row.traits & .begins_apart == .none { return }

@@ -2,9 +2,9 @@
 module OrderOfOptionals
 
 fn is_less(a: u32 in 0..=9?, b: u32 in 0..=9?) -> bool {
-  return a < b // says T032 placeholder
+  return a < b  // says T032 placeholder
 }
 
 fn lesser(a: u32?, b: u32) -> u32 {
-  return min(a, b) // says T032 placeholder
+  return min(a, b)  // says T032 placeholder
 }

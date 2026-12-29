@@ -308,12 +308,7 @@ positional fn one_type(s: &Work) -> Known {
     let is_integer = (one.kind >= 2 and one.kind <= 9) or one.kind == 22 or one.kind == 23
     let bytes: u32 in 1..=16 = one.all.bytes else { return one }
     let signed = Measures.is_signed(kind = one.kind)
-    let count = Measures.range_spares(
-      bytes = bytes,
-      signed = signed,
-      low = low_bits(low),
-      high = low_bits(high),
-    )
+    let count = Measures.range_spares(bytes = bytes, signed = signed, low = low_bits(low), high = low_bits(high))
     one.spares = if is_integer then count else 0
     return one
   }

@@ -2,4 +2,4 @@
 module Bare
 id Value: u32
 struct Holder { one: Value other: u32 = 0 }
-fn f() -> Holder { return Holder(other = 1) } // says T021 "needs an initial value"
+fn f() -> Holder { return Holder(other = 1) }  // says T021 "needs an initial value"

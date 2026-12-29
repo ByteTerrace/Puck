@@ -7,5 +7,5 @@ fn count(items: [T]) -> u64 where T in zeroed { return length(items) }
 
 fn slots() -> u64 {
   let kept = stack([Slot; 2])
-  return count(items = kept) // says T011 placeholder
+  return count(items = kept)  // says T011 placeholder
 }

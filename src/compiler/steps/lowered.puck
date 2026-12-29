@@ -47,8 +47,9 @@ export struct Spot {
   bits: u32 = 0             /// and how many bits lie in front of it there.
   at: u32 = 0               /// How many bytes behind the beginning of the value it lies in memory.
   in_words: bool = false    /// Whether it is a part of the words of an enum.
-  /// Where the atom is one of a `T?` that is one number ([Types.Row.none]): the pattern of `none`, as its bits. The atom
-  /// is whether the number of [type] is another one for [is_flag], and else that number as a value of the type [gives].
+  /// Where the atom is one of a `T?` that is one number ([Types.Row.none]): the pattern of `none`, as its bits. The
+  /// atom is whether the number of [type] is another one for [is_flag], and else that number as a value of the type
+  /// [gives].
   pattern: u128? = none
   is_flag: bool = false
   gives: Pir.Type = Pir.Type()

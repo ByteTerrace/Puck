@@ -190,12 +190,7 @@ positional fn look(r: &Reading, tree: &Grammar.Tree, at: u32, around: u32, room:
       let of = if tree.kind(around) == .Parameters then r.around(around) else around
       let own = tree.node(of)
       let is_handed = tree.kind(of) == .BehaviourType
-      r.declare(
-        &tree,
-        first,
-        Local(from = own.first, to = own.end, node = at, next = 0, is_handed = is_handed),
-        &room,
-      )
+      r.declare(&tree, first, Local(from = own.first, to = own.end, node = at, next = 0, is_handed = is_handed), &room)
     }
     Let, Var {
       let as_ = r.lasting(&tree, at)

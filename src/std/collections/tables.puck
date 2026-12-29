@@ -462,12 +462,15 @@ export fn cover(of: &Beside(I, T), last: I, from: &Memory.Source) -> bool where 
   return true
 }
 
-/// Makes [of] cover just the ids that [table] has: it gets a row of zero bytes for each new one and drops the rows
-/// past the last. Returns `false` without changes if [from] cannot grow it. Call it after the table has grown. After
-/// [clear] of a table call [clear_beside]: by its count alone, a table that was cleared and filled again cannot be told
-/// from one that grew.
-export fn follow(of: &Beside(I, T), table: &Table(I, U), from: &Memory.Source) -> bool
-    where I in id, T in zeroed, U in any {
+/// Makes [of] cover just the ids that [table] has: it gets a row of zero bytes for each new one and drops the rows past
+/// the last. Returns `false` without changes if [from] cannot grow it. Call it after the table has grown. After [clear]
+/// of a table call [clear_beside]: by its count alone, a table that was cleared and filled again cannot be told from
+/// one that grew.
+export fn follow(
+  of: &Beside(I, T),
+  table: &Table(I, U),
+  from: &Memory.Source,
+) -> bool where I in id, T in zeroed, U in any {
   let last = table.newest else {
     of.clear_beside()
     return true

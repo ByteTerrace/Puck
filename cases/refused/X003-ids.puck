@@ -2,4 +2,4 @@
 module Drawn
 id Value: u32
 fn same(a: Value) -> bool { return a == a }
-property(a: Value) { same(a = a) } // says X003 "cannot draw this type"
+property(a: Value) { same(a = a) }  // says X003 "cannot draw this type"

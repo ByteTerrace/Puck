@@ -1,14 +1,14 @@
 // The description of a layout has no place for an id yet.
 module Field
 id Value: u32
-state { kept: Value? } // says T056 "not kept in state"
+state { kept: Value? }  // says T056 "not kept in state"
 
 module Inside
 id Value: u32
 struct Row { one: Value? }
-state { rows: [Row; 4] } // says T056 "not kept in state"
+state { rows: [Row; 4] }  // says T056 "not kept in state"
 
 module Member
 id Value: u32
 struct Row { one: Value? }
-state { rows: [Row; ..=4] } // says T056 "not kept in state"
+state { rows: [Row; ..=4] }  // says T056 "not kept in state"

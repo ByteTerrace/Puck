@@ -164,8 +164,15 @@ example {
       and i.items.push(Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true, pattern = 0))
       and i.items.push(Domains.Item(kind = .u8, at = 6, tag = 4, named = 1, low = 1, span = 8))
       and i.items.push(Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true, pattern = 254))
-      and i.items.push(Domains.Item(kind = .bool, at = Domains.nowhere, tag = 6, named = 1, span = 1, chooses = true,
-        pattern = 255))
+      and i.items.push(Domains.Item(
+        kind = .bool,
+        at = Domains.nowhere,
+        tag = 6,
+        named = 1,
+        span = 1,
+        chooses = true,
+        pattern = 255,
+      ))
       and i.items.push(Domains.Item(kind = .bool, at = 7, tag = 7, named = 1, span = 1))
   let from = stack(Domains.Input)
   from.numbers = Lists.List(memory = stack([u256; 9]))
