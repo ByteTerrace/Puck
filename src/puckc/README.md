@@ -906,7 +906,10 @@ A random source and a script of a world that saves get their old name behind `fr
 saves go by it.
 
 A file that somebody else wrote since it was read stops all three. They write all files or none. Review references
-outside `.puck` files separately.
+outside `.puck` files separately. `rename` lists the lines of documents to look at where the old name stands behind a
+backtick or behind its module's name, in each document that can mean it: one that names the module (`module Shop`, or
+`Shop.` and a name that `Shop` declares), links to the module's file, or lies in a folder on the way from that file to
+the root.
 
 ## Editing by name
 
