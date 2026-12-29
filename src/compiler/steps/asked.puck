@@ -16,7 +16,7 @@ import Pir
 import Relations
 import Types
 import Views
-import Tables
+import ConstantTables
 import Weaving
 
 const nowhere: u32 = Lowered.nowhere
@@ -84,7 +84,7 @@ export positional fn ends_by(w: &Weaving.Loom, at: u32, own: Core.Step) {
   // A check that somebody was to prove has no words of its own.
   if own.asks != .calls {
     w.l.unproved = min(w.l.unproved, at)
-    ends_unless(&w, tested(&w, at, own), Tables.unproved)
+    ends_unless(&w, tested(&w, at, own), ConstantTables.unproved)
     return
   }
   let f = w.l.heads.functions[own.number] else { return }

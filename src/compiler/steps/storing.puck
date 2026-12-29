@@ -9,7 +9,7 @@ import Lists
 import Lowered
 import Modules
 import Pir
-import Tables
+import ConstantTables
 import Types
 import Views
 
@@ -424,7 +424,7 @@ positional fn begins_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.P
   let image: &[u8] = l.c.room.zeros(u64(types.row(type).bytes))
   // Nothing begins with an address.
   let addresses = stack(Lists.List(u32))
-  let _ = Tables.lays(&types, type, numbers, 0, &image, 0, Lowered.nowhere, &addresses, &l.c.room)
+  let _ = ConstantTables.lays(&types, type, numbers, 0, &image, 0, Lowered.nowhere, &addresses, &l.c.room)
   let all = stack(Lists.List(Lowered.Piece))
   l.pieces_of(type, 0, &all)
   for k in 0..all.count {

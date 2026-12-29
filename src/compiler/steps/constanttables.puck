@@ -2,7 +2,7 @@
 /// of cells. Each has one table however often it is read.
 ///
 /// A table that there is already is found by its hash.
-module Tables
+module ConstantTables
 import Edges
 import Growable
 import Indexes

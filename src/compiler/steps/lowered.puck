@@ -22,7 +22,7 @@ import Lists
 import Modules
 import Pir
 import Spans
-import Tables
+import ConstantTables
 import Types
 import Views
 import Widths
@@ -711,7 +711,7 @@ export positional fn atom(l: &Lowered, v: u32, nth: u32) -> u32 {
 ///     for k in 0..n { r = .w2(k) }      // what goes on is the number of `w2`, a zero for what `w1` holds, and `k`
 export positional fn tag_of(l: &Lowered, own: Core.Step, class: Pir.Type) -> u32 {
   let types = &l.types[0] else { return l.zero(class) }
-  return l.number(class, Tables.number_of_variant(&types, own.type, own.number))
+  return l.number(class, ConstantTables.number_of_variant(&types, own.type, own.number))
 }
 
 // Finds the atoms of [v] that somebody asks for in its pieces.
@@ -949,7 +949,7 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
 export positional fn laid(l: &Lowered, one: Piece, image: [u8], at: u32, lane: u32) -> u32 {
   let kind = lies_as(one = one)
   let there = sat(sat(at + one.at) + sat(lane * max(kind.bytes(), 1)))
-  return l.number(Pir.lane(of = one.type), Tables.number_at(image, there, kind))
+  return l.number(Pir.lane(of = one.type), ConstantTables.number_at(image, there, kind))
 }
 
 /// How many pieces a value of [type] has.
@@ -1191,7 +1191,7 @@ positional fn gathers_one(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to:
   let number = if is_known then l.range(tag).low else Edges.End()
   var found: u32 = 0
   for k in 0..u32(length(parts)) {
-    let own = Tables.number_of_variant(&types, type, k)
+    let own = ConstantTables.number_of_variant(&types, type, k)
     if is_known and own != number { continue }
     let inner = stack(Lists.List(u32))
     let next = stack(Cursor)
@@ -1227,7 +1227,7 @@ positional fn packs(l: &Lowered, type: u32, nth: u32, inner: [u32], to: &Lists.L
   for one in words.used() { l.c.room.push(&to, l.zero(one.type)) }
   let kind = (words.get(0) else Piece()).type
   let size = 8 * u32(max(kind.kind.bytes(), 1))
-  let _ = to.set(index = first, item = l.number(kind, Tables.number_of_variant(&types, type, nth)))
+  let _ = to.set(index = first, item = l.number(kind, ConstantTables.number_of_variant(&types, type, nth)))
   let part = types.parts(row.is.parts)[nth] else Types.Part()
   let own = stack(Lists.List(Piece))
   if part.type != 0 { l.pieces_of(part.type, row.room, &own) else { return } }

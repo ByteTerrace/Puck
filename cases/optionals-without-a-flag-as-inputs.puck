@@ -113,7 +113,7 @@ identity(h: Held) {
   held_of(h = h) == 1001 when held_of(h = h) == 1001
 }
 
-fn ends(w: [Way?; 3]) -> u32 { return way_of(w = w[0]) * 3 + way_of(w = w[2]) }
+fn ends(w: [Way?; 3]) -> u32 { return wrap(way_of(w = w[0]) * 3 + way_of(w = w[2])) }
 
 identity(w: [Way?; 3]) {
   ends(w = w) == 0 when w[0] == none and w[2] == none
