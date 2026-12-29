@@ -36,6 +36,7 @@ import Lowered
 import Merged
 import Merging
 import Modules
+import OwnCode
 import Pages
 import Pens
 import Pir
@@ -112,6 +113,10 @@ export struct Making {
   /// wants that sets it before [make].
   counts_rows: bool
   rows_counted: Lists.List(u8)     /// Those counts, a line each, or nothing where no passes ran.
+  /// Whether [make] says of each part of the compiler that the program has what its digest is of, into [own_code]
+  /// ([OwnCode.fill]). Whoever wants that sets it before [make].
+  tells_own: bool
+  own_code: Lists.List(u8)         /// Those lines.
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
   // All files that were added, each behind its names and how it was added, in memory of [noted], which goes once
@@ -125,12 +130,14 @@ export struct Making {
   recalled: [u8] = ""              // [reveals] of a program that the cache gave back.
   /// What [make] has to say beside what is wrong, also where the cache gave the program back: the functions that the
   /// memory check did not follow to their end ([Sourcing.unjudged_line]), and the calls that stay at a limit
-  /// ([Swaps.kept_line]). Whoever makes a program for somebody says it.
+  /// ([Swaps.kept_line]). A part of the compiler that the program has without a digest is one of them ([OwnCode]).
+  /// Whoever makes a program for somebody says it.
   warned: [u8] = ""
   linked: Pir.Module               /// The steps of the program of [program], with what the linker needs beside.
   begun: bool
   is_polished: bool                // Whether [steps] went through the passes.
   pressed: bool
+  lacks_digests: Lists.List(u8)    // Why parts of the compiler have no digest, a line each.
   decided: bool                    // Whether the functions of the lines with `=>` that hold are marked in [steps].
   aside: [u32] = []                // The symbols of the functions that were made for the lines alone.
   kept_calls: u32 = 0              /// The calls that a line may fit and that stay since `Swaps` came to a limit.
@@ -379,7 +386,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
   if not made(&h, order) { return false }
   let unjudged = Sourcing.unjudged_line(&h.program, &h.room)
   let left = Polishing.untaken_words(&h.room, h.untaken)
-  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls), left])
+  let lacks = h.lacks_digests.used()
+  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls), left, lacks])
   if length(key) != 0 { keeps(&h, key) }
   return true
 }
@@ -449,6 +457,10 @@ positional fn made(h: &Making, order: Order) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
+  // Before any pass, so that another code generator gives other digests only to what makes machine code.
+  if not OwnCode.fill(&h.steps, &by, h.tells_own, &h.room, &h.own_code, &h.lacks_digests) {
+    return refuse(&h, no_memory)
+  }
   let row = Targets.row(order.target)
   if order.examples or is_guarded(order) or deepens(order) or asked.hear != 0 {
     if not put_behind(&h, order, asked, &told) {

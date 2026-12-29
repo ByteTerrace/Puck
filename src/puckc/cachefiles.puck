@@ -25,7 +25,7 @@ enum Sort: u8 {
   other = 0   // Not of these commands.
   own = 1     // It says which compiler made it ([CacheDigests.put_front]).
   object = 2  // What a plan takes, or a plan: the same from any compiler that makes it, and named by all its bytes.
-  proved = 3  // The sources that passed ([Verdicts]), and what a run is made of ([Standing]). The last three are older.
+  proved = 3  // The sources that passed ([Verdicts]), with their lock, and what a run is made of ([Standing]).
   draft = 4   // What a command began to write.
 }
 
@@ -41,7 +41,7 @@ positional fn is_hex(text: [u8]) -> bool {
   return all(for c in text { Texts.is_lower_hex(c = c) })
 }
 
-const proved: [[u8]] = ["verdicts", "run.newpack", "rules", "lock", "lines", "trials", "wholes"]
+const proved: [[u8]] = ["verdicts", "run.newpack", "lock"]
 
 // Which file one with the [name] is.
 positional fn sort_of(name: [u8]) -> Sort {
@@ -64,12 +64,8 @@ positional fn named(name: [u8]) -> Sort {
 }
 
 example {
-  sort_of("verdicts") == .proved
-      and sort_of("run.newpack") == .proved
-      and sort_of("trials") == .proved
-      and sort_of("wholes") == .proved
-  sort_of("rules") == .proved and sort_of("lock") == .proved
-  sort_of("lines.123.new") == .draft and sort_of("trials.5.new") == .draft
+  sort_of("verdicts") == .proved and sort_of("run.newpack") == .proved and sort_of("lock") == .proved
+  sort_of("verdicts.123.new") == .draft and sort_of("run.newpack.5.new") == .draft
   sort_of("notes.txt") == .other
       and sort_of("a.12.new") == .other
       and sort_of("") == .other

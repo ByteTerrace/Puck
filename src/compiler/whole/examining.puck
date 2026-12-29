@@ -710,7 +710,12 @@ export positional fn go(
   if not goes_on {
     // It said why.
   } else if Hosting.is_there(host) and not comes_behind(&h, &room, of.failed, s.all.count) {
-    run_coded(&h, &room, order_of(host, tries, crew), host, all, of, handed(&s), web_places, &told, crew, &by, tries)
+    // Made here and not in [run_coded], which is a part of what tries blocks and not of what makes code, by which the
+    // compiler tells them apart.
+    let image = stack(Binaries.Image)
+    if Making.program(&h, order_of(host, tries, crew), &image) {
+      run_coded(&h, &room, &image, host, all, of, handed(&s), web_places, &told, crew, &by, tries)
+    }
   } else {
     for k in 0..length(of.left) {
       if not of.left[k] { continue }
@@ -1617,7 +1622,7 @@ positional fn function_at(all: &Runs, at: u64) -> Around {
 positional fn run_coded(
   h: &Making.Making,
   room: &Supplies.Supply,
-  order: Making.Order,
+  image: &Binaries.Image,
   host: Hosting.Host,
   all: [Trying.Block],
   found: Found,
@@ -1633,8 +1638,6 @@ positional fn run_coded(
   let lines = found.lines
   let meets = found.meets
   let steps = found.steps
-  let image = stack(Binaries.Image)
-  if not Making.program(&h, order, &image) { return }
   let count: u32 = u32(min(length(all), most_blocks))
   let m = &h.steps
   let cells = numbered_cells(&room, &m)
