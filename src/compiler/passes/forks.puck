@@ -1032,7 +1032,8 @@ positional fn fork(f: &Finder, to: &Pourings.Rows, root: Pir.Step, of: Fork, r: 
   for k in 0..of.early.count {
     let at = f.early.get(i64(of.early.at) + k) else { return false }
     // A question of a fork further in can be all that reads it.
-    if f.is_out[at] == true { continue }
+    let is_left = f.is_out[at] else false
+    if is_left { continue }
     let _ = copied(&f, &to, f.step_at(at), r) else { return false }
   }
   let had = f.type_of(of.index).kind
