@@ -450,22 +450,25 @@ positional fn write_down(into: &Recorded, next: ptr, registers: ptr, order: ptr)
   into.count = sat(into.count + 1)
 }
 
-// The longest name of a place in a program that [describe] reads.
-const text_most: u64 = 160
+// The longest words of a fault that [describe] reads. The compiler refuses a `fault` whose words are longer.
+const text_most: u64 = 256
 
 /// The room for the line that [line] writes.
 export const line_room = 512
 
-/// Appends what happened and where, for example "Mill.tick loop 2 reached its iteration limit".
+/// Appends what happened and where, for example "Mill.tick loop 2 reached its iteration limit", or for a `fault` of the
+/// source "Mill.tick faults: the wheel is gone".
 export fn describe(w: &Texts.Writer, fault: &Call) {
   match fault.cause {
     none { }
     program {
       let name = view_from_pointer([u8], fault.text, Bytes.c_string_length(text = fault.text, limit = text_most))
       w.write(name)
-      w.write(
-        if draws(name) then " more often in one tick than a random source allows" else " reached its iteration limit",
-      )
+      if not says(name) {
+        w.write(
+          if draws(name) then " more often in one tick than a random source allows" else " reached its iteration limit",
+        )
+      }
     }
     memory {
       w.write("an access to memory at address 0x")
@@ -487,6 +490,14 @@ export fn line(to: &[u8; line_room], fault: &Call) -> [u8] {
   describe(w = &w, fault = &fault)
   w.write("\n")
   return w.shortened()
+}
+
+// Returns whether the words are those of a `fault`, which say all there is to say: "Mill.tick faults: ...". The words
+// of a cycle of calls begin with a module and a colon.
+positional fn says(name: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = name))
+  let first = r.read_until(' ') else { return false }
+  return (first[sat(length(first) - 1)] else ':') != ':' and r.consume_prefix("faults: ")
 }
 
 // Returns whether the compiler named a draw ("Dice.tick draws sea") and not a loop ("Mill.tick loop 2").

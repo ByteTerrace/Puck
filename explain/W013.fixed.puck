@@ -1,5 +1,10 @@
+raw module Peek
+export fn one() -> u32 { return 1 }
 module Tank
-state { level: u8 = 0 }
+import Peek
+const full: u32 = Peek.one()
+state { level: u32 = 0 }
+tick { level = full }
 world Bay {
   rate 60
   Tank()

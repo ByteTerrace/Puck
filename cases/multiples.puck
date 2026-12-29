@@ -1,4 +1,5 @@
 // Whether a number is a multiple of another is asked without a division, for even and odd ones and with a sign too.
+// puckc ask Multiples.of_ten --code prints "0x1999999"
 module Multiples
 fn of_ten(x: u32) -> bool { return x % 10 == 0 }
 fn not_ten(x: u32) -> bool { return x % 10 != 0 }

@@ -674,8 +674,9 @@ workload short(seed: u64, n: u32 in 1..=short_words) {
   is_subset(a = a, of = a)
 }
 
-/// Counts members common to both sets.
-export fn intersection_count(a: [u64], b: [u64]) -> u64 where result <= word_bits * length(a) {
+/// Counts members common to both sets, at most as many as the shorter of the two has bits.
+export fn intersection_count(a: [u64], b: [u64]) -> u64 where result <= word_bits * length(a)
+    and result <= word_bits * length(b) {
   return sum(for i in 0..min(length(a), length(b)) { u64(popcount(a[i] & b[i])) })
 }
 

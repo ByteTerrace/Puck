@@ -52,8 +52,10 @@ const most_lanes: u32 = 64
 // The number [value] in every lane of [width] bytes of a vector of [bytes].
 positional fn all_lanes(s: &Leaves.Work, value: Lir.Arg, width: u32, bytes: u8) -> Lir.Arg {
   // A number that is known lies beside the code with all its lanes and takes one load, where a register takes three
-  // instructions to get into every lane. Equal ones are one constant.
-  if value.what == .number and width != 0 and bytes >= 16 {
+  // instructions to get into every lane. Equal ones are one constant. 0 is the exception: a `broadcast` of it is one
+  // `xorps` of a register with itself, which reads nothing. With VEX that clears all 32 or 64 bytes (Intel SDM Vol. 1
+  // §15.5), and a function with a vector of either has VEX.
+  if value.what == .number and value.number != 0 and width != 0 and bytes >= 16 {
     let lanes = stack([u64; most_lanes])
     let count = min(u32(bytes) / width, most_lanes)
     for k in 0..count { lanes[k] = value.number }
@@ -134,9 +136,13 @@ positional fn build(s: &Leaves.Work, value: u32, lanes: [Lir.Arg]) {
   for p in 0..h.pieces {
     let from = min(u64(p) * h.per, length(lanes))
     let part = lanes[from..min(from + h.per, length(lanes))] else { break }
-    // Lanes that are all numbers, and not all one, lie beside the code.
+    // Lanes that are all numbers lie beside the code, and those that are all one go the way of one number.
     let first = (part[0] else Lir.Arg()).number
-    if h.bytes >= 16 and all(for one in part { one.what == .number }) and any(for one in part { one.number != first }) {
+    if h.bytes >= 16 and all(for one in part { one.what == .number }) {
+      if all(for one in part { one.number == first }) {
+        s.room.push(&leaves, all_lanes(&s, Lir.number(first), h.width, h.bytes))
+        continue
+      }
       let numbers: &[u64] = s.room.zeros(length(part))
       for k in 0..length(numbers) {
         let one = part[k] else { break }

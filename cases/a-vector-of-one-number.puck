@@ -1,0 +1,29 @@
+/// A vector whose lanes are all one number is not put together lane by lane: one of zeros is one `xorps`, and one of
+/// another number is read beside the code. `--code` shows it.
+// puckc check --passes
+// puckc ask VectorsOfOneNumber.cleared --code prints "vxorps"
+// puckc ask VectorsOfOneNumber.cleared --code --isa upper prints "vxorps"
+// puckc ask VectorsOfOneNumber.cleared_half --code prints "xorps"
+module VectorsOfOneNumber
+
+fn cleared(into: &[u8; 32]) { store(u64x4, into, (0, 0, 0, 0)) }
+
+fn cleared_half(into: &[u8; 16]) { store(u32x4, into, (0, 0, 0, 0)) }
+
+fn filled(into: &[u8; 32]) { store(u64x4, into, (7, 7, 7, 7)) }
+
+property(at: u32 in 0..32) {
+  let bytes = stack([u8; 34])
+  for i in 0..34 { bytes[i] = 255 }
+  cleared(into = &bytes[1..33])
+  bytes[0] == 255 and bytes[at + 1] == 0 and bytes[33] == 255
+  filled(into = &bytes[1..33])
+  bytes[0] == 255 and bytes[at + 1] == (if at % 8 == 0 then 7 else 0) and bytes[33] == 255
+}
+
+property(at: u32 in 0..16) {
+  let bytes = stack([u8; 18])
+  for i in 0..18 { bytes[i] = 255 }
+  cleared_half(into = &bytes[1..17])
+  bytes[0] == 255 and bytes[at + 1] == 0 and bytes[17] == 255
+}

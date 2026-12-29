@@ -167,3 +167,254 @@ example {
       and lies.at == 1
       and unsaved.fault == .unsaved
 }
+
+// What the examples make their functions of. A push or a pop has `before` steps in front of it, and pop rbp takes the
+// frame down.
+
+const rax: u8 = 0
+const rbx: u8 = 3
+const r11: u8 = 11
+const r12: u8 = 12
+
+positional fn pushes(r: u8, before: u32) -> Assembler.Note {
+  return Assembler.stepped(Assembler.Note(row = Notes.push, size = 8, a = r, count = 1), before, sat(before + 1))
+}
+
+positional fn pops(r: u8, before: u32) -> Assembler.Note {
+  let behind: u32 = if r == rbp then 0 else sat(before - 1)
+  return Assembler.stepped(Assembler.Note(row = Notes.pop, size = 8, a = r, count = 1), before, behind)
+}
+
+positional fn copies(to: u8, from: u8) -> Assembler.Note {
+  return Assembler.Note(row = Notes.mov, size = 8, a = to, b = from, count = 2)
+}
+
+// mov rbp, rsp, as the step that follows the push of rbp.
+positional fn bases() -> Assembler.Note { return Assembler.stepped(copies(rbp, rsp), 1, 2) }
+
+// mov rax, [rbp - 8]
+positional fn reads_frame() -> Assembler.Note {
+  return Assembler.Note(disp = -8, row = Notes.mov, size = 8, a = rax, b = Assembler.memory, count = 2, base = rbp)
+}
+
+// je, jmp and the label that they lead to.
+positional fn branches(label: u32) -> Assembler.Note {
+  return Assembler.Note(label = label, what = .jump, row = row_of("jo"), member = 4)
+}
+
+positional fn goes(label: u32) -> Assembler.Note {
+  return Assembler.Note(label = label, what = .jump, row = Notes.jump_always)
+}
+
+positional fn lands(label: u32) -> Assembler.Note { return Assembler.Note(label = label, what = .bind) }
+
+positional fn returned() -> Assembler.Note { return Assembler.Note(row = ret_row) }
+
+// Has [notes] written as code, makes the changes of the tables from the notes [told], which lie where those do, as
+// `Encode` makes them, and reads all back. At most 16 notes and two labels.
+positional fn held(
+  notes: [Assembler.Note],
+  told: [Assembler.Note],
+  steps: [Unwinding.Step],
+  room: &Supplies.Supply,
+) -> Wrong {
+  let placed = stack([Assembler.Placed; 16])
+  let labels = stack([u32; 2])
+  let code = stack([u8; 128])
+  let tables = stack([Assembler.Table(ways = [], arms = 0)])
+  let made = Assembler.assemble(
+    notes = notes,
+    vexed = false,
+    to = code,
+    placed = placed,
+    labels = labels,
+    tables = tables,
+  )
+  if made.wrong != 0 { return Wrong(fault = .instruction) }
+  let changes = stack([Unwinding.Change; 16])
+  var count: u32 = 0
+  for k in 0..length(told) {
+    let one = told[k]
+    let p = placed[k] else { break }
+    if one.frame != 0 {
+      let stands = Assembler.stands(one)
+      let ends = stands < Assembler.stood(one)
+      let change = Unwinding.Change(at = sat(p.at + p.size), from = p.at, stands = stands, ends = ends)
+      changes[count] = change else { break }
+      count = sat(count + 1)
+    }
+    // What stands behind the return runs with the whole frame.
+    if length(steps) != 0 and one.what == .instruction and one.row == ret_row and u64(k) + 1 < length(told) {
+      let next = placed[(u64(k) + 1)] else { break }
+      let whole: u8 = u8(min(length(steps), 15))
+      changes[count] = Unwinding.Change(at = next.at, from = next.at, stands = whole) else { break }
+      count = sat(count + 1)
+    }
+  }
+  let bytes = code[0..made.length] else { return Wrong(fault = .instruction) }
+  let own = changes[0..count] else { return Wrong(fault = .instruction) }
+  return read(notes, placed, 2, steps, own, bytes, &room)
+}
+
+// `.unsaved` where no step saves what is written: by an operand, by no operand at all, and by a load. What only reads
+// such a register, stores it, compares it or calls writes none.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let named = stack([copies(rbx, rax), returned()])
+  let hidden = stack([Assembler.Note(row = row_of("cpuid")), returned()])
+  let loaded = stack([Assembler.Note(what = .load, a = rbx), returned()])
+  let right = stack([
+    copies(rax, rbx),
+    Assembler.Note(row = Notes.mov, size = 8, a = Assembler.memory, b = rbx, count = 2),
+    Assembler.Note(row = row_of("add"), member = 7, size = 8, a = rbx, b = rax, count = 2),
+    Assembler.Note(row = row_of("mul"), size = 8, a = rbx, count = 1),
+    Assembler.Note(row = call_row, size = 8, a = r11, count = 1),
+    returned()
+  ])
+  held(named, named, [], &r).fault == .unsaved
+      and held(hidden, hidden, [], &r).fault == .unsaved
+      and held(loaded, loaded, [], &r).fault == .unsaved
+      and held(right, right, [], &r).fault == .none
+}
+
+// `.unsaved` where the push comes behind the write, and for rbp and rsp, which no push lets an instruction write.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let steps = stack([Unwinding.Step(register = rbp), Unwinding.Step(does = .base), Unwinding.Step(register = rbx)])
+  let first = pushes(rbp, 0)
+  let right = stack([first, bases(), pushes(rbx, 2), copies(rbx, rax), pops(rbx, 3), pops(rbp, 2), returned()])
+  let late = stack([first, bases(), copies(rbx, rax), pushes(rbx, 2), pops(rbx, 3), pops(rbp, 2), returned()])
+  let base = stack([first, bases(), pushes(rbx, 2), copies(rbp, rax), pops(rbx, 3), pops(rbp, 2), returned()])
+  let top = stack([first, bases(), pushes(rbx, 2), copies(rsp, rax), pops(rbx, 3), pops(rbp, 2), returned()])
+  held(right, right, steps, &r).fault == .none
+      and held(late, late, steps, &r).fault == .unsaved
+      and held(base, base, steps, &r).fault == .unsaved
+      and held(top, top, steps, &r).fault == .unsaved
+}
+
+// `.unsaved` on the way of a branch that did not save r12, though the way in front of it in the code did.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let steps = stack([Unwinding.Step(register = rbp), Unwinding.Step(does = .base), Unwinding.Step(register = r12)])
+  let first = pushes(rbp, 0)
+  let right = stack([
+    first,
+    bases(),
+    pushes(r12, 2),
+    branches(0),
+    copies(r12, rax),
+    lands(0),
+    pops(r12, 3),
+    pops(rbp, 2),
+    returned()
+  ])
+  let one_way = stack([
+    first,
+    bases(),
+    branches(0),
+    pushes(r12, 2),
+    copies(r12, rax),
+    pops(r12, 3),
+    pops(rbp, 2),
+    returned(),
+    lands(0),
+    copies(r12, rax),
+    pops(rbp, 2),
+    returned()
+  ])
+  held(right, right, steps, &r).fault == .none and held(one_way, one_way, steps, &r).fault == .unsaved
+}
+
+// `.stands` at a return with the frame standing, at a step that is not the next one, and where two ways meet with
+// another number of steps.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let steps = stack([Unwinding.Step(register = rbp), Unwinding.Step(does = .base), Unwinding.Step(register = rbx)])
+  let first = pushes(rbp, 0)
+  let right = stack([first, bases(), pushes(rbx, 2), pops(rbx, 3), pops(rbp, 2), returned()])
+  let kept = stack([first, bases(), pushes(rbx, 2), returned()])
+  let order = stack([first, bases(), pops(rbx, 3), pops(rbp, 2), returned()])
+  let meets = stack([first, bases(), branches(0), pushes(rbx, 2), lands(0), pops(rbp, 2), returned()])
+  let open = held(kept, kept, steps, &r)
+  let skipped = held(order, order, steps, &r)
+  held(right, right, steps, &r).fault == .none
+      and open.fault == .stands
+      and open.name == Instructions.letters("ret")
+      and skipped.fault == .stands
+      and skipped.name == Instructions.letters("pop")
+      and held(meets, meets, steps, &r).fault == .stands
+}
+
+// `.stands` at a `jmp` between two steps. With the whole frame it passes.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let steps = stack([Unwinding.Step(register = rbp), Unwinding.Step(does = .base), Unwinding.Step(register = rbx)])
+  let first = pushes(rbp, 0)
+  let right = stack([first, bases(), pushes(rbx, 2), goes(0), lands(0), pops(rbx, 3), pops(rbp, 2), returned()])
+  let early = stack([first, bases(), goes(0), lands(0), pushes(rbx, 2), pops(rbx, 3), pops(rbp, 2), returned()])
+  let found = held(early, early, steps, &r)
+  held(right, right, steps, &r).fault == .none
+      and found.fault == .stands
+      and found.name == Instructions.letters("jmp")
+}
+
+// `.stands` at an access by rbp before the frame is whole, also that of a call, without a frame, and where rbp is
+// pushed and never made the base.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let steps = stack([Unwinding.Step(register = rbp), Unwinding.Step(does = .base), Unwinding.Step(register = rbx)])
+  let first = pushes(rbp, 0)
+  let right = stack([first, bases(), pushes(rbx, 2), reads_frame(), pops(rbx, 3), pops(rbp, 2), returned()])
+  let early = stack([first, bases(), reads_frame(), pushes(rbx, 2), pops(rbx, 3), pops(rbp, 2), returned()])
+  let through = Assembler.Note(disp = -8, row = call_row, size = 8, a = Assembler.memory, count = 1, base = rbp)
+  let called = stack([first, bases(), through, pushes(rbx, 2), pops(rbx, 3), pops(rbp, 2), returned()])
+  let frameless = stack([reads_frame(), returned()])
+  let pushed = stack([Unwinding.Step(register = rbp)])
+  let unbased = stack([first, reads_frame(), pops(rbp, 1), returned()])
+  held(right, right, steps, &r).fault == .none
+      and held(early, early, steps, &r).fault == .stands
+      and held(called, called, steps, &r).fault == .stands
+      and held(frameless, frameless, [], &r).fault == .stands
+      and held(unbased, unbased, pushed, &r).fault == .stands
+}
+
+// `.tables` where the changes of the tables were made from other notes, here without the push of rbx, and where the
+// code pops another register than its steps say, which Windows reads off the instructions. Changes and steps that agree
+// with each other and not with a push go unseen here unless what it pushes is written.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let steps = stack([Unwinding.Step(register = rbp), Unwinding.Step(does = .base), Unwinding.Step(register = rbx)])
+  let first = pushes(rbp, 0)
+  let right = stack([first, bases(), pushes(rbx, 2), copies(rbx, rax), pops(rbx, 3), pops(rbp, 2), returned()])
+  let silent = Assembler.Note(row = Notes.push, size = 8, a = rbx, count = 1)
+  let forgot = stack([first, bases(), silent, copies(rbx, rax), pops(rbx, 3), pops(rbp, 2), returned()])
+  let other = stack([first, bases(), pushes(rbx, 2), copies(rbx, rax), pops(r12, 3), pops(rbp, 2), returned()])
+  let missing = held(right, forgot, steps, &r)
+  let popped = held(other, other, steps, &r)
+  held(right, right, steps, &r).fault == .none
+      and missing.fault == .tables
+      and missing.name == Instructions.letters("mov")
+      and popped.fault == .tables
+      and popped.name == Instructions.letters("pop")
+}

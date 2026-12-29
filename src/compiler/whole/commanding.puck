@@ -56,6 +56,7 @@ fn command(start: ptr) -> u32 {
     Shell.say("puckc: out of memory at startup\n")
     return 1
   }
+  if not Checkouts.takes_environment(&m) { return CommandLine.invalid }
   let all = m.arguments() else { return 2 }
   let word = (all[0] else Shell.Path(text = CommandLine.verb_help)).text
   let code: u32? = CommandLine.with_command(word, (command, shared) {

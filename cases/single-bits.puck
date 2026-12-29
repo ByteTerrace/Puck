@@ -1,4 +1,7 @@
 /// What works on single bits, for which the processor has instructions, beside the same done bit by bit.
+// puckc ask SingleBits.without_lowest --code prints "blsr "
+// puckc ask SingleBits.lowest --code prints "blsi "
+// puckc ask SingleBits.up_to_lowest --code prints "blsmsk "
 module SingleBits
 
 const word: u32 = bits(u64)

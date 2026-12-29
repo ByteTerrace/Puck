@@ -1,0 +1,81 @@
+// What is written around a call keeps its caller, also where it leaves the number as it is: `bound` alone states no
+// depth.
+module WrittenAroundBound
+
+fn plus_zero(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return plus_zero(n = n - 1) + 0  // says E021
+}
+
+fn zero_plus(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return 0 + zero_plus(n = n - 1)  // says E021
+}
+
+fn minus_zero(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return minus_zero(n = n - 1) - 0  // says E021
+}
+
+fn there_and_back(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return there_and_back(n = n - 1) + 1 - 1  // says E021
+}
+
+fn times_one(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return times_one(n = n - 1) * 1  // says E021
+}
+
+fn wrapped(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return wrap(wrapped(n = n - 1))  // says E021
+}
+
+fn converted(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return u32(converted(n = n - 1))  // says E021
+}
+
+fn grouped(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return (grouped(n = n - 1)) + 0  // says E021
+}
+
+fn named(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  let r = named(n = n - 1)  // says E021
+  return r + 0
+}
+
+fn added_to(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  var r = added_to(n = n - 1)  // says E021
+  r += 0
+  return r
+}
+
+fn around_an_if(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return u32(if n == 1 then 7 else around_an_if(n = n - 1))  // says E021
+}
+
+fn within_a_side(n: u32 in 0..=9) -> u32 bound n + 1 {
+  if n == 0 { return 7 }
+  return if n == 1 then 7 else within_a_side(n = n - 1) + 0  // says E021
+}
+
+fn denied_twice(n: u32 in 0..=9) -> bool bound n + 1 {
+  if n == 0 { return true }
+  return not not denied_twice(n = n - 1)  // says E021
+}
+
+fn held_to_true(n: u32 in 0..=9) -> bool bound n + 1 {
+  if n == 0 { return true }
+  return held_to_true(n = n - 1) == true  // says E021
+}
+
+fn converted_truth(n: u32 in 0..=9) -> bool bound n + 1 {
+  if n == 0 { return true }
+  return bool(converted_truth(n = n - 1))  // says E021
+}

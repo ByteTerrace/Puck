@@ -3,5 +3,5 @@ fn half(x: u32) -> u32 { return x / 2 }
 const size: u32 = half(x = 8)
 struct Right { items: [u8; size] }
 // A call gives a number for a type only by the name of a constant.
-// says R013
+// says T040
 struct Wrong { items: [u8; half(x = 8)] }

@@ -1,0 +1,72 @@
+/// The questions and counts of `BitWords` over sets of many words take several words in a turn: four words are compared
+/// at once, and their bits are counted through a table of the counts of half a byte, or on the upper target by one
+/// instruction. Each is held against the same worked out one bit at a time. `contains_range` has no line here, since it
+/// still takes a word in a turn.
+// puckc check --passes
+// puckc ask BitWords.is_empty --code prints "vpcmpeq"
+// puckc ask BitWords.is_empty --code --ran ran "vpcmpeq"
+// puckc ask BitWords.intersects --code prints "vpcmpeq"
+// puckc ask BitWords.intersects_range --code prints "vpcmpeq"
+// puckc ask BitWordsInLanes.same_words --code prints "vpcmpeq"
+// puckc ask BitWordsInLanes.none_outside --code prints "vpcmpeq"
+// puckc ask BitWords.count --code prints "vpshufb"
+// puckc ask BitWords.count --code --ran ran "vpshufb ymm"
+// puckc ask BitWords.count_range --code prints "vpshufb"
+// puckc ask BitWords.intersection_count --code prints "vpshufb"
+// puckc ask BitWords.count --code --isa upper prints "vpopcnt"
+// puckc ask BitWords.count_range --code --isa upper prints "vpopcnt"
+// puckc ask BitWords.intersection_count --code --isa upper prints "vpopcnt"
+module BitWordsInLanes
+import BitWords
+
+// The loops over two sets that `equal` and `is_subset` have. Those two also ask `is_empty` of what one set has beyond
+// the other, whose lanes alone would show in their code.
+fn same_words(a: [u64], b: [u64]) -> bool {
+  return all(for i in 0..min(length(a), length(b)) { a[i] == b[i] })
+}
+fn none_outside(a: [u64], of: [u64]) -> bool {
+  return all(for i in 0..min(length(a), length(of)) { a[i] & ~of[i] == 0 })
+}
+
+fn holds(of: [u64], number: u32) -> bool { return ((of[number / 64] else 0) >> (number % 64)) & 1 == 1 }
+
+// The members among the numbers from [at] up to [end], asked one by one.
+fn one_by_one(of: [u64], at: u32, end: u32) -> u32 {
+  var found: u32 = 0
+  for number in at..end bound 2048 { if holds(of = of, number = number) { wrap(found += 1) } }
+  return found
+}
+
+// Two sets of up to 19 words, which differ in one bit at most: a row of blocks and what is left behind it.
+property(size: u32 in 0..=19, seed: u64, number: u32 in 0..1216, differs: bool) {
+  let a = stack([u64; 19])
+  let b = stack([u64; 19])
+  for k in 0..19 {
+    a[k] = wrap((seed ^ u64(k)) * 0x9E3779B97F4A7C15)
+    b[k] = a[k]
+  }
+  if differs { b[number / 64] = b[number / 64] ^ (1u64 << (number % 64)) }
+  let one = a[0..size]
+  let other = b[0..size]
+  let is_there = differs and number < 64 * size
+  BitWords.equal(a = one, b = other) == not is_there
+  same_words(a = one, b = other) == not is_there
+  let is_inside = not is_there or holds(of = other, number = number)
+  BitWords.is_subset(a = one, of = other) == is_inside
+  none_outside(a = one, of = other) == is_inside
+  let all_of_one = one_by_one(of = one, at = 0, end = 64 * size)
+  BitWords.count(of = one) == u64(all_of_one)
+  BitWords.is_empty(of = one) == (all_of_one == 0)
+  BitWords.intersection_count(a = one, b = one) == u64(all_of_one)
+  BitWords.intersects(a = one, b = one) == (all_of_one != 0)
+}
+
+property(size: u32 in 0..=19, seed: u64, at: u32 in 0..1300, count: u32 in 0..1300) {
+  let a = stack([u64; 19])
+  // Few members, so that some ranges have none.
+  for k in 0..19 { if (seed >> k) & 1 == 1 { a[k] = 1u64 << (u64(k) * 7 % 64) } }
+  let set = a[0..size]
+  let found = one_by_one(of = set, at = at, end = at + count)
+  BitWords.count_range(of = set, at = at, count = count) == found
+  BitWords.intersects_range(of = set, at = at, count = count) == (found != 0)
+}

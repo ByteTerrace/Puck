@@ -1,20 +1,28 @@
+// What runs a raw module is refused by the check and by `compose` alike.
+// puckc compose --out out/own fails "W013"
 raw module Peeks
 export fn one() -> u32 { return 1 }
 module Counts
 import Peeks
+export fn counted() -> u32 { return Peeks.one() }
 state { n: u32 = 0 }
 tick { n = Peeks.one() }
 module Turns
 import Counts
 state { n: u32 = 0 }
-tick { n = 1 }
+tick { n = Counts.counted() }
+module Kept
+import Peeks
+const n_of_one: u32 = Peeks.one()
+state { n: u32 = 0 }
+tick { n = n_of_one }
 raw module Pokes
 state { n: u32 = 0 }
 tick { n = 1 }
-// What the instance brings along,
+// What the instance calls,
 world Bay {
   rate 60
-  // says W013 no edit
+  // says W013 no edit "`Counts.tick` calls `Peeks.one`."
   count: Counts()
   budget { cpu 64 KiB, gpu 1 MiB }
 }
@@ -25,10 +33,16 @@ world Cove {
   Pokes()
   budget { cpu 64 KiB, gpu 1 MiB }
 }
-// and what a module that it imports brings along.
+// and what it calls by way of another function.
 world Dune {
   rate 60
-  // says W013 no edit
+  // says W013 no edit "`Turns.tick` calls `Peeks.one` by way of `Counts.counted`."
   Turns()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+// What only makes a constant runs in no tick.
+world Elm {
+  rate 60
+  Kept()
   budget { cpu 64 KiB, gpu 1 MiB }
 }

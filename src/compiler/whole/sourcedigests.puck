@@ -32,7 +32,7 @@ import Words
 const nowhere: u32 = Grammar.nowhere
 
 /// What a digest begins with. Another way to make it gets another number.
-export const tag = "puck.source.v4\0"
+export const tag = "puck.source.v5\0"
 
 /// A file that constants of a module name as [name], with what it has.
 export struct Neighbour { name: [u8] = "" text: [u8] = "" }
@@ -117,7 +117,9 @@ export positional fn open(w: &Walk, from: &Memory.Source) {
   w.room.open(&from)
 }
 
-/// Adds a module that the program has. All of them have to be there before [begin].
+/// Adds a module that the program has, in the order in which the program has them. A name leads to the first module that
+/// has it, as for the reading, so a later one of the same name never counts: a module of the program that has the name of
+/// one of the library stands in front of that. All of them have to be there before [begin].
 export positional fn add(w: &Walk, one: Module) {
   let number = w.number(one.name)
   // The place of a module is that of its name, as no two have the same.
@@ -125,6 +127,7 @@ export positional fn add(w: &Walk, one: Module) {
     w.room.push(&w.modules, Module())
     w.room.push(&w.known, Known())
   }
+  if w.module_at(number).tree != 0 { return }
   let _ = w.modules.set(index = number, item = one)
 }
 
@@ -1110,6 +1113,92 @@ const rewritten: [Pair] = [
   )
 ]
 
+// A use that goes to something else of the same shape, and the other module of a name that two have.
+const moved: [Pair] = [
+  // From one variable to another: of two `let`, of a loop, of a block, of an `if let`, of an arm and of a type left open.
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick {\nlet x = 1\nlet y = 2\na = x\n}\n",
+    "module Game\nstate { a: u32 = 0 }\ntick {\nlet x = 1\nlet y = 2\na = y\n}\n",
+    false
+  ),
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick { for (k, it) in b { a = k } }\n",
+    "module Game\nstate { a: u32 = 0 }\ntick { for (k, it) in b { a = it } }\n",
+    false
+  ),
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick { each(do = (n, m) { a = n }) }\n",
+    "module Game\nstate { a: u32 = 0 }\ntick { each(do = (n, m) { a = m }) }\n",
+    false
+  ),
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick {\nlet x = 1\nif let y = c { a = y }\n}\n",
+    "module Game\nstate { a: u32 = 0 }\ntick {\nlet x = 1\nif let y = c { a = x }\n}\n",
+    false
+  ),
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick {\nlet x = 1\nmatch c {\nsome(n) { a = n }\nnone {}\n}\n}\n",
+    "module Game\nstate { a: u32 = 0 }\ntick {\nlet x = 1\nmatch c {\nsome(n) { a = x }\nnone {}\n}\n}\n",
+    false
+  ),
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick { a = up(a, a) }\nfn up(a: T, b: U) -> T where T in u8, U in u32 { return T(1) }\n",
+    "module Game\nstate { a: u32 = 0 }\ntick { a = up(a, a) }\nfn up(a: T, b: U) -> T where T in u8, U in u32 { return U(1) }\n",
+    false
+  ),
+  // Two parameters change places in the body.
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick { a = f(a, 1) }\nfn f(x: u32, y: u32) -> u32 { return x - y }\n",
+    "module Game\nstate { a: u32 = 0 }\ntick { a = f(a, 1) }\nfn f(x: u32, y: u32) -> u32 { return y - x }\n",
+    false
+  ),
+  // Each value has the name that the other one had, and what follows goes on by the names.
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick {\nlet c = a + 1\nlet s = a + 2\na = s - c\n}\n",
+    "module Game\nstate { a: u32 = 0 }\ntick {\nlet s = a + 1\nlet c = a + 2\na = s - c\n}\n",
+    false
+  ),
+  // Another member.
+  (
+    "module Game\nstate { a: u32 = 0 }\nstruct P { x: u32 y: u32 }\ntick {\nlet p = P(x = 1, y = 2)\na = p.x\n}\n",
+    "module Game\nstate { a: u32 = 0 }\nstruct P { x: u32 y: u32 }\ntick {\nlet p = P(x = 1, y = 2)\na = p.y\n}\n",
+    false
+  ),
+  // Two functions of one shape, each called in the place of the other.
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick {\na = one(a)\na = two(a)\n}\nfn one(n: u32) -> u32 { return n + 1 }\nfn two(n: u32) -> u32 { return n + 2 }\n",
+    "module Game\nstate { a: u32 = 0 }\ntick {\na = two(a)\na = one(a)\n}\nfn one(n: u32) -> u32 { return n + 1 }\nfn two(n: u32) -> u32 { return n + 2 }\n",
+    false
+  ),
+  // Two inputs changed places, which says nothing, and then their defaults and their types, which does.
+  (
+    "module Game\ninput a: u32 = 1\ninput b: u32 = 2\nstate { s: u32 = 0 }\ntick { s = a + 2 * b }\n",
+    "module Game\ninput b: u32 = 2\ninput a: u32 = 1\nstate { s: u32 = 0 }\ntick { s = a + 2 * b }\n",
+    true
+  ),
+  (
+    "module Game\ninput a: u32 = 1\ninput b: u32 = 2\nstate { s: u32 = 0 }\ntick { s = a + 2 * b }\n",
+    "module Game\ninput a: u32 = 2\ninput b: u32 = 1\nstate { s: u32 = 0 }\ntick { s = a + 2 * b }\n",
+    false
+  ),
+  (
+    "module Game\ninput a: u32\ninput b: u16\nstate { s: u32 = 0 }\ntick { s = a + u32(b) }\n",
+    "module Game\ninput a: u16\ninput b: u32\nstate { s: u32 = 0 }\ntick { s = a + u32(b) }\n",
+    false
+  ),
+  // Of two modules of one name the first one is the program's, and only it counts.
+  (
+    "module Game\ntick { Lib.go() }\nmodule Lib\nfn go() { up(1) }\nmodule Lib\nfn go() { up(3) }\n",
+    "module Game\ntick { Lib.go() }\nmodule Lib\nfn go() { up(2) }\nmodule Lib\nfn go() { up(3) }\n",
+    false
+  ),
+  (
+    "module Game\ntick { Lib.go() }\nmodule Lib\nfn go() { up(1) }\nmodule Lib\nfn go() { up(3) }\n",
+    "module Game\ntick { Lib.go() }\nmodule Lib\nfn go() { up(1) }\nmodule Lib\nfn stop() { up(4) }\n",
+    true
+  )
+]
+
 // Whether the ticks of both games have one digest, or `none` if one of them has none.
 positional fn are_one(first: [u8], second: [u8]) -> bool? {
   let arena = stack(Arenas.Arena)
@@ -1127,6 +1216,8 @@ example { for one in pairs { are_one(one.first, one.second) == one.are_one } }
 example { for one in words { are_one(one.first, one.second) == one.are_one } }
 
 example { for one in rewritten { are_one(one.first, one.second) == one.are_one } }
+
+example { for one in moved { are_one(one.first, one.second) == one.are_one } }
 
 const literals: [Pair] = [
   ("16", "0x10", true),

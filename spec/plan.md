@@ -115,13 +115,17 @@ written and of what each name in them stands for, and of nothing else that the r
 whichever module, the library too:
 
 - A name alone leads to the declaration of its own module, `Module.name` to that of the other, and of an interface to
-  each module of the world that implements it.
+  each module of the world that implements it. Where two modules have one name, as one of the program and one of the
+  library, it is the one that the program takes.
 - `value.name(...)` leads to the function or the script of that name in the module that declares the type of the value.
   Only the reading knows that type, so it says which module. Where it does not, or where a body for several types leads
   to several, each module counts that declares a type which was met. No function that is called is left out: whoever
   composes a world holds that against the code of its roots, and makes no plan where one is missing.
 - `hash` leads to `MulCrc.fold_word`, a population to all functions of `Populations`, and JSON to the `read_json` and
   `write_json` of the types and to all functions of `Json` and `JsonRooms`, which the language calls.
+- A constant counts with all that its code names, also in a `raw` module that
+  [only the compiler runs](lang.md#what-makes-a-constant). An edit there makes another world, whether or not it changes
+  the value.
 - A constant from a [file](lang.md#data) counts with what the file has.
 
 **What a name counts for.** A world does the same whatever its source calls the things that only the source can see. So

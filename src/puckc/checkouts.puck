@@ -1,6 +1,8 @@
 /// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on. It
 /// knows no compiler.
 raw module Checkouts
+import Arenas
+import CommandLine
 import Files
 import Grammar
 import Systems
@@ -8,6 +10,7 @@ import Texts
 import Lists
 import Paths
 import Shell
+import Supplies
 
 /// The folder of the checkout that holds the source of the engine, or nothing: the nearest above the folder that the
 /// command runs in, or above the program.
@@ -60,6 +63,45 @@ export fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   Shell.warn(third)
   Shell.warn("\n")
   return 1
+}
+
+/// What says that the environment has the variables [names], each in backticks, which nothing reads. It shows no value.
+export positional fn unread_variables_words(room: &Supplies.Supply, names: [u8]) -> [u8] {
+  return room.joined([
+    "puckc: nothing reads ",
+    names,
+    ", which the environment has. Of the names that begin with `PUCK_` these are read: `PUCK_DEVICES`, `PUCK_LIVE_*`, ",
+    "`PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH`. Unset what is not one of these. What a command is told it ",
+    "is told by its options, which `puckc help` lists\n"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  unread_variables_words(&room, "`PUCK_NO_SUCH`") == room.joined([
+        "puckc: nothing reads `PUCK_NO_SUCH`, which the environment has. Of the names that begin with `PUCK_` these ",
+        "are read: `PUCK_DEVICES`, `PUCK_LIVE_*`, `PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH`. Unset what is ",
+        "not one of these. What a command is told it is told by its options, which `puckc help` lists\n",
+      ])
+}
+
+/// Whether something reads each variable of the environment whose name is Puck's ([CommandLine.reads_variable]).
+/// Returns `false` once it named those that nothing reads.
+export positional fn takes_environment(m: &Shell.Shell) -> bool {
+  var names: [u8] = ""
+  // No system gives a process as many variables as this.
+  for nth: u32 in 0..1048576 {
+    let name = m.variable_named(CommandLine.variable_front, nth)
+    if name == "" { break }
+    if CommandLine.reads_variable(name, Shell.system == "win") { continue }
+    names = m.room.joined([names, if names == "" then "`" else ", `", name, "`"])
+  }
+  if names == "" { return true }
+  Shell.warn(unread_variables_words(&m.room, names))
+  return false
 }
 
 /// Says that the command cannot `read` or `write` the file at [path], as [what] says, and why ([Shell.why]). Returns

@@ -214,15 +214,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")
   }
   h.versions.make()
-  if h.versions.differed != 0 {
-    if let one = h.versions.all.get(h.versions.differed - 1) {
-      let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
-      return refuse(
-        &h,
-        h.room.joined(["puckc bug: the proof of `", name, "` did not find all as it was behind a step back"]),
-      )
-    }
-  }
+  if not tells_difference(&h) { return false }
   for one in h.versions.all.used() {
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
@@ -294,7 +286,20 @@ export positional fn steps(h: &Making, order: Order) -> bool {
 /// [polish]. Of a block that is one of [told_of] it is told already what is wrong.
 export positional fn uphold(h: &Making, room: &Supplies.Supply, told_of: [u64], crew: Crews.Crew) -> Upholding.Found {
   h.decided = true
-  return Upholding.uphold(&room, &h.program, &h.versions, &h.steps, told_of, crew, &system(&h)[0])
+  let found = Upholding.uphold(&room, &h.program, &h.versions, &h.steps, told_of, crew, &system(&h)[0])
+  // It had the code of the lines made.
+  let _ = tells_difference(&h)
+  return found
+}
+
+// Tells as a fault of the compiler that a proof of a version did not find all as it was ([Versions.Versions.differed]).
+// Returns `false` then.
+positional fn tells_difference(h: &Making) -> bool {
+  if h.versions.differed == 0 { return true }
+  let one = h.versions.all.get(h.versions.differed - 1) else { return true }
+  let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
+  let what = h.room.joined(["puckc bug: the proof of `", name, "` did not find all as it was behind a step back"])
+  return refuse(&h, what)
 }
 
 // Does [uphold] where nobody did and the lines are read. Returns `false` if one of them is wrong, which is told.

@@ -1,5 +1,13 @@
 /// How often a comparison without a sign holds is its carry, which goes into the sum: `cmp` and `adc`, or `sbb` where
 /// it says the opposite. One with a sign has none, and a sum behind another one does not find it.
+// puckc ask ComparisonsThatCount.less --code prints "adc "
+// puckc ask ComparisonsThatCount.more --code prints "adc "
+// puckc ask ComparisonsThatCount.least --code prints "sbb "
+// puckc ask ComparisonsThatCount.most --code prints "sbb "
+// puckc ask ComparisonsThatCount.taken --code prints "sbb "
+// puckc ask ComparisonsThatCount.below --code prints "adc "
+// puckc ask ComparisonsThatCount.above --code prints "sbb "
+// puckc ask ComparisonsThatCount.signs --code lacks "adc "
 module ComparisonsThatCount
 
 fn less(x: u64, y: u64, n: u64) -> u64 { return wrap(n + (if y < x then 1 else 0)) }

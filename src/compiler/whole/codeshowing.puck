@@ -14,30 +14,54 @@
 /// ([Grains]), and the function of its turns is shown behind: `Rivers.go'steps1`.
 ///
 /// Behind the code stands what a call costs, a line for each `workload` of the function ([Pricing]).
+///
+/// With `--ran` the examples, properties and identities of the files that come to the function run, each instruction
+/// alone, and each instruction of the listing stands behind how often it ran. A function that was asked for stays one,
+/// which its callers call, so what runs of it is what the listing shows. It takes the processor of x86-64 and a system
+/// that can stop behind each instruction, and else says that nothing ran. Each instruction takes some µs, and of each
+/// block the first [most_counted] are counted. Only the thread that runs a block is counted, so a world is refused.
+/// No cost is shown then.
 raw module CodeShowing
 import CommandLines
+import Arenas
 import Assembling
 import Binaries
 import Checkouts
 import CodeMaps
 import CommandLine
 import Commands
+import Effort
 import Examining
 import Excerpts
+import Expectations
+import Faults
+import Hosting
 import Kinds
 import LineBooks
 import Lists
 import Making
+import Merged
 import Modules
 import Pir
 import PirText
 import Pricing
+import Purposes
 import Shell
+import Supplies
 import Swaps
 import Systems
 import Targets
 import Texts
+import Trapping
+import Trying
+import Twinning
 import Types
+
+// So many instructions of each block are counted at most. At some µs each a block that has more takes a second or two,
+// and a case has some blocks.
+const most_counted: u64 = 1 << 18
+// The bytes of the report that a block writes to.
+const report_bytes: u64 = 4096
 
 // Where a program for the upper target begins, which asks for the processor. Nothing of it is shown.
 const guard: [u8] = "module begins\n\nfn @guard'begin(%start: ptr) -> (u32) effect node {\n  %none = const u32 0\n  return %none\n}\n"
@@ -48,6 +72,17 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
   let arm64 = CommandLines.given(&typed, CommandLine.opt_arm64)
   let steps = CommandLines.given(&typed, CommandLine.opt_steps)
+  let ran = CommandLines.given(&typed, CommandLine.opt_ran)
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  if ran {
+    var can = false
+    if Trapping.open(&host) { can = Faults.steps_alone() }
+    if not can {
+      let why = "no instruction can run alone on this processor and system, so nothing says which instructions run"
+      Shell.say(m.room.joined([Expectations.not_run, why, "\n"]))
+      return CommandLine.failed
+    }
+  }
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 1, &paths)
   let whole = first_position(for c in asked where c == '\'') else length(asked)
@@ -81,9 +116,10 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     windows = not arm64 and Systems.own == .windows,
     polishes = true,
     examples = true,
+    runs_here = ran,
     crew = Commands.deep_crew(&m),
-    workloads = true,
-    callers = true,
+    workloads = not ran,
+    callers = not ran,
     also = plain,
     tells = true,
   ))
@@ -92,10 +128,15 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if not Assembling.worlds_of(&m, sources.used(), &worlds) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
-  let code = shown(&m, &h, order, asked, plain, upper, steps, any(for one in worlds.used() { not one.is_node }))
+  let shares = any(for one in worlds.used() { not one.is_node })
+  if ran and shares {
+    Making.close(&h)
+    return Checkouts.refuse(first = "`--ran` counts one thread, and takes no world", second = "", third = "")
+  }
+  let code = shown(&m, &h, order, asked, plain, upper, steps, shares, ran, host)
   Making.close(&h)
   // The estimate is of the code of x86-64, which is not what `--arm64` shows.
-  if code == CommandLine.success and not steps and not arm64 {
+  if code == CommandLine.success and not steps and not arm64 and not ran {
     let lines = stack(Lists.List(u8))
     Pricing.said(&m, paths.used(), module, plain[dot + 1..] else "", &lines)
     if lines.count != 0 {
@@ -115,6 +156,8 @@ positional fn shown(
   upper: bool,
   steps: bool,
   shares: bool,
+  ran: bool,
+  host: Hosting.Host,
 ) -> u32 {
   if not Making.steps(&h, order) {
     Shell.say(h.program.messages.used())
@@ -159,6 +202,12 @@ positional fn shown(
   let image = stack(Binaries.Image)
   // The program begins at what runs the blocks, which reaches all versions.
   m.room.push(&kept, Making.runner)
+  // What runs a block has to stay a function, so that each can be called by itself.
+  let blocks = stack(Lists.List(Trying.Block))
+  if ran {
+    Trying.blocks(&m.room, &h.program, &h.versions, &blocks)
+    for k in 0..blocks.count { m.room.push(&kept, m.room.joined(["'asks.", m.room.decimal(k)])) }
+  }
   if not Making.polish(&h, kept.used(), order.crew) {
     Shell.say(h.program.messages.used())
     return CommandLine.failed
@@ -186,6 +235,20 @@ positional fn shown(
     return CommandLine.failed
   }
   let map = CodeMaps.of(&m.room, "", &h.linked, &h.press.linked)
+  // By the offset in the code how often the instruction there ran.
+  var counts: &[u32] = []
+  if ran {
+    counts = m.room.zeros(length(image.code))
+    let is_cut = run_blocks(&m, &h, host, &image, left.used(), blocks.count, counts) else { return CommandLine.failed }
+    if is_cut {
+      Shell.say(m.room.joined([
+        Expectations.cut_off,
+        ": of each block the first ",
+        m.room.decimal(most_counted),
+        " instructions are counted.\n"
+      ]))
+    }
+  }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
   for name in left.used() {
@@ -206,13 +269,131 @@ positional fn shown(
           else " for the baseline target (Zen 2): ")
       p.write_number(placed.bytes)
       p.write(" bytes\n")
-      CodeMaps.show(&p, map, &h.program, placed)
+      if ran {
+        let at = stack(Lists.List(u32))
+        let often = stack(Lists.List(u32))
+        let past: u32 = sat(placed.offset + placed.bytes)
+        for k in placed.offset..past {
+          let n = counts[k] else 0
+          if n == 0 { continue }
+          m.room.push(&at, k)
+          m.room.push(&often, n)
+        }
+        CodeMaps.show_ran(&p, map, &h.program, placed, at.used(), often.used())
+      } else {
+        CodeMaps.show(&p, map, &h.program, placed)
+      }
       p.write("\n")
     }
   }
   Shell.say(p.text.used())
   p.arena.close()
   return CommandLine.success
+}
+
+// Runs each of the [blocks] blocks that comes to one of the functions [names], each instruction alone, and adds to
+// [counts] how often each instruction of [image] ran. Returns whether a block had more instructions than are counted,
+// or `none` once this said why nothing can be told.
+positional fn run_blocks(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  host: Hosting.Host,
+  image: &Binaries.Image,
+  names: [[u8]],
+  blocks: u32,
+  counts: &[u32],
+) -> bool? {
+  let working = stack(Arenas.Arena)
+  if not working.open(by = &m.system, first = 1 << 26) {
+    Shell.say("out of memory running the blocks\n")
+    return none
+  }
+  working.count_as(u32(Purposes.Purpose.running))
+  let room = stack(Supplies.Supply)
+  room.open(&working.source)
+  let came: bool? = counts_in(&m, &h, &room, host, &image, names, blocks, counts)
+  working.close()
+  return came
+}
+
+// Does [run_blocks] in memory of [room].
+positional fn counts_in(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  host: Hosting.Host,
+  image: &Binaries.Image,
+  names: [[u8]],
+  blocks: u32,
+  counts: &[u32],
+) -> bool? {
+  let steps = &h.steps
+  let rows = Merged.by_symbol(&room, &steps)
+  let marked: &[bool] = room.zeros(h.steps.functions.count)
+  for name in names {
+    let symbol = Pir.find(of = &steps, name = name) else { continue }
+    let row = rows[symbol] else 0
+    if row != 0 { marked[row - 1] = true else { continue } }
+  }
+  let reason = stack(Texts.Writer(to = stack([u8; 256])))
+  let spot = Hosting.lay(host, &image, &room, &reason) else {
+    Shell.say(m.room.joined([Texts.shortened(w = &reason), "\n"]))
+    return none
+  }
+  let report: &[u8] = room.zeros(report_bytes)
+  let tape: &[u64] = room.zeros(most_counted * u64(Twinning.record_words))
+  if room.short or length(report) == 0 or length(tape) == 0 {
+    Shell.say("out of memory running the blocks\n")
+    return none
+  }
+  let ended = stack(Hosting.Ended)
+  ended.text = stack([u8; 240])
+  ended.seconds = Effort.most_test_seconds
+  var is_cut = false
+  var run: u32 = 0
+  // Why nothing can be told, if so.
+  var why: [u8] = ""
+  for k in 0..blocks {
+    let name = m.room.joined(["'asks.", m.room.decimal(k)])
+    let symbol = Pir.find(of = &steps, name = name) else { continue }
+    if not Examining.reaches(&room, &steps, rows, marked, symbol) { continue }
+    let entry = Making.entry_at(&h, name) else { continue }
+    if sat(entry.stack + report_bytes) > Trapping.most_needed {
+      why = "a block that comes to the function takes more stack than a thread has\n"
+      break
+    }
+    Hosting.clear(spot)
+    for n in 0..length(report) { report[n] = 0 }
+    ended.stack = sat(entry.stack + report_bytes)
+    ended.steps = most_counted
+    ended.records = address(tape)
+    ended.recorded = 0
+    ended.is_cut = false
+    Hosting.run(host, spot, entry.offset, report, &ended)
+    ended.records = null
+    for i in 0..min(ended.recorded, most_counted) {
+      let at = tape[i * u64(Twinning.record_words)] else { break }
+      // What is not of the code is of whoever runs it.
+      let offset: u64 = at - u64(spot.at) else { continue }
+      if offset >= length(counts) { continue }
+      if let one = &counts[offset] { one = sat(one + 1) }
+    }
+    if ended.way != .returned or ended.line != 0 {
+      why = "a block does not hold as it runs here, so `puckc check` of these files says why\n"
+      break
+    }
+    is_cut = is_cut or ended.is_cut
+    run = sat(run + 1)
+  }
+  Hosting.close(host, spot)
+  if why == "" and run == 0 {
+    why = "no `example`, `property` or `identity` of these files comes to the function, so nothing of it ran\n"
+  }
+  if why != "" {
+    Shell.say(why)
+    return none
+  }
+  return is_cut
 }
 
 // Whether the passes keep the function [name] as one, as called from outside. [is_asked] says that it was asked for
