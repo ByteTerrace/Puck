@@ -22,9 +22,6 @@ export const counted: u32 = Pir.nowhere
 const lane_names: [u8] = "xyzw"
 // How many elements of an array are shown.
 const shown: u32 = 8
-// The bytes of a `T?` of one number that say its lowest value or the one next to it, so what that says tells the number
-// that `T` leaves out.
-const one_stored: [u8] = [1]
 // The first two places of a script say that it does not run, and that it has not begun.
 const first_wait: u32 = 2
 
@@ -548,16 +545,26 @@ export positional fn is_alike(map: &Map, a: &Location, others: &Map, b: &Locatio
   return are_alike(&one, a.type, &other, b.type)
 }
 
+// The two ends of the range of [of], a number of the layout of [a], as the descriptor has them, or nothing if it has
+// none.
+positional fn range_of(a: &Area, of: Layouts.Type) -> [u8] {
+  if of.bounds == 0 { return "" }
+  let from = u64(of.bounds)
+  return a.layout.text[from..from + 2 * u64(of.bytes)] else ""
+}
+
 positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bound nowhere {
   let one = type_at(&a, x)
   let two = type_at(&b, y)
   if one.kind != two.kind or one.bytes != two.bytes or one.count != two.count { return false }
   if one.folded != two.folded { return false }
-  // Ranges that differ can leave out different numbers, and then the same bytes say different values.
+  // Two of one number are alike only where `none` is the same pattern and `T` has the same range: else the same bytes can
+  // say `none` in one and a value in the other.
   if one.folded {
-    let here = Layouts.unfold(types = a.layout.types, text = a.layout.text, part = one, stored = one_stored)
-    let there = Layouts.unfold(types = b.layout.types, text = b.layout.text, part = two, stored = one_stored)
+    let here = Layouts.none_pattern(types = a.layout.types, text = a.layout.text, part = one)
+    let there = Layouts.none_pattern(types = b.layout.types, text = b.layout.text, part = two)
     if (here else 0) != (there else 0) { return false }
+    if range_of(&a, type_at(&a, one.of)) != range_of(&b, type_at(&b, two.of)) { return false }
   }
   if one.kind == .array or one.kind == .vector or one.kind == .pool { return are_alike(&a, one.of, &b, two.of) }
   if one.kind == .record {
@@ -582,8 +589,8 @@ positional fn are_alike(a: &Area, x: u32, b: &Area, y: u32) -> bool depth 24 bou
   return true
 }
 
-// The descriptor of [Valued.folded_members] in a world with the one instance `keeper`, and a second world in which `a`
-// is a `u8 in 1..=9?`, whose `T?` leaves out 0 and not 255.
+// The descriptor of [Valued.folded_members] in a world with the one instance `keeper`, and two more worlds in which `a`
+// is a `u8 in 1..=9?`, whose `none` is 0 and not 255, and a `u8 in 0..=8?`, whose `none` is that of `u8 in 0..=9?`.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
@@ -597,12 +604,13 @@ example {
   r.push(&map.areas, area)
   // `a` is 7, `b` is false, `c` is south and `d` is 5.
   let memory = stack([u8; 16])
-  memory[0] = 8
-  memory[1] = 1
-  memory[2] = 2
+  memory[0] = 7
+  memory[2] = 1
   memory[8] = 1
   memory[12] = 5
-  let zeros = stack([u8; 16])
+  // All of them `none`: the three of one number have all bits set, and the tag of `d` is 0.
+  let nones = stack([u8; 16])
+  for k in 0..3 { nones[k] = 0xff }
   let a = stack(Found)
   let b = stack(Found)
   let c = stack(Found)
@@ -615,12 +623,12 @@ example {
   value(&r, &map, &b.place, memory) == "false"
   value(&r, &map, &c.place, memory) == "south"
   value(&r, &map, &d.place, memory) == "5"
-  value(&r, &map, &a.place, zeros) == "none"
-  value(&r, &map, &b.place, zeros) == "none"
-  value(&r, &map, &c.place, zeros) == "none"
-  value(&r, &map, &d.place, zeros) == "none"
+  value(&r, &map, &a.place, nones) == "none"
+  value(&r, &map, &b.place, nones) == "none"
+  value(&r, &map, &c.place, nones) == "none"
+  value(&r, &map, &d.place, nones) == "none"
   is_same(&r, &map, &a.place, memory, &map, &a.place, memory, 0)
-  not is_same(&r, &map, &a.place, memory, &map, &a.place, zeros, 0)
+  not is_same(&r, &map, &a.place, memory, &map, &a.place, nones, 0)
   let past = stack(Found)
   not find(&r, &map, "keeper.a.x", &past) and past.wrong == "`keeper.a` has no field `x`."
   let named = stack(Named)
@@ -639,9 +647,23 @@ example {
   r.push(&second.areas, other)
   let e = stack(Found)
   find(&r, &second, "keeper.a", &e)
-  value(&r, &second, &e.place, memory) == "8"
+  value(&r, &second, &e.place, memory) == "7"
+  value(&r, &second, &e.place, nones) == "255"
   is_alike(&map, &a.place, &map, &a.place)
   not is_alike(&map, &a.place, &second, &e.place)
+
+  // The high end is the byte behind the low one.
+  text[36] = 0
+  text[37] = 8
+  let narrower = stack(Area)
+  narrower.key = "keeper"
+  narrower.bytes = 16
+  narrower.layout.open(types = stack([Layouts.Type; 16]), text = text[0..length(Valued.folded_members)]) == .none
+  let third = stack(Map)
+  r.push(&third.areas, narrower)
+  let f = stack(Found)
+  find(&r, &third, "keeper.a", &f)
+  not is_alike(&map, &a.place, &third, &f.place)
 }
 
 // ---- Scripts
