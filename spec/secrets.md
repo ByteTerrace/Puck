@@ -234,7 +234,10 @@ store touches memory by its mask, so the mask is no secret.
   in the address of a memory operand, or in what an instruction reads whose time
   depends on its operands ([`Twinning`](../src/compiler/tests/twinning.puck),
   whose examples are recordings made by hand). It follows the first 20,000
-  instructions of a run, and compares nothing behind a `reveal` of what differs.
+  instructions of a run. It compares nothing behind a `reveal` of what differs
+  between the two runs, or of a number from 65536 on, which can be an address.
+  So a property calls what it tries in front of its first such `reveal`. What
+  `check` itself writes of a test reveals no secret number and no public one.
   It does not see operands in memory or in vector registers.
   ARM64 code, WebAssembly and the interpreter are not run twice, and neither is
   a block on a system or a processor that cannot run one instruction at a time.
@@ -244,6 +247,16 @@ store touches memory by its mask, so the mask is no secret.
   [`cases/secrets-library.puck`](../cases/secrets-library.puck), which takes
   `Secrets.same`, `Sha256`, `Sha384`, `Sha1`, `Hmac`, `Aes` with `seal` and
   `open`, and `Base64` through it, fail where the two runs do not happen.
+  `cases/refused/X004-secret-*.puck` fail where a difference of the two runs goes
+  unreported: an operand of a division, a way taken and an address. The checks of
+  source refuse a secret in each of these places, so `time_stamp()` stands in for
+  one there.
+- **Clocks.** `time_stamp()` and `core_cycles()` give other numbers in each of
+  the two runs, though they are no secrets. A block that takes secrets and lets
+  such a number reach a jump, an address or an instruction whose time depends on
+  its operands fails with `X004`, and no `reveal` of a secret was at fault. An
+  author who needs a clock reads it in a `workload`, or in a `property` that
+  takes no secret, which is not run twice.
 - **The library.** The published vectors of each of these stand as examples
   beside their code, for public and for secret bytes, and the check of the
   bytes accepts every function of them that holds a secret, for ISA 1 and ISA 2.

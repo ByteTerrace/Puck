@@ -6,7 +6,8 @@
 ///
 /// In front of each line it writes the number of that into the report, so that whoever runs it knows where it was if
 /// the program ended. Where two numbers should be the same and are not it writes both, and a `property` writes what its
-/// first names stand for.
+/// first names stand for. A secret is never written: what writes it is a `reveal`, and behind a `reveal` of what differs
+/// the two runs for secrets compare nothing.
 module Testing
 import Writing
 import Core
@@ -115,13 +116,20 @@ positional fn sides(c: &Writing.Writer, asked: u32) {
   if not is_number or c.s.row(d.type_of(b)).is.form != is.form { return }
   // A sum can be more than its type has.
   let is_long = is.kind.is_integer() and (d.is_loose(a) or d.is_loose(b))
+  if is_hidden(&c, d.type_of(a)) or is_hidden(&c, d.type_of(b)) { return }
   write(&c, d.number(c.s.plain(.u32), Kinds.number(if is_long then .i256 else is.kind)), type_at)
   write(&c, open(&c, if is_long then low_bits(&c, a) else a), left_at)
   write(&c, open(&c, if is_long then low_bits(&c, b) else b), right_at)
 }
 
+// Whether a value of [type] is a secret.
+positional fn is_hidden(c: &Writing.Writer, type: u32) -> bool {
+  return c.s.row(type).is.marks & (.secret | .follows) != .none
+}
+
 // The number [value] as the report has it, which all may read: a secret one is given out as `reveal` gives it, and any
-// other stays what it is.
+// other stays what it is. A `reveal` of a public one would end what the two runs for secrets compare, as one of an
+// address does.
 positional fn open(c: &Writing.Writer, value: u32) -> u32 {
   let d = &c.draft
   // The report needs no range of the type.
@@ -135,6 +143,7 @@ positional fn open(c: &Writing.Writer, value: u32) -> u32 {
     stored = if d.constant(value) != none then Operators.rounded(&c, value, base, d.node)
         else d.pure(Core.Step(op = .round, type = base), stack([value]))
   }
+  if not is_hidden(&c, d.type_of(value)) { return stored }
   return d.work(Core.Step(op = .reveal, type = type, node = d.node), stack([stored]))
 }
 
@@ -157,6 +166,8 @@ export positional fn names(c: &Writing.Writer, at: u32) {
   let is = c.s.row(own.type).is
   let is_number = (is.form == .plain and is.lanes == 1) or is.form == .choice
   if not is_number or is.kind == .bool or is.kind == .ptr or c.draft.is_dead { return }
+  // A secret is not written here, in front of everything that the block does.
+  if is_hidden(&c, own.type) { return }
   write(&c, open(&c, own.value), names_at + name_bytes * c.test.names)
   c.test.names = min(c.test.names + 1, 7)
 }
