@@ -49,7 +49,9 @@ import Xxh128
 
 // Lifecycle states documented in src/node/README.md.
 enum GenerationState { free made running retiring }
-enum CandidateState: u32 { none = 0 made = 1 ready = 2 moved = 3 switched = 4 refused = 5 missed = 6 }
+enum CandidateState: u32 {
+  none = 0 made = 1 ready = 2 moved = 3 switched = 4 refused = 5 missed = 6 retry = 7 no_room = 8 abandoned = 9
+}
 // A pattern ticks only once no port starts worlds of its family any more. A world that a question started is leaving once
 // nobody waits for it, and gone when its memory is free: only its place in the table and its saves are left then.
 enum WorldState: u32 { none = 0 preparing = 1 active = 2 dormant = 3 stopped = 4 pattern = 5 leaving = 6 gone = 7 }
@@ -175,7 +177,6 @@ struct World {
   accepted: u64    // Tick at which the current plan activated (used when reporting unchanged releases).
   reserved: bool   // It has a prepared or retiring generation, so that its next offer waits.
   prepared: [u8; 32] report: [u8; 32] reports: u32
-  watched: u32     // Non-zero while the frame thread is reading this world.
   shown: u64       // (generation number << 2) | generation index available for rendering.
   seen: u64        // Scene number below which frames hold no references (updated by drawn).
   resumed: u64     // Tick at which this run started (0 for genesis, or checkpoint tick).
@@ -210,6 +211,11 @@ struct World {
   failure_length: u32  // Length of that text until the worker has logged it. The world ticks again only after that.
 }
 
+// Work for [put_away] after the worker gave back memory or the save changed the index.
+const to_free: u32 = 1
+
+const to_sleep: u32 = 2
+
 // Periodic save handoff (`spec/release.md` §4): the tick thread begins a copy of every state between two instants. The
 // save thread makes these copies while the worlds go on, and then has them saved together. After it has ended, the thread of
 // [run] saves the worlds once more.
@@ -219,7 +225,8 @@ struct Saver {
   room: u64        // Committed capacity of the saves pool, in bytes: the sum of every world's save_room.
   at: u64 = never  // Host timestamp (ns) when the next periodic save is due.
   count: u32 in 0..=worlds_most  // How many of [saves] the save under way has, or the last one.
-  filed: bool      // The last save sent worlds to sleep that may still be in memory ([put_away]).
+  pending: u32     // [to_free] or [to_sleep] or both.
+  finished: AtomicBitSets.Set(worlds_most)  // Returned by the worker or taken out of the index.
   saves: [Identities.Save; worlds_most]
 }
 
@@ -241,6 +248,7 @@ state {
   switching: AtomicBitSets.Set(worlds_most) = 0    // Worlds with a candidate that is made, ready or moved.
   called: AtomicBitSets.Set(worlds_most) = 0       // Worlds for which the worker was called, and those that it is not done with.
   busy: AtomicBitSets.Set(worlds_most) = 0
+  watched: AtomicBitSets.Set(worlds_most) = 0  // Outside World so a late [watch] cannot race the clearing of a place.
   // The game has a time of its own, in nanoseconds of play since it began, which its saves keep. All that ticks at one time
   // is an instant. The host timestamp of an instant is [zero] + its time.
   zero: u64 = 0
@@ -318,7 +326,7 @@ state {
   heard: u32 = 0   // What host.edit answered last, or 2 for a file that names no plan of a world. Each change is logged.
   edit: [u8; 16] = 0  // The XXH3-128 of the last edit that was read, and the value of names then.
   edit_names: u64 = 0
-  edit_waits: u32 = 0          // An edit is there and not settled, so no question starts a world ([follow]). Atomic.
+  edit_waits: u32 = 0          // [editing] until an edit settles, [seating] while a question takes a place.
   code: [u8; 32] = 0  // The digest of the code table of the node itself.
 }
 
@@ -506,11 +514,37 @@ positional fn bytes_in(piece: Piece) -> &[u8] {
 }
 positional fn piece_of(bytes: [u8]) -> Piece { return Piece(at = u64(address(bytes)), bytes = length(bytes)) }
 
-// Gives w its next state, and its place the sets that go with it. The state comes last, as it hands w over.
+// Only the thread that ticks frees places once play begins. Until it takes the worker's retry or the save's
+// answer, the place stays in coming or going. No lookup or start runs inside this call. Removing it from used
+// hands it back to [begin_world], which alone changes its chain.
 positional fn become(node: &State, w: &World, state: WorldState) {
   let i = w.index
+  if state == .gone {
+    store_release(WorldState, address(w.state), state)
+    return
+  }
+  if state == .none {
+    if let by = node.starter_of(&w) {
+      let left = atomic_add(u32, address(node.worlds[by].children), less_one)
+    }
+    store_release(WorldState, address(w.state), state)
+    node.coming.remove(i)
+    // The place of a world that the index has stays its own.
+    if w.lost or w.refused { return }
+    node.going.remove(i)
+    node.lasting.remove(i)
+    node.used.remove(i)
+    return
+  }
   node.coming.set(number = i, on = state == .preparing)
-  node.going.set(number = i, on = state == .leaving or state == .gone)
+  if state == .leaving {
+    node.going.add(i)
+    if node.front == i { node.front = node.homes[0] }      // Frames can let go before another instant runs.
+    node.asked.remove(i)
+    node.moving.remove(i)
+    // Even a worker already busy here can take the world as soon as it sees leaving. Call it before that.
+    node.called.add(i)
+  }
   node.awake.set(number = i, on = state == .active and not w.done)
   node.resting.set(number = i, on = state.is_there() and w.done and w.keyed)
   if state == .active { node.due_at(i = i, at = node.times[i]) }
@@ -519,16 +553,7 @@ positional fn become(node: &State, w: &World, state: WorldState) {
     node.asking.remove(i)
     node.starting.remove(i)
   }
-  if state == .none {
-    if let by = node.starter_of(&w) {
-      let left = atomic_add(u32, address(node.worlds[by].children), less_one)
-    }
-  }
   store_release(WorldState, address(w.state), state)
-  // The place of a world that the index has stays its own.
-  if state != .none or w.lost or w.refused { return }
-  node.lasting.remove(i)
-  node.used.remove(i)
 }
 
 // Gives w's candidate its next state. That comes last too, so the thread that it goes to finds w in the set.
@@ -1330,8 +1355,16 @@ positional fn is_there(state: WorldState) -> bool {
   return state == .active or state == .dormant or state == .stopped or state == .pattern
 }
 
+// A cached question can wait for preparation, but must look again once its world starts leaving.
+positional fn can_bind(state: WorldState) -> bool { return state == .preparing or state.is_there() }
+
+example {
+  can_bind(WorldState.preparing) and can_bind(WorldState.active)
+  not can_bind(WorldState.leaving) and not can_bind(WorldState.gone) and not can_bind(WorldState.none)
+}
+
 // Returns true if w has a plan and a state, whether it ticks or not.
-positional fn has_state(w: &World) -> bool { return w.state.is_there() }
+positional fn has_state(w: &World) -> bool { return w.standing().is_there() }
 
 // Returns true if w ticks when its time comes.
 positional fn runs(w: &World) -> bool { return w.standing() == .active and not w.done }
@@ -1525,8 +1558,8 @@ positional fn adopt(node: &State) {
 positional fn begun_by(node: &State, k: &Kit, slot: u64, number: u64) -> u32 in 0..worlds_most? {
   let held = &k.begun[slot] else { return none }
   let i = held.world
-  let there = held.number == number and node.ids[i] == held.id and node.worlds[i].standing() != .none
-  return if there then i else none
+  if held.number != number or node.ids[i] != held.id { return none }
+  return if node.worlds[i].standing().can_bind() then i else none
 }
 
 // Returns the function of [w] that [ask] asks for, which `node.worlds[ask.world]` has as [ask.function], or none.
@@ -1597,7 +1630,7 @@ positional fn link(node: &State) {
     next = at + 1
     let w = &node.worlds[at]
     w.ask = Plans.none
-    if not w.is_started() or (not w.has_state() and w.standing() != .preparing) { continue }
+    if not w.is_started() or not w.standing().can_bind() { continue }
     let by = node.starter_of(&w) else { continue }
     let x = &node.worlds[by]
     if not x.has_state() { continue }
@@ -2661,7 +2694,8 @@ positional fn keyed_place(node: &State, of: &World, key: [u8]) -> u32 in 0..worl
 
 // Whether the picture that is made shows a tick of [g].
 positional fn has_still_of(node: &State, g: &Generation) -> bool {
-  return node.still_slot >= g.memory.at and node.still_slot - g.memory.at < g.memory.bytes
+  let slot = load_acquire(u64, address(node.still_slot))
+  return slot >= g.memory.at and slot - g.memory.at < g.memory.bytes
 }
 
 // Lets go a picture that nobody waits for any more.
@@ -2679,8 +2713,8 @@ positional fn drop_still(host: Host, node: &State, d: &Consoles.Desk) {
 
 positional fn unpin_still(host: Host, node: &State) {
   PresentBuffers.unpin(slot = ptr(node.still_slot))
-  node.still_slot = 0
-  call_worker(host, &node, &node.worlds[node.still_world])
+  store_release(u64, address(node.still_slot), 0)
+  ring_worker(host, &node)      // A world waiting for the picture is still busy.
 }
 
 // Has frames draw the tick that a world has completed. The slot of that tick is pinned until the picture is there, and the
@@ -2736,8 +2770,8 @@ positional fn serve_capture(
     }
     o.is_begun = true
     o.until = w.tick
-    node.still_slot = u64(slot)
     node.still_world = at
+    store_release(u64, address(node.still_slot), u64(slot))
     Frames.ask_still(host = host, a = window_area(), number = g.number, slot = slot)
     return false
   }
@@ -3821,13 +3855,15 @@ positional fn is_asleep(w: &World) -> bool {
 
 // Gives back the memory of the worlds that rest and that the index has as they are now.
 positional fn put_away(host: Host, node: &State) {
-  if atomic_add(u32, address(node.saver.word), 0) != save_free { return }
+  if not node.short_of_room and load_acquire(u32, address(node.saver.pending)) == 0 { return }
+  if load_acquire(u32, address(node.saver.word)) != save_free { return }
+  let pending = atomic_exchange(u32, address(node.saver.pending), 0)
+  if pending & to_free != 0 { node.free_gone() }
   if node.short_of_room {
     node.short_of_room = false
     if not node.resting.is_empty() or not node.going.is_empty() { node.saver.at = 0 }
   }
-  if not node.saver.filed { return }
-  node.saver.filed = false
+  if pending & to_sleep == 0 { return }
   var next: u32 = 0
   for _ in 0..worlds_most {
     let at = node.resting.first_from(next) else { break }
@@ -3968,7 +4004,7 @@ positional fn ends_by_itself(node: &State) -> bool {
     return Os.headless() or not node.gave_up
   }
   let shown = &node.worlds[node.front]
-  if shown.standing() != .stopped or shown.watched == 0 { return false }
+  if shown.standing() != .stopped or not node.watched.contains(node.front) { return false }
   node.unshown = .world_failed
   return true
 }
@@ -4416,12 +4452,26 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
     }
   }
   put_away(host, &node)
+  var retry = false
   var next: u32 = 0
   for _ in 0..worlds_most {
     let at = node.coming.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.row != 0 or not prepared(&w) { continue }
+    let candidate = w.candidate_state()
+    if candidate == .abandoned {
+      node.become(&w, .none)
+      node.rename()
+      continue
+    }
+    if w.row != 0 { continue }
+    if candidate == .retry or candidate == .no_room {
+      found_no_room(host, &node, candidate == .retry)
+      node.become(&w, .none)
+      retry = true
+      continue
+    }
+    if candidate != .ready { continue }
     if node.is_awaited(&w) {
       w.postpone(node.after)
       w.heard = w.tick
@@ -4430,6 +4480,8 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
       leave(host, &node, &w)
     }
   }
+  // Several worlds may already have bound a question to one failed start.
+  if retry { node.starting.union_with(&node.asking) }
   next = 0
   for _ in 0..worlds_most {
     let at = node.starting.first_from(next) else { break }
@@ -4547,7 +4599,12 @@ positional fn may_start(host: Host, node: &State, now: u64) -> bool {
     return false
   }
   if node.shortage == .saving {
-    if atomic_add(u32, address(node.saver.word), 0) == save_free and not node.saver.filed { node.come_to(.retried) }
+    // Another question can ask again before [save_play] has even begun the requested save.
+    if node.saver.at != 0
+        and load_acquire(u32, address(node.saver.word)) == save_free
+        and load_acquire(u32, address(node.saver.pending)) == 0 {
+      node.come_to(.retried)
+    }
   }
   return node.shortage == .none or node.shortage == .retried
 }
@@ -4575,8 +4632,8 @@ positional fn is_unsettled(node: &State) -> bool {
   for _ in 0..worlds_most {
     let at = node.going.first_from(next) else { break }
     next = at + 1
-    let w = &node.worlds[at]
-    if w.standing() == .leaving or (w.standing() == .gone and (w.keyed or Views.is_zero(of = w.from))) { return true }
+    // Only [free_gone] sets gone, for places the index still holds. Nobody else can free one as we look.
+    if node.worlds[at].standing() != .gone { return true }
   }
   next = 0
   for _ in 0..worlds_most {
@@ -4658,6 +4715,11 @@ positional fn begin_asked(host: Host, node: &State, x: &World, now: u64) -> bool
   return all
 }
 
+// Bits of edit_waits. The worker can ask for an edit during a start, but takes it only after the start.
+const editing: u32 = 1
+
+const seating: u32 = 2
+
 // Lets the worker prepare a world with this identity for question q of x, on the plan of the pattern [named]. The question
 // owns the world, unless the pattern is its maker: then it has a key. Returns its index, or none if there is no room or no
 // time for it now.
@@ -4695,6 +4757,10 @@ positional fn begin_world(
     }
     return none
   }
+  // [may_start] was only a hint. Keep the bit through the summary writes in [seat] and [call_worker].
+  if follows() and atomic_compare_exchange(u32, at = address(node.edit_waits), expected = 0, value = seating) != 0 {
+    return none
+  }
   let w = &node.worlds[i]
   let room = w.save_room      // The saves pool keeps the room of every place in the table.
   Bytes.fill(to = address(w), value = 0, count = size(World))
@@ -4712,6 +4778,7 @@ positional fn begin_world(
   node.seat(&w, i)
   node.has_begun = true
   call_worker(host, &node, &w)
+  if follows() { atomic_and(u32, address(node.edit_waits), ~seating) }
   return i
 }
 
@@ -4742,7 +4809,7 @@ positional fn leave(host: Host, node: &State, w: &World) {
     }
     x.had_state = x.has_state()
     node.become(&x, .leaving)
-    call_worker(host, &node, &x)
+    ring_worker(host, &node)
   }
 }
 
@@ -4800,19 +4867,26 @@ positional fn copied(host: Host, node: &State) -> bool {
   return true
 }
 
-// Frees the places of the worlds that are gone and that the index does not have, or has asleep. The next save takes the
-// others out of it ([add_gone]). Only the save thread calls it, and the thread of [run] after that one has ended.
-positional fn free_gone(host: Host, node: &State) {
+// Only the thread that ticks, while it owns the save answers. The worker returns a place once. If the
+// index still has the world awake, [add_gone] must take it out and the save returns the place a second time.
+positional fn free_gone(node: &State) {
   var next: u32 = 0
+  var keyed = false
   for _ in 0..worlds_most {
-    let at = node.going.first_from(next) else { break }
+    let at = node.saver.finished.first_from(next) else { break }
     next = at + 1
+    node.saver.finished.remove(at)
     let w = &node.worlds[at]
-    if w.standing() != .gone or not (w.keyed or Views.is_zero(of = w.from)) { continue }
+    if not w.keyed and not Views.is_zero(of = w.from) {
+      node.become(&w, .gone)
+      continue
+    }
+    keyed = keyed or w.keyed
     node.become(&w, .none)
     node.retry = 0
-    ring_ticks(host, &node)
   }
+  // A slower asker can still hold the key and have no tick of its own to put it back in starting.
+  if keyed { node.starting.union_with(&node.asking) }
 }
 
 // Seals the inputs of the count worlds of node.ticking and runs their ticks. Every input is sealed before any tick, as
@@ -5035,11 +5109,19 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   if w.candidate_state() == .switched and w.standing() != .leaving { report_switch(host, &node, &w) }
   if has_failed { report_stop(host, &node, &w) }
   if w.standing() == .leaving {
-    if load_acquire(u32, address(w.watched)) != 0 or (node.still_slot != 0 and node.still_world == i) { return }      // Frames show it until the next instant. Then [watch] calls the worker.
+    if node.watched.contains(i) or (load_acquire(u64, address(node.still_slot)) != 0 and node.still_world == i) {
+      return
+    }
+    // The failure may have arrived between the first look and the handoff of the world.
+    if load_acquire(u32, address(w.failure_length)) != 0 { report_stop(host, &node, &w) }
     say_left(host, &node, &w)
     clear_out(host, &node, &w)
-    node.become(&w, .gone)
-    ring_saver(host, &node)      // It frees the place in the table ([free_gone]).
+    // Remove even a call that came while we were already busy. Once finished contains i, the tick
+    // thread can give the place to another world before we even ring.
+    node.called.remove(i)
+    node.busy.remove(i)
+    node.saver.finished.add(i)
+    atomic_or(u32, address(node.saver.pending), to_free)
     ring_ticks(host, &node)
     return
   }
@@ -5060,7 +5142,7 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   // Frees each retired generation once no reader holds an older scene.
   for k in 0..3 {
     if is_retiring(&w.generations[k])
-        and (load_acquire(u32, address(w.watched)) == 0 or load_acquire(u64, address(w.seen)) >= w.shown >> 2)
+        and (not node.watched.contains(i) or load_acquire(u64, address(w.seen)) >= w.shown >> 2)
         and not node.has_still_of(&w.generations[k]) {
       discard(host, &node, &w, &w.generations[k])
     }
@@ -5128,8 +5210,7 @@ positional fn is_offered(node: &State, of: &AtomicBitSets.Set(worlds_most)) -> b
     let at = of.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    let there = w.has_state() or w.standing() == .preparing
-    if there and w.switches_left() == 0 and w.has_offer() { return true }
+    if w.standing().can_bind() and w.switches_left() == 0 and w.has_offer() { return true }
   }
   return false
 }
@@ -5275,8 +5356,11 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
       node.short = sat(now + short_again)
       say(host, &w, "cannot start now: plan %: $; the question that starts it waits", 0, 0, w.offer.plan, text, "")
     }
-    found_no_room(host, &node, why.passes())
-    node.become(&w, .none)
+    // Keep coming set until [attend] has counted the shortage and freed the place.
+    w.refused = false      // An earlier checkpoint may have been refused before this attempt.
+    node.called.remove(w.index)
+    node.busy.remove(w.index)
+    node.hand(&w, if why.passes() then .retry else .no_room)
     ring_ticks(host, &node)
     return
   }
@@ -5317,8 +5401,15 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
     log_world(host, &w, "the game keeps its place: put the folder saves back from a copy, and it goes on")
     w.lost = not w.refused
   }
-  node.become(&w, .none)
-  node.rename()
+  node.called.remove(w.index)
+  node.busy.remove(w.index)
+  if node.agreed == 0 {
+    // [agree] needs the result before it can let the tick thread in.
+    node.become(&w, .none)
+    node.rename()
+  } else {
+    node.hand(&w, .abandoned)
+  }
   ring_ticks(host, &node)      // Wake tick thread so judged() observes the failed world.
 }
 
@@ -5627,17 +5718,24 @@ export struct Scene {
 }
 
 /// Enables or disables frame reading for world [i] (clamped to table bounds). While enabled, older generations that
-/// frames may still reference are retained.
-export fn watch(node: &State, i: u32, on: bool) {
-  let w = &node.worlds[min(i, worlds_most - 1)]
-  let was = atomic_exchange(u32, address(w.watched), if on then 1 else 0)
-  if was != 0 and not on {
+/// frames may still reference are retained. Returns true if enabled. A world that has no state or is leaving cannot be
+/// acquired. Try the world in front again on the next frame.
+export fn watch(node: &State, i: u32, on: bool) -> bool extra {
+  let at = min(i, worlds_most - 1)
+  if on {
+    // A frame can have read front before the world left. Either [collect] sees watched after going was
+    // set, or we see going. Once going clears, the old state is already none.
+    node.watched.add(at)
+    if not node.going.contains(at) and node.worlds[at].has_state() { return true }
+  }
+  if node.watched.remove(at) {
     let signal = Shared(address(shared)).wake
     if signal != null {
       let rung = atomic_add(u32, address(node.work), 1)
       wake(at = signal, address_word = address(node.work), count = 1)
     }
   }
+  return false
 }
 
 /// Populates [out] with the current scene metadata for world [i] (clamped to table bounds) and returns its generation
@@ -5944,6 +6042,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 // alone keeps the checkpoint.
 positional fn save_last(host: Host, node: &State) {
   if is_apart() and not follows() { return }      // Whoever watches a replay keeps nothing of it.
+  node.free_gone()      // The worker has said what these held and released their memory.
   node.saver.count = 0
   node.add_gone()
   var next: u32 = 0
@@ -6118,9 +6217,9 @@ positional fn take_answers(host: Host, node: &State, last: bool) {
     let kept = one.answer == .kept
     if one.state == 0 {
       if not kept { continue }
-      node.become(&w, .none)
-      node.retry = 0
-      ring_ticks(host, &node)
+      Views.clear(of = w.from)
+      node.saver.finished.add(one.place)
+      atomic_or(u32, address(node.saver.pending), to_free)
       continue
     }
     if last and Views.is_zero(of = one.name) {
@@ -6132,7 +6231,7 @@ positional fn take_answers(host: Host, node: &State, last: bool) {
       w.from = one.name
       w.saved = one.body.tick
       w.filed = one.asleep
-      if one.asleep { node.saver.filed = true }
+      if one.asleep { atomic_or(u32, address(node.saver.pending), to_sleep) }
       w.save_failed = false
     }
     if one.answer == .refused and not last and not w.save_failed {
@@ -6294,6 +6393,8 @@ positional fn agree(host: Host, node: &State) {
       if let _ = node.starter_of(&w) { continue }
       log_world(host, &w, "the world that started it does not run here, so it waits for the next start")
       clear_out(host, &node, &w)
+      node.busy.remove(at)
+      node.called.remove(at)
       node.become(&w, .none)
       again = true
     }
@@ -6308,7 +6409,6 @@ positional fn agree(host: Host, node: &State) {
     if not is_started(&w) or not prepared(&w) or w.keyed or w.number != 0 { continue }
     w.had_state = w.has_state()
     node.become(&w, .leaving)
-    node.called.add(at)
   }
   node.find_patterns()
   store_release(u32, address(node.agreed), 1)
@@ -6339,21 +6439,22 @@ positional fn go_back(host: Host, node: &State, w: &World, to: &World) {
 // edit is settled before the next is read. Logs when there is none to read, and when there is one again.
 //
 // While worlds come and go all the time there may never be a moment without one that is being prepared. So from the time an
-// edit is seen until all worlds have it or have refused it, no question starts a world ([may_start]). Those that wait have
-// one a little later, on the new plan.
+// edit claims [editing] until it settles, no question can claim [seating]. A start that claimed it first completes
+// before [offers] takes the edit, so its world gets the offer too.
 positional fn follow(host: Host, node: &State) {
   let is_free = node.coming.is_empty()
       and node.switching.is_empty()
       and node.called.is_empty()
       and not node.is_offered(&node.busy)
   if not is_free {
-    if node.edit_waits == 0 and node.heard == 0 and is_edited(host, &node) {
-      store_release(u32, address(node.edit_waits), 1)
+    if load_acquire(u32, address(node.edit_waits)) & editing == 0 and is_edited(host, &node) {
+      atomic_or(u32, address(node.edit_waits), editing)
     }
     return
   }
-  let waits = if offers(host, &node) then 1 else 0
-  if atomic_exchange(u32, address(node.edit_waits), waits) != 0 and waits == 0 { ring_ticks(host, &node) }
+  if not offers(host, &node) and atomic_and(u32, address(node.edit_waits), ~editing) & editing != 0 {
+    ring_ticks(host, &node)
+  }
 }
 
 // Whether the store has another edit than the last one that was taken.
@@ -6364,12 +6465,31 @@ positional fn is_edited(host: Host, node: &State) -> bool {
   let text = view_from_pointer([u8], load(ptr, view), min(load(u64, count), most_edit))
   let hash = stack([u8; Xxh128.digest_bytes])
   Xxh128.hash(data = text, out = hash)
+  // The first file normally names the very plans of the boot. Recognize it even while they are being
+  // prepared. Leave edit_names alone so [offers] still checks every world when the worker is free.
+  if node.edit_names == 0 and hash != node.edit {
+    let line = stack(Texts.Cursor)
+    let plan = stack([u8; 32])
+    var next: u32 = 0
+    var same = true
+    for _ in 0..worlds_most {
+      let at = node.lasting.first_from(next) else { break }
+      next = at + 1
+      let w = &node.worlds[at]
+      if not Views.is_zero(of = w.replay) { continue }
+      if not plan_in(text, &line, &w, plan) or plan != w.offer.plan {
+        same = false
+        break
+      }
+    }
+    if same { node.edit = hash }
+  }
   host.release(object = address(text))
   return hash != node.edit
 }
 
 // Offers each world the plan that the edit in the store has for it, if it has not seen that yet. Returns true if one got
-// an offer.
+// an offer or the edit has to wait for a start.
 positional fn offers(host: Host, node: &State) -> bool {
   let view = stack(8)
   let count = stack(8)
@@ -6379,7 +6499,10 @@ positional fn offers(host: Host, node: &State) -> bool {
     let hash = stack([u8; Xxh128.digest_bytes])
     let names = atomic_add(u64, address(node.names), 0)
     Xxh128.hash(data = text, out = hash)
-    if node.heard == 0 and hash == node.edit and names == node.edit_names and node.edit_waits == 0 {
+    if node.heard == 0
+        and hash == node.edit
+        and names == node.edit_names
+        and load_acquire(u32, address(node.edit_waits)) & editing == 0 {
       host.release(object = address(text))
       return false
     }
@@ -6426,6 +6549,15 @@ positional fn offers(host: Host, node: &State) -> bool {
     if w.offer.plan != w.named { new = true }
   }
   if not new { return false }
+  // A start since [follow] looked cannot be live in the walks above. This worker has yet to prepare it.
+  // Claim the edit only for a change. Even a short claim for the boot plans could delay a question by a
+  // tick in a counted run. Either a start still holds seating, or we see its completed additions.
+  if atomic_or(u32, address(node.edit_waits), editing) & seating != 0
+      or not node.coming.is_empty()
+      or not node.switching.is_empty()
+      or not node.called.is_empty() {
+    return true
+  }
   var switches = false
   next = 0
   for _ in 0..worlds_most {
@@ -6551,18 +6683,14 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
       let i = node.busy.first_from(next) else { break }
       next = i + 1
       admit(host, &node, &node.worlds[i], i)
-      if not node.worlds[i].is_busy() { node.busy.remove(i) }
+      // A failed start already gave the place back. An early call from [become] stays busy until leaving.
+      if node.busy.contains(i) and not node.going.contains(i) and not node.worlds[i].is_busy() { node.busy.remove(i) }
     }
     join(host, &node)
     if node.agreed == 0 { agree(host, &node) }
     if node.control != .run { break }
     var pause = if follows() then follow_every else never
-    next = 0
-    for _ in 0..worlds_most {
-      let at = node.coming.first_from(next) else { break }
-      next = at + 1
-      if node.worlds[at].until != 0 { pause = start_pause }
-    }
+    if node.held_up != 0 { pause = start_pause }
     let woken = host.wait(word = address(node.work), expected = rung, timeout = pause)
   }
   // Report any switch committed on the final tick before exiting.
@@ -6659,17 +6787,18 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
 export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
   var i: u32 in 0..worlds_most = node.front
   var left: u32 in 0..worlds_most? = none      // The world shown before, until no frame reads its state.
-  node.watch(i = i, on = true)
+  var watching = false
   let s = stack(Scene)
   var held: u64 = 0
   while node.control == .run unbounded {
-    if node.front != i and left == none {
-      left = i
-      i = node.front
-      node.watch(i = i, on = true)
+    let front = node.front
+    if (not watching or front != i) and left == none and node.watch(i = front, on = true) {
+      if watching { left = i }
+      i = front
+      watching = true
       held = 0
     }
-    let number = node.scene(i = i, out = &s)
+    let number = if watching then node.scene(i = i, out = &s) else 0
     let drawing = Frames.frame(
       host = host,
       a = window_area(),
@@ -6696,7 +6825,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
     if let was = left { node.watch(i = was, on = false) }
     left = none
   }
-  node.watch(i = i, on = false)
+  if watching { node.watch(i = i, on = false) }
   if let was = left { node.watch(i = was, on = false) }
   Frames.ended(a = window_area())
   return 0
@@ -6727,7 +6856,6 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
       }
     }
     if node.control != .run { break }
-    free_gone(host, &node)
     let woken = host.wait(word = address(node.saver.bell), expected = rung, timeout = never)
   }
   let done = atomic_add(u32, address(node.ended), 1)

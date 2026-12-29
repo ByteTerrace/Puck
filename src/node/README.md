@@ -10,14 +10,22 @@ candidate and `call_worker` for new work. Bypassing them can leave a world aslee
 
 | World | Who moves it here | What happens next |
 |---|---|---|
-| preparing | Boot or tick thread | The worker prepares the first plan or frees the place |
+| preparing | Boot or tick thread | The worker prepares the first plan or reports why it could not start |
 | active | Tick thread | Tick when due |
 | dormant | Tick thread at end of replay | Keep the last state and scene |
 | stopped | Tick thread on [failure](../../spec/plan.md#a-tick-that-fails) | The worker must log the fault before an edit can resume the world |
 | stopped | Tick thread at startup if the save [cannot migrate](../../spec/plan.md#7-migration-programs) to the offered plan | The next edit retries migration (`catch_up`) |
 | pattern | Tick thread while a port [starts worlds](../../spec/input.md#a-question-that-starts-a-world) | Take edits without ticking |
-| leaving | Tick thread or worker when the question closes | The worker frees memory |
-| gone | Worker | The save thread removes the index entry and frees the place |
+| leaving | Tick thread or worker when the question closes | The worker frees memory and returns the place through `saver.finished` |
+| gone | Tick thread if the index still holds the world awake | A save removes the entry and returns the place through `saver.finished` again |
+
+Before `agree` admits the tick thread, the worker can free boot places. From then on
+only the tick thread frees a place or takes one. A failed start stays in `coming`
+until `attend` takes the result. A departing world stays in `going` until `free_gone`
+takes the last return, with the save answers in hand. The worker drops `called`
+and `busy` before either handoff. In `become`, removing the place from `used`
+makes it free. The next occupant replaces its link in the chain of ids.
+Lost and refused worlds keep their places.
 
 | Candidate | Who moves it here | What happens next |
 |---|---|---|
@@ -26,6 +34,13 @@ candidate and `call_worker` for new work. Bypassing them can leave a world aslee
 | moved | Tick thread | State has migrated. The first tick is pending |
 | switched or refused | Tick thread or worker | Report the outcome and clear the candidate |
 | missed | Tick thread | Report the missed deadline and discard the generation |
+| retry or no_room | Worker | Free the place and revisit open questions. Only retry can ask for a save to make room. |
+| abandoned | Worker after agreement | Finish a failed start without retrying it |
+
+A question claims `seating` in `edit_waits` before taking a place and keeps it
+through the call to the worker. An edit claims `editing` in the same word.
+If the start won, the worker checks the sets again after publication. If the edit
+won, the question stays open until the edit settles.
 
 On every wake reclaim for all worlds first (`collect_all`), before [admitting offers](../../spec/budget.md).
 A later world can free a place for an earlier one. Each world has three generation
@@ -43,7 +58,8 @@ before destroying the window. Treat external destruction or a lost X connection
 as a close. On [display failure](../../spec/frame.md#5-the-frame-thread),
 checkpoint and leave the diagnostic last for the host.
 
-Enable `watch` before reading scenes. Advance `drawn` only when the GPU releases
+Read scenes only after `watch` succeeds. A late frame can find that the world
+has already left. Advance `drawn` only when the GPU releases
 all older scenes. A refused program can release them because the fallback owns
 its storage. Disable `watch` on the last release to wake the worker even if no
 further frame runs. The window follows the [first player](../../spec/input.md#where-a-player-is), so watch the
