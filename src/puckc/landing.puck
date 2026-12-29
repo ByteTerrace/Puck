@@ -185,7 +185,8 @@ positional fn lacking(m: &Shell.Shell, of: &LandingRuns.Setup) -> [u8] {
     let name = Texts.trimmed(names.read_part('\n'))
     if name == "" { continue }
     let path = of.in_baseline(&m, name)
-    if not Shell.is_folder(path) and (m.read(path) else "") == "" { return path }
+    // An empty file is there: whoever holds something against it says so.
+    if not Shell.is_folder(path) and not Shell.is_file(path) { return path }
   }
   return ""
 }
