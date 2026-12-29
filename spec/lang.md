@@ -139,11 +139,13 @@ A program stays within these limits (`R013`), and the message names the one that
 - [Statements and expressions](../cases/refused/R013-nesting.puck) stand at most 100 one inside another. A block, a
   statement and an operand inside another each count one, while `a + b + c` and `else if` add none. Each walk over a
   program goes a call deeper for each, and has its stack for so many.
-- At most 1,000 lines that may leave their block stand one behind another. A line may leave if it has a `return`, a
-  `break` or a `continue` in it, and every line of a test may. Those that count for a line are the ones in front of it
-  in its block and in the blocks around it, and itself, that have lines behind them: the compiled code puts what follows
-  each of them one level deeper. [One too many](../cases/refused/R013-lines-that-leave.puck) is mended by moving a run of
-  them into a function.
+- At most 1,000 `else if` and lines that may leave their block stand one behind another, since the compiled code puts
+  what follows each of them one level deeper. A line may leave if it has a `return`, a `break` or a `continue` in it,
+  and every line of a test may. Those that count at a place are the `else if` that it stands behind, and the lines in
+  front of it in its block and in the blocks around it, and itself, that have lines behind them. [One line too
+  many](../cases/refused/R013-lines-that-leave.puck) and [one `else if` too many](../cases/refused/R013-else-if.puck)
+  are mended by moving a run of them into a function, or by writing them as a `match` or a table.
+- Where a module passes the second or the third of these limits, nothing else in it is checked until that is mended.
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.

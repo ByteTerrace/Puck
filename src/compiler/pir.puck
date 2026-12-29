@@ -36,8 +36,8 @@ export const nowhere: u32 = greatest(u32)
 /// How many types can stand in each other, a number in a struct in an array and so on.
 export const most_nested: u32 = 64
 
-/// How many lines that may leave a block, with lines behind them, can stand one inside another: those in front of a
-/// line in its block and in the blocks around it (`spec/lang.md`, R013). A choice: a walk of the code goes some calls
+/// How many lines that may leave a block, with lines behind them, and `else if` can stand one inside another: those in
+/// front of a line in its block and in the blocks around it (`spec/lang.md`, R013). A choice: a walk of the code goes some calls
 /// deeper for each, and has its stack for so many.
 export const most_leaving: u32 = 1000
 
