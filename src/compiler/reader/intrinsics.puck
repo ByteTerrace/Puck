@@ -1037,11 +1037,7 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let node = state.node
   let one = argument(&c, &state, 0)
   let given = state.found[0] else Writing.Found()
-  if state.number == 2 {
-    let of = c.s.row(given.type).is.of
-    if c.s.row(of).traits & .entries != .none { return refused_function(&c, one) }
-    return given
-  }
+  if state.number == 2 { return given }
   if state.number == 1 { return ends_elements(&c, &state) }
   let d = &c.draft
   if state.number == 3 {

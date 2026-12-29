@@ -34,6 +34,6 @@ fn alone() -> i32 {
   return m.act(n = m.x)
 }
 fn listed() -> i32 {
-  let m = stack([one, one])  // says T045
+  let m = stack([one, one])  // says T045, T045
   return m[0].act(n = 1) else 0
 }
