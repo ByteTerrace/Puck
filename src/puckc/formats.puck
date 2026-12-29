@@ -73,7 +73,7 @@ export positional fn format(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
           Overwriting.Rewrite(path = one.text, was = text, now = m.room.copy(file.text), known = known),
         )
       } else {
-        Shell.say(m.room.joined(["needs formatting: ", shown, "\n"]))
+        Shell.say(m.room.joined([CommandLine.needs_formatting, shown, "\n"]))
       }
     }
     file.arena.close()

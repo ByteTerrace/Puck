@@ -637,30 +637,6 @@ positional fn coverage(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.
   t.compared(&m, files)
 }
 
-// Holds what a command said, [code] its exit code, against the landing before, its failures and all.
-positional fn held_output(
-  m: &Shell.Shell,
-  of: &LandingRuns.Setup,
-  t: &LandingRuns.Tally,
-  command: [u8],
-  code: u32,
-  said: [u8],
-) {
-  if code > 1 { t.tells_bad(&m, ["exit ", m.room.decimal(code)]) }
-  let plain = stack(Lists.List(u8))
-  Landings.put_plain(&m.room, said, &plain)
-  let kept = m.room.joined([command, ".out"])
-  t.keeps_file(&m, &of, kept, plain.used())
-  if Shell.is_file(of.in_baseline(&m, kept)) {
-    t.same_as_before(&m, &of, command, kept)
-  } else {
-    t.no_baseline(&m, &of, command, kept)
-    if code != 0 { t.tells(&m, ["exit ", m.room.decimal(code), ", read ", command, ".txt"]) }
-    if plain.count == 0 { t.tells_bad(&m, [command, " printed nothing"]) }
-  }
-  t.compared(&m, if plain.count == 0 then 0 else 1)
-}
-
 positional fn explained(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let all = LandingRuns.words(&m, ["explain", "--cores", own_cores(&m), "--check"])
   let code = of.run_seed(&m, &t, all, "explain.txt") else { return }
@@ -699,10 +675,15 @@ positional fn held_failures(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landing
 positional fn formatted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let all = LandingRuns.words(&m, ["format", "--check", "src", "worlds", "cases"])
   let code = of.run_seed(&m, &t, all, "format.txt") else { return }
-  var said = of.text_in(&m, "format.txt")
-  // A tree that is formatted prints nothing.
-  if said == "" and code == 0 { said = "all formatted\n" }
-  held_output(&m, &of, &t, "format", code, said)
+  if code > 1 { t.tells_bad(&m, ["exit ", m.room.decimal(code)]) }
+  let plain = stack(Lists.List(u8))
+  Landings.put_plain(&m.room, of.text_in(&m, "format.txt"), &plain)
+  let told = Landings.formats_of(&m.room, plain.used())
+  if told.unformatted != "" { t.tells_bad(&m, ["not written as the formatter writes it:", told.unformatted]) }
+  if told.unread != "" { t.tells_bad(&m, ["not read, and no case that is meant to be refused:", told.unread]) }
+  t.tells(&m, [m.room.decimal(told.refused), " mistakes told in cases that are meant to be refused"])
+  // A formatter that looked at nothing tells none of them.
+  t.compared(&m, told.refused)
 }
 
 positional fn linked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {

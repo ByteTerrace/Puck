@@ -701,6 +701,10 @@ export const verb_why: [u8] = "why"
 export const verb_check: [u8] = "check"
 export const verb_explain: [u8] = "explain"
 export const verb_format: [u8] = "format"
+
+/// What `format --check` says in front of the path of a file that is not written as the formatter writes it.
+export const needs_formatting: [u8] = "needs formatting: "
+
 export const verb_build: [u8] = "build"
 export const verb_compose: [u8] = "compose"
 export const verb_page: [u8] = "page"

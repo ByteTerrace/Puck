@@ -6,6 +6,7 @@
 /// nothing to look at, is `BAD`. So is a group that did not run.
 module Landings
 import Arenas
+import CommandLine
 import Eaching
 import Examining
 import Lists
@@ -187,9 +188,9 @@ export const rows: [Row; Group] = [
     none,
     1,
     "format --check src worlds cases",
-    "format.out",
-    "all that it says",
-    "other words than before, or an end that is no success and no refusal"
+    "",
+    "nothing: each file has to be written as the formatter writes it, or be a case that is meant to be refused",
+    "a file that needs formatting, one that it cannot read outside the cases that are meant to be refused, none of those told at all, or an end that is no success and no refusal"
   ),
   links = ("links", none, 1, "check --links", "", "nothing: it has to pass by itself", "a broken link"),
   covered = (
@@ -700,9 +701,9 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let names = stack(Lists.List(u8))
-  put_kept(&room, bit_of(.cases) | bit_of(.links) | bit_of(.format), &names)
-  names.used() == "cases-new.txt\nformat.out\n"
-  must_have(names.used(), true, false, "format.out") and not must_have(names.used(), true, true, "explain.out")
+  put_kept(&room, bit_of(.cases) | bit_of(.links) | bit_of(.explain), &names)
+  names.used() == "cases-new.txt\nexplain.out\n"
+  must_have(names.used(), true, false, "explain.out") and not must_have(names.used(), true, true, "format.out")
   must_have("", false, true, "explain.out") and not must_have("", false, false, "explain.out")
 }
 
@@ -817,6 +818,61 @@ positional fn had_in(text: [u8], one: Told, front: [u8]) -> Had {
     had.body = had.body or other.body == one.body
   }
   return had
+}
+
+/// What `format --check` said of a tree: how many mistakes it told in cases that are meant to be refused, and the files
+/// that are wrong, each with a blank in front: those that are not written as the formatter writes them, and those that
+/// it cannot read though nothing says that they are to be refused.
+export struct Formats { refused: u32 = 0 unformatted: [u8] = "" unread: [u8] = "" }
+
+// The folders of the cases that are meant to be refused: the formatter cannot read those that the reader refuses.
+const refused_folders: [[u8]; 2] = ["cases/refused/", "cases/missing/"]
+
+// What stands between the place of a mistake and its code in the line that tells it.
+const mistake_told: [u8] = ": error "
+
+/// Reads what `format --check` [said]. It needs no landing before: a case that comes or goes changes what is said, and
+/// what a refused case has to say is held by the case itself.
+export positional fn formats_of(room: &Supplies.Supply, said: [u8]) -> Formats {
+  let unformatted = stack(Lists.List(u8))
+  let unread = stack(Lists.List(u8))
+  var refused: u32 = 0
+  let r = stack(Texts.Cursor(rest = said))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if Texts.starts_with(text = line, front = CommandLine.needs_formatting) {
+      room.push(&unformatted, ' ')
+      room.push_all(&unformatted, line[length(CommandLine.needs_formatting)..] else "")
+      continue
+    }
+    if Texts.starts_with(text = line, front = " ") or Texts.find(text = line, part = mistake_told) == none { continue }
+    if any(for one in refused_folders { Texts.starts_with(text = line, front = one) }) {
+      refused = sat(refused + 1)
+      continue
+    }
+    room.push(&unread, ' ')
+    room.push_all(&unread, Texts.nth_part(line, ':', 0))
+  }
+  return Formats(refused = refused, unformatted = unformatted.used(), unread = unread.used())
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = formats_of(
+    &room,
+    "cases/missing/a.puck:6:17: error S001: Expected `{`\n    6 |   x: error y\ncases/refused/b.puck:1:2: error L001: Unexpected\n",
+  )
+  all.refused == 2 and all.unformatted == "" and all.unread == ""
+  // A case that is gone or new is no finding, and a file that is wrong is one whatever was said before.
+  let some = formats_of(
+    &room,
+    "needs formatting: src/a.puck\ncases/b.puck:1:2: error S001: Expected\ncases/refused/b.puck:1:2: error L001: x\n",
+  )
+  some.refused == 1 and some.unformatted == " src/a.puck" and some.unread == " cases/b.puck"
+  formats_of(&room, "").refused == 0
 }
 
 /// Holds the failing programs under the folder [front] that [now] tells of against those of [before], both what `check
