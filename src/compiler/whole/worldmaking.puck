@@ -486,15 +486,21 @@ struct Barred { at: u32 raw: [u8] from: [u8] = "" by: [u8] = "" to: [u8] = "" }
 // calls, and not what its module imports: a constant leaves only its numbers. The numbers of the modules that [work]
 // knows are those of the units.
 positional fn barred_of(w: &Maker, work: &Worlds.Work) -> Barred? {
+  // Where no module that was read is `raw`, nothing is asked, taken or made here.
+  if not any(for k in 0..w.program.units.count { is_raw(&w, k) }) { return none }
   let is_node = work.tree.kind(work.at) == .Node
-  let entry = if is_node then work.entry_of() else nowhere
+  var entry: u32 = nowhere
+  // It is found by lists of [work], which its supply gives only while it runs.
+  if is_node and not work.book.supply.run(from = &work.from, work = () { entry = work.entry_of() }) {
+    let _ = refuse(&w, "puckc", no_memory)
+    return none
+  }
   if is_node and entry == nowhere { return none }
   let t = &Sourcing.table(&w.program)[0] else { return none }
   let barred: &[bool] = w.room.zeros(w.program.units.count)
   for k in 0..w.program.units.count {
     let unit = w.program.units.get(k) else { break }
-    let read = &Sourcing.read_of(&w.program, k)[0] else { continue }
-    if not read.writer.s.m.is_raw or k == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
+    if not is_raw(&w, k) or k == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
     barred[k] = true else { break }
   }
   // The modules whose images were asked already.
@@ -513,6 +519,12 @@ positional fn barred_of(w: &Maker, work: &Worlds.Work) -> Barred? {
     }
   }
   return none
+}
+
+// Whether the module of the unit [k] was read and is `raw`.
+positional fn is_raw(w: &Maker, k: u32) -> bool {
+  let read = &Sourcing.read_of(&w.program, k)[0] else { return false }
+  return read.writer.s.m.is_raw
 }
 
 // Whether the module of the unit [k] names a module that [barred] marks, itself or by way of others.
