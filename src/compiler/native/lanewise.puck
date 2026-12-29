@@ -1358,6 +1358,9 @@ positional fn block(
       if op == .select {
         let yes = lanes_for(&c, &p, b)
         let no = lanes_for(&c, &p, c.read_at(at, 2))
+        // In a search a comparison gives lanes of numbers and no mask, so the choice is a blend: a `select` would take
+        // every lane by the first (`spec/pir.md`: each lane is chosen for itself).
+        if p.seeks { row = Pir.Step(op = .lanes_blend) }
         made = put(&c, &p, row, [lanes_for(&c, &p, a), yes, no], type, region)
       } else if op == .complement {
         made = turned(&c, &p, lanes_for(&c, &p, a), region)
