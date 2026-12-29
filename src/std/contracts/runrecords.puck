@@ -299,7 +299,7 @@ example {
   let refusal = read(w.shortened()) else { return false }
   refusal.kind == .refused and refusal.digest == id and refusal.why == "PLN10"
   w.clear()
-  put(&w, Record(kind = .accepted, world = "a", id = id, digest = id, tick = 9))
+  put(&w, Record(kind = .accepted, world = "a", id = id, tick = 9, digest = id))
   let taken = read(w.shortened()) else { return false }
   taken.kind == .accepted and taken.digest == id and taken.tick == 9
 }

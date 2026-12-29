@@ -512,17 +512,17 @@ positional fn note(e: &Edited, line: [u8], name: [u8], plan: [u8], at: u64) -> b
 positional fn line_of_plan(name: [u8], plan: [u8], kind: RunRecords.Kind, why: [u8], room: &[u8]) -> [u8] {
   let w = stack(Texts.Writer(to = room))
   let id: [u8] = "85050b3f85050b3f85050b3f85050b3f85050b3f85050b3f85050b3f85050b3f"
-  RunRecords.put_logged(&w, RunRecords.Record(kind = kind, world = name, id = id, digest = plan, why = why, tick = 130))
+  RunRecords.put_logged(&w, RunRecords.Record(kind = kind, world = name, id = id, tick = 130, digest = plan, why = why))
   return w.shortened()
 }
 
 example {
   let e = stack(Edited(first = 2))
-  let old: [u8] = "591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56"
+  let prior: [u8] = "591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56"
   let new: [u8] = "61f943d361f943d361f943d361f943d361f943d361f943d361f943d361f943d3"
-  let before = line_of_plan("aged", old, .accepted, "", stack([u8; 512]))
+  let before = line_of_plan("aged", prior, .accepted, "", stack([u8; 512]))
   let given = line_of_plan("aged", new, .refused, "PLN10", stack([u8; 512]))
-  note(&e, before, "aged", old, 0)
+  note(&e, before, "aged", prior, 0)
       and not is_early(e = &e)
       and not note(&e, given, "aged", new, 2)
       and is_early(e = &e)
@@ -531,9 +531,9 @@ example {
 // Refused for another reason, or before anything else was taken, it would only be refused again.
 example {
   let e = stack(Edited(first = 1))
-  let old: [u8] = "591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56"
+  let prior: [u8] = "591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56591e3a56"
   let new: [u8] = "61f943d361f943d361f943d361f943d361f943d361f943d361f943d361f943d3"
-  let _ = note(&e, line_of_plan("a", old, .accepted, "", stack([u8; 512])), "a", old, 0)
+  let _ = note(&e, line_of_plan("a", prior, .accepted, "", stack([u8; 512])), "a", prior, 0)
   let _ = note(&e, line_of_plan("a", new, .refused, "PLN05", stack([u8; 512])), "a", new, 1)
   let other = stack(Edited(first = 1))
   let _ = note(&other, line_of_plan("a", new, .refused, "PLN10", stack([u8; 512])), "a", new, 1)
