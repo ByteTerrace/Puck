@@ -43,6 +43,7 @@ import Views
 import InputRequests
 import ReplayedDevices
 import ReplayFiles
+import RunRecords
 import Udp
 import Xxh128
 
@@ -270,6 +271,7 @@ state {
   unshown: Refusals.Why = .none  // What the player is told when run ends with code 4: a display error or a stopped world.
   unplayed: Refusals.Why = .none  // The same for a replay in bytes whose world was refused, unless something else came.
   parted: bool = false  // A world did not hold what the replay as a text says of it ([holds_replay]).
+  asked_to_end: bool = false  // Whether the run ends because it was to: by its count of ticks, or somebody said so.
   held_up: u32 = 0  // How many worlds wait for what they cannot have yet ([first_plan]). Only the worker counts them.
   waits_for: Refusals.Why = .none  // What the last of those waits for. The platform thread tells it,
   gave_up: bool = false            // and whether one waited in vain, which stays so for this run.
@@ -706,6 +708,19 @@ positional fn say(host: Host, w: &World, form: [u8], n: u64, m: u64, a: [u8], b:
 }
 
 positional fn log_world(host: Host, w: &World, text: [u8]) { say(host, &w, "$", 0, 0, text, "", "") }
+
+// Puts [record] into the log as data for whoever started the run (`spec/input.md` §11).
+positional fn log_record(host: Host, record: RunRecords.Record) {
+  let line = stack(Texts.Writer(to = stack([u8; line_room])))
+  RunRecords.put_logged(&line, record)
+  log(host, line.shortened())
+}
+
+// Says [why] w is not recorded, as data and for people.
+positional fn unrecorded(host: Host, w: &World, why: [u8]) {
+  log_record(host, RunRecords.Record(kind = .unrecorded, world = w.family(), file = why))
+  say(host, &w, "it is not recorded: $", 0, 0, why, "", "")
+}
 
 positional fn family(w: &World) -> [u8] { return Identities.family(of = &w.identity) }
 
@@ -2345,6 +2360,7 @@ positional fn serve_step(
     capture { return serve_capture(host, &node, &o, &room, step, at) }
     log { return answered(&node, &o, &room, step, none, log_told(&d, step), "") }
     quit {
+      node.asked_to_end = true
       stop(host = host, node = &node)
       return answered(&node, &o, &room, step, none, "", "")
     }
@@ -3203,11 +3219,11 @@ positional fn keep_failed(r: &Kept, t: u64) {
 // after a checkpoint, the world runs unrecorded and logs why.
 positional fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
   if resumed {
-    log_world(host, &w, "it is not recorded: it resumes after a checkpoint, and a replay starts at tick 1")
+    unrecorded(host, &w, "it resumes after a checkpoint, and a replay starts at tick 1")
     return
   }
   if not take(host, &node, .worlds, &w.kept.memory, if w.row == 0 then kept_begun else kept_most) {
-    log_world(host, &w, "it is not recorded: the worlds pool has no room for a replay")
+    unrecorded(host, &w, "the worlds pool has no room for a replay")
     return
   }
   Identities.init_replay(
@@ -3223,9 +3239,23 @@ positional fn keep_replay(host: Host, w: &World) {
   if w.kept.ticks == 0 { return }
   let name = stack([u8; 32])
   if host.store(bytes = ptr(w.kept.memory.at), length = w.kept.length, digest = address(name)) != 0 {
-    log_world(host, &w, "its replay could not be stored")
+    unrecorded(host, &w, "its replay could not be stored")
     return
   }
+  let id = stack(Texts.Writer(to = stack([u8; 64])))
+  id.write_hex(w.id)
+  let digest = stack(Texts.Writer(to = stack([u8; 64])))
+  digest.write_hex(name)
+  log_record(
+    host,
+    RunRecords.Record(
+      kind = .replay,
+      world = w.family(),
+      id = id.shortened(),
+      tick = w.kept.ticks,
+      digest = digest.shortened(),
+    ),
+  )
   let failed = if w.standing() == .stopped and w.kept.ticks > w.tick then ", and the last one failed" else ""
   let full = if w.kept.full then ", as many as a replay holds" else ""
   say(host, &w, "recorded # ticks as %$$", w.kept.ticks, 0, name, failed, full)
@@ -3606,31 +3636,49 @@ positional fn called_so(node: &State, name: [u8]) -> u32 in 0..worlds_most? {
 }
 
 // Compares the states of the worlds with what the replay says of them after the tick that just ended. Returns whether
-// that was its last one. `puckc` reads these lines.
+// that was its last one. The record of each is what `puckc` reads, and the line behind it is for people.
 positional fn holds_replay(host: Host, node: &State) -> bool {
   var ends = false
   let tick = replaying()[0].tick
   for one in lines_now() {
     if one.act == .end { ends = true }
     if one.act != .holds { continue }
+    let id = stack(Texts.Writer(to = stack([u8; 64])))
+    let digits = stack(Texts.Writer(to = stack([u8; 32])))
+    var record = RunRecords.Record(
+      kind = .held,
+      world = one.world,
+      tick = tick,
+      after = one.after,
+      line = one.line,
+      expected = one.words,
+      verdict = .absent,
+    )
     let i = node.called_so(one.world) else {
+      log_record(host, record)
       log(host, "the replay says what a world holds that is not there")
       node.parted = true
       continue
     }
     let w = &node.worlds[i]
+    id.write_hex(w.id)
+    record.id = id.shortened()
     let out = stack([u8; 16])
     let no_code = stack([u8; 32])
     if not w.has_state() {
+      record.verdict = .stateless
+      log_record(host, record)
       log_world(host, &w, "the replay says what it holds, and it has no state")
       node.parted = true
       continue
     }
     Fingerprints.of_state(world = w.id, t = w.tick, rules = no_code, arena = w.state_of(), out = out)
-    let digits = stack(Texts.Writer(to = stack([u8; 32])))
     digits.write_hex(out)
     let is_same = digits.shortened() == one.words
     if not is_same and one.words != "" { node.parted = true }
+    record.digest = digits.shortened()
+    record.verdict = if is_same then .same else if one.words == "" then .unsaid else .differs
+    log_record(host, record)
     say(
       host,
       &w,
@@ -3645,6 +3693,48 @@ positional fn holds_replay(host: Host, node: &State) -> bool {
     )
   }
   return ends
+}
+
+// Gives each `holds` that the run never came to its record, so that every one of the replay has one. Where the run was
+// not to end before it, it does not hold, and the first of those is said.
+positional fn leave_replay(host: Host, node: &State) {
+  if not replays() or node.unplayed != .none { return }
+  let p = &replaying()[0]
+  var is_said = false
+  while p.replay.waits bound greatest(u32) {
+    let one = p.replay.step
+    if one.act == .holds {
+      var record = RunRecords.Record(
+        kind = .held,
+        world = one.world,
+        tick = one.tick,
+        after = one.after,
+        line = one.line,
+        expected = one.words,
+        verdict = .unasked,
+      )
+      if not node.asked_to_end { record.verdict = .unreached }
+      log_record(host, record)
+      if not node.asked_to_end {
+        node.parted = true
+        if not is_said {
+          is_said = true
+          let text = stack(Texts.Writer(to = stack([u8; line_room])))
+          fill(
+            &text,
+            "the replay says at line # what $ holds after tick #, and the run ended before that",
+            u64(one.line),
+            one.tick,
+            one.world,
+            "",
+            "",
+          )
+          log(host, text.shortened())
+        }
+      }
+    }
+    p.replay.waits = p.replay.reader.read_step(&p.replay.step)
+  }
 }
 
 // Lets w tick no more once it has given its answer, or once it [rests].
@@ -4760,7 +4850,10 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     for k in 0..count {
       let w = &node.worlds[node.ticking[k]]
       end_tick(host, &node, &w)
-      if ticks != 0 and wrap(w.tick - w.resumed) >= ticks and not w.is_started() { ended = true }
+      if ticks != 0 and wrap(w.tick - w.resumed) >= ticks and not w.is_started() {
+        ended = true
+        node.asked_to_end = true
+      }
     }
     if replays() and holds_replay(host, &node) { ended = true }
     let took = sat(host.now_ns() - began)
@@ -5705,12 +5798,14 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   while node.control == .run unbounded {
     let rung = load_acquire(u32, address(node.bell))
     if atomic_add(u32, quit, 0) != 0 {
+      node.asked_to_end = true
       stop(host = host, node = &node)
       break
     }
     let now = host.now_ns()
     let ring = &Devices.Ring(events())
     if (if replays() then ring.pass_by() else ring.take(&node.connected)) {
+      node.asked_to_end = true
       stop(host = host, node = &node)
       break
     }
@@ -5755,6 +5850,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     }
   }
   save_last(host, &node)
+  leave_replay(host, &node)
   store(ptr, quit + 8, null)
   if node.unshown == .none { node.unshown = node.unplayed }
   if node.unshown == .none and follows() and node.gave_up { node.unshown = node.waits_for }
@@ -5778,8 +5874,12 @@ positional fn save_last(host: Host, node: &State) {
     let w = &node.worlds[at]
     if node.is_over(&w) { continue }
     keep_replay(host, &w)
-    // `puckc` reads this line.
-    if w.has_state() and w.tick == 0 { log_world(host, &w, "never ticked, so it has no save") }
+    if w.has_state() and w.tick == 0 {
+      let id = stack(Texts.Writer(to = stack([u8; 64])))
+      id.write_hex(w.id)
+      log_record(host, RunRecords.Record(kind = .unticked, world = w.family(), id = id.shortened()))
+      log_world(host, &w, "never ticked, so it has no save")
+    }
     if not w.has_state() or w.damaged or w.tick <= w.resumed { continue }
     if w.tick == w.saved {
       log_checkpoint(host, &w, w.from, "")
@@ -5792,6 +5892,14 @@ positional fn save_last(host: Host, node: &State) {
 }
 
 positional fn log_checkpoint(host: Host, w: &World, name: [u8; 32], more: [u8]) {
+  let id = stack(Texts.Writer(to = stack([u8; 64])))
+  id.write_hex(w.id)
+  let digest = stack(Texts.Writer(to = stack([u8; 64])))
+  digest.write_hex(name)
+  log_record(
+    host,
+    RunRecords.Record(kind = .saved, world = w.family(), id = id.shortened(), tick = w.tick, digest = digest.shortened()),
+  )
   say(host, &w, "checkpoint % after tick #$", w.tick, 0, name, more, "")
 }
 
@@ -6454,6 +6562,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
       break
     }
     if Frames.is_done(a = window_area()) {
+      node.asked_to_end = true
       stop(host = host, node = &node)
       break
     }

@@ -681,7 +681,12 @@ seed 7
   `puckc help replay` lists all.
 - `holds <world> <state>` says what a world holds once the tick is over: the [state hash](layout.md#9-the-state-hash) with
   zeros for the code, as `spec/states.txt` has it. So the same rules hold the same state, whatever machine code they are.
-  Without a state it asks for one.
+  Without a state it asks for one. `<world>` is one that the text names above, so it is the one of that name that runs by
+  itself. A world that a question started, also one of the same name, has no name of its own here.
+- Every `holds` is held to the world, or the run says why not and does not end with 0. A run that ends by itself before
+  the tick, as where the players quit the world, does not hold: it names the first such line, and ends with the code of a
+  replay that does not hold. Where the run was to end before the tick, by `--ticks` or because somebody ended it, the
+  `holds` is not reached, as asked. That is said and is no failure.
 - `end` is the last tick.
 
 A text replay owns both ends of its event ring. Drain it before each device line within the same tick.
@@ -724,7 +729,8 @@ and tells the player why, as for a wrong line of a text. So does the launch of a
 ### A test of a world
 
 `puckc states` plays each `*.replay` beside a world of the checkout, as machine code and as both forms of WebAssembly, and
-fails if one comes to another state than its `holds` say. What the players do and what comes of it stand apart in the
+fails if one comes to another state than its `holds` say, or ends before one of them. `--keep` writes no state for a
+`holds` that was not reached. What the players do and what comes of it stand apart in the
 file: after a change of the rules that was meant, `--keep` writes only the states anew, and the play stays. If the play
 means nothing any more, as where a door has moved, change its lines. A few `holds` along the way say about when a world
 began to differ. From there `puckc why <path> <field> --tick <number> --replay <file> --compare-path <path>` finds the
@@ -747,3 +753,36 @@ file, and hands it to the node without a copy in the store. All that the replay 
 world that one of these starts, whatever the seed and the maker that it names. None is saved, none finds a world that the
 player saved, and no world of the player runs beside them. The [host](release.md#installed-worlds-and-replays) alone
 writes to the store, and it holds to this for the whole launch. Only the log tells of it.
+
+## 11. What a run says as data
+
+Lines of the store's `log.txt` that begin with `puck.record.` are records, and the other lines are for people, whose
+words can change. What a program learns of a run it takes from records alone. The node writes them into the file and
+shows them to nobody. [`RunRecords`](../src/std/contracts/runrecords.puck) writes and reads them: one line each, fields
+in a fixed order with one blank between them, and ` .` at the end. A record that is cut, damaged or of another version is
+an error that is told, never a line that is passed over.
+
+| Record | Fields behind `puck.record.v1` | Says |
+|---|---|---|
+| `held` | name, WorldId or `-`, tick, microseconds, line of the replay, expected state or `-`, verdict, state or `-` | what became of one `holds` |
+| `saved` | name, WorldId, tick, checkpoint | the save with which a world ended |
+| `unticked` | name, WorldId | a world has no save since it never ticked |
+| `replay` | name, WorldId, ticks, digest | the replay in bytes that was recorded |
+| `unrecorded` | name, why | a world is not recorded |
+
+The verdicts are `same`, `differs`, `unsaid` (the text names no state), `stateless`, `absent` (no world of the name runs
+by itself), `unreached` and `unasked` (the run ended before the tick: by itself, or as asked). A run of a text has one
+`held` record for each `holds` when it ends.
+
+`puckc` hands records on to whoever asked for a run, without what begins them: `held` as it is, `recorded` with a name
+and a file, and at the end for each name `ended` (worlds, tick, state, held) or, where none of the name has a save and
+none needs one, `waits`.
+
+### What the worlds of a name hold
+
+`puckc states` and a run without a window hold every world with a save, by its WorldId: those that run by themselves,
+and those that questions started, awake or asleep. Of one world `spec/states.txt` has `<name> tick <n> holds <state>`.
+Where several worlds have one name, one line says them all, `<name> tick <n> holds <digest> over <k> worlds`: `<n>` is
+the tick of the one that came furthest and `<digest>` is the XXH3-128 of their states in the order of their WorldIds. So
+a change in any of them, and one more or less, changes the line.
+

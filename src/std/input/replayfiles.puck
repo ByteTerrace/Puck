@@ -81,6 +81,11 @@ export struct Step {
   force: fixed64 in 0..=1 = 0
   world: [u8] = ""
   words: [u8] = ""
+  line: u32 = 0                      /// The line of the text that says it, from 1 on.
+  /// For [Act.holds], the place in the text behind the name of the world, and behind the state or, without one, the same
+  /// place: what a writer of states replaces.
+  world_ends: u64 = 0
+  state_ends: u64 = 0
 }
 
 /// How a replay begins.
@@ -98,6 +103,7 @@ export struct Reader {
   at: u64 = 0                        // Where the next line begins,
   end: u64 = 0                       // where this one ends,
   word: u64 = 0                      // and the word that is read.
+  line: u32 = 0                      // The lines before [at].
   tick: u64 = 0                      // Of the last step.
   after: u32 = 0
   here: u32 = 0                      // A bit for each gamepad that is there.
@@ -142,6 +148,7 @@ positional fn next_line(r: &Reader) -> bool {
     r.word = r.at
     r.end = r.at + long
     r.at = r.end + 1
+    sat(r.line += 1)
     if r.end != 0 and r.whole[r.end - 1] == '\r' { r.end -= 1 }
     if r.skip_blanks() { return true }
   }
@@ -208,10 +215,12 @@ positional fn place(r: &Reader) -> fixed64x2? {
 export positional fn read_head(r: &Reader, head: &Head) -> bool {
   while true bound greatest(u32) {
     let before = r.at
+    let lines = r.line
     if not r.next_line() { break }
     let word = r.peek()
     if Texts.is_digit(c = word[0] else ' ') {
       r.at = before
+      r.line = lines
       break
     }
     if word == "world" {
@@ -287,6 +296,7 @@ const models: [Called] = [
 export positional fn read_step(r: &Reader, s: &Step) -> bool {
   if r.wrong != "" or not r.next_line() { return false }
   s = Step()
+  s.line = r.line
   if r.ended { return r.refuse("nothing comes after `end`") }
   let first_word = r.peek()
   let plus = first_position(for c in first_word where c == '+') else length(first_word)
@@ -396,12 +406,15 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
       s.world = r.peek()
       if s.world == "" { return r.refuse("`holds` takes a world, and the fingerprint of its state") }
       r.pass(s.world)
+      s.world_ends = r.word
+      s.state_ends = r.word
       s.words = r.peek()
       if s.words == "" { return true }
       if length(s.words) != fingerprint_digits or not is_hex(s.words, fingerprint_digits) {
         return r.refuse("a fingerprint has 32 digits in base 16; leave it out to be told the one of now")
       }
       r.pass(s.words)
+      s.state_ends = r.word
       return true
     }
     end {
@@ -578,6 +591,18 @@ example {
   again.read_step(&s) and s.number == 42 and s.down and not s.up
   again.read_step(&s) and s.words == "#1  of two"
   again.read_step(&s) and s.number == 3 and s.at == (100, -4) and s.force == 0.25
+}
+// A line knows its number, and a `holds` where its state stands.
+example {
+  let r = stack(Reader)
+  let head = stack(Head)
+  let s = stack(Step)
+  let text: [u8] = "# a\nworld a\nseed 1\n\n4+15000 holds a 0123456789abcdef0123456789abcdef # c\r\n9\tholds a\r\n"
+  r.open(text)
+  r.read_head(&head) and r.read_step(&s)
+  s.line == 5 and s.after == 15000 and s.state_ends == s.world_ends + 33
+  text[s.world_ends..s.state_ends] == " 0123456789abcdef0123456789abcdef"
+  r.read_step(&s) and s.line == 6 and s.state_ends == s.world_ends
 }
 example {
   wrong_at(text = "", line = 1, column = 1)
