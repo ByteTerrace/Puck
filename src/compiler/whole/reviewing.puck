@@ -167,6 +167,12 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     if not reading(&m, &v, asked, host, &round) { continue }
     is_done = true
     code = round.code
+    // It is told in front of any praise and where that goes, so that nobody reads the praise alone.
+    if not is_settled {
+      let first: [u8] = "puckc: puckc bug: what the cache knows does not settle for "
+      let last: [u8] = ", so everything was checked anew without it. Report with these sources\n"
+      tell(m.room.joined([first, fell, last]), asked.json)
+    }
     say_unjudged(&m, &v, asked)
     let told = stack(Examining.Told)
     if code == 0 and not tried_again(&m, sources.used(), asked, host, &told) { code = wrong }
@@ -194,14 +200,8 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
       third = "",
     )
   }
-  // It is told behind what the last reading found, and it is no success where that found nothing.
-  if not is_settled {
-    code = Checkouts.refuse(
-      first = "puckc bug: what the cache knows does not settle for ",
-      second = fell,
-      third = ". So everything was checked anew without it, and what is told above comes from that. Report with these sources",
-    )
-  }
+  // It is no success where the last reading found nothing either.
+  if not is_settled { code = wrong }
   if v.faults != 0 { code = wrong }
   Verdicts.close(&m, &v)
   return code

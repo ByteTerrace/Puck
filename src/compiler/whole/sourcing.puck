@@ -821,8 +821,8 @@ positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
   return seen
 }
 
-/// How many modules the language calls by itself ([Relied]), and the name of each. One that is asked, or that an
-/// earlier command asked, has them read in front of it, whether it names them or not.
+/// How many modules the language calls by itself ([Relied]), and the name of each. Each module has them read in front
+/// of it, whether it names them or not.
 export const relied_count: u32 = 4
 export positional fn relied(nth: u32 in 0..relied_count) -> [u8] {
   return match nth {
@@ -886,19 +886,17 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
   let end = tree.node(unit.node).next
   let t = &table(&p)[0] else { return false }
   let needs = stack(Lists.List(u32))
-  // One that is known has bodies to read too, with the same calls in them as when it was asked.
-  if unit.is_asked or unit.is_known {
-    for nth in 0..relied_count {
-      let at = names.modules.get(t.enter_run(relied(nth))) else { continue }
-      if at == k { continue }
-      // One that is made of this module, as the primes are of what hashes, or of one that waits for it, is not taken
-      // in: it would be read before what it names.
-      let leads = closure(&p, &names, at)
-      let waits = any(for n in 0..p.units.count { (leads[n] else false) and (p.units.get(n) else Unit()).state == 1 })
-      if waits { continue }
-      if not plan(&p, &names, at, sat(deep + 1)) { return false }
-      need(&p, &needs, at)
-    }
+  // One that nobody asks has bodies to read too, and the language calls the same in them.
+  for nth in 0..relied_count {
+    let at = names.modules.get(t.enter_run(relied(nth))) else { continue }
+    if at == k { continue }
+    // One that is made of this module, as the primes are of what hashes, or of one that waits for it, is not taken
+    // in: it would be read before what it names.
+    let leads = closure(&p, &names, at)
+    let waits = any(for n in 0..p.units.count { (leads[n] else false) and (p.units.get(n) else Unit()).state == 1 })
+    if waits { continue }
+    if not plan(&p, &names, at, sat(deep + 1)) { return false }
+    need(&p, &needs, at)
   }
   let called = needs.count
   let declared = stack(Maps.Map(u32, u32))

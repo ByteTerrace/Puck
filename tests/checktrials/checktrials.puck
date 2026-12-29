@@ -297,6 +297,18 @@ positional fn try_known(r: &Run) {
   write(&r, "known/asking.puck", m.room.joined([asking, "// Another comment.\n"]))
   let holds = Verdicts.check(&m, r.puckc, words, path(&r, "known"), &v)
   hold(&r, "  and it does where only the module that calls it is checked again", holds, v.said)
+  let words_of_change = stack(["change", "Asking.is_any", "(own: &Listing.State, extra: u32 = 3)", path(&r, "known")])
+  let said = result_of(&r, words_of_change)
+  hold(&r, "  and where only that module is changed", said.code == 0, said.text)
+}
+
+// The code of `puckc` and its result with the arguments [words], without what it says beside that.
+struct Result { code: u32 = 1 text: [u8] = "" }
+positional fn result_of(r: &Run, words: [[u8]]) -> Result {
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = r.puckc, output = .pipe)
+  let end = Children.run(order, words, Children.Within(), &r.program.room, &said, &r.why) else Children.End(code = 1)
+  return Result(code = end.code, text = said.used())
 }
 
 // What is told where what is known never settles, with a mistake in the sources and without one.
@@ -324,6 +336,11 @@ positional fn try_unsettled(r: &Run) {
   let _ = Verdicts.check(&m, r.puckc, doubts, folder, &v)
   let is_bug = v.code == 1 and v.word == "" and Texts.find(text = v.said, part = bug) != none
   hold(&r, "  right sources end with 1 there too", is_bug, v.said)
+  // Who reads the result alone has to see it as well, and before the praise.
+  let result = result_of(&r, stack(["check", folder, "--cache-at", kept, "--cache-unsettled"]))
+  let place = Texts.find(text = result.text, part = bug) else greatest(u32)
+  let praise = Texts.find(text = result.text, part = "All checks passed") else 0
+  hold(&r, "  and the result says so in front of the praise", result.code == 1 and place < praise, result.text)
   hold(&r, "  and with 0 once nothing is doubted", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
 }
 
