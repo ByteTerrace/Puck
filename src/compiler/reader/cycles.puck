@@ -52,6 +52,7 @@ struct Found {
   deep: [u32]          // and of each of those numbers the most calls of them that can be open at once ([deepest]).
   open: [u64]          // Of each cycle [opened].
   is_free: &[bool]     // Room for [in_all], of each function: all `false` between two cycles.
+  local: &[u32]        // Room for [unheld], of each vertex of [opened]: all 0 between two cycles.
 }
 
 /// Finds the cycles of calls of the module, whose functions are written, and holds each to what its functions state.
@@ -59,13 +60,17 @@ struct Found {
 export positional fn all(c: &Writing.Writer) {
   let calls = stack(Lists.List(Call))
   let count = numbered(&c, &calls)
-  if count != 0 {
-    let found = stack(Found)
-    if group(&c, calls.used(), count, &found) {
-      for cycle in 1..=count { hold(&c, cycle, &found) }
-    }
-  }
+  holds(&c, calls.used(), count)
   selves(&c, calls.used())
+}
+
+// Holds each of the [count] cycles of [calls] to what its functions state, and notes what is counted of it.
+positional fn holds(c: &Writing.Writer, calls: [Call], count: u32) {
+  if count == 0 { return }
+  let found = stack(Found)
+  if group(&c, calls, count, &found) {
+    for cycle in 1..=count { hold(&c, cycle, &found) }
+  }
 }
 
 /// Notes in each function the number of the cycle of calls that it is on, or 0, which the proof of a `calls` asks. So
@@ -75,10 +80,83 @@ export positional fn number(c: &Writing.Writer) {
   let _ = numbered(&c, &calls)
 }
 
+/// What a function said of the cycles before [counts_for] counted them.
+export struct Had { cycle: u32 = 0 most_open: u32 = 0 too_deep: u32 = 0 too_many: u32 = 0 }
+
+/// Numbers and counts the cycles among the functions that [codes] reach, which is what the steps of these are made by,
+/// for a run while the module is read. Their bodies are read, as those of all that they call, and their headers, which
+/// is all that a count asks. Nothing is told here, since [all] tells it of the whole module, and what each function said
+/// goes to [had], for [forgets]. A module whose cycles [all] has counted is left as it is.
+export positional fn counts_for(c: &Writing.Writer, codes: [Core.Code], had: &Lists.List(Had)) {
+  if c.s.m.cycles.count != 0 { return }
+  let count = c.s.m.functions.count
+  let is_reached: &[bool] = c.work.zeros(count)
+  if c.work.short { return }
+  let way = stack(Lists.List(u32))
+  let found_calls = stack(Lists.List(Call))
+  for code in codes {
+    let body = stack(Core.Body)
+    if code.regions.count > 0 and Core.show(&c.s.m.core, code, &body) { note_in(&c, &body, nowhere, &found_calls) }
+  }
+  var next: u32 = 0
+  while true bound greatest(u32) {
+    for one in found_calls.used() {
+      let is_had = is_reached[one.to] else true
+      if is_had { continue }
+      is_reached[one.to] = true else { continue }
+      c.work.push(&way, one.to)
+    }
+    let of = way.get(next) else { break }
+    wrap(next += 1)
+    found_calls.clear()
+    note(&c, of, &found_calls)
+  }
+  // In the order of the callers, which [judge] rests on.
+  let calls = stack(Lists.List(Call))
+  for k in 0..count {
+    let is_one = is_reached[k] else false
+    if is_one { note(&c, k, &calls) }
+  }
+  for k in 0..count {
+    let f = at(&c, k)
+    c.work.push(&had, Had(cycle = f.cycle, most_open = f.most_open, too_deep = f.too_deep, too_many = f.too_many))
+  }
+  let cycles = numbers(&c, calls.used())
+  let told = c.s.book.mark()
+  let before = c.s.book.mistakes.count
+  holds(&c, calls.used(), cycles)
+  let is_refused = c.s.book.mistakes.count != before
+  c.s.book.cut(told)
+  // What [all] refuses is not counted, and its run is left as one of code without cycles, which adds no second mistake.
+  if is_refused {
+    forgets(&c, had.used())
+    had.clear()
+  }
+}
+
+/// Has the functions say what they said before [counts_for], whose [had] this is: [all] counts the cycles anew.
+export positional fn forgets(c: &Writing.Writer, had: [Had]) {
+  if length(had) == 0 { return }
+  for k in 0..u32(min(length(had), greatest(u32))) {
+    let one = had[k] else { break }
+    let own = &c.s.m.functions.used()[k] else { break }
+    own.cycle = one.cycle
+    own.most_open = one.most_open
+    own.too_deep = one.too_deep
+    own.too_many = one.too_many
+  }
+  c.s.m.cycles.truncate(0)
+}
+
 // Puts all calls of the module into [calls], numbers the cycles of them, and returns how many there are.
 positional fn numbered(c: &Writing.Writer, calls: &Lists.List(Call)) -> u32 {
   for k in 0..c.s.m.functions.count { note(&c, k, &calls) }
-  let numbers = parts(&c, calls.used(), .nothing)
+  return numbers(&c, calls.used())
+}
+
+// Gives each function the number of the cycle of [calls] that it lies on, or 0, and returns how many cycles there are.
+positional fn numbers(c: &Writing.Writer, calls: [Call]) -> u32 {
+  let numbers = parts(&c, calls, .nothing)
   var count: u32 = 0
   for k in 0..c.s.m.functions.count {
     let own = &c.s.m.functions.used()[k] else { break }
@@ -134,6 +212,7 @@ positional fn group(c: &Writing.Writer, calls: [Call], count: u32, found: &Found
   }
   found.deep = deep
   found.is_free = c.work.zeros(functions)
+  found.local = c.work.zeros(vertices_of(functions))
   found.open = opened(&c, count, kept.used(), &found)
   return not c.work.short
 }
@@ -233,7 +312,11 @@ positional fn code_of(c: &Writing.Writer, of: u32, to: &Core.Body) -> bool {
 // Puts which functions of the module the function [of] calls behind [calls].
 positional fn note(c: &Writing.Writer, of: u32, calls: &Lists.List(Call)) {
   let body = stack(Core.Body)
-  if not code_of(&c, of, &body) { return }
+  if code_of(&c, of, &body) { note_in(&c, &body, of, &calls) }
+}
+
+// The same of the code [body], which is that of [of], or of no function for [nowhere].
+positional fn note_in(c: &Writing.Writer, body: &Core.Body, of: u32, calls: &Lists.List(Call)) {
   let steps = body.steps
   let is_passed = takes_another_form(&c, &body, of)
   for k in 0..length(steps) {
@@ -408,6 +491,7 @@ positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
     )
     return
   }
+  own.unheld = unheld(&c, cycle, &found, why.used())
   own.most = in_all(&c, cycle, &found, Shares(counted = counted, bounded = bounded, members = all, own = own))
   // Tail calls open nothing, so the depth says nothing of how long a chain of them is.
   if said.tails and bounded == 0 and said.measure != 0 { own.most = max(own.most, u64(said.measure)) }
@@ -681,7 +765,7 @@ positional fn in_all(c: &Writing.Writer, cycle: u32, found: &Found, of: Shares) 
 // circle, so each vertex is worked out once, behind what it leads to.
 positional fn opened(c: &Writing.Writer, count: u32, calls: [Call], found: &Found) -> [u64] {
   let functions = c.s.m.functions.count
-  let vertices = (functions * 2)
+  let vertices = vertices_of(functions)
   let edges = stack(Lists.List(Graphs.Edge))
   for one in calls {
     if Modules.counts(at(&c, one.to)) { continue }
@@ -714,6 +798,64 @@ positional fn opened(c: &Writing.Writer, count: u32, calls: [Call], found: &Foun
     most[cycle] = max(most[cycle], ways[vertex(&found, k, functions)] else 0) else { continue }
   }
   return most
+}
+
+// How many vertices [vertex] has: the functions, and behind them the parts.
+positional fn vertices_of(functions: u32) -> u32 { return sat(functions * 2) }
+
+// How many frames can be open in a row of which none holds a level of the depth ([Modules.takes_level]): the functions
+// of the cycle [cycle] that do not count, by the calls among them that stay open, which [why] says of each call of the
+// cycle. 0 where all count or none does. Those that call each other without a counted call are one vertex, in which only
+// a formula leaves a call open; what is left has no circle. A walk in their order visits each call once.
+positional fn unheld(c: &Writing.Writer, cycle: u32, found: &Found, why: [Tailcalls.Keeps]) -> u32 {
+  let members = found.members.leads(cycle)
+  if all(for k in members { not Modules.counts(at(&c, k)) }) { return 0 }
+  let functions = c.s.m.functions.count
+  // The vertices of these, numbered from 1 on, each with the frames that it can have in a row by itself.
+  let own = stack(Lists.List(u32))
+  for k in members {
+    if Modules.counts(at(&c, k)) { continue }
+    let v = vertex(&found, k, functions)
+    if (found.local[v] else 1) != 0 { continue }
+    let deep = deepest(&found, k)
+    c.work.push(&own, if deep == 0 then 0 else deep - 1)
+    found.local[v] = own.count else { continue }
+  }
+  if own.count == 0 { return 0 }
+  let edges = stack(Lists.List(Graphs.Edge))
+  let open = stack(Lists.List(Graphs.Edge))
+  let within = found.within.leads(cycle)
+  for n in 0..u32(min(length(within), greatest(u32))) {
+    let nth = within[n] else { break }
+    let one = found.calls[nth] else Call()
+    if Modules.counts(at(&c, one.from)) or Modules.counts(at(&c, one.to)) { continue }
+    let from = found.local[vertex(&found, one.from, functions)] else 0
+    let to = found.local[vertex(&found, one.to, functions)] else 0
+    if from == to or from == 0 or to == 0 { continue }
+    let edge = Graphs.Edge(from = from - 1, to = to - 1)
+    c.work.push(&edges, edge)
+    if (why[n] else .used) != .nothing { c.work.push(&open, edge) }
+  }
+  let graph = stack(Graphs.Graph)
+  let opens = stack(Graphs.Graph)
+  let is_joined = graph.join(edges = edges.used(), count = own.count, from = &c.work.from)
+      and opens.join(edges = open.used(), count = own.count, from = &c.work.from)
+  let more: &[u32] = c.work.zeros(own.count)
+  var most: u32 = 0
+  if let order = if is_joined then graph.order(&c.work.from) else none {
+    for v in order {
+      var further: u32 = 0
+      for to in graph.leads(v) { further = max(further, more[to] else 0) }
+      for to in opens.leads(v) { further = max(further, sat((more[to] else 0) + 1)) }
+      let here: u32 = sat(further + (own.get(v) else 0))
+      more[v] = here else { continue }
+      most = max(most, here)
+    }
+  } else {
+    c.work.mark_short()
+  }
+  for k in members { found.local[vertex(&found, k, functions)] = 0 else { continue } }
+  return sat(most + 1)
 }
 
 // The vertex of [opened] that stands for the function [of], of so many [functions].

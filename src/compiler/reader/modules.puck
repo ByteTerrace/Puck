@@ -197,6 +197,26 @@ export positional fn counts(f: Function) -> bool {
   return f.depth != 0 and (f.falls.count == 0 or f.falls_in_bound)
 }
 
+// How the calls of a cycle are counted against its depth, which is written here and asked by who makes their code.
+//
+// A frame holds at most one level: it takes it where a function that counts first runs in it, keeps it through every
+// tail call, and gives it back when it returns. So the depth is the most frames at once in which a function that states
+// it has run. A frame that only ever ran functions without one holds none, and there are no more of them in a row than
+// [Cycle.unheld].
+
+/// Whether a call of a function, which [counts_] says of it, can take a level of the depth, from a function of which
+/// [from] says the same. A call that stays open makes a new frame, which takes one. A tail call takes one only where its
+/// frame holds none, which is never so behind a caller that counts.
+export positional fn takes_level(from: bool, counts_: bool, is_tail: bool) -> bool {
+  return counts_ and not (is_tail and from)
+}
+
+example {
+  takes_level(true, true, false) and takes_level(false, true, false)
+  takes_level(false, true, true) and not takes_level(true, true, true)
+  not takes_level(false, false, false) and not takes_level(true, false, true)
+}
+
 /// The field with the lower half of the number of the last tick, for the passes that show how long a script waits.
 export const clock_name: [u8] = "_clock"
 
@@ -205,6 +225,9 @@ export struct Cycle {
   depth: u32 = 0            /// How many calls of those that count them can be open at once, or 0 where none does,
   total: u32 = 0            /// and how many there can be in all of those that say so, or 0.
   most: u64 = 0             /// To how many calls one from outside leads at most.
+  /// How many frames can be open in a row of which none holds a level of [depth], where some function of the cycle does
+  /// not count and some does.
+  unheld: u32 = 0
 }
 
 /// Whether anything of [cycle] is counted while the code runs.

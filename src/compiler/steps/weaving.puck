@@ -70,7 +70,11 @@ export struct Slot {
 
 /// Where the values of one function of a merged group lie: the slot of each that it takes, without the counts and what
 /// its blocks change, and of each that it gives, without that either. Both are runs of [Looped.places].
-export struct Member { takes: Spans.Span = Spans.Span() gives: Spans.Span = Spans.Span() }
+export struct Member {
+  takes: Spans.Span = Spans.Span()
+  gives: Spans.Span = Spans.Span()
+  counts: bool = false     /// Whether its calls are counted against the depth.
+}
 
 /// A branch of the loop that asks for the state, around which the loop goes on.
 export struct Arm { row: u32 = nowhere around: u32 = 0 kept: u32 = 0 }
@@ -99,6 +103,10 @@ export struct Looped {
   params: Spans.Span
   given_changed: Spans.Span      // and what blocks change, as the function takes it and as a turn begins with it.
   turn_changed: Spans.Span
+  /// Whether some tail call of the loop may take a level of the depth ([Modules.takes_level]), so that the loop carries
+  /// the levels that are left and whether its frame holds one.
+  takes_late: bool
+  holds: u32                     /// The value that says so in a turn, or [nowhere] where nothing is carried.
 }
 
 /// Whether the step [at] of the body that is written is a tail call that is a turn of the loop, or the count before it.

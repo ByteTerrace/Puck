@@ -500,11 +500,15 @@ The merging is made from the core, where the steps are made beside
   that function's result.
 - Each function of the group that is called from outside it stays as a function that calls the merged one so.
 - A group of one function, which tail-calls itself, needs no state number.
-- `depth` counts the calls that stay calls. A tail call takes nothing from it and one from `calls`. A merged function
-  on a cycle of calls where all functions of its group count is `counted`, and the function that only calls it declares
-  nothing. A merged function whose group is the whole cycle and has tail calls alone declares no `depth` and is no cycle
-  here, and its loop has as its bound `calls`, or the greatest value of a formula, or it is `unbounded`
-  ([loops](#31-loops)).
+- `depth` counts the calls that stay calls in which a function that states it has run
+  ([limits](lang.md#limits)). A tail call takes one from `calls`, and from `depth` only where a function that states it
+  takes the place of one that does not, in a call that did not count yet. Where the loop has such a tail call, it carries
+  the levels that are left and whether its call counts.
+- A merged function on a cycle of calls where all functions of its group count is `counted`. Where only some do, its
+  `depth` is proved: `(depth + 1) × (most calls in a row that count nothing + 1)`. The function that only calls it
+  declares nothing, and its call is none of the cycle's.
+- A merged function whose group is the whole cycle and has tail calls alone declares no `depth` and is no cycle here,
+  and its loop has as its bound `calls`, or the greatest value of a formula, or it is `unbounded` ([loops](#31-loops)).
 
 ### 3.12 One of many ways
 
