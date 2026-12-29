@@ -80,7 +80,7 @@ to the effect limits in §4.
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
   eight-byte group into `u64x4` or `u64x8`, and `lanes.ones` counts the set bits of each. `lanes.bits` packs the top bit of each
   byte into `u32`. `lanes.marks` packs the top bit of each lane. `lanes.least` returns the smallest lane,
-  and `lanes.and`, `lanes.or` and `lanes.xor` return what all lanes give together.
+  and `lanes.and`, `lanes.or` and `lanes.xor` return what all lanes give together, with a sign or without.
 - `lanes.upper` gives the upper half of the product of each two lanes of 16 or 32 bits, by the sign of their type.
 - `lanes.zeros` counts the zero bits from the top of each `u32` or `u64`.
 - `lanes.roots` gives the square root of each `u32` or `u64`, rounded down.

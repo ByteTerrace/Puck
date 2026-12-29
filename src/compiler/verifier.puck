@@ -578,8 +578,9 @@ positional fn is_full(t: Pir.Type) -> bool {
   return kind.sort() == .unsigned and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32
 }
 
-// Whether [t] fills 32 bytes with whole numbers of either kind. The order of lanes does not hang on what a lane means,
-// so a step that only puts them in another order takes those with a sign too.
+// Whether [t] fills 32 bytes with whole numbers of either kind. Neither the order of lanes nor what their bits give
+// together hangs on what a lane means, so a step that puts them in another order, and `lanes.and`, `lanes.or` and
+// `lanes.xor`, take those with a sign too.
 positional fn is_row(t: Pir.Type) -> bool {
   let kind = t.kind
   return kind.is_integer() and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32
@@ -621,7 +622,7 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
     filled {
       is_full(t)
           or t.is_broad()
-          or (c.step.op == .lanes_reversed and is_row(t))
+          or ((c.step.op == .lanes_reversed or c.step.op.within(.lanes_and, .lanes_xor)) and is_row(t))
           or (c.step.op == .lanes_or and t == Pir.vector(kind = .u32, lanes = 4))
     }
     broad { t.is_broad() }
