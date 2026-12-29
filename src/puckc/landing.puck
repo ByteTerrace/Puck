@@ -255,21 +255,21 @@ positional fn front(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRu
 positional fn rest(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRuns.Setup) -> u32 {
   let pool = stack(Apart.Pool)
   pool.open(&m)
-  // The number of the job of each group, or `none` for one that does not run.
-  let numbers: &[u32?] = m.room.zeros(length(Landings.groups))
-  var count: u32 = 0
+  // The groups that were handed to the pool, the one of each job.
+  let handed = stack(Lists.List(Landings.Group))
   for one in Landings.groups {
     if one == .seed or not Landings.is_chosen(of.chosen, one) { continue }
     let row = Landings.rows[one]
     let words = stack(Lists.List([u8]))
     part_words(&m, &typed, &of, row.name, &words)
     let log = of.in_folder(&m, m.room.joined([".status/", row.name, ".txt"]))
-    let before: u32? = if let other = row.after then numbers[u32(other)] else none
+    // One whose job is not among them does not run, and then this one waits for nothing.
+    let waits: u64? = first_position(for other in handed.used() where row.after == other)
+    let before: u32? = if let at = waits then wrap(u32(at)) else none
     pool.hand(&m, words.used(), log, row.cores, before)
-    numbers[u32(one)] = count else { break }
-    count = sat(count + 1)
+    m.room.push(&handed, one)
   }
-  for k in 0..count {
+  for k in 0..handed.count {
     if not pool.until_over(&m, k) { break }
     Shell.say(pool.text_of(&m, k))
   }
