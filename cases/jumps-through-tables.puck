@@ -1,3 +1,5 @@
+// puckc check --passes
+// puckc ask JumpsThroughTables.gapped --code prints "jmp r"
 /// Jumps through tables: a number that is compared with constants and leads to one of several places, in all the ways
 /// to write that. The interpreter runs the questions one after the other and never has a table, so `check --each`
 /// compares the two, also as WebAssembly with `--platform web`. What each place gives is said a second time, by numbers
@@ -48,6 +50,30 @@ property(k: u32, near: u32 in 0..11, a: u32, b: u32) {
     chained(k = one, a = a, b = b) == wanted
     matched(k = one, a = a, b = b) == wanted
   }
+}
+
+// Nine numbered arms and the rest, with no arm for 5. The arm for 1 stands in front of that for 0, so a question asks for
+// the number beside the least one while that one is still open.
+fn gapped(k: u32, a: u32) -> u32 {
+  match k {
+    1 { return wrap(a * 3) }
+    0 { return a ^ 0x55 }
+    2 { return a >> 3 }
+    3 { return a / 7 }
+    4 { return ~a }
+    6 { return a & 0xFF }
+    7 { return a / 11 }
+    8 { return wrap(a * 5) }
+    9 { return a | 3 }
+    else { return wrap(a - 9) }
+  }
+}
+
+// The least and the greatest arm, the arms between them, the gap, the number behind the last arm and one far off.
+property(k: u32, near: u32 in 0..=11, a: u32) {
+  let other = wrap(a - 9)
+  let all = stack([a ^ 0x55, wrap(a * 3), a >> 3, a / 7, ~a, other, a & 0xFF, a / 11, wrap(a * 5), a | 3])
+  for one in stack([k, near, greatest(u32)]) { gapped(k = one, a = a) == (all[one] else other) }
 }
 
 // What the arms change is there behind them, and a question may be joined of two.

@@ -1,5 +1,11 @@
+// puckc check --passes
 /// A `match` over whole numbers, whose arms name numbers, constants and ranges, and an `else` that takes the rest.
 module Words
+
+// The first and the last number of each stretch of [kind], and what it gives.
+const kind_from: [u8; 5] = ['(', ')', 'a', 'A', '_']
+const kind_to: [u8; 5] = ['(', ')', 'z', 'Z', '_']
+const kind_gives: [u32; 5] = [1, 2, 3, 3, 3]
 
 fn kind(c: u8) -> u32 {
   match c {
@@ -16,6 +22,14 @@ example {
   kind(c = '@') == 0
 }
 
+property(c: u8, low: u8 in 38..=43, high: u8 in 62..=125) {
+  for one in stack([c, low, high]) {
+    var wanted: u32 = 0
+    for row in 0..5u32 { if one >= kind_from[row] and one <= kind_to[row] { wanted = kind_gives[row] } }
+    kind(c = one) == wanted
+  }
+}
+
 // An open range goes to the end of the type, and the arms stand in any order.
 const middle: i32 = 0
 fn sign(n: i32) -> i32 { return match n { 1.. { 1 } middle { 0 } ..=-1 { -1 } } }
@@ -25,6 +39,10 @@ example {
   sign(n = 0) == 0
   sign(n = least(i32)) == -1
 }
+
+// The first and the last number of each arm of [end], and what it gives.
+const end_from: [i8; 4] = [-128, 5, 127, 100]
+const end_to: [i8; 4] = [-100, 8, 127, 101]
 
 // An end or a number is worked out by a call too. In brackets it can have the name of a type that is left open.
 fn end(n: i8) -> u32 {
@@ -41,6 +59,14 @@ example {
   end(n = 100) == 4
   is_last(n = 255u8)
   is_last(n = 255u16) == false
+}
+
+property(n: i8, low: i8 in -102..=-97, middle_one: i8 in 2..=11, high: i8 in 97..=104) {
+  for one in stack([n, low, middle_one, high, least(i8), greatest(i8)]) {
+    var wanted: u32 = 0
+    for row in 0..4u32 { if one >= end_from[row] and one <= end_to[row] { wanted = row + 1 } }
+    end(n = one) == wanted
+  }
 }
 
 // What the arm names is known in it, and what no arm has to name since it cannot come.

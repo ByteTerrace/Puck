@@ -33,6 +33,33 @@ example {
   read(code = stack([255u8, 255])) == 10
 }
 
+// The same by numbers that are drawn: each arm, the gap at 9 and 10, the first number behind the last arm and the arm
+// that ends the loop, against what each makes of the sum by an array.
+property(a: u8 in 0..=14, b: u8 in 0..=14, c: u8) {
+  let code = stack([a, b, c, 0, 12, 13])
+  var sum: u32 = 0
+  for op in code {
+    if op == 7 { break }
+    let by = stack([
+      wrap(sum + 1),
+      wrap(sum * 2),
+      wrap(sum + 10),
+      sum ^ 0xFF,
+      sum >> 1,
+      wrap(sum * 3),
+      wrap(sum - 1),
+      sum,
+      wrap(sum + 100),
+      wrap(sum + 5),
+      wrap(sum + 5),
+      wrap(sum + 1000),
+      wrap(sum + 1000)
+    ])
+    sum = by[op] else wrap(sum + 5)
+  }
+  read(code = code) == sum
+}
+
 // Ten states that follow each other: 0 3 1 4 2 5 7 6 8 9 and 0 again. The one numbered k adds 2 to the power k.
 fn turned(n: u32 in 0..=1000) -> u32 {
   var state: u32 = 0
@@ -92,4 +119,12 @@ example {
   turned(n = 3) == 180
   turned(n = 10) == 16368
   turned(n = 25) == 33237
+}
+
+// The same for a number of turns that is drawn: the states in the order in which they come, and what the first so many
+// of them add.
+property(n: u32 in 0..=40) {
+  let states = stack([0u32, 3, 1, 4, 2, 5, 7, 6, 8, 9])
+  let added = stack([0u32, 1, 9, 11, 27, 31, 63, 191, 255, 511])
+  turned(n = n) == wrap(wrap((n / 10 * 1023 + added[n % 10]) * 16) + states[n % 10])
 }

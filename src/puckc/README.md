@@ -521,12 +521,27 @@ all sources, worlds and cases that is so for seven blocks: four of
 the price model.
 Without anything kept it takes many times as long as `check`.
 
-Plain `check` tries the blocks with their code as it is written. `--passes` runs them once more as the passes leave them,
-with the copies in the place of calls that a linked program and an image have, in the interpreter and as machine code. It
-is for changes of the compiler, and before a merge.
+Plain `check` tries the blocks with their code as it is written. `--passes` runs them once more with the passes of a
+linked program, in the interpreter and as machine code, and with `--platform web` as WebAssembly. The code of each
+function then goes the same way as for `link`: the passes, and behind them the one step of a `match` or of a chain of
+questions, which the processor runs as a jump through a table. It is for changes of the compiler, and before a merge.
 
 That machine code is of ISA 1. With `--isa upper` it is of ISA 2, whose registers are twice as wide and whose loops take
 turns under a mask. It needs a processor that has it, and says so on another one.
+
+Plain `check` does not try:
+
+- the calls that are put into others, the other rewrites of the passes, and the lines with `=>` where they are used,
+- a jump through a table, or any other `switch` that a `match` or a chain becomes,
+- loops in lanes and the other changes that widen loops and copies.
+
+Two things differ with `--passes` too. The interpreter runs the steps in front of the last two, so a chain stays a chain
+there and large structs go by value: only the machine code and the WebAssembly try those. And no block runs what
+only the image of a world has, whose long loops several cores share, or what a `workload` counted, by which `measure`
+and `price` arrange their code.
+
+A block tries a jump only with a number that the passes cannot know. A `match` whose number is a constant in an
+`example` is worked out before any code is made. A `property` draws its numbers where it runs.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and then runs the first instructions of each block one at a time and overwrites that memory behind
