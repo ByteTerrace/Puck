@@ -196,15 +196,7 @@ export const rows: [Row; Group] = [
     "all that it says",
     "other words than before, or an end that is no success and no refusal"
   ),
-  links = (
-    "links",
-    .d,
-    1,
-    "check --links",
-    "",
-    "nothing: it has to pass by itself",
-    "a broken link"
-  ),
+  links = ("links", .d, 1, "check --links", "", "nothing: it has to pass by itself", "a broken link"),
   worlds_8 = (
     "worlds-8",
     .alone,
@@ -327,13 +319,7 @@ export struct Judgement { ok: bool = false words: [u8] = "" }
 /// Judges a group by the lines [bad] that it told of what is wrong, by [done], what it compared, which only one that
 /// ran to its end has ([has_done]), and by its [notes]. [done] is a number in digits, or `none: ` and why there was
 /// nothing that could be compared, which only a group says whose rule allows that.
-export positional fn judge(
-  room: &Supplies.Supply,
-  bad: [u8],
-  has_done: bool,
-  done: [u8],
-  notes: [u8],
-) -> Judgement {
+export positional fn judge(room: &Supplies.Supply, bad: [u8], has_done: bool, done: [u8], notes: [u8]) -> Judgement {
   let words = stack(Lists.List(u8))
   put_lines(&room, &words, bad)
   var ok = words.count == 0
@@ -376,6 +362,47 @@ example {
   not empty.ok and empty.words == "compared nothing"
   let allowed = judge(&room, "", true, "none: no case is new", "")
   allowed.ok and allowed.words == "none: no case is new"
+}
+
+/// Returns whether two files that were to be read hold the same. One that could not be read holds the same as none,
+/// also as another that could not.
+export positional fn same_read(one: [u8]?, other: [u8]?) -> bool {
+  let first = one else { return false }
+  let second = other else { return false }
+  return first == second
+}
+
+example {
+  let unread: [u8]? = none
+  same_read("a", "a") and not same_read("a", "b")
+  not same_read(unread, unread) and not same_read(unread, "") and not same_read("", unread)
+}
+
+/// Returns whether a check of one program, which ended with [code] and said [said], broke off: it ends with 0 or 1, and
+/// another end is told as `puckc bug` or with a code of PIR.
+export positional fn broke_off(code: u32, said: [u8]) -> bool {
+  return code > 1
+      and Texts.find(text = said, part = "puckc bug") == none
+      and Texts.find(text = said, part = "PIR") == none
+}
+
+example {
+  not broke_off(0, "All checks passed") and not broke_off(1, "error T001") and not broke_off(3, "puckc bug")
+  broke_off(139, "a.puck:1:1: error T001: x\n") and broke_off(2, "")
+}
+
+/// Returns whether `states`, which ended with [code] and said [said], came to its end: with 0 its last line names the
+/// file of the states, and with 1 it says in short what is wrong.
+export positional fn states_ended(code: u32, said: [u8]) -> bool {
+  if code == 0 { return Texts.find(text = last_line(said), part = "spec/states.txt") != none }
+  return code == 1 and Texts.find(text = said, part = "In short:") != none
+}
+
+example {
+  states_ended(0, "all 3 worlds end in the state that spec/states.txt says\n")
+  states_ended(1, "x\n\nIn short:\n  x\n")
+  not states_ended(0, "") and not states_ended(0, "playing a\n") and not states_ended(1, "x\n")
+  not states_ended(139, "In short:\n  x\n")
 }
 
 // ---- The table
@@ -694,8 +721,8 @@ example {
   held.used() == "holds 0f3a holds 12 "
 }
 
-/// A failure of a check without its line and its column, which move with each edit: the file and what is said of it,
-/// or nothing for a line that is no failure.
+/// A failure of a check without its line and its column, which move with each edit: the file and what is said of it, or
+/// nothing for a line that is no failure.
 export struct Failure { file: [u8] = "" said: [u8] = "" }
 
 // What the name of a source ends in.
@@ -720,14 +747,31 @@ example {
 
 /// The cases that go through the passes at each landing, beside those that are new or changed.
 export const passed_cases: [[u8]] = [
-  "bits-moved-about", "an-inner-loop-writes-what-the-outer-keeps", "a-long-quotient-that-is-compared",
-  "a-long-quotient-with-an-else", "a-divisor-that-is-always-zero", "an-exact-quotient-before-an-else",
-  "quotients-of-128-bits", "enums-that-a-condition-compares", "payloads-that-leave-out-zero",
-  "a-quotient-beside-a-rest", "quotients-of-long-formulas", "ranges-of-fixed-numbers", "roots-of-numbers-of-any-length",
-  "views-that-a-loop-replaces", "turns-at-once", "a-quotient-that-fills-a-wider-place",
-  "conversions-that-never-fit-before-an-else", "what-never-fits-before-an-else", "quotients-and-roots-of-fixed-numbers",
-  "a-condition-asked-again", "elements-one-behind-the-other", "quotients-by-constants-of-each-type",
-  "small-enums-in-enums", "values-behind-a-limit", "values-of-several-parts"
+  "bits-moved-about",
+  "an-inner-loop-writes-what-the-outer-keeps",
+  "a-long-quotient-that-is-compared",
+  "a-long-quotient-with-an-else",
+  "a-divisor-that-is-always-zero",
+  "an-exact-quotient-before-an-else",
+  "quotients-of-128-bits",
+  "enums-that-a-condition-compares",
+  "payloads-that-leave-out-zero",
+  "a-quotient-beside-a-rest",
+  "quotients-of-long-formulas",
+  "ranges-of-fixed-numbers",
+  "roots-of-numbers-of-any-length",
+  "views-that-a-loop-replaces",
+  "turns-at-once",
+  "a-quotient-that-fills-a-wider-place",
+  "conversions-that-never-fit-before-an-else",
+  "what-never-fits-before-an-else",
+  "quotients-and-roots-of-fixed-numbers",
+  "a-condition-asked-again",
+  "elements-one-behind-the-other",
+  "quotients-by-constants-of-each-type",
+  "small-enums-in-enums",
+  "values-behind-a-limit",
+  "values-of-several-parts",
 ]
 
 // What the names of the programs of a case end in, beside the case itself.
@@ -768,8 +812,13 @@ example {
   room.open(&arena.source)
   let one = stack(Lists.List(u8))
   for path in stack([
-    "cases/a.puck", "cases/b.after.puck", "cases/c.fixed.puck", "cases/d.before.puck", "cases/e.before-2.puck",
-    "cases/f-2.puck", "cases/g.md"
+    "cases/a.puck",
+    "cases/b.after.puck",
+    "cases/c.fixed.puck",
+    "cases/d.before.puck",
+    "cases/e.before-2.puck",
+    "cases/f-2.puck",
+    "cases/g.md",
   ]) {
     put_case(&room, path, &one)
     room.push(&one, ' ')

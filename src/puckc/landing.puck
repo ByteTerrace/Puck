@@ -60,6 +60,17 @@ example {
   not is_landing_name("") and not is_landing_name("..") and not is_landing_name("a/b")
 }
 
+// Whether [a] and [b] name one folder: a system may take no notice of the case of a letter.
+positional fn is_same_name(a: [u8], b: [u8]) -> bool {
+  return length(a) == length(b)
+      and all(for i in 0..min(length(a), length(b)) { Texts.lowercase(c = a[i]) == Texts.lowercase(c = b[i]) })
+}
+
+example {
+  is_same_name("140", "140") and is_same_name("140-b", "140-B")
+  not is_same_name("140", "14") and not is_same_name("140-b", "140-c")
+}
+
 // Reads what the words ask for into [of]. Returns `false` once it said what is wrong with them.
 positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRuns.Setup) -> bool {
   let home = Checkouts.home(&m)
@@ -85,7 +96,7 @@ positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &Land
     let _ = Checkouts.refuse(first = "a landing is named with letters, digits, `_` and `-`", second = "", third = "")
     return false
   }
-  if name == before {
+  if is_same_name(name, before) {
     let _ = Checkouts.refuse(
       first = "a landing is not held against itself: it would remove its own baseline",
       second = "",
@@ -237,8 +248,8 @@ positional fn rest(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRun
   let jobs = stack(Lists.List(LandingRuns.Job))
   for lane in Landings.beside_lanes {
     let has = any(for one in Landings.groups {
-        Landings.rows[one].lane == lane and Landings.is_chosen(of.chosen, one)
-      })
+      Landings.rows[one].lane == lane and Landings.is_chosen(of.chosen, one)
+    })
     if has {
       m.room.push(&jobs, LandingRuns.Job(arguments = again(&m, &typed, &of, Landings.lane_word(lane))))
     }
@@ -352,6 +363,10 @@ positional fn seeds_of(m: &Shell.Shell, of: &LandingRuns.Setup) -> Seeds {
 positional fn seeded(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
   let all = m.room.joined([LandingRuns.words(&m, ["seed"]), LandingRuns.handed(&m)])
   let first: u32? = LandingRuns.run_into(&m, of.seeds_by, all, of.in_folder(&m, "seed1.txt"))
+  if first == none {
+    t.tells_bad(&m, ["NO SEED: cannot run `", of.seeds_by, "` into seed1.txt"])
+    return
+  }
   if (first else 1) != 0 {
     t.tells_bad(&m, ["NO SEED: ", Landings.last_line(of.text_in(&m, "seed1.txt"))])
     return
@@ -480,8 +495,13 @@ positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns
   LandingRuns.put_word(&m, &all, m.room.joined(["src/system/", Shell.system]))
   LandingRuns.put_word(&m, &all, m.room.joined(["src/host/", Shell.system]))
   for word in stack([
-    "src/host/gates.puck", "src/host/faults.puck", "src/host/installs.puck", "src/host/terminal.puck",
-    "src/host/letters.puck", "src/host/store", "src/host/test-root/root.puck"
+    "src/host/gates.puck",
+    "src/host/faults.puck",
+    "src/host/installs.puck",
+    "src/host/terminal.puck",
+    "src/host/letters.puck",
+    "src/host/store",
+    "src/host/test-root/root.puck",
   ]) {
     LandingRuns.put_word(&m, &all, word)
   }

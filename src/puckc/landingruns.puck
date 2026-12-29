@@ -138,11 +138,7 @@ export positional fn run_into(m: &Shell.Shell, program: [u8], arguments: [u8], l
   Shell.remove(log)
   let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
   if file == 0 { return none }
-  let code: u32? = Os.run_program_into(
-    path = address(m.room.joined([program, "\0"])),
-    arguments = arguments,
-    to = file,
-  )
+  let code: u32? = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments, to = file)
   Os.close(file = file)
   return code
 }
@@ -155,8 +151,8 @@ export positional fn run_seed(of: &Setup, m: &Shell.Shell, t: &Tally, all: [u8],
   return code
 }
 
-/// A program that runs beside others: its arguments, the file for what it says with a NUL behind it, or nothing for
-/// the streams of this process, and once it ran its exit code.
+/// A program that runs beside others: its arguments, the file for what it says with a NUL behind it, or nothing for the
+/// streams of this process, and once it ran its exit code.
 export struct Job { arguments: [u8] = "" log: [u8] = "" ran: bool = false code: u32 = 0 }
 
 /// The job with [arguments], which writes what it says to the file [log], made anew.

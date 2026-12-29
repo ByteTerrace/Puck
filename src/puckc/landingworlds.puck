@@ -51,8 +51,8 @@ positional fn play(
     let all = LandingRuns.words(
       &m,
       [
-        "run", world, "--fresh", "--headless", "--ticks", "60", "--seed", "7", "--cores", cores, "--cache-at",
-        of.cache, "--out", out
+        "run", world, "--fresh", "--headless", "--ticks", "60", "--seed", "7", "--cores", cores, "--cache-at", of.cache,
+        "--out", out
       ],
     )
     let log = of.in_folder(&m, m.room.joined([folder, "-", name, ".txt"]))
@@ -129,9 +129,9 @@ positional fn texts_as_before(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
     let after = now.used()
     var differs = false
     for k in 0..length(before) {
-      let earlier = m.read(before[k].text) else ""
-      lines = sat(lines + count(for c in earlier where c == '\n'))
-      if earlier != (m.read((after[k] else Shell.Path()).text) else "") { differs = true }
+      let earlier = m.read(before[k].text)
+      lines = sat(lines + count(for c in (earlier else "") where c == '\n'))
+      if not Landings.same_read(earlier, m.read((after[k] else Shell.Path()).text)) { differs = true }
     }
     if differs {
       m.room.push(&other, ' ')
