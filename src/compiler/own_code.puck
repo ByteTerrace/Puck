@@ -750,6 +750,14 @@ example {
     let other = filled_with(&room, one, now, "", "", "")
     other.faults == "" and other.prover != there.prover and other.price == there.price
   }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4194304]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let there = filled_with(&room, "", "", "", "", "")
   // Other code of the same steps is another digest, of what a part reaches and of nothing else.
   for one in stack(["Upholding.settle", "Other.own", "Other.lent"]) {
     let other = filled_with(&room, "", "", one, "made", "")
@@ -759,6 +767,14 @@ example {
   // What a task reaches that is handed to threads counts.
   let dear = filled_with(&room, "", "", "Other.dear", "made", "")
   dear.prover == there.prover and dear.price != there.price
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4194304]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let there = filled_with(&room, "", "", "", "", "")
   // What no part reaches says nothing, and neither do the names of functions and values.
   for one in stack(["u32 19", "@Other.own", "%b"]) {
     let now: [u8] = if one == "u32 19" then "u32 20" else if one == "%b" then "%other" else "@Other.mine"
