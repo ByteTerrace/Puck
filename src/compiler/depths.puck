@@ -298,16 +298,11 @@ example {
   )
   // The same cycle with a function apart, of 32 bytes: it calls itself, and the loop through the 16 bytes that call
   // that. A level is one frame, of the one or of the other, so no entry takes more than that of the one loop.
-  takes(
-    [
+  takes([
       Frame(bytes = 32, depth = 64, is_counted = true),
       Frame(bytes = 16),
       Frame(bytes = 2064, depth = 64, is_counted = true)
-    ],
-    [Call(from = 0, to = 0), Call(from = 0, to = 1), Call(from = 1, to = 2), Call(from = 2, to = 0)],
-    [130080, 132112, 132096],
-    [],
-  )
+    ], [Call(from = 0, to = 0), Call(from = 0, to = 1), Call(from = 1, to = 2), Call(from = 2, to = 0)], [130080, 132112, 132096], [])
   // Two in a circle, of which one counts: in each of its four calls the other one can come between.
   takes(
     [Frame(bytes = 10), Frame(bytes = 100, depth = 4, is_counted = true)],

@@ -4,9 +4,8 @@
 /// makes of a version does not hang on which of them it is.
 ///
 /// A version costs what its function costs. One of a function on a cycle of calls with a tail call costs what the
-/// functions of the cycle cost, since it looks through them for those of its loop (`spec/pir.md` §3.11).
-/// The function with their loop has them all, and each other version of one of them finds them to say where its values
-/// go.
+/// functions of the cycle cost, since it looks through them for those of its loop (`spec/pir.md` §3.11). The function
+/// with their loop has them all, and each other version of one of them finds them to say where its values go.
 raw module Workers
 import Claiming
 import Core
@@ -1135,7 +1134,10 @@ positional fn ordered(t: &Worker, m: &Modules.Module, members: [Member], edges: 
   let numbers: &[u32] = t.o.now.zeros(count)
   let tied: &[Member] = t.o.now.zeros(count)
   let kept: &[Edge] = t.o.now.zeros(length(edges))
-  if length(is_in) != count or length(counts) != count or length(numbers) != count or length(tied) != count
+  if length(is_in) != count
+      or length(counts) != count
+      or length(numbers) != count
+      or length(tied) != count
       or length(kept) != length(edges) {
     return Circle()
   }

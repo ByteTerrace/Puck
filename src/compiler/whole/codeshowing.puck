@@ -419,7 +419,9 @@ positional fn steps_of(m: &Shell.Shell, all: [u8], name: [u8]) -> [u8] {
 positional fn loop_of(h: &Making.Making, name: [u8]) -> [u8] {
   if not any(for one in h.versions.all.used() {
     one.is_state and Pir.text(of = &h.versions.o.m, symbol = one.symbol) == name
-  }) { return "" }
+  }) {
+    return ""
+  }
   for one in h.steps.functions.used() {
     if Pir.text(of = &h.steps, symbol = one.name) != name { continue }
     let body = stack(Pir.Body)
