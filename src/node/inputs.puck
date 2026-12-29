@@ -2,6 +2,7 @@
 module Inputs
 import BitSets
 import Identities
+import Layouts
 import Plans
 import Readers
 import Refusals
@@ -182,6 +183,24 @@ fn neutral(p: &Plans.Plan, arena: &[u8]) {
       Plans.blank(shape = &ask.answer, to = place)
     }
   }
+}
+
+// An answer that the last tick saw is `none` in the next one, which of a `bool` has all bits set.
+example {
+  let layout = stack(Layouts.Layout)
+  let asks = stack([Plans.Ask; 1])
+  let ask = &asks[0]
+  layout.open(types = stack([Layouts.Type; 8]), text = Plans.bool_answer) == .none
+  ask.answer.view = address(layout)
+  ask.answer.bytes = 1
+  ask.places = 2
+  ask.stride = 24
+  ask.answer_at = 17
+  let plan = stack(Plans.Plan)
+  plan.asks = asks
+  let arena = stack([u8; 80])
+  neutral(p = &plan, arena = arena)
+  arena[49] == 0xff and arena[50] == 0 and arena[73] == 0xff
 }
 
 // Opens [r] at the lists of a validated [input].

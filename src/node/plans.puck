@@ -1523,9 +1523,9 @@ property(drawn: u32 in 0..=256) {
   layouts[0].holds(state)
 }
 
-// The answer of a function that gives a `bool`, which is one number, and of one that gives a `u32 in 0..=256?`, which
-// has a tag and behind it one number.
-const bool_answer: [u8] = [
+/// The layout of the answer of a function that gives a `bool`, which is one number, for the examples here and in
+/// Inputs.
+export const bool_answer: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
   1, 0, 0, 0,
   2, 0, 0, 0,
@@ -1535,6 +1535,7 @@ const bool_answer: [u8] = [
   18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0
 ]
+// And of one that gives a `u32 in 0..=256?`, which has a tag and behind it one number.
 const given_answer: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
   2, 0, 0, 0,
