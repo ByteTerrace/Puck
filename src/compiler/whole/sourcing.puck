@@ -1381,8 +1381,9 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   }
   let todo = stack(Lists.List(u32))
   let keys = stack(Lists.List([u8]))
+  let made = stack(Recalling.Keys)
   for n in 0..count {
-    let key: [u8] = if length(of) == 0 then "" else Recalling.key(&c, "check", of, n)
+    let key: [u8] = if length(of) == 0 or length(p.cache) == 0 then "" else Recalling.key(&c, &made, "check", of, n)
     if let store = &p.cache[0] {
       let had = if length(key) == 0 or store.verifies then "" else store.find(key)
       if length(had) == 1 {
