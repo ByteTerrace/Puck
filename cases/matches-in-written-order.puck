@@ -8,7 +8,7 @@
 // puckc ask MatchesInWrittenOrder.six --code --isa upper lacks "jmp r"
 // puckc ask MatchesInWrittenOrder.seven --code --isa upper prints "jmp r"
 // puckc ask MatchesInWrittenOrder.behind --code prints "cmp {..}, 200"
-// puckc ask MatchesInWrittenOrder.behind --code prints "jmp r"
+// puckc ask MatchesInWrittenOrder.behind --code prints 8 times "jmp r"
 /// The two forms of a `match` by its count of runs: the written order below 12 outside a loop and below 7 in one, and
 /// a table from there on. And an `if` for one number in front of a `match` over the same value, which stays in front.
 /// Each result is said a second time, by an array.
@@ -93,8 +93,9 @@ fn seven(code: [u8], by: u32) -> u32 {
   return sum
 }
 
-// The 7 runs of [seven] behind an `if` that asks for 200. One table for all would have 201 places and no question for
-// 200.
+// The 7 runs of [seven] behind an `if` that asks for 200, and each way has the jump through the table for itself all the
+// same. One table for all would have 201 places and no
+// question for 200.
 fn behind(code: [u8], by: u32) -> u32 {
   var sum = by
   for op in code {
