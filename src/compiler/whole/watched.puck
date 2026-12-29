@@ -320,31 +320,47 @@ positional fn keeps_every_record(m: &Shell.Shell, home: [u8]) -> [u8] {
 // Three worlds that a question starts, which answer after one, four and seven seconds and leave.
 const sleepers: [u8] = """
 module Nap
-export script nap(who: asker in 0..8, seconds: u32 in 1..=60) -> u32 {
-  for _ in 0..seconds { wait 1 second }
-  return seconds
+export script brief(who: asker in 0..8) -> u32 {
+  wait 1 second
+  return 1
+}
+export script middle(who: asker in 0..8) -> u32 {
+  wait 4 seconds
+  return 4
+}
+export script long(who: asker in 0..8) -> u32 {
+  wait 7 seconds
+  return 7
 }
 world nap {
   rate 60
   Nap()
-  export nap = Nap.nap
+  export brief = Nap.brief
+  export middle = Nap.middle
+  export long = Nap.long
   budget { cpu 64 KiB, gpu 1 MiB }
 }
 
 module Sleepers
 import Nap
-input naps: [Nap.nap; 3]
+input first: Nap.brief
+input second: Nap.middle
+input third: Nap.long
 state { asked: [bool; 3] = false answered: u32 = 0 }
 tick {
-  for i in 0..3 {
-    if let _ = naps[i].answer { answered = sat(answered + 1) }
-    if not asked[i] and not naps[i].waits and naps[i].ask(seconds = u32(i) * 3 + 1) { asked[i] = true }
-  }
+  if let _ = first.answer { answered = sat(answered + 1) }
+  if let _ = second.answer { answered = sat(answered + 1) }
+  if let _ = third.answer { answered = sat(answered + 1) }
+  if not asked[0] and not first.waits and first.ask() { asked[0] = true }
+  if not asked[1] and not second.waits and second.ask() { asked[1] = true }
+  if not asked[2] and not third.waits and third.ask() { asked[2] = true }
 }
 world sleepers {
   rate 60
-  port naps from new nap.nap
-  Sleepers(naps = naps)
+  port first from new nap.brief
+  port second from new nap.middle
+  port third from new nap.long
+  Sleepers(first = first, second = second, third = third)
   budget { cpu 64 KiB, gpu 1 MiB }
 }
 

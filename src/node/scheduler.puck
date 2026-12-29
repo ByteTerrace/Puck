@@ -143,6 +143,7 @@ struct Late {
 struct World {
   index: u32 in 0..worlds_most     // Its place in the table.
   state: WorldState
+  had_state: bool  // It had a state when it began to leave.
   id: [u8; 32] identity: Identities.Identity
   row: u32         // 1 + its index in the boot record, or 0 if a question started it during this run.
   sleeps: bool     // Does not run by itself: ports start worlds of its family, or [unnamed]. So it is a pattern.
@@ -4721,6 +4722,7 @@ positional fn leave(host: Host, node: &State, w: &World) {
       node.ticking[count] = i
       count += 1
     }
+    x.had_state = x.has_state()
     node.become(&x, .leaving)
     call_worker(host, &node, &x)
   }
@@ -5958,7 +5960,7 @@ positional fn say_unticked(host: Host, w: &World) {
 // Says what w, which leaves the run, held at its last tick. It then leaves the index, and what the worlds of a name hold
 // is said over all that began, so this record is all that is left of it (`spec/input.md` §11).
 positional fn say_left(host: Host, node: &State, w: &World) {
-  if not w.has_state() or w.damaged { return }
+  if not w.had_state or w.damaged { return }      // Once it leaves, it [has_state] no more.
   if w.tick == 0 {
     say_unticked(host, &w)
     return
@@ -6286,6 +6288,7 @@ positional fn agree(host: Host, node: &State) {
     next = at + 1
     let w = &node.worlds[at]
     if not is_started(&w) or not prepared(&w) or w.keyed or w.number != 0 { continue }
+    w.had_state = w.has_state()
     node.become(&w, .leaving)
     node.called.add(at)
   }
