@@ -1869,10 +1869,11 @@ positional fn added(l: &Lowered.Lowered, a: u32, b: u32) -> u32 {
   return if l.known(b) == 0 then a else l.both(.add, .wrap, a, b)
 }
 
-// Two values of several numbers are the same if all of these are.
+// Two values of several numbers are the same if all of these are, as they lie in memory ([Lowered.kept_of]): in the code
+// what is inside a `T?` that is `none` is whatever it was made of, and is no part of the value.
 positional fn by_pieces(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
-  let x = l.all_of(a)
-  let y = l.all_of(b)
+  let x = l.kept_of(a)
+  let y = l.kept_of(b)
   var all = l.truth(true)
   for k in 0..min(length(x), length(y)) {
     var one = nowhere
