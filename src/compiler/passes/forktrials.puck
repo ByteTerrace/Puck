@@ -449,166 +449,154 @@ property(k: u32 in 0..8, x: u32, walks: bool) {
   RunTrials.held(composed, given, 0, Polishing.Order(), stages) == .same
 }
 
-// What the reader writes for a `match` on an element of a constant table of 16 numbers into 7 classes: the address, the
-// element and the load, and a question for each arm. The walks make a choice of the last one.
+// The steps that `ask --steps` shows of `by_table` of the case `cases/matches-composed-with-tables.puck`: a `match` on
+// an element of a constant table of 16 numbers into 7 classes. It is the address, the element and the load, a question
+// for each arm, and a choice for the last one.
 const by_table: [u8] = """
 module m
 
 table @classes u8 [0, 1, 2, 3, 4, 5, 0, 1, 6, 5, 4, 3, 2, 1, 6, 6]
 
-fn @main(%k: u32, %a: u32) -> (u32) effect pure {
-  %c0 = const u8 0
-  %c1 = const u8 1
-  %c2 = const u8 2
-  %c3 = const u8 3
-  %c4 = const u8 4
-  %c5 = const u8 5
-  %one = const u32 1
-  %three = const u32 3
-  %low = const u32 255
-  %j = prove %k, 0, 15
-  %t = address @classes
-  %at = index %t, %j, 1
-  %class = load u8, %at + 0
-  %q0 = eq %class, %c0
-  %r0 = if guessed %q0 -> (u32) {
+fn @by_table(%k: u32 in 0 to 15, %a: u32) -> (u32) effect sim {
+  %v..2 = const u8 0
+  %v..3 = const u8 1
+  %v..4 = const u8 2
+  %v..5 = const u32 3
+  %v..6 = const u8 3
+  %v..7 = const u32 7
+  %v..8 = const u8 4
+  %v..9 = const u32 5
+  %v..10 = const u8 5
+  %v..11 = const u32 255
+  %v..12 = const u32 1
+  %v..13 = address @classes
+  %v..14 = index %v..13, %k, 1
+  %v..15 = load u8, %v..14 + 0
+  %v..16 = eq %v..15, %v..2
+  %v..17 = if guessed %v..16 -> (u32) {
     yield %a
   } else {
-    %q1 = eq %class, %c1
-    %r1 = if guessed %q1 -> (u32) {
-      %v1 = xor %a, %three
-      yield %v1
+    %v..18 = eq %v..15, %v..3
+    %v..19 = if guessed %v..18 -> (u32) {
+      %v..20 = not %a
+      yield %v..20
     } else {
-      %q2 = eq %class, %c2
-      %r2 = if guessed %q2 -> (u32) {
-        %v2 = add.wrap %a, %a
-        yield %v2
+      %v..21 = eq %v..15, %v..4
+      %v..22 = if guessed %v..21 -> (u32) {
+        %v..23 = shr %a, %v..5
+        yield %v..23
       } else {
-        %q3 = eq %class, %c3
-        %r3 = if guessed %q3 -> (u32) {
-          %v3 = add.wrap %a, %three
-          yield %v3
+        %v..24 = eq %v..15, %v..6
+        %v..25 = if guessed %v..24 -> (u32) {
+          %v..26 = div %a, %v..7
+          yield %v..26
         } else {
-          %q4 = eq %class, %c4
-          %r4 = if guessed %q4 -> (u32) {
-            %v4 = xor %a, %low
-            yield %v4
+          %v..27 = eq %v..15, %v..8
+          %v..28 = if guessed %v..27 -> (u32) {
+            %v..29 = mul.wrap %a, %v..9
+            yield %v..29
           } else {
-            %q5 = eq %class, %c5
-            %r5 = if guessed %q5 -> (u32) {
-              %v5 = and %a, %low
-              yield %v5
-            } else {
-              yield %one
-            }
-            yield %r5
+            %v..30 = eq %v..15, %v..10
+            %v..31 = and %a, %v..11
+            %v..32 = select %v..30, %v..31, %v..12
+            yield %v..32
           }
-          yield %r4
+          yield %v..28
         }
-        yield %r3
+        yield %v..25
       }
-      yield %r2
+      yield %v..22
     }
-    yield %r1
+    yield %v..19
   }
-  return %r0
+  return %v..17
 }
 """
 
-// What the reader writes where questions, one of them for a stretch, give a class and questions about the class follow.
+// The steps of `in_two` of that case: questions, the last two of them as choices, give a class, and questions about
+// the class follow.
 const in_two: [u8] = """
 module m
 
-fn @main(%k: u32, %a: u32) -> (u32) effect pure {
-  %c0 = const u8 0
-  %c1 = const u8 1
-  %c2 = const u8 2
-  %c3 = const u8 3
-  %c4 = const u8 4
-  %c5 = const u8 5
-  %k10 = const u32 10
-  %k11 = const u32 11
-  %k13 = const u32 13
-  %k14 = const u32 14
-  %k15 = const u32 15
-  %k17 = const u32 17
-  %k20 = const u32 20
-  %one = const u32 1
-  %three = const u32 3
-  %low = const u32 255
-  %q10 = eq %k, %k10
-  %class = if guessed %q10 -> (u8) {
-    yield %c1
+fn @in_two(%k: u32, %a: u32) -> (u32) effect pure {
+  %v..2 = const u32 10
+  %v..3 = const u8 1
+  %v..4 = const u32 11
+  %v..5 = const u8 2
+  %v..6 = const u32 13
+  %v..7 = const u8 3
+  %v..8 = const u32 14
+  %v..9 = const u32 15
+  %v..10 = const u32 17
+  %v..11 = const u8 4
+  %v..12 = const u32 20
+  %v..13 = const u8 0
+  %v..14 = const u8 5
+  %v..15 = const u32 3
+  %v..16 = const u32 7
+  %v..17 = const u32 5
+  %v..18 = const u32 1
+  %v..19 = eq %k, %v..2
+  %v..20 = if guessed %v..19 -> (u8) {
+    yield %v..3
   } else {
-    %q11 = eq %k, %k11
-    %s11 = if guessed %q11 -> (u8) {
-      yield %c2
+    %v..21 = eq %k, %v..4
+    %v..22 = if guessed %v..21 -> (u8) {
+      yield %v..5
     } else {
-      %q13 = eq %k, %k13
-      %s13 = if guessed %q13 -> (u8) {
-        yield %c3
+      %v..23 = eq %k, %v..6
+      %v..24 = if guessed %v..23 -> (u8) {
+        yield %v..7
       } else {
-        %q14 = eq %k, %k14
-        %s14 = if guessed %q14 -> (u8) {
-          yield %c1
+        %v..25 = eq %k, %v..8
+        %v..26 = if guessed %v..25 -> (u8) {
+          yield %v..3
         } else {
-          %from = ge %k, %k15
-          %to = le %k, %k17
-          %within = and %from, %to
-          %s15 = if guessed %within -> (u8) {
-            yield %c4
-          } else {
-            %q20 = eq %k, %k20
-            %s20 = if guessed %q20 -> (u8) {
-              yield %c0
-            } else {
-              yield %c5
-            }
-            yield %s20
-          }
-          yield %s15
+          %v..27 = ge %k, %v..9
+          %v..28 = le %k, %v..10
+          %v..29 = and %v..27, %v..28
+          %v..30 = eq %k, %v..12
+          %v..31 = select %v..30, %v..13, %v..14
+          %v..32 = select %v..29, %v..11, %v..31
+          yield %v..32
         }
-        yield %s14
+        yield %v..26
       }
-      yield %s13
+      yield %v..24
     }
-    yield %s11
+    yield %v..22
   }
-  %q0 = eq %class, %c0
-  %r0 = if guessed %q0 -> (u32) {
+  %v..33 = eq %v..20, %v..13
+  %v..34 = if guessed %v..33 -> (u32) {
     yield %a
   } else {
-    %q1 = eq %class, %c1
-    %r1 = if guessed %q1 -> (u32) {
-      %v1 = xor %a, %three
-      yield %v1
+    %v..35 = eq %v..20, %v..3
+    %v..36 = if guessed %v..35 -> (u32) {
+      %v..37 = not %a
+      yield %v..37
     } else {
-      %q2 = eq %class, %c2
-      %r2 = if guessed %q2 -> (u32) {
-        %v2 = add.wrap %a, %a
-        yield %v2
+      %v..38 = eq %v..20, %v..5
+      %v..39 = if guessed %v..38 -> (u32) {
+        %v..40 = shr %a, %v..15
+        yield %v..40
       } else {
-        %q3 = eq %class, %c3
-        %r3 = if guessed %q3 -> (u32) {
-          %v3 = add.wrap %a, %three
-          yield %v3
+        %v..41 = eq %v..20, %v..7
+        %v..42 = if guessed %v..41 -> (u32) {
+          %v..43 = div %a, %v..16
+          yield %v..43
         } else {
-          %q4 = eq %class, %c4
-          %r4 = if guessed %q4 -> (u32) {
-            %v4 = and %a, %low
-            yield %v4
-          } else {
-            yield %one
-          }
-          yield %r4
+          %v..44 = eq %v..20, %v..11
+          %v..45 = mul.wrap %a, %v..17
+          %v..46 = select %v..44, %v..45, %v..18
+          yield %v..46
         }
-        yield %r3
+        yield %v..42
       }
-      yield %r2
+      yield %v..39
     }
-    yield %r1
+    yield %v..36
   }
-  return %r0
+  return %v..34
 }
 """
 
