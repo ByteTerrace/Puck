@@ -3,8 +3,8 @@
 /// such as `one.bump()` behind `let one = stack(Thing)`, or behind the parameter `one` of the function that the comment
 /// is above. Where it can stand for the old name and nothing says so, the author is told to look. A bare name in a
 /// module that declares one of that name itself is told as looked at and left. It is kept without a word only where the
-/// text itself says that it stands for something else: a label, a name behind another module or behind a value of another
-/// module's type, and the name of a variable or a parameter outside of where that can be named.
+/// text itself says that it stands for something else: a label, a name behind another module or behind a value of
+/// another module's type, and the name of a variable or a parameter outside of where that can be named.
 ///
 /// A move gives no name anything new. It has the author look at each place whose meaning the new home can change.
 ///
