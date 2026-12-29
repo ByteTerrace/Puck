@@ -795,7 +795,9 @@ fn agrees(
 ) -> bool where N in 1..=most {
   for step in steps {
     let number: u32 = (step >> 8) % N
-    let count: u32 = min(step & 0xFF, N - number)
+    // Not from the bits that choose the operation: each has short ranges within a word and long ones over several.
+    let span: u32 = (step >> 20) & 0xFF
+    let count: u32 = min(span, N - number)
     match (step >> 4) & 15 {
       0, 1, 2, 3 { if set.add(number) != same.add(number) { return false } }
       4, 5 { if set.remove(step >> 8) != same.remove(step >> 8) { return false } }
@@ -812,8 +814,8 @@ fn agrees(
         same.add_range(at = number, count = count)
       }
       9 {
-        set.remove_range(at = number, count = step & 0xFF)
-        same.remove_range(at = number, count = step & 0xFF)
+        set.remove_range(at = number, count = span)
+        same.remove_range(at = number, count = span)
       }
       10 {
         set.flip_range(at = number, count = count)
@@ -840,11 +842,6 @@ fn agrees(
         same.intersect_with(beside)
       }
       else {
-        if set.count_range(at = number, count = step & 0xFF) != same.count_range(at = number, count = step & 0xFF)
-            or set.contains_range(at = number, count = count) != same.contains_range(at = number, count = count)
-            or set.intersects_range(at = number, count = count) != same.intersects_range(at = number, count = count) {
-          return false
-        }
         if step & 15 == 3 {
           other.clear()
           beside.clear()
@@ -857,6 +854,17 @@ fn agrees(
       }
     }
     if set.contains(number) != same.contains(number) { return false }
+    // What the step changed, and that with one number more at either end, which is often the only one that is missing.
+    let below: u32 = sat(number - 1)
+    for from in below..=number {
+      for many in span..=span + 1 {
+        if set.count_range(at = from, count = many) != same.count_range(at = from, count = many)
+            or set.contains_range(at = from, count = many) != same.contains_range(at = from, count = many)
+            or set.intersects_range(at = from, count = many) != same.intersects_range(at = from, count = many) {
+          return false
+        }
+      }
+    }
     let is_alike = is_same(set.first_from(number), same.first_from(number))
         and is_same(set.next(number), same.next(number))
         and is_same(set.previous(number), same.previous(number))
