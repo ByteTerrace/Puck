@@ -1,4 +1,5 @@
 // puckc check --passes
+// puckc ask MatchesInALoopThatJumpOn.turned --code prints at least 2 times "jmp r"
 /// A `match` in a loop, as a machine of states or an interpreter has it: each arm that goes back to the jump through
 /// the table has a copy of it. The results are worked out by hand.
 module MatchesInALoopThatJumpOn

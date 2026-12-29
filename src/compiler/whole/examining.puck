@@ -625,8 +625,9 @@ positional fn tally(h: &Making.Making, room: &Supplies.Supply, all: [Trying.Bloc
   }
 }
 
-// Whether the function [first] or one that it leads to is one of [marked], by their rows.
-positional fn reaches(room: &Supplies.Supply, m: &Pir.Module, rows: [u32], marked: [bool], first: u32) -> bool {
+/// Whether the function [first] of [m] or one that it leads to is one of [marked], by their rows. [rows] has the row of
+/// each function by its symbol, from 1 ([Merged.by_symbol]).
+export positional fn reaches(room: &Supplies.Supply, m: &Pir.Module, rows: [u32], marked: [bool], first: u32) -> bool {
   let seen: &[bool] = room.zeros(m.functions.count)
   let open = stack(Lists.List(u32))
   room.push(&open, first)

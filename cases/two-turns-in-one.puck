@@ -1,8 +1,8 @@
 /// A short loop of many turns takes two turns in one in a linked program, so that half as many jumps back are left.
 /// What a loop gives, and what it leaves in memory, is that of one turn after the other. Each result is worked out by
-/// hand. That the loop of `doubled` takes two turns in one is held by the trials of `Pairing`: the results here are the
-/// same either way.
+/// hand. The results here are the same either way, so a line holds the code: `doubled` shifts twice a jump back.
 // puckc check --passes
+// puckc ask TwoTurnsInOne.doubled --code prints 2 times "shl "
 module TwoTurnsInOne
 
 // Each turn doubles and adds `x`, so n of them give `(2^n - 1) x`, which is `-x` in 32 bits for n of 32 and more.

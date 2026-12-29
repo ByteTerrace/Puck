@@ -1,6 +1,10 @@
 /// `atomic_and`, `atomic_or` and `atomic_xor` change the bits of a word in one step for all threads and give what was
 /// there. Where nobody asks for that, the machine code is one `lock and`, `lock or` or `lock xor`.
 // puckc build
+// puckc ask AtomicBits.wide --code prints "lock or "
+// puckc ask AtomicBits.wide --code prints "lock xor "
+// puckc ask AtomicBits.wide --code prints "lock and "
+// puckc ask AtomicBits.wide --code lacks "cmpxchg"
 raw module AtomicBits
 
 export struct Was { both: u32 either: u32 other: u32 now: u32 }

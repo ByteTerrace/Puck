@@ -1,6 +1,6 @@
 // `discrete` keeps a function one of its own. `twice` and `bumped` are each no larger than a call, so that without the
 // word they would go into their caller: the code of `sum_of` has a call of each.
-// puckc ask Discrete.sum_of --code
+// puckc ask Discrete.sum_of --code prints 2 times "call "
 // puckc check --passes
 // puckc check --platform web --passes
 module Discrete
