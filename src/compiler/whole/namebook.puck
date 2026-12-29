@@ -297,7 +297,7 @@ positional fn ask_for(b: &Book, m: &Shell.Shell, g: &Gathering, library: &Shelf,
 }
 
 // The modules that a rooted program could have for the interface [wanted], each name once, with their numbers behind
-// [at]: none where it has one, or where a `takes` leaves it to the system ([Rooting]).
+// [at]: none where it has one ([Rooting]).
 positional fn open_choices(
   b: &Book,
   m: &Shell.Shell,
@@ -320,10 +320,7 @@ positional fn open_choices(
       m.room.push(&at, source)
     }
   }
-  if all.count == 0 { return [] }
-  let takes = stack(Lists.List([u8]))
-  for source in g.files.used() { Rooting.takes_of(&m, (b.files.files.get(source) else KeptFiles.Kept()).text, &takes) }
-  return if any(for had in takes.used() { had == wanted }) then [] else all.used()
+  return all.used()
 }
 
 // Brings the module of the first interface that only one can be meant for. Returns whether there was one.
