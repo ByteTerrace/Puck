@@ -374,6 +374,7 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     worlds_8 { LandingWorlds.on_eight_cores(&m, &of, &t) }
     format { formatted(&m, &of, &t) }
     systemtrials { LandingTrials.system_trials(&m, &of, &t) }
+    trials { LandingTrials.compiler_trials(&m, &of, &t) }
     hold { LandingTrials.held_programs(&m, &of, &t) }
     kept { LandingTrials.reproductions(&m, &of, &t) }
     links { linked(&m, &of, &t) }

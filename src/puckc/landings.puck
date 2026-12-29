@@ -29,25 +29,26 @@ export enum Group: u8 {
   web_link = 9
   web_compose = 10
   systemtrials = 11
-  hold = 12
-  kept = 13
-  format = 14
-  links = 15
-  covered = 16
-  worlds_8 = 17
-  own = 18
-  own_web = 19
-  programs = 20
-  scribble = 21
-  states = 22
-  pages = 23
+  trials = 12
+  hold = 13
+  kept = 14
+  format = 15
+  links = 16
+  covered = 17
+  worlds_8 = 18
+  own = 19
+  own_web = 20
+  programs = 21
+  scribble = 22
+  states = 23
+  pages = 24
 }
 
 /// All of them, in that order.
 export const groups: [Group] = [
   .seed, .cases, .std_web, .passes, .old_cases, .explain, .worlds_1, .worlds_counted, .worlds_check, .web_link,
-  .web_compose, .systemtrials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .own_web, .programs, .scribble,
-  .states, .pages
+  .web_compose, .systemtrials, .trials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .own_web, .programs,
+  .scribble, .states, .pages
 ]
 
 /// What a group is: its name as `--only` and the table say it, the group that has to be over before it starts, if one
@@ -173,6 +174,15 @@ export const rows: [Row; Group] = [
     none,
     1,
     "the trials of src/system on this system, and of the stops of a hosted program",
+    "",
+    "nothing: they have to hold by themselves",
+    "a trial that does not hold, or a program that does not link"
+  ),
+  trials = (
+    "trials",
+    none,
+    2,
+    "the trials of `check` and its caches and of the depth of cycles of calls, each a program that runs the seed",
     "",
     "nothing: they have to hold by themselves",
     "a trial that does not hold, or a program that does not link"
