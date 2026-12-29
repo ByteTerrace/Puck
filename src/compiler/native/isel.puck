@@ -24,6 +24,7 @@ import Lists
 import Notes
 import Operations
 import Pir
+import Scouting
 import Selection
 import Spans
 import Tallying
@@ -48,7 +49,8 @@ export struct Work {
   tests: &[u32]        // By value how many branches, ends of loops and choices ask it.
   calls: &[u32]        // By step how many calls stand in front of it,
   stores: &[u32]       // how many writes,
-  loops: &[u32]        // and how many loops.
+  loops: &[u32]        // how many loops,
+  timed: &[u32]        // and how many steps that take time.
 }
 
 // Where the end of a region leads.
@@ -116,10 +118,12 @@ positional fn survey(w: &Work) {
   w.calls = s.room.zeros(length(body.steps) + 1)
   w.stores = s.room.zeros(length(body.steps) + 1)
   w.loops = s.room.zeros(length(body.steps) + 1)
+  w.timed = s.room.zeros(length(body.steps) + 1)
   if s.room.short { return }
   var calls: u32 = 0
   var stores: u32 = 0
   var loops: u32 = 0
+  var timed: u32 = 0
   for at in 0..length(body.steps) {
     let step = body.steps[at] else { break }
     if step.op == .call or step.op == .call_pointer { calls = sat(calls + 1) }
@@ -128,6 +132,8 @@ positional fn survey(w: &Work) {
     w.calls[at + 1] = calls else { break }
     w.stores[at + 1] = stores else { break }
     w.loops[at + 1] = loops else { break }
+    if Scouting.takes_time(step.op) { timed = sat(timed + 1) }
+    w.timed[at + 1] = timed else { break }
     let reads = s.body.reads(step)
     for v in reads {
       let n = s.uses[v] else { continue }
@@ -1104,6 +1110,21 @@ positional fn in_region(w: &Work, before: [u32], number: u32) -> u32 {
   return sat((before[own.end] else 0) - (before[own.first] else 0))
 }
 
+// The most steps that take time of a way that calls and is laid behind outside a loop. What is behind the body takes no
+// part in the choice of registers, which work that a function usually does must not be left out of. Nothing has
+// measured it on Zen 2 or Zen 4.
+const most_aside: u32 = 32
+
+// Outside a loop: a short way that calls, beside one that neither calls nor loops. Behind the body its calls take no
+// register from what the other way holds, which then saves none of its caller: the few values that a rare call needs
+// wait in the frame around it. A wrong guess costs two jumps and those moves, once. A [usual] of 0 is a branch without
+// that side.
+positional fn is_aside(w: &Work, calling: u32, usual: u32) -> bool {
+  if usual != 0 and (w.in_region(w.calls, usual) != 0 or w.in_region(w.loops, usual) != 0) { return false }
+  if w.in_region(w.calls, calling) == 0 or w.in_region(w.loops, calling) != 0 { return false }
+  return w.in_region(w.timed, calling) <= most_aside
+}
+
 // In a loop a way that calls is taken for the rare one where the other way calls nobody and all that this one writes is
 // written behind the call too: what a list does where it has room, beside what it does to get some first. That both
 // come to the same says that the call only got what was missing. Of `if p(x) { f(x) } else { n += 1 }` nothing says
@@ -1113,9 +1134,13 @@ positional fn in_region(w: &Work, before: [u32], number: u32) -> u32 {
 // That is a guess, and a wrong one costs two jumps in a turn. A right one leaves the call and what it needs out of the
 // lines that a turn walks, and out of what the registers are chosen by.
 positional fn behind(w: &Work, step: Pir.Step) -> Behind {
-  if w.s.code.cold or step.other == 0 { return .neither }
-  if step.answers == .apart or step.answers == .mostly { return .other }
-  if w.s.code.loop == Lir.none_such { return .neither }
+  if w.s.code.cold { return .neither }
+  if step.other != 0 and (step.answers == .apart or step.answers == .mostly) { return .other }
+  if w.s.code.loop == Lir.none_such {
+    if w.is_aside(step.region, step.other) { return .first }
+    return if step.other != 0 and w.is_aside(step.other, step.region) then .other else .neither
+  }
+  if step.other == 0 { return .neither }
   if w.is_rare(step.other, step.region) { return .other }
   if w.is_rare(step.region, step.other) { return .first }
   return .neither
@@ -1195,9 +1220,22 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
   let odds = Tallying.odds_of(step)
   let guessed = step.answers == .guessed
   if step.other == 0 {
-    w.jump_when(&m, c, false, done, at, odds, guessed)
-    w.region(&m, step.region, inner)
+    if w.behind(step) == .neither {
+      w.jump_when(&m, c, false, done, at, odds, guessed)
+      w.region(&m, step.region, inner)
+      s.code.bind(&s.room, done)
+      return
+    }
+    // The only side stands behind the body, and jumps back.
+    let there = s.code.label()
+    w.jump_when(&m, c, true, there, at, odds, guessed)
     s.code.bind(&s.room, done)
+    let was = s.code.cold
+    s.code.cold = true
+    s.code.bind(&s.room, there)
+    w.region(&m, step.region, inner)
+    s.code.jump(&s.room, done)
+    s.code.cold = was
     return
   }
   let other = s.code.label()
