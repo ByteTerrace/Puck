@@ -4911,13 +4911,13 @@ positional fn free_gone(node: &State, saving: bool) {
     if saving and BitWords.contains(of = node.saver.in_save, number = at) { continue }
     node.saver.finished.remove(at)
     let w = &node.worlds[at]
+    node.retry = 0
     if not w.keyed and not Views.is_zero(of = w.from) {
       node.become(&w, .gone)
       continue
     }
     keyed = keyed or w.keyed
     node.become(&w, .none)
-    node.retry = 0
   }
   // A slower asker can still hold the key and have no tick of its own to put it back in starting.
   if keyed { node.starting.union_with(&node.asking) }
@@ -6155,7 +6155,7 @@ positional fn say_left(host: Host, w: &World) {
       digest = held.shortened(),
     ),
   )
-  say(host, &w, "leaves after tick #, holding %", w.tick, 0, out, "", "")
+  say(host, &w, "leaves after tick #, holding $", w.tick, 0, held.shortened(), "", "")
 }
 
 positional fn log_checkpoint(host: Host, w: &World, name: [u8; 32], more: [u8]) {
@@ -6329,10 +6329,13 @@ positional fn savable(w: &World) -> bool {
 // While saver.word != 0, the save thread owns the entries and their worlds' saved, unsaved and from fields.
 positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
   if load_acquire(u32, address(node.agreed)) == 0 { return never }
+  if node.saver.absent {
+    node.saver.at = never
+    return never
+  }
   if load_acquire(u32, address(node.saver.word)) != save_free { return never }  // save_thread rings when done.
   if node.saver.at > now { return node.saver.at }
   node.saver.at = next_save(now = now, timeless = is_timeless())
-  if node.saver.absent { return never }
   // The pool is packed anew. A world that leaves never uses its copy again ([say_left]). Its place
   // can already have another world, which starts with no copy and may still be preparing.
   for k in 0..node.saver.count {
@@ -6509,7 +6512,9 @@ positional fn follow(host: Host, node: &State) {
     // Before the first read, even the file of the boot looks new. In a fixed run, holding back
     // a question for that file would make its first tick depend on when the worker read it.
     if is_timeless() and node.edit_names == 0 { return }
-    if load_acquire(u32, address(node.edit_waits)) & Places.editing == 0 and is_edited(host, &node) {
+    if node.heard == 0
+        and load_acquire(u32, address(node.edit_waits)) & Places.editing == 0
+        and is_edited(host, &node) {
       Places.note_edit(edit_waits = address(node.edit_waits))
     }
     return
@@ -6834,6 +6839,7 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
       i = front
       watching = true
       held = 0
+      ring_ticks(host, &node)      // [ends_by_itself] waits for the window to watch a stopped front world.
     }
     let number = if watching then node.scene(i = i, out = &s) else 0
     let drawing = Frames.frame(
