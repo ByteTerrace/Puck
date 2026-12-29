@@ -9,6 +9,7 @@
 ///   kept under a key that leaves something out would pass both times.
 /// - Whether a mistake is told by what is kept beside it: in an example, a property and the body of a function, of a
 ///   module that others import and of one that imports it.
+/// - Whether a module that is known is read as when it was checked, where the check of another one reads it.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
@@ -80,6 +81,7 @@ fn command(start: ptr) -> u32 {
   }
   try_edits(&r)
   try_mistakes(&r)
+  try_known(&r)
   try_files(&r)
   try_ended(&r)
   try_rights(&r)
@@ -253,6 +255,46 @@ positional fn try_mistakes(r: &Run) {
     write(&r, name, text)
     hold(&r, "  and it passes once that is taken back", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
   }
+}
+
+// ---- What is known and read again
+
+// A list in a state calls a module of the library that nobody here names.
+const listing: [u8] = """
+module Listing
+export struct One { age: u32 = 0 }
+export state {
+  ones: [One; ..=4]
+  any: bool = false
+}
+export fn look(own: &State) { own.any = own.ones.count > 0 }
+
+"""
+
+const asking: [u8] = """
+module Asking
+import Listing
+fn is_any(own: &Listing.State) -> bool {
+  Listing.look(own = &own)
+  return own.any
+}
+example {
+  let own = stack(Listing.State)
+  not is_any(own = &own)
+}
+
+"""
+
+positional fn try_known(r: &Run) {
+  let m = &r.program
+  let words = stack(["--cache-at", path(&r, "known/kept")])
+  write(&r, "known/listing.puck", listing)
+  write(&r, "known/asking.puck", asking)
+  let v = stack(Verdicts.Verdict)
+  hold(&r, "a list in a state passes", Verdicts.check(&m, r.puckc, words, path(&r, "known"), &v), v.said)
+  write(&r, "known/asking.puck", m.room.joined([asking, "// Another comment.\n"]))
+  let holds = Verdicts.check(&m, r.puckc, words, path(&r, "known"), &v)
+  hold(&r, "  and it does where only the module that calls it is checked again", holds, v.said)
 }
 
 // ---- What the threads have
