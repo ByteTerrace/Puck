@@ -1,0 +1,8 @@
+// A function that is called from outside is one of a node, also where its steps do nothing but compute.
+// puckc link --platform linux --out-file out/own
+// puckc link --platform windows --out-file out/own
+
+raw module Callbacks
+foreign sysv { fn worker(given: u32) -> u32 { return given } }
+fn call(at: ptr) -> bool { return at != null }
+entry(start: ptr) -> u32 { return if call(at = address(worker)) then 0 else 1 }
