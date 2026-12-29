@@ -1,0 +1,41 @@
+// edits mend it
+// `sat` limits the operation that it goes around. A product inside of it has to fit, and is told where it is written,
+// with its own range.
+module Main
+fn sum(h: u32, t: u32) -> u32 {
+  return sat(h + t * 3)  // says R001 placeholder "`t * 3` may fall outside the range of `u32`", placeholder "`0..=12884901885`"
+}
+fn signed(h: i32, t: i32) -> i32 {
+  return sat(h - t * 3)  // says R001 placeholder "`t * 3` may fall outside the range of `i32`"
+}
+fn wide(h: u64, t: u64) -> u64 {
+  return sat(h + t * 3)  // says R001 placeholder "`t * 3` may fall outside the range of `u64`"
+}
+fn two(a: u32, b: u32, c: u32) -> u32 {
+  return sat(a * b + c)  // says R001 placeholder "`a * b` may fall"
+}
+fn deep(a: u32, b: u32) -> u32 {
+  return sat((a * b) * 3)  // says R001 placeholder "`a * b` may fall"
+}
+fn assigned(h: u32, t: u32) -> u32 {
+  var x = h
+  x = sat(x + t * 3)  // says R001 placeholder "`t * 3` may fall"
+  return x
+}
+fn counted(h: u32, t: u32) -> u32 {
+  var x = h
+  sat(x += t * 3)  // says R001 placeholder "`t * 3` may fall"
+  return x
+}
+fn named(h: u32, t: u32) -> u32 {
+  let p = t * 3  // says R001 placeholder "`t * 3` may fall"
+  return sat(h + p)
+}
+fn placed(a: &[u8; 16], h: u32, t: u32) -> u8 {
+  return a[sat(h + t * 3) % 16]  // says R001 placeholder "`t * 3` may fall"
+}
+// Each product of a sum is told, in the order of the source.
+fn both(a: u32, b: u32, c: u32, d: u32) -> u32 {
+  return sat(max(a, b) * c  // says R001 placeholder "`max(a, b) * c` may fall"
+      + c * d)  // says R001 placeholder "`c * d` may fall"
+}

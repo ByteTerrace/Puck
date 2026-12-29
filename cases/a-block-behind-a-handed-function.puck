@@ -1,0 +1,161 @@
+/// A block takes the type of the parameter that it is handed to, also behind a parameter that is handed a function by
+/// its name, or one that the caller was handed itself: the number of such a function, or the place of such a parameter,
+/// is not the number of a block.
+module ABlockBehindAHandedFunction
+import Indexes
+struct Pair { a: bool b: bool }
+
+// The functions at the numbers 0 to 7 of this module. Each number can meet that of a block.
+fn at_0(seed: u64) -> Pair { return Pair(a = seed == 1, b = seed == 2) }
+fn at_1(seed: u64) -> Pair { return Pair(a = seed == 1, b = seed == 2) }
+fn at_2(seed: u64) -> Pair { return Pair(a = seed == 1, b = seed == 2) }
+fn at_3(seed: u64) -> Pair { return Pair(a = seed == 1, b = seed == 2) }
+fn at_4(seed: u64) -> Pair { return Pair(a = seed == 1, b = seed == 2) }
+fn at_5(seed: u64) -> Pair { return Pair(a = seed == 1, b = seed == 2) }
+fn at_6(seed: u64) -> Pair { return Pair(a = seed == 1, b = seed == 2) }
+fn at_7(seed: u64) -> Pair { return Pair(a = seed == 1, b = seed == 2) }
+
+// What a pair and an answer that may be none tell, each with places of its own.
+fn told(p: Pair, own: bool?) -> u64 {
+  let is = own else { return 7 }
+  return (if is then 100 else 200) + (if p.a then 10 else 20) + (if p.b then 1 else 2)
+}
+fn pair_first(hash: fn(seed: u64) -> Pair, same: fn(n: u64) -> bool?) -> u64 {
+  return told(p = hash(seed = 1), own = same(n = 2))
+}
+fn answer_first(hash: fn(seed: u64) -> bool?, same: fn(n: u64) -> Pair) -> u64 {
+  return told(p = same(n = 2), own = hash(seed = 1))
+}
+fn number_first(hash: fn(seed: u64) -> u64, same: fn(n: u64) -> bool) -> u64 {
+  return wrap(u64(same(n = 2)) + hash(seed = 1) * 10)
+}
+
+// ---- A parameter that is handed on, in front of a block whose number is its place
+
+fn a_number(k: K, hash: fn(seed: u64) -> u64) -> u64 where K in any {
+  return number_first(hash = hash, same = (n) { n == 2 })
+}
+example { a_number(k = 1u32, hash = (s) { wrap(s + 100) }) == 1011 }
+fn two_calls(k: K, hash: fn(seed: u64) -> u64) -> u64 where K in any {
+  let a = number_first(hash = hash, same = (n) { n == 2 })
+  let b = number_first(hash = hash, same = (n) { n == 3 })
+  return wrap(a * 100000 + b)
+}
+example { two_calls(k = 1u32, hash = (s) { wrap(s + 100) }) == 101101010 }
+
+// A key is added with a hash that the caller has: a find where the list is full, and else a find or insert. Each call
+// gets the hash that was handed on, and a block of its own.
+fn added(to: &Indexes.Index, key: K, hash: fn(seed: u64) -> u64, keys: &[K]) -> u32 where K in any {
+  let at = to.count
+  if at >= 2 {
+    let had: u32? = to.find(hash = hash, same = (n) { (keys[n] else key) == key })
+    return if had != none then 100 else 9
+  }
+  let place: u32 = to.find_or_insert(hash = hash, number = at, same = (n) { (keys[n] else key) == key }) else {
+    return 9
+  }
+  if place == at { keys[at] = key else { return 9 } }
+  return place
+}
+fn twice_added() -> u64 {
+  let index = stack(Indexes.Index(slots = stack([u64; 8])))
+  let keys = stack([u32; 2])
+  let wanted = stack([7u32, 9u32, 7u32, 9u32, 5u32])
+  var all: u64 = 0
+  for key in wanted {
+    let got = added(to = &index, key = key, hash = (s) { hash(key, s) }, keys = keys)
+    all = wrap(all * 1000 + u64(got))
+  }
+  return all
+}
+example { twice_added() == 1100100009 }
+
+fn a_pair(k: K, hash: fn(seed: u64) -> Pair) -> u64 where K in any {
+  return pair_first(hash = hash, same = (n) {
+    let own: bool? = if n == 2 then false else none
+    own
+  })
+}
+example { a_pair(k = 1u32, hash = (s) { Pair(a = s == 1, b = s == 2) }) == 212 }
+fn an_answer(k: K, hash: fn(seed: u64) -> bool?) -> u64 where K in any {
+  return answer_first(hash = hash, same = (n) { Pair(a = n == 2, b = n == 3) })
+}
+fn said(seed: u64) -> bool? { return if seed == 1 then false else none }
+example { an_answer(k = 1u32, hash = (s) { said(seed = s) }) == 212 }
+
+// Two that are handed on and two blocks, of which each has the number of the place of one of those.
+fn four(a: fn(seed: u64) -> bool?, b: fn(seed: u64) -> bool?, c: fn(n: u64) -> Pair, d: fn(n: u64) -> Pair) -> u64 {
+  return wrap(told(p = c(n = 2), own = a(seed = 1)) * 1000 + told(p = d(n = 3), own = b(seed = 2)))
+}
+fn several(k: K, a: fn(seed: u64) -> bool?, b: fn(seed: u64) -> bool?) -> u64 where K in any {
+  return four(a = a, b = b, c = (n) { Pair(a = n == 2, b = n == 3) }, d = (n) { Pair(a = n == 2, b = n == 3) })
+}
+example { several(k = 1u32, a = (s) { said(seed = s) }, b = (s) { said(seed = s) }) == 212007 }
+
+// ---- A function by its name, in front of a block that has its number, and nothing of several types
+
+fn by_name(n: u64) -> u64 {
+  return pair_first(hash = at_1, same = (x) {
+    let own: bool? = if x == n then false else none
+    own
+  })
+}
+example { by_name(n = 2) == 212 }
+// With calls in front, the block behind the function has a higher number.
+fn alone(same: fn(n: u64) -> bool) -> u64 { return u64(same(n = 2)) }
+fn behind_one_call(n: u64) -> u64 {
+  let x = alone(same = (m) { m == n })
+  let w = pair_first(hash = at_3, same = (m) {
+    let own: bool? = if m == n then false else none
+    own
+  })
+  return wrap(x * 1000 + w)
+}
+example { behind_one_call(n = 2) == 1212 }
+fn behind_three_calls(n: u64) -> u64 {
+  let x = alone(same = (m) { m == n })
+  let y = alone(same = (m) { m != n })
+  let z = alone(same = (m) { m >= n })
+  let w = pair_first(hash = at_7, same = (m) {
+    let own: bool? = if m == n then false else none
+    own
+  })
+  return wrap(x * 1000000 + y * 100000 + z * 10000 + w)
+}
+example { behind_three_calls(n = 2) == 1010212 }
+
+// ---- What is told apart by its values alone
+
+fn pq(p: fn(x: u64) -> u64, q: fn(x: u64) -> u64) -> u64 { return wrap(p(x = 1) * 1000 + q(x = 2)) }
+fn pq_in(p: fn(x: u64) -> u64, q: fn(x: u64) -> u64) -> u64 { return pq(p = p, q = q) }
+fn beside(k: K, f: fn(x: u64) -> u64) -> u64 where K in any {
+  let a = pq(p = f, q = (x) { wrap(x + 10) })
+  let b = pq(p = f, q = (y) { wrap(y + 20) })
+  return wrap(a * 1000000 + b)
+}
+example { beside(k = 1u32, f = (x) { wrap(x + 100) }) == 101012101022 }
+example { beside(k = 2u32, f = (x) { wrap(x + 300) }) == 301012301022 }
+fn in_front(k: K, f: fn(x: u64) -> u64) -> u64 where K in any {
+  let a = pq(p = (x) { wrap(x + 10) }, q = f)
+  let b = pq(p = (y) { wrap(y + 20) }, q = f)
+  return wrap(a * 1000000 + b)
+}
+example { in_front(k = 1u32, f = (x) { wrap(x + 100) }) == 11102021102 }
+fn exchanged(k: K, f: fn(x: u64) -> u64, g: fn(x: u64) -> u64) -> u64 where K in any {
+  let a = pq(p = f, q = g)
+  let b = pq(p = g, q = f)
+  return wrap(a * 1000000 + b)
+}
+example { exchanged(k = 1u32, f = (x) { wrap(x + 100) }, g = (x) { wrap(x + 200) }) == 101202201102 }
+fn chained(k: K, f: fn(x: u64) -> u64) -> u64 where K in any {
+  let a = beside(k = k, f = f)
+  let b = beside(k = k, f = (x) { wrap(x + 500) })
+  return wrap(a * 3 + b)
+}
+example { chained(k = 1u32, f = (x) { wrap(x + 100) }) == 804048804088 }
+fn captured(k: K, f: fn(x: u64) -> u64, m: u64, n: u64) -> u64 where K in any {
+  let a = pq_in(p = f, q = (x) { wrap(x + m) })
+  let b = pq_in(p = (x) { wrap(x + n) }, q = f)
+  return wrap(a * 1000000 + b)
+}
+example { captured(k = 1u32, f = (x) { wrap(x + 100) }, m = 30, n = 40) == 101032041102 }
