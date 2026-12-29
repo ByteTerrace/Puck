@@ -408,7 +408,7 @@ export positional fn table(room: &Supplies.Supply, lines: [Line], total: u64, to
 
 positional fn put_padded(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8], width: u32) {
   room.push_all(&to, text)
-  for _ in length(text)..width { room.push(&to, ' ') }
+  for _ in length(text)..u64(width) { room.push(&to, ' ') }
 }
 
 example {
