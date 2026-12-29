@@ -82,8 +82,8 @@ export struct Step {
   world: [u8] = ""
   words: [u8] = ""
   line: u32 = 0                      /// The line of the text that says it, from 1 on.
-  /// For [Act.holds], the place in the text behind the name of the world, and behind the state or, without one, the same
-  /// place: what a writer of states replaces.
+  /// For [Act.holds], the place in the text behind the name of the world, and behind the state or, without one, the
+  /// same place: what a writer of states replaces.
   world_ends: u64 = 0
   state_ends: u64 = 0
 }

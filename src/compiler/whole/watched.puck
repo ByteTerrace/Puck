@@ -198,7 +198,7 @@ positional fn quits_early(m: &Shell.Shell, home: [u8]) -> [u8] {
   // Back and start held quit the gloves at tick 69.
   let early = m.room.joined([
     "world gloves\nseed 7\n\n1 gamepad 1 steam\n10 press 1 back\n10 press 1 start\n",
-    "100 holds gloves 00000000000000000000000000000000\n100 end\n"
+    "100 holds gloves 00000000000000000000000000000000\n100 end\n",
   ])
   if not m.write(file, early, false) { return m.room.joined(["cannot write `", file, "`: ", m.why()]) }
   let words = "--devices\0none\0"

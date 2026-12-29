@@ -1042,7 +1042,14 @@ positional fn stopped_in(m: &Shell.Shell, log: [u8]) -> [u8] {
     if is_mended { continue }
     let short = stop.id[0..8] else ""
     return m.room.joined([
-      "world ", stop.world, " ", short, ": stopped after tick ", m.room.decimal(stop.tick), ": ", stop.why
+      "world ",
+      stop.world,
+      " ",
+      short,
+      ": stopped after tick ",
+      m.room.decimal(stop.tick),
+      ": ",
+      stop.why
     ])
   }
   return ""
@@ -1234,16 +1241,21 @@ positional fn unrecorded_in(m: &Shell.Shell, text: [u8], held: [u8], digests: bo
     let found = all[next] else RunRecords.Record()
     let is_it = found.line == step.line and found.world == step.world
     if is_it and (found.digest != "" or not digests) { continue }
-    let why: [u8] = if not is_it then "the run has no record of it"
-        else match found.verdict {
+    let why: [u8] = if not is_it then "the run has no record of it" else match found.verdict {
           stateless { "it has no state" }
           absent { "no world of this name runs by itself" }
           unreached, unasked { "the run ended before that" }
           same, differs, unsaid { "" }
         }
     return m.room.joined([
-      "line ", m.room.decimal(step.line), " of the replay says what `", step.world, "` holds after tick ",
-      m.room.decimal(step.tick), ", and ", why
+      "line ",
+      m.room.decimal(step.line),
+      " of the replay says what `",
+      step.world,
+      "` holds after tick ",
+      m.room.decimal(step.tick),
+      ", and ",
+      why
     ])
   }
   return ""
@@ -1278,7 +1290,13 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, text: [u8]
       tell(&m, &told, RunRecords.Record(kind = .recorded, world = record.world, file = file))
       if not quiet {
         Shell.say(m.room.joined([
-          "recorded ", m.room.decimal(record.tick), " ticks of ", record.world, " in ", file, "\n"
+          "recorded ",
+          m.room.decimal(record.tick),
+          " ticks of ",
+          record.world,
+          " in ",
+          file,
+          "\n"
         ]))
       }
     }
@@ -1543,13 +1561,16 @@ positional fn gather_worlds(m: &Shell.Shell, p: &Play, log: [u8], to: &Lists.Lis
   for k in 0..entries.count {
     let one = entries.used()[k] else { continue }
     let is_saved = not Views.is_zero(of = one.newer)
-    m.room.push(&to, known_of(
-      &m,
-      one.family,
-      m.room.hex(one.id),
-      if is_saved then "0" else "2",
-      if is_saved then m.room.hex(one.newer) else "",
-    ))
+    m.room.push(
+      &to,
+      known_of(
+        &m,
+        one.family,
+        m.room.hex(one.id),
+        if is_saved then "0" else "2",
+        if is_saved then m.room.hex(one.newer) else "",
+      ),
+    )
   }
   let rest = stack(Texts.Cursor(rest = log))
   while length(rest.rest) > 0 bound greatest(u32) {
@@ -1646,10 +1667,14 @@ example {
   arena.over(stack([u8; 65536]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  states_line(&room, RunRecords.Record(kind = .ended, world = "tide", tick = 9, worlds = 1, digest = "ab"))
-      == "tide tick 9 holds ab"
-  states_line(&room, RunRecords.Record(kind = .ended, world = "cellar", tick = 9, worlds = 8, digest = "ab"))
-      == "cellar tick 9 holds ab over 8 worlds"
+  states_line(
+    &room,
+    RunRecords.Record(kind = .ended, world = "tide", tick = 9, worlds = 1, digest = "ab"),
+  ) == "tide tick 9 holds ab"
+  states_line(
+    &room,
+    RunRecords.Record(kind = .ended, world = "cellar", tick = 9, worlds = 8, digest = "ab"),
+  ) == "cellar tick 9 holds ab over 8 worlds"
 }
 
 // Writes what each world holds in its last save to `state.txt`, and says it if [shows]. All worlds of a name go into one
@@ -1713,7 +1738,13 @@ positional fn say_all(
       latest = max(latest, c.tick)
       if shows {
         Shell.say(m.room.joined([
-          called, " tick ", m.room.decimal(c.tick), ", state ", m.room.hex(c.state), ", holds ", m.room.hex(print)
+          called,
+          " tick ",
+          m.room.decimal(c.tick),
+          ", state ",
+          m.room.hex(c.state),
+          ", holds ",
+          m.room.hex(print)
         ]))
       }
       let rules = stack([u8; 32])
@@ -1885,8 +1916,11 @@ example {
   m.room.open(&arena.source)
   let tape: [u8] = "world a\nworld b\nseed 1\n4+15000 holds a 00000000000000000000000000000000  # storm\n9 holds b\n9 end\n"
   let held: [u8] = "held a 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 4 15000 4 00000000000000000000000000000000 differs 11111111111111111111111111111111 .\nheld b 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 9 0 5 - unsaid 22222222222222222222222222222222 .\n"
-  with_states(&m, tape, held)
-      == "world a\nworld b\nseed 1\n4+15000 holds a 11111111111111111111111111111111  # storm\n9 holds b 22222222222222222222222222222222\n9 end\n"
+  with_states(
+    &m,
+    tape,
+    held,
+  ) == "world a\nworld b\nseed 1\n4+15000 holds a 11111111111111111111111111111111  # storm\n9 holds b 22222222222222222222222222222222\n9 end\n"
   unheld(&m, tape, held) == ""
   // A run that ended before the second one says so, and leaves it.
   let early: [u8] = "held b - 9 0 5 - unreached - .\n"

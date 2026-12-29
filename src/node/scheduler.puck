@@ -5931,7 +5931,13 @@ positional fn log_checkpoint(host: Host, w: &World, name: [u8; 32], more: [u8]) 
   digest.write_hex(name)
   log_record(
     host,
-    RunRecords.Record(kind = .saved, world = w.family(), id = id.shortened(), tick = w.tick, digest = digest.shortened()),
+    RunRecords.Record(
+      kind = .saved,
+      world = w.family(),
+      id = id.shortened(),
+      tick = w.tick,
+      digest = digest.shortened(),
+    ),
   )
   say(host, &w, "checkpoint % after tick #$", w.tick, 0, name, more, "")
 }
