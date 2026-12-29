@@ -860,7 +860,7 @@ export fn receive(p: &Plan, i: u32, record: [u8], state: &[u8]) -> Refusals.Why 
       types = layout[0].types,
       text = layout[0].text,
       part = part,
-      value = Layouts.low_bits(bytes = record),
+      value = Layouts.low_bits(record),
       stored = own,
     )
     return if why == .none then .none else .command_value
