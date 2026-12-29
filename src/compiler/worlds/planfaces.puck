@@ -37,8 +37,8 @@ struct Face {
 /// Why an interface or the layout of a state was not written.
 export enum Unwritten: u8 {
   /// Memory ran out, or a name or a text is too long for its place in the bytes.
-  no_room
-  fault                /// of the compiler: what it wrote is no interface or layout
+  no_room = 0
+  fault = 1            /// of the compiler: what it wrote is no interface or layout
 }
 
 /// Writes the interface of the module that [s] read to [to]. Returns why, where it could not.

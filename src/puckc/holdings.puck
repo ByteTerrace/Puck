@@ -23,9 +23,9 @@ export struct Layout { name: [u8] text: [u8] }
 export positional fn arena_of(bytes: [u8]) -> [u8] { return bytes[Identities.snapshot_head_bytes..] else "" }
 
 /// Says what the arena [arena] of a world with the plan [plan] holds, a line for each value: all in [to], and on the
-/// terminal the beginning of each array if [shows]. Returns whether something was left out there.
+/// terminal the beginning of each array if [shows].
 ///
-/// A block that cannot be written is told with the name of its module, and [is_whole] is `false` behind it.
+/// A block that cannot be written is told with the name of its module.
 export positional fn say(
   m: &Shell.Shell,
   plan: &Blueprints.Plan,
@@ -33,32 +33,37 @@ export positional fn say(
   arena: [u8],
   to: &Lists.List(u8),
   shows: bool,
-  is_whole: &bool,
-) -> bool {
+) -> Put {
   let blocks = plan.blocks
-  var hides = false
+  var put = Put()
   for one in blocks {
     if one.key == "" { continue }
     let at = first_position(for it in layouts where it.name == one.layout) else {
       unsaid(&m, one.key, "its plan has no layout for it")
-      is_whole = false
+      put.whole = false
       continue
     }
     let text = (layouts[at]).text
     let block = arena[one.offset..(u64(one.offset) + one.bytes)] else {
       unsaid(&m, one.key, "the save ends before it does")
-      is_whole = false
+      put.whole = false
       continue
     }
     let held = stack(Valued.Held)
     if not Valued.open(&m.room, text, block, &held) {
       unsaid(&m, one.key, "its layout cannot be read")
-      is_whole = false
+      put.whole = false
       continue
     }
-    if say_block(&m, one.key, held, &to, shows) { hides = true }
+    if say_block(&m, one.key, held, &to, shows) { put.hides = true }
   }
-  return hides
+  return put
+}
+
+/// What [say] did.
+export struct Put {
+  hides: bool = false  /// whether something was left out on the terminal
+  whole: bool = true   /// whether every block was written
 }
 
 positional fn unsaid(m: &Shell.Shell, name: [u8], why: [u8]) {

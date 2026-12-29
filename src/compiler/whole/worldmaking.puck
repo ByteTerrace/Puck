@@ -395,7 +395,8 @@ positional fn unread(w: &Maker, name: [u8]) -> [u8] {
   let pen = stack(Pens.Pen)
   pen.write(&w.room.from)
   if not Interfaces.pass(&pen, &face) {
-    let _ = refuse(&w, name, unwritten(if pen.short then .no_room else .fault, false))
+    let why: Planfaces.Unwritten = if pen.short then .no_room else .fault
+    let _ = refuse(&w, name, unwritten(why, false))
     return ""
   }
   return pen.text.used()
