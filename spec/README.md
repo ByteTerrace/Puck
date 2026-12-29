@@ -1,7 +1,7 @@
 # vNext spec
 
 [Make a world](author.md) · [Puck in one page](syntax.md) · [Language](lang.md) · [Build](../README.md#build)
-· [Reference tables](vectors/README.md) · [Cases](../cases/README.md) · [Messages](words.md)
+· [Reference tables](vectors/README.md) · [Cases](../cases/README.md) · [Style standard](words.md)
 
 | Boundary | Contracts |
 |---|---|

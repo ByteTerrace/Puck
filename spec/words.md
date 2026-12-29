@@ -4,7 +4,7 @@ Write for any programmer, from an intelligent high school student who knows basi
 from any language. Use one consistent voice across documentation, comments, diagnostics, tool output and commits, with
 active voice, present tense and American English.
 
-## 1. Keep every fact and every reason
+## Keep every fact and every reason
 
 This rule comes before all others. When you reword a text, list what the old one says, then check that the new one still
 says each item: every condition, number, exception, unit and reason. "X, because Y" and "X, so Y" must not become "X", or
@@ -18,7 +18,7 @@ If the text disagrees with the code, do not reword it: report a bug.
 
 Shorter is better only when nothing is lost. A special case that a caller can meet always stays.
 
-## 2. Vocabulary
+## Vocabulary
 
 Use established programming terms in their accepted meanings; invent none. The table lists the words found most often.
 The rule holds for every other word like them. Distinguish `bytes` from `elements`, `ticks`
@@ -50,7 +50,7 @@ tool output, messages to players), prefer the plain words: "can never stop the p
 - Before (`src/compiler/native/allot.puck:1`): `/// Gives each value of [Lir] code a place: a register, or a slot of the frame.`
 - After: `/// Assigns each [Lir] value to a CPU register or a stack-frame slot.`
 
-## 3. Doc comments (`///`)
+## Doc comments
 
 1. **First sentence.** `puckc ask` displays only the first sentence in module listings, so it must stand alone in
    present tense, end with a period, and never start by repeating the item's name. (Choice: no repeated symbol name and
@@ -72,7 +72,7 @@ tool output, messages to players), prefer the plain words: "can never stop the p
    - Before (`src/compiler/reader/addressing.puck:231-233`): ``/// Tells `E020` at [node] if a cell begins at the address [at], or so many bytes before it, and [bytes] of [type] go past its end. Only an address of which this function shows that is known: one that it was given, or read, can be any.``
    - After: ``/// Reports `E020` at [node] if [bytes] bytes of [type] starting at [at] extend past the 64-byte cell containing [at], returning `true` when reported. Checks only addresses traced to a local cell; parameters and loaded pointers are treated as unknown.``
 
-## 4. Implementation comments (`//`)
+## Implementation comments
 
 Use `//` only to explain **why** a bound, ordering, invariant, or workaround is required, including the short proof or
 counterexample that prevents someone from undoing it. Delete comments that restate the code (`// Lines of text.` above
@@ -81,7 +81,7 @@ counterexample that prevents someone from undoing it. Delete comments that resta
 - Before (`src/compiler/passes/freeturns.puck:118-119`): `// What a loop or a branch within the turn hands on is the turn's own too, and another number in each: taken for one that no turn changes, the count of an inner loop that goes down fell out, and its turns looked free.`
 - After: `// Values carried by an inner loop or branch vary per outer iteration; treating them as constant across iterations canceled out a decrementing inner counter and falsely marked the outer loop independent.`
 
-## 5. Diagnostics, tool output, and player messages
+## Messages
 
 1. **Diagnostic structure.**
    - **Summary line (`problem`)**: Name the operation, object, and mismatch on **one line with no final period**,
@@ -118,7 +118,7 @@ counterexample that prevents someone from undoing it. Delete comments that resta
    - Before (`src/host/installs.puck:741`): `"Another version of Puck has played here. Nothing was changed.\nStart the game with that Puck.\n"`
    - After: `"This save folder was written by a different version of Puck. Your saves were not changed.\nStart the game with that version.\n"`
 
-## 6. Naming
+## Naming
 
 Follow the conventions established in `src/std/collections`:
 
@@ -136,7 +136,7 @@ Follow the conventions established in `src/std/collections`:
 - Before (`src/compiler/facts.puck:96`): `fn lies(f: &Facts, c: &Edited.Code, value: u32, range: Bounds.Range)`
 - After: `fn set_range(of: &Facts, code: &Edited.Code, value: u32, range: Bounds.Range)`
 
-## 7. Commit messages
+## Commit messages
 
 Write a one-line **subject** in imperative mood (`Fix ...`, `Add ...`, `Vectorize ...`), aiming for 50 characters (max
 72), with no final period and an optional `area: ` prefix (`native: `, `collections: `, `puckc: `). (Choice: imperative

@@ -24,7 +24,7 @@ it matters. Keep the short proof or counterexample that explains it.
 See `arctan_of_one_over` in [Angles](../../../src/std/maths/angles.puck).
 
 Read the diff both ways. Did a reason or qualification disappear? Check each claim
-against the code and [contract](../../../spec/words.md#comments). Work out the numbers.
+against the code and [contract](../../../spec/words.md#doc-comments). Work out the numbers.
 Trace extreme inputs through loop bounds and intermediate values. If the code looks
 wrong, report an input that shows it. Keep the intended promise.
 

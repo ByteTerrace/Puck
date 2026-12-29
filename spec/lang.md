@@ -2013,7 +2013,7 @@ A `///` behind a line goes on in the lines below it that begin with `///` in its
 
 ## Documentation
 
-`///` [documents](words.md#comments) modules, exports, interface functions
+`///` [documents](words.md#doc-comments) modules, exports, interface functions
 and exported members, variants and state fields.
 
 In either kind of comment, `[name]`, `[Module.name]` and `[Module.Struct.member]`
