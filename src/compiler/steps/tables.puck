@@ -229,6 +229,17 @@ export positional fn lays(
     }
     return next
   }
+  if let gap = row.gap {
+    // Its two numbers make one, of which 0 is `none`.
+    let flag = numbers[min(next, greatest(u32))] else Edges.End()
+    let value = numbers[min(sat(next + 1), greatest(u32))] else Edges.End()
+    if flag != Edges.End() {
+      let size = min(row.bytes, 16)
+      let bits: u256 = wrap(value.bits() - u256(gap))
+      puts(&image, at, size, Edges.of(wrap(i256(bits))))
+    }
+    return sat(next + 2)
+  }
   if is.form == .maybe {
     let flag = numbers[min(next, greatest(u32))] else Edges.End()
     next = sat(next + 1)

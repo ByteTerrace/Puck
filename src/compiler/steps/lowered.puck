@@ -47,6 +47,11 @@ export struct Spot {
   bits: u32 = 0             /// and how many bits lie in front of it there.
   at: u32 = 0               /// How many bytes behind the beginning of the value it lies in memory.
   in_words: bool = false    /// Whether it is a part of the words of an enum.
+  /// Where the atom is one of a `T?` that is one number ([Types.Row.gap]): that number leaves [type], and the atom is
+  /// worked out of it, whether it is there for [is_flag] and else the value, of the type [gives].
+  gap: u128? = none
+  is_flag: bool = false
+  gives: Pir.Type = Pir.Type()
 }
 
 /// Which of the atoms of a value comes next.
@@ -735,6 +740,49 @@ positional fn takes(l: &Lowered, v: u32, spot: Spot, pieces: [u32]) {
 
 /// What stands at [spot] among [pieces].
 export positional fn read_spot(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
+  return l.opened(l.kept_at(spot, pieces), spot)
+}
+
+/// The atom at [spot], of which [x] is what was taken from the pieces or read from memory there.
+export positional fn opened(l: &Lowered, x: u32, spot: Spot) -> u32 {
+  let gap = spot.gap else { return x }
+  let type = l.c.type(x)
+  if spot.is_flag { return l.both(.unequal, .proved, x, l.zero(type)) }
+  let moved = if gap == 0 then x else l.both(.add, .wrap, x, l.gap_in(gap, spot.type.kind, type))
+  return l.into(moved, spot.gives)
+}
+
+/// The type in the code of the one number that `T?` of the type [of] is, where it is one ([Types.Row.gap]).
+export positional fn sole(l: &Lowered, of: u32) -> Pir.Type {
+  return l.carded(Pir.single(kind = l.sole_kind(of)))
+}
+
+// The kind of that number in memory. That of a `bool` is a byte.
+positional fn sole_kind(l: &Lowered, of: u32) -> Kinds.Kind {
+  let kind = l.stored_kind(of)
+  return if kind == .bool then .u8 else kind
+}
+
+// The constant [gap], a number of the width of [kind], in the type [type], which a card has wider.
+positional fn gap_in(l: &Lowered, gap: u128, kind: Kinds.Kind, type: Pir.Type) -> u32 {
+  let own = lane_mask(kind)
+  let is_below = kind.is_signed() and gap > own >> 1
+  let whole = if is_below then gap | (own ^ greatest(u128)) else gap
+  return l.constant(type, whole & lane_mask(type.kind))
+}
+
+/// The number that `T?` of the type [of] is for whether it is there, the atom [flag], and what it is, the atom [value].
+export positional fn folds(l: &Lowered, type: u32, of: u32, flag: u32, value: u32) -> u32 {
+  let gap = l.row(type).gap else { return nowhere }
+  let sole = l.sole(of)
+  let own = l.as_type(value, l.plain(of))
+  let x = l.into(own, sole)
+  let moved = if gap == 0 then x else l.both(.subtract, .wrap, x, l.gap_in(gap, l.sole_kind(of), sole))
+  return l.chosen(l.as_type(flag, Pir.single(kind = .bool)), moved, l.zero(sole))
+}
+
+// The same without the working out.
+positional fn kept_at(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
   let piece = pieces[spot.piece] else {
     l.lack(l.at)
     return l.zero(spot.type)
@@ -820,6 +868,13 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
       return
     }
     maybe {
+      if row.gap != none {
+        let own = l.sole(is.of)
+        let kind = l.sole_kind(is.of)
+        let is_wider = l.is_carded() and kind.bytes() < own.kind.bytes()
+        l.c.room.push(&to, Piece(type = own, at = at, kept = if is_wider then kind else .none))
+        return
+      }
       let flag = to.count
       l.c.room.push(&to, Piece(type = Pir.single(kind = .bool), at = at))
       l.pieces_of(is.of, sat(at + row.room), &to)
@@ -893,6 +948,13 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
       continue
     }
     if is.form == .maybe {
+      if let gap = row.gap {
+        found.gap = gap
+        found.is_flag = left == 0
+        found.type = l.sole(is.of)
+        found.gives = if left == 0 then Pir.single(kind = .bool) else l.plain(is.of)
+        return found
+      }
       if left == 0 {
         found.type = Pir.single(kind = .bool)
         return found
@@ -1022,6 +1084,14 @@ positional fn gathers(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Li
   }
   if is.form == .choice and row.traits & .holds != .none {
     l.gathers_one(type, atoms, &at, &to)
+    return
+  }
+  if is.form == .maybe and row.gap != none {
+    // Its two atoms make its one number.
+    let flag = atoms[at.at] else { return }
+    let value = atoms[sat(at.at + 1)] else { return }
+    l.c.room.push(&to, l.folds(type, is.of, flag, value))
+    at.at = sat(at.at + 2)
     return
   }
   if is.form == .maybe {
@@ -1242,7 +1312,7 @@ export positional fn loads(l: &Lowered, v: u32, type: u32, from: Place, traits: 
       l.set_run(at, words.used())
     } else {
       let x = l.read(spot.type, behind(from, spot.at), traits | .loose)
-      l.sets(at, x)
+      l.sets(at, l.opened(x, spot))
     }
     at = one.next
   }

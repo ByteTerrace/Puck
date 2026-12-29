@@ -304,7 +304,7 @@ export positional fn param_value(w: &Loom, nth: u32) -> u32 {
 export positional fn takes(l: &Lowered.Lowered, v: u32, type: u32, own: [u32]) {
   owes_leaves(&l, own, type)
   let is = l.row(type).is
-  if is.form != .maybe {
+  if not Claiming.is_flagged(&l, type) {
     if l.type_at(v) != 0 { l.sets(v, own[0] else nowhere) } else { l.set_run(v, own) }
     return
   }
@@ -345,7 +345,7 @@ positional fn gives_leaves(l: &Lowered.Lowered, v: u32, type: u32, to: &Lists.Li
     return
   }
   let all = l.pieces_as(v, type)
-  if is.form != .maybe {
+  if not Claiming.is_flagged(&l, type) {
     l.c.room.push_all(&to, all)
     return
   }
@@ -367,7 +367,7 @@ export positional fn handed_pieces(l: &Lowered.Lowered, type: u32) -> [Lowered.P
   let is = l.row(type).is
   if is.form == .maybe and Claiming.is_view(&l, is.of) { return all.used() }
   l.pieces_of(type, 0, &all)
-  if is.form != .maybe { return all.used() }
+  if not Claiming.is_flagged(&l, type) { return all.used() }
   let to = stack(Lists.List(Lowered.Piece))
   l.c.room.push_all(&to, all.used()[1..] else [])
   l.c.room.push(&to, all.get(0) else Lowered.Piece())
