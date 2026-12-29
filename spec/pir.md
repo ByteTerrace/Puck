@@ -449,7 +449,7 @@ with a sign (`vpmuldq`), and else is done lane by lane there.
 
 [Lanewise](../src/compiler/native/lanewise.puck) takes the operators of `fixed64` and `unit64` too, on the whole
 numbers that they are stored as. A sum or difference stops at the ends of its type in each lane, as it does one at a
-time; so does that of `fixed32`. A product of two `fixed64` is rounded in the lanes as one at a time rounds it, and is
+time. A product of two `fixed64` is rounded in the lanes as one at a time rounds it, and is
 taken only where claims show that the two are no further from 0 than 2^62 between them, and on ISA 1 that each lies
 within 32 bits with a sign. A product with a `unit64` takes 128 bits, and stays one at a time. What a loop gathers over
 all turns it adds up in another order, so a sum that stops at an end is taken only where no order reaches one, and a

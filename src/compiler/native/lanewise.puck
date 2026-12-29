@@ -992,6 +992,9 @@ positional fn gathers(c: &Edited.Code, p: &Plan) -> bool {
     let kind = c.type(param).kind
     // A sum that stops at an end gives the same number in every order only where no order reaches one.
     let may_stop = op == .add and step.mode != .wrap and (kind.is_fixed() or step.mode == .saturate)
+    // Nothing adds or gathers numbers of `fixed32`: it is a storage type (`T005`), whose arithmetic a source does in
+    // `fixed64`.
+    if kind == .fixed32 { return false }
     if may_stop and not sum_stays(&c, &p, k, other) { return refused(&p, .order) }
     c.room.push(&p.sums, Sum(nth = k, op = op, step = maker, other = other, before = before, after = after))
   }
@@ -1379,10 +1382,11 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     if p.width == 1 and op == .shift_right and c.type(r).kind.sort() == .signed { return false }
   } else {
     let kind = c.type(r).kind
-    // The end that a sum of 4 or 8 bytes with a sign passes is found in its lanes ([stopping]).
+    // The end that a sum of 4 or 8 bytes with a sign passes is found in its lanes ([stopping]). A fixed-point sum of 4
+    // bytes is written by no source.
     let is_one = match op {
       add, subtract {
-        if kind.is_fixed() then p.width >= 4
+        if kind.is_fixed() then p.width == 8
             else step.mode != .saturate or p.width <= 2 or (p.width >= 4 and kind.is_signed())
       }
       multiply {
@@ -1614,15 +1618,6 @@ positional fn fixed_products(c: &Edited.Code, p: &Plan, a: u32, b: u32, region: 
   return same_bits(&c, &p, two(&c, &p, .subtract, down, left, bare, region), type, region)
 }
 
-// The number [x], which a sum was gathered in, as one of the type [to] that it is carried in.
-positional fn as_carried(c: &Edited.Code, p: &Plan, x: u32, to: Pir.Type, region: u32) -> u32 {
-  if to.kind != .fixed32 { return put(&c, &p, Pir.Step(op = .raw), [x], to, region) }
-  // `raw` makes a fixed-point number of 8 bytes alone.
-  let word = put(&c, &p, Pir.Step(op = .convert), [x], Pir.single(kind = .i64), region)
-  let long = put(&c, &p, Pir.Step(op = .raw), [word], Pir.single(kind = .fixed64), region)
-  return put(&c, &p, Pir.Step(op = .narrow), [long], to, region)
-}
-
 // The vector that stands for [v] in a block: what was made of it, or [v] in every lane.
 positional fn lanes_for(c: &Edited.Code, p: &Plan, v: u32) -> u32 {
   if v < length(p.made) and p.made[v] != 0 { return wrap(p.made[v] - 1) }
@@ -1775,8 +1770,7 @@ positional fn block(
       if stops and not is_within {
         let x = lanes_for(&c, &p, a)
         let y = lanes_for(&c, &p, b)
-        // No fixed-point type but `unit64` has the least number of its bits.
-        made = stopping(&c, &p, op, x, y, kind.is_fixed() and kind != .unit64, region)
+        made = stopping(&c, &p, op, x, y, kind == .fixed64, region)
       } else if op == .multiply and kind.is_fixed() {
         made = fixed_products(&c, &p, a, b, region)
       } else if op == .multiply and p.width == 8 {
@@ -2045,7 +2039,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
         total = two(&c, &p, sum.op, total, got, type, yes)
       }
     }
-    if c.type(begun) != type { total = as_carried(&c, &p, total, c.type(begun), yes) }
+    if c.type(begun) != type { total = put(&c, &p, Pir.Step(op = .raw), [total], c.type(begun), yes) }
     let _ = gives.set(index = sum.nth, item = total)
   }
   var all_done = nowhere
@@ -2146,30 +2140,10 @@ enum Holds: u8 {
   small = 2   // Words from -100 to 100 in steps of 2^-16: the ends of that, around 0, halves and anywhere between.
   short = 3   // The same from -32767 to 32767, whose steps are numbers of 32 bits with a sign.
   narrow = 4  // Words from -2^50 to 2^50, which is 2^-12 as a `unit64`.
-  halves = 5  // Numbers of 4 bytes at their ends, but the least one, around 0, at halves of a step and any other.
-  tiny = 6    // Numbers of 4 bytes from -1 to 1 in steps of 2^-16.
-}
-
-// The number of 4 bytes [k] of a memory that [holds] halves or tiny ones.
-positional fn half_at(holds: Holds, k: u32) -> u64 {
-  let drawn: u64 = wrap(u64(k) * 0x9E3779B97F4A7C15)
-  let pick: u32 = wrap(u32((drawn >> 59) & 31))
-  let near: u64 = wrap(drawn & 7)
-  if holds == .tiny {
-    let most: u64 = 1 << 16
-    let of: [u64] = [0, 1, 0xFFFFFFFF, most, 0xFFFF0000, 0x8000, 0xFFFF8000, 0x7FFF]
-    return if pick < 16 then of[near] else wrap(((drawn >> 7) % (2 * most + 1)) - most) & 0xFFFFFFFF
-  }
-  let of: [u64] = [0x7FFFFFFF, 0x80000001, 0, 1, 0xFFFFFFFF, 0x7FFFFFFE, 0x80000002, 0x8000]
-  let any = drawn >> 33
-  return if pick < 16 then of[near] else if pick < 24 then any else wrap(0 - any) & 0xFFFFFFFF
 }
 
 // The word [k] of a memory that [holds] such words.
 positional fn word_at(holds: Holds, k: u32) -> u64 {
-  if holds == .halves or holds == .tiny {
-    return half_at(holds, wrap(2 * k)) | (half_at(holds, wrap(2 * k + 1)) << 32)
-  }
   let drawn: u64 = wrap(u64(k) * 0x9E3779B97F4A7C15)
   let pick: u32 = wrap(u32((drawn >> 59) & 31))
   let near: u64 = wrap(drawn & 7)
@@ -2847,24 +2821,18 @@ const fixed_turns: [[u8]] = [
 const selects: u32 = 4
 const products: u32 = 7
 
-// A loop over two rows of [kind], whose numbers have [bytes] bytes, which writes what [does] makes of `%v` and `%w`,
-// a pair of their elements, to the first one. It carries its counter and nothing else, so it takes any step on a kind,
+// A loop over two rows of [kind], a fixed-point type of 8 bytes, which writes what [does] makes of `%v` and `%w`, a
+// pair of their elements, to the first one. It carries its counter and nothing else, so it takes any step on a kind,
 // and as `u64` it gives where that ended and what it counted to. Each element is claimed to lie within [claim], if
 // that is two numbers.
-positional fn fixed_loop(
-  room: &Supplies.Supply,
-  kind: [u8],
-  bytes: [u8],
-  does: [u8],
-  claim: [u8],
-  compares: bool,
-) -> [u8] {
+positional fn fixed_loop(room: &Supplies.Supply, kind: [u8], does: [u8], claim: [u8], compares: bool) -> [u8] {
   let claimed = claim != ""
   return room.joined([
     "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u64, u64) effect sim {\n",
     "  %one = const u64 1\n  %lo = const ", kind, " -0.5\n  %hi = const ", kind, " 0.5\n",
-    "  %i.3 = loop bound 4096 ends carry(%i: u64 = %first) -> (u64) {\n", "    %p = index %a, %i, ", bytes,
-    "\n    %q = index %b, %i, ", bytes, "\n", "    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
+    "  %i.3 = loop bound 4096 ends carry(%i: u64 = %first) -> (u64) {\n",
+    "    %p = index %a, %i, 8\n    %q = index %b, %i, 8\n",
+    "    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
     "    ", if claimed then "%y" else "%w", " = load ", kind, ", %q + 0\n",
     if claimed then room.joined(["    %v = prove %x, ", claim, "\n    %w = prove %y, ", claim, "\n"]) else "",
     if compares then "    %c = lt %v, %w\n" else "", "    %t = ", does, "\n    store %t, %p + 0\n",
@@ -2887,8 +2855,7 @@ positional fn tried_fixed(
   from.over(stack([u8; 8192]))
   let room = stack(Supplies.Supply)
   room.open(&from.source)
-  let bytes: [u8] = if kind == "fixed32" then "4" else "8"
-  let source = fixed_loop(&room, kind, bytes, fixed_turns[how], claim, how >= selects and how < 6)
+  let source = fixed_loop(&room, kind, fixed_turns[how], claim, how >= selects and how < 6)
   return tries_over(source, masks, holds, 1200, first, wrap(first + turns))
 }
 
@@ -2913,11 +2880,6 @@ property(how: u32 in 0..9, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=5
   tried_fixed(how, "unit64", "", .ends, masks, first, turns) == expected(how, false, masks)
 }
 
-// So does the product of two `fixed32`, which no source writes.
-property(how: u32 in 0..9, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
-  tried_fixed(how, "fixed32", "", .halves, masks, first, turns) == expected(how, false, masks)
-}
-
 // Factors as far from 0 as the halves of two lanes take them, and one step of the claim further, which only a processor
 // with masks takes: there the product may come to 2^62 itself.
 property(how: u32 in 7..9, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
@@ -2929,14 +2891,15 @@ property(how: u32 in 7..9, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=5
 // A loop that gathers into a number of [kind], which begins at 0, by the lines [does], which give `%s.2` of the
 // gathered one `%s` and each element `%v` of a row. Each element is claimed to lie within [claim], if that is two
 // numbers.
-positional fn gathering_of(room: &Supplies.Supply, kind: [u8], bytes: [u8], does: [u8], claim: [u8]) -> [u8] {
+positional fn gathering_of(room: &Supplies.Supply, kind: [u8], does: [u8], claim: [u8]) -> [u8] {
   let claimed = claim != ""
   return room.joined([
     "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (", kind, ", u64) effect sim {\n",
     "  %one = const u64 1\n  %begins = const ", kind, " 0\n",
     "  %i.3, %s.3 = loop bound 4096 ends carry(%i: u64 = %first, %s: ", kind, " = %begins) -> (u64, ", kind, ") {\n",
-    "    %p = index %a, %i, ", bytes, "\n    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
-    if claimed then room.joined(["    %v = prove %x, ", claim, "\n"]) else "", does,
+    "    %p = index %a, %i, 8\n    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
+    if claimed then room.joined(["    %v = prove %x, ", claim, "\n"]) else "",
+    does,
     "    %i.2 = add %i, %one\n    %more = lt %i.2, %until\n    next %i.2, %s.2 while %more\n  }\n",
     "  return %s.3, %i.3\n}\n"
   ])
@@ -2964,8 +2927,7 @@ positional fn tried_gathering(
   from.over(stack([u8; 8192]))
   let room = stack(Supplies.Supply)
   room.open(&from.source)
-  let bytes: [u8] = if kind == "fixed32" then "4" else "8"
-  let source = gathering_of(&room, kind, bytes, does, claim)
+  let source = gathering_of(&room, kind, does, claim)
   return tries_over(source, masks, holds, 1200, first, wrap(first + turns))
 }
 
@@ -2983,16 +2945,10 @@ property(claimed: bool, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) 
   tried_gathering("i64", "    %s.2 = add.sat %s, %v\n", whole, holds, masks, first, turns) == sum
 }
 
-// The same for `unit64`, whose sum goes through the words that it is stored as, and for `fixed32`, whose sum goes back
-// into its kind behind the blocks.
+// The same for `unit64`, whose sum goes through the words that it is stored as.
 property(claimed: bool, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=56) {
-  let long: [u8] = if claimed then "-0.000244140625, 0.000244140625" else ""
-  let long_holds: Holds = if claimed then .narrow else .ends
-  let short: [u8] = if claimed then "-1, 1" else ""
-  let short_holds: Holds = if claimed then .tiny else .halves
+  let claim: [u8] = if claimed then "-0.000244140625, 0.000244140625" else ""
+  let holds: Holds = if claimed then .narrow else .ends
   let sum: Trial = if claimed then .same else .refused
-  tried_gathering("unit64", added_as_words, long, long_holds, masks, first, turns) == sum
-  tried_gathering("fixed32", "    %s.2 = add %s, %v\n", short, short_holds, masks, first, turns) == sum
-  tried_gathering("fixed32", "    %s.2 = min %s, %v\n", short, short_holds, masks, first, turns) == .same
-  tried_gathering("fixed32", "    %s.2 = max %s, %v\n", short, short_holds, masks, first, turns) == .same
+  tried_gathering("unit64", added_as_words, claim, holds, masks, first, turns) == sum
 }
