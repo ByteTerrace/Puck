@@ -669,15 +669,13 @@ export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, fr
   if least <= of.capacity() { return true }
   if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
   let slots = max(Indexes.slots_for(count = least), first_slots) else { return false }
-  // A count above what the new slots hold, as only a write past these operations leaves one, is refused before anything
-  // is taken. A block taken for a move that fails could not be given back: the check holds that the table may show it.
-  let needed = Indexes.slots_for(count = of.count) else { return false }
-  if needed > slots { return false }
   // A table without slots has nothing to copy, and old slots stay as they are where the source keeps them. Long ones
   // that grow where they lie leave no block behind.
   if length(before) == 0 or (from.keeps and (from.stays_from == 0 or size(before) < from.stays_from)) {
     let block = room([u64; slots], &from) else { return false }
-    return of.move_into_zeroed(block)
+    if of.move_into_zeroed(block) { return true }
+    free_room(block = block, from = &from)
+    return false
   }
   // Resizing can free the old slots before rehashing. Copy them first. Explicitly freeing the original would end
   // every view for the checker even with a source that retains storage.
@@ -690,7 +688,11 @@ export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, fr
     return false
   }
   of.slots = copied
-  if not of.move_into(more) { return false }
+  if not of.move_into(more) {
+    // The keys are in the copy, which stays the table.
+    free_room(block = more, from = &from)
+    return false
+  }
   free_room(block = copied, from = &from)
   return true
 }
@@ -739,8 +741,8 @@ example {
   }
 }
 
-// Nothing is taken for slots that could not hold the numbers. A count that was written by hand, more than the new
-// slots hold, stands for such a table.
+// New slots that cannot take the numbers are given back. A count that was written by hand, more than the new slots
+// hold, stands for such a table.
 example {
   for way in 0..2u32 {
     let is_kept = way == 0
@@ -753,7 +755,8 @@ example {
     for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
     index.count = 100
     not reserve_numbers(of = &index, least = 13, from = &source)
-    arena.in_use() == 128
+    // Without keeping, the table is now the copy of the old slots, behind the block that the arena still holds.
+    arena.in_use() == (if is_kept then 128 else 256)
     index.count = 12
     length(index.slots) == 16
     for i in 0..12u32 { index.find(hash = (seed) { hash(i, seed) }, same = (n) { n == i }) == i }
@@ -1059,11 +1062,7 @@ export fn find_or_put(
   first: V,
   from: &Memory.Source,
 ) -> u32? where K in zeroed, V in zeroed {
-  // The first slots bring the seed and growth keeps it, so one hash serves the search and the insertion.
-  if length(into.index.slots) == 0 and not reserve_numbers(of = &into.index, least = 1, from = &from) { return none }
-  let own = hash(key, into.index.seed)
-  if let at = into.find_or_put_hashed(key = key, first = first, hash = (_) { own }) { return at }
-  return put_grown(into = &into, key = key, first = first, own = own, from = &from)
+  return find_or_put_by(into = &into, key = key, first = first, hash = (seed) { hash(key, seed) }, from = &from)
 }
 
 workload(held: u32 in 1..=events, pick: u32, hit: bool) {
@@ -1072,6 +1071,21 @@ workload(held: u32 in 1..=events, pick: u32, hit: bool) {
   let map = stack(Maps.Map(u32, u32))
   fill_map(of = &map, held = held, from = &arena.source)
   find_or_put(into = &map, key = if hit then pick % held else held, first = 1, from = &arena.source)
+}
+
+// [find_or_put] with the hash of [key] as a block, so that an example can count its calls.
+fn find_or_put_by(
+  into: &Maps.Map(K, V),
+  key: K,
+  first: V,
+  hash: fn(seed: u64) -> u64,
+  from: &Memory.Source,
+) -> u32? where K in zeroed, V in zeroed {
+  // The first slots bring the seed and growth keeps it, so one hash serves the search and the insertion.
+  if length(into.index.slots) == 0 and not reserve_numbers(of = &into.index, least = 1, from = &from) { return none }
+  let own = hash(seed = into.index.seed)
+  if let at = into.find_or_put_hashed(key = key, first = first, hash = (_) { own }) { return at }
+  return put_grown(into = &into, key = key, first = first, own = own, from = &from)
 }
 
 // The map does not hold [key], whose hash is [own], and has no room for it, so it goes in without another search. The
@@ -1089,6 +1103,42 @@ fn put_grown(
   if into.index.insert_new(hash = (_) { own }, number = at) { return at }
   into.entries.truncate(at)
   return none
+}
+
+// Every call hashes its key once: a new key in a map with no slots, one that makes the slots grow to 32 and then to
+// 64, and a key that the map holds.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  arena.source.secret = 7
+  let map = stack(Maps.Map(u32, u32))
+  var calls: u32 = 0
+  for key in 0..40u32 {
+    let at: u32? = find_or_put_by(
+      into = &map,
+      key = key,
+      first = key,
+      hash = (seed) {
+        wrap(calls += 1)
+        hash(key, seed)
+      },
+      from = &arena.source,
+    )
+    at == key and calls == key + 1
+  }
+  length(map.index.slots) == 64 and map.count() == 40 and map.index.seed == 7
+  let held: u32? = find_or_put_by(
+    into = &map,
+    key = 0,
+    first = 9,
+    hash = (seed) {
+      wrap(calls += 1)
+      hash(0u32, seed)
+    },
+    from = &arena.source,
+  )
+  held == 0 and calls == 41
+  for key in 0..40u32 { map.get(key) == key }
 }
 
 // A map and a set from a source that does not keep what it moves grow several times. Each key is found afterwards, at
@@ -1214,11 +1264,7 @@ export fn free_map(of: &Maps.Map(K, V), from: &Memory.Source) ends of where K in
 /// Adds [key] and returns `true` for a new key, `false` for a duplicate or `none` if growth fails. Growth uses [from].
 /// As in [Sets.add], only insertion changes the keys.
 export fn add(to: &Sets.Set(K), key: K, from: &Memory.Source) -> bool? where K in zeroed {
-  // The first slots bring the seed and growth keeps it, so one hash serves the search and the insertion.
-  if length(to.index.slots) == 0 and not reserve_numbers(of = &to.index, least = 1, from = &from) { return none }
-  let own = hash(key, to.index.seed)
-  if let is_new = to.add_hashed(key = key, hash = (_) { own }) { return is_new }
-  return add_grown(to = &to, key = key, own = own, from = &from)
+  return add_by(to = &to, key = key, hash = (seed) { hash(key, seed) }, from = &from)
 }
 
 workload(held: u32 in 1..=events, pick: u32, hit: bool) {
@@ -1227,6 +1273,20 @@ workload(held: u32 in 1..=events, pick: u32, hit: bool) {
   let set = stack(Sets.Set(u32))
   fill_set(of = &set, held = held, from = &arena.source)
   add(to = &set, key = if hit then pick % held else held, from = &arena.source)
+}
+
+// [add] with the hash of [key] as a block, so that an example can count its calls.
+fn add_by(
+  to: &Sets.Set(K),
+  key: K,
+  hash: fn(seed: u64) -> u64,
+  from: &Memory.Source,
+) -> bool? where K in zeroed {
+  // The first slots bring the seed and growth keeps it, so one hash serves the search and the insertion.
+  if length(to.index.slots) == 0 and not reserve_numbers(of = &to.index, least = 1, from = &from) { return none }
+  let own = hash(seed = to.index.seed)
+  if let is_new = to.add_hashed(key = key, hash = (_) { own }) { return is_new }
+  return add_grown(to = &to, key = key, own = own, from = &from)
 }
 
 // The set does not hold [key], whose hash is [own], and has no room for it, so it goes in without another search. The
@@ -1238,6 +1298,40 @@ fn add_grown(to: &Sets.Set(K), key: K, own: u64, from: &Memory.Source) -> bool? 
   if to.index.insert_new(hash = (_) { own }, number = at) { return true }
   to.keys.truncate(at)
   return none
+}
+
+// Every call hashes its key once: a new key in a set with no slots, one that makes the slots grow to 32 and then to
+// 64, and a key that the set holds.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  arena.source.secret = 7
+  let set = stack(Sets.Set(u32))
+  var calls: u32 = 0
+  for key in 0..40u32 {
+    let added: bool? = add_by(
+      to = &set,
+      key = key,
+      hash = (seed) {
+        wrap(calls += 1)
+        hash(key, seed)
+      },
+      from = &arena.source,
+    )
+    added == true and calls == key + 1
+  }
+  length(set.index.slots) == 64 and set.count() == 40 and set.index.seed == 7
+  let held: bool? = add_by(
+    to = &set,
+    key = 0,
+    hash = (seed) {
+      wrap(calls += 1)
+      hash(0u32, seed)
+    },
+    from = &arena.source,
+  )
+  held == false and calls == 41
+  for key in 0..40u32 { set.contains(key) }
 }
 
 /// Returns both set allocations to [from], removing all keys and capacity but preserving the index seed.

@@ -154,28 +154,28 @@ workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in blo
 }
 
 /// Returns the number for [text] as [intern] does, but keeps a copy of a new text, so [text] may change or go away
-/// afterwards. The copy comes from [from] and only for a text that the table does not hold. An empty text takes none. A
-/// full list grows before the search, also for a text that is there, which is found all the same if it cannot grow.
-/// Returns `none` if [from] has no room for a new text, which preserves all name assignments, though the list and the
-/// index may have grown.
+/// afterwards. The copy comes from [from] and only for a text that the table does not hold. An empty text takes none.
+/// Returns `none` if [from] has no room for the copy or for the table, which gives the copy back and preserves all name
+/// assignments, though the index may have grown.
 export positional fn intern_copy(n: &Interner, text: [u8], from: &Memory.Source) -> u32? {
-  // Room in the list comes first, so that nothing can fail behind the copy. No copy ever has to be given back, which
-  // would end views of the memory that the table may show.
-  if not Growable.reserve(of = &n.texts, least = u64(n.texts.count) + 1, from = &from) { return n.find(text) }
   let found = enter(n = &n, text = text, from = &from) else { return none }
   if found != n.texts.count { return found }
   if length(text) == 0 {
-    // Not [text] itself, which may be an empty part of a buffer that goes away. The room for it is there.
-    let _ = n.texts.push("")
-    return found
+    // Not [text] itself, which may be an empty part of a buffer that goes away.
+    if Growable.push(to = &n.texts, item = "", from = &from) { return found }
+    forget(n = &n, text = text, number = found)
+    return none
   }
   let own = room([u8; length(text)], &from) else {
     forget(n = &n, text = text, number = found)
     return none
   }
   Views.copy_items(to = &own, from = text)
-  // The room for it is there.
-  let _ = n.texts.push(own)
+  if not Growable.push(to = &n.texts, item = own, from = &from) {
+    Growable.free_room(block = own, from = &from)
+    forget(n = &n, text = text, number = found)
+    return none
+  }
   return found
 }
 
@@ -211,7 +211,7 @@ example {
   names.intern_copy("depth", &arena.source) == 3 and names.text(3) == "depth"
 }
 
-// A full list that cannot grow takes no new text, and nothing is added to the index. What is there is still found.
+// A full list that cannot grow takes no new text. The copy goes back to the arena, and the index entry goes.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
@@ -219,14 +219,15 @@ example {
   let letters = "abcdefgh"
   for k in 0..8 { names.intern(letters[k..k + 1], &arena.source) == k }
   length(names.texts.memory) == 8
-  // Leave room for a copy but not for a longer list.
+  // Leave room for the copy but not for a longer list.
   let filler: u64 = sat(976 - arena.in_use())
   let _ = room([u8; filler], &arena.source)
   arena.in_use() == 976
-  names.intern_copy("depth", &arena.source) == none and names.intern_copy("", &arena.source) == none
+  names.intern_copy("depth", &arena.source) == none
   arena.in_use() == 976
+  names.intern_copy("", &arena.source) == none
   names.count() == 8 and names.index.count == 8 and names.find("depth") == none and names.find("") == none
-  for k in 0..8 { names.intern_copy(letters[k..k + 1], &arena.source) == k }
+  for k in 0..8 { names.find(letters[k..k + 1]) == k }
 }
 
 workload names(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in size(u16)..=name_bytes) {
