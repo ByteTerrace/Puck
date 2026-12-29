@@ -112,9 +112,9 @@ state {
 migrate { millilitres = u64(old.litres) * 1000 }
 ```
 
-Read prior state through `old` (using old variant names). Assign each non-array field at most once; write array elements in place.
+Read prior state through `old` (using old variant names); a field that this state does not have is refused (`N010`). Assign each non-array field at most once; write array elements in place.
 A `migrate` runs between two ticks, so it can call `&State` functions and start scripts, but [has no inputs](../cases/refused/near-migrations.puck) (`N009`) except number arguments.
-`check` also reads it where [no older state is known](../cases/migrations-without-a-state-before.puck); what comes from `old` is then taken as right.
+`check` also reads it where [no older state is known](../cases/migrations-without-a-state-before.puck); what comes from `old` is then taken as right. A `migrate` that reads `old` there is not judged for memory, and `check` says so.
 Unassigned fields keep [derived values or defaults](layout.md#7-zeroing-and-what-migrations-derive), even on early return.
 Removing [`migrate`](plan.md#7-migration-programs) too soon lets older saves take those values silently.
 
@@ -685,7 +685,9 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
 
 - An element is the name of a function, which is known while compiling. It is no address and no value. No state,
   variable, parameter, result, payload or open type can hold it, or a struct that has one (`T045`): keep the number.
-  So saves, replays and migrations never have a function in them.
+  So saves, replays and migrations never have a function in them. A parameter does not hold such a struct by `&`
+  either, so a function of a struct [cannot take or give that struct](../cases/refused/T045-takes-its-struct.puck), also
+  through another one.
 - A call names the arguments as the type does. An untyped `let` and a `for` over the table can give an element a name,
   to call it and to read what stands beside the function. Nothing else can be done with one. Where a function takes a
   block, hand it `(n) { steps[at](n = n) }`.

@@ -155,8 +155,15 @@ export struct Program {
 }
 
 /// The functions that were not judged since what they call has mistakes: how many, the first of them by name, and the
-/// modules with mistakes that the modules of these functions see.
-export struct Unjudged { count: u32 = 0 names: Lists.List(u8) blamed: Lists.List(u32) }
+/// modules with mistakes that the modules of these functions see. Then those that are not judged since they read `old`
+/// where no state before is known: how many, and the first of them by name.
+export struct Unjudged {
+  count: u32 = 0
+  names: Lists.List(u8)
+  blamed: Lists.List(u32)
+  awaiting: u32 = 0
+  awaiting_names: Lists.List(u8)
+}
 
 // How many of those functions are named.
 const most_named: u32 = 5
@@ -1564,6 +1571,7 @@ positional fn judge(p: &Program) {
   p.notes.truncate(0)
   tell_left_out(&p)
   tell_unjudged(&p)
+  tell_awaiting(&p)
   p.room.push_all(&p.messages, p.notes.used())
 }
 
@@ -1574,6 +1582,14 @@ positional fn notes_unjudged(p: &Program, k: u32, m: &Modules.Module) {
   let lost = stack(Lists.List(u32))
   Auditing.halves(&m, &lost, &p.room)
   var is_any = false
+  for f in m.functions.used() {
+    if not f.awaits_before or f.marks & .imported != .none { continue }
+    if p.unjudged.awaiting < most_named {
+      let front: [u8] = if p.unjudged.awaiting == 0 then "" else ", "
+      p.room.push_all(&p.unjudged.awaiting_names, p.room.joined([front, t.run(m.name), ".", t.run(f.name)]))
+    }
+    p.unjudged.awaiting = sat(p.unjudged.awaiting + 1)
+  }
   for n in lost.used() {
     let f = m.functions.get(n) else { continue }
     if not Summaries.is_lost(f.keeps.view(m.kept.used()) else []) { continue }
@@ -1616,6 +1632,21 @@ positional fn tell_unjudged(p: &Program) {
   if is_first { p.room.push_all(&p.notes, "what they call") }
   p.room.push_all(&p.notes, ": ")
   p.room.push_all(&p.notes, p.unjudged.names.used())
+  if count > most_named { p.room.push_all(&p.notes, " and more") }
+  p.room.push(&p.notes, '\n')
+}
+
+// Says in one line which `migrate` blocks were not judged, since nothing says what they read. It counts as no mistake.
+positional fn tell_awaiting(p: &Program) {
+  let count = p.unjudged.awaiting
+  if count == 0 { return }
+  p.room.push_all(&p.notes, "puckc: ")
+  p.room.push_number(&p.notes, count)
+  p.room.push_all(&p.notes, if count == 1 then " `migrate` reads" else " `migrate` blocks read")
+  p.room.push_all(&p.notes, " `old` where no state before is known, so what comes from it is taken as right and ")
+  p.room.push_all(&p.notes, if count == 1 then "it is" else "they are")
+  p.room.push_all(&p.notes, " not judged for memory: ")
+  p.room.push_all(&p.notes, p.unjudged.awaiting_names.used())
   if count > most_named { p.room.push_all(&p.notes, " and more") }
   p.room.push(&p.notes, '\n')
 }

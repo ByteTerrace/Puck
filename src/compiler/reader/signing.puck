@@ -273,9 +273,9 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     }
     if Enquiring.is_asker(&c.s, said) and f.asker == 0 { f.asker = (sat(c.s.m.params.count - from) + 1) }
     // Only constants store functions, so what has one is handed to no function and to no script.
-    // A view has what its elements have.
+    // A view has what its elements have, and a reference what its struct has.
     let taken = c.s.row(type)
-    let takes = if taken.is.form == .view then c.s.row(taken.is.of) else taken
+    let takes = if taken.is.form == .view or taken.is.form == .reference then c.s.row(taken.is.of) else taken
     if c.s.is_known(type) and takes.is.form != .behaviour and takes.traits & .entries != .none {
       Dispatching.kept_outside(&c, said)
       f.state = .broken

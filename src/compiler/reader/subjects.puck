@@ -86,8 +86,8 @@ export struct Subject {
   filed: Lists.List([u8])        /// the constants that were written for those of this reading ([Filed]),
   named: Lists.List(u32)         /// and the types that have a name then, those of [derived_types] first.
   notes: &[Noted]                /// One for each node, for whoever asks what the names stand for, or none.
-  /// Whether the `migrate` that is read asks for a state before where there is none, so that no value comes of it and
-  /// there is nothing to tell.
+  /// Whether the `migrate` that is read asks for a state before where none is known, so that no value comes of it and
+  /// there is no mistake to tell.
   lacks_before: bool
 }
 

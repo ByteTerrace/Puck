@@ -17,7 +17,7 @@ migrate { wide = 3 best = 0 }
 module Gone
 struct Dog { barks: u32 = 0 age: u8 = 3 }
 state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
-// says N010 placeholder
+// says N010 placeholder "`old` has no member `depth`", "Members are"
 migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 wide = u32(old.depth) }
 module Kinds
 struct Dog { barks: u32 = 0 age: u8 = 3 }
