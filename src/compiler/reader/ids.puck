@@ -186,7 +186,8 @@ export positional fn named(c: &Writing.Writer, node: u32, type: u32, number: u32
   // What fills an open type is stored in 4 bytes at most, and the code of each instance narrows it.
   let stored = if is_open then c.s.plain(.u32) else (c.s.parts(type)[0] else Types.Part()).type
   let one = d.pure(Core.Step(op = .wrap, type = stored), stack([held]))
-  let id = d.pure(Core.Step(op = .make, type = type), stack([one]))
+  // The one atom of an id type is its number. That of an open type is the value itself.
+  let id = if is_open then d.pure(Core.Step(op = .make, type = type), stack([one])) else one
   let maybe = Typing.optional(&c.s, type)
   return Writing.Found(is = .value, type = maybe, value = d.make(maybe, stack([is_there, id])))
 }

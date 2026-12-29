@@ -606,8 +606,8 @@ positional fn no_number(c: &Writing.Writer, found: Writing.Found, node: u32) {
     no_result(&c, node)
     return
   }
-  if let id = Ids.of(&c, found.type) != 0 then found.type else none {
-    Ids.no_arithmetic(&c, node, id)
+  if Ids.of(&c, found.type) != 0 {
+    Ids.no_arithmetic(&c, node, found.type)
     return
   }
   if is.form == .choice and is.marks & .set == .none {
