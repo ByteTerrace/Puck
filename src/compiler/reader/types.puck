@@ -90,6 +90,7 @@ export flags Marks: u32 {
   /// struct of one number, which counts from 1 to `count`, and `called` lists the modules that convert it beside
   /// `home`. Nothing reads that number as a member unless it is one of these.
   id = 4194304
+  without_equality = 8388608  /// A struct declared with `without ==`.
 }
 
 /// What follows for a type from what it is made of.
@@ -184,6 +185,10 @@ export struct Row {
   /// this is.
   same: u32 = 0
   traits: Traits = .none
+  /// The name of the first struct declared with `without ==` that a comparison would reach.
+  without_equality: u32? = none
+  /// The open types a comparison would reach, by their bits in a function's comparison requirements.
+  compared_opens: u64 = 0
   /// The numbers and vectors that a value of it is, as [Pir.Type].
   leaves: u32 = 0
   /// Its bytes in memory, [too_large] if no value has as many, and where the payload of an enum begins.
@@ -210,6 +215,9 @@ export struct Row {
 
 /// The most of these that a type of a program has: all who walk through one count on that.
 export const most_deep: u32 = Pir.most_nested
+
+/// The reason neither equality nor hashing is defined for a value containing the named struct.
+export const no_equality: [u8] = "`{a}` declares `without ==`\nhelp: Call its module's `equal` if it has one, otherwise compare members. Hash only the members used for equality."
 
 /// The bytes of a type of which there can be no value.
 export const too_large: u32 = greatest(u32)
@@ -629,6 +637,16 @@ positional fn know(t: &Table, row: &Row) {
   let it = row.is
   let of = t.row(it.of)
   let inherited = of.traits & (of_any | of_all)
+  if it.form == .array
+      or it.form == .view
+      or it.form == .reference
+      or it.form == .maybe
+      or it.form == .population
+      or it.form == .owner
+      or it.form == .table {
+    row.without_equality = of.without_equality
+    row.compared_opens = of.compared_opens
+  }
   t.found.clear()
   t.offsets.clear()
   t.spots.clear()
@@ -649,6 +667,7 @@ positional fn know(t: &Table, row: &Row) {
         .open
       } else {
         t.leaf(.open, 1, wrap(u16(it.count)))
+        row.compared_opens = 1u64 << min(it.count, 63)
         row.bytes = 1
         when(row.says(.zeroed), startable) | .open
       }
@@ -963,12 +982,15 @@ positional fn know_view(t: &Table, row: &Row, of: Row) -> Traits {
 }
 
 positional fn know_record(t: &Table, row: &Row) -> Traits {
+  if row.says(.without_equality) { row.without_equality = row.is.name }
   var some: Traits = .none
   var every = of_all
   let place = stack(Measures.Extent)
   var fits = true
   for p in t.parts(row.is.parts) {
     let part = t.row(p.type)
+    if row.without_equality == none { row.without_equality = part.without_equality }
+    row.compared_opens = row.compared_opens | part.compared_opens
     var own = part.traits
     if p.start != 0 {
       // What is said is zeros where it is `none`, which is another pattern where the member holds one that fills.
@@ -1009,6 +1031,8 @@ positional fn know_choice(t: &Table, row: &Row) -> Traits {
     has_zero = has_zero or (t.is_zero(p.number) and (p.type == 0 or part.has(.has_zero)))
     fills = fills or (p.type != 0 and t.is_zero(p.number) and part.traits & .fills != .none)
     if p.type == 0 { continue }
+    if row.without_equality == none { row.without_equality = part.without_equality }
+    row.compared_opens = row.compared_opens | part.compared_opens
     holds = true
     if p.by != 0 { some = some | (t.row(p.by).traits & .open) }
     some = some | part.traits | when(part.is.form == .array, .in_place)

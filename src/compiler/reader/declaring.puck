@@ -139,7 +139,9 @@ positional fn record(c: &Writing.Writer, own: &Modules.Declared, name: u32) -> u
     )
   }
   if not is_right or not Scripting.members(&c, own.name, node, &parts) { return 0 }
-  return entered(&c, own, name, parts.used(), if own.is_positional then .positional else .none)
+  var marks: Types.Marks = if own.is_positional then .positional else .none
+  if c.s.tree.without_at(node) != none { marks = marks | .without_equality }
+  return entered(&c, own, name, parts.used(), marks)
 }
 
 positional fn entered(

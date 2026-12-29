@@ -652,6 +652,7 @@ const rules: [[u8]; Code] = [
   table: Read a table element by index.
   result: Return one element or fill a caller's buffer.
   copy: Read array elements in place.
+  equality: A struct declared with `without ==` rules out equality and hashing of any value containing it.
   """,
   T012 = "Foreign calls use scalar types and `foreign puck` requires a fixed argument count.",
   T014 = "A type name must refer to a type in scope.",

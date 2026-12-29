@@ -705,6 +705,14 @@ positional fn given_value(c: &Writing.Writer, state: &Invoked, k: u64) {
     }
     return
   }
+  // Check before loading: a struct with array members stays where it lies.
+  if own.does == .hash and k == 0 {
+    if let name = c.s.row(given.type).without_equality {
+      c.s.tell(.T011, node, Types.no_equality, c.s.text(name), "")
+      state.found[k] = c.broken() else { return }
+      return
+    }
+  }
   var value = Settling.value(&c, given, node)
   if own.does == .hash and value.is == .value and c.s.row(value.type).traits & .entries != .none {
     Dispatching.no_value(&c, node)

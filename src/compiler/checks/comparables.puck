@@ -1,7 +1,8 @@
 /// Which of the types that a function leaves open it compares, which it asks the order of and which ids it makes,
 /// itself or through what it calls, `T011` for a call that gives a type which cannot be compared or ordered, and `T055`
-/// for one that gives an id type which does not name the module that makes its ids. What may be compared holds no view.
-/// What may be ordered has an order of its own, or the call hands over the rule that the function goes by instead.
+/// for one that gives an id type which does not name the module that makes its ids. An open type that is compared may
+/// hold neither a view nor a struct declared with `without ==`. What may be ordered has an order of its own, or the
+/// call hands over the rule that the function goes by instead.
 ///
 /// [Modules.Function.compares] has a bit for each open type. [Modules.Function.ranks] has such bits four times, 16 bits
 /// each: first those whose order is asked for in any case, then those for which it is asked for only where a call
@@ -41,10 +42,10 @@ positional fn at_level(n: u64, level: u32) -> u64 {
   return 1u64 << (own * row_bits + u32(min(n, u64(row_bits) - 1)))
 }
 
-// The type that holds what an array, a view or a place of [type] is of.
+// The type beneath the arrays, views, places and optionals of [type].
 positional fn element_of(types: &Types.Table, type: u32) -> u32 {
   var at = type
-  for _ in 0..16 {
+  for _ in 0..Types.most_deep {
     let row = types.row(at)
     let form = row.is.form
     if form != .array and form != .view and form != .reference and form != .maybe { break }
@@ -102,22 +103,22 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
     if step.op == .bytes_of { made.payloads = made.payloads | types.row(step.number).payloads }
     if step.op == .equal or step.op == .unequal or step.op == .hash or step.op == .rank {
       let v = body.values[body.read(step, 0)] else { continue }
-      let n = open_of(&types, v.type) else { continue }
       if step.op == .rank {
+        let n = open_of(&types, v.type) else { continue }
         made.ranks = made.ranks | at_level(n, guard_of(&types, &m, f, &body, k))
       } else {
-        made.compares = made.compares | bit(n)
+        made.compares = made.compares | types.row(v.type).compared_opens
       }
     } else if step.op == .is_same {
-      if let n = open_of(&types, step.number) { made.compares = made.compares | bit(n) }
+      made.compares = made.compares | types.row(step.number).compared_opens
     } else if step.op == .call {
       let to = m.functions.get(step.number) else { continue }
       if to.compares == 0 and to.ranks == 0 and to.converts == 0 and to.payloads == 0 { continue }
       let given = types.types(step.other)
       handed_on(&types, &made, to, given)
       for n in 0..length(given) {
+        if to.compares & bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
         let own = open_of(&types, given[n]) else { continue }
-        if to.compares & bit(n) != 0 { made.compares = made.compares | bit(own) }
         if to.ranks & at_level(n, 0) != 0 {
           made.ranks = made.ranks | at_level(own, guard_of(&types, &m, f, &body, k))
         }
@@ -140,8 +141,8 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
     let given = types.types(one.types)
     handed_on(&types, &made, to, given)
     for n in 0..length(given) {
+      if to.compares & bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
       let own = open_of(&types, given[n]) else { continue }
-      if to.compares & bit(n) != 0 { made.compares = made.compares | bit(own) }
       if is_ranked_by(to, n) { made.ranks = made.ranks | at_level(own, 0) }
     }
   }
@@ -239,26 +240,31 @@ export positional fn check(
   for step in body.steps {
     for nth in 0..Callorder.runs(&types, &m, step) {
       let number = Callorder.run_by(&body, step, nth) else { continue }
-      let to = m.functions.get(number) else { continue }
+      var to = m.functions.get(number) else { continue }
+      var given = Callorder.given_to(&body, step, nth)
+      // A function table entry closes an open callee into a row whose `whole` holds the summary.
+      if to.marks & .closed != .none and to.whole != nowhere {
+        given = to.given
+        to = m.functions.get(to.whole) else { continue }
+      }
       if to.compares == 0 and to.ranks == 0 and to.converts == 0 and to.payloads == 0 { continue }
-      if barred(&types, &body, step, to, nth, &tree, &book) { break }
-      if lacks_one(&types, &body, step, to, nth, &tree, &book) { break }
+      if barred(&types, step, to, given, &tree, &book) { break }
+      if lacks_one(&types, &body, step, to, nth, given, &tree, &book) { break }
     }
   }
 }
 
-// Tells the first id type that [to], which [step] runs as the one [nth], would make ids of for a module that the type
+// Tells the first id type that [to], given [given_run] at [step], would make ids of for a module that the type
 // does not name. Returns whether there is one.
 positional fn barred(
   types: &Types.Table,
-  body: &Core.Body,
   step: Core.Step,
   to: Modules.Function,
-  nth: u32,
+  given_run: u32,
   tree: &Grammar.Tree,
   book: &Said.Book,
 ) -> bool {
-  let given = types.types(Callorder.given_to(&body, step, nth))
+  let given = types.types(given_run)
   let pairs = types.types(to.converts)
   for k in 0..length(pairs) / 2 {
     let n = pairs[2 * k] else { break }
@@ -280,17 +286,19 @@ positional fn barred(
   return false
 }
 
-// Tells the first type that lacks something for [to], which [step] runs as the one [nth]. Returns whether one does.
+// Tells the first type that lacks something for [to], which [step] runs as the one [nth] with [given_run]. Returns
+// whether one does.
 positional fn lacks_one(
   types: &Types.Table,
   body: &Core.Body,
   step: Core.Step,
   to: Modules.Function,
   nth: u32,
+  given_run: u32,
   tree: &Grammar.Tree,
   book: &Said.Book,
 ) -> bool {
-  let given = types.types(Callorder.given_to(&body, step, nth))
+  let given = types.types(given_run)
   for n in 0..length(given) {
     let type = given[n]
     if to.payloads & bit(n) != 0 and types.row(type).traits & .kept == .none {
@@ -304,6 +312,13 @@ positional fn lacks_one(
         name_of(&types, type),
       )
       return true
+    }
+    if to.compares & bit(n) != 0 {
+      if let name = types.row(type).without_equality {
+        let at = tree.span(step.node)
+        book.tell(.T011, at.start, at.end, Types.no_equality, types.run(name), "")
+        return true
+      }
     }
     let lack = lacking(&types, &body, step, to, nth == 0, n, type)
     if lack == .nothing { continue }

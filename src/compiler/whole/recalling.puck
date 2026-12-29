@@ -211,6 +211,7 @@ positional fn type_digest(c: &Writing.Writer, r: &Read, type: u32) -> [u8] depth
   var rest = row
   rest.is = Types.Type()
   rest.same = 0
+  rest.without_equality = none
   rest.leaves = 0
   rest.offsets = 0
   rest.spots = 0

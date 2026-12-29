@@ -69,6 +69,8 @@ export struct Subject {
   worked: Lists.List(Worked)
   /// The reader runs no code. What the item that is read wants run stands here,
   wanted: Lists.List(Wanted)
+  /// Code run before it is known which open types its callees compare or hash.
+  constant_calls: Lists.List(Core.Code)
   answers: Lists.List(Answer)    /// what was run for it, in the order in which it asked,
   answered: Lists.List(Edges.End)
   nth: u32                       /// and how often it asked in this reading.
