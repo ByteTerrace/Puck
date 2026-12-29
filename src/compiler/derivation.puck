@@ -1141,7 +1141,7 @@ positional fn ids_over(w: &Work, o: Value, q: Type, n: Value, p: Type) -> bool {
 // The bits that say `none` in the `T?` [of], which is one number.
 fn none_of(of: Type) -> u128 {
   let part = of.own[wrap(length(of.own) - 1)] else { return 0 }
-  return Layouts.none_pattern(types = of.own, text = of.text, part = part) else 0
+  return Layouts.none_pattern(part) else 0
 }
 
 // Carries [o] into [n], a `T?`, where [o] is no optional or one of the two is one number. `none` stays `none`, and what
