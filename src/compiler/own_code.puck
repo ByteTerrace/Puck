@@ -750,6 +750,8 @@ example {
     let other = filled_with(&room, one, now, "", "", "")
     other.faults == "" and other.prover != there.prover and other.price == there.price
   }
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }
 
 example {
@@ -767,6 +769,8 @@ example {
   // What a task reaches that is handed to threads counts.
   let dear = filled_with(&room, "", "", "Other.dear", "made", "")
   dear.prover == there.prover and dear.price != there.price
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }
 
 example {
@@ -784,6 +788,8 @@ example {
   // One that the passes wrote into its callers is in their code alone.
   let written_in = filled_with(&room, "", "", "", "", "Other.own")
   written_in.faults == "" and written_in.prover != there.prover and written_in.price == there.price
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }
 
 example {
@@ -806,6 +812,8 @@ example {
   let unmade = filled_with(&room, "", "", "", "", "Prover.walk")
   Texts.starts_with(text = unmade.prover, front = mark) and unmade.price == there.price
   Texts.starts_with(text = unmade.faults, front = "puckc: no digest of the prover: the program has no code of ")
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }
 
 // Reads into [m] a module with a table that holds [mark] and [behind].
@@ -847,4 +855,6 @@ example {
   constants[8..40] == digest and all(for k in 0..64 { (k >= 8 and k < 40) or constants[k] == 0 })
   // Another file has another digest.
   fill_program(&m, at, &constants, "a File") and constants[8..40] != digest
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }
