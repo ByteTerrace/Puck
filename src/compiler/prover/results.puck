@@ -102,7 +102,6 @@ export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
   if own.op == .reveal { revealed(&k, v, a) }
   if own.op == .look_up { Whereabouts.looked_up(&k, v, own.number, x_range(&k, a)) }
   if own.op == .load { Whereabouts.loaded(&k, own, a) } else { knows(&k, own, v, a, b) }
-  if own.op == .add or own.op == .subtract { held_where_made(&k, v) }
   Whereabouts.places(&k, v)
 }
 
@@ -143,18 +142,6 @@ positional fn nearer(k: &Proof.Knowledge, v: u32) {
   let limits = Proof.limits(&k, own.type)
   if Proof.range_of(&k, v).within(limits) or not Bounding.fits(&k, v, limits) { return }
   k.r.narrow(v, limits)
-}
-
-// Notes that the sum or difference [v] lies in its type where it is made, if what is known there says so and the ends
-// of its parts do not: behind `start < used` the number `used - start` of two `u64` is not below 0. Code is made for
-// what is noted here ([Proven.range]), so a comparison with `used - start` takes one word, and without the note two.
-// What a question behind the step says would not hold here, so nothing later adds to the note.
-positional fn held_where_made(k: &Proof.Knowledge, v: u32) {
-  nearer(&k, v)
-  let own = k.body.value(v)
-  if own.unit != 0 or not Proof.is_sure(&k) { return }
-  let limits = Proof.limits(&k, own.type)
-  if Proof.range_of(&k, v).within(limits) { if let to = &k.made[v] { to = to.meet(limits) } }
 }
 
 // Between which numbers the step [own] of [a] and [b] gives one.
