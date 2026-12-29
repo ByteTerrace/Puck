@@ -342,6 +342,8 @@ example {
   // What comes from outside is not here to be read.
   key_with(&room, "outside", "", "", front, &i) == ""
   key_with(&room, "nowhere", "", "", front, &i) != key
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }
 
 example {
@@ -388,6 +390,8 @@ example {
     let there = key_with(&room, "main", "", "", front, &other)
     length(there) == Pens.digest_bytes and there != key
   }
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }
 
 example {

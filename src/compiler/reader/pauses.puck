@@ -457,7 +457,7 @@ export positional fn begins_each(
     return false
   }
   if over.is_right and over.over != .numbers and not is_there_again(&c, parts.from) {
-    Scripting.no_elements(&c, node)
+    Scripting.no_elements(&c, node, holds_call(&c, parts.from))
     return false
   }
   let d = &c.draft
@@ -584,10 +584,15 @@ export positional fn reads_again(c: &Writing.Writer, walk: Writing.Walk, parts: 
   d.call_value(made.value, own.name)
 }
 
+// Whether a call stands anywhere in the node [from].
+positional fn holds_call(c: &Writing.Writer, from: u32) -> bool {
+  return any(for at in from..max(from, c.s.tree.node(from).next) { c.s.kind(at) == .Invoke })
+}
+
 // Whether what the node [from] names is there again behind a `wait`: a place of a state, or a constant, which the source
 // names with no call in it. A local holds a view, or lies on the frame of a tick that is over.
 positional fn is_there_again(c: &Writing.Writer, from: u32) -> bool {
-  if any(for at in from..max(from, c.s.tree.node(from).next) { c.s.kind(at) == .Invoke }) { return false }
+  if holds_call(&c, from) { return false }
   var base = from
   while c.s.kind(base) == .Select
       or c.s.kind(base) == .Element

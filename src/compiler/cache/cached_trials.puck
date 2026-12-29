@@ -442,6 +442,8 @@ example {
   let nobody = stack([Book; 1])
   lay(&nobody[0], "", stack([7u32]), stack([u8; 4096]))
   steps_key(&room, &nobody, first_sample, "f", [1], "") == ""
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }
 
 // What a program of the examples is made of. Its function `f` calls `g`, or where [leads] says so something else.
@@ -564,6 +566,8 @@ example {
   made_key(&room, &book, Made(leads = "h", sort = .table)) == ""
   made_key(&room, &book, Made(leads = "h")) == ""
   made_key(&room, &book, Made(leads = "e", sort = .import)) == ""
+  // The arena held all of it: without that some of what is asked above can hold of nothing.
+  not room.short
 }
 
 example {

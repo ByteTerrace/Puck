@@ -12,6 +12,10 @@ script written() {
   // says E015 "A loop over a view cannot wait"
   for _: u32 in [sum, 2] { wait 1 tick }
 }
+script called() {
+  // says E015 "A loop cannot wait over an expression with a call"
+  for _ in items[0..least(sum, 2u32)] { wait 1 tick }
+}
 script reference() {
   for boat in boats {
     // says T026, E015 "`part` refers into `boat`"
@@ -28,7 +32,7 @@ script row() {
     sum = wrap(sum + part.w)
   }
 }
-begin { local() written() reference() row() }
+begin { local()  written()  called()  reference()  row() }
 
 // A view that a script would take is refused where it is said.
 module Given

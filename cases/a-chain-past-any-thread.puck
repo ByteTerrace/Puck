@@ -1,0 +1,14 @@
+// puckc link --platform windows --out-file out/own/program fails "bytes of stack, and a thread of a program has at most"
+// puckc link --platform linux --out-file out/own/program fails "bytes of stack, and a thread of a program has at most"
+
+/// A function with a buffer of 1 MiB that can have 4096 calls of itself open takes more than any thread is given, so no
+/// program is made of it.
+raw module Deep
+fn sink(n: u32) -> u32 depth 4096 {
+  let b = stack([u8; 1048576])
+  b[n % 1048576] = 1
+  if n == 0 { return u32(b[n % 1048576]) }
+  let below = sink(n - 1)
+  return wrap(below + u32(b[n % 1048575 + 1]))
+}
+entry(start: ptr) -> u32 { return sink(if start == null then 1 else 2) }

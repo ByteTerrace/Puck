@@ -219,6 +219,19 @@ export positional fn long_enough(s: &Subjects.Subject, own: Core.Step, one: Prov
   )
 }
 
+// A room is what a frame keeps for one thing: what `stack` makes, a list and a local array. No one of them takes more
+// than [Types.most_stack_bytes]. The counts of a buffer are held to that where they are asked. This is every other room
+// of [body], the code of the function [f]. The size of a type that is left open is not known here.
+export positional fn rooms(s: &Subjects.Subject, body: &Core.Body, f: Modules.Function) {
+  for own in body.steps {
+    if own.op != .stack { continue }
+    let row = s.row(s.row(own.type).is.of)
+    if row.traits & .open != .none or row.bytes == Types.too_large or row.bytes <= Types.most_stack_bytes { continue }
+    s.book.number = Types.most_stack_bytes
+    s.tell(.R008, if own.node == 0 then f.node else own.node, Types.room_too_large, s.kept.decimal(row.bytes), "")
+  }
+}
+
 // A view cannot have as many elements as somebody asks for.
 export positional fn counts(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   if is_no_count(one.first) {
