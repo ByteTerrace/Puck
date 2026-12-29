@@ -955,13 +955,7 @@ positional fn fits_stack(c: &Writing.Writer, node: u32, type: u32) -> bool {
   let row = c.s.row(type)
   if row.traits & .open != .none or row.bytes <= Types.most_stack_bytes { return true }
   c.s.book.number = Types.most_stack_bytes
-  c.s.tell(
-    .R008,
-    node,
-    "This stack buffer takes more than {number} bytes\nhelp: Limit the length.",
-    "",
-    "",
-  )
+  c.s.tell(.R008, node, "This stack buffer takes more than {number} bytes\nhelp: Limit the length.", "", "")
   return false
 }
 

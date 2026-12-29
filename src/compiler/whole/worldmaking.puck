@@ -721,8 +721,8 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
     for block in plan.blocks {
       // Each earlier name is a part of the clause, and no name of its own.
       let was = lineage != nowhere and any(for part in wrap(lineage + 1)..tree.node(lineage).next {
-        tree.kind(part) == .Name and tree.text_of(part) == block.key
-      })
+            tree.kind(part) == .Name and tree.text_of(part) == block.key
+          })
       if block.key != key and not was { continue }
       let mark = migrated_mark(&w, block.key, said)
       if any(for x in plan.migrations { x.from == mark }) { continue }
