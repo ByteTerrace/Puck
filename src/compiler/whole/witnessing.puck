@@ -384,9 +384,9 @@ positional fn play_replay(
   if not is_same { return false }
   let known = Shell.version(file)
   let text = m.read(file) else ""
-  let left = Stores.unheld(&m, text, native)
-  if left != "" { return wrong.add(&m, [m.shown(file), ": ", left]) }
-  let now = Stores.with_states(&m, text, native)
+  let made = Stores.with_states(&m, text, native)
+  if made.why != "" { return wrong.add(&m, [m.shown(file), ": ", made.why]) }
+  let now = made.text
   if now == text { return true }
   if keep {
     wrong.kept.push(

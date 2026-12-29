@@ -86,6 +86,7 @@ import Processors
 import ReplayFiles
 import Root
 import RunRecords
+import Saves
 import Sha256
 import Shell
 import Supplies
@@ -253,7 +254,8 @@ export enum Through: u8 { nothing = 0 web = 1 wide = 2 }
 export struct Flight {
   by: Watcher = Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
   begun: u64 = 0           /// How much of the log there was when the host began,
-  from: u64 = 0            /// and how much of it has been heard.
+  recorded: u64 = 0        /// how many bytes of records there were then,
+  from: u64 = 0            /// and how many of them have been heard.
   follows: bool = false        /// Whether edits of the sources go to the worlds.
   /// What the worlds said since the last edit. The caller of [launch] sets how many plans they begin with.
   edited: Edited = Edited()
@@ -350,7 +352,7 @@ export positional fn leave(m: &Shell.Shell) {
 /// In a store, the file in which the plans that the worlds are to take are named (`spec/abi.md` §5).
 export const plans_named: [u8] = "/edit"
 
-// In a store, what the node says.
+// In a store, what the node and the host say for people.
 const log_name: [u8] = "/log.txt"
 
 // In a store, the folder of the saves and of what they are made of.
@@ -444,7 +446,7 @@ export struct Play {
   code: u32
   seed: [u8]     // Its digits.
   goes_on: bool  // Whether one of the worlds goes on from its save.
-  from: u64      // How much of the log lies behind it, where the worlds played before.
+  from: u64      // How much of the records lies behind it, where the worlds played before.
   through: Through  // Whether the images of the worlds go through WebAssembly.
   said: u64      // The file that the host says things to, or 0 for where this program does.
   bond: Os.Bond  // By which the host hears that this program ends, or wants it to.
@@ -473,7 +475,7 @@ positional fn add_number(m: &Shell.Shell, p: &Play, word: [u8], number: u64) {
   add(&m, &p, m.room.decimal(number))
 }
 
-// How many bytes the log of the store has.
+// The log of the store, what is said there for people.
 export positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] {
   return m.read(m.room.joined([root, log_name])) else ""
 }
@@ -540,9 +542,10 @@ example {
   not is_early(e = &e) and not is_early(e = &other)
 }
 
-// Reads from the log which plans the worlds have taken, and keeps their names in the folder `w`.
+// Reads from the records which plans the worlds have taken, and keeps their names in the folder `w`. Returns where
+// the next look begins.
 positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Made], e: &Edited) -> u64 {
-  let log = heard(&m, root)
+  let log = Saves.records_of(&m, root)
   let rest = stack(Texts.Cursor(rest = log[from..] else ""))
   while true bound greatest(u32) {
     let line = rest.read_until('\n') else { break }
@@ -590,7 +593,7 @@ positional fn named_in(objects: [Shell.Path], digits: [u8]) -> [u8] {
 // migration for the state that is there, and the node would refuse it, and each one after it too. Returns `false` once it
 // said that the plans cannot be listed.
 export positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists.List(Saved)) -> bool {
-  let log = heard(&m, p.root)
+  let log = Saves.records_of(&m, p.root)
   p.from = length(log)
   let objects = stack(Lists.List(Shell.Path))
   if not m.list(p.objects, false, &objects) { return false }
@@ -730,7 +733,7 @@ export positional fn take_store(
   if o.seed != "" { let _ = read_seed(o.seed, &seed) }
   // The seed of a new world is chance, unless somebody says it.
   var has_seed = o.seed != "" or Os.random(to = &seed[0..4])
-  let log = heard(&m, p.root)
+  let log = Saves.records_of(&m, p.root)
   let objects = stack(Lists.List(Shell.Path))
   let _ = m.list(p.objects, false, &objects)
   for name in names {
@@ -875,7 +878,10 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   }
   let there = length(heard(&m, p.root))
   f.begun = if o.joins then there else begins_at(there)
-  f.from = if o.joins then min(p.from, f.begun) else f.begun
+  // The records of an earlier run are read above, and are not taken for those of this one.
+  if not o.joins { Shell.remove(m.room.joined([p.root, RunRecords.file])) }
+  f.recorded = length(Saves.records_of(&m, p.root))
+  f.from = min(p.from, f.recorded)
   f.follows = o.ticks == 0 and o.frames == 0 and by.given == null
   f.wait = pause(spent = 0)
   if by.quiet {
@@ -938,7 +944,7 @@ export positional fn land(
   let by = f.by
   let _ = hear(&m, p.root, f.from, known, &f.edited)
   if p.said != 0 { Os.close(file = p.said) }
-  let log = heard(&m, p.root)[f.begun..] else ""
+  let log = Saves.records_of(&m, p.root)[f.recorded..] else ""
   // A host that failed has not said what became of each `holds`, and its code says that it failed.
   let is_held = hold(&m, &p, log, o.quiet, if p.code == 0 then o.bytes else "", &told)
   // Nobody watches a run of so many ticks, so its code says that a world did not come to them.
@@ -1203,9 +1209,9 @@ positional fn next_holds(reader: &ReplayFiles.Reader, step: &ReplayFiles.Step) -
   return false
 }
 
-// Whether [held] has a record for each `holds` of the replay [text]. Says the first line that has none.
+// Whether [held] has a record for each `holds` of the replay [text], of that very line. Says the first that has none.
 positional fn is_complete(m: &Shell.Shell, text: [u8], held: [u8]) -> bool {
-  let why = unrecorded_in(&m, text, held, false)
+  let why = splice(&m, text, held, false, stack(Lists.List(u8)))
   if why == "" { return true }
   Shell.warn(m.room.joined(["puckc: ", why, "\n"]))
   return false
@@ -1220,18 +1226,26 @@ positional fn gather_held(m: &Shell.Shell, held: [u8], to: &Lists.List(RunRecord
   }
 }
 
-// What the run says of the first `holds` of the replay [text] that it has no record for, or, with [digests], no state.
-// Nothing if there is none. The records [held] are in the order of the lines of the replay, as a run comes to them.
-positional fn unrecorded_in(m: &Shell.Shell, text: [u8], held: [u8], digests: bool) -> [u8] {
+// Holds each `holds` of the replay [text] against its record among [held], which are in the order of the lines of the
+// replay, as a run comes to them. Puts [text] with the states of the records behind them to [to], and returns nothing.
+// Or returns what is wrong: a record that is of another text, none for a `holds`, one that is of another world, tick,
+// time within the tick or expected state than its line says, or with [digests] one that has no state. What is in [to]
+// is then nothing to use.
+positional fn splice(m: &Shell.Shell, text: [u8], held: [u8], digests: bool, to: &Lists.List(u8)) -> [u8] {
   // A run that played no replay has no text, which no `holds` is missed in.
   if text == "" or not ReplayFiles.is_text(text) { return "" }
   let records = stack(Lists.List(RunRecords.Record))
   gather_held(&m, held, &records)
   let all = records.used()
+  let of_text = m.room.hex(digest_of(&m, text))
+  if any(for one in all where one.of_text != of_text) {
+    return "it is no longer the text that was played: it was changed during the run"
+  }
   let reader = stack(ReplayFiles.Reader)
   let step = stack(ReplayFiles.Step)
   reader.open(text)
   if not reader.read_head(stack(ReplayFiles.Head)) { return reader.wrong }
+  var from: u64 = 0
   var next: u32 = 0
   while next_holds(&reader, &step) bound greatest(u32) {
     while next < records.count bound greatest(u32) {
@@ -1239,32 +1253,38 @@ positional fn unrecorded_in(m: &Shell.Shell, text: [u8], held: [u8], digests: bo
       wrap(next += 1)
     }
     let found = all[next] else RunRecords.Record()
-    let is_it = found.line == step.line and found.world == step.world
-    if is_it and (found.digest != "" or not digests) { continue }
-    let why: [u8] = if not is_it then "the run has no record of it" else match found.verdict {
+    let why: [u8] = if found.line != step.line then "the run has no record of it"
+        else if found.world != step.world
+            or found.tick != step.tick
+            or found.after != step.after
+            or found.expected != step.words then "the record of that line is of another `holds`"
+        else if found.digest != "" or not digests then ""
+        else match found.verdict {
           stateless { "it has no state" }
           absent { "no world of this name runs by itself" }
           unreached, unasked { "the run ended before that" }
-          same, differs, unsaid { "" }
+          same, differs, unsaid { "the run came to no state for it" }
         }
-    return m.room.joined([
-      "line ",
-      m.room.decimal(step.line),
-      " of the replay says what `",
-      step.world,
-      "` holds after tick ",
-      m.room.decimal(step.tick),
-      ", and ",
-      why
-    ])
+    if why != "" {
+      return m.room.joined([
+        "line ",
+        m.room.decimal(step.line),
+        " of the replay says what `",
+        step.world,
+        "` holds after tick ",
+        m.room.decimal(step.tick),
+        ", and ",
+        why
+      ])
+    }
+    if found.digest == "" { continue }
+    m.room.push_all(&to, text[from..step.world_ends] else "")
+    m.room.push(&to, ' ')
+    m.room.push_all(&to, found.digest)
+    from = step.state_ends
   }
+  m.room.push_all(&to, text[min(from, length(text))..])
   return ""
-}
-
-/// What is said of the first `holds` of the replay [text] that the run that handed on [held] came to no state for, or
-/// nothing if it has one for each: what has to be so before [with_states] writes them anew.
-export positional fn unheld(m: &Shell.Shell, text: [u8], held: [u8]) -> [u8] {
-  return unrecorded_in(&m, text, held, true)
 }
 
 // Says from the records in the log of a run which states are not what its replay says, and what was recorded, and puts
@@ -1548,27 +1568,82 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
 // What a run knows of one world, as `<name> <WorldId><rank> <digest>`, which sorts by name, then world, then rank: rank
 // 0 has the checkpoint of the index, 1 the one of the log, which alone tells of a world that replays alone, 2 is an entry
 // without one and 3 a world that never ticked.
-positional fn known_of(m: &Shell.Shell, name: [u8], id: [u8], rank: [u8], digest: [u8]) -> Shell.Path {
-  return Shell.Path(text = m.room.joined([name, " ", id, rank, " ", digest]))
+// What the index of a store or a record says of one world.
+struct Seen {
+  name: [u8] = ""
+  id: [u8] = ""
+  source: Source = .entry
+  tick: u64 = 0      // Of what it holds, for a source that has a state.
+  digest: [u8] = ""  // The digest of the checkpoint, or for [Source.left] that of what it holds.
+  state: [u8] = ""   // The state hash, for [Source.left].
 }
 
-// Puts what the index and the [log] know of each world of the store behind [to], in order. Returns whether all of it
-// could be read.
-positional fn gather_worlds(m: &Shell.Shell, p: &Play, log: [u8], to: &Lists.List(Shell.Path)) -> bool {
+// Where that is from. Of what says a state of one tick, the first counts.
+enum Source: u8 {
+  saved_entry = 0  // The index has a save.
+  saved = 1        // A record says the save with which it ended.
+  left = 2         // A record says what it held when it left the run.
+  entry = 3        // The index has it without a save.
+  unticked = 4     // A record says that it never ticked.
+}
+
+// The sort key of the [Seen] number [k]: the worlds follow each other by name and WorldId, and of each comes first what
+// says its state at the latest tick, then an entry without a save, then that it never ticked.
+positional fn key_of(m: &Shell.Shell, one: Seen, k: u32) -> Shell.Path {
+  let group: [u8] = match one.source { saved_entry, saved, left { "0" } entry { "1" } unticked { "2" } }
+  let back = m.room.decimal(greatest(u64) - one.tick)
+  let zeros_before: [u8] = "00000000000000000000"[0..sat(20 - length(back))] else ""
+  return Shell.Path(
+    text = m.room.joined([
+      one.name,
+      " ",
+      one.id,
+      group,
+      zeros_before,
+      back,
+      m.room.decimal(u64(one.source)),
+      " ",
+      m.room.decimal(k)
+    ]),
+  )
+}
+
+positional fn see_world(m: &Shell.Shell, seen: &Lists.List(Seen), keys: &Lists.List(Shell.Path), one: Seen) {
+  m.room.push(&keys, key_of(&m, one, seen.count))
+  m.room.push(&seen, one)
+}
+
+// Puts what the index and the records [log] know of each world of the store into [seen], and their keys into [keys], in
+// order. Returns whether all of it could be read.
+positional fn gather_worlds(
+  m: &Shell.Shell,
+  p: &Play,
+  log: [u8],
+  seen: &Lists.List(Seen),
+  keys: &Lists.List(Shell.Path),
+) -> bool {
   let entries = stack(Lists.List(Entered))
   var is_read = all_entries(&m, &entries)
   if not is_read { Shell.warn(m.room.joined(["puckc: cannot read the world entries in `", p.root, "`\n"])) }
   for k in 0..entries.count {
     let one = entries.used()[k] else { continue }
-    let is_saved = not Views.is_zero(of = one.newer)
-    m.room.push(
-      &to,
-      known_of(
-        &m,
-        one.family,
-        m.room.hex(one.id),
-        if is_saved then "0" else "2",
-        if is_saved then m.room.hex(one.newer) else "",
+    if Views.is_zero(of = one.newer) {
+      see_world(&m, &seen, &keys, Seen(name = one.family, id = m.room.hex(one.id)))
+      continue
+    }
+    // A save that cannot be read comes before any record, so that it is told.
+    let at = checkpoint(&m, p.root, m.room.copy(one.newer))
+    let tick: u64 = if let c = &at[0] then c.tick else greatest(u64)
+    see_world(
+      &m,
+      &seen,
+      &keys,
+      Seen(
+        name = one.family,
+        id = m.room.hex(one.id),
+        source = .saved_entry,
+        tick = tick,
+        digest = m.room.hex(one.newer),
       ),
     )
   }
@@ -1581,47 +1656,58 @@ positional fn gather_worlds(m: &Shell.Shell, p: &Play, log: [u8], to: &Lists.Lis
       is_read = false
       continue
     }
-    if record.kind == .saved { m.room.push(&to, known_of(&m, record.world, record.id, "1", record.digest)) }
-    if record.kind == .unticked { m.room.push(&to, known_of(&m, record.world, record.id, "3", "")) }
+    var one = Seen(name = record.world, id = record.id, tick = record.tick, digest = record.digest)
+    if record.kind == .saved {
+      one.source = .saved
+    } else if record.kind == .left {
+      one.source = .left
+      one.state = record.state
+    } else if record.kind == .unticked {
+      one.source = .unticked
+    } else {
+      continue
+    }
+    see_world(&m, &seen, &keys, one)
   }
-  m.sort_paths(&to.used())
+  m.sort_paths(&keys.used())
   return is_read
 }
 
-// A world with a save: its WorldId and the digest of its checkpoint.
-struct Chosen { id: [u8] digest: [u8] }
-
-// Puts the worlds of [name] that have a save behind [to], in the order of their WorldIds. Sets [waits] to what is said
-// of one that needs none. Returns `false` once it said which lacks one that it should have.
+// Puts what each world of [name] that has a state holds behind [to], in the order of their WorldIds, out of what [seen]
+// says in the order of [keys]. Sets [waits] to what is said of one that needs none. Returns `false` once it said which
+// lacks one that it should have.
 positional fn choose(
   m: &Shell.Shell,
   p: &Play,
   worlds: [Made],
-  known: [Shell.Path],
+  seen: [Seen],
+  keys: [Shell.Path],
   name: [u8],
-  to: &Lists.List(Chosen),
+  to: &Lists.List(Seen),
   waits: &[[u8]; 1],
 ) -> bool {
   let front = m.room.joined([name, " "])
   var last: [u8] = ""
   var is_good = true
-  for k in 0..length(known) {
-    let item = known[k].text
+  for k in 0..length(keys) {
+    let item = keys[k].text
     if not Texts.starts_with(text = item, front = front) { continue }
     let rest = item[min(length(front), length(item))..]
     let id = rest[0..64] else { continue }
     // Only the first of a world counts.
     if id == last { continue }
     last = id
-    let rank = rest[64] else '2'
-    if rank == '0' or rank == '1' {
-      m.room.push(&to, Chosen(id = id, digest = rest[min(66, length(rest))..]))
+    let number = Texts.parse_u64(text = Texts.nth_part(item, ' ', 2)) else 0
+    let at: u32 = number else { continue }
+    let one = seen[at] else { continue }
+    if one.source == .saved_entry or one.source == .saved or one.source == .left {
+      m.room.push(&to, one)
       continue
     }
-    let next = (known[k + 1] else Shell.Path()).text
+    let next = (keys[k + 1] else Shell.Path()).text
     if is_started(&m, &p, worlds, name) {
       waits[0] = " starts on request and has no save of its own\n"
-    } else if rank == '3' or Texts.starts_with(text = next, front = m.room.joined([front, id, "3"])) {
+    } else if one.source == .unticked or Texts.starts_with(text = next, front = m.room.joined([front, id, "2"])) {
       waits[0] = " has no save because it has never run a tick\n"
     } else {
       let short = id[0..8] else ""
@@ -1630,6 +1716,34 @@ positional fn choose(
     }
   }
   return is_good
+}
+
+// Of a world that was saved and that left, the latest tick counts, whatever the digests are, and every world of a name
+// is there, also one that only a record of its leaving knows.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let a: [u8] = "00000000000000000000000000000000000000000000000000000000000000aa"
+  let b: [u8] = "00000000000000000000000000000000000000000000000000000000000000bb"
+  let seen = stack(Lists.List(Seen))
+  let keys = stack(Lists.List(Shell.Path))
+  see_world(&m, &seen, &keys, Seen(name = "w", id = a, source = .saved, tick = 3, digest = "01"))
+  see_world(&m, &seen, &keys, Seen(name = "w", id = a, source = .saved, tick = 30, digest = "99"))
+  see_world(&m, &seen, &keys, Seen(name = "w", id = a, source = .saved, tick = 9, digest = "02"))
+  see_world(&m, &seen, &keys, Seen(name = "w", id = b, source = .left, tick = 7, digest = "77", state = "88"))
+  see_world(&m, &seen, &keys, Seen(name = "ww", id = a, source = .saved, tick = 90, digest = "55"))
+  m.sort_paths(&keys.used())
+  let chosen = stack(Lists.List(Seen))
+  let waits = stack([[u8]; 1])
+  let p = stack(Play)
+  choose(&m, &p, [], seen.used(), keys.used(), "w", &chosen, waits)
+  chosen.count == 2 and waits[0] == ""
+  let first = chosen.used()[0] else { return false }
+  let second = chosen.used()[1] else { return false }
+  first.id == a and first.tick == 30 and first.digest == "99"
+  second.id == b and second.source == .left and second.tick == 7
 }
 
 // One digest of the fingerprints or state hashes [all] of the worlds of a name, which follow each other in the order of
@@ -1689,14 +1803,23 @@ positional fn say_all(
   shows: bool,
 ) -> bool {
   let whole = stack(Lists.List(u8))
-  let known = stack(Lists.List(Shell.Path))
-  var is_good = gather_worlds(&m, &p, log, &known)
+  let seen = stack(Lists.List(Seen))
+  let keys = stack(Lists.List(Shell.Path))
+  var is_good = gather_worlds(&m, &p, log, &seen, &keys)
   for name in names {
-    let chosen = stack(Lists.List(Chosen))
+    let chosen = stack(Lists.List(Seen))
     let waits = stack([[u8]; 1])
-    if not choose(&m, &p, worlds, known.used(), name.text, &chosen, waits) { is_good = false }
+    let is_told = not choose(&m, &p, worlds, seen.used(), keys.used(), name.text, &chosen, waits)
+    if is_told { is_good = false }
     if chosen.count == 0 {
-      if waits[0] == "" { continue }
+      if waits[0] == "" {
+        // A run that says nothing of a world has compared nothing of it.
+        if not is_told {
+          Shell.warn(m.room.joined(["puckc: the run has nothing of any world `", name.text, "`\n"]))
+          is_good = false
+        }
+        continue
+      }
       tell(&m, &told, RunRecords.Record(kind = .waits, world = name.text))
       if shows { Shell.say(m.room.joined([name.text, waits[0]])) }
       continue
@@ -1710,6 +1833,19 @@ positional fn say_all(
       let short = one.id[0..8] else ""
       // Several worlds of a name are told apart by the beginning of their WorldId, as in the log.
       let called = if chosen.count == 1 then name.text else m.room.joined([name.text, " ", short])
+      if one.source == .left {
+        let held: &[u8] = m.room.zeros(Holdings.fingerprint_bytes)
+        let state: &[u8] = m.room.zeros(Holdings.fingerprint_bytes)
+        let _ = Texts.read_hex(text = one.digest, to = &held)
+        let _ = Texts.read_hex(text = one.state, to = &state)
+        m.room.push_all(&states, state)
+        m.room.push_all(&prints, held)
+        latest = max(latest, one.tick)
+        let after = m.room.joined([called, " left the run after tick ", m.room.decimal(one.tick)])
+        m.room.push_all(&whole, m.room.joined(["# ", after, "\n"]))
+        if shows { Shell.say(m.room.joined([after, ", state ", one.state, ", holds ", one.digest, "\n"])) }
+        continue
+      }
       let digest: &[u8] = m.room.zeros(Pens.digest_bytes)
       let _ = Texts.read_hex(text = one.digest, to = &digest)
       let c = &checkpoint(&m, p.root, digest)[0] else {
@@ -1878,55 +2014,94 @@ export positional fn lines_of(m: &Shell.Shell, text: [u8], front: [u8]) -> [u8] 
   return all.used()
 }
 
-// The replay [text] with the states of [held] behind each `holds`, the records that a run of it handed on. A `holds`
-// for which they have none stays as it is, which [unheld] tells.
-export positional fn with_states(m: &Shell.Shell, text: [u8], held: [u8]) -> [u8] {
-  let records = stack(Lists.List(RunRecords.Record))
-  gather_held(&m, held, &records)
-  let found = records.used()
-  let reader = stack(ReplayFiles.Reader)
-  let step = stack(ReplayFiles.Step)
-  reader.open(text)
-  if not reader.read_head(stack(ReplayFiles.Head)) { return text }
+/// A replay with the states that a run came to behind its `holds`, or why there is none and nothing is to be written.
+export struct Spliced { text: [u8] = "" why: [u8] = "" }
+
+/// The replay [text] with the states of [held] behind each `holds`, the records that a run of it handed on. There is
+/// one only if the run played this very text and came to a state for each of its `holds`.
+export positional fn with_states(m: &Shell.Shell, text: [u8], held: [u8]) -> Spliced {
   let all = stack(Lists.List(u8))
-  var from: u64 = 0
-  var next: u32 = 0
-  while next_holds(&reader, &step) bound greatest(u32) {
-    while next < records.count bound greatest(u32) {
-      if (found[next] else RunRecords.Record()).line >= step.line { break }
-      wrap(next += 1)
-    }
-    let one = found[next] else RunRecords.Record()
-    if one.line != step.line or one.world != step.world or one.digest == "" { continue }
-    m.room.push_all(&all, text[from..step.world_ends] else "")
-    m.room.push(&all, ' ')
-    m.room.push_all(&all, one.digest)
-    from = step.state_ends
-  }
-  m.room.push_all(&all, text[min(from, length(text))..])
-  return all.used()
+  let why = splice(&m, text, held, true, &all)
+  return if why == "" then Spliced(text = all.used()) else Spliced(why = why)
+}
+
+// A `held` as a run of the replay [tape] hands it on, a line with its end.
+positional fn held_of(m: &Shell.Shell, tape: [u8], of: RunRecords.Record) -> [u8] {
+  var record = of
+  record.kind = .held
+  record.id = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+  record.of_text = m.room.hex(digest_of(&m, tape))
+  record.verdict = if record.digest == "" then .unreached
+      else if record.expected == "" then .unsaid
+      else if record.expected == record.digest then .same
+      else .differs
+  let w = stack(Texts.Writer(to = m.room.zeros(RunRecords.fixed_most + 16)))
+  RunRecords.put(&w, record)
+  return m.room.joined([w.shortened(), "\n"])
 }
 
 // A `holds` with a time within its tick is found by its line as any other. One without a state, or with a remark, gets
-// the state where it stands, and two worlds keep theirs apart.
+// the state where it stands, and two worlds keep theirs apart, also in one tick. The text can end its lines as Windows
+// does.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
   let m = stack(Shell.Shell)
   m.room.open(&arena.source)
-  let tape: [u8] = "world a\nworld b\nseed 1\n4+15000 holds a 00000000000000000000000000000000  # storm\n9 holds b\n9 end\n"
-  let held: [u8] = "held a 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 4 15000 4 00000000000000000000000000000000 differs 11111111111111111111111111111111 .\nheld b 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 9 0 5 - unsaid 22222222222222222222222222222222 .\n"
-  with_states(
+  let was: [u8] = "00000000000000000000000000000000"
+  let one: [u8] = "11111111111111111111111111111111"
+  let two: [u8] = "22222222222222222222222222222222"
+  let tape: [u8] = "world a\r\nworld b\r\nseed 1\r\n4+15000 holds a 00000000000000000000000000000000  # storm\r\n4+15000 holds b\r\n9 end\r\n"
+  let first = held_of(
     &m,
     tape,
-    held,
-  ) == "world a\nworld b\nseed 1\n4+15000 holds a 11111111111111111111111111111111  # storm\n9 holds b 22222222222222222222222222222222\n9 end\n"
-  unheld(&m, tape, held) == ""
-  // A run that ended before the second one says so, and leaves it.
-  let early: [u8] = "held b - 9 0 5 - unreached - .\n"
-  with_states(&m, tape, early) == tape
-  Texts.find(text = unheld(&m, tape, early), part = "line 4 of the replay") != none
-  Texts.find(text = unheld(&m, tape, ""), part = "no record") != none
+    RunRecords.Record(world = "a", tick = 4, after = 15000, line = 4, digest = one, expected = was),
+  )
+  let second = held_of(&m, tape, RunRecords.Record(world = "b", tick = 4, after = 15000, line = 5, digest = two))
+  let made = with_states(&m, tape, m.room.joined([first, second]))
+  made.why == ""
+  made.text == "world a\r\nworld b\r\nseed 1\r\n4+15000 holds a 11111111111111111111111111111111  # storm\r\n4+15000 holds b 22222222222222222222222222222222\r\n9 end\r\n"
   // Nothing is asked of a run that played no replay.
-  unheld(&m, "", "") == ""
+  with_states(&m, "", "").why == ""
+}
+
+// Nothing is written of a text that is not the one that ran, nor of a record that is not of its line.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let was: [u8] = "00000000000000000000000000000000"
+  let one: [u8] = "11111111111111111111111111111111"
+  let tape: [u8] = "world a\nseed 1\n3 blur\n4 holds a 00000000000000000000000000000000\n9 end\n"
+  let right = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, line = 4, digest = one, expected = was))
+  with_states(&m, tape, right).why == ""
+  // The `holds` moved to another tick on its line, or expects another state, or a comment pushed it down.
+  let moved: [u8] = "world a\nseed 1\n3 holds a 00000000000000000000000000000000\n9 end\n"
+  let other: [u8] = "world a\nseed 1\n3 blur\n4 holds a 22222222222222222222222222222222\n9 end\n"
+  let below: [u8] = "world a\nseed 1\n3 blur\n# a remark\n4 holds a 00000000000000000000000000000000\n9 end\n"
+  Texts.find(text = with_states(&m, moved, right).why, part = "changed during the run") != none
+  Texts.find(text = with_states(&m, other, right).why, part = "changed during the run") != none
+  Texts.find(text = with_states(&m, below, right).why, part = "changed during the run") != none
+  // And each fact of a record is held against its line, whatever text it names.
+  let wrong_tick = held_of(&m, tape, RunRecords.Record(world = "a", tick = 3, line = 4, digest = one, expected = was))
+  let wrong_time = held_of(
+    &m,
+    tape,
+    RunRecords.Record(world = "a", tick = 4, after = 1, line = 4, digest = one, expected = was),
+  )
+  let wrong_world = held_of(&m, tape, RunRecords.Record(world = "b", tick = 4, line = 4, digest = one, expected = was))
+  let wrong_expected = held_of(
+    &m,
+    tape,
+    RunRecords.Record(world = "a", tick = 4, line = 4, digest = one, expected = one),
+  )
+  let another: [u8] = "of another `holds`"
+  Texts.find(text = with_states(&m, tape, wrong_tick).why, part = another) != none
+  Texts.find(text = with_states(&m, tape, wrong_time).why, part = another) != none
+  Texts.find(text = with_states(&m, tape, wrong_world).why, part = another) != none
+  Texts.find(text = with_states(&m, tape, wrong_expected).why, part = another) != none
+  Texts.find(text = with_states(&m, tape, "").why, part = "no record") != none
+  let early = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, line = 4, expected = was))
+  Texts.find(text = with_states(&m, tape, early).why, part = "ended before that") != none
 }

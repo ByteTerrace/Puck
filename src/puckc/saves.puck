@@ -7,7 +7,6 @@ import Installs
 import Lists
 import RunRecords
 import Shell
-import Terminal
 import Texts
 import Sha256
 import Views
@@ -109,45 +108,25 @@ export positional fn arena_of(m: &Shell.Shell, root: [u8], of: &Identities.Check
   return Holdings.arena_of(bytes)
 }
 
-const starts: [u8] = "the host starts"
-
-/// What the [log] of a store says of the last run. The host puts a long log aside before it writes that it starts, so
-/// what `log-before.txt` has is always of older runs.
-export positional fn last_run(log: [u8]) -> [u8] {
-  var from: u64 = 0
-  var at: u64 = 0
-  let lines = stack(Texts.Cursor(rest = log))
-  while length(lines.rest) > 0 bound greatest(u32) {
-    if Texts.starts_with(text = lines.rest, front = starts) { from = at }
-    let _ = lines.read_part('\n')
-    at = sat(length(log) - length(lines.rest))
-  }
-  return log[from..] else ""
+/// The records of the store in [root] ([RunRecords]), a line each, or nothing if it has none. `puckc run` removes them
+/// before it starts a host, so after a run of its own they are of that run.
+export positional fn records_of(m: &Shell.Shell, root: [u8]) -> [u8] {
+  return m.read(m.room.joined([root, RunRecords.file])) else ""
 }
-
-example {
-  last_run("\nthe host starts, 1\nworld a 1: stopped\n\nthe host starts, 2\nworld a 2: ends\n") == "the host starts, 2\nworld a 2: ends\n"
-  last_run("the host starts, 1\nsaid: the host starts\n") == "the host starts, 1\nsaid: the host starts\n"
-  last_run("world a 1: ends\n") == "world a 1: ends\n"
-  last_run("") == ""
-}
-
-/// Whether the [log] of a store is so long that the host left lines out.
-export positional fn is_full(log: [u8]) -> bool { return length(log) >= Terminal.log_most }
 
 /// A replay in bytes that a store has: its world, with the first eight digits of its id, its digest and how many ticks
 /// it has.
 export struct Recorded { family: [u8] = "" id: [u8] = "" digest: [u8] = "" ticks: [u8] = "" }
 
-/// The replays that the log of [store] says were recorded since its host started last, the oldest first.
+/// The replays that the records of [store] say were recorded, the oldest first.
 export positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Recorded] {
   let all = stack(Lists.List(Recorded))
-  let lines = stack(Texts.Cursor(rest = last_run(m.read(m.room.joined([store, "/log.txt"])) else "")))
+  let lines = stack(Texts.Cursor(rest = records_of(&m, store)))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
     if not RunRecords.is_logged(line) { continue }
     let record = RunRecords.read_logged(line) else {
-      Shell.warn(m.room.joined(["puckc: the log of `", store, "` has a record that cannot be read: ", line, "\n"]))
+      Shell.warn(m.room.joined(["puckc: the store `", store, "` has a record that cannot be read: ", line, "\n"]))
       continue
     }
     if record.kind != .replay { continue }

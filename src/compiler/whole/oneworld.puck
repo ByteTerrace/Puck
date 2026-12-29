@@ -14,6 +14,7 @@ import Paths
 import Pens
 import PlanDigests
 import ReplayFiles
+import RunRecords
 import Saves
 import Shell
 import Stores
@@ -865,12 +866,11 @@ positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [S
 // ended, and of which one can change with a save: that hangs on the order in which they begin.
 positional fn ends_of(m: &Shell.Shell, store: [u8]) -> [u8] {
   let all = stack(Lists.List(Shell.Path))
-  let lines = stack(Texts.Cursor(rest = Saves.last_run(m.read(m.room.joined([store, "/log.txt"])) else "")))
+  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
-    // `world <name> <id>: checkpoint <digest> after tick <n>`
-    if Texts.nth_part(line, ' ', 3) != "checkpoint" or Texts.nth_part(line, ' ', 5) != "after" { continue }
-    m.room.push(&all, Shell.Path(text = line))
+    let record = RunRecords.read_logged(line) else { continue }
+    if record.kind == .saved { m.room.push(&all, Shell.Path(text = RunRecords.body(line))) }
   }
   m.sort_paths(&all.used())
   let text = stack(Lists.List(u8))
@@ -942,8 +942,14 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
 // Whether a world of [store] was not recorded. Worlds that begin while others play need room for what is recorded of
 // them too.
 positional fn lacks_room(m: &Shell.Shell, store: [u8]) -> bool {
-  let log = m.read(m.room.joined([store, "/log.txt"])) else ""
-  return Texts.find(text = log, part = "has no room for a replay") != none
+  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    if record.kind == .unrecorded and Texts.find(text = record.why, part = "has no room for a replay") != none {
+      return true
+    }
+  }
+  return false
 }
 
 positional fn number_in(text: [u8]) -> u32 {

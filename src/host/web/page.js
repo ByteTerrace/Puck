@@ -446,7 +446,7 @@ const no_picture = Object.fromEntries(['program', 'pipeline', 'made', 'next', 'd
 no_picture.begin = () => 2;
 
 // What of a store says how it runs now, and not where the worlds are.
-const is_passing = path => path.endsWith('/running') || path.endsWith('/log.txt');
+const is_passing = path => path.endsWith('/running') || path.endsWith('/log.txt') || path.endsWith('/records.txt');
 
 // The program that plays the store [name] under /out/run, whose files are [files]. The one that the page [shows] has
 // the picture, if there is one, hears the player, and is kept for the next visit.
