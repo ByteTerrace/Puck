@@ -43,10 +43,20 @@ const nowhere: u32 = Pir.nowhere
 // The modules whose calls by address are not followed, and the functions of the threads that are handed a task.
 const unfollowed: [[u8]] = ["Crews.", "Clocks.", "Faults."]
 const threads: [u8] = "Crews."
-const handing: [[u8]] = ["Crews.run", "Crews.try_run"]
-// The same of the faults. Only [hands_on] hands over what it got itself: a place in the image that was laid out, or what
-// the caller of its host names.
-const trying: [[u8]] = ["Faults.run", "Faults.run_trial", "Faults.run_inside", "Faults.run_tick"]
+
+// A function that is handed code to run, and the name of the parameter that takes it.
+struct Handing { function: [u8] parameter: [u8] }
+
+const handing: [Handing] = [
+  Handing(function = "Crews.run", parameter = "task"),
+  Handing(function = "Crews.try_run", parameter = "task"),
+  Handing(function = "Faults.run", parameter = "target"),
+  Handing(function = "Faults.run_trial", parameter = "target"),
+  Handing(function = "Faults.run_inside", parameter = "target"),
+  Handing(function = "Faults.run_tick", parameter = "target")
+]
+// Only this one of those outside the threads hands over what it got itself: a place in the image that was laid out, or
+// what the caller of its host names.
 const hands_on: [u8] = "Trapping.call"
 
 /// Why a key does not show all code that is reached.
@@ -153,10 +163,14 @@ export positional fn put(
         if not put_called(&w, &s, &m, what, &body, step) { return Missed(why = .pointer, at = symbol) }
         came_from(&w, &s, symbol, true)
       }
-      if step.op == .call and not names_task(&body, what, step) {
-        let hands_task = not is_threads and is_handing(&m, step.symbol)
-        let hands_trial = CodeKeys.stem_of(name) != hands_on and is_trying(&m, step.symbol)
-        if hands_task or hands_trial { return Missed(why = .task, at = symbol) }
+      if step.op == .call {
+        if let one = handed_to(&m, step.symbol) {
+          let is_own = if Texts.starts_with(text = one.function, front = threads) then is_threads
+              else CodeKeys.stem_of(name) == hands_on
+          if not is_own and not names_task(&m, &body, what, step, one.parameter) {
+            return Missed(why = .task, at = symbol)
+          }
+        }
       }
     }
     came_from(&w, &s, symbol, false)
@@ -173,23 +187,35 @@ positional fn came_from(w: &Walker, s: &StepKeys.Keys, symbol: u32, by_address: 
   }
 }
 
-positional fn is_handing(m: &Pir.Module, symbol: u32) -> bool {
+// What the function [symbol] is handed to run, if it is one of [handing].
+positional fn handed_to(m: &Pir.Module, symbol: u32) -> Handing? {
   let name = CodeKeys.stem_of(Pir.text(of = &m, symbol = symbol))
-  return any(for one in handing { one == name })
+  return first(for one in handing where one.function == name { one })
 }
 
-positional fn is_trying(m: &Pir.Module, symbol: u32) -> bool {
-  let name = CodeKeys.stem_of(Pir.text(of = &m, symbol = symbol))
-  return any(for one in trying { one == name })
-}
-
-// Whether one of what the call [step] hands over is the address of a function, taken right there.
-positional fn names_task(body: &Pir.Body, what: [CodeNames.Entry], step: Pir.Step) -> bool {
-  for v in (step.operands.view(body.operands) else []) {
-    let value = body.values[v] else { continue }
-    if value.step == nowhere { continue }
-    let made = body.steps[value.step] else { continue }
-    if made.op == .address and (what[made.symbol] else CodeNames.Entry()).what == .function { return true }
+// Whether what the call [step] hands to the parameter [parameter] of what it calls is the address of a function, taken
+// right there. The address of one among the other operands says nothing of it, and nor does a callee without such a
+// parameter.
+positional fn names_task(
+  m: &Pir.Module,
+  body: &Pir.Body,
+  what: [CodeNames.Entry],
+  step: Pir.Step,
+  parameter: [u8],
+) -> bool {
+  let callee = what[step.symbol] else CodeNames.Entry()
+  if callee.what != .function { return false }
+  let f = m.functions.get(callee.row) else { return false }
+  let shown = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &shown) { return false }
+  let operands = step.operands.view(body.operands) else []
+  for k in 0..min(length(operands), f.params.count) {
+    let own = shown.values[k] else { return false }
+    if (own.name.view(shown.names) else "") != parameter { continue }
+    let value = body.values[operands[k] else nowhere] else { return false }
+    if value.step == nowhere { return false }
+    let made = body.steps[value.step] else { return false }
+    return made.op == .address and (what[made.symbol] else CodeNames.Entry()).what == .function
   }
   return false
 }
@@ -284,24 +310,31 @@ fn @out(%n: u32) -> (u32) effect node {
   return %a
 }
 
-fn @Faults.run_trial(%of: ptr, %n: u32) -> (u32) effect node {
-  %a = callptr puck %of(%n) -> (u32)
+fn @Faults.run_trial(%target: ptr, %context: ptr) -> (u32) effect node {
+  %a = callptr puck %target(%context) -> (u32)
   return %a
 }
 
-fn @shown(%n: u32) -> (u32) effect node {
+fn @shown(%at: ptr) -> (u32) effect node {
   %a = address @own
-  %b = call @Faults.run_trial(%a, %n) -> (u32)
+  %b = call @Faults.run_trial(%a, %at) -> (u32)
   return %b
 }
 
-fn @stored(%at: ptr, %n: u32) -> (u32) effect node {
+fn @stored(%at: ptr) -> (u32) effect node {
   %a = load ptr, %at + 0
-  %b = call @Faults.run_trial(%a, %n) -> (u32)
+  %b = call @Faults.run_trial(%a, %at) -> (u32)
   return %b
 }
 
-fn @Trapping.call(%at: ptr, %n: u32) -> (u32) effect node {
+fn @beside(%at: ptr) -> (u32) effect node {
+  %a = load ptr, %at + 0
+  %f = address @own
+  %b = call @Faults.run_trial(%a, %f) -> (u32)
+  return %b
+}
+
+fn @Trapping.call(%at: ptr, %n: ptr) -> (u32) effect node {
   %b = call @Faults.run_trial(%at, %n) -> (u32)
   return %b
 }
@@ -347,6 +380,8 @@ example {
   // What runs under the faults is named where it is handed over. An address that somebody stored is named by nobody.
   missed_from(&room, "shown", true) == .whole
   missed_from(&room, "stored", true) == .task
+  // The address of a function among what else is handed over names no task.
+  missed_from(&room, "beside", true) == .task
   missed_from(&room, "Trapping.call", true) == .whole
   missed_from(&room, "Other.now", true) == .pointer
 }
