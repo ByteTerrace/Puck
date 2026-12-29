@@ -16,4 +16,4 @@ fn read_late(d: &Wiping.Desk) -> u8 {
   Wiping.clear(d = &d)
   return new[0]
 }
-// puckc check fails "1 function was not judged whole for memory"
+// puckc check prints "1 function was not judged whole for memory"

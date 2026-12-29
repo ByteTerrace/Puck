@@ -80,6 +80,8 @@ them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
 `change` work, and `edit` with `--edits <file>`. Without that file any command that takes a path last does,
 such as `// puckc ask Boat.tick --code`: it has to end without an error and leave
 the program as it is.
+Every such line is judged, also behind one that fails. In a case with expectations `check` succeeds where its messages
+match them, so what it says beside them, such as which functions it did not judge, is held with `prints`.
 A command works on one thread, unless its line says `--cores`.
 A command that writes has `--out out/own`: that stands for a folder which no other
 run of the cases has.

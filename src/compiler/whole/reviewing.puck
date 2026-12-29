@@ -636,7 +636,7 @@ positional fn say(m: &Shell.Shell, p: &Sourcing.Program, json: bool) {
   }
   Shell.say(page.text.used())
   page.arena.close()
-  if p.wrong > mistakes { Shell.warn(p.messages.used()) }
+  if p.wrong > mistakes { Shell.warn(p.messages.used()) } else { Shell.warn(p.notes.used()) }
 }
 
 // Puts the edits that are marked as fixes into the named files of [paths], until they change nothing more. A case keeps
