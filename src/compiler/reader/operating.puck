@@ -85,7 +85,8 @@ positional fn holds_written(c: &Writing.Writer, node: u32) -> bool depth Desks.m
   while true bound nowhere {
     if is_vector_node(&c, one) or chooses_written(&c, one) { return true }
     if c.s.kind(one) != .Binary { break }
-    if holds_written(&c, c.s.part(one, 1)) else false { return true }
+    let is_written = holds_written(&c, c.s.part(one, 1)) else false
+    if is_written { return true }
     one = Typing.ungrouped(&c.s, c.s.first(one))
   }
   return false

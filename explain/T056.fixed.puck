@@ -1,6 +1,6 @@
 module Board
 import Json
 
-struct Held { card: u32 = 0 }
+export struct Held { card: u32 = 0 }
 
 export fn saved(to: &Json.Writer, held: Held) -> bool { return to.write(held) }
