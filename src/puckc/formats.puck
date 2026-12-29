@@ -22,23 +22,36 @@ export positional fn format(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
     return CommandLine.failed
   }
   let pending = stack(Lists.List(Overwriting.Rewrite))
+  // A file that cannot be read or formatted is named where that is found, and the others are done all the same.
   var is_wrong = false
   var is_other = false
   for one in files.used() {
     let shown = m.shown(one.text)
     let known = Shell.version(one.text)
     let text = m.read(one.text) else {
-      return Checkouts.cannot(&m, "read", shown)
+      is_wrong = true
+      let _ = Checkouts.cannot(&m, "read", shown)
+      continue
     }
     let at = Files.read(source = text, asked = .text, by = &m.system)
     if u64(at) == 0 {
-      return Checkouts.refuse(first = "the system gives no memory to read `", second = shown, third = "`")
+      is_wrong = true
+      let _ = Checkouts.refuse(first = "the system gives no memory to read `", second = shown, third = "`")
+      continue
     }
     let file = &view_from_pointer(&[Files.File], at, 1)[0]
     if length(file.mistakes) > 0 {
       is_wrong = true
       let p = stack(Excerpts.Page)
-      if not p.open(&m.system) { return 1 }
+      if not p.open(&m.system) {
+        let _ = Checkouts.refuse(
+          first = "the system gives no memory to show the mistakes of `",
+          second = shown,
+          third = "`",
+        )
+        file.arena.close()
+        continue
+      }
       for said in file.mistakes {
         let own = stack(Excerpts.Shown(
           path = shown,
@@ -65,15 +78,14 @@ export positional fn format(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
     }
     file.arena.close()
   }
-  // Read and parse the complete input before changing the first file.
-  if is_wrong { return CommandLine.failed }
+  // Every file is read and parsed before the first one is changed.
   if writes and pending.count > 0 {
     if not Overwriting.write_all(&m, &pending.used()) { return CommandLine.failed }
     for edit in pending.used() {
       Shell.say(m.room.joined(["formatted ", m.shown(edit.path), "\n"]))
     }
   }
-  return if is_other and not writes then CommandLine.failed else CommandLine.success
+  return if is_wrong or (is_other and not writes) then CommandLine.failed else CommandLine.success
 }
 
 // The edits of [file] as they are shown with [said]: where the parser would not take [text] with those of that, nobody is
