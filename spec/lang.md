@@ -112,9 +112,9 @@ state {
 migrate { millilitres = u64(old.litres) * 1000 }
 ```
 
-Read prior state through `old` (using old variant names). Assign each non-array field at most once; write array elements in place.
+Read prior state through `old` (using old variant names); a field that this state does not have is refused (`N010`). Assign each non-array field at most once; write array elements in place.
 A `migrate` runs between two ticks, so it can call `&State` functions and start scripts, but [has no inputs](../cases/refused/near-migrations.puck) (`N009`) except number arguments.
-`check` also reads it where [no older state is known](../cases/migrations-without-a-state-before.puck); what comes from `old` is then taken as right.
+`check` also reads it where [no older state is known](../cases/migrations-without-a-state-before.puck); what comes from `old` is then taken as right. A `migrate` that reads `old` there is not judged for memory, and `check` says so.
 Unassigned fields keep [derived values or defaults](layout.md#7-zeroing-and-what-migrations-derive), even on early return.
 Removing [`migrate`](plan.md#7-migration-programs) too soon lets older saves take those values silently.
 
@@ -135,15 +135,18 @@ A program stays within these limits (`R013`), and the message names the one that
 
 - A type is at most [64 types deep](../cases/refused/R013-deep-types.puck). Arrays, views, structs and enums stand in
   each other, and the number at the bottom counts as one, so `[[u8; 2]; 3]` is 3 deep. All that walks through a type
-  counts on this.
+  counts on this. So is a [number that a type takes](../cases/refused/R013-formula.puck) at most 64 operations deep,
+  where its operands are numbers that are left open; a chain that adds constants to one stays one operation.
 - [Statements and expressions](../cases/refused/R013-nesting.puck) stand at most 100 one inside another. A block, a
   statement and an operand inside another each count one, while `a + b + c` and `else if` add none. Each walk over a
   program goes a call deeper for each, and has its stack for so many.
-- At most 1,000 lines that may leave their block stand one behind another. A line may leave if it has a `return`, a
-  `break` or a `continue` in it, and every line of a test may. Those that count for a line are the ones in front of it
-  in its block and in the blocks around it, and itself, that have lines behind them: the compiled code puts what follows
-  each of them one level deeper. [One too many](../cases/refused/R013-lines-that-leave.puck) is mended by moving a run of
-  them into a function.
+- At most 1,000 `else if` and lines that may leave their block stand one behind another, since the compiled code puts
+  what follows each of them one level deeper. A line may leave if it has a `return`, a `break` or a `continue` in it,
+  and every line of a test may. Those that count at a place are the `else if` that it stands behind, and the lines in
+  front of it in its block and in the blocks around it, and itself, that have lines behind them. [One line too
+  many](../cases/refused/R013-lines-that-leave.puck) and [one `else if` too many](../cases/refused/R013-else-if.puck)
+  are mended by moving a run of them into a function, or by writing them as a `match` or a table.
+- Where a module passes the second or the third of these limits, nothing else in it is checked until that is mended.
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
@@ -685,7 +688,9 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
 
 - An element is the name of a function, which is known while compiling. It is no address and no value. No state,
   variable, parameter, result, payload or open type can hold it, or a struct that has one (`T045`): keep the number.
-  So saves, replays and migrations never have a function in them.
+  So saves, replays and migrations never have a function in them. A parameter does not hold such a struct by `&`
+  either, so a function of a struct [cannot take or give that struct](../cases/refused/T045-takes-its-struct.puck), also
+  through another one.
 - A call names the arguments as the type does. An untyped `let` and a `for` over the table can give an element a name,
   to call it and to read what stands beside the function. Nothing else can be done with one. Where a function takes a
   block, hand it `(n) { steps[at](n = n) }`.

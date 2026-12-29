@@ -93,29 +93,21 @@ export fn end_turn(devices: &Devices.Connected, person: u32 in 0..Players.people
   devices.keys.told[1] = high
 }
 
-/// The bytes that the world whose arena is [state] exports as [name], or none.
-export fn exported(p: &Plans.Plan, state: [u8], name: [u8]) -> [u8] {
-  let exports = p.exports
-  let nth = first_position(for one in exports where Views.equal(a = one.key, b = name)) else { return "" }
-  let at = u64(exports[nth].offset)
-  return state[at..at + exports[nth].bytes] else ""
-}
-
-/// Whether the world exports [name] as a `bool` that is true.
-export fn says(p: &Plans.Plan, state: [u8], name: [u8]) -> bool {
-  let value = exported(p = &p, state = state, name = name)
+/// Whether the world exports [what] as a `bool` that is true.
+export fn says(p: &Plans.Plan, state: [u8], what: Plans.Offer) -> bool {
+  let value = Plans.offered(p = &p, state = state, what = what)
   return length(value) == 1 and value[0] != 0
 }
 
 // Whether somebody writes in the world.
 fn is_writing(p: &Plans.Plan, state: [u8]) -> bool {
-  let writing = exported(p = &p, state = state, name = "writing")
+  let writing = Plans.offered(p = &p, state = state, what = .writing)
   return length(writing) == size(TextInput.Writing) and TextInput.Writing(address(writing)).on
 }
 
 // The table by which the world gets the commands of its players.
 fn binds_of(p: &Plans.Plan, state: [u8]) -> [Bindings.Bind] {
-  let table = exported(p = &p, state = state, name = "commands")
+  let table = Plans.offered(p = &p, state = state, what = .commands)
   let rows = length(table) / size(Bindings.Bind)
   let count = if rows * size(Bindings.Bind) == length(table) then rows else 0
   return view_from_pointer([Bindings.Bind], address(table), count)
@@ -192,7 +184,7 @@ export fn commands(
         } else if is_told_of and seat.record == gamepad[..] {
           Gamepads.Gamepad(address(record)) = devices.gamepad_of(player = person, now = now, all = true)
         } else if is_told_of {
-          let moves = says(p = &p, state = state, name = "motion")
+          let moves = says(p = &p, state = state, what = .motion)
           PlayerDevices.State(address(record)) = devices.devices_of(player = person, now = now, moves = moves)
         }
         end_turn(devices = &devices, person = person, is_there = is_told_of, now = now)
@@ -254,7 +246,7 @@ export fn request(
   state: [u8],
   now: u64,
 ) {
-  let effects = exported(p = &p, state = state, name = "haptics")
+  let effects = Plans.offered(p = &p, state = state, what = .haptics)
   shake(requests = &requests, devices = &devices, players = &players, world = world, effects = effects, now = now)
   if not front { return }
   let some = stack([0u32])
@@ -264,10 +256,10 @@ export fn request(
   }
   // The controls of the player are keys too, where there are several parts.
   if keys or devices.focus.count > 1 { some[0] = some[0] | InputRequests.keys }
-  devices.focus.asks_alone = keys and says(p = &p, state = state, name = "mouse")
+  devices.focus.asks_alone = keys and says(p = &p, state = state, what = .mouse)
   if devices.focus.is_alone() { some[0] = some[0] | InputRequests.mouse }
-  if says(p = &p, state = state, name = "motion") { some[0] = some[0] | InputRequests.motion }
-  let writing = exported(p = &p, state = state, name = "writing")
+  if says(p = &p, state = state, what = .motion) { some[0] = some[0] | InputRequests.motion }
+  let writing = Plans.offered(p = &p, state = state, what = .writing)
   if length(writing) == size(TextInput.Writing) {
     requests.writing = TextInput.Writing(address(writing))
     if requests.writing.on { some[0] = some[0] | InputRequests.text }

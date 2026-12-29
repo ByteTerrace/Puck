@@ -5,4 +5,4 @@ export id Card: u32
 
 export struct Held { card: Card? }
 
-export fn saved(to: &Json.Writer, held: Held) -> bool { return to.write(held) } // says T056
+export fn saved(to: &Json.Writer, held: Held) -> bool { return to.write(held) }  // says T056

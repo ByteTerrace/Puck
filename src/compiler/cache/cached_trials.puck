@@ -1,0 +1,595 @@
+/// What came of the blocks that commands before this one tried, for the next one. A block that held is not run again as
+/// long as all that its run hangs on is the same:
+///
+///     let k = stack(CachedTrials.Keeper)
+///     k.open(book, effort, &room)
+///     k.begin_steps(&m) .. k.of_steps(&m, roots, own, frames)       // in the interpreter,
+///     k.begin_made(&m, &linked) .. k.of_made(&m, &linked, roots, cell, way, own, handed)      // and as machine code
+///     if let had = k.find(key) { .. } else { .. a run .. k.note(key, words) }
+///     k.settle(true)                                       // once the program is known to be right
+///
+/// The key is of what is run, and not of what that was made from:
+///
+/// - In the interpreter it is the steps that the block reaches ([CodeReach]). As machine code it is the bytes of each
+///   function that it reaches, as the maker gave them and before any has a place, so what the linker fills in stands
+///   there by what it leads to: another function, a table with its bytes, a cell. A change in what makes code changes a
+///   key if it changes the code, and then the block runs.
+/// - With that go the inputs that it is handed, the way and the limits of its run, whether its first instructions run
+///   one at a time, all that the processor and the system answer ([Book.words]), and the digest of what tries and
+///   judges blocks ([Book.trier]).
+/// - Which ISA the code is made for says nothing beside its bytes: where they are the same for two, so is the run.
+///
+/// Names say nothing, nor does the place of anything in the program. That rests on one assumption: the linker puts
+/// right code anywhere alike. What it does wrong only at some places is not seen again for a block that is known.
+///
+/// A block has no key, and runs each time, where it reaches a function from outside, a counter of the processor, or a
+/// step that asks which processor it is ([asks]).
+///
+/// Nothing of a program in which something is wrong is ever kept. A result says how the block came to its end, also
+/// that the interpreter gave it up, so whoever counts the blocks counts the same with it as without it.
+module CachedTrials
+import Arenas
+import CacheDigests
+import CachedCode
+import CodeKeys
+import CodeNames
+import CodeReach
+import Emitted
+import Effort
+import Linked
+import Lists
+import Pens
+import Pir
+import PirText
+import ResultCaches
+import Spans
+import StepKeys
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+// Another way to make a key or to say what came of a block gets another number.
+const form: u32 = 2
+
+// The sort of a name whose bytes stand with the function that has it. No [CodeNames.Sort] has this number.
+const constant: u32 = 256
+
+/// What is known of blocks, for all programs of one command.
+export struct Book {
+  results: ResultCaches.Cache
+  trier: [u8]      /// The digest of what tries blocks, or nothing. Then nothing is known and nothing kept.
+  words: [u32]     /// All of the processor and the system that a block can hang on.
+  verifies: bool   /// Whether each block runs all the same, and is held against what is known.
+  injects: bool    /// Whether one of these was changed on purpose, which has to be found.
+  known: u32       /// How many runs were taken from here,
+  anew: u32        /// how many blocks with a key had to run,
+  keyless: u32     /// and how many have none.
+}
+
+/// What came of a run, and what it is known by.
+export struct Waiting { key: [u8] = "" words: Spans.Span = Spans.Span() }
+
+/// What the keys of one program are made with, and what came of its blocks as long as nobody knows whether it is right.
+export struct Keeper {
+  book: &[Book] = []             // One or none.
+  room: Supplies.Supply
+  front: [u8] = ""
+  steps: StepKeys.Keys
+  walker: CodeReach.Walker
+  what: [CodeNames.Entry] = []
+  asks: &[bool] = []             // By row whether a function of the module has a step that [asks].
+  text: Lists.List(u8)
+  digests: &[[u8]] = []          // Of the functions of the linked program,
+  tables: &[[u8]] = []           // and of the tables of its module, by row, or nothing as long as nobody asked.
+  places: &[u32] = []            // By symbol the place of a name in the key under way, from 1.
+  met: Lists.List(u32)           // The symbols that it names,
+  sorts: Lists.List(u32)         // and what each is ([CodeNames.Sort]).
+  waits: Lists.List(Waiting)
+  numbers: Lists.List(u32)
+}
+
+/// Begins [k] for one program, in memory of [room], which it keeps. Without a [book] no block has a key.
+export positional fn open(k: &Keeper, book: &[Book], effort: Effort.Effort, room: &Supplies.Supply) {
+  k.book = book
+  k.room.open(&room.from)
+  let own = &book[0] else { return }
+  if own.trier == "" or not own.results.is_open { return }
+  let p = stack(Pens.Pen)
+  p.write(&k.room.from)
+  let _ = p.word(form)
+  let _ = p.long_text(own.trier)
+  let _ = p.word(wrap(u32(length(own.words))))
+  for word in own.words { let _ = p.word(word) }
+  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
+  if p.is_whole() { k.front = CacheDigests.digest(&k.room, p.text.used()) }
+}
+
+/// Whether blocks can have a key.
+export positional fn is_on(k: &Keeper) -> bool { return k.front != "" }
+
+/// Whether a step asks for something that is another thing on another processor or at another time. The key does not
+/// have that.
+export positional fn asks(op: Pir.Op) -> bool { return op == .stamp or op == .processor or op == .enabled_state }
+
+// Notes which functions of [m] have such a step.
+positional fn note_asking(k: &Keeper, m: &Pir.Module) {
+  k.what = CodeNames.index(&k.room, &m)
+  k.asks = k.room.zeros(m.functions.count)
+  let to = k.asks
+  for row in 0..length(to) {
+    let f = m.functions.get(row) else { break }
+    let body = stack(Pir.Body)
+    to[row] = not Pir.show(of = &m, function = f, to = &body) or any(for step in body.steps { asks(step.op) })
+  }
+}
+
+/// Begins the keys of blocks that run in the interpreter as the steps [m].
+export positional fn begin_steps(k: &Keeper, m: &Pir.Module) {
+  if not k.is_on() { return }
+  k.note_asking(&m)
+  let fresh = stack(StepKeys.Keys)
+  k.steps = fresh
+  k.steps.room.open(&k.room.from)
+  k.steps.open(&m)
+  let walker = stack(CodeReach.Walker)
+  k.walker = walker
+}
+
+/// The key of the block that begins at the functions [roots] of [m] and is handed [own], or nothing if it has none.
+export positional fn of_steps(k: &Keeper, m: &Pir.Module, roots: [u32], own: [u32], frames: [u8]) -> [u8] {
+  if not k.is_on() { return "" }
+  let s = &k.steps
+  s.begin()
+  s.room.push_all(&s.text, k.front)
+  s.put(stack([u32(Way.steps)]))
+  s.put(own)
+  let to = &s.text
+  CodeKeys.put_text(&s.room, &to, frames)
+  if CodeReach.put(&k.walker, &s, &m, k.what, roots, true).why != .whole { return "" }
+  for symbol in s.names.met.used() {
+    let one = k.what[symbol] else CodeNames.Entry()
+    if one.what == .external { return "" }
+    let is_asking = one.what == .function and (k.asks[one.row] else true)
+    if is_asking { return "" }
+  }
+  return s.done()
+}
+
+/// How a block runs, as far as its code does not say so.
+export enum Way: u32 {
+  steps = 1
+  native = 2   /// On the processor.
+  web = 3      /// On the processor, with its cells among the constants of a module of WebAssembly.
+  reads = 4    /// As ARM64 code that is read.
+}
+
+/// Begins the keys of blocks that run as the code of [linked], which was made of [m].
+export positional fn begin_made(k: &Keeper, m: &Pir.Module, linked: &Linked.Program) {
+  if not k.is_on() { return }
+  k.note_asking(&m)
+  k.digests = k.room.zeros(linked.functions.count)
+  k.tables = k.room.zeros(m.tables.count)
+  k.places = k.room.zeros(m.symbols.count)
+  k.met.truncate(0)
+  k.sorts.truncate(0)
+}
+
+/// The key of the block whose code begins at the functions [roots] of [linked] and that runs in [way], or nothing if it
+/// has none. What it found goes to the cell [cell], which is a table of [m] where WebAssembly was read back. This and
+/// the texts [handed] are what else decides its run.
+export positional fn of_made(
+  k: &Keeper,
+  m: &Pir.Module,
+  linked: &Linked.Program,
+  roots: [u32],
+  cell: u32,
+  way: Way,
+  own: [u32],
+  handed: [[u8]],
+) -> [u8] {
+  if not k.is_on() { return "" }
+  let to = &k.text
+  to.truncate(0)
+  k.room.push_all(&to, k.front)
+  CodeKeys.put(&k.room, &to, stack([u32(way), wrap(u32(length(own)))]))
+  CodeKeys.put(&k.room, &to, own)
+  for one in handed { CodeKeys.put_text(&k.room, &to, one) }
+  for root in roots { CodeKeys.put(&k.room, &to, stack([k.place(root, u32(u8(CodeNames.Sort.function)))])) }
+  let what = (k.what[cell] else CodeNames.Entry()).what
+  let sort = if what == .table then CodeNames.Sort.table else CodeNames.Sort.cell
+  CodeKeys.put(&k.room, &to, stack([k.place(cell, u32(u8(sort)))]))
+  let is_whole = k.put_made(&m, &linked)
+  // The next key names anew.
+  for symbol in k.met.used() { k.places[symbol] = 0 else { break } }
+  k.met.truncate(0)
+  k.sorts.truncate(0)
+  if not is_whole or k.room.short { return "" }
+  return CacheDigests.digest(&k.room, to.used())
+}
+
+// The place of [symbol] among the names of the key, from 1. It is there from now on.
+positional fn place(k: &Keeper, symbol: u32, sort: u32) -> u32 {
+  let own = &k.places[symbol..u64(symbol) + 1] else {
+    k.room.mark_short()
+    return 0
+  }
+  if own[0] == 0 {
+    k.room.push(&k.met, symbol)
+    k.room.push(&k.sorts, sort)
+    own[0] = k.met.count
+  }
+  return own[0]
+}
+
+// Puts all that the names of the key are into it, and what these name in turn. Returns `false` if something of that is
+// not here to be read.
+positional fn put_made(k: &Keeper, m: &Pir.Module, linked: &Linked.Program) -> bool {
+  let to = &k.text
+  var next: u32 = 0
+  while next < k.met.count bound nowhere {
+    let symbol = k.met.get(next) else { return false }
+    let sort = k.sorts.get(next) else { return false }
+    next += 1
+    CodeKeys.put(&k.room, &to, stack([sort]))
+    if sort == u32(u8(CodeNames.Sort.cell)) or sort == constant { continue }
+    if sort == u32(u8(CodeNames.Sort.import)) { return false }
+    if sort == u32(u8(CodeNames.Sort.table)) {
+      let digest = k.table_digest(&m, symbol)
+      if digest == "" { return false }
+      CodeKeys.put_text(&k.room, &to, digest)
+      continue
+    }
+    let row = Linked.entry(&linked.placed_at, symbol)
+    if row == 0 { return false }
+    let one = &linked.functions.used()[row - 1] else { return false }
+    let made = one.piece
+    let is_asking = made.row != 0 and (k.asks[made.row - 1] else true)
+    if is_asking { return false }
+    var digest = k.digests[row - 1] else { return false }
+    if digest == "" {
+      digest = k.piece_digest(made)
+      k.digests[row - 1] = digest else { return false }
+    }
+    k.room.push_all(&to, digest)
+    // How much stack a function takes with all that it calls decides whether it can run.
+    CodeKeys.put(&k.room, &to, stack([wrap(u32(one.stack)), wrap(u32(one.stack >> 32))]))
+    // Its constants come first, so what leads to one finds it named.
+    for x in made.constants { CodeKeys.put(&k.room, &to, stack([k.place(x.symbol, constant)])) }
+    for x in made.fixups { CodeKeys.put(&k.room, &to, stack([k.place(x.symbol, u32(u8(x.sort)))])) }
+  }
+  return true
+}
+
+// The digest of the bytes of the table [symbol] of [m], or nothing if the module has none of the name.
+positional fn table_digest(k: &Keeper, m: &Pir.Module, symbol: u32) -> [u8] {
+  let one = k.what[symbol] else CodeNames.Entry()
+  if one.what != .table { return "" }
+  let had = k.tables[one.row] else ""
+  if had != "" { return had }
+  let text = stack(Lists.List(u8))
+  CodeKeys.put_table(&k.room, &text, &m, m.tables.get(one.row) else Pir.Table())
+  let made = CacheDigests.digest(&k.room, text.used())
+  k.tables[one.row] = made else { return made }
+  return made
+}
+
+// The digest of the made code of one function, apart from its names ([Linked.put_made]).
+positional fn piece_digest(k: &Keeper, made: Linked.Piece) -> [u8] {
+  let text = stack(Lists.List(u8))
+  Linked.put_made(&k.room, &text, made, [])
+  return CacheDigests.digest(&k.room, text.used())
+}
+
+/// The words of the run with [key] in memory of the book, or `none` if there are none. Where the book is held against
+/// what is found now they are there to be compared, and the block has to run.
+export positional fn find(k: &Keeper, key: [u8]) -> [u32]? {
+  let own = &k.book[0] else { return none }
+  if not k.is_on() { return none }
+  if key == "" {
+    own.keyless = sat(own.keyless + 1)
+    return none
+  }
+  let had = own.results.find(key) else {
+    own.anew = sat(own.anew + 1)
+    return none
+  }
+  if own.verifies { own.anew = sat(own.anew + 1) } else { own.known = sat(own.known + 1) }
+  return had
+}
+
+/// Whether what [find] gives stands for a run.
+export positional fn trusts(k: &Keeper) -> bool {
+  let own = &k.book[0] else { return false }
+  return not own.verifies
+}
+
+/// What is wrong with what is known under [key], if somebody runs all the same and the run came to [words], or to
+/// nothing that can be kept: what to say, or nothing. It is known no more then.
+export positional fn differs(k: &Keeper, key: [u8], words: [u32]) -> [u8] {
+  let own = &k.book[0] else { return "" }
+  if key == "" or not own.verifies { return "" }
+  let had = own.results.look(key) else { return "" }
+  if length(had) == length(words) and all(for n in 0..length(had) { had[n] == (words[n] else 0) }) { return "" }
+  own.results.drop(key)
+  return if own.injects then "the changed word of a cached run of a block was found, as it has to be"
+      else "puckc bug: a cached run of this block is not what its code gives. It was run again. Report a minimal program"
+}
+
+/// Notes that the run with [key] held and came to [words]. Nobody finds it before [settle].
+export positional fn note(k: &Keeper, key: [u8], words: [u32]) {
+  if key == "" or not k.is_on() { return }
+  k.room.push(&k.waits, Waiting(key = key, words = k.room.put_all(&k.numbers, words)))
+}
+
+/// Has the book know all that was noted, if the program [is_right], and else nothing of it.
+export positional fn settle(k: &Keeper, is_right: bool) {
+  let own = &k.book[0] else { return }
+  if is_right and not k.room.short {
+    for one in k.waits.used() { own.results.put(one.key, one.words.view(k.numbers.used()) else []) }
+  }
+  k.waits.truncate(0)
+}
+
+// ---- Trials
+
+const first_sample: [u8] = """
+module m
+
+extern @e win64 "lib" "name" (u32) -> (u32) effect node
+
+cell @c
+
+table @t u32 [1, 2]
+
+fn @f(%n: u32) -> (u32) effect pure {
+  %a = call @g(%n) -> (u32)
+  return %a
+}
+
+fn @g(%n: u32) -> (u32) effect pure {
+  return %n
+}
+
+fn @h(%n: u32) -> (u32) effect node {
+  %a = call @e(%n) -> (u32)
+  return %a
+}
+
+fn @i(%p: ptr) -> (u64) effect node {
+  %k = const u32 0
+  %a = stamp u64, %p + 0, %k
+  return %a
+}
+
+"""
+
+// The same functions as the first ones there, with other names and in another order.
+const other_sample: [u8] = """
+module other
+
+table @t u32 [1, 2]
+
+fn @called(%k: u32) -> (u32) effect pure {
+  return %k
+}
+
+fn @f(%k: u32) -> (u32) effect pure {
+  %b = call @called(%k) -> (u32)
+  return %b
+}
+
+"""
+
+const some_trier: [u8] = "0123456789abcdef0123456789abcdef"
+const other_trier: [u8] = "0123456789abcdef0123456789abcdee"
+
+// A book of [trier] over [bytes].
+positional fn lay(book: &Book, trier: [u8], words: [u32], bytes: &[u8]) {
+  book.trier = trier
+  book.words = words
+  book.results.arena.over(bytes)
+  book.results.room.open(&book.results.arena.source)
+  book.results.is_open = true
+}
+
+// The key of the function [root] of [source] in the interpreter.
+positional fn steps_key(
+  room: &Supplies.Supply,
+  book: &[Book],
+  source: [u8],
+  root: [u8],
+  own: [u32],
+  frames: [u8],
+) -> [u8] {
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &room.from) { return "unread" }
+  let k = stack(Keeper)
+  k.open(&book, Effort.Effort(), &room)
+  k.begin_steps(&m)
+  let symbol = Pir.find(of = &m, name = root) else { return "unread" }
+  return room.copy(k.of_steps(&m, stack([symbol]), own, frames))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let book = stack([Book; 1])
+  // One that is not open gives no key.
+  steps_key(&room, &book, first_sample, "f", [1], "") == ""
+  lay(&book[0], some_trier, stack([7u32]), stack([u8; 4096]))
+  let key = steps_key(&room, &book, first_sample, "f", [1], "")
+  length(key) == 32
+  // Names and places say nothing,
+  steps_key(&room, &book, other_sample, "f", [1], "") == key
+  // but all that is handed over does, and what the block reaches.
+  steps_key(&room, &book, first_sample, "f", [2], "") != key
+  steps_key(&room, &book, first_sample, "f", [1], "a") != key
+  steps_key(&room, &book, first_sample, "g", [1], "") != key
+  // What reaches the system or a counter has none.
+  steps_key(&room, &book, first_sample, "h", [1], "") == ""
+  steps_key(&room, &book, first_sample, "i", [1], "") == ""
+  let other = stack([Book; 1])
+  lay(&other[0], other_trier, stack([7u32]), stack([u8; 4096]))
+  steps_key(&room, &other, first_sample, "f", [1], "") != key
+  let elsewhere = stack([Book; 1])
+  lay(&elsewhere[0], some_trier, stack([8u32]), stack([u8; 4096]))
+  steps_key(&room, &elsewhere, first_sample, "f", [1], "") != key
+  let nobody = stack([Book; 1])
+  lay(&nobody[0], "", stack([7u32]), stack([u8; 4096]))
+  steps_key(&room, &nobody, first_sample, "f", [1], "") == ""
+}
+
+// What a program of the examples is made of. Its function `f` calls `g`, or where [leads] says so something else.
+struct Made {
+  front: [u8] = ""          // The bytes of `f`, or nothing for "ab",
+  behind: [u8] = ""         // those of `g`, or nothing for "cd",
+  leads: [u8] = ""          // and nothing for `g`.
+  sort: CodeNames.Sort = .function
+  constant: [u8] = ""       // What `f` has in the name of `t`, if anything.
+  own: u32 = 0              // By how much its places are others.
+  stack: u64 = 64
+  way: Way = .native
+  input: u32 = 1
+  body: u32 = 0             // Where what `f` seldom runs begins.
+}
+
+// The key of `f` in the program [made].
+positional fn made_key(room: &Supplies.Supply, book: &[Book], made: Made) -> [u8] {
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = first_sample, to = &m, told = &told, from = &room.from) { return "unread" }
+  let f = Pir.find(of = &m, name = "f") else { return "unread" }
+  let g = Pir.find(of = &m, name = "g") else { return "unread" }
+  let t = Pir.find(of = &m, name = "t") else { return "unread" }
+  let to = Pir.find(of = &m, name = if made.leads == "" then "g" else made.leads) else { return "unread" }
+  let cell = Pir.find(of = &m, name = "c") else { return "unread" }
+  let fixups = room.copy(stack([
+    Linked.Fixup(at = 1, next = 5, past = 0, symbol = to, sort = made.sort, called = true, kind = 0)
+  ]))
+  let constants = room.copy(stack([Linked.Constant(symbol = t, bytes = made.constant)]))
+  let p = stack(Linked.Program)
+  for _ in 0..m.symbols.count { room.push(&p.placed_at, 0) }
+  let _ = p.placed_at.set(index = f, item = 1)
+  let _ = p.placed_at.set(index = g, item = 2)
+  let first = Linked.Piece(
+    name = f,
+    row = 1,
+    bytes = if made.front == "" then "ab" else made.front,
+    steps = [],
+    changes = [],
+    fixups = fixups,
+    constants = if made.constant == "" then [] else constants,
+    told = [],
+    line = 16,
+    frame = 0,
+    body = made.body,
+    differs = false,
+    points = false,
+  )
+  room.push(
+    &p.functions,
+    Linked.Placed(
+      piece = first,
+      offset = made.own,
+      stands = true,
+      stack = made.stack,
+      outside = Spans.Span(),
+      cycle = 0,
+      recurses = 0,
+    ),
+  )
+  room.push(
+    &p.functions,
+    Linked.Placed(
+      piece = Linked.Piece(
+        name = g,
+        row = 2,
+        bytes = if made.behind == "" then "cd" else made.behind,
+        steps = [],
+        changes = [],
+        fixups = [],
+        constants = [],
+        told = [],
+        line = 16,
+        frame = 0,
+        body = 0,
+        differs = false,
+        points = false,
+      ),
+      offset = wrap(made.own * 2),
+      stands = true,
+      stack = 8,
+      outside = Spans.Span(),
+      cycle = 0,
+      recurses = 0,
+    ),
+  )
+  let k = stack(Keeper)
+  k.open(&book, Effort.Effort(), &room)
+  k.begin_made(&m, &p)
+  let key = k.of_made(&m, &p, stack([f]), cell, made.way, stack([made.input]), stack(["x"]))
+  // The second time all digests are there.
+  if k.of_made(&m, &p, stack([f]), cell, made.way, stack([made.input]), stack(["x"])) != key { return "unlike" }
+  return room.copy(key)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4194304]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let book = stack([Book; 1])
+  lay(&book[0], some_trier, stack([7u32]), stack([u8; 4096]))
+  let key = made_key(&room, &book, Made())
+  length(key) == 32
+  // Where the code lies says nothing.
+  made_key(&room, &book, Made(own = 64)) == key
+  made_key(&room, &book, Made(front = "ac")) != key
+  made_key(&room, &book, Made(behind = "ce")) != key
+  made_key(&room, &book, Made(stack = 65)) != key
+  made_key(&room, &book, Made(body = 1)) != key
+  made_key(&room, &book, Made(way = .web)) != key
+  made_key(&room, &book, Made(input = 2)) != key
+  let table = made_key(&room, &book, Made(leads = "t", sort = .table))
+  length(table) == 32 and table != key
+  let given = made_key(&room, &book, Made(leads = "t", sort = .table, constant = "12"))
+  length(given) == 32 and given != table
+  made_key(&room, &book, Made(leads = "t", sort = .table, constant = "13")) != given
+  // A table that nobody has the bytes of, a function that has no code here and one from outside.
+  made_key(&room, &book, Made(leads = "h", sort = .table)) == ""
+  made_key(&room, &book, Made(leads = "h")) == ""
+  made_key(&room, &book, Made(leads = "e", sort = .import)) == ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let book = stack([Book; 1])
+  lay(&book[0], some_trier, [], stack([u8; 16384]))
+  let k = stack(Keeper)
+  k.open(&book, Effort.Effort(), &room)
+  k.is_on()
+  // Nothing is known before the program is right, and nothing ever of one that is not.
+  k.note(some_trier, [3, 4])
+  k.find(some_trier) == none
+  k.settle(false)
+  k.find(some_trier) == none
+  k.settle(true)
+  k.find(some_trier) == none and book[0].anew == 3 and book[0].known == 0
+  k.note(some_trier, [3, 4])
+  k.settle(true)
+  let had = k.find(some_trier) else { return false }
+  length(had) == 2 and had[0] == 3 and had[1] == 4 and book[0].known == 1 and k.trusts()
+  k.find("") == none and book[0].keyless == 1
+  // Held against a run, it is right or is known no more.
+  book[0].verifies = true
+  not k.trusts() and k.find(some_trier) != none and book[0].known == 1 and book[0].anew == 4
+  k.differs(some_trier, [3, 4]) == "" and k.differs(other_trier, [3, 4]) == ""
+  k.differs(some_trier, [3, 5]) != "" and k.find(some_trier) == none
+}

@@ -273,9 +273,9 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     }
     if Enquiring.is_asker(&c.s, said) and f.asker == 0 { f.asker = (sat(c.s.m.params.count - from) + 1) }
     // Only constants store functions, so what has one is handed to no function and to no script.
-    // A view has what its elements have.
+    // A view has what its elements have, and a reference what its struct has.
     let taken = c.s.row(type)
-    let takes = if taken.is.form == .view then c.s.row(taken.is.of) else taken
+    let takes = if taken.is.form == .view or taken.is.form == .reference then c.s.row(taken.is.of) else taken
     if c.s.is_known(type) and takes.is.form != .behaviour and takes.traits & .entries != .none {
       Dispatching.kept_outside(&c, said)
       f.state = .broken
@@ -755,6 +755,12 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
       "",
       "",
     )
+    // The `...` goes, and the comma in front of it.
+    let end = c.s.tree.node(list).end
+    let dots = c.s.tree.tokens.token(sat(end - 2))
+    let before = sat(end - 3)
+    let from = if c.s.tree.tokens.text(before) == "," then c.s.tree.tokens.token(before).start else dots.start
+    c.s.book.more(from, dots.end, "\nplaceholder: ")
     return
   }
   if is_written { own.role = .heard } else if has_library { outside(&c, &own, node, all) }

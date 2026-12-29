@@ -1047,9 +1047,10 @@ positional fn skip(p: &Parser, place: u32 in 0..length(places)) {
 
 // ---- expressions, types and statements
 //
-// These call each other. Six of them count how deep the text is nested: an expression, the operand of a sign or of
-// `not`, a type, a statement, an `if` after `else`, and the rest of a line with a mistake. Past [max_depth] the function
-// that calls one of them reports the place and skips to where the text can go on.
+// These call each other. Five of them count how deep the text is nested: an expression, the operand of a sign or of
+// `not`, a type, a statement, and the rest of a line with a mistake. Past [max_depth] the function that calls one of
+// them reports the place and skips to where the text can go on. An `if` behind an `else` is no deeper than the one in
+// front of it: a chain of them is as long as the source writes it, and is gone along in a loop.
 
 // Parses an expression.
 positional fn expression(p: &Parser) {
@@ -1070,12 +1071,34 @@ positional fn nested_expression(p: &Parser) depth max_depth bound Views.most {
   }
 }
 
+// Parses the two ways of the `if` since [from], whose condition is read, and those of each `if` behind an `else`.
 positional fn then_else(p: &Parser, from: Mark) {
-  p.need_word("then")
-  p.expression()
-  p.need_word("else")
-  p.expression()
-  p.close(from, .Conditional)
+  let chain = stack(Lists.List(Mark))
+  var at = from
+  while true bound Views.most {
+    p.need_word("then")
+    p.expression()
+    p.need_word("else")
+    p.twice()
+    if p.word != "if" {
+      p.expression()
+      break
+    }
+    p.book.supply.push(&chain, at)
+    at = p.mark()
+    p.take()
+    if p.word == "let" { p.local(false) } else { p.expression() }
+  }
+  p.close(at, .Conditional)
+  p.close_each(&chain, .Conditional)
+}
+
+// Closes a node of the kind [kind] for each of the [chain], the innermost first.
+positional fn close_each(p: &Parser, chain: &Lists.List(Mark), kind: SyntaxKind) {
+  while chain.count != 0 bound Views.most {
+    let one = chain.pop() else { break }
+    p.close(one, kind)
+  }
 }
 
 // Parses operators that bind at least as tightly as [least]. Returns the last one that joined two operands, or one of
@@ -1765,8 +1788,10 @@ positional fn while_statement(p: &Parser) {
       let say = "`while` loop requires `bound N` (or `unbounded` in node code)\nhelp: Write how many iterations it takes at most. One more is a fault."
       p.report(.S005, p.start, p.end, say, "", "")
       p.book.more(p.before, p.before, "\nsuggestion:  bound 64")
+      p.close(most, .Error)
+    } else {
+      p.close(most, .Missing)
     }
-    p.close(most, .Missing)
   }
   p.block()
   p.close(from, .While)
@@ -2027,40 +2052,46 @@ positional fn compound(p: &Parser, from: Mark, cut: bool) {
 }
 
 positional fn if_statement(p: &Parser) {
-  let from = p.mark()
-  p.take()
-  let start = p.start
-  if p.word == "let" { p.local(false) } else { p.expression() }
-  if p.word == "then" {
-    p.then_else(from)
-    p.end_statement(from)
-    return
-  }
-  // `if lit[y][x] else false {`: a value that may be missing is no condition, and an `else` before the block would
-  // read as the other side of the `if`. What stands in its place is read, so that the block after it is found.
-  if p.word == "else" and p.next != .OpenBrace {
-    let rest = p.mark()
-    let word = p.start
+  let chain = stack(Lists.List(Mark))
+  var from = p.mark()
+  while true bound Views.most {
     p.take()
-    p.expression()
-    p.report(
-      .S001,
-      word,
-      wrap(word + 4),
-      "`else` cannot stand between the condition of an `if` and its block\nnote: A value that may be missing is no condition.\nhelp: Bind it first, as in `let on = {a}`, and then write `if on {`.",
-      p.slice(start, p.before),
-      "",
-    )
-    p.close(rest, .Error)
+    let start = p.start
+    if p.word == "let" { p.local(false) } else { p.expression() }
+    if p.word == "then" {
+      p.then_else(from)
+      p.end_statement(from)
+      break
+    }
+    // `if lit[y][x] else false {`: a value that may be missing is no condition, and an `else` before the block would
+    // read as the other side of the `if`. What stands in its place is read, so that the block after it is found.
+    if p.word == "else" and p.next != .OpenBrace {
+      let rest = p.mark()
+      let word = p.start
+      p.take()
+      p.expression()
+      p.report(
+        .S001,
+        word,
+        wrap(word + 4),
+        "`else` cannot stand between the condition of an `if` and its block\nnote: A value that may be missing is no condition.\nhelp: Bind it first, as in `let on = {a}`, and then write `if on {`.",
+        p.slice(start, p.before),
+        "",
+      )
+      p.close(rest, .Error)
+    }
+    p.block()
+    let goes_on = p.accept_word("else")
+    if not goes_on or p.word != "if" {
+      if goes_on { p.block() }
+      p.close(from, .If)
+      break
+    }
+    p.book.supply.push(&chain, from)
+    from = p.mark()
   }
-  p.block()
-  if p.accept_word("else") {
-    if p.word == "if" { p.nested_if() else { p.deep() } } else { p.block() }
-  }
-  p.close(from, .If)
+  p.close_each(&chain, .If)
 }
-
-positional fn nested_if(p: &Parser) depth max_depth bound Views.most { p.if_statement() }
 
 positional fn match_statement(p: &Parser) {
   let from = p.mark()

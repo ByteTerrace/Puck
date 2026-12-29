@@ -1042,12 +1042,12 @@ positional fn assemble(
       close(host, &node, text)
       return why
     }
-    one.view = at
-    one.bytes = layout.bytes
+    Plans.learn(shape = &one, layout = &layout)
     at += Layouts.room(length = length(text))
   }
   why = p.dress()
   if why != .none { return why }
+  name_data(&p)
   let blocks = p.blocks
   for i in 0..length(blocks) bound Plans.blocks_most {
     let layout = view_from_pointer(&[Layouts.Layout], blocks[i].layout.view, 1)
@@ -1928,6 +1928,22 @@ positional fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, stat
   put_data(&line, at, &p, state)
 }
 
+// Notes for each data input of p which data of the boot record has its name, so that no tick compares the names.
+positional fn name_data(p: &Plans.Plan) {
+  let given = Boots.Boot(boot()).data()
+  let data = p.data
+  for i in 0..length(data) bound Plans.listed_most {
+    var named: u32 = 0
+    for k in 0..min(length(given), Boots.given_most) {
+      let one = &given[k]
+      let name = one.name[0..length(data[i].key)] else { continue }
+      let ends = length(name) == length(one.name) or one.name[length(name)] == 0
+      if ends and Views.equal(a = name, b = data[i].key) { named = named | (1 << k) }
+    }
+    data[i].named = named
+  }
+}
+
 // Appends for each data input what is given under its name, by its digest, or zeros if nothing is.
 positional fn put_data(line: &Texts.Writer, at: u64, p: &Plans.Plan, state: [u8]) {
   let data = p.data
@@ -1935,11 +1951,10 @@ positional fn put_data(line: &Texts.Writer, at: u64, p: &Plans.Plan, state: [u8]
   let given = Boots.Boot(boot()).data()
   for i in 0..length(data) bound Plans.listed_most {
     let id = stack([u8; 32])
-    for k in 0..length(given) {
+    for k in 0..min(length(given), Boots.given_most) {
+      if data[i].named & (1 << k) == 0 { continue }
       let one = &given[k]
-      let name = one.name[0..length(data[i].key)] else { continue }
-      let ends = length(name) == length(one.name) or one.name[length(name)] == 0
-      if ends and Views.equal(a = name, b = data[i].key) and open_data(one.digest) != none { id = one.digest }
+      if open_data(one.digest) != none { id = one.digest }
     }
     put_route(&line, at, before + i, state, data[i].offset, id)
   }
@@ -3441,16 +3456,16 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
   if counted() != 0 and not replays() { return }
   let p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan
   let state = w.state_of()
-  if Seats.says(p = &p, state = state, name = "over") { stop(host = host, node = &node) }
+  if Seats.says(p = &p, state = state, what = .over) { stop(host = host, node = &node) }
   if counted() != 0 { return }
   let to = &Stages.Stage(stage())
-  let sound = Seats.exported(p = &p, state = state, name = "sound")
+  let sound = Plans.offered(p = &p, state = state, what = .sound)
   if sound != "" {
     to.give(samples = sound, rate = w.rate_of())
     ring_stage(host)
   }
   if networked() and not replays() and Views.is_zero(of = w.replay) {
-    send_datagrams(host, &w, Seats.exported(p = &p, state = state, name = "datagrams"))
+    send_datagrams(host, &w, Plans.offered(p = &p, state = state, what = .datagrams))
   }
 }
 
@@ -3532,7 +3547,7 @@ positional fn take_datagrams(host: Host, w: &World) {
   to.received.count = 0
   if not to.link.is_open { return }
   let p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan
-  if length(Seats.exported(p = &p, state = w.state_of(), name = "datagrams")) != size(Datagrams.Batch) {
+  if length(Plans.offered(p = &p, state = w.state_of(), what = .datagrams)) != size(Datagrams.Batch) {
     close_datagrams(host)
     return
   }

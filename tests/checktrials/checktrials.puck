@@ -22,6 +22,16 @@
 ///   commands keep theirs at once, or somebody else has the lock.
 /// - Whether the price of a line that is kept is taken with its proof, whether `--cache-verify` then decides and weighs
 ///   all again and agrees, and whether `--cache-fault` changes a proof and a price and has both found.
+/// - Whether a run of a block that is kept stands for the same code alone: a comment and another name in what the block
+///   reaches leave it known, and other code or another table there has it run again, also where that is wrong for the
+///   block and right for its own module. Nothing that failed is known the next time, and a damaged file is taken for
+///   none.
+/// - Whether a block that ran as WebAssembly hangs on the constants that it reads and on no others, though all of a
+///   program lie there in one row: a table that is new leaves the other blocks known, and another constant that one
+///   reads has it run again.
+/// - Whether a run whose first instructions run one at a time (`--scribble`) is another one than a plain run of the
+///   same code, as WebAssembly too.
+/// - Whether what is kept of a block that the interpreter gives up hangs on the block that ran before it on one core.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
@@ -100,6 +110,11 @@ fn command(start: ptr) -> u32 {
   try_run(&r)
   try_names(&r)
   try_damage(&r)
+  try_runs(&r)
+  try_table_more(&r)
+  try_constants(&r)
+  try_scribbled(&r)
+  try_given_up(&r)
   try_many(&r)
   try_compared(&r)
   try_files(&r)
@@ -683,6 +698,284 @@ positional fn try_damage(r: &Run) {
     holds_proofs(&r, m.room.joined([one.what, " is taken for none"]), proofs(&r, "damage/kept", program), anew)
     let again = FileSystem.read_whole(path(&r, "damage/kept/lines"), &m.room, &r.why) else ""
     hold(&r, "  and is whole again behind that", again == whole, "")
+  }
+}
+
+// What the blocks of [upper] reach. One thing of it changes at a time.
+const reached: [[u8]] = [
+  """
+  module Deep
+  /// Adds one.
+  export positional fn next(n: u32) -> u32 { return wrap(n + 1) }
+  export const steps: [u32] = [3, 5, 7]
+  example { next(4) == 5 }
+
+  """,
+  """
+  module Deep
+  /// Adds one to it,
+  /// and no more.
+  export positional fn next(count: u32) -> u32 { return wrap(count + 1) }
+  export const steps: [u32] = [3, 5, 7]
+  example { next(4) == 5 }
+
+  """,
+  """
+  module Deep
+  /// Adds one.
+  export positional fn next(n: u32) -> u32 { return wrap(n + 1) }
+  export const steps: [u32] = [3, 5, 8]
+  example { next(4) == 5 }
+
+  """,
+  """
+  module Deep
+  /// Adds one.
+  export positional fn next(n: u32) -> u32 { return wrap(n + 1) }
+  export const steps: [u32] = [3, 0, 7]
+  example { next(4) == 5 }
+
+  """,
+]
+const upper: [u8] = """
+module Upper
+import Deep
+positional fn both(n: u32 in 0..3) -> u32 { return wrap(Deep.next(n) + Deep.steps[n]) }
+example { both(1) == 7 }
+property(n: u32 in 0..3) { both(n) > n }
+
+"""
+
+// How many runs of blocks a check with `--cache-report` took as known and made anew.
+struct Runs { known: u64 = 0 anew: u64 = 0 }
+
+positional fn runs_in(text: [u8]) -> Runs? {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = Texts.trimmed(lines.read_part('\n'))))
+    if not Texts.ends_with(text = line.rest, end = " that cannot be kept") { continue }
+    let known = number_in(line.read_part(','), " runs of blocks known to hold") else { return none }
+    let anew = number_in(line.read_part(','), " made anew") else { return none }
+    return Runs(known = known, anew = anew)
+  }
+  return none
+}
+
+example {
+  let got = runs_in("cache: 12 runs of blocks known to hold, 3 made anew, 1 that cannot be kept\n") else {
+    return false
+  }
+  got.known == 12 and got.anew == 3 and runs_in("All checks passed.\n") == none
+}
+
+positional fn try_runs(r: &Run) {
+  let m = &r.program
+  let program = stack(["runs/upper.puck", "runs/deep"])
+  let file: [u8] = "runs/deep/deep.puck"
+  write(&r, "runs/upper.puck", upper)
+  write(&r, file, reached[0])
+  let first = proofs(&r, "runs/kept", program)
+  let begun = runs_in(first.said) else Runs()
+  hold(&r, "the first check runs its blocks", first.code == 0 and begun.known == 0 and begun.anew >= 3, first.said)
+  write(&r, file, reached[1])
+  let named = proofs(&r, "runs/kept", program)
+  let left = runs_in(named.said) else Runs()
+  let is_known = named.code == 0 and left.known == begun.anew and left.anew == 0
+  hold(&r, "  and a comment and a name in what they reach leave all known", is_known, named.said)
+  let whole = FileSystem.read_whole(path(&r, "runs/kept/trials"), &m.room, &r.why) else ""
+  hold(&r, "  and the file of the runs is there", length(whole) > 64, "")
+  write(&r, file, reached[2])
+  let table = proofs(&r, "runs/kept", program)
+  let some = runs_in(table.said) else Runs()
+  let is_seen = table.code == 0 and some.known >= 1 and some.anew >= 2
+  hold(&r, "  and another table there has those run again that read it", is_seen, table.said)
+  for turn in 0..2 {
+    write(&r, file, reached[3])
+    let wrong = proofs(&r, "runs/kept", program)
+    let what: [u8] = if turn == 0 then "  and one that is wrong for them is told" else "  and told the next time"
+    hold(&r, what, wrong.word == not_held, wrong.said)
+  }
+  write(&r, file, reached[0])
+  let back = proofs(&r, "runs/kept", program)
+  hold(&r, "  and passes once it is taken back", back.code == 0, back.said)
+  // A comment has the module read, and what the file knows of its blocks is asked for.
+  for turn in 0..2 {
+    let now: &[u8] = m.room.copy(if turn == 0 then (whole[0..length(whole) / 2] else "") else whole)
+    if turn != 0 { if let byte = &now[length(whole) / 2] { byte = byte ^ 1 } }
+    write(&r, "runs/kept/trials", now)
+    write(&r, file, reached[if turn == 0 then 1 else 0])
+    write(&r, "runs/upper.puck", m.room.joined([upper, if turn == 0 then "// Once.\n" else "// Twice.\n"]))
+    let got = proofs(&r, "runs/kept", program)
+    let anew = (runs_in(got.said) else Runs()).anew
+    let what: [u8] = if turn == 0 then "a file of runs that is cut is taken for none"
+        else "  and so is one with another byte"
+    hold(&r, what, got.code == 0 and anew == begun.anew, got.said)
+  }
+}
+
+// A block that reads a table of its own module, and behind it another module that gets a table more.
+const read_one: [u8] = """
+module One
+const first: [u32] = [3, 5, 7]
+positional fn at(n: u32 in 0..3) -> u32 { return first[n] }
+property(n: u32 in 0..3) { at(n) > 2 }
+
+"""
+const read_two: [[u8]] = [
+  """
+  module Two
+  const second: [u32] = [11, 13]
+  positional fn at(n: u32 in 0..2) -> u32 { return second[n] }
+  property(n: u32 in 0..2) { at(n) > 10 }
+
+  """,
+  """
+  module Two
+  const second: [u32] = [11, 13]
+  positional fn at(n: u32 in 0..2) -> u32 { return second[n] }
+  property(n: u32 in 0..2) { at(n) > 10 }
+  const third: [u64] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+  positional fn more(n: u32 in 0..16) -> u64 { return third[n] }
+  property(n: u32 in 0..16) { more(n) > 0 }
+
+  """,
+]
+
+positional fn try_table_more(r: &Run) {
+  let program = stack(["tables/one.puck", "tables/two.puck"])
+  let flags = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "tables/kept")])
+  write(&r, "tables/one.puck", read_one)
+  var before: u64 = 0
+  for turn in 0..2 {
+    write(&r, "tables/two.puck", read_two[turn])
+    let words = stack(Lists.List([u8]))
+    r.program.room.push_all(&words, flags)
+    r.program.room.push(&words, path(&r, program[0]))
+    let v = stack(Verdicts.Verdict)
+    let holds = Verdicts.check(&r.program, r.puckc, words.used(), path(&r, program[1]), &v)
+    let got = runs_in(v.said) else Runs()
+    if turn == 0 {
+      before = got.anew
+      hold(&r, "two modules with a table each pass, as WebAssembly too", holds and got.anew != 0, v.said)
+      continue
+    }
+    // Only the block that is new runs, once in each way, and the two old ones stay known.
+    let is_known = holds and got.known == before and got.anew != 0 and got.anew < before
+    hold(&r, "  and a new table in one of them has only its new block run", is_known, v.said)
+  }
+}
+
+// A module beside [upper]. The second text has a constant more, and a block that reads it.
+const aside: [[u8]] = [
+  """
+  module Aside
+  const few: [u32] = [1, 2]
+  fn pick(n: u32 in 0..2) -> u32 { return few[n] }
+  property(n: u32 in 0..2) { pick(n = n) == n + 1 }
+
+  """,
+  """
+  module Aside
+  const more: [u32] = [9, 8, 7, 6, 5]
+  fn other(n: u32 in 0..5) -> u32 { return more[n] }
+  property(n: u32 in 0..5) { other(n = n) == 9 - n }
+  const few: [u32] = [1, 2]
+  fn pick(n: u32 in 0..2) -> u32 { return few[n] }
+  property(n: u32 in 0..2) { pick(n = n) == n + 1 }
+
+  """,
+]
+
+positional fn try_constants(r: &Run) {
+  let m = &r.program
+  write(&r, "constants/a/aside.puck", aside[0])
+  write(&r, "constants/b/deep.puck", reached[0])
+  write(&r, "constants/c/upper.puck", upper)
+  let words = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "constants/kept")])
+  let folder = path(&r, "constants")
+  let v = stack(Verdicts.Verdict)
+  let is_right = Verdicts.check(&m, r.puckc, words, folder, &v)
+  let begun = runs_in(v.said) else Runs()
+  hold(&r, "blocks run as WebAssembly", is_right and begun.known == 0 and begun.anew >= 6, v.said)
+  write(&r, "constants/a/aside.puck", aside[1])
+  // A comment has the others looked into again.
+  write(&r, "constants/b/deep.puck", m.room.joined([reached[0], "// Again.\n"]))
+  write(&r, "constants/c/upper.puck", m.room.joined([upper, "// Again.\n"]))
+  let still = Verdicts.check(&m, r.puckc, words, folder, &v)
+  let behind = runs_in(v.said) else Runs()
+  let is_known = still and behind.known == begun.anew and behind.anew >= 1
+  hold(&r, "  and a new constant beside them leaves all known", is_known, v.said)
+  write(&r, "constants/b/deep.puck", reached[2])
+  let last = Verdicts.check(&m, r.puckc, words, folder, &v)
+  let read = runs_in(v.said) else Runs()
+  hold(&r, "  and another one that they read has them run again", last and read.anew >= 2, v.said)
+}
+
+// The one block of [read_one] runs in the interpreter, as native code and as WebAssembly. `--scribble` adds the native
+// run without it, which is the one that was known, and runs the other two one instruction at a time.
+positional fn try_scribbled(r: &Run) {
+  let file = "scribbled/one.puck"
+  write(&r, file, read_one)
+  let words = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "scribbled/kept"), "--scribble"])
+  let v = stack(Verdicts.Verdict)
+  let folder = path(&r, "scribbled")
+  let is_right = Verdicts.check(&r.program, r.puckc, words[0..5], folder, &v)
+  let begun = runs_in(v.said) else Runs()
+  hold(&r, "a block runs as WebAssembly without `--scribble`", is_right and begun.anew == 3, v.said)
+  // A comment has the module looked into again.
+  write(&r, file, r.program.room.joined([read_one, "// Again.\n"]))
+  let still = Verdicts.check(&r.program, r.puckc, words, folder, &v)
+  let got = runs_in(v.said) else Runs()
+  let is_anew = still and got.known == 2 and got.anew == 2
+  hold(&r, "  and runs again with it, natively and as WebAssembly", is_anew, v.said)
+}
+
+// Two blocks that the interpreter gives up. The first one stands at its last line then, which is where [others] says.
+// The second one is given up before it has noted a line of its own, once the passes have been over it.
+const given_up: [[u8]] = [
+  """
+  module GivenUp
+  import BigWords
+  fn few(k: u32) -> bool { return k < 1000 }
+  property(k: u32 in 0..4) {
+
+  """,
+  """
+    let some = stack([u64; 256])
+    for turn in 0..60000u32 { for i in 0..256u32 { some[i] = wrap(some[i] * 3 + turn + k) } }
+    some[k] != 1
+  }
+  property(an: u32 in 1..=64, bn: u32 in 1..=64) {
+    let ones = stack([u64; 64])
+    for i in 0..64u32 { ones[i] = greatest(u64) }
+    let a = ones[0..an]
+    let b = ones[0..bn]
+    let whole = stack([u64; 160])
+    let same = stack([u64; 160])
+    BigWords.add(a = a, b = b, out = whole)
+    BigWords.multiply(a = a, b = b, out = whole)
+    for i in 0..160u32 { same[i] = if i < an then greatest(u64) else 0 }
+    BigWords.multiply_add(a = a, by = greatest(u64), plus = greatest(u64), out = whole)
+    BigWords.multiply_add(a = same, by = greatest(u64), plus = greatest(u64), out = same)
+    same[..] == whole[..]
+    BigWords.divide_word(a = same, by = greatest(u64), quotient = same) == 0
+    for i in 0..160u32 { same[i] == (if i == an then 1 else 0) }
+  }
+
+  """,
+]
+const others: [[u8]] = ["", "  k < 4\n  k < 5\n  k < 6\n"]
+
+positional fn try_given_up(r: &Run) {
+  let m = &r.program
+  for turn in 0..2 {
+    write(&r, "given/up.puck", m.room.joined([given_up[0], others[turn], given_up[1]]))
+    let words = stack(["--passes", "--cores", "1", "--cache-at", path(&r, "given/kept"), "--cache-verify"])
+    let v = stack(Verdicts.Verdict)
+    let holds = Verdicts.check(&m, r.puckc, words, path(&r, "given/up.puck"), &v)
+    let what: [u8] = if turn == 0 then "a block that is given up passes"
+        else "  and the same is known of it behind another block"
+    hold(&r, what, holds, v.said)
   }
 }
 

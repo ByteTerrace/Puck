@@ -1699,14 +1699,23 @@ positional fn turned(c: &Writing.Writer, op: Core.Op, found: Writing.Found, node
 }
 
 /// All other bits of [found].
-export positional fn complement(c: &Writing.Writer, found: Writing.Found, node: u32, x: u32) -> Writing.Found {
+export positional fn complement(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  node: u32,
+  x: u32,
+  want: u32,
+) -> Writing.Found {
   if found.is == .broken { return found }
   if found.is == .exact {
+    // The edit says the type that the place wants, if that has bits to turn.
+    let is = c.s.row(want).is
+    let is_width = is.form == .plain and is.lanes == 1 and is.kind.is_integer()
     c.s.tell(
       .T039,
       node,
       "The bit width of `{b}` is unknown\nhelp: Specify the type, as in `{a}({b})`.\nplaceholder: ~{a}({b})",
-      "u32",
+      if is_width then Typing.told(&c.s, want) else "u32",
       c.s.tree.text_of(x),
     )
     return c.broken()

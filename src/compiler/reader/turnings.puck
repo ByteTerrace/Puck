@@ -36,7 +36,7 @@ export struct Past { around: u32 = nowhere past: u32 = nowhere }
 
 /// The `bound` of a loop, which stands at [node], and its `else` at [other]. It is a constant, and no code is read.
 export positional fn limit(c: &Writing.Writer, node: u32, other: u32) -> Limit {
-  if node == nowhere or c.s.kind(node) == .Missing { return Limit() }
+  if node == nowhere or c.s.kind(node) == .Missing or c.s.kind(node) == .Error { return Limit() }
   if c.s.kind(node) == .Name and c.s.word(node, 0) == "unbounded" { return Limit(is_free = true, is_there = true) }
   let made = Typing.constant(&c.s, node, .u32) else Typing.Constant()
   if made.is_broken { return Limit(count = 1, is_there = true) }
@@ -168,7 +168,8 @@ export positional fn while_begins(c: &Writing.Writer, node: u32) -> While {
   let second = c.s.part(node, 1)
   let third = c.s.part(node, 2)
   let own = if second == body then Limit() else limit(&c, second, if third == body then nowhere else third)
-  if not own.is_there { Rooms.unlimited(&c, node) }
+  // Where the bound is missed in a loop that needs one, the parser told that.
+  if not own.is_there and c.s.kind(second) != .Error { Rooms.unlimited(&c, node) }
   if own.is_free {
     Rooms.loops(&c)
     Writing.reaches_node(&c)

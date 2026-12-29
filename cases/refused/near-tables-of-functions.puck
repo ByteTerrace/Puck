@@ -74,7 +74,6 @@ const rules: [fn(n: u32) -> u32; 1] = [same]
 fn keep(x: T) -> T where T in any { return x }
 fn f() -> u32 {
   let act = keep(rules[0])  // says T033 "This call needs argument names"
-  // says N008
   return act(n = 1)
 }
 
@@ -87,7 +86,6 @@ const a: [fn(n: u32) -> u32; 1] = [same]
 const b: [fn(n: u32) -> u32; 1] = [next]
 fn f(c: bool) -> u32 {
   let act = if c then a[0] else b[0]  // says T045, T045
-  // says N008
   return act(n = 1)
 }
 module ChosenByAMatch
@@ -280,7 +278,6 @@ fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
 fn f() -> u32 {
   let act: fn(n: u32) -> u32 = rules[0]  // says T045
-  // says N008
   return act(n = 1)
 }
 module MemberWithADefault

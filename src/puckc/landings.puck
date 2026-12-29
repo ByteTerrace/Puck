@@ -6,6 +6,7 @@
 /// nothing to look at, is `BAD`. So is a group that did not run.
 module Landings
 import Arenas
+import CommandLine
 import Eaching
 import Examining
 import Lists
@@ -14,51 +15,50 @@ import Supplies
 import Texts
 import Views
 
-/// The groups of a landing, in the order of the table. Those of one lane run in this order.
+/// The groups of a landing, in the order of the table.
 export enum Group: u8 {
   seed = 0
   cases = 1
   std_web = 2
-  std_web_upper = 3
-  passes = 4
-  old_cases = 5
-  explain = 6
-  worlds_1 = 7
-  worlds_counted = 8
-  worlds_check = 9
-  web_link = 10
-  web_compose = 11
-  systemtrials = 12
-  hold = 13
-  kept = 14
-  format = 15
-  links = 16
-  covered = 17
-  worlds_8 = 18
-  own = 19
-  programs = 20
-  scribble = 21
-  states = 22
-  pages = 23
+  passes = 3
+  old_cases = 4
+  explain = 5
+  worlds_1 = 6
+  worlds_counted = 7
+  worlds_check = 8
+  web_link = 9
+  web_compose = 10
+  systemtrials = 11
+  hold = 12
+  kept = 13
+  format = 14
+  links = 15
+  covered = 16
+  worlds_8 = 17
+  own = 18
+  programs = 19
+  scribble = 20
+  states = 21
+  pages = 22
 }
 
 /// All of them, in that order.
 export const groups: [Group] = [
-  .seed, .cases, .std_web, .std_web_upper, .passes, .old_cases, .explain, .worlds_1, .worlds_counted, .worlds_check,
-  .web_link, .web_compose, .systemtrials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .programs,
-  .scribble, .states, .pages
+  .seed, .cases, .std_web, .passes, .old_cases, .explain, .worlds_1, .worlds_counted, .worlds_check, .web_link,
+  .web_compose, .systemtrials, .hold, .kept, .format, .links, .covered, .worlds_8, .own, .programs, .scribble, .states,
+  .pages
 ]
 
-/// When a group runs: [Lane.ahead] of all others, then the lanes [Lane.a] to [Lane.d] side by side, and then each group
-/// of [Lane.alone] by itself, with all cores.
-export enum Lane: u8 { ahead = 0 a = 1 b = 2 c = 3 d = 4 alone = 5 }
-
-/// What a group is: its name as `--only` and the table say it, when it runs and on how many cores, what it runs, the
-/// files that it keeps in the folder of the landing for the next one (a blank between two, none where [Row.against]
-/// says why), what it holds against the landing before, and what makes it `BAD` beside comparing nothing.
+/// What a group is: its name as `--only` and the table say it, the group that has to be over before it starts, if one
+/// has to, how many cores it takes, what it runs, the files that it keeps in the folder of the landing for the next one
+/// (a blank between two, none where [Row.against] says why), what it holds against the landing before, and what makes
+/// it `BAD` beside comparing nothing.
+///
+/// The seed runs first and alone. All other groups run side by side, each once the cores that it takes are free, the
+/// earlier of the table first.
 export positional struct Row {
   name: [u8]
-  lane: Lane
+  after: Group?
   cores: u32
   runs: [u8]
   keeps: [u8]
@@ -70,7 +70,7 @@ export positional struct Row {
 export const rows: [Row; Group] = [
   seed = (
     "seed",
-    .ahead,
+    none,
     8,
     "seed, by the compiler of `--seed-by`, and once more by the seed that it made",
     "",
@@ -79,7 +79,7 @@ export const rows: [Row; Group] = [
   ),
   cases = (
     "cases",
-    .a,
+    none,
     3,
     "check --each cases",
     "cases-new.txt",
@@ -88,25 +88,16 @@ export const rows: [Row; Group] = [
   ),
   std_web = (
     "std-web",
-    .a,
+    none,
     3,
-    "check src/std --passes --platform web",
-    "std-web-apart.txt",
+    "check src/std --passes --platform web --isa both",
+    "std-web-isas-apart.txt",
     "the blocks that did not run both ways: no more of them and no other one",
-    "a failed check, one that does not say that it ran as WebAssembly, or a block that runs one way only and did not"
-  ),
-  std_web_upper = (
-    "std-web-upper",
-    .a,
-    3,
-    "check src/std --passes --platform web --isa upper",
-    "std-web-upper-apart.txt",
-    "the blocks that did not run both ways: no more of them and no other one",
-    "a failed check, one that does not say that it ran all of it for ISA 2, or a block that runs one way only and did not"
+    "a failed check, one that does not say that it ran all of it for ISA 2 and as WebAssembly, or a block that runs one way only and did not"
   ),
   passes = (
     "passes",
-    .b,
+    none,
     2,
     "check --each --passes of some cases and of those that are new or changed",
     "",
@@ -115,7 +106,7 @@ export const rows: [Row; Group] = [
   ),
   old_cases = (
     "old-cases",
-    .b,
+    none,
     2,
     "check --each of the new and changed cases by the seed of the landing before",
     "",
@@ -124,7 +115,7 @@ export const rows: [Row; Group] = [
   ),
   explain = (
     "explain",
-    .b,
+    none,
     2,
     "explain --check",
     "explain.out",
@@ -133,7 +124,7 @@ export const rows: [Row; Group] = [
   ),
   worlds_1 = (
     "worlds-1",
-    .c,
+    none,
     2,
     "run of each world for 60 ticks with seed 7 on one core, two at a time",
     "worlds.txt w",
@@ -142,7 +133,7 @@ export const rows: [Row; Group] = [
   ),
   worlds_counted = (
     "worlds-counted",
-    .c,
+    .worlds_1,
     2,
     "run of each world for a minute of its ticks on one core, whose instructions the processor counts, two at a time",
     "worlds-counted.txt",
@@ -151,7 +142,7 @@ export const rows: [Row; Group] = [
   ),
   worlds_check = (
     "worlds-check",
-    .c,
+    none,
     2,
     "check of each world, two at a time",
     "worlds-apart.txt",
@@ -160,7 +151,7 @@ export const rows: [Row; Group] = [
   ),
   web_link = (
     "web-link",
-    .c,
+    none,
     1,
     "link --platform web of each world",
     "web",
@@ -169,7 +160,7 @@ export const rows: [Row; Group] = [
   ),
   web_compose = (
     "web-compose",
-    .c,
+    none,
     2,
     "compose --platform web of each world, two at a time",
     "compose",
@@ -178,7 +169,7 @@ export const rows: [Row; Group] = [
   ),
   systemtrials = (
     "systemtrials",
-    .d,
+    none,
     1,
     "the trials of src/system on this system, and of the stops of a hosted program",
     "",
@@ -187,7 +178,7 @@ export const rows: [Row; Group] = [
   ),
   hold = (
     "hold",
-    .d,
+    none,
     1,
     "check of each program of each folder of out/held, whose first line says whether it is wrong or right",
     "held.txt",
@@ -196,7 +187,7 @@ export const rows: [Row; Group] = [
   ),
   kept = (
     "kept",
-    .d,
+    none,
     1,
     "check of each program of out/reproductions",
     "reproductions.txt",
@@ -205,17 +196,17 @@ export const rows: [Row; Group] = [
   ),
   format = (
     "format",
-    .d,
+    none,
     1,
     "format --check src worlds cases",
-    "format.out",
-    "all that it says",
-    "other words than before, or an end that is no success and no refusal"
+    "",
+    "nothing: each file has to be written as the formatter writes it, or be a case that is meant to be refused",
+    "a file that needs formatting, one that it cannot read outside the cases that are meant to be refused, none of those told at all, or an end that is no success and no refusal"
   ),
-  links = ("links", .d, 1, "check --links", "", "nothing: it has to pass by itself", "a broken link"),
+  links = ("links", none, 1, "check --links", "", "nothing: it has to pass by itself", "a broken link"),
   covered = (
     "covered",
-    .d,
+    none,
     1,
     "no program: it holds the Puck files that Git has under src, tools and tests to those of `--program`",
     "",
@@ -224,7 +215,7 @@ export const rows: [Row; Group] = [
   ),
   worlds_8 = (
     "worlds-8",
-    .alone,
+    .worlds_1,
     8,
     "the runs of `worlds-1` on eight cores, one at a time",
     "",
@@ -233,7 +224,7 @@ export const rows: [Row; Group] = [
   ),
   own = (
     "own",
-    .alone,
+    none,
     8,
     "check --program puckc: the compiler, puckc, the library and what this system runs of src/system and src/host",
     "own-apart.txt",
@@ -242,16 +233,16 @@ export const rows: [Row; Group] = [
   ),
   programs = (
     "programs",
-    .alone,
+    none,
     8,
-    "check --program of each other program of the checkout, one after the other",
+    "check --program of each other program of the checkout, side by side, two cores each",
     "programs-apart.txt",
     "the blocks of each that did not run both ways: no more of them and no other one",
     "a failed check, or a block that runs one way only and did not before"
   ),
   scribble = (
     "scribble",
-    .alone,
+    none,
     8,
     "the check of `own` with --scribble",
     "scribble-apart.txt",
@@ -260,7 +251,7 @@ export const rows: [Row; Group] = [
   ),
   states = (
     "states",
-    .alone,
+    none,
     8,
     "states",
     "",
@@ -269,7 +260,7 @@ export const rows: [Row; Group] = [
   ),
   pages = (
     "pages",
-    .alone,
+    none,
     8,
     "page, and each of its worlds played under node by tests/pagevisits/plays.mjs",
     "",
@@ -285,7 +276,8 @@ export positional fn group_named(name: [u8]) -> Group? {
 }
 
 // Each group has a name of its own with no blank in it, says what it runs and what makes it bad, and says what it holds
-// against the landing before, also where it keeps nothing.
+// against the landing before, also where it keeps nothing. One that waits for another stands behind it in the table,
+// since that is the order in which the groups are handed to be run.
 example {
   length(groups) == length(rows)
   group_named("std-web") == Group.std_web and group_named("seed") == Group.seed and group_named("worlds") == none
@@ -295,7 +287,10 @@ example {
     u32(one) == k
     group_named(row.name) == one and row.name != "" and Texts.find(text = row.name, part = " ") == none
     row.runs != "" and row.bad != "" and row.against != "" and row.cores >= 1
+    if let before = row.after { u32(before) < k and before != .seed }
   }
+  rows[.worlds_8].after == Group.worlds_1
+  Texts.find(text = rows[.std_web].runs, part = "--isa both") != none
 }
 
 /// Returns whether the set [chosen], a bit for each group, has [one].
@@ -315,35 +310,6 @@ example {
   is_chosen(all_groups(), .seed) and is_chosen(all_groups(), .scribble)
   is_chosen(bit_of(.cases), .cases) and not is_chosen(bit_of(.cases), .seed)
 }
-
-/// The word of a lane that runs beside others, as `--part` takes it, or nothing for another one.
-export positional fn lane_word(lane: Lane) -> [u8] {
-  return match lane {
-    a { "a" }
-    b { "b" }
-    c { "c" }
-    d { "d" }
-    ahead, alone { "" }
-  }
-}
-
-/// The lanes that run side by side.
-export const beside_lanes: [Lane] = [.a, .b, .c, .d]
-
-/// How many cores the lanes take side by side: the most of the groups of each, together. A machine with fewer runs the
-/// lanes one after the other, since a group that waits for a core takes longer than one that runs later.
-export positional fn cores_beside() -> u32 {
-  var sum: u32 = 0
-  for lane in beside_lanes {
-    var most: u32 = 0
-    for one in groups { if rows[one].lane == lane { most = max(most, rows[one].cores) } }
-    wrap(sum += most)
-  }
-  return sum
-}
-
-// The 8 cores that the lanes were laid out for: 3, 2, 2 and 1.
-example { cores_beside() == 8 }
 
 // ---- Verdicts
 
@@ -746,9 +712,9 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let names = stack(Lists.List(u8))
-  put_kept(&room, bit_of(.cases) | bit_of(.links) | bit_of(.format), &names)
-  names.used() == "cases-new.txt\nformat.out\n"
-  must_have(names.used(), true, false, "format.out") and not must_have(names.used(), true, true, "explain.out")
+  put_kept(&room, bit_of(.cases) | bit_of(.links) | bit_of(.explain), &names)
+  names.used() == "cases-new.txt\nexplain.out\n"
+  must_have(names.used(), true, false, "explain.out") and not must_have(names.used(), true, true, "format.out")
   must_have("", false, true, "explain.out") and not must_have("", false, false, "explain.out")
 }
 
@@ -863,6 +829,61 @@ positional fn had_in(text: [u8], one: Told, front: [u8]) -> Had {
     had.body = had.body or other.body == one.body
   }
   return had
+}
+
+/// What `format --check` said of a tree: how many mistakes it told in cases that are meant to be refused, and the files
+/// that are wrong, each with a blank in front: those that are not written as the formatter writes them, and those that
+/// it cannot read though nothing says that they are to be refused.
+export struct Formats { refused: u32 = 0 unformatted: [u8] = "" unread: [u8] = "" }
+
+// The folders of the cases that are meant to be refused: the formatter cannot read those that the reader refuses.
+const refused_folders: [[u8]; 2] = ["cases/refused/", "cases/missing/"]
+
+// What stands between the place of a mistake and its code in the line that tells it.
+const mistake_told: [u8] = ": error "
+
+/// Reads what `format --check` [said]. It needs no landing before: a case that comes or goes changes what is said, and
+/// what a refused case has to say is held by the case itself.
+export positional fn formats_of(room: &Supplies.Supply, said: [u8]) -> Formats {
+  let unformatted = stack(Lists.List(u8))
+  let unread = stack(Lists.List(u8))
+  var refused: u32 = 0
+  let r = stack(Texts.Cursor(rest = said))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if Texts.starts_with(text = line, front = CommandLine.needs_formatting) {
+      room.push(&unformatted, ' ')
+      room.push_all(&unformatted, line[length(CommandLine.needs_formatting)..] else "")
+      continue
+    }
+    if Texts.starts_with(text = line, front = " ") or Texts.find(text = line, part = mistake_told) == none { continue }
+    if any(for one in refused_folders { Texts.starts_with(text = line, front = one) }) {
+      refused = sat(refused + 1)
+      continue
+    }
+    room.push(&unread, ' ')
+    room.push_all(&unread, Texts.nth_part(line, ':', 0))
+  }
+  return Formats(refused = refused, unformatted = unformatted.used(), unread = unread.used())
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = formats_of(
+    &room,
+    "cases/missing/a.puck:6:17: error S001: Expected `{`\n    6 |   x: error y\ncases/refused/b.puck:1:2: error L001: Unexpected\n",
+  )
+  all.refused == 2 and all.unformatted == "" and all.unread == ""
+  // A case that is gone or new is no finding, and a file that is wrong is one whatever was said before.
+  let some = formats_of(
+    &room,
+    "needs formatting: src/a.puck\ncases/b.puck:1:2: error S001: Expected\ncases/refused/b.puck:1:2: error L001: x\n",
+  )
+  some.refused == 1 and some.unformatted == " src/a.puck" and some.unread == " cases/b.puck"
+  formats_of(&room, "").refused == 0
 }
 
 /// Holds the failing programs under the folder [front] that [now] tells of against those of [before], both what `check

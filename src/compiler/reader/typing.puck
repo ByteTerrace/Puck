@@ -164,6 +164,13 @@ positional fn array(
   own.marks = if writes then .sized | .writes else .sized
   if at == .local and (s.kind(s.tree.parent(node)) == .Let or s.kind(s.tree.parent(node)) == .Var) {
     s.tell(.T011, node, "A local holds a view of the buffer\nhelp: Omit the type here.", "", "")
+    // Where `stack` makes the buffer, the name has the type of its view by itself.
+    let local = s.tree.parent(node)
+    let value = s.part(local, max(s.count(local), 1) - 1)
+    if s.kind(value) == .Invoke and s.word(value, 0) == "stack" {
+      let colon = sat(s.tree.node(node).first - 1)
+      s.book.more(s.tree.tokens.gap(colon), s.tree.span(node).end, "\nfix: ")
+    }
     return s.desk.unknown
   }
   if at != .parameter and at != .behaviour {
@@ -1312,6 +1319,17 @@ export positional fn amount(s: &Subjects.Subject, node: u32) -> u32 {
       "",
     )
   }
+  if made != 0 and Amounts.is_too_deep(&s.desk, made) {
+    s.book.number = Types.most_deep
+    s.tell(
+      .R013,
+      node,
+      "This number is made of more than {number} operations one inside another\nnote: A number that a type takes is kept as the formula that makes it of those that are left open, and all that walks through a type goes down it.\nhelp: Write a sum of one number with itself as a product.",
+      "",
+      "",
+    )
+    return 0
+  }
   return made
 }
 
@@ -1343,6 +1361,7 @@ positional fn amount_by(
   loose: bool,
 ) -> u32 depth Desks.most_nested bound greatest(u32) {
   let inner = ungrouped(&s, node)
+  if s.kind(inner) == .Binary and names_open(&s, inner) { return amount_of_chain(&s, inner, loose) }
   // A version for each number has that in place of the name.
   if s.kind(inner) == .Name or s.kind(inner) == .NamedType {
     let what = s.meaning(s.name(inner, 0))
@@ -1357,21 +1376,14 @@ positional fn amount_by(
   }
   let own = open_number(&s, inner)
   if own != 0 { return own }
-  if s.kind(inner) == .Binary {
-    let a = amount_by(&s, s.part(inner, 0), loose) else 0
-    let b = amount_by(&s, s.part(inner, 1), loose) else 0
-    let op = operation(s.own(inner))
-    let is_known = op == .add or op == .subtract or op == .multiply or op == .divide or op == .remainder
-    return if is_known then Amounts.worked(&s.desk, op, a, b, loose) else 0
-  }
   if s.kind(inner) != .Invoke { return 0 }
   let callee = s.part(inner, 0)
   let args = s.part(inner, 1)
   let name = s.word(callee, 0)
   let what = s.called(s.run(name))
   if s.kind(callee) == .Name and what.means == .built_in and (name == "min" or name == "max") and s.count(args) == 2 {
-    let a = amount_by(&s, s.first(s.part(args, 0)), loose) else 0
-    let b = amount_by(&s, s.first(s.part(args, 1)), loose) else 0
+    let a = amount_by(&s, s.first(s.part(args, 0)), loose)
+    let b = amount_by(&s, s.first(s.part(args, 1)), loose)
     return Amounts.worked(&s.desk, if name == "min" then .least else .greatest, a, b, loose)
   }
   let there = meant(&s, callee, wrap(s.tree.node(callee).end - s.tree.node(callee).first))
@@ -1382,11 +1394,37 @@ positional fn amount_by(
   let given: &[u32] = s.work.zeros(called.params.count)
   for k in 0..length(given) {
     let param = m.params.get(i64(called.params.at) + i64(k)) else { return 0 }
-    given[k] = amount_by(&s, s.first(s.part(args, wrap(u32(k)))), loose) else 0
+    given[k] = amount_by(&s, s.first(s.part(args, wrap(u32(k)))), loose)
     if given[k] == 0 or not Amounts.ends(&s.desk, given[k]).within(s.limits(param.type)) { return 0 }
   }
   let made = Opens.closed(&s.desk, called.formula, given, nowhere)
   return if Amounts.is_one(&s.desk, made) then made else 0
+}
+
+// [amount_by] of the operator [node], in which a number is left open. A chain of operators is as long as the source
+// writes it, so its left operands are gone along in a loop, from the innermost out, as in [of_chain]. What of them
+// stands in front of the first that is left open is worked out as one constant.
+positional fn amount_of_chain(s: &Subjects.Subject, node: u32, loose: bool) -> u32 {
+  var at = node
+  while s.kind(s.first(at)) == .Binary bound nowhere { at = s.first(at) }
+  var open = names_open(&s, s.first(at))
+  var made: u32 = if open then amount_by(&s, s.first(at), loose) else 0
+  while true bound nowhere {
+    let right = s.part(at, 1)
+    if not open and names_open(&s, right) {
+      open = true
+      made = amount_by(&s, s.first(at), loose)
+    }
+    if open {
+      let other = amount_by(&s, right, loose)
+      let op = operation(s.own(at))
+      let is_known = op == .add or op == .subtract or op == .multiply or op == .divide or op == .remainder
+      made = if is_known then Amounts.worked(&s.desk, op, made, other, loose) else 0
+    }
+    if at == node { break }
+    at = s.tree.parent(at)
+  }
+  return made
 }
 
 /// What the function that is declared at [node] gives, as a number made of those that it takes ([Amounts]), each of
@@ -1416,7 +1454,8 @@ export positional fn formula_of(s: &Subjects.Subject, node: u32, params: [Module
   let made = amount_by(&s, s.first(line), true) else 0
   s.given.truncate(begun)
   let form = s.row(made).is.form
-  return if form == .measure or form == .open then made else 0
+  // A formula that is too deep for a type is none. Who writes it in one is told that it is no number.
+  return if (form == .measure or form == .open) and not Amounts.is_too_deep(&s.desk, made) then made else 0
 }
 
 // ---- Constants

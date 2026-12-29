@@ -178,12 +178,19 @@ positional fn clamped(c: &Writing.Writer, taken: [Writing.Taken], node: u32, wan
   if above.is == .broken { return above }
   let all = Operators.arithmetic(&c, .least, above, high, node, at, z, want)
   if all.is == .broken { return all }
-  ordered(&c, low, high, all, y)
+  ordered(&c, low, high, all, y, z)
   return all
 }
 
 // Asks that the end [low] of a `clamp` is at most the end [high].
-positional fn ordered(c: &Writing.Writer, low: Writing.Found, high: Writing.Found, all: Writing.Found, node: u32) {
+positional fn ordered(
+  c: &Writing.Writer,
+  low: Writing.Found,
+  high: Writing.Found,
+  all: Writing.Found,
+  node: u32,
+  upper: u32,
+) {
   let r = &c.s.m.exacts
   if let one = Operators.known(&c, low) {
     if let other = Operators.known(&c, high) {
@@ -192,9 +199,10 @@ positional fn ordered(c: &Writing.Writer, low: Writing.Found, high: Writing.Foun
         .R006,
         node,
         "The lower bound of `clamp` exceeds the upper bound\nhelp: Put the bounds in order.",
-        "",
-        "",
+        c.s.tree.text_of(node),
+        c.s.tree.text_of(upper),
       )
+      c.s.book.more(c.s.tree.span(node).start, c.s.tree.span(upper).end, "\nplaceholder: {b}, {a}")
       return
     }
   }

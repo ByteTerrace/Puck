@@ -1,4 +1,6 @@
 module Lift
+struct Stick { y: fixed64 = 0 }
+struct Lever { dir: Stick }
 input lever: Lever
 state {
   height: fixed64 = 0
@@ -7,6 +9,6 @@ state {
 const stride: fixed64 = 0.01
 tick {
   let step = lever.dir.y * stride
-  // says S007 fix, T006
+  // says S007 fix
   on = on && true height = clamp(height + step, -1, 1)
 }

@@ -4,4 +4,4 @@ export id Value: u32
 module Printer
 import Values
 
-export fn place(of: Values.Value) -> u32 { return of.number } // says T055
+export fn place(of: Values.Value) -> u32 { return of.number }  // says T055

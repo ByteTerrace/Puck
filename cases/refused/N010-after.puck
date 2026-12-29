@@ -15,7 +15,7 @@ import Boats
 fn none(crate: Boats.Crate, side: Boats.Side) {
   // says N010 suggestion
   let a = crate.wiegh(2)
-  // says T001 "This value must have type `u32` but has type `Boats.Crate`"
+  // says N010 placeholder
   let b = crate.made()
   // says N010 placeholder
   let c = crate.weight()

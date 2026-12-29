@@ -18,6 +18,8 @@ const nowhere: u32 = Core.nowhere
 export positional fn written(c: &Writing.Writer, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
+  // It says something of one body, on whichever thread that is written.
+  c.s.lacks_before = false
   if Answering.answers(f) {
     Answering.write(&c, at)
     return
@@ -80,6 +82,11 @@ export positional fn written(c: &Writing.Writer, at: u32) {
   // Code with a part that is broken lacks steps, also where the mistake was told in a module that this one uses. Some
   // mistakes take nothing from it ((`Standalones.leaves_unused`)).
   let is_wrong = d.is_broken or count(for one in new where not Said.remarks(one)) > sat(c.kept_whole - spared)
-  if let own = &c.s.m.functions.used()[at] { own.is_wrong = is_wrong }
+  // Where only the state before is missing, the code is not there to run either, and no mistake took it away.
+  let is_awaiting = d.is_broken and c.s.lacks_before and not any(for one in new where not Said.remarks(one))
+  if let own = &c.s.m.functions.used()[at] {
+    own.is_wrong = is_wrong and not is_awaiting
+    own.awaits_before = is_awaiting
+  }
   c.s.m.exacts.pool.used = digits
 }

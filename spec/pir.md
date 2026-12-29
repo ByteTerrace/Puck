@@ -154,8 +154,8 @@ holds it to both.
 A pass that puts a constant or a narrower value in the place of an operand can
 leave such a claim in an arm that is dead there, as `y` = 0 does in
 `if y != 0 then x / y else x`. Later passes trust claims without looking at the
-condition, so the pass turns the `prove` into a constant within its bounds,
-or into 1 for a claim of nonzero whose lower bound is zero ([Folds](../src/compiler/passes/folds.puck)).
+condition, so the pass turns a `prove` of a constant that breaks it, of any width and in every lane, into a constant
+within its bounds, or into 1 for a claim of nonzero whose lower bound is zero ([Folds](../src/compiler/passes/folds.puck)).
 
 - Fixed-point `sqrt` needs a nonnegative operand.
 - Integer and fixed-point divisors must be nonzero. For signed `div` and

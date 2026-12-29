@@ -6,6 +6,6 @@ state {
 const stride: fixed64 = 0.01
 tick {
   let step = lever.dir.y * stride
-  // says N007 placeholder
+  // says N007 no edit
   height = clamp(old.height + step, -1, 1)
 }

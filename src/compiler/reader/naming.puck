@@ -231,13 +231,10 @@ export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
     return
   }
   if text == "old" {
-    c.s.tell(
-      .N007,
-      node,
-      "`old` is available only in `migrate`\nhelp: Move this code into a `migrate` block.\nplaceholder: 0",
-      "",
-      "",
-    )
+    let say = "`old` is available only in `migrate`\nhelp: Move this code into a `migrate` block."
+    c.s.tell(.N007, node, say, "", "")
+    // Nothing that stands for `old` in front of a dot has members.
+    if c.s.kind(parent) != .Select { instead(&c.s, node, "\nplaceholder: 0") }
     return
   }
   let choice = enum_with(&c.s, text)

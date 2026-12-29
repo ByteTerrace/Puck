@@ -36,6 +36,10 @@ export struct Type {
   pools: bool = false  /// Whether a pool lies in it, so that a pool of it counts the pools it makes.
   /// Whether it is a `T?` that is one number (`spec/layout.md` §2). Then [Type.of] is the type of `T`.
   folded: bool = false
+  /// The bits of `none` of one that is [Type.folded], as two words: [none_pattern]. [open] works them out, so that
+  /// nobody who has the opened type reads the descriptor for them again.
+  unsaid_low: u64
+  unsaid_high: u64
 }
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
@@ -357,6 +361,18 @@ export positional fn low_bits(bytes: [u8]) -> u128 {
   return bits
 }
 
+// Makes [one] a `T?` of one number with the type number [of] of [types] as its `T`, and keeps the pattern of its `none`,
+// if that type has one to spare. Returns whether it has.
+fn folds(types: [Type], text: [u8], one: &Type, of: u32) -> bool {
+  let inner = types[of] else { return false }
+  let pattern = pattern_of(types = types, text = text, of = inner) else { return false }
+  one.folded = true
+  one.of = of
+  one.unsaid_low = wrap(u64(pattern))
+  one.unsaid_high = wrap(u64(pattern >> bits(u64)))
+  return true
+}
+
 // Parses type entry i and computes its size and alignment (`spec/layout.md` §2). Results are invalid if r.cut is set.
 fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   let types = v.types
@@ -471,11 +487,9 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
       if of.bytes != 1 or one.names { return .kind }
       if one.form == .optional and payload < i {
         let inner = &types[payload]
-        if let pattern = pattern_of(types = types, text = v.text, of = inner) {
-          one.zeros = pattern == 0
+        if folds(types = types, text = v.text, one = &one, of = payload) {
+          one.zeros = one.unsaid_low == 0 and one.unsaid_high == 0
           one.held = false
-          one.folded = true
-          one.of = payload
           one.bytes = inner.bytes
           one.align = inner.align
           return if one.depth > deepest then .deep else .none
@@ -939,7 +953,7 @@ fn stray(block: [u8], from: u64) -> Mistake {
 fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
   var one = part
   for _ in 0..=deepest {
-    let pattern = none_pattern(types = types, text = text, part = one) else { return .size }
+    let pattern = none_pattern(one) else { return .size }
     if low_bits(number) == pattern { return .none }
     one = types[one.of] else { return .size }
     if not one.folded { return unfit(types = types, text = text, part = one, number = number) }
@@ -947,19 +961,18 @@ fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
   return .size
 }
 
-/// Returns the bits that stand for `none` in [part], a `T?` of one number ([Type.folded]) of the descriptor [text] with
-/// the types [types], or `none` where [part] is no such `T?`.
-export fn none_pattern(types: [Type], text: [u8], part: Type) -> u128? {
+/// Returns the bits that stand for `none` in [part], a `T?` of one number ([Type.folded]) of an opened layout, or
+/// `none` where [part] is no such `T?`.
+export positional fn none_pattern(part: Type) -> u128? {
   if not part.folded { return none }
-  let inner = types[part.of] else { return none }
-  return pattern_of(types = types, text = text, of = inner)
+  return (u128(part.unsaid_high) << bits(u64)) | part.unsaid_low
 }
 
-/// Returns what [stored] says, the bytes of [part], a `T?` of one number ([Type.folded]) of the descriptor [text] with
-/// the types [types]: `none`, or the bits of the value in the width of `T`. It does not ask whether `T` has that value
-/// ([mistake] does). It is `none` too where [part] is no such `T?`, which [fold] tells apart.
-export fn unfold(types: [Type], text: [u8], part: Type, stored: [u8]) -> u128? {
-  let pattern = none_pattern(types = types, text = text, part = part) else { return none }
+/// Returns what [stored] says, the bytes of [part], a `T?` of one number ([Type.folded]) of an opened layout: `none`,
+/// or the bits of the value in the width of `T`. It does not ask whether `T` has that value ([mistake] does). It is
+/// `none` too where [part] is no such `T?`, which [fold] tells apart.
+export fn unfold(part: Type, stored: [u8]) -> u128? {
+  let pattern = none_pattern(part) else { return none }
   let bits = low_bits(stored)
   if bits == pattern { return none }
   return bits
@@ -970,7 +983,7 @@ export fn unfold(types: [Type], text: [u8], part: Type, stored: [u8]) -> u128? {
 export fn fold(types: [Type], text: [u8], part: Type, value: u128?, stored: &[u8]) -> Wrong {
   if not part.folded { return .part }
   if length(stored) != part.bytes { return .size }
-  let pattern = none_pattern(types = types, text = text, part = part) else { return .size }
+  let pattern = none_pattern(part) else { return .size }
   let bytes: u32 in 1..=16 = part.bytes else { return .size }
   let own = stack([u8; 16])
   if let number = value {
@@ -997,7 +1010,7 @@ export fn begins_none(types: [Type], text: [u8], block: &[u8]) -> bool {
   w.begin(types = types, text = text, block = block)
   while w.advance() bound greatest(u32) {
     let one = types[w.type] else { return found }
-    let pattern = none_pattern(types = types, text = text, part = one) else {
+    let pattern = none_pattern(one) else {
       let _ = w.pass_array()
       continue
     }
@@ -1028,28 +1041,27 @@ example {
     one.kind = .named
     one.bytes = 1
     one.form = .optional
-    one.folded = true
-    one.of = 2 * k
+    folds(types = types, text = text, one = &one, of = 2 * k)
   }
   let stored = stack([u8; 1])
-  unfold(types = types, text = text, part = types[1], stored = stored) == 0
+  unfold(part = types[1], stored = stored) == 0
   fold(types = types, text = text, part = types[1], value = 9, stored = stored) == .none and stored[0] == 9
-  unfold(types = types, text = text, part = types[1], stored = stored) == 9
+  unfold(part = types[1], stored = stored) == 9
   fold(types = types, text = text, part = types[1], value = 10, stored = stored) == .bounds and stored[0] == 9
   fold(types = types, text = text, part = types[1], value = 256, stored = stored) == .number and stored[0] == 9
   fold(types = types, text = text, part = types[1], value = 255, stored = stored) == .bounds and stored[0] == 9
   fold(types = types, text = text, part = types[1], value = none, stored = stored) == .none and stored[0] == 255
-  unfold(types = types, text = text, part = types[1], stored = stored) == none
+  unfold(part = types[1], stored = stored) == none
   // -5 and 5 are stored as they are, -6 is no value and -128 is `none`.
   fold(types = types, text = text, part = types[3], value = 251, stored = stored) == .none and stored[0] == 251
   fold(types = types, text = text, part = types[3], value = 5, stored = stored) == .none and stored[0] == 5
-  unfold(types = types, text = text, part = types[3], stored = stored) == 5
+  unfold(part = types[3], stored = stored) == 5
   fold(types = types, text = text, part = types[3], value = 250, stored = stored) == .bounds
   fold(types = types, text = text, part = types[3], value = none, stored = stored) == .none and stored[0] == 128
-  unfold(types = types, text = text, part = types[3], stored = stored) == none
+  unfold(part = types[3], stored = stored) == none
   fold(types = types, text = text, part = types[5], value = 0, stored = stored) == .none and stored[0] == 0
   fold(types = types, text = text, part = types[5], value = 1, stored = stored) == .none and stored[0] == 1
-  unfold(types = types, text = text, part = types[5], stored = stored) == 1
+  unfold(part = types[5], stored = stored) == 1
   fold(types = types, text = text, part = types[5], value = 2, stored = stored) == .number
   fold(types = types, text = text, part = types[5], value = none, stored = stored) == .none and stored[0] == 255
   for k: u32 in 6..8 {
@@ -1057,15 +1069,14 @@ example {
     one.kind = .named
     one.bytes = 1
     one.form = .optional
-    one.folded = true
-    one.of = if k == 6 then 5 else 1
+    folds(types = types, text = text, one = &one, of = if k == 6 then 5 else 1)
   }
   // `some(none)` is the pattern of the `none` inside.
   fold(types = types, text = text, part = types[6], value = 255, stored = stored) == .none and stored[0] == 255
-  unfold(types = types, text = text, part = types[6], stored = stored) == 255
+  unfold(part = types[6], stored = stored) == 255
   fold(types = types, text = text, part = types[6], value = 254, stored = stored) == .number
   fold(types = types, text = text, part = types[6], value = none, stored = stored) == .none and stored[0] == 254
-  unfold(types = types, text = text, part = types[6], stored = stored) == none
+  unfold(part = types[6], stored = stored) == none
   fold(types = types, text = text, part = types[7], value = 255, stored = stored) == .none and stored[0] == 255
   fold(types = types, text = text, part = types[7], value = 10, stored = stored) == .bounds
   fold(types = types, text = text, part = types[7], value = none, stored = stored) == .none and stored[0] == 254
@@ -1086,14 +1097,13 @@ example {
   types[2].kind = .named
   types[2].bytes = 1
   types[2].form = .optional
-  types[2].folded = true
-  types[2].of = 1
+  folds(types = types, text = text, one = &types[2], of = 1)
   let stored = stack([u8; 1])
   fold(types = types, text = text, part = types[2], value = 0, stored = stored) == .none and stored[0] == 0
   fold(types = types, text = text, part = types[2], value = 1, stored = stored) == .none and stored[0] == 1
-  unfold(types = types, text = text, part = types[2], stored = stored) == 1
+  unfold(part = types[2], stored = stored) == 1
   fold(types = types, text = text, part = types[2], value = none, stored = stored) == .none and stored[0] == 255
-  unfold(types = types, text = text, part = types[2], stored = stored) == none
+  unfold(part = types[2], stored = stored) == none
 }
 
 // Why [number] is no value of [part], a type of the descriptor [text] with the types [types] that is a number or an id,
@@ -1276,14 +1286,14 @@ property(a: u8 in 0..=1, b: u32 in 0..=256, c: u8 in 0..=3) {
   fold(types = l.types, text = l.text, part = third, value = u128(c), stored = block[8..9]) == .none
   block[0] == a and load(u32, block[4..]) == b and block[8] == c
   l.holds(block)
-  unfold(types = l.types, text = l.text, part = first, stored = block[0..1]) == u128(a)
-  unfold(types = l.types, text = l.text, part = second, stored = block[4..8]) == u128(b)
-  unfold(types = l.types, text = l.text, part = third, stored = block[8..9]) == u128(c)
+  unfold(part = first, stored = block[0..1]) == u128(a)
+  unfold(part = second, stored = block[4..8]) == u128(b)
+  unfold(part = third, stored = block[8..9]) == u128(c)
   let empty = stack([u8; 12])
   begins_none(types = l.types, text = l.text, block = empty)
   empty[0] == 255 and load(u32, empty[4..]) == greatest(u32) and empty[8] == 255
   l.holds(empty)
-  unfold(types = l.types, text = l.text, part = second, stored = empty[4..8]) == none
+  unfold(part = second, stored = empty[4..8]) == none
 }
 
 // One past what each admits, but for the pattern of `none`, is no value, and a part that keeps a tag, or a length that
@@ -1305,5 +1315,5 @@ example {
   let to = stack([u8; 2])
   fold(types = l.types, text = l.text, part = bare, value = 1, stored = to[0..1]) == .part and to[0] == 0
   fold(types = l.types, text = l.text, part = folded, value = 1, stored = to) == .size and to[0] == 0
-  unfold(types = l.types, text = l.text, part = bare, stored = stack([1u8])) == none
+  unfold(part = bare, stored = stack([1u8])) == none
 }
