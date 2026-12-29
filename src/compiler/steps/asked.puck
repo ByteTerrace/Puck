@@ -28,11 +28,28 @@ export positional fn goes_on_with(w: &Weaving.Loom, f: Modules.Function) -> bool
   return f.cycle != 0 and f.cycle == w.l.f.cycle and Modules.is_counted(w.counts)
 }
 
+// The levels that are left behind a call of [f] that stays open.
+export positional fn deeper_behind(w: &Weaving.Loom, f: Modules.Function) -> u32 {
+  let takes = Modules.takes_level(Modules.counts(w.l.f), Modules.counts(f), false)
+  return less(&w, w.deeper, if takes then 1 else 0)
+}
+
 // So many [by] less than [left].
 export positional fn less(w: &Weaving.Loom, left: u32, by: u32) -> u32 {
   if by == 0 { return left }
   let word = Pir.single(kind = .u32)
   return w.l.both(.subtract, .wrap, left, w.l.constant(word, by))
+}
+
+// Whether the depth has a level for the call of [f] at the step that is written, or [nowhere] where it takes none
+// ([Modules.takes_level]). A tail call from a function that does not count asks whether its frame holds one already.
+positional fn has_level(w: &Weaving.Loom, f: Modules.Function) -> u32 {
+  let is_tail = Weaving.is_jump(&w, w.l.at)
+  if not Modules.takes_level(Modules.counts(w.l.f), Modules.counts(f), is_tail) { return nowhere }
+  let word = Pir.single(kind = .u32)
+  let left = w.l.both(.unequal, .proved, w.deeper, w.l.zero(word))
+  if not is_tail or w.looped.holds == nowhere { return left }
+  return w.l.both(.bits_or, .proved, w.looped.holds, left)
 }
 
 // Whether the function here can be called once more: by how [deep] that is, and by how many calls there can be
@@ -45,8 +62,8 @@ export positional fn has_call(w: &Weaving.Loom, deep: bool, in_all: bool) -> u32
 positional fn has_call_of(w: &Weaving.Loom, f: Modules.Function, deep: bool, in_all: bool) -> u32 {
   let word = Pir.single(kind = .u32)
   var asked = nowhere
-  if deep and w.counts.depth != 0 and Modules.counts(f) {
-    asked = w.l.both(.unequal, .proved, w.deeper, w.l.zero(word))
+  if deep and w.counts.depth != 0 {
+    asked = has_level(&w, f)
   }
   if not in_all or w.counts.total == 0 or f.most_calls == 0 { return asked }
   let left = w.l.give(Pir.Step(op = .load), stack([w.remains]), word)
@@ -89,8 +106,7 @@ export positional fn ends_by(w: &Weaving.Loom, at: u32, own: Core.Step) {
   }
   let f = w.l.heads.functions[own.number] else { return }
   if not goes_on_with(&w, f) { return }
-  // A tail call opens no call, so it takes nothing from the depth.
-  if not Weaving.is_jump(&w, at) { ends_unless(&w, has_call_of(&w, f, true, false), f.too_deep) }
+  ends_unless(&w, has_call_of(&w, f, true, false), f.too_deep)
   ends_unless(&w, has_call_of(&w, f, false, true), f.too_many)
 }
 
@@ -161,8 +177,7 @@ export positional fn tested(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
     }
     calls {
       let f = l.heads.functions[own.number] else { return l.truth(true) }
-      let deep = not Weaving.is_jump(&w, at)
-      let asked = if goes_on_with(&w, f) then has_call_of(&w, f, deep, true) else nowhere
+      let asked = if goes_on_with(&w, f) then has_call_of(&w, f, true, true) else nowhere
       return if asked == nowhere then l.truth(true) else asked
     }
     turns { return has_turn(&w, own.number) }

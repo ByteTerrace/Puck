@@ -1,0 +1,23 @@
+// `count` states no depth, so its tail call of `descend` opens no call, and the frame that it gives to `descend` holds a
+// level from there on. At depth 2 the third such frame finds none, and `count` takes its `else`.
+module DepthThroughAHelper
+fn descend(n: u32) -> u32 depth 2 bound 1000 {
+  if n == 0 { return 0 }
+  return wrap(count(n = n - 1) + 1)
+}
+
+fn count(n: u32) -> u32 { return descend(n = n) else 100 }
+
+example { descend(n = 2) == 102 }
+
+// A frame holds one level however many tail calls go through it: these two take each other's place a hundred times at
+// a depth of 1.
+fn there(n: u32) -> u32 depth 1 bound 4096 {
+  if n == 0 { return 0 }
+  if n == 1000 { return wrap(there(n = 0) + 1) }
+  return back(n = n - 1)
+}
+
+fn back(n: u32) -> u32 { return there(n = n) else 7 }
+
+example { there(n = 100) == 0 }

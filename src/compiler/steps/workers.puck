@@ -1191,7 +1191,7 @@ positional fn merged_limits(m: &Modules.Module, cycle: Modules.Cycle, circle: Ci
   var are_all = true
   var are_some = false
   var depth: u32 = 0
-  var chain: u32 = 0
+  var proved: u32 = 0
   for one in circle.members {
     let f = m.functions.get(one.function) else { continue }
     if Modules.counts(f) {
@@ -1199,14 +1199,16 @@ positional fn merged_limits(m: &Modules.Module, cycle: Modules.Cycle, circle: Ci
       depth = max(depth, f.most_open)
     } else {
       are_all = false
-      chain = max(chain, f.most_open)
+      proved = max(proved, f.most_open)
     }
   }
+  let chain = if are_some then cycle.unheld else proved
   return Limits(depth = open_depth(are_all, are_some, depth, chain), counted = are_all, calls = cycle.most)
 }
 
 // How many calls of a merged function can be open: the counted depth where all of its functions count, the greatest
-// proved one where none does, and else each counted call with all uncounted ones that can be open behind it.
+// proved one where none does, and else each frame that holds a level with all that hold none, the [chain] in a row in
+// front of it or behind it ([Modules.Cycle.unheld]).
 positional fn open_depth(are_all: bool, are_some: bool, depth: u32, chain: u32) -> u32 {
   if are_all { return depth }
   if not are_some { return max(chain, 1) }
@@ -1288,6 +1290,8 @@ positional fn forgets_loop(t: &Worker) {
   t.w.looped.arms = Lists.List(memory = [])
   t.w.looped.targets = []
   t.w.looped.jumps = []
+  t.w.looped.takes_late = false
+  t.w.looped.holds = nowhere
 }
 
 // Makes the code of the version [one] of the function [f], which is one of the loop of [circle]: the function with that
@@ -1463,6 +1467,12 @@ positional fn queues_block(t: &Worker, blocks: &Lists.List(Block), one: Block) {
   t.o.now.push(&blocks, one)
 }
 
+// Whether the calls of the member [nth] of [circle] are counted against the depth.
+positional fn counts_of(m: &Modules.Module, circle: Circle, nth: u32) -> bool {
+  let member = circle.members[nth] else { return false }
+  return Modules.counts(m.functions.get(member.function) else Modules.Function())
+}
+
 // Makes the merged function of [circle] as [own], with an arm for each member, and the blocks that these hand over.
 positional fn writes_loop(
   t: &Worker,
@@ -1474,6 +1484,9 @@ positional fn writes_loop(
   cycle: Modules.Cycle,
   own: u32,
 ) {
+  t.w.looped.takes_late = cycle.depth != 0 and any(for edge in circle.edges {
+    edge.is_jump and Modules.takes_level(counts_of(&m, circle, edge.from), counts_of(&m, circle, edge.to), true)
+  })
   Lowering.opens_loop(&t.w)
   let blocks = stack(Lists.List(Block))
   let body = stack(Core.Body)

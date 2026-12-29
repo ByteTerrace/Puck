@@ -8,6 +8,7 @@
 module Evaluating
 import Constants
 import Core
+import Cycles
 import Edges
 import Interpreter
 import Kinds
@@ -30,6 +31,11 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
   // All code is made before the first run, since the interpreter takes in all functions there are each time there is
   // another one.
   let rows: &[u32] = c.s.work.zeros(c.s.wanted.count)
+  // The steps are made by what the cycles of calls count, which the module says of its own only once all of it is read.
+  let codes = stack(Lists.List(Core.Code))
+  for one in c.s.wanted.used() { c.work.push(&codes, one.code) }
+  let had = stack(Lists.List(Cycles.Had))
+  Cycles.counts_for(&c, codes.used(), &had)
   for k in 0..length(rows) {
     let one = c.s.wanted.used()[k] else { break }
     let body = stack(Core.Body)
@@ -38,6 +44,7 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
       rows[k] = sat(row + 1)
     }
   }
+  Cycles.forgets(&c, had.used())
   for k in 0..c.s.wanted.count {
     let one = c.s.wanted.used()[k] else { break }
     let first = c.s.answered.count
@@ -140,8 +147,14 @@ positional fn why(m: &Machines.Machine, c: &Writing.Writer) -> [u8] {
     full { "there is no more memory" }
     clock { "it reads a clock of the processor, which differs between machines" }
     unsettled { "it makes a `float32` that is no number, whose bits differ between machines" }
-    // Where nobody proved a check the code ends the program if it fails.
-    fault { if halt.function == nowhere then "a check does not hold there" else "it stops there" }
+    // A limit that is past says so in its words. Where nobody proved a check the code ends the program if it fails.
+    fault {
+      let text = stack(Lists.List(u8))
+      m.words(&c.s.work, &text)
+      var say: [u8] = if halt.function == nowhere then "a check does not hold there" else "it stops there"
+      if text.count != 0 { say = c.s.kept.joined([text.used()]) }
+      say
+    }
     asks_pointer, asks_call, asks_split, unknown { "it needs what only a program that runs has" }
   }
   let name = name_of(&c, halt)

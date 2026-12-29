@@ -2475,9 +2475,10 @@ positional fn deepens(r: &Run, size: &Size, caller: Frame, new: &Frame, is_inner
   if size.proved != 0 {
     new.proved = if same and outer.proved == size.proved and not f.counted then wrap(caller.proved + 1) else 1
   }
+  // A function that declares nothing only calls the merged one (`spec/pir.md` §3.11): it is no call of its own.
+  if f.depth == 0 { return .none }
   let entry = &r.frames.used()[new.entry] else { return .full }
   wrap(entry.calls += 1)
-  if f.depth == 0 { return .none }
   r.asked = f.depth
   if (if f.counted then new.counted else new.proved) > f.depth { return .deep }
   return if entry.calls > f.calls then .many else .none

@@ -101,7 +101,8 @@ export positional fn stands_for(w: &Weaving.Loom, asks: bool) {
 positional fn hands_counts(w: &Weaving.Loom, asks: bool, operands: &Lists.List(u32)) {
   let counts = w.counts
   let word = Pir.single(kind = .u32)
-  let one: u32 = if Modules.counts(w.l.f) then 1 else 0
+  // Who is handed it or calls it from outside does so openly, so the frame takes a level where the function counts.
+  let one: u32 = if Modules.takes_level(false, Modules.counts(w.l.f), false) then 1 else 0
   if asks {
     Asked.ends_unless(&w, Asked.has_call(&w, true, false), w.l.f.too_deep)
     Asked.ends_unless(&w, Asked.has_call(&w, false, true), w.l.f.too_many)
@@ -195,17 +196,27 @@ export positional fn opens_loop(w: &Weaving.Loom) {
     w.remains = w.l.hidden(Pir.single(kind = .ptr), "calls", 0)
     w.l.c.room.push(&params, w.remains)
   }
+  w.looped.holds = nowhere
   w.l.c.set_params(w.l.region, params.used())
+  // Those that tail calls change stand behind the slots and in front of what blocks change, in a turn and in what a
+  // jump hands on ([Invoking.calls]).
+  let carried = stack(Lists.List(u32))
+  w.l.c.room.push_all(&carried, begins.used()[0..sat(length(begins.used()) - length(w.threads_))] else [])
+  if w.looped.takes_late {
+    w.l.c.room.push(&carried, w.deeper)
+    w.l.c.room.push(&carried, begins_holding(&w, state))
+  }
+  w.l.c.room.push_all(&carried, changed.used())
   w.looped.given_changed = w.l.c.room.put_all(&w.values, changed.used())
   w.threads = w.looped.given_changed
   Weaving.begin_join(&w, false)
   w.looped.around = w.l.region
   w.looped.kept = w.l.undone.count
-  w.looped.row = w.l.put(Pir.Step(op = .loop), begins.used())
+  w.looped.row = w.l.put(Pir.Step(op = .loop), carried.used())
   Weaving.enters(&w, w.looped.row, false, w.looped.kept)
   w.looped.inner = w.l.region
   let turn = stack(Lists.List(u32))
-  for v in begins.used() { w.l.c.room.push(&turn, w.l.fresh(w.l.c.type(v))) }
+  for v in carried.used() { w.l.c.room.push(&turn, w.l.fresh(w.l.c.type(v))) }
   var next: u32 = 0
   if several {
     w.looped.state = turn.get(0) else nowhere
@@ -220,11 +231,28 @@ export positional fn opens_loop(w: &Weaving.Loom) {
     }
     w.l.c.room.push(&w.looped.now, value)
   }
-  w.looped.begins = w.l.c.room.put_all(&w.values, begins.used())
+  if w.looped.takes_late {
+    w.deeper = turn.get(next) else nowhere
+    w.looped.holds = turn.get(sat(next + 1)) else nowhere
+    next = sat(next + 2)
+  }
+  w.looped.begins = w.l.c.room.put_all(&w.values, carried.used())
   w.looped.params = w.l.c.room.put_all(&w.values, turn.used())
   w.looped.turn_changed = w.l.c.room.put_all(&w.values, turn.used()[next..] else [])
   w.threads = w.looped.turn_changed
   Weaving.begin_join(&w, true)
+}
+
+// Whether the frame holds a level where the merged function is entered with the state number [state]: it was called
+// openly, so it does where the member of that number counts.
+positional fn begins_holding(w: &Weaving.Loom, state: u32) -> u32 {
+  var holds = w.l.truth(false)
+  for k in 0..w.looped.members.count {
+    if not (w.looped.members.get(k) else Weaving.Member()).counts { continue }
+    let is_this = w.l.both(.equal, .proved, state, w.l.constant(Pir.single(kind = .u32), k))
+    holds = w.l.both(.bits_or, .proved, holds, is_this)
+  }
+  return holds
 }
 
 /// Asks in front of the arm of the function [nth] whether the state is its number. The last one needs no question.

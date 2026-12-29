@@ -168,6 +168,7 @@ export positional fn lays_out(w: &Weaving.Loom) {
   let member = stack(Weaving.Member)
   member.takes = places(&w, takes.used(), &w.looped.slots)
   member.gives = places(&w, gives.used(), &w.looped.results)
+  member.counts = Modules.counts(w.l.f)
   w.l.c.room.push(&w.looped.members, member)
 }
 
@@ -599,7 +600,7 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
     made = calls_member(&w, wrap(target - 1), f, operands.used())
   } else {
     if Asked.goes_on_with(&w, f) {
-      if w.counts.depth != 0 { l.c.room.push(&operands, Asked.less(&w, w.deeper, if Modules.counts(f) then 1 else 0)) }
+      if w.counts.depth != 0 { l.c.room.push(&operands, Asked.deeper_behind(&w, f)) }
       if w.counts.total != 0 { l.c.room.push(&operands, w.remains) }
     }
     l.c.room.push_all(&results, threads.used())
@@ -634,7 +635,25 @@ positional fn jumps(w: &Weaving.Loom, to: u32, operands: [u32]) {
     }
     w.l.c.room.push(&values, value)
   }
+  if w.looped.holds != nowhere { jumps_counted(&w, target.counts, &values) }
   Weaving.exits(&w, Weaving.Exit(to = Weaving.jumped, values = w.l.c.room.put_all(&w.values, values.used())))
+}
+
+// Puts behind [values] the levels that are left behind a tail call to a member that counts as [counts_] says, and
+// whether the frame holds one then. The check in front of the call has found one where it takes one.
+positional fn jumps_counted(w: &Weaving.Loom, counts_: bool, values: &Lists.List(u32)) {
+  var left = w.deeper
+  var holds = w.looped.holds
+  if counts_ {
+    if Modules.takes_level(Modules.counts(w.l.f), counts_, true) {
+      let now = Asked.less(&w, w.deeper, 1)
+      let word = Pir.single(kind = .u32)
+      left = w.l.give(Pir.Step(op = .select), stack([w.looped.holds, w.deeper, now]), word)
+    }
+    holds = w.l.truth(true)
+  }
+  w.l.c.room.push(&values, left)
+  w.l.c.room.push(&values, holds)
 }
 
 // Writes a call that stays open of the function [to] of the group that is merged, which is [f], with the values
@@ -646,7 +665,7 @@ positional fn calls_member(w: &Weaving.Loom, to: u32, f: Modules.Function, opera
   let was = w.looped.member
   w.looped.member = to
   spreads(&w, operands, &inputs)
-  if w.counts.depth != 0 { w.l.c.room.push(&inputs, Asked.less(&w, w.deeper, if Modules.counts(f) then 1 else 0)) }
+  if w.counts.depth != 0 { w.l.c.room.push(&inputs, Asked.deeper_behind(&w, f)) }
   if w.counts.total != 0 { w.l.c.room.push(&inputs, w.remains) }
   let results = stack(Lists.List(Pir.Type))
   for k in 0..w.looped.results.count {

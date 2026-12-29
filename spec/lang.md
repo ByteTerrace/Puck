@@ -475,7 +475,11 @@ it returns. Off a cycle the stack is bounded in any case, and nothing is promise
 
 #### Limits
 
-- `depth N` (1..=65,536) caps the calls that are open at once, the first included. A tail call opens none.
+- `depth N` (1..=65,536) caps the calls that are open at once, the first included, of the functions that state it. A
+  tail call opens none: an open call counts from the time a function with the depth first runs in it until it returns,
+  once, whatever tail calls it goes through. So where a function without a `depth` tail-calls one with it, in a call
+  that did not count yet, that call counts from there on, and where the depth has no room for it the tail call takes its
+  `else` or faults. A constant counts as the program does.
 - `bound N` (1..=2³² − 1) caps all calls of one call from outside, tail calls included. A call beyond it takes the
   `else` of that call or faults with the name of the cycle, as one beyond the depth does. That `else` runs in the
   caller, so it leaves a tail call one.
