@@ -758,7 +758,7 @@ positional fn found_in(k: &Proof.Knowledge, part: Spans.Span, atom: u32) -> Boun
     let middle = wrap(low + (high - low) / 2)
     let row = k.by_atom.get(middle) else { return none }
     let it = k.ranges.get(row) else { return none }
-    if it.atom < atom { low = sat(middle + 1) } else { high = middle }
+    if it.atom < atom { low = (middle + 1) } else { high = middle }
   }
   if low >= end { return none }
   let row = k.by_atom.get(low) else { return none }

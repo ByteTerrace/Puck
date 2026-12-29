@@ -109,7 +109,7 @@ export positional fn push_taken(k: &Knowledge, row: Taken) {
   var made = row
   let v = row.value
   if v != nowhere {
-    for _ in k.taken_last.count..max(k.taken_last.count, sat(v + 1)) { k.room.push(&k.taken_last, nowhere) }
+    for _ in k.taken_last.count..max(k.taken_last.count, (v + 1)) { k.room.push(&k.taken_last, nowhere) }
     made.before = k.taken_last.get(v) else nowhere
     let _ = k.taken_last.set(index = v, item = k.takens.count)
   }
