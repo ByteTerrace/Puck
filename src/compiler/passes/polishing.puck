@@ -502,20 +502,82 @@ export positional fn forgets_code(m: &Pir.Module) {
 export positional fn rules(room: &Supplies.Supply, to: &[Pools.Table]) -> bool {
   let table = &to[0] else { return false }
   if Rules.read(text = OperatorRules.table, to = &table.terms, from = &room.from) != none { return false }
-  room.push(&table.of, Spans.Span())
-  for number in 1u32..256 {
-    let first = table.rows.count
-    var at: u32 = 0
-    while at < table.terms.count bound greatest(u32) {
-      let whole = table.terms.get(at) else { break }
-      let left = table.terms.get(i64(at) + 1) else { break }
-      let op: Pir.Op = if left.is == .type then .convert else left.op
-      if u8(op) == number or u8(op.mirrored()) == number { room.push(&table.rows, at) }
-      wrap(at += max(whole.size, 1))
-    }
-    room.push(&table.of, Spans.between(at = first, end = table.rows.count))
-  }
+  sort_rules(&room, &table)
   return not room.short
+}
+
+// Puts into the rows of [table], which has none, where each rule of its terms begins, those of each operation beside
+// each other and in the order of the terms, and says in [Pools.Table.of] which these are. It goes over the rules twice,
+// to count those of each operation and then to put each in its place, and not once for each operation.
+positional fn sort_rules(room: &Supplies.Supply, table: &Pools.Table) {
+  // By the number of an operation how many rules it has, and then where its next one goes.
+  let next = stack([u32; 256])
+  var at: u32 = 0
+  while at < table.terms.count bound greatest(u32) {
+    let rule = under(&table, at) else { break }
+    next[rule.own] = wrap(next[rule.own] + 1)
+    if rule.turned != rule.own { next[rule.turned] = wrap(next[rule.turned] + 1) }
+    wrap(at += max(rule.size, 1))
+  }
+  // Number 0 is no operation and has no rules.
+  room.push(&table.of, Spans.Span())
+  var count: u32 = 0
+  for number in 1u32..256 {
+    let many = next[number]
+    room.push(&table.of, Spans.Span(at = count, count = many))
+    next[number] = count
+    wrap(count += many)
+  }
+  for _ in 0..count { room.push(&table.rows, 0) }
+  if room.short { return }
+  let rows = table.rows.used()
+  at = 0
+  while at < table.terms.count bound greatest(u32) {
+    let rule = under(&table, at) else { break }
+    if rule.own != 0 {
+      rows[next[rule.own]] = at else { break }
+      next[rule.own] = wrap(next[rule.own] + 1)
+    }
+    if rule.turned != rule.own and rule.turned != 0 {
+      rows[next[rule.turned]] = at else { break }
+      next[rule.turned] = wrap(next[rule.turned] + 1)
+    }
+    wrap(at += max(rule.size, 1))
+  }
+}
+
+// Where a rule stands: the numbers of the operation that its left side begins with and of the same question asked the
+// other way round, and how many terms it has.
+struct Under { own: u32 in 0..256 turned: u32 in 0..256 size: u32 }
+
+// What the rule that begins at the term [at] stands under.
+positional fn under(table: &Pools.Table, at: u32) -> Under? {
+  let whole = table.terms.get(at) else { return none }
+  let left = table.terms.get(i64(at) + 1) else { return none }
+  let op: Pir.Op = if left.is == .type then .convert else left.op
+  return Under(own = u32(u8(op)), turned = u32(u8(op.mirrored())), size = whole.size)
+}
+
+// The terms at which the rules of the operation [op] begin.
+positional fn listed(table: &Pools.Table, op: Pir.Op) -> [u32] {
+  return Spans.view(span = table.of.get(u8(op)) else Spans.Span(), items = table.rows.used()) else []
+}
+
+// A rule stands under the operation of its left side and, once, under the same question asked the other way round, and
+// those of one operation keep the order in which they are written.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let tables: &[Pools.Table] = room.zeros(1)
+  let table = &tables[0] else { return false }
+  Rules.read(text = "x + 0 => x\nx < y => y > x\nx < 0 => false", to = &table.terms, from = &room.from) == none
+  sort_rules(&room, &table)
+  listed(&table, .add) == [0u32]
+  listed(&table, .less) == [5u32, 12]
+  listed(&table, .greater) == [5u32, 12]
+  listed(&table, .subtract) == []
 }
 
 // Whether a function says of a secret, or of secrets behind an address.

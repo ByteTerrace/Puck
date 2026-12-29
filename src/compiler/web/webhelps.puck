@@ -16,6 +16,7 @@
 /// (`spec/web.md` §4). In code for those the helpers that [wide_code] names are one instruction each, wherever they are
 /// called.
 module WebHelps
+import Arenas
 import Indexes
 import Lists
 import MulCrc
@@ -487,18 +488,20 @@ export positional fn place(all: [Help], index: &Indexes.Index, name: [u8]) -> u3
   return index.find_text(text = name, same = (n) { (all[n].name else "") == name }) else greatest(u32)
 }
 
-/// The first line of the helper [name] in [from], or `none`.
-export positional fn find(from: [u8], name: [u8]) -> [u8]? {
-  let rest = stack(Texts.Cursor(rest = from))
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_part('\n')
-    if (line[0..3] else "") == "fn " and Texts.nth_part(line, ' ', 1) == name { return line }
-  }
-  return none
-}
+// Room for the helpers of a text and their index, several times what [lines] takes.
+const names_bytes: u32 = 1 << 18
 
-/// Whether each word of [from] is one that [write] knows, and each helper that it calls is there.
+/// Whether each word of [from] is one that [write] knows, and each helper that it calls is there. `false` too where the
+/// helpers of [from] do not fit in the room that this has for their names.
 export positional fn is_right(from: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; names_bytes]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = list(&room, from)
+  let names = stack(Indexes.Index(slots = []))
+  by_name(&room, all, &names)
+  if room.short { return false }
   let rest = stack(Texts.Cursor(rest = from))
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = Texts.trimmed(rest.read_part('\n'))))
@@ -506,7 +509,7 @@ export positional fn is_right(from: [u8]) -> bool {
     while length(line.rest) > 0 bound greatest(u32) {
       let word = line.read_part(' ')
       if (word[0] else 0) == '@' {
-        if find(from, word[1..] else "") == none { return false }
+        if place(all, &names, word[1..] else "") >= length(all) { return false }
       } else if meaning(word).sort == .nothing {
         return false
       }
@@ -515,8 +518,10 @@ export positional fn is_right(from: [u8]) -> bool {
   return true
 }
 
+example { is_right(lines) }
+
 example {
-  is_right(lines) and not is_right("fn a l l _\ng0 plus") and not is_right("fn a l l _\ng0 @b")
+  not is_right("fn a l l _\ng0 plus") and not is_right("fn a l l _\ng0 @b")
   is_right("fn a l l _\ng0 @b -1 +\nfn b l l _\ng0 0x3f800000f 5w root")
 }
 
