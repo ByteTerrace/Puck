@@ -346,7 +346,7 @@ example {
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 2097152]))
+  arena.over(stack([u8; 1048576]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let front = front_of(&room, some_compiler, Effort.Effort())

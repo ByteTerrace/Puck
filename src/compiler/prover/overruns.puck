@@ -13,6 +13,7 @@ import Naming
 import Phrasing
 import StandIns
 import Subjects
+import Types
 import Typing
 
 const nowhere: u32 = Core.nowhere
@@ -227,10 +228,11 @@ export positional fn counts(s: &Subjects.Subject, body: &Core.Body, own: Core.St
   let most = s.limits(s.count_type(s.row(own.type).is.of)).high
   if own.sort != 0 {
     let types = &s.desk.types[0] else { return }
+    s.book.number = Types.most_stack_bytes
     s.tell(
       .R008,
       own.node,
-      "This stack buffer may exceed 1048576 bytes\nnote: At most {a} elements fit.\nhelp: Limit the length.",
+      Types.stack_too_long,
       s.kept.copy(types.count_limits(own.type, true).high.decimal(stack([u8; Edges.most_digits]))),
       "",
     )

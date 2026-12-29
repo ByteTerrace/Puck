@@ -540,7 +540,7 @@ positional fn made_key(room: &Supplies.Supply, book: &[Book], made: Made) -> [u8
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 4194304]))
+  arena.over(stack([u8; 1048576]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let book = stack([Book; 1])
