@@ -213,23 +213,23 @@ workload(count: u32 in 1..=64, pos: u32 in 0..512 * 64) {
 }
 
 // The place that is [ahead] places behind that of the oldest step.
-positional fn place_of(own: UndoLog(L, N, B), ahead: u32 in 0..=most_blocks * block) -> u32 in 0..B
+positional fn place_of(of: UndoLog(L, N, B), ahead: u32 in 0..=most_blocks * block) -> u32 in 0..B
     * block where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
-  return (own.first_at + ahead) % (B * block)
+  return (of.first_at + ahead) % (B * block)
 }
 // Writes down where the block of a place begins.
 positional fn mark(
-  own: &UndoLog(L, N, B),
+  of: &UndoLog(L, N, B),
   place: u32,
 ) where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
   let at = (place / block) % B
-  for i in 0..L { own.tails[at][i] = own.lanes[i].used }
+  for i in 0..L { of.tails[at][i] = of.lanes[i].used }
 }
 // How many bits the fullest lane has.
-fn fullest(own: UndoLog(L, N, B)) -> u32 where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
-  let at = (own.first_at / block) % B
+fn fullest(of: UndoLog(L, N, B)) -> u32 where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  let at = (of.first_at / block) % B
   var most: u32 = 0
-  for i in 0..L { most = max(most, wrap(own.lanes[i].used - own.tails[at][i])) }
+  for i in 0..L { most = max(most, wrap(of.lanes[i].used - of.tails[at][i])) }
   return most
 }
 
@@ -244,14 +244,14 @@ positional fn cost(bits: u32, lane: u32) -> u32 {
 
 // Drops so many of the oldest steps, all or some of those that are kept.
 fn forget(
-  own: &UndoLog(L, N, B),
+  of: &UndoLog(L, N, B),
   many: u32 in 0..=most_blocks * block,
 ) where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
-  let kept = own.kept
+  let kept = of.kept
   let gone = min(many, kept)
-  wrap(own.first += gone)
-  own.first_at = (own.first_at + gone) % (B * block)
-  own.kept = kept - gone
+  wrap(of.first += gone)
+  of.first_at = (of.first_at + gone) % (B * block)
+  of.kept = kept - gone
 }
 
 /// Ends a step, and says whether it is kept. The oldest steps are dropped, whole blocks of them, until all that is kept
@@ -260,46 +260,44 @@ fn forget(
 ///
 /// It says `false` where the step by itself pushed more than the `N * 64` bits of a lane. Then it cannot be undone, and
 /// nor can any step before it: the log is left empty, as by [clear].
-export fn end_step(
-  own: &UndoLog(L, N, B),
-) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+export fn end_step(of: &UndoLog(L, N, B)) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
   // What each lane had when this step began, and the most that one lane got from it.
   let starts = stack([u32; L])
   var longest: u32 = 0
   var total: u32 = 0
   for i in 0..L {
-    starts[i] = own.lanes[i].before
-    let pushed: u32 = wrap(own.lanes[i].used - starts[i])
+    starts[i] = of.lanes[i].before
+    let pushed: u32 = wrap(of.lanes[i].used - starts[i])
     longest = max(longest, pushed)
     wrap(total += cost(pushed, u32(i)))
-    own.lanes[i].before = own.lanes[i].used
+    of.lanes[i].before = of.lanes[i].used
   }
-  own.costs[own.place_of(own.kept)] = total
+  of.costs[of.place_of(of.kept)] = total
   // There is a place for it: fewer than `B * block` are kept in front of each step, as where the next one would come
   // into the block of the oldest, that block goes. So the `min` never cuts.
-  own.kept = min(B * block, own.kept + 1)
-  let next = own.place_of(own.kept)
+  of.kept = min(B * block, of.kept + 1)
+  let next = of.place_of(of.kept)
   if next % block == 0 {
-    if (next / block) % B == (own.first_at / block) % B { own.forget(block - own.first_at % block) }
-    own.mark(next)
+    if (next / block) % B == (of.first_at / block) % B { of.forget(block - of.first_at % block) }
+    of.mark(next)
   }
-  own.bits = own.fullest()
-  while own.bits > N * word_bits bound most_blocks + 1 {
+  of.bits = of.fullest()
+  while of.bits > N * word_bits bound most_blocks + 1 {
     // What is left of the oldest block.
-    let rest = block - own.first_at % block
-    let kept = own.kept
+    let rest = block - of.first_at % block
+    let kept = of.kept
     if rest < kept {
-      own.forget(rest)
+      of.forget(rest)
     } else if kept > 1 and longest <= N * word_bits {
       // This step is in that block too. Nothing says where the steps in front of it began, but its own start is known.
-      own.forget(kept - 1)
-      let at = (own.first_at / block) % B
-      for i in 0..L { own.tails[at][i] = starts[i] }
+      of.forget(kept - 1)
+      let at = (of.first_at / block) % B
+      for i in 0..L { of.tails[at][i] = starts[i] }
     } else {
-      own.clear()
+      of.clear()
       return false
     }
-    own.bits = own.fullest()
+    of.bits = of.fullest()
   }
   return true
 }
@@ -372,26 +370,26 @@ workload(value: u32) {
 }
 
 /// Drops all steps, so that none can be undone. The number of the next step goes on from where it was.
-export fn clear(own: &UndoLog(L, N, B)) where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
-  own.forget(own.kept)
-  own.bits = 0
-  own.mark(own.first_at)
-  for i in 0..L { own.lanes[i].before = own.lanes[i].used }
+export fn clear(of: &UndoLog(L, N, B)) where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  of.forget(of.kept)
+  of.bits = 0
+  of.mark(of.first_at)
+  for i in 0..L { of.lanes[i].before = of.lanes[i].used }
 }
 
 /// Whether there is a step that can be undone.
-export fn can_undo(own: UndoLog(L, N, B)) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
-  return own.kept > 0
+export fn can_undo(of: &UndoLog(L, N, B)) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  return of.kept > 0
 }
 
 /// Begins the undo of the last step, or returns `false` and changes nothing where none is kept. Then pop what the step
 /// pushed, backwards, and call [end_undo].
 export fn begin_undo(
-  own: &UndoLog(L, N, B),
+  of: &UndoLog(L, N, B),
 ) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
-  let kept = own.kept
+  let kept = of.kept
   if kept == 0 { return false }
-  own.kept = kept - 1
+  of.kept = kept - 1
   return true
 }
 
@@ -404,21 +402,19 @@ example {
 }
 
 /// Ends the undo of a step, and says whether it popped just as many bits as the step had pushed, by [cost].
-export fn end_undo(
-  own: &UndoLog(L, N, B),
-) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
-  let place = own.place_of(own.kept)
+export fn end_undo(of: &UndoLog(L, N, B)) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+  let place = of.place_of(of.kept)
   var took: u32 = 0
   for i in 0..L {
-    wrap(took += cost(wrap(own.lanes[i].before - own.lanes[i].used), u32(i)))
-    own.lanes[i].before = own.lanes[i].used
+    wrap(took += cost(wrap(of.lanes[i].before - of.lanes[i].used), u32(i)))
+    of.lanes[i].before = of.lanes[i].used
   }
-  own.bits = own.fullest()
-  if took != own.costs[place] { return false }
+  of.bits = of.fullest()
+  if took != of.costs[place] { return false }
   // At a block boundary we have each position exactly, even when several mistakes cancel in the sum.
-  if place % block == 0 or own.kept == 0 {
+  if place % block == 0 or of.kept == 0 {
     let at = (place / block) % B
-    for i in 0..L { if own.lanes[i].used != own.tails[at][i] { return false } }
+    for i in 0..L { if of.lanes[i].used != of.tails[at][i] { return false } }
   }
   return true
 }
