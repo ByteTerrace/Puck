@@ -365,9 +365,9 @@ positional fn wide(size: u8) -> bool { return size > 4 }
 positional fn compared(w: &ArmPlaces.Work, size: u8, a: Lir.Arg, b: Lir.Arg) {
   if size > 8 {
     let from = w.read_in_vector(a, ArmPlaces.first_vector)
-    let most = ArmPlaces.spare_vector
-    w.m.by_name("umaxv Zd,Vn.t", "qzdn", [1, 2, most, from])
-    w.m.by_name("fmov Wd,Sn", "dn", [x14, most])
+    let spare = ArmPlaces.spare_vector
+    w.m.by_name("umaxv Zd,Vn.t", "qzdn", [1, 2, spare, from])
+    w.m.by_name("fmov Wd,Sn", "dn", [x14, spare])
     w.m.compare_number(false, x14, 0)
     return
   }
