@@ -1612,6 +1612,10 @@ export positional fn open_function(r: &Run, nth: u32) -> u32? {
   return one.function
 }
 
+/// The step at which the open call stands, counted from the first one of its function. After [Stop.asks_call] it is the
+/// step of the call.
+export positional fn stands_at(r: &Run) -> u32 { return r.now.at }
+
 /// Where the open call stands: its function, and the [Pir.Step.mark] of its step.
 export struct Standing { function: u32 mark: u32 = 0 }
 

@@ -2366,10 +2366,11 @@ workload(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
 ```
 
 End with a call to that function, optionally in a typed `let` to choose
-an overload. The estimate covers this call, including a `none` result. Literals
-can fold into the code. Drawn parameters cannot. A false condition or
-early return discards a draw. Multiple blocks on one function need
-distinct names.
+an overload. The estimate covers this call, including a `none` result, and no
+earlier one: the lines in front of it can call the same function to set up what
+it is asked about. Literals can fold into the code. Drawn parameters cannot. A
+false condition or early return discards a draw. Multiple blocks on one function
+need distinct names.
 
 ## Diagnostics
 
