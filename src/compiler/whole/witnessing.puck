@@ -331,7 +331,8 @@ positional fn play_replays(
 // What the replay [file] of the world in [folder] is called among all replays, for its store and for what its runs say.
 // Two files have two names, also two of one name in folders of one world: their runs go side by side.
 positional fn tape_name(m: &Shell.Shell, folder: [u8], file: [u8]) -> [u8] {
-  return m.room.joined([Paths.name_of(folder), file[length(folder)..] else ""])
+  let below = file[length(folder)..] else ""
+  return m.room.joined([Paths.name_of(folder), below])
 }
 
 example {

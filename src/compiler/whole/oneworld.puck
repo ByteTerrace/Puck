@@ -119,7 +119,8 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
 // replay keeps its whole path below `worlds/` of [home].
 positional fn part_name(m: &Shell.Shell, home: [u8], name: [u8]) -> [u8] {
   if Texts.ends_with(text = name, end = replay_end) {
-    return m.room.joined(["tapes/", name[(length(home) + length("/") + length(worlds_below))..] else name])
+    let below = name[(length(home) + length("/") + length(worlds_below))..] else name
+    return m.room.joined(["tapes/", below])
   }
   let above = Paths.name_of(Paths.folder_of(name))
   return if above == "" then name else m.room.joined([above, "-", Paths.name_of(name)])
