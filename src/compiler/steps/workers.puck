@@ -1071,13 +1071,18 @@ example {
 }
 
 example {
-  // As in a parser: 0 counts its calls and 1, which it tail-calls, does not, so 2 is of their loop too.
+  // As in a parser: 0 counts its calls and 1, which it tail-calls, does not, so all of the circle is one loop, also
+  // from one that no tail call leaves or enters.
   let jump = Edge(from = 0, to = 1, is_call = true, is_jump = true)
   let on = Edge(from = 1, to = 2, is_call = true)
-  let back = Edge(from = 2, to = 0, is_call = true)
-  loop_bits(stack([jump, on, back]), 1, 0) == 7 and loop_bits(stack([jump, on, back]), 1, 2) == 7
-  // A helper that no tail call leaves or enters need not count for the others to be apart.
-  loop_bits(stack([jump, on, back]), 3, 0) == 3 and loop_bits(stack([jump, on, back]), 3, 2) == 4
+  let more = Edge(from = 2, to = 3, is_call = true)
+  let back = Edge(from = 3, to = 0, is_call = true)
+  let all = stack([jump, on, more, back])
+  loop_bits(all, 1, 0) == 15 and loop_bits(all, 1, 2) == 15
+  // The same where the one that does not count is the one that the tail call leaves.
+  loop_bits(all, 2, 0) == 15 and loop_bits(all, 2, 2) == 15
+  // Those that no tail call leaves or enters need not count for the loops to be apart.
+  loop_bits(all, 3, 0) == 3 and loop_bits(all, 3, 2) == 4 and loop_bits(all, 3, 3) == 8
 }
 
 // Puts those of [members], of [m], that are of the loop of the first, the one that was asked about, in the order of
