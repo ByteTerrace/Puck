@@ -23,6 +23,10 @@ export const most_letters: u32 = 256
 /// How many words a mask of letters has.
 export const mask_words: u32 = most_letters / bits(u64)
 
+// The table that finds the letter of a run by its signs has 2^letter_slot_bits places, four for each letter at most.
+const letter_slot_bits: u32 = 10
+const letter_slots: u32 = 1 << letter_slot_bits
+
 /// How many different sets of characters a pattern can name. Cutting them into letters takes a bit for each set and
 /// each run of characters.
 export const most_sets: u32 = 256
@@ -90,6 +94,107 @@ export fn add(to: &Draft, low: u32, high: u32) {
     to.count = sat(n - gone)
   }
   if not put_range(to.ranges, from, Range(start, end)) { to.is_full = true }
+}
+
+/// Puts the letters of [items] into [to], as [add] puts each of them, where they are in order, though they may repeat.
+/// [add] moves each range behind a letter that lies among the ranges, so many letters out of order cost the square of
+/// the set. Here the ranges and the letters are merged in one pass: the ranges go to the back of the room first, so the
+/// merge writes only where it has read already. It needs room for the ranges and the letters together, and where that
+/// is short [Draft.is_full] says so, as [add] does.
+export fn add_letters(to: &Draft, items: [u32]) {
+  let n = u64(to.count)
+  let m = length(items)
+  if n + m > length(to.ranges) {
+    to.is_full = true
+    return
+  }
+  for k in 0..n {
+    let one = range_at(to.ranges, (n - 1 - k)) else {
+      to.is_full = true
+      return
+    }
+    if not put_range(to.ranges, (m + n - 1 - k), one) {
+      to.is_full = true
+      return
+    }
+  }
+  // The next range that is not merged yet is at `from`, in [m, m + n); the next letter is `at`, and `out` is how many
+  // ranges are written at the front. A written range is behind every range not yet read.
+  var from = m
+  var at: u64 = 0
+  var out: u32 = 0
+  var last = Range(0, 0)
+  var has_last = false
+  while from < m + n or at < m bound greatest(u32) {
+    var from_ranges = false
+    if from < m + n {
+      if at >= m {
+        from_ranges = true
+      } else {
+        let one = range_at(to.ranges, from) else {
+          to.is_full = true
+          return
+        }
+        let letter = items[at] else {
+          to.is_full = true
+          return
+        }
+        from_ranges = one.low <= letter
+      }
+    }
+    var next = Range(0, 0)
+    if from_ranges {
+      next = range_at(to.ranges, from) else {
+        to.is_full = true
+        return
+      }
+      from += 1
+    } else {
+      let letter = items[at] else {
+        to.is_full = true
+        return
+      }
+      next = Range(letter, letter)
+      at += 1
+    }
+    if has_last and next.low <= sat(last.high + 1) {
+      last.high = max(last.high, next.high)
+    } else {
+      if has_last {
+        if not put_range(to.ranges, u64(out), last) {
+          to.is_full = true
+          return
+        }
+        out = sat(out + 1)
+      }
+      last = next
+      has_last = true
+    }
+  }
+  if has_last {
+    if not put_range(to.ranges, u64(out), last) {
+      to.is_full = true
+      return
+    }
+    out = sat(out + 1)
+  }
+  to.count = out
+}
+
+// Letters in order, among ranges and touching them, come out as [add] would put them, and a set without room says so.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 8])))
+  add(to = &draft, low = 5, high = 5)
+  add(to = &draft, low = 10, high = 12)
+  let letters: [u32] = [1, 6, 6, 7, 11, 20]
+  add_letters(to = &draft, items = letters)
+  draft.count == 4 and not draft.is_full and size_of(draft = draft) == 8
+  contains(draft = draft, c = 1) and contains(draft = draft, c = 6) and contains(draft = draft, c = 7)
+  contains(draft = draft, c = 11) and contains(draft = draft, c = 20) and not contains(draft = draft, c = 8)
+  let small = stack(Draft(ranges = stack([Range; 2])))
+  add(to = &small, low = 5, high = 5)
+  add_letters(to = &small, items = [1, 9])
+  small.is_full and small.count == 1
 }
 
 // A range that ends before it begins leaves a set as it was, also between ranges that it would have joined.
@@ -176,42 +281,78 @@ export struct Pool {
   used: u32 = 0
   sets: &[Spans.Span] = []     /// Where each set lies in [ranges].
   count: u32 = 0
+  /// A table by the ranges of each set, of [set_slots] places, which holds the number of a set plus one, or zero.
+  slots: &[u32] = []
 }
+
+// The table that finds a set by its ranges has 2^set_slot_bits places, four for each set at most.
+const set_slot_bits: u32 = 10
+const set_slots: u32 = 1 << set_slot_bits
 
 /// Returns room for the sets of one pattern from [from], or `false` if that has none.
 export fn open(pool: &Pool, from: &Memory.Source) -> bool {
   let ranges = room([Range; most_ranges], &from) else { return false }
   let sets = room([Spans.Span; most_sets], &from) else { return false }
+  let slots = room([u32; set_slots], &from) else { return false }
   pool.ranges = ranges
   pool.sets = sets
+  pool.slots = slots
   pool.used = 0
   pool.count = 0
   return true
 }
 
 /// Returns the number of the set of [draft], or `none` if the pool is full. A set that is there already keeps its
-/// number.
+/// number. A set is found by a hash of its ranges, so the work goes with the ranges and not with the sets that there
+/// are.
 export fn keep(pool: &Pool, draft: Draft) -> u32? {
-  for i in 0..pool.count {
-    let span = pool.sets[i] else { return none }
+  var h: u64 = 0
+  for k in 0..draft.count {
+    let one = draft.ranges[k] else { return none }
+    h = wrap(h * 1099511628211 + u64(one.low))
+    h = wrap(h * 1099511628211 + u64(one.high))
+  }
+  var at = u32(h >> (bits(u64) - set_slot_bits))
+  while (pool.slots[at] else 0) != 0 bound set_slots {
+    let number = (pool.slots[at] else 1) - 1
+    let span = pool.sets[number] else { return none }
     if span.count == draft.count and all(for k in 0..draft.count {
           let have = pool.ranges[sat(span.at + k)] else Range(1, 0)
           let want = draft.ranges[k] else Range(2, 0)
           have.low == want.low and have.high == want.high
         }) {
-      return i
+      return number
     }
+    at = (at + 1) % set_slots
   }
-  let at = pool.used
+  let start = pool.used
   for k in 0..draft.count {
     let one = draft.ranges[k] else { return none }
-    pool.ranges[sat(at + k)] = one else { return none }
+    pool.ranges[sat(start + k)] = one else { return none }
   }
   let number = pool.count
-  pool.sets[number] = Spans.Span(at = at, count = draft.count) else { return none }
-  pool.used = sat(at + draft.count)
+  pool.sets[number] = Spans.Span(at = start, count = draft.count) else { return none }
+  pool.slots[at] = number + 1 else { return none }
+  pool.used = sat(start + draft.count)
   pool.count = (number + 1)
   return number
+}
+
+// A set that is kept again keeps its number, among as many sets as a pool has: the table finds it by its ranges.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let pool = stack(Pool())
+  open(pool = &pool, from = &arena.source)
+  var same: u32 = 0
+  for i: u32 in 0..200 {
+    let one = stack(Draft(ranges = stack([Range; 2])))
+    add(to = &one, low = 1000 + i * 2, high = 1000 + i * 2)
+    if (keep(pool = &pool, draft = one) else 999) == i { same += 1 }
+  }
+  let back = stack(Draft(ranges = stack([Range; 2])))
+  add(to = &back, low = 1000, high = 1000)
+  same == 200 and (keep(pool = &pool, draft = back) else 999) == 0 and pool.count == 200
 }
 
 // How many letters of ASCII there are, which are looked up in a table.
@@ -289,10 +430,17 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   }
   let of_run = room([u8; runs], &from) else { return .no_memory }
   let first_of = room([u32; most_letters], &from) else { return .no_memory }
+  // A run has the letter of the first run with the same signs, found by a hash of the signs in a table that holds one
+  // place for each letter at most, so that the work goes with the runs and not with runs times letters.
+  let slots = stack([u32; letter_slots])
   var letters: u32 = 0
   for run in 0..runs {
+    var h: u64 = 0
+    for w in 0..width { h = wrap(h * 1099511628211 + (signs[u64(run) * width + w] else 0)) }
+    var at = u32(h >> (bits(u64) - letter_slot_bits))
     var found_letter: u32? = none
-    for letter in 0..letters {
+    while (slots[at] else 0) != 0 bound letter_slots {
+      let letter = (slots[at] else 1) - 1
       let other = word_at(first_of, letter) else { return .no_memory }
       if all(for w in 0..width {
         (signs[u64(run) * width + w] else 0) == (signs[u64(other) * width + w] else 0)
@@ -300,6 +448,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
         found_letter = letter
         break
       }
+      at = (at + 1) % letter_slots
     }
     if let letter = found_letter {
       if not put_letter(of_run, run, sat(u8(letter))) { return .no_memory }
@@ -307,6 +456,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       if letters >= most_letters { return .too_many }
       if not put_word(first_of, letters, run) { return .no_memory }
       if not put_letter(of_run, run, sat(u8(letters))) { return .too_many }
+      slots[at] = letters + 1 else { return .no_memory }
       letters += 1
     }
   }
