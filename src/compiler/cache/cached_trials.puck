@@ -26,7 +26,8 @@
 /// step that asks which processor it is ([asks]).
 ///
 /// Nothing of a program in which something is wrong is ever kept. A result says how the block came to its end, also
-/// that the interpreter gave it up, so whoever counts the blocks counts the same with it as without it.
+/// that the interpreter gave it up and behind how many of its inputs, so whoever counts the blocks counts the same with
+/// it as without it.
 module CachedTrials
 import Arenas
 import CacheDigests
@@ -50,7 +51,7 @@ import Texts
 const nowhere: u32 = Pir.nowhere
 
 // Another way to make a key or to say what came of a block gets another number.
-const form: u32 = 2
+const form: u32 = 3
 
 // The sort of a name whose bytes stand with the function that has it. No [CodeNames.Sort] has this number.
 const constant: u32 = 256

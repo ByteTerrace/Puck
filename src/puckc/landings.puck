@@ -414,21 +414,44 @@ export positional fn report_of(said: [u8]) -> [u8] {
   return ""
 }
 
-/// Puts behind [to] each block that [said], what `check --one-way` said, lists as not run both ways, a line each:
-/// [front], the way, `: ` and which block.
+// [line] without what stands behind its last `: `, which in a line of a block that ran in part says how many of its
+// inputs ran both ways.
+positional fn without_count(line: [u8]) -> [u8] {
+  var from: u64 = 0
+  var end: u64 = length(line)
+  while let at = Texts.find(text = line[from..] else "", part = ": ") bound greatest(u32) {
+    end = sat(from + at)
+    from = sat(end + 2)
+  }
+  return line[0..end] else line
+}
+
+example {
+  without_count("w: a.puck f property: 3 of 400 inputs") == "w: a.puck f property" and without_count("a") == "a"
+}
+
+/// Puts behind [to] each block that [said], what `check --one-way` said, lists as not run both ways or as run so for
+/// some of its inputs only, a line each: [front], then [Examining.part_front] for one of the second kind, the way, `: `
+/// and which block. How many inputs ran is left out: it moves with every change of code.
 export positional fn put_apart(room: &Supplies.Supply, said: [u8], front: [u8], to: &Lists.List(u8)) {
   let r = stack(Texts.Cursor(rest = said))
   while r.rest != "" bound greatest(u32) {
     let line = Texts.trimmed(r.read_part('\n'))
-    if not Texts.starts_with(text = line, front = Examining.apart_front) { continue }
-    room.push_all(&to, front)
-    room.push_all(&to, line[min(length(Examining.apart_front), length(line))..])
-    room.push(&to, '\n')
+    if Texts.starts_with(text = line, front = Examining.apart_front) {
+      room.push_all(&to, front)
+      room.push_all(&to, line[min(length(Examining.apart_front), length(line))..])
+      room.push(&to, '\n')
+    } else if Texts.starts_with(text = line, front = Examining.part_front) {
+      room.push_all(&to, front)
+      room.push_all(&to, without_count(line))
+      room.push(&to, '\n')
+    }
   }
 }
 
 /// What keeps [said], what a `check --one-way` that ended with 0 said, from being a pass, or nothing: its report has to
-/// be there ([report_of]) with [praise] in it, and one that says that blocks did not run both ways has to list them.
+/// be there ([report_of]) with [praise] in it, and one that says that not every block ran every way has to list those
+/// that did not.
 export positional fn not_passed(room: &Supplies.Supply, said: [u8], praise: [u8]) -> [u8] {
   let report = report_of(said)
   if report == "" {
@@ -459,6 +482,11 @@ example {
   let lines = stack(Lists.List(u8))
   put_apart(&room, listed, "channel, ", &lines)
   lines.used() == "channel, As native code: a.puck f example for its steps\n"
+  let part = room.joined([some, "in part: As native code: a.puck g property: 3 of 400 inputs\n"])
+  not_passed(&room, part, "") == ""
+  lines.clear()
+  put_apart(&room, part, "channel, ", &lines)
+  lines.used() == "channel, in part: As native code: a.puck g property\n"
 }
 
 // So many of the blocks that are new among those that run one way only are named in a verdict. The file has all.
@@ -482,9 +510,63 @@ positional fn count_ways(room: &Supplies.Supply, text: [u8], is_before: bool, wa
   }
 }
 
-/// Holds [now], the blocks that did not run both ways ([put_apart]), against [before], those of the landing before,
-/// where that kept them ([has_before]); [file] is where [now] is kept. Puts behind [bad] a line that names the ones
-/// that it did not have, and behind [notes] how many there are of each way, beside how many there were.
+// Puts each line of [text], as [put_apart] made it, behind [one] if its block did not run both ways and behind [part],
+// without what says so, if it did for some of its inputs.
+positional fn split_apart(room: &Supplies.Supply, text: [u8], one: &Lists.List(u8), part: &Lists.List(u8)) {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if line == "" { continue }
+    if let at = Texts.find(text = line, part = Examining.part_front) {
+      room.push_all(&part, line[0..at])
+      room.push_all(&part, line[at + length(Examining.part_front)..] else "")
+      room.push(&part, '\n')
+    } else {
+      room.push_all(&one, line)
+      room.push(&one, '\n')
+    }
+  }
+}
+
+// Puts the first [most_apart_named] of [lines] behind [to], and how many more there are.
+positional fn put_named(room: &Supplies.Supply, lines: [u8], to: &Lists.List(u8)) {
+  let r = stack(Texts.Cursor(rest = lines))
+  var n: u32 = 0
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if n < most_apart_named {
+      if n != 0 { room.push_all(&to, ", ") }
+      room.push_all(&to, line)
+    }
+    n = sat(n + 1)
+  }
+  if n > most_apart_named { room.push_all(&to, room.joined([" and ", room.decimal(n - most_apart_named), " more"])) }
+}
+
+// Puts behind [notes] how many lines [now] has of each way, followed by [what], beside how many [before] had.
+positional fn put_counts(
+  room: &Supplies.Supply,
+  now: [u8],
+  before: [u8],
+  has_before: bool,
+  what: [u8],
+  notes: &Lists.List(u8),
+) {
+  let ways = stack(Lists.List(Way))
+  count_ways(&room, now, false, &ways)
+  if has_before { count_ways(&room, before, true, &ways) }
+  for one in ways.used() {
+    let was: [u8] = if has_before then room.joined([", before ", room.decimal(one.before)]) else ""
+    room.push_all(&notes, room.joined([one.name, ": ", room.decimal(one.now), what, was, "\n"]))
+  }
+}
+
+/// Holds [now], the blocks that did not run both ways or did in part ([put_apart]), against [before], those of the
+/// landing before, where that kept them ([has_before]); [file] is where [now] is kept. Puts behind [bad] a line that
+/// names the ones that did not run both ways and did before, all or in part, or are new, and behind [notes] how many
+/// there are of each way and kind, beside how many there were, and the names of those that ran both ways for all of
+/// their inputs before and do for some now. These are told and no more, since how far the interpreter comes moves with
+/// every change of code.
 export positional fn judge_apart(
   room: &Supplies.Supply,
   before: [u8],
@@ -494,32 +576,34 @@ export positional fn judge_apart(
   bad: &Lists.List(u8),
   notes: &Lists.List(u8),
 ) {
-  let ways = stack(Lists.List(Way))
-  count_ways(&room, now, false, &ways)
-  if has_before { count_ways(&room, before, true, &ways) }
-  for one in ways.used() {
-    let was: [u8] = if has_before then room.joined([", before ", room.decimal(one.before)]) else ""
-    room.push_all(&notes, room.joined([one.name, ": ", room.decimal(one.now), " not run both ways", was, "\n"]))
-  }
+  let one = stack(Lists.List(u8))
+  let part = stack(Lists.List(u8))
+  split_apart(&room, now, &one, &part)
+  let one_before = stack(Lists.List(u8))
+  let part_before = stack(Lists.List(u8))
+  split_apart(&room, before, &one_before, &part_before)
+  put_counts(&room, one.used(), one_before.used(), has_before, " not run both ways", &notes)
+  put_counts(&room, part.used(), part_before.used(), has_before, " run both ways in part", &notes)
   if not has_before {
     room.push_all(&notes, "no count of blocks not run both ways was kept before: kept\n")
     return
   }
+  // What ran in part before, or ran no longer in one way alone, can be in part now.
+  let was_apart = stack(Lists.List(u8))
+  put_surplus(&room, one_before.used(), one.used(), &was_apart)
+  room.push_all(&was_apart, part_before.used())
+  let fallen = stack(Lists.List(u8))
+  put_surplus(&room, part.used(), was_apart.used(), &fallen)
+  if fallen.count != 0 {
+    room.push_all(&notes, "run both ways in part, and did for all inputs before or are new: ")
+    put_named(&room, fallen.used(), &notes)
+    room.push_all(&notes, room.joined([" (", file, ")\n"]))
+  }
   let anew = stack(Lists.List(u8))
-  put_surplus(&room, now, before, &anew)
+  put_surplus(&room, one.used(), one_before.used(), &anew)
   if anew.count == 0 { return }
   room.push_all(&bad, "not run both ways, and were before or are new: ")
-  let r = stack(Texts.Cursor(rest = anew.used()))
-  var n: u32 = 0
-  while r.rest != "" bound greatest(u32) {
-    let line = r.read_part('\n')
-    if n < most_apart_named {
-      if n != 0 { room.push_all(&bad, ", ") }
-      room.push_all(&bad, line)
-    }
-    n = sat(n + 1)
-  }
-  if n > most_apart_named { room.push_all(&bad, room.joined([" and ", room.decimal(n - most_apart_named), " more"])) }
+  put_named(&room, anew.used(), &bad)
   room.push_all(&bad, room.joined([" (", file, ")\n"]))
 }
 
@@ -547,6 +631,27 @@ example {
   judge_apart(&room, "", false, "w: c\n", "f", &bad, &notes)
   bad.count == 0
   notes.used() == "w: 1 not run both ways\nno count of blocks not run both ways was kept before: kept\n"
+}
+
+// From one way to in part is no fault and is not named, from both ways for all to in part is named and no fault, and
+// from in part to one way is one.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let bad = stack(Lists.List(u8))
+  let notes = stack(Lists.List(u8))
+  judge_apart(&room, "w: a\nw: b\n", true, "w: a\nin part: w: b\n", "f", &bad, &notes)
+  bad.count == 0
+  notes.used() == "w: 1 not run both ways, before 2\nw: 1 run both ways in part, before 0\n"
+  notes.clear()
+  judge_apart(&room, "in part: w: b\n", true, "in part: w: b\nin part: w: c\n", "f", &bad, &notes)
+  bad.count == 0
+  Texts.find(text = notes.used(), part = "for all inputs before or are new: w: c (f)\n") != none
+  notes.clear()
+  judge_apart(&room, "in part: w: b\n", true, "w: b\n", "f", &bad, &notes)
+  bad.used() == "not run both ways, and were before or are new: w: b (f)\n"
 }
 
 // ---- The table

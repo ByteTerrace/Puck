@@ -521,10 +521,12 @@ nobody's baseline.
 
 A group that runs a `check` passes it where that ends with 0 and reports either `All checks passed.` or
 `No check failed, but not every block ran every way.`. It asks with `--one-way` for the list of the blocks that did not
-run both in the interpreter and as machine code, which names each by its file, function, kind and why, and keeps it. A
-block that the landing before did not have there, or one more of a name, makes the group `BAD`; a landing before that
-kept no list only has this noted. `explain` holds the cases that fail in the same way: one that fails anew or says
-something else is `BAD`, and one that fails no longer is noted.
+run both in the interpreter and as machine code, which names each by its file, function, kind and why, and also for
+those that ran both ways for some of their inputs only, and keeps both. A block that did not run both ways and that the
+landing before did not have among those, or one more of a name, makes the group `BAD`; a landing before that kept no
+list only has this noted. One that ran both ways for all its inputs before and does for some now is noted by name and
+is no fault, since how many inputs the interpreter finishes moves with every change of code. `explain` holds the cases
+that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
 
 Each group says `name: ok` or `name: BAD why` and how long it took. A group that compared nothing, ended without a
 verdict or did not run is `BAD`. The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
