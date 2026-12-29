@@ -165,7 +165,7 @@ export positional fn job(m: &Shell.Shell, arguments: [u8], log: [u8]) -> Job {
 // What the threads share: each takes the next job that no other has.
 struct Round { program: [u8] jobs: ptr count: u32 next: u32 ended: u32 }
 
-// The most jobs of a round, far more than a landing has worlds or lanes.
+// The most jobs of a round, far more than a landing has worlds.
 const most_jobs: u32 = 1 << 12
 
 fn follow(given: ptr) -> u32 {

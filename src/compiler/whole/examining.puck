@@ -142,12 +142,14 @@ const cell_bytes: u32 = 64
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
 /// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [reads] makes them as ARM64
-/// code for a host that runs that itself ([ReaderHosting]). [least] takes the processor for one of ISA 1 without SHA
-/// instructions in choosing which blocks run as machine code ([Shell.Shell]).
+/// code for a host that runs that itself ([ReaderHosting]). [both] with [upper] runs each way as code of ISA 1 too, so
+/// that one reading serves the two. [least] takes the processor for one of ISA 1 without SHA instructions in choosing
+/// which blocks run as machine code ([Shell.Shell]).
 export struct Tries {
   passes: bool = false
   written: bool = false
   upper: bool = false
+  both: bool = false
   web: bool = false
   scribbles: bool = false
   arm64: [u8] = ""
@@ -165,23 +167,37 @@ export enum Way {
   written    /// What `--passes` adds: the machine code of the steps as they are written, which no program ships.
   web        /// Through WebAssembly.
   reads      /// As ARM64 code that is read here.
+  usual_upper    /// [Way.usual] once more as code of ISA 2, where a check asks for both,
+  written_upper  /// and [Way.written]
+  web_upper      /// and [Way.web].
 }
 
 /// How the blocks run in [way] where a check is asked for [asked]. Where that is ISA 2 or one instruction at a time,
-/// all ways do so but the plain one and the reader.
+/// all ways do so but the plain one and the reader. Where it asks for both ISAs, the ways that end in `_upper` are
+/// those of ISA 2, and the others are of ISA 1.
 export positional fn tries_of(asked: Tries, way: Way) -> Tries {
   var tries = Tries(least = asked.least, effort = asked.effort)
-  if way == .written {
-    tries.written = true
-    tries.upper = asked.upper
+  let is_second = way == .usual_upper or way == .written_upper or way == .web_upper
+  let base: Way = match way {
+    usual_upper { .usual }
+    written_upper { .written }
+    web_upper { .web }
+    else { way }
   }
-  if way == .reads {
+  let upper = asked.upper and (is_second or not asked.both)
+  if base == .written {
+    tries.written = true
+    tries.upper = upper
+  }
+  if base == .reads {
     tries.passes = asked.passes
     tries.reads = true
   }
-  if way == .usual or way == .web {
+  if base == .usual or base == .web {
     tries = asked
-    tries.web = way == .web
+    tries.upper = upper
+    tries.both = false
+    tries.web = base == .web
     tries.reads = false
   }
   return tries
@@ -189,10 +205,15 @@ export positional fn tries_of(asked: Tries, way: Way) -> Tries {
 
 /// What a message calls [way].
 export positional fn name_of(way: Way) -> [u8] {
-  return if way == .written then "Without the optimization passes"
-      else if way == .web then "As WebAssembly"
-      else if way == .reads then "As ARM64 code"
-      else "As native code"
+  return match way {
+    plain, usual { "As native code" }
+    written { "Without the optimization passes" }
+    web { "As WebAssembly" }
+    reads { "As ARM64 code" }
+    usual_upper { "As native code of ISA 2" }
+    written_upper { "Without the optimization passes, as code of ISA 2" }
+    web_upper { "As WebAssembly, in code of ISA 2" }
+  }
 }
 
 /// Puts the ways that [asked] asks for behind [to], the usual one first.
@@ -201,6 +222,10 @@ export positional fn ways_of(room: &Supplies.Supply, asked: Tries, to: &Lists.Li
   if asked.passes { room.push(&to, .written) }
   if asked.web { room.push(&to, .web) }
   if asked.reads { room.push(&to, .reads) }
+  if not asked.both { return }
+  room.push(&to, .usual_upper)
+  if asked.passes { room.push(&to, .written_upper) }
+  if asked.web { room.push(&to, .web_upper) }
 }
 
 example {
@@ -213,6 +238,20 @@ example {
   written.written and written.upper and not written.passes and not written.web
   let reads = tries_of(all, .reads)
   reads.reads and reads.passes and not reads.upper and not reads.web
+  // With both ISAs each way runs as the two, and one reading serves them.
+  let two = Tries(passes = true, upper = true, both = true, web = true)
+  not tries_of(two, .usual).upper and not tries_of(two, .written).upper and not tries_of(two, .web).upper
+  tries_of(two, .usual_upper).upper and tries_of(two, .usual_upper).passes and not tries_of(two, .usual_upper).web
+  tries_of(two, .written_upper).upper and tries_of(two, .written_upper).written
+  tries_of(two, .web_upper).upper and tries_of(two, .web_upper).web
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let ways = stack(Lists.List(Way))
+  ways_of(&room, two, &ways)
+  ways.count == 6 and (ways.get(3) else .plain) == .usual_upper and (ways.get(5) else .plain) == .web_upper
+  for way in ways.used() { name_of(way) != "" }
   let plain = tries_of(all, .plain)
   not plain.passes and not plain.upper and not plain.web and not plain.reads
 }
@@ -762,7 +801,7 @@ export positional fn go(
   }
   // Taken before the steps are written as WebAssembly, which puts what is read back in their place.
   let written: &[[u8]] = room.zeros(s.all.count)
-  if goes_on and tries.web and s.keeper.is_on() { keys_of_written(&h, &room, &s.keeper, handed(&s), written) }
+  if goes_on and tries.web and s.keeper.is_on() { keys_of_written(&h, &room, &s.keeper, handed(&s), tries, written) }
   // Where the cell of each block lies as WebAssembly.
   let web_places: &[u32] = room.zeros(s.all.count)
   if goes_on and tries.web {
@@ -1112,6 +1151,19 @@ positional fn pairs_of(views: Handed, twin: Trying.TwoRuns) -> [u8] {
   return views.pairs[twin.at..sat(twin.at + 2 * u64(twin.pairs) * u64(twin.bytes))] else []
 }
 
+// What of how a run goes its code does not say: whether its first instructions run one at a time, and where the key is
+// not of machine code, for which ISA that is made.
+positional fn run_bits(tries: Tries, is_written: bool) -> u32 {
+  return bit(tries.scribbles) | (bit(is_written and tries.upper) << 1)
+}
+
+example {
+  let upper = Tries(web = true, upper = true)
+  run_bits(upper, true) != run_bits(Tries(web = true), true)
+  run_bits(upper, false) == run_bits(Tries(web = true), false)
+  run_bits(Tries(web = true, scribbles = true), false) != run_bits(Tries(web = true), false)
+}
+
 // Puts into [keys] the second key of each block that runs as WebAssembly ([CachedTrials.of_written]). It has neither
 // where the cell of the block lies nor where a constant does.
 positional fn keys_of_written(
@@ -1119,6 +1171,7 @@ positional fn keys_of_written(
   room: &Supplies.Supply,
   keeper: &CachedTrials.Keeper,
   views: Handed,
+  tries: Tries,
   keys: &[[u8]],
 ) {
   let m = &h.steps
@@ -1129,6 +1182,7 @@ positional fn keys_of_written(
     let twin = views.twins[k] else Trying.TwoRuns()
     own.clear()
     put_handed(&room, plan, views.registers, twin, false, 0, &own)
+    room.push(&own, run_bits(tries, true))
     let inputs = room.joined([frames_of(plan, views.frames), pairs_of(views, twin)])
     keys[k] = keeper.of_written(&m, roots_of(&room, &m, wrap(u32(k)), false), own.used(), inputs)
   }
@@ -2035,6 +2089,7 @@ positional fn run_coded(
     if not keeper.is_on() { continue }
     handed_by.clear()
     put_handed(&room, plan, views.registers, twin, every, if tries.web then wrap(u32(place)) else 0, &handed_by)
+    room.push(&handed_by, run_bits(tries, false))
     let cell: u32 = if tries.web then 0 else (Pir.find(of = &h.linked, name = name) else 0)
     let pairs = pairs_of(views, twin)
     let key = keeper.of_made(

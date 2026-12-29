@@ -494,18 +494,20 @@ runs what a landing runs, in the same way on every system, and holds it against 
 one, which is needed where the name is no number. The landing keeps its results in `out/t140`, and the builds of its
 worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else says `NOT CLEAN`. It rebuilds the
 [seed](../../bootstrap/seed/README.md), so run it whole on the machine that is meant for that. `--seed-by <compiler>`
-makes the first seed with another compiler than the one in the checkout.
+makes the first seed with another compiler than the one in the checkout. Where `--only` leaves the seed out, that
+compiler runs the groups, so a landing can be tried without touching the seed.
 
 The group `own` checks the program `puckc`, `programs` each other program of `check --program`, and `covered` holds the
 Puck files that Git has under `src`, `tools` and `tests` to those programs. A file in no program makes the landing `BAD`
 and is named, unless [the list](landings.puck) of those that no check takes on the machine of a landing has it with why.
 The list is empty.
 
-The groups are [a table](landings.puck): the name of each, when it runs and on how many cores, what it runs, what it
-keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone. The seed that
-was made does the rest: the lanes `a` to `d` side by side where the machine has the cores of all of them, else one after
-the other, and then the groups that take all cores. `--only <group>`, as often as wanted, runs those alone in
-`out/t140-only`, which is nobody's baseline.
+The groups are [a table](landings.puck): the name of each, what it waits for and on how many cores it runs, what it
+runs, what it keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone.
+The seed that was made does the rest, each group in a process of its own: side by side, each once its cores are free,
+the earlier of the table first. What they say comes in the order of the table. `programs` checks its programs side by
+side in the cores that it has. `--only <group>`, as often as wanted, runs those alone in `out/t140-only`, which is
+nobody's baseline.
 
 A group that runs a `check` passes it where that ends with 0 and reports either `All checks passed.` or
 `No check failed, but not every block ran every way.`. It asks with `--one-way` for the list of the blocks that did not
@@ -614,8 +616,11 @@ each. It is for changes of the compiler, and takes a few µs for each instructio
 each proof look whether going back from a guess left all that it knows as it was, and one that did not is a fault of
 `puckc`.
 
-What `--passes`, `--isa upper`, `--scribble` and `--platform web` find is not kept, so they try every block each time. The check in front
-of them still takes from the cache what it knows.
+What `--passes`, `--isa`, `--scribble` and `--platform web` find of a file as a whole is not kept, so such a check reads
+the files again. Of its runs of blocks [those that are known](#what-a-check-does-again) do not run.
+
+`--isa upper` runs the tests once more as code of ISA 2. `--isa both` runs each way of the check as ISA 1 and as ISA 2,
+with the sources read and proved once. Both need a processor with ISA 2.
 
 A `property` whose parameters have secrets is run in that way by every `check` that runs x86-64 code, [twice for each
 of its first four inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have
