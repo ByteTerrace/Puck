@@ -125,9 +125,8 @@ export struct Book {
 /// The remarks on a source.
 export struct Remarks { all: [Remark] = [] }
 
-/// That a source has a page with a name, or one that implements that; [Home.is_module] for one that declares a module or
-/// an interface.
-export struct Home { name: Interners.Name? = none source: u32 = 0 is_own: bool = false is_module: bool = false }
+/// That a source has a page with a name, or one that implements that.
+export struct Home { name: Interners.Name? = none source: u32 = 0 is_own: bool = false }
 
 // What a source is for a stamp of another one: by its code, with the files beside it, and by its heads. Nothing before
 // somebody asks.
@@ -507,7 +506,7 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
   for k in 0..count_of(&v) {
     for page in (v.facts[k] else SourceFacts.Facts()).pages {
       if let name = v.names.intern(page.name, &m.room.from) {
-        m.room.push(&v.homes, Home(name = name, source = k, is_own = true, is_module = not page.is_plan))
+        m.room.push(&v.homes, Home(name = name, source = k, is_own = true))
       } else {
         m.room.mark_short()
       }
@@ -637,9 +636,6 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
   let count = count_of(&v)
   let taken = taken_in(&m, &v)
   let keeps = v.is_on and v.keeps
-  // What the reading tells of two files that declare one name is in no verdict on either alone, so both are read.
-  let doubled: &[bool] = m.room.zeros(count)
-  mark_doubled(&v, doubled)
   if keeps { for at in 0..count { if (taken[at] else false) { find_lies(&m, &v, at) } } }
   v.left = 0
   for at in 0..count {
@@ -655,7 +651,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
       if keeps {
         v.stamps[at] = stamp(&m, &v, at, marks) else { break }
         if let had = found(&m, &v, at, marks, taken) {
-          if not v.verifies and not v.asks_all and not (doubled[at] else false) {
+          if not v.verifies and not v.asks_all {
             how = .known
             v.counts[at] = had.counts else { break }
             v.remarks[at] = Remarks(all = had.remarks) else { break }
@@ -681,25 +677,6 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
   }
   // All that the code of what is reached leads to is reached with it.
   spread(&m, &v, v.reached)
-}
-
-// Marks in [marks] the asked sources that declare a module or an interface of a name that another asked one with
-// another text declares.
-positional fn mark_doubled(v: &Book, marks: &[bool]) {
-  var run: Interners.Name? = none
-  var one: u32 = 0
-  for home in v.homes.used() {
-    let source = v.sources[home.source] else { continue }
-    if not home.is_module or not source.is_asked { continue }
-    if run != home.name {
-      run = home.name
-      one = home.source
-      continue
-    }
-    if (v.sources[one] else Assembling.Source()).text == source.text { continue }
-    marks[one] = true else { continue }
-    marks[home.source] = true else { continue }
-  }
 }
 
 // The verdict on the source [at], if a check found it right with the same stamp and nothing else has come from

@@ -666,10 +666,11 @@ positional fn try_names(r: &Run) {
   // Two files of one name among those that are checked, when the verdict on each is kept.
   write(&r, "names/pair/a/same.puck", same_of(&r, 2))
   write(&r, "names/pair/b/same.puck", same_of(&r, 3))
-  let alone = proofs(&r, "names/kept-pair", ["names/pair/a"])
-  let after = proofs(&r, "names/kept-pair", ["names/pair/b"])
-  hold(&r, "each file of a pair passes", alone.code == 0 and after.code == 0, after.said)
-  let pair = stack(["check", "--cache-at", path(&r, "names/kept-pair"), path(&r, "names/pair")])
+  // Without `--passes`, under which no verdict stands for a source.
+  let kept = path(&r, "names/kept-pair")
+  says(&r, "a file of a pair passes", stack(["check", "--cache-at", kept, path(&r, "names/pair/a")]), true, "")
+  says(&r, "  and so does the other", stack(["check", "--cache-at", kept, path(&r, "names/pair/b")]), true, "")
+  let pair = stack(["check", "--cache-at", kept, path(&r, "names/pair")])
   let told = said_of(&r, pair)
   let is_refused = is_twice(told.code, told.text, "pair/a/same.puck", "pair/b/same.puck")
   hold(&r, "  and both together are refused, though each is known", is_refused, told.text)
