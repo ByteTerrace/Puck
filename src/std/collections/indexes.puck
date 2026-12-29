@@ -26,7 +26,7 @@
 /// large tables even the first slot can cost a cache miss. Hashing text also takes time proportional to its length.
 ///
 /// Limit untrusted input. Even a secret [Index.seed] cannot rule out a search through every key. On first allocation
-/// [Growable.reserve_numbers] uses [Memory.Source.secret] if the seed is zero. Several indexes may share that seed.
+/// [Growable.reserve_index] uses [Memory.Source.secret] if the seed is zero. Several indexes may share that seed.
 module Indexes
 import Bits
 import MulCrc

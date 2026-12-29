@@ -360,7 +360,7 @@ export positional fn contains(of: &Interner, text: [u8]) -> bool { return of.fin
 /// allocation fails, which preserves all texts and their names, though the index may have grown. Growth can invalidate
 /// the view that [used] gave.
 export fn reserve(of: &Interner, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
-  return Growable.reserve_numbers(of = &of.index, least = least, from = &from)
+  return Growable.reserve_index(of = &of.index, least = least, from = &from)
       and Growable.reserve(of = &of.texts, least = least, from = &from)
 }
 
@@ -392,7 +392,7 @@ export fn clear(of: &Interner) {
 /// give back the bytes of the texts, also not those that the table copied: an arena gives those back together.
 export fn free(of: &Interner, from: &Memory.Source) ends of {
   Growable.free(of = &of.texts, from = &from)
-  Growable.free_numbers(of = &of.index, from = &from)
+  Growable.free_index(of = &of.index, from = &from)
 }
 
 // Freeing gives the list and the slots back to the arena, and the table starts over with the seed that it had.

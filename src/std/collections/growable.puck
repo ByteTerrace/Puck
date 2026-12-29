@@ -27,7 +27,7 @@
 ///     ... use the list ...
 ///     Growable.free(of = &buffered, from = &buffer.source)
 ///
-/// Return heap storage with [free], [free_ring], [free_numbers], [free_map] or [free_set]. An arena can reclaim
+/// Return heap storage with [free], [free_ring], [free_index], [free_map] or [free_set]. An arena can reclaim
 /// everything at reset or close.
 ///
 /// Refresh views after growth. An arena retains moved storage until reset or close, but it no longer tracks the
@@ -664,7 +664,7 @@ fn push_ring_copied(to: &Rings.Ring(T), items: [T], least: u64, from: &Memory.So
 /// moves, but for slots so long that they grow where they lie ([Memory.Source.stays_from]). Any other source needs room
 /// for a copy of the old slots meanwhile. Only this operation initializes a zero seed from [Memory.Source.secret] when
 /// requesting the first slots, even if allocation then fails.
-export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
+export fn reserve_index(of: &Indexes.Index, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
   let before = of.slots
   if least <= of.capacity() { return true }
   if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
@@ -707,10 +707,10 @@ example {
   let source = stack(arena.source)
   source.keeps = false
   let index = stack(Indexes.Index)
-  reserve_numbers(of = &index, least = 1, from = &source)
+  reserve_index(of = &index, least = 1, from = &source)
   length(index.slots) == 16 and arena.in_use() == 128
   for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
-  reserve_numbers(of = &index, least = 13, from = &source)
+  reserve_index(of = &index, least = 13, from = &source)
   // The old block, the copy of it and the new one, none of which lies at the end of the arena when it is given back.
   length(index.slots) == 32 and index.count == 12 and arena.in_use() == 512
   for i in 0..12u32 { index.find(hash = (seed) { hash(i, seed) }, same = (n) { n == i }) == i }
@@ -721,7 +721,7 @@ example {
   other.keeps = false
   let cut = stack(Indexes.Index)
   cut.slots = room([u64; 17], &other) else { return false }
-  reserve_numbers(of = &cut, least = 1, from = &other)
+  reserve_index(of = &cut, least = 1, from = &other)
   length(cut.slots) == 32 and cut.capacity() == 24
 }
 
@@ -735,9 +735,9 @@ example {
     let source = stack(arena.source)
     source.keeps = false
     let index = stack(Indexes.Index)
-    reserve_numbers(of = &index, least = 1, from = &source)
+    reserve_index(of = &index, least = 1, from = &source)
     for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
-    not reserve_numbers(of = &index, least = 13, from = &source)
+    not reserve_index(of = &index, least = 13, from = &source)
     length(index.slots) == 16 and index.count == 12 and arena.in_use() == 128
     for i in 0..12u32 { index.find(hash = (seed) { hash(i, seed) }, same = (n) { n == i }) == i }
   }
@@ -753,10 +753,10 @@ example {
     let source = stack(arena.source)
     source.keeps = is_kept
     let index = stack(Indexes.Index)
-    reserve_numbers(of = &index, least = 1, from = &source)
+    reserve_index(of = &index, least = 1, from = &source)
     for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
     index.count = 100
-    not reserve_numbers(of = &index, least = 13, from = &source)
+    not reserve_index(of = &index, least = 13, from = &source)
     arena.in_use() == 128
     index.count = 12
     length(index.slots) == 16
@@ -772,7 +772,7 @@ example {
   let index = stack(Indexes.Index)
   index.slots = room([u64; 100], &arena.source) else { return false }
   index.count = 5
-  not reserve_numbers(of = &index, least = 1, from = &arena.source)
+  not reserve_index(of = &index, least = 1, from = &arena.source)
   length(index.slots) == 100 and index.count == 5 and arena.in_use() == 800
 }
 
@@ -780,20 +780,20 @@ workload empty(least: u32 in 1..=events) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; room_bytes]))
   let index = stack(Indexes.Index)
-  reserve_numbers(of = &index, least = least, from = &arena.source)
+  reserve_index(of = &index, least = least, from = &arena.source)
 }
 
 workload grown(held: u32 in 1..=12) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; room_bytes]))
   let index = stack(Indexes.Index)
-  reserve_numbers(of = &index, least = 1, from = &arena.source)
+  reserve_index(of = &index, least = 1, from = &arena.source)
   for i in 0..held { let _ = index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
-  reserve_numbers(of = &index, least = 13, from = &arena.source)
+  reserve_index(of = &index, least = 13, from = &arena.source)
 }
 
 /// Releases the index slots to [from], preserving the seed and resetting capacity and count to zero.
-export fn free_numbers(of: &Indexes.Index, from: &Memory.Source) ends of {
+export fn free_index(of: &Indexes.Index, from: &Memory.Source) ends of {
   free_room(block = of.slots, from = &from)
   of.slots = []
   of.count = 0
@@ -809,12 +809,12 @@ export fn find_or_insert(
   from: &Memory.Source,
 ) -> u32? {
   // The first slots bring the seed and growth keeps it, so one hash serves the search and the insertion.
-  if length(into.slots) == 0 and not reserve_numbers(of = &into, least = 1, from = &from) { return none }
+  if length(into.slots) == 0 and not reserve_index(of = &into, least = 1, from = &from) { return none }
   let own = hash(seed = into.seed)
   if let found = into.find_or_insert(hash = (_) { own }, number = number, same = same) { return found }
   // A power-of-two table at the load limit needs twice the slots for just one more number.
   let least = min(into.count + 1, Indexes.most)
-  if not reserve_numbers(of = &into, least = least, from = &from) { return none }
+  if not reserve_index(of = &into, least = least, from = &from) { return none }
   if not into.insert_new(hash = (_) { own }, number = number) { return none }
   return number
 }
@@ -1095,7 +1095,7 @@ fn find_or_put_by(
   from: &Memory.Source,
 ) -> u32? where K in zeroed, V in zeroed {
   // The first slots bring the seed and growth keeps it, so one hash serves the search and the insertion.
-  if length(into.index.slots) == 0 and not reserve_numbers(of = &into.index, least = 1, from = &from) { return none }
+  if length(into.index.slots) == 0 and not reserve_index(of = &into.index, least = 1, from = &from) { return none }
   let own = hash(seed = into.index.seed)
   if let at = into.find_or_put_hashed(key = key, first = first, hash = (_) { own }) { return at }
   return put_grown(into = &into, key = key, first = first, own = own, from = &from)
@@ -1179,18 +1179,18 @@ property(seed: u64, keys: u32 in 0..=200) {
   for key in 0..keys { map.place_of(key) == key and map.get(key) == wrap(key + 2) and set.place_of(key) == key }
 }
 
-fn reserve_indexed(
+fn reserve_list_and_index(
   of: &Lists.List(T),
   index: &Indexes.Index,
   least: u64 in 0..=Indexes.most,
   from: &Memory.Source,
 ) -> bool where T in zeroed {
-  return reserve_numbers(of = &index, least = least, from = &from) and reserve(of = &of, least = least, from = &from)
+  return reserve_index(of = &index, least = least, from = &from) and reserve(of = &of, least = least, from = &from)
 }
 
 fn reserve_one_more(of: &Lists.List(T), index: &Indexes.Index, from: &Memory.Source) -> bool where T in zeroed {
   let least = u64(of.count) + 1
-  return least <= Indexes.most and reserve_indexed(of = &of, index = &index, least = least, from = &from)
+  return least <= Indexes.most and reserve_list_and_index(of = &of, index = &index, least = least, from = &from)
 }
 
 /// Ensures the map can hold [least] keys, growing its entry list and its index from [from]. Returns `false` if either
@@ -1200,7 +1200,7 @@ export fn reserve_map(
   least: u64 in 0..=Indexes.most,
   from: &Memory.Source,
 ) -> bool where K in zeroed, V in zeroed {
-  return reserve_indexed(of = &of.entries, index = &of.index, least = least, from = &from)
+  return reserve_list_and_index(of = &of.entries, index = &of.index, least = least, from = &from)
 }
 
 example {
@@ -1232,7 +1232,7 @@ export fn reserve_set(
   least: u64 in 0..=Indexes.most,
   from: &Memory.Source,
 ) -> bool where K in zeroed {
-  return reserve_indexed(of = &of.keys, index = &of.index, least = least, from = &from)
+  return reserve_list_and_index(of = &of.keys, index = &of.index, least = least, from = &from)
 }
 
 example {
@@ -1271,7 +1271,7 @@ workload(held: u32 in 0..=events, more: u32 in 1..=events) {
 /// Returns both map allocations to [from], removing all entries and capacity but preserving the index seed.
 export fn free_map(of: &Maps.Map(K, V), from: &Memory.Source) ends of where K in zeroed, V in zeroed {
   free(of = &of.entries, from = &from)
-  free_numbers(of = &of.index, from = &from)
+  free_index(of = &of.index, from = &from)
 }
 
 /// Adds [key] and returns `true` for a new key, `false` for a duplicate or `none` if growth fails. Growth uses [from].
@@ -1291,7 +1291,7 @@ workload(held: u32 in 1..=events, pick: u32, hit: bool) {
 // [add] with the hash of [key] as a block, so that an example can count its calls.
 fn add_by(to: &Sets.Set(K), key: K, hash: fn(seed: u64) -> u64, from: &Memory.Source) -> bool? where K in zeroed {
   // The first slots bring the seed and growth keeps it, so one hash serves the search and the insertion.
-  if length(to.index.slots) == 0 and not reserve_numbers(of = &to.index, least = 1, from = &from) { return none }
+  if length(to.index.slots) == 0 and not reserve_index(of = &to.index, least = 1, from = &from) { return none }
   let own = hash(seed = to.index.seed)
   if let is_new = to.add_hashed(key = key, hash = (_) { own }) { return is_new }
   return add_grown(to = &to, key = key, own = own, from = &from)
@@ -1345,7 +1345,7 @@ example {
 /// Returns both set allocations to [from], removing all keys and capacity but preserving the index seed.
 export fn free_set(of: &Sets.Set(K), from: &Memory.Source) ends of where K in zeroed {
   free(of = &of.keys, from = &from)
-  free_numbers(of = &of.index, from = &from)
+  free_index(of = &of.index, from = &from)
 }
 
 example {
@@ -1429,7 +1429,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
       }
     } else if kind == 13 {
       let least = u32(draw >> 40) % 400
-      fits = reserve_numbers(of = &index, least = least, from = &arena.source)
+      fits = reserve_index(of = &index, least = least, from = &arena.source)
       fits == (index.capacity() >= least)
     } else {
       fits = find_or_insert(

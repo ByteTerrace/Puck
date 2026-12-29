@@ -195,7 +195,7 @@ export positional fn begin(p: &Pool, m: &[Pir.Module], steps: u64) {
   p.mark = 0
   // Room for about a node for each step from the start, so the table of most functions never grows.
   let expected = clamp(steps, fewest_expected, most_expected)
-  if not Growable.reserve_numbers(of = &p.index, least = expected, from = &p.room.from) { p.room.mark_short() }
+  if not Growable.reserve_index(of = &p.index, least = expected, from = &p.room.from) { p.room.mark_short() }
   p.room.push(&p.regions, Region())
 }
 
