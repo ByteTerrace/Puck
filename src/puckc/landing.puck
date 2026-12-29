@@ -359,9 +359,8 @@ positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.T
     kept { LandingTrials.reproductions(&m, &of, &t) }
     links { linked(&m, &of, &t) }
     covered { coverage(&m, &of, &t) }
-    own { own_check(&m, &of, &t, false) }
+    own, own_web, scribble { own_check(&m, &of, &t, one) }
     programs { other_programs(&m, &of, &t) }
-    scribble { own_check(&m, &of, &t, true) }
     states { LandingTrials.every_state(&m, &of, &t) }
     pages { LandingTrials.page_played(&m, &of, &t) }
   }
@@ -546,16 +545,23 @@ positional fn hold_apart(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRun
   Landings.judge_apart(&m.room, before else "", before != none, now, kept, &t.bad, &t.notes)
 }
 
-// The check of the program that `puckc` is, and with [scribbles] once more with `--scribble`, which has the prover hold
-// what it knew at a mark against what it knows when it comes back to it.
-positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, scribbles: bool) {
+// The check of the program that `puckc` is, for the group [one]: plain for `own`; through the passes and as
+// WebAssembly for `own-web`, since a program that runs right as machine code can be written as a module that no browser
+// takes; and with `--scribble` for `scribble`, which has the prover hold what it knew at a mark against what it knows
+// when it comes back to it.
+positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, one: Landings.Group) {
   let all = stack(Lists.List(u8))
   for word in stack(["check", "--cores", own_cores(&m), "--program", Systems.program_word(.puckc)]) {
     LandingRuns.put_word(&m, &all, word)
   }
-  if scribbles { LandingRuns.put_word(&m, &all, "--scribble") }
-  let name: [u8] = if scribbles then "scribble" else "own"
-  lone_check(&m, &of, &t, all.used(), name, if scribbles then "scribble-apart.txt" else "own-apart.txt", "")
+  var praise: [u8] = ""
+  if one == .own_web {
+    for word in stack(["--passes", "--platform", "web"]) { LandingRuns.put_word(&m, &all, word) }
+    praise = "as WebAssembly"
+  }
+  if one == .scribble { LandingRuns.put_word(&m, &all, "--scribble") }
+  let name = Landings.rows[one].name
+  lone_check(&m, &of, &t, all.used(), name, m.room.joined([name, "-apart.txt"]), praise)
 }
 
 // So many cores each program of `programs` has, so that several are checked at a time and each still runs its blocks

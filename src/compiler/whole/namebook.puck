@@ -210,13 +210,25 @@ positional fn list_files(b: &Book, m: &Shell.Shell, paths: [Shell.Path], to: &Li
   return true
 }
 
-// Who has the modules of a program that is put together: by name the first file of a list of them.
-struct Shelf { names: Interners.Interner files: Tables.Beside(Interners.Name, u32) }
+// Who has the modules of a program that is put together: by name the first file of a list of them, and each further
+// file with another text that declares a name, which the program is refused for.
+struct Shelf { names: Interners.Interner files: Tables.Beside(Interners.Name, u32) others: Lists.List(Other) }
+
+// Such a file, and the name.
+struct Other { name: [u8] = "" at: u32 = 0 }
 
 positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
   for at in files {
     for page in (b.facts.facts[at] else SourceFacts.Facts()).pages {
-      if page.is_plan or to.names.find(page.name) != none { continue }
+      if page.is_plan { continue }
+      if let first = on_shelf(&to, page.name) {
+        let one = b.files.files.get(first) else { continue }
+        let two = b.files.files.get(at) else { continue }
+        if one.text != two.text {
+          m.room.push(&to.others, Other(name = page.name, at = at))
+        }
+        continue
+      }
       let name = to.names.intern(page.name, &m.room.from) else {
         m.room.mark_short()
         continue
@@ -233,6 +245,21 @@ positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
 positional fn on_shelf(s: &Shelf, name: [u8]) -> u32? {
   let own = s.names.find(name) else { return none }
   return s.files.get_beside(own)
+}
+
+// Says of the first name that the program of [g] has from two files of its own where these are, and returns whether
+// there is none.
+positional fn has_one_each(b: &Book, m: &Shell.Shell, g: &Gathering) -> bool {
+  for other in g.own.others.used() {
+    let first = on_shelf(&g.own, other.name) else { continue }
+    if not (g.is_in[first] else false) { continue }
+    let one = b.files.files.get(first) else { continue }
+    let two = b.files.files.get(other.at) else { continue }
+    let paths = m.room.joined(["` is declared in ", m.shown(one.path), " and in ", m.shown(two.path)])
+    let _ = Checkouts.refuse(first = "`", second = other.name, third = paths)
+    return false
+  }
+  return true
 }
 
 // A program that is put together.
@@ -334,6 +361,7 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
       for name in facts.tests { ask_for(&b, &m, &g, &library, name) }
       wrap(next += 1)
     }
+    if not has_one_each(&b, &m, &g) { return false }
     m.room.push(&whole, m.room.copy(g.files.used()))
   }
   let is_open = list_sources(&b, &m, whole.used(), m.room.joined([front, "/"]))

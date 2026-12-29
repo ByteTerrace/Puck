@@ -386,7 +386,7 @@ export const opt_root: CommandLines.Option = CommandLines.Option(
   name = "--root",
   value = "<file>",
   kind = .text,
-  says = "Start at this entry or world file. Paths are module search directories, in order.",
+  says = "Start at this entry or world file. Paths are module search directories.",
 )
 export const opt_links: CommandLines.Option = CommandLines.Option(
   name = "--links",

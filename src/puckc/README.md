@@ -38,6 +38,15 @@ files on the machine of the check, also of those for another system: they cannot
 
 Put the command first. Each option value occupies a separate word. Quote a value with spaces.
 Use `--and` between complete programs or `--root <file>` with search directories for one program.
+
+### One module of a name
+
+A program has one module of a name. Where two of the given files declare it with another text, a command says
+"`Os` is declared in ... and in ..." and ends with 1. The order of the paths chooses nothing. The same text from two
+places is one module. Where two folders are those of two systems, such as `src/host/win` and `src/host/linux`, say which
+is meant: `link --platform` leaves unread each file in the folder of another system whose module is declared beside that
+folder too, in the folder of its own system or in that of none, and `check --program` takes the folders of a program by name. A module that `puckc` would add itself,
+from the standard library or from `src/system`, gives way to a given one of its name.
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
 A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes. `format` names each file that it cannot read or that has a mistake, formats the others and exits 1. Review those changes before keeping them.
@@ -497,7 +506,8 @@ worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else 
 makes the first seed with another compiler than the one in the checkout. Where `--only` leaves the seed out, that
 compiler runs the groups, so a landing can be tried without touching the seed.
 
-The group `own` checks the program `puckc`, `programs` each other program of `check --program`, and `covered` holds the
+The group `own` checks the program `puckc`, `own-web` checks it once more with `--passes --platform web` and
+`scribble` with `--scribble`, `programs` each other program of `check --program`, and `covered` holds the
 Puck files that Git has under `src`, `tools` and `tests` to those programs. A file in no program makes the landing `BAD`
 and is named, unless [the list](landings.puck) of those that no check takes on the machine of a landing has it with why.
 The list is empty.
@@ -832,7 +842,7 @@ Use `--compare-path abc` for a folder called `abc` and `--compare-seed abc` for 
 ## Renaming
 
 `rename`, `move` and `change` take paths with `--and` between programs, or `--root <file>` and the folders in which
-its modules are looked up. Of two modules of one name the one in the earlier folder counts.
+its modules are looked up. A module that the program needs from two files is [refused](#one-module-of-a-name).
 
 The [reader](../compiler/whole/nametable.puck) says what each name stands for, without a proof, also in a module with a
 mistake. So a mistake stops no rename: it writes the places of which it is sure, and lists those that it left because

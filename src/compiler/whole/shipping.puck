@@ -77,7 +77,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
     return misuse("`link` needs a path and `--platform` with `windows`, `linux` or `web`", "", "")
   }
   if asked.root != "" {
-    let files = Rooting.files(&m, asked.root, paths.used()) else { return wrong }
+    let files = Rooting.files(&m, asked.root, paths.used(), system) else { return wrong }
     paths.count = 0
     m.room.push_all(&paths, files)
   }
@@ -86,7 +86,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   }
   Checkouts.add_services(&m, system, &paths)
   let sources = stack(Lists.List(Assembling.Source))
-  if not Assembling.gather(&m, paths.used(), &sources) { return misused }
+  if not Assembling.gather_for(&m, system, paths.used(), &sources) { return misused }
   let files = stack(Lists.List(Shell.Path))
   for one in sources.used() {
     Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked)
