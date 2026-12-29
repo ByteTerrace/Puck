@@ -699,10 +699,10 @@ positional fn may_hear(order: Order) -> bool {
 // program that has another module of such a name is refused and never takes the place of the handler.
 positional fn unheard(h: &Making, order: Order, asked: Asked) -> [u8] {
   if Sourcing.has_two(&h.program, StopWords.hearer) {
-    return "`Stops` names the handler of stops in `src/system`, which `puckc link` calls. Give your module another name"
+    return "`Stops` names the handler of stops in `src/system`, which `puckc link` calls. Rename your module"
   }
   if Sourcing.has_two(&h.program, StopWords.own_name) {
-    return "`StopWords` names a module of `src/std` that the handler of stops is made of. Give your module another name"
+    return "`StopWords` names a module of `src/std` that the handler of stops is made of. Rename your module"
   }
   if asked.hear != 0 { return "" }
   return if order.windows
