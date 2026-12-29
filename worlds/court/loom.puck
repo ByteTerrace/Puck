@@ -147,7 +147,7 @@ fn name(own: &State) {
 fn follow(own: &State, now: u32, round: u32, words: [u64; threads]) {
   if round != own.round {
     // The rows of another round say nothing about this one. What was found stays.
-    for t in 0..rows { own.loom.discard(step = own.loom.steps[t]) }
+    for t in 0..rows { own.loom.drop_step(step = own.loom.steps[t]) }
     own.round = round
     own.clock = now
     own.edge = now
@@ -180,7 +180,7 @@ fn follow(own: &State, now: u32, round: u32, words: [u64; threads]) {
   for t in 0..min(steps, rows) {
     let at: u32 = own.clock - t else { break }
     if t > 0 and own.loom.recorded[at % rows] and own.loom.steps[at % rows] == at { sat(own.skipped += 1) }
-    own.loom.discard(step = at)
+    own.loom.drop_step(step = at)
   }
   own.clock = now
   own.words = words
