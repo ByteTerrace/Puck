@@ -1,5 +1,6 @@
 /// Check each number against its position. The count alone would miss a turn that visited the wrong number.
 // puckc check --passes
+// puckc ask LastNumber.last_three --steps lacks "loop bound"
 // puckc ask LastNumber.through --code prints 1 time "cmp "
 // puckc ask LastNumber.carried_fits --code prints 2 times "cmp "
 // puckc ask LastNumber.cse_next --code prints 2 times "cmp "
@@ -62,6 +63,13 @@ fn signed() -> i32 {
   return total
 }
 example { signed() == -128 }
+
+fn last_three() -> u32 {
+  var sum_: u32 = 0
+  for i: u32 in greatest(u32) - 2..=greatest(u32) { wrap(sum_ += i) }
+  return sum_
+}
+example { last_three() == greatest(u32) - 5 }
 
 fn empty() -> bool {
   for i: u8 in 5..=4 { return false }

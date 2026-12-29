@@ -1,0 +1,5 @@
+module TableSize
+// says T016 "A table needs at least one element"
+const empty: [u8] = [for i in 5..=4 { 1 }]
+// says T016 "A table holds at most 16777216 elements"
+const too_long: [u8] = [for i: u256 in 0..=greatest(u256) { 1 }]

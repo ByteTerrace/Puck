@@ -322,15 +322,13 @@ positional fn elements(
   var made: u32 = 0
   var is_right = true
   var part = c.s.first(node)
-  if part == nowhere {
-    c.s.tell(.T016, node, "A table needs at least one element\nplaceholder: [0]", "", "")
-    return 0
-  }
   while part != nowhere bound nowhere {
     if c.s.kind(part) == .For {
-      let count = turned(&c, part, of, &to) else 0
-      is_right = is_right and count != 0
-      made = sat(made + count)
+      if let count = turned(&c, part, of, &to) {
+        made = sat(made + count)
+      } else {
+        is_right = false
+      }
     } else if c.s.kind(part) == .Argument {
       c.s.tell(
         .T033,
@@ -346,7 +344,9 @@ positional fn elements(
     }
     part = c.s.after(node, part)
   }
-  return if is_right then made else 0
+  if not is_right { return 0 }
+  if made == 0 { c.s.tell(.T016, node, "A table needs at least one element\nplaceholder: [0]", "", "") }
+  return made
 }
 
 // Puts the numbers of the one element [node] behind [to].
@@ -424,50 +424,34 @@ positional fn fresh(c: &Writing.Writer) {
   }
 }
 
-// `for i in 0..6 { .. }` in a list: the elements that its turns give. Returns how many these are.
+// A loop in a list can supply no elements. Only a mistake gives `none`.
 positional fn turned(
   c: &Writing.Writer,
   node: u32,
   of: u32,
   to: &Lists.List(Edges.End),
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+) -> u32? depth Desks.most_nested bound greatest(u32) {
   let parts = Bodies.parts_of(&c, node)
+  let over = Bodies.listed_range(&c, parts) else { return none }
   let d = &c.draft
-  let type = c.s.plain(.u32)
-  if parts.until == nowhere {
-    c.s.tell(.T048, parts.from, "A loop needs a range, a list or a population\nplaceholder: 0..0", "", "")
-    return 0
-  }
-  let a = d.constant(Bodies.index(&c, parts.from)) else {
-    unknown(&c, Modules.Doubt(node = parts.from))
-    return 0
-  }
-  let b = d.constant(Bodies.index(&c, parts.until)) else {
-    unknown(&c, Modules.Doubt(node = parts.until))
-    return 0
-  }
-  let low = clamp(a.near(), 0, greatest(u32))
-  let high = clamp(b.near(), 0, greatest(u32)) + (if parts.is_inclusive then 1 else 0)
   let body = parts.body
-  let token = parts.names
-  var made: u32 = 0
-  for i in low..max(low, high) bound Constants.most {
+  let last = if c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value then c.s.first(c.s.first(body)) else body
+  for i in 0..over.count {
     let names = d.locals.count
+    let counter = d.number_in(over.type, over.first.more(i), 0)
     let _ = Designating.declare(
       &c,
-      Draft.Local(node = node, type = type, stands = .value, value = d.number(type, i), counts = true),
-      token,
+      Draft.Local(node = node, type = over.type, stands = .value, value = counter, counts = true),
+      parts.names,
     )
-    let last = if c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value then c.s.first(c.s.first(body)) else body
     if last == body { fresh(&c) }
     let is_right = if last == body then value(&c, body, of, &to) else (element(&c, last, of, &to) else false)
     d.end_names(names)
     // The names of the turns before are of no use to anybody, and [fresh] would copy all of them for each element.
     d.forget_names(names)
-    if not is_right { return 0 }
-    wrap(made += 1)
+    if not is_right { return none }
   }
-  return made
+  return over.count
 }
 
 positional fn count_wrong(c: &Writing.Writer, node: u32, need: u32, has: u32) {
