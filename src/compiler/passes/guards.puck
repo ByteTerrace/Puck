@@ -305,7 +305,8 @@ positional fn left_of(source: [u8], lifts: bool) -> u32x3 {
 }
 
 // Holds [source] against what the pass makes of it, and where it [widens] against what `Lanewise` then makes of that,
-// for a processor with masks if [masks]. Each of the two loops has to have its blocks and a loop for the rest then.
+// for a processor with masks if [masks]. Each of the two loops has to have its blocks then, in a loop that loads a
+// vector. Whether a loop for the rest stands behind them is up to `Lanewise`.
 positional fn tries(source: [u8], lifts: bool, widens: bool, masks: bool, first: u64, until: u64) -> bool {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 19]))
@@ -317,7 +318,15 @@ positional fn tries(source: [u8], lifts: bool, widens: bool, masks: bool, first:
   if not made_of(&c, &m, source, lifts, &from) { return false }
   if widens {
     let _ = Lanewise.run(&c, masks, [])
-    if count(for at in c.order(0) where c.step(at).op == .loop) != 4 { return false }
+    var blocks: u32 = 0
+    for at in c.order(0) {
+      if c.step(at).op != .loop { continue }
+      let loads_vector = any(for one in c.order(c.step(at).region) {
+        c.step(one).op == .load and c.type(c.result(one)).lanes > 1
+      })
+      if loads_vector { blocks = sat(blocks + 1) }
+    }
+    if blocks != 2 { return false }
     // The choosing of instructions takes one number for all lanes, and the rules of PIR want one for each.
     for at in c.order(0) {
       if c.step(at).op != .vector or c.step(at).operands.count != 1 { continue }

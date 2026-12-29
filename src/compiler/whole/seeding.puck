@@ -176,7 +176,9 @@ positional fn built(m: &Shell.Shell, home: [u8], system: Systems.System, lasting
   m.room.push_all(&paths, own)
   // The host of a page is a program of its own, and has a folder there.
   let more: [u8] = if system == .web then " src/host/web/os.puck src/host/web/sampler.puck"
-      else m.room.joined([" src/host/", Systems.name_of(system), "/*"])
+      else m.room.joined(
+        [" src/host/", Systems.name_of(system), "/* src/system/", Systems.name_of(system), "/stops.puck"],
+      )
   Systems.paths(&m, home, m.room.joined([beside, more]), &paths)
   return linked(&m, paths.used(), system, &lasting)
 }

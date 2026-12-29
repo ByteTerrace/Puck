@@ -68,6 +68,7 @@ export positional fn explain(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
 // The program of an entry, as a check of it left it.
 struct Looked {
   whole: [u8] = ""     // Its text,
+  comments: [u8] = ""  // its comments,
   text: [u8] = ""      // It without what it says of itself,
   line: u32 = 0        // and its line there of which its code is told, from 1 on, or 0.
   by: Expectations.By = .check
@@ -79,10 +80,13 @@ struct Looked {
 positional fn look(m: &Shell.Shell, one: Codebook.Entry, folder: [u8], to: &Looked) -> bool {
   let path = path_of(&m, folder, one, "")
   to.whole = m.read(path) else { return Checkouts.cannot(&m, "read", path) == 0 }
-  to.text = Casing.plain(&m, to.whole)
-  to.by = Expectations.by_of(&m, to.whole)
+  to.comments = Expectations.comments_of(&m, to.whole) else {
+    return Checkouts.refuse(first = Expectations.unread, second = path, third = "`") == 0
+  }
+  to.text = Casing.plain(&m, to.whole, to.comments)
+  to.by = Expectations.by_of(&m, to.whole, to.comments)
   // The lines of a program begin alike with and without what it says of itself behind them.
-  to.line = Expectations.told_at(&m, to.whole, one.code) else 0
+  to.line = Expectations.told_at(&m, to.whole, to.comments, one.code) else 0
   let sources = Casing.sources_of(&m, path, to.text) else { return false }
   return Casing.look(&m, sources, Casing.Order(by = to.by, out = out_of), &to.found)
 }
@@ -134,7 +138,7 @@ positional fn tell(m: &Shell.Shell, one: Codebook.Entry, folder: [u8]) -> u32 {
   p.write(it.found.messages.used())
   p.write(it.found.stops.used())
   let text = right(&m, one, folder, &it)
-  p.write(if Casing.is_mended(it.whole) then "\nAccepted, as puckc mends it:\n" else "\nAccepted:\n")
+  p.write(if Casing.is_mended(it.comments) then "\nAccepted, as puckc mends it:\n" else "\nAccepted:\n")
   Codebook.say_program(&p, text)
   Shell.say(p.text.used())
   return 0
@@ -191,11 +195,12 @@ positional fn lacks(m: &Shell.Shell, one: Codebook.Entry, folder: [u8]) -> [u8] 
   let text = m.read(path_of(&m, folder, one, "")) else {
     return m.room.joined(["no program shows `", one.key, "`, which stands for: ", one.says])
   }
-  if Expectations.told_at(&m, text, one.code) == none {
+  let comments = Expectations.comments_of(&m, text) else { return "the system gives no memory to read its comments" }
+  if Expectations.told_at(&m, text, comments, one.code) == none {
     return m.room.joined(["it does not say of itself that it is refused with ", one.code])
   }
   let has_right = Shell.is_file(path_of(&m, folder, one, ".fixed"))
-  if Casing.is_mended(text) == has_right {
+  if Casing.is_mended(comments) == has_right {
     return if has_right
         then "its edits mend it, so the `.fixed.puck` beside it says nothing more: leave out one of the two"
         else "nothing shows how it is right: let it say `// edits mend it`, or put a `.fixed.puck` beside it"

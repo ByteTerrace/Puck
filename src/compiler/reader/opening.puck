@@ -61,6 +61,11 @@ positional fn is_free(s: &Subjects.Subject, part: u32) {
   Naming.taken(&s, sat(s.tree.node(part).first + 1), text, Naming.means_word(what))
 }
 
+/// Whether the group [group] leaves a type open, and lists none to choose from.
+export positional fn leaves_open(group: [u8]) -> bool {
+  return group == "any" or group == "zeroed" or group == "data" or group == "id"
+}
+
 /// The one word that the clause [part] says behind its `in`, or nothing.
 export positional fn group_of(s: &Subjects.Subject, part: u32) -> [u8] {
   return if s.count(part) == 1 then s.word(s.first(part), 0) else ""
@@ -69,15 +74,18 @@ export positional fn group_of(s: &Subjects.Subject, part: u32) -> [u8] {
 // The type that the clause [part] leaves open, or 0 if it lists some to choose from.
 positional fn open(s: &Subjects.Subject, node: u32, part: u32, nth: u32) -> u32 {
   let group = group_of(&s, part)
-  if group != "any" and group != "zeroed" and group != "data" {
+  if not leaves_open(group) {
     if s.kind(node) == .Struct {
-      s.tell(.T040, part, "An open type must use `any` or `zeroed`", "", "")
+      s.tell(.T040, part, "An open type must use `any`, `zeroed` or `id`", "", "")
       s.book.more(s.tree.span(s.first(part)).start, s.tree.span(part).end, "\nplaceholder: any")
     }
     return 0
   }
   is_free(&s, part)
-  let marks: Types.Marks = if group == "zeroed" then .zeroed else if group == "data" then .data else .none
+  let marks: Types.Marks = if group == "zeroed" then .zeroed
+      else if group == "data" then .data
+      else if group == "id" then .id
+      else .none
   return s.typed(Types.Type(form = .open, count = nth, name = s.run(Families.word_of(&s, part)), marks = marks))
 }
 
@@ -143,7 +151,7 @@ export positional fn versions(s: &Subjects.Subject, node: u32, alone: Kinds.Kind
         }
       } else {
         let group = group_of(&s, part)
-        if group != "any" and group != "zeroed" and group != "data" {
+        if not leaves_open(group) {
           if has_types { twice(&s, part, "A function can choose only one numeric type") }
           has_types = true
           is_free(&s, part)

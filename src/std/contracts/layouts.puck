@@ -24,7 +24,9 @@ export struct Type {
   names: bool          // Whether the numbers of its variants do not count from zero without a gap.
   held: bool           /// whether a variant of it holds a value
   facts: u32           // Descriptor offset of what a struct says of its members, or 0.
-  zeros: bool          /// Whether all bytes zero are a value of it.
+  /// Whether it starts as zeros: all bytes zero are a value of it, and what a member that was never given one begins
+  /// with. They are no start of a `T?` whose `none` is another pattern, or of what holds one.
+  zeros: bool
   form: Form           /// what kind of enum it is, if it is one
   room: u32            // Payload byte offset after the 1-byte discriminant, or of a pool's first slot.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
@@ -32,6 +34,8 @@ export struct Type {
   used: u32 = 0        /// how many of the lowest bits of its last element an array uses, or 0 if it does not say it
   of: u32              // Element/underlying type index, or descriptor offset of struct field definitions.
   pools: bool = false  /// Whether a pool lies in it, so that a pool of it counts the pools it makes.
+  /// Whether it is a `T?` that is one number (`spec/layout.md` §2). Then [Type.of] is the type of `T`.
+  folded: bool = false
 }
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
@@ -41,6 +45,7 @@ export enum Kind: u32 {
   float16 = 13 float32 = 14 fixed64 = 10 fixed32 = 11 snorm16 = 12 vector = 16 array = 17 record = 18 pool = 19
   handle = 20
   named = 24           /// enum or flag set
+  id = 30              /// the id of a table (`spec/lang.md`, Ids): a number from 1, and the name of its type
 }
 /// What a type of the kind [Kind.named] is.
 export enum Form: u8 {
@@ -54,7 +59,7 @@ export enum Form: u8 {
 export enum Fault: u32 {
   none = 0
   cut = 1              /// it ends within a record
-  magic = 2            /// it does not begin as a descriptor of version 2 does
+  magic = 2            /// it does not begin with [magic], so it is of another version or none
   order = 3            /// a type names one that does not stand before it
   kind = 4             /// a type that a state cannot have
   size = 5             /// a count or a size that does not fit its type
@@ -76,6 +81,7 @@ export enum Wrong: u32 {
   generation = 8       /// a slot that is taken has the generation 0
   made = 9             /// a pool in a slot has a number that its pool has not given
   fact = 10            /// what a struct says of its members does not hold
+  part = 11            /// the type is no `T?` of one number, where one is written ([fold])
 }
 
 /// Where bytes are no value of a layout.
@@ -92,9 +98,10 @@ const deepest: u32 = 16
 // The bytes of a key, at most (`spec/layout.md` §5).
 const longest_key: u32 = 64
 
-// The words of a descriptor (`spec/layout.md` §4). It begins with "PUCKLAY" and the version, 2, lowest byte first, and
-// then has the rule of a state.
-const first_word: u64 = 0x0259414c4b435550
+/// The first bytes of a descriptor (`spec/layout.md` §4): "PUCKLAY" and its version. Its writer puts them and [open]
+/// asks for them, so the two cannot name two versions.
+export const magic: [u8] = "PUCKLAY\u{5}"
+// Behind them stands the rule of a state.
 const state_rule: u32 = 1
 /// What stands in place of a [Kind] for a number with bounds, whose own kind is in the next byte, and for a struct with
 /// facts.
@@ -153,7 +160,7 @@ fn heads(slots: u32 in 0..=Measures.most_slots, makes: bool) -> u32 {
 export fn open(v: &Layout, types: &[Type], text: [u8]) -> Fault {
   let r = stack(Readers.Reader)
   r.open(text)
-  let magic = r.long()
+  let begun = r.take(length(magic))
   let rule = r.word()
   v.bytes = r.word()
   v.align = r.word()
@@ -161,7 +168,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Fault {
   v.root = r.word()
   v.runs = r.word()
   if r.cut { return .cut }
-  if magic != first_word { return .magic }
+  if begun != magic { return .magic }
   if rule != state_rule { return .kind }
   if count == 0 or v.root != wrap(count - 1) { return .order }
   let all = types[0..count] else { return .cut }
@@ -269,6 +276,87 @@ export fn next_variant(r: &Readers.Reader, form: Form, to: &Variant) {
   to.bare = r.strings()
 }
 
+// What a number, an id or an enum without payloads has to spare for the `?` around it (`spec/layout.md` §2): how many
+// patterns, whether their numbers have a sign, and whether 0 is taken.
+struct Claims { count: u32 = 0 signed: bool = false has_zero: bool = false }
+
+// The claims of the type [named], one of [types] of the descriptor [text]. The kind, the width, the sign and the ends
+// of the range or the numbers of the variants say them. An id has those of its number. Any other type has none.
+fn claims_of(types: [Type], text: [u8], named: Type) -> Claims {
+  var of = named
+  if of.kind == .id { of = types[of.of] else { return Claims() } }
+  let bytes: u32 in 1..=16 = of.bytes else { return Claims() }
+  if of.bounds != 0 {
+    let is_small = of.kind == .n8 or of.kind == .s8 or of.kind == .n16 or of.kind == .s16 or of.kind == .n32
+    let is_large = of.kind == .s32 or of.kind == .n64 or of.kind == .s64 or of.kind == .n128 or of.kind == .s128
+    if not is_small and not is_large { return Claims() }
+    let at = u64(of.bounds)
+    let low = text[at..at + bytes] else { return Claims() }
+    let high = text[at + bytes..at + 2 * bytes] else { return Claims() }
+    let signed = Measures.is_signed(kind = u32(of.kind))
+    let bottom = low_bits(low)
+    let top = low_bits(high)
+    let first: u128 = Measures.range_none(bytes = bytes, signed = signed, low = bottom, high = top) else 1
+    return Claims(
+      count = Measures.range_spares(bytes = bytes, signed = signed, low = bottom, high = top),
+      signed = signed,
+      has_zero = first != 0,
+    )
+  }
+  if of.kind == .truth {
+    let count = Measures.spares(bytes = 1, signed = false, has_zero = true, nearest = 1)
+    return Claims(count = count, has_zero = true)
+  }
+  if of.kind != .named or of.held or of.folded or of.form == .flags or of.form == .optional { return Claims() }
+  let under = types[of.of] else { return Claims() }
+  let signed = Measures.is_signed(kind = u32(under.kind))
+  let end = Measures.extreme(bytes = bytes, signed = signed)
+  let all = Measures.mask(bytes = bytes)
+  let r = stack(Readers.Reader)
+  of.open_variants(text = text, r = &r)
+  let part = stack(Variant)
+  var has_zero = false
+  // It begins at the other end of the type from the extreme.
+  var nearest: u128 = if signed then wrap(end - 1) & all else 0
+  // The retired ones follow in a second list, and their numbers are taken too.
+  for list in 0..2 {
+    for _ in 0..r.entries() {
+      next_variant(r = &r, form = of.form, to = &part)
+      let bits = u128(part.number) & all
+      has_zero = has_zero or bits == 0
+      nearest = Measures.nearer(bytes = bytes, signed = signed, a = nearest, b = bits)
+    }
+  }
+  let count = Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = nearest)
+  return Claims(count = count, signed = signed, has_zero = has_zero)
+}
+
+// The pattern of `none` where `T?` of the type [of], one of [types] of the descriptor [text], is one number, or `none`.
+// Where [of] is itself such a `T?`, each `?` that it has took a pattern of the number inside all of them.
+fn pattern_of(types: [Type], text: [u8], of: Type) -> u128? {
+  var inner = of
+  var layers: u32 = 0
+  for _ in 0..deepest {
+    if not inner.folded { break }
+    inner = types[inner.of] else { return none }
+    wrap(layers += 1)
+  }
+  let claims = claims_of(types = types, text = text, named = inner)
+  if layers >= claims.count { return none }
+  let bytes: u32 in 1..=16 = inner.bytes else { return none }
+  return Measures.spare_at(bytes = bytes, signed = claims.signed, has_zero = claims.has_zero, nth = layers)
+}
+
+/// Returns the number whose bits are the up to 16 [bytes], the lowest first.
+export positional fn low_bits(bytes: [u8]) -> u128 {
+  var bits: u128 = 0
+  for k in 0..min(length(bytes), 16) {
+    let one = bytes[k] else { break }
+    bits = bits | (u128(one) << (8 * k))
+  }
+  return bits
+}
+
 // Parses type entry i and computes its size and alignment (`spec/layout.md` §2). Results are invalid if r.cut is set.
 fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   let types = v.types
@@ -290,6 +378,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   one.zeros = true
   one.form = .names
   one.used = used
+  one.folded = false
   if bounded {
     let n = width(kind = kind)
     if n == 0 or known == .truth or known == .snorm16 { return .kind }
@@ -347,6 +436,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
     one.names = false
     one.held = false
     one.zeros = one.form == .flags  // Else a variant has to have the number 0.
+    var payload = nothing
     let most = stack(Measures.Extent)
     let part = stack(Variant)
     for list in 0..2 {
@@ -360,6 +450,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
         if list == 1 { return .form }              // Who is gone holds nothing.
         let of = &types[part.type]
         one.held = true
+        payload = part.type
         if part.number == 0 { one.zeros = of.zeros }
         one.depth = max(one.depth, wrap(of.depth + 1))
         let held = extent(of = of) else { return .size }
@@ -378,12 +469,38 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
     if one.held {
       // 1-byte discriminant followed by aligned payload storage sized to the largest variant (`spec/layout.md` §2).
       if of.bytes != 1 or one.names { return .kind }
+      if one.form == .optional and payload < i {
+        let inner = &types[payload]
+        if let pattern = pattern_of(types = types, text = v.text, of = inner) {
+          one.zeros = pattern == 0
+          one.held = false
+          one.folded = true
+          one.of = payload
+          one.bytes = inner.bytes
+          one.align = inner.align
+          return if one.depth > deepest then .deep else .none
+        }
+      }
       let tagged = Measures.tagged(held = most) else { return .size }
       one.room = tagged.room
       one.align = tagged.all.align
       one.bytes = tagged.all.bytes
     }
     return if one.depth > deepest then .deep else .none
+  }
+  if one.kind == .id {
+    // The type of its number, whose range leaves out 0, and its name, by which a migration tells it from others.
+    one.of = r.word()
+    r.skip_string()
+    if one.of >= i { return .order }
+    let of = &types[one.of]
+    let is_unsigned = of.kind == .n8 or of.kind == .n16 or of.kind == .n32
+    if not is_unsigned or of.bounds == 0 or of.zeros { return .kind }
+    one.count = 0
+    one.bytes = of.bytes
+    one.align = of.align
+    one.zeros = false
+    return .none
   }
   if one.kind == .handle {
     r.skip_string()
@@ -759,7 +876,8 @@ export fn mistake(types: [Type], text: [u8], block: [u8], w: &Walk) -> Mistake {
     for lane in 0..(if vector then one.count else 1) bound 4 {
       let from = value[wrap(lane * part.bytes)..] else { return w.here(.size) }
       let number = from[0..if part.held then 1 else part.bytes] else { return w.here(.size) }
-      let why = unfit(text = text, part = part, number = number)
+      let why = if part.folded then unfit_folded(types = types, text = text, part = part, number = number)
+          else unfit(types = types, text = text, part = part, number = number)
       if why != .none {
         let found = w.here(why)
         return Mistake(why = why, at = wrap(found.at + lane * part.bytes), levels = found.levels)
@@ -816,8 +934,178 @@ fn stray(block: [u8], from: u64) -> Mistake {
   return Mistake(why = .padding, at = wrap(at))
 }
 
-// Why [number] is no value of [part], a type of the descriptor [text] that is a number.
-fn unfit(text: [u8], part: Type, number: [u8]) -> Wrong {
+// Why [number] is no value of [part], a `T?` of one number: it is the pattern of `none`, or a value of `T`, which can
+// be such a `T?` itself.
+fn unfit_folded(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
+  var one = part
+  for _ in 0..=deepest {
+    let pattern = none_pattern(types = types, text = text, part = one) else { return .size }
+    if low_bits(number) == pattern { return .none }
+    one = types[one.of] else { return .size }
+    if not one.folded { return unfit(types = types, text = text, part = one, number = number) }
+  }
+  return .size
+}
+
+/// Returns the bits that stand for `none` in [part], a `T?` of one number ([Type.folded]) of the descriptor [text] with
+/// the types [types], or `none` where [part] is no such `T?`.
+export fn none_pattern(types: [Type], text: [u8], part: Type) -> u128? {
+  if not part.folded { return none }
+  let inner = types[part.of] else { return none }
+  return pattern_of(types = types, text = text, of = inner)
+}
+
+/// Returns what [stored] says, the bytes of [part], a `T?` of one number ([Type.folded]) of the descriptor [text] with
+/// the types [types]: `none`, or the bits of the value in the width of `T`. It does not ask whether `T` has that value
+/// ([mistake] does). It is `none` too where [part] is no such `T?`, which [fold] tells apart.
+export fn unfold(types: [Type], text: [u8], part: Type, stored: [u8]) -> u128? {
+  let pattern = none_pattern(types = types, text = text, part = part) else { return none }
+  let bits = low_bits(stored)
+  if bits == pattern { return none }
+  return bits
+}
+
+/// Puts to [stored] the bytes of [part], a `T?` of one number as for [unfold], that say [value]: `none`, or the bits of
+/// a value of `T`. Returns why `T` has no such value, and [stored] is then as it was, or `.none`.
+export fn fold(types: [Type], text: [u8], part: Type, value: u128?, stored: &[u8]) -> Wrong {
+  if not part.folded { return .part }
+  if length(stored) != part.bytes { return .size }
+  let pattern = none_pattern(types = types, text = text, part = part) else { return .size }
+  let bytes: u32 in 1..=16 = part.bytes else { return .size }
+  let own = stack([u8; 16])
+  if let number = value {
+    let all = Measures.mask(bytes = bytes)
+    if number & all != number { return .number }
+    store(u128, own, number)
+    let inner = types[part.of] else { return .size }
+    let why = if inner.folded then unfit_folded(types = types, text = text, part = inner, number = own[0..bytes])
+        else unfit(types = types, text = text, part = inner, number = own[0..bytes])
+    if why != .none { return why }
+    if number == pattern { return .bounds }
+  } else {
+    store(u128, own, pattern)
+  }
+  for k in 0..min(length(stored), 16) { stored[k] = own[k] }
+  return .none
+}
+
+/// Writes into [block], which is all zeros, each `none` that is not 0, as a member that was never given one begins with
+/// it. [types] and [text] are those of an opened layout of the block. Returns whether there is one.
+export fn begins_none(types: [Type], text: [u8], block: &[u8]) -> bool {
+  var found = false
+  let w = stack(Walk)
+  w.begin(types = types, text = text, block = block)
+  while w.advance() bound greatest(u32) {
+    let one = types[w.type] else { return found }
+    let pattern = none_pattern(types = types, text = text, part = one) else {
+      let _ = w.pass_array()
+      continue
+    }
+    if pattern == 0 { continue }
+    let to = &block[w.at..w.at + one.bytes] else { return found }
+    for k in 0..min(length(to), 16) { to[k] = wrap(u8(pattern >> (8 * k))) }
+    found = true
+  }
+  return found
+}
+
+// A `u8 in 0..=9?`, an `i8 in -5..=5?` and a `bool?`, each behind its `T`. The ends of the ranges are in `text`. A
+// value is stored as itself, and `none` as 255, -128 and 255. Then a `bool??` and a `u8 in 0..=9??`, whose `none`
+// is 254: the next pattern to spare.
+example {
+  let text = stack([0u8, 0, 9, 251, 5])
+  let types = stack([Type; 8])
+  types[0].kind = .n8
+  types[0].bytes = 1
+  types[0].bounds = 1
+  types[2].kind = .s8
+  types[2].bytes = 1
+  types[2].bounds = 3
+  types[4].kind = .truth
+  types[4].bytes = 1
+  for k: u32 in 0..3 {
+    let one = &types[2 * k + 1]
+    one.kind = .named
+    one.bytes = 1
+    one.form = .optional
+    one.folded = true
+    one.of = 2 * k
+  }
+  let stored = stack([u8; 1])
+  unfold(types = types, text = text, part = types[1], stored = stored) == 0
+  fold(types = types, text = text, part = types[1], value = 9, stored = stored) == .none and stored[0] == 9
+  unfold(types = types, text = text, part = types[1], stored = stored) == 9
+  fold(types = types, text = text, part = types[1], value = 10, stored = stored) == .bounds and stored[0] == 9
+  fold(types = types, text = text, part = types[1], value = 256, stored = stored) == .number and stored[0] == 9
+  fold(types = types, text = text, part = types[1], value = 255, stored = stored) == .bounds and stored[0] == 9
+  fold(types = types, text = text, part = types[1], value = none, stored = stored) == .none and stored[0] == 255
+  unfold(types = types, text = text, part = types[1], stored = stored) == none
+  // -5 and 5 are stored as they are, -6 is no value and -128 is `none`.
+  fold(types = types, text = text, part = types[3], value = 251, stored = stored) == .none and stored[0] == 251
+  fold(types = types, text = text, part = types[3], value = 5, stored = stored) == .none and stored[0] == 5
+  unfold(types = types, text = text, part = types[3], stored = stored) == 5
+  fold(types = types, text = text, part = types[3], value = 250, stored = stored) == .bounds
+  fold(types = types, text = text, part = types[3], value = none, stored = stored) == .none and stored[0] == 128
+  unfold(types = types, text = text, part = types[3], stored = stored) == none
+  fold(types = types, text = text, part = types[5], value = 0, stored = stored) == .none and stored[0] == 0
+  fold(types = types, text = text, part = types[5], value = 1, stored = stored) == .none and stored[0] == 1
+  unfold(types = types, text = text, part = types[5], stored = stored) == 1
+  fold(types = types, text = text, part = types[5], value = 2, stored = stored) == .number
+  fold(types = types, text = text, part = types[5], value = none, stored = stored) == .none and stored[0] == 255
+  for k: u32 in 6..8 {
+    let one = &types[k]
+    one.kind = .named
+    one.bytes = 1
+    one.form = .optional
+    one.folded = true
+    one.of = if k == 6 then 5 else 1
+  }
+  // `some(none)` is the pattern of the `none` inside.
+  fold(types = types, text = text, part = types[6], value = 255, stored = stored) == .none and stored[0] == 255
+  unfold(types = types, text = text, part = types[6], stored = stored) == 255
+  fold(types = types, text = text, part = types[6], value = 254, stored = stored) == .number
+  fold(types = types, text = text, part = types[6], value = none, stored = stored) == .none and stored[0] == 254
+  unfold(types = types, text = text, part = types[6], stored = stored) == none
+  fold(types = types, text = text, part = types[7], value = 255, stored = stored) == .none and stored[0] == 255
+  fold(types = types, text = text, part = types[7], value = 10, stored = stored) == .bounds
+  fold(types = types, text = text, part = types[7], value = none, stored = stored) == .none and stored[0] == 254
+}
+
+// An enum of a byte with the variant `a = 1` that has retired the number 0, and `T?` of it: 0 is taken, so `none` is 255.
+example {
+  let text = stack([
+    0u8, 0, 0, 0, 0, 0, 0, 0,                        // What it counts by, and its form
+    1, 0, 0, 0, 1, 0, 'a', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'o', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+  ])
+  let types = stack([Type; 3])
+  types[0].kind = .n8
+  types[0].bytes = 1
+  types[1].kind = .named
+  types[1].bytes = 1
+  types[1].names = true
+  types[2].kind = .named
+  types[2].bytes = 1
+  types[2].form = .optional
+  types[2].folded = true
+  types[2].of = 1
+  let stored = stack([u8; 1])
+  fold(types = types, text = text, part = types[2], value = 0, stored = stored) == .none and stored[0] == 0
+  fold(types = types, text = text, part = types[2], value = 1, stored = stored) == .none and stored[0] == 1
+  unfold(types = types, text = text, part = types[2], stored = stored) == 1
+  fold(types = types, text = text, part = types[2], value = none, stored = stored) == .none and stored[0] == 255
+  unfold(types = types, text = text, part = types[2], stored = stored) == none
+}
+
+// Why [number] is no value of [part], a type of the descriptor [text] with the types [types] that is a number or an id,
+// which is held to the range of its number.
+fn unfit(types: [Type], text: [u8], part: Type, number: [u8]) -> Wrong {
+  if part.kind != .id { return unfit_number(text = text, part = part, number = number) }
+  let of = types[part.of] else { return .size }
+  return unfit_number(text = text, part = of, number = number)
+}
+
+// The same for a [part] that is a number.
+fn unfit_number(text: [u8], part: Type, number: [u8]) -> Wrong {
   if not Measures.allowed(kind = u32(part.kind), number = number) { return .number }
   if part.kind == .named and not is_name(text = text, one = part, value = number) { return .variant }
   if part.bounds == 0 { return .none }
@@ -853,7 +1141,7 @@ fn is_name(text: [u8], one: Type, value: [u8]) -> bool {
 // A struct with the member `a`, a pool with one slot for a `u32`: 32 bytes, with the generation at 8, the number at 16
 // and the slot at 24.
 const lone_pool: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 32, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 5, 1, 0, 0, 0, 32, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
   6, 0, 0, 0, 19, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
@@ -872,9 +1160,20 @@ property(at: u32 in 0..32, byte: u8 in 1..=255) {
   }
 }
 
+// Every version but the one that [magic] names is refused.
+property(version: u8) {
+  let text = stack([u8; 96])
+  Views.copy(to = text, from = lone_pool)
+  let named = magic[length(magic) - 1]
+  text[length(magic) - 1] = version
+  let l = stack(Layout)
+  l.open(types = stack([Type; 32]), text = text[0..length(lone_pool)]) == (if version == named then Fault.none
+          else Fault.magic)
+}
+
 // A struct with `a: [u32; 3]` and `b: bool`: 16 bytes, of which the last three belong to nothing.
 const words_and_truth: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 5, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
   6, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 2, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0
 ]
@@ -890,4 +1189,121 @@ property(at: u32 in 0..16, byte: u8 in 1..=255) {
           else if at == 12 then Wrong.number
           else Wrong.padding)
   found.why == .none or found.at == at
+}
+
+// A struct of 8 bytes whose members are each a `T?` of one number: `a: u32 in 1..=9?`, `b: u8 in 0..=10?`, `c: bool?`,
+// `d: i8 in -9..=-3?` and `w: Way?` of an enum of a byte with the numbers 0 and 1.
+const folded_members: [u8] = [
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 5, 1, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 12, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 26, 6,
+  0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 2, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e',
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 2, 0, 0, 0, 10, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0,
+  0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o',
+  'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 3, 0, 0, 247, 253,
+  24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 'n', 'o', 'r', 't', 'h', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  5, 0, 's', 'o', 'u', 't', 'h', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0,
+  0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 5, 0, 0, 0, 1, 0, 'a', 1,
+  0, 'a', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 1, 0, 'c', 1, 0, 'c', 6, 0,
+  0, 0, 5, 0, 0, 0, 0, 0, 1, 0, 'd', 1, 0, 'd', 8, 0, 0, 0, 6, 0, 0, 0, 0, 0, 1, 0, 'w', 1, 0, 'w', 10, 0, 0, 0, 7, 0,
+  0, 0, 0, 0, 0, 0
+]
+
+// A byte of such a member is the pattern of `none` or a value of `T`: 0 and 1..=9 for `a`, 0..=10 and 255 for `b`, 0, 1
+// and 255 for `c`, 0 and -9..=-3 for `d`, and 0, 1 and 255 for `w`. All other bytes are refused.
+property(byte: u8) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 16]), text = folded_members) == .none
+  let block = stack([u8; 8])
+  block[0] = byte
+  l.holds(block) == (byte <= 9)
+  block[0] = 0
+  block[1] = byte
+  l.holds(block) == (byte == 0)
+  block[1] = 0
+  block[4] = byte
+  l.holds(block) == (byte <= 10 or byte == 255)
+  block[4] = 0
+  block[5] = byte
+  l.holds(block) == (byte <= 1 or byte == 255)
+  block[5] = 0
+  block[6] = byte
+  l.holds(block) == (byte == 0 or (byte >= 247 and byte <= 253))
+  block[6] = 0
+  block[7] = byte
+  l.holds(block) == (byte <= 1 or byte == 255)
+}
+
+// A struct of `a: bool?`, `b: u32 in 0..=256?` and `c: Word?`, where `enum Word { taken full shut early }`: 12 bytes,
+// with `b` at 4 and `c` at 8. Each of the three is one number.
+const three_folded: [u8] = [
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 5, 1, 0, 0, 0, 12, 0, 0, 0, 4, 0, 0, 0, 8, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0,
+  1, 0, 0, 0,  // 0: `bool`
+  2, 0, 0, 0,  // 1: `u8`
+  26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,  // 2: `u32 in 0..=256`
+  24, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0,  // 3: `Word`
+  5, 0, 't', 'a', 'k', 'e', 'n', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 'f', 'u', 'l', 'l', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  4, 0, 's', 'h', 'u', 't', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 'e', 'a', 'r', 'l', 'y', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,  // 4: `bool?`
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2,
+  0, 0, 0,  // 5: `u32 in 0..=256?`
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2,
+  0, 0, 0,  // 6: `Word?`
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 3, 0, 0, 0,  // 7: the struct
+  1, 0, 'a', 1, 0, 'a', 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 1, 0, 'c', 1,
+  0, 'c', 6, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0
+]
+
+// Each value of the three is stored as itself and comes back, and so does `none`, which is all bits set in each. Zeros
+// are values: `false`, 0 and `Word.taken`.
+property(a: u8 in 0..=1, b: u32 in 0..=256, c: u8 in 0..=3) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 64]), text = three_folded) == .none
+  let block = stack([u8; 12])
+  l.holds(block)
+  let first = l.types[4] else { return false }
+  let second = l.types[5] else { return false }
+  let third = l.types[6] else { return false }
+  fold(types = l.types, text = l.text, part = first, value = u128(a), stored = block[0..1]) == .none
+  fold(types = l.types, text = l.text, part = second, value = u128(b), stored = block[4..8]) == .none
+  fold(types = l.types, text = l.text, part = third, value = u128(c), stored = block[8..9]) == .none
+  block[0] == a and load(u32, block[4..]) == b and block[8] == c
+  l.holds(block)
+  unfold(types = l.types, text = l.text, part = first, stored = block[0..1]) == u128(a)
+  unfold(types = l.types, text = l.text, part = second, stored = block[4..8]) == u128(b)
+  unfold(types = l.types, text = l.text, part = third, stored = block[8..9]) == u128(c)
+  let empty = stack([u8; 12])
+  begins_none(types = l.types, text = l.text, block = empty)
+  empty[0] == 255 and load(u32, empty[4..]) == greatest(u32) and empty[8] == 255
+  l.holds(empty)
+  unfold(types = l.types, text = l.text, part = second, stored = empty[4..8]) == none
+}
+
+// One past what each admits, but for the pattern of `none`, is no value, and a part that keeps a tag, or a length that
+// is not its own, is refused.
+example {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 64]), text = three_folded) == .none
+  let block = stack([u8; 12])
+  block[0] = 2
+  not l.holds(block)
+  block[0] = 0
+  store(u32, block[4..], 257)
+  not l.holds(block)
+  store(u32, block[4..], 0)
+  block[8] = 4
+  not l.holds(block)
+  let bare = l.types[0] else { return false }
+  let folded = l.types[4] else { return false }
+  let to = stack([u8; 2])
+  fold(types = l.types, text = l.text, part = bare, value = 1, stored = to[0..1]) == .part and to[0] == 0
+  fold(types = l.types, text = l.text, part = folded, value = 1, stored = to) == .size and to[0] == 0
+  unfold(types = l.types, text = l.text, part = bare, stored = stack([1u8])) == none
 }

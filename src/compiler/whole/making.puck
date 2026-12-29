@@ -28,6 +28,7 @@ import Edited
 import Effort
 import Grains
 import Guarding
+import Hearing
 import Inspecting
 import Linked
 import Lists
@@ -47,6 +48,7 @@ import Routines
 import Sha256
 import ShaderStages
 import Sourcing
+import StopWords
 import Supplies
 import Swaps
 import Targets
@@ -132,6 +134,7 @@ export struct Making {
   decided: bool                    // Whether the functions of the lines with `=>` that hold are marked in [steps].
   aside: [u32] = []                // The symbols of the functions that were made for the lines alone.
   kept_calls: u32 = 0              /// The calls that a line may fit and that stay since `Swaps` came to a limit.
+  untaken: [u8] = ""               /// The functions that the passes could not finish ([Polishing.Polish.untaken]).
   again: Edited.Code               // What [through_web] works in, which holds steps until [close].
   is_again: bool
 }
@@ -193,6 +196,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   p.lines = order.polishes or order.lines
   p.checks_trials = order.checks_trials
   if is_guarded(order) { Sourcing.needs(&p, Guarding.asker) }
+  if may_hear(order) { Sourcing.needs(&p, StopWords.hearer) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
   if p.wrong > 0 and not order.keeps_on { return false }
@@ -213,6 +217,10 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   }
   if is_guarded(order) and (asked.older == 0 or asked.newer == 0) {
     return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")
+  }
+  if may_hear(order) {
+    let why = unheard(&h, order, asked)
+    if why != "" { return refuse(&h, why) }
   }
   h.versions.make()
   if not tells_difference(&h) { return false }
@@ -326,6 +334,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   let did = stack(Polishing.Polish)
   let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
   h.kept_calls = sat(h.kept_calls + did.kept)
+  h.untaken = h.room.joined([h.untaken, did.untaken])
   if came != .done { return refuse(&h, Swaps.said(came)) }
   h.is_polished = true
   return true
@@ -365,7 +374,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
   if length(key) != 0 and recalls(&h, key) { return true }
   if not made(&h, order) { return false }
   let unjudged = Sourcing.unjudged_line(&h.program, &h.room)
-  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls)])
+  let left = Polishing.untaken_words(&h.room, h.untaken)
+  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls), left])
   if length(key) != 0 { keeps(&h, key) }
   return true
 }
@@ -436,7 +446,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
   let row = Targets.row(order.target)
-  if order.examples or is_guarded(order) or deepens(order) {
+  if order.examples or is_guarded(order) or deepens(order) or asked.hear != 0 {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
@@ -448,7 +458,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not order.examples { Sourcing.bare(&h.program, order.tells) }
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.room)
-  let calls = if deepens(order) then Deepening.first else begins(order)
+  let calls = if deepens(order) then Deepening.first else if asked.hear != 0 then Hearing.first else begins(order)
   if order.polishes {
     let roots = stack([u32; 3])
     roots[0] = Pir.find(of = &h.steps, name = calls) else 0
@@ -652,6 +662,7 @@ struct Asked {
   root: u32 = 0
   older: u32 = 0   // The two functions that the guard of ISA 2 asks, by their symbols.
   newer: u32 = 0
+  hear: u32 = 0    // [Hearing.hears], by its symbol, or 0 where no handler is put in front of the program.
 }
 
 // Where a reason is written: in memory of [h], since what it keeps would show a buffer of the stack.
@@ -674,6 +685,28 @@ positional fn begins(order: Order) -> [u8] { return if order.examples then runne
 // Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts.
 positional fn deepens(order: Order) -> bool {
   return not order.windows and Targets.row(order.target).way != .module
+}
+
+// Whether a handler of stops is put in front of the program: in each one for x86-64 that the system starts. ARM64 and
+// the web have none.
+positional fn may_hear(order: Order) -> bool {
+  let row = Targets.row(order.target)
+  if order.examples or order.workloads or order.is_library or order.runs_here { return false }
+  return row.way != .module and row.chip == .x64
+}
+
+// Why the stops of such a program cannot be told, or nothing. The linker finds its handler by the name of a module, so a
+// program that has another module of such a name is refused and never takes the place of the handler.
+positional fn unheard(h: &Making, order: Order, asked: Asked) -> [u8] {
+  if Sourcing.has_two(&h.program, StopWords.hearer) {
+    return "`Stops` names the handler of stops in `src/system`, which `puckc link` calls. Rename your module"
+  }
+  if Sourcing.has_two(&h.program, StopWords.own_name) {
+    return "`StopWords` names a module of `src/std` that the handler of stops is made of. Rename your module"
+  }
+  if asked.hear != 0 { return "" }
+  return if order.windows then "a program says why it stops by `src/system/win/stops.puck`. Include that file"
+      else "a program says why it stops by `src/system/linux/stops.puck`. Include that file"
 }
 
 // Whether something runs first that asks for the processor ([Guarding]): in a program for ISA 2 that goes elsewhere.
@@ -735,6 +768,7 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
     asked.older = asks_of(&h, Guarding.asker, Guarding.baseline)
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
   }
+  if may_hear(order) { asked.hear = asks_of(&h, StopWords.hearer, Hearing.hears) }
   if order.examples or order.workloads {
     for k in 0..p.units.count {
       let unit = p.units.get(k) else { break }
@@ -877,6 +911,12 @@ positional fn merged_behind(
     put_runner(&h, &room, tried.used(), &text)
   }
   var first = begins(order)
+  // In front of `entry` and behind all else, since it is made for the program's processor and not for every one.
+  if asked.hear != 0 {
+    let hear = Pir.text(of = &h.versions.o.m, symbol = asked.hear)
+    Hearing.put(&room, &text, hear, first)
+    first = Hearing.first
+  }
   if deepens(order) {
     Deepening.put(&room, &text, Binaries.machine(Targets.row(order.target).chip).libc, first)
     first = Deepening.first

@@ -171,6 +171,7 @@ export struct Maker {
   called: Lists.List(Called)     // and what the code of that reaches, which the digest may not leave out.
   blocks: u64                    // How many blocks the running plan has.
   kept_calls: u32                /// The calls of all modules that stay since `Swaps` came to a limit.
+  untaken: [u8]                  /// The functions that the passes could not finish ([Polishing.Polish.untaken]).
 }
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
@@ -906,10 +907,9 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   }
   if w.made.stop == .none { return true }
   if w.made.stop == .wrong { return false }
-  let why: [u8] = if w.made.stop == .room then "out of memory"
-      else if w.made.stop == .refused then w.made.said
-      else "incompatible plan components"
-  return refuse(&w, name, w.room.joined(["cannot compose the plan: ", why, ": ", w.made.about]))
+  let why: [u8] = if w.made.stop == .room then "out of memory" else "incompatible plan components"
+  let more: [u8] = if w.made.about == "" then "" else ": "
+  return refuse(&w, name, w.room.joined(["cannot compose the plan: ", why, more, w.made.about]))
 }
 
 // ---- The numbers of instances
@@ -1384,6 +1384,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
       return refuse(&w, sheet.name, no_memory)
     }
+    w.untaken = w.room.joined([w.untaken, did.untaken])
     if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
       let line = w.room.joined(["puckc bug optimizing. Report with a minimal program. ", Texts.shortened(w = &told)])
       return refuse(&w, sheet.name, line)

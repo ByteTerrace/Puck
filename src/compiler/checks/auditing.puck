@@ -218,11 +218,12 @@ export positional fn summaries(
         walks = sat(walks + 1)
         walked[at] = walks else { return false }
         let asked = Comparables.asked(&types, &m, at, &body)
-        var is_more = asked.compares != f.compares or asked.ranks != f.ranks
+        var is_more = asked.compares != f.compares or asked.ranks != f.ranks or asked.converts != f.converts
         if is_more {
           if let row = &m.functions.used()[at] {
             row.compares = asked.compares
             row.ranks = asked.ranks
+            row.converts = asked.converts
           }
         }
         let rows = facts.rows.count

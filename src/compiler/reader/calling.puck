@@ -1105,11 +1105,32 @@ export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: 
     )
     return false
   }
+  if is.marks & .id != .none and c.s.row(given).is.marks & .id == .none {
+    c.s.tell(
+      .T011,
+      node,
+      "`{a}` stands for an id type, which `{b}` is not\nhelp: Pass an id.",
+      name,
+      Typing.told(&c.s, given),
+    )
+    return false
+  }
   if is.marks & .zeroed != .none and traits & .has_zero == .none {
     c.s.tell(
       .T011,
       node,
       "`{a}` allows all zero bytes but `{b}` does not\nhelp: Use a type that does.\nplaceholder: false",
+      name,
+      Typing.told(&c.s, given),
+    )
+    return false
+  }
+  // Zeros can be a value and yet not what it begins with, and the generic code takes zeros for that.
+  if is.marks & .zeroed != .none and traits & .fills != .none {
+    c.s.tell(
+      .T011,
+      node,
+      "`{b}` does not begin as zeros, which `{a}` takes it to\nnote: A `T?` in it has a `none` that is not 0.\nhelp: Count its range from 1, or keep it in room that `room` or `stack` gives.\nplaceholder: false",
       name,
       Typing.told(&c.s, given),
     )

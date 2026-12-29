@@ -16,7 +16,7 @@ import Pir
 import Relations
 import Types
 import Views
-import Tables
+import ConstantTables
 import Weaving
 
 const nowhere: u32 = Lowered.nowhere
@@ -84,7 +84,7 @@ export positional fn ends_by(w: &Weaving.Loom, at: u32, own: Core.Step) {
   // A check that somebody was to prove has no words of its own.
   if own.asks != .calls {
     w.l.unproved = min(w.l.unproved, at)
-    ends_unless(&w, tested(&w, at, own), Tables.unproved)
+    ends_unless(&w, tested(&w, at, own), ConstantTables.unproved)
     return
   }
   let f = w.l.heads.functions[own.number] else { return }
@@ -369,7 +369,7 @@ positional fn kept(w: &Weaving.Loom, at: u32, own: Core.Step, v: u32) -> u32 {
     }
     let number = sat((firsts[which] else 0) + atom)
     let spot = l.spot(own.type, number)
-    let x = if is_place then l.read(spot.type, Lowered.behind(l.place(v), spot.at), .loose)
+    let x = if is_place then l.opened(l.read(spot.type, Lowered.behind(l.place(v), spot.at), .loose), spot)
         else l.read_spot(spot, pieces)
     let limits = types.limits(atoms[number] else 0)
     l.c.room.push(

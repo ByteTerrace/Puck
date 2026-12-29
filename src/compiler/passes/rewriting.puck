@@ -109,7 +109,7 @@ export struct Joined {
 export struct Carried { base: u32 = nowhere at: i64 = 0 type: Pir.Type = Pir.Type() cell: u32 = 0 }
 
 /// A buffer that is still one.
-export struct Kept { is_private: bool = false is_read: bool = false }
+export struct Kept { is_private: bool = false }
 
 export struct Walker {
   p: Pools.Pool
@@ -132,6 +132,8 @@ export struct Walker {
   plain_loops: Lists.List(u32)  // The items of the loops of numbers alone, which a later one may do again.
   joined: Joined
   is_node: bool
+  /// How many calls of [steps] and [threads] are open, which count against [Pir.most_region_calls].
+  open: u32
   size: u32                    /// How many steps were read, those of functions that went in too,
   taken: u64                   /// and how many bytes of buffers came with these.
   took: bool                   /// Whether a call went in, so that another walk may find more.
@@ -170,6 +172,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.hands = false
   w.fails = false
   w.aside = false
+  w.open = 0
   w.is_node = f.effect == .node
   let frames: &[Frame] = p.room.zeros(1)
   let g = &frames[0] else { return }
@@ -223,7 +226,7 @@ positional fn enters(w: &Walker, g: &Frame, body: Pir.Body, is_node: bool) {
     room.push(&w.types, one.type)
     room.push(&w.stamps, 0)
   }
-  for one in g.scout.buffers.used() { room.push(&w.buffers, Kept(is_private = one.is_private, is_read = one.is_read)) }
+  for one in g.scout.buffers.used() { room.push(&w.buffers, Kept(is_private = one.is_private)) }
 }
 
 positional fn node_of(g: &Frame, v: u32) -> u32 { return g.now[v] else nowhere }
@@ -245,7 +248,7 @@ positional fn nodes(w: &Walker, g: &Frame, step: Pir.Step) -> &[u32] {
 
 // Walks through the steps of the region [r] of [g] into the region that the walk is in, and returns the operands of
 // its last step.
-positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth 250 bound greatest(u32) {
+positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth Pir.most_region_calls bound greatest(u32) {
   let region = g.body.regions[r] else { return Spans.Span() }
   var at = region.first
   while at < region.end bound greatest(u32) {
@@ -270,9 +273,14 @@ positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth 250 bound
   return Spans.Span()
 }
 
-// The same, which gives nothing and stops the walk where regions stand in each other too deep.
+// The same, which gives nothing and stops the walk where regions stand in each other too deep. A call goes in and a
+// branch is threaded only where that leaves room ([goes_in], [has_room]), so this is left for code that has more than
+// [Pir.most_regions] of them as it is written, which no back end takes either.
 positional fn through(w: &Walker, g: &Frame, r: u32) -> Spans.Span {
-  return steps(&w, &g, r) else lost(&w)
+  w.open = sat(w.open + 1)
+  let made = steps(&w, &g, r) else lost(&w)
+  w.open = sat(w.open - 1)
+  return made
 }
 
 positional fn lost(w: &Walker) -> Spans.Span {
@@ -616,12 +624,6 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   row = Pools.Item(step = step)
   row.step.number = max(by, 0)
   let made = p.put(&row, [plain, if by < 0 then Folds.behind(&p, place.base, by) else place.base], p.here)
-  let root = p.node(place.base)
-  // A buffer that nobody reads, and that no address leads to, does nothing.
-  if root.root == .buffer and root.slot != nowhere {
-    let kept = w.buffers.get(root.slot) else Kept()
-    if kept.is_private and not kept.is_read { if let one = &p.items.used()[made] { one.is_gone = true } }
-  }
   p.acts()
   hold(&w, place.base, by, type, plain, made)
   if let kept = carried_at(&w, place.base, by) {
@@ -786,7 +788,12 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
     p.learns(asks, not holds)
     return side_of(&w, &g, rest)
   }
-  if let done = threads(&w, &g, step, asks) { return done }
+  if has_room(&w, &g, step) {
+    w.open = sat(w.open + 1)
+    let done: Spans.Span? = threads(&w, &g, step, asks)
+    w.open = sat(w.open - 1)
+    if let made = done { return made }
+  }
   let start = p.nodes.count
   let mark = p.noted()
   let first = w.was.count
@@ -985,6 +992,14 @@ positional fn there(w: &Walker, which: u32, r: u32, n: u32, is_open: bool, from:
   return Folds.make(&p, &like, kids)
 }
 
+// Whether the sides of the branch [step] can be walked inside those of the one in front of it: that takes one call more
+// than walking them where they stand.
+positional fn has_room(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
+  let yes: u32 = if step.region != 0 then (g.scout.nests[step.region] else 0) else 0
+  let no: u32 = if step.other != 0 then (g.scout.nests[step.other] else 0) else 0
+  return sat(sat(w.open + 1) + max(yes, no)) <= Pir.most_region_calls
+}
+
 // Where the branch in front of this one decides what [step] asks, which is [asks], goes on in the sides of that one:
 //
 //     if c { a } else { b }  if c { d } else { e }     if c { a d } else { b e }
@@ -992,7 +1007,12 @@ positional fn there(w: &Walker, which: u32, r: u32, n: u32, is_open: bool, from:
 // What the first one gives is then what each side knows it to be, so a number that was read there needs no place to
 // wait in, nor one to stand for it on the other side. Behind both it gives what this one does too. Returns `none` where
 // that does not hold.
-positional fn threads(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.Span? depth 250 bound greatest(u32) {
+positional fn threads(
+  w: &Walker,
+  g: &Frame,
+  step: Pir.Step,
+  asks: u32,
+) -> Spans.Span? depth Pir.most_region_calls bound greatest(u32) {
   let p = &w.p
   let which = w.joined.item
   if which == nowhere or p.region(p.here).last != which { return none }
@@ -2048,6 +2068,9 @@ positional fn is_changed(g: &Frame, region: Pir.Region, nth: u32, v: u32, nexts:
 positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   let one = w.callees[step.symbol] else { return false }
   if not w.order.calls or one.row == 0 or one.stays or not one.is_done { return false }
+  // Its regions would stand inside those that are open here. One that would pass the depth of the walk stays a call,
+  // and the rest of the function keeps its passes.
+  if sat(w.open + one.nests) > Pir.most_region_calls { return false }
   if one.size <= w.order.most and one.buffers == 0 { return w.p.nodes.count <= most_nodes }
   // On a side that seldom runs a function with calls of its own stays one, also where this is the only call of it:
   // written in, its registers and its length are the caller's on every way, to spare a call that is seldom made.

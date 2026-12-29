@@ -21,6 +21,7 @@ import Lists
 import Paths
 import Pens
 import PlanDigests
+import Polishing
 import Processors
 import Sha256
 import Shell
@@ -122,6 +123,7 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   if is_made {
     Shell.warn(Sourcing.unjudged_line(&w.program, &w.room))
     Shell.warn(Swaps.kept_line(&w.room, w.kept_calls))
+    Shell.warn(Polishing.untaken_words(&w.room, w.untaken))
     say_modules(&m, w.said.used())
     for laid in w.made.layouts { is_made = is_made and put(&m, folder, laid.text) != "" }
     for image in w.images.used() { is_made = is_made and put(&m, folder, image.bytes) != "" }
@@ -350,6 +352,7 @@ export positional fn made(
   if is_made {
     Shell.warn(Sourcing.unjudged_line(&w.program, &w.room))
     Shell.warn(Swaps.kept_line(&w.room, w.kept_calls))
+    Shell.warn(Polishing.untaken_words(&w.room, w.untaken))
   }
   if is_made and not asked.is_store { say_modules(&m, w.said.used()) }
   let is_written = is_made and write(&m, &w, one, &asked, folder, &to)

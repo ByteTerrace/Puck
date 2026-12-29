@@ -6,6 +6,7 @@ import Core
 import Draft
 import Edges
 import Exacts
+import Ids
 import Lists
 import Naming
 import Operators
@@ -35,6 +36,22 @@ export positional fn compared(
   let is_order = op != .equal and op != .unequal
   let from = c.s.row(a.type)
   let to = c.s.row(b.type)
+  let left_id = Ids.of(&c, a.type)
+  let right_id = Ids.of(&c, b.type)
+  if left_id != 0 or right_id != 0 {
+    if is_order {
+      Ids.no_order(&c, node, if left_id != 0 then a.type else b.type)
+      return c.broken()
+    }
+    if a.is == .exact or (left_id == 0 and from.is.form == .plain) {
+      Ids.no_id(&c, x, b.type)
+      return c.broken()
+    }
+    if b.is == .exact or (right_id == 0 and to.is.form == .plain) {
+      Ids.no_id(&c, y, a.type)
+      return c.broken()
+    }
+  }
   // What may be none beside a value: both have to be there and the same.
   let can_miss = from.is.form == .maybe or to.is.form == .maybe
   if can_miss and not is_order {
@@ -59,6 +76,16 @@ export positional fn compared(
       return c.broken()
     }
     return with_none(&c, op, a, b, node, x, y)
+  }
+  if is_order and can_miss {
+    c.s.tell(
+      .T032,
+      node,
+      "What may be `none` has no order\nhelp: Say with `else` what stands for `none`.\nplaceholder: false",
+      "",
+      "",
+    )
+    return c.broken()
   }
   if a.is == .exact or b.is == .exact or can_miss { return unlike(&c, a, b, node, x, y) }
   if is_order {
@@ -400,6 +427,15 @@ positional fn with_none(
   let yes = d.number(bool_type, 1)
   let first = if p.form == .maybe then d.atom(a.value, 0) else yes
   let second = if q.form == .maybe then d.atom(b.value, 0) else yes
+  // Two that are each one number, with one `none`, are the same just if these numbers are: one question of them as a
+  // whole.
+  if p.form == .maybe and q.form == .maybe and d.constant(first) == none and d.constant(second) == none {
+    let pattern: u128? = c.s.row(a.type).none
+    if pattern != none and pattern == c.s.row(b.type).none and is_stored_alike(&c, of, other) {
+      let step = Core.Step(op = op, type = bool_type, number = a.type)
+      return truth(&c, d.pure(step, stack([a.value, b.value])))
+    }
+  }
   let both = if first == yes then second
       else if second == yes then first
       else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([first, second]))
@@ -418,6 +454,16 @@ positional fn with_none(
     made = d.pure(Core.Step(op = .bits_or, type = bool_type), stack([made, neither]))
   }
   return truth(&c, if op == .equal then made else opposite(&c, made))
+}
+
+// Whether values of [a] and [b] are stored as one and the same number: whole numbers or truth values of one kind, or one
+// enum.
+positional fn is_stored_alike(c: &Writing.Writer, a: u32, b: u32) -> bool {
+  let x = c.s.row(a)
+  let y = c.s.row(b)
+  if x.is.form == .choice { return x.same == y.same }
+  if x.is.form != .plain or y.is.form != .plain or x.is.kind != y.is.kind { return false }
+  return x.is.kind.is_integer() or x.is.kind == .bool
 }
 
 positional fn compared_inside(

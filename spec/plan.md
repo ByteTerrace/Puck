@@ -40,7 +40,7 @@ Bodies travel into callers unless the module is raw, implements an interface, ha
 cell or calls code whose body cannot travel. Those of a raw module that exports a function which
 [leaves something open](lang.md#a-type-left-open) travel into raw modules.
 
-[PUCKIFC v23](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v24](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
@@ -182,7 +182,7 @@ was put in the place of its call.
 
 ```
 off      size  field
-0        8     magic 50 55 43 4B 50 4C 4E 04 ("PUCKPLN", version 4; PLN02)
+0        8     magic 50 55 43 4B 50 4C 4E 07 ("PUCKPLN", version 7; PLN02)
 8        4     kind: 1 world plan, 2 node plan (PLN03)
 12       4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
 16       4     rules section size R
@@ -218,7 +218,7 @@ u32 n   schedule            each module instance block index once, in tick order
 u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
                              optional), D layout of the record of one place, u32 offset of the marks of its
                              players, u32 answer whose askers bring players here (or 0xFFFFFFFF),
-                             u32 offset in that optional answer of the byte that is 0 if the player stays (PLN16)}, sorted by key
+                             u32 offset in that optional answer of what the function gives (PLN16)}, sorted by key
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
@@ -304,7 +304,8 @@ Hash blocks in plan order. Inputs point into `_world` or an earlier scheduled
 block (`PLN07`, `PLN08`). Seats, [ports and question rows](input.md#5-ports)
 fit `_world`. Seat lengths fit `u16`. Exports fit the arena.
 
-Ports and exports use layout `T`. Questions and answers use optional layouts.
+Ports and exports use layout `T`. Questions and answers use optional layouts. An optional of a `bool`, an enum or a
+number with a range can be [one number without a tag](layout.md#2-sizes-and-alignment).
 A wrapper for a non-struct uses the field `value`, or `places` for arrays.
 `source` names `World.export`.
 
@@ -413,6 +414,7 @@ Each program starts with `u32 count`, then `count` operations. Each starts with 
 | 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign-/zero-extend `count` ints (`1,2,4,8,16` → wider `2,4,8,16,32`) |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity, str path` | refuse switch if any slot `≥ new_capacity` is live |
 | 5 `nullh` | `u32 new_block` | zero handles beyond their pool's new capacity |
+| 6 `some_or` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u8 flags (1 sign-extend, 2 held, 4 held signed), u8 0, bytes[32] old_none, bytes[32] new_none`, with 2 also `bytes[32] low, bytes[32] high, str path, str range` | for `count` numbers (`1,2,4,8,16,32` bytes, `to_size ≥ from_size`): where one is `old_none`, write `new_none`; else extend it, hold it in `low..=high` where asked, and write `to_size` bytes |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | call `migrate(old, new, env)`; return 1 refuses the switch, and the reason is logged |
 | 8 `begin` | `u32 new_block, u32 ordinal` | call `ordinal` at start of this tick (§5) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skip next `ops` ops unless `1,2,4,8`-byte value at `from` equals `number` |
@@ -423,7 +425,7 @@ Each program starts with `u32 count`, then `count` operations. Each starts with 
 | 14 `mend` | `u32 to, str path, str says, u32 length, bytes start, u32 length, bytes facts` | reset fields named by broken `facts` to `start` |
 | 15 `fewer` | `u32 from, u32 to, u32 length, u32 bits, str path` | copy the first `bits` bits of `length` old bytes, and count those behind them that are 1 |
 
-Opcode 6 is unused. Only `puckc run` emits `hold`, `gone`, `mend` and `fewer` (`puck-channel release` refuses them).
+Only `puckc run` emits `hold`, `gone`, `mend`, `fewer` and a `some_or` that holds (`puck-channel release` refuses them).
 Unchanged recomposed worlds keep their existing plan.
 [Derived writes](layout.md#7-zeroing-and-what-migrations-derive) and handle
 clearing precede `call`. A pending `migrate` runs only on a layout change.

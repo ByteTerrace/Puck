@@ -1,0 +1,18 @@
+// A line that holds and that no use could take is told: a range is asked at a use only of one whole number of at most
+// 64 bits, unless the left side hands the value as it is to a function that takes its type.
+module Lanes
+fn low(a: u8x2) -> bool { return a.x < 10 and a.y < 10 }
+fn low_of(a: u8x2) -> bool { return low(a = a) }
+identity(a: u8x2 in 0..=9) {
+  // says X011 "never takes the place", "no use can take it", "`a` has a range"
+  low_of(a = a) => true
+}
+
+module Wide
+struct Big { a: u256 in 0..=9 b: u8 in 0..=3 }
+fn low(a: u256, b: u8) -> bool { return a < 10 and b < 4 }
+fn low_of(a: u256, b: u8) -> bool { return low(a = a, b = b) }
+identity(p: Big) {
+  // says X011 "never takes the place", "no use can take it", "`p` has a range"
+  low_of(a = p.a, b = p.b) => true
+}

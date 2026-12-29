@@ -11,6 +11,7 @@ import Lists
 import Naming
 import Operators
 import Designating
+import Ids
 import Rooms
 import Settling
 import StandIns
@@ -189,6 +190,10 @@ positional fn tag_of(c: &Writing.Writer, found: Writing.Found) -> u32 {
 }
 
 positional fn not_asked(c: &Writing.Writer, found: Writing.Found, test: u32) {
+  if found.is == .value and Ids.of(&c, found.type) != 0 {
+    Ids.no_match(&c, test, found.type)
+    return
+  }
   if found.is == .value and c.s.row(found.type).is.form == .maybe {
     Operators.mismatch(&c, found, c.s.plain(.u32), test)
     return

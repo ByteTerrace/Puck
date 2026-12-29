@@ -1,0 +1,10 @@
+// A test calls a `tick` by its name, and a function does not.
+module Turns
+
+state { turns: u32 = 0 }
+
+tick { turns = wrap(turns + 1) }
+
+fn twice(own: &State) {
+  tick(own = &own)  // says N001 no edit "Only a test calls the block `tick`"
+}

@@ -11,6 +11,7 @@ import Grammar
 import Lists
 import Interners
 import Supplies
+import Tables
 import Words
 
 const nowhere: u32 = Grammar.nowhere
@@ -28,7 +29,7 @@ export positional fn next(of: &Words.Tokens, at: u32, end: u32) -> u32 {
   return nowhere
 }
 
-/// The modules and interfaces that code can name, each by its number in [names].
+/// The modules and interfaces that code can name, each by its name in [names].
 export struct Known {
   names: Interners.Interner
   begins: u256  // The bits of the bytes that one of them begins with.
@@ -43,8 +44,8 @@ export positional fn add(to: &Known, name: [u8], room: &Supplies.Supply) {
 
 positional fn first_bit(name: [u8]) -> u256 { return 1u256 << (name[0] else 0) }
 
-/// The number of the module [name] in [Known.names], or `none`.
-export positional fn find(of: &Known, name: [u8]) -> u32? {
+/// The name in [Known.names] of the module [name], or `none`.
+export positional fn find(of: &Known, name: [u8]) -> Interners.Name? {
   // Nearly all names in front of a dot are variables, which go no further than this.
   if of.begins & first_bit(name) == 0 { return none }
   return of.names.find(name)
@@ -57,12 +58,16 @@ positional struct Own { token: u32 by: u32 }
 /// the order of the text.
 export positional fn list(of: &Grammar.Tree, module: u32, known: &Known, to: &Lists.List(u32), room: &Supplies.Supply) {
   if of.kind(module) != .Module { return }
-  let marks: &[bool] = room.zeros(known.names.count())
+  // Those of [known] that the module imports or that are listed.
+  let marks = stack(Tables.IdSet(Interners.Name))
+  if let last = known.names.newest() {
+    if not marks.cover_set(last = last, from = &room.from) { room.mark_short() }
+  }
   let whole = of.node(module)
   var item = wrap(module + 1)
   while item < whole.next bound nowhere {
     if of.kind(item) == .Import {
-      if let at = find(&known, of.own_name(item, 1)) { marks[at] = true else { return } }
+      if let at = find(&known, of.own_name(item, 1)) { if marks.add(at) == none { return } }
     }
     item = of.node(item).next
   }
@@ -75,8 +80,7 @@ export positional fn list(of: &Grammar.Tree, module: u32, known: &Known, to: &Li
     after = next(&of.tokens, wrap(token + 1), whole.end)
     let name = of.tokens.text(token)
     let at = find(&known, name) else { continue }
-    let is_had = marks[at] else true
-    if is_had { continue }
+    if marks.contains(at) { continue }
     if not is_known {
       let all = stack(Lists.List(Own))
       gather(&of, module, &all, &room)
@@ -86,7 +90,7 @@ export positional fn list(of: &Grammar.Tree, module: u32, known: &Known, to: &Li
     if any(for one in own.used() { of.tokens.text(one.token) == name and is_within(&of, module, one.by, token) }) {
       continue
     }
-    marks[at] = true else { return }
+    if marks.add(at) == none { return }
     room.push(&to, token)
   }
 }

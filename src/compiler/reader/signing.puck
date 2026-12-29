@@ -117,7 +117,7 @@ export positional fn name_version(c: &Writing.Writer, f: Modules.Function) {
       let is_range = Families.is_range(&c.s, part)
       let name = c.s.run(Families.word_of(&c.s, part))
       let group = Opening.group_of(&c.s, part)
-      let is_open = group == "any" or group == "zeroed" or group == "data"
+      let is_open = Opening.leaves_open(group)
       if is_range and f.lanes != 0 and Families.is_lanes(&c.s, f.node, part) {
         Opening.give(&c.s, name, .lanes, f.lanes)
       }

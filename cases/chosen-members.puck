@@ -181,7 +181,7 @@ fn sum(own: &State, adds: bool) -> u32 {
     for (id, x) in own.yards[i].pack {
       wrap(n += x)
       i = 0
-      if id.slot == 60 { own.yards[2].pack.add(1) }
+      if own.yards[i].pack.slot(id) == 60 { own.yards[2].pack.add(1) }
     }
     return n
   }

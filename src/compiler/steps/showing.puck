@@ -19,7 +19,7 @@ import Pir
 import Sampled
 import Shots
 import Staging
-import Tables
+import ConstantTables
 import Weaving
 
 const nowhere: u32 = Pir.nowhere
@@ -302,7 +302,7 @@ export positional fn tabled(w: &Weaving.Loom, constant: u32, index: u32, v: u32)
       return
     }
   }
-  let width = max(Tables.numbers_in(&types, type), 1)
+  let width = max(ConstantTables.numbers_in(&types, type), 1)
   let rows = length(numbers) / width
   if rows == 0 or rows > most_chosen {
     l.lack(l.at)
@@ -314,7 +314,7 @@ export positional fn tabled(w: &Weaving.Loom, constant: u32, index: u32, v: u32)
   if length(image) != u64(count) * size { return }
   let addresses = stack(Lists.List(u32))
   for row in 0..count {
-    let _ = Tables.lays(
+    let _ = ConstantTables.lays(
       &types,
       type,
       numbers,

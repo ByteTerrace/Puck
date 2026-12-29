@@ -34,7 +34,7 @@ import Pir
 import Prover
 import Sorts
 import Spans
-import Tables
+import ConstantTables
 import Views
 import Types
 import Weaving
@@ -512,7 +512,7 @@ export positional fn text_table(v: &Versions, run: u32) -> u32 {
   let at = first_worker(&v)
   if at == 0 { return 0 }
   let t = &worker(at)[0]
-  return hands_table(&v, at, Tables.text_table(&t.tables, &t.o, run))
+  return hands_table(&v, at, ConstantTables.text_table(&t.tables, &t.o, run))
 }
 
 /// The same for the table of the constant [row] of the module [home]: all of it for a [column] of 0, or else one of the
@@ -521,7 +521,7 @@ export positional fn table(v: &Versions, home: u32, row: u32, column: u32) -> u3
   let at = first_worker(&v)
   if at == 0 { return 0 }
   let t = &worker(at)[0]
-  return hands_table(&v, at, Tables.table(&t.tables, &t.o, home, row, column, Pir.Type()))
+  return hands_table(&v, at, ConstantTables.table(&t.tables, &t.o, home, row, column, Pir.Type()))
 }
 
 /// The pieces of a value of [type] in the order in which a function that is made hands them over

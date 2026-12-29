@@ -89,6 +89,10 @@ export positional fn stand_in(c: &Writing.Writer, at: u32, opens: u32, node: u32
     no_data(&c, node, type, "`Json.constant` is the whole value of a constant that says its type")
     return nowhere
   }
+  if c.s.row(type).traits & .holds_id != .none {
+    c.s.id_in_json(node)
+    return nowhere
+  }
   let asks = stack(Work)
   asks.does = does
   let is_struct = c.s.row(led(&c, type)).is.form == .record
@@ -266,6 +270,9 @@ positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth 
       }
       if needs and c.s.row(each).traits & .has_zero == .none {
         return "its elements begin as zeros, which are no value of their type"
+      }
+      if needs and c.s.row(each).traits & .fills != .none {
+        return "its elements begin as zeros, and a `T?` in them has a `none` that is not 0"
       }
       return nested_why(&w, &c, each)
     }

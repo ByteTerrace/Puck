@@ -20,6 +20,7 @@ import Lists
 import Interners
 import Shell
 import Supplies
+import Tables
 import Texts
 import Views
 
@@ -46,13 +47,16 @@ const no_place: u32 = greatest(u32)
 
 struct Cell { text: [u8] = "" of: Decimals.Decimal = Decimals.Decimal() }
 
+// A row of the table, by its name.
+struct Named { name: Interners.Name? }
+
 struct Work {
   // The columns that are asked for, and the one that names a row, or "" where nobody says one.
   columns: Lists.List([u8])
   name: [u8]
   names: Interners.Interner
-  // By row the number of its name, and the cells of all rows one behind the other: as many for each as there are columns.
-  rows: Lists.List(u32)
+  // The rows, and the cells of all rows one behind the other: as many for each as there are columns.
+  rows: Lists.List(Named)
   cells: Lists.List(Cell)
   // A number of a column is so many times ten to this power.
   shifts: [i32 in least_size - digits_kept..=most_size - digits_kept; most_columns]
@@ -178,7 +182,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
       room.mark_short()
       return ""
     }
-    room.push(&w.rows, own)
+    room.push(&w.rows, Named(name = own))
     room.push_all(&w.cells, row[0..w.columns.count] else [])
   }
   return ""
@@ -237,30 +241,43 @@ positional fn rows_of(w: &Work, room: &Supplies.Supply) -> Rows {
   let each: u32 in 0..=Fits.most_parts = clamp(i64(w.columns.count) - 1)
   let sums: &[i64] = room.zeros(u64(w.names.count()) * most_columns)
   let runs: &[u32] = room.zeros(w.names.count())
+  // Where each name stands in the two.
+  let named = w.names.ids()
+  let positions = stack(Tables.Beside(Interners.Name, u32))
+  if let last = w.names.newest() {
+    if not positions.cover(last = last, from = &room.from) { room.mark_short() }
+  }
+  for at in 0..named.count {
+    let name = named.get_run(at) else { break }
+    let _ = positions.set_beside(id = name, item = at)
+  }
   for row in 0..w.rows.count {
-    let name = w.rows.get(row) else { break }
+    let entry = w.rows.get(row) else { break }
+    let name = entry.name else { continue }
+    let position = positions.get_beside(name) else { continue }
     for k in 0..=each {
       let one = cell_of(&w, row, k)
       var of = one.of
       of.power = sat(of.power - w.shifts[k])
       let own = Decimals.fixed64_of(one.text, of) else 0
-      let at = u64(name) * most_columns + k
+      let at = u64(position) * most_columns + k
       sums[at] = sat(sums[at] + raw(own)) else { break }
     }
-    runs[name] = sat(runs[name] + 1) else { break }
+    runs[position] = sat(runs[position] + 1) else { break }
   }
   let names = stack(Lists.List([u8]))
   let parts = stack(Lists.List(fixed64))
   let wholes = stack(Lists.List(fixed64))
-  for name in 0..length(runs) {
-    let own = sums[name * most_columns..][0..most_columns] else { break }
-    let by = max(runs[name], 1)
+  for position in 0..length(runs) {
+    let own = sums[position * most_columns..][0..most_columns] else { break }
+    let by = max(runs[position], 1)
     if own[0] / by <= 0 {
       sat(w.below += 1)
       continue
     }
     // `runs` has a place for each name, or none at all.
-    let text = w.names.text(wrap(u32(name))) else { break }
+    let name = named.get_run(wrap(u32(position))) else { break }
+    let text = w.names.text(name) else { break }
     room.push(&names, text)
     room.push(&wholes, from_raw(own[0] / by))
     for k in 1..=each { room.push(&parts, from_raw(own[k] / by)) }

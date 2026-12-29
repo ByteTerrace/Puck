@@ -1,0 +1,91 @@
+/// What is said of a program that stops itself, at a `fault`, past a `bound` or past a `depth`, and how the machine
+/// code of x86-64 stops. Whoever hears such a stop tells it with these, so it reads the same in a test, a world and a
+/// linked program.
+module StopWords
+import Texts
+
+/// The exit code of a linked program that stops itself.
+export const exit_code: u32 = 70
+
+/// The name of this module, which a program with another one of it cannot be linked with.
+export const own_name: [u8] = "StopWords"
+
+/// The module of each system in `src/system` that hears the stops of a linked program.
+export const hearer: [u8] = "Stops"
+
+/// What stands in front of the words on the line that tells of a stop.
+export const front: [u8] = "fault: "
+
+/// The longest words that are read, with their NUL. The compiler refuses a `fault` whose words are longer.
+export const text_most: u64 = 256
+
+/// The room for the line that [line] writes: [front], the words and what [describe] puts behind them.
+export const line_room = 512
+
+/// The bytes of the instruction that a program stops with, `ud1 eax, [rip + distance]`: [head_bytes] that say what it
+/// is, and four with the distance from its end to the words.
+export const stop_bytes = 7
+export const head_bytes = 3
+
+const ud1_first: u8 = 0x0F
+const ud1_second: u8 = 0xB9
+const ud1_from_rip: u8 = 5
+
+/// Returns whether [head], the first bytes of an instruction, are those of a stop. It reads no further than the first
+/// byte that tells that they are not.
+export positional fn is_stop(head: [u8]) -> bool {
+  return (head[0] else 0) == ud1_first and (head[1] else 0) == ud1_second and (head[2] else 0) == ud1_from_rip
+}
+
+example {
+  is_stop([0x0F, 0xB9, 0x05])
+  not is_stop([0x0F, 0x0B, 0x05])
+  not is_stop([0x0F])
+}
+
+/// Appends what happened and where, from the [words] that a stop leads to: "Mill.tick loop 2 reached its iteration
+/// limit", or for a `fault` of the source "Mill.tick faults: the wheel is gone".
+export fn describe(w: &Texts.Writer, words: [u8]) {
+  w.write(words)
+  if not says(words) {
+    w.write(
+      if draws(words) then " more often in one tick than a random source allows" else " reached its iteration limit",
+    )
+  }
+}
+
+/// Writes the line that tells of the stop with [words] to [to], and returns it.
+export fn line(to: &[u8; line_room], words: [u8]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(front)
+  describe(w = &w, words = words)
+  w.write("\n")
+  return w.shortened()
+}
+
+example {
+  let said = line(to = stack([u8; line_room]), words = "Cart.wheel faults: the wheel is broken")
+  said == "fault: Cart.wheel faults: the wheel is broken\n"
+}
+
+// Returns whether the words say all there is to say: those of a `fault`, "Mill.tick faults: ...", and those of a cycle
+// of calls, which begin with its module and a colon, "Mill: down -> down: more than 8 calls deep (`depth 8`)".
+positional fn says(words: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = words))
+  let first = r.read_until(' ') else { return false }
+  return (first[sat(length(first) - 1)] else ' ') == ':' or r.consume_prefix("faults: ")
+}
+
+example {
+  says("Cart.wheel faults: the wheel is broken")
+  says("Mill: down -> down: more than 8 calls deep (`depth 8`)")
+  not says("Mill.tick loop 2")
+  not says("Dice.tick draws sea")
+}
+
+// Returns whether the compiler named a draw ("Dice.tick draws sea") and not a loop ("Mill.tick loop 2").
+positional fn draws(words: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = words))
+  let _ = r.read_until(' ') else { return false }
+  return r.consume_prefix("draws ")
+}

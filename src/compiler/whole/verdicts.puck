@@ -92,6 +92,9 @@ export struct Book {
   keeps: bool                    /// and whether it has the verdicts too, and not the facts alone.
   verifies: bool                 /// Whether each source is checked all the same, and held against what was kept.
   faults: u32                    /// How much of that was wrong.
+  /// Whether no reading settles, to try that: [still_hold] doubts one that holds, and [keep] keeps none.
+  unsettles: bool
+  fell: Lists.List(u32)          /// The sources that were known and are not, as [still_hold] found last.
   sources: [Assembling.Source]
   facts: &[SourceFacts.Facts]    /// Of each source,
   trees: &[u64]                  /// the address of its [Files.File] where somebody read it, or 0,
@@ -121,7 +124,7 @@ export struct Book {
 export struct Remarks { all: [Remark] = [] }
 
 /// That a source has a page with a name, or one that implements that.
-export struct Home { name: u32 = 0 source: u32 = 0 is_own: bool = false }
+export struct Home { name: Interners.Name? = none source: u32 = 0 is_own: bool = false }
 
 // What a source is for a stamp of another one: by its code, with the files beside it, and by its heads. Nothing before
 // somebody asks.
@@ -132,9 +135,9 @@ export struct Part { code: [u8] = "" heads: [u8] = "" }
 /// end ([Making.halves_of]), how many and a line for each.
 export struct Learned { is_known: bool = false all: [Lie] = [] unjudged: u32 = 0 names: [u8] = "" }
 
-/// Such a sentence, and the number of the name of the module of the type, or `none` where no source has a page of that
-/// name.
-export struct Lie { home: u32? = none said: [u8] = "" }
+/// Such a sentence, and the name in [Book.names] of the module of the type, or `none` where no source has a page of
+/// that name.
+export struct Lie { home: Interners.Name? = none said: [u8] = "" }
 
 // More sources than this a command does not take in, so that the number behind that of each is still a `u32`.
 const most_sources: u32 = greatest(u32) - 1
@@ -261,9 +264,15 @@ positional fn led_to(m: &Shell.Shell, v: &Book, names: [[u8]], own: u32) -> Span
   return Spans.between(at = from, end = v.ways.count)
 }
 
+// Where a name stands among those of its table, with 0 for none of them.
+positional fn order_of(name: Interners.Name?) -> u64 {
+  let own = name else { return 0 }
+  return rank(own)
+}
+
 // The homes of the name [run], which stand one behind the other.
-positional fn homes_of(v: &Book, run: u32) -> [Home] {
-  let from = Views.partition_point(items = v.homes.used(), before = (it) { it.name < run })
+positional fn homes_of(v: &Book, run: Interners.Name) -> [Home] {
+  let from = Views.partition_point(items = v.homes.used(), before = (it) { order_of(it.name) < rank(run) })
   let rest = v.homes.used()[from..] else []
   let end = first_position(for home in rest where home.name != run) else length(rest)
   return rest[0..end] else []
@@ -471,6 +480,7 @@ export positional fn open(
   let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   v.is_on = own != "" and folder != "" and v.results.open(by = &m.system)
   v.verifies = m.verifies_cache
+  v.unsettles = m.unsettles_cache
   if v.is_on {
     v.results.folder = v.results.room.copy(folder)
     let _ = v.results.read(m.read_cached(m.room.joined([folder, file])) else "", false)
@@ -507,7 +517,9 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
     }
     if is_plan(&v, k) { m.room.push(&v.plans, k) }
   }
-  m.room.sort(items = &v.homes.used(), less = (a, b) { a.name < b.name or (a.name == b.name and a.source < b.source) })
+  m.room.sort(items = &v.homes.used(), less = (a, b) {
+    order_of(a.name) < order_of(b.name) or (a.name == b.name and a.source < b.source)
+  })
   for k in 0..count_of(&v) {
     let facts = v.facts[k] else { break }
     v.by_code[k] = led_to(&m, &v, facts.names, k) else { break }
@@ -799,8 +811,10 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       Sourcing.learned_of_others(&p, k, &m.room, &said)
       unjudged = sat(unjudged + Making.halves_of(&h, k, &names))
     }
-    // One that nothing leads to after all says nothing, unless another command knows better.
-    if not is_read and (v.lies[at] else Learned()).is_known { continue }
+    // One that nothing leads to after all says nothing, and one with a mistake, or that names a module with one, says
+    // only a part. What is known of its code holds all the same: the mistake can be in a test, which [lie_key] leaves
+    // out. If this forgot it, [still_hold] would let sources fall that [decide] finds again, in each reading anew.
+    if (not is_read or not is_right) and (v.lies[at] else Learned()).is_known { continue }
     let all = stack(Lists.List(Lie))
     for one in said.used() { m.room.push(&all, Lie(home = v.names.find(one.home), said = one.said)) }
     let now = Learned(is_known = is_right, all = all.used(), unjudged = unjudged, names = m.room.copy(names.used()))
@@ -832,7 +846,7 @@ positional fn learned_words(m: &Shell.Shell, v: &Book, one: Learned) -> [u32] {
   let _ = p.word(u32(length(one.all)))
   for lie in one.all {
     if let home = lie.home {
-      // A home is a number that [Book.names] gave, so it has its name. Words without the name would be read back as a
+      // A home is a name that [Book.names] gave, so it has its text. Words without the text would be read back as a
       // sentence with no home, so there are none instead.
       let name = v.names.text(home) else { return [] }
       let _ = p.string(name)
@@ -858,7 +872,7 @@ positional fn puts(v: &Book, key: [u8], words: [u32]) {
 /// Keeps that the check of the source [at] in the program [p] found nothing wrong and what it remarked on, or with
 /// [is_right] being `false` that something is wrong.
 export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u32, counts: Counts, is_right: bool) {
-  if not v.is_on or not v.keeps { return }
+  if not v.is_on or not v.keeps or v.unsettles { return }
   let own = v.stamps[at] else { return }
   let path = (v.sources[at] else Assembling.Source()).path
   let marks = reach(&m, &v, at)
@@ -940,14 +954,27 @@ positional fn are_same(a: [Remark], b: [Remark]) -> bool {
 }
 
 /// Whether each source that was known still is after all that this command learned. If not, [decide] says which have to
-/// be checked too.
+/// be checked too, and [Book.fell] which they are.
 export positional fn still_hold(m: &Shell.Shell, v: &Book) -> bool {
   if not v.is_on or not v.keeps { return true }
+  v.fell.truncate(0)
   let taken = taken_in(&m, &v)
+  var hold = true
   for at in 0..count_of(&v) {
-    if how_of(&v, at) == .known and found(&m, &v, at, reach(&m, &v, at), taken) == none { return false }
+    if how_of(&v, at) != .known { continue }
+    let is_doubted = v.unsettles and hold
+    if is_doubted or found(&m, &v, at, reach(&m, &v, at), taken) == none {
+      hold = false
+      m.room.push(&v.fell, at)
+    }
   }
-  return true
+  return hold
+}
+
+/// Has [decide] ask for every source from here on, as if nothing were known of any, and keeps no verdict.
+export positional fn forget(v: &Book) {
+  v.keeps = false
+  for at in 0..count_of(&v) { v.lies[at] = Learned() else { break } }
 }
 
 /// Writes what is new, and gives back the memory.

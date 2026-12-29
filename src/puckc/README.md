@@ -34,7 +34,7 @@ Put the command first. Each option value occupies a separate word. Quote a value
 Use `--and` between complete programs or `--root <file>` with search directories for one program.
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
-A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes. Review those changes before keeping them.
+A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes. `format` names each file that it cannot read or that has a mistake, formats the others and exits 1. Review those changes before keeping them.
 
 If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
@@ -499,7 +499,9 @@ line below takes the commands of `puckc` over the sources in the page, such as `
 file that one of them wrote.
 
 `puckc link` puts the modules of [`src/system`](../system/README.md) that a program imports to it by itself, those of the
-system behind `--platform`. A path on the command line that has a module of that name goes before them.
+system behind `--platform`. A path on the command line that has a module of that name goes before them. It adds `Stops`
+too, by which [every linked program for x86-64 says why it stops](../../spec/executables.md#4-a-program-that-stops-itself),
+and refuses a program with another module of that name.
 
 Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
 twice, and what a pass reads six times more, once for each pass that reads it.
@@ -637,8 +639,12 @@ into and which, and how long each part of `run` took. `--cache-verify` takes not
 checks every file and `run` makes every plan and program again, and either holds that against what was kept. It ends with
 1 where that is something else: then a key leaves something out. So a `run` with it that follows edits asks this of each
 save. `--cache-fault` shows that the comparison works: it changes one byte of the first result
-that is compared, so the command has to say so and to end with 1, and it says too if there was none to change. What comes
-out never hangs on how many threads there are: `puckc seed` makes the compiler once on several cores and once on one.
+that is compared, so the command has to say so and to end with 1, and it says too if there was none to change.
+What `check` learns of one file can bring back others that it knew, so it may read more than once. Where that does not
+settle, which is a bug of `puckc`, it checks everything anew without the cache, tells what that finds, names the files that
+did not settle and ends with 1. `--cache-unsettled` brings that about: it doubts one file that is known behind each reading
+and keeps nothing of what it checked.
+What comes out never hangs on how many threads there are: `puckc seed` makes the compiler once on several cores and once on one.
 
 `puckc states` plays each world four times: as machine code, as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again (WebReader), and as code for every x86-64

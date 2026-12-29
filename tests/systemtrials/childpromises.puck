@@ -9,6 +9,7 @@ import Lists
 import Paths
 import Program
 import Promises
+import StopWords
 import SystemErrors
 import Texts
 import Threads
@@ -32,6 +33,10 @@ export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Ar
     }
   }
   if first == "--ends" { return u32(Texts.parse_u64(text = path) else 0) else 0 }
+  // The number is not known before the program runs, so the stops are in the code.
+  if first == "--stops-fault" { fault("the wheel is gone") }
+  if first == "--stops-bound" { return turns(u32(Texts.parse_u64(text = path) else 0) else 0) }
+  if first == "--stops-depth" { return down(u32(Texts.parse_u64(text = path) else 0) else 0) }
   if first == "--much" {
     for _ in 0..300 {
       Console.write(letters)
@@ -85,6 +90,19 @@ export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Ar
 fn stay() -> u32 {
   Time.pause(600000)
   return 0
+}
+
+// Turns [count] times, which is past the bound of its loop from 4 on.
+positional fn turns(count: u32) -> u32 {
+  var k: u32 = 0
+  while k < count bound 3 { k += 1 }
+  return k
+}
+
+// Stands [n] + 1 calls deep, which is past its depth from 4 on.
+positional fn down(n: u32) -> u32 depth 4 {
+  if n == 0 { return 0 }
+  return wrap(down(n - 1) + 1)
 }
 
 positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
@@ -155,6 +173,7 @@ export positional fn try_all(r: &Promises.Run) {
   try_refusals(&r)
   try_talk(&r)
   try_ends(&r)
+  try_stops(&r)
   try_trees(&r)
   try_locks(&r)
   try_threads(&r)
@@ -304,6 +323,29 @@ positional fn try_talk(r: &Promises.Run) {
   let is_sent = Children.send(&c, letters, &r.why)
   Promises.hold(&r, "one that is gone hears nothing, and this goes on", not is_sent and Promises.was(&r, .closed))
   Children.close(&c)
+}
+
+// Whether this program, started with [words], stops and says [line] and nothing else.
+positional fn stops_saying(r: &Promises.Run, words: [[u8]], line: [u8]) -> bool {
+  let said = stack(Lists.List(u8))
+  return run(&r, own(&r), words, "", &said) == StopWords.exit_code and said.used() == line
+}
+
+positional fn try_stops(r: &Promises.Run) {
+  let is_faulted = stops_saying(&r, ["--stops-fault"], "fault: ChildPromises.play faults: the wheel is gone\n")
+  Promises.hold(&r, "a fault of a program is told with its words", is_faulted)
+  let is_bound = stops_saying(
+    &r,
+    ["--stops-bound", "9"],
+    "fault: ChildPromises.turns loop 1 reached its iteration limit\n",
+  )
+  Promises.hold(&r, "and so is a loop past its bound", is_bound)
+  let is_deep = stops_saying(
+    &r,
+    ["--stops-depth", "9"],
+    "fault: ChildPromises: down -> down: more than 4 calls deep (`depth 4`)\n",
+  )
+  Promises.hold(&r, "and a passed depth", is_deep)
 }
 
 positional fn try_ends(r: &Promises.Run) {

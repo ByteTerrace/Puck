@@ -352,6 +352,19 @@ positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
     return s.desk.unknown
   }
   if row.traits & (.hides | .leads) != .none and row.is.form != .view { return no_secret(&s, node, no_place) }
+  // A `?` makes a type one deeper for what walks through it, though not for what holds it ([Types.most_deep]).
+  var layers: u32 = row.deep
+  var inner = of
+  for _ in 0..Types.most_deep {
+    let is = s.row(inner).is
+    if is.form != .maybe { break }
+    layers = sat(layers + 1)
+    inner = is.of
+  }
+  if layers >= Types.most_deep {
+    too_nested(&s, node)
+    return s.desk.unknown
+  }
   if at != .result and at != .local and row.traits & (.holds_view | .floating) != .none {
     s.tell(
       .T032,
@@ -741,11 +754,32 @@ positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> 
     )
     return s.desk.unknown
   }
+  if s.row(open).is.marks & .id != .none and s.row(type).is.marks & .id == .none {
+    s.tell(
+      .T011,
+      node,
+      "`{a}` stands for an id type, which `{b}` is not\nhelp: Declare one, as in `id Name: u32`.",
+      s.text(s.row(open).is.name),
+      told(&s, type),
+    )
+    return s.desk.unknown
+  }
   if s.row(open).is.marks & .zeroed != .none and s.row(type).traits & .has_zero == .none {
     s.tell(
       .T011,
       node,
       "`{a}` allows all zero bytes but `{b}` does not\nhelp: Use a type that does.\nplaceholder: false",
+      s.text(s.row(open).is.name),
+      told(&s, type),
+    )
+    return s.desk.unknown
+  }
+  // Zeros can be a value and yet not what it begins with, and the generic code takes zeros for that.
+  if s.row(open).is.marks & .zeroed != .none and s.row(type).traits & .fills != .none {
+    s.tell(
+      .T011,
+      node,
+      "`{b}` does not begin as zeros, which `{a}` takes it to\nnote: A `T?` in it has a `none` that is not 0.\nhelp: Count its range from 1, or keep it in room that `room` or `stack` gives.\nplaceholder: false",
       s.text(s.row(open).is.name),
       told(&s, type),
     )

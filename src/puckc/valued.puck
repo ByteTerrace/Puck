@@ -154,6 +154,7 @@ export positional fn write(
       put(&room, &to, "}")
     }
     named { write_named(&room, h, of, at, &to) else { return } }
+    id { write(&room, h, of.of, at, &to) else { return } }
     none, float16, float32 { put(&room, &to, "null") }
   }
 }
@@ -165,6 +166,17 @@ positional fn write_named(
   at: u32,
   to: &Lists.List(u8),
 ) depth deepest bound greatest(u32) {
+  if of.folded {
+    let stored = h.block[at..u64(at) + of.bytes] else { return }
+    let value = Layouts.unfold(types = h.types, text = h.text, part = of, stored = stored) else {
+      put(&room, &to, "null")
+      return
+    }
+    let bytes = stack([u8; 16])
+    store(u128, bytes, value)
+    write(&room, Held(types = h.types, text = h.text, block = bytes), of.of, 0, &to) else { return }
+    return
+  }
   let number = number_at(h, at, if of.held then 1 else of.bytes)
   if of.form == .flags {
     let r = stack(Readers.Reader)
@@ -220,6 +232,88 @@ export positional fn write_answer(room: &Supplies.Supply, h: Held, to: &Lists.Li
     }
   }
   write(&room, h, type, at, &to)
+}
+
+/// The descriptor of `struct { a: u8 in 0..=9? b: bool? c: Way? d: u32? }`, of which all but `d` are one number
+/// (`spec/layout.md` §2), for the examples here and in Located.
+export const folded_members: [u8] = [
+  // the head: 16 bytes, aligned to 8, of 10 types
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 5, 1, 0, 0, 0, 16, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0,
+  // 0: `u8 in 0..=9`
+  26, 2, 0, 0, 0, 9,
+  // 1: `bool`
+  1, 0, 0, 0,
+  // 2: `u8`
+  2, 0, 0, 0,
+  // 3: `enum Way { north south }`
+  24, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 'n', 'o', 'r', 't', 'h', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0,
+  's', 'o', 'u', 't', 'h', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  // 4: `u8 in 0..=9?`
+  24, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0,
+  // 5: `bool?`
+  24, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0,
+  // 6: `Way?`
+  24, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0,
+  // 7: `u32`
+  6, 0, 0, 0,
+  // 8: `u32?`
+  24, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0,
+  // 9: `struct { a, b, c, d }`
+  18, 0, 0, 0, 4, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 5, 0, 0, 0, 1, 0,
+  0, 0, 0, 0, 1, 0, 'c', 1, 0, 'c', 6, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1, 0, 'd', 1, 0, 'd', 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0,
+  0
+]
+
+// `a` is 7, `b` is false, `c` is south and `d` is 5, then `a` is 0, and then all of them are `none`. A number that is
+// neither a value nor the pattern of `none` is written as the number it is: [Layouts.mistake] refuses it.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let block = stack([u8; 16])
+  block[0] = 7
+  block[2] = 1
+  block[8] = 1
+  block[12] = 5
+  let h = stack(Held)
+  open(&room, folded_members, block, &h)
+  let to = stack(Lists.List(u8))
+  write(&room, h, root(h), 0, &to)
+  to.used() == "{\"a\":7,\"b\":false,\"c\":\"south\",\"d\":5}"
+  let there = follow(&room, h, Reach(type = root(h)), stack([Part(name = "a")]))
+  there.wrong == "" and there.at == 0
+  to.clear()
+  write(&room, h, there.type, there.at, &to)
+  to.used() == "7"
+  follow(
+    &room,
+    h,
+    Reach(type = root(h)),
+    stack([Part(name = "a"), Part(name = "x")]),
+  ).wrong == "it has no parts, so no `x`"
+  // The lowest value of a range from 0 is zeros and not `none`.
+  block[0] = 0
+  to.clear()
+  write(&room, h, root(h), 0, &to)
+  to.used() == "{\"a\":0,\"b\":false,\"c\":\"south\",\"d\":5}"
+  block[0] = 10
+  to.clear()
+  write(&room, h, root(h), 0, &to)
+  to.used() == "{\"a\":10,\"b\":false,\"c\":\"south\",\"d\":5}"
+  Views.clear(of = block)
+  for k in 0..3 { block[k] = 0xff }
+  to.clear()
+  write(&room, h, root(h), 0, &to)
+  to.used() == "{\"a\":null,\"b\":null,\"c\":null,\"d\":null}"
 }
 
 // ---- Lines

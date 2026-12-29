@@ -8,6 +8,7 @@ import Faults
 import Gates
 import Integers
 import Pages
+import StopWords
 import Texts
 
 // The numbers of Linux and of glibc, by the names that their headers give them.
@@ -1362,8 +1363,10 @@ foreign sysv {
   // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
   fn quit_signal(signal: i32) { raise_quit() }
   // Hears the signals that the processor's exceptions become. In a protected call ([Faults]) the thread continues behind
-  // that call. Otherwise the action that was there before hears the signal. The default one ends the process, because the
-  // instruction runs again.
+  // that call, and nobody else hears of it. Otherwise the action that was there before hears the signal: for `SIGILL` the
+  // one that `puckc link` puts in front of `entry` ([StopWords.hearer]), which tells a stop of the program. So this one
+  // is asked first whether a stop is a world's, and says nothing of one that is not. The default action ends the process,
+  // because the instruction runs again.
   fn fault_signal(signal: i32, information: ptr, context: ptr) {
     if signal == single_step {
       let now = load(u64, context + stack_pointer_at)
@@ -1393,7 +1396,6 @@ foreign sysv {
     if fault.raised(stack = context + stack_pointer_at, next = context + instruction_pointer_at) {
       return
     }
-    if fault.cause == .program { report_fault(fault = &fault) }
     let before = load(ptr, earlier(signal = signal))
     // What is above SIG_IGN is a function: 0 is SIG_DFL.
     if u64(before) > sig_ign {
@@ -1459,10 +1461,12 @@ fn forget_faults(signal: i32) {
   let _ = sys_sigaction(signal = signal, action = stack(size(Action)), before = null)
 }
 
-/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process.
+/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process: with
+/// [StopWords.exit_code] where the program stopped itself, and else with the signal of the processor.
 export fn end_by_fault(call: ptr) {
   let ended = &Faults.Call(call)
   report_fault(fault = &ended)
+  if ended.cause == .program { sys_exit_now(code = i32(StopWords.exit_code)) }
   let signal = if ended.cause == .memory then segmentation_fault
       else if ended.cause == .division then arithmetic_exception
       else illegal_instruction
@@ -1514,7 +1518,8 @@ export fn hear_faults() -> bool {
   var taken = true
   for signal in faulting {
     taken = sys_sigaction(signal = signal, action = address(action), before = address(before)) == 0 and taken
-    store(ptr, earlier(signal = signal), before.handler)
+    // A second call finds the handler of the first one, which would then pass a signal on to itself without end.
+    if before.handler != address(fault_signal) { store(ptr, earlier(signal = signal), before.handler) }
   }
   action.handler = address(stop_signal)
   action.waiting[0] = 0

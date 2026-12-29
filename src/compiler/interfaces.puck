@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 23]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 24]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -61,6 +61,8 @@ export enum Form: u32 {
   /// a number that types take: [Type.count], or what the operation [Type.kind] makes of the two in [Type.given]
   measure = 27
   amount = 28          /// one that a declaration leaves open, from [Type.low] to [Type.high]
+  /// the id of a table: a number of the kind [Type.kind] from 1 to [Type.count], of the type [Type.name] of [Type.home]
+  id = 29
 }
 
 /// The mark of a record whose values are written by the order of its members, without their names.
@@ -295,6 +297,89 @@ export positional fn is_given(types: [Type], at: u32) -> bool {
   return of.holds & ~(.name | .place) == .none
 }
 
+/// The pattern of `none` where `T?` of the type [at] of [types] is one number (`spec/layout.md` §2), or `none`.
+export positional fn none_of(types: [Type], at: u32) -> u128? { return none_around(types, at, 1) }
+
+/// The pattern of the outermost `none` where [times] `?` around the type [at] of [types] leave one number, or `none`.
+export positional fn none_around(types: [Type], at: u32, times: u32) -> u128? {
+  // Each `?` that the type has already took a pattern of the number inside all of them.
+  var inner = at
+  var layers = times
+  for _ in 0..most_optionals {
+    let of = types[inner] else { break }
+    let under: u32? = if of.form == .optional then of.of else held_by(types, inner)
+    let next = under else { break }
+    inner = next
+    layers = sat(layers + 1)
+  }
+  let claims = claims_of(types, inner)
+  if layers == 0 or layers > claims.count { return none }
+  let innermost = types[inner] else { return none }
+  let bytes: u32 in 1..=16 = innermost.bytes else { return none }
+  return Measures.spare_at(bytes = bytes, signed = claims.signed, has_zero = claims.has_zero, nth = sat(layers - 1))
+}
+
+// More `?` than any type holds in each other ([Types.most_deep]).
+const most_optionals: u32 = 64
+
+// What a number, an id or an enum without payloads has to spare for the `?` around it: how many patterns, whether their
+// numbers have a sign, and whether 0 is taken.
+struct Claims { count: u32 = 0 signed: bool = false has_zero: bool = false }
+
+positional fn claims_of(types: [Type], at: u32) -> Claims {
+  let of = types[at] else { return Claims() }
+  let bytes: u32 in 1..=16 = of.bytes else { return Claims() }
+  // The numbers of an id go from 1 to [Type.count], without a sign, so its first pattern to spare is 0.
+  if of.form == .id {
+    return Claims(count = Measures.spares(bytes = bytes, signed = false, has_zero = false, nearest = u128(of.count)))
+  }
+  if of.form == .number {
+    if of.kind != truth or of.count > 1 or of.marks & (is_secret | follows) != 0 { return Claims() }
+    let count = Measures.spares(bytes = 1, signed = false, has_zero = true, nearest = 1)
+    return Claims(count = count, has_zero = true)
+  }
+  if of.form == .ranged {
+    let is_integer = (of.kind >= 2 and of.kind <= 9) or of.kind == 22 or of.kind == 23
+    if not is_integer or of.count > 1 or of.marks & (is_secret | follows) != 0 { return Claims() }
+    let signed = Measures.is_signed(kind = of.kind)
+    let low = low_bits(of.low)
+    let high = low_bits(of.high)
+    let first: u128 = Measures.range_none(bytes = bytes, signed = signed, low = low, high = high) else 1
+    return Claims(
+      count = Measures.range_spares(bytes = bytes, signed = signed, low = low, high = high),
+      signed = signed,
+      has_zero = first != 0,
+    )
+  }
+  if of.form != .named or of.marks == is_set or of.marks == is_optional { return Claims() }
+  if any(for one in of.variants { one.type != 0 }) { return Claims() }
+  let signed = Measures.is_signed(kind = of.kind)
+  let end = Measures.extreme(bytes = bytes, signed = signed)
+  let all = Measures.mask(bytes = bytes)
+  var has_zero = false
+  // It begins at the other end of the type from the extreme.
+  var nearest: u128 = if signed then wrap(end - 1) & all else 0
+  for list in 0..2 {
+    for one in (if list == 0 then of.variants else of.retired) {
+      let bits = u128(one.number) & all
+      has_zero = has_zero or bits == 0
+      nearest = Measures.nearer(bytes = bytes, signed = signed, a = nearest, b = bits)
+    }
+  }
+  let count = Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = nearest)
+  return Claims(count = count, signed = signed, has_zero = has_zero)
+}
+
+// The number whose bits are the up to 16 [bytes], the lowest first.
+positional fn low_bits(bytes: [u8]) -> u128 {
+  var bits: u128 = 0
+  for k in 0..min(length(bytes), 16) {
+    let one = bytes[k] else { break }
+    bits = bits | (u128(one) << (8 * k))
+  }
+  return bits
+}
+
 /// The type in the optional of a state that the type [at] of [types] is, or `none`.
 export positional fn held_by(types: [Type], at: u32) -> u32? {
   let of = types[at] else { return none }
@@ -324,7 +409,7 @@ export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> b
   match one.form {
     array, table, reference, view, optional, population { return is_same(types, one.of, others, other.of) }
     none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, entry, open, given,
-        zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked, measure, amount {
+        zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked, measure, amount, id {
       return true
     }
   }
@@ -380,7 +465,7 @@ export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth deepe
       say(&p, of.name)
     }
     measure { say(&p, count) }
-    record, begun, asking, given, named, member {
+    record, begun, asking, given, named, member, id {
       if of.home != "" { say_two(&p, of.home, ".") }
       say(&p, of.name)
       if of.form == .member { say(&p, ".Id") }
@@ -529,13 +614,32 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
     }
     optional {
       put(&p, &to, types, t.of)
-      // A view of any number of things says by its length that there is none.
-      if (types[t.of].form else .none) != .view or (types[t.of].count else 0) != 0 { put_number(&p, &to, truth, 1) }
+      // A view of any number of things says by its length that there is none, and a number that leaves a value out
+      // says it itself.
+      let is_view = (types[t.of].form else .none) == .view and (types[t.of].count else 0) == 0
+      let pattern: u128? = none_of(types, t.of)
+      if not is_view and pattern == none { put_number(&p, &to, truth, 1) }
+      // One number begins as `none`, which need not be zeros.
+      if let empty = pattern {
+        if empty != 0 {
+          let start = room([Lane; 1], &p.from) else {
+            p.short = true
+            return
+          }
+          start[0] = Lane(low = wrap(u64(empty)), high = wrap(u64(empty >> 64)))
+          t.start = start
+        }
+      }
       t.holds = .loose | (types[t.of].holds else .none)
     }
     entry {
       put_number(&p, &to, half_long, 1)
       t.holds = .loose
+    }
+    id {
+      // No id is 0, so zeros are none.
+      put_number(&p, &to, t.kind, 1)
+      t.zero = false
     }
     member {
       // The place, how often that was given, and the number of the population.
@@ -594,6 +698,13 @@ positional fn measure_named(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
   if not holds {
     put_number(&p, &to, t.kind, 1)
     return
+  }
+  if t.marks == is_optional {
+    let some = (t.variants[1] else Variant(name = "", number = 0)).type
+    if some != 0 and none_of(types, wrap(some - 1)) != none {
+      put(&p, &to, types, wrap(some - 1))
+      return
+    }
   }
   let all = held.tagged() else {
     spoil(&p)
@@ -775,6 +886,12 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.of = p.word(it.of)
       it.home = p.string(it.home)
       it.name = p.string(it.name)
+      it.count = p.word(it.count)
+    }
+    id {
+      it.home = p.string(it.home)
+      it.name = p.string(it.name)
+      it.kind = p.byte(it.kind)
       it.count = p.word(it.count)
     }
     member {
@@ -959,6 +1076,19 @@ positional fn pass_rest(p: &Pens.Pen, it: &Interface) -> bool {
     )
   })
   return p.is_whole() and p.bytes.rest == ""
+}
+
+// A number that a variant had is still taken: with 0 retired, the `none` of `T?` is the number with all bits set.
+example {
+  let types = stack([Type; 1])
+  types[0].form = .named
+  types[0].bytes = 1
+  types[0].variants = stack([Variant(name = "a", number = 1)])
+  (none_of(types, 0) else 1) == 0
+  types[0].retired = stack([Variant(name = "old", number = 0)])
+  (none_of(types, 0) else 1) == 255
+  // A `?` around that takes the next pattern, below the first.
+  (none_around(types, 0, 2) else 1) == 254
 }
 
 // A record of a number and an optional record that begins as something, which is what a module gives and takes: it goes

@@ -160,6 +160,16 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       )
       hides(&w, made, l.type_at(own.value))
       l.sets(own.value, made)
+      // The room is zeros, and no step begins it.
+      let zero = l.zero(word)
+      Storing.begins_each(
+        &l,
+        Lowered.Place(base = made),
+        l.type_at(own.value),
+        zero,
+        l.as_type(a, word),
+        clamp(l.range_here(a).high.near(), 0, 1 << 32),
+      )
     }
     begin {
       // Room is zeros where it is made, and so where the step behind that begins with it. What begins anew is not.
@@ -233,7 +243,11 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       if not known.is_one() { l.lack(at) }
       l.set(own.value, l.number(l.class(own.value), known.low))
     }
-    bytes_of { l.set(own.value, l.constant(l.class(own.value), l.row(own.number).bytes)) }
+    bytes_of {
+      // A `Step.sort` of 1 asks for the greatest number of an id type, which hangs on which it is too.
+      let of = l.row(own.number)
+      l.set(own.value, l.constant(l.class(own.value), if own.sort == 1 then of.is.count else of.bytes))
+    }
     hash { l.set(own.value, hashed(&w, a, b)) }
     rank { l.set(own.value, ranked(&l, a, own.number)) }
     shade {
@@ -465,6 +479,8 @@ positional fn folded(w: &Weaving.Loom, bits: u32, hash: u32) -> u32 {
 // A word with the order of the values of [type], of which [v] is one.
 positional fn ranked(l: &Lowered.Lowered, v: u32, type: u32) -> u32 {
   let word = Pir.single(kind = .u64)
+  // An id is one number, which stands as its one piece.
+  if Types.is_declared_id(l.row(type)) { return l.resized(l.all_of(v)[0] else nowhere, word) }
   // The value itself can be one of a wider type of which it is known that it fits.
   let kind = l.plain(type).kind
   var x = l.as_type(v, Pir.single(kind = kind))
@@ -585,6 +601,10 @@ positional fn rooms(l: &Lowered.Lowered, own: Core.Step) {
   l.c.room.push(&reads, bytes)
   let made = l.give(Pir.Step(op = .call_pointer), reads.used(), pointer)
   let is_there = l.both(.unequal, .proved, l.of_one(.convert, made, word), l.zero(word))
+  // A source gives zeros, which do not say every start value.
+  let had_count = if had == nowhere then l.zero(word) else l.as_type(l.body.read(own, 3), word)
+  let most: u64 = clamp(l.range(count).high.near(), 0, 1 << 32)
+  Storing.begins_given(&l, Lowered.Place(base = made), l.row(view).is.of, had_count, n, is_there, most)
   l.set_run(own.value, stack([is_there, made, n]))
 }
 

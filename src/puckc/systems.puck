@@ -35,7 +35,7 @@ const all: [Row; System] = [
     "Windows",
     "Win()",
     "src/os/win/node.puck",
-    "src/host/* !src/host/root.puck src/host/store src/host/win src/host/test-root",
+    "src/host/* !src/host/root.puck src/host/store src/host/win src/host/test-root src/system/win/stops.puck",
     "src/host/win"
   ),
   linux = (
@@ -45,7 +45,7 @@ const all: [Row; System] = [
     "Linux",
     "Linux()",
     "src/os/linux/node.puck",
-    "src/host/* !src/host/root.puck src/host/store src/host/linux src/host/test-root",
+    "src/host/* !src/host/root.puck src/host/store src/host/linux src/host/test-root src/system/linux/stops.puck",
     "src/host/linux"
   ),
   // A page has a map of images of its own.

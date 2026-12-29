@@ -269,6 +269,23 @@ export positional fn list_of(s: &Subject, types: [u32]) -> u32 { return s.desk.l
 /// The run of the whole number [value], as [Types.Type.low] has it.
 export positional fn limit(s: &Subject, value: Edges.End) -> u32 { return s.desk.limit(value) }
 
+/// The id type [name] of the module [home]: a struct of one number of [kind] from 1 to [most], which no member reads
+/// ([Types.Marks.id]). The modules of the run [called] convert it beside [home].
+export positional fn id_of(s: &Subject, name: u32, home: u32, kind: Kinds.Kind, most: u32, called: u32) -> u32 {
+  let types = &s.desk.types[0] else { return 0 }
+  let number = types.enter_whole(kind, 1, most)
+  let parts = types.enter_parts([Types.Part(name = s.run("number"), type = number)])
+  return s.typed(Types.Type(
+    form = .record,
+    marks = .id,
+    count = most,
+    name = name,
+    home = home,
+    parts = parts,
+    called = called,
+  ))
+}
+
 /// Between which numbers one of the type [type] lies, or each lane of a vector ([Types.limits]).
 export positional fn limits(s: &Subject, type: u32) -> Bounds.Range { return s.desk.limits(type) }
 
@@ -428,4 +445,15 @@ export positional fn opens_in(s: &Subject, opens: u32, type: u32) -> u64 {
     if is.marks & .number == .none and s.holds(type, one) { all = all | (1 << (is.count % 64)) }
   }
   return all
+}
+
+/// Tells at [node] that JSON cannot carry an id: who reads it would make one of a number.
+export positional fn id_in_json(s: &Subject, node: u32) {
+  s.tell(
+    .T056,
+    node,
+    "An id of a table is not written to or read from JSON\nhelp: Write a number there, and have the module of the id convert it.",
+    "",
+    "",
+  )
 }

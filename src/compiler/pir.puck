@@ -46,6 +46,11 @@ export const most_leaving: u32 = 1000
 /// more than one check that leaves, for which there is room for as many again.
 export const most_regions: u32 = 2 * most_leaving + 104
 
+/// The calls that are open at once in a walk that takes one for each region it goes into: one for the whole function
+/// and one for each of [most_regions] in each other. Each pass that goes through the regions of a function this way
+/// states it as its `depth`, so it takes every function that the compiler compiles.
+export const most_region_calls: u32 = most_regions + 1
+
 /// The most numbers that a [Op.switch] tells apart.
 export const most_ways: u32 = 65519
 

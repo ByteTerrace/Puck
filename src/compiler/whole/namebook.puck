@@ -47,6 +47,7 @@ import Sourcing
 import Spans
 import Symbols
 import Systems
+import Tables
 import Texts
 import Verdicts
 import Views
@@ -74,7 +75,7 @@ export struct Known {
 }
 
 /// That a source of a program has a page of a name, or one that implements that. [nth] is its place in the program.
-export struct Home { name: u32 = 0 source: u32 = 0 nth: u32 = 0 is_own: bool = false }
+export struct Home { name: Interners.Name? = none source: u32 = 0 nth: u32 = 0 is_own: bool = false }
 
 /// What a program knows of its files.
 export struct Group {
@@ -215,23 +216,29 @@ positional fn list_files(b: &Book, m: &Shell.Shell, paths: [Shell.Path], to: &Li
 }
 
 // Who has the modules of a program that is put together: by name the first file of a list of them.
-struct Shelf { names: Interners.Interner files: Lists.List(u32) }
+struct Shelf { names: Interners.Interner files: Tables.Beside(Interners.Name, u32) }
 
 positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
   for at in files {
     for page in (b.facts.facts[at] else SourceFacts.Facts()).pages {
       if page.is_plan or to.names.find(page.name) != none { continue }
-      // A number without its file would give each later name the file of another one.
-      if to.names.intern(page.name, &m.room.from) == none {
+      let name = to.names.intern(page.name, &m.room.from) else {
         m.room.mark_short()
+        continue
+      }
+      if to.files.cover(last = name, from = &m.room.from) {
+        let _ = to.files.set_beside(id = name, item = at)
       } else {
-        m.room.push(&to.files, at)
+        m.room.mark_short()
       }
     }
   }
 }
 
-positional fn on_shelf(s: &Shelf, name: [u8]) -> u32? { return s.files.get(s.names.find(name) else nowhere) }
+positional fn on_shelf(s: &Shelf, name: [u8]) -> u32? {
+  let own = s.names.find(name) else { return none }
+  return s.files.get_beside(own)
+}
 
 // A program that is put together.
 struct Gathering {
@@ -262,7 +269,10 @@ positional fn ask_for(b: &Book, m: &Shell.Shell, g: &Gathering, library: &Shelf,
   // Of who implements an interface the first one is meant.
   let pages = (b.facts.facts[there] else SourceFacts.Facts()).pages
   if not any(for one in pages { one.is_interface and one.name == name }) { return }
-  for at in g.own.files.used() {
+  let listed = g.own.names.ids()
+  for k in 0..listed.count {
+    let which = listed.get_run(k) else { break }
+    let at = g.own.files.get_beside(which) else { continue }
     if any(for one in (b.facts.facts[at] else SourceFacts.Facts()).pages { one.implements == name }) {
       bring(&m, &g, at)
       return
@@ -424,7 +434,9 @@ positional fn connect(e: &Edition) {
         }
       }
     }
-    t.room.sort(items = &g.homes.used(), less = (a, b) { a.name < b.name or (a.name == b.name and a.nth < b.nth) })
+    t.room.sort(items = &g.homes.used(), less = (a, b) {
+      order_of(a.name) < order_of(b.name) or (a.name == b.name and a.nth < b.nth)
+    })
     for at in files {
       let facts = e.facts[at] else { continue }
       let from = g.ways.count
@@ -441,11 +453,17 @@ positional fn connect(e: &Edition) {
   }
 }
 
+// Where a name stands among those of its table, with 0 for none of them.
+positional fn order_of(name: Interners.Name?) -> u64 {
+  let own = name else { return 0 }
+  return rank(own)
+}
+
 // Who has the name [name] in a program, in the order of its files.
 positional fn homes_of(g: &Group, name: [u8]) -> [Home] {
   let run = g.names.find(name) else { return [] }
-  let from = Views.partition_point(items = g.homes.used(), before = (it) { it.name < run })
-  let end = Views.partition_point(items = g.homes.used(), before = (it) { it.name <= run })
+  let from = Views.partition_point(items = g.homes.used(), before = (it) { order_of(it.name) < rank(run) })
+  let end = Views.partition_point(items = g.homes.used(), before = (it) { order_of(it.name) <= rank(run) })
   return g.homes.used()[from..end] else []
 }
 

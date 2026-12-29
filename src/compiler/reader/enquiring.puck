@@ -125,12 +125,14 @@ export positional fn whole(s: &Subjects.Subject, f: Modules.Function, all: u32, 
         "",
       )
     } else if not crosses(&s, param.type) {
-      no_crossing(&s, param.node)
+      no_crossing(&s, param.node, param.type)
     }
   }
   let _ = all
   let is = s.row(f.gives).is
-  if f.gives != 0 and not crosses(&s, if is.form == .maybe then is.of else f.gives) { no_crossing(&s, f.node) }
+  if f.gives != 0 and not crosses(&s, if is.form == .maybe then is.of else f.gives) {
+    no_crossing(&s, f.node, f.gives)
+  }
 }
 
 /// Whether another world can say each parameter of [f] from the parameter [from] on and hear what it gives. If not,
@@ -141,7 +143,7 @@ export positional fn is_askable(s: &Subjects.Subject, f: Modules.Function, from:
   return all(for nth in from..max(from, f.params.count) { crosses(&s, s.param_of(f, nth).type) })
 }
 
-positional fn no_crossing(s: &Subjects.Subject, node: u32) {
+positional fn no_crossing(s: &Subjects.Subject, node: u32, type: u32) {
   s.tell(
     .T036,
     node,

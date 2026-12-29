@@ -3,6 +3,7 @@ module Indexing
 import Constants
 import Core
 import Dotting
+import Ids
 import Operators
 import People
 import Settling
@@ -82,6 +83,10 @@ export positional fn index(c: &Writing.Writer, sense: Writing.Sense, given: Writ
     if c.s.m.exacts.is_whole(found.exact) { return c.draft.number_in(long, c.s.m.exacts.end(found.exact), 0) }
   } else if found.is == .value and Operators.is_whole(&c, found.type) {
     return found.value
+  }
+  if found.is == .value and Ids.of(&c, found.type) != 0 {
+    Ids.no_index(&c, node, found.type)
+    return nowhere
   }
   c.s.tell(.T001, node, "Indices and lengths must be integers\nhelp: Use an integer value.\nplaceholder: 0", "", "")
   return nowhere

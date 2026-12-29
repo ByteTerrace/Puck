@@ -294,6 +294,8 @@ export positional fn is_drawn(
 ) -> bool depth Desks.most_nested bound greatest(u32) {
   let row = c.s.row(type)
   let is = row.is
+  // An id that nobody pushed names no row.
+  if row.traits & .holds_id != .none { return false }
   if is.form == .plain { return is_number(&c, type) or is.kind == .snorm16 }
   if is.form == .reference {
     let of = c.s.row(is.of).is

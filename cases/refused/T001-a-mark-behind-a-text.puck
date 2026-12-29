@@ -1,0 +1,5 @@
+// The mark is the comment behind the text, and what the text holds is none.
+module MarkBehindText
+fn f() {
+  let _: u8 = "// says R008"  // says T001
+}

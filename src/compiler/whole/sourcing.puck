@@ -434,6 +434,24 @@ export positional fn needs(p: &Program, name: [u8]) {
   }
 }
 
+/// Whether two modules called [name] were added whose files do not have the same text. The same file from two places,
+/// as two checkouts give it, is one module.
+export positional fn has_two(p: &Program, name: [u8]) -> bool {
+  let t = &table(&p)[0] else { return false }
+  for k in 0..p.units.count {
+    let one = p.units.get(k) else { break }
+    if t.run(one.name) != name { continue }
+    let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
+    for n in 0..k {
+      let other = p.units.get(n) else { break }
+      if t.run(other.name) != name { continue }
+      let before = &view_from_pointer(&[Files.File], ptr(other.file), 1)[0]
+      if before.tree.tokens.source != file.tree.tokens.source { return true }
+    }
+  }
+  return false
+}
+
 /// Has each module of the name [name] that was added be read, though nobody asks what is wrong with it.
 export positional fn reads(p: &Program, name: [u8]) {
   let t = &table(&p)[0] else { return }
@@ -803,8 +821,8 @@ positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
   return seen
 }
 
-/// How many modules the language calls by itself ([Relied]), and the name of each. One that is asked has them read in
-/// front of it, whether it names them or not.
+/// How many modules the language calls by itself ([Relied]), and the name of each. One that is asked, or that an
+/// earlier command asked, has them read in front of it, whether it names them or not.
 export const relied_count: u32 = 4
 export positional fn relied(nth: u32 in 0..relied_count) -> [u8] {
   return match nth {
@@ -868,7 +886,8 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
   let end = tree.node(unit.node).next
   let t = &table(&p)[0] else { return false }
   let needs = stack(Lists.List(u32))
-  if unit.is_asked {
+  // One that is known has bodies to read too, with the same calls in them as when it was asked.
+  if unit.is_asked or unit.is_known {
     for nth in 0..relied_count {
       let at = names.modules.get(t.enter_run(relied(nth))) else { continue }
       if at == k { continue }

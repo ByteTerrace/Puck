@@ -218,6 +218,43 @@ property(nth: u32 in 0..length(MemoryTrials.shapes)) {
   polished(nth, greatest(u32), false, RunTrials.lent_bytes) == .right
 }
 
+// How many functions of the first shape the walks leave as they were with [bytes] bytes in each of their rooms, or
+// none where the run failed or does not name as many as it counts.
+positional fn left_at(bytes: u64 in 0..=RunTrials.lent_bytes) -> u32? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let now = stack(Pir.Module)
+  if RunTrials.read(MemoryTrials.source_of(&room, MemoryTrials.shapes[0]), &now, &from) != .same { return none }
+  let rows = stack(Supplies.Supply)
+  rows.open(&from.source)
+  let notes = stack(Supplies.Supply)
+  notes.open(&from.source)
+  let walking = stack([u8; RunTrials.lent_bytes])
+  let handing = stack([u8; RunTrials.lent_bytes])
+  let keeping = stack([u8; RunTrials.lent_bytes])
+  let did = stack(Polishing.Polish)
+  let is_done = Polishing.run_in(
+    &now,
+    &rows,
+    &notes,
+    &walking[0..bytes],
+    &handing[0..bytes],
+    &keeping[0..bytes],
+    Polishing.Order(),
+    &did,
+  )
+  if not is_done or count(for c in did.untaken where c == '\n') != did.left { return none }
+  return did.left
+}
+
+// A walk that had too little memory leaves its function as it was, which is counted and named.
+example {
+  any(for k in 1u64..=64 { (left_at(min(k * 256, RunTrials.lent_bytes)) else 0) != 0 })
+  (left_at(RunTrials.lent_bytes) else 1) == 0
+}
+
 // ---- Forks
 
 const chain: [u8] = """

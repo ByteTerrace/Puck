@@ -42,6 +42,7 @@ export positional fn type(c: &Writing.Writer, at: u32) {
     record { record(&c, &row) }
     state { state(&c, &row) }
     choice, flags { choice(&c, &row) }
+    id { id_type(&c, row.node, row.name) }
   }
   Opening.end(&c.s)
   // It is read again when what it wants has run.
@@ -53,8 +54,38 @@ export positional fn type(c: &Writing.Writer, at: u32) {
   // A circle was told while its names were followed.
   if (c.s.m.declared.get(at) else own).state == .broken { return }
   let _ = c.s.m.declared.set(index = at, item = row)
-  if own.is_exported and row.state == .known { Exporting.members_shown(&c, row.type, own.node) }
+  if own.is_exported and row.state == .known and own.sort != .id { Exporting.members_shown(&c, row.type, own.node) }
   if own.sort == .state { c.s.m.state = row.type }
+}
+
+// ---- Ids
+
+// The id type that the node [node] declares by the name [name]: a struct of one number, from 1 to the greatest that it
+// can be, which no member reads ([Types.Marks.id]). The names behind `with` are kept with it.
+positional fn id_type(c: &Writing.Writer, node: u32, name: u32) -> u32 {
+  let written = c.s.part(node, 0)
+  let said = Typing.said(&c.s, written, .member)
+  if not c.s.is_known(said) { return 0 }
+  let is = c.s.row(said).is
+  let limits = c.s.limits(said)
+  let is_stored = is.form == .plain
+      and is.lanes == 1
+      and is.marks & .secret == .none
+      and (is.kind == .u8 or is.kind == .u16 or is.kind == .u32)
+  if not is_stored or limits.low.near() > 1 or limits.high.near() < 1 {
+    c.s.tell(
+      .T054,
+      written,
+      "An id is stored as `u8`, `u16` or `u32`, and counted from 1\nhelp: Say the greatest number, as in `u32 in 1..=64`.\nplaceholder: u32",
+      "",
+      "",
+    )
+    return 0
+  }
+  let greatest_one: u32 = clamp(limits.high.near(), 1, greatest(u32))
+  let converters = stack(Lists.List(u32))
+  for k in 1..c.s.count(node) { c.s.work.push(&converters, c.s.name(c.s.part(node, wrap(u32(k))), 0)) }
+  return c.s.id_of(name, c.s.m.name, is.kind, greatest_one, c.s.list_of(converters.used()))
 }
 
 // ---- Structs

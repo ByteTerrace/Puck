@@ -1,4 +1,4 @@
-// A line for numbers in a range is used only where the numbers of the caller lie in it, also as lanes and as members.
+// A line for numbers in a range is used only where the numbers of the caller lie in it, also as members.
 // puckc check --passes
 module Ranged
 struct Small { a: u8 in 0..=9 }
@@ -7,13 +7,6 @@ fn low_of(a: u8) -> u8 { return low(a = a) }
 identity(p: Small) { low_of(a = p.a) => 1 }
 fn use(x: u8) -> u8 { return low_of(a = x) }
 property(x: u8) { use(x = x) == low(a = x) }
-
-module Lanes
-fn low(a: u8x2) -> bool { return a.x < 10 and a.y < 10 }
-fn low_of(a: u8x2) -> bool { return low(a = a) }
-identity(a: u8x2 in 0..=9) { low_of(a = a) => true }
-fn use(a: u8x2) -> bool { return low_of(a = a) }
-property(a: u8x2) { use(a = a) == low(a = a) }
 
 // A line for an enum is used where the left side hands the enum over as it is: whoever calls that has one.
 module Sorts
@@ -40,6 +33,33 @@ fn is_long_of(p: u32 in 0..=9?) -> bool { return is_long(p = p) }
 identity(p: u32 in 0..=9?) { is_long_of(p = p) => false }
 fn use(p: u32 in 0..=9?) -> bool { return is_long_of(p = p) }
 property(p: u32 in 0..=9?) { use(p = p) == false }
+
+// Numbers too many to try are proved from what the type says of a `T?` that is one number.
+module Far
+fn is_long(p: u32 in 0..=1000000?) -> bool { return ((p else 0) ^ 1048575) < 48575 }
+fn is_long_of(p: u32 in 0..=1000000?) -> bool { return is_long(p = p) }
+identity(p: u32 in 0..=1000000?) { is_long_of(p = p) => false }
+fn use(p: u32 in 0..=1000000?) -> bool { return is_long_of(p = p) }
+property(p: u32 in 0..=1000000?) { use(p = p) == false }
+
+// also where 0 is what `none` is,
+module FarFromOne
+fn is_long(p: u32 in 1..=1000000?) -> bool { return ((p else 0) ^ 1048575) < 48575 }
+fn is_long_of(p: u32 in 1..=1000000?) -> bool { return is_long(p = p) }
+identity(p: u32 in 1..=1000000?) { is_long_of(p = p) => false }
+fn use(p: u32 in 1..=1000000?) -> bool { return is_long_of(p = p) }
+property(p: u32 in 1..=1000000?) { use(p = p) == false }
+
+// and from what it says of each `?` of a `T??`.
+module FarTwice
+fn is_long(p: u32 in 0..=1000000??) -> bool {
+  if let one = p { return ((one else 0) ^ 1048575) < 48575 }
+  return false
+}
+fn is_long_of(p: u32 in 0..=1000000??) -> bool { return is_long(p = p) }
+identity(p: u32 in 0..=1000000??) { is_long_of(p = p) => false }
+fn use(p: u32 in 0..=1000000??) -> bool { return is_long_of(p = p) }
+property(p: u32 in 0..=1000000??) { use(p = p) == false }
 
 // for an optional enum,
 module Rarely
@@ -71,11 +91,34 @@ identity(t: Thing) { price_of(s = t.sort, n = t.count) => t.count }
 fn use(s: Sort, n: u8) -> u8 { return price_of(s = s, n = n) }
 property(s: Sort, n: u8) { use(s = s, n = n) == n }
 
-// Ranges are asked for in numbers of 256 bits too.
-module Wide
-struct Big { a: u256 in 0..=9 b: u8 in 0..=3 }
-fn low(a: u256, b: u8) -> bool { return a < 10 and b < 4 }
-fn low_of(a: u256, b: u8) -> bool { return low(a = a, b = b) }
-identity(p: Big) { low_of(a = p.a, b = p.b) => true }
-fn use(a: u256 in 0..=99, b: u8) -> bool { return low_of(a = a, b = b) }
-property(a: u256 in 0..=99, b: u8) { use(a = a, b = b) == low(a = a, b = b) }
+// A member that the left side hands over as it is has what its type says asked by that call, also beside a member
+// that is a plain number there. So a use hands on a `T?` with any of its values or `none`,
+// puckc ask Held.use --code lacks "popcnt"
+module Held
+struct Pair { a: u32 b: u32 in 0..=1000000? }
+fn no_bits(x: u32) -> u32 { return (popcount(x) >> 5) & popcount(x) }
+fn held(b: u32 in 0..=1000000?) -> u32 { return b else 0 }
+identity(s: Pair) { no_bits(x = s.a) ^ held(b = s.b) => held(b = s.b) }
+fn use(a: u32, b: u32 in 0..=1000000?) -> u32 { return no_bits(x = a) ^ held(b = b) }
+property(a: u32, b: u32 in 0..=1000000?) { use(a = a, b = b) == held(b = b) }
+
+// also where 0 is what `none` is and the range goes to the last number.
+// puckc ask HeldFromOne.use --code lacks "popcnt"
+module HeldFromOne
+struct Pair { a: u32 b: u32 in 1..? }
+fn no_bits(x: u32) -> u32 { return (popcount(x) >> 5) & popcount(x) }
+fn held(b: u32 in 1..?) -> u32 { return b else 0 }
+identity(s: Pair) { no_bits(x = s.a) ^ held(b = s.b) => held(b = s.b) }
+fn use(a: u32, b: u32 in 1..?) -> u32 { return no_bits(x = a) ^ held(b = b) }
+property(a: u32, b: u32 in 1..?) { use(a = a, b = b) == held(b = b) }
+
+// Nothing is asked of a number that the left side does not hand over.
+// puckc ask Unread.use --code lacks "popcnt"
+module Unread
+fn no_bits(x: u32) -> u32 { return (popcount(x) >> 5) & popcount(x) }
+identity(x: u32, k: u8x2 in 0..=9) {
+  no_bits(x = x) => 0
+  no_bits(x = u32(k.x)) == 0
+}
+fn use(x: u32) -> u32 { return no_bits(x = x) }
+property(x: u32) { use(x = x) == 0 }

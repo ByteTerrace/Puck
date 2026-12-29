@@ -7,6 +7,10 @@
 /// - Whether what is kept of blocks that passed notices an edit of what they follow from. Three modules pass, and then
 ///   each edit of one that the blocks of another reach has to fail, and to pass once it is taken back. A result that is
 ///   kept under a key that leaves something out would pass both times.
+/// - Whether a mistake is told by what is kept beside it: in an example, a property and the body of a function, of a
+///   module that others import and of one that imports it.
+/// - Whether a module that is known is read as when it was checked, where the check of another one reads it.
+/// - Whether a check whose cache never settles tells what is wrong with the sources, and that it did not settle.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
@@ -77,6 +81,9 @@ fn command(start: ptr) -> u32 {
     return m.end(1)
   }
   try_edits(&r)
+  try_mistakes(&r)
+  try_known(&r)
+  try_unsettled(&r)
   try_files(&r)
   try_ended(&r)
   try_rights(&r)
@@ -180,6 +187,144 @@ positional fn try_edits(r: &Run) {
     write(&r, "program/deep.puck", deep)
     passes(&r, "  and it passes once that is taken back", true)
   }
+}
+
+// ---- What is told beside what is kept
+
+const held: [u8] = """
+module Held
+export struct Shelf { items: &[u32] = [] }
+export fn first(own: &Shelf) -> u32 { return own.items[0] else 0 }
+
+"""
+
+const size: [u8] = """
+module Size
+export fn two() -> u32 in 0..=2 { return 2 }
+example { two() == 2 }
+property(n: u32 in 0..9) { two() + n == n + 2 }
+
+"""
+
+// It puts a view into a struct of [held], so what is known of that one hangs on what the check learns here.
+const puts: [u8] = """
+module Puts
+import Held
+import Size
+fn both() -> u32 {
+  let own = stack(Held.Shelf)
+  own.items = stack([Size.two(), 2])
+  return Held.first(own = &own)
+}
+example { both() == 2 }
+property(n: u32 in 0..9) { Size.two() + n == n + 2 }
+
+"""
+
+// A mistake in the file [file], which a check tells with [word] at the line [line].
+positional struct Mistake { what: [u8] file: [u8] was: [u8] now: [u8] line: [u8] word: [u8] }
+
+const mistakes: [Mistake] = [
+  ("an unknown name in an example of the imported module", "size", "{ two() == 2 }", "{ two() == x }", ":3:", "N001"),
+  ("an example of the imported module that does not hold", "size", "{ two() == 2 }", "{ two() == 1 }", ":3:", "X004"),
+  ("an unknown name in a property of the imported module", "size", "n == n + 2", "n == x + 2", ":4:", "N001"),
+  ("a property of the imported module that does not hold", "size", "n == n + 2", "n == n + 1", ":4:", "X004"),
+  ("an unknown name in a function of the imported module", "size", "return 2", "return x", ":2:", "N001"),
+  ("an unknown name in an example of the importing module", "puts", "both() == 2", "both() == x", ":9:", "N001"),
+  ("an example of the importing module that does not hold", "puts", "both() == 2", "both() == 1", ":9:", "X004"),
+  ("an unknown name in a property of the importing module", "puts", "n == n + 2", "n == x + 2", ":10:", "N001"),
+  ("a property of the importing module that does not hold", "puts", "n == n + 2", "n == n + 1", ":10:", "X004"),
+  ("an unknown name in a function of the importing module", "puts", "two(), 2]", "two(), x]", ":6:", "N001")
+]
+
+positional fn try_mistakes(r: &Run) {
+  let m = &r.program
+  let folder = path(&r, "mistakes")
+  let words = stack(["--cache-at", path(&r, "mistakes/kept")])
+  write(&r, "mistakes/held.puck", held)
+  write(&r, "mistakes/size.puck", size)
+  write(&r, "mistakes/puts.puck", puts)
+  let v = stack(Verdicts.Verdict)
+  hold(&r, "three modules pass", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
+  for one in mistakes {
+    let name = m.room.joined(["mistakes/", one.file, ".puck"])
+    let text = if one.file == "size" then size else puts
+    write(&r, name, edited(&r, text, one.was, one.now))
+    let _ = Verdicts.check(&m, r.puckc, words, folder, &v)
+    let place = m.room.joined([one.file, ".puck", one.line])
+    let is_told = v.code == 1 and v.word == one.word and Texts.find(text = v.line, part = place) != none
+    hold(&r, m.room.joined([one.what, " is told"]), is_told, v.said)
+    write(&r, name, text)
+    hold(&r, "  and it passes once that is taken back", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
+  }
+}
+
+// ---- What is known and read again
+
+// A list in a state calls a module of the library that nobody here names.
+const listing: [u8] = """
+module Listing
+export struct One { age: u32 = 0 }
+export state {
+  ones: [One; ..=4]
+  any: bool = false
+}
+export fn look(own: &State) { own.any = own.ones.count > 0 }
+
+"""
+
+const asking: [u8] = """
+module Asking
+import Listing
+fn is_any(own: &Listing.State) -> bool {
+  Listing.look(own = &own)
+  return own.any
+}
+example {
+  let own = stack(Listing.State)
+  not is_any(own = &own)
+}
+
+"""
+
+positional fn try_known(r: &Run) {
+  let m = &r.program
+  let words = stack(["--cache-at", path(&r, "known/kept")])
+  write(&r, "known/listing.puck", listing)
+  write(&r, "known/asking.puck", asking)
+  let v = stack(Verdicts.Verdict)
+  hold(&r, "a list in a state passes", Verdicts.check(&m, r.puckc, words, path(&r, "known"), &v), v.said)
+  write(&r, "known/asking.puck", m.room.joined([asking, "// Another comment.\n"]))
+  let holds = Verdicts.check(&m, r.puckc, words, path(&r, "known"), &v)
+  hold(&r, "  and it does where only the module that calls it is checked again", holds, v.said)
+}
+
+// What is told where what is known never settles, with a mistake in the sources and without one.
+positional fn try_unsettled(r: &Run) {
+  let m = &r.program
+  let folder = path(&r, "unsettled")
+  let kept = path(&r, "unsettled/kept")
+  let words = stack(["--cache-at", kept])
+  let doubts = stack(["--cache-at", kept, "--cache-unsettled"])
+  write(&r, "unsettled/held.puck", held)
+  write(&r, "unsettled/size.puck", size)
+  write(&r, "unsettled/puts.puck", puts)
+  let v = stack(Verdicts.Verdict)
+  hold(&r, "three modules pass before one of them is doubted", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
+  let bug: [u8] = "puckc bug: what the cache knows does not settle for `"
+  write(&r, "unsettled/puts.puck", edited(&r, puts, "both() == 2", "both() == x"))
+  let _ = Verdicts.check(&m, r.puckc, doubts, folder, &v)
+  let is_told = v.word == "N001" and Texts.find(text = v.line, part = "puts.puck:9:") != none
+  hold(&r, "  a mistake is told where nothing settles", v.code == 1 and is_told, v.said)
+  let names_one = Texts.find(text = v.said, part = bug) != none
+      and (Texts.find(text = v.said, part = "held.puck`") != none
+          or Texts.find(text = v.said, part = "size.puck`") != none)
+  hold(&r, "  and that it did not settle, with a name", names_one, v.said)
+  write(&r, "unsettled/puts.puck", m.room.joined([puts, "// Another comment.\n"]))
+  let _ = Verdicts.check(&m, r.puckc, doubts, folder, &v)
+  let is_bug = v.code == 1 and v.word == "" and Texts.find(text = v.said, part = bug) != none
+  hold(&r, "  right sources end with 1 there too", is_bug, v.said)
+  hold(&r, "  and with 0 once nothing is doubted", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
 }
 
 // ---- What the threads have

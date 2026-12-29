@@ -7,6 +7,7 @@ import Cpu
 import Faults
 import Gates
 import Pages
+import StopWords
 import Texts
 import Utf16
 import Uuids
@@ -280,6 +281,7 @@ foreign win64 "kernel32.dll" {
   fn TerminateProcess(process: ptr, code: u32) -> i32
   fn SetConsoleCtrlHandler(handler: ptr, add: i32) -> i32
   fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
+  fn ExitProcess(code: u32)
   fn GetCurrentThread() -> ptr
   fn GetCurrentProcessorNumber() -> u32
   fn SetThreadDescription(thread: ptr, name: ptr) -> i32
@@ -1798,7 +1800,10 @@ fn free_below(registers: ptr) -> u64 {
 
 foreign win64 {
   // Hears the exceptions of the processor (winnt.h). In a protected call ([Faults]) the thread continues behind that
-  // call. Otherwise Windows ends the process.
+  // call, and nobody else hears of it. Otherwise the exception goes on: this handler is added after the one that
+  // `puckc link` calls in front of `entry` ([StopWords.hearer]) and stands before it in the list of Windows, so it is
+  // asked first whether a stop is a world's, and one that is not reaches that other one, which tells it. What neither
+  // knows ends the process.
   fn exception_raised(given: ptr) -> i32 {
     // EXCEPTION_POINTERS holds the EXCEPTION_RECORD and the CONTEXT.
     let record = load(ptr, given)
@@ -1832,7 +1837,6 @@ foreign win64 {
     if fault.raised(stack = registers + stack_pointer_at, next = registers + instruction_pointer_at) {
       return exception_continue_execution
     }
-    if fault.cause == .program { report_fault(fault = &fault) }
     return exception_continue_search
   }
   // Wait up to 10 s for quit_ended() because Windows terminates the process when close/logoff handlers return.
@@ -1927,10 +1931,12 @@ fn report_fault(fault: &Faults.Call) {
   let _ = write_all(handle = GetStdHandle(which = std_error_handle), bytes = line)
 }
 
-/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process.
+/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process: with
+/// [StopWords.exit_code] where the program stopped itself, and else with the exception of the processor.
 export fn end_by_fault(call: ptr) {
   let ended = &Faults.Call(call)
   report_fault(fault = &ended)
+  if ended.cause == .program { ExitProcess(code = StopWords.exit_code) }
   let exception = if ended.cause == .memory then Exception.access_violation
       else if ended.cause == .division then .integer_divide_by_zero
       else .illegal_instruction

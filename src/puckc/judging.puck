@@ -23,11 +23,10 @@ import Interners
 import Samples
 import Shell
 import Supplies
+import Tables
 import Texts
 import Views
 
-// Where the numbering of the places in [Work.met] stops.
-const last_place: u32 = greatest(u32)
 // In the place of a number that a run does not have.
 const nothing: i64 = least(i64)
 // How many of 1000 answers may be chance, if nobody says it.
@@ -56,7 +55,7 @@ enum Verdict: u8 {
 }
 
 // The number that a run has for a side of a question: [side] is 0 or 1.
-struct Reading { question: u32 side: u32 run: u32 number: i64 }
+struct Reading { question: Interners.Name? side: u32 run: u32 number: i64 }
 
 struct Question {
   name: [u8] = ""      // What it is called.
@@ -74,7 +73,8 @@ struct Work {
   unit: [u8]           // What the numbers count, or nothing for cycles.
   runs: [u32; 2]       // How many runs the files read so far have, by the side that they are of,
   most: u32            // and how many of these the one at hand has, by its row that comes most often.
-  met: Lists.List(u32)  // By question and side the number behind that of its last run.
+  // By side, and in it by question, the number behind that of its last run.
+  met: [Tables.Beside(Interners.Name, u32); 2]
 }
 
 /// Does `measure --judge` with the words behind `measure`. Returns the exit code.
@@ -178,16 +178,26 @@ positional fn net_of(loop: Loop) -> fixed64? {
 
 // Notes a number of the side [side] of a question. The runs of the file that has it begin at [from], and each further
 // line of a row there is one more.
-positional fn note(w: &Work, room: &Supplies.Supply, name: [u8], waits: bool, side: u32, from: u32, number: fixed64?) {
+positional fn note(
+  w: &Work,
+  room: &Supplies.Supply,
+  name: [u8],
+  waits: bool,
+  side: u32 in 0..2,
+  from: u32,
+  number: fixed64?,
+) {
   let own = number else { return }
   let question = w.names.intern(room.joined([name, if waits then ", waiting" else ""]), &room.from) else {
     room.mark_short()
     return
   }
-  let own_place = u32(min(u64(question) * 2 + side, last_place))
-  while w.met.count <= own_place and not room.short bound last_place { room.push(&w.met, 0) }
-  let run = max(w.met.get(own_place) else 0, from)
-  let _ = w.met.set(index = own_place, item = sat(run + 1))
+  if not w.met[side].cover(last = question, from = &room.from) {
+    room.mark_short()
+    return
+  }
+  let run = max(w.met[side].get_beside(question) else 0, from)
+  let _ = w.met[side].set_beside(id = question, item = sat(run + 1))
   w.most = max(w.most, sat(sat(run + 1) - from))
   room.push(&w.readings, Reading(question = question, side = side, run = run, number = raw(own)))
 }
@@ -201,13 +211,26 @@ positional fn judged(w: &Work, room: &Supplies.Supply, runs: u32, share: unit64 
   // The numbers of a question: those of the first side, one a run, and then those of the second.
   let numbers: &[i64] = room.zeros(2 * u64(runs) * count)
   for k in 0..length(numbers) { numbers[k] = nothing }
+  let asked = w.names.ids()
+  // Where the numbers of each question begin.
+  let starts = stack(Tables.Beside(Interners.Name, u64))
+  if let last = w.names.newest() {
+    if not starts.cover(last = last, from = &room.from) { room.mark_short() }
+  }
+  for k in 0..count {
+    let question = asked.get_run(k) else { break }
+    let _ = starts.set_beside(id = question, item = 2 * u64(runs) * k)
+  }
   for one in w.readings.used() {
-    numbers[(2 * u64(one.question) + one.side) * runs + one.run] = one.number else { continue }
+    let question = one.question else { continue }
+    let start = starts.get_beside(question) else { continue }
+    numbers[sat(start + (u64(one.side) * runs + one.run))] = one.number else { continue }
   }
   let all: &[Question] = room.zeros(count)
   for k in 0..length(all) {
     // `all` has a place for each name, or none at all.
-    all[k].name = w.names.text(wrap(u32(k))) else { break }
+    let question = asked.get_run(wrap(u32(k))) else { break }
+    all[k].name = w.names.text(question) else { break }
     let from = 2 * u64(runs) * k
     let a = numbers[from..from + runs] else { break }
     let b = numbers[from + runs..from + 2 * u64(runs)] else { break }

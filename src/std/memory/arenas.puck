@@ -24,7 +24,7 @@
 ///
 /// All available bytes above the mark are zero. The system supplies zeroed pages and [reset] clears the bytes it keeps
 /// for reuse. That lets [take] return zeroed memory without clearing it again. `room` uses those zero bytes directly
-/// and skips struct defaults.
+/// and skips struct defaults, but where an element holds a `T?` whose `none` is not 0.
 ///
 /// Only one thread may use an arena at a time. The checker refuses views that are used after [reset] or [close] where
 /// it can trace them, and [guard] helps to find the others. A world runs no code of a `raw` module and stores no view

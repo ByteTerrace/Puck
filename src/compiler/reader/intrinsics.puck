@@ -755,6 +755,17 @@ positional fn ends_values(c: &Writing.Writer, state: &Invoked) -> Writing.Found 
     one.found = Settling.settled(&c, state.found[k] else Writing.Found(), taken_as(&c, &state), one.node)
   }
   if any(for it in taken { it.found.is == .broken }) { return c.broken() }
+  if (own.does == .extreme or own.does == .clamp)
+      and any(for it in taken { it.found.is == .value and c.s.row(it.found.type).is.form == .maybe }) {
+    c.s.tell(
+      .T032,
+      state.node,
+      "What may be `none` has no order\nhelp: Say with `else` what stands for `none`.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
   // `clamp(x)` takes the ends of the place that it is all of, and in a formula those of the type of that.
   let is_alone = own.does == .clamp and length(taken) == 1
   let want = if not is_alone then state.want
@@ -1504,6 +1515,7 @@ export struct Peopled {
   is_done: bool = true
   unread: bool = false
   made: Writing.Found = Writing.Found()
+  asks_slot: bool = false   /// Whether it is `slot`, which changes nothing.
 }
 
 /// Begins the method [name] of the population [at].
@@ -1518,6 +1530,18 @@ export positional fn begins_on_people(
   let does = People.change(name)
   let state = stack(Peopled(node = node, does = does))
   let own = Builtins.BuiltIn(takes = if does == .clear then 0 else 1)
+  if does == .none and name == "slot" {
+    if not Calling.has_count(&c, node, args, 1) {
+      state.unread = true
+      state.made = c.broken()
+      return state
+    }
+    state.is_done = false
+    state.asks_slot = true
+    state.one = c.s.first(c.s.first(args))
+    state.wants = Settling.wants_whole(&c, state.one, Typing.names_of(&c.s, at.type))
+    return state
+  }
   if does == .none {
     Naming.no_method(&c, callee, at, name, false)
     state.unread = true
@@ -1541,6 +1565,17 @@ export positional fn begins_on_people(
   return state
 }
 
+// The slot that the id [id] of a population names, or `none` of `none`, whose generation is 0.
+positional fn slot_of(c: &Writing.Writer, id: u32) -> Writing.Found {
+  let d = &c.draft
+  let types = c.s.parts(d.type_of(id))
+  let type = Typing.optional(&c.s, (types[0] else Types.Part()).type)
+  let age = d.atom(id, 1)
+  let step = Core.Step(op = .unequal, type = c.s.plain(.bool), number = c.s.plain(.u32))
+  let is_there = d.pure(step, stack([age, d.number(c.s.plain(.u32), 0)]))
+  return Writing.Found(is = .value, type = type, value = d.make(type, stack([is_there, d.atom(id, 0)])))
+}
+
 /// What the method makes of [given].
 export positional fn on_people(
   c: &Writing.Writer,
@@ -1551,6 +1586,10 @@ export positional fn on_people(
   if state.is_done { return state.made }
   let node = state.node
   let one = state.one
+  if state.asks_slot {
+    let id = Settling.stored(&c, given, Typing.names_of(&c.s, at.type), one)
+    return if id == nowhere then c.broken() else slot_of(&c, id)
+  }
   if state.does == .remove {
     let id = Settling.stored(&c, given, Typing.names_of(&c.s, at.type), one)
     return if id == nowhere then c.broken() else People.remove(&c, at, id, node)

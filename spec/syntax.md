@@ -66,6 +66,19 @@ such a line unless it proves it, or has at most 65536 inputs to try. The line
 What the operators themselves can become, such as `x * a => x << log(a) when power(a)`, stands in
 the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no other module.
 
+## Ids
+
+```puck
+module Values
+
+/// Names one value. A table makes and reads them.
+export id Value: u32 with Tables
+```
+
+An [id](lang.md#ids) is a number that names a row. It can be compared with `==`, hashed and ranked, and only the
+declaring module and those behind `with` convert it, with `Value.named(number = n)` and `v.number`. `id` is a word only
+in front of an item, and a name everywhere else.
+
 ## What differs from what you know
 
 | Not | But |

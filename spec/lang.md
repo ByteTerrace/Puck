@@ -561,8 +561,9 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 | `number` | `integer` and `fractional` |
 | explicit list | e.g. `where T in u32, u64` |
 | `any` | [every value type](#a-type-left-open) |
-| `zeroed` | `any` types whose all-zero bytes are valid ([`room`](#room-from-a-source)) |
+| `zeroed` | `any` types that [start as zeros](#failure) ([`room`](#room-from-a-source)) |
 | `data` | types that have a [form in JSON](#values-as-json), in Json and JsonRooms alone |
+| `id` | the [ids](#ids) that modules declare |
 
 - `fractional`/`number` drop `float32` if a `T` parameter declares a range. Groups drop `u256`/`i256` when the function uses vectors of `T`.
 - Arguments determine `T` and must agree (`T001`). The expected result comes
@@ -736,8 +737,9 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 - Infer `T` from container elements, then values, then the expected result.
   Bare numbers supply no type. A result-only `T` needs a typed destination
   such as `let x: &[Part] = w.zeros(n)` (`T041`).
-- `where T in zeroed` restricts to types where all-zero bytes are valid, enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
-- Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).
+- `where T in zeroed` restricts to types that [start as zeros](#failure), enabling [`room`](#room-from-a-source) (`any` cannot make `room` or pass `T` to `zeroed`, `T011`/`T049`).
+- Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically). An
+  [open id type](#ids) is no such type.
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
   Only [facts](#facts) may accompany them. The body is checked once.
   A property uses `T = u32`. Equal memory shapes
@@ -1300,9 +1302,10 @@ Without a library, pass target first as `at = p` (`at` reserved). `foreign c` us
 
 State arrays `[T; N]` may nest and hold structs; arrays and structs containing them stay in place. Maps use `[[u8; wide]; tall]`, indexed `map[y][x]`.
 
-- Members use explicit defaults or zero where valid. A constructor
+- Members use explicit defaults or zero where valid, and `none` for a `T?`. A constructor
   may omit defaulted members. State can omit initialized fields. `stack(T)` initializes defaults, whereas
-  [room](#room-from-a-source) supplies zero bytes.
+  [room](#room-from-a-source) supplies zero bytes and writes start values only into elements that do not
+  [start as zeros](#failure).
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
 - Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), one number for every element (`stock: [u8; 3] = 5`), or constant table names.
@@ -1312,24 +1315,90 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 - Parameters `w: World` / `w: &World` (and blocks) pass array-holding structs by address without copying. Ticks may pass state structs by ref only if they contain an array or live in one (`&cars[i]`). Raw-module refs require node effect.
 - Across modules use `&Seat` for exported structs and `ptr` for private ones (including `&State`). See [worlds](#8-worlds) and [lifetimes](#proofs-and-lifetimes).
 
+### Ids
+
+A row of a table is named by an id: a number that the checker keeps apart from every number and from the ids of every
+other table. A module declares each such type:
+
+```puck
+module Values
+
+/// Names one value. A table makes them.
+export id Value: u32 with Tables
+
+export struct Step { gives: Value? takes: Value? }
+```
+
+`Value` is stored in one number of the type behind the colon, `u8`, `u16` or `u32`, counted from 1. The type can say
+the greatest number, as in `u32 in 1..=64`, and else it is the greatest of the type. No id is 0. The modules behind
+`with` and the declaring one convert:
+
+| Form | Meaning |
+|---|---|
+| `Value.named(number = n)` | `Value?`: the id with that number, `none` for 0 and above the greatest |
+| `v.number` | the number, from 1 |
+
+Every other module gets ids from a table, which makes them as rows are pushed, and gives them to a table. What every
+module can do with them:
+
+| Form | Meaning |
+|---|---|
+| `a == b`, `a != b` | whether both name the same row, also beside a `Value?` |
+| `hash(a)` | [as of any value](#built-ins) |
+| `rank(a)` | `u64`, the number: ids are ordered by their making. For a fixed order and for printing |
+
+Nothing else: no arithmetic and no order by `<` (`T054`: take the `rank`), no conversion from or to a number, no index
+of a list, view or array, no count and no end of a range, no `min`, `max` or `sum`, and no `match`. A conversion where
+the module may not is told as `T055`. Code gets to a row by the table that made its id.
+
+An id is one type for all tables that it names rows of: `Values.Value` goes into any table of `Value`. Where two number
+spaces exist side by side, each has its own id type, and a function of the owner leads from one to the other.
+
+A bare `Value` has no start value, since no row is 0: a struct holds `Value?` or gives the member a value, and
+[`room`](#room-from-a-source) makes none. `Value?` is one number of the same size, with `none` as 0.
+
+`where I in id` leaves an id type open, so that a table can be written once. `I?` is one number with `none` as 0
+whichever id fills `I`, so generic structs, parameters and views hold it as any other value, unlike the `T?` of
+[another open type](#a-type-left-open). A function over `I` compares, hashes and ranks its ids. It can also use
+`I.named(number = n)` and `v.number`, a `u32` there, and then each call with an id whose declaration does not name the
+module of the function is refused (`T055`), also through other generic functions.
+
+A state keeps ids as it keeps their numbers: in a field, a struct, an array or a population, and `Id?` is 0 where it is
+`none`. An id in a state means something only beside the state of the table that gave it. The checker does not prove
+that the two are kept together.
+
+Between worlds an id stands in an export, an input, a question and an answer. Both sides have to name the same id type,
+by its module, its name and its number: a port that brings another is refused (`T009`). JSON carries none, since who
+reads it would make one of a number (`T056`), and bytes are not read as one (`T031`).
+
+An [edit](#2-migration) carries an id into its own type, also where that now counts to more, is stored in more bytes or
+became `Id?`. Into another id type or a plain number, from a plain number, and into a lower greatest number it does not,
+since the number would name another row (`LAY08`), also for local play, which holds no id into a range. An id type is
+known by the names of its module and itself, so a new name of either makes it another. A `migrate` does such a change
+through a function that the module of the ids exports, since `named` is private to it. That function takes the
+old value as it is where the type of its name still counts no less and is stored in as many bytes. Of any old id `rank`
+gives the number. No module behind `with` converts an old id: the state does not say which were named.
+
 ### Populations
 
 `flock: [Sheep; ..=200]` stores up to 200 live `Sheep` (starts empty):
 
 | Form | Meaning |
 |---|---|
-| `flock.Id` | opaque handle type for fields, params, structs, answers |
+| `flock.Id` | an [id](#ids) with a generation, for fields, params, structs, answers |
 | `flock.add(s)` | `flock.Id?` (`none` if full; bare statement drops result, or asserts room in `example`) |
 | `flock.remove(id)` | `bool`, whether it was live |
 | `flock.clear()` | removes all |
 | `flock.count` | live count |
+| `flock.slot(id)` | `u32?`, the slot that `id` names, `none` of `none` |
 | `flock[id]`, `&flock[id]` | member, or fails via `else`/`if let` if gone |
 | `for sheep in flock` | iterate live members |
 | `for (id, sheep) in &flock` | iterate with ID for mutation |
 
 - `property(of: flock, id: flock.Id)` (or `&flock`) generates populations and IDs (`[none, Sheep(...)]` shows empty slots).
 - IDs default to `none`. Only `add` and iteration produce member IDs.
-  `id.slot` is below capacity. [Slot reuse](layout.md#3-pools-handles-generations)
+  A `flock.Id` has no members. `flock.slot(id)` is below capacity, also of a member that is gone, so that a table
+  beside the population can have a row for each slot. [Slot reuse](layout.md#3-pools-handles-generations)
   cannot revive a removed member's ID.
 - In passes, `if let s = shown(flock[n])` interpolates only the same live member.
 - Loops visit members live at entry in slot order and skip additions.
@@ -1574,6 +1643,8 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 An allocation fails if the source lacks space or the byte count exceeds
 2³² − 1. See [failure](#failure) for handling `none` (`T032`). Zero bytes must
 represent a valid `T` (`A003`), so a view starts empty even inside a struct.
+A source gives zeros, so where an element holds a `T?` whose `none` is not 0, `room` then writes the
+[start value](#failure) of each element that it adds.
 `room` takes no initial values: for a struct without such a zero ask for
 [`T?`](../cases/room-for-what-may-be-missing.puck), whose elements begin as `none`.
 
@@ -1643,7 +1714,41 @@ An `else` behind what cannot fail is refused (`T032`), but not in a
 function for several types or lane counts, where [another of them](../cases/else-for-some-types.puck) can need it.
 An `else` whose question can never hold is told too (`T052`), since what stands behind the question is never reached.
 
-`T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
+`T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these, or an [id](#ids). It defaults to
+`none`.
+
+**What it costs.** Where `T` is one number with a bit pattern to spare (a whole number with a range, a `bool`, an enum
+without payloads or an id), `T?` is one number of the size and alignment of `T`, in memory and as a value:
+`size([u32 in 0..9?; 4])` is 16. A value is stored as itself. `none` is 0 where 0 is no value of `T`, and else a pattern
+that the width fixes: all bits set for a number without a sign, a `bool` and an enum over such a number, and the least
+number for one with a sign. A `T` that uses that pattern too keeps a tag beside the value, as every other `T?` does and
+that of a secret ([layout](layout.md#2-sizes-and-alignment)). `x == none` is one compare. So a range from 1 costs
+nothing to start: write `u32 in 1..=n?` for an index that may be missing and counts from 1. A number that is a position
+and counts from 0, such as `u32 in 0..n?`, is `0xFFFFFFFF` where there is none.
+
+**An optional of an optional.** `T??` is none, or there with a `T?` that is none or holds a value. Source writes it, and
+it arises where a type that is left open is itself a `T?`, as in the [answer](#scripts) of a script that gives one.
+`none` is the outer one. A value of `T?` where a `T??` is due is there, whatever it holds, so
+`let inner: u32? = none` and `let both: u32?? = inner` make the one that is there and holds none. `if let` takes off one
+`?`. `T??` is one number of the size of `T` where `T` has two patterns to spare, and so on for each further `?`; past
+that the outer `?` keeps a tag ([layout](layout.md#2-sizes-and-alignment)). `?` upon `?` counts towards the types that
+may stand in each other (`R013`).
+
+**Fresh memory holds the start value of its type.** A `T?` whose `none` is not 0 does not start as zeros, and neither
+does what holds one: a struct, an array, or an enum in its variant numbered 0. The compiler writes `none` into the
+state of a world as it starts, into `room` from a source and `stack`, and into what a
+[constructor](#2-migration) leaves out. Where it has no place to write it, the type is refused:
+
+- where zeros are taken as they are by [`where T in zeroed`](#a-type-left-open), such as `Supplies.zeros`, `Growable`
+  and the lists that grow in them (`T011`);
+- a view made over an address with `view_from_pointer`, and a struct read at an address (`T031`);
+- a seat or a port whose record holds one (`T009`);
+- an array that JSON reads into room of a supply.
+
+A type whose `none` is 0 starts as zeros and is refused in none of these. A contract that crosses a boundary writes its
+optional ranges from 1.
+
+So views and references of `T?` with two ranges show different memory: neither goes where the other is due (`T001`).
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function
 can also give a view or a floating-point number that may be missing, as in `-> [T]?`, which its caller opens at once. Compare directly with `none` or compare a call with a value, as in
 `previous_prime(n = 3) == 2`. Both sides run, in written order, also where the call gives `none`.
@@ -1665,12 +1770,18 @@ of the program, and a `fault` costs no more where it is not reached than the oth
 With the module and the function in front, as in `Cart.wheel faults: the wheel is broken`, they take at most 256 bytes
 (`R008`).
 
-- While a program runs it ends it as a loop past its `bound` does, and what is told has the words. In a world it is a
+- While a program runs it ends it as a loop past its `bound` does, and what is told has the words
+  ([a linked program](executables.md#4-a-program-that-stops-itself)). In a world it is a
   [fault of the tick](input.md), and in a test the test fails with the words.
 - While the compiler works out a constant it refuses the constant (`A016`), with the words, the function where the
   `fault` stands and the calls by which it was reached. A table or a call in a constant that can refuse it runs, also
   where the value of the constant is known without it.
 - A shader cannot fault (`E003`).
+
+**Equality and no order.** `a == b` of two optionals holds where both are `none` or both are the same value. Where they
+are whole numbers or enums that are one number with the same `none`, that is one compare. What may be `none` has no
+order: `<`, `min`, `max`, `clamp` and sorting by them are refused (`T032`), and `else` says what stands for `none`, as in
+`(a else 0) < (b else 0)`.
 
 ### Proofs and lifetimes
 
@@ -1824,6 +1935,8 @@ long enough.
 
 `puckc format` uses two-space indents and a soft limit of 120 columns.
 Formatting an already formatted file leaves it unchanged.
+A comment at the end of a line stays with the statement that it follows. Where a block that closed behind that statement
+on the line is broken, the comment ends the statement's line and does not move behind the brace.
 A `///` behind a line goes on in the lines below it that begin with `///` in its column, and they stay in that column.
 
 ## Documentation
@@ -2073,9 +2186,11 @@ The compiler uses a line before it puts functions into each other, and only wher
   that can end the program, such as a loop with a `bound` that it could reach.
 - What stands behind `when`, and what the types of the parameters say, is known at that
   place: by its numbers, by the ranges of its values, or since an `if`
-  around it, or one in front of it that returns, asked the same. A range that a function on the left side asks for
-  anyway needs no proof. A line that ties one parameter to another is not used, nor one with a limit of a type that no
-  range says, such as the variants of an enum, unless a function on the left side asks for it.
+  around it, or one in front of it that returns, asked the same. Where a function on the left side
+  takes a parameter as it is, or a member of a struct without a `where`, its type has been asked there and needs no
+  proof, and nothing is asked of a number that the left side does not hand over. A line that ties one parameter to
+  another is refused (`X011`), as is one with another limit that no range says, such as that of a vector or of a number
+  of more than 64 bits.
 - More calls go than come, or as many where the line has as many on both sides. What the
   left side worked out may be read elsewhere, and then stays.
 - The right side calls no function that leads back to the one that is changed.
@@ -2088,7 +2203,7 @@ The compiler uses a line before it puts functions into each other, and only wher
   says what a side costs the call stays as well.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
-for it. Shaders are not changed, and neither is a function that holds a [secret](secrets.md).
+for it: also one that holds and whose limits no use can show. Shaders are not changed, and neither is a function that holds a [secret](secrets.md).
 
 A program uses the lines of every module that it has, also of one that it only names. Such a line is
 decided there too, and nothing is told of it: that is for whoever checks its module.

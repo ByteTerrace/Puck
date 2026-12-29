@@ -45,6 +45,8 @@ export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8]) -> 
   if not base.is_there or base.lane != nowhere { return Target() }
   let is = c.s.row(base.type).is
   var own = base
+  // The number of an id and the parts of a population's are not written.
+  if is.marks & (.id | .names) != .none { return Target() }
   if is.form == .record {
     let run = c.s.run(name)
     let parts = c.s.parts(base.type)

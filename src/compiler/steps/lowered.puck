@@ -22,7 +22,7 @@ import Lists
 import Modules
 import Pir
 import Spans
-import Tables
+import ConstantTables
 import Types
 import Views
 import Widths
@@ -47,6 +47,12 @@ export struct Spot {
   bits: u32 = 0             /// and how many bits lie in front of it there.
   at: u32 = 0               /// How many bytes behind the beginning of the value it lies in memory.
   in_words: bool = false    /// Whether it is a part of the words of an enum.
+  /// Where the atom is one of a `T?` that is one number ([Types.Row.none]): the pattern of `none`, as its bits. The
+  /// atom is whether the number of [type] is another one for [is_flag], and else that number as a value of the type
+  /// [gives].
+  pattern: u128? = none
+  is_flag: bool = false
+  gives: Pir.Type = Pir.Type()
 }
 
 /// Which of the atoms of a value comes next.
@@ -371,6 +377,8 @@ export positional fn of_one(l: &Lowered, op: Pir.Op, a: u32, type: Pir.Type) -> 
 export positional fn chosen(l: &Lowered, cond: u32, yes: u32, no: u32) -> u32 {
   if yes == no { return yes }
   if let bits = l.known(cond) { return if bits != 0 then yes else no }
+  // Where it is [no] the second is no other one, as of a `T?` that is one number and is put together again.
+  if let had = l.compared(cond, no) { if had == yes and l.c.type(yes).kind.is_integer() { return yes } }
   return l.give(Pir.Step(op = .select), stack([cond, yes, no]), l.c.type(yes))
 }
 
@@ -704,7 +712,7 @@ export positional fn atom(l: &Lowered, v: u32, nth: u32) -> u32 {
 ///     for k in 0..n { r = .w2(k) }      // what goes on is the number of `w2`, a zero for what `w1` holds, and `k`
 export positional fn tag_of(l: &Lowered, own: Core.Step, class: Pir.Type) -> u32 {
   let types = &l.types[0] else { return l.zero(class) }
-  return l.number(class, Tables.number_of_variant(&types, own.type, own.number))
+  return l.number(class, ConstantTables.number_of_variant(&types, own.type, own.number))
 }
 
 // Finds the atoms of [v] that somebody asks for in its pieces.
@@ -735,6 +743,87 @@ positional fn takes(l: &Lowered, v: u32, spot: Spot, pieces: [u32]) {
 
 /// What stands at [spot] among [pieces].
 export positional fn read_spot(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
+  return l.opened(l.kept_at(spot, pieces), spot)
+}
+
+/// The atom at [spot], of which [x] is what was taken from the pieces or read from memory there.
+export positional fn opened(l: &Lowered, x: u32, spot: Spot) -> u32 {
+  let pattern = spot.pattern else { return x }
+  if spot.is_flag { return l.both(.unequal, .proved, x, l.pattern_in(pattern, spot.type.kind, l.c.type(x))) }
+  return l.into(x, spot.gives)
+}
+
+/// The constant of [type] that is the [pattern] of `none` of the `T?` of the type [optional] that is one number.
+export positional fn none_in(l: &Lowered, optional: u32, pattern: u128, type: Pir.Type) -> u32 {
+  return l.pattern_in(pattern, l.sole_kind(l.row(optional).is.of), type)
+}
+
+/// The type of the one number that a value of [type] is, where that is an id type, and else [type].
+export positional fn counted_as(l: &Lowered, type: u32) -> u32 {
+  let row = l.row(type)
+  if not Types.is_declared_id(row) { return type }
+  let types = &l.types[0] else { return type }
+  return (types.parts(row.is.parts)[0] else Types.Part()).type
+}
+
+/// The type in the code of the one number that `T?` of the type [of] is, where it is one ([Types.Row.none]).
+export positional fn sole(l: &Lowered, of: u32) -> Pir.Type {
+  return l.carded(Pir.single(kind = l.sole_kind(of)))
+}
+
+// The kind of that number in memory, which is that of the number inside every `?` of [of]. That of a `bool` is a byte.
+positional fn sole_kind(l: &Lowered, of: u32) -> Kinds.Kind {
+  var inner = of
+  for _ in 0..Types.most_deep {
+    let is = l.row(inner).is
+    if is.form != .maybe { break }
+    inner = is.of
+  }
+  let kind = l.stored_kind(l.counted_as(inner))
+  return if kind == .bool then .u8 else kind
+}
+
+// The constant [pattern], a number of the width of [kind], in the type [type], which a card has wider.
+positional fn pattern_in(l: &Lowered, pattern: u128, kind: Kinds.Kind, type: Pir.Type) -> u32 {
+  let own = lane_mask(kind)
+  let is_below = kind.is_signed() and pattern > own >> 1
+  let whole = if is_below then pattern | (own ^ greatest(u128)) else pattern
+  return l.constant(type, whole & lane_mask(type.kind))
+}
+
+/// The number that `T?` of the type [of] is for whether it is there, the atom [flag], and what it is: the number
+/// [value] of the code, or the pattern of `none`. A value of the core is no such number, since what is held may be a
+/// `T?` that was put together here.
+export positional fn folds(l: &Lowered, type: u32, of: u32, flag: u32, value: u32) -> u32 {
+  let pattern = l.row(type).none else { return nowhere }
+  let sole = l.sole(of)
+  let there = l.as_type(flag, Pir.single(kind = .bool))
+  let empty = l.pattern_in(pattern, l.sole_kind(of), sole)
+  // A `bool` that was taken apart is put together again from the byte that it was.
+  if let had = l.taken_apart(there, value, empty) { return had }
+  return l.chosen(there, l.into(value, sole), empty)
+}
+
+// The number of which [there] says that it is not [empty] and [value] that it is not 0, if the two are so made.
+positional fn taken_apart(l: &Lowered, there: u32, value: u32, empty: u32) -> u32? {
+  let had = l.compared(there, empty) else { return none }
+  let zero = l.zero(l.c.type(had))
+  let same = l.compared(value, zero) else { return none }
+  return if same == had then had else none
+}
+
+// What [test] holds against [other], if it says that the two are not the same.
+positional fn compared(l: &Lowered, test: u32, other: u32) -> u32? {
+  let step = l.c.step(l.c.maker(test))
+  if step.op != .unequal { return none }
+  let operands = l.c.listed(step.operands)
+  let first = operands[0] else { return none }
+  let second = operands[1] else { return none }
+  return if second == other then first else none
+}
+
+// The same without the working out.
+positional fn kept_at(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
   let piece = pieces[spot.piece] else {
     l.lack(l.at)
     return l.zero(spot.type)
@@ -820,6 +909,13 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
       return
     }
     maybe {
+      if row.none != none {
+        let own = l.sole(is.of)
+        let kind = l.sole_kind(is.of)
+        let is_wider = l.is_carded() and kind.bytes() < own.kind.bytes()
+        l.c.room.push(&to, Piece(type = own, at = at, kept = if is_wider then kind else .none))
+        return
+      }
       let flag = to.count
       l.c.room.push(&to, Piece(type = Pir.single(kind = .bool), at = at))
       l.pieces_of(is.of, sat(at + row.room), &to)
@@ -860,7 +956,7 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
 export positional fn laid(l: &Lowered, one: Piece, image: [u8], at: u32, lane: u32) -> u32 {
   let kind = lies_as(one = one)
   let there = sat(sat(at + one.at) + sat(lane * max(kind.bytes(), 1)))
-  return l.number(Pir.lane(of = one.type), Tables.number_at(image, there, kind))
+  return l.number(Pir.lane(of = one.type), ConstantTables.number_at(image, there, kind))
 }
 
 /// How many pieces a value of [type] has.
@@ -893,6 +989,19 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
       continue
     }
     if is.form == .maybe {
+      if let pattern = row.none {
+        // A `T?` of such a one stands in the same number, so what is asked of that is found there too.
+        if left != 0 and types.row(is.of).none != none {
+          left -= 1
+          of = is.of
+          continue
+        }
+        found.pattern = pattern
+        found.is_flag = left == 0
+        found.type = l.sole(is.of)
+        found.gives = if left == 0 then Pir.single(kind = .bool) else l.plain(l.counted_as(is.of))
+        return found
+      }
       if left == 0 {
         found.type = Pir.single(kind = .bool)
         return found
@@ -1024,6 +1133,23 @@ positional fn gathers(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Li
     l.gathers_one(type, atoms, &at, &to)
     return
   }
+  if is.form == .maybe and row.none != none {
+    // Whether it is there and what it holds make one number. A `T?` of one number that is held makes its own first, of
+    // its own atoms. Either way what is held is a number of the code from here on.
+    let flag = atoms[at.at] else { return }
+    at.at = sat(at.at + 1)
+    let held = stack(Lists.List(u32))
+    if types.row(is.of).none != none {
+      l.gathers(is.of, atoms, &at, &held)
+    } else {
+      let value = atoms[at.at] else { return }
+      l.c.room.push(&held, l.as_type(value, l.plain(l.counted_as(is.of))))
+      at.at = sat(at.at + 1)
+    }
+    let inner = held.get(0) else { return }
+    l.c.room.push(&to, l.folds(type, is.of, flag, inner))
+    return
+  }
   if is.form == .maybe {
     l.c.room.push(&to, l.as_type(atoms[at.at] else nowhere, Pir.single(kind = .bool)))
     at.at = sat(at.at + 1)
@@ -1034,7 +1160,15 @@ positional fn gathers(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Li
   for nth in 0..count {
     let v = atoms[sat(at.at + nth)] else { return }
     if l.type_at(v) != 0 {
-      l.c.room.push(&to, l.one(v))
+      // The number of an id that a function makes while its id type is open can be of a wider type than the id is.
+      let x = l.one(v)
+      let has = l.c.type(x)
+      let lies = l.plain(type)
+      let is_wider = is.form == .plain
+          and has.kind.is_integer()
+          and lies.kind.is_integer()
+          and has.kind.bytes() > lies.kind.bytes()
+      l.c.room.push(&to, if is_wider then l.into(x, lies) else x)
     } else {
       let own = if is.form == .view then Pir.single(kind = .u64) else l.plain(type)
       if own.kind.bytes() == 32 { l.c.room.push_all(&to, l.long(v, 4)) } else { l.c.room.push(&to, l.as_type(v, own)) }
@@ -1079,7 +1213,7 @@ positional fn gathers_one(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to:
   let number = if is_known then l.range(tag).low else Edges.End()
   var found: u32 = 0
   for k in 0..u32(length(parts)) {
-    let own = Tables.number_of_variant(&types, type, k)
+    let own = ConstantTables.number_of_variant(&types, type, k)
     if is_known and own != number { continue }
     let inner = stack(Lists.List(u32))
     let next = stack(Cursor)
@@ -1115,7 +1249,7 @@ positional fn packs(l: &Lowered, type: u32, nth: u32, inner: [u32], to: &Lists.L
   for one in words.used() { l.c.room.push(&to, l.zero(one.type)) }
   let kind = (words.get(0) else Piece()).type
   let size = 8 * u32(max(kind.kind.bytes(), 1))
-  let _ = to.set(index = first, item = l.number(kind, Tables.number_of_variant(&types, type, nth)))
+  let _ = to.set(index = first, item = l.number(kind, ConstantTables.number_of_variant(&types, type, nth)))
   let part = types.parts(row.is.parts)[nth] else Types.Part()
   let own = stack(Lists.List(Piece))
   if part.type != 0 { l.pieces_of(part.type, row.room, &own) else { return } }
@@ -1242,7 +1376,7 @@ export positional fn loads(l: &Lowered, v: u32, type: u32, from: Place, traits: 
       l.set_run(at, words.used())
     } else {
       let x = l.read(spot.type, behind(from, spot.at), traits | .loose)
-      l.sets(at, x)
+      l.sets(at, l.opened(x, spot))
     }
     at = one.next
   }

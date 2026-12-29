@@ -4,6 +4,10 @@
 ///
 /// A number is kept as 256 bits, and a range as its first number and how many more there are. Differences wrap, so this
 /// holds with and without a sign.
+///
+/// A `T?` that is one number (`spec/layout.md` §2) is two items here: whether it is there, which has no byte in a
+/// frame, and behind it the value, which lies there as itself, or as the flag's [Item.pattern] where there is none. So
+/// it is drawn, counted and made smaller as each other `T?` is.
 module Domains
 import Emptied
 import Kinds
@@ -39,7 +43,9 @@ export struct Item {
   many: bool = false       /// It is a view of any length, whose elements are made of [element].
   type: u32 = 0
   kind: Kinds.Kind = .none
-  at: u32 = 0              /// Where it lies in the frame, or in an element.
+  /// Where it lies in the frame, or in an element. [nowhere] for whether a `T?` that is one number is there: no byte
+  /// says that, and the item of the value, which comes next, lies there.
+  at: u32 = 0
   tag: u32 = nowhere       /// The item whose number says whether this is there,
   named: u256 = 0          /// and the number that says so.
   low: u256 = 0            /// The least number that it may be, or length of the view,
@@ -54,6 +60,8 @@ export struct Item {
   element: Spans.Span = Spans.Span()  /// In [Inputs.inner].
   length_at: u32 = 0       /// Where the length lies,
   stride: u32 = 0          /// and how many bytes each element takes.
+  /// Of the flag of a `T?` that is one number the bits that say `none` in the place of its value ([Types.Row.none]).
+  pattern: u128? = none
 }
 
 /// A register that a function takes: what lies at [at] in the frame, or the address of that. The first number of it is
@@ -138,6 +146,16 @@ export positional fn within(one: Item, n: u256) -> u256 {
   let past: u256 = wrap(n - one.low)
   if past <= one.span { return n }
   return wrap(one.low + past % max((one.span + 1), 1))
+}
+
+/// The item of the number that the flag [nth] of [all] is about, of a `T?` that is one number: the next one that has a
+/// byte, behind the flags of the `?` inside.
+export positional fn value_behind(all: [Item], nth: u32) -> Item? {
+  for k in sat(u64(nth) + 1)..length(all) {
+    let one = all[k] else { break }
+    if one.at != nowhere { return one }
+  }
+  return none
 }
 
 /// Whether [one] is not always there, or says whether others are.

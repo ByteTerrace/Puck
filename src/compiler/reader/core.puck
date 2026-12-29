@@ -109,7 +109,9 @@ export enum Op {
   select             /// The second if the first holds, else the third. Both are there.
   hash               /// Hashes the first, from the second as the seed.
   rank               /// A word that has the order of the type.
-  bytes_of           /// How many bytes the type [Step.number] takes, which hangs on what is left open.
+  /// How many bytes the type [Step.number] takes, which hangs on what is left open. For a [Step.sort] of 1 it is the
+  /// greatest number of that id type.
+  bytes_of
   amount             /// The number of a type that is one, which hangs on what is left open.
   positions          /// Which steps of a loop held, as bits.
   // ---- Values of several

@@ -10,6 +10,7 @@ import Operating
 import Operators
 import People
 import Designating
+import Ids
 import Scripting
 import Settling
 import Stirring
@@ -83,6 +84,9 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     )
     return c.broken()
   }
+  if is.marks & (.id | .names) != .none and (found.is == .place or found.is == .value) {
+    return of_id(&c, node, found, name)
+  }
   if is.form == .record and (found.is == .place or found.is == .value) {
     let run = c.s.run(name)
     let parts = c.s.parts(found.type)
@@ -127,6 +131,25 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     return c.broken()
   }
   return no_member(&c, node, found)
+}
+
+// `v.number` of an id, which is read and never written. No id has another member.
+positional fn of_id(c: &Writing.Writer, node: u32, found: Writing.Found, name: [u8]) -> Writing.Found {
+  let is = c.s.row(found.type).is
+  if is.marks & .names != .none {
+    Ids.no_parts(&c, node, found.type)
+    return c.broken()
+  }
+  if name != "number" { return no_member(&c, node, found) }
+  if not Ids.may_convert(&c, found.type) {
+    Ids.private(&c, node, found.type)
+    return c.broken()
+  }
+  let own = Settling.load(&c, found, c.s.first(node))
+  if own.is != .value { return c.broken() }
+  if is.form == .open { return Ids.open_number(&c, own.type, own.value) }
+  let type = (c.s.parts(own.type)[0] else Types.Part()).type
+  return Settling.member_of_copy(&c, own.value, c.draft.part(own.value, 0, type), type)
 }
 
 /// Whether the state of the type [type], of another module, is one that this does not show.

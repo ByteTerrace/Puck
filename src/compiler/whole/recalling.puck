@@ -38,6 +38,17 @@ positional fn digest(c: &Writing.Writer, to: &Lists.List(u8), bytes: [u8]) {
   c.s.kept.push_all(&to, made)
 }
 
+// The pairs of a [Modules.Function.converts], with the text of each name, since a number says which only in one run.
+positional fn put_converts(c: &Writing.Writer, to: &Lists.List(u8), converts: u32) {
+  let pairs = c.s.types_in(converts)
+  for k in 0..length(pairs) / 2 {
+    put(&c, &to, u64(pairs[2 * k] else 0))
+    c.s.kept.push_all(&to, c.s.text(pairs[2 * k + 1] else 0))
+    c.s.kept.push(&to, 0)
+  }
+  put(&c, &to, u64(length(pairs)))
+}
+
 positional fn put(c: &Writing.Writer, to: &Lists.List(u8), number: u64) {
   for k in 0..8u32 { c.s.kept.push(&to, wrap(u8((number >> (8 * k)) & 0xFF))) }
 }
@@ -82,6 +93,7 @@ export positional fn stamp(
     put(&c, &said, u64(u8(f.effect)))
     put(&c, &said, f.compares)
     put(&c, &said, f.ranks)
+    put_converts(&c, &said, f.converts)
     put(&c, &said, f.again)
     put(&c, &said, f.unsure)
     put(&c, &said, u64(f.keeps.count))

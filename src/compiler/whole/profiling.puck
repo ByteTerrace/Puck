@@ -30,6 +30,7 @@ import Shell
 import Stores
 import Supplies
 import Systems
+import Tables
 import Texts
 import Usage
 import Worldmaking
@@ -737,29 +738,33 @@ positional fn called(w: &Work, i: u32) -> Called {
   return Called(name = m.room.joined(["thread ", number]), group = "other threads")
 }
 
-// How often something was met, by its number among the names of [Tally].
-struct Count { number: u32 = 0 name: [u8] = "" count: u64 = 0 }
+// How often something was met. [order] is the `rank` of its name in [Tally.names].
+struct Count { order: u64 = 0 name: [u8] = "" count: u64 = 0 }
 
-struct Tally { names: Interners.Interner counts: Lists.List(u64) }
+struct Tally { names: Interners.Interner counts: Tables.Beside(Interners.Name, u64) }
 
 positional fn add(t: &Tally, room: &Supplies.Supply, name: [u8], count: u64) {
-  let number = t.names.intern(name, &room.from) else {
+  let own = t.names.intern(name, &room.from) else {
     room.mark_short()
     return
   }
-  while t.counts.count <= number and not room.short bound nowhere { room.push(&t.counts, 0) }
-  let _ = t.counts.set(index = number, item = sat((t.counts.get(number) else 0) + count))
+  if not t.counts.cover(last = own, from = &room.from) {
+    room.mark_short()
+    return
+  }
+  let _ = t.counts.set_beside(id = own, item = sat((t.counts.get_beside(own) else 0) + count))
 }
 
 // All that was met, the most first.
 positional fn ranked(t: &Tally, room: &Supplies.Supply) -> [Count] {
-  let all: &[Count] = room.zeros(t.counts.count)
+  let all: &[Count] = room.zeros(t.names.count())
+  let met = t.names.ids()
   for k in 0..length(all) {
-    // [add] counts only under a number that [Tally.names] gave, so each count has its name.
-    let name = t.names.text(u32(k)) else { break }
-    all[k] = Count(number = u32(k), name = name, count = t.counts.get(k) else 0)
+    let own = met.get_run(u32(k)) else { break }
+    let name = t.names.text(own) else { break }
+    all[k] = Count(order = rank(own), name = name, count = t.counts.get_beside(own) else 0)
   }
-  room.sort(items = &all, less = (a, b) { if a.count != b.count { a.count > b.count } else { a.number < b.number } })
+  room.sort(items = &all, less = (a, b) { if a.count != b.count { a.count > b.count } else { a.order < b.order } })
   return all
 }
 

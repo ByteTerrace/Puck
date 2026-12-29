@@ -25,7 +25,8 @@ fn choose(n: u32 in 0..=40) -> u64 depth 64 bound 1000000 {
 fn wide(n: u32 in 0..=40) -> u64 depth 64 bound 1000000 {
   if n == 0 { return 1 }
   let room = stack([u64; 256])
-  room[n] = u64(n)
+  // Every element is written, so that the buffer cannot be done without.
+  for i: u32 in 0..256 { room[i] = u64(i) }
   let below = near(n = n - 1)
   return wrap(below + (room[n] else 0))
 }

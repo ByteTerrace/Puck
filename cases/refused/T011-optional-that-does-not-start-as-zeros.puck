@@ -1,0 +1,11 @@
+// Code for any `zeroed` type takes zeros for what one begins with, and a struct with a `u32 in 0..=9?` begins otherwise.
+module NotZeroed
+
+struct Slot { at: u32 in 0..=9? }
+
+fn count(items: [T]) -> u64 where T in zeroed { return length(items) }
+
+fn slots() -> u64 {
+  let kept = stack([Slot; 2])
+  return count(items = kept)  // says T011 placeholder
+}

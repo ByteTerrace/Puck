@@ -728,6 +728,8 @@ export positional fn has_order(c: &Writing.Writer, type: u32) -> bool {
   let row = c.s.row(type)
   if row.is.form == .choice { return row.is.marks & (.set | .optional) == .none and row.traits & .holds == .none }
   if row.is.form == .open { return row.is.marks & .number == .none }
+  // An id has the order of its number.
+  if Types.is_declared_id(row) { return true }
   let kind = row.is.kind
   let is_number = kind.is_integer() or kind == .fixed32 or kind == .fixed64 or kind == .unit64 or kind == .bool
   return row.is.form == .plain and row.is.lanes == 1 and is_number and kind.bytes() <= 8
