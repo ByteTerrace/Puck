@@ -77,7 +77,7 @@ positional fn stopped(role: [u8], wheel: u32) -> u32 {
   let given = stack([u32; 1])
   given[0] = wheel
   if role == "--in-host" {
-    turn(address(given))
+    turn(given = address(given))
     return 3
   }
   let memory = Os.reserve(bytes = Faults.room)
