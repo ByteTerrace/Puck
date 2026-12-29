@@ -25,7 +25,7 @@ enum Sort: u8 {
   other = 0   // Not of these commands.
   own = 1     // It says which compiler made it ([CacheDigests.put_front]).
   object = 2  // What a plan takes, or a plan: the same from any compiler that makes it, and named by all its bytes.
-  proved = 3  // The sources that passed ([Verdicts]), what their names stand for, and the lock of the folder.
+  proved = 3  // The sources that passed ([Verdicts]), what their names stand for, the lines that hold, and the lock.
   draft = 4   // What a command began to write.
 }
 
@@ -41,7 +41,7 @@ positional fn is_hex(text: [u8]) -> bool {
   return all(for c in text { Texts.is_lower_hex(c = c) })
 }
 
-const proved: [[u8]] = ["verdicts", "names", "lock"]
+const proved: [[u8]] = ["verdicts", "names", "lines", "lock"]
 
 // Which file one with the [name] is.
 positional fn sort_of(name: [u8]) -> Sort {
@@ -65,7 +65,7 @@ positional fn named(name: [u8]) -> Sort {
 
 example {
   sort_of("verdicts") == .proved and sort_of("names") == .proved and sort_of("lock") == .proved
-  sort_of("names.123.new") == .draft and sort_of("verdicts.5.new") == .draft
+  sort_of("lines") == .proved and sort_of("names.123.new") == .draft and sort_of("verdicts.5.new") == .draft
   sort_of("notes.txt") == .other
       and sort_of("a.12.new") == .other
       and sort_of("") == .other
