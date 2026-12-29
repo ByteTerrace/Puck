@@ -17,10 +17,11 @@ export enum Action: u32 {
   water = 11
 }
 
-/// A prompt names the same object and action that a press will use.
+/// A prompt names the same object and action that a press will use. For [Action.split], [socket] names the car end.
 export struct Offer {
   action: Action = .idle
   car: u32 in 0..Train.cars = 0
+  socket: u32 in 0..2 = 0
   point: fixed64x3 = (0, 0, 0)
 }
 
@@ -29,7 +30,7 @@ export struct Home {
   full: bool = false
   locker: fixed64 in 0..=1 = 0
   crate: fixed64 in 0..=1 = 0
-  rain: u32 in 0..=90 = 0
+  rain: u32 in 0..=96 = 0
   growth: fixed64 in 0..=1 = 0
   doors: [fixed64 in 0..=1; Train.cars] = 0
   light: [fixed64 in 0..=1; Train.cars] = 0
@@ -37,14 +38,17 @@ export struct Home {
 
 /// The object at the front of the room, if close enough to reach.
 export positional fn fixture(h: Home, i: u32 in 0..Train.cars, p: fixed64x2) -> Offer {
-  if p.y > -0.83 or (i != 0 and p.x > 0.68) { return Offer() }
-  let what = if i == 0 then Action.drive
-      else if i == Train.bunk then Action.rest
+  if i == 0 {
+    if p.y > -1.45 { return Offer() }
+    return Offer(action = .drive, car = 0, point = (0, -3.1, 1.75))
+  }
+  if p.y > -1.05 or p.x > 0.72 { return Offer() }
+  let what = if i == Train.bunk then Action.rest
       else if i == Train.garden then Action.water
       else if h.full then Action.unpack
       else if h.open then Action.stow
       else Action.unlock
-  return Offer(action = what, car = i, point = (if i == 0 then 0 else -1, -2, 1.5))
+  return Offer(action = what, car = i, point = (-1.15, -2.55, 1.6))
 }
 
 /// Begin a room action and light its lamp.
@@ -54,19 +58,19 @@ export positional fn use(h: &Home, offer: Offer) {
     unlock { h.open = true }
     stow { h.full = true h.open = false }
     unpack { h.open = true h.full = false }
-    water { h.rain = 90 }
+    water { h.rain = 96 }
     else { }
   }
 }
 
 /// The shutter waits for the crate to clear it.
 export positional fn tend(h: &Home, doorway: u32 in 0..Train.cars?) {
-  h.crate = clamp(h.crate + (if h.full then 0.046 else -0.046))
+  h.crate = clamp(h.crate + (if h.full then 0.048 else -0.048))
   h.locker = clamp(h.locker + (if h.open or (h.crate < 1 and h.full) then 0.12 else -0.12))
   h.rain = sat(h.rain - 1)
-  h.growth = clamp(h.growth + (if h.rain > 0 then 0.016 else -0.002))
+  h.growth = clamp(h.growth + (if h.rain > 0 then 0.018 else -0.0008))
   for i in 0..Train.cars {
     h.doors[i] = clamp(h.doors[i] + (if doorway == i then 0.34 else -0.1))
-    h.light[i] = clamp(h.light[i] - 0.024)
+    h.light[i] = clamp(h.light[i] - 0.02)
   }
 }

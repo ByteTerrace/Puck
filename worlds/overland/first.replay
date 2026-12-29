@@ -1,25 +1,25 @@
-# Back up the slope to the red sleeper. Check the cab, cross the pin and use the side door.
+# Back up to the red sleeper, couple it, check the bridge view, cross the gangway and climb down beside the giant tyres.
 world overland
 seed 7
 
 1 gamepad 1
-15 stick 1 left 0 1
-240 stick 1 left 0 0
-270 holds overland f56867fa2ee622b98ad1a913196d7d2f
-280 press 1 east
-283 release 1 east
-320 press 1 north
-323 release 1 north
-338 press 1 east
-341 release 1 east
-355 stick 1 left 0 1
-480 holds overland c8bb02d8b963e07647814f8756b2c873
-482 stick 1 left 0 0
-490 stick 1 left 1 0
-508 stick 1 left 0 0
-520 press 1 north
-523 release 1 north
-560 press 1 east
-563 release 1 east
-600 holds overland a8e455a20cd8e1f7e65f1c53021be100
-620 end
+25 stick 1 left 0 1
+215 stick 1 left 0 0
+228 holds overland 54ecc687b84ee778795bef89883a574e
+235 press 1 east
+238 release 1 east
+255 press 1 north
+258 release 1 north
+270 press 1 east
+273 release 1 east
+285 stick 1 left 0 1
+430 stick 1 left 0 0
+435 holds overland f9a74c6a5e6aa2a90467e860958025a1
+440 stick 1 left 1 0
+468 stick 1 left 0 0
+475 press 1 north
+478 release 1 north
+505 press 1 east
+508 release 1 east
+530 holds overland aaf7935a93997b9f02aa3cd4008e7a54
+550 end

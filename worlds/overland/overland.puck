@@ -17,6 +17,7 @@ export state {
   prompt: Rooms.Offer
   soles: fixed64x3 = (0, 0, 0)
   right: fixed64x2 = (1, 0)
+  prev_car: u32 in 0..Train.cars? = 0
   pulse: u32 in 0..=10 = 0
   effects: Haptics.Effects
 }
@@ -39,9 +40,11 @@ tick {
     if w.driving then pad.push.x else 0,
     w.driving and pad.is_down(some = .south),
   )
+  // Turn the viewer with the car they stand in, but never snap yaw when crossing into a rear-coupled car.
   if let i = w.car {
-    let now = rig.units[i].frame.right
-    if not w.driving { eye.yaw += Camera.offset(Train.inside(was, now), 0) }
+    if prev_car == i and not w.driving {
+      eye.yaw += Camera.offset(Train.inside(was, rig.units[i].frame.right), 0)
+    }
   }
   Walker.walk(&people[0], &rig, &home, pad, eye.yaw)
   prompt = Walker.offer(w, rig, home)
@@ -52,37 +55,41 @@ tick {
   if toggle { eye.first = not eye.first }
   Camera.film(&eyes[0], w, rig, pad.right_stick, toggle or was_driving != w.driving or was_inside != (w.car != none))
   soles = Walker.feet(w, rig)
+  prev_car = w.car
   right = if let i = w.car then rig.units[i].frame.right else (1, 0)
   pulse = if rig.knock == 18 then 10
+      else if rig.blocked then 7
       else if w.used != Rooms.Action.idle or w.jumped then 4
       else if w.step then 2
       else sat(pulse - 1)
   effects = Haptics.Effects(
     low = u8(pulse * 22 + round(rig.work * 28)),
     high = u8(pulse * 13),
-    light = if rig.near != none then 0xffab23 else 0x14c4bb,
+    light = if rig.block_timer > 0 then 0xe8453c else if rig.near != none then 0xffab23 else 0x14c4bb,
   )
 }
 
-// Save at the pin while the train is still rolling. Both copies must carry
-// the same passenger across, then keep their feet fixed on the moving floor.
+// Save at the pin while the train is still rolling, with the sleeper coupled by its rear end. Both copies must carry
+// the same passenger across without flipping the view, then keep their feet fixed on the moving floor.
 example {
   let own = stack(State)
   begin(own = &own, pad = Gamepads.Gamepad())
-  own.rig.units[Train.bunk].frame.at = (0.16, 9.4)
+  own.rig.units[Train.bunk].frame = Train.Frame(at = (0.16, Train.pin * 2 + 0.35), right = (-1, 0))
   tick(own = &own, pad = Gamepads.Gamepad(left_trigger = 1))
-  own.rig.caught and own.effects.low > 150 and own.rig.count == 2
+  own.rig.caught and own.effects.low > 150 and own.rig.count == 2 and own.rig.units[Train.bunk].toward_cab == 1
   own.rig.speed = 9
   tick(own = &own, pad = Gamepads.Gamepad(pressed = .north))
-  own.people[0].at = (0, 4.39)
+  let yaw_before = own.eyes[0].yaw
+  own.people[0].at = (0, Train.pin - 0.12)
   let saved = stack(State)
   saved = own
-  for t in 0..14 {
-    let hand = if t < 6 then Gamepads.Gamepad(push = (0, 1)) else Gamepads.Gamepad()
+  for t in 0..16 {
+    let hand = if t < 8 then Gamepads.Gamepad(push = (0, 1)) else Gamepads.Gamepad()
     tick(own = &own, pad = hand)
     tick(own = &saved, pad = hand)
     own.soles == saved.soles and own.rig.speed == saved.rig.speed
   }
+  abs(own.eyes[0].yaw - yaw_before) < 0.05
   let p = own.people[0].at
   let at = own.soles
   tick(own = &own, pad = Gamepads.Gamepad())

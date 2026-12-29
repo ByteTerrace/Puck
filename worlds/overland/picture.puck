@@ -1,5 +1,5 @@
-/// A low sun, striped sandstone and enamel bodies. The far wall stays up in the cutaway so that the windows frame the
-/// ground moving past the room.
+/// A low sun, striped sandstone and giant 1950s overland cars. Indoors in third person only the wall standing between
+/// the camera and the walker lowers smoothly, keeping full-height windows, lamps, shelves and far roof eaves intact.
 module Picture
 import Cameras
 import Cels
@@ -18,7 +18,9 @@ const quad: [float32x2; 6] = [(0, 0), (1, 0), (0, 1), (0, 1), (1, 0), (1, 1)]
 
 const glass: float32x3 = (0.045, 0.26, 0.36)
 const lamp: float32x3 = (1.8, 1.27, 0.36)
+const warn: float32x3 = (1.9, 0.26, 0.18)
 const salt: float32x3 = (1, 0.88, 0.66)
+const wood: float32x3 = (0.58, 0.31, 0.14)
 const horizon: float32x3 = (1, 0.64, 0.42)
 
 pass lens: compute(2) {
@@ -83,10 +85,10 @@ pass dunes: graphics(screen, depth) {
     for j in 0..Train.cars {
       let f = shown(game.rig.units[j].frame)
       let a = p - f.at
-      let local = abs(Train.inside(f.right, a + (0.76, -1.14)))
-      if local.x < 2.44 and local.y < 4.22 { shade = 0.75 }
+      let local = abs(Train.inside(f.right, a + (1.35, -1.95)))
+      if local.x < 3.55 and local.y < 5.35 { shade = 0.76 }
       let under = abs(Train.inside(f.right, a))
-      if under.x < 2.08 and under.y < 3.29 { shade = 1 }
+      if under.x < 2.95 and under.y < 4.55 { shade = 1 }
     }
     for j in 0..Land.towers {
       let rock = shown(Land.rocks[j])
@@ -99,7 +101,7 @@ pass dunes: graphics(screen, depth) {
     let foot = p - (boots.x, boots.y)
     if Vectors.dot(a = foot, b = foot) < 0.26 and shown(game.people[0].car) == none { shade = 1 }
     c = Cels.mix(c, (0.21, 0.108, 0.205), shade) * (1 + grain + drift * 0.022)
-    (Cels.mix(c, horizon, smoothstep(60, 460, distance) * 0.87), 1)
+    (Cels.mix(c, horizon, smoothstep(70, 500, distance) * 0.85), 1)
   }
   draw 6, instances = cells * cells
 }
@@ -109,111 +111,174 @@ positional fn box(at: float32x3, half: float32x3, paint: float32x3) -> Block {
   return Block(at = at, half = half, paint = paint)
 }
 
+// Clip a wall block vertically down to [cap] so occluding walls glide down softly instead of popping out.
+positional fn trimmed(b: Block, cap: float32) -> Block {
+  let lo = b.at.z - b.half.z
+  let hi = min(b.at.z + b.half.z, cap)
+  if hi <= lo + 0.01 { return Block() }
+  return box((b.at.x, b.at.y, (lo + hi) * 0.5), (b.half.x, b.half.y, (hi - lo) * 0.5), b.paint)
+}
+
 positional fn paint_of(car: u32) -> float32x3 {
-  if car == Train.bunk { return (0.83, 0.045, 0.12) }
-  if car == Train.store { return (0.065, 0.27, 0.94) }
-  if car == Train.garden { return (0.018, 0.63, 0.28) }
-  return (1, 0.32, 0.025)
+  if car == Train.bunk { return (0.84, 0.055, 0.13) }
+  if car == Train.store { return (0.068, 0.28, 0.94) }
+  if car == Train.garden { return (0.02, 0.64, 0.28) }
+  return (1, 0.34, 0.03)
 }
 
 positional fn shell(
   k: u32,
   car: u32 in 0..Train.cars,
   live: bool,
-  near: bool,
+  near_front: bool,
+  near_back: bool,
+  warn_tail: bool,
   open: float32,
   front: bool,
   back: bool,
   cut: bool,
+  peer_cut: bool,
   eye: float32x2,
 ) -> Block {
   let enamel = paint_of(car)
-  let bright = if live or near then lamp else Paints.teal
+  let bright = if live or near_front or near_back then lamp else Paints.teal
   let s: float32 = if k % 2 == 0 then -1 else 1
   let along: float32 = if k % 4 < 2 then -1 else 1
   let linked = if s < 0 then front else back
-  let hide_side = cut and eye.x * s > 0.2
-  let hide_end = cut and eye.y * s > 0.2
-  if k == 0 { return box((0, 0, -0.27), (1.83, 3.6, 0.19), Paints.ink) }
-  if k == 1 { return box((0, 0, -0.065), (1.8, 3.59, 0.065), (0.23, 0.29, 0.32)) }
-  if k < 4 { return box((s * 1.56, 0, 0.01), (0.09, 3.52, 0.01), Paints.brass) }
-  if k < 8 { return box((s * 1.84, along * 2.29, 0.52), (0.39, 1.27, 0.085), enamel) }
-  if k < 12 {
-    return box(
-      (s * 1.7, along * 2.17, if hide_side then 0.09 else 0.48),
-      (0.1, 1.42, if hide_side then 0.09 else 0.48),
-      enamel,
-    )
+  let near_end = if s < 0 then near_front else near_back
+  // Soft directional cutaway: only walls facing the camera glide down; all other walls stay full height (2.75 m).
+  // Corner posts stay up unless the camera looks directly through that corner, so headers never float unsupported.
+  let drop_side: float32 = if cut then smoothstep(0.18, 0.56, eye.x * s) else 0
+  let drop_end: float32 = if cut then smoothstep(0.18, 0.56, eye.y * s) else 0
+  let drop_corner: float32 = if cut then smoothstep(0.55, 0.92, eye.x * s + eye.y * along) else 0
+  let side_cap: float32 = 2.8 - drop_side * 2.48
+  let end_cap: float32 = 2.8 - drop_end * 2.48
+  let corner_cap: float32 = 2.8 - drop_corner * 2.48
+  // 0..3: heavy overland underbody frame, deck floor and brass floor trim.
+  if k == 0 { return box((0, 0, -0.42), (2.06, 4.55, 0.32), Paints.ink) }
+  if k == 1 { return box((0, 0, -0.07), (2.02, 4.52, 0.07), (0.24, 0.29, 0.33)) }
+  if k < 4 { return box((s * 1.76, 0, 0.015), (0.1, 4.42, 0.015), Paints.brass) }
+  // 4..7: heavy giant wheel-arch fenders and axle struts.
+  if k < 8 { return box((s * 2.52, along * 3.15, 0.32), (0.64, 1.48, 0.12), enamel) }
+  // 8..11: lower side wainscoting, flanking the central side doorway.
+  if k < 12 { return trimmed(box((s * 1.94, along * 2.7, 0.56), (0.11, 1.82, 0.56), enamel), side_cap) }
+  // 12..15: cream window sills along the side walls.
+  if k < 16 { return trimmed(box((s * 1.89, along * 2.7, 1.14), (0.15, 1.76, 0.06), salt), side_cap) }
+  // 16..19: door jamb pillars framing the central side entry.
+  if k < 20 { return trimmed(box((s * 1.95, along * 0.92, 1.38), (0.13, 0.11, 1.38), salt), side_cap) }
+  // 20..23: mid-window mullions creating paired panoramic side windows.
+  if k < 24 { return trimmed(box((s * 1.95, along * 2.72, 1.75), (0.11, 0.1, 0.62), Paints.teal), side_cap) }
+  // 24..27: full-height corner posts.
+  if k < 28 { return trimmed(box((s * 1.91, along * 4.42, 1.38), (0.16, 0.15, 1.38), Paints.teal), corner_cap) }
+  // 28..29: upper side wall frieze/header (stays full height on non-occluding walls!).
+  if k < 30 { return trimmed(box((s * 1.95, 0, 2.5), (0.12, 4.5, 0.24), enamel), side_cap) }
+  // 30..33: warm glowing interior wall sconces mounted high on both side walls.
+  if k < 34 { return trimmed(box((s * 1.8, along * 2.1, 2.14), (0.08, 0.14, 0.12), bright), side_cap) }
+  // 34..37: sliding side door & glowing door handle bar.
+  if k < 36 { return trimmed(box((s * 1.93, open * 1.68, 1.18), (0.075, 0.84, 1.16), Paints.teal), side_cap) }
+  if k < 38 { return trimmed(box((s * 2.02, open * 1.68, 1.42), (0.036, 0.44, 0.075), bright), side_cap) }
+  // 38..49: boarding landing grate and 4-rung steel ladder hanging between the giant front and rear tyres.
+  if k < 40 { return box((s * 2.34, 0, -0.1), (0.32, 0.94, 0.06), Paints.brass) }
+  if k < 48 {
+    let rung = float32((k - 40) / 2)
+    return box((s * 2.48, 0, -0.52 - rung * 0.42), (0.11, 0.64, 0.055), if k / 2 % 2 == 0 then Paints.brass else salt)
   }
-  if k < 16 {
-    if hide_side { return Block() }
-    return box((s * 1.71, along * 0.81, 1.13), (0.12, 0.09, 1.13), salt)
-  }
-  if k < 20 {
-    if hide_side or (cut and eye.y * along > 0.2) { return Block() }
-    return box((s * 1.65, along * 3.49, 1.13), (0.14, 0.13, 1.13), Paints.teal)
-  }
-  if k < 22 {
-    if cut { return Block() }
-    return box((s * 1.73, 0, 2.12), (0.12, 3.58, 0.17), enamel)
-  }
-  if k < 24 {
-    if hide_side { return Block() }
-    return box((s * 1.69, open * 1.47, 0.99), (0.068, 0.72, 0.99), Paints.teal)
-  }
-  if k < 26 {
-    if hide_side { return Block() }
-    return box((s * 1.77, open * 1.47, 1.24), (0.034, 0.39, 0.067), bright)
-  }
-  if k < 28 {
-    return box((s * 2, 0, -0.69), (0.23, 0.73, 0.065), Paints.brass)
-  }
-  if k < 32 {
-    if cut and eye.y * along > 0.2 { return Block() }
-    return box((s * 1.27, along * 3.48, 0.42), (0.45, 0.12, 0.42), enamel)
-  }
-  if k < 34 {
-    if linked or hide_end { return Block() }
-    return box((0, s * 3.49, 0.42), (0.83, 0.11, 0.42), enamel)
-  }
-  if k < 36 {
-    if cut { return Block() }
-    return box((0, s * 3.46, 2.14), (1.73, 0.14, 0.13), enamel)
-  }
-  if k < 40 {
-    if cut and eye.y * along > 0.2 { return Block() }
-    return box((s * 1.34, along * 3.63, 0.55), (0.22, 0.06, 0.13), bright)
-  }
-  if k < 44 and linked { return Block() }
-  if k < 42 { return box((0, s * 4.04, -0.29), (0.25, 0.46, 0.16), Paints.ink) }
-  if k < 44 {
-    return box(
-      (0, s * 4.38, -0.19),
-      (0.33, 0.12, 0.16),
-      if near then lamp else if s < 0 then Cels.kingfisher else Paints.brass,
-    )
-  }
-  if k < 46 {
-    if k == 45 and back { return box((0, Train.pin, -0.05), (0.84, Train.pin - Train.end, 0.05), Paints.brass) }
-    return Block()
-  }
-  if cut { return Block() }
-  if k == 46 { return box((0, 0, 2.31), (1.87, 3.64, 0.09), salt) }
-  if k == 47 { return box((0, 0, 2.406), (1.36, 3.36, 0.012), enamel) }
-  if k < 50 { return box((s * 1.6, 0, 2.51), (0.075, 3.47, 0.12), Paints.ink) }
-  if k < 54 { return box((s * 1.36, along * 3.61, 2.22), (0.112, 0.07, 0.082), bright) }
+  if k < 52 { return box((s * 2.48, along * 0.66, -1.04), (0.07, 0.065, 0.96), Paints.ink) }
+  // 52..63: full-height end walls, doorway jambs, end headers and marker lamps.
+  // The cab's front end is a wide panoramic ship's-bridge windshield (waist-high console wall with cream sill).
   if k < 56 {
-    if car == 0 { return box((s * 1.46, -2.79, 2.71), (0.14, 0.29, 0.27), bright) }
-    if car == Train.bunk { return box((s * 1.34, 1.7, 2.91), (0.29, 1.1, 0.49), enamel) }
-    if car == Train.store { return box((s * 1.31, 0, 3.14), (0.35, 3.02, 0.73), enamel) }
-    return box((s * 1.34, 0, 3.86), (0.13, 0.13, 1.47), Paints.teal)
+    if car == 0 and along < 0 {
+      return trimmed(box((s * 1.42, -4.44, 0.56), (0.56, 0.12, 0.56), enamel), corner_cap)
+    }
+    return trimmed(box((s * 1.42, along * 4.44, 1.24), (0.56, 0.12, 1.24), enamel), corner_cap)
   }
   if k < 58 {
-    if car == Train.garden { return box((s * 1.34, 0, 5.05), (0.54, 1.21, 0.53), enamel) }
-    if car == Train.bunk { return box((s * 1.34, 1.7, 3.52), (0.21, 0.72, 0.15), salt) }
-    if car == Train.store { return box((s * 1.31, 0, 3.92), (0.38, 3.07, 0.07), salt) }
-    return box((s * 1.99, -2.55, 1.47), (0.17, 0.08, 0.24), glass)
+    if linked { return Block() }
+    if car == 0 and s < 0 { return trimmed(box((0, -4.45, 0.56), (1.88, 0.12, 0.56), enamel), end_cap) }
+    return trimmed(box((0, s * 4.45, 0.56), (0.94, 0.11, 0.56), enamel), end_cap)
   }
+  if k < 60 {
+    if peer_cut and linked { return Block() }
+    return trimmed(box((0, s * 4.44, 2.5), (1.96, 0.14, 0.24), enamel), end_cap)
+  }
+  if k < 64 { return trimmed(box((s * 1.54, along * 4.6, 0.64), (0.26, 0.07, 0.15), bright), corner_cap) }
+  // 64..67: heavy couplers & sockets (glowing golden-amber when answering, red flash on blocked bump).
+  if k < 68 and linked { return Block() }
+  if k < 66 {
+    if car == 0 and s < 0 { return box((0, -4.82, 0.08), (1.92, 0.28, 0.48), Paints.ink) }
+    return box((0, s * 5.15, -0.34), (0.3, 0.62, 0.19), Paints.ink)
+  }
+  if k < 68 {
+    if car == 0 and s < 0 { return box((0, -5.02, 0.36), (1.58, 0.12, 0.14), Paints.brass) }
+    let socket_col = if warn_tail and s > 0 then warn
+        else if near_end then lamp
+        else if s < 0 then Cels.kingfisher
+        else Paints.brass
+    return box((0, s * 5.62, -0.22), (0.4, 0.18, 0.22), socket_col)
+  }
+  // 68..69: gangway bridges (filled in vertex pass for the lower-indexed car of each coupled pair).
+  if k < 70 { return Block() }
+  // 70..73: exposed timber ceiling rafters (indoors keeps the far-end rafter so it frames the room without crossing over
+  // the walker or fixtures).
+  if k < 74 {
+    let beam_y: float32 = -3.65 + float32(k - 70) * 2.43
+    if cut and eye.y * beam_y > -2.6 { return Block() }
+    return box((0, beam_y, 2.66), (1.88, 0.12, 0.09), wood)
+  }
+  // 74..75: roof panels; indoors keeps only a warm far-end canopy strip (on the current room, never over a gangway).
+  if k < 76 {
+    let half_s: float32 = if k == 74 then -1 else 1
+    if cut {
+      if peer_cut or eye.y * half_s > -0.25 { return Block() }
+      return box((0, half_s * 3.98, 2.75), (2.1, 0.62, 0.1), salt)
+    }
+    return box((0, half_s * 2.28, 2.75), (2.12, 2.3, 0.1), salt)
+  }
+  if cut { return Block() }
+  // 76..93: iconic 1950s overland train roof superstructures readable from 250 m!
+  if k == 76 { return box((0, 0, 2.86), (1.52, 4.24, 0.015), enamel) }
+  if k < 79 {
+    let rs: float32 = if k == 77 then -1 else 1
+    return box((rs * 1.88, 0, 2.98), (0.08, 4.35, 0.14), Paints.ink)
+  }
+  if k < 83 {
+    let rs: float32 = if k % 2 == 0 then -1 else 1
+    let ra: float32 = if k < 81 then -1 else 1
+    return box((rs * 1.56, ra * 4.56, 2.58), (0.14, 0.08, 0.1), bright)
+  }
+  if car == 0 {
+    // Ship's bridge wheelhouse, panoramic bridge glass, overhanging visor, searchlights, exhaust stacks and radio mast!
+    if k == 83 { return box((0, -3.05, 3.32), (1.96, 1.48, 0.56), enamel) }
+    if k == 84 { return box((0, -3.45, 3.42), (2.02, 1.15, 0.24), glass) }
+    if k == 85 { return box((0, -3.18, 3.92), (2.12, 1.68, 0.1), salt) }
+    if k < 88 { return box((s * 1.62, -4.52, 4.16), (0.22, 0.36, 0.22), lamp) }
+    if k < 90 { return box((s * 1.48, -1.25, 3.85), (0.2, 0.2, 1.08), Paints.ink) }
+    if k == 90 { return box((0, -2.25, 4.85), (0.13, 0.13, 0.96), Paints.teal) }
+    if k == 91 { return box((0, -2.25, 5.65), (1.08, 0.13, 0.15), lamp) }
+    return Block()
+  }
+  if car == Train.bunk {
+    // Cosy stepped clerestory sleeper lofts with warm amber windows and brass stovepipe chimney!
+    if k < 85 { return box((s * 1.44, 0.2, 3.16), (0.4, 2.5, 0.4), enamel) }
+    if k < 87 { return box((s * 1.44, 0.2, 3.64), (0.44, 2.56, 0.09), salt) }
+    if k < 89 { return box((s * 1.86, 0.2, 3.22), (0.04, 1.95, 0.18), bright) }
+    if k == 89 { return box((-1.36, -2.95, 3.45), (0.16, 0.16, 0.68), Paints.ink) }
+    if k == 90 { return box((-1.36, -2.95, 4.18), (0.24, 0.24, 0.08), Paints.brass) }
+    return Block()
+  }
+  if car == Train.store {
+    // Industrial supply containers + tall yellow-brass overhead gantry crane arches!
+    if k < 85 { return box((s * 1.48, 0.1, 3.34), (0.44, 3.48, 0.56), enamel) }
+    if k < 87 { return box((s * 1.48, 0.1, 3.96), (0.47, 3.52, 0.08), salt) }
+    if k < 91 { return box((s * 1.62, along * 2.55, 3.65), (0.14, 0.14, 0.9), Paints.brass) }
+    if k < 93 { return box((0, (if k == 91 then -1 else 1) * 2.55, 4.46), (1.76, 0.16, 0.14), Paints.brass) }
+    return Block()
+  }
+  // Garden: soaring glass conservatory pavilions, teal ribs, lush green canopy tops & warm grow-lanterns!
+  if k < 85 { return box((s * 1.46, 0, 3.62), (0.46, 2.86, 0.85), glass) }
+  if k < 87 { return box((s * 1.46, 0, 4.62), (0.52, 2.94, 0.2), enamel) }
+  if k < 91 { return box((s * 1.46, along * 2.1, 3.85), (0.52, 0.12, 1.08), Paints.teal) }
+  if k < 93 { return box((s * 1.46, 0, 4.96), (0.26, 1.4, 0.16), bright) }
   return Block()
 }
 
@@ -226,43 +291,87 @@ positional fn furniture(
   rain: float32,
   glow: float32,
   seated: bool,
+  cut: bool,
+  eye: float32x2,
 ) -> Block {
   let s: float32 = if k % 2 == 0 then -1 else 1
   let lit = Cels.mix(Paints.brass, lamp, glow)
+  let right_drop: float32 = if cut then smoothstep(0.16, 0.54, eye.x) else 0
+  let right_cap: float32 = 2.8 - right_drop * 2.46
   if car == 0 {
-    if k == 0 { return box((0, -2.99, 0.5), (1.52, 0.36, 0.5), Paints.teal) }
-    if k == 1 { return box((0, -2.61, 0.96), (0.55, 0.075, 0.23), Paints.ink) }
-    if k == 2 { return box((0, -2, 0.35), (0.44, 0.42, 0.35), Paints.teal) }
-    if k == 3 { return box((0, -1.66, 0.89), (0.43, 0.085, 0.46), paint_of(0)) }
-    if k < 6 { return box((s * 0.32, -2.46, 1.04), (0.054, 0.07, 0.2), if seated then lamp else lit) }
+    // Ship's bridge console, helm seat, glowing throttles, navigation map table and radar gauges.
+    if k == 0 { return box((0, -3.75, 0.56), (1.72, 0.44, 0.56), Paints.teal) }
+    if k == 1 { return box((0, -3.32, 1.12), (0.72, 0.1, 0.26), Paints.ink) }
+    if k == 2 { return box((0, -2.85, 0.36), (0.48, 0.44, 0.36), Paints.teal) }
+    if k == 3 { return box((0, -2.46, 0.84), (0.46, 0.09, 0.36), paint_of(0)) }
+    if k < 6 { return box((s * 0.4, -3.16, 1.24), (0.06, 0.08, 0.24), if seated then lamp else lit) }
     if k < 10 {
-      return box(
-        ((float32(k) - 7.5) * 0.11, -2.52, 1.066),
-        (0.039, 0.027, 0.031),
-        Cels.mix(Cels.kingfisher, lamp, glow),
+      return box(((float32(k) - 7.5) * 0.14, -3.22, 1.26), (0.048, 0.032, 0.038), Cels.mix(Cels.kingfisher, lamp, glow))
+    }
+    if k == 10 { return trimmed(box((1.58, -2.3, 0.55), (0.28, 1.1, 0.55), wood), right_cap) }
+    if k == 11 { return trimmed(box((1.58, -2.3, 1.12), (0.24, 0.85, 0.03), salt), right_cap) }
+    if k == 12 { return box((0, -4.34, 1.14), (1.84, 0.14, 0.05), salt) }
+  } else if car == Train.bunk {
+    // Warm sleeper bunk on left + timber bookshelf, desert map and bedside lamp on right!
+    if k == 0 { return box((-1.26, -2.45, 0.24), (0.56, 1.38, 0.24), wood) }
+    if k == 1 { return box((-1.26, -2.45, 0.56), (0.54, 1.34, 0.11), salt) }
+    if k == 2 { return box((-1.26, -3.42, 0.74), (0.44, 0.3, 0.08), Paints.cream) }
+    if k == 3 { return box((-1.26, -1.9, 0.71), (0.56, 0.78, 0.055), paint_of(car)) }
+    if k == 4 { return box((-1.48, -3.52, 1.66), (0.2, 0.2, 0.22), lit) }
+    if k == 5 { return trimmed(box((1.62, -2.4, 0.52), (0.24, 1.15, 0.52), wood), right_cap) }
+    if k == 6 { return trimmed(box((1.62, -2.4, 1.48), (0.22, 1.05, 0.06), wood), right_cap) }
+    if k < 10 {
+      return trimmed(
+        box(
+          (1.62, -3.05 + float32(k - 7) * 0.42, 1.68),
+          (0.14, 0.12, 0.16),
+          if k == 8 then paint_of(0) else Paints.teal,
+        ),
+        right_cap,
       )
     }
-  } else if car == Train.bunk {
-    if k == 0 { return box((-1.14, -2, 0.21), (0.49, 1.19, 0.21), Paints.teal) }
-    if k == 1 { return box((-1.14, -2, 0.5), (0.49, 1.17, 0.1), salt) }
-    if k == 2 { return box((-1.14, -2.84, 0.67), (0.41, 0.27, 0.07), Paints.cream) }
-    if k == 3 { return box((-1.14, -1.52, 0.64), (0.51, 0.68, 0.047), paint_of(car)) }
-    if k == 4 { return box((-1.33, -2.94, 1.51), (0.18, 0.18, 0.19), lit) }
+    if k == 10 { return trimmed(box((1.8, 2.35, 1.56), (0.04, 0.68, 0.46), salt), right_cap) }
   } else if car == Train.store {
-    if k == 0 { return box((-1.5, -2.16, 0.91), (0.12, 0.93, 0.91), Paints.ink) }
-    if k < 3 { return box((-1.16, -2.16 + s * 0.91, 0.91), (0.44, 0.075, 0.91), paint_of(car)) }
-    if k == 3 { return box((-0.75, -2.16, 0.94 + shutter * 0.43), (0.056, 0.86, 0.88 - shutter * 0.43), glass) }
-    if k == 4 { return box((-0.67, -2.16, 0.21 + shutter * 0.84), (0.05, 0.65, 0.044), lit) }
-    if k == 5 { return box((-1.08, -0.87 - crate * 1.21, 0.355), (0.31, 0.3, 0.35), Paints.brass) }
-    if k == 6 { return box((-1.08, -0.87 - crate * 1.21, 0.55), (0.32, 0.31, 0.04), salt) }
+    // Tall expedition locker with rolling shutter & sliding brass crate + opposite workbench & supply tins!
+    if k == 0 { return box((-1.68, -2.55, 1.05), (0.14, 1.12, 1.05), Paints.ink) }
+    if k < 3 { return box((-1.26, -2.55 + s * 1.1, 1.05), (0.54, 0.09, 1.05), paint_of(car)) }
+    if k == 3 { return box((-0.76, -2.55, 1.08 + shutter * 0.5), (0.06, 1.04, 1.02 - shutter * 0.5), glass) }
+    if k == 4 { return box((-0.68, -2.55, 0.22 + shutter * 0.98), (0.055, 0.78, 0.052), lit) }
+    if k == 5 { return box((-1.18, -1.02 - crate * 1.45, 0.4), (0.36, 0.35, 0.4), Paints.brass) }
+    if k == 6 { return box((-1.18, -1.02 - crate * 1.45, 0.62), (0.37, 0.36, 0.05), salt) }
+    if k == 7 { return box((-1.28, -2.55, 1.98), (0.34, 0.85, 0.08), lit) }
+    if k == 8 { return trimmed(box((1.62, -2.4, 0.5), (0.26, 1.25, 0.5), Paints.teal), right_cap) }
+    if k < 12 {
+      return trimmed(
+        box((1.62, -3.1 + float32(k - 9) * 0.68, 1.16), (0.2, 0.22, 0.18), if k == 10 then Paints.brass else salt),
+        right_cap,
+      )
+    }
+    if k == 12 { return trimmed(box((1.68, 2.3, 1.22), (0.22, 0.95, 0.07), wood), right_cap) }
   } else {
-    if k == 0 { return box((-1.12, -2.03, 0.32), (0.48, 1.09, 0.32), Paints.teal) }
-    if k == 1 { return box((-1.12, -2.03, 1.95), (0.084, 1.09, 0.051), lit) }
-    let y = -2.84 + float32(k % 5) * 0.4
-    let high = 0.24 + sprouts * 0.21 + s * 0.056
-    if k < 7 { return box((-1.12, y, 0.64 + high), (0.05, 0.04, high), paint_of(car)) }
-    if k < 12 { return box((-1.12 + s * 0.12, y, 0.62 + high * 2), (0.22, 0.12, 0.12), (0.29, 0.78, 0.086)) }
-    if rain > 0 { return box((-1.07, y, 0.8 + fract(rain * 0.052 + y)), (0.04, 0.04, 0.09), (0.21, 0.81, 1)) }
+    // Sunlit planter bed, growing stems, wide leaves, blooming golden flowers, mist droplets + potting shelf!
+    if k == 0 { return box((-1.26, -2.45, 0.38), (0.56, 1.34, 0.38), Paints.teal) }
+    if k == 1 { return box((-1.26, -2.45, 2.22), (0.1, 1.34, 0.06), lit) }
+    let idx = (k - 2) % 5
+    let y = -3.45 + float32(idx) * 0.5
+    let high = 0.26 + sprouts * 0.32 + s * 0.06
+    if k >= 2 and k < 7 { return box((-1.26, y, 0.74 + high), (0.055, 0.045, high), paint_of(car)) }
+    if k >= 7 and k < 12 {
+      return box((-1.26 + s * 0.15, y, 0.72 + high * 2), (0.26, 0.15, 0.14), (0.29, 0.8, 0.09))
+    }
+    if k >= 12 and k < 17 {
+      if sprouts < 0.25 { return Block() }
+      let bloom = 0.06 + (sprouts - 0.25) * 0.16
+      return box((-1.26, y, 0.92 + high * 2), (bloom, bloom, bloom), if idx % 2 == 0 then lamp else (0.98, 0.42, 0.24))
+    }
+    if k >= 17 and k < 21 {
+      if rain <= 0 { return Block() }
+      let ry = -3.35 + float32(k - 17) * 0.6
+      return box((-1.18, ry, 0.85 + fract(rain * 0.055 + ry)), (0.045, 0.045, 0.11), (0.24, 0.85, 1))
+    }
+    if k == 21 { return trimmed(box((1.62, -2.35, 0.48), (0.24, 1.12, 0.48), wood), right_cap) }
+    if k == 22 { return trimmed(box((1.62, -2.75, 1.08), (0.15, 0.15, 0.14), (0.78, 0.32, 0.14)), right_cap) }
+    if k == 23 { return trimmed(box((1.62, -1.95, 1.1), (0.16, 0.16, 0.16), Paints.brass), right_cap) }
   }
   return Block()
 }
@@ -279,7 +388,7 @@ positional fn suit(k: u32, gait: float32, step: float32, grounded: bool, lying: 
     if k < 4 { return box((s * 0.14, 0.72, 0.18), (0.11, 0.29, 0.12), Paints.ink) }
     return Block()
   }
-  let shift: float32 = if driving then -0.25 else 0
+  let shift: float32 = if driving then -0.18 else 0
   if k == 0 { return box((0, 0, 1.03 + shift), (0.25, 0.18, 0.34), Cels.kingfisher) }
   if k == 1 { return box((0, 0, 1.58 + shift), (0.261, 0.23, 0.236), salt) }
   if k == 2 { return box((0, -0.145, 1.59 + shift), (0.27, 0.125, 0.113), Paints.ink) }
@@ -296,10 +405,11 @@ positional fn suit(k: u32, gait: float32, step: float32, grounded: bool, lying: 
   return box((s * 0.133, stride - 0.036, 0.105 + lift), (0.12, 0.18, 0.105), Paints.ink)
 }
 
-const panels = 62
-const pieces = panels + 17
+const panels = 98
+const pieces = panels + 24
 const vehicle_parts = Train.cars * pieces
 const towers_end = vehicle_parts + Land.towers * 4
+const beacon_slot = towers_end + 10
 pass models: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, colour: float32x3, edge: float32x2, size: float32x2) {
     let v = view(lens[0], lens[1], screen_size)
@@ -307,6 +417,8 @@ pass models: graphics(screen, depth) {
     let w = shown(game.people[0])
     var part = Block()
     var bridge: u32 in 0..Train.cars? = none
+    var bridge_sign: float32 = 1
+    var bridge_other_sign: float32 = -1
     var origin: float32x3 = (0, 0, 0)
     var right: float32x2 = (1, 0)
     var slope: float32x2 = (0, 0)
@@ -318,35 +430,62 @@ pass models: graphics(screen, depth) {
       right = f.right
       origin = (f.at, spring.x)
       slope = (spring.y, spring.z)
-      let cut = w.car != none and not w.driving and not shown(game.eyes[0].first)
+      let eye_local = Train.inside(right, (-v.right.y, v.right.x))
+      let in_car = latest(game.people[0].car)
+      let near_peer = if let ic = in_car
+          then (latest(game.rig.units[ic].ends[0]) == c or latest(game.rig.units[ic].ends[1]) == c)
+              and abs(w.at.y) > 1.8
+          else false
+      let cut = not w.driving and not shown(game.eyes[0].first) and (in_car == c or near_peer)
+      let end0 = latest(game.rig.units[c].ends[0])
+      let end1 = latest(game.rig.units[c].ends[1])
       if k >= panels - 4 and k < panels {
-        // The doors on both ends read distance to the same pin. They are clear
-        // before the walker reaches either sill, even on the inside of a turn.
+        // End doors open smoothly whenever the walker nears the joint, for both front- and rear-coupled modules.
         let front = k < panels - 2
         let s: float32 = if front then -1 else 1
-        let connected = if front then latest(game.rig.units[c].front) != none
-            else latest(game.rig.units[c].back) != none
+        let connected = if front then end0 != none else end1 != none
         let boots = shown(game.soles)
         let joint = f.at + Train.out(right, (0, s * Train.pin))
         let far = Vectors.magnitude(v = joint - (boots.x, boots.y))
-        let closed = smoothstep(2.1, 3.55, far)
-        if connected and closed > 0.01 and not (cut and s * Train.inside(right, (-v.right.y, v.right.x)).y > 0.2) {
+        let closed = smoothstep(2.4, 4.1, far)
+        if connected and closed > 0.01 and not (cut and s * eye_local.y > 0.25) {
           let x: float32 = if k % 2 == 0 then -1 else 1
-          part = box((x * (0.82 - 0.41 * closed), s * 3.51, 1), (0.41 * closed, 0.052, 1), glass)
+          part = box((x * (0.94 - 0.47 * closed), s * 4.46, 1.12), (0.47 * closed, 0.058, 1.12), glass)
+        }
+      } else if k == 68 or k == 69 {
+        // Draw each gangway bridge once (from the smaller-indexed car) with untwisted left/right alignment.
+        let e: u32 in 0..2 = if k == 68 then 0 else 1
+        let peer: u32 in 0..Train.cars? = if e == 0 then end0 else end1
+        if let next = peer {
+          if c < next {
+            bridge = next
+            bridge_sign = if e == 1 then 1 else -1
+            let next_e0 = latest(game.rig.units[next].ends[0])
+            bridge_other_sign = if next_e0 == c then -1 else 1
+            part = box((0, bridge_sign * Train.pin, -0.05), (0.94, Train.pin - Train.end, 0.06), Paints.brass)
+          }
         }
       } else if k < panels {
-        let near = latest(game.rig.near) == c or (latest(game.rig.near) != none and latest(game.rig.tail) == c)
-        if k == 45 { bridge = latest(game.rig.units[c].back) }
+        let near_car = latest(game.rig.near)
+        let near_e = latest(game.rig.near_end)
+        let tail_c = latest(game.rig.tail)
+        let tail_e = latest(game.rig.tail_end)
+        let near_front = (near_car == c and near_e == 0) or (near_car != none and tail_c == c and tail_e == 0)
+        let near_back = (near_car == c and near_e == 1) or (near_car != none and tail_c == c and tail_e == 1)
+        let warn_tail = latest(game.rig.block_timer) > 0 and tail_c == c
         part = shell(
           k,
           c,
           latest(game.rig.units[c].live),
-          near,
+          near_front,
+          near_back,
+          warn_tail,
           shown(game.home.doors[c]),
-          latest(game.rig.units[c].front) != none,
-          latest(game.rig.units[c].back) != none,
+          end0 != none,
+          end1 != none,
           cut,
-          Train.inside(right, (-v.right.y, v.right.x)),
+          near_peer,
+          eye_local,
         )
       } else {
         part = furniture(
@@ -358,6 +497,8 @@ pass models: graphics(screen, depth) {
           float32(latest(game.home.rain)),
           if c == 0 and latest(game.rig.near) != none then 1 else shown(game.home.light[c]),
           w.driving,
+          cut,
+          eye_local,
         )
       }
     } else if j < towers_end {
@@ -372,7 +513,7 @@ pass models: graphics(screen, depth) {
         (half, half, rock.w * 0.14 + 1.6),
         colour,
       )
-    } else {
+    } else if j < beacon_slot {
       if not shown(game.eyes[0].first) and lens[0].w > 0.85 {
         origin = shown(game.soles)
         right = shown(game.right)
@@ -386,6 +527,33 @@ pass models: graphics(screen, depth) {
           w.driving,
         )
       }
+    } else {
+      // Glowing directional docking beacon pointing from the answering socket straight towards the train's tail.
+      if let nc = latest(game.rig.near) {
+        let nf = shown(game.rig.units[nc].frame)
+        let ns = shown(game.rig.units[nc].ride.position)
+        let ne: float32 = if latest(game.rig.near_end) == 1 then 1 else -1
+        let sp = nf.at + Train.out(nf.right, (0, ne * Train.pin))
+        let sz = ns.x + ne * Train.pin * ns.z - 0.18
+        let tc = latest(game.rig.tail)
+        let tf = shown(game.rig.units[tc].frame)
+        let ts = shown(game.rig.units[tc].ride.position)
+        let te: float32 = if latest(game.rig.tail_end) == 1 then 1 else -1
+        let tp = tf.at + Train.out(tf.right, (0, te * Train.pin))
+        let tz = ts.x + te * Train.pin * ts.z - 0.18
+        let span = tp - sp
+        let dist = Vectors.magnitude(v = span)
+        if dist > 0.6 {
+          let dir = span / dist
+          right = (dir.y, -dir.x)
+          let beam_len = min(dist * 0.36, 2.2)
+          let mid_t = (beam_len * 0.5 + 0.35) / dist
+          origin = (sp + span * mid_t, sz + (tz - sz) * mid_t)
+          slope = (0, (tz - sz) / dist)
+          let col = if latest(game.rig.block_timer) > 0 then warn else lamp
+          part = box((0, 0, 0), (0.16, beam_len * 0.5, 0.08), col)
+        }
+      }
     }
     if part.half.x == 0 { return (hidden, (0, 0, 0), (0, 0), (0, 0)) }
     let axis = i / 12
@@ -395,16 +563,17 @@ pass models: graphics(screen, depth) {
     let h = part.half
     let size = if axis == 0 then (h.y, h.z) else if axis == 1 then (h.x, h.z) else (h.x, h.y)
     let p = part.at + h * a
-    // The far edge of this plank belongs to the other room, even on a bend.
+    // The far edge of the gangway plank belongs to the neighbour, even on a bend or when coupled by its rear end.
     var xy: float32x2 = (p.x, p.y)
     if let next = bridge {
-      if a.y > 0 {
+      if a.y * bridge_sign > 0 {
         let other = shown(game.rig.units[next].frame)
         let ride = shown(game.rig.units[next].ride.position)
+        let flip: float32 = -bridge_sign * bridge_other_sign
         origin = (other.at, ride.x)
         slope = (ride.y, ride.z)
         right = other.right
-        xy.y = -Train.end
+        xy = (p.x * flip, bridge_other_sign * Train.end)
       }
     }
     let at = origin + (Train.out(right, xy), p.z + Vectors.dot(a = slope, b = xy))
@@ -413,13 +582,13 @@ pass models: graphics(screen, depth) {
     let light = (if axis == 0 then sun.x else if axis == 1 then sun.y else 1) * s
     let lit = if part.paint.x > 1 then part.paint
         else Cels.lit(Cels.noon, part.paint, clamp(0.55 + light * 0.6, 0.16, 1))
-    (pos, Cels.mix(lit, horizon, smoothstep(90, 550, pos.w) * 0.73), uv, size)
+    (pos, Cels.mix(lit, horizon, smoothstep(100, 580, pos.w) * 0.72), uv, size)
   }
   fragment(colour: float32x3, edge: float32x2, size: float32x2) -> color0 {
     let gap = (float32x2(1) - abs(edge)) * size
-    (if min(gap.x, gap.y) < 0.014 then colour * 0.41 else colour, 1)
+    (if min(gap.x, gap.y) < 0.016 then colour * 0.41 else colour, 1)
   }
-  draw 36, instances = towers_end + 10
+  draw 36, instances = beacon_slot + 1
 }
 
 const slices = 24
@@ -433,21 +602,21 @@ pass tyres: graphics(screen, depth) {
     let uv = quad[i % 6]
     let face = i / (slices * 6)
     let angle = (float32(i / 6 % slices) + uv.x) / slices
-    let turn = angle + shown(game.rig.units[c].travel) / 5.152
+    let turn = angle + shown(game.rig.units[c].travel) / 8.042
     let r = if face == 1 then 1 else uv.y
     let ring = (cos_turns(turn), sin_turns(turn)) * r
     let width = if face == 1 then uv.y * 2 - 1 else if face == 0 then -1 else 1
     let tread: float32 = Train.tyre
-    let xy = f.at + Train.out(f.right, (s * (Train.track + width * 0.356), y * Train.axle + ring.x * tread))
+    let xy = f.at + Train.out(f.right, (s * (Train.track + width * Train.tread), y * Train.axle + ring.x * tread))
     let high = shown(game.rig.units[c].hubs[k]) + ring.y * tread
     let base = if i / 6 % 2 == 0 and face == 1 then Paints.ink else (0.072, 0.049, 0.086)
     (Cameras.project(view(lens[0], lens[1], screen_size), (xy, high)), base, (cos_turns(angle), sin_turns(angle)) * r)
   }
   fragment(paint: float32x3, rim: float32x2) -> color0 {
     let rad = Vectors.magnitude(v = rim)
-    if rad < 0.18 { return (Paints.brass, 1) }
-    if rad < 0.5 { return (if abs(rim.x) < 0.049 or abs(rim.y) < 0.049 then salt else glass, 1) }
-    if rad < 0.57 { return (Paints.ink, 1) }
+    if rad < 0.21 { return (Paints.brass, 1) }
+    if rad < 0.52 { return (if abs(rim.x) < 0.055 or abs(rim.y) < 0.055 then salt else glass, 1) }
+    if rad < 0.59 { return (Paints.ink, 1) }
     (paint, 1)
   }
   draw slices * 18, instances = Train.cars * 4

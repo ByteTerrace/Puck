@@ -1,5 +1,5 @@
-/// Each drawbar has one pin. The end going first steers, and each following axle turns towards its pin before taking
-/// the slack out. Reverse works the same way from the tail.
+/// Each drawbar has one pin and either end of a module can couple. The end going first steers, and each following axle
+/// turns towards its pin before taking the slack out. Reverse works the same way from the tail.
 module Train
 import Angles
 import Boxes
@@ -9,19 +9,40 @@ import Lattices
 import Springs
 import Vectors
 
+/// Driving feel and handling constants, grouped here so speed, weight and turning can be tuned in one place.
+export const top_speed: fixed64 = 26             /// Solo cab top speed in m/s (old: 21).
+export const reverse_speed: fixed64 = 9.5        /// Maximum reversing speed in m/s (old: 7).
+export const cab_thrust: fixed64 = 12            /// Base electric hub-motor acceleration in m/s^2 (old: 8).
+export const mass_per_car: fixed64 = 0.38        /// Added mass fraction per coupled trailer (old: 0.56).
+export const drag: fixed64 = 0.4                 /// Linear speed drag per second (old: 0.37).
+export const grade_pull: fixed64 = 15.5          /// Gravity resistance per unit slope in m/s^2 (old: 11).
+export const brake_force: fixed64 = 16           /// Base service-brake deceleration in m/s^2 (old: 15).
+export const coast_drag: fixed64 = 2.2           /// Rolling deceleration when off throttle in m/s^2 (old: 2.8).
+export const steer_rate: fixed64 = 0.28          /// Steering response per tick towards stick (old: 0.13).
+export const turn_base: fixed64 = 34             /// Low-speed cab turning circumference factor in m (old: 39).
+export const turn_per_car: fixed64 = 24          /// Added turning circumference per coupled car in m (old: 17).
+export const turn_speed: fixed64 = 1.5           /// Speed widening of the turning circle (old: 2).
+export const reverse_turn_base: fixed64 = 28     /// Nimbler low-speed turning factor while reversing (old: 39).
+export const suspension_hz: fixed64 = 1.65       /// Giant-tyre suspension natural frequency in Hz (old: 2.4).
+export const roll_gain: fixed64 = 0.022          /// Lateral-acceleration body roll scale (old: 0.00028*v^2).
+export const dip_gain: fixed64 = 0.22            /// Longitudinal squat and brake-dive scale (old: 0.13).
+
 /// Cab, sleeper, store and greenhouse, in that order regardless of where they are in a train.
 export const cars = 4
 export const bunk = 1
 export const store = 2
 export const garden = 3
-/// Dimensions from the centre in metres.
-export const pin = 4.5
-export const end = 3.6
-export const side = 1.8
-export const track = 1.85
-export const axle = 2.38
-export const tyre = 0.82
-export const roof = 2.4
+/// Dimensions of the overland giant from car centre in metres.
+export const pin = 5.75
+export const end = 4.55
+export const side = 2.05
+export const track = 2.62
+export const axle = 3.15
+export const tyre = 1.28
+export const tread = 0.47
+export const clearance = 2.35
+export const roof = 2.75
+export const width = 3.14
 export const rate = 60
 
 /// On the map, local x points right and local y points back.
@@ -30,28 +51,51 @@ export struct Frame {
   right: fixed64x2 = (1, 0)
 }
 
-/// The spring holds floor height, cross slope and lengthwise slope.
+/// [ends] holds the neighbour coupled at local -y (0) and local +y (1). [toward_cab] names which end faces the cab.
 export struct Car {
   frame: Frame
-  front: u32 in 0..cars? = none
-  back: u32 in 0..cars? = none
+  ends: [u32 in 0..cars?; 2] = [none, none]
+  toward_cab: u32 in 0..2 = 0
   live: bool = false
   ride: Springs.Spring(3)
   hubs: [fixed64; 4] = 0
   travel: fixed64 = 0
 }
 
-/// [near] names the free socket that is answering the tail.
+/// [near] and [near_end] name the free socket answering the tail. [blocked] pulses when a bump rejects movement.
 export struct Rig {
   units: [Car; cars]
   count: u32 in 1..=cars = 1
   tail: u32 in 0..cars = 0
-  speed: fixed64 in -7..=21 = 0
+  tail_end: u32 in 0..2 = 1
+  speed: fixed64 in -9.5..=26 = 0
   steer: fixed64 in -1..=1 = 0
   work: fixed64 in 0..=1 = 0
   near: u32 in 0..cars? = none
+  near_end: u32 in 0..2 = 0
+  near_dist: fixed64 = 0
   knock: u32 in 0..=18 = 0
+  block_timer: u32 in 0..=24 = 0
   caught: bool = false
+  blocked: bool = false
+}
+
+/// Local y sign of socket [socket]: -1 at the front end (0), +1 at the rear end (1).
+export positional fn end_sign(socket: u32 in 0..2) -> fixed64 { return if socket == 1 then 1 else -1 }
+
+/// Which socket of car [car] is coupled to car [other], or 0 when uncoupled.
+export positional fn other_end(r: Rig, car: u32 in 0..cars, other: u32 in 0..cars) -> u32 in 0..2 {
+  return if r.units[car].ends[0] == other then 0 else 1
+}
+
+/// Right vector of the tail oriented with the train so that local +y always points behind the tail.
+export positional fn tail_right(r: Rig) -> fixed64x2 {
+  return r.units[r.tail].frame.right * end_sign(r.tail_end)
+}
+
+/// Map position of the free rear pin of the live train.
+export positional fn tail_pin(r: Rig) -> fixed64x2 {
+  return place(r.units[r.tail].frame, (0, pin * end_sign(r.tail_end)))
 }
 
 /// A displacement in the axes of a car, turned onto the map.
@@ -76,14 +120,19 @@ export positional fn deck(c: Car, p: fixed64x2) -> fixed64 {
   return s.x + p.x * s.y + p.y * s.z
 }
 
-/// Envelope above the roof on one side. Include the lids and overhangs so a camera or a head cannot pass through them
-/// beside the narrow centre walk.
+/// Envelope above the roof on one side. Includes overhangs so a camera or a walker cannot pass through them beside the
+/// central catwalk.
 export positional fn rack(i: u32 in 0..cars, left: bool) -> Boxes.Box(3) {
   let s: fixed64 = if left then -1 else 1
-  if i == bunk { return Boxes.around(center = (s * 1.34, 1.7, 3.035), half = (0.29, 1.1, 0.635)) }
-  if i == store { return Boxes.around(center = (s * 1.31, 0, 3.195), half = (0.38, 3.07, 0.795)) }
-  if i == garden { return Boxes.around(center = (s * 1.34, 0, 3.99), half = (0.54, 1.21, 1.59)) }
-  return Boxes.around(center = (s * 1.46, -2.79, 2.69), half = (0.14, 0.29, 0.29))
+  if i == bunk { return Boxes.around(center = (s * 1.44, 0.2, 3.24), half = (0.42, 2.55, 0.49)) }
+  if i == store { return Boxes.around(center = (s * 1.48, 0.1, 3.62), half = (0.46, 3.55, 0.87)) }
+  if i == garden { return Boxes.around(center = (s * 1.46, 0, 3.92), half = (0.5, 2.95, 1.17)) }
+  return Boxes.around(center = (s * 1.56, -2.55, 3.25), half = (0.36, 1.65, 0.5))
+}
+
+/// Raised forward bridge deck on the cab roof, reachable as a step up from the rear catwalk.
+export positional fn bridge_top() -> Boxes.Box(3) {
+  return Boxes.around(center = (0, -3.05, 3.38), half = (1.96, 1.5, 0.64))
 }
 
 positional fn suspension(c: &Car, lean: fixed64, dip: fixed64, first_time: bool) {
@@ -97,25 +146,30 @@ positional fn suspension(c: &Car, lean: fixed64, dip: fixed64, first_time: bool)
     sum_height += h
     slope = slope + (x, y) * h
   }
-  let to: fixed64x3 = (sum_height / 4 + 1.38, slope.x / (4 * track) + lean, slope.y / (4 * axle) - dip)
+  let to: fixed64x3 = (sum_height / 4 + clearance, slope.x / (4 * track) + lean, slope.y / (4 * axle) - dip)
   if first_time {
     c.ride = Springs.Spring(position = to, target = to)
   } else {
-    c.ride = c.ride.follow(target = to, frequency_hz = 2.4, bounce = 0.42, response = 0.74, ticks_per_second = rate)
+    c.ride = c.ride.follow(
+      target = to,
+      frequency_hz = suspension_hz,
+      bounce = 0.36,
+      response = 0.68,
+      ticks_per_second = rate,
+    )
   }
 }
 
-/// Puts a new rig down on its tyres, facing the pass.
+/// Puts a new rig down on its giant tyres, facing the pass.
 export positional fn start(r: &Rig) {
   r.units[0].live = true
-  r.units[bunk].frame.at = (0.75, 22)
-  r.units[store].frame.at = (-112, -89)
-  r.units[garden].frame.at = (128, 80)
+  r.units[bunk].frame.at = (1.1, 25)
+  r.units[store].frame = Frame(at = (-126, -104), right = (0.8, -0.6))
+  r.units[garden].frame = Frame(at = (134, -84), right = (0.8, 0.6))
   for i in 0..cars { suspension(&r.units[i], 0, 0, true) }
 }
 
-// Project the second rectangle on both axes of the first. The tyres count too.
-const width = 2.24
+// Project the second rectangle on both axes of the first. The giant tyres count too.
 positional fn apart(a: Frame, b: Frame, x: fixed64, y: fixed64, u: fixed64, v: fixed64) -> bool {
   let d = abs(local(a, b.at))
   let h = abs(inside(a.right, b.right))
@@ -143,100 +197,197 @@ positional fn clear(r: &Rig) -> bool {
 positional fn power(r: &Rig) {
   for i in 0..cars { r.units[i].live = false }
   var c: u32 in 0..cars = 0
+  var in_end: u32 in 0..2 = 0
   for i in 0..cars {
     r.units[c].live = true
+    r.units[c].toward_cab = in_end
+    let out_end: u32 in 0..2 = 1 - in_end
     r.count = i + 1
     r.tail = c
-    c = r.units[c].back else { break }
+    r.tail_end = out_end
+    let next = r.units[c].ends[out_end] else { break }
+    in_end = if r.units[next].ends[0] == c then 0 else 1
+    c = next
   }
   r.knock = 18
   r.near = none
 }
 
-/// Releases the pin in front of [i]. A dropped string keeps its internal connections.
-export positional fn release(r: &Rig, i: u32 in 0..cars) {
-  let ahead = r.units[i].front else { return }
-  r.units[ahead].back = none
-  r.units[i].front = none
-  if r.units[i].live and r.speed < 0 { r.speed = 0 }
+/// Releases the pin at socket [socket] of car [i]. A dropped string keeps its internal connections.
+export positional fn release(r: &Rig, i: u32 in 0..cars, socket: u32 in 0..2) {
+  let other = r.units[i].ends[socket] else { return }
+  let other_socket: u32 in 0..2 = if r.units[other].ends[0] == i then 0 else 1
+  r.units[i].ends[socket] = none
+  r.units[other].ends[other_socket] = none
+  if (r.units[i].live or r.units[other].live) and r.speed < 0 { r.speed = 0 }
   power(&r)
 }
 
-// The angle between neighbours stays below 39 degrees. At half that angle the
-// inside corners still have clearance: 0.9 cos(19.5) > 2.24 sin(19.5).
-positional fn follow(lead: Frame, previous: Frame, sign: fixed64) -> Frame {
-  let joint = place(lead, (0, pin * sign))
-  let to = inside(lead.right, (previous.at - joint) * sign)
-  let angle = clamp(to.x / max(to.y, 0.1), -0.78, 0.78)
-  let right = out(lead.right, (1, -angle)) / sqrt(1 + angle * angle)
-  return Frame(at = joint + out(right, (0, pin * sign)), right = right)
+// The angle between neighbours stays below 35 degrees. At half that angle the
+// inside tyres still have clearance: 1.20 cos(17.5) > 3.14 sin(17.5).
+positional fn follow(lead: Frame, lead_sign: fixed64, previous: Frame, prev_sign: fixed64) -> Frame {
+  let joint = place(lead, (0, pin * lead_sign))
+  let to = inside(lead.right, (previous.at - joint) * lead_sign)
+  let angle = clamp(to.x / max(to.y, 0.1), -0.7, 0.7)
+  let spine = out(lead.right, (1, -angle)) / sqrt(1 + angle * angle)
+  let flip: fixed64 = -lead_sign * prev_sign
+  return Frame(at = joint + out(spine, (0, pin * lead_sign)), right = spine * flip)
 }
 
-positional fn move(r: &Rig) {
-  let reverse = r.speed < 0
+// Propagate articulation along the entire live train from end [start] towards cab or tail.
+positional fn articulate(r: &Rig, reverse: bool) {
   var i = if reverse then r.tail else 0
-  var f = r.units[i].frame
-  let turn = r.steer * r.speed / (rate * (39 + 17 * (r.count - 1) + abs(r.speed) * 2))
-  let rot = Headings.from_angle(turns = unit64(clamp(turn, -0.02, 0.02)))
-  let right = Vectors.unit(v = out(f.right, (fixed64(rot.x), fixed64(rot.y)))) else (1, 0)
-  f.right = (fixed64(right.x), fixed64(right.y))
-  f.at = place(f, (0, -r.speed / rate))
-  r.near = none
-  if reverse {
-    var best: fixed64 = 7
-    for j in 1..cars {
-      let other = &r.units[j]
-      if other.front != none or other.live { continue }
-      let off = local(f, place(other.frame, (0, -pin))) - (0, pin)
-      if off.y < -1 or abs(off.x) > 2.9 or Vectors.dot(a = f.right, b = other.frame.right) < 0.81 { continue }
-      let dist = Vectors.magnitude(v = off)
-      if dist < best {
-        best = dist
-        r.near = j
-      }
-    }
-    if let j = r.near {
-      let socket = r.units[j].frame
-      let goal = place(socket, (0, -pin))
-      let delta = goal - place(f, (0, pin))
-      let across = Vectors.dot(a = delta, b = f.right)
-      let toward = Vectors.unit(v = f.right * 0.92 + socket.right * 0.08) else (1, 0)
-      f.right = (fixed64(toward.x), fixed64(toward.y))
-      f.at = f.at + f.right * clamp(across * 0.16, -0.08, 0.08)
-      r.speed = max(r.speed, -max(1.35, best))
-      if best < 0.52 {
-        f.at = goal - out(f.right, (0, pin))
-        r.units[i].back = j
-        r.units[j].front = i
-        power(&r)
-        r.caught = true
-        r.speed = 0
-      }
-    }
-  }
-  r.units[i].frame = f
   for _ in 1..cars {
-    let j = (if reverse then r.units[i].front else r.units[i].back) else { break }
-    f = follow(f, r.units[j].frame, if reverse then -1 else 1)
-    r.units[j].frame = f
+    let lead_end: u32 in 0..2 = if reverse then r.units[i].toward_cab else 1 - r.units[i].toward_cab
+    let j = r.units[i].ends[lead_end] else { break }
+    let prev_end: u32 in 0..2 = if r.units[j].ends[0] == i then 0 else 1
+    r.units[j].frame = follow(r.units[i].frame, end_sign(lead_end), r.units[j].frame, end_sign(prev_end))
     i = j
   }
 }
 
+// Finds the best free module socket near the tail (both forward and reverse, so the beacon lights before backing).
+// When [for_assist] is true, accepts sockets up to 12 m back, 5 m aside and 60 deg off, and holds lock smoothly once
+// engaged so turning into alignment never drops the target.
+positional fn scan(r: &Rig, for_assist: bool) {
+  let prev_near: u32 in 0..cars? = r.near
+  let prev_end = r.near_end
+  r.near = none
+  r.near_dist = 0
+  let tr = tail_right(r)
+  let tp = tail_pin(r)
+  var best: fixed64 = if for_assist then 18 else 28
+  for j in 1..cars {
+    if r.units[j].live { continue }
+    let other = r.units[j].frame
+    for e in 0..2 {
+      if r.units[j].ends[e] != none { continue }
+      let es = end_sign(e)
+      let sp = place(other, (0, pin * es))
+      let off = inside(tr, sp - tp)
+      let dist = Vectors.magnitude(v = off)
+      let want_right = other.right * (-es)
+      let align = Vectors.dot(a = tr, b = want_right)
+      if for_assist {
+        let locked = prev_near == j and prev_end == e
+        let max_d: fixed64 = if locked then 18 else 15.5
+        if dist >= min(best, max_d) or align < (if locked then 0.36 else 0.42) { continue }
+        if not locked and (off.y < -2.4 or abs(off.x) > 6.2) { continue }
+        if locked and off.y < -4 { continue }
+      } else {
+        let cab_dist = Vectors.magnitude(v = sp - r.units[0].frame.at)
+        if min(dist, cab_dist) >= best { continue }
+      }
+      best = if for_assist then dist else min(dist, Vectors.magnitude(v = sp - r.units[0].frame.at))
+      r.near = j
+      r.near_end = e
+      r.near_dist = dist
+    }
+  }
+}
+
+// Rotate a unit right-vector by [turns] (positive turns clockwise on the map).
+positional fn rotated(right: fixed64x2, turns: fixed64) -> fixed64x2 {
+  let rot = Headings.from_angle(turns = unit64(clamp(turns, -0.025, 0.025)))
+  let u = Vectors.unit(v = out(right, (fixed64(rot.x), fixed64(rot.y)))) else (1, 0)
+  return (fixed64(u.x), fixed64(u.y))
+}
+
+positional fn move(r: &Rig) {
+  let reverse = r.speed < 0
+  let lead = if reverse then r.tail else 0
+  let lead_sign: fixed64 = if reverse then end_sign(r.tail_end) else 1
+  var f = r.units[lead].frame
+  let base = if reverse then reverse_turn_base else turn_base
+  let span = base + turn_per_car * fixed64(r.count - 1) + abs(r.speed) * turn_speed
+  let turn = r.steer * r.speed / (rate * span)
+  f.right = rotated(f.right, turn)
+  let step_move = -r.speed / rate
+  var moved_by_assist = false
+  scan(&r, reverse)
+  if reverse {
+    if let j = r.near {
+      let e = r.near_end
+      let es = end_sign(e)
+      let other = r.units[j].frame
+      let sp = place(other, (0, pin * es))
+      let tr = f.right * lead_sign
+      let tp = place(f, (0, pin * lead_sign))
+      let off = inside(tr, sp - tp)
+      let dist = Vectors.magnitude(v = off)
+      let want_right = other.right * (-es)
+      // Respect a player who deliberately steers away from the answering socket.
+      let fighting = abs(r.steer) > 0.42 and r.steer * off.x < -0.25
+      if not fighting {
+        // Turn monotonically towards the socket's heading, gently at long range and crisply as the pin closes in.
+        let cross_err = Vectors.cross(a = tr, b = want_right)
+        let close = clamp(1 - dist / 14, 0.25, 1)
+        let step_turn = clamp(cross_err * (0.012 + close * 0.016), -0.01, 0.01)
+        f.right = rotated(f.right, step_turn)
+        let tr2 = f.right * lead_sign
+        let tp2 = place(f, (0, pin * lead_sign))
+        // Blend reverse velocity towards a smooth lead-in point in front of the socket so angled approaches curve
+        // cleanly down the barrel without fighting the tail's heading.
+        let lead_in = place(other, (0, es * (pin + min(dist * 0.34, 3.2))))
+        let to_goal = lead_in - tp2
+        let goal_len = Vectors.magnitude(v = to_goal)
+        let back_dir = out(tr2, (0, 1))
+        let goal_dir: fixed64x2 = if goal_len > 0.08 then to_goal / goal_len else back_dir
+        let guide = Vectors.unit(v = back_dir * 0.25 + goal_dir * 0.75) else (0, 1)
+        let travel = min(step_move, max(goal_len, 0.04))
+        f.at = f.at + (fixed64(guide.x), fixed64(guide.y)) * travel
+        moved_by_assist = true
+        r.speed = max(r.speed, -max(2.8, dist * 0.9))
+        r.units[lead].frame = f
+        let tr3 = f.right * lead_sign
+        let final_dist = Vectors.magnitude(v = sp - place(f, (0, pin * lead_sign)))
+        let final_align = Vectors.dot(a = tr3, b = want_right)
+        if final_dist < 0.85 and final_align > 0.84 {
+          let snap = stack(Rig)
+          snap = r
+          snap.units[lead].frame = Frame(
+            at = sp - out(want_right * lead_sign, (0, pin * lead_sign)),
+            right = want_right * lead_sign,
+          )
+          articulate(&snap, true)
+          if clear(&snap) {
+            r = snap
+            r.units[lead].ends[r.tail_end] = j
+            r.units[j].ends[e] = lead
+            power(&r)
+            r.caught = true
+            r.speed = 0
+            return
+          }
+        }
+      }
+    }
+  }
+  if not moved_by_assist {
+    f.at = place(f, (0, step_move * lead_sign))
+    r.units[lead].frame = f
+  }
+  articulate(&r, reverse)
+}
+
 /// A tick of throttle, service brake and steering. Reject a blocked move as a whole so a trailer cannot push through a
-/// wall or leave a pin behind.
+/// wall or leave a pin behind. When reversing against a loose module at a poor angle, deflect gently so the player is
+/// never wedged dead.
 export positional fn drive(r: &Rig, gas: fixed64, steering: fixed64, brake: bool) {
   r.knock = sat(r.knock - 1)
+  r.block_timer = sat(r.block_timer - 1)
   r.caught = false
-  let mass: fixed64 = 1 + (r.count - 1) * 0.56
-  r.steer = clamp(r.steer + clamp(steering - r.steer, -0.13, 0.13))
+  r.blocked = false
+  let mass: fixed64 = 1 + fixed64(r.count - 1) * mass_per_car
+  r.steer = clamp(r.steer + clamp(steering - r.steer, -steer_rate, steer_rate))
   let was = r.speed
   let grade = -r.units[0].ride.target.z
   let climb = grade * gas
   r.work = clamp(abs(gas) * 0.6 + climb)
   let stopping = brake or was * gas < 0
-  let friction: fixed64 = if stopping then 15 / sqrt(mass) else if gas == 0 then 2.8 else 0
-  let thrust = if stopping or gas == 0 then 0 else gas * 8 / mass - grade * 11 - was * 0.37
+  let friction: fixed64 = if stopping then brake_force / sqrt(mass) else if gas == 0 then coast_drag else 0
+  let pull: fixed64 = if gas < 0 then gas * cab_thrust * 0.72 else gas * cab_thrust
+  let thrust = if stopping or gas == 0 then 0 else pull / mass - grade * grade_pull - was * drag
   let wanted = was + thrust / rate
   r.speed = clamp(wanted - clamp(wanted, -friction / rate, friction / rate))
   // The wheel brakes hold a stalled climb. Otherwise alternate ticks of brake
@@ -247,89 +398,242 @@ export positional fn drive(r: &Rig, gas: fixed64, steering: fixed64, brake: bool
     before = r
     move(&r)
     if not clear(&r) {
-      r = before
-      r.speed = 0
-      if abs(was) > 1 { r.knock = 10 }
+      // If reversing near an answering socket, try pivoting and gliding slightly outward to align instead of stopping.
+      var freed = false
+      if before.speed < 0 {
+        if let j = r.near {
+          let e = r.near_end
+          let es = end_sign(e)
+          let other = before.units[j].frame
+          let sp = place(other, (0, pin * es))
+          let want_right = other.right * (-es)
+          let lead = before.tail
+          let ls = end_sign(before.tail_end)
+          let try_align = stack(Rig)
+          try_align = before
+          let tr = try_align.units[lead].frame.right * ls
+          let cross_err = Vectors.cross(a = tr, b = want_right)
+          var f = try_align.units[lead].frame
+          f.right = rotated(f.right, clamp(cross_err * 0.032, -0.015, 0.015))
+          let away = f.at - other.at
+          let away_u = Vectors.unit(v = away) else (0, 1)
+          let gap = sp - place(f, (0, pin * ls))
+          let pull_u = Vectors.unit(v = gap) else (0, 1)
+          f.at = f.at + (fixed64(away_u.x), fixed64(away_u.y)) * 0.07 + (fixed64(pull_u.x), fixed64(pull_u.y)) * 0.05
+          try_align.units[lead].frame = f
+          articulate(&try_align, true)
+          if clear(&try_align) {
+            r = try_align
+            r.speed = max(before.speed, -1.6)
+            scan(&r, true)
+            freed = true
+          }
+        }
+      }
+      if not freed {
+        r = before
+        // Slide gently away from any loose module being grazed so the rig never wedges dead against a bad angle.
+        var nudged = false
+        let lead = if before.speed < 0 then before.tail else 0
+        for j in 1..cars {
+          if before.units[j].live { continue }
+          if Vectors.distance(a = before.units[lead].frame.at, b = before.units[j].frame.at) > 14 { continue }
+          let away = before.units[lead].frame.at - before.units[j].frame.at
+          let u = Vectors.unit(v = away) else { continue }
+          let slip = stack(Rig)
+          slip = before
+          slip.units[lead].frame.at = slip.units[lead].frame.at + (fixed64(u.x), fixed64(u.y)) * 0.06
+          slip.units[lead].frame.right = rotated(slip.units[lead].frame.right, clamp(r.steer * 0.008, -0.008, 0.008))
+          articulate(&slip, before.speed < 0)
+          if clear(&slip) {
+            r = slip
+            nudged = true
+            break
+          }
+        }
+        r.speed = if nudged then clamp(before.speed * 0.25, -0.6, 0.6) else 0
+        if r.block_timer == 0 {
+          r.blocked = true
+          r.block_timer = 24
+          r.knock = max(r.knock, 10)
+        }
+      }
     }
-  } else {
-    r.near = none
   }
+  if r.speed >= 0 { scan(&r, false) }
+  let span = turn_base + turn_per_car * fixed64(r.count - 1) + abs(r.speed) * turn_speed
   for i in 0..cars {
+    if not r.units[i].live
+        and r.knock == 0
+        and all(abs(r.units[i].ride.position - r.units[i].ride.target) < 0.001)
+        and all(abs(r.units[i].ride.drift) < 0.001) {
+      continue
+    }
     let speed: fixed64 = if r.units[i].live then r.speed else 0
+    let lat = speed * speed * r.steer / span
     r.units[i].travel += speed / rate
-    let lean = speed * speed * r.steer * 0.00028
-    let dip = if r.units[i].live then (r.speed - was) * 0.13 + fixed64(r.knock) * 0.006 else 0
+    let lean = clamp(lat * roll_gain + speed * r.steer * 0.0018, -0.13, 0.13)
+    let dip = if r.units[i].live then (r.speed - was) * dip_gain + fixed64(r.knock) * 0.011 else 0
     suspension(&r.units[i], lean, dip, false)
   }
 }
 
-// A standing start on the steep face. The cab has traction to spare, the long rig stalls.
+// Helper for tests: build a live string of [n] cars aligned facing north along y, ending at y = 0.
+positional fn line_up(r: &Rig, n: u32 in 1..=3) {
+  start(&r)
+  for i in 0..cars {
+    r.units[i].ends = [none, none]
+    r.units[i].live = false
+    r.units[i].frame = Frame(at = (180, fixed64(i) * 35), right = (1, 0))
+  }
+  for i in 0..n {
+    let y = -fixed64(n - 1 - i) * pin * 2
+    r.units[i].frame = Frame(at = (0, y), right = (1, 0))
+    if i > 0 {
+      r.units[i - 1].ends[1] = i
+      r.units[i].ends[0] = i - 1
+    }
+  }
+  power(&r)
+  for i in 0..cars { suspension(&r.units[i], 0, 0, true) }
+}
+
+// Helper for docking trials: hold reverse only from distance [dist], lateral offset [off_x] and angle [ang] towards
+// either end of module [n] with [n] cars already coupled.
+positional fn dock_trial(
+  n: u32 in 1..=3,
+  rear_face: u32 in 0..2,
+  dist: fixed64,
+  off_x: fixed64,
+  ang: fixed64 in -0.5..=0.5,
+) -> bool {
+  let target: u32 in 1..cars = n
+  let r = stack(Rig)
+  line_up(&r, n)
+  let rot = Headings.from_angle(turns = unit64(ang))
+  let base_right: fixed64x2 = (fixed64(rot.x), fixed64(rot.y))
+  let mod_right: fixed64x2 = if rear_face == 1 then -base_right else base_right
+  let es: fixed64 = if rear_face == 1 then 1 else -1
+  let pin_goal: fixed64x2 = (off_x, pin + dist)
+  r.units[target].frame = Frame(at = pin_goal - out(mod_right, (0, pin * es)), right = mod_right)
+  suspension(&r.units[target], 0, 0, true)
+  for _ in 0..320 {
+    drive(&r, -1, 0, false)
+    if r.count == n + 1 { break }
+  }
+  return r.count == n + 1 and r.units[target].live and r.units[target].toward_cab == rear_face
+}
+
+// Hold-reverse-only docking with 1 car (both ends, 6 m and 12 m, up to +/-5 m offset and +/-60 deg).
+example { dock_trial(1, 0, 6, 0, 0) and dock_trial(1, 1, 6, 2, 0.056) }
+example { dock_trial(1, 1, 12, 5, 0.166) }
+example { dock_trial(1, 0, 12, 5, -0.166) }
+
+// Hold-reverse-only docking with 2 cars (both ends, 6 m and 12 m, 3.5..5 m offset and +/-60 deg).
+example { dock_trial(2, 0, 6, 2, 0.056) }
+example { dock_trial(2, 1, 12, 5, 0.166) }
+example { dock_trial(2, 0, 12, -5, 0.166) }
+example { dock_trial(2, 1, 12, 3.5, -0.083) }
+
+// Hold-reverse-only docking with 3 cars (both ends, 6 m and 12 m, up to +/-5 m and +/-60 deg).
+example { dock_trial(3, 0, 6, -2, -0.056) }
+example { dock_trial(3, 1, 12, 5, 0.166) }
+example { dock_trial(3, 0, 12, -5, -0.166) }
+example { dock_trial(3, 1, 12, -3.5, 0.083) }
+
+// Deliberately steering away while reversing is never overridden by the docking assist.
+example {
+  let r = stack(Rig)
+  line_up(&r, 1)
+  r.units[bunk].frame = Frame(at = (2, pin * 2 + 9), right = (1, 0))
+  suspension(&r.units[bunk], 0, 0, true)
+  for _ in 0..90 { drive(&r, -1, -1, false) }
+  r.count == 1 and r.units[0].frame.at.x < -1
+}
+
+// Two cars in reverse: pushing the stick left steers the tail to the left (-x) as seen from behind the train.
+example {
+  let r = stack(Rig)
+  line_up(&r, 2)
+  for _ in 0..90 { drive(&r, -1, -1, false) }
+  r.units[r.tail].frame.at.x < -1
+}
+
+// A standing start on the steep northern shelf. The solo cab climbs cleanly, the full rig stalls.
 example {
   let one = stack(Rig)
   start(&one)
-  one.units[0].frame.at = (0, -117)
+  one.units[0].frame.at = (0, -135)
   suspension(&one.units[0], 0, 0, true)
   let loaded = stack(Rig)
   loaded = one
   for i in 1..cars {
-    loaded.units[i].frame.at = (0, -117 + fixed64(i) * pin * 2)
-    loaded.units[i].front = i - 1
-    loaded.units[i - 1].back = i
+    loaded.units[i].frame.at = (0, -135 + fixed64(i) * pin * 2)
+    loaded.units[i].ends[0] = i - 1
+    loaded.units[i - 1].ends[1] = i
     suspension(&loaded.units[i], 0, 0, true)
   }
   power(&loaded)
-  for _ in 0..12 {
+  for _ in 0..16 {
     drive(&one, 1, 0, false)
     drive(&loaded, 1, 0, false)
   }
-  one.speed > 0.12 and loaded.speed <= 0
+  one.speed > 0.15 and loaded.speed <= 0
 }
 
-// Come down the steep face in a bend with a full train. Check pairs even when
-// the cars are not neighbours. A parked string must stay put after the split.
+// Come down the steep shelf in a bend with a full train where the third car is coupled by its rear.
+// Check all pairs for non-overlap, pin lock and clean split leaving the parked string intact.
 example {
   let r = stack(Rig)
   for i in 0..cars {
-    r.units[i].frame = Frame(at = (0, -114 - fixed64(i) * pin * 2), right = (-1, 0))
+    let flip: fixed64 = if i == store then -1 else 1
+    r.units[i].frame = Frame(at = (0, -132 - fixed64(i) * pin * 2), right = (-flip, 0))
     if i > 0 {
-      r.units[i].front = i - 1
-      r.units[i - 1].back = i
+      let prev_out: u32 in 0..2 = if i - 1 == store then 0 else 1
+      let this_in: u32 in 0..2 = if i == store then 1 else 0
+      r.units[i - 1].ends[prev_out] = i
+      r.units[i].ends[this_in] = i - 1
     }
     suspension(&r.units[i], 0, 0, true)
   }
   power(&r)
-  r.speed = 16
+  r.units[store].toward_cab == 1
+  r.speed = 12
   var steep: fixed64 = 0
-  for _ in 0..32 {
+  for _ in 0..36 {
     drive(&r, 1, 1, false)
     r.count == cars
     for i in 1..cars {
-      let a = place(r.units[i - 1].frame, (0, pin))
-      let b = place(r.units[i].frame, (0, -pin))
+      let prev_out: u32 in 0..2 = 1 - r.units[i - 1].toward_cab
+      let this_in = r.units[i].toward_cab
+      let a = place(r.units[i - 1].frame, (0, pin * end_sign(prev_out)))
+      let b = place(r.units[i].frame, (0, pin * end_sign(this_in)))
       Vectors.distance(a = a, b = b) < 0.002
-      r.units[i].front == i - 1 and r.units[i - 1].back == i
       for j in 0..i { not overlap(r.units[i].frame, r.units[j].frame) }
       steep = max(steep, abs(r.units[i].ride.position.z))
     }
   }
   steep > 0.4 and abs(r.units[0].frame.at.x) > 0.5
-  release(&r, store)
+  release(&r, store, r.units[store].toward_cab)
   let parked = r.units[store].frame
   for _ in 0..4 { drive(&r, 1, 0, false) }
   r.count == 2 and r.units[store].frame.at == parked.at and r.units[store].frame.right == parked.right
-  r.units[store].back == garden and not r.units[garden].live
+  r.units[store].ends[0] == garden and not r.units[garden].live
 }
 
-// A loose car across the road is a barrier, even with no free pin facing us.
+// Straight through the pass clears both needles; a loose car across the road stops the cab without overlap.
 example {
   let r = stack(Rig)
   start(&r)
+  r.units[0].frame.at = (0, -74)
+  clear(&r)
+  r.units[0].frame = Frame(at = (0, 0))
   r.speed = 20
-  r.units[store].frame = Frame(at = (0, -8), right = (0, 1))
-  for _ in 0..14 {
+  r.units[store].frame = Frame(at = (0, -10), right = (0, 1))
+  for _ in 0..16 {
     drive(&r, 1, 0, false)
     not overlap(r.units[0].frame, r.units[store].frame)
   }
-  r.units[0].frame.at.y < -1.7 and r.units[0].frame.at.y > -2.2
+  r.units[0].frame.at.y < -1.5 and r.units[0].frame.at.y > -2.5
   overlap(Frame(), Frame(at = (1, 0)))
 }

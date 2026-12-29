@@ -1,6 +1,7 @@
 /// Inside, feet and velocity belong to the floor. Outside, both belong to the map. Only the crossing of a threshold
-/// changes the frame of reference.
+/// changes the frame of reference, including across cars coupled by their rear end.
 module Walker
+import Angles
 import Cameras
 import Gamepads
 import Land
@@ -12,7 +13,7 @@ export struct Person {
   car: u32 in 0..Train.cars? = 0
   driving: bool = true
   sleeping: bool = false
-  at: fixed64x2 = (0, -2)
+  at: fixed64x2 = (0, -2.9)
   velocity: fixed64x2 = (0, 0)
   high: fixed64 = 0
   rise: fixed64 = 0
@@ -27,17 +28,20 @@ export struct Person {
   used: Rooms.Action = .idle
 }
 
-/// World position at the soles, also while crossing a gangway.
+/// World position at the soles, also while crossing a gangway between cars in either orientation.
 export positional fn feet(w: Person, r: Train.Rig) -> fixed64x3 {
   let i = w.car else { return (w.at, w.high) }
   // Interpolate between door sills. Both halves see the same floor even when
-  // the two bodies pitch and roll in opposite directions.
+  // the two bodies pitch, roll or face in opposite directions.
   if abs(w.at.y) > Train.end {
-    let next: u32 in 0..Train.cars? = if w.at.y > 0 then r.units[i].back else r.units[i].front
-    if let j = next {
-      let y: fixed64 = if w.at.y > 0 then Train.end else -Train.end
-      let a: fixed64x2 = (w.at.x, y)
-      let b: fixed64x2 = (w.at.x, -y)
+    let e: u32 in 0..2 = if w.at.y > 0 then 1 else 0
+    if let j = r.units[i].ends[e] {
+      let je = Train.other_end(r, j, i)
+      let si = Train.end_sign(e)
+      let sj = Train.end_sign(je)
+      let flip: fixed64 = -si * sj
+      let a: fixed64x2 = (w.at.x, si * Train.end)
+      let b: fixed64x2 = (w.at.x * flip, sj * Train.end)
       let t = (abs(w.at.y) - Train.end) / (2 * (Train.pin - Train.end))
       let from: fixed64x3 = (Train.place(r.units[i].frame, a), Train.deck(r.units[i], a))
       let to: fixed64x3 = (Train.place(r.units[j].frame, b), Train.deck(r.units[j], b))
@@ -47,37 +51,41 @@ export positional fn feet(w: Person, r: Train.Rig) -> fixed64x3 {
   return (Train.place(r.units[i].frame, w.at), Train.deck(r.units[i], w.at) + w.high)
 }
 
-positional fn joint(r: Train.Rig, j: u32 in 0..Train.cars) -> Rooms.Offer {
-  return Rooms.Offer(action = .split, car = j, point = (0, -Train.pin, 1))
+positional fn joint(i: u32 in 0..Train.cars, socket: u32 in 0..2) -> Rooms.Offer {
+  return Rooms.Offer(action = .split, car = i, socket = socket, point = (0, Train.pin * Train.end_sign(socket), 1.1))
 }
 
 /// A split is always on the west button. All other offers use north.
 export positional fn offer(w: Person, r: Train.Rig, h: Rooms.Home) -> Rooms.Offer {
-  if w.driving { return Rooms.Offer(action = .stand, point = (0, -2, 1.4)) }
-  if w.sleeping { return Rooms.Offer(action = .rise, car = Train.bunk, point = (-1, -2, 1.3)) }
+  if w.driving { return Rooms.Offer(action = .stand, point = (0, -2.9, 1.75)) }
+  if w.sleeping { return Rooms.Offer(action = .rise, car = Train.bunk, point = (-1.2, -2.55, 1.4)) }
   if let i = w.car {
-    if w.at.y > 2.58 {
-      if let j = r.units[i].back { return joint(r, j) }
-    }
-    if w.at.y < -2.58 and r.units[i].front != none { return joint(r, i) }
-    if abs(w.at.y) <= 1.16 and abs(w.at.x) > 0.62 {
-      return Rooms.Offer(action = .leave, car = i, point = (if w.at.x > 0 then 1.8 else -1.8, 0, 1.45))
+    if w.at.y > 3.35 and r.units[i].ends[1] != none { return joint(i, 1) }
+    if w.at.y < -3.35 and r.units[i].ends[0] != none { return joint(i, 0) }
+    if abs(w.at.y) <= 1.28 and abs(w.at.x) > 0.72 {
+      return Rooms.Offer(action = .leave, car = i, point = (if w.at.x > 0 then Train.side else -Train.side, 0, 1.55))
     }
     return Rooms.fixture(h, i, w.at)
   }
   for i in 0..Train.cars {
     let p = Train.local(r.units[i].frame, w.at)
     let above = w.high - Train.deck(r.units[i], p)
-    if above > 1.6 or above < -3 { continue }
-    if abs(p.y) < 1.44 and abs(p.x) < 3.75 {
-      return Rooms.Offer(action = .board, car = i, point = (if p.x > 0 then 1.8 else -1.8, 0, 1.65))
+    if above > 1.8 or above < -4.2 { continue }
+    if abs(p.y) < 1.85 and abs(p.x) < 4.7 {
+      let sx: fixed64 = if p.x > 0 then Train.side + 0.35 else -Train.side - 0.35
+      return Rooms.Offer(action = .board, car = i, point = (sx, 0, -0.35))
     }
-    if r.units[i].front != none and abs(p.y + Train.pin) < 1.45 and abs(p.x) < 2.9 { return joint(r, i) }
+    for e in 0..2 {
+      if r.units[i].ends[e] != none and abs(p.y - Train.pin * Train.end_sign(e)) < 1.9 and abs(p.x) < 4 {
+        return joint(i, e)
+      }
+    }
   }
   return Rooms.Offer()
 }
 
-// A wall stops only the component that pushes into it.
+// A wall stops only the component that pushes into it. The mid-car bay between the giant tyres stays open so a person
+// can walk right up to the boarding ladder, and the wheel fenders serve as steps up to the roof.
 positional fn outside(w: &Person, r: Train.Rig) {
   w.at = clamp(w.at, -Land.edge - 9, Land.edge + 9)
   for rock in Land.rocks {
@@ -97,14 +105,13 @@ positional fn outside(w: &Person, r: Train.Rig) {
   for i in 0..Train.cars {
     let f = r.units[i].frame
     var p = Train.local(f, w.at)
-    if abs(p.x) > 2.5 or abs(p.y) > 3.93 { continue }
+    if abs(p.x) > 3.55 or abs(p.y) > 4.9 { continue }
     let floor_z = Train.deck(r.units[i], p)
-    let top = floor_z + Train.roof
-    if w.high >= top - 0.22 {
-      let rack = Train.rack(i, p.x < 0)
-      let height = w.high - floor_z
+    let height = w.high - floor_z
+    if height >= Train.roof - 0.25 {
       var surface: fixed64 = Train.roof
-      if height >= rack.maximum.z - 0.18 {
+      let rack = Train.rack(i, p.x < 0)
+      if height >= rack.maximum.z - 0.2 {
         if rack.contains((p, rack.maximum.z)) { surface = rack.maximum.z }
       } else {
         let sides = rack.expanded(by = (0.24, 0.24, 2))
@@ -113,27 +120,62 @@ positional fn outside(w: &Person, r: Train.Rig) {
           w.at = Train.place(f, p)
         }
       }
-      if abs(p.x) <= 1.94 and abs(p.y) <= 3.72 {
-        floor_height = Train.deck(r.units[i], p) + surface
+      if i == 0 {
+        let bridge = Train.bridge_top()
+        if height >= bridge.maximum.z - 0.2 {
+          if bridge.contains((p, bridge.maximum.z)) { surface = max(surface, bridge.maximum.z) }
+        } else {
+          let sides = bridge.expanded(by = (0.24, 0.24, 2))
+          if let hit = sides.shortest_exit((p, height)) {
+            p = p + (hit.normal.x, hit.normal.y) * hit.depth
+            w.at = Train.place(f, p)
+          }
+        }
+      }
+      if abs(p.x) <= Train.side + 0.12 and abs(p.y) <= Train.end + 0.12 {
+        floor_height = max(floor_height, Train.deck(r.units[i], p) + surface)
         w.metal = true
       }
     } else {
-      if 2.5 - abs(p.x) < 3.93 - abs(p.y) {
-        p.x = if p.x > 0 then 2.5 else -2.5
-      } else {
-        p.y = if p.y > 0 then 3.93 else -3.93
+      let on_fender = abs(p.x) > 1.98 and abs(p.x) <= 3.32 and abs(p.y) >= 1.72 and abs(p.y) <= 4.65
+      let on_step = abs(p.x) > 1.98 and abs(p.x) <= 2.75 and abs(p.y) <= 1.05
+      if on_fender and height >= 0.15 {
+        floor_height = max(floor_height, floor_z + 0.38)
+        w.metal = true
+      } else if on_step and height >= -0.35 {
+        floor_height = max(floor_height, floor_z - 0.06)
+        w.metal = true
+      } else if abs(p.x) < 3.45 and abs(p.y) > 1.75 and abs(p.y) < 4.78 and abs(p.x) > 2.02 {
+        let out_x = 3.45 - abs(p.x)
+        let out_y_in = abs(p.y) - 1.75
+        let out_y_end = 4.78 - abs(p.y)
+        if out_x <= out_y_in and out_x <= out_y_end {
+          p.x = if p.x > 0 then 3.45 else -3.45
+        } else if out_y_in < out_y_end {
+          p.y = if p.y > 0 then 1.75 else -1.75
+        } else {
+          p.y = if p.y > 0 then 4.78 else -4.78
+        }
+        w.at = Train.place(f, p)
       }
-      w.at = Train.place(f, p)
+      if abs(p.x) < 2.38 and abs(p.y) < 4.88 {
+        if 2.38 - abs(p.x) < 4.88 - abs(p.y) {
+          p.x = if p.x > 0 then 2.38 else -2.38
+        } else {
+          p.y = if p.y > 0 then 4.88 else -4.88
+        }
+        w.at = Train.place(f, p)
+      }
     }
   }
   if w.grounded { w.grace = 7 } else { w.grace = sat(w.grace - 1) }
   if w.buffered > 0 and w.grace > 0 {
     w.buffered = 0
     w.grace = 0
-    w.rise = 0.396
+    w.rise = 0.345
     w.jumped = true
   }
-  w.rise -= if w.rise > 0 then 0.017 else 0.024
+  w.rise -= if w.rise > 0 then 0.017 else 0.023
   w.high += w.rise
   if w.grounded and w.rise <= 0 and abs(w.high - floor_height) < 0.2 { w.high = floor_height }
   if w.high <= floor_height {
@@ -147,18 +189,25 @@ positional fn outside(w: &Person, r: Train.Rig) {
 }
 
 positional fn room(w: &Person, r: Train.Rig, i: u32 in 0..Train.cars) {
-  w.at.x = clamp(w.at.x, if i != 0 and w.at.y < -0.78 then -0.41 else -1.38, 1.38)
-  if i == 0 { w.at.y = max(w.at.y, -1.37) }
-  let next: u32 in 0..Train.cars? = if w.at.y > 0 then r.units[i].back else r.units[i].front
-  if next == none or (abs(w.at.x) > 0.67 and abs(w.at.y) < 3.4) {
-    w.at.y = clamp(w.at.y, -3.2, 3.2)
+  w.at.x = clamp(w.at.x, if i != 0 and w.at.y < -1 then -0.45 else -1.55, 1.55)
+  if i == 0 { w.at.y = max(w.at.y, -2.1) }
+  let e: u32 in 0..2 = if w.at.y > 0 then 1 else 0
+  let next: u32 in 0..Train.cars? = r.units[i].ends[e]
+  if next == none or (abs(w.at.x) > 0.78 and abs(w.at.y) < 4.25) {
+    w.at.y = clamp(w.at.y, -4.05, 4.05)
     return
   }
-  if abs(w.at.y) >= 3.2 { w.at.x = clamp(w.at.x, -0.67, 0.67) }
+  if abs(w.at.y) >= 4.05 { w.at.x = clamp(w.at.x, -0.78, 0.78) }
   if abs(w.at.y) <= Train.pin { return }
   let j = next else { return }
-  let s: fixed64 = if w.at.y > 0 then 1 else -1
-  w.at.y -= s * Train.pin * 2
+  let je = Train.other_end(r, j, i)
+  let si = Train.end_sign(e)
+  let sj = Train.end_sign(je)
+  let flip: fixed64 = -si * sj
+  let over = abs(w.at.y) - Train.pin
+  w.at = (w.at.x * flip, sj * (Train.pin - over))
+  w.velocity = w.velocity * flip
+  w.facing = w.facing * flip
   w.car = j
 }
 
@@ -169,31 +218,32 @@ positional fn act(w: &Person, r: &Train.Rig, h: &Rooms.Home, o: Rooms.Offer) {
   w.high = if w.car != none then 0 else w.high
   Rooms.use(&h, o)
   match o.action {
-    stand { w.driving = false w.at = (0, -1.12) }
-    drive { w.driving = true w.at = (0, -2) }
-    rest { w.sleeping = true w.at = (-1.1, -1.98) w.high = 0.61 }
-    rise { w.sleeping = false w.at = (0, -1.9) }
+    stand { w.driving = false w.at = (0, -1.35) }
+    drive { w.driving = true w.at = (0, -2.9) }
+    rest { w.sleeping = true w.at = (-1.22, -2.5) w.high = 0.62 }
+    rise { w.sleeping = false w.at = (0, -2.3) }
     board {
       w.car = o.car
-      w.at = (o.point.x * 0.57, 0)
+      w.at = (if o.point.x > 0 then 1.15 else -1.15, 0)
       w.high = 0
       w.metal = true
       w.grounded = true
     }
     leave {
-      let p: fixed64x2 = (o.point.x * 1.52, 0)
+      let p: fixed64x2 = (if o.point.x > 0 then 3.85 else -3.85, 0)
       w.at = Train.place(r.units[o.car].frame, p)
-      w.high = Train.deck(r.units[o.car], p)
-      // A side door can face another car or the wall of the pass. Climb
-      // the grab rail to the roof if there is no place for the boots below.
+      let sand_z = Land.sand(w.at)
+      w.high = max(sand_z, Train.deck(r.units[o.car], p) - 1.85)
+      // A side door can face another car or a rock wall. Climb to the roof
+      // if there is no room at the bottom of the boarding ladder.
       var blocked = false
       for rock in Land.rocks {
-        if all(abs(w.at - (rock.x, rock.y)) < rock.z + 0.34) { blocked = true }
+        if all(abs(w.at - (rock.x, rock.y)) < rock.z + 0.36) { blocked = true }
       }
       for i in 0..Train.cars {
         if i == o.car { continue }
         let q = abs(Train.local(r.units[i].frame, w.at))
-        if q.x < 2.51 and q.y < 3.94 { blocked = true }
+        if q.x < 3.46 and q.y < 4.9 { blocked = true }
       }
       if blocked {
         w.at = r.units[o.car].frame.at
@@ -204,8 +254,8 @@ positional fn act(w: &Person, r: &Train.Rig, h: &Rooms.Home, o: Rooms.Offer) {
       w.grace = 7
     }
     split {
-      Train.release(&r, o.car)
-      if w.car != none { w.at.y = clamp(w.at.y, -3.1, 3.1) }
+      Train.release(&r, o.car, o.socket)
+      if w.car != none { w.at.y = clamp(w.at.y, -3.9, 3.9) }
     }
     else { }
   }
@@ -225,7 +275,7 @@ export positional fn walk(w: &Person, r: &Train.Rig, h: &Rooms.Home, pad: Gamepa
   if w.driving or w.sleeping { return }
   var push = Cameras.along(Cameras.Camera(turn = yaw), pad.push)
   if let i = w.car { push = Train.inside(r.units[i].frame.right, push) }
-  let pace: fixed64 = if w.car != none then 0.079 else 0.15
+  let pace: fixed64 = if w.car != none then 0.088 else 0.15
   let target = push * pace / max(1, Vectors.magnitude(v = push))
   let change = target - w.velocity
   let accel = pace / (if pad.push == (0, 0) then 5 else 6)
@@ -237,7 +287,7 @@ export positional fn walk(w: &Person, r: &Train.Rig, h: &Rooms.Home, pad: Gamepa
     room(&w, r, i)
   } else {
     w.buffered = if pad.is_pressed(some = .south) then 8 else sat(w.buffered - 1)
-    if not pad.is_down(some = .south) and w.rise > 0.18 { w.rise = 0.18 }
+    if not pad.is_down(some = .south) and w.rise > 0.16 { w.rise = 0.16 }
     outside(&w, r)
   }
   let delta = if before == w.car then w.at - was else w.velocity
@@ -255,17 +305,16 @@ export positional fn walk(w: &Person, r: &Train.Rig, h: &Rooms.Home, pad: Gamepa
 
 // From any room position a step from rest makes strict progress to the cross aisle.
 // Within it a step towards either door makes progress or the door already answers.
-// Letting go takes at most five ticks and less than 0.2 m of the 1.16 m opening.
-property(i: u32 in 0..Train.cars, x: fixed64 in -1.38..=1.38, y: fixed64 in -4.5..=4.5, left: bool) {
+property(i: u32 in 0..Train.cars, x: fixed64 in -1.55..=1.55, y: fixed64 in -5.75..=5.75, left: bool) {
   let r = stack(Train.Rig)
   let h = stack(Rooms.Home)
   let w = stack(Person(car = i, driving = false, at = (x, y)))
   let along: fixed64 in -1..=1 = if y < 0 then 1 else -1
   let across: fixed64 in -1..=1 = if left then -1 else 1
-  if abs(y) > 0.35 {
+  if abs(y) > 0.4 {
     walk(&w, &r, &h, Gamepads.Gamepad(push = (0, along)), 0)
     abs(w.at.y) <= abs(y) - 0.01
-  } else if x * across < 0.63 {
+  } else if x * across < 0.73 {
     walk(&w, &r, &h, Gamepads.Gamepad(push = (across, 0)), 0)
     (w.at.x - x) * across >= 0.01
   } else {
@@ -279,29 +328,37 @@ example {
   Train.start(&r)
   let h = stack(Rooms.Home)
   for i in 0..Train.cars {
-    let w = stack(Person(car = i, driving = false, at = (-1.37, 3.2)))
-    for _ in 0..40 { walk(&w, &r, &h, Gamepads.Gamepad(push = (0, -1)), 0) }
-    for _ in 0..38 { walk(&w, &r, &h, Gamepads.Gamepad(push = (1, 0)), 0) }
+    let angle = Angles.from_vector(v = r.units[i].frame.right) else 0unit64
+    let yaw = fixed64(angle)
+    let w = stack(Person(car = i, driving = false, at = (-1.5, 4)))
+    for _ in 0..48 { walk(&w, &r, &h, Gamepads.Gamepad(push = (0, -1)), yaw) }
+    for _ in 0..38 { walk(&w, &r, &h, Gamepads.Gamepad(push = (1, 0)), yaw) }
     let press = Gamepads.Gamepad(pressed = .north)
-    walk(&w, &r, &h, press, 0)
+    walk(&w, &r, &h, press, yaw)
     w.car == none
-    walk(&w, &r, &h, press, 0)
+    for _ in 0..16 { walk(&w, &r, &h, Gamepads.Gamepad(), yaw) }
+    walk(&w, &r, &h, press, yaw)
     w.car == i
   }
 }
 
-// From the sand a held jump clears the deckhouse. Walk off, then jump late.
+// Climb the giant train in two jumps: sand onto the wheel fender, then fender onto the roof. Walk off and jump late.
 example {
   let r = stack(Train.Rig)
   Train.start(&r)
   let h = stack(Rooms.Home)
-  let w = stack(Person(car = none, driving = false, at = (2.7, 0), high = Land.sand((2.7, 0))))
+  let w = stack(Person(car = none, driving = false, at = (3.65, 3.15), high = Land.sand((3.65, 3.15))))
   walk(&w, &r, &h, Gamepads.Gamepad(buttons = .south, pressed = .south), 0)
-  for t in 0..38 {
-    walk(&w, &r, &h, Gamepads.Gamepad(push = if t < 25 then (-1, 0) else (0, 0), buttons = .south), 0)
+  for t in 0..34 {
+    walk(&w, &r, &h, Gamepads.Gamepad(push = if t < 16 then (-1, 0) else (0, 0), buttons = .south), 0)
   }
-  w.grounded and w.metal and abs(w.at.x) < 1.8
-  for _ in 0..36 {
+  w.grounded and w.metal and abs(w.at.x) > 2 and abs(w.at.x) < 3.35
+  walk(&w, &r, &h, Gamepads.Gamepad(buttons = .south, pressed = .south), 0)
+  for t in 0..34 {
+    walk(&w, &r, &h, Gamepads.Gamepad(push = if t < 20 then (-1, 0) else (0, 0), buttons = .south), 0)
+  }
+  w.grounded and w.metal and abs(w.at.x) < 2 and w.high > Train.deck(r.units[0], w.at) + Train.roof - 0.1
+  for _ in 0..40 {
     walk(&w, &r, &h, Gamepads.Gamepad(push = (1, 0)), 0)
     if not w.grounded { break }
   }
@@ -311,11 +368,34 @@ example {
   w.jumped and w.rise > 0
 }
 
+// Walk across a gangway into a rear-coupled module without any world-position jump, and uncouple from inside & out.
+example {
+  let r = stack(Train.Rig)
+  Train.start(&r)
+  r.units[Train.bunk].frame = Train.Frame(at = (0, Train.pin * 2), right = (-1, 0))
+  Train.drive(&r, -1, 0, false)
+  r.count == 2 and r.units[Train.bunk].toward_cab == 1
+  let h = stack(Rooms.Home)
+  let w = stack(Person(car = 0, driving = false, at = (0.3, 5.5)))
+  var prev = feet(w, r)
+  for _ in 0..16 {
+    walk(&w, &r, &h, Gamepads.Gamepad(push = (0, 1)), 0)
+    let now = feet(w, r)
+    Vectors.distance(a = prev, b = now) < 0.25
+    prev = now
+  }
+  w.car == Train.bunk and w.at.y < Train.pin and w.at.x < 0
+  // Walk back to the joint and split from inside the rear-coupled module.
+  for _ in 0..24 { walk(&w, &r, &h, Gamepads.Gamepad(push = (0, -1)), 0) }
+  walk(&w, &r, &h, Gamepads.Gamepad(pressed = .west), 0)
+  r.count == 1 and r.units[Train.bunk].ends[1] == none
+}
+
 example {
   let r = stack(Train.Rig)
   Train.start(&r)
   let h = stack(Rooms.Home)
-  let w = stack(Person(car = Train.bunk, driving = false, at = (0, -2)))
+  let w = stack(Person(car = Train.bunk, driving = false, at = (0, -2.3)))
   let press = Gamepads.Gamepad(pressed = .north)
   walk(&w, &r, &h, press, 0)
   w.sleeping and w.high > 0
@@ -337,22 +417,22 @@ example {
   let r = stack(Train.Rig)
   Train.start(&r)
   let h = stack(Rooms.Home)
-  let w = stack(Person(driving = false, at = (0, 3.25)))
-  r.units[Train.bunk].frame.at = (0, 9)
+  let w = stack(Person(driving = false, at = (0, 3.85)))
+  r.units[Train.bunk].frame.at = (0, Train.pin * 2)
   Train.drive(&r, -1, 0, false)
   r.count == 2
   walk(&w, &r, &h, Gamepads.Gamepad(pressed = .west), 0)
-  r.count == 1 and r.units[Train.bunk].front == none
+  r.count == 1 and r.units[Train.bunk].ends[0] == none
   Train.drive(&r, -1, 0, false)
   r.count == 2
   w.car = none
-  w.at = (2.45, Train.pin)
+  w.at = (3.2, Train.pin)
   w.high = Land.sand(w.at)
   walk(&w, &r, &h, Gamepads.Gamepad(pressed = .west), 0)
-  r.count == 1 and r.units[0].back == none
+  r.count == 1 and r.units[0].ends[1] == none
 }
 
-// A roof has a clear walk down the middle and solid racks on either side.
+// A roof has a clear centre walk and solid racks on either side.
 example {
   let r = stack(Train.Rig)
   Train.start(&r)
@@ -366,10 +446,10 @@ example {
       at = Train.place(r.units[i].frame, p),
       high = Train.deck(r.units[i], p) + Train.roof,
     ))
-    for _ in 0..14 { walk(&w, &r, &h, Gamepads.Gamepad(push = (1, 0)), 0) }
+    for _ in 0..16 { walk(&w, &r, &h, Gamepads.Gamepad(push = (1, 0)), 0) }
     let x = Train.local(r.units[i].frame, w.at).x
     x > 0.4 and x < rack.minimum.x and w.grounded and w.metal
-    for _ in 0..6 { walk(&w, &r, &h, Gamepads.Gamepad(push = (-1, 0)), 0) }
+    for _ in 0..8 { walk(&w, &r, &h, Gamepads.Gamepad(push = (-1, 0)), 0) }
     abs(Train.local(r.units[i].frame, w.at).x) < 0.3
   }
 }
