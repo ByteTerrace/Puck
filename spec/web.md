@@ -88,7 +88,7 @@ the size.
 
 ## 4. Modules
 
-A module is WebAssembly 3.0 as `Wasm` writes it, with memory64, table64, several results,
+A module is WebAssembly 3.0 as [`WebTarget`](../src/compiler/web/webtarget.puck) writes it, with memory64, table64, several results,
 bulk memory, `v128` and atomic instructions. It takes no relaxed instruction, whose result can differ between machines.
 [`WebRules`](../src/compiler/web/webrules.puck) is the one table of the instructions, held against the index of the
 specification.
