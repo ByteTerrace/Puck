@@ -1073,7 +1073,11 @@ module Things
 export struct Thing { n: u32 = 0 }
 /// Adds one, as `of.bump()` does.
 export fn bump(of: &Thing) { sat(of.n += 1) }
-example { let one = stack(Thing)  one.bump()  one.n == 1 }
+example {
+  let one = stack(Thing)
+  one.bump()
+  one.n == 1
+}
 
 """
 
@@ -1197,24 +1201,32 @@ positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = tex
 
 // Two modules that implement one interface: nothing but a `takes` says which of them a program has.
 positional fn try_choices(r: &Run) {
-  write(&r, "choices/all/i.puck", "interface I {\n  fn one() -> u32\n}\n")
-  write(&r, "choices/all/a.puck", "module A implements I\nexport fn one() -> u32 { return nothing }\n")
-  write(&r, "choices/all/b.puck", "module B implements I\nexport fn one() -> u32 { return 2 }\n")
-  write(&r, "choices/open.puck", "module Main\nimport I\nfn two() -> u32 { return I.one() }\n")
-  write(&r, "choices/said.puck", "raw module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n")
-  let all = path(&r, "choices/all")
-  let open = path(&r, "choices/open.puck")
-  let said = path(&r, "choices/said.puck")
-  let checked = said_of(&r, stack(["check", "--root", open, all]))
+  // Each step has a folder of its own, so that one that writes what it should not fails alone. What a program leaves
+  // out has a mistake, which only a command that takes it in tells.
+  let right: [u8] = "module A implements I\nexport fn one() -> u32 { return 1 }\n"
+  let wrong: [u8] = "module A implements I\nexport fn one() -> u32 { return nothing }\n"
+  let other: [u8] = "module B implements I\nexport fn one() -> u32 { return 2 }\n"
+  let open: [u8] = "module Main\nimport I\nfn two() -> u32 { return I.one() }\n"
+  let said: [u8] = "raw module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n"
+
+  write_choices(&r, "choices/check", wrong, other, open)
+  let checked = said_of(&r, rooted(&r, ["check"], "choices/check"))
   hold(&r, "`check --root` refuses two implementers of which none is named", is_open(checked), checked.text)
-  let renamed = said_of(&r, stack(["rename", "I.one", "uno", "--root", open, all]))
-  hold(&r, "  and so does `rename`", is_open(renamed), renamed.text)
-  let chosen = stack(["check", "--root", said, all])
+
+  write_choices(&r, "choices/rename", right, other, open)
+  let renamed = said_of(&r, rooted(&r, ["rename", "I.one", "uno"], "choices/rename"))
+  let is_kept = text_of(&r, "choices/rename/all/a.puck") == right and text_of(&r, "choices/rename/all/b.puck") == other
+  hold(&r, "  and so does `rename`, which writes nothing", is_open(renamed) and is_kept, renamed.text)
+
+  write_choices(&r, "choices/said", wrong, other, said)
+  let chosen = rooted(&r, ["check"], "choices/said")
   says(&r, "  and `check --root` takes the one that a `takes` names", chosen, true, "passed")
-  // A rename needs what declares each name that it writes to be right, also in a module that the program leaves out.
-  write(&r, "choices/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
-  let written = stack(["rename", "I.one", "uno", "--root", said, all])
+
+  write_choices(&r, "choices/written", wrong, other, said)
+  let written = rooted(&r, ["rename", "I.one", "uno"], "choices/written")
   says(&r, "  and `rename` goes on with it", written, true, "I.one -> uno")
+  let left = text_of(&r, "choices/written/all/a.puck")
+  hold(&r, "  and leaves the one that the program does not have", left == wrong, left)
   try_named(&r)
 }
 
@@ -1232,6 +1244,25 @@ world counting {
 }
 
 """
+
+// An interface with the implementers [a] and [b], and the program [main], in the folder [at] of the run.
+positional fn write_choices(r: &Run, at: [u8], a: [u8], b: [u8], main: [u8]) {
+  let room = &r.program.room
+  write(&r, room.joined([at, "/all/i.puck"]), "interface I {\n  fn one() -> u32\n}\n")
+  write(&r, room.joined([at, "/all/a.puck"]), a)
+  write(&r, room.joined([at, "/all/b.puck"]), b)
+  write(&r, room.joined([at, "/main.puck"]), main)
+}
+
+// The words of a command [first] on the program that [write_choices] wrote to the folder [at].
+positional fn rooted(r: &Run, first: [[u8]], at: [u8]) -> [[u8]] {
+  let room = &r.program.room
+  let words = stack(Lists.List([u8]))
+  room.push_all(&words, first)
+  let main = path(&r, room.joined([at, "/main.puck"]))
+  room.push_all(&words, ["--root", main, path(&r, room.joined([at, "/all"]))])
+  return words.used()
+}
 
 // The other ways in which a program names an implementer, or has only one to name.
 positional fn try_named(r: &Run) {
