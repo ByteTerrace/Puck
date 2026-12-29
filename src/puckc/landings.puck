@@ -17,14 +17,22 @@ export enum Group: u8 {
   std_web = 2
   std_web_upper = 3
   explain = 4
-  format = 5
-  links = 6
-  own = 7
-  scribble = 8
+  worlds_1 = 5
+  worlds_check = 6
+  web_link = 7
+  web_compose = 8
+  format = 9
+  links = 10
+  worlds_8 = 11
+  own = 12
+  scribble = 13
 }
 
 /// All of them, in that order.
-export const groups: [Group] = [.seed, .cases, .std_web, .std_web_upper, .explain, .format, .links, .own, .scribble]
+export const groups: [Group] = [
+  .seed, .cases, .std_web, .std_web_upper, .explain, .worlds_1, .worlds_check, .web_link, .web_compose, .format,
+  .links, .worlds_8, .own, .scribble
+]
 
 /// When a group runs: [Lane.ahead] of all others, then the lanes [Lane.a] to [Lane.d] side by side, and then each group
 /// of [Lane.alone] by itself, with all cores.
@@ -90,6 +98,42 @@ export const rows: [Row; Group] = [
     "all that it says",
     "other words than before, or an end that is no success and no refusal"
   ),
+  worlds_1 = (
+    "worlds-1",
+    .c,
+    2,
+    "run of each world for 60 ticks with seed 7 on one core, two at a time",
+    "worlds.txt w",
+    "the digests, and where they differ the text of the states, which has to be the same",
+    "a world that does not run, or whose state itself differs"
+  ),
+  worlds_check = (
+    "worlds-check",
+    .c,
+    2,
+    "check of each world, two at a time",
+    "",
+    "the failures that out/known-world-checks.txt knows",
+    "a world that cannot be checked, or a failure that is not known"
+  ),
+  web_link = (
+    "web-link",
+    .c,
+    1,
+    "link --platform web of each world",
+    "web",
+    "the images, of which other bytes are told and no image where one was is wrong",
+    "a world without an image"
+  ),
+  web_compose = (
+    "web-compose",
+    .c,
+    2,
+    "compose --platform web of each world, two at a time",
+    "compose",
+    "the digests of what each is composed of, of which other ones are told",
+    "a world that is not composed, or that was composed before and is not now"
+  ),
   format = (
     "format",
     .d,
@@ -107,6 +151,15 @@ export const rows: [Row; Group] = [
     "",
     "nothing: it has to pass by itself",
     "a broken link"
+  ),
+  worlds_8 = (
+    "worlds-8",
+    .alone,
+    8,
+    "the runs of `worlds-1` on eight cores, one at a time",
+    "",
+    "nothing from before: the digests of `worlds-1`, which have to be the same",
+    "a world that does not run, or another digest than on one core"
   ),
   own = (
     "own",
@@ -491,9 +544,9 @@ export positional fn put_plain(room: &Supplies.Supply, text: [u8], to: &Lists.Li
     let end = min(at + length(each_front), length(rest))
     room.push_all(&to, rest[0..end])
     let behind = rest[end..]
-    let digits = first_position(for c in behind where c < '0' or c > '9') else u32(length(behind))
+    let digits: u64 = first_position(for c in behind where c < '0' or c > '9') else length(behind)
     if digits != 0 { room.push(&to, 'N') }
-    rest = behind[min(u64(digits), length(behind))..]
+    rest = behind[min(digits, length(behind))..]
   }
 }
 
@@ -505,4 +558,88 @@ example {
   let text = stack(Lists.List(u8))
   put_plain(&room, "a out/each/1234/1.txt b out/each/x out/each/5", &text)
   text.used() == "a out/each/N/1.txt b out/each/x out/each/N"
+}
+
+// How many lines of [text] are [line], without the blanks around them.
+positional fn times_in(text: [u8], line: [u8]) -> u32 {
+  let r = stack(Texts.Cursor(rest = text))
+  var n: u32 = 0
+  while r.rest != "" bound greatest(u32) { if Texts.trimmed(r.read_part('\n')) == line { wrap(n += 1) } }
+  return n
+}
+
+/// Puts the lines of [lines] that [others] does not have behind [to], each with its end. A line that stands more often
+/// in [lines] than there is told as often as it is more.
+export positional fn put_surplus(room: &Supplies.Supply, lines: [u8], others: [u8], to: &Lists.List(u8)) {
+  let r = stack(Texts.Cursor(rest = lines))
+  while r.rest != "" bound greatest(u32) {
+    let front = lines[0..min(length(lines), sat(length(lines) - length(r.rest)))]
+    let line = Texts.trimmed(r.read_part('\n'))
+    if line == "" or times_in(front, line) < times_in(others, line) { continue }
+    room.push_all(&to, line)
+    room.push(&to, '\n')
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let more = stack(Lists.List(u8))
+  put_surplus(&room, "b\na\nb\n\nc\n", "c\nb\n", &more)
+  more.used() == "a\nb\n"
+}
+
+// What stands in front of a digest in what `run` says of a world.
+const holds_front: [u8] = "holds "
+
+/// Puts each `holds <digest>` of [text] behind [to], with a blank behind it.
+export positional fn put_holds(room: &Supplies.Supply, text: [u8], to: &Lists.List(u8)) {
+  var rest = text
+  while rest != "" bound greatest(u32) {
+    let at = Texts.find(text = rest, part = holds_front) else { break }
+    let behind = rest[min(at + length(holds_front), length(rest))..]
+    let digits: u64 = first_position(for c in behind where not Texts.is_lower_hex(c = c)) else length(behind)
+    if digits != 0 {
+      room.push_all(&to, holds_front)
+      room.push_all(&to, behind[0..min(digits, length(behind))])
+      room.push(&to, ' ')
+    }
+    rest = behind[min(digits, length(behind))..]
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let held = stack(Lists.List(u8))
+  put_holds(&room, "a, holds 0f3a\nit holds nothing, holds 12, x", &held)
+  held.used() == "holds 0f3a holds 12 "
+}
+
+/// A failure of a check without its line and its column, which move with each edit: the file and what is said of it,
+/// or nothing for a line that is no failure.
+export struct Failure { file: [u8] = "" said: [u8] = "" }
+
+// What the name of a source ends in.
+const source_end: [u8] = ".puck"
+
+/// The failure that [line] tells, as `<file>.puck:<line>:<column>: error ...`.
+export positional fn failure_of(line: [u8]) -> Failure {
+  let at = Texts.find(text = line, part = ": error ") else { return Failure() }
+  let front = line[0..min(at, length(line))]
+  let end = Texts.find(text = front, part = source_end) else { return Failure() }
+  let cut = min(end + length(source_end), length(front))
+  let place = front[cut..]
+  if place == "" or not all(for c in place { (c >= '0' and c <= '9') or c == ':' }) { return Failure() }
+  return Failure(file = front[0..cut], said = line[min(at + 2, length(line))..])
+}
+
+example {
+  let one = failure_of("worlds/a/b.puck:12:3: error T001: not that")
+  one.file == "worlds/a/b.puck" and one.said == "error T001: not that"
+  failure_of("worlds/a/b.puck: error T001").file == "" and failure_of("All checks passed").said == ""
 }

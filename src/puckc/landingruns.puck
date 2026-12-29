@@ -152,6 +152,13 @@ export positional fn run_seed(of: &Setup, m: &Shell.Shell, t: &Tally, all: [u8],
 /// the streams of this process, and once it ran its exit code.
 export struct Job { arguments: [u8] = "" log: [u8] = "" ran: bool = false code: u32 = 0 }
 
+/// The job with [arguments], which writes what it says to the file [log], made anew.
+export positional fn job(m: &Shell.Shell, arguments: [u8], log: [u8]) -> Job {
+  Shell.make_folders(log)
+  Shell.remove(log)
+  return Job(arguments = m.room.joined([arguments, handed(&m)]), log = m.room.joined([log, "\0"]))
+}
+
 // What the threads share: each takes the next job that no other has.
 struct Round { program: [u8] jobs: ptr count: u32 next: u32 ended: u32 }
 
