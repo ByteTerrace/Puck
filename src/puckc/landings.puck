@@ -1,0 +1,508 @@
+/// The groups of a landing as data, and how what a group found is judged, which files the next landing is held against,
+/// and what the table at the end says. `puckc land` runs them. Nothing here runs a program or reads a file, so the rules
+/// are tried without a landing.
+///
+/// A group is `ok` only if it said how much it compared, and that was more than nothing: one that ends early, or finds
+/// nothing to look at, is `BAD`. So is a group that did not run.
+module Landings
+import Arenas
+import Lists
+import Supplies
+import Texts
+
+/// The groups of a landing, in the order of the table. Those of one lane run in this order.
+export enum Group: u8 {
+  seed = 0
+  cases = 1
+  std_web = 2
+  std_web_upper = 3
+  explain = 4
+  format = 5
+  links = 6
+  own = 7
+  scribble = 8
+}
+
+/// All of them, in that order.
+export const groups: [Group] = [.seed, .cases, .std_web, .std_web_upper, .explain, .format, .links, .own, .scribble]
+
+/// When a group runs: [Lane.ahead] of all others, then the lanes [Lane.a] to [Lane.d] side by side, and then each group
+/// of [Lane.alone] by itself, with all cores.
+export enum Lane: u8 { ahead = 0 a = 1 b = 2 c = 3 d = 4 alone = 5 }
+
+/// What a group is: its name as `--only` and the table say it, when it runs and on how many cores, what it runs, the
+/// files that it keeps in the folder of the landing for the next one (a blank between two, none where [Row.against] says
+/// why), what it holds against the landing before, and what makes it `BAD` beside comparing nothing.
+export positional struct Row {
+  name: [u8]
+  lane: Lane
+  cores: u32
+  runs: [u8]
+  keeps: [u8]
+  against: [u8]
+  bad: [u8]
+}
+
+/// The groups.
+export const rows: [Row; Group] = [
+  seed = (
+    "seed",
+    .ahead,
+    8,
+    "seed, by the compiler of `--seed-by`, and once more by the seed that it made",
+    "",
+    "nothing: the two seeds are held against each other, and every landing keeps its own",
+    "no seed, a second one that is not the same byte for byte, or one that does not run"
+  ),
+  cases = (
+    "cases",
+    .a,
+    3,
+    "check --each cases",
+    "cases-new.txt",
+    "what each failing program says",
+    "a program that fails anew or says something else, or another number of programs than files"
+  ),
+  std_web = (
+    "std-web",
+    .a,
+    3,
+    "check src/std --passes --platform web",
+    "",
+    "nothing: it has to pass by itself",
+    "a failed check, or one that does not say that it ran as WebAssembly"
+  ),
+  std_web_upper = (
+    "std-web-upper",
+    .a,
+    3,
+    "check src/std --passes --platform web --isa upper",
+    "",
+    "nothing: it has to pass by itself",
+    "a failed check, or one that does not say that it ran all of it for ISA 2"
+  ),
+  explain = (
+    "explain",
+    .b,
+    2,
+    "explain --check",
+    "explain.out",
+    "all that it says",
+    "other words than before, or an end that is no success and no refusal"
+  ),
+  format = (
+    "format",
+    .d,
+    1,
+    "format --check src worlds cases",
+    "format.out",
+    "all that it says",
+    "other words than before, or an end that is no success and no refusal"
+  ),
+  links = (
+    "links",
+    .d,
+    1,
+    "check --links",
+    "",
+    "nothing: it has to pass by itself",
+    "a broken link"
+  ),
+  own = (
+    "own",
+    .alone,
+    8,
+    "check of the compiler, puckc, the library and what a system runs of src/system and src/host",
+    "",
+    "nothing: it has to pass by itself",
+    "a failed check"
+  ),
+  scribble = (
+    "scribble",
+    .alone,
+    8,
+    "the check of `own` with --scribble",
+    "",
+    "nothing: it has to pass by itself",
+    "a failed check"
+  )
+]
+
+/// Returns the group that is called [name], or `none`.
+export positional fn group_named(name: [u8]) -> Group? {
+  for one in groups { if rows[one].name == name { return one } }
+  return none
+}
+
+// Each group has a name of its own with no blank in it, says what it runs and what makes it bad, and says what it holds
+// against the landing before, also where it keeps nothing.
+example {
+  length(groups) == length(rows)
+  group_named("std-web") == Group.std_web and group_named("seed") == Group.seed and group_named("worlds") == none
+  for k in 0..length(groups) {
+    let one = groups[k]
+    let row = rows[one]
+    u32(one) == k
+    group_named(row.name) == one and row.name != "" and Texts.find(text = row.name, part = " ") == none
+    row.runs != "" and row.bad != "" and row.against != "" and row.cores >= 1
+  }
+}
+
+/// Returns whether the set [chosen], a bit for each group, has [one].
+export positional fn is_chosen(chosen: u32, one: Group) -> bool { return chosen & bit_of(one) != 0 }
+
+/// The bit of [one] in such a set.
+export positional fn bit_of(one: Group) -> u32 { return 1u32 << u32(one) }
+
+/// The set of all groups.
+export positional fn all_groups() -> u32 {
+  var set: u32 = 0
+  for one in groups { set = set | bit_of(one) }
+  return set
+}
+
+example {
+  is_chosen(all_groups(), .seed) and is_chosen(all_groups(), .scribble)
+  is_chosen(bit_of(.cases), .cases) and not is_chosen(bit_of(.cases), .seed)
+}
+
+/// The word of a lane that runs beside others, as `--part` takes it, or nothing for another one.
+export positional fn lane_word(lane: Lane) -> [u8] {
+  return match lane {
+    a { "a" }
+    b { "b" }
+    c { "c" }
+    d { "d" }
+    ahead, alone { "" }
+  }
+}
+
+/// The lanes that run side by side.
+export const beside_lanes: [Lane] = [.a, .b, .c, .d]
+
+/// How many cores the lanes take side by side: the most of the groups of each, together. A machine with fewer runs the
+/// lanes one after the other, since a group that waits for a core takes longer than one that runs later.
+export positional fn cores_beside() -> u32 {
+  var sum: u32 = 0
+  for lane in beside_lanes {
+    var most: u32 = 0
+    for one in groups { if rows[one].lane == lane { most = max(most, rows[one].cores) } }
+    wrap(sum += most)
+  }
+  return sum
+}
+
+// ---- Verdicts
+
+/// What a group came to: whether it is `ok`, and the words behind that.
+export struct Judgement { ok: bool = false words: [u8] = "" }
+
+/// Judges a group by the lines [bad] that it told of what is wrong, by [done], what it compared, which only one that ran
+/// to its end has ([has_done]), and by its [notes]. [done] is a number in digits, or `none: ` and why there was nothing
+/// that could be compared, which only a group says whose rule allows that.
+export positional fn judge(
+  room: &Supplies.Supply,
+  bad: [u8],
+  has_done: bool,
+  done: [u8],
+  notes: [u8],
+) -> Judgement {
+  let words = stack(Lists.List(u8))
+  put_lines(&room, &words, bad)
+  var ok = words.count == 0
+  if ok and not has_done {
+    room.push_all(&words, "ended without a verdict")
+    ok = false
+  }
+  if ok and done == "0" {
+    room.push_all(&words, "compared nothing")
+    ok = false
+  }
+  if Texts.starts_with(text = done, front = "none: ") { put_lines(&room, &words, done) }
+  put_lines(&room, &words, notes)
+  return Judgement(ok = ok, words = words.used())
+}
+
+// Puts each line of [text] behind [to], with `; ` between it and what is there.
+positional fn put_lines(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(r.read_part('\n'))
+    if line == "" { continue }
+    if to.count != 0 { room.push_all(&to, "; ") }
+    room.push_all(&to, line)
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let good = judge(&room, "", true, "12", "a note\n")
+  good.ok and good.words == "a note"
+  let wrong = judge(&room, "one\ntwo\n", true, "12", "")
+  not wrong.ok and wrong.words == "one; two"
+  let cut = judge(&room, "", false, "", "")
+  not cut.ok and cut.words == "ended without a verdict"
+  let empty = judge(&room, "", true, "0", "")
+  not empty.ok and empty.words == "compared nothing"
+  let allowed = judge(&room, "", true, "none: no case is new", "")
+  allowed.ok and allowed.words == "none: no case is new"
+}
+
+// ---- The table
+
+/// A group in the table: whether it ran at all, whether it is `ok` and how many seconds it took.
+export struct Line { name: [u8] = "" ran: bool = false ok: bool = false seconds: u64 = 0 }
+
+// The widths of the columns: the longest name with a blank behind it, `BAD` and a blank, and the digits of the seconds.
+const name_width: u64 = 15
+const verdict_width: u64 = 4
+
+/// Puts the table of [lines] and the [total] seconds of the landing behind [to]. Returns the exit code of the landing:
+/// 0 if it has a group and every one ran and is `ok`, else 1.
+export positional fn table(room: &Supplies.Supply, lines: [Line], total: u64, to: &Lists.List(u8)) -> u32 {
+  var is_good = length(lines) != 0
+  for one in lines {
+    put_padded(&room, &to, one.name, name_width)
+    put_padded(&room, &to, if not one.ran then "BAD" else if one.ok then "ok" else "BAD", verdict_width)
+    if one.ran {
+      room.push_all(&to, room.joined([" ", room.decimal(one.seconds), " s\n"]))
+    } else {
+      room.push_all(&to, " did not run\n")
+    }
+    is_good = is_good and one.ran and one.ok
+  }
+  put_padded(&room, &to, "total", name_width + verdict_width)
+  room.push_all(&to, room.joined([" ", room.decimal(total), " s\n"]))
+  return if is_good then 0 else 1
+}
+
+positional fn put_padded(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8], width: u64) {
+  room.push_all(&to, text)
+  for _ in length(text)..width { room.push(&to, ' ') }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  let good = table(&room, [Line(name = "seed", ran = true, ok = true, seconds = 7)], 9, &text)
+  good == 0 and text.used() == "seed           ok   7 s\ntotal               9 s\n"
+  let other = stack(Lists.List(u8))
+  let lines: [Line] = [Line(name = "seed", ran = true, ok = true), Line(name = "own")]
+  table(&room, lines, 9, &other) == 1
+  Texts.find(text = other.used(), part = "own            BAD  did not run\n") != none
+  table(&room, [Line(name = "own", ran = true)], 1, &other) == 1
+  table(&room, [], 1, &other) == 1
+}
+
+// ---- The kept folder
+
+/// Returns whether a line of [text] is [line], without the blanks around it.
+export positional fn has_line(text: [u8], line: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) { if Texts.trimmed(r.read_part('\n')) == line { return true } }
+  return false
+}
+
+/// Puts the names of the files that the groups of [chosen] keep behind [to], one in a line. That is the file `landed` of
+/// a landing, with which the next one holds it to them.
+export positional fn put_kept(room: &Supplies.Supply, chosen: u32, to: &Lists.List(u8)) {
+  for one in groups {
+    if not is_chosen(chosen, one) { continue }
+    let names = stack(Texts.Cursor(rest = rows[one].keeps))
+    while names.rest != "" bound greatest(u32) {
+      room.push_all(&to, names.read_part(' '))
+      room.push(&to, '\n')
+    }
+  }
+}
+
+/// Whether a landing before has to have the file [name]. One with a file `landed` ([has_landed], whose text is [landed])
+/// has to have what that names. One without it has to have all if something else says that a landing wrote all of it
+/// ([is_whole]), and else what it lacks is only kept from now on.
+export positional fn must_have(landed: [u8], has_landed: bool, is_whole: bool, name: [u8]) -> bool {
+  return if has_landed then has_line(landed, name) else is_whole
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let names = stack(Lists.List(u8))
+  put_kept(&room, bit_of(.cases) | bit_of(.links) | bit_of(.format), &names)
+  names.used() == "cases-new.txt\nformat.out\n"
+  must_have(names.used(), true, false, "format.out") and not must_have(names.used(), true, true, "explain.out")
+  must_have("", false, true, "explain.out") and not must_have("", false, false, "explain.out")
+}
+
+// ---- What the groups read
+
+/// The last line of [text] that is not blank, or nothing.
+export positional fn last_line(text: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = text))
+  var last: [u8] = ""
+  while r.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(r.read_part('\n'))
+    if line != "" { last = line }
+  }
+  return last
+}
+
+/// The first line of [text] that has [part] in it, or nothing.
+export positional fn line_with(text: [u8], part: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(r.read_part('\n'))
+    if Texts.find(text = line, part = part) != none { return line }
+  }
+  return ""
+}
+
+example {
+  last_line("a\nb \n\n") == "b" and last_line("") == ""
+  line_with("a\nx: error T001\ny: error T002\n", ": error") == "x: error T001" and line_with("a\n", "b") == ""
+}
+
+/// The number of programs in the line with which `check --each` ends in [text], or `none`.
+export positional fn programs_of(text: [u8]) -> u64? {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(r.read_part('\n'))
+    if Texts.starts_with(text = line, front = "All ")
+        and Texts.ends_with(text = line, end = " programs say and do what they should.") {
+      return Texts.parse_u64(text = Texts.nth_part(line, ' ', 1))
+    }
+    if Texts.ends_with(text = line, end = " programs say or do otherwise.") and Texts.nth_part(line, ' ', 1) == "of" {
+      return Texts.parse_u64(text = Texts.nth_part(line, ' ', 2))
+    }
+  }
+  return none
+}
+
+example {
+  programs_of("All 12 programs say and do what they should.\n") == 12u64
+  programs_of("cases/a.puck:\n  x\n2 of 13 programs say or do otherwise.\n") == 13u64
+  programs_of("No program\n") == none and programs_of("") == none
+}
+
+// A program that `check --each` tells of: the line with its path, without the `:` behind it, and the lines of what it
+// says, each behind two blanks.
+struct Told { head: [u8] = "" body: [u8] = "" }
+
+// The next such program of [r], or one without a head behind the last.
+positional fn next_told(r: &Texts.Cursor) -> Told {
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if not Texts.starts_with(text = line, front = "cases/") or not Texts.ends_with(text = line, end = ":") { continue }
+    let from = r.rest
+    var left = r.rest
+    while r.rest != "" bound greatest(u32) {
+      if not Texts.starts_with(text = r.read_part('\n'), front = "  ") { break }
+      left = r.rest
+    }
+    r.rest = left
+    let body = from[0..min(length(from), sat(length(from) - length(left)))]
+    return Told(head = line[0..sat(length(line) - 1)], body = body)
+  }
+  return Told()
+}
+
+// The program of [text] with the head [head], or one without a head.
+positional fn told_of(text: [u8], head: [u8]) -> Told {
+  let r = stack(Texts.Cursor(rest = text))
+  while true bound greatest(u32) {
+    let one = next_told(&r)
+    if one.head == "" or one.head == head { return one }
+  }
+  return Told()
+}
+
+/// Holds the failing programs that [now] tells of against those of [before], both what `check --each` said: puts the
+/// names of those that fail [anew] behind that list, of those that say something [other] behind that one, and of those
+/// that fail no longer behind [gone], each with a blank in front.
+export positional fn changes(
+  room: &Supplies.Supply,
+  before: [u8],
+  now: [u8],
+  anew: &Lists.List(u8),
+  other: &Lists.List(u8),
+  gone: &Lists.List(u8),
+) {
+  let r = stack(Texts.Cursor(rest = now))
+  while true bound greatest(u32) {
+    let one = next_told(&r)
+    if one.head == "" { break }
+    let was = told_of(before, one.head)
+    if was.head == "" {
+      room.push(&anew, ' ')
+      room.push_all(&anew, one.head)
+    } else if was.body != one.body {
+      room.push(&other, ' ')
+      room.push_all(&other, one.head)
+    }
+  }
+  let old = stack(Texts.Cursor(rest = before))
+  while true bound greatest(u32) {
+    let one = next_told(&old)
+    if one.head == "" { break }
+    if told_of(now, one.head).head != "" { continue }
+    room.push(&gone, ' ')
+    room.push_all(&gone, one.head)
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let anew = stack(Lists.List(u8))
+  let other = stack(Lists.List(u8))
+  let gone = stack(Lists.List(u8))
+  changes(
+    &room,
+    "cases/a.puck:\n  x\ncases/b.puck:\n  y\ncases/c.puck:\n  z\n3 of 9 programs say or do otherwise.\n",
+    "cases/a.puck:\n  x\ncases/b.puck:\n  w\ncases/d.puck:\n  v\n3 of 9 programs say or do otherwise.\n",
+    &anew,
+    &other,
+    &gone,
+  )
+  anew.used() == " cases/d.puck" and other.used() == " cases/b.puck" and gone.used() == " cases/c.puck"
+}
+
+// What the path of the folder of a run of `check --each` begins with. Its name behind this is a time.
+const each_front: [u8] = "out/each/"
+
+/// Puts [text] behind [to] with `N` in place of each name of a folder of `check --each`, which is a time, so that what
+/// two runs say can be held against each other.
+export positional fn put_plain(room: &Supplies.Supply, text: [u8], to: &Lists.List(u8)) {
+  var rest = text
+  while rest != "" bound greatest(u32) {
+    let at = Texts.find(text = rest, part = each_front) else {
+      room.push_all(&to, rest)
+      break
+    }
+    let end = min(at + length(each_front), length(rest))
+    room.push_all(&to, rest[0..end])
+    let behind = rest[end..]
+    let digits = first_position(for c in behind where c < '0' or c > '9') else u32(length(behind))
+    if digits != 0 { room.push(&to, 'N') }
+    rest = behind[min(u64(digits), length(behind))..]
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  put_plain(&room, "a out/each/1234/1.txt b out/each/x out/each/5", &text)
+  text.used() == "a out/each/N/1.txt b out/each/x out/each/N"
+}

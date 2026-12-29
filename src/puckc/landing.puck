@@ -1,0 +1,512 @@
+/// `puckc land <N>`: what a landing runs, with the same code on every system (`src/puckc/README.md`, "Landing").
+///
+/// The groups are [Landings.rows]. Each runs `puckc` itself, or another program, keeps what it made in `out/t<N>`, holds
+/// it against `out/t<M>`, the landing before, and says `ok` or `BAD` with why. The command ends with 1 if one is `BAD`.
+///
+/// First the seed, alone, since it decides its threads. The seed that it made then does all the rest, so a landing runs
+/// the groups that the sources at hand declare. Each lane is a process of its own, which keeps what the groups of the
+/// lane find apart from the others. A group writes the file `.status/<name>.row` of the landing, `BAD` while it runs, so
+/// that one whose process dies is not taken for one that held. The table is made of those files.
+///
+/// The kept folder is what the next landing is held against:
+///
+/// - `commit`, the commit that the landing began at,
+/// - `puckc.exe` or `puckc`, the seed that it made, which that commit does not have yet,
+/// - the files that [Landings.Row.keeps] names,
+/// - `landed`, the names of those, written when all groups have run, whatever their verdicts.
+///
+/// All of that is asked of the folder of the landing before ahead of any removal: without it there is `NO BASELINE` and
+/// nothing changes. With `--only` the landing is `out/t<N>-only` and has no `landed`: it is nobody's baseline.
+raw module Landing
+import Checkouts
+import CommandLine
+import CommandLines
+import Commands
+import LandingRuns
+import Landings
+import Lists
+import Os
+import Shell
+import Texts
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn land(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let of = stack(LandingRuns.Setup)
+  if not read_asked(&m, &typed, &of) { return CommandLine.invalid }
+  let part = CommandLines.value(&typed, CommandLine.opt_part) else ""
+  if part == "" { return front(&m, &typed, &of) }
+  if part == "rest" { return rest(&m, &typed, &of) }
+  for lane in Landings.beside_lanes {
+    if Landings.lane_word(lane) != part { continue }
+    run_lane(&m, &of, lane)
+    return CommandLine.success
+  }
+  let _ = Checkouts.refuse(first = "a landing has no part `", second = part, third = "`")
+  return CommandLine.invalid
+}
+
+// ---- What is asked
+
+positional fn is_landing_name(name: [u8]) -> bool {
+  return name != "" and all(for c in name { Texts.is_name_byte(c = c) or c == '-' })
+}
+
+// A name is part of the path of a folder that the command removes, so it leads nowhere else.
+example {
+  is_landing_name("140") and is_landing_name("140-b")
+  not is_landing_name("") and not is_landing_name("..") and not is_landing_name("a/b")
+}
+
+// Reads what the words ask for into [of]. Returns `false` once it said what is wrong with them.
+positional fn read_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRuns.Setup) -> bool {
+  let home = Checkouts.home(&m)
+  if home == "" {
+    let _ = Checkouts.refuse(first = "`land` needs a checkout, whose landing it is", second = "", third = "")
+    return false
+  }
+  let name = m.room.copy(CommandLines.operand(&typed, 0) else "")
+  var before: [u8] = m.room.copy(CommandLines.value(&typed, CommandLine.opt_before) else "")
+  if before == "" {
+    let number = Texts.parse_u64(text = name) else 0
+    if number == 0 {
+      let _ = Checkouts.refuse(
+        first = "name the landing before with `--before`: `",
+        second = name,
+        third = "` is no number from 1 on",
+      )
+      return false
+    }
+    before = m.room.decimal(number - 1)
+  }
+  if not is_landing_name(name) or not is_landing_name(before) {
+    let _ = Checkouts.refuse(first = "a landing is named with letters, digits, `_` and `-`", second = "", third = "")
+    return false
+  }
+  if name == before {
+    let _ = Checkouts.refuse(
+      first = "a landing is not held against itself: it would remove its own baseline",
+      second = "",
+      third = "",
+    )
+    return false
+  }
+  let times = CommandLines.times_given(&typed, CommandLine.opt_land_only)
+  var chosen = Landings.all_groups()
+  if times != 0 {
+    chosen = 0
+    for nth in 0..times {
+      let word = CommandLines.nth_value(&typed, CommandLine.opt_land_only, nth) else ""
+      let one = Landings.group_named(word) else {
+        let _ = Checkouts.refuse(first = "no group of a landing is called `", second = word, third = "`")
+        return false
+      }
+      chosen = chosen | Landings.bit_of(one)
+    }
+  }
+  of.home = home
+  of.name = name
+  of.before = before
+  of.folder = m.room.joined([home, "/out/t", name, if times != 0 then "-only" else ""])
+  of.baseline = m.room.joined([home, "/out/t", before])
+  of.program = m.room.joined([home, "/bootstrap/seed/puckc", Shell.suffix])
+  of.cache = m.room.joined([home, "/out/cache-", name])
+  of.keeps = m.room.copy(CommandLines.value(&typed, CommandLine.opt_keep_states) else "")
+  of.chosen = chosen
+  of.is_partial = times != 0
+  return true
+}
+
+// The words with which another `puckc` does the part [part] of the same landing.
+positional fn again(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRuns.Setup, part: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for word in stack(["land", of.name, "--before", of.before, "--part", part]) { LandingRuns.put_word(&m, &all, word) }
+  for nth in 0..CommandLines.times_given(&typed, CommandLine.opt_land_only) {
+    LandingRuns.put_word(&m, &all, "--only")
+    LandingRuns.put_word(&m, &all, CommandLines.nth_value(&typed, CommandLine.opt_land_only, nth) else "")
+  }
+  if of.keeps != "" {
+    LandingRuns.put_word(&m, &all, "--keep-states")
+    LandingRuns.put_word(&m, &all, of.keeps)
+  }
+  m.room.push_all(&all, LandingRuns.handed(&m))
+  return all.used()
+}
+
+// ---- Before the groups
+
+// A file outside the folder of the landing for what Git says before that folder is made anew.
+positional fn scratch(m: &Shell.Shell, of: &LandingRuns.Setup, name: [u8]) -> [u8] {
+  return m.room.joined([of.home, "/out/land/", of.name, "-", name, ".txt"])
+}
+
+// Whether Git knows all of `src` and `tools` as they are: else nobody could say later what landed. Else this says so.
+positional fn is_clean(m: &Shell.Shell, of: &LandingRuns.Setup) -> bool {
+  let said = of.git_says(&m, ["status", "--porcelain", "--", "src", "tools"], scratch(&m, &of, "status")) else {
+    let _ = Checkouts.refuse(first = "NOT CLEAN: Git does not say what the checkout holds", second = "", third = "")
+    return false
+  }
+  if said == "" { return true }
+  Shell.warn(said)
+  Shell.warn("\n")
+  let first: [u8] = "NOT CLEAN: `land` needs a checkout without changes in src and tools"
+  let _ = Checkouts.refuse(first = first, second = "", third = "")
+  return false
+}
+
+// What the folder of the landing before lacks, or nothing if it has all that a landing is held against.
+positional fn lacking(m: &Shell.Shell, of: &LandingRuns.Setup) -> [u8] {
+  let at = of.in_baseline(&m, "commit")
+  let commit = Texts.trimmed(m.read(at) else "")
+  if commit == "" { return at }
+  let cases = of.in_baseline(&m, "cases-new.txt")
+  if (m.read(cases) else "") == "" { return cases }
+  let ancestor = of.git(&m, ["merge-base", "--is-ancestor", commit, "HEAD"], scratch(&m, &of, "ancestor")) else {
+    return "Git, which cannot be asked for the commit of the landing before"
+  }
+  if ancestor != 0 { return m.room.joined([commit, ", which is no ancestor of HEAD"]) }
+  let landed = of.in_baseline(&m, "landed")
+  let seed = of.in_baseline(&m, m.room.joined(["puckc", Shell.suffix]))
+  if not Shell.is_file(seed) {
+    if Shell.is_file(landed) or Shell.is_file(of.in_baseline(&m, "by-land")) { return seed }
+    let kept = m.room.joined([commit, ":bootstrap/seed/puckc", Shell.suffix])
+    let found = of.git(&m, ["cat-file", "-e", kept], scratch(&m, &of, "seed")) else { return kept }
+    if found != 0 { return kept }
+  }
+  let names = stack(Texts.Cursor(rest = m.read(landed) else ""))
+  while names.rest != "" bound greatest(u32) {
+    let name = Texts.trimmed(names.read_part('\n'))
+    if name == "" { continue }
+    let path = of.in_baseline(&m, name)
+    if not Shell.is_folder(path) and (m.read(path) else "") == "" { return path }
+  }
+  return ""
+}
+
+// Holds the checkout and the landing before to what a landing needs, takes the folder of this one away and makes it
+// anew, makes the seed, and has that seed do the rest.
+positional fn front(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRuns.Setup) -> u32 {
+  if not m.work_in(of.home) {
+    return Checkouts.refuse(first = "cannot work in `", second = of.home, third = "`")
+  }
+  if not is_clean(&m, &of) { return CommandLine.failed }
+  let missing = lacking(&m, &of)
+  if missing != "" { return Checkouts.refuse(first = "NO BASELINE: ", second = missing, third = "") }
+  let head = of.git_says(&m, ["rev-parse", "HEAD"], scratch(&m, &of, "head")) else {
+    return Checkouts.refuse(first = "Git does not say what HEAD is", second = "", third = "")
+  }
+  if Shell.is_folder(of.folder) and not m.remove_all(of.folder) { return CommandLine.failed }
+  let at = of.in_folder(&m, ".status/head")
+  if not m.write(at, head, false) { return Checkouts.cannot(&m, "write", at) }
+  let started = of.in_folder(&m, ".status/started")
+  if not m.write(started, m.room.decimal(Os.now_ns()), false) { return Checkouts.cannot(&m, "write", started) }
+  let seed_by = CommandLines.value(&typed, CommandLine.opt_seed_by) else ""
+  of.seeds_by = if seed_by == "" then of.program else m.whole(m.room.copy(seed_by))
+  if not Landings.is_chosen(of.chosen, .seed) { return rest(&m, &typed, &of) }
+  // Without a seed nothing behind it means anything.
+  if not run_group(&m, &of, .seed) { return CommandLine.failed }
+  let program = m.room.joined([of.program, "\0"])
+  let code = Os.run_program(path = address(program), arguments = again(&m, &typed, &of, "rest")) else {
+    return Checkouts.refuse(first = "cannot start the new seed, `", second = of.program, third = "`")
+  }
+  return CommandLine.child_result(code)
+}
+
+// ---- The run
+
+positional fn run_lane(m: &Shell.Shell, of: &LandingRuns.Setup, lane: Landings.Lane) {
+  for one in Landings.groups {
+    if Landings.rows[one].lane == lane and Landings.is_chosen(of.chosen, one) { let _ = run_group(&m, &of, one) }
+  }
+}
+
+// All groups behind the seed: the lanes side by side, then those that take all cores, one after the other.
+positional fn rest(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRuns.Setup) -> u32 {
+  let jobs = stack(Lists.List(LandingRuns.Job))
+  for lane in Landings.beside_lanes {
+    let has = any(for one in Landings.groups {
+        Landings.rows[one].lane == lane and Landings.is_chosen(of.chosen, one)
+      })
+    if has {
+      m.room.push(&jobs, LandingRuns.Job(arguments = again(&m, &typed, &of, Landings.lane_word(lane))))
+    }
+  }
+  let beside = if Commands.cores(&m) >= Landings.cores_beside() then jobs.count else 1
+  LandingRuns.run_beside(&m, m.own_path(), &jobs.used(), beside)
+  run_lane(&m, &of, .alone)
+  if not of.is_partial and not keep(&m, &of) { return CommandLine.failed }
+  return tabled(&m, &of)
+}
+
+// Keeps what the next landing needs beside the files of the groups, whatever their verdicts.
+positional fn keep(m: &Shell.Shell, of: &LandingRuns.Setup) -> bool {
+  let head = of.text_in(&m, ".status/head")
+  let commit = of.in_folder(&m, "commit")
+  if head == "" or not m.write(commit, head, false) { return Checkouts.cannot(&m, "write", commit) == 0 }
+  let bytes = m.read(of.program) else { return Checkouts.cannot(&m, "read", of.program) == 0 }
+  let seed = of.in_folder(&m, m.room.joined(["puckc", Shell.suffix]))
+  if not m.write(seed, bytes, true) { return Checkouts.cannot(&m, "write", seed) == 0 }
+  let names = stack(Lists.List(u8))
+  Landings.put_kept(&m.room, of.chosen, &names)
+  let landed = of.in_folder(&m, "landed")
+  if not m.write(landed, names.used(), false) { return Checkouts.cannot(&m, "write", landed) == 0 }
+  return true
+}
+
+// Says the table of the landing and returns its exit code.
+positional fn tabled(m: &Shell.Shell, of: &LandingRuns.Setup) -> u32 {
+  let lines = stack(Lists.List(Landings.Line))
+  for one in Landings.groups {
+    if not Landings.is_chosen(of.chosen, one) { continue }
+    let name = Landings.rows[one].name
+    let row = of.text_in(&m, m.room.joined([".status/", name, ".row"]))
+    let first = Texts.nth_part(row, '\n', 0)
+    m.room.push(
+      &lines,
+      Landings.Line(
+        name = name,
+        ran = row != "",
+        ok = Texts.nth_part(first, ' ', 0) == "ok",
+        seconds = Texts.parse_u64(text = Texts.nth_part(first, ' ', 1)) else 0,
+      ),
+    )
+  }
+  let started = Texts.parse_u64(text = of.text_in(&m, ".status/started")) else 0
+  let text = stack(Lists.List(u8))
+  let code = Landings.table(&m.room, lines.used(), sat(Os.now_ns() - started) / 1000000000, &text)
+  Shell.say(m.room.joined(["\n---- t", of.name, " against t", of.before, "\n", text.used()]))
+  Shell.say(m.room.joined(["land-done ", of.name, "\n"]))
+  return code
+}
+
+// Runs the group [one], says its verdict and writes its row. Returns whether it is `ok`.
+positional fn run_group(m: &Shell.Shell, of: &LandingRuns.Setup, one: Landings.Group) -> bool extra {
+  let name = Landings.rows[one].name
+  let began = Os.now_ns()
+  let at = of.in_folder(&m, m.room.joined([".status/", name, ".row"]))
+  // It stands if the group does not come to write another: a process that dies in it leaves this.
+  if not m.write(at, "BAD 0\nended without a verdict\n", false) { return Checkouts.cannot(&m, "write", at) == 0 }
+  let t = stack(LandingRuns.Tally)
+  perform(&m, &of, &t, one)
+  let found = Landings.judge(&m.room, t.bad.used(), t.is_done, t.done, t.notes.used())
+  let seconds = m.room.decimal(sat(Os.now_ns() - began) / 1000000000)
+  let verdict: [u8] = if found.ok then "ok" else "BAD"
+  let row = m.room.joined([verdict, " ", seconds, "\n", found.words, "\n"])
+  if not m.write(at, row, false) { return Checkouts.cannot(&m, "write", at) == 0 }
+  let gap: [u8] = if found.words == "" then "" else " "
+  Shell.say(m.room.joined([name, ": ", verdict, gap, found.words, " [", seconds, " s]\n"]))
+  return found.ok
+}
+
+// ---- The groups
+
+positional fn perform(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, one: Landings.Group) {
+  match one {
+    seed { seeded(&m, &of, &t) }
+    cases { cased(&m, &of, &t) }
+    std_web { library(&m, &of, &t, "std-web.txt", "also as WebAssembly", false) }
+    std_web_upper { library(&m, &of, &t, "std-web-upper.txt", "all of it for ISA 2 too", true) }
+    explain { explained(&m, &of, &t) }
+    format { formatted(&m, &of, &t) }
+    links { linked(&m, &of, &t) }
+    own { own_check(&m, &of, &t, false) }
+    scribble { own_check(&m, &of, &t, true) }
+  }
+}
+
+// What the two seeds in the checkout hold.
+struct Seeds { windows: [u8] = "" linux: [u8] = "" }
+
+positional fn seeds_of(m: &Shell.Shell, of: &LandingRuns.Setup) -> Seeds {
+  return Seeds(
+    windows = m.read(m.room.joined([of.home, "/bootstrap/seed/puckc.exe"])) else "",
+    linux = m.read(m.room.joined([of.home, "/bootstrap/seed/puckc"])) else "",
+  )
+}
+
+// Builds the seed twice. The second time the first seed builds it, and it has to come out the same.
+positional fn seeded(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let all = m.room.joined([LandingRuns.words(&m, ["seed"]), LandingRuns.handed(&m)])
+  let first: u32? = LandingRuns.run_into(&m, of.seeds_by, all, of.in_folder(&m, "seed1.txt"))
+  if (first else 1) != 0 {
+    t.tells_bad(&m, ["NO SEED: ", Landings.last_line(of.text_in(&m, "seed1.txt"))])
+    return
+  }
+  let made = seeds_of(&m, &of)
+  let second = of.run_seed(&m, &t, LandingRuns.words(&m, ["seed"]), "seed2.txt") else { return }
+  if second != 0 {
+    t.tells_bad(&m, ["NO SECOND SEED: ", Landings.last_line(of.text_in(&m, "seed2.txt"))])
+    return
+  }
+  let again_made = seeds_of(&m, &of)
+  if made.windows == "" or made.linux == "" or made.windows != again_made.windows or made.linux != again_made.linux {
+    t.tells_bad(&m, ["NOT ALIKE"])
+    return
+  }
+  let runs = of.run_seed(&m, &t, LandingRuns.words(&m, ["help", "seed"]), "help.txt") else { return }
+  if runs != 0 {
+    t.tells_bad(&m, ["THE SEED DOES NOT RUN"])
+    return
+  }
+  t.tells(&m, ["alike the second time"])
+  t.compared(&m, 2)
+}
+
+positional fn cased(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let all = LandingRuns.words(&m, ["check", "--cores", "3", "--each", "cases"])
+  let code = of.run_seed(&m, &t, all, "cases-new.txt") else { return }
+  let now = of.text_in(&m, "cases-new.txt")
+  let total = Landings.programs_of(now) else {
+    t.tells_bad(&m, ["no summary line (exit ", m.room.decimal(code), ")"])
+    return
+  }
+  if code > 1 { t.tells_bad(&m, ["exit ", m.room.decimal(code)]) }
+  let tracked = of.git_says(&m, ["ls-files", "cases/*.puck", "cases/*.md"], of.in_folder(&m, ".status/ls-files")) else {
+    t.tells_bad(&m, ["Git does not say which files the cases are"])
+    return
+  }
+  let lines = stack(Texts.Cursor(rest = tracked))
+  var files: u64 = 0
+  while lines.rest != "" bound greatest(u32) { if lines.read_part('\n') != "" { wrap(files += 1) } }
+  if total != files {
+    t.tells_bad(&m, [m.room.decimal(total), " programs, ", m.room.decimal(files), " files"])
+  }
+  let before = m.read(of.in_baseline(&m, "cases-new.txt")) else ""
+  let had = Landings.programs_of(before) else {
+    t.tells_bad(&m, ["the baseline has no summary line"])
+    return
+  }
+  let was = stack(Lists.List(u8))
+  let is_now = stack(Lists.List(u8))
+  Landings.put_plain(&m.room, before, &was)
+  Landings.put_plain(&m.room, now, &is_now)
+  let anew = stack(Lists.List(u8))
+  let other = stack(Lists.List(u8))
+  let gone = stack(Lists.List(u8))
+  Landings.changes(&m.room, was.used(), is_now.used(), &anew, &other, &gone)
+  if anew.count != 0 { t.tells_bad(&m, ["newly failing:", anew.used()]) }
+  if other.count != 0 { t.tells_bad(&m, ["says something else:", other.used()]) }
+  if gone.count != 0 { t.tells(&m, ["no longer failing:", gone.used()]) }
+  t.tells(&m, [m.room.decimal(total), " programs, t", of.before, " had ", m.room.decimal(had)])
+  t.compared(&m, total)
+}
+
+// The library once more for the web, which has to say [praise] behind `All checks passed`.
+positional fn library(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  log: [u8],
+  praise: [u8],
+  upper: bool,
+) {
+  let all = stack(Lists.List(u8))
+  for word in stack(["check", "--cores", "3", "src/std", "--passes", "--platform", "web"]) {
+    LandingRuns.put_word(&m, &all, word)
+  }
+  if upper {
+    LandingRuns.put_word(&m, &all, "--isa")
+    LandingRuns.put_word(&m, &all, "upper")
+  }
+  passes_check(&m, &of, &t, all.used(), log, praise)
+}
+
+// Runs the check with the words [all], which passes if it ends with 0 and says `All checks passed` with [praise].
+positional fn passes_check(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  all: [u8],
+  log: [u8],
+  praise: [u8],
+) {
+  let code = of.run_seed(&m, &t, all, log) else { return }
+  let said = of.text_in(&m, log)
+  if code != 0 {
+    var why = Landings.line_with(said, ": error")
+    if why == "" { why = Landings.line_with(said, "puckc") }
+    t.tells_bad(&m, ["exit ", m.room.decimal(code), ": ", why, " (", log, ")"])
+    return
+  }
+  let praised = Landings.line_with(said, "All checks passed")
+  if praised == "" or Texts.find(text = praised, part = praise) == none {
+    t.tells_bad(&m, ["did not say `All checks passed` with `", praise, "` (", log, ")"])
+    return
+  }
+  t.compared(&m, 1)
+}
+
+// The compiler, `puckc`, the library and what this system runs of `src/system` and `src/host`, all in one check, and
+// with [scribbles] once more with `--scribble`, which has the prover hold what it knew at a mark against what it knows
+// when it comes back to it.
+positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, scribbles: bool) {
+  let all = stack(Lists.List(u8))
+  for word in stack(["check", "--cores", "8", "src/compiler", "src/puckc", "src/std"]) {
+    LandingRuns.put_word(&m, &all, word)
+  }
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([of.home, "/src/system"]), false, &files) or files.count == 0 {
+    t.tells_bad(&m, ["cannot list src/system"])
+    return
+  }
+  m.sort_paths(&files.used())
+  for one in files.used() {
+    if Texts.ends_with(text = one.text, end = ".puck") { LandingRuns.put_word(&m, &all, m.shown(one.text)) }
+  }
+  LandingRuns.put_word(&m, &all, m.room.joined(["src/system/", Shell.system]))
+  LandingRuns.put_word(&m, &all, m.room.joined(["src/host/", Shell.system]))
+  for word in stack([
+    "src/host/gates.puck", "src/host/faults.puck", "src/host/installs.puck", "src/host/terminal.puck",
+    "src/host/letters.puck", "src/host/store", "src/host/test-root/root.puck"
+  ]) {
+    LandingRuns.put_word(&m, &all, word)
+  }
+  if scribbles { LandingRuns.put_word(&m, &all, "--scribble") }
+  passes_check(&m, &of, &t, all.used(), if scribbles then "scribble.txt" else "own.txt", "")
+}
+
+// Holds what a command said, [code] its exit code, against the landing before, its failures and all.
+positional fn held_output(
+  m: &Shell.Shell,
+  of: &LandingRuns.Setup,
+  t: &LandingRuns.Tally,
+  command: [u8],
+  code: u32,
+  said: [u8],
+) {
+  if code > 1 { t.tells_bad(&m, ["exit ", m.room.decimal(code)]) }
+  let plain = stack(Lists.List(u8))
+  Landings.put_plain(&m.room, said, &plain)
+  let kept = m.room.joined([command, ".out"])
+  t.keeps_file(&m, &of, kept, plain.used())
+  if Shell.is_file(of.in_baseline(&m, kept)) {
+    t.same_as_before(&m, &of, command, kept)
+  } else {
+    t.no_baseline(&m, &of, command, kept)
+    if code != 0 { t.tells(&m, ["exit ", m.room.decimal(code), ", read ", command, ".txt"]) }
+    if plain.count == 0 { t.tells_bad(&m, [command, " printed nothing"]) }
+  }
+  t.compared(&m, if plain.count == 0 then 0 else 1)
+}
+
+positional fn explained(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let all = LandingRuns.words(&m, ["explain", "--cores", "2", "--check"])
+  let code = of.run_seed(&m, &t, all, "explain.txt") else { return }
+  held_output(&m, &of, &t, "explain", code, of.text_in(&m, "explain.txt"))
+}
+
+positional fn formatted(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let all = LandingRuns.words(&m, ["format", "--check", "src", "worlds", "cases"])
+  let code = of.run_seed(&m, &t, all, "format.txt") else { return }
+  var said = of.text_in(&m, "format.txt")
+  // A tree that is formatted prints nothing.
+  if said == "" and code == 0 { said = "all formatted\n" }
+  held_output(&m, &of, &t, "format", code, said)
+}
+
+positional fn linked(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally) {
+  let code = of.run_seed(&m, &t, LandingRuns.words(&m, ["check", "--links"]), "links.txt") else { return }
+  let last = Landings.last_line(of.text_in(&m, "links.txt"))
+  if code != 0 { t.tells_bad(&m, ["exit ", m.room.decimal(code), ": ", last]) }
+  // The line with which it ends begins with the number of the links that it followed.
+  t.compared(&m, Texts.parse_u64(text = Texts.nth_part(last, ' ', 0)) else 0)
+}
