@@ -327,7 +327,7 @@ positional fn tell(
   say(&room, &told, stack([" modules, ", same, ":"]))
   for one in modules.used() { say(&room, &told, stack([" ", one])) }
   room.push(&told, '\n')
-  for n in firsts.used() { tell_chain(w, k, &m, part, places, n, &work, &room, &told) }
+  for n in firsts.used() { tell_chain(&w, &k, &m, part, places, n, &work, &room, &told) }
 }
 
 // Says the line of the chain to the name that stands at [last] among what was met.
