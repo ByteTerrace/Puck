@@ -36,6 +36,7 @@ import Chips
 import Cpu
 import Crews
 import Effort
+import Faults
 import Hosting
 import Interpreter
 import Reaching
@@ -728,6 +729,32 @@ struct Outcome {
   outside: Outside = Outside()
   meets: Needs = Needs()  // What it met that not every processor has.
   steps: u64 = 0          // How many steps it took where it came to its end.
+  said: [u8; said_bytes]  // The words of the fault that stopped it, with a zero behind them.
+}
+
+// The most bytes of the words of a fault, with the zero: the compiler refuses a `fault` that tells more ([Faults]).
+const said_bytes = 257
+
+// Puts into [to] the words of the fault that ended the last run of [r].
+positional fn keep_words(r: &Interpreter.Run, to: &[u8; said_bytes]) {
+  for k in 0..said_bytes {
+    to[k] = 0
+    if k + 1 == said_bytes { return }
+    let place = r.bytes(wrap(r.asked + k), 1) else { return }
+    let one = place[0] else 0
+    if one == 0 { return }
+    to[k] = one
+  }
+}
+
+// What is told of the fault whose words are [said], as machine code has it told.
+positional fn described(room: &Supplies.Supply, said: &[u8; said_bytes]) -> [u8] {
+  let fault = stack(Faults.Call)
+  fault.cause = .program
+  fault.text = address(said)
+  let w = stack(Texts.Writer(to = words_of(&room)))
+  Faults.describe(w = &w, fault = &fault)
+  return room.copy(w.shortened())
 }
 
 // What the cores that run blocks in the interpreter share, none of which writes but its own outcomes.
@@ -812,11 +839,14 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     r.meets_sha = false
     r.meets_aes = false
     out.stop = run(&r, &room, row - 1, t.steps)
+    if out.stop == .fault { keep_words(&r, &out.said) }
     out.steps = if out.stop == .done then max(sat(t.steps - r.left), 1) else 0
     // [guard] runs the same inputs again, so this has all of them.
     out.meets = Needs(sha = r.meets_sha, aes = r.meets_aes)
-    if let kept = kept_of(&room, &m, cells, k, r.cells) {
-      out.kept = kept
+    if let cell = cell_of(&room, &m, cells, k, r.cells) {
+      out.kept = Trying.read(cell)
+      // A block that stopped wrote nothing of its input. Its loop had counted as far as that one.
+      if out.stop != .done { out.kept.input = input_at(Trying.progress(cell)) }
     } else {
       out.stop = .none
     }
@@ -832,7 +862,10 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     if (out.stop != .done and out.stop != .astray) or out.kept.what != 0 or plan.points == 0 { continue }
     let one = Pir.find(of = &m, name = room.joined([asking(&room, k), "'one"])) else 0
     let own = rows[one] else 0
-    if own != 0 { guard(&r, &room, own - 1, plan, registers, frames, t.steps, &out.outside) }
+    if own != 0 {
+      guard(&r, &room, own - 1, plan, registers, frames, t.steps, &out.outside)
+      if out.outside.is_there and out.outside.stop == .fault { keep_words(&r, &out.said) }
+    }
   }
   if room.short { atomic_exchange(u32, address(t.is_short), 1) }
   return true
@@ -994,6 +1027,10 @@ positional fn run_all(
       endless { " stopped in the interpreter, in a loop that turns more often than it says" }
       deep, many { " stopped in the interpreter, in calls that go deeper than they say" }
       full { " stopped in the interpreter, which has no more memory" }
+      fault {
+        let had = &outcomes[k] else { break }
+        room.joined([" failed in the interpreter: ", described(&room, &had.said)])
+      }
       else { " stopped early in the interpreter" }
     }
     if is_outside {
@@ -1638,7 +1675,10 @@ positional fn run_coded(
         let plan = views.plans[k] else { break }
         tell_outside(&h, &room, one, plan, views.registers, got.outside, how, got.address, where_)
       } else {
-        tell(&h, &room, one, k, got.kept, how, 1, if got.every then "" else where_)
+        var kept = got.kept
+        // One that counts through all of its inputs does not say at which it is.
+        if how != "" { kept.input = if got.every then Trying.no_input else input_at(got.progress) }
+        tell(&h, &room, one, k, kept, how, 1, if got.every then "" else where_)
       }
     }
   }
@@ -1668,17 +1708,23 @@ positional fn run(r: &Interpreter.Run, room: &Supplies.Supply, row: u32, steps: 
   return stop
 }
 
-// What the block at [nth] kept, of all the cells [memory], or `none` where its cell is not to be found, which is no
-// sign that it held.
-positional fn kept_of(room: &Supplies.Supply, m: &Pir.Module, cells: [u32], nth: u32, memory: [u8]) -> Trying.Kept? {
+// The bytes of the cell of the block at [nth] among all the cells [memory], or `none` where it is not to be found, which
+// is no sign that the block held.
+positional fn cell_of(room: &Supplies.Supply, m: &Pir.Module, cells: [u32], nth: u32, memory: [u8]) -> [u8]? {
   let names = stack(Lists.List([u8]))
   Trying.cell_names(&room, nth, &names)
   let name = names.get(0) else { return none }
   let number = cells[(Pir.find(of = &m, name = name) else 0)] else 0
   if number == 0 { return none }
   let from = u64(number - 1) * u64(cell_bytes)
-  let bytes = memory[from..from + u64(cell_bytes)] else { return none }
-  return Trying.read(bytes)
+  let cell = memory[from..from + u64(cell_bytes)] else { return none }
+  return cell
+}
+
+// The input at which a `property` or an `identity` stood when it stopped, or [Trying.no_input] for a block without
+// inputs.
+positional fn input_at(came: Trying.Progress) -> u32 {
+  return if came.all == 0 then Trying.no_input else u32(min(came.done, u64(Trying.no_input - 1)))
 }
 
 // The words of what a block says that does not hold. `{a}` stands for what is noted of it.
@@ -1904,6 +1950,14 @@ positional fn tell(
   if how != "" {
     line = stopped
     text = stopped_block
+    if one.test.sort != .example and kept.input != Trying.no_input {
+      let given = stack(Lists.List(u8))
+      if Trying.told(&room, &h.program, &h.versions, one, kept.input, &given) {
+        room.push_all(&note, "Failing input: `")
+        room.push_all(&note, given.used())
+        room.push_all(&note, "`. ")
+      }
+    }
     room.push_all(&note, "The block")
     room.push_all(&note, how)
   } else if one.test.sort != .example and kept.input == Trying.no_input {
