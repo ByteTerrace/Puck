@@ -36,7 +36,6 @@ export struct Buffer {
   bytes: i64 = 0
   is_private: bool = true
   is_whole: bool = false       /// Whether it stays as it is, and is not taken apart.
-  is_read: bool = false        /// Whether something reads it.
 }
 
 /// A place in a buffer that is a value of its own.
@@ -302,7 +301,6 @@ positional fn escapes(s: &Scout, b: &Pir.Body, v: u32) {
   if let one = &s.buffers.used()[which - 1] {
     one.is_private = false
     one.is_whole = true
-    one.is_read = true
   }
 }
 
@@ -386,7 +384,6 @@ positional fn called(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, r
     if which == 0 { continue }
     if let own = &s.buffers.used()[which - 1] {
       own.is_whole = true
-      own.is_read = true
     }
   }
   if not one.is_done or one.reads { s.reads = true }
@@ -413,7 +410,6 @@ positional fn touches(s: &Scout, room: &Supplies.Supply, address: u32, step: Pir
   if which == 0 { return }
   let one = &s.buffers.used()[which - 1] else { return }
   let is_write = step.op == .store
-  if not is_write { one.is_read = true }
   let place: i64 = wrap(from.at + step.number)
   let is_inside = place >= 0 and place <= most_bytes and one.bytes <= most_bytes and place + bytes_of(type) <= one.bytes
   if not from.is_fixed or step.extra.count != 0 or not is_inside {

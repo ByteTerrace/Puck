@@ -1,0 +1,42 @@
+/// Two `T?` that are each one number with one `none` are the same just if the numbers are: one question, also of truth
+/// values.
+// puckc check --passes
+// puckc ask OptionalsComparedInOneWord.truths --code prints 1 time "cmp "
+// puckc ask OptionalsComparedInOneWord.truths_apart --code prints 1 time "cmp "
+// puckc ask OptionalsComparedInOneWord.numbers --code prints 1 time "cmp "
+// puckc ask OptionalsComparedInOneWord.signed --code prints 1 time "cmp "
+// puckc ask OptionalsComparedInOneWord.ways --code prints 1 time "cmp "
+module OptionalsComparedInOneWord
+
+enum Way: u8 { north = 0 south = 1 }
+
+fn truths(a: bool?, b: bool?) -> bool { return a == b }
+
+example {
+  truths(a = none, b = none) and truths(a = true, b = true) and truths(a = false, b = false)
+  not truths(a = none, b = false) and not truths(a = true, b = none) and not truths(a = true, b = false)
+}
+
+fn truths_apart(a: bool?, b: bool?) -> bool { return a != b }
+
+example {
+  not truths_apart(a = none, b = none) and truths_apart(a = none, b = false) and truths_apart(a = true, b = false)
+}
+
+fn numbers(a: u32 in 0..=9?, b: u32 in 0..=20?) -> bool { return a == b }
+
+example {
+  numbers(a = none, b = none) and numbers(a = 9, b = 9) and not numbers(a = 0, b = none) and not numbers(a = 1, b = 2)
+}
+
+fn signed(a: i8 in -5..=5?, b: i8 in -5..=5?) -> bool { return a == b }
+
+example {
+  signed(a = none, b = none) and signed(a = -5, b = -5) and not signed(a = -5, b = none)
+}
+
+fn ways(a: Way?, b: Way?) -> bool { return a == b }
+
+example {
+  ways(a = none, b = none) and ways(a = .north, b = .north) and not ways(a = .north, b = none)
+}
