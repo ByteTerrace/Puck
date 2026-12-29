@@ -45,12 +45,12 @@ import Graphs
 import Lists
 import Making
 import Interners
-import Os
 import OwnCode
 import Pages
 import Paths
 import Pens
 import ResultCaches
+import ResultFiles
 import Said
 import Shell
 import SourceFacts
@@ -987,31 +987,7 @@ export positional fn close(m: &Shell.Shell, v: &Book) {
   }
   v.trees = []
   if not v.is_on { return }
-  give(&m, &v.results, file)
+  ResultFiles.give(&m, &v.results, file)
   v.results.close()
   v.is_on = false
-}
-
-// How often a command asks for the lock of the folder, and how many milliseconds it waits in between.
-const most_waits: u32 = 400
-const each_wait: u32 = 5
-
-/// Joins what is new in [results] with what the file [name] of their folder has by now, under the lock of the folder.
-/// Where that or the file cannot be had the file stays as it is, and the next command finds out the same.
-export positional fn give(m: &Shell.Shell, results: &ResultCaches.Cache, name: [u8]) {
-  if m.only_reads_cache or not results.has_news() { return }
-  let path = m.room.joined([results.folder, name])
-  Shell.make_folders(path)
-  let lock_path = m.room.joined([results.folder, "/lock\0"])
-  var lock: u64 = 0
-  for _ in 0..most_waits {
-    lock = Os.lock_file(path = address(lock_path))
-    if lock != 0 or not Os.in_use() { break }
-    Os.sleep_ms(milliseconds = each_wait)
-  }
-  if lock != 0 or Os.no_locks() {
-    let bytes = results.write(m.read(path) else "", &m.room)
-    if bytes != "" and m.replace(path, bytes) { results.settle() }
-  }
-  if lock != 0 { Os.close(file = lock) }
 }

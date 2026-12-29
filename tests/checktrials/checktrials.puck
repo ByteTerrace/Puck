@@ -11,6 +11,9 @@
 ///   module that others import and of one that imports it.
 /// - Whether a module that is known is read as when it was checked, where the check of another one reads it.
 /// - Whether a check whose cache never settles tells what is wrong with the sources, and that it did not settle.
+/// - Whether a proof of a line with `=>` that is kept is found again for its own code alone: where two folders have a
+///   module of one name, in either order; where the file of the proofs is damaged, cut or empty; and where many
+///   commands keep theirs at once, or somebody else has the lock.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
@@ -84,6 +87,9 @@ fn command(start: ptr) -> u32 {
   try_mistakes(&r)
   try_known(&r)
   try_unsettled(&r)
+  try_names(&r)
+  try_damage(&r)
+  try_many(&r)
   try_files(&r)
   try_ended(&r)
   try_rights(&r)
@@ -342,6 +348,195 @@ positional fn try_unsettled(r: &Run) {
   let praise = Texts.find(text = result.text, part = "All checks passed") else 0
   hold(&r, "  and the result says so in front of the praise", result.code == 1 and place < praise, result.text)
   hold(&r, "  and with 0 once nothing is doubted", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
+}
+
+// ---- The proofs that are kept
+
+// Two lines that hold, which nobody writes for less than the loop that they stand for. What a turn adds goes behind
+// each part of it.
+const same: [[u8]] = [
+  "module Same\nexport fn many(n: u32 in 0..8) -> u32 {\n  var made: u32 in 0..=64 = 0\n",
+  "  for k in 0..8u32 { if k < n { made = min(made + ",
+  ", 64) } }\n  return made\n}\nidentity(n: u32 in 0..8) { many(n = n) => n * ",
+  " }\nexport fn least(n: u32 in 0..8) -> u32 {\n  var made: u32 in 0..=99 = 9\n",
+  "  for k in 0..8u32 { if k < n { made = min(made + ",
+  ", 99) } }\n  return made\n}\nidentity(n: u32 in 0..8) { least(n = n) => n * ",
+  " + 9 }\n",
+]
+
+const asks_same: [u8] = "module Asks\nimport Same\nfn both() -> u32 { return wrap(Same.many(n = 0) + Same.least(n = 0)) }\nexample { both() == 9 }\n"
+
+// The module `Same` whose turns add [each].
+positional fn same_of(r: &Run, each: u32) -> [u8] {
+  let room = &r.program.room
+  let one = room.decimal(each)
+  return room.joined([same[0], same[1], one, same[2], one, same[3], same[4], one, same[5], one, same[6]])
+}
+
+// A line for so many inputs that only its proof tells whether it holds: with the part in the middle it is wrong for one
+// of them. A trial draws the numbers that stand in the code, and that one does not.
+const rare: [[u8]] = [
+  "module Whole\nexport fn own(n: u32) -> u32 {\n",
+  "  if (n ^ 0x5A5A5A5A) == 0x1234ABCD { return 7 }\n",
+  "  return (n & 0xF0F0F0F0) | (n & 0x0F0F0F0F)\n}\nidentity(n: u32) { own(n = n) => n }\n",
+]
+
+const asks_whole: [u8] = "module AsksWhole\nimport Whole\nfn own() -> u32 { return Whole.own(n = 5) }\nexample { own() == 5 }\n"
+
+// What a check with [--passes] came to, and how many lines it decided anew, or `none` if it does not say so.
+struct Proofs { code: u32 = 0 word: [u8] = "" anew: u64? = none said: [u8] = "" }
+
+// The words behind the number of the lines that a command decided, in what `--cache-report` says.
+const decided: [u8] = " decided anew"
+
+// How many lines were decided anew by all that [text] says.
+positional fn anew_in(text: [u8]) -> u64? {
+  var all: u64? = none
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    if not Texts.ends_with(text = line, end = decided) { continue }
+    let front = line[0..sat(length(line) - length(decided))]
+    var count: u64 = 0
+    for c in front { count = if c < '0' or c > '9' then 0 else sat(count * 10 + (c - '0')) }
+    all = sat((all else 0) + count)
+  }
+  return all
+}
+
+example {
+  anew_in("cache: 3 lines with `=>` known to hold, 12 decided anew\ncache: 0 known, 4 decided anew\n") == 16u64
+  anew_in("All checks passed.\n") == none
+}
+
+// The words of a check of [paths] that keeps its proofs in the folder [kept].
+positional fn words_of(r: &Run, kept: [u8], paths: [[u8]]) -> [[u8]] {
+  let all = stack(Lists.List([u8]))
+  let room = &r.program.room
+  room.push_all(&all, ["--passes", "--cache-report", "--cache-at", path(&r, kept)])
+  if length(paths) > 1 { room.push(&all, "--root") }
+  for one in paths { room.push(&all, path(&r, one)) }
+  return all.used()
+}
+
+// What a check says of a line that does not hold.
+const not_held: [u8] = "X004"
+
+// Checks [paths], of which the first is the program if there are several, and the others are its folders.
+positional fn proofs(r: &Run, kept: [u8], paths: [[u8]]) -> Proofs {
+  let words = words_of(&r, kept, paths)
+  let last = sat(length(words) - 1)
+  let v = stack(Verdicts.Verdict)
+  let _ = Verdicts.check(&r.program, r.puckc, words[0..last], words[last] else "", &v)
+  return Proofs(code = v.code, word = v.word, anew = anew_in(v.said), said = v.said)
+}
+
+// Holds that all lines are known, or that [anew] were decided, and that the program is right.
+positional fn holds_proofs(r: &Run, what: [u8], got: Proofs, anew: u64) {
+  hold(&r, what, got.code == 0 and (got.anew else greatest(u64)) == anew, got.said)
+}
+
+positional fn try_names(r: &Run) {
+  write(&r, "names/asks.puck", asks_same)
+  write(&r, "names/twos/same.puck", same_of(&r, 2))
+  write(&r, "names/threes/same.puck", same_of(&r, 3))
+  let twos: [u8] = "names/twos"
+  let threes: [u8] = "names/threes"
+  for turn in 0..2 {
+    let first = if turn == 0 then twos else threes
+    let second = if turn == 0 then threes else twos
+    let kept: [u8] = if turn == 0 then "names/kept-0" else "names/kept-1"
+    let both = proofs(&r, kept, ["names/asks.puck", first, second])
+    let anew = both.anew else 0
+    let which = r.program.room.joined(["of two modules of one name, with `", first, "` in front, "])
+    hold(&r, r.program.room.joined([which, "the first one is proved"]), both.code == 0 and anew >= 2, both.said)
+    holds_proofs(&r, "  and that is known of the first one", proofs(&r, kept, ["names/asks.puck", first]), 0)
+    holds_proofs(&r, "  and nothing of the second one", proofs(&r, kept, ["names/asks.puck", second]), anew)
+  }
+  // A line that is wrong for one input, behind the right one of its name and then in front of it.
+  write(&r, "names/whole.puck", asks_whole)
+  write(&r, "names/right/whole.puck", r.program.room.joined([rare[0], rare[2]]))
+  write(&r, "names/wrong/whole.puck", r.program.room.joined([rare[0], rare[1], rare[2]]))
+  let right = proofs(&r, "names/kept-2", ["names/whole.puck", "names/right", "names/wrong"])
+  hold(&r, "a line for all numbers is proved", right.code == 0 and (right.anew else 0) == 1, right.said)
+  let alone = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong"])
+  hold(&r, "  and one of its name that is wrong for one of them is refused", alone.word == not_held, alone.said)
+  let front = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong", "names/right"])
+  hold(&r, "  also in front of the right one", front.word == not_held, front.said)
+}
+
+positional struct Damage { what: [u8] from: u64 to: u64 flips: bool = false }
+
+positional fn try_damage(r: &Run) {
+  let m = &r.program
+  write(&r, "damage/same.puck", same_of(&r, 2))
+  let program = stack(["damage/same.puck"])
+  let first = proofs(&r, "damage/kept", program)
+  let anew = first.anew else 0
+  hold(&r, "the first check decides its lines", first.code == 0 and anew >= 2, first.said)
+  let whole = FileSystem.read_whole(path(&r, "damage/kept/lines"), &m.room, &r.why) else ""
+  hold(&r, "  and the file of the proofs is there", length(whole) > 64, "")
+  holds_proofs(&r, "  and the second check decides none", proofs(&r, "damage/kept", program), 0)
+  let end = length(whole)
+  let ways = stack([
+    Damage("an empty file", 0, 0),
+    Damage("a file of one byte", 0, 1),
+    Damage("a file that is cut in the middle", 0, end / 2),
+    Damage("a file without its last byte", 0, sat(end - 1)),
+    Damage("a file with another first byte", 0, 0, true),
+    Damage("a file with another byte in the middle", end / 2, 0, true),
+    Damage("a file with another last byte", sat(end - 1), 0, true)
+  ])
+  for one in ways {
+    let now: &[u8] = m.room.copy(if one.flips then whole else (whole[one.from..one.to] else ""))
+    if one.flips { if let byte = &now[one.from] { byte = byte ^ 1 } }
+    write(&r, "damage/kept/lines", now)
+    holds_proofs(&r, m.room.joined([one.what, " is taken for none"]), proofs(&r, "damage/kept", program), anew)
+    let again = FileSystem.read_whole(path(&r, "damage/kept/lines"), &m.room, &r.why) else ""
+    hold(&r, "  and is whole again behind that", again == whole, "")
+  }
+}
+
+// So many commands at once.
+const at_once: u32 = 8
+
+positional fn number_path(r: &Run, k: u32) -> [u8] {
+  return r.program.room.joined(["many/", r.program.room.decimal(k), "/same.puck"])
+}
+
+positional fn try_many(r: &Run) {
+  let m = &r.program
+  for k in 0..at_once { write(&r, number_path(&r, k), same_of(&r, k + 1)) }
+  // With the lock in other hands a command says what is right and leaves the file alone.
+  write(&r, "many/kept/lines", "")
+  let lock = stack(FileSystem.File)
+  let is_ours = FileSystem.lock(&lock, path(&r, "many/kept/lock"), 1000, &r.why)
+  let held_off = proofs(&r, "many/kept", [number_path(&r, 0)])
+  let lines = FileSystem.read_whole(path(&r, "many/kept/lines"), &m.room, &r.why) else "unread"
+  let _ = FileSystem.close(&lock, &r.why)
+  hold(&r, "a check is right while somebody else has the lock", is_ours and held_off.code == 0, held_off.said)
+  hold(&r, "  and writes no proofs", lines == "", "")
+  let all = stack([Children.Child; at_once])
+  var begun: u32 = 0
+  let order = Children.Order(path = r.puckc, output = .nothing, errors = .nothing)
+  for k in 0..at_once {
+    let words = stack(Lists.List([u8]))
+    m.room.push(&words, "check")
+    m.room.push_all(&words, ["--cores", "1"])
+    m.room.push_all(&words, words_of(&r, "many/kept", [number_path(&r, k)]))
+    if Children.start(&all[k], order, words.used(), &r.why) { begun += 1 }
+  }
+  var right: u32 = 0
+  for k in 0..at_once {
+    let end = Children.ended(&all[k], greatest(u32)) else Children.End(code = 1)
+    if end.code == 0 { right += 1 }
+    Children.close(&all[k])
+  }
+  hold(&r, "several checks at once are right", begun == at_once and right == at_once, "")
+  for k in 0..at_once {
+    let what = m.room.joined(["  and the proofs of number ", m.room.decimal(k), " are kept"])
+    holds_proofs(&r, what, proofs(&r, "many/kept", [number_path(&r, k)]), 0)
+  }
 }
 
 // ---- What the threads have

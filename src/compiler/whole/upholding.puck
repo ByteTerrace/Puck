@@ -21,11 +21,15 @@
 /// whoever asks for such a module is told what is wrong with it, and one of its lines that nothing shows to hold
 /// changes no code here.
 ///
+/// A line that a command before this one proved is not proved again ([Sourcing.Program.lines_known], [CachedLines]).
+/// All else here is worked out each time.
+///
 /// Every limit counts steps or gates and never time, so any number of cores gives the same answer. The cost is that of
 /// the proofs, most of which are some thousand gates, and for each line that holds that of weighing it.
 raw module Upholding
 import Arenas
 import BitProofs
+import CachedLines
 import Claiming
 import Corners
 import Crews
@@ -622,6 +626,7 @@ export positional fn uphold(
   let claims = stack(Lists.List(Claim))
   let found = stack(Found)
   if not list(&room, &p, &v, &m, &claims) or claims.count == 0 { return found }
+  let asked = remember(&room, &p, &m, &claims.used())
   let is_whole = decide(
     &room,
     &m,
@@ -630,8 +635,55 @@ export positional fn uphold(
     &by,
     () { tell(&room, &p, &m, &claims.used(), told_of, &found) },
   )
-  if not is_whole { Sourcing.complain(&p, "puckc", no_memory) }
+  if is_whole { note(&room, &p, asked, &claims.used()) } else { Sourcing.complain(&p, "puckc", no_memory) }
   return found
+}
+
+// What was asked of the book for one claim: its key, or nothing where it has none, whether the book has
+// anything there, and what that says. A word that says nothing is there and no answer.
+struct Asked { key: [u8] = "" is_there: bool = false had: CachedLines.How? = none }
+
+// Asks for each open one of [all] whether it is known, and has those that are be decided, unless the book is to be held
+// against what is found now. Returns what was asked, by the places of the claims.
+positional fn remember(room: &Supplies.Supply, p: &Sourcing.Program, m: &Pir.Module, all: &[Claim]) -> [Asked] {
+  let book = &p.lines_known[0] else { return [] }
+  let asked: &[Asked] = room.zeros(length(all))
+  let front = CachedLines.front_of(&room, book.compiler, p.effort)
+  let keys = stack(CachedLines.Keys)
+  keys.begin(&m, front, &room)
+  for k in 0..length(asked) {
+    let one = &all[k] else { break }
+    if one.verdict != .open { continue }
+    let key = keys.key_of(&m, (m.functions.get(one.row) else Pir.Function()).name, &one.inputs)
+    let had: CachedLines.How? = CachedLines.find(&book, key)
+    asked[k] = Asked(key = key, is_there = CachedLines.has(&book, key), had = had)
+    if book.verifies { continue }
+    let how = had else { continue }
+    one.verdict = if how == .proved then .proved else .tried
+    book.known = sat(book.known + 1)
+  }
+  return asked
+}
+
+// Has the book know those of [all] that hold, and says where it knew something else of one than what was found now.
+positional fn note(room: &Supplies.Supply, p: &Sourcing.Program, asked: [Asked], all: &[Claim]) {
+  let book = &p.lines_known[0] else { return }
+  for k in 0..length(asked) {
+    let was = asked[k]
+    let one = &all[k] else { break }
+    if was.key == "" or (was.had != none and not book.verifies) { continue }
+    let now: CachedLines.How? = if one.verdict == .proved then .proved
+        else if one.verdict == .tried then .tried
+        else none
+    book.anew = sat(book.anew + 1)
+    if book.verifies and was.is_there and was.had != now {
+      let at = Sourcing.place_of(&p, one.home, one.test.line, 0)
+      let what: [u8] = if book.injects then "the changed word of a cached proof was found, as it has to be"
+          else "puckc bug: a cached proof of this `=>` is not what its code gives. It was made again. Report a minimal program"
+      Sourcing.complain(&p, at, what)
+    }
+    if let how = now { CachedLines.put(&book, was.key, how) } else { book.results.drop(was.key) }
+  }
 }
 
 // Decides all of [claims], whose steps are in [m], on the cores of [crew], and has [tell] read them while what was found

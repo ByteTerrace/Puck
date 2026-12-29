@@ -20,6 +20,7 @@ import Commands
 import Consoling
 import Descriptions
 import JsonRooms
+import LineBooks
 import LineChannel
 import Lists
 import Making
@@ -154,6 +155,7 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
     let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
     return ""
   }
+  h.program.lines_known = LineBooks.of(&m)
   for one in sources.used() { Making.add(&h, one.path, one.text, one.is_asked) }
   let order = stack(Making.Order(
     target = if system == .web then .web else .x64,
@@ -518,6 +520,7 @@ positional fn play_in(
   let program = host(&m, home, Systems.own, &s)
   if program == "" { return 1 }
   Standing.put(&m, &s)
+  LineBooks.give(&m)
   if s.is_wrong { return CommandLine.failed }
   if s.injects {
     return Checkouts.refuse(
