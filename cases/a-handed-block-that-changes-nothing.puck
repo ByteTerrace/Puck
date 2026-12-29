@@ -74,7 +74,7 @@ fn walk(g: fn(x: u64) -> u64, h: fn(x: u64) -> u64, n: u32 in 0..=5) -> u64 boun
   if n == 0 { return wrap(a + b) }
   return walk(g = h, h = h, n = n - 1)
 }
-fn walk_behind(g: fn(x: u64) -> u64, h: fn(x: u64) -> u64, n: u32 in 0..=5) -> u64 bound n + 1 {
+fn walk_behind(g: fn(x: u64) -> u64, h: fn(x: u64) -> u64, n: u32 in 0..=5) -> u64 depth n + 1 {
   let a = g(x = 1)
   let b = h(x = 100)
   if n == 0 { return wrap(a + b) }
