@@ -1123,7 +1123,7 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
   }
   let made = stack(WebTarget.Made)
   let is_written = WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made)
-      and WebModules.holds(&by, made.bytes, exports.count, &m, &told)
+      and WebModules.holds(&by, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told)
   if not is_written { return said(&h, "", &told) }
   h.image = made.bytes
   return true

@@ -1693,7 +1693,7 @@ positional fn web(
   let exports = WebTarget.numbered(&w.room, roots)
   let made = stack(WebTarget.Made)
   let is_written = WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(), &told, &made)
-      and WebModules.holds(&by, made.bytes, length(exports), &m, &told)
+      and WebModules.holds(&by, made.bytes, length(exports), &m, WebTarget.ranges(&w.room, &made, &m), &told)
   if not is_written {
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }
@@ -1721,7 +1721,7 @@ positional fn web(
   // For the browsers with wide arithmetic. It takes the same of others in the same order.
   let wide = stack(WebTarget.Made)
   let is_wide_written = WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(is_wide = true), &told, &wide)
-      and WebModules.holds(&by, wide.bytes, length(exports), &m, &told)
+      and WebModules.holds(&by, wide.bytes, length(exports), &m, WebTarget.ranges(&w.room, &wide, &m), &told)
   if not is_wide_written {
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }

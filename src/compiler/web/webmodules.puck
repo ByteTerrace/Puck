@@ -220,7 +220,7 @@ export positional fn read(
   told: &Texts.Writer,
 ) -> bool {
   let w = stack(WebReader.Work)
-  return take(&w, &room, &c, &to, bytes, names, &of, &m, &told)
+  return take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &told)
 }
 
 // [read], where [w] says whether the module is wanted or only the answer.
@@ -232,6 +232,7 @@ positional fn take(
   bytes: [u8],
   names: [[u8]],
   of: &Pir.Module,
+  ranges: [Spans.Span],
   m: &Pir.Module,
   told: &Texts.Writer,
 ) -> bool {
@@ -282,9 +283,17 @@ positional fn take(
   return false
 }
 
-/// Whether a browser takes the module of WebAssembly [bytes], which was written of [of] and shows [exports] functions.
-/// If not, [told] says what is wrong ([read]). What it reads is given back, so it takes its memory from [by].
-export positional fn holds(by: &Pages.System, bytes: [u8], exports: u64, of: &Pir.Module, told: &Texts.Writer) -> bool {
+/// Whether a browser takes the module of WebAssembly [bytes], which was written of [of] and shows [exports] functions,
+/// with something in its constants at each of [ranges] ([WebTarget.ranges]). If not, [told] says what is wrong
+/// ([read]). What it reads is given back, so it takes its memory from [by].
+export positional fn holds(
+  by: &Pages.System,
+  bytes: [u8],
+  exports: u64,
+  of: &Pir.Module,
+  ranges: [Spans.Span],
+  told: &Texts.Writer,
+) -> bool {
   let c = stack(Edited.Code)
   let kept = stack(Arenas.Arena)
   let is_open = c.arena.open(by = &by, first = 1 << 22) and kept.open(by = &by, first = 1 << 22)
@@ -303,7 +312,7 @@ export positional fn holds(by: &Pages.System, bytes: [u8], exports: u64, of: &Pi
     let m = stack(Pir.Module)
     let w = stack(WebReader.Work)
     w.only_judges = true
-    is_right = take(&w, &room, &c, &to, bytes, names, &of, &m, &told)
+    is_right = take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &told)
   } else {
     told.write(no_memory)
   }
