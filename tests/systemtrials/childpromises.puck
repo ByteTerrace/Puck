@@ -9,6 +9,7 @@ import Lists
 import Paths
 import Program
 import Promises
+import StopWords
 import SystemErrors
 import Texts
 import Threads
@@ -324,13 +325,10 @@ positional fn try_talk(r: &Promises.Run) {
   Children.close(&c)
 }
 
-// The exit code of a program that stops: at a `fault`, past a bound or past a depth.
-const stopped: u32 = 70
-
 // Whether this program, started with [words], stops and says [line] and nothing else.
 positional fn stops_saying(r: &Promises.Run, words: [[u8]], line: [u8]) -> bool {
   let said = stack(Lists.List(u8))
-  return run(&r, own(&r), words, "", &said) == stopped and said.used() == line
+  return run(&r, own(&r), words, "", &said) == StopWords.exit_code and said.used() == line
 }
 
 positional fn try_stops(r: &Promises.Run) {

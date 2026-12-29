@@ -1756,7 +1756,8 @@ of the program, and a `fault` costs no more where it is not reached than the oth
 With the module and the function in front, as in `Cart.wheel faults: the wheel is broken`, they take at most 256 bytes
 (`R008`).
 
-- While a program runs it ends it as a loop past its `bound` does, and what is told has the words. In a world it is a
+- While a program runs it ends it as a loop past its `bound` does, and what is told has the words
+  ([a linked program](executables.md#4-a-program-that-stops-itself)). In a world it is a
   [fault of the tick](input.md), and in a test the test fails with the words.
 - While the compiler works out a constant it refuses the constant (`A016`), with the words, the function where the
   `fault` stands and the calls by which it was reached. A table or a call in a constant that can refuse it runs, also

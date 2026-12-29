@@ -63,3 +63,14 @@ and `longPathAware` their own settings namespace. Windows ignores misplaced sett
 Stamp only a file that reproduces byte for byte from its sections, entry and
 identity. For a signed file exclude the certificate and allow changes to the
 checksum and directory 4. Restamping strips the signature.
+
+## 4. A program that stops itself
+
+A program for x86-64 that stops at a `fault`, past a `bound` or past a `depth` writes `fault: ` and the
+[words of the stop](../src/std/contracts/stopwords.puck) on one line to standard error and ends with code 70. The words
+say the module, the function and the number of the loop, or the cycle of calls. They name no line of a source.
+
+`puckc link` puts the handler in front of `entry`: [for Windows](../src/system/win/stops.puck) a vectored exception
+handler, [for Linux](../src/system/linux/stops.puck) one of `SIGILL`. Any other exception or illegal instruction goes on
+as without it. A program with a module `Faults`, as the host and `puckc` are, brings a handler of its own and gets none.
+A program for Windows without an error handle writes nothing, and the code alone tells.
