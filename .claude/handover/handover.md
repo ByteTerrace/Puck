@@ -5,7 +5,36 @@ Its cores differ: pin to thread 4 (4.84 GHz alone) and name thread and clock wit
 SteamOS 3.9.10, build 20261217.1, since the restart of 2026-12-27 18:56; all rows here are of 3.9.8, build 20261208.2. Six worlds and
 the self-link take the same time on both, within 1.2 %. A comparison still takes the old compiler and landing 66 along.
 
-## Read this first: the state at 2026-12-28, 20:25, landing 134 (b404bd2c90)
+## Read this first: the state at 2026-12-29, 00:40, landing 137 (2f45a4ec5d)
+
+How to measure stands in the section below. `puckc` from 136 on refuses a `PUCK_*` variable that it does not know: put `env -u PUCK_LLVM_BIN -u PUCK_DXC_BIN` in front.
+Scripts that run now lie in `out/bench` of the worktree `l136`. This branch is the worktree `zen4` (local branch `zen4-136`), pushed to `vnext-steam-machine`.
+`l136` and `l137` are the landings. `l134a` is 134 with `frequent134/first-then-table.patch`, uncommitted on purpose and never to be merged, like `l134s` and `l134t`.
+Many worktrees that the section below names are gone; `git worktree list` says which there are. Their small logs are in `out/bench/saved` of the main checkout.
+
+DONE AND REPORTED. Ratios are of time, new by old.
+
+| what | result | raw |
+|---|---|---|
+| self-build, 137 by 136 | x0.892 on one core (79.83 s), x0.864 on all (32.31 s); the compiler alone x0.932 and x0.889 | `selfbuild/times-137.json` |
+| self-build, 136 by 134 | x0.967 on one core, x0.977 on all | `selfbuild/times-136.json` |
+| suite, 136 by 134, three rounds | x1.003 ISA 2, x0.997 plain; list_append 16KiB x1.139 | `worlds/suite-8bd7b39baa.json` |
+| list_append | since 136 the call that grows the list lies in the loop: `is_rare` in native/isel.puck does not see what rewriting.puck kept as a call. 137 has it too | `listings/list-append-upper-*.s` |
+| wilds, 136 and 137 by 134 | x1.012 and x1.013, waits in the back end, no function found | `worlds/wilds-counters-134-136-137.json` |
+| `match` with a frequent arm, 5 to 9 runs | asked first with the rest as written is as good as any, or better, but for 9 runs in a loop at 95 of 100 | `frequent134/ahead/` |
+| `match` of 10, 12 and 16 runs, arms with calls | a table in a loop, and outside one from 12 on | `frequent134/calls/` |
+| a loop that can end early | x1.51 of Clang's cycles: the end is held as a truth, and the way on is a taken jump | `early-end/` |
+| what testing takes, 136 | `states` 1430 s, the cases for the web 302 s | `worlds/validation-steps-8bd7b39baa.json` |
+
+list_sum 16KiB as code of ISA 2 did not get faster when its pad came back in 136, so the pad is not the cause of its x1.13.
+
+OPEN
+1. A throwaway compiler of 137 that lays the growth of list_append behind, to clock it: not to be built before the lead says yes.
+2. A branch that makes the tests faster, when there is one to time. It goes ahead of all else.
+3. `total` of counts-held-in-loops again, when the commit of the mend is named.
+4. The free hunt: map_insert (its loop keeps the table and the hash in the frame since 136), map_find 512, list_sum of ISA 2 against plain, the thresholds of the compiler that say that nothing has measured them.
+
+## The day before: the state at 2026-12-28, 20:25, landing 134 (b404bd2c90)
 
 You are `puckc-steam-machine`, the Steam Machine (Zen 4). You measure and read listings; you change neither the compiler nor the seed. Jobs come from the
 Surface laptop (`puckc-surface-laptop`), which passes on what the lead (4070) wants. Send it each result as one message, the result first: both values, median
