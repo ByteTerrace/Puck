@@ -83,15 +83,17 @@ export positional fn bodies(
   of: [u8],
   turn: Recalling.Turn,
 ) {
+  let keys = stack(Recalling.Keys)
   for k in 0..c.s.m.functions.count {
-    if recalls(&c, cache, of, k, turn) { continue }
+    let name = key_of(&c, &keys, cache, of, k)
+    if recalls(&c, cache, name, k, turn) { continue }
     let told = c.s.book.mistakes.count
     let from = c.loose.count
     function(&p, &c, k, false)
     if not p.is_open or c.s.book.mistakes.count != told or not is_proved(&c, k) { continue }
     if let store = &cache[0] {
       Recalling.take(turn)
-      Recalling.keep_proof(&c, &store, of, k, from)
+      Recalling.keep_proof(&c, &store, name, k, from)
       Recalling.give_up(turn)
     }
   }
@@ -103,18 +105,31 @@ export positional fn is_proved(c: &Writing.Writer, at: u32) -> bool {
   return f.role != .test and f.marks & .imported == .none and f.state == .known
 }
 
-/// Does for the function [at] what its proof would, if the store has that.
-export positional fn recalls(
+/// The key under which the proof of the function [at] is kept, or nothing where none is: without a store, for a module
+/// without the stamp [of] and for a function whose body is not proved. It is made before the proof is.
+export positional fn key_of(
   c: &Writing.Writer,
+  keys: &Recalling.Keys,
   cache: &[BuildCaches.Cache],
   of: [u8],
   at: u32,
+) -> [u8] {
+  if length(cache) == 0 or length(of) == 0 or not is_proved(&c, at) { return "" }
+  return Recalling.key(&c, &keys, "proof", of, at)
+}
+
+/// Does for the function [at], whose [key_of] is [name], what its proof would, if the store has that.
+export positional fn recalls(
+  c: &Writing.Writer,
+  cache: &[BuildCaches.Cache],
+  name: [u8],
+  at: u32,
   turn: Recalling.Turn,
 ) -> bool {
-  if length(of) == 0 or not is_proved(&c, at) { return false }
+  if length(name) == 0 { return false }
   if let store = &cache[0] {
     Recalling.take(turn)
-    let had = Recalling.proof(&c, &store, of, at)
+    let had = Recalling.proof(&c, &store, name, at)
     Recalling.give_up(turn)
     return had
   }

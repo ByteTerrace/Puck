@@ -923,56 +923,70 @@ positional fn fails_to(w: &Weaving.Loom, at: u32, values: [u32]) depth Weaving.m
 positional fn chooses(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weaving.most_deep bound greatest(u32) {
   let asked = w.l.body.read(own, 0)
   let rows = Spans.Span(at = own.number, count = own.other).view(w.l.body.ways) else []
-  arms(&w, at, own, asked, rows, 0, own.region)
-}
-
-// Asks for the arm [region] and those behind it. The rows stand in the order of the arms, those of [region] at [from] or
-// behind rows of arms that nobody reaches.
-positional fn arms(
-  w: &Weaving.Loom,
-  at: u32,
-  own: Core.Step,
-  asked: u32,
-  rows: [Core.Way],
-  from: u32,
-  region: u32,
-) depth Weaving.most_deep bound greatest(u32) {
-  let arm = w.l.body.regions[region] else {
+  let arms = stack(Lists.List(Chosen))
+  let written = picks_arms(&w, own.region, rows, &arms)
+  if arms.count == 0 {
     Weaving.dead(&w)
     return
   }
-  if not Weaving.is_reached(&w, arm.first) and arm.beside != 0 {
-    arms(&w, at, own, asked, rows, from, arm.beside)
-    return
+  if written <= Pir.most_chained + 1 {
+    asks_in_turn(&w, asked, rows, arms.used(), 0)
+  } else {
+    asks_by_halves(&w, at, asked, rows, arms.used())
   }
-  // The last one that can be meant needs no question.
-  var behind = arm.beside
-  while behind != 0 bound greatest(u32) {
-    let one = w.l.body.regions[behind] else { break }
-    if Weaving.is_reached(&w, one.first) { break }
-    behind = one.beside
+}
+
+// An arm of a choice that can run: its region, and where its rows stand.
+struct Chosen { region: u32 = 0 rows: Spans.Span = Spans.Span() }
+
+// Puts behind [arms] those of the choice whose first region is [first] that can run, in their order, up to the one that
+// takes all that the others leave: the `else`, or the last that is reached. Where none is reached that is the last one.
+// The rows stand in the order of the arms, among them those of arms that nobody reaches. Returns how many arms the choice
+// has as it is written.
+positional fn picks_arms(w: &Weaving.Loom, first: u32, rows: [Core.Way], arms: &Lists.List(Chosen)) -> u32 {
+  var region = first
+  var begin: u32 = 0
+  var written: u32 = 0
+  var is_taken = false
+  while region != 0 bound greatest(u32) {
+    let arm = w.l.body.regions[region] else { break }
+    written = sat(written + 1)
+    if not is_taken and (Weaving.is_reached(&w, arm.first) or (arm.beside == 0 and arms.count == 0)) {
+      while begin < length(rows) and rows[begin].region != region bound greatest(u32) { begin = (begin + 1) }
+      var end = begin
+      while end < length(rows) and rows[end].region == region bound greatest(u32) {
+        is_taken = is_taken or rows[end].is_rest
+        end = (end + 1)
+      }
+      w.l.c.room.push(&arms, Chosen(region = region, rows = Spans.between(at = begin, end = end)))
+      begin = end
+    }
+    region = arm.beside
   }
-  var begin = from
-  while begin < length(rows) and rows[begin].region != region bound greatest(u32) { begin = (begin + 1) }
-  var end = begin
-  var is_rest = false
-  while end < length(rows) and rows[end].region == region bound greatest(u32) {
-    is_rest = is_rest or rows[end].is_rest
-    end = (end + 1)
-  }
-  if behind == 0 or is_rest {
-    runs(&w, arm.first, arm.end)
+  return written
+}
+
+// Asks for the arms from [nth] on, one after the other as they are written, each in the `else` of the one in front of it.
+// The last one needs no question.
+positional fn asks_in_turn(
+  w: &Weaving.Loom,
+  asked: u32,
+  rows: [Core.Way],
+  arms: [Chosen],
+  nth: u32,
+) depth Weaving.most_deep bound greatest(u32) {
+  let chosen = arms[nth] else { return }
+  if sat(nth + 1) >= length(arms) {
+    runs_arm(&w, chosen)
     return
   }
   // A number that no type of the processor has is held against each end in its words.
   let is_long = w.l.words_in(asked) > 0
   let x = if is_long then nowhere else w.l.one(asked)
   var cond = nowhere
-  for k in begin..end {
-    let one = rows[k] else { break }
-    let is_it = if is_long then long_between(&w, asked, one.low, one.high)
-        else if one.low == one.high then w.l.both(.equal, .proved, x, w.l.number(w.l.c.type(x), one.low))
-        else between(&w, x, w.l.range(asked), one.low, one.high)
+  let own = chosen.rows.view(rows) else []
+  for one in own {
+    let is_it = is_of(&w, asked, x, one.low, one.high)
     cond = if cond == nowhere then is_it else w.l.both(.bits_or, .proved, cond, is_it)
   }
   let around = w.l.region
@@ -983,10 +997,135 @@ positional fn arms(
     stack([if cond == nowhere then w.l.truth(false) else cond]),
   )
   Weaving.enters(&w, row, false, kept)
-  runs(&w, arm.first, arm.end)
+  runs_arm(&w, chosen)
   Weaving.enters(&w, row, true, kept)
   w.threads = threads
-  arms(&w, at, own, asked, rows, end, behind)
+  asks_in_turn(&w, asked, rows, arms, sat(nth + 1))
+  w.l.region = around
+  w.l.ends(kept)
+  w.threads = threads
+  Weaving.tail(&w, row)
+}
+
+positional fn runs_arm(w: &Weaving.Loom, chosen: Chosen) depth Weaving.most_deep bound greatest(u32) {
+  let arm = w.l.body.regions[chosen.region] else {
+    Weaving.dead(&w)
+    return
+  }
+  runs(&w, arm.first, arm.end)
+}
+
+// Whether the number [asked] is one of [low] to [high]. [x] is its one word, or [nowhere] where it has several.
+positional fn is_of(w: &Weaving.Loom, asked: u32, x: u32, low: Edges.End, high: Edges.End) -> u32 {
+  if x == nowhere { return long_between(&w, asked, low, high) }
+  if low == high { return w.l.both(.equal, .proved, x, w.l.number(w.l.c.type(x), low)) }
+  return between(&w, x, w.l.range(asked), low, high)
+}
+
+// The numbers of a row of a long choice, and which of its arms they lead to.
+struct Numbered { low: Edges.End = Edges.End() high: Edges.End = Edges.End() arm: u32 = 0 }
+
+// A choice of more than [Pir.most_chained] arms and one is not asked one arm after the other, which would put the last
+// one as many regions deep. First the number of its arm is found, by halves of the numbers in their order, and then the
+// arm is run, by halves of the arms: so no arm stands in more regions than the count of the arms has bits. The arm that
+// takes what the others leave is a number like any other, so its code stands once. [Forks] makes one `switch` of the two
+// searches.
+positional fn asks_by_halves(
+  w: &Weaving.Loom,
+  at: u32,
+  asked: u32,
+  rows: [Core.Way],
+  arms: [Chosen],
+) depth Weaving.most_deep bound greatest(u32) {
+  let count: u32 = clamp(length(arms))
+  let rest: u32 = sat(count - 1)
+  let sought = stack(Lists.List(Numbered))
+  for k in 0..rest {
+    let chosen = arms[k] else { break }
+    let own = chosen.rows.view(rows) else []
+    for one in own {
+      w.l.c.room.push(&sought, Numbered(low = one.low, high = one.high, arm = k))
+    }
+  }
+  // Arms can be written in any order of their numbers, and one can have numbers on both sides of another.
+  w.l.c.room.sort(items = sought.used(), less = (a, b) { a.low.is_below(b.low) })
+  var nth = w.l.constant(Pir.single(kind = .u32), u128(rest))
+  if sought.count > 0 {
+    let x = if w.l.words_in(asked) > 0 then nowhere else w.l.one(asked)
+    Weaving.begin_join(&w, false)
+    finds(&w, asked, x, sought.used(), rest, Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it)
+    let closed = Weaving.close(&w)
+    nth = Weaving.values_for(&w, closed, 0)[0] else nowhere
+  }
+  runs_nth(&w, arms, nth, 0, count)
+}
+
+// Leaves to [goal] with the number of the arm that the number [asked] leads to by the rows [sought], which stand in the
+// order of their numbers, or else [rest].
+positional fn finds(
+  w: &Weaving.Loom,
+  asked: u32,
+  x: u32,
+  sought: [Numbered],
+  rest: u32,
+  goal: u32,
+) depth 65 bound greatest(u32) {
+  let word = Pir.single(kind = .u32)
+  let half = length(sought) / 2
+  if half == 0 {
+    let one = sought[0] else {
+      Weaving.dead(&w)
+      return
+    }
+    let cond = is_of(&w, asked, x, one.low, one.high)
+    var nth = w.l.constant(word, u128(one.arm))
+    if w.l.known(cond) != 1 {
+      nth = w.l.give(Pir.Step(op = .select), stack([cond, nth, w.l.constant(word, u128(rest))]), word)
+    }
+    let values = stack([nth])
+    Weaving.exits(&w, Weaving.Exit(to = goal, values = w.l.c.room.put_all(&w.values, values)))
+    return
+  }
+  let middle = sought[half] else { return }
+  let cond = if x == nowhere then Counting.beside(&w.l, .less, asked, 0, middle.low)
+      else w.l.both(.less, .proved, x, w.l.number(w.l.c.type(x), middle.low))
+  let around = w.l.region
+  let kept = w.l.undone.count
+  let row = w.l.put(Pir.Step(op = .branch, answers = .guessed), stack([cond]))
+  Weaving.enters(&w, row, false, kept)
+  finds(&w, asked, x, sought[0..half] else [], rest, goal)
+  Weaving.enters(&w, row, true, kept)
+  finds(&w, asked, x, sought[half..] else [], rest, goal)
+  w.l.region = around
+  w.l.ends(kept)
+  Weaving.tail(&w, row)
+}
+
+// Runs the arm with the number [nth], which is one from [from] to below [end].
+positional fn runs_nth(
+  w: &Weaving.Loom,
+  arms: [Chosen],
+  nth: u32,
+  from: u32,
+  end: u32,
+) depth Weaving.most_deep bound greatest(u32) {
+  let half = sat(end - from) / 2
+  if half == 0 {
+    let chosen = arms[from] else { return }
+    runs_arm(&w, chosen)
+    return
+  }
+  let middle: u32 = sat(from + half)
+  let cond = w.l.both(.less, .proved, nth, w.l.constant(Pir.single(kind = .u32), u128(middle)))
+  let around = w.l.region
+  let kept = w.l.undone.count
+  let threads = w.threads
+  let row = w.l.put(Pir.Step(op = .branch, answers = .guessed), stack([cond]))
+  Weaving.enters(&w, row, false, kept)
+  runs_nth(&w, arms, nth, from, middle)
+  Weaving.enters(&w, row, true, kept)
+  w.threads = threads
+  runs_nth(&w, arms, nth, middle, end)
   w.l.region = around
   w.l.ends(kept)
   w.threads = threads

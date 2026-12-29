@@ -396,8 +396,8 @@ positional fn blocks_behind(w: &Writer, g: &CardCode.Graph) -> [u32] {
   }
   let from = &w.supply.from
   let graph = stack(Graphs.Graph)
-  if graph.join(edges = ways.used(), count = g.blocks.count, from = &from) {
-    if let order = graph.order(from = &from) {
+  if graph.build(edges = ways.used(), count = g.blocks.count, from = &from) {
+    if let order = graph.postorder(from = &from) {
       let first = first_position(for at in order where at == 0) else { return [] }
       return order[0..=first]
     }

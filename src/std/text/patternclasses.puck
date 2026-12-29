@@ -1503,12 +1503,18 @@ example {
   add_named(to = &draft, name = "Script=Unknown")
   PatternLetters.contains(draft = draft, c = 0x2FE0) and PatternLetters.contains(draft = draft, c = 0x10FFFF)
   not PatternLetters.contains(draft = draft, c = 0x41) and not draft.is_full
-  PatternLetters.clear(draft = &draft)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
   add_named(to = &draft, name = "Block=No_Block")
   PatternLetters.contains(draft = draft, c = 0x2FE0) and PatternLetters.contains(draft = draft, c = 0x2FEF)
   not PatternLetters.contains(draft = draft, c = 0x2FF0) and not PatternLetters.contains(draft = draft, c = 0x10FFFF)
   not PatternLetters.contains(draft = draft, c = 0) and not draft.is_full
-  PatternLetters.clear(draft = &draft)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
   add_named(to = &draft, name = "L&")
   PatternLetters.contains(draft = draft, c = 0x41) and PatternLetters.contains(draft = draft, c = 0x1C5)
   not PatternLetters.contains(draft = draft, c = 0x4E00)
@@ -1527,7 +1533,10 @@ example {
     add_named(to = &draft, name = name)
     PatternLetters.size_of(draft = draft) == latin
   }
-  PatternLetters.clear(draft = &draft)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
   add_named(to = &draft, name = "Grek")
   add_named(to = &draft, name = "Cyrl")
   add_named(to = &draft, name = "Hani")
@@ -1535,24 +1544,41 @@ example {
   PatternLetters.contains(draft = draft, c = 0x3B1) and PatternLetters.contains(draft = draft, c = 0x430)
   PatternLetters.contains(draft = draft, c = 0x20000) and PatternLetters.contains(draft = draft, c = 0x2C81)
   not PatternLetters.contains(draft = draft, c = 0x41)
-  PatternLetters.clear(draft = &draft)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
   add_named(to = &draft, name = "Zyyy")
   PatternLetters.contains(draft = draft, c = '1') and not PatternLetters.contains(draft = draft, c = 0x300)
-  PatternLetters.clear(draft = &draft)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
   add_named(to = &draft, name = "Zinh")
   PatternLetters.contains(draft = draft, c = 0x300) and not PatternLetters.contains(draft = draft, c = '1')
   let inherited = PatternLetters.size_of(draft = draft)
   PatternLetters.clear(draft = &draft)
   add_named(to = &draft, name = "Qaai")
   PatternLetters.size_of(draft = draft) == inherited
-  PatternLetters.clear(draft = &draft)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
   add_named(to = &draft, name = "Script=Zzzz")
   PatternLetters.contains(draft = draft, c = 0x2FE0) and not PatternLetters.contains(draft = draft, c = 0x41)
-  PatternLetters.clear(draft = &draft)
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
   add_named(to = &draft, name = "sc=Hrkt")
   add_named(to = &draft, name = "Katakana_Or_Hiragana")
   draft.count == 0 and not draft.is_full
-  let unknown: [[u8]] = [
+}
+
+// Neither a name that is near that of a script, nor a script under a property that is another one.
+property(nth: u32 in 0..10) {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 2048])))
+  let unknown = stack([
     "Latnn",
     "Lat",
     "Xxxx",
@@ -1563,10 +1589,8 @@ example {
     "gc=Latn",
     "scx=Latn",
     "sc=",
-  ]
-  for name in unknown {
-    not add_named(to = &draft, name = name)
-  }
+  ])
+  not add_named(to = &draft, name = unknown[nth])
 }
 
 // `gc=` takes the values of `General_Category` and no property beside them.
@@ -1579,6 +1603,12 @@ example {
   add_named(to = &draft, name = "gc=digit")
   add_named(to = &draft, name = "gc=cntrl")
   add_named(to = &draft, name = "gc=Combining_Mark")
+  add_named(to = &draft, name = "White_Space")
+  add_named(to = &draft, name = "Assigned")
+}
+
+example {
+  let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 1024])))
   not add_named(to = &draft, name = "gc=White_Space")
   not add_named(to = &draft, name = "gc=space")
   not add_named(to = &draft, name = "gc=Alphabetic")
@@ -1586,8 +1616,6 @@ example {
   not add_named(to = &draft, name = "gc=Assigned")
   not add_named(to = &draft, name = "gc=Any")
   not add_named(to = &draft, name = "gc=ASCII")
-  add_named(to = &draft, name = "White_Space")
-  add_named(to = &draft, name = "Assigned")
 }
 
 // ---- Trials

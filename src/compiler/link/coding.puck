@@ -153,7 +153,7 @@ positional fn tell_fault(
     told.write(name)
     told.write("` has more than ")
     told.write_number(Pir.most_regions)
-    told.write(" ways that stand one inside another, to which each arm of a `match` and each line that may leave")
+    told.write(" ways that stand one inside another, to which each line that may leave and each `else if`")
     return begins(&told, " can add one. Move part into a function", "", "")
   }
   if chosen == .shader {
@@ -476,19 +476,23 @@ positional fn often(row: u32, prefix: u8, opcode: u8, which: Targets.Which) -> u
   return count(for k in 0..length(bytes) where bytes[k] == prefix and (bytes[k + behind] else 0) == opcode)
 }
 
-example {
-  // The first 16 bytes and three times 16 beside them.
-  often(0, evex, puts_in, .x64_wide) == 3
-  often(1, evex, adds_bytes, .x64_wide) == 1
-  // Of 16 lanes all but the two that lie lowest in each half.
-  often(2, vex, takes_out, .x64_wide) == 12
-  // The four lanes of a spread, and two for the bytes of a word. A lane that is chosen has an instruction of its own.
-  often(3, vex, places_bits, .x64_wide) == 7
-  often(4, vex, places_bits, .x64_wide) == 6
-  // Zen 2 runs these in microcode, so no code for all processors has one.
-  often(3, vex, places_bits, .x64) == 0
-  often(4, vex, places_bits, .x64) == 0
-}
+// The first 16 bytes and three times 16 beside them.
+example { often(0, evex, puts_in, .x64_wide) == 3 }
+
+example { often(1, evex, adds_bytes, .x64_wide) == 1 }
+
+// Of 16 lanes all but the two that lie lowest in each half.
+example { often(2, vex, takes_out, .x64_wide) == 12 }
+
+// The four lanes of a spread, and two for the bytes of a word. A lane that is chosen has an instruction of its own.
+example { often(3, vex, places_bits, .x64_wide) == 7 }
+
+example { often(4, vex, places_bits, .x64_wide) == 6 }
+
+// Zen 2 runs these in microcode, so no code for all processors has one.
+example { often(3, vex, places_bits, .x64) == 0 }
+
+example { often(4, vex, places_bits, .x64) == 0 }
 
 // A branch, and a loop that divides in each turn. It has fewer turns than one that [Pairing] takes, whose room the
 // bench of an example does not open.

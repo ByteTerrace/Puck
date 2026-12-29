@@ -1,0 +1,4 @@
+=== add to Long
+export struct Of32768 { a: Of4096 b: Of4096 c: Of4096 d: Of4096 e: Of4096 f: Of4096 g: Of4096 h: Of4096 }
+/// The first number of [all].
+export fn first_of_all(all: Of32768) -> u32 { return all.a.a.a.a.a }

@@ -2,6 +2,10 @@
 /// folders of the paths. Each file that declares a needed name is one of them, so that the reading tells of two of one
 /// name ([Sourcing]). What the standard library has is no file of these: whoever reads a program finds it there.
 ///
+/// Of the modules that implement an interface the program has those that it names, in a `takes`, an instance of a world
+/// or in front of a dot. Where it names none and only one is there, that one is meant, and where several are, it is
+/// refused ([refuse_choice]). A `takes` that names the interface itself leaves it to the system.
+///
 ///     let paths = Rooting.files(&m, "src/compiler/whole/commanding.puck", folders, none) else { return 1 }
 raw module Rooting
 import Checkouts
@@ -23,6 +27,22 @@ struct Search {
   pages: Lists.List(Page)      // By their names, and those of one name by their files.
   taken: Lists.List(u32)
   is_taken: &[bool]
+  interfaces: Lists.List([u8])  // Those that a file of the program names.
+  takes: Lists.List([u8])       // What the `takes` of its files name.
+}
+
+/// A module that implements an interface, and the path of its file.
+export struct Choice { name: [u8] = "" path: [u8] = "" }
+
+/// Says that nothing names which of [found] the program has for the interface [wanted].
+export positional fn refuse_choice(m: &Shell.Shell, wanted: [u8], found: [Choice]) {
+  var all: [u8] = ""
+  for k in 0..length(found) {
+    let one = found[k]
+    let joint: [u8] = if k == 0 then "` is implemented by `" else " and by `"
+    all = m.room.joined([all, joint, one.name, "` (", m.shown(one.path), ")"])
+  }
+  let _ = Checkouts.refuse(first = "`", second = wanted, third = m.room.joined([all, ": say which"]))
 }
 
 /// The files of the program that begins in the file [root], with those of [folders] that it needs, or `none` once this
@@ -63,10 +83,15 @@ export positional fn files(
   s.is_taken = m.room.zeros(s.files.count)
   take(&m, &s, 0)
   var next: u32 = 0
-  while next < s.taken.count bound greatest(u32) {
-    follow(&m, &s, s.taken.get(next) else 0)
-    next += 1
+  var is_more = true
+  while is_more bound greatest(u32) {
+    while next < s.taken.count bound greatest(u32) {
+      follow(&m, &s, s.taken.get(next) else 0)
+      next += 1
+    }
+    is_more = take_only(&m, &s, system)
   }
+  if not has_choices(&m, &s, system) { return none }
   let all = stack(Lists.List(Shell.Path))
   for file in s.taken.used() { m.room.push(&all, s.files.get(file) else Shell.Path()) }
   return all.used()
@@ -185,7 +210,7 @@ positional fn take(m: &Shell.Shell, s: &Search, file: u32) {
   m.room.push(&s.taken, file)
 }
 
-// Takes each file that declares the module [name], and with an interface the first one that implements it.
+// Takes each file that declares the module [name], and notes it if it is an interface.
 positional fn ask(m: &Shell.Shell, s: &Search, name: [u8]) {
   let from = Views.partition_point(items = s.pages.used(), before = (it) { Views.is_less(a = it.name, b = name) })
   var is_interface = false
@@ -194,8 +219,72 @@ positional fn ask(m: &Shell.Shell, s: &Search, name: [u8]) {
     take(&m, &s, page.file)
     is_interface = is_interface or page.is_interface
   }
-  if not is_interface { return }
-  if let other = first(for page in s.pages.used() where page.implements == name { page }) { take(&m, &s, other.file) }
+  if is_interface and not any(for had in s.interfaces.used() { had == name }) {
+    m.room.push(&s.interfaces, m.room.copy(name))
+  }
+}
+
+// The modules that the program could have for the interface [wanted], each name once: none where it has one, or where
+// a `takes` leaves it to the system. For a program of [system] those in the folders of other systems are none.
+positional fn open_choices(m: &Shell.Shell, s: &Search, wanted: [u8], system: Systems.System?) -> [Choice] {
+  if any(for had in s.takes.used() { had == wanted }) { return [] }
+  if any(for page in s.pages.used() where page.implements == wanted { s.is_taken[page.file] else false }) { return [] }
+  let all = stack(Lists.List(Choice))
+  for page in s.pages.used() {
+    if page.implements != wanted { continue }
+    let path = (s.files.get(page.file) else Shell.Path()).text
+    if let chosen = system { if above_other(path, chosen) != "" { continue } }
+    if not any(for had in all.used() { had.name == page.name }) {
+      m.room.push(&all, Choice(name = page.name, path = path))
+    }
+  }
+  return all.used()
+}
+
+// Takes the module of the first interface that only one can be meant for. Returns whether there was one.
+positional fn take_only(m: &Shell.Shell, s: &Search, system: Systems.System?) -> bool {
+  for k in 0..s.interfaces.count {
+    let found = open_choices(&m, &s, s.interfaces.get(k) else "", system)
+    if length(found) != 1 { continue }
+    ask(&m, &s, (found[0] else Choice()).name)
+    return true
+  }
+  return false
+}
+
+// Says of the first interface for which the program names none of several modules that it has to, and returns whether
+// there is none.
+positional fn has_choices(m: &Shell.Shell, s: &Search, system: Systems.System?) -> bool {
+  for k in 0..s.interfaces.count {
+    let wanted = s.interfaces.get(k) else ""
+    let found = open_choices(&m, &s, wanted, system)
+    if length(found) < 2 { continue }
+    refuse_choice(&m, wanted, found)
+    return false
+  }
+  return true
+}
+
+// Puts what the `takes` at the node [id] names behind [to].
+positional fn put_takes(m: &Shell.Shell, tree: &Grammar.Tree, id: u32, to: &Lists.List([u8])) {
+  let whole = tree.node(id)
+  for k in whole.first..max(whole.first, whole.end) {
+    let word = tree.tokens.text(k)
+    if is_capital(word) { m.room.push(&to, m.room.copy(word)) }
+  }
+}
+
+/// Puts what the `takes` of the modules in [text] name behind [to].
+export positional fn takes_of(m: &Shell.Shell, text: [u8], to: &Lists.List([u8])) {
+  if Texts.find_word(text = text, word = "takes", from = 0) == none { return }
+  let place = Files.read(source = text, asked = .tree, by = &m.system)
+  if place == null { return }
+  let file = &view_from_pointer(&[Files.File], place, 1)[0]
+  let tree = &file.tree
+  for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
+    if tree.kind(id) == .Takes { put_takes(&m, &tree, id, &to) }
+  }
+  file.arena.close()
 }
 
 positional fn is_capital(text: [u8]) -> bool {
@@ -203,8 +292,8 @@ positional fn is_capital(text: [u8]) -> bool {
   return c >= 'A' and c <= 'Z'
 }
 
-// Takes what the file [nth] can name: each capital name in front of a dot and behind `import` or `implements`, and in a
-// world, a node or an input each capital name. A type that is called as a module takes that one along, which costs time
+// Takes what the file [nth] can name: each capital name in front of a dot, behind `import` or `implements` or in a
+// `takes`, and in a world, a node or an input each capital name. A type that is called as a module takes that one along, which costs time
 // and changes nothing.
 positional fn follow(m: &Shell.Shell, s: &Search, nth: u32) {
   let path = (s.files.get(nth) else Shell.Path()).text
@@ -220,6 +309,11 @@ positional fn follow(m: &Shell.Shell, s: &Search, nth: u32) {
     let whole = tree.node(id)
     if kind == .Module and tree.own_name(id, 2) == "implements" { m.room.push(&names, tree.own_name(id, 3)) }
     if kind == .Import { m.room.push(&names, tree.own_name(id, 1)) }
+    if kind == .Takes {
+      let from = s.takes.count
+      put_takes(&m, &tree, id, &s.takes)
+      for at in from..s.takes.count { m.room.push(&names, s.takes.get(at) else "") }
+    }
     if kind != .World and kind != .Node and kind != .Input { continue }
     for k in whole.first..max(whole.first, whole.end) {
       let word = tree.tokens.text(k)

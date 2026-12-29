@@ -54,7 +54,8 @@ export struct Version {
   veiled: u64 = 0
   symbol: u32 = 0           /// What it is called, in the program, or for one that a worker was asked for in that.
   lacks: u32 = nowhere      /// The first step of its core that has no code, or [nowhere],
-  op: u32 = 0               /// and what that does,
+  op: Core.Op = .nothing    /// and what that does,
+  is_unmerged: bool = false  /// Whether that is a tail call of its cycle that was not made a turn of a loop.
   node: u32 = 0             /// and the node of the source that it comes from.
   unproved: u32 = nowhere   /// The node of a check in it that ends the program if it fails, since nobody proved it.
   is_state: bool = false    /// Whether it only calls the loop into which it was merged, with its state.
@@ -66,7 +67,8 @@ export struct Unit {
   functions: Spans.Span = Spans.Span()
   externals: Spans.Span = Spans.Span()
   lacks: u32 = nowhere
-  op: u32 = 0
+  op: Core.Op = .nothing
+  is_unmerged: bool = false
   node: u32 = 0
   unproved: u32 = nowhere
   is_state: bool = false
@@ -179,7 +181,7 @@ export positional fn lowers(t: &Worker, k: &Known, nth: u32) {
     let body = stack(Core.Body)
     let is_whole = (k.is_sound[one.home] else false) and not f.is_wrong
     if not is_whole or not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
-      lacking(&t, 0, 0, 0)
+      lacking(&t, 0, .nothing, 0)
     } else if has_tail_call(&t, &m, f.cycle) {
       let circle = gathers(&t, &k, one, &m, f.cycle)
       if length(circle.members) == 0 {
@@ -229,7 +231,7 @@ positional fn ends(t: &Worker) {
   unit.externals = Spans.between(at = unit.externals.at, end = t.o.m.externals.count)
 }
 
-positional fn lacking(t: &Worker, step: u32, op: u32, node: u32) {
+positional fn lacking(t: &Worker, step: u32, op: Core.Op, node: u32) {
   let unit = &t.units.used()[t.current] else { return }
   if unit.lacks != nowhere { return }
   unit.lacks = step
@@ -520,7 +522,7 @@ positional fn lowers_as(
     let step = body.step(short.step)
     if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
     if not Secrecies.hangs_on_veil(&body, short.step) { continue }
-    lacking(&t, short.step, u32(rank(step.op)), step.node)
+    lacking(&t, short.step, step.op, step.node)
   }
   // What it was handed has names of the program, which get those of the worker.
   let handings: &[Weaving.Handing] = t.o.now.zeros(u64(one.handed.count))
@@ -659,8 +661,8 @@ positional fn writes(
 positional fn reports(t: &Worker, one: Version) {
   if t.w.l.lacks != nowhere {
     let step = t.w.l.body.step(t.w.l.lacks)
-    let op = if t.w.l.is_unmerged then Lowered.unmerged_call else u32(rank(step.op))
-    lacking(&t, t.w.l.lacks, op, step.node)
+    lacking(&t, t.w.l.lacks, step.op, step.node)
+    if let unit = &t.units.used()[t.current] { unit.is_unmerged = t.w.l.is_unmerged }
   }
   // The code of a constant runs before its proof, which tells of what it asks.
   if t.w.l.unproved != nowhere and one.function != nowhere {
@@ -1266,7 +1268,7 @@ positional fn prepares(
     let step = body.step(short.step)
     if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
     if not Secrecies.hangs_on_veil(&body, short.step) { continue }
-    lacking(&t, short.step, u32(rank(step.op)), step.node)
+    lacking(&t, short.step, step.op, step.node)
   }
   t.w.l.c.unit = version.home
   return true
@@ -1323,13 +1325,13 @@ positional fn lowers_merged(
   let body = stack(Core.Body)
   let filled = stack(Modules.Function)
   if not prepares(&t, &k, one, start, &m, false, &body, &filled) {
-    lacking(&t, 0, 0, 0)
+    lacking(&t, 0, .nothing, 0)
     return
   }
   t.w.l.begin(body, filled, m.heads(k.others), t.o.types)
   for member in circle.members {
     if not changes_alike(start, member) or not prepares(&t, &k, one, member, &m, false, &body, &filled) {
-      lacking(&t, 0, 0, 0)
+      lacking(&t, 0, .nothing, 0)
       return
     }
     t.w.l.turns_to(body, filled)
@@ -1368,7 +1370,7 @@ positional fn wraps(
   let body = stack(Core.Body)
   let filled = stack(Modules.Function)
   if not prepares(&t, &k, one, member, &m, true, &body, &filled) {
-    lacking(&t, 0, 0, 0)
+    lacking(&t, 0, .nothing, 0)
     return
   }
   t.w.l.turns_to(body, filled)
@@ -1494,7 +1496,7 @@ positional fn writes_loop(
   for n in 0..u32(min(length(circle.members), greatest(u32))) {
     let member = circle.members[n] else { break }
     if not prepares(&t, &k, one, member, &m, true, &body, &filled) {
-      lacking(&t, 0, 0, 0)
+      lacking(&t, 0, .nothing, 0)
       return
     }
     t.w.l.turns_to(body, filled)
@@ -1539,7 +1541,7 @@ positional fn writes_loop(
     wrap(next += 1)
     let member = circle.members[later.member] else { continue }
     if not prepares(&t, &k, one, member, &m, true, &body, &filled) {
-      lacking(&t, 0, 0, 0)
+      lacking(&t, 0, .nothing, 0)
       return
     }
     let as_ = Version(home = one.home, function = member.function, given = member.given)

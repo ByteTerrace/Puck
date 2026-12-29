@@ -1,0 +1,10 @@
+// A check writes the interface of each module as a world does, so none passes that a world would refuse. `all` of the
+// edit holds 32,768 numbers, and how it is called, which the interface says, takes over 65,535 bytes.
+// puckc edit --edits cases/edited-with/long-interface.txt fails "Long: its interface could not be written: memory ran out, or a name or a text in it is longer than 65535 bytes"
+module Long
+export struct Of8 { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
+export struct Of64 { a: Of8 b: Of8 c: Of8 d: Of8 e: Of8 f: Of8 g: Of8 h: Of8 }
+export struct Of512 { a: Of64 b: Of64 c: Of64 d: Of64 e: Of64 f: Of64 g: Of64 h: Of64 }
+export struct Of4096 { a: Of512 b: Of512 c: Of512 d: Of512 e: Of512 f: Of512 g: Of512 h: Of512 }
+/// The first number of [all].
+export fn first_of(all: Of4096) -> u32 { return all.a.a.a.a }

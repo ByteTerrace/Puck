@@ -149,24 +149,24 @@ workload mismatched(step: u32, seed: u64) {
 }
 
 // Leaves a row as if it had never been used.
-fn blank(to: &StateDiff(W, H), at: u32 in 0..H) where W in 1..=most_words, H in 1..=most_rows {
-  to.recorded[at] = false
-  to.steps[at] = 0
-  for k in 0..W { to.rows[at][k] = 0 }
+fn blank(of: &StateDiff(W, H), at: u32 in 0..H) where W in 1..=most_words, H in 1..=most_rows {
+  of.recorded[at] = false
+  of.steps[at] = 0
+  for k in 0..W { of.rows[at][k] = 0 }
 }
 
 /// Takes the row of [step] out without a check of it, if it waits for its second time.
-export fn discard(to: &StateDiff(W, H), step: u32) where W in 1..=most_words, H in 1..=most_rows {
+export fn drop_step(of: &StateDiff(W, H), step: u32) where W in 1..=most_words, H in 1..=most_rows {
   let at = step % H
-  if not to.recorded[at] or to.steps[at] != step { return }
-  to.blank(at)
+  if not of.recorded[at] or of.steps[at] != step { return }
+  of.blank(at)
 }
 
 workload(step: u32) {
   let l = stack(StateDiff(64, 16))
   l.recorded[step % 16] = true
   l.steps[step % 16] = step
-  l.discard(step = step)
+  l.drop_step(step = step)
 }
 
 /// Takes out without a check all rows of [step] and of later steps that wait for their second time, as where time goes
@@ -174,14 +174,14 @@ workload(step: u32) {
 ///
 /// Steps are compared as numbers: one that was counted behind the largest `u32` is before all others, and its row
 /// stays.
-export fn discard_from(
-  to: &StateDiff(W, H),
+export fn drop_from(
+  of: &StateDiff(W, H),
   step: u32,
 ) -> u32 in 0..=H extra where W in 1..=most_words, H in 1..=most_rows {
   var many: u32 = 0
   for i in 0..H {
-    if not to.recorded[i] or to.steps[i] < step { continue }
-    to.blank(i)
+    if not of.recorded[i] or of.steps[i] < step { continue }
+    of.blank(i)
     many += 1
   }
   return many
@@ -195,14 +195,14 @@ example {
   for t in 3u32..7 { l.record(step = t, words = words) }
   words[0] = 4
   l.verify(step = 5, words = words) == false
-  l.discard_from(step = 5) == 1
+  l.drop_from(step = 5) == 1
   l.rows[1][0] == 1 and l.steps[1] == 5
   l.rows[2][0] == 0 and l.steps[2] == 0 and not l.recorded[2]
   words[0] = 5
   l.verify(step = 6, words = words) == none
   l.verify(step = 3, words = words) == true
-  l.discard_from(step = 0) == 1
-  l.discard_from(step = 0) == 0
+  l.drop_from(step = 0) == 1
+  l.drop_from(step = 0) == 0
   l.checks == 2 and l.mismatches == 1
 }
 
@@ -215,7 +215,7 @@ example {
   l.record(step = top, words = words)
   l.record(step = 0, words = words)
   l.record(step = 1, words = words)
-  l.discard_from(step = top) == 1
+  l.drop_from(step = top) == 1
   l.verify(step = top, words = words) == none
   l.verify(step = top - 1, words = words) == true
   l.verify(step = 0, words = words) == true
@@ -227,18 +227,18 @@ workload(step: u32 in 0..=8) {
   let l = stack(StateDiff(64, 16))
   let words = stack([u64; 64])
   for t in 0u32..16 { l.record(step = t, words = words) }
-  l.discard_from(step = 8 + step)
+  l.drop_from(step = 8 + step)
 }
 
 /// Empties all rows and the counts, and forgets the mismatch.
-export fn clear(to: &StateDiff(W, H)) where W in 1..=most_words, H in 1..=most_rows {
-  for i in 0..H { to.blank(i) }
-  to.checks = 0
-  to.mismatches = 0
-  to.mismatch = none
+export fn clear(of: &StateDiff(W, H)) where W in 1..=most_words, H in 1..=most_rows {
+  for i in 0..H { of.blank(i) }
+  of.checks = 0
+  of.mismatches = 0
+  of.mismatch = none
 }
 
-// Discarding an old step must not drop a newer occupant. Even one row
+// Dropping an old step must not take a newer occupant. Even one row
 // can be used twice. Clearing it must leave no trace of its last step.
 example {
   let l = stack(StateDiff(1, 1))
@@ -246,7 +246,7 @@ example {
   words[0] = 1u64 << 63
   l.record(step = 1, words = words)
   l.record(step = 2, words = words)
-  l.discard(step = 1)
+  l.drop_step(step = 1)
   l.verify(step = 2, words = words) == true
   l.record(step = 2, words = words)
   words[0] = 0
@@ -308,7 +308,7 @@ example {
   l.record(step = 7, words = words)
   words[0] = 2
   l.record(step = 6, words = words)
-  l.discard(step = 7)
+  l.drop_step(step = 7)
   l.verify(step = 6, words = words) == true
   l.verify(step = 7, words = words) == none
   l.checks == 1 and l.mismatches == 0
@@ -325,7 +325,7 @@ example {
   words[0] = 7
   l.verify(step = 0, words = words) == none
   l.record(step = 1, words = words)
-  l.discard(step = 1)
+  l.drop_step(step = 1)
   l.verify(step = 1, words = words) == none
   l.rows[1][0] == 0
 

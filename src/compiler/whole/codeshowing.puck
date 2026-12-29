@@ -2,9 +2,10 @@
 /// it that calls it: behind the passes, with what was put into it. A block that the function hands over is shown too
 /// where it stayed a function.
 ///
-/// A function that leaves a type or a number open has no code of its own. There is a copy of it for each with which
-/// somebody in the program calls it: a block of any sort, or the `tick`, the `begin` or an export of a world's module.
-/// Each is shown with what it was made for. `Integers.align_up'f83` names one of them.
+/// A function that leaves a type or a number open, or that each call hands a function, has no code of its own. There is
+/// a copy of it for each with which somebody in the program calls it: a block of any sort, or the `tick`, the `begin`
+/// or an export of a world's module. Each is shown with what it was made for. `Integers.align_up'f83` names one of
+/// them.
 ///
 /// With `--arm64` the code is that of ARM64 for Linux ([Arm64Listing]), and else that of x86-64. A function that was
 /// merged with others of its cycle of calls into a loop (`spec/pir.md` §3.11) only calls that loop, which is named
@@ -135,6 +136,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return Checkouts.refuse(first = "`--ran` counts one thread, and takes no world", second = "", third = "")
   }
   let code = shown(&m, &h, order, asked, plain, upper, steps, shares, ran, host)
+  let handed = handed_to(&m, &h, plain)
   Making.close(&h)
   // The estimate is of the code of x86-64, which is not what `--arm64` shows.
   if code == CommandLine.success and not steps and not arm64 and not ran {
@@ -143,6 +145,11 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     if lines.count != 0 {
       Shell.say("Estimated Steam Deck time of a call (spec/budget.md, Reading an estimate):\n")
       Shell.say(lines.used())
+    } else if handed != "" {
+      Shell.say(m.room.joined([
+        "No estimated time: a call costs what it does with the functions that it is handed (", handed,
+        "). A `workload` that hands it some is priced.\n"
+      ]))
     }
   }
   return code
@@ -197,7 +204,13 @@ positional fn shown(
     m.room.push(&kept, called)
   }
   if names.count == 0 {
-    let why = "`. No block or world in these files calls it, so they have no copy of it. Name the file of a caller too"
+    let handed = handed_to(&m, &h, plain)
+    let why: [u8] = if handed == ""
+        then "`. No block or world in these files calls it, so they have no copy of it. Name the file of a caller too"
+        else m.room.joined([
+          "`. It is made anew for each function that it is handed (", handed,
+          "), and no block or world in these files hands it one. Name the file of a caller too"
+        ])
     return Checkouts.refuse(first = "there is no code of `", second = asked, third = why)
   }
   let image = stack(Binaries.Image)
@@ -473,6 +486,28 @@ positional fn is_loop(name: [u8]) -> bool {
 example {
   is_loop("even'loop") and not is_loop("even") and not is_loop("even'loop'0'block1")
   is_loop("settled'loop'0123456789abcdef")
+}
+
+// The names of the parameters of the function [plain], `Module.function`, for which each call has to hand a function
+// ([Making.is_handed]), as a list in words, or nothing.
+positional fn handed_to(m: &Shell.Shell, h: &Making.Making, plain: [u8]) -> [u8] {
+  let types = &h.versions.o.types[0] else { return "" }
+  let said = stack(Lists.List(u8))
+  for k in 0..h.program.units.count {
+    let unit = h.program.units.get(k) else { break }
+    let home = &(h.program.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+    for f in home.functions.used() {
+      if m.room.joined([types.run(unit.name), ".", types.run(f.name)]) != plain { continue }
+      for param in (f.params.view(home.params.used()) else []) {
+        if not Making.is_handed(&types, param) { continue }
+        m.room.push_all(&said, if said.count == 0 then "`" else ", `")
+        m.room.push_all(&said, types.run(param.name))
+        m.room.push(&said, '`')
+      }
+      return said.used()
+    }
+  }
+  return ""
 }
 
 // What the copy [name] was made for, such as ` (N = 128)`, or nothing for a function that leaves nothing open.

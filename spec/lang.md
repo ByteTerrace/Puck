@@ -140,12 +140,16 @@ A program stays within these limits (`R013`), and the message names the one that
 - [Statements and expressions](../cases/refused/R013-nesting.puck) stand at most 100 one inside another. A block, a
   statement and an operand inside another each count one, while `a + b + c` and `else if` add none. Each walk over a
   program goes a call deeper for each, and has its stack for so many.
-- At most 1,000 `else if` and lines that may leave their block stand one behind another, since the compiled code puts
-  what follows each of them one level deeper. A line may leave if it has a `return`, a `break` or a `continue` in it,
-  and every line of a test may. Those that count at a place are the `else if` that it stands behind, and the lines in
-  front of it in its block and in the blocks around it, and itself, that have lines behind them. [One line too
-  many](../cases/refused/R013-lines-that-leave.puck) and [one `else if` too many](../cases/refused/R013-else-if.puck)
-  are mended by moving a run of them into a function, or by writing them as a `match` or a table.
+- At most 1,000 `else if`, arms of a `match` and lines that may leave their block stand one behind another, since the
+  compiled code puts what follows each of them one level deeper. A line may leave if it has a `return`, a `break` or a
+  `continue` in it, and every line of a test may. A `match` of up to 129 arms is asked arm after arm, so what stands in
+  one of its arms has the arms in front of that one behind it, as an `else if` has those in front of it. A longer `match`
+  finds its arm by halves, and there the arm counts for as many as the count of the arms, less one, has bits. Those that
+  count at a place are the `else if` and arms that it stands behind, and the lines in front of it in its block and in the
+  blocks around it, and itself, that have lines behind them. [One line too
+  many](../cases/refused/R013-lines-that-leave.puck), [one `else if` too many](../cases/refused/R013-else-if.puck) and
+  [arms in arms](../cases/refused/R013-arms-in-arms.puck) are mended by moving a run of them into a function, or a run of
+  `else if` or lines by writing it as a `match` or a table.
 - Where a module passes the second or the third of these limits, nothing else in it is checked until that is mended.
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
@@ -1287,7 +1291,7 @@ A node entry must list in `takes` each `raw` module whose code it runs, by any c
 
 ### Memory and processors
 
-- `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each; entire x86-64 frame must fit signed 32-bit bytes).
+- `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer ([1 MiB max each](#access); entire x86-64 frame must fit signed 32-bit bytes).
 - `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`. It has 64 bytes, and what a function reads, writes or shows [from that address](../cases/refused/E020-cells.puck) ends within them (`E020`). Of an address that comes from a parameter, a `var` or memory the checker does not know this.
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, `atomic_and(u64, p, x)`, `atomic_or(u64, p, x)`, `atomic_xor(u64, p, x)` and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` change a `u32` or a `u64` in one step for all threads and give what was there. See [PIR atomics](pir.md#34-words-that-threads-share).
 - `load_acquire(u32, p)` reads and `store_release(u32, p, x)` writes a word that threads share: an aligned `u8`, `u16`, `u32` or `u64`, or an enum or flags stored in one (`T024`). **Plain loads and stores have no order for another thread**, on any processor: two stores can be seen in either order, and two loads can be done in either order. An aligned word of up to 8 bytes is read and written as one, and that is all. Order comes from these two and from the atomic steps alone. A writer fills its data with plain stores and then says so with `store_release` of one word; a reader that finds this with `load_acquire` sees the data behind it. [PIR](pir.md#34-words-that-threads-share) has what each step promises: to write one word and then look at another that a second thread writes, take an atomic step and then `load_acquire`, on both sides. A plain load can come too early even behind an atomic step. Both are `raw` only and make the function `node`.
@@ -1518,9 +1522,16 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   and no reference (`T011` for a parameter, `A013` for a local). State proofs expire across a wait.
   Loop bounds count iterations per tick. A script has at most 254 waits, since which one it stands at is one byte of
   the state (`R013`). Only scripts wait (`E015`),
-  outside callees, `else`, population loops and handed blocks. A `for` that waits counts numbers: one over a view,
-  a table or an array is refused (`E015`), since what it goes over cannot be kept. Its counter, also one written `_`,
-  and where it ends are kept as locals are.
+  outside callees, `else`, population loops and handed blocks.
+- A `for` that waits keeps a number across the `wait`, and no view. Over numbers that is its counter, also one written
+  `_`, and where it ends, which are kept as locals are. Over elements it is the position. What it goes over is then an
+  array of a state or a constant, or of the member that a script runs on, named with no call (`items`, `camps[k].seen`,
+  `items[0..count]`, a constant table). Any other is refused (`E015`), since a view cannot be kept across a `wait`. Such
+  a loop asks for what it goes over again in each turn, and in each tick in which a script that stands in it goes on or
+  asks a condition. `x` is a copy of the element as it is read then, so what `tick` wrote meanwhile is seen. The position
+  goes on by one a turn. Where there is no element at it any more, as when `count` went down, the loop ends there, also
+  in the middle of a turn. No reference into `x` is kept (`E015`); take the element by its position instead. A loop over
+  a population cannot wait.
 - Edits match waits by text excluding numbers and by occurrence order.
   Changing duration keeps the deadline. See [script migration](layout.md#7-zeroing-and-what-migrations-derive)
   for incompatible edits and explicit stops such as `migrate { knock.stop() }`.
@@ -1631,6 +1642,10 @@ with its backing integer. It supports `| & ^ ~` within the type.
 
 - Slice with `v[..]`, `v[a..b]`, `v[a..=b]`, or `v[a..]` (nonnegative indices). Read-only unless `&v[..]` or writable context. Overlapping views see writes in statement order.
 - `stack([T; N])` allocates a zeroed/defaulted writable buffer (max 1 MiB; dynamic lengths allowed when proved ≤ bound). `stack(Cursor)` allocates a struct in place (`&cursor`).
+- One buffer of `stack(...)` of elements or bytes takes at most 1 MiB, whether the source says its length or the code
+  works it out ([`R008`](../cases/refused/R008-a-buffer-past-the-frame.puck)): a thread that Windows begins has 1 MiB of stack in all unless
+  it is asked for more, so a larger one fits on no such thread. Take larger room from a [source](#room-from-a-source),
+  such as an arena over pages of the system. Of an element type that is left open the size is not known here.
 - `stack(value)` allocates and initializes a struct or list, even without
   defaults. `stack([a, b])` gives a writable `&[T; 2]`. Context can supply
   the element type, as in `let counts: &[u64] = stack([1, 2])`.
@@ -2351,10 +2366,11 @@ workload(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
 ```
 
 End with a call to that function, optionally in a typed `let` to choose
-an overload. The estimate covers this call, including a `none` result. Literals
-can fold into the code. Drawn parameters cannot. A false condition or
-early return discards a draw. Multiple blocks on one function need
-distinct names.
+an overload. The estimate covers this call, including a `none` result, and no
+earlier one: the lines in front of it can call the same function to set up what
+it is asked about. Literals can fold into the code. Drawn parameters cannot. A
+false condition or early return discards a draw. Multiple blocks on one function
+need distinct names.
 
 ## Diagnostics
 

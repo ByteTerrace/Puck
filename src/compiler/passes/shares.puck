@@ -254,8 +254,8 @@ export positional fn in_order(c: &Edited.Code, m: &Pir.Module, rows: [u32]) -> [
   }
   let from = &c.room.from
   let graph = stack(Graphs.Graph)
-  if graph.join(edges = calls.used(), count = m.functions.count, from = &from) {
-    if let order = graph.order(from = &from) { return order }
+  if graph.build(edges = calls.used(), count = m.functions.count, from = &from) {
+    if let order = graph.postorder(from = &from) { return order }
   }
   c.room.mark_short()
   return []

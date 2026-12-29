@@ -2138,7 +2138,7 @@ fn join(c: &Check, to: &Graphs.Graph, counts: fn(edge: Edge) -> bool) {
   for edge in c.edges.used() {
     if counts(edge = edge) { c.supply.push(&calls, Graphs.Edge(from = edge.from, to = edge.to)) }
   }
-  if not to.join(edges = calls.used(), count = c.module.functions.count, from = &c.supply.from) {
+  if not to.build(edges = calls.used(), count = c.module.functions.count, from = &c.supply.from) {
     c.supply.mark_short()
   }
 }
@@ -2160,7 +2160,7 @@ fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
   let graph = stack(Graphs.Graph)
   join(c = &c, to = &graph, counts = (edge) { within(at = edge.from) and within(at = edge.to) })
   if c.supply.short { return }
-  let way = graph.way(start = from, goal = from, from = &c.supply.from) else {
+  let way = graph.shortest_path(start = from, goal = from, from = &c.supply.from) else {
     c.supply.mark_short()
     return
   }
@@ -2661,11 +2661,18 @@ positional fn five_ways(odd: [u8], place: u32, deep: u32 in 1..=16, w: &Texts.Wr
 example {
   let w = stack(Texts.Writer(to = stack([u8; 512])))
   five_ways("%i0", 0, 1, &w)
-  // One region that says nothing, the last one with the numbers outside of the list among them.
-  for place in 0u32..5 { not five_ways("%y", place, 1, &w) }
-  not five_ways("%y", 2, 3, &w)
-  five_ways("%i0", 0, 4, &w)
-  // More ways than [most_looks] prove nothing, though each of them says it.
+}
+
+// One region that says nothing, the last one with the numbers outside of the list among them.
+property(place: u32 in 0..5) { not five_ways("%y", place, 1, &stack(Texts.Writer(to = stack([u8; 512])))) }
+
+example { not five_ways("%y", 2, 3, &stack(Texts.Writer(to = stack([u8; 512])))) }
+
+example { five_ways("%i0", 0, 4, &stack(Texts.Writer(to = stack([u8; 512])))) }
+
+// More ways than [most_looks] prove nothing, though each of them says it.
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
   not five_ways("%i0", 0, 7, &w)
   w.written() == "PIR14 Function @f: call to @h does not prove that `%i7` lies in 200..=202. Give the call what `prove` says that of."
 }

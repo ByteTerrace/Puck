@@ -8,8 +8,10 @@
 /// - Whether what is kept of blocks that passed notices an edit of what they follow from. Three modules pass, and then
 ///   each edit of one that the blocks of another reach has to fail, and to pass once it is taken back. A result that is
 ///   kept under a key that leaves something out would pass both times.
-/// - Whether a build takes a proof for its own function alone, where two have one text: the stages of two passes, of
-///   which only the first is right, and a function beside the one that answers for it, with `--cache-verify`.
+/// - Whether a build takes a proof for its own function alone, where two have one text and differ in what the proof
+///   reads beside it: the instances of the passes of two stages, a constant, what a callee promises, the functions of a
+///   table, and the state that a `migrate` takes over, of which only the first is right; and a function beside the one
+///   that answers for it, and a script beside the `tick` that is written from it, with `--cache-verify`.
 /// - Whether an example that does not hold is told once where `check --passes` runs it in several ways.
 /// - Whether a mistake is told by what is kept beside it: in an example, a property and the body of a function, of a
 ///   module that others import and of one that imports it.
@@ -354,28 +356,151 @@ world answered { rate 60 Answered() budget { cpu 64 KiB, gpu 0 } }
 
 """
 
-positional fn try_shared(r: &Run) {
+// A module without a `tick` has one written from its first script, so both have the text of that. Only the script has
+// its loop.
+const paced: [u8] = """
+module Paced
+state { sum: u32 = 0 }
+begin { count() }
+script count() {
+  for k in 0..3 { wrap(sum += k) }
+  wait 1
+}
+world paced { rate 60 Paced() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+// `pick` is one text in each pair of these, and only the first of a pair proves its index.
+const short_table: [u8] = """
+module Sized
+const cells: [u32; 4] = [1, 2, 3, 4]
+fn pick(v: u32 in 0..4) -> u32 { return cells[v] }
+world sized { rate 60 Sized() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+const promised: [u8] = """
+module Promised
+const cells: [u32; 4] = [1, 2, 3, 4]
+fn at() -> u32 in 0..4 { return 3 }
+fn pick() -> u32 { return cells[at()] }
+world promised { rate 60 Promised() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+const chosen: [u8] = """
+module Chosen
+const cells: [u32; 4] = [1, 2, 3, 4]
+fn near(v: u32 in 0..4) -> u32 in 0..4 { return v }
+const ways: [fn(v: u32 in 0..4) -> u32 in 0..4; 1] = [near]
+fn pick(v: u32 in 0..4) -> u32 { return cells[ways[0](v = v)] }
+world chosen { rate 60 Chosen() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+// The state of a running world, by one of two layouts, and the `migrate` that takes over either.
+const old_world: [u8] = """
+module Moved
+state { nth: u32 in 0..4 = 0 }
+tick { nth = 1 }
+world moved { rate 60 Moved() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+const moved_world: [u8] = """
+module Moved
+const cells: [u32; 4] = [1, 2, 3, 4]
+state { held: u32 = 0 retired nth }
+migrate { held = cells[old.nth] }
+world moved { rate 60 Moved() budget { cpu 64 KiB, gpu 0 } }
+
+"""
+
+// The words that compose the program [name] into the cache of its folder [folder], with [more] behind them.
+positional fn composed(r: &Run, folder: [u8], name: [u8], more: [u8]) -> Result {
+  let m = &r.program
   let system: [u8] = if Environment.is_windows() then "windows" else "linux"
-  let kept = path(&r, "shared/kept")
-  let out = path(&r, "shared/out")
-  write(&r, "shared/stages.puck", stages)
-  let words = stack(["compose", path(&r, "shared/stages.puck"), "--platform", system, "--out", out, "--cache-at", kept])
-  says(&r, "a stage with the text of a proved one is proved for its own pass", words, false, "error R005")
-  write(&r, "shared/answered.puck", answered)
-  let source = path(&r, "shared/answered.puck")
-  for nth in 0..2u32 {
-    let again = stack([
-      "compose", source, "--platform", system, "--out", out, "--cache-at", kept,
-      stack(["--cache-report", "--cache-verify"])[nth]
-    ])
-    says(
-      &r,
-      stack(["a world with an exported function is composed", "  and `--cache-verify` agrees"])[nth],
-      again,
-      true,
-      "",
-    )
-  }
+  let source = path(&r, m.room.joined([folder, "/", name]))
+  let kept = path(&r, m.room.joined([folder, "/kept"]))
+  let out = path(&r, m.room.joined([folder, "/out"]))
+  return said_of(&r, stack(["compose", source, "--platform", system, "--out", out, "--cache-at", kept, more]))
+}
+
+// Composes [first] and then [second] into one cache, and holds that the second gets its own verdict: [part].
+positional fn follows(r: &Run, what: [u8], folder: [u8], first: [u8], second: [u8], part: [u8]) {
+  let m = &r.program
+  write(&r, m.room.joined([folder, "/first.puck"]), first)
+  write(&r, m.room.joined([folder, "/second.puck"]), second)
+  let one = composed(&r, folder, "first.puck", "--cache-report")
+  hold(&r, m.room.joined([what, ": the first passes"]), one.code == 0, one.text)
+  let other = composed(&r, folder, "second.puck", "--cache-report")
+  let is_told = other.code != 0 and Texts.find(text = other.text, part = part) != none
+  hold(&r, "  and the second is refused for itself", is_told, other.text)
+}
+
+// Composes [text] twice into one cache, the second time with `--cache-verify`, which makes all proofs again and holds
+// them against what was kept.
+positional fn agrees(r: &Run, what: [u8], folder: [u8], text: [u8]) {
+  let m = &r.program
+  write(&r, m.room.joined([folder, "/world.puck"]), text)
+  let one = composed(&r, folder, "world.puck", "--cache-report")
+  hold(&r, m.room.joined([what, " is composed"]), one.code == 0, one.text)
+  let again = composed(&r, folder, "world.puck", "--cache-verify")
+  hold(&r, "  and `--cache-verify` agrees", again.code == 0, again.text)
+}
+
+// Runs a world of [first] for a tick, then has [second] take over its state.
+positional fn moves(r: &Run, folder: [u8], first: [u8]) -> Result {
+  let m = &r.program
+  let name = m.room.joined([folder, "/moved.puck"])
+  let source = path(&r, name)
+  let out = path(&r, m.room.joined([folder, "/out"]))
+  let kept = path(&r, "moved/kept")
+  let words = stack(["run", source, "--headless", "--ticks", "1", "--out", out, "--cache-at", kept])
+  write(&r, name, first)
+  let one = said_of(&r, words)
+  hold(&r, "a world runs before its state changes", one.code == 0, one.text)
+  write(&r, name, moved_world)
+  return said_of(&r, words)
+}
+
+positional fn try_shared(r: &Run) {
+  let m = &r.program
+  write(&r, "stages/stages.puck", stages)
+  let staged = composed(&r, "stages", "stages.puck", "--cache-report")
+  let is_told = staged.code != 0 and Texts.find(text = staged.text, part = "error R005") != none
+  hold(&r, "a stage with the text of a proved one is proved for its own pass", is_told, staged.text)
+  agrees(&r, "a world with an exported function", "answered", answered)
+  agrees(&r, "a world whose `tick` is written from a script", "paced", paced)
+  follows(
+    &r,
+    "a table of another length",
+    "sized",
+    short_table,
+    edited(&r, short_table, "4] = [1, 2, 3, 4]", "3] = [1, 2, 3]"),
+    "error R005",
+  )
+  follows(
+    &r,
+    "a callee that promises less",
+    "promised",
+    promised,
+    edited(&r, promised, "u32 in 0..4 {", "u32 in 0..8 {"),
+    "error R005",
+  )
+  follows(
+    &r,
+    "a table of functions that promise less",
+    "chosen",
+    chosen,
+    edited(&r, chosen, "-> u32 in 0..4; 1]", "-> u32 in 0..8; 1]"),
+    "error R005",
+  )
+  let fits = moves(&r, "moved/one", old_world)
+  hold(&r, "a `migrate` takes over a state that it fits", fits.code == 0, fits.text)
+  let widened = moves(&r, "moved/two", edited(&r, old_world, "0..4", "0..8"))
+  let is_refused = widened.code != 0 and Texts.find(text = widened.text, part = "error R005") != none
+  hold(&r, "  and is proved again for a state that it does not", is_refused, widened.text)
 }
 
 // ---- What is known and read again
@@ -877,6 +1002,8 @@ positional fn try_names(r: &Run) {
   let wrong = proofs(&r, "names/kept-2", ["names/whole.puck", "names/wrong"])
   hold(&r, "  and one of its name that is wrong for one of them is refused", wrong.word == not_held, wrong.said)
   try_systems(&r)
+  try_comments(&r)
+  try_choices(&r)
 }
 
 // Whether a command ended with [code] because one module is declared in a file at [first] and in one at [second].
@@ -906,6 +1033,91 @@ positional fn try_systems(r: &Run) {
   write(&r, "nearest/web/host/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
   let shared = stack(["link", path(&r, "nearest"), "--platform", "windows", "--out-file", out])
   says(&r, "  and one for no system goes before that of another system", shared, true, "")
+}
+
+// A module whose comments show its function called in each way, and one of its name of another module's type.
+const shown_things: [u8] = """
+/// Things.
+///
+///     one.bump()
+///     Things.bump(of = &one)
+///     let two = stack(Thing)  two.bump()  two.n == 1
+///     let far = stack(Others.Other)  far.bump()
+module Things
+export struct Thing { n: u32 = 0 }
+/// Adds one, as `of.bump()` does.
+export fn bump(of: &Thing) { sat(of.n += 1) }
+example { let one = stack(Thing)  one.bump()  one.n == 1 }
+
+"""
+
+const shown_others: [u8] = """
+module Others
+export struct Other { n: u32 = 0 }
+export fn bump(of: &Other) { sat(of.n += 1) }
+
+"""
+
+// `rename` and `change` write the names in the code of a comment where the comment says what they stand for, keep
+// those of another module's type, and have the author look at each other one.
+positional fn try_comments(r: &Run) {
+  write(&r, "comments/things.puck", shown_things)
+  write(&r, "comments/others.puck", shown_others)
+  let folder = path(&r, "comments")
+  let one = said_of(&r, stack(["rename", "Things.bump", "raise_by_one", folder]))
+  let listed = Texts.find(text = one.text, part = "things.puck:3: a comment names `bump`") != none
+  hold(&r, "`rename` lists a method call in a comment of a value that nothing declares", listed, one.text)
+  let is_kept = Texts.find(text = one.text, part = "things.puck:6:") == none
+  hold(&r, "  and says nothing of one of another module's type", one.code == 0 and is_kept, one.text)
+  var made = text_of(&r, "comments/things.puck")
+  hold(&r, "  and leaves the listed one", has(made, "///     one.bump()\n"), made)
+  hold(&r, "  and writes one behind the module's name", has(made, "Things.raise_by_one(of = &one)"), made)
+  hold(&r, "  and one of a variable that the comment declares", has(made, "two.raise_by_one()  two.n"), made)
+  hold(&r, "  and one of a parameter of the function", has(made, "`of.raise_by_one()`"), made)
+  hold(&r, "  and keeps one of another type", has(made, "far.bump()"), made)
+  let members = said_of(&r, stack(["rename", "Thing.n", "total", folder]))
+  made = text_of(&r, "comments/things.puck")
+  hold(&r, "  and a member of such a variable", members.code == 0 and has(made, "two.total == 1"), made)
+  let parameters = said_of(&r, stack(["rename", "Things.raise_by_one.of", "at", folder]))
+  made = text_of(&r, "comments/things.puck")
+  let is_written = parameters.code == 0 and has(made, "Things.raise_by_one(at = &one)")
+  hold(&r, "  and the label of a parameter that it renames", is_written, made)
+  let changed = said_of(&r, stack(["change", "Things.raise_by_one", "(at: &Thing, by: u32 = 1)", folder]))
+  let is_told = has(changed.text, "things.puck:3: a comment names `raise_by_one`")
+      and has(changed.text, "things.puck:4: a comment names `raise_by_one`")
+      and has(changed.text, "things.puck:5: a comment names `raise_by_one`")
+  hold(&r, "`change` lists each call in a comment", changed.code == 0 and is_told, changed.text)
+}
+
+positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
+
+// Two modules that implement one interface: nothing but a `takes` says which of them a program has.
+positional fn try_choices(r: &Run) {
+  write(&r, "choices/all/i.puck", "interface I {\n  fn one() -> u32\n}\n")
+  write(&r, "choices/all/a.puck", "module A implements I\nexport fn one() -> u32 { return nothing }\n")
+  write(&r, "choices/all/b.puck", "module B implements I\nexport fn one() -> u32 { return 2 }\n")
+  write(&r, "choices/open.puck", "module Main\nimport I\nfn two() -> u32 { return I.one() }\n")
+  write(&r, "choices/said.puck", "raw module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n")
+  let all = path(&r, "choices/all")
+  let open = path(&r, "choices/open.puck")
+  let said = path(&r, "choices/said.puck")
+  let checked = said_of(&r, stack(["check", "--root", open, all]))
+  hold(&r, "`check --root` refuses two implementers of which none is named", is_open(checked), checked.text)
+  let renamed = said_of(&r, stack(["rename", "I.one", "uno", "--root", open, all]))
+  hold(&r, "  and so does `rename`", is_open(renamed), renamed.text)
+  let rooted = stack(["check", "--root", said, all])
+  says(&r, "  and `check --root` takes the one that a `takes` names", rooted, true, "passed")
+  // A rename needs what declares each name that it writes to be right, also in a module that the program leaves out.
+  write(&r, "choices/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
+  let written = stack(["rename", "I.one", "uno", "--root", said, all])
+  says(&r, "  and `rename` goes on with it", written, true, "I.one -> uno")
+}
+
+positional fn is_open(one: Result) -> bool {
+  return one.code != 0
+      and has(one.text, "`I` is implemented by `A` (")
+      and has(one.text, "a.puck) and by `B` (")
+      and has(one.text, "b.puck): say which")
 }
 
 positional struct Damage { what: [u8] from: u64 to: u64 flips: bool = false }

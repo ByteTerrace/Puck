@@ -439,14 +439,17 @@ positional fn with_none(
   let both = if first == yes then second
       else if second == yes then first
       else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([first, second]))
-  let one = inside(&c, a, of, both)
-  let two = inside(&c, b, other, both)
+  let one = inside(&c, a, of)
+  let two = inside(&c, b, other)
+  // What a view shows is read only where both are there: the address and the length of a missing one are any numbers.
+  let shows = (c.s.row(of).traits | c.s.row(other).traits) & .holds_view != .none
   let around = c.in_lanes
   c.in_lanes = 0
-  let same = compared_inside(&c, one, two, node, x, y)
+  let same = if shows then compared_where(&c, both, one, two, node, x, y) else compared_inside(&c, one, two, node, x, y)
   c.in_lanes = around
   if same.is != .value { return c.broken() }
-  var made = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([both, same.value]))
+  var made = if shows then same.value
+      else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([both, same.value]))
   if p.form == .maybe and q.form == .maybe {
     // Both can be missing, which is the same too.
     let alike = d.pure(Core.Step(op = .equal, type = bool_type, number = bool_type), stack([first, second]))
@@ -477,22 +480,38 @@ positional fn compared_inside(
   return compared(&c, .equal, a, b, node, x, y)
 }
 
-// What [found] holds beside whether there is something, which [are_there] says of both sides. Where nothing is there its
-// numbers are any, and the elements of a view are looked at whatever comes of it: so its length is none then.
-positional fn inside(c: &Writing.Writer, found: Writing.Found, of: u32, are_there: u32) -> Writing.Found {
+// Whether [a] and [b] are the same, asked only where [holds]: elsewhere the answer is no and nothing is read.
+positional fn compared_where(
+  c: &Writing.Writer,
+  holds: u32,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  let bool_type = c.s.plain(.bool)
+  let at = d.begin_way(Core.Step(op = .branch, flags = .choice, type = bool_type, node = node), stack([holds]))
+  let _ = d.enter(at)
+  let same = compared_inside(&c, a, b, node, x, y)
+  d.leave(at, stack([if same.is == .value then same.value else bool_of(&c, false)]))
+  d.end()
+  let _ = d.enter(at)
+  d.leave(at, stack([bool_of(&c, false)]))
+  d.end()
+  let given = d.close(at, stack([bool_type]))
+  if same.is != .value { return c.broken() }
+  return truth(&c, d.operands.get(given.at) else nowhere)
+}
+
+// What [found] holds beside whether there is something. Where nothing is there its numbers are any ([Draft.unheld]), so
+// nothing is made of them that is not masked by whether it is.
+positional fn inside(c: &Writing.Writer, found: Writing.Found, of: u32) -> Writing.Found {
   let d = &c.draft
   if found.is != .value or c.s.row(found.type).is.form != .maybe { return found }
   let all = stack(Lists.List(u32))
-  let is_view = c.s.row(of).is.form == .view or c.s.row(of).traits & .holds_view != .none
-  let types = d.atoms_of(of)
-  for k in 0..length(types) {
-    let type = types[k]
-    var atom = d.atom(found.value, (u32(k) + 1))
-    if is_view and Operators.kind_of(&c, type).is_integer() {
-      atom = d.pure(Core.Step(op = .select, type = type), stack([are_there, atom, d.number(type, 0)]))
-    }
-    d.room.push(&all, atom)
-  }
+  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, (u32(k) + 1))) }
   return Operators.value(&c, d.make(of, all.used()), of)
 }
 

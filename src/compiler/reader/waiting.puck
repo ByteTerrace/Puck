@@ -182,21 +182,24 @@ positional fn variables(c: &Writing.Writer, script: u32, node: u32) {
   }
 }
 
-// The counter of the `for` [node], and where it ends if that is no number of the source. A loop over elements has none:
-// one that waits is refused, and one that does not is over before the script stops.
+// The counter of the `for` [node], and where it ends if that is no number of the source. A loop over elements counts its
+// position, and asks for what it goes over again, so that has no end to keep.
 positional fn counter(c: &Writing.Writer, node: u32) {
   let end = c.s.tree.node(node).next
   let last = ends_of(&c, node).b
-  if last == nowhere { return }
   let name = counter_of(&c, node)
   declared(&c, name, node, node, end, .counter)
-  if not is_number(&c, last) { declared(&c, name, node, node, end, .end) }
+  if last != nowhere and not is_number(&c, last) { declared(&c, name, node, node, end, .end) }
 }
 
-/// The name of the variable that holds the counter of the `for` [node]. One that the source does not name, with `_`, is
-/// kept as any other, and gets a name of its own that no source can write.
+/// Whether the `for` [node] goes over what holds elements or members, and not over numbers.
+export positional fn goes_over(c: &Writing.Writer, node: u32) -> bool { return ends_of(&c, node).b == nowhere }
+
+/// The name of the variable that holds the counter of the `for` [node]. One that the source does not name, with `_`,
+/// and the position in a loop over elements, whose name is that of the element, get a name of their own that no source
+/// can write.
 export positional fn counter_of(c: &Writing.Writer, node: u32) -> u32 {
-  if c.s.word(node, 1) != "_" { return c.s.name(node, 1) }
+  if not goes_over(&c, node) and c.s.word(node, 1) != "_" { return c.s.name(node, 1) }
   return c.s.run(c.s.kept.joined([unnamed, c.s.kept.decimal(node)]))
 }
 
@@ -355,9 +358,10 @@ positional fn is_again(c: &Writing.Writer, script: u32, wait: u32, from: u32, no
     let over = c.s.tree.parent(at)
     if over <= from or over == nowhere { break }
     let kind = c.s.kind(over)
-    // A `for` works out its ends once. An `until` asks its condition at each `wait` in its body.
+    // A `for` over numbers works out its ends once, and one over elements asks for them again in each turn. An `until`
+    // asks its condition at each `wait` in its body.
     let part = if kind == .While then over
-        else if kind == .For then at
+        else if kind == .For then (if goes_over(&c, over) then over else at)
         else if kind == .Until and at == c.s.part(over, 1) then c.s.first(over)
         else nowhere
     if part != nowhere and part <= node and node < c.s.tree.node(part).next { return true }
@@ -369,10 +373,14 @@ positional fn is_again(c: &Writing.Writer, script: u32, wait: u32, from: u32, no
 // What the member is called that keeps [one], beside those from [from] on.
 positional fn member(c: &Writing.Writer, one: Writing.Scoped, from: u32) -> u32 {
   let line = stack(Lists.List(u8))
-  // The state calls a counter without a name by what it is, since where its loop stands is no part of the script.
+  // The state calls a counter without a name by what it is, since where its loop stands is no part of the script. The
+  // position in a loop over elements is called after the element.
   let counts = one.sort == .counter or one.sort == .end
-  let said = if counts and c.s.word(one.node, 1) == "_" then "turn" else c.s.text(one.name)
+  let word = if counts then c.s.word(one.node, 1) else ""
+  let is_position = counts and goes_over(&c, one.node) and word != "_" and word != "("
+  let said = if is_position then word else if word == "_" or word == "(" then "turn" else c.s.text(one.name)
   for byte in said { c.s.kept.push(&line, if byte == '\'' then '_' else byte) }
+  if is_position { c.s.kept.push_all(&line, "_at") }
   if one.sort == .end { c.s.kept.push_all(&line, if is_reached(&c, one.node) then "_last" else "_end") }
   while any(for k in from..max(from, c.stays.count) {
     c.s.text((c.stays.get(k) else Writing.Keep()).name) == line.used()
@@ -520,6 +528,8 @@ struct Rough { type: u32 = 0 is_known: bool = false range: Bounds.Range = Bounds
 
 // The type of the counter of a loop with the range of its two ends, or that of where it ends.
 positional fn counting(c: &Writing.Writer, own: Modules.Script, one: Writing.Scoped) -> u32 {
+  // A position counts as far as what has elements says how many it has.
+  if goes_over(&c, one.node) { return c.s.plain(.u64) }
   let ends = ends_of(&c, one.node)
   let first = rough(&c, own, one.node, ends.a)
   let last = rough(&c, own, one.node, ends.b)

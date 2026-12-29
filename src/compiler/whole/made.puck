@@ -145,7 +145,7 @@ positional fn constant_of(j: &Joined, at: u32, to: [u32]) -> u32 {
 // The number that [number], of the row [named], has in the module.
 positional fn number_of(j: &Joined, named: Core.Named, number: u32, functions: [u32], constants: [u32]) -> u32 {
   return match named {
-    none { number }
+    none, type, types, text, node { number }
     function { function_of(&j, number, functions) }
     function_after { if number == 0 then 0 else sat(function_of(&j, (number - 1), functions) + 1) }
     constant { constant_of(&j, number, constants) }

@@ -727,7 +727,7 @@ positional fn filled_with(room: &Supplies.Supply, was: [u8], now: [u8], of: [u8]
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 4194304]))
+  arena.over(stack([u8; 1048576]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let there = filled_with(&room, "", "", "", "", "")
@@ -754,7 +754,7 @@ example {
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 4194304]))
+  arena.over(stack([u8; 1048576]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let there = filled_with(&room, "", "", "", "", "")
@@ -771,7 +771,7 @@ example {
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 4194304]))
+  arena.over(stack([u8; 1048576]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let there = filled_with(&room, "", "", "", "", "")
@@ -788,7 +788,7 @@ example {
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 4194304]))
+  arena.over(stack([u8; 1048576]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let there = filled_with(&room, "", "", "", "", "")

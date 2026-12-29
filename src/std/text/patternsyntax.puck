@@ -973,12 +973,19 @@ example {
   let vowels = stack(Reader(text = "[a-z-[^aeiou]]"))
   vowels.read(spelling = "[a-z-[^aeiou]]", allows = .none, from = &arena.source)
   vowels.pool.used == 5
-  // Each read takes its room anew, so the arena gives it back in between.
-  arena.reset(0)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
   let more_behind = stack(Reader(text = "[a-z-[b]c]"))
   not more_behind.read(spelling = "[a-z-[b]c]", allows = .none, from = &arena.source)
   more_behind.fault == .after_subtraction
-  arena.reset(0)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
   // A class holds what it is, not how it is written: these digits, said 31 times, are 72 ranges.
   let digits = "[\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d\\d]"
   let repeated = stack(Reader(text = digits))

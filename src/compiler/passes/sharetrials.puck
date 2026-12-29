@@ -478,7 +478,7 @@ property(nth: u32 in 0..28, behind: i32 in -2100..=2100, turns: u32 in least_tur
 }
 
 // The others stay.
-example { all(for one in bound_to_order { tried(one, second_row, 0, 300, 7) == .refused }) }
+property(nth: u32 in 0..length(bound_to_order)) { tried(bound_to_order[nth], second_row, 0, 300, 7) == .refused }
 
 // Behind the first buffer, where 300 rows fit.
 example { tried(caller_rows, 3072, 0, 300, 7) == .same }

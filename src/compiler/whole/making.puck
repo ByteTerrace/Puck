@@ -33,7 +33,6 @@ import Hearing
 import Inspecting
 import Linked
 import Lists
-import Lowered
 import Merged
 import Merging
 import Modules
@@ -42,6 +41,7 @@ import Pages
 import Pens
 import Pir
 import PirText
+import Planfaces
 import Polishing
 import Printing
 import Purposes
@@ -133,6 +133,7 @@ export struct Making {
   /// Whoever makes a program for somebody says it.
   warned: [u8] = ""
   linked: Pir.Module               /// The steps of the program of [program], with what the linker needs beside.
+  lacks_entry: bool                /// Whether [make] made no program since no module says where one begins.
   begun: bool
   is_polished: bool                // Whether [steps] went through the passes.
   pressed: bool
@@ -238,15 +239,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
     let at = Sourcing.place_of(&h.program, one.home, one.node, 0)
-    let op = h.room.decimal(one.op)
-    let line = if one.op == Lowered.unmerged_call
-        then h.room.joined(
-          ["puckc bug compiling `", name, "`: a tail call of its cycle was not made a turn of a loop, at ", at],
-        )
-        else h.room.joined(
-          ["puckc bug compiling `", name, "`. Report with a minimal program. Operation ", op, " at ", at],
-        )
-    return refuse(&h, line)
+    return refuse(&h, Versions.no_code(&h.room, one, name, at))
   }
   // Who reads the blocks of many modules goes on, and holds back those that lead to such a check ([Examining]).
   if not all_proved(&h) and not order.keeps_on { return false }
@@ -465,6 +458,14 @@ positional fn made(h: &Making, order: Order) -> bool {
   // In the steps of the checker, where all that a part reaches is still a function of its own.
   if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
   let row = Targets.row(order.target)
+  // In front of what goes behind the steps, which calls `entry` and would leave a callee that nobody defines.
+  if not order.examples
+      and row.way != .module
+      and row.way != .none
+      and h.versions.row_of(h.versions.symbol("entry")) == none {
+    h.lacks_entry = true
+    return refuse(&h, "no module declares an `entry` function, where a program begins")
+  }
   if order.examples or is_guarded(order) or deepens(order) or asked.hear != 0 {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
@@ -503,9 +504,6 @@ positional fn made(h: &Making, order: Order) -> bool {
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
-  if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
-    return refuse(&h, "no module declares an `entry` function")
-  }
   if not h.press.open(order.target, order.windows, h.is_polished, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.who = h.who
@@ -854,7 +852,10 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
       }
       // A check makes what a world has of each module too, whether a block calls it or not: a program that passes does
       // not stop the compiler when a world is made of it.
-      if order.callers or not order.workloads { asks_world(&h, k, &m) }
+      if order.callers or not order.workloads {
+        asks_world(&h, k, &m)
+        writes_face(&h, k)
+      }
     }
     return
   }
@@ -878,6 +879,18 @@ positional fn asks_world(h: &Making, k: u32, m: &Modules.Module) {
     let f = m.functions.get(n) else { break }
     let is_tick = (f.role == .tick or f.role == .begin) and f.marks & .imported == .none
     if is_tick or exported(&types, &m, f) { let _ = h.versions.asked(k, n, 0) }
+  }
+}
+
+// Writes the interface of the unit [k] as a world writes it, and tells where that cannot be done, so that no module
+// passes a check that a world would refuse.
+positional fn writes_face(h: &Making, k: u32) {
+  let read = &Sourcing.read_of(&h.program, k)[0] else { return }
+  let s = &read.writer.s
+  if s.m.is_broken { return }
+  let bytes = stack(Lists.List(u8))
+  if let why = Planfaces.write(&s, &bytes) {
+    Sourcing.complain(&h.program, s.text(s.m.name), Planfaces.unwritten(why, false))
   }
 }
 
@@ -922,6 +935,9 @@ positional fn asks_of(h: &Making, module: [u8], name: [u8]) -> u32 {
     for n in 0..m.functions.count {
       let f = m.functions.get(n) else { break }
       if types.run(f.name) != name or f.marks & .imported != .none { continue }
+      // One that each call hands a function is made for what it is handed, as who calls it asks, and without that it
+      // has nobody to call.
+      if any(for param in (f.params.view(m.params.used()) else []) { is_handed(&types, param) }) { return 0 }
       // One for listed types has code for each of these and none of its own.
       var own = f.first
       while own != nowhere bound greatest(u32) {
@@ -944,6 +960,12 @@ positional fn exported(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
       and f.role == .plain
       and f.first == nowhere
       and not any(for param in (f.params.view(m.params.used()) else []) { types.row(param.type).is.form == .behaviour })
+}
+
+/// Whether each call has to hand a function or a block for [param]. The code of a function with such a parameter is a
+/// copy for what a call hands it. One that a call can leave out is none of them.
+export positional fn is_handed(types: &Types.Table, param: Modules.Param) -> bool {
+  return types.row(param.type).is.form == .behaviour and not param.can_miss
 }
 
 // Puts behind the steps what [order] needs beside the program: the function that runs the examples, and the guard of

@@ -318,11 +318,9 @@ export positional fn call(s: &Work, call: Lir.Call, defs: [Lir.Arg], uses: [Lir.
 /// The kind of the word in which a value of [kind] is handed over.
 export positional fn word_of(s: &Work, kind: Kinds.Kind) -> Kinds.Kind {
   if is_pair(kind) { return .u64 }
-  if kind == .fixed64 or kind == .unit64 { return .i64 }
-  if kind == .fixed32 { return .i32 }
   if kind == .snorm16 { return .i16 }
   if kind == .float16 or kind == .open or kind == .none { s.refuse(.kind) }
-  return kind
+  return kind.stored_as()
 }
 
 /// Puts behind [kinds] the kind of each word that a value of [type] is handed over in.

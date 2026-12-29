@@ -1,0 +1,175 @@
+// puckc ask LanesOfFixed.apart --code prints "vpsubq ymm"
+// puckc ask LanesOfFixed.apart --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfFixed.apart --code --ran ran "vpsubq ymm"
+// puckc ask LanesOfFixed.near_apart --code prints "vpsubq ymm"
+// puckc ask LanesOfFixed.near_apart --code lacks "vpcmpgtq"
+// puckc ask LanesOfFixed.greater --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfFixed.greater --code --ran ran "vpcmpgtq ymm"
+// puckc ask LanesOfFixed.held --code prints "vpaddq ymm"
+// puckc ask LanesOfFixed.held --code --ran ran "vpaddq ymm"
+// puckc ask LanesOfFixed.units_apart --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfFixed.greater --code --isa upper prints "vpmaxsq zmm"
+// puckc ask LanesOfFixed.near_apart --code --isa upper prints "vpsubq zmm"
+// puckc ask LanesOfFixed.apart_alone --code lacks "vpsubq"
+// Loops over fixed-point numbers in lanes give what their turns give one at a time. Each loop that ends in `_alone`
+// reads its rows at a number that no lanes can stand for, and so takes one turn after the other.
+module LanesOfFixed
+
+positional fn apart(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = a[i] - b[i] }
+}
+
+positional fn apart_alone(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = a[i % n] - b[i % n] }
+}
+
+positional fn near_apart(to: &[fixed64], a: [fixed64 in -100..=100], b: [fixed64 in -100..=100]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = a[i] - b[i] }
+}
+
+positional fn greater(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = max(a[i], b[i]) }
+}
+
+positional fn greater_alone(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = max(a[i % n], b[i % n]) }
+}
+
+positional fn lesser(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = min(a[i], b[i]) }
+}
+
+positional fn lesser_alone(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = min(a[i % n], b[i % n]) }
+}
+
+positional fn together(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = a[i] + b[i] }
+}
+
+positional fn together_alone(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = a[i % n] + b[i % n] }
+}
+
+positional fn held(to: &[fixed64], a: [fixed64 in -100..=100], b: [fixed64 in -100..=100]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = clamp(a[i] + b[i], 0, 1) }
+}
+
+positional fn units_apart(to: &[unit64], a: [unit64], b: [unit64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = a[i] - b[i] }
+}
+
+positional fn units_apart_alone(to: &[unit64], a: [unit64], b: [unit64]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = a[i % n] - b[i % n] }
+}
+
+positional fn units_greater(to: &[unit64], a: [unit64], b: [unit64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = max(a[i], b[i]) }
+}
+
+positional fn units_greater_alone(to: &[unit64], a: [unit64], b: [unit64]) {
+  let n = max(length(to), 1)
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = max(a[i % n], b[i % n]) }
+}
+
+// The greatest of all, and their sum, which no order of adding takes past an end.
+positional fn most_of(a: [fixed64 in -100..=100]) -> fixed64 {
+  var most: fixed64 = 0
+  for i in 0..length(a) { most = max(most, a[i]) }
+  return most
+}
+
+positional fn sum_of(a: [fixed64 in -100..=100]) -> fixed64 {
+  var sum: fixed64 = 0
+  for i in 0..length(a) { sum += a[i] }
+  return sum
+}
+
+// A stored number at an end of the type, around 0, or with any bits.
+positional fn drawn(seed: u64, k: u64) -> i64 {
+  let mixed: u64 = wrap((seed + k * 0x9E3779B97F4A7C15) * 0xD6E8FEB86659FD93)
+  let ends = stack([
+    0x7FFFFFFFFFFFFFFFi64, -0x7FFFFFFFFFFFFFFF, 0, 1, -1, 0x7FFFFFFFFFFFFFFE, -0x7FFFFFFFFFFFFFFE, 32768
+  ])
+  let pick = mixed >> 60
+  let any: i64 = wrap(mixed ^ (mixed << 29))
+  return if pick < 8 then ends[pick] else any
+}
+
+// A number from -100 to 100, its ends among them.
+positional fn small(seed: u64, k: u64) -> fixed64 in -100..=100 {
+  let mixed: u64 = wrap((seed + k * 0x9E3779B97F4A7C15) * 0xD6E8FEB86659FD93)
+  let pick = mixed >> 60
+  if pick == 0 { return 100 }
+  if pick == 1 { return -100 }
+  let part: i64 = wrap((mixed >> 7) % 13107201)
+  return clamp(from_raw(part - 6553600), -100, 100)
+}
+
+// Over every length from none to three blocks and what is left, on both targets.
+property(seed: u64, n: u32 in 0..=26) {
+  let a = stack([fixed64; 26])
+  let b = stack([fixed64; 26])
+  for k in 0..26u64 {
+    a[k] = from_raw(drawn(seed, k))
+    b[k] = from_raw(drawn(seed, k + 100))
+  }
+  let x = stack([fixed64; 26])
+  let y = stack([fixed64; 26])
+  apart(x[0..n], a[0..n], b[0..n])
+  apart_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+  together(x[0..n], a[0..n], b[0..n])
+  together_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+  greater(x[0..n], a[0..n], b[0..n])
+  greater_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+  lesser(x[0..n], a[0..n], b[0..n])
+  lesser_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+}
+
+property(seed: u64, n: u32 in 0..=26) {
+  let a = stack([unit64; 26])
+  let b = stack([unit64; 26])
+  for k in 0..26u64 {
+    a[k] = unit_from_raw(drawn(seed, k))
+    b[k] = unit_from_raw(drawn(seed, k + 100))
+  }
+  let x = stack([unit64; 26])
+  let y = stack([unit64; 26])
+  units_apart(x[0..n], a[0..n], b[0..n])
+  units_apart_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+  units_greater(x[0..n], a[0..n], b[0..n])
+  units_greater_alone(y[0..n], a[0..n], b[0..n])
+  all(for k in 0..26 { x[k] == y[k] })
+}
+
+property(seed: u64, n: u32 in 0..=26) {
+  let a = stack([fixed64 in -100..=100; 26])
+  let b = stack([fixed64 in -100..=100; 26])
+  for k in 0..26u64 {
+    a[k] = small(seed, k)
+    b[k] = small(seed, k + 100)
+  }
+  let x = stack([fixed64; 26])
+  held(x[0..n], a[0..n], b[0..n])
+  all(for k in 0..n { x[k] == clamp(a[k] + b[k], 0, 1) })
+  near_apart(x[0..n], a[0..n], b[0..n])
+  all(for k in 0..n { x[k] == a[k] - b[k] })
+  var most: fixed64 = 0
+  var sum: fixed64 = 0
+  for k in 0..n {
+    most = max(most, a[k] else 0)
+    sum = sum + a[k]
+  }
+  most_of(a[0..n]) == most
+  sum_of(a[0..n]) == sum
+}

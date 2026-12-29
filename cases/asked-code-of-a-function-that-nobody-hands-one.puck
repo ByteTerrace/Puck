@@ -1,0 +1,8 @@
+// Where no call hands the function one, there is no code of it, and `ask` says of which parameter that is.
+// puckc ask Unhanded.total --code fails "there is no code of `Unhanded.total`. It is made anew for each function that it is handed (`of`)"
+module Unhanded
+export fn total(count: u32 in 0..=9, of: fn(v: u32) -> u32) -> u32 {
+  var sum: u32 = 0
+  for i in 0..count { sum = wrap(sum + of(v = i)) }
+  return sum
+}

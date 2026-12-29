@@ -1533,6 +1533,9 @@ example {
   says("a.c", "a\nc", false)
   says("(?s)a.c", "a\nc", true)
   says("a_c", "a\nc", true)
+}
+
+example {
   says("[a-c]+", "abcba", true)
   says("[a-c]+", "abd", false)
   says("[^a-c]", "d", true)
@@ -1541,14 +1544,29 @@ example {
   says("[a-z-[aeiou]]", "e", false)
   says("[]a]+", "]a", true)
   says("[a-]+", "-a", true)
+}
+
+example {
   says("[é-ë]", "ê", true)
   says("\\d\\d", "42", true)
+}
+
+example {
   says("\\d", "١", true)
   says("\\d", "a", false)
+}
+
+example {
   says("\\D", "a", true)
   says("\\s+", " \t\r\n", true)
+}
+
+example {
   says("\\S", " ", false)
   says("\\w+", "a_9Z", true)
+}
+
+example {
   says("\\w", "é", true)
   says("\\W", "é", false)
   says("\\x41\\u0042\\n", "AB\n", true)
@@ -1557,6 +1575,9 @@ example {
   says("(?<first>a)(?'second'b)", "ab", true)
   says("a(?#remark)b", "ab", true)
   says("a?b", "b", true)
+}
+
+example {
   says("a{2,3}", "aa", true)
   says("a{2,3}", "aaaa", false)
   says("a{2}", "aa", true)
@@ -1566,6 +1587,9 @@ example {
   says("a{,2}", "a{,2}", true)
   says("{x}", "{x}", true)
   says("", "", true)
+}
+
+example {
   says("", "a", false)
   says("a|", "", true)
   says("()", "", true)
@@ -1582,6 +1606,9 @@ example {
   says("[\\u{1F600}-\\u{1F64F}]+", "\u{1F600}\u{1F64F}", true)
   says("[\\u{1F600}-\\u{1F64F}]", "\u{1F650}", false)
   says("[^\\u{1F600}]", "\u{1F601}", true)
+}
+
+example {
   says("[^\\u{1F600}]", "\u{1F600}", false)
   // Deseret has two cases, U+10400 and U+10428.
   says("(?i)\\u{10400}", "\u{10428}", true)
@@ -1601,6 +1628,9 @@ example {
   says("[\\u{800}-\\u{FFFF}]+", "\u{800}\u{D7FF}\u{E000}\u{FFFF}", true)
   says("[\\u{800}-\\u{FFFF}]", "\u{7FF}", false)
   says("[\\u{800}-\\u{FFFF}]", "\u{10000}", false)
+}
+
+example {
   says("[\\u{10000}-\\u{10FFFF}]+", "\u{10000}\u{10FFFF}", true)
   says("[\\u{10000}-\\u{10FFFF}]", "\u{FFFF}", false)
   says("[\\u{D7FF}-\\u{E000}]+", "\u{D7FF}\u{E000}", true)
@@ -1622,6 +1652,9 @@ example {
   refused("\\u{0000041}", .long_escape, 0)
   refused("\\u{110000}", .large_escape, 0)
   refused("[\\u{FFFFFF}]", .large_escape, 1)
+}
+
+example {
   refused("\\uD800", .surrogate_escape, 0)
   refused("\\u{DFFF}", .surrogate_escape, 0)
   refused("x[a-\\u{D800}]", .surrogate_escape, 4)
@@ -1641,10 +1674,19 @@ example {
   says("~(a)", "a", false)
   says("~(a)", "aa", true)
   says("x|y&z", "x", true)
+}
+
+example {
   says("x|y&z", "y", false)
   says("~(_*\\d\\d_*)&[a-z\\d]{4,}", "a1b2", true)
+}
+
+example {
   says("~(_*\\d\\d_*)&[a-z\\d]{4,}", "a12b", false)
   says("c...&...s", "cats", true)
+}
+
+example {
   says("c...&...s", "cat", false)
 }
 
@@ -1659,10 +1701,19 @@ example {
   let kelvin: [u8] = [0xE2, 0x84, 0xAA]
   says("(?i)k", kelvin, true)
   says("k", kelvin, false)
+}
+
+example {
   says("(?i)é", "É", true)
   says("(?i)σ+", "Σσς", true)
+}
+
+example {
   says("(?i)[^σ]", "Σ", false)
   says("(?i)\\p{Lu}", "a", true)
+}
+
+example {
   says("(?i)\\P{Lu}", "a", false)
 }
 
@@ -1670,16 +1721,34 @@ example {
 example {
   says("\\w+", "é_δ9", true)
   says("\\p{L}+", "aδ中", true)
+}
+
+example {
   says("\\p{Letter}\\p{gc=Nd}", "a١", true)
   says("\\p{Lu}", "a", false)
+}
+
+example {
   says("\\P{L}", "1", true)
   says("\\p{Greek}+", "αβγ", true)
+}
+
+example {
   says("\\p{Script=Latin}", "α", false)
   says("\\p{Grek}+\\p{sc=Latn}", "αβa", true)
+}
+
+example {
   says("\\p{Dsrt}+", "\u{10400}\u{1044F}", true)
   says("\\P{Dsrt}", "\u{10400}", false)
+}
+
+example {
   says("\\p{InBasicLatin}", "é", false)
   says("[\\p{L}-[\\p{Lu}]]", "a", true)
+}
+
+example {
   says("[\\p{L}-[\\p{Lu}]]", "A", false)
   says("[^\\p{L}\\d]", "-", true)
 }
@@ -1721,6 +1790,9 @@ example {
   finds("b", "aab", [2, 3])
   finds("ab+", "xxabbb", [2, 6])
   finds("abc[de]", "abcf abce", [5, 9])
+}
+
+example {
   finds("", "ab", [0, 0, 1, 1, 2, 2])
   finds("", "é", [0, 0, 2, 2])
   finds("", "", [0, 0])
@@ -1733,20 +1805,44 @@ example {
 example {
   finds("^a$", "a\nb\na", [0, 1, 4, 5])
   finds("\\Aa|b\\z", "aab", [0, 1, 2, 3])
+}
+
+example {
   finds("\\Aa+\\z", "aaa", [0, 3])
   finds("a\\Z", "a\na\n", [2, 3])
+}
+
+example {
   finds("foo$\\n^bar", "foo\nbar", [0, 7])
   finds("^$", "a\n\nb", [2, 2])
+}
+
+example {
   finds("\\ba\\b", "a aa a", [0, 1, 5, 6])
   finds("\\Ba", "a aa", [3, 4])
+}
+
+example {
   finds("\\b\\w*", "ab c", [0, 2, 2, 2, 3, 4, 4, 4])
   finds("(?<=a)b+", "abbxb", [1, 3])
+}
+
+example {
   finds("(?<!a)b", "abcb", [3, 4])
   finds("b(?=c)", "abcbd", [1, 2])
+}
+
+example {
   finds("a(?!b)", "abac", [2, 3])
   finds("a(?=b)b", "ab", [0, 2])
+}
+
+example {
   finds("\\d+(?=px)", "12em 34px", [5, 7])
   finds("(?<=author).*&.*and.*", "author: abc and def", [6, 19])
+}
+
+example {
   finds("(?<=ab).*&~(_*and_*)", "abxandy", [2, 5])
   finds("(?<=a)x|(?<=b)y", "axbyay", [1, 2, 3, 4])
   finds("(?<=^|,)\\d+(?=,|$)", "1,22,x3,4", [0, 1, 2, 4, 8, 9])
@@ -1764,6 +1860,9 @@ example {
   refused("[a-\\d]", .range_of_class, 1)
   refused("[[:alpha:]]", .posix_class, 1)
   refused("[a-z-[b-[c]]]", .nested_subtraction, 6)
+}
+
+example {
   refused("*a", .nothing_to_repeat, 0)
   refused("a|+", .nothing_to_repeat, 2)
   refused("^*", .nothing_to_repeat, 1)
@@ -1772,6 +1871,9 @@ example {
   refused("a++", .lazy, 1)
   refused("a{3,1}", .repeat_order, 1)
   refused("a{1001}", .repeat_large, 1)
+}
+
+example {
   refused("\\q", .escape, 0)
   refused("\\x4g", .escape, 0)
   refused("ab\\", .lone_escape, 2)
@@ -1780,6 +1882,9 @@ example {
   refused("(?>a)", .group_kind, 0)
   refused("(?<a-b>x)", .group_kind, 0)
   refused("(?x)a", .option, 0)
+}
+
+example {
   refused("~a", .complement, 0)
   refused("[\\0]", .backreference, 1)
   refused("[a\\1]", .backreference, 2)
@@ -1788,6 +1893,9 @@ example {
   refused("(?I)a", .option, 0)
   refused("(?X)a", .option, 0)
   refused("(?iI)a", .option, 0)
+}
+
+example {
   refused("(?-m)a", .option, 0)
   refused("(?P<a>x)", .group_kind, 0)
   refused("\\p{Nothing}", .property_name, 0)
@@ -1825,6 +1933,9 @@ example {
   let long = stack([u8; PatternSyntax.most_spelling + 1])
   for i in 0..length(long) { long[i] = 'a' }
   refused(long, .long, PatternSyntax.most_spelling)
+}
+
+example {
   let groups = stack([u8; 2 * PatternSyntax.most_nesting + 3])
   let most = PatternSyntax.most_nesting
   for i in 0..most { groups[i] = '(' }
@@ -1835,6 +1946,9 @@ example {
     groups[i] = if i <= most then '(' else if i == most + 1 then 'a' else ')'
   }
   refused(groups, .deep, most)
+}
+
+example {
   says("x{1000}|y", "y", true)
   refused("x{0,1001}", .repeat_large, 1)
 }

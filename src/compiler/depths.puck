@@ -85,9 +85,9 @@ export positional fn begin(d: &Work, from: &Memory.Source, frames: [Frame], call
     if not d.frame(one.from).is_counted and not d.frame(one.to).is_counted { d.room.push(&without, edge) }
   }
   let graph = stack(Graphs.Graph)
-  if not graph.join(edges = all.used(), count = count, from = &from) { return false }
+  if not graph.build(edges = all.used(), count = count, from = &from) { return false }
   let cycles = graph.cycles(numbers = &d.cycle, from = &from) else { return false }
-  if not graph.join(edges = without.used(), count = count, from = &from) { return false }
+  if not graph.build(edges = without.used(), count = count, from = &from) { return false }
   if graph.cycles(numbers = &d.proved, from = &from) == none { return false }
   d.taken = d.room.zeros(cycles)
   return d.members(&d.on_cycle, d.cycle) and d.members(&d.on_proved, d.proved) and not d.room.short
@@ -101,7 +101,7 @@ positional fn members(d: &Work, to: &Graphs.Graph, numbers: [u32]) -> bool {
     let number = numbers[k]
     if number != 0 { d.room.push(&all, Graphs.Edge(from = number - 1, to = wrap(u32(k)))) }
   }
-  return to.join(edges = all.used(), count = u32(min(length(numbers), nowhere)), from = &d.room.from)
+  return to.build(edges = all.used(), count = u32(min(length(numbers), nowhere)), from = &d.room.from)
 }
 
 /// Works out [Work.stacks] and [Work.outside] of all functions, each of which takes what [frames] says: those of
@@ -167,7 +167,7 @@ positional fn settle_cycle(d: &Work, cycle: u32) depth deepest bound most_calls 
   if was.is_known { return }
   var all = Taken(is_known = true)
   let outside = stack(Lists.List(Outside))
-  for k in d.on_cycle.leads(cycle - 1) {
+  for k in d.on_cycle.outgoing(cycle - 1) {
     let one = d.frame(k)
     if one.is_counted {
       all.counted = max(all.counted, d.way(k))
@@ -235,7 +235,7 @@ positional fn way(d: &Work, at: u32) -> u64 depth deepest bound most_calls {
   let own = stack([u32; 1])
   own[0] = at
   let alone: [u32] = own
-  let together = if part == 0 then alone else d.on_proved.leads(part - 1)
+  let together = if part == 0 then alone else d.on_proved.outgoing(part - 1)
   for k in together {
     var above: u64 = 0
     for one in ((d.calls_of[k] else Spans.Span()).view(d.calls) else []) {

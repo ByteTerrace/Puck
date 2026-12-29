@@ -439,8 +439,8 @@ for each. For the latter lanes have 32 or 64 bits, and those with a sign 32 on I
 
 Lanes with a sign are `i8x32`, `i16x16` and `i32x8`, which `wrap` makes of the unsigned
 type of that width and back without an instruction. They support `min max add.sat sub.sat`, and those of 16 and
-32 bits `shr`. Lanes of 8 bytes with a sign are not among these: without AVX-512 the selector takes their least and
-greatest one by one.
+32 bits `shr`. Lanes of 8 bytes with a sign take `min max` too, which the selector
+chooses by a comparison without AVX-512.
 
 Ordinary `u64x4` code also admits saturating sums and differences.
 The x86 selector implements them lane by lane.
@@ -461,7 +461,7 @@ Lanes with a sign, `i64x8` too, support the last three and comparisons, and `wra
 | `store.lanes %x, %p + n, %m` | Only they are written. |
 
 No simulation can tell the two targets apart: a loop leaves the same bits as its turns one after the other, also in
-places that a source does not look at. LaneTrials holds it to that.
+places that a source does not look at. [Lanewise](../src/compiler/native/lanewise.puck)'s trials hold it to that.
 
 ### 3.11 Functions that call themselves
 
@@ -531,7 +531,9 @@ number past the list runs the last region. So it needs no proof, and there is no
 regions: no place in the code is ever a value. A list has up to 65,519 numbers: with the last region that is as many as
 V8 and SpiderMonkey take in a `br_table`. `gpu` code has no `switch` (`PIR08`).
 
-Only [Forks](../src/compiler/passes/forks.puck) makes one, behind all other passes over a function. The checker writes
+Only [Forks](../src/compiler/passes/forks.puck) makes one, behind all other passes over a function. A `match` of
+more than 129 arms is written as two searches by halves, for the number of its arm and then for the arm, which this
+pass makes one. The checker writes
 an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
 others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
 The pass reads off the branches which numbers lead to which arm, and hands stretches of numbers down from branch to

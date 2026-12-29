@@ -1,0 +1,55 @@
+// A loop in which a script waits can turn again, and end, behind a `wait`, where a variable that no `wait` in it keeps
+// is gone. So it is gone behind the loop on every way, and the way out of the `if` around hands on no value of it.
+module Told
+export state { x: u32 = 1 n: u32 = 0 done: u32 = 0 }
+script first() {
+  let v: u32 = x
+  if x == 1 {
+    wait 1
+    n = v
+    while x == 4 { wait 2 }
+  }
+  done = 1
+}
+begin { first() }
+tick { }
+
+// The loop takes no turn.
+example {
+  let own = stack(State)
+  for i in 0..6 { tick(own = &own) }
+  own.n == 1
+  own.done == 1
+}
+// It takes turns while `x` is 4, and ends behind a `wait`.
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.x = 4
+  for i in 0..8 { tick(own = &own) }
+  own.n == 1
+  own.done == 0
+  own.x = 0
+  for i in 0..8 { tick(own = &own) }
+  own.done == 1
+}
+
+module Counted
+export state { x: u32 = 1 n: u32 = 0 done: u32 = 0 }
+script each() {
+  let v: u32 = x
+  if x == 1 {
+    wait 1
+    n = v
+    for _ in 0..n { wait 2 }
+  }
+  done = 2
+}
+begin { each() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..12 { tick(own = &own) }
+  own.n == 1
+  own.done == 2
+}
