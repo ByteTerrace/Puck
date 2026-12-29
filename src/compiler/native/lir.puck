@@ -1,4 +1,4 @@
-/// The form between PIR and the bytes: the instructions of the processor on values that have no place yet. Selection
+/// The form between PIR and the bytes: the instructions of the processor on values that have no place yet. [Isel]
 /// writes it, [LiveRanges] finds where each value is needed, [Allot] gives each a place, and `Encode` writes the notes.
 ///
 /// An instruction is a few machine instructions that behave as one: it reads all it uses before it writes what it

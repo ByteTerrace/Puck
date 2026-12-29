@@ -31,7 +31,7 @@ import Pages
 import Pir
 import Processors
 import Routines
-import Selection
+import CodeNames
 import Supplies
 import Texts
 import Thunks
@@ -91,7 +91,7 @@ export positional fn is_above(which: Which) -> bool {
 export positional fn prepare(
   which: Which,
   w: &Isel.Work,
-  names: [Selection.Entry],
+  names: [CodeNames.Entry],
   platform: Pir.Convention,
   executable: bool,
 ) {

@@ -28,7 +28,7 @@ import Memory
 import Notes
 import Operations
 import Pir
-import Selection
+import CodeNames
 import Spans
 import Unwinding
 import Views

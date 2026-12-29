@@ -19,7 +19,7 @@ import Pir
 import PirText
 import Purposes
 import Routines
-import Selection
+import CodeNames
 import Supplies
 import Targets
 import Texts
@@ -111,7 +111,7 @@ positional fn tell_fault(
   told: &Texts.Writer,
   name: [u8],
   which: Targets.Which,
-  chosen: Selection.Fault,
+  chosen: CodeNames.Fault,
   made: Emitted.Fault,
   missing: u128,
 ) -> bool {
@@ -183,7 +183,7 @@ positional fn keep(
   room: &Supplies.Supply,
   out: &Emitted.Code,
   names: [[u8]],
-  sorts: [Selection.Sort],
+  sorts: [CodeNames.Sort],
   made: &Linked.Fresh,
 ) -> bool {
   let links = stack(Lists.List(Linked.Named))
@@ -232,7 +232,7 @@ positional fn keep(
 export positional fn function(
   b: &Bench,
   m: &Pir.Module,
-  names: [Selection.Entry],
+  names: [CodeNames.Entry],
   f: Pir.Function,
   name: [u8],
   goal: Linked.Goal,
@@ -270,7 +270,7 @@ export positional fn function(
   room.open(&b.emitting.source)
   let symbols = w.s.symbols.used()
   let called = stack(Lists.List([u8]))
-  let sorts = stack(Lists.List(Selection.Sort))
+  let sorts = stack(Lists.List(CodeNames.Sort))
   for one in symbols {
     room.push(&called, one.name)
     room.push(&sorts, one.sort)
@@ -295,7 +295,7 @@ export positional fn function(
 export positional fn other(
   b: &Bench,
   m: &Pir.Module,
-  names: [Selection.Entry],
+  names: [CodeNames.Entry],
   name: [u8],
   goal: Linked.Goal,
   which: Targets.Which,
@@ -310,7 +310,7 @@ export positional fn other(
   let from = &b.emitting.source
   // By number: nothing, then the two that what is written by hand can name.
   let called = stack(["", "", ""])
-  let sorts = stack([Selection.Sort.function, .function, .function])
+  let sorts = stack([CodeNames.Sort.function, .function, .function])
   if Texts.starts_with(text = name, front = "out ") {
     let s = stack(Conventions.Signature)
     Crossing.read(&room, name[4..] else "", &s)
@@ -318,7 +318,7 @@ export positional fn other(
   } else if Texts.starts_with(text = name, front = "in ") {
     called[first_name] = name[3..] else ""
     let symbol = Pir.find(of = &m, name = name[3..] else "") else { return missing(&m, names, name, &told) }
-    let one = names[symbol] else Selection.Entry()
+    let one = names[symbol] else CodeNames.Entry()
     if one.what != .function { return missing(&m, names, called[first_name], &told) }
     let f = m.functions.get(one.row) else { return missing(&m, names, name, &told) }
     let s = stack(Conventions.Signature)
@@ -359,9 +359,9 @@ export positional fn other(
 }
 
 // Tells that nothing defines [name].
-positional fn missing(m: &Pir.Module, names: [Selection.Entry], name: [u8], told: &Texts.Writer) -> bool {
+positional fn missing(m: &Pir.Module, names: [CodeNames.Entry], name: [u8], told: &Texts.Writer) -> bool {
   let symbol = Pir.find(of = &m, name = name) else 0
-  let one = names[symbol] else Selection.Entry()
+  let one = names[symbol] else CodeNames.Entry()
   if one.what == .external {
     let e = m.externals.get(one.row) else Pir.External()
     told.write("PIR09 Function `@")
@@ -459,7 +459,7 @@ positional fn often(row: u32, prefix: u8, opcode: u8, which: Targets.Which) -> u
   if not PirText.read(source = of_passes, to = &m, told = &told, from = &room.from) { return none }
   let f = m.functions.get(row) else { return none }
   let made = stack(Linked.Fresh)
-  if not function(&b, &m, Selection.index(&room, &m), f, "f", Linked.Goal(), which, &made, &told) { return none }
+  if not function(&b, &m, CodeNames.index(&room, &m), f, "f", Linked.Goal(), which, &made, &told) { return none }
   let behind: u64 = if prefix == evex then 4 else 3
   let bytes: [u8] = made.bytes
   return count(for k in 0..length(bytes) where bytes[k] == prefix and (bytes[k + behind] else 0) == opcode)
@@ -536,7 +536,7 @@ positional fn places(counted: bool, mark: Notes.Mark, number: u64) -> u64? {
   }
   let f = m.functions.get(0) else { return none }
   let made = stack(Linked.Fresh)
-  if not function(&b, &m, Selection.index(&room, &m), f, "f", Linked.Goal(), .x64, &made, &told) { return none }
+  if not function(&b, &m, CodeNames.index(&room, &m), f, "f", Linked.Goal(), .x64, &made, &told) { return none }
   let marked: [Emitted.Told] = made.told
   return count(for one in marked where one.mark == mark and one.number == number)
 }

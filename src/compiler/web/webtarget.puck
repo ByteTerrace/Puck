@@ -23,7 +23,7 @@ import Pir
 import PirText
 import Purposes
 import Readers
-import Selection
+import CodeNames
 import Spans
 import Supplies
 import Texts
@@ -185,7 +185,7 @@ export positional fn write(
 /// `false` if the memory ran out.
 export positional fn plan(room: &Supplies.Supply, m: &Pir.Module, order: Order, p: &Plan) -> bool {
   let d = &p.desk
-  d.names = Selection.index(&room, &m)
+  d.names = CodeNames.index(&room, &m)
   d.helps = WebHelps.list(&room, WebHelps.lines)
   WebHelps.by_name(&room, d.helps, &d.help_index)
   d.wide = order.is_wide
@@ -215,7 +215,7 @@ positional fn number_code(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
     for step in body.steps {
       if step.op == .call_pointer { number_pointer(&p, &room, &body, step) }
       if step.op != .address and step.op != .split { continue }
-      let what = d.names[step.symbol] else Selection.Entry()
+      let what = d.names[step.symbol] else CodeNames.Entry()
       if what.what != .function and what.what != .external { continue }
       if (element_of[step.symbol] else 1) != 0 { continue }
       let number = if what.what == .function then wrap(d.first_function + what.row) else (d.imports[what.row] else 0)
@@ -311,7 +311,7 @@ export positional fn join(
   made.called = p.called.used()
   made.head.bytes = p.bytes
   for one in exports {
-    let what = p.desk.names[one.symbol] else Selection.Entry()
+    let what = p.desk.names[one.symbol] else CodeNames.Entry()
     made.head.stack = max(made.head.stack, clamp((made.needs[what.row] else Need()).memory))
   }
   made.head.places = p.elements.count
@@ -517,7 +517,7 @@ positional fn note_stacks(w: &Whole, p: &Plan, m: &Pir.Module, k: u32, f: Pir.Fu
   for step in (f.steps.view(m.steps.used()) else []) {
     if step.op == .call_pointer { unknown = behind_pointer }
     if step.op != .call and step.op != .split { continue }
-    let to = d.names[step.symbol] else Selection.Entry()
+    let to = d.names[step.symbol] else CodeNames.Entry()
     if to.what == .function {
       let above: u64 = if step.op == .split then split_stack else 0
       w.room.push(&w.calls, Depths.Call(from = k, to = to.row, above = above))
@@ -557,7 +557,7 @@ positional fn put_helps(w: &Whole, p: &Plan) -> bool {
 positional fn put_exports(w: &Whole, p: &Plan, m: &Pir.Module, exports: [Export], told: &Texts.Writer) -> bool {
   w.room.push_leb(&w.shown, length(exports))
   for one in exports {
-    let what = p.desk.names[one.symbol] else Selection.Entry()
+    let what = p.desk.names[one.symbol] else CodeNames.Entry()
     if what.what != .function {
       told.write("PIR09 No linked module defines `@")
       told.write(Pir.text(of = &m, symbol = one.symbol))

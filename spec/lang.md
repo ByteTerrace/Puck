@@ -2189,7 +2189,7 @@ Where another one could be used, no code is made (`RUL01`): what it is would han
 The refusal names the function, the place, the expression that it began with, and the last rules.
 
 What the order refuses can often be said the other way round. A form that only a processor likes
-is no rule: [Selection](../src/compiler/selection.puck) makes instructions of what the rules leave.
+is no rule: [Isel](../src/compiler/native/isel.puck) makes instructions of what the rules leave.
 
 A block is a constant `[u8]` with one line of text for each rule, which the compiler reads when it
 starts. The compiler has the rules that it was made with, and not those of the program that it compiles.

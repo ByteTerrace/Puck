@@ -1622,7 +1622,7 @@ positional fn switch(
 // What a [Pir.Op.switch] goes by: a word that is [less] smaller than [word].
 struct Asks { word: Spans.Span less: u256 = 0 }
 
-// What the switch by the value [v] goes by. [Crossroads] takes the first number of the table from what the branches
+// What the switch by the value [v] goes by. [Forks] takes the first number of the table from what the branches
 // asked for, and a question for that has the gates that theirs had.
 positional fn asked_of(w: &Walk, f: &Frame, v: u32) -> Asks {
   let c = &w.c

@@ -25,7 +25,7 @@ import Notes
 import Operations
 import Pir
 import Scouting
-import Selection
+import CodeNames
 import Spans
 import Tallying
 
@@ -1781,7 +1781,7 @@ positional fn lookup(w: &Work, m: &Pir.Module, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
   let type = s.type_of(value)
-  let entry = s.names[step.symbol] else Selection.Entry()
+  let entry = s.names[step.symbol] else CodeNames.Entry()
   let table = m.tables.get(entry.row) else Pir.Table()
   let each = table.type.kind.bytes() * u32(table.type.lanes)
   let bytes = sat(u32(u64(table.count) * each))

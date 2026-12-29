@@ -13,7 +13,7 @@ import Kinds
 import Lists
 import MulCrc
 import Pir
-import Selection
+import CodeNames
 import Spans
 import Supplies
 import Views
@@ -51,7 +51,7 @@ export struct Signatures {
 /// What all functions of a module are written with. It is made before the first one and only read while they are
 /// written, so any number of them can be written at once.
 export struct Plan {
-  names: [Selection.Entry]       /// What each symbol of the module is.
+  names: [CodeNames.Entry]       /// What each symbol of the module is.
   helps: [WebHelps.Help]
   help_index: Indexes.Index      /// The helpers by their names.
   wide: bool                     /// Whether the code is for browsers that have wide arithmetic.

@@ -6,7 +6,7 @@ import Depths
 import Emitted
 import Lists
 import Pir
-import Selection
+import CodeNames
 import Spans
 import Targets
 import Unwinding
@@ -40,7 +40,7 @@ export struct Named {
   at: u32
   next: u32
   past: i32
-  sort: Selection.Sort = .function
+  sort: CodeNames.Sort = .function
   called: bool = false
   kind: u8 = 0                  /// [Emitted.Reference.kind].
   name: [u8] = ""
@@ -69,7 +69,7 @@ export struct Fresh {
 
 /// Bytes of the code at [at] that say how far a place lies from [next]: [past] bytes behind the start of what [symbol]
 /// names. How they say it is the processor's ([Targets.aim] by [kind]).
-export struct Fixup { at: u32 next: u32 past: i32 symbol: u32 sort: Selection.Sort called: bool kind: u8 }
+export struct Fixup { at: u32 next: u32 past: i32 symbol: u32 sort: CodeNames.Sort called: bool kind: u8 }
 
 /// The bytes of a constant that code reads.
 export struct Constant { symbol: u32 bytes: [u8] }

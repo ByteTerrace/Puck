@@ -29,7 +29,7 @@ import Pages
 import Pir
 import Purposes
 import Routines
-import Selection
+import CodeNames
 import Sha256
 import Spans
 import Supplies
@@ -54,7 +54,7 @@ export struct Linker {
   arena: Arenas.Arena
   room: Supplies.Supply
   scratch: Arenas.Arena          // What one function needs while it is placed, and nothing keeps: it begins anew.
-  names: [Selection.Entry]
+  names: [CodeNames.Entry]
   goal: Linked.Goal
   first: u32                     /// The function that the start of a program calls, or 0 for `entry`.
   /// By symbol the functions whose code is that for every processor, whatever the goal says: what runs before a program
@@ -130,7 +130,7 @@ positional fn joined(l: &Linker, m: &Pir.Module, first: [u8], last: [u8]) -> u32
   return l.symbol(&m, l.room.joined([first, last]))
 }
 
-positional fn entry_of(l: &Linker, name: u32) -> Selection.Entry { return l.names[name] else Selection.Entry() }
+positional fn entry_of(l: &Linker, name: u32) -> CodeNames.Entry { return l.names[name] else CodeNames.Entry() }
 
 // The target of the function [name] in the program that is [wide] or not.
 positional fn target_of(l: &Linker, name: u32, wide: bool) -> Targets.Which {
@@ -793,7 +793,7 @@ positional fn lay_tables(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Progr
 
 /// Has [l] know the functions of [m]. Do it before the first [link] of [m].
 export positional fn prepare(l: &Linker, m: &Pir.Module) {
-  l.names = Selection.index(&l.room, &m)
+  l.names = CodeNames.index(&l.room, &m)
   l.keys.begin(&m, &l.room)
 }
 
