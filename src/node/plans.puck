@@ -949,7 +949,15 @@ export fn declined(p: &Plan, i: u32) -> Declined {
   let layout = view_from_pointer(&[Layouts.Layout], ask.answer.view, 1)
   let type = ask.answer.optional_of() else { return Declined() }
   let whole = layout[0].types[type] else { return Declined() }
-  if whole.folded { return Declined() }           // A `bool`, of which `false` is 0.
+  if whole.folded {
+    // A `bool`, of which `false` is 0, or a `T??` that is one number, of which `some(none)` is the pattern of the
+    // `none` inside.
+    let under = layout[0].types[whole.of] else { return Declined() }
+    if not under.folded { return Declined() }
+    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under)
+        else { return Declined() }
+    return Declined(lead = wrap(u8(pattern)), size = min(under.bytes, 16), pattern = pattern)
+  }
   let inner = payload_of(layout = &layout[0], part = whole) else { return Declined() }
   let given = layout[0].types[inner] else { return Declined() }
   if not given.folded { return Declined(lead = 1) }
@@ -974,8 +982,14 @@ fn takes_along(one: &Answer, seat: &Seat, answer: [u8]) -> bool {
   let layout = view_from_pointer(&[Layouts.Layout], one.answer.view, 1)
   let whole = layout[0].types[seat.gives] else { return false }
   if whole.folded {
-    // Only a `bool` is given as one number, of which `true` is 1.
-    return Layouts.unfold(types = layout[0].types, text = layout[0].text, part = whole, stored = answer) == 1
+    let value = Layouts.unfold(types = layout[0].types, text = layout[0].text, part = whole, stored = answer)
+        else { return false }
+    let under = layout[0].types[whole.of] else { return false }
+    // A `bool` is 1 where it is `true`. A `T?` inside is there where it is not its own `none`.
+    if not under.folded { return value == 1 }
+    let pattern = Layouts.none_pattern(types = layout[0].types, text = layout[0].text, part = under)
+        else { return false }
+    return value != pattern
   }
   let tag = answer[0] else { return false }
   if tag == 0 { return false }
@@ -1448,7 +1462,7 @@ export fn copies(list: [u8], source: [u8], to: &[u8]) {
 // `port_wanted`, whose record is a `u32?` with a tag, at 48. Each has a sender of 32 bytes, its tick, and the record at
 // 40.
 const two_ports: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 96, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 96, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0,
   2, 0, 0, 0,  // 0: `u8`
   17, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0,  // 1: `[u8; 32]`
   8, 0, 0, 0,  // 2: `u64`
@@ -1478,13 +1492,13 @@ const two_ports: [u8] = [
 
 // The record layouts of the two ports: `u32 in 0..=256` and `u32`.
 const fleet_record: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
   26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
   18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0
 ]
 const wanted_record: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
   6, 0, 0, 0,
   18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0
@@ -1492,7 +1506,7 @@ const wanted_record: [u8] = [
 
 // The answer of a function that gives a `bool`, which is one number.
 const bool_answer: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
   1, 0, 0, 0,
   2, 0, 0, 0,
   24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
@@ -1503,7 +1517,7 @@ const bool_answer: [u8] = [
 ]
 // The answer of one that gives a `u32 in 0..=256?`, which has a tag and behind it one number.
 const given_answer: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
   2, 0, 0, 0,
   26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
   24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,

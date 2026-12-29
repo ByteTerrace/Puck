@@ -28,8 +28,8 @@ const named: u32 = u32(Layouts.Kind.named)
 const bounded: u32 = Layouts.bounded_kind
 const factual: u32 = Layouts.factual_kind
 const nothing: u32 = Layouts.nothing
-// The first bytes, of version 3, and how many stand before the first type record.
-const magic: [u8] = "PUCKLAY\u{3}"
+// The first bytes, of version 4, and how many stand before the first type record.
+const magic: [u8] = "PUCKLAY\u{4}"
 const head: u32 = 32
 // Where the size of the block stands there, and the number of types.
 const bytes_at: u32 = 12
@@ -48,7 +48,7 @@ const often: u32 = 1 << 31
 export enum Fault: u32 {
   none = 0
   cut = 1              /// it ends within a record
-  magic = 2            /// it does not begin as a descriptor of version 3 does
+  magic = 2            /// it does not begin as a descriptor of version 4 does
   order = 3            /// a type names one that does not stand before it
   kind = 4             /// a type that its rule or its place does not allow
   size = 5             /// a count, a size, a start value or a fact that does not fit its type
@@ -83,7 +83,8 @@ export struct Known {
   used: u32 = 0        /// how many it names
   makes: bool = false  /// whether a pool lies in it
   limited: bool = false  /// whether it is a number with a range of its own
-  folds: bool = false    /// whether `T?` of it is one number (`spec/layout.md` §2)
+  /// How many patterns it has to spare: `T?` of it is one number where there is one (`spec/layout.md` §2).
+  spares: u32 = 0
 }
 
 /// A type on a way down from the last one. For a struct in a block: the byte of the descriptor at which the next member
@@ -307,12 +308,13 @@ positional fn one_type(s: &Work) -> Known {
     let is_integer = (one.kind >= 2 and one.kind <= 9) or one.kind == 22 or one.kind == 23
     let bytes: u32 in 1..=16 = one.all.bytes else { return one }
     let signed = Measures.is_signed(kind = one.kind)
-    one.folds = is_integer and Measures.range_none(
+    let count = Measures.range_spares(
       bytes = bytes,
       signed = signed,
       low = low_bits(low),
       high = low_bits(high),
-    ) != none
+    )
+    one.spares = if is_integer then count else 0
     return one
   }
   // An array says how many bits of its last element are used.
@@ -367,10 +369,11 @@ positional fn one_type(s: &Work) -> Known {
     let noted = stack(Known)
     s.enum_type(&noted)
     one.all = noted.all
-    one.folds = noted.folds
+    one.spares = noted.spares
   } else {
     one.all = taken(all = s.number(kind, .form))
-    one.folds = kind == 1
+    // 0 and 1 are the values of a `bool`.
+    if kind == 1 { one.spares = Measures.spares(bytes = 1, signed = false, has_zero = true, nearest = 1) }
   }
   return one
 }
@@ -455,10 +458,13 @@ positional fn enum_type(s: &Work, one: &Known) {
   let held = stack(Measures.Extent)
   var holds = false
   var bare = false
-  // What `T?` has for `T`, and whether a variant has the number 0 and the one of [Measures.extreme].
+  // What `T?` has for `T`, whether a variant has the number 0, and the number of one that lies nearest to
+  // [Measures.extreme].
   var payload = Known()
   var has_zero = false
-  var has_extreme = false
+  let width: u32 in 1..=8 = clamp(under.all.bytes, 1, 8)
+  let top = greatest(u64) >> (64 - 8 * width)
+  var nearest: u128 = if signed then u128(top >> 1) else 0
   // The variants first, and then the retired ones. Both lists are in order, so the second is read beside the first to
   // see that they have no number in common: `ahead` is the last that was read there.
   let live = stack(Readers.Reader)
@@ -480,9 +486,8 @@ positional fn enum_type(s: &Work, one: &Known) {
       // A retired number is taken too.
       if under.all.bytes >= 1 and under.all.bytes <= 8 {
         let all = greatest(u64) >> (64 - 8 * under.all.bytes)
-        let end = if signed then all ^ (all >> 1) else all
         has_zero = has_zero or bits & all == 0
-        has_extreme = has_extreme or bits & all == end
+        nearest = Measures.nearer(bytes = width, signed = signed, a = nearest, b = u128(bits & all))
       }
       let order = bits ^ flip
       while left > 0 and ahead < order bound greatest(u32) {
@@ -518,17 +523,13 @@ positional fn enum_type(s: &Work, one: &Known) {
   if not holds {
     one.all = under.all
     let bytes: u32 in 1..=16 = under.all.bytes else { return }
-    let pattern: u128? = Measures.enum_none(
-      bytes = bytes,
-      signed = signed,
-      has_zero = has_zero,
-      has_extreme = has_extreme,
-    )
-    one.folds = form != .flags and form != .optional and pattern != none
+    if form == .flags or form == .optional { return }
+    one.spares = Measures.spares(bytes = bytes, signed = signed, has_zero = has_zero, nearest = nearest)
     return
   }
   if under.kind != 2 { s.refuse(.size) }
-  if form == .optional and payload.folds {
+  if form == .optional and payload.spares > 0 {
+    one.spares = payload.spares - 1
     one.all = payload.all
     return
   }

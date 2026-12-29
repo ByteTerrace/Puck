@@ -1446,7 +1446,8 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
       p.close(from, .RangedType)
     }
   }
-  if p.accept(.Question) { p.close(from, .MaybeType) }
+  // Each `?` is around the ones before it: `T??` may be none of a `T?`.
+  while p.accept(.Question) bound Views.most { p.close(from, .MaybeType) }
 }
 
 // Parses `[T]` or `[T; n]`.

@@ -361,6 +361,19 @@ positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
     return s.desk.unknown
   }
   if row.traits & (.hides | .leads) != .none and row.is.form != .view { return no_secret(&s, node, no_place) }
+  // A `?` makes a type one deeper for what walks through it, though not for what holds it ([Types.most_deep]).
+  var layers: u32 = row.deep
+  var inner = of
+  for _ in 0..Types.most_deep {
+    let is = s.row(inner).is
+    if is.form != .maybe { break }
+    layers = sat(layers + 1)
+    inner = is.of
+  }
+  if layers >= Types.most_deep {
+    too_nested(&s, node)
+    return s.desk.unknown
+  }
   if at != .result and at != .local and row.traits & (.holds_view | .floating) != .none {
     s.tell(
       .T032,

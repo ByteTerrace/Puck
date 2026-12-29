@@ -180,6 +180,17 @@ positional fn finds(
     return
   }
   if is.form == .maybe {
+    if let pattern = row.none {
+      // One number, which says both. Of what is not there the numbers are zeros.
+      let there = Views.read_number(bytes, at, clamp(row.bytes, 1, 16), 0u128) != pattern
+      c.s.work.push(&to, Edges.of(if there then 1 else 0))
+      if there {
+        finds(&c, is.of, at, bytes, &to)
+      } else {
+        for _ in 0..Constants.atoms_in(&c, is.of) { c.s.work.push(&to, Edges.End()) }
+      }
+      return
+    }
     c.s.work.push(&to, found(bytes, at, .bool))
     finds(&c, is.of, sat(at + row.room), bytes, &to)
     return
