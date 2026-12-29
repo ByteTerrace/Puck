@@ -4,8 +4,8 @@
 /// number like any other, and only this comparison hears it. Then it plays each `*.replay` that lies beside a world and
 /// holds it to the states that it says itself (`spec/input.md` §10). It also asks whether each world is one for every
 /// code that is made of it, which compares each replay tick by tick in every form ([OneWorld]), saves into worlds that
-/// run ([Followed]), and looks at what a replay leaves that somebody watches ([Watched]). Worlds that are asked for by
-/// name are not compared so, and then each replay is played in the three ways.
+/// run ([Followed]), and looks at what a replay leaves that somebody watches ([Watched]). Of worlds that are asked for
+/// by name [OneWorld] compares what concerns them and names the rest, and the last two are not run, which is said.
 ///
 /// The runs that need nothing of each other go side by side, as many as the cores hold ([Apart.Pool]), and what is said
 /// of them stands in the order in which they were asked for.
@@ -93,8 +93,8 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let said = Apart.said_folder(&m, home)
   if not m.clear(said) { return 1 }
   if only_one {
-    let has_plans = OneWorld.has_plans(&m, &wrong, home)
-    let is_one = OneWorld.holds(&m, &wrong, home) and has_plans
+    let has_plans = OneWorld.has_plans(&m, &wrong, home, OneWorld.Asked(reach = .all))
+    let is_one = OneWorld.holds(&m, &wrong, home, OneWorld.Asked(reach = .all)) and has_plans
     say_folder(&m)
     wrong.say_again()
     return if is_one then 0 else 1
@@ -119,7 +119,8 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return Checkouts.refuse(first = "no folder of worlds/ with sources is called `", second = one.text, third = "`")
   }
   let whole = names.count == 0
-  if whole and not OneWorld.has_plans(&m, &wrong, home) {
+  let asked = OneWorld.Asked(reach = if whole then OneWorld.Reach.all else .these, names = names.used())
+  if not OneWorld.has_plans(&m, &wrong, home, asked) {
     say_folder(&m)
     Shell.say("The worlds have no common plan for all systems: what is wrong stands above. Nothing was played")
     Shell.say(if keep then ", and spec/states.txt stays as it is\n" else "\n")
@@ -137,14 +138,18 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let is_whole = play(&m, folders.used(), out, said, &wrong, &now, &pages)
   if Os.times_asked() != 0 { return stopped(&m) }
   let pending = stack(Lists.List(Overwriting.Rewrite))
-  let replay_ways = ways_of(whole = whole, keep = keep)
+  let replay_ways = ways_of(keep = keep)
   let replays_hold = play_replays(&m, folders.used(), out, said, replay_ways, keep, &wrong, &pending)
   if Os.times_asked() != 0 { return stopped(&m) }
-  let is_one = not whole or OneWorld.holds(&m, &wrong, home)
+  let is_one = OneWorld.holds(&m, &wrong, home, asked)
   if Os.times_asked() != 0 { return stopped(&m) }
   let leaves_nothing = not whole or Watched.leaves_nothing(&m, &wrong, home)
   let takes_saves = not whole or Followed.holds(&m, &wrong, home)
   if Os.times_asked() != 0 { return stopped(&m) }
+  if not whole {
+    Shell.say("not run for worlds asked for by name: a watched replay, and saves into a world that `puckc run` plays. ")
+    Shell.say("`puckc states` without names runs all.\n")
+  }
   if Cpu.is_there() and Cpu.isa_level() < 2 {
     Shell.say("This processor has nothing of ISA 2, so no world ran as code for it\n")
   }
@@ -256,18 +261,13 @@ positional fn way_name(form: Form) -> [u8] { return if form.word == "" then "own
 // This processor's code, and then each of the [forms].
 positional fn replayed_form(n: u32) -> Form { return if n == 0 then Form("", "") else (forms[n - 1] else Form("", "")) }
 
-// In how many ways each replay is played: with this processor's code, and with each of the [forms] behind it unless
-// that says nothing new. With the [whole] checkout [OneWorld.holds] plays each of these files with the code of every
-// form and compares the chain and the state of each tick with this processor's, which says more than their last states.
-// The text of a replay is read by the host and the node, which are this processor's code in every form, so no form reads
-// it in another way. To [keep] writes states before that comparison counts, so then they are played here too.
-fn ways_of(whole: bool, keep: bool) -> u32 in 1.. { return if whole and not keep then 1 else length(forms) + 1 }
-example {
-  ways_of(whole = true, keep = false) == 1
-  ways_of(whole = false, keep = false) == 3
-  ways_of(whole = true, keep = true) == 3
-  ways_of(whole = false, keep = true) == 3
-}
+// In how many ways each replay is played: with this processor's code, and with each of the [forms] behind it where that
+// says something new. [OneWorld.holds] plays each of these files with the code of every form and compares the chain and
+// the state of each tick with this processor's, which says more than their last states. The text of a replay is read by
+// the host and the node, which are this processor's code in every form, so no form reads it in another way. To [keep]
+// writes states before that comparison counts, so then they are played here too.
+fn ways_of(keep: bool) -> u32 in 1.. { return if keep then length(forms) + 1 else 1 }
+example { ways_of(keep = false) == 1 and ways_of(keep = true) == 3 }
 
 // Plays each replay beside the worlds in [folders], in the first [ways] of them side by side, and returns whether all come
 // to the states that they say. To [keep] writes the states of now into them. What the players do stays as somebody wrote

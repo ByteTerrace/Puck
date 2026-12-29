@@ -58,10 +58,29 @@ const source = "/stroll.puck"
 const was = "frequency_hz = 0.8"
 const now = "frequency_hz = 0.9"
 
-/// Composes the worlds of the checkout at [home] together for each system. Says what is wrong with that or differs, and
-/// returns whether nothing is. [holds] needs what this makes.
-export positional fn has_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
-  return same_plans(&m, &wrong, home, m.room.joined([home, "/out/one"]))
+/// Whether a run of `states` is about every world of the checkout or about those that are named.
+export enum Reach: u8 { these = 0 all = 1 }
+
+/// Which worlds a run of `states` is about: with `.all` every one, and else those of [Asked.names], which can be none.
+/// Naming none is not asking for all.
+export struct Asked { reach: Reach = .these names: [Shell.Path] = [] }
+
+/// Returns whether the world [name] is among those of [asked].
+export positional fn is_asked(asked: Asked, name: [u8]) -> bool {
+  return asked.reach == .all or any(for one in asked.names { one.text == name })
+}
+
+example {
+  is_asked(Asked(reach = .all), "moon")
+  let some: [Shell.Path] = [Shell.Path(text = "moon")]
+  is_asked(Asked(names = some), "moon") and not is_asked(Asked(names = some), "marks")
+  not is_asked(Asked(), "moon")
+}
+
+/// Composes the worlds of [asked] in the checkout at [home] together for each system. Says what is wrong with that or
+/// differs, and returns whether nothing is. [holds] needs what this makes.
+export positional fn has_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], asked: Asked) -> bool {
+  return same_plans(&m, &wrong, home, m.room.joined([home, "/out/one"]), asked)
 }
 
 // The parts of what [holds] tries, of which none needs another. Each of the worlds that are [played] is one as
@@ -74,18 +93,122 @@ const undone_part = "undone"
 const worlds_below = "worlds/"
 const replay_end = ".replay"
 
-/// Tries the rest with the worlds of the checkout at [home], each part in a process of its own ([try_part]), several
-/// side by side. Says what is not one, in the order of the parts, and returns whether all is.
-export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
+// The name of the world that the replay at [file] lies beside, in the checkout at [home].
+positional fn world_of(home: [u8], file: [u8]) -> [u8] {
+  return Texts.nth_part(file[(length(home) + length("/") + length(worlds_below))..] else "", '/', 0)
+}
+
+example {
+  world_of("h", "h/worlds/marks/night.replay") == "marks"
+  world_of("h", "h/worlds/a/late/night.replay") == "a"
+}
+
+// Puts behind [to] the parts of [holds] that concern [asked], by the replays [files] that lie beside the worlds of the
+// checkout at [home], and behind [unrun] a line for each thing that those parts do not compare: all of it comes to
+// nothing where [asked] is every world. Returns how many parts it put.
+positional fn parts_of(
+  m: &Shell.Shell,
+  home: [u8],
+  asked: Asked,
+  files: [Shell.Path],
+  to: &Lists.List(Shell.Path),
+  unrun: &Lists.List(u8),
+) -> u32 {
+  // These two try `puckc` on sources that are no world of the checkout.
+  if asked.reach == .all {
+    for one in stack([refusals_part, table_part]) { m.room.push(&to, Shell.Path(text = one)) }
+  } else {
+    m.room.push_all(
+      &unrun,
+      "what a budget refuses and the code table of a page, which are tried with no world of the checkout\n",
+    )
+  }
+  if is_asked(asked, edited) {
+    m.room.push(&to, Shell.Path(text = edits_part))
+  } else {
+    let what: [u8] = ": other plans only after edits of what a world does, which is tried with `"
+    m.room.push_all(&unrun, m.room.joined(["edits", what, edited, "`\n"]))
+  }
+  for name in played {
+    if is_asked(asked, name) { m.room.push(&to, Shell.Path(text = m.room.joined([worlds_below, name]))) }
+  }
+  for one in files { if is_asked(asked, world_of(home, one.text)) { m.room.push(&to, one) } }
+  if is_asked(asked, asleep) {
+    m.room.push(&to, Shell.Path(text = wakes_part))
+  } else {
+    let what: [u8] = "worlds that a question wakes after an edit, which is tried with `"
+    m.room.push_all(&unrun, m.room.joined([what, asleep, "`\n"]))
+  }
+  if is_asked(asked, edited) {
+    m.room.push(&to, Shell.Path(text = undone_part))
+  } else {
+    let what: [u8] = "an edit that is undone between two runs, which is tried with `"
+    m.room.push_all(&unrun, m.room.joined([what, edited, "`\n"]))
+  }
+  if asked.reach != .all {
+    for one in asked.names {
+      if not any(for name in played { name == one.text }) {
+        m.room.push_all(
+          &unrun,
+          m.room.joined([one.text, ": a save that other code goes on from, since it is not one that is played so\n"]),
+        )
+      }
+      if not any(for file in files { world_of(home, file.text) == one.text }) {
+        m.room.push_all(
+          &unrun,
+          m.room.joined([
+            one.text, ": no replay lies beside it, so no tick of it was compared, nor what an undone edit leaves\n"
+          ]),
+        )
+      }
+    }
+  }
+  return to.count
+}
+
+// Every world has all parts and nothing is left out. Named ones have their own, and each thing that nothing compares for
+// them has a line, also where nothing is named.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let files: [Shell.Path] = [
+    Shell.Path(text = "h/worlds/marks/night.replay"),
+    Shell.Path(text = "h/worlds/stroll/table.replay")
+  ]
+  let all = stack(Lists.List(Shell.Path))
+  let none_unrun = stack(Lists.List(u8))
+  parts_of(&m, "h", Asked(reach = .all), files, &all, &none_unrun) == u32(3 + length(played) + 2 + 2)
+  none_unrun.count == 0
+  let marks: [Shell.Path] = [Shell.Path(text = "marks")]
+  let own = stack(Lists.List(Shell.Path))
+  let unrun = stack(Lists.List(u8))
+  parts_of(&m, "h", Asked(names = marks), files, &own, &unrun) == 1
+  (own.used()[0] else Shell.Path()).text == "h/worlds/marks/night.replay"
+  Texts.find(text = unrun.used(), part = "marks: a save that other code goes on from") != none
+  Texts.find(text = unrun.used(), part = "marks: no replay") == none
+  let other: [Shell.Path] = [Shell.Path(text = "wolf")]
+  let nothing = stack(Lists.List(Shell.Path))
+  let why = stack(Lists.List(u8))
+  parts_of(&m, "h", Asked(names = other), files, &nothing, &why) == 0
+  Texts.find(text = why.used(), part = "wolf: no replay lies beside it") != none
+  let stroll: [Shell.Path] = [Shell.Path(text = "stroll")]
+  let its = stack(Lists.List(Shell.Path))
+  parts_of(&m, "h", Asked(names = stroll), files, &its, &why) == 4
+}
+
+/// Tries the rest with those of [asked] among the worlds of the checkout at [home], each part in a process of its own
+/// ([try_part]), several side by side. Says what is not one, in the order of the parts, and then what it compared for
+/// no world of [asked]. Returns whether all that it tried is one.
+export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], asked: Asked) -> bool {
   let files = stack(Lists.List(Shell.Path))
   if not m.list_all(m.room.joined([home, "/worlds"]), replay_end, &files) { return false }
   if files.count == 0 { return wrong.add(&m, ["no replay lies beside a world of `worlds/`, so none was compared\n"]) }
   m.sort_paths(&files.used())
   let parts = stack(Lists.List(Shell.Path))
-  for one in stack([refusals_part, table_part, edits_part]) { m.room.push(&parts, Shell.Path(text = one)) }
-  for name in played { m.room.push(&parts, Shell.Path(text = m.room.joined([worlds_below, name]))) }
-  m.room.push_all(&parts, files.used())
-  for one in stack([wakes_part, undone_part]) { m.room.push(&parts, Shell.Path(text = one)) }
+  let unrun = stack(Lists.List(u8))
+  let _ = parts_of(&m, home, asked, files.used(), &parts, &unrun)
   let pool = stack(Apart.Pool)
   pool.open(&m)
   for one in parts.used() {
@@ -114,6 +237,10 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
     }
     m.arena.reset(mark)
     wrap(k += 1)
+  }
+  let left = stack(Texts.Cursor(rest = unrun.used()))
+  while left.rest != "" bound greatest(u32) {
+    tell(&m, ["not compared for the worlds asked for: ", left.read_part('\n'), "\n"])
   }
   return pool.finish(&m) and is_good
 }
@@ -167,11 +294,12 @@ positional fn tell(m: &Shell.Shell, parts: [[u8]]) { Shell.say(m.room.joined(par
 
 // ---- The plans
 
-positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
+positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8], asked: Asked) -> bool {
   let sources = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([home, "/worlds"]), true, &sources) { return false }
   let worlds = stack(Lists.List(Shell.Path))
   for world in sources.used() {
+    if not is_asked(asked, Paths.name_of(world.text)) { continue }
     let found = stack(Lists.List(Shell.Path))
     if not m.list_all(world.text, ".puck", &found) { return false }
     if found.count != 0 { m.room.push(&worlds, world) }

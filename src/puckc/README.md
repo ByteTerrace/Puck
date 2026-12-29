@@ -819,7 +819,7 @@ WebAssembly that became machine code again (WebReader), and as code for every x8
 while the node goes back every few ticks and plays them once more, as it does [after a
 fault](../../spec/plan.md#a-tick-that-fails). It plays
 each [replay beside a world](../../spec/input.md#a-test-of-a-world) as machine code, and in the first three ways where
-worlds are named or `--keep` writes, since otherwise OneWorld compares each tick of it in every form. It looks at what [a replay that somebody
+`--keep` writes, since otherwise OneWorld compares each tick of it in every form. It looks at what [a replay that somebody
 watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
 data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) (OneWorld, alone with `--one`): one plan
@@ -839,8 +839,11 @@ that what it took of the system is given back before the next one: on Linux all 
 comes in the same order every time. Each says it to a file under `out/states/said`, which a line near the end names,
 and of a run that plays worlds only one that failed says it here as well. It says whether `--keep` wrote
 [the states](../../spec/states.txt), and what was wrong stands once more at the very end, behind `In short:`. `puckc states
-pinball` plays that world and its replays alone, and with `--keep` changes no line of another. It leaves out what is asked
-of all worlds together, so it is no substitute for the whole before a push.
+pinball` plays that world and its replays alone, and with `--keep` changes no line of another. Of what OneWorld asks it
+tries what can be held to that world: its plan, its replays with an edit that is undone, saves that go on with other code
+where it is one of those that are played so, and for `stroll` and `harbor` the edits that are tried with them. It names
+what it did not compare, and runs neither a watched replay nor saves into a world that runs. So it is no substitute for
+the whole before a push.
 
 ## Asking why
 
