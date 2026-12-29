@@ -1,0 +1,5 @@
+// One number more than a vector has, in other digits than decimal ones.
+
+module LaneCountsPastFour
+
+fn zero(x: u32xN) -> u32xN where N in 1..=0x5 { return x }  // says T040 "Lane counts must fit"
