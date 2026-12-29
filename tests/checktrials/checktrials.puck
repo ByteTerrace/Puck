@@ -29,6 +29,8 @@
 /// - Whether a block that ran as WebAssembly hangs on the constants that it reads and on no others, though all of a
 ///   program lie there in one row: a table that is new leaves the other blocks known, and another constant that one
 ///   reads has it run again.
+/// - Whether a run whose first instructions run one at a time (`--scribble`) is another one than a plain run of the
+///   same code, as WebAssembly too.
 /// - Whether what is kept of a block that the interpreter gives up hangs on the block that ran before it on one core.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
@@ -111,6 +113,7 @@ fn command(start: ptr) -> u32 {
   try_runs(&r)
   try_table_more(&r)
   try_constants(&r)
+  try_scribbled(&r)
   try_given_up(&r)
   try_many(&r)
   try_compared(&r)
@@ -906,6 +909,25 @@ positional fn try_constants(r: &Run) {
   let last = Verdicts.check(&m, r.puckc, words, folder, &v)
   let read = runs_in(v.said) else Runs()
   hold(&r, "  and another one that they read has them run again", last and read.anew >= 2, v.said)
+}
+
+// The one block of [read_one] runs in the interpreter, as native code and as WebAssembly. `--scribble` adds the native
+// run without it, which is the one that was known, and runs the other two one instruction at a time.
+positional fn try_scribbled(r: &Run) {
+  let file = "scribbled/one.puck"
+  write(&r, file, read_one)
+  let words = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "scribbled/kept"), "--scribble"])
+  let v = stack(Verdicts.Verdict)
+  let folder = path(&r, "scribbled")
+  let is_right = Verdicts.check(&r.program, r.puckc, words[0..5], folder, &v)
+  let begun = runs_in(v.said) else Runs()
+  hold(&r, "a block runs as WebAssembly without `--scribble`", is_right and begun.anew == 3, v.said)
+  // A comment has the module looked into again.
+  write(&r, file, r.program.room.joined([read_one, "// Again.\n"]))
+  let still = Verdicts.check(&r.program, r.puckc, words, folder, &v)
+  let got = runs_in(v.said) else Runs()
+  let is_anew = still and got.known == 2 and got.anew == 2
+  hold(&r, "  and runs again with it, natively and as WebAssembly", is_anew, v.said)
 }
 
 // Two blocks that the interpreter gives up. The first one stands at its last line then, which is where [others] says.

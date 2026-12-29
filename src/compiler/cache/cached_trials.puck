@@ -14,8 +14,10 @@
 ///   function that it reaches, as the maker gave them and before any has a place, so what the linker fills in stands
 ///   there by what it leads to: another function, a table with its bytes, a cell. A change in what makes code changes a
 ///   key if it changes the code, and then the block runs.
-/// - With that go the inputs that it is handed, the way and the limits of its run, all that the processor and the
-///   system answer ([Book.words]), and the digest of what tries and judges blocks ([Book.trier]).
+/// - With that go the inputs that it is handed, the way and the limits of its run, whether its first instructions run
+///   one at a time, all that the processor and the system answer ([Book.words]), and the digest of what tries and
+///   judges blocks ([Book.trier]).
+/// - Which ISA the code is made for says nothing beside its bytes: where they are the same for two, so is the run.
 ///
 /// Names say nothing, nor does the place of anything in the program. That rests on one assumption: the linker puts
 /// right code anywhere alike. What it does wrong only at some places is not seen again for a block that is known.
