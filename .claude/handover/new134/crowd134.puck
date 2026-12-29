@@ -1,0 +1,5015 @@
+/// Matches that stand in a row, 96 in one round, each with numbers of its own: with a table each they are more code and
+/// tables than the first caches hold, and with comparisons they are not. Beside new134.puck.
+module Crowd134
+import SplitMix64
+
+fn crowd4(program: [u8], first: u32) -> u32 where length(program) == 384 {
+  var sum = first
+  for round in 0..4 {
+    match program[round * 96 + 0] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 1515847680 }
+      2 { sum = wrap(sum * 3) }
+      else { sum = (sum << 1) | (sum >> 31) }
+    }
+    match program[round * 96 + 1] {
+      0 { wrap(sum += 4) }
+      1 { sum = sum ^ 1515847681 }
+      2 { sum = wrap(sum * 5) }
+      else { sum = (sum << 2) | (sum >> 30) }
+    }
+    match program[round * 96 + 2] {
+      0 { wrap(sum += 7) }
+      1 { sum = sum ^ 1515847682 }
+      2 { sum = wrap(sum * 7) }
+      else { sum = (sum << 3) | (sum >> 29) }
+    }
+    match program[round * 96 + 3] {
+      0 { wrap(sum += 10) }
+      1 { sum = sum ^ 1515847683 }
+      2 { sum = wrap(sum * 9) }
+      else { sum = (sum << 4) | (sum >> 28) }
+    }
+    match program[round * 96 + 4] {
+      0 { wrap(sum += 13) }
+      1 { sum = sum ^ 1515847684 }
+      2 { sum = wrap(sum * 11) }
+      else { sum = (sum << 5) | (sum >> 27) }
+    }
+    match program[round * 96 + 5] {
+      0 { wrap(sum += 16) }
+      1 { sum = sum ^ 1515847685 }
+      2 { sum = wrap(sum * 13) }
+      else { sum = (sum << 6) | (sum >> 26) }
+    }
+    match program[round * 96 + 6] {
+      0 { wrap(sum += 19) }
+      1 { sum = sum ^ 1515847686 }
+      2 { sum = wrap(sum * 15) }
+      else { sum = (sum << 7) | (sum >> 25) }
+    }
+    match program[round * 96 + 7] {
+      0 { wrap(sum += 22) }
+      1 { sum = sum ^ 1515847687 }
+      2 { sum = wrap(sum * 17) }
+      else { sum = (sum << 8) | (sum >> 24) }
+    }
+    match program[round * 96 + 8] {
+      0 { wrap(sum += 25) }
+      1 { sum = sum ^ 1515847688 }
+      2 { sum = wrap(sum * 19) }
+      else { sum = (sum << 9) | (sum >> 23) }
+    }
+    match program[round * 96 + 9] {
+      0 { wrap(sum += 28) }
+      1 { sum = sum ^ 1515847689 }
+      2 { sum = wrap(sum * 21) }
+      else { sum = (sum << 10) | (sum >> 22) }
+    }
+    match program[round * 96 + 10] {
+      0 { wrap(sum += 31) }
+      1 { sum = sum ^ 1515847690 }
+      2 { sum = wrap(sum * 23) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+    match program[round * 96 + 11] {
+      0 { wrap(sum += 34) }
+      1 { sum = sum ^ 1515847691 }
+      2 { sum = wrap(sum * 25) }
+      else { sum = (sum << 12) | (sum >> 20) }
+    }
+    match program[round * 96 + 12] {
+      0 { wrap(sum += 37) }
+      1 { sum = sum ^ 1515847692 }
+      2 { sum = wrap(sum * 27) }
+      else { sum = (sum << 13) | (sum >> 19) }
+    }
+    match program[round * 96 + 13] {
+      0 { wrap(sum += 40) }
+      1 { sum = sum ^ 1515847693 }
+      2 { sum = wrap(sum * 29) }
+      else { sum = (sum << 14) | (sum >> 18) }
+    }
+    match program[round * 96 + 14] {
+      0 { wrap(sum += 43) }
+      1 { sum = sum ^ 1515847694 }
+      2 { sum = wrap(sum * 31) }
+      else { sum = (sum << 15) | (sum >> 17) }
+    }
+    match program[round * 96 + 15] {
+      0 { wrap(sum += 46) }
+      1 { sum = sum ^ 1515847695 }
+      2 { sum = wrap(sum * 33) }
+      else { sum = (sum << 1) | (sum >> 31) }
+    }
+    match program[round * 96 + 16] {
+      0 { wrap(sum += 49) }
+      1 { sum = sum ^ 1515847696 }
+      2 { sum = wrap(sum * 35) }
+      else { sum = (sum << 2) | (sum >> 30) }
+    }
+    match program[round * 96 + 17] {
+      0 { wrap(sum += 52) }
+      1 { sum = sum ^ 1515847697 }
+      2 { sum = wrap(sum * 37) }
+      else { sum = (sum << 3) | (sum >> 29) }
+    }
+    match program[round * 96 + 18] {
+      0 { wrap(sum += 55) }
+      1 { sum = sum ^ 1515847698 }
+      2 { sum = wrap(sum * 39) }
+      else { sum = (sum << 4) | (sum >> 28) }
+    }
+    match program[round * 96 + 19] {
+      0 { wrap(sum += 58) }
+      1 { sum = sum ^ 1515847699 }
+      2 { sum = wrap(sum * 41) }
+      else { sum = (sum << 5) | (sum >> 27) }
+    }
+    match program[round * 96 + 20] {
+      0 { wrap(sum += 61) }
+      1 { sum = sum ^ 1515847700 }
+      2 { sum = wrap(sum * 43) }
+      else { sum = (sum << 6) | (sum >> 26) }
+    }
+    match program[round * 96 + 21] {
+      0 { wrap(sum += 64) }
+      1 { sum = sum ^ 1515847701 }
+      2 { sum = wrap(sum * 45) }
+      else { sum = (sum << 7) | (sum >> 25) }
+    }
+    match program[round * 96 + 22] {
+      0 { wrap(sum += 67) }
+      1 { sum = sum ^ 1515847702 }
+      2 { sum = wrap(sum * 47) }
+      else { sum = (sum << 8) | (sum >> 24) }
+    }
+    match program[round * 96 + 23] {
+      0 { wrap(sum += 70) }
+      1 { sum = sum ^ 1515847703 }
+      2 { sum = wrap(sum * 49) }
+      else { sum = (sum << 9) | (sum >> 23) }
+    }
+    match program[round * 96 + 24] {
+      0 { wrap(sum += 73) }
+      1 { sum = sum ^ 1515847704 }
+      2 { sum = wrap(sum * 51) }
+      else { sum = (sum << 10) | (sum >> 22) }
+    }
+    match program[round * 96 + 25] {
+      0 { wrap(sum += 76) }
+      1 { sum = sum ^ 1515847705 }
+      2 { sum = wrap(sum * 53) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+    match program[round * 96 + 26] {
+      0 { wrap(sum += 79) }
+      1 { sum = sum ^ 1515847706 }
+      2 { sum = wrap(sum * 55) }
+      else { sum = (sum << 12) | (sum >> 20) }
+    }
+    match program[round * 96 + 27] {
+      0 { wrap(sum += 82) }
+      1 { sum = sum ^ 1515847707 }
+      2 { sum = wrap(sum * 57) }
+      else { sum = (sum << 13) | (sum >> 19) }
+    }
+    match program[round * 96 + 28] {
+      0 { wrap(sum += 85) }
+      1 { sum = sum ^ 1515847708 }
+      2 { sum = wrap(sum * 59) }
+      else { sum = (sum << 14) | (sum >> 18) }
+    }
+    match program[round * 96 + 29] {
+      0 { wrap(sum += 88) }
+      1 { sum = sum ^ 1515847709 }
+      2 { sum = wrap(sum * 61) }
+      else { sum = (sum << 15) | (sum >> 17) }
+    }
+    match program[round * 96 + 30] {
+      0 { wrap(sum += 91) }
+      1 { sum = sum ^ 1515847710 }
+      2 { sum = wrap(sum * 63) }
+      else { sum = (sum << 1) | (sum >> 31) }
+    }
+    match program[round * 96 + 31] {
+      0 { wrap(sum += 94) }
+      1 { sum = sum ^ 1515847711 }
+      2 { sum = wrap(sum * 65) }
+      else { sum = (sum << 2) | (sum >> 30) }
+    }
+    match program[round * 96 + 32] {
+      0 { wrap(sum += 97) }
+      1 { sum = sum ^ 1515847712 }
+      2 { sum = wrap(sum * 67) }
+      else { sum = (sum << 3) | (sum >> 29) }
+    }
+    match program[round * 96 + 33] {
+      0 { wrap(sum += 100) }
+      1 { sum = sum ^ 1515847713 }
+      2 { sum = wrap(sum * 69) }
+      else { sum = (sum << 4) | (sum >> 28) }
+    }
+    match program[round * 96 + 34] {
+      0 { wrap(sum += 103) }
+      1 { sum = sum ^ 1515847714 }
+      2 { sum = wrap(sum * 71) }
+      else { sum = (sum << 5) | (sum >> 27) }
+    }
+    match program[round * 96 + 35] {
+      0 { wrap(sum += 106) }
+      1 { sum = sum ^ 1515847715 }
+      2 { sum = wrap(sum * 73) }
+      else { sum = (sum << 6) | (sum >> 26) }
+    }
+    match program[round * 96 + 36] {
+      0 { wrap(sum += 109) }
+      1 { sum = sum ^ 1515847716 }
+      2 { sum = wrap(sum * 75) }
+      else { sum = (sum << 7) | (sum >> 25) }
+    }
+    match program[round * 96 + 37] {
+      0 { wrap(sum += 112) }
+      1 { sum = sum ^ 1515847717 }
+      2 { sum = wrap(sum * 77) }
+      else { sum = (sum << 8) | (sum >> 24) }
+    }
+    match program[round * 96 + 38] {
+      0 { wrap(sum += 115) }
+      1 { sum = sum ^ 1515847718 }
+      2 { sum = wrap(sum * 79) }
+      else { sum = (sum << 9) | (sum >> 23) }
+    }
+    match program[round * 96 + 39] {
+      0 { wrap(sum += 118) }
+      1 { sum = sum ^ 1515847719 }
+      2 { sum = wrap(sum * 81) }
+      else { sum = (sum << 10) | (sum >> 22) }
+    }
+    match program[round * 96 + 40] {
+      0 { wrap(sum += 121) }
+      1 { sum = sum ^ 1515847720 }
+      2 { sum = wrap(sum * 83) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+    match program[round * 96 + 41] {
+      0 { wrap(sum += 124) }
+      1 { sum = sum ^ 1515847721 }
+      2 { sum = wrap(sum * 85) }
+      else { sum = (sum << 12) | (sum >> 20) }
+    }
+    match program[round * 96 + 42] {
+      0 { wrap(sum += 127) }
+      1 { sum = sum ^ 1515847722 }
+      2 { sum = wrap(sum * 87) }
+      else { sum = (sum << 13) | (sum >> 19) }
+    }
+    match program[round * 96 + 43] {
+      0 { wrap(sum += 130) }
+      1 { sum = sum ^ 1515847723 }
+      2 { sum = wrap(sum * 89) }
+      else { sum = (sum << 14) | (sum >> 18) }
+    }
+    match program[round * 96 + 44] {
+      0 { wrap(sum += 133) }
+      1 { sum = sum ^ 1515847724 }
+      2 { sum = wrap(sum * 91) }
+      else { sum = (sum << 15) | (sum >> 17) }
+    }
+    match program[round * 96 + 45] {
+      0 { wrap(sum += 136) }
+      1 { sum = sum ^ 1515847725 }
+      2 { sum = wrap(sum * 93) }
+      else { sum = (sum << 1) | (sum >> 31) }
+    }
+    match program[round * 96 + 46] {
+      0 { wrap(sum += 139) }
+      1 { sum = sum ^ 1515847726 }
+      2 { sum = wrap(sum * 95) }
+      else { sum = (sum << 2) | (sum >> 30) }
+    }
+    match program[round * 96 + 47] {
+      0 { wrap(sum += 142) }
+      1 { sum = sum ^ 1515847727 }
+      2 { sum = wrap(sum * 97) }
+      else { sum = (sum << 3) | (sum >> 29) }
+    }
+    match program[round * 96 + 48] {
+      0 { wrap(sum += 145) }
+      1 { sum = sum ^ 1515847728 }
+      2 { sum = wrap(sum * 99) }
+      else { sum = (sum << 4) | (sum >> 28) }
+    }
+    match program[round * 96 + 49] {
+      0 { wrap(sum += 148) }
+      1 { sum = sum ^ 1515847729 }
+      2 { sum = wrap(sum * 101) }
+      else { sum = (sum << 5) | (sum >> 27) }
+    }
+    match program[round * 96 + 50] {
+      0 { wrap(sum += 151) }
+      1 { sum = sum ^ 1515847730 }
+      2 { sum = wrap(sum * 103) }
+      else { sum = (sum << 6) | (sum >> 26) }
+    }
+    match program[round * 96 + 51] {
+      0 { wrap(sum += 154) }
+      1 { sum = sum ^ 1515847731 }
+      2 { sum = wrap(sum * 105) }
+      else { sum = (sum << 7) | (sum >> 25) }
+    }
+    match program[round * 96 + 52] {
+      0 { wrap(sum += 157) }
+      1 { sum = sum ^ 1515847732 }
+      2 { sum = wrap(sum * 107) }
+      else { sum = (sum << 8) | (sum >> 24) }
+    }
+    match program[round * 96 + 53] {
+      0 { wrap(sum += 160) }
+      1 { sum = sum ^ 1515847733 }
+      2 { sum = wrap(sum * 109) }
+      else { sum = (sum << 9) | (sum >> 23) }
+    }
+    match program[round * 96 + 54] {
+      0 { wrap(sum += 163) }
+      1 { sum = sum ^ 1515847734 }
+      2 { sum = wrap(sum * 111) }
+      else { sum = (sum << 10) | (sum >> 22) }
+    }
+    match program[round * 96 + 55] {
+      0 { wrap(sum += 166) }
+      1 { sum = sum ^ 1515847735 }
+      2 { sum = wrap(sum * 113) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+    match program[round * 96 + 56] {
+      0 { wrap(sum += 169) }
+      1 { sum = sum ^ 1515847736 }
+      2 { sum = wrap(sum * 115) }
+      else { sum = (sum << 12) | (sum >> 20) }
+    }
+    match program[round * 96 + 57] {
+      0 { wrap(sum += 172) }
+      1 { sum = sum ^ 1515847737 }
+      2 { sum = wrap(sum * 117) }
+      else { sum = (sum << 13) | (sum >> 19) }
+    }
+    match program[round * 96 + 58] {
+      0 { wrap(sum += 175) }
+      1 { sum = sum ^ 1515847738 }
+      2 { sum = wrap(sum * 119) }
+      else { sum = (sum << 14) | (sum >> 18) }
+    }
+    match program[round * 96 + 59] {
+      0 { wrap(sum += 178) }
+      1 { sum = sum ^ 1515847739 }
+      2 { sum = wrap(sum * 121) }
+      else { sum = (sum << 15) | (sum >> 17) }
+    }
+    match program[round * 96 + 60] {
+      0 { wrap(sum += 181) }
+      1 { sum = sum ^ 1515847740 }
+      2 { sum = wrap(sum * 123) }
+      else { sum = (sum << 1) | (sum >> 31) }
+    }
+    match program[round * 96 + 61] {
+      0 { wrap(sum += 184) }
+      1 { sum = sum ^ 1515847741 }
+      2 { sum = wrap(sum * 125) }
+      else { sum = (sum << 2) | (sum >> 30) }
+    }
+    match program[round * 96 + 62] {
+      0 { wrap(sum += 187) }
+      1 { sum = sum ^ 1515847742 }
+      2 { sum = wrap(sum * 127) }
+      else { sum = (sum << 3) | (sum >> 29) }
+    }
+    match program[round * 96 + 63] {
+      0 { wrap(sum += 190) }
+      1 { sum = sum ^ 1515847743 }
+      2 { sum = wrap(sum * 129) }
+      else { sum = (sum << 4) | (sum >> 28) }
+    }
+    match program[round * 96 + 64] {
+      0 { wrap(sum += 193) }
+      1 { sum = sum ^ 1515847744 }
+      2 { sum = wrap(sum * 131) }
+      else { sum = (sum << 5) | (sum >> 27) }
+    }
+    match program[round * 96 + 65] {
+      0 { wrap(sum += 196) }
+      1 { sum = sum ^ 1515847745 }
+      2 { sum = wrap(sum * 133) }
+      else { sum = (sum << 6) | (sum >> 26) }
+    }
+    match program[round * 96 + 66] {
+      0 { wrap(sum += 199) }
+      1 { sum = sum ^ 1515847746 }
+      2 { sum = wrap(sum * 135) }
+      else { sum = (sum << 7) | (sum >> 25) }
+    }
+    match program[round * 96 + 67] {
+      0 { wrap(sum += 202) }
+      1 { sum = sum ^ 1515847747 }
+      2 { sum = wrap(sum * 137) }
+      else { sum = (sum << 8) | (sum >> 24) }
+    }
+    match program[round * 96 + 68] {
+      0 { wrap(sum += 205) }
+      1 { sum = sum ^ 1515847748 }
+      2 { sum = wrap(sum * 139) }
+      else { sum = (sum << 9) | (sum >> 23) }
+    }
+    match program[round * 96 + 69] {
+      0 { wrap(sum += 208) }
+      1 { sum = sum ^ 1515847749 }
+      2 { sum = wrap(sum * 141) }
+      else { sum = (sum << 10) | (sum >> 22) }
+    }
+    match program[round * 96 + 70] {
+      0 { wrap(sum += 211) }
+      1 { sum = sum ^ 1515847750 }
+      2 { sum = wrap(sum * 143) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+    match program[round * 96 + 71] {
+      0 { wrap(sum += 214) }
+      1 { sum = sum ^ 1515847751 }
+      2 { sum = wrap(sum * 145) }
+      else { sum = (sum << 12) | (sum >> 20) }
+    }
+    match program[round * 96 + 72] {
+      0 { wrap(sum += 217) }
+      1 { sum = sum ^ 1515847752 }
+      2 { sum = wrap(sum * 147) }
+      else { sum = (sum << 13) | (sum >> 19) }
+    }
+    match program[round * 96 + 73] {
+      0 { wrap(sum += 220) }
+      1 { sum = sum ^ 1515847753 }
+      2 { sum = wrap(sum * 149) }
+      else { sum = (sum << 14) | (sum >> 18) }
+    }
+    match program[round * 96 + 74] {
+      0 { wrap(sum += 223) }
+      1 { sum = sum ^ 1515847754 }
+      2 { sum = wrap(sum * 151) }
+      else { sum = (sum << 15) | (sum >> 17) }
+    }
+    match program[round * 96 + 75] {
+      0 { wrap(sum += 226) }
+      1 { sum = sum ^ 1515847755 }
+      2 { sum = wrap(sum * 153) }
+      else { sum = (sum << 1) | (sum >> 31) }
+    }
+    match program[round * 96 + 76] {
+      0 { wrap(sum += 229) }
+      1 { sum = sum ^ 1515847756 }
+      2 { sum = wrap(sum * 155) }
+      else { sum = (sum << 2) | (sum >> 30) }
+    }
+    match program[round * 96 + 77] {
+      0 { wrap(sum += 232) }
+      1 { sum = sum ^ 1515847757 }
+      2 { sum = wrap(sum * 157) }
+      else { sum = (sum << 3) | (sum >> 29) }
+    }
+    match program[round * 96 + 78] {
+      0 { wrap(sum += 235) }
+      1 { sum = sum ^ 1515847758 }
+      2 { sum = wrap(sum * 159) }
+      else { sum = (sum << 4) | (sum >> 28) }
+    }
+    match program[round * 96 + 79] {
+      0 { wrap(sum += 238) }
+      1 { sum = sum ^ 1515847759 }
+      2 { sum = wrap(sum * 161) }
+      else { sum = (sum << 5) | (sum >> 27) }
+    }
+    match program[round * 96 + 80] {
+      0 { wrap(sum += 241) }
+      1 { sum = sum ^ 1515847760 }
+      2 { sum = wrap(sum * 163) }
+      else { sum = (sum << 6) | (sum >> 26) }
+    }
+    match program[round * 96 + 81] {
+      0 { wrap(sum += 244) }
+      1 { sum = sum ^ 1515847761 }
+      2 { sum = wrap(sum * 165) }
+      else { sum = (sum << 7) | (sum >> 25) }
+    }
+    match program[round * 96 + 82] {
+      0 { wrap(sum += 247) }
+      1 { sum = sum ^ 1515847762 }
+      2 { sum = wrap(sum * 167) }
+      else { sum = (sum << 8) | (sum >> 24) }
+    }
+    match program[round * 96 + 83] {
+      0 { wrap(sum += 250) }
+      1 { sum = sum ^ 1515847763 }
+      2 { sum = wrap(sum * 169) }
+      else { sum = (sum << 9) | (sum >> 23) }
+    }
+    match program[round * 96 + 84] {
+      0 { wrap(sum += 253) }
+      1 { sum = sum ^ 1515847764 }
+      2 { sum = wrap(sum * 171) }
+      else { sum = (sum << 10) | (sum >> 22) }
+    }
+    match program[round * 96 + 85] {
+      0 { wrap(sum += 256) }
+      1 { sum = sum ^ 1515847765 }
+      2 { sum = wrap(sum * 173) }
+      else { sum = (sum << 11) | (sum >> 21) }
+    }
+    match program[round * 96 + 86] {
+      0 { wrap(sum += 259) }
+      1 { sum = sum ^ 1515847766 }
+      2 { sum = wrap(sum * 175) }
+      else { sum = (sum << 12) | (sum >> 20) }
+    }
+    match program[round * 96 + 87] {
+      0 { wrap(sum += 262) }
+      1 { sum = sum ^ 1515847767 }
+      2 { sum = wrap(sum * 177) }
+      else { sum = (sum << 13) | (sum >> 19) }
+    }
+    match program[round * 96 + 88] {
+      0 { wrap(sum += 265) }
+      1 { sum = sum ^ 1515847768 }
+      2 { sum = wrap(sum * 179) }
+      else { sum = (sum << 14) | (sum >> 18) }
+    }
+    match program[round * 96 + 89] {
+      0 { wrap(sum += 268) }
+      1 { sum = sum ^ 1515847769 }
+      2 { sum = wrap(sum * 181) }
+      else { sum = (sum << 15) | (sum >> 17) }
+    }
+    match program[round * 96 + 90] {
+      0 { wrap(sum += 271) }
+      1 { sum = sum ^ 1515847770 }
+      2 { sum = wrap(sum * 183) }
+      else { sum = (sum << 1) | (sum >> 31) }
+    }
+    match program[round * 96 + 91] {
+      0 { wrap(sum += 274) }
+      1 { sum = sum ^ 1515847771 }
+      2 { sum = wrap(sum * 185) }
+      else { sum = (sum << 2) | (sum >> 30) }
+    }
+    match program[round * 96 + 92] {
+      0 { wrap(sum += 277) }
+      1 { sum = sum ^ 1515847772 }
+      2 { sum = wrap(sum * 187) }
+      else { sum = (sum << 3) | (sum >> 29) }
+    }
+    match program[round * 96 + 93] {
+      0 { wrap(sum += 280) }
+      1 { sum = sum ^ 1515847773 }
+      2 { sum = wrap(sum * 189) }
+      else { sum = (sum << 4) | (sum >> 28) }
+    }
+    match program[round * 96 + 94] {
+      0 { wrap(sum += 283) }
+      1 { sum = sum ^ 1515847774 }
+      2 { sum = wrap(sum * 191) }
+      else { sum = (sum << 5) | (sum >> 27) }
+    }
+    match program[round * 96 + 95] {
+      0 { wrap(sum += 286) }
+      1 { sum = sum ^ 1515847775 }
+      2 { sum = wrap(sum * 193) }
+      else { sum = (sum << 6) | (sum >> 26) }
+    }
+  }
+  return sum
+}
+
+workload crowd_drawn4(seed: u64, first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 4) }
+  crowd4(program = program, first = first)
+}
+
+workload crowd_round4(first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8((k % 96) * 5 % 8 % 4) }
+  crowd4(program = program, first = first)
+}
+
+fn crowd5(program: [u8], first: u32) -> u32 where length(program) == 384 {
+  var sum = first
+  for round in 0..4 {
+    match program[round * 96 + 0] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 1515847680 }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      else { wrap(sum -= 77) }
+    }
+    match program[round * 96 + 1] {
+      0 { wrap(sum += 4) }
+      1 { sum = sum ^ 1515847681 }
+      2 { sum = wrap(sum * 5) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      else { wrap(sum -= 78) }
+    }
+    match program[round * 96 + 2] {
+      0 { wrap(sum += 7) }
+      1 { sum = sum ^ 1515847682 }
+      2 { sum = wrap(sum * 7) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      else { wrap(sum -= 79) }
+    }
+    match program[round * 96 + 3] {
+      0 { wrap(sum += 10) }
+      1 { sum = sum ^ 1515847683 }
+      2 { sum = wrap(sum * 9) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      else { wrap(sum -= 80) }
+    }
+    match program[round * 96 + 4] {
+      0 { wrap(sum += 13) }
+      1 { sum = sum ^ 1515847684 }
+      2 { sum = wrap(sum * 11) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      else { wrap(sum -= 81) }
+    }
+    match program[round * 96 + 5] {
+      0 { wrap(sum += 16) }
+      1 { sum = sum ^ 1515847685 }
+      2 { sum = wrap(sum * 13) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      else { wrap(sum -= 82) }
+    }
+    match program[round * 96 + 6] {
+      0 { wrap(sum += 19) }
+      1 { sum = sum ^ 1515847686 }
+      2 { sum = wrap(sum * 15) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      else { wrap(sum -= 83) }
+    }
+    match program[round * 96 + 7] {
+      0 { wrap(sum += 22) }
+      1 { sum = sum ^ 1515847687 }
+      2 { sum = wrap(sum * 17) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      else { wrap(sum -= 84) }
+    }
+    match program[round * 96 + 8] {
+      0 { wrap(sum += 25) }
+      1 { sum = sum ^ 1515847688 }
+      2 { sum = wrap(sum * 19) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      else { wrap(sum -= 85) }
+    }
+    match program[round * 96 + 9] {
+      0 { wrap(sum += 28) }
+      1 { sum = sum ^ 1515847689 }
+      2 { sum = wrap(sum * 21) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      else { wrap(sum -= 86) }
+    }
+    match program[round * 96 + 10] {
+      0 { wrap(sum += 31) }
+      1 { sum = sum ^ 1515847690 }
+      2 { sum = wrap(sum * 23) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      else { wrap(sum -= 87) }
+    }
+    match program[round * 96 + 11] {
+      0 { wrap(sum += 34) }
+      1 { sum = sum ^ 1515847691 }
+      2 { sum = wrap(sum * 25) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      else { wrap(sum -= 88) }
+    }
+    match program[round * 96 + 12] {
+      0 { wrap(sum += 37) }
+      1 { sum = sum ^ 1515847692 }
+      2 { sum = wrap(sum * 27) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      else { wrap(sum -= 89) }
+    }
+    match program[round * 96 + 13] {
+      0 { wrap(sum += 40) }
+      1 { sum = sum ^ 1515847693 }
+      2 { sum = wrap(sum * 29) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      else { wrap(sum -= 90) }
+    }
+    match program[round * 96 + 14] {
+      0 { wrap(sum += 43) }
+      1 { sum = sum ^ 1515847694 }
+      2 { sum = wrap(sum * 31) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      else { wrap(sum -= 91) }
+    }
+    match program[round * 96 + 15] {
+      0 { wrap(sum += 46) }
+      1 { sum = sum ^ 1515847695 }
+      2 { sum = wrap(sum * 33) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      else { wrap(sum -= 92) }
+    }
+    match program[round * 96 + 16] {
+      0 { wrap(sum += 49) }
+      1 { sum = sum ^ 1515847696 }
+      2 { sum = wrap(sum * 35) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      else { wrap(sum -= 93) }
+    }
+    match program[round * 96 + 17] {
+      0 { wrap(sum += 52) }
+      1 { sum = sum ^ 1515847697 }
+      2 { sum = wrap(sum * 37) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      else { wrap(sum -= 94) }
+    }
+    match program[round * 96 + 18] {
+      0 { wrap(sum += 55) }
+      1 { sum = sum ^ 1515847698 }
+      2 { sum = wrap(sum * 39) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      else { wrap(sum -= 95) }
+    }
+    match program[round * 96 + 19] {
+      0 { wrap(sum += 58) }
+      1 { sum = sum ^ 1515847699 }
+      2 { sum = wrap(sum * 41) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      else { wrap(sum -= 96) }
+    }
+    match program[round * 96 + 20] {
+      0 { wrap(sum += 61) }
+      1 { sum = sum ^ 1515847700 }
+      2 { sum = wrap(sum * 43) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      else { wrap(sum -= 97) }
+    }
+    match program[round * 96 + 21] {
+      0 { wrap(sum += 64) }
+      1 { sum = sum ^ 1515847701 }
+      2 { sum = wrap(sum * 45) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      else { wrap(sum -= 98) }
+    }
+    match program[round * 96 + 22] {
+      0 { wrap(sum += 67) }
+      1 { sum = sum ^ 1515847702 }
+      2 { sum = wrap(sum * 47) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      else { wrap(sum -= 99) }
+    }
+    match program[round * 96 + 23] {
+      0 { wrap(sum += 70) }
+      1 { sum = sum ^ 1515847703 }
+      2 { sum = wrap(sum * 49) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      else { wrap(sum -= 100) }
+    }
+    match program[round * 96 + 24] {
+      0 { wrap(sum += 73) }
+      1 { sum = sum ^ 1515847704 }
+      2 { sum = wrap(sum * 51) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      else { wrap(sum -= 101) }
+    }
+    match program[round * 96 + 25] {
+      0 { wrap(sum += 76) }
+      1 { sum = sum ^ 1515847705 }
+      2 { sum = wrap(sum * 53) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      else { wrap(sum -= 102) }
+    }
+    match program[round * 96 + 26] {
+      0 { wrap(sum += 79) }
+      1 { sum = sum ^ 1515847706 }
+      2 { sum = wrap(sum * 55) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      else { wrap(sum -= 103) }
+    }
+    match program[round * 96 + 27] {
+      0 { wrap(sum += 82) }
+      1 { sum = sum ^ 1515847707 }
+      2 { sum = wrap(sum * 57) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      else { wrap(sum -= 104) }
+    }
+    match program[round * 96 + 28] {
+      0 { wrap(sum += 85) }
+      1 { sum = sum ^ 1515847708 }
+      2 { sum = wrap(sum * 59) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      else { wrap(sum -= 105) }
+    }
+    match program[round * 96 + 29] {
+      0 { wrap(sum += 88) }
+      1 { sum = sum ^ 1515847709 }
+      2 { sum = wrap(sum * 61) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      else { wrap(sum -= 106) }
+    }
+    match program[round * 96 + 30] {
+      0 { wrap(sum += 91) }
+      1 { sum = sum ^ 1515847710 }
+      2 { sum = wrap(sum * 63) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      else { wrap(sum -= 107) }
+    }
+    match program[round * 96 + 31] {
+      0 { wrap(sum += 94) }
+      1 { sum = sum ^ 1515847711 }
+      2 { sum = wrap(sum * 65) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      else { wrap(sum -= 108) }
+    }
+    match program[round * 96 + 32] {
+      0 { wrap(sum += 97) }
+      1 { sum = sum ^ 1515847712 }
+      2 { sum = wrap(sum * 67) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      else { wrap(sum -= 109) }
+    }
+    match program[round * 96 + 33] {
+      0 { wrap(sum += 100) }
+      1 { sum = sum ^ 1515847713 }
+      2 { sum = wrap(sum * 69) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      else { wrap(sum -= 110) }
+    }
+    match program[round * 96 + 34] {
+      0 { wrap(sum += 103) }
+      1 { sum = sum ^ 1515847714 }
+      2 { sum = wrap(sum * 71) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      else { wrap(sum -= 111) }
+    }
+    match program[round * 96 + 35] {
+      0 { wrap(sum += 106) }
+      1 { sum = sum ^ 1515847715 }
+      2 { sum = wrap(sum * 73) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      else { wrap(sum -= 112) }
+    }
+    match program[round * 96 + 36] {
+      0 { wrap(sum += 109) }
+      1 { sum = sum ^ 1515847716 }
+      2 { sum = wrap(sum * 75) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      else { wrap(sum -= 113) }
+    }
+    match program[round * 96 + 37] {
+      0 { wrap(sum += 112) }
+      1 { sum = sum ^ 1515847717 }
+      2 { sum = wrap(sum * 77) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      else { wrap(sum -= 114) }
+    }
+    match program[round * 96 + 38] {
+      0 { wrap(sum += 115) }
+      1 { sum = sum ^ 1515847718 }
+      2 { sum = wrap(sum * 79) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      else { wrap(sum -= 115) }
+    }
+    match program[round * 96 + 39] {
+      0 { wrap(sum += 118) }
+      1 { sum = sum ^ 1515847719 }
+      2 { sum = wrap(sum * 81) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      else { wrap(sum -= 116) }
+    }
+    match program[round * 96 + 40] {
+      0 { wrap(sum += 121) }
+      1 { sum = sum ^ 1515847720 }
+      2 { sum = wrap(sum * 83) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      else { wrap(sum -= 117) }
+    }
+    match program[round * 96 + 41] {
+      0 { wrap(sum += 124) }
+      1 { sum = sum ^ 1515847721 }
+      2 { sum = wrap(sum * 85) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      else { wrap(sum -= 118) }
+    }
+    match program[round * 96 + 42] {
+      0 { wrap(sum += 127) }
+      1 { sum = sum ^ 1515847722 }
+      2 { sum = wrap(sum * 87) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      else { wrap(sum -= 119) }
+    }
+    match program[round * 96 + 43] {
+      0 { wrap(sum += 130) }
+      1 { sum = sum ^ 1515847723 }
+      2 { sum = wrap(sum * 89) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      else { wrap(sum -= 120) }
+    }
+    match program[round * 96 + 44] {
+      0 { wrap(sum += 133) }
+      1 { sum = sum ^ 1515847724 }
+      2 { sum = wrap(sum * 91) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      else { wrap(sum -= 121) }
+    }
+    match program[round * 96 + 45] {
+      0 { wrap(sum += 136) }
+      1 { sum = sum ^ 1515847725 }
+      2 { sum = wrap(sum * 93) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      else { wrap(sum -= 122) }
+    }
+    match program[round * 96 + 46] {
+      0 { wrap(sum += 139) }
+      1 { sum = sum ^ 1515847726 }
+      2 { sum = wrap(sum * 95) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      else { wrap(sum -= 123) }
+    }
+    match program[round * 96 + 47] {
+      0 { wrap(sum += 142) }
+      1 { sum = sum ^ 1515847727 }
+      2 { sum = wrap(sum * 97) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      else { wrap(sum -= 124) }
+    }
+    match program[round * 96 + 48] {
+      0 { wrap(sum += 145) }
+      1 { sum = sum ^ 1515847728 }
+      2 { sum = wrap(sum * 99) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      else { wrap(sum -= 125) }
+    }
+    match program[round * 96 + 49] {
+      0 { wrap(sum += 148) }
+      1 { sum = sum ^ 1515847729 }
+      2 { sum = wrap(sum * 101) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      else { wrap(sum -= 126) }
+    }
+    match program[round * 96 + 50] {
+      0 { wrap(sum += 151) }
+      1 { sum = sum ^ 1515847730 }
+      2 { sum = wrap(sum * 103) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      else { wrap(sum -= 127) }
+    }
+    match program[round * 96 + 51] {
+      0 { wrap(sum += 154) }
+      1 { sum = sum ^ 1515847731 }
+      2 { sum = wrap(sum * 105) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      else { wrap(sum -= 128) }
+    }
+    match program[round * 96 + 52] {
+      0 { wrap(sum += 157) }
+      1 { sum = sum ^ 1515847732 }
+      2 { sum = wrap(sum * 107) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      else { wrap(sum -= 129) }
+    }
+    match program[round * 96 + 53] {
+      0 { wrap(sum += 160) }
+      1 { sum = sum ^ 1515847733 }
+      2 { sum = wrap(sum * 109) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      else { wrap(sum -= 130) }
+    }
+    match program[round * 96 + 54] {
+      0 { wrap(sum += 163) }
+      1 { sum = sum ^ 1515847734 }
+      2 { sum = wrap(sum * 111) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      else { wrap(sum -= 131) }
+    }
+    match program[round * 96 + 55] {
+      0 { wrap(sum += 166) }
+      1 { sum = sum ^ 1515847735 }
+      2 { sum = wrap(sum * 113) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      else { wrap(sum -= 132) }
+    }
+    match program[round * 96 + 56] {
+      0 { wrap(sum += 169) }
+      1 { sum = sum ^ 1515847736 }
+      2 { sum = wrap(sum * 115) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      else { wrap(sum -= 133) }
+    }
+    match program[round * 96 + 57] {
+      0 { wrap(sum += 172) }
+      1 { sum = sum ^ 1515847737 }
+      2 { sum = wrap(sum * 117) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      else { wrap(sum -= 134) }
+    }
+    match program[round * 96 + 58] {
+      0 { wrap(sum += 175) }
+      1 { sum = sum ^ 1515847738 }
+      2 { sum = wrap(sum * 119) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      else { wrap(sum -= 135) }
+    }
+    match program[round * 96 + 59] {
+      0 { wrap(sum += 178) }
+      1 { sum = sum ^ 1515847739 }
+      2 { sum = wrap(sum * 121) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      else { wrap(sum -= 136) }
+    }
+    match program[round * 96 + 60] {
+      0 { wrap(sum += 181) }
+      1 { sum = sum ^ 1515847740 }
+      2 { sum = wrap(sum * 123) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      else { wrap(sum -= 137) }
+    }
+    match program[round * 96 + 61] {
+      0 { wrap(sum += 184) }
+      1 { sum = sum ^ 1515847741 }
+      2 { sum = wrap(sum * 125) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      else { wrap(sum -= 138) }
+    }
+    match program[round * 96 + 62] {
+      0 { wrap(sum += 187) }
+      1 { sum = sum ^ 1515847742 }
+      2 { sum = wrap(sum * 127) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      else { wrap(sum -= 139) }
+    }
+    match program[round * 96 + 63] {
+      0 { wrap(sum += 190) }
+      1 { sum = sum ^ 1515847743 }
+      2 { sum = wrap(sum * 129) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      else { wrap(sum -= 140) }
+    }
+    match program[round * 96 + 64] {
+      0 { wrap(sum += 193) }
+      1 { sum = sum ^ 1515847744 }
+      2 { sum = wrap(sum * 131) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      else { wrap(sum -= 141) }
+    }
+    match program[round * 96 + 65] {
+      0 { wrap(sum += 196) }
+      1 { sum = sum ^ 1515847745 }
+      2 { sum = wrap(sum * 133) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      else { wrap(sum -= 142) }
+    }
+    match program[round * 96 + 66] {
+      0 { wrap(sum += 199) }
+      1 { sum = sum ^ 1515847746 }
+      2 { sum = wrap(sum * 135) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      else { wrap(sum -= 143) }
+    }
+    match program[round * 96 + 67] {
+      0 { wrap(sum += 202) }
+      1 { sum = sum ^ 1515847747 }
+      2 { sum = wrap(sum * 137) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      else { wrap(sum -= 144) }
+    }
+    match program[round * 96 + 68] {
+      0 { wrap(sum += 205) }
+      1 { sum = sum ^ 1515847748 }
+      2 { sum = wrap(sum * 139) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      else { wrap(sum -= 145) }
+    }
+    match program[round * 96 + 69] {
+      0 { wrap(sum += 208) }
+      1 { sum = sum ^ 1515847749 }
+      2 { sum = wrap(sum * 141) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      else { wrap(sum -= 146) }
+    }
+    match program[round * 96 + 70] {
+      0 { wrap(sum += 211) }
+      1 { sum = sum ^ 1515847750 }
+      2 { sum = wrap(sum * 143) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      else { wrap(sum -= 147) }
+    }
+    match program[round * 96 + 71] {
+      0 { wrap(sum += 214) }
+      1 { sum = sum ^ 1515847751 }
+      2 { sum = wrap(sum * 145) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      else { wrap(sum -= 148) }
+    }
+    match program[round * 96 + 72] {
+      0 { wrap(sum += 217) }
+      1 { sum = sum ^ 1515847752 }
+      2 { sum = wrap(sum * 147) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      else { wrap(sum -= 149) }
+    }
+    match program[round * 96 + 73] {
+      0 { wrap(sum += 220) }
+      1 { sum = sum ^ 1515847753 }
+      2 { sum = wrap(sum * 149) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      else { wrap(sum -= 150) }
+    }
+    match program[round * 96 + 74] {
+      0 { wrap(sum += 223) }
+      1 { sum = sum ^ 1515847754 }
+      2 { sum = wrap(sum * 151) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      else { wrap(sum -= 151) }
+    }
+    match program[round * 96 + 75] {
+      0 { wrap(sum += 226) }
+      1 { sum = sum ^ 1515847755 }
+      2 { sum = wrap(sum * 153) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      else { wrap(sum -= 152) }
+    }
+    match program[round * 96 + 76] {
+      0 { wrap(sum += 229) }
+      1 { sum = sum ^ 1515847756 }
+      2 { sum = wrap(sum * 155) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      else { wrap(sum -= 153) }
+    }
+    match program[round * 96 + 77] {
+      0 { wrap(sum += 232) }
+      1 { sum = sum ^ 1515847757 }
+      2 { sum = wrap(sum * 157) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      else { wrap(sum -= 154) }
+    }
+    match program[round * 96 + 78] {
+      0 { wrap(sum += 235) }
+      1 { sum = sum ^ 1515847758 }
+      2 { sum = wrap(sum * 159) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      else { wrap(sum -= 155) }
+    }
+    match program[round * 96 + 79] {
+      0 { wrap(sum += 238) }
+      1 { sum = sum ^ 1515847759 }
+      2 { sum = wrap(sum * 161) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      else { wrap(sum -= 156) }
+    }
+    match program[round * 96 + 80] {
+      0 { wrap(sum += 241) }
+      1 { sum = sum ^ 1515847760 }
+      2 { sum = wrap(sum * 163) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      else { wrap(sum -= 157) }
+    }
+    match program[round * 96 + 81] {
+      0 { wrap(sum += 244) }
+      1 { sum = sum ^ 1515847761 }
+      2 { sum = wrap(sum * 165) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      else { wrap(sum -= 158) }
+    }
+    match program[round * 96 + 82] {
+      0 { wrap(sum += 247) }
+      1 { sum = sum ^ 1515847762 }
+      2 { sum = wrap(sum * 167) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      else { wrap(sum -= 159) }
+    }
+    match program[round * 96 + 83] {
+      0 { wrap(sum += 250) }
+      1 { sum = sum ^ 1515847763 }
+      2 { sum = wrap(sum * 169) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      else { wrap(sum -= 160) }
+    }
+    match program[round * 96 + 84] {
+      0 { wrap(sum += 253) }
+      1 { sum = sum ^ 1515847764 }
+      2 { sum = wrap(sum * 171) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      else { wrap(sum -= 161) }
+    }
+    match program[round * 96 + 85] {
+      0 { wrap(sum += 256) }
+      1 { sum = sum ^ 1515847765 }
+      2 { sum = wrap(sum * 173) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      else { wrap(sum -= 162) }
+    }
+    match program[round * 96 + 86] {
+      0 { wrap(sum += 259) }
+      1 { sum = sum ^ 1515847766 }
+      2 { sum = wrap(sum * 175) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      else { wrap(sum -= 163) }
+    }
+    match program[round * 96 + 87] {
+      0 { wrap(sum += 262) }
+      1 { sum = sum ^ 1515847767 }
+      2 { sum = wrap(sum * 177) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      else { wrap(sum -= 164) }
+    }
+    match program[round * 96 + 88] {
+      0 { wrap(sum += 265) }
+      1 { sum = sum ^ 1515847768 }
+      2 { sum = wrap(sum * 179) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      else { wrap(sum -= 165) }
+    }
+    match program[round * 96 + 89] {
+      0 { wrap(sum += 268) }
+      1 { sum = sum ^ 1515847769 }
+      2 { sum = wrap(sum * 181) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      else { wrap(sum -= 166) }
+    }
+    match program[round * 96 + 90] {
+      0 { wrap(sum += 271) }
+      1 { sum = sum ^ 1515847770 }
+      2 { sum = wrap(sum * 183) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      else { wrap(sum -= 167) }
+    }
+    match program[round * 96 + 91] {
+      0 { wrap(sum += 274) }
+      1 { sum = sum ^ 1515847771 }
+      2 { sum = wrap(sum * 185) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      else { wrap(sum -= 168) }
+    }
+    match program[round * 96 + 92] {
+      0 { wrap(sum += 277) }
+      1 { sum = sum ^ 1515847772 }
+      2 { sum = wrap(sum * 187) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      else { wrap(sum -= 169) }
+    }
+    match program[round * 96 + 93] {
+      0 { wrap(sum += 280) }
+      1 { sum = sum ^ 1515847773 }
+      2 { sum = wrap(sum * 189) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      else { wrap(sum -= 170) }
+    }
+    match program[round * 96 + 94] {
+      0 { wrap(sum += 283) }
+      1 { sum = sum ^ 1515847774 }
+      2 { sum = wrap(sum * 191) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      else { wrap(sum -= 171) }
+    }
+    match program[round * 96 + 95] {
+      0 { wrap(sum += 286) }
+      1 { sum = sum ^ 1515847775 }
+      2 { sum = wrap(sum * 193) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      else { wrap(sum -= 172) }
+    }
+  }
+  return sum
+}
+
+workload crowd_drawn5(seed: u64, first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 5) }
+  crowd5(program = program, first = first)
+}
+
+workload crowd_round5(first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8((k % 96) * 5 % 8 % 5) }
+  crowd5(program = program, first = first)
+}
+
+fn crowd6(program: [u8], first: u32) -> u32 where length(program) == 384 {
+  var sum = first
+  for round in 0..4 {
+    match program[round * 96 + 0] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 1515847680 }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 77) }
+      else { sum = ~sum ^ 1 }
+    }
+    match program[round * 96 + 1] {
+      0 { wrap(sum += 4) }
+      1 { sum = sum ^ 1515847681 }
+      2 { sum = wrap(sum * 5) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 78) }
+      else { sum = ~sum ^ 2 }
+    }
+    match program[round * 96 + 2] {
+      0 { wrap(sum += 7) }
+      1 { sum = sum ^ 1515847682 }
+      2 { sum = wrap(sum * 7) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 79) }
+      else { sum = ~sum ^ 3 }
+    }
+    match program[round * 96 + 3] {
+      0 { wrap(sum += 10) }
+      1 { sum = sum ^ 1515847683 }
+      2 { sum = wrap(sum * 9) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 80) }
+      else { sum = ~sum ^ 4 }
+    }
+    match program[round * 96 + 4] {
+      0 { wrap(sum += 13) }
+      1 { sum = sum ^ 1515847684 }
+      2 { sum = wrap(sum * 11) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 81) }
+      else { sum = ~sum ^ 5 }
+    }
+    match program[round * 96 + 5] {
+      0 { wrap(sum += 16) }
+      1 { sum = sum ^ 1515847685 }
+      2 { sum = wrap(sum * 13) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 82) }
+      else { sum = ~sum ^ 6 }
+    }
+    match program[round * 96 + 6] {
+      0 { wrap(sum += 19) }
+      1 { sum = sum ^ 1515847686 }
+      2 { sum = wrap(sum * 15) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 83) }
+      else { sum = ~sum ^ 7 }
+    }
+    match program[round * 96 + 7] {
+      0 { wrap(sum += 22) }
+      1 { sum = sum ^ 1515847687 }
+      2 { sum = wrap(sum * 17) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 84) }
+      else { sum = ~sum ^ 8 }
+    }
+    match program[round * 96 + 8] {
+      0 { wrap(sum += 25) }
+      1 { sum = sum ^ 1515847688 }
+      2 { sum = wrap(sum * 19) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 85) }
+      else { sum = ~sum ^ 9 }
+    }
+    match program[round * 96 + 9] {
+      0 { wrap(sum += 28) }
+      1 { sum = sum ^ 1515847689 }
+      2 { sum = wrap(sum * 21) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 86) }
+      else { sum = ~sum ^ 10 }
+    }
+    match program[round * 96 + 10] {
+      0 { wrap(sum += 31) }
+      1 { sum = sum ^ 1515847690 }
+      2 { sum = wrap(sum * 23) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 87) }
+      else { sum = ~sum ^ 11 }
+    }
+    match program[round * 96 + 11] {
+      0 { wrap(sum += 34) }
+      1 { sum = sum ^ 1515847691 }
+      2 { sum = wrap(sum * 25) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 88) }
+      else { sum = ~sum ^ 12 }
+    }
+    match program[round * 96 + 12] {
+      0 { wrap(sum += 37) }
+      1 { sum = sum ^ 1515847692 }
+      2 { sum = wrap(sum * 27) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 89) }
+      else { sum = ~sum ^ 13 }
+    }
+    match program[round * 96 + 13] {
+      0 { wrap(sum += 40) }
+      1 { sum = sum ^ 1515847693 }
+      2 { sum = wrap(sum * 29) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 90) }
+      else { sum = ~sum ^ 14 }
+    }
+    match program[round * 96 + 14] {
+      0 { wrap(sum += 43) }
+      1 { sum = sum ^ 1515847694 }
+      2 { sum = wrap(sum * 31) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 91) }
+      else { sum = ~sum ^ 15 }
+    }
+    match program[round * 96 + 15] {
+      0 { wrap(sum += 46) }
+      1 { sum = sum ^ 1515847695 }
+      2 { sum = wrap(sum * 33) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 92) }
+      else { sum = ~sum ^ 16 }
+    }
+    match program[round * 96 + 16] {
+      0 { wrap(sum += 49) }
+      1 { sum = sum ^ 1515847696 }
+      2 { sum = wrap(sum * 35) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 93) }
+      else { sum = ~sum ^ 17 }
+    }
+    match program[round * 96 + 17] {
+      0 { wrap(sum += 52) }
+      1 { sum = sum ^ 1515847697 }
+      2 { sum = wrap(sum * 37) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 94) }
+      else { sum = ~sum ^ 18 }
+    }
+    match program[round * 96 + 18] {
+      0 { wrap(sum += 55) }
+      1 { sum = sum ^ 1515847698 }
+      2 { sum = wrap(sum * 39) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 95) }
+      else { sum = ~sum ^ 19 }
+    }
+    match program[round * 96 + 19] {
+      0 { wrap(sum += 58) }
+      1 { sum = sum ^ 1515847699 }
+      2 { sum = wrap(sum * 41) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 96) }
+      else { sum = ~sum ^ 20 }
+    }
+    match program[round * 96 + 20] {
+      0 { wrap(sum += 61) }
+      1 { sum = sum ^ 1515847700 }
+      2 { sum = wrap(sum * 43) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 97) }
+      else { sum = ~sum ^ 21 }
+    }
+    match program[round * 96 + 21] {
+      0 { wrap(sum += 64) }
+      1 { sum = sum ^ 1515847701 }
+      2 { sum = wrap(sum * 45) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 98) }
+      else { sum = ~sum ^ 22 }
+    }
+    match program[round * 96 + 22] {
+      0 { wrap(sum += 67) }
+      1 { sum = sum ^ 1515847702 }
+      2 { sum = wrap(sum * 47) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 99) }
+      else { sum = ~sum ^ 23 }
+    }
+    match program[round * 96 + 23] {
+      0 { wrap(sum += 70) }
+      1 { sum = sum ^ 1515847703 }
+      2 { sum = wrap(sum * 49) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 100) }
+      else { sum = ~sum ^ 24 }
+    }
+    match program[round * 96 + 24] {
+      0 { wrap(sum += 73) }
+      1 { sum = sum ^ 1515847704 }
+      2 { sum = wrap(sum * 51) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 101) }
+      else { sum = ~sum ^ 25 }
+    }
+    match program[round * 96 + 25] {
+      0 { wrap(sum += 76) }
+      1 { sum = sum ^ 1515847705 }
+      2 { sum = wrap(sum * 53) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 102) }
+      else { sum = ~sum ^ 26 }
+    }
+    match program[round * 96 + 26] {
+      0 { wrap(sum += 79) }
+      1 { sum = sum ^ 1515847706 }
+      2 { sum = wrap(sum * 55) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 103) }
+      else { sum = ~sum ^ 27 }
+    }
+    match program[round * 96 + 27] {
+      0 { wrap(sum += 82) }
+      1 { sum = sum ^ 1515847707 }
+      2 { sum = wrap(sum * 57) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 104) }
+      else { sum = ~sum ^ 28 }
+    }
+    match program[round * 96 + 28] {
+      0 { wrap(sum += 85) }
+      1 { sum = sum ^ 1515847708 }
+      2 { sum = wrap(sum * 59) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 105) }
+      else { sum = ~sum ^ 29 }
+    }
+    match program[round * 96 + 29] {
+      0 { wrap(sum += 88) }
+      1 { sum = sum ^ 1515847709 }
+      2 { sum = wrap(sum * 61) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 106) }
+      else { sum = ~sum ^ 30 }
+    }
+    match program[round * 96 + 30] {
+      0 { wrap(sum += 91) }
+      1 { sum = sum ^ 1515847710 }
+      2 { sum = wrap(sum * 63) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 107) }
+      else { sum = ~sum ^ 31 }
+    }
+    match program[round * 96 + 31] {
+      0 { wrap(sum += 94) }
+      1 { sum = sum ^ 1515847711 }
+      2 { sum = wrap(sum * 65) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 108) }
+      else { sum = ~sum ^ 32 }
+    }
+    match program[round * 96 + 32] {
+      0 { wrap(sum += 97) }
+      1 { sum = sum ^ 1515847712 }
+      2 { sum = wrap(sum * 67) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 109) }
+      else { sum = ~sum ^ 33 }
+    }
+    match program[round * 96 + 33] {
+      0 { wrap(sum += 100) }
+      1 { sum = sum ^ 1515847713 }
+      2 { sum = wrap(sum * 69) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 110) }
+      else { sum = ~sum ^ 34 }
+    }
+    match program[round * 96 + 34] {
+      0 { wrap(sum += 103) }
+      1 { sum = sum ^ 1515847714 }
+      2 { sum = wrap(sum * 71) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 111) }
+      else { sum = ~sum ^ 35 }
+    }
+    match program[round * 96 + 35] {
+      0 { wrap(sum += 106) }
+      1 { sum = sum ^ 1515847715 }
+      2 { sum = wrap(sum * 73) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 112) }
+      else { sum = ~sum ^ 36 }
+    }
+    match program[round * 96 + 36] {
+      0 { wrap(sum += 109) }
+      1 { sum = sum ^ 1515847716 }
+      2 { sum = wrap(sum * 75) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 113) }
+      else { sum = ~sum ^ 37 }
+    }
+    match program[round * 96 + 37] {
+      0 { wrap(sum += 112) }
+      1 { sum = sum ^ 1515847717 }
+      2 { sum = wrap(sum * 77) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 114) }
+      else { sum = ~sum ^ 38 }
+    }
+    match program[round * 96 + 38] {
+      0 { wrap(sum += 115) }
+      1 { sum = sum ^ 1515847718 }
+      2 { sum = wrap(sum * 79) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 115) }
+      else { sum = ~sum ^ 39 }
+    }
+    match program[round * 96 + 39] {
+      0 { wrap(sum += 118) }
+      1 { sum = sum ^ 1515847719 }
+      2 { sum = wrap(sum * 81) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 116) }
+      else { sum = ~sum ^ 40 }
+    }
+    match program[round * 96 + 40] {
+      0 { wrap(sum += 121) }
+      1 { sum = sum ^ 1515847720 }
+      2 { sum = wrap(sum * 83) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 117) }
+      else { sum = ~sum ^ 41 }
+    }
+    match program[round * 96 + 41] {
+      0 { wrap(sum += 124) }
+      1 { sum = sum ^ 1515847721 }
+      2 { sum = wrap(sum * 85) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 118) }
+      else { sum = ~sum ^ 42 }
+    }
+    match program[round * 96 + 42] {
+      0 { wrap(sum += 127) }
+      1 { sum = sum ^ 1515847722 }
+      2 { sum = wrap(sum * 87) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 119) }
+      else { sum = ~sum ^ 43 }
+    }
+    match program[round * 96 + 43] {
+      0 { wrap(sum += 130) }
+      1 { sum = sum ^ 1515847723 }
+      2 { sum = wrap(sum * 89) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 120) }
+      else { sum = ~sum ^ 44 }
+    }
+    match program[round * 96 + 44] {
+      0 { wrap(sum += 133) }
+      1 { sum = sum ^ 1515847724 }
+      2 { sum = wrap(sum * 91) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 121) }
+      else { sum = ~sum ^ 45 }
+    }
+    match program[round * 96 + 45] {
+      0 { wrap(sum += 136) }
+      1 { sum = sum ^ 1515847725 }
+      2 { sum = wrap(sum * 93) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 122) }
+      else { sum = ~sum ^ 46 }
+    }
+    match program[round * 96 + 46] {
+      0 { wrap(sum += 139) }
+      1 { sum = sum ^ 1515847726 }
+      2 { sum = wrap(sum * 95) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 123) }
+      else { sum = ~sum ^ 47 }
+    }
+    match program[round * 96 + 47] {
+      0 { wrap(sum += 142) }
+      1 { sum = sum ^ 1515847727 }
+      2 { sum = wrap(sum * 97) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 124) }
+      else { sum = ~sum ^ 48 }
+    }
+    match program[round * 96 + 48] {
+      0 { wrap(sum += 145) }
+      1 { sum = sum ^ 1515847728 }
+      2 { sum = wrap(sum * 99) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 125) }
+      else { sum = ~sum ^ 49 }
+    }
+    match program[round * 96 + 49] {
+      0 { wrap(sum += 148) }
+      1 { sum = sum ^ 1515847729 }
+      2 { sum = wrap(sum * 101) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 126) }
+      else { sum = ~sum ^ 50 }
+    }
+    match program[round * 96 + 50] {
+      0 { wrap(sum += 151) }
+      1 { sum = sum ^ 1515847730 }
+      2 { sum = wrap(sum * 103) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 127) }
+      else { sum = ~sum ^ 51 }
+    }
+    match program[round * 96 + 51] {
+      0 { wrap(sum += 154) }
+      1 { sum = sum ^ 1515847731 }
+      2 { sum = wrap(sum * 105) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 128) }
+      else { sum = ~sum ^ 52 }
+    }
+    match program[round * 96 + 52] {
+      0 { wrap(sum += 157) }
+      1 { sum = sum ^ 1515847732 }
+      2 { sum = wrap(sum * 107) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 129) }
+      else { sum = ~sum ^ 53 }
+    }
+    match program[round * 96 + 53] {
+      0 { wrap(sum += 160) }
+      1 { sum = sum ^ 1515847733 }
+      2 { sum = wrap(sum * 109) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 130) }
+      else { sum = ~sum ^ 54 }
+    }
+    match program[round * 96 + 54] {
+      0 { wrap(sum += 163) }
+      1 { sum = sum ^ 1515847734 }
+      2 { sum = wrap(sum * 111) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 131) }
+      else { sum = ~sum ^ 55 }
+    }
+    match program[round * 96 + 55] {
+      0 { wrap(sum += 166) }
+      1 { sum = sum ^ 1515847735 }
+      2 { sum = wrap(sum * 113) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 132) }
+      else { sum = ~sum ^ 56 }
+    }
+    match program[round * 96 + 56] {
+      0 { wrap(sum += 169) }
+      1 { sum = sum ^ 1515847736 }
+      2 { sum = wrap(sum * 115) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 133) }
+      else { sum = ~sum ^ 57 }
+    }
+    match program[round * 96 + 57] {
+      0 { wrap(sum += 172) }
+      1 { sum = sum ^ 1515847737 }
+      2 { sum = wrap(sum * 117) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 134) }
+      else { sum = ~sum ^ 58 }
+    }
+    match program[round * 96 + 58] {
+      0 { wrap(sum += 175) }
+      1 { sum = sum ^ 1515847738 }
+      2 { sum = wrap(sum * 119) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 135) }
+      else { sum = ~sum ^ 59 }
+    }
+    match program[round * 96 + 59] {
+      0 { wrap(sum += 178) }
+      1 { sum = sum ^ 1515847739 }
+      2 { sum = wrap(sum * 121) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 136) }
+      else { sum = ~sum ^ 60 }
+    }
+    match program[round * 96 + 60] {
+      0 { wrap(sum += 181) }
+      1 { sum = sum ^ 1515847740 }
+      2 { sum = wrap(sum * 123) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 137) }
+      else { sum = ~sum ^ 61 }
+    }
+    match program[round * 96 + 61] {
+      0 { wrap(sum += 184) }
+      1 { sum = sum ^ 1515847741 }
+      2 { sum = wrap(sum * 125) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 138) }
+      else { sum = ~sum ^ 62 }
+    }
+    match program[round * 96 + 62] {
+      0 { wrap(sum += 187) }
+      1 { sum = sum ^ 1515847742 }
+      2 { sum = wrap(sum * 127) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 139) }
+      else { sum = ~sum ^ 63 }
+    }
+    match program[round * 96 + 63] {
+      0 { wrap(sum += 190) }
+      1 { sum = sum ^ 1515847743 }
+      2 { sum = wrap(sum * 129) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 140) }
+      else { sum = ~sum ^ 64 }
+    }
+    match program[round * 96 + 64] {
+      0 { wrap(sum += 193) }
+      1 { sum = sum ^ 1515847744 }
+      2 { sum = wrap(sum * 131) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 141) }
+      else { sum = ~sum ^ 65 }
+    }
+    match program[round * 96 + 65] {
+      0 { wrap(sum += 196) }
+      1 { sum = sum ^ 1515847745 }
+      2 { sum = wrap(sum * 133) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 142) }
+      else { sum = ~sum ^ 66 }
+    }
+    match program[round * 96 + 66] {
+      0 { wrap(sum += 199) }
+      1 { sum = sum ^ 1515847746 }
+      2 { sum = wrap(sum * 135) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 143) }
+      else { sum = ~sum ^ 67 }
+    }
+    match program[round * 96 + 67] {
+      0 { wrap(sum += 202) }
+      1 { sum = sum ^ 1515847747 }
+      2 { sum = wrap(sum * 137) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 144) }
+      else { sum = ~sum ^ 68 }
+    }
+    match program[round * 96 + 68] {
+      0 { wrap(sum += 205) }
+      1 { sum = sum ^ 1515847748 }
+      2 { sum = wrap(sum * 139) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 145) }
+      else { sum = ~sum ^ 69 }
+    }
+    match program[round * 96 + 69] {
+      0 { wrap(sum += 208) }
+      1 { sum = sum ^ 1515847749 }
+      2 { sum = wrap(sum * 141) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 146) }
+      else { sum = ~sum ^ 70 }
+    }
+    match program[round * 96 + 70] {
+      0 { wrap(sum += 211) }
+      1 { sum = sum ^ 1515847750 }
+      2 { sum = wrap(sum * 143) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 147) }
+      else { sum = ~sum ^ 71 }
+    }
+    match program[round * 96 + 71] {
+      0 { wrap(sum += 214) }
+      1 { sum = sum ^ 1515847751 }
+      2 { sum = wrap(sum * 145) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 148) }
+      else { sum = ~sum ^ 72 }
+    }
+    match program[round * 96 + 72] {
+      0 { wrap(sum += 217) }
+      1 { sum = sum ^ 1515847752 }
+      2 { sum = wrap(sum * 147) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 149) }
+      else { sum = ~sum ^ 73 }
+    }
+    match program[round * 96 + 73] {
+      0 { wrap(sum += 220) }
+      1 { sum = sum ^ 1515847753 }
+      2 { sum = wrap(sum * 149) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 150) }
+      else { sum = ~sum ^ 74 }
+    }
+    match program[round * 96 + 74] {
+      0 { wrap(sum += 223) }
+      1 { sum = sum ^ 1515847754 }
+      2 { sum = wrap(sum * 151) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 151) }
+      else { sum = ~sum ^ 75 }
+    }
+    match program[round * 96 + 75] {
+      0 { wrap(sum += 226) }
+      1 { sum = sum ^ 1515847755 }
+      2 { sum = wrap(sum * 153) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 152) }
+      else { sum = ~sum ^ 76 }
+    }
+    match program[round * 96 + 76] {
+      0 { wrap(sum += 229) }
+      1 { sum = sum ^ 1515847756 }
+      2 { sum = wrap(sum * 155) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 153) }
+      else { sum = ~sum ^ 77 }
+    }
+    match program[round * 96 + 77] {
+      0 { wrap(sum += 232) }
+      1 { sum = sum ^ 1515847757 }
+      2 { sum = wrap(sum * 157) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 154) }
+      else { sum = ~sum ^ 78 }
+    }
+    match program[round * 96 + 78] {
+      0 { wrap(sum += 235) }
+      1 { sum = sum ^ 1515847758 }
+      2 { sum = wrap(sum * 159) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 155) }
+      else { sum = ~sum ^ 79 }
+    }
+    match program[round * 96 + 79] {
+      0 { wrap(sum += 238) }
+      1 { sum = sum ^ 1515847759 }
+      2 { sum = wrap(sum * 161) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 156) }
+      else { sum = ~sum ^ 80 }
+    }
+    match program[round * 96 + 80] {
+      0 { wrap(sum += 241) }
+      1 { sum = sum ^ 1515847760 }
+      2 { sum = wrap(sum * 163) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 157) }
+      else { sum = ~sum ^ 81 }
+    }
+    match program[round * 96 + 81] {
+      0 { wrap(sum += 244) }
+      1 { sum = sum ^ 1515847761 }
+      2 { sum = wrap(sum * 165) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 158) }
+      else { sum = ~sum ^ 82 }
+    }
+    match program[round * 96 + 82] {
+      0 { wrap(sum += 247) }
+      1 { sum = sum ^ 1515847762 }
+      2 { sum = wrap(sum * 167) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 159) }
+      else { sum = ~sum ^ 83 }
+    }
+    match program[round * 96 + 83] {
+      0 { wrap(sum += 250) }
+      1 { sum = sum ^ 1515847763 }
+      2 { sum = wrap(sum * 169) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 160) }
+      else { sum = ~sum ^ 84 }
+    }
+    match program[round * 96 + 84] {
+      0 { wrap(sum += 253) }
+      1 { sum = sum ^ 1515847764 }
+      2 { sum = wrap(sum * 171) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 161) }
+      else { sum = ~sum ^ 85 }
+    }
+    match program[round * 96 + 85] {
+      0 { wrap(sum += 256) }
+      1 { sum = sum ^ 1515847765 }
+      2 { sum = wrap(sum * 173) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 162) }
+      else { sum = ~sum ^ 86 }
+    }
+    match program[round * 96 + 86] {
+      0 { wrap(sum += 259) }
+      1 { sum = sum ^ 1515847766 }
+      2 { sum = wrap(sum * 175) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 163) }
+      else { sum = ~sum ^ 87 }
+    }
+    match program[round * 96 + 87] {
+      0 { wrap(sum += 262) }
+      1 { sum = sum ^ 1515847767 }
+      2 { sum = wrap(sum * 177) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 164) }
+      else { sum = ~sum ^ 88 }
+    }
+    match program[round * 96 + 88] {
+      0 { wrap(sum += 265) }
+      1 { sum = sum ^ 1515847768 }
+      2 { sum = wrap(sum * 179) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 165) }
+      else { sum = ~sum ^ 89 }
+    }
+    match program[round * 96 + 89] {
+      0 { wrap(sum += 268) }
+      1 { sum = sum ^ 1515847769 }
+      2 { sum = wrap(sum * 181) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 166) }
+      else { sum = ~sum ^ 90 }
+    }
+    match program[round * 96 + 90] {
+      0 { wrap(sum += 271) }
+      1 { sum = sum ^ 1515847770 }
+      2 { sum = wrap(sum * 183) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 167) }
+      else { sum = ~sum ^ 91 }
+    }
+    match program[round * 96 + 91] {
+      0 { wrap(sum += 274) }
+      1 { sum = sum ^ 1515847771 }
+      2 { sum = wrap(sum * 185) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 168) }
+      else { sum = ~sum ^ 92 }
+    }
+    match program[round * 96 + 92] {
+      0 { wrap(sum += 277) }
+      1 { sum = sum ^ 1515847772 }
+      2 { sum = wrap(sum * 187) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 169) }
+      else { sum = ~sum ^ 93 }
+    }
+    match program[round * 96 + 93] {
+      0 { wrap(sum += 280) }
+      1 { sum = sum ^ 1515847773 }
+      2 { sum = wrap(sum * 189) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 170) }
+      else { sum = ~sum ^ 94 }
+    }
+    match program[round * 96 + 94] {
+      0 { wrap(sum += 283) }
+      1 { sum = sum ^ 1515847774 }
+      2 { sum = wrap(sum * 191) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 171) }
+      else { sum = ~sum ^ 95 }
+    }
+    match program[round * 96 + 95] {
+      0 { wrap(sum += 286) }
+      1 { sum = sum ^ 1515847775 }
+      2 { sum = wrap(sum * 193) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 172) }
+      else { sum = ~sum ^ 96 }
+    }
+  }
+  return sum
+}
+
+workload crowd_drawn6(seed: u64, first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 6) }
+  crowd6(program = program, first = first)
+}
+
+workload crowd_round6(first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8((k % 96) * 5 % 8 % 6) }
+  crowd6(program = program, first = first)
+}
+
+fn crowd7(program: [u8], first: u32) -> u32 where length(program) == 384 {
+  var sum = first
+  for round in 0..4 {
+    match program[round * 96 + 0] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 1515847680 }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum ^ 1 }
+      else { sum = sum ^ (sum >> 1) }
+    }
+    match program[round * 96 + 1] {
+      0 { wrap(sum += 4) }
+      1 { sum = sum ^ 1515847681 }
+      2 { sum = wrap(sum * 5) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 78) }
+      5 { sum = ~sum ^ 2 }
+      else { sum = sum ^ (sum >> 2) }
+    }
+    match program[round * 96 + 2] {
+      0 { wrap(sum += 7) }
+      1 { sum = sum ^ 1515847682 }
+      2 { sum = wrap(sum * 7) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 79) }
+      5 { sum = ~sum ^ 3 }
+      else { sum = sum ^ (sum >> 3) }
+    }
+    match program[round * 96 + 3] {
+      0 { wrap(sum += 10) }
+      1 { sum = sum ^ 1515847683 }
+      2 { sum = wrap(sum * 9) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 80) }
+      5 { sum = ~sum ^ 4 }
+      else { sum = sum ^ (sum >> 4) }
+    }
+    match program[round * 96 + 4] {
+      0 { wrap(sum += 13) }
+      1 { sum = sum ^ 1515847684 }
+      2 { sum = wrap(sum * 11) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 81) }
+      5 { sum = ~sum ^ 5 }
+      else { sum = sum ^ (sum >> 5) }
+    }
+    match program[round * 96 + 5] {
+      0 { wrap(sum += 16) }
+      1 { sum = sum ^ 1515847685 }
+      2 { sum = wrap(sum * 13) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 82) }
+      5 { sum = ~sum ^ 6 }
+      else { sum = sum ^ (sum >> 6) }
+    }
+    match program[round * 96 + 6] {
+      0 { wrap(sum += 19) }
+      1 { sum = sum ^ 1515847686 }
+      2 { sum = wrap(sum * 15) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 83) }
+      5 { sum = ~sum ^ 7 }
+      else { sum = sum ^ (sum >> 7) }
+    }
+    match program[round * 96 + 7] {
+      0 { wrap(sum += 22) }
+      1 { sum = sum ^ 1515847687 }
+      2 { sum = wrap(sum * 17) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 84) }
+      5 { sum = ~sum ^ 8 }
+      else { sum = sum ^ (sum >> 8) }
+    }
+    match program[round * 96 + 8] {
+      0 { wrap(sum += 25) }
+      1 { sum = sum ^ 1515847688 }
+      2 { sum = wrap(sum * 19) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 85) }
+      5 { sum = ~sum ^ 9 }
+      else { sum = sum ^ (sum >> 9) }
+    }
+    match program[round * 96 + 9] {
+      0 { wrap(sum += 28) }
+      1 { sum = sum ^ 1515847689 }
+      2 { sum = wrap(sum * 21) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 86) }
+      5 { sum = ~sum ^ 10 }
+      else { sum = sum ^ (sum >> 10) }
+    }
+    match program[round * 96 + 10] {
+      0 { wrap(sum += 31) }
+      1 { sum = sum ^ 1515847690 }
+      2 { sum = wrap(sum * 23) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 87) }
+      5 { sum = ~sum ^ 11 }
+      else { sum = sum ^ (sum >> 11) }
+    }
+    match program[round * 96 + 11] {
+      0 { wrap(sum += 34) }
+      1 { sum = sum ^ 1515847691 }
+      2 { sum = wrap(sum * 25) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 88) }
+      5 { sum = ~sum ^ 12 }
+      else { sum = sum ^ (sum >> 12) }
+    }
+    match program[round * 96 + 12] {
+      0 { wrap(sum += 37) }
+      1 { sum = sum ^ 1515847692 }
+      2 { sum = wrap(sum * 27) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 89) }
+      5 { sum = ~sum ^ 13 }
+      else { sum = sum ^ (sum >> 13) }
+    }
+    match program[round * 96 + 13] {
+      0 { wrap(sum += 40) }
+      1 { sum = sum ^ 1515847693 }
+      2 { sum = wrap(sum * 29) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 90) }
+      5 { sum = ~sum ^ 14 }
+      else { sum = sum ^ (sum >> 14) }
+    }
+    match program[round * 96 + 14] {
+      0 { wrap(sum += 43) }
+      1 { sum = sum ^ 1515847694 }
+      2 { sum = wrap(sum * 31) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 91) }
+      5 { sum = ~sum ^ 15 }
+      else { sum = sum ^ (sum >> 15) }
+    }
+    match program[round * 96 + 15] {
+      0 { wrap(sum += 46) }
+      1 { sum = sum ^ 1515847695 }
+      2 { sum = wrap(sum * 33) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 92) }
+      5 { sum = ~sum ^ 16 }
+      else { sum = sum ^ (sum >> 16) }
+    }
+    match program[round * 96 + 16] {
+      0 { wrap(sum += 49) }
+      1 { sum = sum ^ 1515847696 }
+      2 { sum = wrap(sum * 35) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 93) }
+      5 { sum = ~sum ^ 17 }
+      else { sum = sum ^ (sum >> 17) }
+    }
+    match program[round * 96 + 17] {
+      0 { wrap(sum += 52) }
+      1 { sum = sum ^ 1515847697 }
+      2 { sum = wrap(sum * 37) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 94) }
+      5 { sum = ~sum ^ 18 }
+      else { sum = sum ^ (sum >> 18) }
+    }
+    match program[round * 96 + 18] {
+      0 { wrap(sum += 55) }
+      1 { sum = sum ^ 1515847698 }
+      2 { sum = wrap(sum * 39) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 95) }
+      5 { sum = ~sum ^ 19 }
+      else { sum = sum ^ (sum >> 19) }
+    }
+    match program[round * 96 + 19] {
+      0 { wrap(sum += 58) }
+      1 { sum = sum ^ 1515847699 }
+      2 { sum = wrap(sum * 41) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 96) }
+      5 { sum = ~sum ^ 20 }
+      else { sum = sum ^ (sum >> 20) }
+    }
+    match program[round * 96 + 20] {
+      0 { wrap(sum += 61) }
+      1 { sum = sum ^ 1515847700 }
+      2 { sum = wrap(sum * 43) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 97) }
+      5 { sum = ~sum ^ 21 }
+      else { sum = sum ^ (sum >> 1) }
+    }
+    match program[round * 96 + 21] {
+      0 { wrap(sum += 64) }
+      1 { sum = sum ^ 1515847701 }
+      2 { sum = wrap(sum * 45) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 98) }
+      5 { sum = ~sum ^ 22 }
+      else { sum = sum ^ (sum >> 2) }
+    }
+    match program[round * 96 + 22] {
+      0 { wrap(sum += 67) }
+      1 { sum = sum ^ 1515847702 }
+      2 { sum = wrap(sum * 47) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 99) }
+      5 { sum = ~sum ^ 23 }
+      else { sum = sum ^ (sum >> 3) }
+    }
+    match program[round * 96 + 23] {
+      0 { wrap(sum += 70) }
+      1 { sum = sum ^ 1515847703 }
+      2 { sum = wrap(sum * 49) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 100) }
+      5 { sum = ~sum ^ 24 }
+      else { sum = sum ^ (sum >> 4) }
+    }
+    match program[round * 96 + 24] {
+      0 { wrap(sum += 73) }
+      1 { sum = sum ^ 1515847704 }
+      2 { sum = wrap(sum * 51) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 101) }
+      5 { sum = ~sum ^ 25 }
+      else { sum = sum ^ (sum >> 5) }
+    }
+    match program[round * 96 + 25] {
+      0 { wrap(sum += 76) }
+      1 { sum = sum ^ 1515847705 }
+      2 { sum = wrap(sum * 53) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 102) }
+      5 { sum = ~sum ^ 26 }
+      else { sum = sum ^ (sum >> 6) }
+    }
+    match program[round * 96 + 26] {
+      0 { wrap(sum += 79) }
+      1 { sum = sum ^ 1515847706 }
+      2 { sum = wrap(sum * 55) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 103) }
+      5 { sum = ~sum ^ 27 }
+      else { sum = sum ^ (sum >> 7) }
+    }
+    match program[round * 96 + 27] {
+      0 { wrap(sum += 82) }
+      1 { sum = sum ^ 1515847707 }
+      2 { sum = wrap(sum * 57) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 104) }
+      5 { sum = ~sum ^ 28 }
+      else { sum = sum ^ (sum >> 8) }
+    }
+    match program[round * 96 + 28] {
+      0 { wrap(sum += 85) }
+      1 { sum = sum ^ 1515847708 }
+      2 { sum = wrap(sum * 59) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 105) }
+      5 { sum = ~sum ^ 29 }
+      else { sum = sum ^ (sum >> 9) }
+    }
+    match program[round * 96 + 29] {
+      0 { wrap(sum += 88) }
+      1 { sum = sum ^ 1515847709 }
+      2 { sum = wrap(sum * 61) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 106) }
+      5 { sum = ~sum ^ 30 }
+      else { sum = sum ^ (sum >> 10) }
+    }
+    match program[round * 96 + 30] {
+      0 { wrap(sum += 91) }
+      1 { sum = sum ^ 1515847710 }
+      2 { sum = wrap(sum * 63) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 107) }
+      5 { sum = ~sum ^ 31 }
+      else { sum = sum ^ (sum >> 11) }
+    }
+    match program[round * 96 + 31] {
+      0 { wrap(sum += 94) }
+      1 { sum = sum ^ 1515847711 }
+      2 { sum = wrap(sum * 65) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 108) }
+      5 { sum = ~sum ^ 32 }
+      else { sum = sum ^ (sum >> 12) }
+    }
+    match program[round * 96 + 32] {
+      0 { wrap(sum += 97) }
+      1 { sum = sum ^ 1515847712 }
+      2 { sum = wrap(sum * 67) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 109) }
+      5 { sum = ~sum ^ 33 }
+      else { sum = sum ^ (sum >> 13) }
+    }
+    match program[round * 96 + 33] {
+      0 { wrap(sum += 100) }
+      1 { sum = sum ^ 1515847713 }
+      2 { sum = wrap(sum * 69) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 110) }
+      5 { sum = ~sum ^ 34 }
+      else { sum = sum ^ (sum >> 14) }
+    }
+    match program[round * 96 + 34] {
+      0 { wrap(sum += 103) }
+      1 { sum = sum ^ 1515847714 }
+      2 { sum = wrap(sum * 71) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 111) }
+      5 { sum = ~sum ^ 35 }
+      else { sum = sum ^ (sum >> 15) }
+    }
+    match program[round * 96 + 35] {
+      0 { wrap(sum += 106) }
+      1 { sum = sum ^ 1515847715 }
+      2 { sum = wrap(sum * 73) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 112) }
+      5 { sum = ~sum ^ 36 }
+      else { sum = sum ^ (sum >> 16) }
+    }
+    match program[round * 96 + 36] {
+      0 { wrap(sum += 109) }
+      1 { sum = sum ^ 1515847716 }
+      2 { sum = wrap(sum * 75) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 113) }
+      5 { sum = ~sum ^ 37 }
+      else { sum = sum ^ (sum >> 17) }
+    }
+    match program[round * 96 + 37] {
+      0 { wrap(sum += 112) }
+      1 { sum = sum ^ 1515847717 }
+      2 { sum = wrap(sum * 77) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 114) }
+      5 { sum = ~sum ^ 38 }
+      else { sum = sum ^ (sum >> 18) }
+    }
+    match program[round * 96 + 38] {
+      0 { wrap(sum += 115) }
+      1 { sum = sum ^ 1515847718 }
+      2 { sum = wrap(sum * 79) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 115) }
+      5 { sum = ~sum ^ 39 }
+      else { sum = sum ^ (sum >> 19) }
+    }
+    match program[round * 96 + 39] {
+      0 { wrap(sum += 118) }
+      1 { sum = sum ^ 1515847719 }
+      2 { sum = wrap(sum * 81) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 116) }
+      5 { sum = ~sum ^ 40 }
+      else { sum = sum ^ (sum >> 20) }
+    }
+    match program[round * 96 + 40] {
+      0 { wrap(sum += 121) }
+      1 { sum = sum ^ 1515847720 }
+      2 { sum = wrap(sum * 83) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 117) }
+      5 { sum = ~sum ^ 41 }
+      else { sum = sum ^ (sum >> 1) }
+    }
+    match program[round * 96 + 41] {
+      0 { wrap(sum += 124) }
+      1 { sum = sum ^ 1515847721 }
+      2 { sum = wrap(sum * 85) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 118) }
+      5 { sum = ~sum ^ 42 }
+      else { sum = sum ^ (sum >> 2) }
+    }
+    match program[round * 96 + 42] {
+      0 { wrap(sum += 127) }
+      1 { sum = sum ^ 1515847722 }
+      2 { sum = wrap(sum * 87) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 119) }
+      5 { sum = ~sum ^ 43 }
+      else { sum = sum ^ (sum >> 3) }
+    }
+    match program[round * 96 + 43] {
+      0 { wrap(sum += 130) }
+      1 { sum = sum ^ 1515847723 }
+      2 { sum = wrap(sum * 89) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 120) }
+      5 { sum = ~sum ^ 44 }
+      else { sum = sum ^ (sum >> 4) }
+    }
+    match program[round * 96 + 44] {
+      0 { wrap(sum += 133) }
+      1 { sum = sum ^ 1515847724 }
+      2 { sum = wrap(sum * 91) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 121) }
+      5 { sum = ~sum ^ 45 }
+      else { sum = sum ^ (sum >> 5) }
+    }
+    match program[round * 96 + 45] {
+      0 { wrap(sum += 136) }
+      1 { sum = sum ^ 1515847725 }
+      2 { sum = wrap(sum * 93) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 122) }
+      5 { sum = ~sum ^ 46 }
+      else { sum = sum ^ (sum >> 6) }
+    }
+    match program[round * 96 + 46] {
+      0 { wrap(sum += 139) }
+      1 { sum = sum ^ 1515847726 }
+      2 { sum = wrap(sum * 95) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 123) }
+      5 { sum = ~sum ^ 47 }
+      else { sum = sum ^ (sum >> 7) }
+    }
+    match program[round * 96 + 47] {
+      0 { wrap(sum += 142) }
+      1 { sum = sum ^ 1515847727 }
+      2 { sum = wrap(sum * 97) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 124) }
+      5 { sum = ~sum ^ 48 }
+      else { sum = sum ^ (sum >> 8) }
+    }
+    match program[round * 96 + 48] {
+      0 { wrap(sum += 145) }
+      1 { sum = sum ^ 1515847728 }
+      2 { sum = wrap(sum * 99) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 125) }
+      5 { sum = ~sum ^ 49 }
+      else { sum = sum ^ (sum >> 9) }
+    }
+    match program[round * 96 + 49] {
+      0 { wrap(sum += 148) }
+      1 { sum = sum ^ 1515847729 }
+      2 { sum = wrap(sum * 101) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 126) }
+      5 { sum = ~sum ^ 50 }
+      else { sum = sum ^ (sum >> 10) }
+    }
+    match program[round * 96 + 50] {
+      0 { wrap(sum += 151) }
+      1 { sum = sum ^ 1515847730 }
+      2 { sum = wrap(sum * 103) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 127) }
+      5 { sum = ~sum ^ 51 }
+      else { sum = sum ^ (sum >> 11) }
+    }
+    match program[round * 96 + 51] {
+      0 { wrap(sum += 154) }
+      1 { sum = sum ^ 1515847731 }
+      2 { sum = wrap(sum * 105) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 128) }
+      5 { sum = ~sum ^ 52 }
+      else { sum = sum ^ (sum >> 12) }
+    }
+    match program[round * 96 + 52] {
+      0 { wrap(sum += 157) }
+      1 { sum = sum ^ 1515847732 }
+      2 { sum = wrap(sum * 107) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 129) }
+      5 { sum = ~sum ^ 53 }
+      else { sum = sum ^ (sum >> 13) }
+    }
+    match program[round * 96 + 53] {
+      0 { wrap(sum += 160) }
+      1 { sum = sum ^ 1515847733 }
+      2 { sum = wrap(sum * 109) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 130) }
+      5 { sum = ~sum ^ 54 }
+      else { sum = sum ^ (sum >> 14) }
+    }
+    match program[round * 96 + 54] {
+      0 { wrap(sum += 163) }
+      1 { sum = sum ^ 1515847734 }
+      2 { sum = wrap(sum * 111) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 131) }
+      5 { sum = ~sum ^ 55 }
+      else { sum = sum ^ (sum >> 15) }
+    }
+    match program[round * 96 + 55] {
+      0 { wrap(sum += 166) }
+      1 { sum = sum ^ 1515847735 }
+      2 { sum = wrap(sum * 113) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 132) }
+      5 { sum = ~sum ^ 56 }
+      else { sum = sum ^ (sum >> 16) }
+    }
+    match program[round * 96 + 56] {
+      0 { wrap(sum += 169) }
+      1 { sum = sum ^ 1515847736 }
+      2 { sum = wrap(sum * 115) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 133) }
+      5 { sum = ~sum ^ 57 }
+      else { sum = sum ^ (sum >> 17) }
+    }
+    match program[round * 96 + 57] {
+      0 { wrap(sum += 172) }
+      1 { sum = sum ^ 1515847737 }
+      2 { sum = wrap(sum * 117) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 134) }
+      5 { sum = ~sum ^ 58 }
+      else { sum = sum ^ (sum >> 18) }
+    }
+    match program[round * 96 + 58] {
+      0 { wrap(sum += 175) }
+      1 { sum = sum ^ 1515847738 }
+      2 { sum = wrap(sum * 119) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 135) }
+      5 { sum = ~sum ^ 59 }
+      else { sum = sum ^ (sum >> 19) }
+    }
+    match program[round * 96 + 59] {
+      0 { wrap(sum += 178) }
+      1 { sum = sum ^ 1515847739 }
+      2 { sum = wrap(sum * 121) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 136) }
+      5 { sum = ~sum ^ 60 }
+      else { sum = sum ^ (sum >> 20) }
+    }
+    match program[round * 96 + 60] {
+      0 { wrap(sum += 181) }
+      1 { sum = sum ^ 1515847740 }
+      2 { sum = wrap(sum * 123) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 137) }
+      5 { sum = ~sum ^ 61 }
+      else { sum = sum ^ (sum >> 1) }
+    }
+    match program[round * 96 + 61] {
+      0 { wrap(sum += 184) }
+      1 { sum = sum ^ 1515847741 }
+      2 { sum = wrap(sum * 125) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 138) }
+      5 { sum = ~sum ^ 62 }
+      else { sum = sum ^ (sum >> 2) }
+    }
+    match program[round * 96 + 62] {
+      0 { wrap(sum += 187) }
+      1 { sum = sum ^ 1515847742 }
+      2 { sum = wrap(sum * 127) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 139) }
+      5 { sum = ~sum ^ 63 }
+      else { sum = sum ^ (sum >> 3) }
+    }
+    match program[round * 96 + 63] {
+      0 { wrap(sum += 190) }
+      1 { sum = sum ^ 1515847743 }
+      2 { sum = wrap(sum * 129) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 140) }
+      5 { sum = ~sum ^ 64 }
+      else { sum = sum ^ (sum >> 4) }
+    }
+    match program[round * 96 + 64] {
+      0 { wrap(sum += 193) }
+      1 { sum = sum ^ 1515847744 }
+      2 { sum = wrap(sum * 131) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 141) }
+      5 { sum = ~sum ^ 65 }
+      else { sum = sum ^ (sum >> 5) }
+    }
+    match program[round * 96 + 65] {
+      0 { wrap(sum += 196) }
+      1 { sum = sum ^ 1515847745 }
+      2 { sum = wrap(sum * 133) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 142) }
+      5 { sum = ~sum ^ 66 }
+      else { sum = sum ^ (sum >> 6) }
+    }
+    match program[round * 96 + 66] {
+      0 { wrap(sum += 199) }
+      1 { sum = sum ^ 1515847746 }
+      2 { sum = wrap(sum * 135) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 143) }
+      5 { sum = ~sum ^ 67 }
+      else { sum = sum ^ (sum >> 7) }
+    }
+    match program[round * 96 + 67] {
+      0 { wrap(sum += 202) }
+      1 { sum = sum ^ 1515847747 }
+      2 { sum = wrap(sum * 137) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 144) }
+      5 { sum = ~sum ^ 68 }
+      else { sum = sum ^ (sum >> 8) }
+    }
+    match program[round * 96 + 68] {
+      0 { wrap(sum += 205) }
+      1 { sum = sum ^ 1515847748 }
+      2 { sum = wrap(sum * 139) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 145) }
+      5 { sum = ~sum ^ 69 }
+      else { sum = sum ^ (sum >> 9) }
+    }
+    match program[round * 96 + 69] {
+      0 { wrap(sum += 208) }
+      1 { sum = sum ^ 1515847749 }
+      2 { sum = wrap(sum * 141) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 146) }
+      5 { sum = ~sum ^ 70 }
+      else { sum = sum ^ (sum >> 10) }
+    }
+    match program[round * 96 + 70] {
+      0 { wrap(sum += 211) }
+      1 { sum = sum ^ 1515847750 }
+      2 { sum = wrap(sum * 143) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 147) }
+      5 { sum = ~sum ^ 71 }
+      else { sum = sum ^ (sum >> 11) }
+    }
+    match program[round * 96 + 71] {
+      0 { wrap(sum += 214) }
+      1 { sum = sum ^ 1515847751 }
+      2 { sum = wrap(sum * 145) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 148) }
+      5 { sum = ~sum ^ 72 }
+      else { sum = sum ^ (sum >> 12) }
+    }
+    match program[round * 96 + 72] {
+      0 { wrap(sum += 217) }
+      1 { sum = sum ^ 1515847752 }
+      2 { sum = wrap(sum * 147) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 149) }
+      5 { sum = ~sum ^ 73 }
+      else { sum = sum ^ (sum >> 13) }
+    }
+    match program[round * 96 + 73] {
+      0 { wrap(sum += 220) }
+      1 { sum = sum ^ 1515847753 }
+      2 { sum = wrap(sum * 149) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 150) }
+      5 { sum = ~sum ^ 74 }
+      else { sum = sum ^ (sum >> 14) }
+    }
+    match program[round * 96 + 74] {
+      0 { wrap(sum += 223) }
+      1 { sum = sum ^ 1515847754 }
+      2 { sum = wrap(sum * 151) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 151) }
+      5 { sum = ~sum ^ 75 }
+      else { sum = sum ^ (sum >> 15) }
+    }
+    match program[round * 96 + 75] {
+      0 { wrap(sum += 226) }
+      1 { sum = sum ^ 1515847755 }
+      2 { sum = wrap(sum * 153) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 152) }
+      5 { sum = ~sum ^ 76 }
+      else { sum = sum ^ (sum >> 16) }
+    }
+    match program[round * 96 + 76] {
+      0 { wrap(sum += 229) }
+      1 { sum = sum ^ 1515847756 }
+      2 { sum = wrap(sum * 155) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 153) }
+      5 { sum = ~sum ^ 77 }
+      else { sum = sum ^ (sum >> 17) }
+    }
+    match program[round * 96 + 77] {
+      0 { wrap(sum += 232) }
+      1 { sum = sum ^ 1515847757 }
+      2 { sum = wrap(sum * 157) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 154) }
+      5 { sum = ~sum ^ 78 }
+      else { sum = sum ^ (sum >> 18) }
+    }
+    match program[round * 96 + 78] {
+      0 { wrap(sum += 235) }
+      1 { sum = sum ^ 1515847758 }
+      2 { sum = wrap(sum * 159) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 155) }
+      5 { sum = ~sum ^ 79 }
+      else { sum = sum ^ (sum >> 19) }
+    }
+    match program[round * 96 + 79] {
+      0 { wrap(sum += 238) }
+      1 { sum = sum ^ 1515847759 }
+      2 { sum = wrap(sum * 161) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 156) }
+      5 { sum = ~sum ^ 80 }
+      else { sum = sum ^ (sum >> 20) }
+    }
+    match program[round * 96 + 80] {
+      0 { wrap(sum += 241) }
+      1 { sum = sum ^ 1515847760 }
+      2 { sum = wrap(sum * 163) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 157) }
+      5 { sum = ~sum ^ 81 }
+      else { sum = sum ^ (sum >> 1) }
+    }
+    match program[round * 96 + 81] {
+      0 { wrap(sum += 244) }
+      1 { sum = sum ^ 1515847761 }
+      2 { sum = wrap(sum * 165) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 158) }
+      5 { sum = ~sum ^ 82 }
+      else { sum = sum ^ (sum >> 2) }
+    }
+    match program[round * 96 + 82] {
+      0 { wrap(sum += 247) }
+      1 { sum = sum ^ 1515847762 }
+      2 { sum = wrap(sum * 167) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 159) }
+      5 { sum = ~sum ^ 83 }
+      else { sum = sum ^ (sum >> 3) }
+    }
+    match program[round * 96 + 83] {
+      0 { wrap(sum += 250) }
+      1 { sum = sum ^ 1515847763 }
+      2 { sum = wrap(sum * 169) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 160) }
+      5 { sum = ~sum ^ 84 }
+      else { sum = sum ^ (sum >> 4) }
+    }
+    match program[round * 96 + 84] {
+      0 { wrap(sum += 253) }
+      1 { sum = sum ^ 1515847764 }
+      2 { sum = wrap(sum * 171) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 161) }
+      5 { sum = ~sum ^ 85 }
+      else { sum = sum ^ (sum >> 5) }
+    }
+    match program[round * 96 + 85] {
+      0 { wrap(sum += 256) }
+      1 { sum = sum ^ 1515847765 }
+      2 { sum = wrap(sum * 173) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 162) }
+      5 { sum = ~sum ^ 86 }
+      else { sum = sum ^ (sum >> 6) }
+    }
+    match program[round * 96 + 86] {
+      0 { wrap(sum += 259) }
+      1 { sum = sum ^ 1515847766 }
+      2 { sum = wrap(sum * 175) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 163) }
+      5 { sum = ~sum ^ 87 }
+      else { sum = sum ^ (sum >> 7) }
+    }
+    match program[round * 96 + 87] {
+      0 { wrap(sum += 262) }
+      1 { sum = sum ^ 1515847767 }
+      2 { sum = wrap(sum * 177) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 164) }
+      5 { sum = ~sum ^ 88 }
+      else { sum = sum ^ (sum >> 8) }
+    }
+    match program[round * 96 + 88] {
+      0 { wrap(sum += 265) }
+      1 { sum = sum ^ 1515847768 }
+      2 { sum = wrap(sum * 179) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 165) }
+      5 { sum = ~sum ^ 89 }
+      else { sum = sum ^ (sum >> 9) }
+    }
+    match program[round * 96 + 89] {
+      0 { wrap(sum += 268) }
+      1 { sum = sum ^ 1515847769 }
+      2 { sum = wrap(sum * 181) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 166) }
+      5 { sum = ~sum ^ 90 }
+      else { sum = sum ^ (sum >> 10) }
+    }
+    match program[round * 96 + 90] {
+      0 { wrap(sum += 271) }
+      1 { sum = sum ^ 1515847770 }
+      2 { sum = wrap(sum * 183) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 167) }
+      5 { sum = ~sum ^ 91 }
+      else { sum = sum ^ (sum >> 11) }
+    }
+    match program[round * 96 + 91] {
+      0 { wrap(sum += 274) }
+      1 { sum = sum ^ 1515847771 }
+      2 { sum = wrap(sum * 185) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 168) }
+      5 { sum = ~sum ^ 92 }
+      else { sum = sum ^ (sum >> 12) }
+    }
+    match program[round * 96 + 92] {
+      0 { wrap(sum += 277) }
+      1 { sum = sum ^ 1515847772 }
+      2 { sum = wrap(sum * 187) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 169) }
+      5 { sum = ~sum ^ 93 }
+      else { sum = sum ^ (sum >> 13) }
+    }
+    match program[round * 96 + 93] {
+      0 { wrap(sum += 280) }
+      1 { sum = sum ^ 1515847773 }
+      2 { sum = wrap(sum * 189) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 170) }
+      5 { sum = ~sum ^ 94 }
+      else { sum = sum ^ (sum >> 14) }
+    }
+    match program[round * 96 + 94] {
+      0 { wrap(sum += 283) }
+      1 { sum = sum ^ 1515847774 }
+      2 { sum = wrap(sum * 191) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 171) }
+      5 { sum = ~sum ^ 95 }
+      else { sum = sum ^ (sum >> 15) }
+    }
+    match program[round * 96 + 95] {
+      0 { wrap(sum += 286) }
+      1 { sum = sum ^ 1515847775 }
+      2 { sum = wrap(sum * 193) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 172) }
+      5 { sum = ~sum ^ 96 }
+      else { sum = sum ^ (sum >> 16) }
+    }
+  }
+  return sum
+}
+
+workload crowd_drawn7(seed: u64, first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 7) }
+  crowd7(program = program, first = first)
+}
+
+workload crowd_round7(first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8((k % 96) * 5 % 8 % 7) }
+  crowd7(program = program, first = first)
+}
+
+fn crowd8(program: [u8], first: u32) -> u32 where length(program) == 384 {
+  var sum = first
+  for round in 0..4 {
+    match program[round * 96 + 0] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 1515847680 }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum ^ 1 }
+      6 { sum = sum ^ (sum >> 1) }
+      else { wrap(sum += 65537) }
+    }
+    match program[round * 96 + 1] {
+      0 { wrap(sum += 4) }
+      1 { sum = sum ^ 1515847681 }
+      2 { sum = wrap(sum * 5) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 78) }
+      5 { sum = ~sum ^ 2 }
+      6 { sum = sum ^ (sum >> 2) }
+      else { wrap(sum += 65538) }
+    }
+    match program[round * 96 + 2] {
+      0 { wrap(sum += 7) }
+      1 { sum = sum ^ 1515847682 }
+      2 { sum = wrap(sum * 7) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 79) }
+      5 { sum = ~sum ^ 3 }
+      6 { sum = sum ^ (sum >> 3) }
+      else { wrap(sum += 65539) }
+    }
+    match program[round * 96 + 3] {
+      0 { wrap(sum += 10) }
+      1 { sum = sum ^ 1515847683 }
+      2 { sum = wrap(sum * 9) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 80) }
+      5 { sum = ~sum ^ 4 }
+      6 { sum = sum ^ (sum >> 4) }
+      else { wrap(sum += 65540) }
+    }
+    match program[round * 96 + 4] {
+      0 { wrap(sum += 13) }
+      1 { sum = sum ^ 1515847684 }
+      2 { sum = wrap(sum * 11) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 81) }
+      5 { sum = ~sum ^ 5 }
+      6 { sum = sum ^ (sum >> 5) }
+      else { wrap(sum += 65541) }
+    }
+    match program[round * 96 + 5] {
+      0 { wrap(sum += 16) }
+      1 { sum = sum ^ 1515847685 }
+      2 { sum = wrap(sum * 13) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 82) }
+      5 { sum = ~sum ^ 6 }
+      6 { sum = sum ^ (sum >> 6) }
+      else { wrap(sum += 65542) }
+    }
+    match program[round * 96 + 6] {
+      0 { wrap(sum += 19) }
+      1 { sum = sum ^ 1515847686 }
+      2 { sum = wrap(sum * 15) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 83) }
+      5 { sum = ~sum ^ 7 }
+      6 { sum = sum ^ (sum >> 7) }
+      else { wrap(sum += 65543) }
+    }
+    match program[round * 96 + 7] {
+      0 { wrap(sum += 22) }
+      1 { sum = sum ^ 1515847687 }
+      2 { sum = wrap(sum * 17) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 84) }
+      5 { sum = ~sum ^ 8 }
+      6 { sum = sum ^ (sum >> 8) }
+      else { wrap(sum += 65544) }
+    }
+    match program[round * 96 + 8] {
+      0 { wrap(sum += 25) }
+      1 { sum = sum ^ 1515847688 }
+      2 { sum = wrap(sum * 19) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 85) }
+      5 { sum = ~sum ^ 9 }
+      6 { sum = sum ^ (sum >> 9) }
+      else { wrap(sum += 65545) }
+    }
+    match program[round * 96 + 9] {
+      0 { wrap(sum += 28) }
+      1 { sum = sum ^ 1515847689 }
+      2 { sum = wrap(sum * 21) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 86) }
+      5 { sum = ~sum ^ 10 }
+      6 { sum = sum ^ (sum >> 10) }
+      else { wrap(sum += 65546) }
+    }
+    match program[round * 96 + 10] {
+      0 { wrap(sum += 31) }
+      1 { sum = sum ^ 1515847690 }
+      2 { sum = wrap(sum * 23) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 87) }
+      5 { sum = ~sum ^ 11 }
+      6 { sum = sum ^ (sum >> 11) }
+      else { wrap(sum += 65547) }
+    }
+    match program[round * 96 + 11] {
+      0 { wrap(sum += 34) }
+      1 { sum = sum ^ 1515847691 }
+      2 { sum = wrap(sum * 25) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 88) }
+      5 { sum = ~sum ^ 12 }
+      6 { sum = sum ^ (sum >> 12) }
+      else { wrap(sum += 65548) }
+    }
+    match program[round * 96 + 12] {
+      0 { wrap(sum += 37) }
+      1 { sum = sum ^ 1515847692 }
+      2 { sum = wrap(sum * 27) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 89) }
+      5 { sum = ~sum ^ 13 }
+      6 { sum = sum ^ (sum >> 13) }
+      else { wrap(sum += 65549) }
+    }
+    match program[round * 96 + 13] {
+      0 { wrap(sum += 40) }
+      1 { sum = sum ^ 1515847693 }
+      2 { sum = wrap(sum * 29) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 90) }
+      5 { sum = ~sum ^ 14 }
+      6 { sum = sum ^ (sum >> 14) }
+      else { wrap(sum += 65550) }
+    }
+    match program[round * 96 + 14] {
+      0 { wrap(sum += 43) }
+      1 { sum = sum ^ 1515847694 }
+      2 { sum = wrap(sum * 31) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 91) }
+      5 { sum = ~sum ^ 15 }
+      6 { sum = sum ^ (sum >> 15) }
+      else { wrap(sum += 65551) }
+    }
+    match program[round * 96 + 15] {
+      0 { wrap(sum += 46) }
+      1 { sum = sum ^ 1515847695 }
+      2 { sum = wrap(sum * 33) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 92) }
+      5 { sum = ~sum ^ 16 }
+      6 { sum = sum ^ (sum >> 16) }
+      else { wrap(sum += 65552) }
+    }
+    match program[round * 96 + 16] {
+      0 { wrap(sum += 49) }
+      1 { sum = sum ^ 1515847696 }
+      2 { sum = wrap(sum * 35) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 93) }
+      5 { sum = ~sum ^ 17 }
+      6 { sum = sum ^ (sum >> 17) }
+      else { wrap(sum += 65553) }
+    }
+    match program[round * 96 + 17] {
+      0 { wrap(sum += 52) }
+      1 { sum = sum ^ 1515847697 }
+      2 { sum = wrap(sum * 37) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 94) }
+      5 { sum = ~sum ^ 18 }
+      6 { sum = sum ^ (sum >> 18) }
+      else { wrap(sum += 65554) }
+    }
+    match program[round * 96 + 18] {
+      0 { wrap(sum += 55) }
+      1 { sum = sum ^ 1515847698 }
+      2 { sum = wrap(sum * 39) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 95) }
+      5 { sum = ~sum ^ 19 }
+      6 { sum = sum ^ (sum >> 19) }
+      else { wrap(sum += 65555) }
+    }
+    match program[round * 96 + 19] {
+      0 { wrap(sum += 58) }
+      1 { sum = sum ^ 1515847699 }
+      2 { sum = wrap(sum * 41) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 96) }
+      5 { sum = ~sum ^ 20 }
+      6 { sum = sum ^ (sum >> 20) }
+      else { wrap(sum += 65556) }
+    }
+    match program[round * 96 + 20] {
+      0 { wrap(sum += 61) }
+      1 { sum = sum ^ 1515847700 }
+      2 { sum = wrap(sum * 43) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 97) }
+      5 { sum = ~sum ^ 21 }
+      6 { sum = sum ^ (sum >> 1) }
+      else { wrap(sum += 65557) }
+    }
+    match program[round * 96 + 21] {
+      0 { wrap(sum += 64) }
+      1 { sum = sum ^ 1515847701 }
+      2 { sum = wrap(sum * 45) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 98) }
+      5 { sum = ~sum ^ 22 }
+      6 { sum = sum ^ (sum >> 2) }
+      else { wrap(sum += 65558) }
+    }
+    match program[round * 96 + 22] {
+      0 { wrap(sum += 67) }
+      1 { sum = sum ^ 1515847702 }
+      2 { sum = wrap(sum * 47) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 99) }
+      5 { sum = ~sum ^ 23 }
+      6 { sum = sum ^ (sum >> 3) }
+      else { wrap(sum += 65559) }
+    }
+    match program[round * 96 + 23] {
+      0 { wrap(sum += 70) }
+      1 { sum = sum ^ 1515847703 }
+      2 { sum = wrap(sum * 49) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 100) }
+      5 { sum = ~sum ^ 24 }
+      6 { sum = sum ^ (sum >> 4) }
+      else { wrap(sum += 65560) }
+    }
+    match program[round * 96 + 24] {
+      0 { wrap(sum += 73) }
+      1 { sum = sum ^ 1515847704 }
+      2 { sum = wrap(sum * 51) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 101) }
+      5 { sum = ~sum ^ 25 }
+      6 { sum = sum ^ (sum >> 5) }
+      else { wrap(sum += 65561) }
+    }
+    match program[round * 96 + 25] {
+      0 { wrap(sum += 76) }
+      1 { sum = sum ^ 1515847705 }
+      2 { sum = wrap(sum * 53) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 102) }
+      5 { sum = ~sum ^ 26 }
+      6 { sum = sum ^ (sum >> 6) }
+      else { wrap(sum += 65562) }
+    }
+    match program[round * 96 + 26] {
+      0 { wrap(sum += 79) }
+      1 { sum = sum ^ 1515847706 }
+      2 { sum = wrap(sum * 55) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 103) }
+      5 { sum = ~sum ^ 27 }
+      6 { sum = sum ^ (sum >> 7) }
+      else { wrap(sum += 65563) }
+    }
+    match program[round * 96 + 27] {
+      0 { wrap(sum += 82) }
+      1 { sum = sum ^ 1515847707 }
+      2 { sum = wrap(sum * 57) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 104) }
+      5 { sum = ~sum ^ 28 }
+      6 { sum = sum ^ (sum >> 8) }
+      else { wrap(sum += 65564) }
+    }
+    match program[round * 96 + 28] {
+      0 { wrap(sum += 85) }
+      1 { sum = sum ^ 1515847708 }
+      2 { sum = wrap(sum * 59) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 105) }
+      5 { sum = ~sum ^ 29 }
+      6 { sum = sum ^ (sum >> 9) }
+      else { wrap(sum += 65565) }
+    }
+    match program[round * 96 + 29] {
+      0 { wrap(sum += 88) }
+      1 { sum = sum ^ 1515847709 }
+      2 { sum = wrap(sum * 61) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 106) }
+      5 { sum = ~sum ^ 30 }
+      6 { sum = sum ^ (sum >> 10) }
+      else { wrap(sum += 65566) }
+    }
+    match program[round * 96 + 30] {
+      0 { wrap(sum += 91) }
+      1 { sum = sum ^ 1515847710 }
+      2 { sum = wrap(sum * 63) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 107) }
+      5 { sum = ~sum ^ 31 }
+      6 { sum = sum ^ (sum >> 11) }
+      else { wrap(sum += 65567) }
+    }
+    match program[round * 96 + 31] {
+      0 { wrap(sum += 94) }
+      1 { sum = sum ^ 1515847711 }
+      2 { sum = wrap(sum * 65) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 108) }
+      5 { sum = ~sum ^ 32 }
+      6 { sum = sum ^ (sum >> 12) }
+      else { wrap(sum += 65568) }
+    }
+    match program[round * 96 + 32] {
+      0 { wrap(sum += 97) }
+      1 { sum = sum ^ 1515847712 }
+      2 { sum = wrap(sum * 67) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 109) }
+      5 { sum = ~sum ^ 33 }
+      6 { sum = sum ^ (sum >> 13) }
+      else { wrap(sum += 65569) }
+    }
+    match program[round * 96 + 33] {
+      0 { wrap(sum += 100) }
+      1 { sum = sum ^ 1515847713 }
+      2 { sum = wrap(sum * 69) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 110) }
+      5 { sum = ~sum ^ 34 }
+      6 { sum = sum ^ (sum >> 14) }
+      else { wrap(sum += 65570) }
+    }
+    match program[round * 96 + 34] {
+      0 { wrap(sum += 103) }
+      1 { sum = sum ^ 1515847714 }
+      2 { sum = wrap(sum * 71) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 111) }
+      5 { sum = ~sum ^ 35 }
+      6 { sum = sum ^ (sum >> 15) }
+      else { wrap(sum += 65571) }
+    }
+    match program[round * 96 + 35] {
+      0 { wrap(sum += 106) }
+      1 { sum = sum ^ 1515847715 }
+      2 { sum = wrap(sum * 73) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 112) }
+      5 { sum = ~sum ^ 36 }
+      6 { sum = sum ^ (sum >> 16) }
+      else { wrap(sum += 65572) }
+    }
+    match program[round * 96 + 36] {
+      0 { wrap(sum += 109) }
+      1 { sum = sum ^ 1515847716 }
+      2 { sum = wrap(sum * 75) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 113) }
+      5 { sum = ~sum ^ 37 }
+      6 { sum = sum ^ (sum >> 17) }
+      else { wrap(sum += 65573) }
+    }
+    match program[round * 96 + 37] {
+      0 { wrap(sum += 112) }
+      1 { sum = sum ^ 1515847717 }
+      2 { sum = wrap(sum * 77) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 114) }
+      5 { sum = ~sum ^ 38 }
+      6 { sum = sum ^ (sum >> 18) }
+      else { wrap(sum += 65574) }
+    }
+    match program[round * 96 + 38] {
+      0 { wrap(sum += 115) }
+      1 { sum = sum ^ 1515847718 }
+      2 { sum = wrap(sum * 79) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 115) }
+      5 { sum = ~sum ^ 39 }
+      6 { sum = sum ^ (sum >> 19) }
+      else { wrap(sum += 65575) }
+    }
+    match program[round * 96 + 39] {
+      0 { wrap(sum += 118) }
+      1 { sum = sum ^ 1515847719 }
+      2 { sum = wrap(sum * 81) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 116) }
+      5 { sum = ~sum ^ 40 }
+      6 { sum = sum ^ (sum >> 20) }
+      else { wrap(sum += 65576) }
+    }
+    match program[round * 96 + 40] {
+      0 { wrap(sum += 121) }
+      1 { sum = sum ^ 1515847720 }
+      2 { sum = wrap(sum * 83) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 117) }
+      5 { sum = ~sum ^ 41 }
+      6 { sum = sum ^ (sum >> 1) }
+      else { wrap(sum += 65577) }
+    }
+    match program[round * 96 + 41] {
+      0 { wrap(sum += 124) }
+      1 { sum = sum ^ 1515847721 }
+      2 { sum = wrap(sum * 85) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 118) }
+      5 { sum = ~sum ^ 42 }
+      6 { sum = sum ^ (sum >> 2) }
+      else { wrap(sum += 65578) }
+    }
+    match program[round * 96 + 42] {
+      0 { wrap(sum += 127) }
+      1 { sum = sum ^ 1515847722 }
+      2 { sum = wrap(sum * 87) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 119) }
+      5 { sum = ~sum ^ 43 }
+      6 { sum = sum ^ (sum >> 3) }
+      else { wrap(sum += 65579) }
+    }
+    match program[round * 96 + 43] {
+      0 { wrap(sum += 130) }
+      1 { sum = sum ^ 1515847723 }
+      2 { sum = wrap(sum * 89) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 120) }
+      5 { sum = ~sum ^ 44 }
+      6 { sum = sum ^ (sum >> 4) }
+      else { wrap(sum += 65580) }
+    }
+    match program[round * 96 + 44] {
+      0 { wrap(sum += 133) }
+      1 { sum = sum ^ 1515847724 }
+      2 { sum = wrap(sum * 91) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 121) }
+      5 { sum = ~sum ^ 45 }
+      6 { sum = sum ^ (sum >> 5) }
+      else { wrap(sum += 65581) }
+    }
+    match program[round * 96 + 45] {
+      0 { wrap(sum += 136) }
+      1 { sum = sum ^ 1515847725 }
+      2 { sum = wrap(sum * 93) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 122) }
+      5 { sum = ~sum ^ 46 }
+      6 { sum = sum ^ (sum >> 6) }
+      else { wrap(sum += 65582) }
+    }
+    match program[round * 96 + 46] {
+      0 { wrap(sum += 139) }
+      1 { sum = sum ^ 1515847726 }
+      2 { sum = wrap(sum * 95) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 123) }
+      5 { sum = ~sum ^ 47 }
+      6 { sum = sum ^ (sum >> 7) }
+      else { wrap(sum += 65583) }
+    }
+    match program[round * 96 + 47] {
+      0 { wrap(sum += 142) }
+      1 { sum = sum ^ 1515847727 }
+      2 { sum = wrap(sum * 97) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 124) }
+      5 { sum = ~sum ^ 48 }
+      6 { sum = sum ^ (sum >> 8) }
+      else { wrap(sum += 65584) }
+    }
+    match program[round * 96 + 48] {
+      0 { wrap(sum += 145) }
+      1 { sum = sum ^ 1515847728 }
+      2 { sum = wrap(sum * 99) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 125) }
+      5 { sum = ~sum ^ 49 }
+      6 { sum = sum ^ (sum >> 9) }
+      else { wrap(sum += 65585) }
+    }
+    match program[round * 96 + 49] {
+      0 { wrap(sum += 148) }
+      1 { sum = sum ^ 1515847729 }
+      2 { sum = wrap(sum * 101) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 126) }
+      5 { sum = ~sum ^ 50 }
+      6 { sum = sum ^ (sum >> 10) }
+      else { wrap(sum += 65586) }
+    }
+    match program[round * 96 + 50] {
+      0 { wrap(sum += 151) }
+      1 { sum = sum ^ 1515847730 }
+      2 { sum = wrap(sum * 103) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 127) }
+      5 { sum = ~sum ^ 51 }
+      6 { sum = sum ^ (sum >> 11) }
+      else { wrap(sum += 65587) }
+    }
+    match program[round * 96 + 51] {
+      0 { wrap(sum += 154) }
+      1 { sum = sum ^ 1515847731 }
+      2 { sum = wrap(sum * 105) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 128) }
+      5 { sum = ~sum ^ 52 }
+      6 { sum = sum ^ (sum >> 12) }
+      else { wrap(sum += 65588) }
+    }
+    match program[round * 96 + 52] {
+      0 { wrap(sum += 157) }
+      1 { sum = sum ^ 1515847732 }
+      2 { sum = wrap(sum * 107) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 129) }
+      5 { sum = ~sum ^ 53 }
+      6 { sum = sum ^ (sum >> 13) }
+      else { wrap(sum += 65589) }
+    }
+    match program[round * 96 + 53] {
+      0 { wrap(sum += 160) }
+      1 { sum = sum ^ 1515847733 }
+      2 { sum = wrap(sum * 109) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 130) }
+      5 { sum = ~sum ^ 54 }
+      6 { sum = sum ^ (sum >> 14) }
+      else { wrap(sum += 65590) }
+    }
+    match program[round * 96 + 54] {
+      0 { wrap(sum += 163) }
+      1 { sum = sum ^ 1515847734 }
+      2 { sum = wrap(sum * 111) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 131) }
+      5 { sum = ~sum ^ 55 }
+      6 { sum = sum ^ (sum >> 15) }
+      else { wrap(sum += 65591) }
+    }
+    match program[round * 96 + 55] {
+      0 { wrap(sum += 166) }
+      1 { sum = sum ^ 1515847735 }
+      2 { sum = wrap(sum * 113) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 132) }
+      5 { sum = ~sum ^ 56 }
+      6 { sum = sum ^ (sum >> 16) }
+      else { wrap(sum += 65592) }
+    }
+    match program[round * 96 + 56] {
+      0 { wrap(sum += 169) }
+      1 { sum = sum ^ 1515847736 }
+      2 { sum = wrap(sum * 115) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 133) }
+      5 { sum = ~sum ^ 57 }
+      6 { sum = sum ^ (sum >> 17) }
+      else { wrap(sum += 65593) }
+    }
+    match program[round * 96 + 57] {
+      0 { wrap(sum += 172) }
+      1 { sum = sum ^ 1515847737 }
+      2 { sum = wrap(sum * 117) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 134) }
+      5 { sum = ~sum ^ 58 }
+      6 { sum = sum ^ (sum >> 18) }
+      else { wrap(sum += 65594) }
+    }
+    match program[round * 96 + 58] {
+      0 { wrap(sum += 175) }
+      1 { sum = sum ^ 1515847738 }
+      2 { sum = wrap(sum * 119) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 135) }
+      5 { sum = ~sum ^ 59 }
+      6 { sum = sum ^ (sum >> 19) }
+      else { wrap(sum += 65595) }
+    }
+    match program[round * 96 + 59] {
+      0 { wrap(sum += 178) }
+      1 { sum = sum ^ 1515847739 }
+      2 { sum = wrap(sum * 121) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 136) }
+      5 { sum = ~sum ^ 60 }
+      6 { sum = sum ^ (sum >> 20) }
+      else { wrap(sum += 65596) }
+    }
+    match program[round * 96 + 60] {
+      0 { wrap(sum += 181) }
+      1 { sum = sum ^ 1515847740 }
+      2 { sum = wrap(sum * 123) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 137) }
+      5 { sum = ~sum ^ 61 }
+      6 { sum = sum ^ (sum >> 1) }
+      else { wrap(sum += 65597) }
+    }
+    match program[round * 96 + 61] {
+      0 { wrap(sum += 184) }
+      1 { sum = sum ^ 1515847741 }
+      2 { sum = wrap(sum * 125) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 138) }
+      5 { sum = ~sum ^ 62 }
+      6 { sum = sum ^ (sum >> 2) }
+      else { wrap(sum += 65598) }
+    }
+    match program[round * 96 + 62] {
+      0 { wrap(sum += 187) }
+      1 { sum = sum ^ 1515847742 }
+      2 { sum = wrap(sum * 127) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 139) }
+      5 { sum = ~sum ^ 63 }
+      6 { sum = sum ^ (sum >> 3) }
+      else { wrap(sum += 65599) }
+    }
+    match program[round * 96 + 63] {
+      0 { wrap(sum += 190) }
+      1 { sum = sum ^ 1515847743 }
+      2 { sum = wrap(sum * 129) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 140) }
+      5 { sum = ~sum ^ 64 }
+      6 { sum = sum ^ (sum >> 4) }
+      else { wrap(sum += 65600) }
+    }
+    match program[round * 96 + 64] {
+      0 { wrap(sum += 193) }
+      1 { sum = sum ^ 1515847744 }
+      2 { sum = wrap(sum * 131) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 141) }
+      5 { sum = ~sum ^ 65 }
+      6 { sum = sum ^ (sum >> 5) }
+      else { wrap(sum += 65601) }
+    }
+    match program[round * 96 + 65] {
+      0 { wrap(sum += 196) }
+      1 { sum = sum ^ 1515847745 }
+      2 { sum = wrap(sum * 133) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 142) }
+      5 { sum = ~sum ^ 66 }
+      6 { sum = sum ^ (sum >> 6) }
+      else { wrap(sum += 65602) }
+    }
+    match program[round * 96 + 66] {
+      0 { wrap(sum += 199) }
+      1 { sum = sum ^ 1515847746 }
+      2 { sum = wrap(sum * 135) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 143) }
+      5 { sum = ~sum ^ 67 }
+      6 { sum = sum ^ (sum >> 7) }
+      else { wrap(sum += 65603) }
+    }
+    match program[round * 96 + 67] {
+      0 { wrap(sum += 202) }
+      1 { sum = sum ^ 1515847747 }
+      2 { sum = wrap(sum * 137) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 144) }
+      5 { sum = ~sum ^ 68 }
+      6 { sum = sum ^ (sum >> 8) }
+      else { wrap(sum += 65604) }
+    }
+    match program[round * 96 + 68] {
+      0 { wrap(sum += 205) }
+      1 { sum = sum ^ 1515847748 }
+      2 { sum = wrap(sum * 139) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 145) }
+      5 { sum = ~sum ^ 69 }
+      6 { sum = sum ^ (sum >> 9) }
+      else { wrap(sum += 65605) }
+    }
+    match program[round * 96 + 69] {
+      0 { wrap(sum += 208) }
+      1 { sum = sum ^ 1515847749 }
+      2 { sum = wrap(sum * 141) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 146) }
+      5 { sum = ~sum ^ 70 }
+      6 { sum = sum ^ (sum >> 10) }
+      else { wrap(sum += 65606) }
+    }
+    match program[round * 96 + 70] {
+      0 { wrap(sum += 211) }
+      1 { sum = sum ^ 1515847750 }
+      2 { sum = wrap(sum * 143) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 147) }
+      5 { sum = ~sum ^ 71 }
+      6 { sum = sum ^ (sum >> 11) }
+      else { wrap(sum += 65607) }
+    }
+    match program[round * 96 + 71] {
+      0 { wrap(sum += 214) }
+      1 { sum = sum ^ 1515847751 }
+      2 { sum = wrap(sum * 145) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 148) }
+      5 { sum = ~sum ^ 72 }
+      6 { sum = sum ^ (sum >> 12) }
+      else { wrap(sum += 65608) }
+    }
+    match program[round * 96 + 72] {
+      0 { wrap(sum += 217) }
+      1 { sum = sum ^ 1515847752 }
+      2 { sum = wrap(sum * 147) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 149) }
+      5 { sum = ~sum ^ 73 }
+      6 { sum = sum ^ (sum >> 13) }
+      else { wrap(sum += 65609) }
+    }
+    match program[round * 96 + 73] {
+      0 { wrap(sum += 220) }
+      1 { sum = sum ^ 1515847753 }
+      2 { sum = wrap(sum * 149) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 150) }
+      5 { sum = ~sum ^ 74 }
+      6 { sum = sum ^ (sum >> 14) }
+      else { wrap(sum += 65610) }
+    }
+    match program[round * 96 + 74] {
+      0 { wrap(sum += 223) }
+      1 { sum = sum ^ 1515847754 }
+      2 { sum = wrap(sum * 151) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 151) }
+      5 { sum = ~sum ^ 75 }
+      6 { sum = sum ^ (sum >> 15) }
+      else { wrap(sum += 65611) }
+    }
+    match program[round * 96 + 75] {
+      0 { wrap(sum += 226) }
+      1 { sum = sum ^ 1515847755 }
+      2 { sum = wrap(sum * 153) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 152) }
+      5 { sum = ~sum ^ 76 }
+      6 { sum = sum ^ (sum >> 16) }
+      else { wrap(sum += 65612) }
+    }
+    match program[round * 96 + 76] {
+      0 { wrap(sum += 229) }
+      1 { sum = sum ^ 1515847756 }
+      2 { sum = wrap(sum * 155) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 153) }
+      5 { sum = ~sum ^ 77 }
+      6 { sum = sum ^ (sum >> 17) }
+      else { wrap(sum += 65613) }
+    }
+    match program[round * 96 + 77] {
+      0 { wrap(sum += 232) }
+      1 { sum = sum ^ 1515847757 }
+      2 { sum = wrap(sum * 157) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 154) }
+      5 { sum = ~sum ^ 78 }
+      6 { sum = sum ^ (sum >> 18) }
+      else { wrap(sum += 65614) }
+    }
+    match program[round * 96 + 78] {
+      0 { wrap(sum += 235) }
+      1 { sum = sum ^ 1515847758 }
+      2 { sum = wrap(sum * 159) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 155) }
+      5 { sum = ~sum ^ 79 }
+      6 { sum = sum ^ (sum >> 19) }
+      else { wrap(sum += 65615) }
+    }
+    match program[round * 96 + 79] {
+      0 { wrap(sum += 238) }
+      1 { sum = sum ^ 1515847759 }
+      2 { sum = wrap(sum * 161) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 156) }
+      5 { sum = ~sum ^ 80 }
+      6 { sum = sum ^ (sum >> 20) }
+      else { wrap(sum += 65616) }
+    }
+    match program[round * 96 + 80] {
+      0 { wrap(sum += 241) }
+      1 { sum = sum ^ 1515847760 }
+      2 { sum = wrap(sum * 163) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 157) }
+      5 { sum = ~sum ^ 81 }
+      6 { sum = sum ^ (sum >> 1) }
+      else { wrap(sum += 65617) }
+    }
+    match program[round * 96 + 81] {
+      0 { wrap(sum += 244) }
+      1 { sum = sum ^ 1515847761 }
+      2 { sum = wrap(sum * 165) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 158) }
+      5 { sum = ~sum ^ 82 }
+      6 { sum = sum ^ (sum >> 2) }
+      else { wrap(sum += 65618) }
+    }
+    match program[round * 96 + 82] {
+      0 { wrap(sum += 247) }
+      1 { sum = sum ^ 1515847762 }
+      2 { sum = wrap(sum * 167) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 159) }
+      5 { sum = ~sum ^ 83 }
+      6 { sum = sum ^ (sum >> 3) }
+      else { wrap(sum += 65619) }
+    }
+    match program[round * 96 + 83] {
+      0 { wrap(sum += 250) }
+      1 { sum = sum ^ 1515847763 }
+      2 { sum = wrap(sum * 169) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 160) }
+      5 { sum = ~sum ^ 84 }
+      6 { sum = sum ^ (sum >> 4) }
+      else { wrap(sum += 65620) }
+    }
+    match program[round * 96 + 84] {
+      0 { wrap(sum += 253) }
+      1 { sum = sum ^ 1515847764 }
+      2 { sum = wrap(sum * 171) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 161) }
+      5 { sum = ~sum ^ 85 }
+      6 { sum = sum ^ (sum >> 5) }
+      else { wrap(sum += 65621) }
+    }
+    match program[round * 96 + 85] {
+      0 { wrap(sum += 256) }
+      1 { sum = sum ^ 1515847765 }
+      2 { sum = wrap(sum * 173) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 162) }
+      5 { sum = ~sum ^ 86 }
+      6 { sum = sum ^ (sum >> 6) }
+      else { wrap(sum += 65622) }
+    }
+    match program[round * 96 + 86] {
+      0 { wrap(sum += 259) }
+      1 { sum = sum ^ 1515847766 }
+      2 { sum = wrap(sum * 175) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 163) }
+      5 { sum = ~sum ^ 87 }
+      6 { sum = sum ^ (sum >> 7) }
+      else { wrap(sum += 65623) }
+    }
+    match program[round * 96 + 87] {
+      0 { wrap(sum += 262) }
+      1 { sum = sum ^ 1515847767 }
+      2 { sum = wrap(sum * 177) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 164) }
+      5 { sum = ~sum ^ 88 }
+      6 { sum = sum ^ (sum >> 8) }
+      else { wrap(sum += 65624) }
+    }
+    match program[round * 96 + 88] {
+      0 { wrap(sum += 265) }
+      1 { sum = sum ^ 1515847768 }
+      2 { sum = wrap(sum * 179) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 165) }
+      5 { sum = ~sum ^ 89 }
+      6 { sum = sum ^ (sum >> 9) }
+      else { wrap(sum += 65625) }
+    }
+    match program[round * 96 + 89] {
+      0 { wrap(sum += 268) }
+      1 { sum = sum ^ 1515847769 }
+      2 { sum = wrap(sum * 181) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 166) }
+      5 { sum = ~sum ^ 90 }
+      6 { sum = sum ^ (sum >> 10) }
+      else { wrap(sum += 65626) }
+    }
+    match program[round * 96 + 90] {
+      0 { wrap(sum += 271) }
+      1 { sum = sum ^ 1515847770 }
+      2 { sum = wrap(sum * 183) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 167) }
+      5 { sum = ~sum ^ 91 }
+      6 { sum = sum ^ (sum >> 11) }
+      else { wrap(sum += 65627) }
+    }
+    match program[round * 96 + 91] {
+      0 { wrap(sum += 274) }
+      1 { sum = sum ^ 1515847771 }
+      2 { sum = wrap(sum * 185) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 168) }
+      5 { sum = ~sum ^ 92 }
+      6 { sum = sum ^ (sum >> 12) }
+      else { wrap(sum += 65628) }
+    }
+    match program[round * 96 + 92] {
+      0 { wrap(sum += 277) }
+      1 { sum = sum ^ 1515847772 }
+      2 { sum = wrap(sum * 187) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 169) }
+      5 { sum = ~sum ^ 93 }
+      6 { sum = sum ^ (sum >> 13) }
+      else { wrap(sum += 65629) }
+    }
+    match program[round * 96 + 93] {
+      0 { wrap(sum += 280) }
+      1 { sum = sum ^ 1515847773 }
+      2 { sum = wrap(sum * 189) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 170) }
+      5 { sum = ~sum ^ 94 }
+      6 { sum = sum ^ (sum >> 14) }
+      else { wrap(sum += 65630) }
+    }
+    match program[round * 96 + 94] {
+      0 { wrap(sum += 283) }
+      1 { sum = sum ^ 1515847774 }
+      2 { sum = wrap(sum * 191) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 171) }
+      5 { sum = ~sum ^ 95 }
+      6 { sum = sum ^ (sum >> 15) }
+      else { wrap(sum += 65631) }
+    }
+    match program[round * 96 + 95] {
+      0 { wrap(sum += 286) }
+      1 { sum = sum ^ 1515847775 }
+      2 { sum = wrap(sum * 193) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 172) }
+      5 { sum = ~sum ^ 96 }
+      6 { sum = sum ^ (sum >> 16) }
+      else { wrap(sum += 65632) }
+    }
+  }
+  return sum
+}
+
+workload crowd_drawn8(seed: u64, first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 8) }
+  crowd8(program = program, first = first)
+}
+
+workload crowd_round8(first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8((k % 96) * 5 % 8 % 8) }
+  crowd8(program = program, first = first)
+}
+
+fn crowd9(program: [u8], first: u32) -> u32 where length(program) == 384 {
+  var sum = first
+  for round in 0..4 {
+    match program[round * 96 + 0] {
+      0 { wrap(sum += 1) }
+      1 { sum = sum ^ 1515847680 }
+      2 { sum = wrap(sum * 3) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 77) }
+      5 { sum = ~sum ^ 1 }
+      6 { sum = sum ^ (sum >> 1) }
+      7 { wrap(sum += 65537) }
+      else { sum = wrap(sum * 5) }
+    }
+    match program[round * 96 + 1] {
+      0 { wrap(sum += 4) }
+      1 { sum = sum ^ 1515847681 }
+      2 { sum = wrap(sum * 5) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 78) }
+      5 { sum = ~sum ^ 2 }
+      6 { sum = sum ^ (sum >> 2) }
+      7 { wrap(sum += 65538) }
+      else { sum = wrap(sum * 9) }
+    }
+    match program[round * 96 + 2] {
+      0 { wrap(sum += 7) }
+      1 { sum = sum ^ 1515847682 }
+      2 { sum = wrap(sum * 7) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 79) }
+      5 { sum = ~sum ^ 3 }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 65539) }
+      else { sum = wrap(sum * 13) }
+    }
+    match program[round * 96 + 3] {
+      0 { wrap(sum += 10) }
+      1 { sum = sum ^ 1515847683 }
+      2 { sum = wrap(sum * 9) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 80) }
+      5 { sum = ~sum ^ 4 }
+      6 { sum = sum ^ (sum >> 4) }
+      7 { wrap(sum += 65540) }
+      else { sum = wrap(sum * 17) }
+    }
+    match program[round * 96 + 4] {
+      0 { wrap(sum += 13) }
+      1 { sum = sum ^ 1515847684 }
+      2 { sum = wrap(sum * 11) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 81) }
+      5 { sum = ~sum ^ 5 }
+      6 { sum = sum ^ (sum >> 5) }
+      7 { wrap(sum += 65541) }
+      else { sum = wrap(sum * 21) }
+    }
+    match program[round * 96 + 5] {
+      0 { wrap(sum += 16) }
+      1 { sum = sum ^ 1515847685 }
+      2 { sum = wrap(sum * 13) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 82) }
+      5 { sum = ~sum ^ 6 }
+      6 { sum = sum ^ (sum >> 6) }
+      7 { wrap(sum += 65542) }
+      else { sum = wrap(sum * 25) }
+    }
+    match program[round * 96 + 6] {
+      0 { wrap(sum += 19) }
+      1 { sum = sum ^ 1515847686 }
+      2 { sum = wrap(sum * 15) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 83) }
+      5 { sum = ~sum ^ 7 }
+      6 { sum = sum ^ (sum >> 7) }
+      7 { wrap(sum += 65543) }
+      else { sum = wrap(sum * 29) }
+    }
+    match program[round * 96 + 7] {
+      0 { wrap(sum += 22) }
+      1 { sum = sum ^ 1515847687 }
+      2 { sum = wrap(sum * 17) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 84) }
+      5 { sum = ~sum ^ 8 }
+      6 { sum = sum ^ (sum >> 8) }
+      7 { wrap(sum += 65544) }
+      else { sum = wrap(sum * 33) }
+    }
+    match program[round * 96 + 8] {
+      0 { wrap(sum += 25) }
+      1 { sum = sum ^ 1515847688 }
+      2 { sum = wrap(sum * 19) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 85) }
+      5 { sum = ~sum ^ 9 }
+      6 { sum = sum ^ (sum >> 9) }
+      7 { wrap(sum += 65545) }
+      else { sum = wrap(sum * 37) }
+    }
+    match program[round * 96 + 9] {
+      0 { wrap(sum += 28) }
+      1 { sum = sum ^ 1515847689 }
+      2 { sum = wrap(sum * 21) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 86) }
+      5 { sum = ~sum ^ 10 }
+      6 { sum = sum ^ (sum >> 10) }
+      7 { wrap(sum += 65546) }
+      else { sum = wrap(sum * 41) }
+    }
+    match program[round * 96 + 10] {
+      0 { wrap(sum += 31) }
+      1 { sum = sum ^ 1515847690 }
+      2 { sum = wrap(sum * 23) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 87) }
+      5 { sum = ~sum ^ 11 }
+      6 { sum = sum ^ (sum >> 11) }
+      7 { wrap(sum += 65547) }
+      else { sum = wrap(sum * 45) }
+    }
+    match program[round * 96 + 11] {
+      0 { wrap(sum += 34) }
+      1 { sum = sum ^ 1515847691 }
+      2 { sum = wrap(sum * 25) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 88) }
+      5 { sum = ~sum ^ 12 }
+      6 { sum = sum ^ (sum >> 12) }
+      7 { wrap(sum += 65548) }
+      else { sum = wrap(sum * 49) }
+    }
+    match program[round * 96 + 12] {
+      0 { wrap(sum += 37) }
+      1 { sum = sum ^ 1515847692 }
+      2 { sum = wrap(sum * 27) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 89) }
+      5 { sum = ~sum ^ 13 }
+      6 { sum = sum ^ (sum >> 13) }
+      7 { wrap(sum += 65549) }
+      else { sum = wrap(sum * 53) }
+    }
+    match program[round * 96 + 13] {
+      0 { wrap(sum += 40) }
+      1 { sum = sum ^ 1515847693 }
+      2 { sum = wrap(sum * 29) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 90) }
+      5 { sum = ~sum ^ 14 }
+      6 { sum = sum ^ (sum >> 14) }
+      7 { wrap(sum += 65550) }
+      else { sum = wrap(sum * 57) }
+    }
+    match program[round * 96 + 14] {
+      0 { wrap(sum += 43) }
+      1 { sum = sum ^ 1515847694 }
+      2 { sum = wrap(sum * 31) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 91) }
+      5 { sum = ~sum ^ 15 }
+      6 { sum = sum ^ (sum >> 15) }
+      7 { wrap(sum += 65551) }
+      else { sum = wrap(sum * 61) }
+    }
+    match program[round * 96 + 15] {
+      0 { wrap(sum += 46) }
+      1 { sum = sum ^ 1515847695 }
+      2 { sum = wrap(sum * 33) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 92) }
+      5 { sum = ~sum ^ 16 }
+      6 { sum = sum ^ (sum >> 16) }
+      7 { wrap(sum += 65552) }
+      else { sum = wrap(sum * 65) }
+    }
+    match program[round * 96 + 16] {
+      0 { wrap(sum += 49) }
+      1 { sum = sum ^ 1515847696 }
+      2 { sum = wrap(sum * 35) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 93) }
+      5 { sum = ~sum ^ 17 }
+      6 { sum = sum ^ (sum >> 17) }
+      7 { wrap(sum += 65553) }
+      else { sum = wrap(sum * 69) }
+    }
+    match program[round * 96 + 17] {
+      0 { wrap(sum += 52) }
+      1 { sum = sum ^ 1515847697 }
+      2 { sum = wrap(sum * 37) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 94) }
+      5 { sum = ~sum ^ 18 }
+      6 { sum = sum ^ (sum >> 18) }
+      7 { wrap(sum += 65554) }
+      else { sum = wrap(sum * 73) }
+    }
+    match program[round * 96 + 18] {
+      0 { wrap(sum += 55) }
+      1 { sum = sum ^ 1515847698 }
+      2 { sum = wrap(sum * 39) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 95) }
+      5 { sum = ~sum ^ 19 }
+      6 { sum = sum ^ (sum >> 19) }
+      7 { wrap(sum += 65555) }
+      else { sum = wrap(sum * 77) }
+    }
+    match program[round * 96 + 19] {
+      0 { wrap(sum += 58) }
+      1 { sum = sum ^ 1515847699 }
+      2 { sum = wrap(sum * 41) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 96) }
+      5 { sum = ~sum ^ 20 }
+      6 { sum = sum ^ (sum >> 20) }
+      7 { wrap(sum += 65556) }
+      else { sum = wrap(sum * 81) }
+    }
+    match program[round * 96 + 20] {
+      0 { wrap(sum += 61) }
+      1 { sum = sum ^ 1515847700 }
+      2 { sum = wrap(sum * 43) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 97) }
+      5 { sum = ~sum ^ 21 }
+      6 { sum = sum ^ (sum >> 1) }
+      7 { wrap(sum += 65557) }
+      else { sum = wrap(sum * 85) }
+    }
+    match program[round * 96 + 21] {
+      0 { wrap(sum += 64) }
+      1 { sum = sum ^ 1515847701 }
+      2 { sum = wrap(sum * 45) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 98) }
+      5 { sum = ~sum ^ 22 }
+      6 { sum = sum ^ (sum >> 2) }
+      7 { wrap(sum += 65558) }
+      else { sum = wrap(sum * 89) }
+    }
+    match program[round * 96 + 22] {
+      0 { wrap(sum += 67) }
+      1 { sum = sum ^ 1515847702 }
+      2 { sum = wrap(sum * 47) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 99) }
+      5 { sum = ~sum ^ 23 }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 65559) }
+      else { sum = wrap(sum * 93) }
+    }
+    match program[round * 96 + 23] {
+      0 { wrap(sum += 70) }
+      1 { sum = sum ^ 1515847703 }
+      2 { sum = wrap(sum * 49) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 100) }
+      5 { sum = ~sum ^ 24 }
+      6 { sum = sum ^ (sum >> 4) }
+      7 { wrap(sum += 65560) }
+      else { sum = wrap(sum * 97) }
+    }
+    match program[round * 96 + 24] {
+      0 { wrap(sum += 73) }
+      1 { sum = sum ^ 1515847704 }
+      2 { sum = wrap(sum * 51) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 101) }
+      5 { sum = ~sum ^ 25 }
+      6 { sum = sum ^ (sum >> 5) }
+      7 { wrap(sum += 65561) }
+      else { sum = wrap(sum * 101) }
+    }
+    match program[round * 96 + 25] {
+      0 { wrap(sum += 76) }
+      1 { sum = sum ^ 1515847705 }
+      2 { sum = wrap(sum * 53) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 102) }
+      5 { sum = ~sum ^ 26 }
+      6 { sum = sum ^ (sum >> 6) }
+      7 { wrap(sum += 65562) }
+      else { sum = wrap(sum * 105) }
+    }
+    match program[round * 96 + 26] {
+      0 { wrap(sum += 79) }
+      1 { sum = sum ^ 1515847706 }
+      2 { sum = wrap(sum * 55) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 103) }
+      5 { sum = ~sum ^ 27 }
+      6 { sum = sum ^ (sum >> 7) }
+      7 { wrap(sum += 65563) }
+      else { sum = wrap(sum * 109) }
+    }
+    match program[round * 96 + 27] {
+      0 { wrap(sum += 82) }
+      1 { sum = sum ^ 1515847707 }
+      2 { sum = wrap(sum * 57) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 104) }
+      5 { sum = ~sum ^ 28 }
+      6 { sum = sum ^ (sum >> 8) }
+      7 { wrap(sum += 65564) }
+      else { sum = wrap(sum * 113) }
+    }
+    match program[round * 96 + 28] {
+      0 { wrap(sum += 85) }
+      1 { sum = sum ^ 1515847708 }
+      2 { sum = wrap(sum * 59) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 105) }
+      5 { sum = ~sum ^ 29 }
+      6 { sum = sum ^ (sum >> 9) }
+      7 { wrap(sum += 65565) }
+      else { sum = wrap(sum * 117) }
+    }
+    match program[round * 96 + 29] {
+      0 { wrap(sum += 88) }
+      1 { sum = sum ^ 1515847709 }
+      2 { sum = wrap(sum * 61) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 106) }
+      5 { sum = ~sum ^ 30 }
+      6 { sum = sum ^ (sum >> 10) }
+      7 { wrap(sum += 65566) }
+      else { sum = wrap(sum * 121) }
+    }
+    match program[round * 96 + 30] {
+      0 { wrap(sum += 91) }
+      1 { sum = sum ^ 1515847710 }
+      2 { sum = wrap(sum * 63) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 107) }
+      5 { sum = ~sum ^ 31 }
+      6 { sum = sum ^ (sum >> 11) }
+      7 { wrap(sum += 65567) }
+      else { sum = wrap(sum * 125) }
+    }
+    match program[round * 96 + 31] {
+      0 { wrap(sum += 94) }
+      1 { sum = sum ^ 1515847711 }
+      2 { sum = wrap(sum * 65) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 108) }
+      5 { sum = ~sum ^ 32 }
+      6 { sum = sum ^ (sum >> 12) }
+      7 { wrap(sum += 65568) }
+      else { sum = wrap(sum * 129) }
+    }
+    match program[round * 96 + 32] {
+      0 { wrap(sum += 97) }
+      1 { sum = sum ^ 1515847712 }
+      2 { sum = wrap(sum * 67) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 109) }
+      5 { sum = ~sum ^ 33 }
+      6 { sum = sum ^ (sum >> 13) }
+      7 { wrap(sum += 65569) }
+      else { sum = wrap(sum * 133) }
+    }
+    match program[round * 96 + 33] {
+      0 { wrap(sum += 100) }
+      1 { sum = sum ^ 1515847713 }
+      2 { sum = wrap(sum * 69) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 110) }
+      5 { sum = ~sum ^ 34 }
+      6 { sum = sum ^ (sum >> 14) }
+      7 { wrap(sum += 65570) }
+      else { sum = wrap(sum * 137) }
+    }
+    match program[round * 96 + 34] {
+      0 { wrap(sum += 103) }
+      1 { sum = sum ^ 1515847714 }
+      2 { sum = wrap(sum * 71) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 111) }
+      5 { sum = ~sum ^ 35 }
+      6 { sum = sum ^ (sum >> 15) }
+      7 { wrap(sum += 65571) }
+      else { sum = wrap(sum * 141) }
+    }
+    match program[round * 96 + 35] {
+      0 { wrap(sum += 106) }
+      1 { sum = sum ^ 1515847715 }
+      2 { sum = wrap(sum * 73) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 112) }
+      5 { sum = ~sum ^ 36 }
+      6 { sum = sum ^ (sum >> 16) }
+      7 { wrap(sum += 65572) }
+      else { sum = wrap(sum * 145) }
+    }
+    match program[round * 96 + 36] {
+      0 { wrap(sum += 109) }
+      1 { sum = sum ^ 1515847716 }
+      2 { sum = wrap(sum * 75) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 113) }
+      5 { sum = ~sum ^ 37 }
+      6 { sum = sum ^ (sum >> 17) }
+      7 { wrap(sum += 65573) }
+      else { sum = wrap(sum * 149) }
+    }
+    match program[round * 96 + 37] {
+      0 { wrap(sum += 112) }
+      1 { sum = sum ^ 1515847717 }
+      2 { sum = wrap(sum * 77) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 114) }
+      5 { sum = ~sum ^ 38 }
+      6 { sum = sum ^ (sum >> 18) }
+      7 { wrap(sum += 65574) }
+      else { sum = wrap(sum * 153) }
+    }
+    match program[round * 96 + 38] {
+      0 { wrap(sum += 115) }
+      1 { sum = sum ^ 1515847718 }
+      2 { sum = wrap(sum * 79) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 115) }
+      5 { sum = ~sum ^ 39 }
+      6 { sum = sum ^ (sum >> 19) }
+      7 { wrap(sum += 65575) }
+      else { sum = wrap(sum * 157) }
+    }
+    match program[round * 96 + 39] {
+      0 { wrap(sum += 118) }
+      1 { sum = sum ^ 1515847719 }
+      2 { sum = wrap(sum * 81) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 116) }
+      5 { sum = ~sum ^ 40 }
+      6 { sum = sum ^ (sum >> 20) }
+      7 { wrap(sum += 65576) }
+      else { sum = wrap(sum * 161) }
+    }
+    match program[round * 96 + 40] {
+      0 { wrap(sum += 121) }
+      1 { sum = sum ^ 1515847720 }
+      2 { sum = wrap(sum * 83) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 117) }
+      5 { sum = ~sum ^ 41 }
+      6 { sum = sum ^ (sum >> 1) }
+      7 { wrap(sum += 65577) }
+      else { sum = wrap(sum * 165) }
+    }
+    match program[round * 96 + 41] {
+      0 { wrap(sum += 124) }
+      1 { sum = sum ^ 1515847721 }
+      2 { sum = wrap(sum * 85) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 118) }
+      5 { sum = ~sum ^ 42 }
+      6 { sum = sum ^ (sum >> 2) }
+      7 { wrap(sum += 65578) }
+      else { sum = wrap(sum * 169) }
+    }
+    match program[round * 96 + 42] {
+      0 { wrap(sum += 127) }
+      1 { sum = sum ^ 1515847722 }
+      2 { sum = wrap(sum * 87) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 119) }
+      5 { sum = ~sum ^ 43 }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 65579) }
+      else { sum = wrap(sum * 173) }
+    }
+    match program[round * 96 + 43] {
+      0 { wrap(sum += 130) }
+      1 { sum = sum ^ 1515847723 }
+      2 { sum = wrap(sum * 89) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 120) }
+      5 { sum = ~sum ^ 44 }
+      6 { sum = sum ^ (sum >> 4) }
+      7 { wrap(sum += 65580) }
+      else { sum = wrap(sum * 177) }
+    }
+    match program[round * 96 + 44] {
+      0 { wrap(sum += 133) }
+      1 { sum = sum ^ 1515847724 }
+      2 { sum = wrap(sum * 91) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 121) }
+      5 { sum = ~sum ^ 45 }
+      6 { sum = sum ^ (sum >> 5) }
+      7 { wrap(sum += 65581) }
+      else { sum = wrap(sum * 181) }
+    }
+    match program[round * 96 + 45] {
+      0 { wrap(sum += 136) }
+      1 { sum = sum ^ 1515847725 }
+      2 { sum = wrap(sum * 93) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 122) }
+      5 { sum = ~sum ^ 46 }
+      6 { sum = sum ^ (sum >> 6) }
+      7 { wrap(sum += 65582) }
+      else { sum = wrap(sum * 185) }
+    }
+    match program[round * 96 + 46] {
+      0 { wrap(sum += 139) }
+      1 { sum = sum ^ 1515847726 }
+      2 { sum = wrap(sum * 95) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 123) }
+      5 { sum = ~sum ^ 47 }
+      6 { sum = sum ^ (sum >> 7) }
+      7 { wrap(sum += 65583) }
+      else { sum = wrap(sum * 189) }
+    }
+    match program[round * 96 + 47] {
+      0 { wrap(sum += 142) }
+      1 { sum = sum ^ 1515847727 }
+      2 { sum = wrap(sum * 97) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 124) }
+      5 { sum = ~sum ^ 48 }
+      6 { sum = sum ^ (sum >> 8) }
+      7 { wrap(sum += 65584) }
+      else { sum = wrap(sum * 193) }
+    }
+    match program[round * 96 + 48] {
+      0 { wrap(sum += 145) }
+      1 { sum = sum ^ 1515847728 }
+      2 { sum = wrap(sum * 99) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 125) }
+      5 { sum = ~sum ^ 49 }
+      6 { sum = sum ^ (sum >> 9) }
+      7 { wrap(sum += 65585) }
+      else { sum = wrap(sum * 197) }
+    }
+    match program[round * 96 + 49] {
+      0 { wrap(sum += 148) }
+      1 { sum = sum ^ 1515847729 }
+      2 { sum = wrap(sum * 101) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 126) }
+      5 { sum = ~sum ^ 50 }
+      6 { sum = sum ^ (sum >> 10) }
+      7 { wrap(sum += 65586) }
+      else { sum = wrap(sum * 201) }
+    }
+    match program[round * 96 + 50] {
+      0 { wrap(sum += 151) }
+      1 { sum = sum ^ 1515847730 }
+      2 { sum = wrap(sum * 103) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 127) }
+      5 { sum = ~sum ^ 51 }
+      6 { sum = sum ^ (sum >> 11) }
+      7 { wrap(sum += 65587) }
+      else { sum = wrap(sum * 205) }
+    }
+    match program[round * 96 + 51] {
+      0 { wrap(sum += 154) }
+      1 { sum = sum ^ 1515847731 }
+      2 { sum = wrap(sum * 105) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 128) }
+      5 { sum = ~sum ^ 52 }
+      6 { sum = sum ^ (sum >> 12) }
+      7 { wrap(sum += 65588) }
+      else { sum = wrap(sum * 209) }
+    }
+    match program[round * 96 + 52] {
+      0 { wrap(sum += 157) }
+      1 { sum = sum ^ 1515847732 }
+      2 { sum = wrap(sum * 107) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 129) }
+      5 { sum = ~sum ^ 53 }
+      6 { sum = sum ^ (sum >> 13) }
+      7 { wrap(sum += 65589) }
+      else { sum = wrap(sum * 213) }
+    }
+    match program[round * 96 + 53] {
+      0 { wrap(sum += 160) }
+      1 { sum = sum ^ 1515847733 }
+      2 { sum = wrap(sum * 109) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 130) }
+      5 { sum = ~sum ^ 54 }
+      6 { sum = sum ^ (sum >> 14) }
+      7 { wrap(sum += 65590) }
+      else { sum = wrap(sum * 217) }
+    }
+    match program[round * 96 + 54] {
+      0 { wrap(sum += 163) }
+      1 { sum = sum ^ 1515847734 }
+      2 { sum = wrap(sum * 111) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 131) }
+      5 { sum = ~sum ^ 55 }
+      6 { sum = sum ^ (sum >> 15) }
+      7 { wrap(sum += 65591) }
+      else { sum = wrap(sum * 221) }
+    }
+    match program[round * 96 + 55] {
+      0 { wrap(sum += 166) }
+      1 { sum = sum ^ 1515847735 }
+      2 { sum = wrap(sum * 113) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 132) }
+      5 { sum = ~sum ^ 56 }
+      6 { sum = sum ^ (sum >> 16) }
+      7 { wrap(sum += 65592) }
+      else { sum = wrap(sum * 225) }
+    }
+    match program[round * 96 + 56] {
+      0 { wrap(sum += 169) }
+      1 { sum = sum ^ 1515847736 }
+      2 { sum = wrap(sum * 115) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 133) }
+      5 { sum = ~sum ^ 57 }
+      6 { sum = sum ^ (sum >> 17) }
+      7 { wrap(sum += 65593) }
+      else { sum = wrap(sum * 229) }
+    }
+    match program[round * 96 + 57] {
+      0 { wrap(sum += 172) }
+      1 { sum = sum ^ 1515847737 }
+      2 { sum = wrap(sum * 117) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 134) }
+      5 { sum = ~sum ^ 58 }
+      6 { sum = sum ^ (sum >> 18) }
+      7 { wrap(sum += 65594) }
+      else { sum = wrap(sum * 233) }
+    }
+    match program[round * 96 + 58] {
+      0 { wrap(sum += 175) }
+      1 { sum = sum ^ 1515847738 }
+      2 { sum = wrap(sum * 119) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 135) }
+      5 { sum = ~sum ^ 59 }
+      6 { sum = sum ^ (sum >> 19) }
+      7 { wrap(sum += 65595) }
+      else { sum = wrap(sum * 237) }
+    }
+    match program[round * 96 + 59] {
+      0 { wrap(sum += 178) }
+      1 { sum = sum ^ 1515847739 }
+      2 { sum = wrap(sum * 121) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 136) }
+      5 { sum = ~sum ^ 60 }
+      6 { sum = sum ^ (sum >> 20) }
+      7 { wrap(sum += 65596) }
+      else { sum = wrap(sum * 241) }
+    }
+    match program[round * 96 + 60] {
+      0 { wrap(sum += 181) }
+      1 { sum = sum ^ 1515847740 }
+      2 { sum = wrap(sum * 123) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 137) }
+      5 { sum = ~sum ^ 61 }
+      6 { sum = sum ^ (sum >> 1) }
+      7 { wrap(sum += 65597) }
+      else { sum = wrap(sum * 245) }
+    }
+    match program[round * 96 + 61] {
+      0 { wrap(sum += 184) }
+      1 { sum = sum ^ 1515847741 }
+      2 { sum = wrap(sum * 125) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 138) }
+      5 { sum = ~sum ^ 62 }
+      6 { sum = sum ^ (sum >> 2) }
+      7 { wrap(sum += 65598) }
+      else { sum = wrap(sum * 249) }
+    }
+    match program[round * 96 + 62] {
+      0 { wrap(sum += 187) }
+      1 { sum = sum ^ 1515847742 }
+      2 { sum = wrap(sum * 127) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 139) }
+      5 { sum = ~sum ^ 63 }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 65599) }
+      else { sum = wrap(sum * 253) }
+    }
+    match program[round * 96 + 63] {
+      0 { wrap(sum += 190) }
+      1 { sum = sum ^ 1515847743 }
+      2 { sum = wrap(sum * 129) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 140) }
+      5 { sum = ~sum ^ 64 }
+      6 { sum = sum ^ (sum >> 4) }
+      7 { wrap(sum += 65600) }
+      else { sum = wrap(sum * 257) }
+    }
+    match program[round * 96 + 64] {
+      0 { wrap(sum += 193) }
+      1 { sum = sum ^ 1515847744 }
+      2 { sum = wrap(sum * 131) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 141) }
+      5 { sum = ~sum ^ 65 }
+      6 { sum = sum ^ (sum >> 5) }
+      7 { wrap(sum += 65601) }
+      else { sum = wrap(sum * 261) }
+    }
+    match program[round * 96 + 65] {
+      0 { wrap(sum += 196) }
+      1 { sum = sum ^ 1515847745 }
+      2 { sum = wrap(sum * 133) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 142) }
+      5 { sum = ~sum ^ 66 }
+      6 { sum = sum ^ (sum >> 6) }
+      7 { wrap(sum += 65602) }
+      else { sum = wrap(sum * 265) }
+    }
+    match program[round * 96 + 66] {
+      0 { wrap(sum += 199) }
+      1 { sum = sum ^ 1515847746 }
+      2 { sum = wrap(sum * 135) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 143) }
+      5 { sum = ~sum ^ 67 }
+      6 { sum = sum ^ (sum >> 7) }
+      7 { wrap(sum += 65603) }
+      else { sum = wrap(sum * 269) }
+    }
+    match program[round * 96 + 67] {
+      0 { wrap(sum += 202) }
+      1 { sum = sum ^ 1515847747 }
+      2 { sum = wrap(sum * 137) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 144) }
+      5 { sum = ~sum ^ 68 }
+      6 { sum = sum ^ (sum >> 8) }
+      7 { wrap(sum += 65604) }
+      else { sum = wrap(sum * 273) }
+    }
+    match program[round * 96 + 68] {
+      0 { wrap(sum += 205) }
+      1 { sum = sum ^ 1515847748 }
+      2 { sum = wrap(sum * 139) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 145) }
+      5 { sum = ~sum ^ 69 }
+      6 { sum = sum ^ (sum >> 9) }
+      7 { wrap(sum += 65605) }
+      else { sum = wrap(sum * 277) }
+    }
+    match program[round * 96 + 69] {
+      0 { wrap(sum += 208) }
+      1 { sum = sum ^ 1515847749 }
+      2 { sum = wrap(sum * 141) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 146) }
+      5 { sum = ~sum ^ 70 }
+      6 { sum = sum ^ (sum >> 10) }
+      7 { wrap(sum += 65606) }
+      else { sum = wrap(sum * 281) }
+    }
+    match program[round * 96 + 70] {
+      0 { wrap(sum += 211) }
+      1 { sum = sum ^ 1515847750 }
+      2 { sum = wrap(sum * 143) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 147) }
+      5 { sum = ~sum ^ 71 }
+      6 { sum = sum ^ (sum >> 11) }
+      7 { wrap(sum += 65607) }
+      else { sum = wrap(sum * 285) }
+    }
+    match program[round * 96 + 71] {
+      0 { wrap(sum += 214) }
+      1 { sum = sum ^ 1515847751 }
+      2 { sum = wrap(sum * 145) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 148) }
+      5 { sum = ~sum ^ 72 }
+      6 { sum = sum ^ (sum >> 12) }
+      7 { wrap(sum += 65608) }
+      else { sum = wrap(sum * 289) }
+    }
+    match program[round * 96 + 72] {
+      0 { wrap(sum += 217) }
+      1 { sum = sum ^ 1515847752 }
+      2 { sum = wrap(sum * 147) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 149) }
+      5 { sum = ~sum ^ 73 }
+      6 { sum = sum ^ (sum >> 13) }
+      7 { wrap(sum += 65609) }
+      else { sum = wrap(sum * 293) }
+    }
+    match program[round * 96 + 73] {
+      0 { wrap(sum += 220) }
+      1 { sum = sum ^ 1515847753 }
+      2 { sum = wrap(sum * 149) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 150) }
+      5 { sum = ~sum ^ 74 }
+      6 { sum = sum ^ (sum >> 14) }
+      7 { wrap(sum += 65610) }
+      else { sum = wrap(sum * 297) }
+    }
+    match program[round * 96 + 74] {
+      0 { wrap(sum += 223) }
+      1 { sum = sum ^ 1515847754 }
+      2 { sum = wrap(sum * 151) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 151) }
+      5 { sum = ~sum ^ 75 }
+      6 { sum = sum ^ (sum >> 15) }
+      7 { wrap(sum += 65611) }
+      else { sum = wrap(sum * 301) }
+    }
+    match program[round * 96 + 75] {
+      0 { wrap(sum += 226) }
+      1 { sum = sum ^ 1515847755 }
+      2 { sum = wrap(sum * 153) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 152) }
+      5 { sum = ~sum ^ 76 }
+      6 { sum = sum ^ (sum >> 16) }
+      7 { wrap(sum += 65612) }
+      else { sum = wrap(sum * 305) }
+    }
+    match program[round * 96 + 76] {
+      0 { wrap(sum += 229) }
+      1 { sum = sum ^ 1515847756 }
+      2 { sum = wrap(sum * 155) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 153) }
+      5 { sum = ~sum ^ 77 }
+      6 { sum = sum ^ (sum >> 17) }
+      7 { wrap(sum += 65613) }
+      else { sum = wrap(sum * 309) }
+    }
+    match program[round * 96 + 77] {
+      0 { wrap(sum += 232) }
+      1 { sum = sum ^ 1515847757 }
+      2 { sum = wrap(sum * 157) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 154) }
+      5 { sum = ~sum ^ 78 }
+      6 { sum = sum ^ (sum >> 18) }
+      7 { wrap(sum += 65614) }
+      else { sum = wrap(sum * 313) }
+    }
+    match program[round * 96 + 78] {
+      0 { wrap(sum += 235) }
+      1 { sum = sum ^ 1515847758 }
+      2 { sum = wrap(sum * 159) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 155) }
+      5 { sum = ~sum ^ 79 }
+      6 { sum = sum ^ (sum >> 19) }
+      7 { wrap(sum += 65615) }
+      else { sum = wrap(sum * 317) }
+    }
+    match program[round * 96 + 79] {
+      0 { wrap(sum += 238) }
+      1 { sum = sum ^ 1515847759 }
+      2 { sum = wrap(sum * 161) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 156) }
+      5 { sum = ~sum ^ 80 }
+      6 { sum = sum ^ (sum >> 20) }
+      7 { wrap(sum += 65616) }
+      else { sum = wrap(sum * 321) }
+    }
+    match program[round * 96 + 80] {
+      0 { wrap(sum += 241) }
+      1 { sum = sum ^ 1515847760 }
+      2 { sum = wrap(sum * 163) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 157) }
+      5 { sum = ~sum ^ 81 }
+      6 { sum = sum ^ (sum >> 1) }
+      7 { wrap(sum += 65617) }
+      else { sum = wrap(sum * 325) }
+    }
+    match program[round * 96 + 81] {
+      0 { wrap(sum += 244) }
+      1 { sum = sum ^ 1515847761 }
+      2 { sum = wrap(sum * 165) }
+      3 { sum = (sum << 7) | (sum >> 25) }
+      4 { wrap(sum -= 158) }
+      5 { sum = ~sum ^ 82 }
+      6 { sum = sum ^ (sum >> 2) }
+      7 { wrap(sum += 65618) }
+      else { sum = wrap(sum * 329) }
+    }
+    match program[round * 96 + 82] {
+      0 { wrap(sum += 247) }
+      1 { sum = sum ^ 1515847762 }
+      2 { sum = wrap(sum * 167) }
+      3 { sum = (sum << 8) | (sum >> 24) }
+      4 { wrap(sum -= 159) }
+      5 { sum = ~sum ^ 83 }
+      6 { sum = sum ^ (sum >> 3) }
+      7 { wrap(sum += 65619) }
+      else { sum = wrap(sum * 333) }
+    }
+    match program[round * 96 + 83] {
+      0 { wrap(sum += 250) }
+      1 { sum = sum ^ 1515847763 }
+      2 { sum = wrap(sum * 169) }
+      3 { sum = (sum << 9) | (sum >> 23) }
+      4 { wrap(sum -= 160) }
+      5 { sum = ~sum ^ 84 }
+      6 { sum = sum ^ (sum >> 4) }
+      7 { wrap(sum += 65620) }
+      else { sum = wrap(sum * 337) }
+    }
+    match program[round * 96 + 84] {
+      0 { wrap(sum += 253) }
+      1 { sum = sum ^ 1515847764 }
+      2 { sum = wrap(sum * 171) }
+      3 { sum = (sum << 10) | (sum >> 22) }
+      4 { wrap(sum -= 161) }
+      5 { sum = ~sum ^ 85 }
+      6 { sum = sum ^ (sum >> 5) }
+      7 { wrap(sum += 65621) }
+      else { sum = wrap(sum * 341) }
+    }
+    match program[round * 96 + 85] {
+      0 { wrap(sum += 256) }
+      1 { sum = sum ^ 1515847765 }
+      2 { sum = wrap(sum * 173) }
+      3 { sum = (sum << 11) | (sum >> 21) }
+      4 { wrap(sum -= 162) }
+      5 { sum = ~sum ^ 86 }
+      6 { sum = sum ^ (sum >> 6) }
+      7 { wrap(sum += 65622) }
+      else { sum = wrap(sum * 345) }
+    }
+    match program[round * 96 + 86] {
+      0 { wrap(sum += 259) }
+      1 { sum = sum ^ 1515847766 }
+      2 { sum = wrap(sum * 175) }
+      3 { sum = (sum << 12) | (sum >> 20) }
+      4 { wrap(sum -= 163) }
+      5 { sum = ~sum ^ 87 }
+      6 { sum = sum ^ (sum >> 7) }
+      7 { wrap(sum += 65623) }
+      else { sum = wrap(sum * 349) }
+    }
+    match program[round * 96 + 87] {
+      0 { wrap(sum += 262) }
+      1 { sum = sum ^ 1515847767 }
+      2 { sum = wrap(sum * 177) }
+      3 { sum = (sum << 13) | (sum >> 19) }
+      4 { wrap(sum -= 164) }
+      5 { sum = ~sum ^ 88 }
+      6 { sum = sum ^ (sum >> 8) }
+      7 { wrap(sum += 65624) }
+      else { sum = wrap(sum * 353) }
+    }
+    match program[round * 96 + 88] {
+      0 { wrap(sum += 265) }
+      1 { sum = sum ^ 1515847768 }
+      2 { sum = wrap(sum * 179) }
+      3 { sum = (sum << 14) | (sum >> 18) }
+      4 { wrap(sum -= 165) }
+      5 { sum = ~sum ^ 89 }
+      6 { sum = sum ^ (sum >> 9) }
+      7 { wrap(sum += 65625) }
+      else { sum = wrap(sum * 357) }
+    }
+    match program[round * 96 + 89] {
+      0 { wrap(sum += 268) }
+      1 { sum = sum ^ 1515847769 }
+      2 { sum = wrap(sum * 181) }
+      3 { sum = (sum << 15) | (sum >> 17) }
+      4 { wrap(sum -= 166) }
+      5 { sum = ~sum ^ 90 }
+      6 { sum = sum ^ (sum >> 10) }
+      7 { wrap(sum += 65626) }
+      else { sum = wrap(sum * 361) }
+    }
+    match program[round * 96 + 90] {
+      0 { wrap(sum += 271) }
+      1 { sum = sum ^ 1515847770 }
+      2 { sum = wrap(sum * 183) }
+      3 { sum = (sum << 1) | (sum >> 31) }
+      4 { wrap(sum -= 167) }
+      5 { sum = ~sum ^ 91 }
+      6 { sum = sum ^ (sum >> 11) }
+      7 { wrap(sum += 65627) }
+      else { sum = wrap(sum * 365) }
+    }
+    match program[round * 96 + 91] {
+      0 { wrap(sum += 274) }
+      1 { sum = sum ^ 1515847771 }
+      2 { sum = wrap(sum * 185) }
+      3 { sum = (sum << 2) | (sum >> 30) }
+      4 { wrap(sum -= 168) }
+      5 { sum = ~sum ^ 92 }
+      6 { sum = sum ^ (sum >> 12) }
+      7 { wrap(sum += 65628) }
+      else { sum = wrap(sum * 369) }
+    }
+    match program[round * 96 + 92] {
+      0 { wrap(sum += 277) }
+      1 { sum = sum ^ 1515847772 }
+      2 { sum = wrap(sum * 187) }
+      3 { sum = (sum << 3) | (sum >> 29) }
+      4 { wrap(sum -= 169) }
+      5 { sum = ~sum ^ 93 }
+      6 { sum = sum ^ (sum >> 13) }
+      7 { wrap(sum += 65629) }
+      else { sum = wrap(sum * 373) }
+    }
+    match program[round * 96 + 93] {
+      0 { wrap(sum += 280) }
+      1 { sum = sum ^ 1515847773 }
+      2 { sum = wrap(sum * 189) }
+      3 { sum = (sum << 4) | (sum >> 28) }
+      4 { wrap(sum -= 170) }
+      5 { sum = ~sum ^ 94 }
+      6 { sum = sum ^ (sum >> 14) }
+      7 { wrap(sum += 65630) }
+      else { sum = wrap(sum * 377) }
+    }
+    match program[round * 96 + 94] {
+      0 { wrap(sum += 283) }
+      1 { sum = sum ^ 1515847774 }
+      2 { sum = wrap(sum * 191) }
+      3 { sum = (sum << 5) | (sum >> 27) }
+      4 { wrap(sum -= 171) }
+      5 { sum = ~sum ^ 95 }
+      6 { sum = sum ^ (sum >> 15) }
+      7 { wrap(sum += 65631) }
+      else { sum = wrap(sum * 381) }
+    }
+    match program[round * 96 + 95] {
+      0 { wrap(sum += 286) }
+      1 { sum = sum ^ 1515847775 }
+      2 { sum = wrap(sum * 193) }
+      3 { sum = (sum << 6) | (sum >> 26) }
+      4 { wrap(sum -= 172) }
+      5 { sum = ~sum ^ 96 }
+      6 { sum = sum ^ (sum >> 16) }
+      7 { wrap(sum += 65632) }
+      else { sum = wrap(sum * 385) }
+    }
+  }
+  return sum
+}
+
+workload crowd_drawn9(seed: u64, first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8(SplitMix64.at(seed = seed, index = k) % 9) }
+  crowd9(program = program, first = first)
+}
+
+workload crowd_round9(first: u32) {
+  let program = stack([u8; 384])
+  for k in 0..384 { program[k] = u8((k % 96) * 5 % 8 % 9) }
+  crowd9(program = program, first = first)
+}
+
