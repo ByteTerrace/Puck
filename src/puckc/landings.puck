@@ -846,13 +846,13 @@ positional fn answer_length(text: [u8]) -> u64 {
     let code = text[min(6, length(text))..]
     let n: u64 = first_position(for c in code where (c < 'A' or c > 'Z') and not Texts.is_digit(c = c))
         else length(code)
-    return if n == 0 then 0 else sat(n + 6)
+    return if n == 0 then 0 else (n + 6)
   }
   if Texts.starts_with(text = text, front = "All checks") { return 10 }
   if Texts.starts_with(text = text, front = "PIR") {
     let code = text[min(3, length(text))..]
     let n: u64 = first_position(for c in code where not Texts.is_digit(c = c)) else length(code)
-    return if n == 0 then 0 else sat(n + 3)
+    return if n == 0 then 0 else (n + 3)
   }
   return if Texts.starts_with(text = text, front = "puckc bug") then 9 else 0
 }
