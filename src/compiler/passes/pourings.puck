@@ -17,7 +17,6 @@ import Folds
 import Lists
 import Pir
 import Pools
-import Settlements
 import Spans
 
 const nowhere: u32 = Pir.nowhere
@@ -401,9 +400,6 @@ positional fn told(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
 positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
   let one = p.node(n)
   let is = form(&p, n)
-  // A claim that nothing gets to is settled, and where the checked way makes the code, a fault stands in front of it.
-  let broken: Pir.Settled? = where_none_gets(&p, one)
-  if broken != none and p.trap != 0 { faults(&p, &to, if one.symbol != 0 then one.symbol else p.trap, one.mark, r) }
   let here = to.steps.count
   let row = stack(Pir.Step)
   row = Pir.Step(
@@ -425,13 +421,17 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
     // Further out than where that was shown nobody claims that it fits.
     if not is_within(&p, q.place[n] else 0, one.home) and not fits(&p, one) { row.mode = .wrap }
   }
-  if let claim = broken {
-    let bits = Settlements.settle(&p.room, &p.settled, claim)
+  let instead: i128? = where_none_gets(&p, one)
+  if let number = instead {
+    let ends = one.extra.view(p.numbers.used()) else []
+    let has = p.each(p.stand(p.listed(one.kids)[0] else 0))
+    let given = Evaluator.bits(one.type.kind, has.low)
+    let claim = Pools.Settled(kind = one.type.kind, low = ends[0] else 0, high = ends[1] else 0, given = given)
+    p.settles_over(claim)
     row.op = .constant
     row.traits = .none
-    row.symbol = 0
     row.number = 0
-    row.extra = p.room.put_all(&to.numbers, [bits])
+    row.extra = p.room.put_all(&to.numbers, [Evaluator.bits(one.type.kind, number)])
   } else if one.extra.count != 0 {
     row.extra = p.room.put_all(&to.numbers, Spans.view(span = one.extra, items = p.numbers.used()) else [])
   }
@@ -460,25 +460,10 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
   told(&p, &q, &to, n, r)
 }
 
-// Writes a fault with the words of the table [words] into the region [r].
-positional fn faults(p: &Pools.Pool, to: &Rows, words: u32, mark: u32, r: u32) {
-  let why = fresh(&p, &to, Pir.single(kind = .ptr), to.steps.count, r, "")
-  var address = Pir.Step(op = .address, symbol = words, mark = mark)
-  address.operands = Spans.between(at = to.operands.count, end = to.operands.count)
-  address.results = Spans.between(at = why, end = to.values.count)
-  p.room.push(&to.steps, address)
-  var fault = Pir.Step(op = .fault, mark = mark)
-  let from = to.operands.count
-  p.room.push(&to.operands, why)
-  fault.operands = Spans.between(at = from, end = to.operands.count)
-  fault.results = Spans.between(at = to.values.count, end = to.values.count)
-  p.room.push(&to.steps, fault)
-}
-
-// The claim [one] to be settled, where what it claims it of is known to be none of what it allows. A claim is made while
+// A number that the claim [one] allows, where what it claims it of is known to be none of these. A claim is made while
 // a loop is walked, and only behind that it may come out that no turn changes the number and what it began as breaks
 // the claim. So nothing gets there, and what stands there has to be right all the same, as in [Folds.claim].
-positional fn where_none_gets(p: &Pools.Pool, one: Pools.Node) -> Pir.Settled? {
+positional fn where_none_gets(p: &Pools.Pool, one: Pools.Node) -> i128? {
   if one.op != .prove or one.type.lanes != 1 { return none }
   let has = p.each(p.stand(p.listed(one.kids)[0] else 0))
   let ends = Spans.view(span = one.extra, items = p.numbers.used()) else []
@@ -487,16 +472,7 @@ positional fn where_none_gets(p: &Pools.Pool, one: Pools.Node) -> Pir.Settled? {
   let high: i128 = Evaluator.number(one.type.kind, ends[1] else 0) else { return none }
   let is_zero = one.traits & .nonzero != .none and has.low == 0 and has.high == 0
   if has.high >= low and has.low <= high and not is_zero { return none }
-  return Pir.Settled(
-    mark = one.mark,
-    kind = one.type.kind,
-    nonzero = one.traits & .nonzero != .none,
-    low = ends[0] else 0,
-    high = ends[1] else 0,
-    given = Evaluator.bits(one.type.kind, has.low),
-    given_high = Evaluator.bits(one.type.kind, has.high),
-    is_ranged = has.low != has.high,
-  )
+  return if is_zero and low <= 1 and high >= 1 then 1 else low
 }
 
 // Whether the sum [one] always fits its type.

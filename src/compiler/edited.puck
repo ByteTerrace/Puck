@@ -21,7 +21,6 @@ import Evaluator
 import Holders
 import Lists
 import Pir
-import Settlements
 import Sorts
 import Spans
 import Supplies
@@ -118,9 +117,6 @@ export struct Code {
   renames: u32                   /// How many renamings were begun ([rename]).
   copies: u32                    /// How many names were given by number.
   changed: bool
-  /// The claims that [settle_claim] settled in the function that is read, without their function: whoever writes it
-  /// back says which it is.
-  settled: Lists.List(Pir.Settled)
   endless: Endless               /// In [room], until the next function is read.
 }
 
@@ -161,7 +157,6 @@ export positional fn own_names(from: &Supplies.Supply, m: &Pir.Module) {
   from.take_in(&m.outcomes)
   from.take_in(&m.openings)
   from.take_in(&m.marks)
-  from.take_in(&m.settled)
   m.symbol_index.slots = from.copy(m.symbol_index.slots)
   m.shape_index.slots = from.copy(m.shape_index.slots)
 }
@@ -698,10 +693,8 @@ positional fn unwidened(c: &Code, value: u32) -> u32 {
 ///
 /// The arm may stay until a later pass drops it, but the claim must not. The passes behind trust a claim without a look
 /// at the condition around, and [Verifier] sees a step and no reason, so it takes such a claim for the mistake that it
-/// mostly is. A number of the claim passes wherever the claim did, and nothing that runs reads it. It is recorded in
-/// [Code.settled] as done by [by] ([Settlements.settle]), and where the claim has words, as the checked way of making
-/// code gives it ([Arming.arm]), a fault with them stands in front of the number.
-export positional fn settle_claim(c: &Code, at: u32, by: Pir.By) {
+/// mostly is. A number of the claim passes wherever the claim did, and nothing that runs reads it.
+export positional fn settle_claim(c: &Code, at: u32) {
   let step = c.step(at)
   if step.op != .prove { return }
   let least = c.claimed(at, 0)
@@ -709,48 +702,16 @@ export positional fn settle_claim(c: &Code, at: u32, by: Pir.By) {
   let nonzero = step.traits & .nonzero == .nonzero
   let from = c.read_at(at, 0)
   let kind = c.type(from).kind
-  var one = Pir.Settled(
-    mark = step.mark,
-    by = by,
-    kind = kind,
-    nonzero = nonzero,
-    bounded = step.operands.count > 1,
-    less = if step.operands.count > 1 then step.number else 0,
-    low = c.numbers.get(step.extra.at) else 0,
-    high = c.numbers.get(i64(step.extra.at) + 1) else 0,
-  )
-  let known = c.known_at(from)
-  var holds = c.allows(at, known)
-  for bits in (known.view(c.numbers.used()) else []) {
-    let number = Evaluator.number(kind, bits)
-    if number < least or number > most or (number == 0 and nonzero) {
-      one.given = bits
-      break
-    }
-  }
+  var holds = c.allows(at, c.known_at(from))
   let before = c.maker(from)
   if c.step(before).op == .prove {
     let low = c.claimed(before, 0)
     let high = c.claimed(before, 1)
-    if least > high or most < low or (nonzero and low == 0 and high == 0) {
-      if holds {
-        one.given = Evaluator.bits(kind, low)
-        one.given_high = Evaluator.bits(kind, high)
-        one.is_ranged = true
-      }
-      holds = false
-    }
+    if least > high or most < low or (nonzero and low == 0 and high == 0) { holds = false }
   }
   if holds { return }
-  let bits = Settlements.settle(&c.room, &c.settled, one)
-  // A side that is only weighed is no code that runs, and a fault would change its price.
-  if step.symbol != 0 and by != .weighing { c.traps(step.symbol, at) }
-  let settled = Pir.Step(
-    op = .constant,
-    number = Pir.settled_constant,
-    mark = step.mark,
-    extra = c.lanes_of(bits, c.type(c.result(at))),
-  )
+  let bits = Evaluator.bits(kind, if least == 0 and nonzero then 1 else least)
+  let settled = Pir.Step(op = .constant, extra = c.lanes_of(bits, c.type(c.result(at))))
   if step.operands.count == 1 {
     c.become(at, settled, c.no_values())
     return
@@ -761,23 +722,11 @@ export positional fn settle_claim(c: &Code, at: u32, by: Pir.By) {
   c.operands.used()[u64(step.operands.at)] = number else { return }
 }
 
-/// Takes from the `Op.prove` at [at] the words with which the checked way of making code would stop at it.
-export positional fn forgets_words(c: &Code, at: u32) { if let step = &c.steps.used()[at] { step.symbol = 0 } }
-
-/// Puts a fault with the words of the table [words] in front of the step [at].
-export positional fn traps(c: &Code, words: u32, at: u32) {
-  let why = c.fresh(Pir.single(kind = .ptr), c.result(at), "'why", at)
-  let mark = c.step(at).mark
-  let made = stack([why])
-  let _ = c.add(Pir.Step(op = .address, symbol = words, mark = mark), c.no_values(), made, at)
-  let _ = c.add(Pir.Step(op = .fault, mark = mark), made, c.no_values(), at)
-}
-
 /// The same as [settle_claim] for all of the code, once a pass has put constants or other values in the place of what
 /// steps read.
-export positional fn settle_claims(c: &Code, by: Pir.By) {
+export positional fn settle_claims(c: &Code) {
   c.begin()
-  for at in c.order(0) { c.settle_claim(at, by) }
+  for at in c.order(0) { c.settle_claim(at) }
 }
 
 /// Works out the results of the step [at] from what is known of its operands, and notes them for this turn.
@@ -991,7 +940,6 @@ export positional fn forget(c: &Code, to: &Written, rooms: bool) {
   start_over(&c.names, &c.room, rooms)
   start_over(&c.twins, &c.room, rooms)
   start_over(&c.stands, &c.room, rooms)
-  start_over(&c.settled, &c.room, rooms)
   start_over(&to.steps, &c.room, rooms)
   start_over(&to.values, &c.room, rooms)
   start_over(&to.regions, &c.room, rooms)

@@ -511,8 +511,6 @@ export struct Told {
   stays: u32 = 0
   /// The functions that the passes could not finish there ([Polishing.Polish.untaken]), in memory of the program.
   untaken: [u8] = ""
-  /// The claims that were settled on the way to the steps that ran ([Making.settled_lines]), in memory of the program.
-  settled: [u8] = ""
   is_whole: bool = false   /// Whether each block ran wherever it can run here, so that one that is not told of held.
   untried: Untried = Untried()  /// Those that the processor lacks an instruction for,
   unended: Untried = Untried()  /// and, not counted there, those of them that the interpreter gave up.
@@ -744,13 +742,10 @@ export positional fn begin(
     keeps_on = true,
     runs_here = true,
     crew = crew,
-    tells = true,
     lines = any(for way in ways { polishes(host, tries_of(asked, way)) }),
     checks_trials = any(for way in ways { tries_of(asked, way).scribbles }),
   )
   if not Making.steps(&h, order) { return false }
-  // The code that runs here is made the checked way, so a settled side that a block gets to stops it.
-  if not Making.arm(&h) { return false }
   told.units = h.program.room.zeros(h.program.units.count)
   if not s.working.open(by = &by, first = first_bytes) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
@@ -839,7 +834,6 @@ export positional fn go(
       told.failed = sat(told.failed + again.failed)
     }
   }
-  told.settled = Making.settled_lines(&h, &h.steps)
   let of = if is_polished then s.passed else s.written
   // Those whose table holds all inputs, and that the interpreter ran to its end. [run_coded] counts the others.
   for k in 0..length(of.failed) {

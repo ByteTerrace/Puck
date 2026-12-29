@@ -20,8 +20,6 @@ export struct Setup {
   keeps: [u8] = ""     /// Why `states` writes what it expects anew, or nothing for not.
   /// Why worlds take more instructions than before: a line `<world>=<why>` for each that is answered.
   moved: [u8] = ""
-  /// Why claims are settled that were not before: a line `<function>=<why>` for each that is answered.
-  answered: [u8] = ""
   chosen: u32 = 0      /// The groups, a bit for each ([Landings.bit_of]).
   is_partial: bool = false  /// Whether not all groups were asked for. Such a landing is nobody's baseline.
 }
@@ -104,14 +102,6 @@ export positional fn same_as_before(t: &Tally, m: &Shell.Shell, of: &Setup, what
 export positional fn keeps_file(t: &Tally, m: &Shell.Shell, of: &Setup, name: [u8], text: [u8]) {
   let path = of.in_folder(&m, name)
   if not m.write(path, text, false) { t.tells_bad(&m, ["cannot write ", name, ": ", m.why()]) }
-}
-
-/// Keeps the settled claims [now] in the file [name] of the landing and holds them against those of the landing before
-/// ([Landings.judge_settled]).
-export positional fn holds_settled(t: &Tally, m: &Shell.Shell, of: &Setup, name: [u8], now: [u8]) {
-  t.keeps_file(&m, &of, name, now)
-  let before: [u8]? = m.read(of.in_baseline(&m, name))
-  Landings.judge_settled(&m.room, before else "", before != none, now, of.answered, name, &t.bad, &t.notes)
 }
 
 /// Ends the group, which had nothing that could be compared, for the reason [why]. Only a group whose rule allows that

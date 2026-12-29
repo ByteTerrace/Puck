@@ -132,7 +132,6 @@ fn command(start: ptr) -> u32 {
   try_ended(&r)
   try_rights(&r)
   try_profile(&r)
-  try_settled(&r)
   Console.write_number(r.good)
   Console.write(" held, ")
   Console.write_number(r.bad)
@@ -699,29 +698,6 @@ positional fn try_unsettled(r: &Run) {
   let praise = Texts.find(text = result.text, part = "All checks passed") else 0
   hold(&r, "  and the result says so in front of the praise", result.code == 1 and place < praise, result.text)
   hold(&r, "  and with 0 once nothing is doubted", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
-}
-
-// Where `f1` goes into `g` with a `q` of 1, its side that indexes by `q - 2` is dead there, and the claim that it makes
-// of the index breaks over all the bits of a word.
-const settles: [u8] = """
-module Settles
-const table: [u8; 4] = [10, 11, 12, 13]
-fn f1(p: u128, q: u128 in 1..=4) -> u8 { return if min(p, q) >= 2 then table[q - 2] else 7 }
-export fn g(p: u128) -> u8 { return f1(p = p, q = 1) }
-property(p: u128) { g(p = p) == 7 }
-
-"""
-
-positional fn try_settled(r: &Run) {
-  write(&r, "settled/settles.puck", settles)
-  let source = path(&r, "settled/settles.puck")
-  let kept = path(&r, "settled/kept")
-  let words = stack(["check", source, "--cache-at", kept])
-  let listed = stack(["check", source, "--cache-at", kept, "--settled"])
-  says(&r, "a claim that is settled is listed with where it stands and who did", listed, true, "0..=2 over ")
-  says(&r, "  by a fold, at its line", listed, true, "settles.puck:3 0..=2 over 18446744073709551615")
-  says(&r, "  and counted without `--settled`", words, true, "claim of the checker is settled")
-  says(&r, "  also where the verdict is kept", words, true, "claim of the checker is settled")
 }
 
 // ---- What builds keep

@@ -123,10 +123,6 @@ export const opt_fresh: CommandLines.Option = CommandLines.Option(
   name = "--fresh",
   says = "Replace the save and start at the first tick.",
 )
-export const opt_checked: CommandLines.Option = CommandLines.Option(
-  name = "--checked",
-  says = "List the claims of the checker that were settled, and stop with words where a world gets to the side of one.",
-)
 export const opt_headless: CommandLines.Option = CommandLines.Option(
   name = "--headless",
   says = "Play without a window until interrupted.",
@@ -418,10 +414,6 @@ export const opt_one_way: CommandLines.Option = CommandLines.Option(
   name = "--one-way",
   says = "List each block that did not run both in the interpreter and as native code, or did for some of its inputs.",
 )
-export const opt_settled: CommandLines.Option = CommandLines.Option(
-  name = "--settled",
-  says = "List each claim of the checker that was settled, since a value breaks it where nothing gets, with who did.",
-)
 export const opt_passes: CommandLines.Option = CommandLines.Option(
   name = "--passes",
   says = "Also interpret what the optimization passes make of the tests, and run the tests as native code without the passes.",
@@ -595,13 +587,6 @@ export const opt_moved: CommandLines.Option = CommandLines.Option(
   kind = .assignment,
   multiple = true,
   says = "Say why a tick of this world takes 1 percent more instructions than before, or it is BAD.",
-)
-export const opt_answers_settled: CommandLines.Option = CommandLines.Option(
-  name = "--settled",
-  value = "<function=why>",
-  kind = .assignment,
-  multiple = true,
-  says = "Say why a claim of this function may be settled that was not before, or it is BAD.",
 )
 export const opt_land_part: CommandLines.Option = CommandLines.Option(
   name = "--part",
@@ -804,7 +789,7 @@ export positional fn with_command(
       options = [
         opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed, opt_frames, opt_platform_web_run, opt_isa, opt_data,
         opt_text, opt_network, opt_find, opt_split_screen, opt_record, opt_verify_replay, opt_replay, opt_export,
-        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins, opt_checked
+        opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins
       ],
       notes = [noted(opt_isa, upper_on_web)],
     ))
@@ -882,7 +867,7 @@ export positional fn with_command(
       details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
         opt_links, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
-        opt_one_way, opt_settled, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
@@ -1077,9 +1062,7 @@ export positional fn with_command(
       details = "Keeps its results in out/t<landing>. Needs src and tools without changes. Rebuilds bootstrap/seed, so run it whole only on the designated machine. Exits with 1 if a group is BAD.",
       least = 1,
       most = 1,
-      options = [
-        opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_answers_settled, opt_land_part
-      ],
+      options = [opt_before, opt_seed_by, opt_land_only, opt_keep_states, opt_moved, opt_land_part],
     ))
     return does(command = command, shared = shared)
   }
@@ -1295,7 +1278,6 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       // The workers of `--each` tell what is wrong with each file and no more.
       if CommandLines.given(&parsed, opt_unjudged) { return conflict(opt_each, opt_unjudged) }
       if CommandLines.given(&parsed, opt_one_way) { return conflict(opt_each, opt_one_way) }
-      if CommandLines.given(&parsed, opt_settled) { return conflict(opt_each, opt_settled) }
     }
     if CommandLines.given(&parsed, opt_update_cases) {
       if CommandLines.given(&parsed, opt_fix) { return conflict(opt_update_cases, opt_fix) }
@@ -1482,7 +1464,6 @@ example {
   accepts("run", ["a", "--platform", "web", "--isa", "upper", "--ticks", "3"])
   accepts("hand", ["a", "--ticks", "2", "--out-file", "a.replay"])
   accepts("replay", ["a.replay"])
-  accepts("run", ["a", "--checked"]) and accepts("check", ["a", "--settled"])
   accepts("profile", ["a", "--", "--not-ours"])
   accepts("profile", ["--self", "--function", "A.x", "--", "check", "a.puck"])
   not accepts("profile", []) and not accepts("profile", ["a", "--self"])
@@ -1519,7 +1500,6 @@ example {
   accepts("seed", [])
   accepts("land", ["140", "--only", "cases", "--only", "links"]) and not accepts("land", [])
   accepts("land", ["140", "--moved", "a=more stars", "--moved", "b=c"])
-  accepts("land", ["140", "--settled", "a.f=a declared range keeps the side dead"])
       and not accepts("land", ["140", "--moved", "a="])
   accepts("worktree", ["a", "--remove"])
   accepts("mcp", ["--tool-timeout", "60"])

@@ -21,7 +21,6 @@ import BuildCaches
 import CachedLines
 import Comments
 import Core
-import Edited
 import Crews
 import Effort
 import Excerpts
@@ -40,7 +39,6 @@ import Reading
 import Recalling
 import Relied
 import Said
-import Settlements
 import Sha256
 import Spreading
 import Subjects
@@ -336,17 +334,6 @@ export positional fn place_of(p: &Program, k: u32, node: u32, past: u32) -> [u8]
   var at: u32 = sat(past + 1)
   for n in 0..min(tree.start(node), length(source)) { if source[n] == '\n' { at = sat(at + 1) } }
   return p.room.joined([unit.path, ":", p.room.decimal(at)])
-}
-
-/// Where the mark [mark] of a step that says where it comes from stands ([Edited.place_of]), or a spot without a path
-/// for one that says nothing, and for a unit whose sources are gone ([bare]).
-export positional fn spot_of(p: &Program, mark: u32) -> Settlements.Spot {
-  let at = Edited.place_of(mark)
-  if at.y == 0 { return Settlements.Spot() }
-  let unit = p.units.get(at.x) else { return Settlements.Spot() }
-  if unit.file == 0 and unit.parsed == 0 { return Settlements.Spot() }
-  let tree = &tree_of(unit)[0] else { return Settlements.Spot() }
-  return Settlements.Spot(unit = at.x, path = unit.path, source = tree.tokens.source, at = u64(tree.start(at.y)))
 }
 
 /// Tells that the block at the node [node] of the unit [k] does not hold at its line [line], counted from 1 where it

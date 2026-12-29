@@ -66,7 +66,6 @@ export struct Unit {
   version: u32 = 0
   functions: Spans.Span = Spans.Span()
   externals: Spans.Span = Spans.Span()
-  settled: Spans.Span = Spans.Span()   /// The claims that lowering settled in these functions.
   lacks: u32 = nowhere
   op: Core.Op = .nothing
   is_unmerged: bool = false
@@ -141,7 +140,6 @@ export positional fn forgets(t: &Worker) {
   m.distances.clear()
   m.fillers.clear()
   m.names.clear()
-  m.settled.clear()
   t.units.clear()
 }
 
@@ -223,7 +221,6 @@ positional fn begins(t: &Worker, nth: u32) {
       version = nth,
       functions = Spans.Span(at = t.o.m.functions.count),
       externals = Spans.Span(at = t.o.m.externals.count),
-      settled = Spans.Span(at = t.o.m.settled.count),
     ),
   )
 }
@@ -232,7 +229,6 @@ positional fn ends(t: &Worker) {
   let unit = &t.units.used()[t.current] else { return }
   unit.functions = Spans.between(at = unit.functions.at, end = t.o.m.functions.count)
   unit.externals = Spans.between(at = unit.externals.at, end = t.o.m.externals.count)
-  unit.settled = Spans.between(at = unit.settled.at, end = t.o.m.settled.count)
 }
 
 positional fn lacking(t: &Worker, step: u32, op: Core.Op, node: u32) {
@@ -738,12 +734,6 @@ positional fn begins_function(t: &Worker, made: &Pir.Function, name: u32) -> boo
   }
   made = Pir.begin(of = &t.o.m)
   made.name = name
-  for one in c.settled.used() {
-    var row = one
-    row.function = name
-    t.o.room.push(&t.o.m.settled, row)
-  }
-  c.settled.truncate(0)
   var nth: u32 = 0
   for _ in Edited.params(&c, 0) {
     let says = t.w.says.get(nth) else Claiming.Said()

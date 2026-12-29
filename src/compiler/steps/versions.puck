@@ -386,11 +386,6 @@ positional fn merges(v: &Versions, from: u32, end: u32) {
       let name = Merging.function(&v.o, &t.o.m, f)
       places(&v, nth, k, name)
     }
-    for k in 0..unit.settled.count {
-      var row = t.o.m.settled.get(i64(unit.settled.at) + i64(k)) else { break }
-      row.function = v.o.symbol(Pir.text(of = &t.o.m, symbol = row.function))
-      v.o.room.push(&v.o.m.settled, row)
-    }
   }
   for at in v.workers.used() { Workers.forgets(&worker(at)[0]) }
   asks(&v)

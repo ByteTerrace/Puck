@@ -27,7 +27,6 @@ import Kinds
 import Lists
 import Pir
 import Rewrites
-import Settlements
 import Rules
 import Spans
 import Supplies
@@ -157,11 +156,19 @@ export struct Pool {
   index: Indexes.Index
   undone: Lists.List(Undone)
   moves: Lists.List(Moves)          /// The outermost first.
-  settled: Lists.List(Pir.Settled)  /// The claims that were settled ([Settlements.settle]), without their function.
-  /// The table of [Settlements.words_name] in the module, or 0 where its code is not made the checked way.
-  trap: u32
-  /// The table with whose words a fault stands where the walk is, for the claim that was just settled, or 0.
-  owes: u32
+  settled: Lists.List(Settled)      /// The claims that were settled ([settles_over]), each once.
+}
+
+/// A claim that a value of [kind] lies in [low]..=[high], which was settled since [given], what the value is, is not
+/// one of these. All three are bits of a lane.
+export struct Settled { kind: Kinds.Kind low: u128 high: u128 given: u128 }
+
+/// Keeps that the claim [one] was settled, unless it was kept already: a walk can come to a place more than once.
+export positional fn settles_over(p: &Pool, one: Settled) {
+  for had in p.settled.used() {
+    if had.kind == one.kind and had.low == one.low and had.high == one.high and had.given == one.given { return }
+  }
+  p.room.push(&p.settled, one)
 }
 
 // For how many nodes the table has room at first: at least what 256 slots hold, and no more than a quarter of the
@@ -179,9 +186,6 @@ export positional fn begin(p: &Pool, m: &[Pir.Module], steps: u64) {
   p.items = Lists.List(memory = [])
   p.undone = Lists.List(memory = [])
   p.settled = Lists.List(memory = [])
-  p.trap = 0
-  p.owes = 0
-  if let module = &m[0] { p.trap = Pir.find(of = &module, name = Settlements.words_name) else 0 }
   p.moves = Lists.List(memory = [])
   p.around = Lists.List(memory = [])
   p.shown = Lists.List(memory = [])

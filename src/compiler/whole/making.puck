@@ -18,7 +18,6 @@
 /// other ones, what the cache has of proofs and checks of functions and of their code is not made again.
 raw module Making
 import Arenas
-import Arming
 import Binaries
 import BuildCaches
 import ByBlock
@@ -48,7 +47,6 @@ import Printing
 import Purposes
 import Resources
 import Routines
-import Settlements
 import Sha256
 import ShaderStages
 import Sourcing
@@ -98,8 +96,6 @@ export struct Order {
   lines: bool = false
   /// Whether each proof looks whether a step back left all as it found it, as `check --scribble` has it.
   checks_trials: bool = false
-  /// Whether [make] warns of each claim that was settled, and not of how many there are alone.
-  lists_settled: bool = false
 }
 
 export struct Making {
@@ -145,6 +141,7 @@ export struct Making {
   aside: [u32] = []                // The symbols of the functions that were made for the lines alone.
   kept_calls: u32 = 0              /// The calls that a line may fit and that stay since `Swaps` came to a limit.
   untaken: [u8] = ""               /// The functions that the passes could not finish ([Polishing.Polish.untaken]).
+  settled: [u8] = ""               /// The claims that the passes settled ([Polishing.Polish.settled]).
   written: Pir.Module              // The steps as they are written, and
   passed: Pir.Module               // what the passes made of them, for who runs them in several ways ([begin_way]).
   is_shared: bool                  // Whether somebody does,
@@ -341,6 +338,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
   h.kept_calls = sat(h.kept_calls + did.kept)
   h.untaken = h.room.joined([h.untaken, did.untaken])
+  h.settled = h.room.joined([h.settled, did.settled])
   if came != .done { return refuse(&h, Swaps.said(came)) }
   h.is_polished = true
   return true
@@ -382,11 +380,7 @@ export positional fn make(h: &Making, order: Order) -> bool {
   let unjudged = Sourcing.unjudged_line(&h.program, &h.room)
   let left = Polishing.untaken_words(&h.room, h.untaken)
   let lacks = h.own.faults.used()
-  var settled = Settlements.counted(&h.steps, &h.room)
-  if order.lists_settled {
-    settled = h.room.joined([Settlements.listed(&h.steps, &h.room, (_) { "" }), settled])
-  }
-  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls), left, settled, lacks])
+  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls), left, lacks])
   if length(key) != 0 { keeps(&h, key) }
   return true
 }
@@ -407,7 +401,7 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push(&all, u8(order.target))
   for one in stack([
     order.windows, order.polishes, order.window, order.examples, order.is_library, order.shaders, order.keeps_on,
-    order.callers, order.runs_here, order.workloads, order.tells, order.lines, order.checks_trials, order.lists_settled
+    order.callers, order.runs_here, order.workloads, order.tells, order.lines, order.checks_trials
   ]) {
     h.room.push(&all, u8(one))
   }
@@ -580,42 +574,6 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
   if came != .done { return refuse(&h, Swaps.said(came)) }
   if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew) { return refuse(&h, no_memory) }
   return verified(&h, &told)
-}
-
-/// Has the code of [steps] be made the checked way ([Arming.arm]), in front of [polish] and of all that runs the steps.
-/// The steps have to say where they come from ([Order.tells]).
-export positional fn arm(h: &Making) -> bool {
-  let by = &system(&h)[0]
-  return arm_steps(&h.steps, &h.program, &h.versions.o.room, &by) or refuse(&h, no_memory)
-}
-
-/// The same for the steps [m] of the program [p], with memory from [by] for the work ([Arming.arm]).
-export positional fn arm_steps(
-  m: &Pir.Module,
-  p: &Sourcing.Program,
-  room: &Supplies.Supply,
-  by: &Pages.System,
-) -> bool {
-  let marks = stack(Lists.List(u32))
-  Arming.marks(&m, &room, &marks)
-  let spots = stack(Lists.List(Settlements.Spot))
-  for mark in marks.used() { room.push(&spots, Sourcing.spot_of(&p, mark)) }
-  let c = stack(Edited.Code)
-  if not c.arena.open(by = &by, first = first_bytes) { return false }
-  let is_armed = Arming.arm(&m, &room, &c, marks.used(), spots.used())
-  c.arena.close()
-  return is_armed
-}
-
-/// The list of the claims that were settled on the way to the steps [m] ([Settlements.listed]), with the places that
-/// their marks say.
-export positional fn settled_lines(h: &Making, m: &Pir.Module) -> [u8] {
-  let places = stack(Settlements.Places)
-  return Settlements.listed(
-    &m,
-    &h.room,
-    (mark) { Settlements.placed(&h.room, &places, Sourcing.spot_of(&h.program, mark)) },
-  )
 }
 
 /// Has the steps of [steps] go through the passes as those of a shipped program do, where the functions [names] are

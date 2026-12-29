@@ -552,9 +552,7 @@ positional fn settle_side(b: &Bench, m: &Pir.Module, name: u32) -> bool {
   let written = stack(Edited.Written)
   c.renew(&written)
   c.read(&body)
-  // The words of the checked way of making code are left out: a side that is weighed is no code that runs.
-  for at in c.order(0) { if c.step(at).op == .prove { c.forgets_words(at) } }
-  c.settle_claims(.weighing)
+  c.settle_claims()
   PutBack.write(&c, &written, &m, wrap(row - 1))
   return true
 }

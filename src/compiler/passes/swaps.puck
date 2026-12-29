@@ -382,7 +382,7 @@ positional fn swap(c: &Edited.Code, d: &Desk, m: &Pir.Module, name: u32, params:
   if not found { return false }
   for at in c.order(0) { c.settle(at) }
   // A right side can have an arm that is dead here, and so can what reads its result.
-  c.settle_claims(.swapping)
+  c.settle_claims()
   return true
 }
 

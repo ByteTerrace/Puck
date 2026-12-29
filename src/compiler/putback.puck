@@ -11,17 +11,6 @@ export positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module,
   let made = written(&c, &to, &m) else { return }
   let row = &m.functions.used()[number] else { return }
   Pir.take_code(function = &row, rows = made)
-  takes_settled(&c, &m, row.name)
-}
-
-/// Moves the claims that [c] settled into [m], as those of the function [name].
-export positional fn takes_settled(c: &Edited.Code, m: &Pir.Module, name: u32) {
-  for one in c.settled.used() {
-    var row = one
-    row.function = name
-    c.rows.push(&m.settled, row)
-  }
-  c.settled.truncate(0)
 }
 
 /// Has the loops of [m] that only ask for a truth value end where the code of them will ([Loops.leave]), by the same

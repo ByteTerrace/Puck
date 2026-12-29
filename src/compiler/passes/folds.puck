@@ -18,7 +18,6 @@ import Kinds
 import Pir
 import Pools
 import Rewrites
-import Settlements
 import Spans
 
 const nowhere: u32 = Pir.nowhere
@@ -191,32 +190,9 @@ positional fn bears_out(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: 
       })
 }
 
-// Whether [n] is a known number that with [less] more is above the known number [top], where there is one.
-positional fn breaks_order(p: &Pools.Pool, n: u32, top: u32, less: i64) -> bool {
-  if top == nowhere { return false }
-  let other = p.stand(top)
-  if p.type(other).kind.is_float() or not p.is_constant(other) { return false }
-  let x = p.lanes(n)[0] else { return false }
-  let y = p.lanes(other)[0] else { return false }
-  let value: i128 = Evaluator.number(p.type(n).kind, x) else { return false }
-  let most: i128 = Evaluator.number(p.type(other).kind, y) else { return false }
-  return sat(value + i128(less)) > most
-}
-
 /// The claim that [n] lies between [low] and [high], or [n] if that is known. With a [top] it says too that [n] and
-/// [less] more are at most that. [mark] is that of the step that claims, and [words] the table with whose words the
-/// checked way of making code stops where the claim is settled, or 0.
-export positional fn claim(
-  p: &Pools.Pool,
-  n: u32,
-  low: u128,
-  high: u128,
-  nonzero: bool,
-  top: u32,
-  less: i64,
-  mark: u32,
-  words: u32,
-) -> u32 {
+/// [less] more are at most that.
+export positional fn claim(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: bool, top: u32, less: i64) -> u32 {
   let value = p.stand(n)
   let type = p.type(value)
   let plain = Pools.full(Pools.lane(type))
@@ -226,22 +202,10 @@ export positional fn claim(
   // constant that breaks one says so that no way comes here, whether a question, a declared range or a pass made the
   // claim: a function that goes into a caller brings its claims onto sides that the caller's numbers never take, and the
   // side stays while no rule decides its question, as for `min(p, q) >= 2` of a `u128` with a `q` of 1. What stands
-  // there has to be right all the same, so it is a number of the claim, as [Edited.settle_claim] has it, and it is
-  // recorded ([Settlements.settle]). A claim that the constant bears out says nothing beside it. So no claim stays over
-  // a constant, of any width and in every lane.
+  // there has to be right all the same, so it is a number of the claim, as [Edited.settle_claim] has it. A claim that
+  // the constant bears out says nothing beside it. So no claim stays over a constant, of any width and in every lane.
   if not type.kind.is_float() and p.is_constant(value) {
-    let is_out = not bears_out(&p, value, low, high, nonzero)
-    if not is_out and not breaks_order(&p, value, top, less) { return value }
-    var one = Pir.Settled(
-      mark = mark,
-      kind = type.kind,
-      nonzero = nonzero,
-      bounded = top != nowhere,
-      less = if top == nowhere then 0 else less,
-      low = low,
-      high = high,
-      given = p.lanes(value)[0] else 0,
-    )
+    if bears_out(&p, value, low, high, nonzero) { return value }
     for lane in p.lanes(value) {
       let is = Evaluator.number(type.kind, lane)
       if is >= Evaluator.number(type.kind, low)
@@ -249,13 +213,10 @@ export positional fn claim(
           and (not nonzero or is != 0) {
         continue
       }
-      one.given = lane
+      p.settles_over(Pools.Settled(kind = type.kind, low = low, high = high, given = lane))
       break
     }
-    let bits = Settlements.settle(&p.room, &p.settled, one)
-    if p.trap != 0 { p.owes = if words != 0 then words else p.trap }
-    // Where only the order is broken the number stays, which its range allows.
-    if not is_out { return value }
+    let bits = if nonzero and Evaluator.number(type.kind, low) == 0 then Evaluator.bits(type.kind, 1) else low
     let lanes = stack([u128; Evaluator.most_lanes])
     let count = max(min(u32(type.lanes), Evaluator.most_lanes), 1)
     for k in 0..count { lanes[k] = bits }
@@ -278,7 +239,6 @@ export positional fn claim(
   like.op = .prove
   like.type = type
   like.is_pinned = true
-  like.symbol = words
   like.number = if top == nowhere then 0 else less
   if nonzero or had.traits & .nonzero != .none { like.traits = .nonzero }
   let ends = if said.is_known then Pools.meets(said, p.each(value)) else Pools.Range()
@@ -1322,10 +1282,7 @@ export positional fn below(p: &Pools.Pool, n: u32, top: u32, less: i64) -> u32 {
 
 /// The claim that [n] lies between two numbers, also where that is known: a division asks for it in writing.
 export positional fn claimed(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: bool) -> u32 {
-  // Nothing walks here that could put a fault where this stands, so none is left owing for the next walk.
-  let owed = p.owes
-  let made = claim(&p, n, low, high, nonzero, nowhere, 0, p.mark, 0)
-  p.owes = owed
+  let made = claim(&p, n, low, high, nonzero, nowhere, 0)
   let has = p.node(made)
   if has.op == .prove or has.op == .constant { return made }
   let like = stack(Pools.Node)

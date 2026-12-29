@@ -11,7 +11,6 @@ import Eaching
 import Examining
 import Lists
 import Reviewing
-import Settlements
 import Supplies
 import Texts
 import Views
@@ -76,9 +75,9 @@ export const rows: [Row; Group] = [
     none,
     8,
     "seed, by the compiler of `--seed-by`, and once more by the seed that it made",
-    "settled-seed.txt",
-    "the claims that were settled in the compiler's own build; the two seeds are held against each other, and every landing keeps its own",
-    "no seed, a second one that is not the same byte for byte, one that does not run, or a newly settled claim without a reason (`--settled`)"
+    "",
+    "nothing: the two seeds are held against each other, and every landing keeps its own",
+    "no seed, a second one that is not the same byte for byte, or one that does not run"
   ),
   cases = (
     "cases",
@@ -147,10 +146,10 @@ export const rows: [Row; Group] = [
     "worlds-check",
     none,
     2,
-    "check of each world, and a run of each for 60 ticks with its code made the checked way, two at a time",
-    "worlds-apart.txt settled-worlds.txt",
-    "the failures that out/known-world-checks.txt knows, the blocks that did not run both ways, and the settled claims",
-    "a world that cannot be checked or gets to the side of a settled claim, a failure that is not known, a block that runs one way only and did not, or a newly settled claim without a reason"
+    "check of each world, two at a time",
+    "worlds-apart.txt",
+    "the failures that out/known-world-checks.txt knows, and the blocks that did not run both ways",
+    "a world that cannot be checked, a failure that is not known, or a block that runs one way only and did not"
   ),
   web_link = (
     "web-link",
@@ -239,9 +238,9 @@ export const rows: [Row; Group] = [
     none,
     8,
     "check --program puckc: the compiler, puckc, the library and what this system runs of src/system and src/host",
-    "own-apart.txt settled-own.txt",
-    "the blocks that did not run both ways and the settled claims: no more of them and no other one",
-    "a failed check, a block that runs one way only and did not before, or a newly settled claim without a reason"
+    "own-apart.txt",
+    "the blocks that did not run both ways: no more of them and no other one",
+    "a failed check, or a block that runs one way only and did not before"
   ),
   own_web = (
     "own-web",
@@ -257,9 +256,9 @@ export const rows: [Row; Group] = [
     none,
     8,
     "check --program of each other program of the checkout, side by side, two cores each",
-    "programs-apart.txt settled-programs.txt",
-    "the blocks of each that did not run both ways and its settled claims: no more of them and no other one",
-    "a failed check, a block that runs one way only and did not before, or a newly settled claim without a reason"
+    "programs-apart.txt",
+    "the blocks of each that did not run both ways: no more of them and no other one",
+    "a failed check, or a block that runs one way only and did not before"
   ),
   scribble = (
     "scribble",
@@ -633,118 +632,10 @@ export positional fn judge_apart(
   }
   let anew = stack(Lists.List(u8))
   put_surplus(&room, one.used(), one_before.used(), &anew)
-  tell_named(&room, "not run both ways, and were before or are new: ", anew.used(), file, &bad)
-}
-
-// Puts behind [to] a line with [what] and the names of [lines], where there is one, which [file] has all of.
-positional fn tell_named(room: &Supplies.Supply, what: [u8], lines: [u8], file: [u8], to: &Lists.List(u8)) {
-  if lines == "" { return }
-  room.push_all(&to, what)
-  put_named(&room, lines, &to)
-  room.push_all(&to, room.joined([" (", file, ")\n"]))
-}
-
-// ---- Settled claims
-
-/// Puts behind [to] each claim that [said], what a command said, lists as settled ([Settlements.listed]), a line each:
-/// [front], then the function, the claim, the number that breaks it and who settled it. Where it stands is left out: a
-/// line moves with every edit above it.
-export positional fn put_settled(room: &Supplies.Supply, said: [u8], front: [u8], to: &Lists.List(u8)) {
-  let r = stack(Texts.Cursor(rest = said))
-  while r.rest != "" bound greatest(u32) {
-    let line = Texts.trimmed(r.read_part('\n'))
-    if not Texts.starts_with(text = line, front = Settlements.line_front) { continue }
-    let rest = line[length(Settlements.line_front)..] else ""
-    let name = Texts.nth_part(rest, ' ', 0)
-    let behind = rest[min(length(name) + 1, length(rest))..]
-    let place = Texts.nth_part(behind, ' ', 0)
-    room.push_all(&to, front)
-    room.push_all(&to, name)
-    room.push(&to, ' ')
-    room.push_all(&to, behind[min(length(place) + 1, length(behind))..])
-    room.push(&to, '\n')
-  }
-}
-
-// Why [answers], a line `<function>=<why>` each, say that the claim of the line [held] may be settled, or nothing.
-positional fn answer_of(answers: [u8], held: [u8]) -> [u8] {
-  let name = Texts.nth_part(held, ' ', 1)
-  let r = stack(Texts.Cursor(rest = answers))
-  while r.rest != "" bound greatest(u32) {
-    let line = r.read_part('\n')
-    if Texts.nth_part(line, '=', 0) == name and name != "" {
-      return line[min(length(name) + 1, length(line))..]
-    }
-  }
-  return ""
-}
-
-/// Holds [now], the settled claims of a landing ([put_settled]), against [before], those of the landing before, where
-/// that kept them ([has_before]); [file] is where [now] is kept. A new one is wrong until [answers] says of its
-/// function why, which is then told, and one that is gone is told.
-export positional fn judge_settled(
-  room: &Supplies.Supply,
-  before: [u8],
-  has_before: bool,
-  now: [u8],
-  answers: [u8],
-  file: [u8],
-  bad: &Lists.List(u8),
-  notes: &Lists.List(u8),
-) {
-  let many = count(for c in now where c == '\n')
-  if not has_before {
-    room.push_all(&notes, room.joined([room.decimal(many), " settled claims, and none were kept before: kept\n"]))
-    return
-  }
-  let was = count(for c in before where c == '\n')
-  room.push_all(&notes, room.joined([room.decimal(many), " settled claims, before ", room.decimal(was), "\n"]))
-  let anew = stack(Lists.List(u8))
-  put_surplus(&room, now, before, &anew)
-  let unanswered = stack(Lists.List(u8))
-  let r = stack(Texts.Cursor(rest = anew.used()))
-  while r.rest != "" bound greatest(u32) {
-    let line = r.read_part('\n')
-    if line == "" { continue }
-    let why = answer_of(answers, line)
-    if why == "" {
-      room.push_all(&unanswered, line)
-      room.push(&unanswered, '\n')
-    } else {
-      room.push_all(&notes, room.joined(["new and answered: ", line, ": ", why, "\n"]))
-    }
-  }
-  tell_named(&room, "claims are settled that were not (`--settled <function>=<why>`): ", unanswered.used(), file, &bad)
-  let gone = stack(Lists.List(u8))
-  put_surplus(&room, before, now, &gone)
-  tell_named(&room, "settled before and not now: ", gone.used(), file, &notes)
-}
-
-// A new one is wrong until its function is answered, one that is gone is told, and where it stands says nothing.
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 16384]))
-  let room = stack(Supplies.Supply)
-  room.open(&arena.source)
-  let held = stack(Lists.List(u8))
-  put_settled(&room, "x\nsettled: a.f a.puck:3 0..=9 over 12 by fold\n", "w, ", &held)
-  held.used() == "w, a.f 0..=9 over 12 by fold\n"
-  let bad = stack(Lists.List(u8))
-  let notes = stack(Lists.List(u8))
-  judge_settled(&room, held.used(), true, held.used(), "", "f", &bad, &notes)
-  bad.count == 0 and notes.used() == "1 settled claims, before 1\n"
-  judge_settled(&room, "", true, held.used(), "", "f", &bad, &notes)
-  Texts.find(text = bad.used(), part = "w, a.f 0..=9 over 12 by fold (f)") != none
-  bad.clear()
-  judge_settled(&room, "", true, held.used(), "a.g=other\n", "f", &bad, &notes)
-  bad.count != 0
-  bad.clear()
-  notes.clear()
-  judge_settled(&room, "", true, held.used(), "a.f=dead by its range\n", "f", &bad, &notes)
-  bad.count == 0 and Texts.find(text = notes.used(), part = "dead by its range") != none
-  notes.clear()
-  judge_settled(&room, held.used(), true, "", "", "f", &bad, &notes)
-  bad.count == 0 and Texts.find(text = notes.used(), part = "settled before and not now") != none
+  if anew.count == 0 { return }
+  room.push_all(&bad, "not run both ways, and were before or are new: ")
+  put_named(&room, anew.used(), &bad)
+  room.push_all(&bad, room.joined([" (", file, ")\n"]))
 }
 
 // The same blocks as before are no fault, in whatever order, and one fewer is none. One more is, also a second of the

@@ -406,7 +406,7 @@ positional fn copies(w: &Weaving.Loom) -> u32 {
 positional fn copied(w: &Weaving.Loom, from: u32) {
   w.copying = sat(u32(max(w.copying, 1)) - 1)
   if w.copying != 0 { return }
-  for step in from..max(from, w.l.c.steps.count) { w.l.c.settle_claim(step, .lowering) }
+  for step in from..max(from, w.l.c.steps.count) { w.l.c.settle_claim(step) }
 }
 
 // ---- Steps one after the other
