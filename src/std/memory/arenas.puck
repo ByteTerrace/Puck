@@ -84,9 +84,11 @@ struct Past { base: ptr used: u64 ready: u64 most: u64 peak: u64 below: u64 }
 const head: u64 = (size(Past) + (aligned - 1)) / aligned * aligned
 
 /// Makes access to pages of a closed arena fault until the process ends, and to pages discarded by [reset] until taken
-/// again. Only for arenas from [open] and [root]. Call once before opening any. Copies of [by] share the reservations.
-/// Open and close on one thread. Returns `false` if the system gives no memory.
+/// again. Only for arenas from [open] and [root]. Call it before opening any; a further call changes nothing. Copies of
+/// [by] share the reservations. Open and close on one thread. Returns `false` if the system gives no memory.
 export fn guard(by: &Pages.System) -> bool {
+  // A second table would know nothing of the tails that the first one has.
+  if by.guard != null { return true }
   let at = by.reserve(Pages.step)
   if at == null { return false }
   let ready = by.commit(at = at, bytes = Pages.step)
@@ -245,6 +247,18 @@ export fn move(of: &Arena, to: &Arena) {
   of = empty
 }
 
+example {
+  let one = stack(Arena)
+  one.over(stack([u8; 64]))
+  let at = one.take(16)
+  let two = stack(Arena)
+  one.move(to = &two)
+  not one.is_open() and one.take(16) == null
+  two.source.of == address(two) and two.in_use() == 16
+  let more = room([u8; 16], &two.source) else { return false }
+  address(more) == at + 16 and two.in_use() == 32
+}
+
 /// Opens [of] over a zeroed buffer supplied by the caller. [room] must stay valid until [close]. Allocation starts at
 /// the first 16-byte boundary and stops at the end of the buffer. The arena stays closed if even the alignment padding
 /// does not fit.
@@ -259,6 +273,13 @@ export fn over(of: &Arena, room: &[u8]) ends of {
   }
 }
 
+// Any alignment of the buffer, and lengths from one block to a page.
+workload(skip: u32 in 0..16, bytes: u32 in 16..=4096) {
+  let block = stack([u8; 4112])
+  let arena = stack(Arena)
+  over(of = &arena, room = block[skip..skip + bytes])
+}
+
 // [open] and [over] both need a fresh [Arena.source] that points back to [of].
 fn start(of: &Arena, base: ptr, bytes: u64) {
   let source = Memory.Source(take = address(take), resize = address(resize), of = address(of), keeps = true)
@@ -267,9 +288,10 @@ fn start(of: &Arena, base: ptr, bytes: u64) {
 }
 
 /// Has the system count what [of] reserves and commits, now and later, under the number [kind] ([Pages.note],
-/// [Pages.count_committed]). Call it once, right after [open] or [root].
+/// [Pages.count_committed]). Call it right after [open] or [root]; a later call moves all that is counted to the new
+/// number. A closed arena and one over a buffer are not counted.
 export fn count_as(of: &Arena, kind: u32 in 1..Pages.kinds) {
-  if of.by == null { return }
+  if of.by == null or of.kind == kind { return }
   let by = &Pages.System(of.by)
   // A [root] has committed its header by now.
   let had = of.held()
@@ -277,8 +299,72 @@ export fn count_as(of: &Arena, kind: u32 in 1..Pages.kinds) {
     Pages.count_given_back(by = &by, kind = of.kind, bytes = had)
     Pages.count_committed(by = &by, kind = kind, bytes = had)
   }
+  // [go_back] and [close] take each range back under the number that the arena has then.
+  var one = of.now()
+  for k in 0..of.ranges {
+    if k != 0 { one = Past(one.base) }
+    if of.kind != 0 { Pages.unnote(by = &by, kind = of.kind, bytes = one.most) }
+    Pages.note(by = &by, kind = kind, bytes = one.most)
+  }
   of.kind = kind
-  Pages.note(by = &by, kind = kind, bytes = of.most)
+}
+
+// Whatever numbers an arena is counted under, and whatever ranges it takes and gives back, what is counted is what it
+// has: all of it under its number, and nothing once it is closed. [go_on] with a note stands for [widen], as no system
+// gives a range here.
+property(seed: u64, steps: u32 in 0..=24) {
+  let system = stack(Pages.System)
+  system.counts = true
+  let rooms = view_from_pointer(&[u8], address(stack([u128; 256])), 4096)
+  let arena = stack(Arena)
+  arena.over(rooms[0..128])
+  arena.by = address(system)
+  system.count_committed(kind = 0, bytes = 128)
+  var taken: u64 in 0..=32 = 1
+  for i in 0..steps {
+    let draw = SplitMix64.at(seed = seed, index = i)
+    if draw % 4 == 0 {
+      arena.count_as(u32((draw >> 8) % 3) + 1)
+    } else if draw % 4 == 1 and arena.ranges > 1 {
+      arena.go_back()
+    } else if draw % 4 == 2 {
+      // No range is used twice, since [reset] can keep the last one.
+      let more = &rooms[128 * taken..128 * taken + 128] else { break }
+      taken = min(taken + 1, 32)
+      arena.go_on(base = address(more), bytes = 128, ready = 128)
+      if arena.kind != 0 { system.note(kind = arena.kind, bytes = 128) }
+      system.count_committed(kind = arena.kind, bytes = 128)
+    } else {
+      arena.reset((draw >> 16) % 200)
+    }
+    for j in 0..4u32 {
+      let has = j == arena.kind
+      system.reserved.noted[j].bytes == (if has and j != 0 then arena.reserved() else 0)
+      system.reserved.noted[j].ranges == (if has and j != 0 then u64(arena.ranges) else 0)
+      system.committed.now[j] == (if has then arena.held() else 0)
+    }
+  }
+  arena.close()
+  for j in 0..4u32 { system.reserved.noted[j] == Pages.Count() and system.committed.now[j] == 0 }
+}
+
+example {
+  let system = stack(Pages.System)
+  let first = view_from_pointer(&[u8], address(stack([u128; 16])), 256)
+  let second = view_from_pointer(&[u8], address(stack([u128; 32])), 512)
+  let arena = stack(Arena)
+  arena.over(first)
+  arena.by = address(system)
+  arena.count_as(2)
+  arena.count_as(2)
+  system.reserved.noted[2].bytes == 256 and system.reserved.noted[2].ranges == 1
+  arena.go_on(base = address(second), bytes = 512, ready = 512)
+  system.note(kind = 2, bytes = 512)
+  arena.count_as(3)
+  system.reserved.noted[2] == Pages.Count()
+  system.reserved.noted[3].bytes == 768 and system.reserved.noted[3].ranges == 2
+  arena.close()
+  system.reserved.noted[3] == Pages.Count()
 }
 
 /// Returns the bytes of the range that a full arena takes next, whose last range has [last] bytes: twice as many, so
@@ -432,13 +518,51 @@ export fn widen(of: &Arena, bytes: u64) -> bool {
 }
 
 /// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. A full arena takes another range if it has a
-/// system. Returns `null` if [of] is closed, or if the system cannot reserve the range or commit enough pages. Even a
-/// zero-byte request can consume padding.
+/// system. Returns `null` if [of] is closed, and if there is no memory: [bytes] exceeds [Pages.most], a buffer is full,
+/// or the system cannot reserve the range or commit enough pages. [Arena.lacks] is set then. A request for zero bytes
+/// takes no room, not even padding: it returns the address of the range, also in a full arena.
 export fn take(of: &Arena, bytes: u64) -> ptr {
-  if bytes > Pages.most { return null }
+  // A closed arena has the address `null`.
+  if bytes == 0 { return of.base }
+  if bytes > Pages.most { return of.miss() }
   let start = (of.used + (aligned - 1)) / aligned * aligned
-  // A closed arena has no capacity. Only zero bytes get past its mark, and their address is the `null` base.
   return if of.move_mark(start + bytes) then of.base + start else of.take_beyond(bytes)
+}
+
+// No bytes take no room, also where none is left.
+example {
+  let arena = stack(Arena)
+  arena.over(view_from_pointer(&[u8], address(stack([u128; 2])), 20))
+  let base = arena.base
+  arena.take(1) == base
+  arena.take(0) == base and arena.in_use() == 1
+  arena.close()
+  arena.take(0) == null and not arena.lacks
+}
+
+example {
+  let arena = stack(Arena)
+  arena.over(view_from_pointer(&[u8], address(stack([u128; 2])), 20))
+  arena.take(20) == arena.base
+  arena.take(0) == arena.base and arena.in_use() == 20 and not arena.lacks
+}
+
+// What no range can hold is missing memory like any other, and nothing is asked of the system for it.
+example {
+  let system = stack(Pages.System)
+  let arena = stack(Arena)
+  arena.over(stack([u8; 64]))
+  arena.by = address(system)
+  arena.take(Pages.most + 1) == null and arena.lacks
+  system.lacks == 1 and system.highest.bytes == 0 and arena.in_use() == 0
+}
+
+// A small block behind others, as most are.
+workload(before: u64 in 0..=1024, bytes: u64 in 1..=1024) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  let _ = arena.take(before)
+  take(of = &arena, bytes = bytes)
 }
 
 fn take_beyond(of: &Arena, bytes: u64 in 0..=Pages.most) -> ptr {
@@ -465,7 +589,8 @@ positional fn count_lack(by: &Pages.System) { let _ = atomic_add(u64, address(by
 
 /// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address. Pass the address and size from
 /// [take] or a previous resize. A `null` address or an old size of zero requests a new allocation. On failure the
-/// function returns `null` and leaves the old allocation intact.
+/// function returns `null` and leaves the old allocation intact. Where that is for want of memory, a size above
+/// [Pages.most] included, [Arena.lacks] is set. A block that is refused leaves it as it was.
 ///
 /// The first min([had], [bytes]) bytes keep their values and any new bytes are zero. A block ending at the mark grows
 /// or shrinks in place, up to the end of the range. Other blocks move only to grow. Their old space remains in use
@@ -477,15 +602,20 @@ positional fn count_lack(by: &Pages.System) { let _ = atomic_add(u64, address(by
 ///
 /// A block from elsewhere, such as a `stack` array or another arena, moves here when it grows. Its owner keeps the old
 /// bytes, which stay as they are. An arena can do that because it never frees a block that it leaves. Bytes above the
-/// mark belong to nobody since the last [reset], so a block there is refused.
+/// mark belong to nobody since the last [reset], so a block there is refused. So is one in the first bytes of a further
+/// range, which the arena keeps for itself.
 export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   if at == null or had == 0 { return of.take(bytes) }
   let start = wrap(u64(at) - u64(of.base))
-  let used = of.used
   let is_foreign = start >= of.most
+  // No block begins before the end of the [Past] that a further range has in front.
+  let lowest: u64 = if of.ranges > 1 then head else 0
+  // Zero behind the mark, where no block of this arena begins.
+  let to_mark: u64 = sat(of.used - start)
   // A closed arena takes in nothing, and an own block must lie below the mark.
-  if of.base == null or bytes > Pages.most or (not is_foreign and (start > used or had > used - start)) { return null }
-  if not is_foreign and had == used - start {
+  if of.base == null or (not is_foreign and (start < lowest or had > to_mark)) { return null }
+  if bytes > Pages.most { return of.miss() }
+  if not is_foreign and had == to_mark {
     // What the block gives back goes as after a [reset]: the next allocation sees zeros, and of much the system takes
     // the pages instead of this writing them.
     if bytes < had {
@@ -498,6 +628,32 @@ export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   let to = of.take(bytes)
   if to != null { Bytes.copy(to = to, from = at, count = had) }
   return to
+}
+
+// Only a block that is refused for want of memory is noted.
+example {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 64]))
+  let at = arena.take(8)
+  arena.resize(at = at + 8, had = 1, bytes = 2) == null and not arena.lacks
+  arena.resize(at = at, had = 8, bytes = Pages.most + 1) == null and arena.lacks and arena.in_use() == 8
+}
+
+// A list that ends at the mark doubles where it lies.
+workload grows(had: u64 in 8..=1024) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  let at = arena.take(had)
+  resize(of = &arena, at = at, had = had, bytes = 2 * had)
+}
+
+// One with a block behind it moves.
+workload moves(had: u64 in 8..=1024) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  let at = arena.take(had)
+  let _ = arena.take(16)
+  resize(of = &arena, at = at, had = had, bytes = 2 * had)
 }
 
 /// Returns the current byte offset in [of], through all its ranges. Pass it to [reset] to discard subsequent
@@ -545,6 +701,15 @@ export fn reset_keeping(of: &Arena, to: u64, spare: u64) ends of since to {
   // In a closed arena the mark is zero.
   if to >= of.below + of.used { return }
   of.rewind(to = max(to - of.below, if of.ranges > 1 then head else 0), spare = spare)
+}
+
+// Scratch of up to 4 KB that is given back whole.
+workload(bytes: u32 in 1..=4096) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  let mark = arena.mark()
+  let _ = arena.take(bytes)
+  reset_keeping(of = &arena, to = mark, spare = kept)
 }
 
 // Gives back all ranges but the last, in which nothing stays either.
@@ -631,8 +796,10 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
       let is_new = k == blocks
       let (at, had) = if is_new then (0u32, 0u32) else (starts[k], sizes[k])
       let is_last = had > 0 and at + had == used
-      let to = if had == 0 or (size > had and not is_last) then next else at
-      let end = if had == 0 or is_last or size > had then to + size else used
+      // No bytes take no room, and lie where the range begins.
+      let is_empty = had == 0 and size == 0
+      let to = if is_empty then 0 else if had == 0 or (size > had and not is_last) then next else at
+      let end = if is_empty then used else if had == 0 or is_last or size > had then to + size else used
       let got = if is_new then arena.take(size) else arena.resize(at = base + at, had = had, bytes = size)
       if end > most {
         got == null
@@ -787,7 +954,9 @@ export fn holds(of: &Arena, at: ptr, bytes: u64) -> bool {
   // No block lies in two ranges.
   return of.total(each = (one) {
     let start = wrap(u64(at) - u64(one.base))
-    if start < one.used and bytes <= one.used - start then 1 else 0
+    // Zero from the mark on, so no bytes fit there.
+    let to_mark: u64 = sat(one.used - start)
+    if bytes <= to_mark then 1 else 0
   }) != 0
 }
 
@@ -802,6 +971,14 @@ example {
   arena.holds(at = one, bytes = 16) and not arena.holds(at = two, bytes = 1)
   arena.close()
   not arena.holds(at = one, bytes = 1) and arena.holds(at = one, bytes = 0)
+}
+
+// One range, and addresses on both sides of its mark.
+workload(offset: u64 in 0..=1024, bytes: u64 in 1..=64) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 1024]))
+  let block = arena.take(512)
+  holds(of = &arena, at = block + offset, bytes = bytes)
 }
 
 /// Returns the committed byte count for [of] or the usable buffer size for an arena opened with [over].
@@ -829,6 +1006,10 @@ example {
   system.note(kind = 5, bytes = 512)
   arena.go_on(base = address(second), bytes = 512, ready = 512)
   arena.ranges == 2 and arena.in_use() == 224 + head and arena.reserved() == 768 and arena.held() == 768
+  // What leads back is nobody's block, not to grow and not to free.
+  arena.resize(at = address(second), had = 1, bytes = 2) == null
+  arena.resize(at = address(second), had = head, bytes = 0) == null and arena.in_use() == 224 + head
+  arena.resize(at = address(second) + (head - 1), had = 1, bytes = 2) == null
   let to = arena.resize(at = two, had = 160, bytes = 200)
   to == address(second) + head and load(u8, to + 159) == 9 and load(u8, to + 160) == 0
   // The old place can still be read, and both ranges hold what lies in them.
@@ -904,6 +1085,8 @@ property(seed: u64, steps: u32 in 0..=60) {
       all(for x in one { x == u8(n) + 1 })
       arena.holds(at = places[n], bytes = sizes[n])
     }
+    // What a further range begins with is no block of anybody.
+    arena.ranges == 1 or arena.resize(at = arena.base + (draw >> 40) % head, had = 1, bytes = 2) == null
   }
   arena.held() == u64(arena.ranges) * 512
   arena.close()
@@ -924,6 +1107,9 @@ example {
   s.guard == null and not s.strict
   keep_ranges(by = &s, at = address(slots), ready = true)
   s.guard == address(slots) and s.strict
+  // A further call keeps the table that there is, and asks the system for nothing.
+  guard(by = &s)
+  s.guard == address(slots) and s.reserved.all == Pages.Count()
 }
 
 example {
