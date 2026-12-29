@@ -56,19 +56,24 @@ export positional fn finds_reads(k: &Proof.Knowledge) {
     let is_told = Proof.kind_of(&k, value.type) == .bool and (Core.is_comparison(op) or Core.is_way(op))
     if not is_told { until[v] = greatest(u32) else { continue } }
   }
-  let is_quiet: &[bool] = k.room.zeros(length(k.body.operands))
   for at in 0..u32(min(length(k.body.steps), nowhere)) {
     let own = k.body.steps[at] else { break }
+    // A leave only hands on what it reads, and a branch only asks its first operand.
     let quiet = if own.op == .leave then own.operands.count else if own.op == .branch then 1 else 0
-    for nth in 0..min(quiet, own.operands.count) {
-      let place: u64 = u64(own.operands.at) + u64(nth)
-      is_quiet[place] = true else { break }
-      let v = k.body.operands[place] else { break }
-      until[v] = max(until[v], at) else { continue }
+    for nth in 0..own.operands.count {
+      let v = k.body.read(own, nth)
+      if v == nowhere { continue }
+      until[v] = if nth < quiet then max(until[v], at) else greatest(u32) else { continue }
     }
-  }
-  for place in 0..length(k.body.operands) {
-    if not (is_quiet[place] else false) { until[k.body.operands[place]] = greatest(u32) else { continue } }
+    // What a check hands to the second region stands behind its operands (`Core.Step.extra`).
+    if own.op != .check or own.to == nowhere { continue }
+    let to = k.body.step(own.to)
+    let second = (k.body.regions[to.region] else Core.Region()).beside
+    if to.op != .attempt or second == 0 { continue }
+    for nth in 0..(k.body.regions[second] else Core.Region()).params.count {
+      let v = k.body.operands[u64(own.extra) + nth] else nowhere
+      if v != nowhere { until[v] = greatest(u32) else { continue } }
+    }
   }
   k.r.read_until = until
 }
