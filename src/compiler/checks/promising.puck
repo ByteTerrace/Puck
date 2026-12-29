@@ -177,7 +177,7 @@ positional fn members(p: &Maker, types: &Types.Table, type: u32) -> u8 {
   // behind it, unless the number says that itself (`spec/abi.md` §1).
   let atoms = types.atoms(type)
   let row = types.row(type)
-  let first: u64 = if row.is.form == .maybe and row.gap == none then 1 else 0
+  let first: u64 = if row.is.form == .maybe and row.none == none then 1 else 0
   var at: i64 = 0
   for k in first..length(atoms) {
     if not types.is_folded(type, sat(u32(k))) { at = put_member(&p, &types, atoms[k], at, made) }
@@ -370,7 +370,7 @@ positional fn lies(p: &Maker, all: [Word], is_result: bool, before: u32, to: &La
 positional fn handed(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(Word)) {
   if type == 0 { return }
   let is = types.row(type).is
-  if is.form != .maybe or types.row(type).gap != none {
+  if is.form != .maybe or types.row(type).none != none {
     words(&p, &types, type, &to)
     return
   }

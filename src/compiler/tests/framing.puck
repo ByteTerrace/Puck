@@ -14,10 +14,17 @@ export positional fn write(i: &Domains.Inputs, from: &Domains.Input, frame: &[u8
   Views.fill(to = frame, value = 0)
   for k in 0..i.items.count {
     let one = i.items.used()[k] else { break }
-    // What has no byte says nothing where its value is zeros, which is `none`.
-    if one.at == Domains.nowhere or not Domains.is_there(&i, &from, k) { continue }
+    if not Domains.is_there(&i, &from, k) { continue }
+    // What has no byte says whether a `T?` that is one number is there: where it says no, its value's place gets the
+    // pattern of `none`.
+    if one.at == Domains.nowhere {
+      if Domains.number_of(&from, k) != 0 { continue }
+      let value = i.items.used()[sat(k + 1)] else { break }
+      if let pattern = value.pattern { Views.write_number(&frame, value.at, value.kind.bytes(), pattern) }
+      continue
+    }
     if not one.many {
-      Views.write_number(&frame, one.at, one.kind.bytes(), Domains.stored(one, Domains.number_of(&from, k)))
+      Views.write_number(&frame, one.at, one.kind.bytes(), Domains.number_of(&from, k))
       continue
     }
     let run = from.runs.get(k) else { break }
@@ -29,9 +36,18 @@ export positional fn write(i: &Domains.Inputs, from: &Domains.Input, frame: &[u8
       for m in 0..each {
         let at: u32 = sat(one.element.at + m)
         let part = i.inner.get(at) else { break }
-        if part.at == Domains.nowhere or not Domains.is_given(i.inner.used(), numbers, one.element.at, at) { continue }
-        let number = Domains.stored(part, numbers[m] else 0)
-        Views.write_number(&frame, sat(sat(one.at + sat(n * one.stride)) + part.at), part.kind.bytes(), number)
+        if not Domains.is_given(i.inner.used(), numbers, one.element.at, at) { continue }
+        let from_here = sat(one.at + sat(n * one.stride))
+        let number = numbers[m] else 0
+        if part.at != Domains.nowhere {
+          Views.write_number(&frame, sat(from_here + part.at), part.kind.bytes(), number)
+          continue
+        }
+        if number != 0 { continue }
+        let value = i.inner.get(sat(at + 1)) else { break }
+        if let pattern = value.pattern {
+          Views.write_number(&frame, sat(from_here + value.at), value.kind.bytes(), pattern)
+        }
       }
     }
   }
@@ -62,14 +78,12 @@ example {
   lent(&i, Domains.Leaf(at = 96, points = true, bytes = 32), frame) == 32
 }
 
-positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind, gap: u128) -> u256 {
+positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
   let bytes = kind.bytes()
-  var made = Views.read_number(frame, at, bytes, 0u256)
+  let made = Views.read_number(frame, at, bytes, 0u256)
   // The sign goes on in the higher bits. A full word has none to fill.
   let has_sign = kind.is_signed() or kind == .fixed64 or kind == .fixed32 or kind == .snorm16
   let top = 8 * bytes
-  // What [Domains.stored] took off goes on again, in the width of the number.
-  if gap != 0 and top < 256 { made = wrap(made + u256(gap)) & ~(~0u256 << top) }
   if has_sign and top > 0 and top < 256 and (made >> (top - 1)) & 1 != 0 { return made | (~0u256 << top) }
   return made
 }
@@ -77,19 +91,21 @@ positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind, gap: u128) -> 
 example {
   let bytes = stack([u8; 32])
   bytes[31] = 0x40
-  read_number(bytes, 0, .i256, 0) == 1u256 << 254
+  read_number(bytes, 0, .i256) == 1u256 << 254
   bytes[31] = 0x80
-  read_number(bytes, 0, .i256, 0) == 1u256 << 255
-  ~read_number(bytes, 31, .i8, 0) == 127
+  read_number(bytes, 0, .i256) == 1u256 << 255
+  ~read_number(bytes, 31, .i8) == 127
 }
 
 // The number of the item [nth] of [all], which lies so many bytes behind [from] of [frame]. Of whether a `T?` that is
-// one number is there, which stands in front of the item of that number, it is whether that one is not 0 in the frame.
+// one number is there, which stands in front of the item of that number, it is whether the frame has not the pattern of
+// `none` there.
 positional fn number_at(all: [Domains.Item], nth: u32, frame: [u8], from: u32) -> u256 {
   let one = all[nth] else { return 0 }
-  if one.at != Domains.nowhere { return read_number(frame, sat(from + one.at), one.kind, one.gap) }
+  if one.at != Domains.nowhere { return read_number(frame, sat(from + one.at), one.kind) }
   let value = all[sat(nth + 1)] else { return 0 }
-  return if read_number(frame, sat(from + value.at), value.kind, 0) != 0 then 1 else 0
+  let pattern = value.pattern else { return 0 }
+  return if Views.read_number(frame, sat(from + value.at), value.kind.bytes(), 0u128) != pattern then 1 else 0
 }
 
 /// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.
@@ -101,7 +117,7 @@ export positional fn read_back(i: &Domains.Inputs, r: &Supplies.Supply, frame: [
     let one = i.items.get(nth) else { break }
     let at = to.numbers.count
     if one.many {
-      let length = min(read_number(frame, one.length_at, .u64, 0), one.span)
+      let length = min(read_number(frame, one.length_at, .u64), one.span)
       for n in 0..wrap(u32(length)) {
         let from = sat(one.at + sat(n * one.stride))
         for k in 0..one.element.count {
@@ -125,24 +141,26 @@ export positional fn read_back(i: &Domains.Inputs, r: &Supplies.Supply, frame: [
   }
 }
 
-// A `u8 in 0..=254?` and a `bool?`, each one byte: zeros are `none`, and a value is what the type has of it, less the
-// number that it leaves out.
+// A `u8 in 0..=254?`, a `bool?` and a `u8 in 1..=9?`, each one byte: a value lies there as itself, and `none` as all
+// bits set for the first two and as 0 for the last.
 example {
   let i = stack(Domains.Inputs)
-  i.items = Lists.List(memory = stack([Domains.Item; 4]))
+  i.items = Lists.List(memory = stack([Domains.Item; 6]))
   i.items.push(Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true))
-      and i.items.push(Domains.Item(kind = .u8, at = 4, tag = 0, named = 1, span = 254, gap = 255))
+      and i.items.push(Domains.Item(kind = .u8, at = 4, tag = 0, named = 1, span = 254, pattern = 255))
       and i.items.push(Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true))
-      and i.items.push(Domains.Item(kind = .bool, at = 5, tag = 2, named = 1, span = 1, gap = 255))
+      and i.items.push(Domains.Item(kind = .bool, at = 5, tag = 2, named = 1, span = 1, pattern = 255))
+      and i.items.push(Domains.Item(kind = .bool, at = Domains.nowhere, span = 1, chooses = true))
+      and i.items.push(Domains.Item(kind = .u8, at = 6, tag = 4, named = 1, low = 1, span = 8, pattern = 0))
   let from = stack(Domains.Input)
-  from.numbers = Lists.List(memory = stack([u256; 4]))
-  from.runs = Lists.List(memory = stack([Spans.Span; 4]))
+  from.numbers = Lists.List(memory = stack([u256; 6]))
+  from.runs = Lists.List(memory = stack([Spans.Span; 6]))
   from.numbers.push(1) and from.numbers.push(254) and from.numbers.push(1) and from.numbers.push(0)
-  from.runs.push(Spans.Span(at = 0, count = 1)) and from.runs.push(Spans.Span(at = 1, count = 1))
-  from.runs.push(Spans.Span(at = 2, count = 1)) and from.runs.push(Spans.Span(at = 3, count = 1))
+  from.numbers.push(1) and from.numbers.push(9)
+  for k: u32 in 0..6 { let _ = from.runs.push(Spans.Span(at = k, count = 1)) }
   let frame = stack([u8; 8])
   write(&i, &from, frame)
-  frame[4] == 255 and frame[5] == 1
+  frame[4] == 254 and frame[5] == 0 and frame[6] == 9
 
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
@@ -152,12 +170,15 @@ example {
   read_back(&i, &room, frame, &back)
   Domains.number_of(&back, 0) == 1 and Domains.number_of(&back, 1) == 254
   Domains.number_of(&back, 2) == 1 and Domains.number_of(&back, 3) == 0
+  Domains.number_of(&back, 4) == 1 and Domains.number_of(&back, 5) == 9
 
-  // Neither is there: what lies behind them counts for nothing.
+  // None is there.
   let _ = from.numbers.set(index = 0, item = 0)
   let _ = from.numbers.set(index = 2, item = 0)
+  let _ = from.numbers.set(index = 4, item = 0)
   write(&i, &from, frame)
-  frame[4] == 0 and frame[5] == 0
+  frame[4] == 255 and frame[5] == 255 and frame[6] == 0
   read_back(&i, &room, frame, &back)
   Domains.number_of(&back, 0) == 0 and Domains.number_of(&back, 1) == 0 and Domains.number_of(&back, 2) == 0
+  Domains.number_of(&back, 3) == 0 and Domains.number_of(&back, 4) == 0 and Domains.number_of(&back, 5) == 0
 }
