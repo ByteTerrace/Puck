@@ -280,10 +280,10 @@ export fn next_variant(r: &Readers.Reader, form: Form, to: &Variant) {
 // patterns, whether their numbers have a sign, and whether 0 is taken.
 struct Claims { count: u32 = 0 signed: bool = false has_zero: bool = false }
 
-// The claims of the type [part], one of [types] of the descriptor [text]. The kind, the width, the sign and the ends of
-// the range or the numbers of the variants say them. An id has those of its number. Any other type has none.
-fn claims_of(types: [Type], text: [u8], part: Type) -> Claims {
-  var of = part
+// The claims of the type [named], one of [types] of the descriptor [text]. The kind, the width, the sign and the ends
+// of the range or the numbers of the variants say them. An id has those of its number. Any other type has none.
+fn claims_of(types: [Type], text: [u8], named: Type) -> Claims {
+  var of = named
   if of.kind == .id { of = types[of.of] else { return Claims() } }
   let bytes: u32 in 1..=16 = of.bytes else { return Claims() }
   if of.bounds != 0 {
@@ -341,7 +341,7 @@ fn pattern_of(types: [Type], text: [u8], of: Type) -> u128? {
     inner = types[inner.of] else { return none }
     wrap(layers += 1)
   }
-  let claims = claims_of(types = types, text = text, of = inner)
+  let claims = claims_of(types = types, text = text, named = inner)
   if layers >= claims.count { return none }
   let bytes: u32 in 1..=16 = inner.bytes else { return none }
   return Measures.spare_at(bytes = bytes, signed = claims.signed, has_zero = claims.has_zero, nth = layers)
