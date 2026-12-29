@@ -843,6 +843,8 @@ export fn dress(p: &Plan) -> Refusals.Why {
     let recorded = member_at(layout = &state[0], type = whole, offset = wrap(head)) else { return .block }
     let record = state[0].types[recorded] else { return .type_index }
     let optional = u64(port.offset) + head
+    // [receive] copies a record that is one number over the whole of the optional.
+    if record.folded and record.bytes != port.bytes { return .outside }
     let value = optional + (if record.folded then 0 else record.room)
     if value + port.bytes > optional + record.bytes or optional + record.bytes > world { return .outside }
     port.optional = wrap(u32(optional))
@@ -907,9 +909,9 @@ fn member_at(layout: &Layouts.Layout, type: u32, offset: u32) -> u32? {
   return none
 }
 
-/// Writes to [state] that the port [i] of [p] has got [record], which [takes] has let pass, as its optional record
-/// (`spec/input.md` §5). Needs [dress]. Returns why it could not, and [state] is then as it was, or `.none`: for a
-/// record that [takes] refuses, `.record_size` or, where the record is one number, `.command_value`.
+/// Writes to [state] that the port [i] of [p] has got [record] as its optional record (`spec/input.md` §5). [takes] has
+/// to have let [record] pass: it is not judged again. Needs [dress]. Returns why it could not, and [state] is then as
+/// it was, or `.none`.
 export fn receive(p: &Plan, i: u32, record: [u8], state: &[u8]) -> Refusals.Why {
   let port = &p.ports[i] else { return .absent }
   if length(record) != u64(port.bytes) { return .record_size }
@@ -917,18 +919,8 @@ export fn receive(p: &Plan, i: u32, record: [u8], state: &[u8]) -> Refusals.Why 
   let layout = view_from_pointer(&[Layouts.Layout], world.layout.view, 1)
   let part = layout[0].types[port.type] else { return .type_index }
   let to = state[port.value..] else { return .outside }
-  if part.folded {
-    let own = to[0..port.bytes] else { return .outside }
-    let why = Layouts.fold(
-      types = layout[0].types,
-      text = layout[0].text,
-      part = part,
-      value = Layouts.low_bits(record),
-      stored = own,
-    )
-    return if why == .none then .none else .command_value
-  }
-  state[port.optional] = 1 else { return .outside }
+  // A record that is one number is stored as it is. Another one has a tag before it.
+  if not part.folded { state[port.optional] = 1 else { return .outside } }
   Views.copy(to = to, from = record) else { return .outside }
   return .none
 }
@@ -1481,7 +1473,13 @@ example {
   let blocks = stack([Block; 1])
   blocks[0].offset = 96
   let one = &answers[0]
-  opened(l = &layout, types = stack([Layouts.Type; 32]), text = bool_answer, shape = &one.answer)
+  opened(
+    l = &layout,
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = bool_answer,
+    shape = &one.answer,
+  )
   one.later = true
   one.askers = 2
   one.stride = 48
@@ -1509,16 +1507,39 @@ example {
   state[runs_at] == 0 and state[45] == 0
 }
 
-/// Numbers the questions that tick [t] asked, once all its steps ran. A module only sets that the ask waits.
-export fn number(p: &Plan, t: u64, state: &[u8]) {
+/// Numbers the questions that tick [t] asked, once all its steps ran, and returns whether any question is open then: a
+/// module only sets that the ask waits, so this is where the node finds that out.
+export fn number(p: &Plan, t: u64, state: &[u8]) -> bool {
   let asks = p.asks
+  var open = false
   for i in 0..length(asks) {
     for k in 0..asks[i].places bound listed_most {
-      let record = state[asks[i].place_of(k)..] else { return }
-      if length(record) < ask_head { return }
-      if record[waits_at] != 0 and load(u64, record) == load(u64, record[answered_at..]) { store(u64, record, t) }
+      let record = state[asks[i].place_of(k)..] else { return open }
+      if length(record) < ask_head { return open }
+      if record[waits_at] == 0 { continue }
+      open = true
+      if load(u64, record) == load(u64, record[answered_at..]) { store(u64, record, t) }
     }
   }
+  return open
+}
+
+// A question that waits since the answer before gets the number of the tick, one that has a number keeps it, and both
+// are open, which a place that does not wait is not.
+example {
+  let asks = stack([Ask; 1])
+  let ask = &asks[0]
+  ask.places = 2
+  ask.stride = 24
+  let p = stack(Plan)
+  p.asks = asks
+  let state = stack([u8; 80])
+  not p.number(t = 7, state = state)
+  state[record_at + 24 + waits_at] = 1
+  p.number(t = 7, state = state)
+  load(u64, state[record_at + 24..]) == 7 and load(u64, state[record_at..]) == 0
+  p.number(t = 8, state = state)
+  load(u64, state[record_at + 24..]) == 7
 }
 
 /// Applies a list of (source offset, destination offset, byte count) little-endian `u32` copy triples from [source] to
@@ -1602,11 +1623,12 @@ const kept_answer: [u8] = [
   'u', 'e', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 
-// Opens [text] into [l] with [types], has [shape] name it, and returns whether the descriptor was taken.
-fn opened(l: &Layouts.Layout, types: &[Layouts.Type], text: [u8], shape: &Shape) -> bool {
+// Opens [text] into [l] with [types] and [table], has [shape] name it, and returns whether the descriptor was taken.
+fn opened(l: &Layouts.Layout, types: &[Layouts.Type], table: &[u8], text: [u8], shape: &Shape) -> bool {
   let fault = l.open(types = types, text = text)
+  let tabled = l.tabulate(table)
   learn(shape = &shape, layout = &l)
-  return fault == .none
+  return fault == .none and tabled
 }
 
 // A sample reaches a port as its layout has the record: one number that is the value itself, or a tag and behind it the
@@ -1619,9 +1641,27 @@ property(drawn: u32 in 0..=256) {
   let block = &blocks[0]
   let first = &ports[0]
   let second = &ports[1]
-  opened(l = &layouts[0], types = stack([Layouts.Type; 32]), text = two_ports, shape = &block.layout)
-  opened(l = &layouts[1], types = stack([Layouts.Type; 32]), text = fleet_record, shape = &first.layout)
-  opened(l = &layouts[2], types = stack([Layouts.Type; 32]), text = wanted_record, shape = &second.layout)
+  opened(
+    l = &layouts[0],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = two_ports,
+    shape = &block.layout,
+  )
+  opened(
+    l = &layouts[1],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = fleet_record,
+    shape = &first.layout,
+  )
+  opened(
+    l = &layouts[2],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = wanted_record,
+    shape = &second.layout,
+  )
   block.bytes = 96
   first.bytes = 4
   second.offset = 48
@@ -1642,13 +1682,11 @@ property(drawn: u32 in 0..=256) {
     p.receive(i = 1, record = sample, state = state) == .none
     state[88] == 1 and load(u32, state[92..]) == value
   }
-  // One past the range is refused, and so is the pattern of `none`, and the port keeps what it had.
+  // One past the range is refused, and so is the pattern of `none`: such a record never gets to [receive].
   store(u32, sample, 257)
-  p.receive(i = 0, record = sample, state = state) == .command_value
+  p.takes(port = 0, record = sample) == .command_value
   store(u32, sample, greatest(u32))
   p.takes(port = 0, record = sample) == .command_value
-  p.receive(i = 0, record = sample, state = state) == .command_value
-  load(u32, state[40..]) == drawn
   p.forget(i = 0, state = state)
   p.forget(i = 1, state = state)
   load(u32, state[40..]) == greatest(u32) and load(u64, state[32..]) == 0
@@ -1675,11 +1713,41 @@ example {
   let ask = &asks[0]
   let other = &asks[1]
   let last = &asks[2]
-  opened(l = &layouts[0], types = stack([Layouts.Type; 32]), text = two_ports, shape = &block.layout)
-  opened(l = &layouts[1], types = stack([Layouts.Type; 32]), text = bool_answer, shape = &first.answer)
-  opened(l = &layouts[2], types = stack([Layouts.Type; 32]), text = given_answer, shape = &second.answer)
-  opened(l = &layouts[3], types = stack([Layouts.Type; 32]), text = fleet_record, shape = &yes.layout)
-  opened(l = &layouts[4], types = stack([Layouts.Type; 32]), text = kept_answer, shape = &third.answer)
+  opened(
+    l = &layouts[0],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = two_ports,
+    shape = &block.layout,
+  )
+  opened(
+    l = &layouts[1],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = bool_answer,
+    shape = &first.answer,
+  )
+  opened(
+    l = &layouts[2],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = given_answer,
+    shape = &second.answer,
+  )
+  opened(
+    l = &layouts[3],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = fleet_record,
+    shape = &yes.layout,
+  )
+  opened(
+    l = &layouts[4],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = kept_answer,
+    shape = &third.answer,
+  )
   block.bytes = 96
   given.layout = yes.layout
   given.from = 1
@@ -1746,7 +1814,13 @@ example {
   let layout = stack(Layouts.Layout)
   let asks = stack([Ask; 1])
   let ask = &asks[0]
-  opened(l = &layout, types = stack([Layouts.Type; 32]), text = bool_answer, shape = &ask.answer)
+  opened(
+    l = &layout,
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = bool_answer,
+    shape = &ask.answer,
+  )
   ask.places = 2
   ask.stride = 24
   ask.answer_at = 17
@@ -1762,7 +1836,13 @@ example {
 example {
   let layout = stack(Layouts.Layout)
   let one = stack(Answer)
-  opened(l = &layout, types = stack([Layouts.Type; 32]), text = bool_answer, shape = &one.answer)
+  opened(
+    l = &layout,
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = bool_answer,
+    shape = &one.answer,
+  )
   one.askers = 1
   one.stride = 48
   one.answer_at = 44
@@ -1795,11 +1875,41 @@ example {
   let third = &answers[1]
   let other = &asks[0]
   let last = &asks[1]
-  opened(l = &layouts[0], types = stack([Layouts.Type; 32]), text = two_ports, shape = &block.layout)
-  opened(l = &layouts[1], types = stack([Layouts.Type; 32]), text = bool_answer, shape = &other.question)
-  opened(l = &layouts[2], types = stack([Layouts.Type; 32]), text = given_answer, shape = &second.answer)
-  opened(l = &layouts[3], types = stack([Layouts.Type; 32]), text = fleet_record, shape = &port.layout)
-  opened(l = &layouts[4], types = stack([Layouts.Type; 32]), text = kept_answer, shape = &third.answer)
+  opened(
+    l = &layouts[0],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = two_ports,
+    shape = &block.layout,
+  )
+  opened(
+    l = &layouts[1],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = bool_answer,
+    shape = &other.question,
+  )
+  opened(
+    l = &layouts[2],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = given_answer,
+    shape = &second.answer,
+  )
+  opened(
+    l = &layouts[3],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = fleet_record,
+    shape = &port.layout,
+  )
+  opened(
+    l = &layouts[4],
+    types = stack([Layouts.Type; 32]),
+    table = stack([u8; 2048]),
+    text = kept_answer,
+    shape = &third.answer,
+  )
   block.bytes = 96
   port.bytes = 4
   given.layout = port.layout
@@ -1810,6 +1920,7 @@ example {
   second.stride = 64
   third.stride = 64
   other.answer = second.answer
+  second.question = other.question
   other.places = 1
   other.stride = 64
   other.answer_at = 17
@@ -1846,6 +1957,19 @@ example {
   held.gives.leads_over(tagged)
   p.forget(i = 0, state = state)
   load(u32, state[40..]) == greatest(u32)
+  // And values are judged: a command, a sample, a question and an answer, each right and wrong.
+  let number = stack([0u8, 1, 0, 0])
+  p.accepts(seat = 0, command = number) == .none
+  p.takes(port = 0, record = number) == .none
+  p.takes_question(i = 0, question = stack([1u8])) == .none
+  p.takes_answer(i = 0, answer = number) == .none
+  second.takes_along(seat = &given, answer = number)
+  number[0] = 1
+  p.accepts(seat = 0, command = number) == .command_value
+  p.takes(port = 0, record = number) == .command_value
+  p.takes_question(i = 0, question = stack([2u8])) == .command_value
+  p.takes_answer(i = 0, answer = number) == .command_value
+  not second.takes_along(seat = &given, answer = number)
   offered(p = &p, state = state, what = .over) == state[0..1]
   offered(p = &p, state = state, what = .sound) == ""
 }

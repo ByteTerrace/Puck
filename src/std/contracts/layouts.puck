@@ -15,6 +15,11 @@ export struct Layout {
   text: [u8]           /// backing descriptor bytes referenced by all offsets
   image: [u8]          // Non-zero default-image runs encoded as (offset, length[, count, stride], bytes).
   runs: u32
+  /// What [holds] reads in place of [Layout.text] once [tabulate] has [Layout.tabled] it: of a struct a row for each
+  /// member that there is something to look at and for each hole, a row for each variant of an enum that holds values
+  /// or whose numbers have gaps, the ends of each range and what a struct says of its members.
+  table: [u8]
+  tabled: bool
 }
 /// One type node within an opened [Layout].
 export struct Type {
@@ -40,6 +45,9 @@ export struct Type {
   /// nobody who has the opened type reads the descriptor for them again.
   unsaid_low: u64
   unsaid_high: u64
+  first: u32           // Where its rows begin in [Layout.table].
+  plain: bool          // Whether all bytes of its width are a value of it, so that [holds] has nothing to look at.
+  rows: u32            // How many rows a struct has there.
 }
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
 export enum Kind: u32 {
@@ -120,10 +128,11 @@ export const used_shift: u32 = bits(u16)
 // The parts of a pool lie in words, and a number of up to one is read as one.
 const word: u32 = size(u64)
 
-/// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of [length] bytes, a multiple of
-/// 8.
+/// Returns the upper-bound memory size (in bytes) required to open and [tabulate] a layout descriptor of [length]
+/// bytes, a multiple of 8: a [Layout], a [Type] for every 4 bytes of the descriptor, and a table as long as it.
 export fn room(length: u64 in 0..=greatest(u32)) -> u64 {
-  return Integers.align_down(x = size(Layout) + length / size(u32) * size(Type) + (word - 1), to = u64(word))
+  let types = length / size(u32) * size(Type)
+  return Integers.align_down(x = size(Layout) + types + length + (word - 1), to = u64(word))
 }
 
 // Bytes of a number of [kind]; 0 for composite types and floats (disallowed in state).
@@ -178,6 +187,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Fault {
   let all = types[0..count] else { return .cut }
   v.types = all
   v.text = text
+  v.tabled = false
   for i in 0..count {
     let why = measured(v = &v, r = &r, i = i)
     if r.cut { return .cut }
@@ -599,35 +609,105 @@ fn term(r: &Readers.Reader) -> Term {
   return Term(at = at, bytes = bytes, signed = signed, times = wrap(r.long()))
 }
 
-// The number that a term names in [block].
+// The number that a term names in [block]. A fact is judged for each value of its struct, at each tick for some, so the
+// widths that a number of a fact has are loaded as they are.
 fn number_at(block: [u8], one: Term) -> i128 {
-  let whole = stack([u8; word])
   let from = block[one.at..] else { return 0 }
-  let part = from[0..min(one.bytes, word)] else { return 0 }
-  Views.copy(to = whole, from = part)
-  let bits = load(u64, whole)
+  var bits: u64 = 0
+  if one.bytes == size(u8) {
+    bits = from[0] else { return 0 }
+  } else if one.bytes == size(u16) {
+    bits = load(u16, from) else { return 0 }
+  } else if one.bytes == size(u32) {
+    bits = load(u32, from) else { return 0 }
+  } else if one.bytes == size(u64) {
+    bits = load(u64, from) else { return 0 }
+  } else {
+    let whole = stack([u8; word])
+    let part = from[0..min(one.bytes, word)] else { return 0 }
+    Views.copy(to = whole, from = part)
+    bits = load(u64, whole)
+  }
   let past = (word - min(one.bytes, word)) * bits(u8)
   if past > bits(u64) - 1 { return 0 }
   let high: i64 = wrap(bits << past)                // Its sign stands at the top.
   return if one.signed then high >> past else bits
 }
 
+// Each width, with and without a sign, reads the lowest bytes of what was stored, and a number that does not lie in the
+// block counts as 0.
+property(value: u64, signed: bool) {
+  let block = stack([u8; 9])
+  store(u64, block[1..], value)
+  for bytes: u32 in 1..=8 {
+    let past = 64 - 8 * bytes
+    let high: i64 = wrap(value << past)
+    let found = number_at(block = block, one = Term(at = 1, bytes = bytes, signed = signed, times = 1))
+    found == (if signed then i128(high >> past) else i128((value << past) >> past))
+  }
+  number_at(block = block, one = Term(at = 9, bytes = 4, signed = signed, times = 1)) == 0
+}
+
+// The bytes of a fact before its terms, its constant and how many they are, and of each term (`spec/layout.md` §4).
+const fact_head: u32 = size(i128) + size(u16)
+const term_bytes: u32 = 2 * size(u64)
+
 /// Returns `true` if all [facts] that a struct says hold in [block], a value of it. Each adds up numbers of the struct,
-/// each times a factor, and a constant, to at most 0 (`spec/layout.md` §4).
+/// each times a factor, and a constant, to at most 0 (`spec/layout.md` §4). Facts are judged for each value of their
+/// struct, so the fields are loaded from where they stand, not read one after another.
 export fn kept(facts: [u8], block: [u8]) -> bool {
-  let r = stack(Readers.Reader)
-  r.open(facts)
-  for i in 0..r.half() {
-    let low = r.long()
-    let high = r.long()
+  let count = load(u16, facts) else { return true }
+  var rest = facts[size(u16)..] else { return true }
+  for i in 0..count {
+    let head = rest[0..fact_head] else { return true }
+    if length(head) < fact_head { return true }
+    let low = load(u64, head)
+    let high = load(u64, head[size(u64)..])
     var sum: i128 = wrap((u128(high) << bits(u64)) | low)
-    for k in 0..min(r.half(), most_terms) {
-      let one = term(r = &r)
-      wrap(sum += number_at(block = block, one = one) * one.times)
+    let terms = min(load(u16, head[size(i128)..]), most_terms)
+    rest = rest[fact_head..] else { return true }
+    for k in 0..terms {
+      let one = rest[0..term_bytes] else { return true }
+      if length(one) < term_bytes { return true }
+      let at = load(u32, one)
+      let bytes = one[size(u32)]
+      let signed = one[size(u32) + 1] != 0
+      let times: i64 = wrap(load(u64, one[size(u64)..]))
+      let named = Term(at = at, bytes = bytes, signed = signed, times = times)
+      wrap(sum += number_at(block = block, one = named) * times)
+      rest = rest[term_bytes..] else { return true }
     }
     if sum > 0 { return false }
   }
   return true
+}
+
+// Two facts of a struct of an `i16` and a `u32`, `3 * a - b <= 5` and `b <= 1000`, hold where the sums say so.
+property(a: i16, b: u32) {
+  let facts = stack([u8; 2 + 2 * fact_head + 3 * term_bytes])
+  store(u16, facts, 2)
+  let first = &facts[2..]
+  store(i64, first, -5)
+  store(u64, first[8..], greatest(u64))
+  store(u16, first[16..], 2)
+  store(u32, first[fact_head..], 0)
+  first[fact_head + 4] = 2
+  first[fact_head + 5] = 1
+  store(u64, first[fact_head + 8..], 3)
+  store(u32, first[fact_head + term_bytes..], 2)
+  first[fact_head + term_bytes + 4] = 4
+  store(i64, first[fact_head + term_bytes + 8..], -1)
+  let second = &facts[2 + fact_head + 2 * term_bytes..]
+  store(i64, second, -1000)
+  store(u64, second[8..], greatest(u64))
+  store(u16, second[16..], 1)
+  store(u32, second[fact_head..], 2)
+  second[fact_head + 4] = 4
+  store(u64, second[fact_head + 8..], 1)
+  let block = stack([u8; 6])
+  store(i16, block, a)
+  store(u32, block[2..], b)
+  kept(facts = facts, block = block) == (3 * i128(a) - b <= 5 and b <= 1000)
 }
 
 /// Gives each number that [facts] name in [block] the one that it has in [start].
@@ -847,11 +927,312 @@ export fn defaults(v: &Layout, block: &[u8]) -> bool {
   return v.holds(block)
 }
 
+// The bytes of a row: of a member its offset and the number of its type, of a hole its offset and [hole] with its bytes,
+// of a variant the number of its payload's type in the first four or its number in all eight.
+const member_row: u32 = 2 * size(u32)
+const payload_row: u32 = size(u32)
+const number_row: u32 = size(u64)
+// In the place of the number of a type, says that the row is a hole, bytes that belong to no member. No value has as
+// many bytes and no layout as many types.
+const hole: u32 = 1 << 31
+// In the same place, says that the member is a `bool`, which is judged where it stands.
+const truth_member: u32 = hole - 1
+
+/// Writes to [table] what [holds] needs of the opened layout [v] and of its descriptor, which [holds] then does not
+/// read again. A table of as many bytes as the descriptor takes all of it: a copy stands for as many bytes there, and a
+/// row, or the two of a member with a hole before it, for a member with a name or a variant that takes no fewer.
+/// Returns `false` if [table] is too short, and [holds] then goes on reading the descriptor.
+export fn tabulate(v: &Layout, table: &[u8]) -> bool {
+  v.tabled = false
+  let types = v.types
+  var end: u32 = 0
+  for i in 0..length(types) bound greatest(u32) {
+    let one = &types[i] else { return false }
+    one.first = end
+    one.plain = false
+    let bytes = one.bytes
+    if width(kind = u32(one.kind)) != 0 {
+      one.plain = is_any(of = one, part = one)
+      if one.bounds != 0 {
+        let from = v.text[one.bounds..] else { return false }
+        let ends = from[0..sat(2 * bytes)] else { return false }
+        let to = &table[end..] else { return false }
+        Views.copy(to = to, from = ends) else { return false }
+        wrap(end += sat(2 * bytes))
+      }
+    } else if one.kind == .vector {
+      let part = types[one.of] else { return false }
+      one.plain = is_any(of = one, part = part)
+    } else if one.kind == .array {
+      let part = types[one.of] else { return false }
+      one.plain = part.plain and part.stride() == part.bytes
+    } else if one.kind == .record {
+      let r = stack(Readers.Reader)
+      r.open(v.text[one.of..] else "")
+      let member = stack(Field)
+      var covered: u64 = 0
+      one.rows = 0
+      for k in 0..sat(one.count + 1) bound greatest(u32) {
+        // Behind the last member, the struct's own end closes the last hole.
+        let is_end = k == one.count
+        if not is_end { next_field(r = &r, to = &member) }
+        let at = if is_end then u64(bytes) else u64(member.offset)
+        if at > covered {
+          if not put_row(table = table, end = end, at = wrap(covered), what = hole | wrap(u32(at - covered))) {
+            return false
+          }
+          wrap(end += member_row)
+          wrap(one.rows += 1)
+        }
+        if is_end { break }
+        let part = types[member.type] else { return false }
+        covered = at + part.bytes
+        if part.plain { continue }
+        let what = if part.kind == .truth and part.bounds == 0 then truth_member else member.type
+        if not put_row(table = table, end = end, at = member.offset, what = what) { return false }
+        wrap(end += member_row)
+        wrap(one.rows += 1)
+      }
+      one.plain = one.facts == 0 and one.rows == 0
+      if one.facts != 0 {
+        let facts = v.text[one.facts..] else { return false }
+        let past = stack(Readers.Reader)
+        past.open(facts)
+        if not pass_facts(r = &past, bytes = bytes) { return false }
+        let own = facts[0..wrap(length(facts) - length(past.rest))] else { return false }
+        let to = &table[end..] else { return false }
+        Views.copy(to = to, from = own) else { return false }
+        wrap(end += wrap(u32(length(own))))
+      }
+    } else if one.kind == .named and not one.folded {
+      one.plain = one.form == .flags
+      if one.held or one.names {
+        let r = stack(Readers.Reader)
+        one.open_variants(text = v.text, r = &r)
+        let part = stack(Variant)
+        let all = if one.bytes >= word then greatest(u64) else (1 << u64((one.bytes & (word - 1)) * bits(u8))) - 1
+        for list in 0..2 {
+          for _ in 0..r.entries() bound greatest(u32) {
+            next_variant(r = &r, form = one.form, to = &part)
+            let step = if one.held then payload_row else number_row
+            let row = &table[end..sat(end + step)] else { return false }
+            if length(row) < step { return false }
+            if one.held {
+              if length(row) >= size(u32) { store(u32, row, part.type) }
+            } else {
+              if length(row) >= size(u64) { store(u64, row, part.number & all) }
+            }
+            wrap(end += step)
+          }
+        }
+      }
+    }
+  }
+  v.table = table
+  v.tabled = true
+  return true
+}
+
 /// Returns `true` if [block] holds a valid value for [v]: booleans in `0..=1`, no minimum signed fixed-point values,
-/// valid enum discriminants, in-range bounded values, what structs say of their members, and zeroed padding bytes.
+/// valid enum discriminants, in-range bounded values, what structs say of their members, and zeroed padding bytes. A
+/// layout that is [Layout.tabled] is judged by its table, and reads nothing of its descriptor.
 export fn holds(v: &Layout, block: [u8]) -> bool {
-  let w = stack(Walk)
-  return mistake(types = v.types, text = v.text, block = block, w = &w).why == .none
+  if not v.tabled {
+    let w = stack(Walk)
+    return mistake(types = v.types, text = v.text, block = block, w = &w).why == .none
+  }
+  let whole = v.types[v.root] else { return false }
+  if length(block) != whole.bytes { return false }
+  return fits(types = v.types, table = v.table, t = v.root, value = block, around = Around(), left = deepest)
+}
+
+// Puts a row of a struct to [table] at [end], and returns whether there is room for it.
+fn put_row(table: &[u8], end: u32, at: u32, what: u32) -> bool {
+  let row = &table[end..sat(end + member_row)] else { return false }
+  if length(row) < member_row { return false }
+  store(u32, row, at)
+  store(u32, row[size(u32)..], what)
+  return true
+}
+
+// The number of the pool around a pool and how many that one has made (`spec/layout.md` §3), if one is around it.
+struct Around { inside: bool = false number: u64 = 0 made: u64 = 0 }
+
+// Whether the bytes [value] of the type with the number [t] of [types] are a value of it, by the [table] of
+// [tabulate]. It asks what [mistake] asks, of all the same bytes. [left] is how many more types lie in each other.
+fn fits(types: &[Type], table: [u8], t: u32, value: [u8], around: Around, left: u32 in 0..=deepest) -> bool depth left
+    + 1 bound greatest(u32) {
+  let one = &types[t] else { return false }
+  if one.plain { return true }
+  let rows = table[one.first..] else { return false }
+  if one.kind == .record {
+    if one.facts != 0 {
+      let facts = rows[sat(one.rows * member_row)..] else { return false }
+      if not kept(facts = facts, block = value) { return false }
+    }
+    for k in 0..one.rows bound greatest(u32) {
+      let row = rows[sat(k * member_row)..] else { return false }
+      if length(row) < member_row { return false }
+      let at = u64(load(u32, row))
+      let type = load(u32, row[size(u32)..])
+      if type >= hole {
+        let between = value[at..at + (type - hole)] else { return false }
+        if not Views.is_zero(of = between) { return false }
+        continue
+      }
+      if type == truth_member {
+        let truth = value[at] else { return false }
+        if truth > 1 { return false }
+        continue
+      }
+      let part = &types[type] else { return false }
+      let own = value[at..at + part.bytes] else { return false }
+      if left == 0 { return false }
+      if not fits(types = types, table = table, t = type, value = own, around = around, left = left - 1) {
+        return false
+      }
+    }
+    return true
+  }
+  if one.kind == .array {
+    let part = &types[one.of] else { return false }
+    if part.kind == .truth and part.bounds == 0 { return all(for byte in value { byte <= 1 }) }
+    if left == 0 { return false }
+    let step = u64(part.stride())
+    var covered: u64 = 0
+    for k in 0..one.count bound greatest(u32) {
+      let at = u64(k) * step
+      let between = value[covered..at] else { return false }
+      let own = value[at..at + part.bytes] else { return false }
+      if not Views.is_zero(of = between) { return false }
+      if not fits(types = types, table = table, t = one.of, value = own, around = around, left = left - 1) {
+        return false
+      }
+      covered = at + part.bytes
+    }
+    let rest = value[covered..] else { return false }
+    return Views.is_zero(of = rest)
+  }
+  if one.kind == .pool {
+    let part = &types[one.of] else { return false }
+    if left == 0 { return false }
+    let slots = min(one.count, Measures.most_slots)
+    let head = value[0..heads(slots = slots, makes = part.pools)] else { return false }
+    if peopled(pool = head, slots = one.count).why != .none { return false }
+    let place = u64(Measures.numbered(slots = slots))
+    let number = number_at_place(block = value, at = place)
+    if around.inside {
+      let given = wrap(number - around.number)
+      if given == 0 or given > around.made { return false }
+    }
+    let within = Around(inside = true, number = number, made = number_at_place(block = value, at = place + word))
+    let step = u64(part.stride())
+    var covered: u64 = length(head)
+    for k in 0..slots bound Measures.most_slots {
+      if not taken(bits = head, slot = k) { continue }
+      let at = one.room + u64(k) * step
+      let between = value[covered..at] else { return false }
+      let own = value[at..at + part.bytes] else { return false }
+      if not Views.is_zero(of = between) { return false }
+      if not fits(types = types, table = table, t = one.of, value = own, around = within, left = left - 1) {
+        return false
+      }
+      covered = at + part.bytes
+    }
+    let rest = value[covered..] else { return false }
+    return Views.is_zero(of = rest)
+  }
+  if one.kind == .named and one.held {
+    // A tag of one byte: the number of a variant, and behind it, where that variant holds a value, that value.
+    let tag = value[0] else { return false }
+    if tag >= one.count { return false }
+    let row = rows[(u32(tag) * payload_row)..] else { return false }
+    if length(row) < payload_row { return false }
+    let type = load(u32, row)
+    var covered: u64 = 1
+    if type != nothing {
+      let part = &types[type] else { return false }
+      if left == 0 { return false }
+      let at = u64(one.room)
+      let between = value[covered..at] else { return false }
+      let own = value[at..at + part.bytes] else { return false }
+      if not Views.is_zero(of = between) { return false }
+      if not fits(types = types, table = table, t = type, value = own, around = around, left = left - 1) {
+        return false
+      }
+      covered = at + part.bytes
+    }
+    let rest = value[covered..] else { return false }
+    return Views.is_zero(of = rest)
+  }
+  return leaf_fits(types = types, table = table, t = t, value = value)
+}
+
+// Whether the bytes [value] of the type with the number [t] of [types] are a value of it, a type in which no other one
+// is to be judged: all but a struct, an array, a pool and an enum that holds a value.
+fn leaf_fits(types: &[Type], table: [u8], t: u32, value: [u8]) -> bool {
+  let one = &types[t] else { return false }
+  if one.plain { return true }
+  if one.folded { return folded_fits(types = types, table = table, one = one, value = value) }
+  if one.kind == .handle {
+    let place = value[0..size(u32)] else { return false }
+    return load(u32, place) < one.count
+  }
+  if one.kind == .vector {
+    let part = &types[one.of] else { return false }
+    let ends = table[part.first..] else { return false }
+    for lane in 0..one.count bound 4 {
+      let from = value[wrap(lane * part.bytes)..] else { return false }
+      let number = from[0..part.bytes] else { return false }
+      if not number_fits(one = part, ends = ends, number = number) { return false }
+    }
+    return true
+  }
+  return scalar_fits(types = types, table = table, one = one, value = value)
+}
+
+// Whether [value] is a value of [one], a number, an id or an enum without payloads, which holds no other type.
+fn scalar_fits(types: &[Type], table: [u8], one: Type, value: [u8]) -> bool {
+  let rows = table[one.first..] else { return false }
+  if one.kind == .id {
+    let of = &types[one.of] else { return false }
+    let ends = table[of.first..] else { return false }
+    return number_fits(one = of, ends = ends, number = value)
+  }
+  if not number_fits(one = one, ends = rows, number = value) { return false }
+  if one.kind != .named { return true }
+  if one.names { return listed(numbers = rows, count = one.count, number = value) }
+  return one.count == 0 or low_bits(value) < one.count
+}
+
+// Whether [value] is a value of [one], a `T?` of one number: the pattern of its `none`, or a value of `T`, which can be
+// such a `T?` itself.
+fn folded_fits(types: &[Type], table: [u8], one: Type, value: [u8]) -> bool {
+  let stored = low_bits(value)
+  var pattern = none_pattern(one) else { return false }
+  var t = one.of
+  for _ in 0..=deepest {
+    if stored == pattern { return true }
+    let part = &types[t] else { return false }
+    if not part.folded {
+      // A number, an id or an enum without payloads, none of which holds another type.
+      return scalar_fits(types = types, table = table, one = part, value = value)
+    }
+    pattern = none_pattern(part) else { return false }
+    t = part.of
+  }
+  return false
+}
+
+// Whether [number] is one of the first [count] numbers of a table's rows, [numbers].
+fn listed(numbers: [u8], count: u32, number: [u8]) -> bool {
+  let own = wrap(u64(low_bits(number)))
+  for k in 0..count bound greatest(u32) {
+    let row = numbers[sat(k * number_row)..] else { return false }
+    if length(row) < number_row { return false }
+    if load(u64, row) == own { return true }
+  }
+  return false
 }
 
 /// Finds the first thing for which [block] is no value of the last of [types] ([holds]). [text] is the descriptor of
@@ -1119,13 +1500,23 @@ fn unfit_number(text: [u8], part: Type, number: [u8]) -> Wrong {
   if not Measures.allowed(kind = u32(part.kind), number = number) { return .number }
   if part.kind == .named and not is_name(text = text, one = part, value = number) { return .variant }
   if part.bounds == 0 { return .none }
-  let at = u64(part.bounds)
-  let low = text[at..at + length(number)] else { return .size }
-  let high = text[at + length(number)..at + 2 * length(number)] else { return .size }
-  let signed = Measures.is_signed(kind = u32(part.kind))
-  let within = Measures.ordered(a = low, b = number, signed = signed)
+  let ends = text[part.bounds..] else { return .size }
+  return if within(kind = part.kind, ends = ends, number = number) then .none else .bounds
+}
+
+// Whether [number] lies between the two ends at the start of [ends], numbers of the [kind] of as many bytes.
+fn within(kind: Kind, ends: [u8], number: [u8]) -> bool {
+  let low = ends[0..length(number)] else { return false }
+  let high = ends[length(number)..(2 * length(number))] else { return false }
+  let signed = Measures.is_signed(kind = u32(kind))
+  return Measures.ordered(a = low, b = number, signed = signed)
       and Measures.ordered(a = number, b = high, signed = signed)
-  return if within then .none else .bounds
+}
+
+// Whether [number] is a number of [one], whose range, if it has one, has its ends at the start of [ends].
+fn number_fits(one: Type, ends: [u8], number: [u8]) -> bool {
+  return Measures.allowed(kind = u32(one.kind), number = number)
+      and (one.bounds == 0 or within(kind = one.kind, ends = ends, number = number))
 }
 
 // Returns true if value matches an active or retired variant discriminant, or if the type is a flag set.
@@ -1271,6 +1662,27 @@ const three_folded: [u8] = [
   0, 'c', 6, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0
 ]
 
+// A struct with `a: [bool; 3]`, `b: bool` and `c: u16`: 6 bytes.
+const truths: [u8] = [
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 5, 1, 0, 0, 0, 6, 0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
+  0,  // 0: `bool`
+  17, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0,  // 1: `[bool; 3]`
+  4, 0, 0, 0,  // 2: `u16`
+  18, 0, 0, 0, 3, 0, 0, 0,  // 3: the struct
+  1, 0, 'a', 1, 0, 'a', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 1, 0, 'c', 1,
+  0, 'c', 2, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0
+]
+
+// A `bool` is 0 or 1, alone or in an array, also by the table.
+property(at: u32 in 0..6, byte: u8) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 8]), text = truths) == .none
+  l.tabulate(stack([u8; 256]))
+  let block = stack([u8; 6])
+  block[at] = byte
+  l.holds(block) == (byte <= 1 or at >= 4)
+}
+
 // Each value of the three is stored as itself and comes back, and so does `none`, which is all bits set in each. Zeros
 // are values: `false`, 0 and `Word.taken`.
 property(a: u8 in 0..=1, b: u32 in 0..=256, c: u8 in 0..=3) {
@@ -1316,4 +1728,177 @@ example {
   fold(types = l.types, text = l.text, part = bare, value = 1, stored = to[0..1]) == .part and to[0] == 0
   fold(types = l.types, text = l.text, part = folded, value = 1, stored = to) == .size and to[0] == 0
   unfold(part = bare, stored = stack([1u8])) == none
+}
+
+// Whether [v], tabled, and the walk over its descriptor say the same of [block].
+fn agrees(v: &Layout, block: [u8]) -> bool {
+  let by_text = mistake(types = v.types, text = v.text, block = block, w = &stack(Walk)).why == .none
+  return v.tabled and v.holds(block) == by_text
+}
+
+// Over each of the descriptors above, the table and the walk over the text say the same of blocks with a few bytes
+// that are not zero.
+property(at: [u32; 4], byte: [u8; 4], which: u32 in 0..4) {
+  let l = stack(Layout)
+  let text: [u8] = if which == 0 then lone_pool
+      else if which == 1 then words_and_truth
+      else if which == 2 then folded_members
+      else three_folded
+  l.open(types = stack([Type; 64]), text = text) == .none
+  l.tabulate(stack([u8; 2048]))
+  let block = stack([u8; 32])
+  let own = block[0..l.bytes] else { return false }
+  for k in 0..4 { own[at[k] % max(l.bytes, 1)] = byte[k] else { return false } }
+  agrees(v = &l, block = own)
+}
+
+// A struct of each kind of row: `v` a vector of `i16 in -5..=5`, `i` an id, `h` a handle, `e` an enum whose numbers
+// have gaps, `f` flags, `arr` two of an enum that holds values, one of them a struct that says a fact, `o` and `oo` a
+// `T?` and a `T??`, `s` a `T?` of the enum with gaps, and `p` a pool of 2 structs, each with a pool of 3.
+const every_kind: [u8] = [
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 5, 1, 0, 0, 0, 184, 0, 0, 0, 8, 0, 0, 0, 19, 0, 0, 0, 18, 0, 0, 0, 0, 0, 0, 0,
+  // 0: `u8`
+  2, 0, 0, 0,
+  // 1: `i16 in -5..=5`
+  26, 5, 0, 0, 251, 255, 5, 0,
+  // 2: `bool`
+  1, 0, 0, 0,
+  // 3: `[i16 in -5..=5; 3]` as a vector
+  16, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0,
+  // 4: `u32 in 1..=100`
+  26, 6, 0, 0, 1, 0, 0, 0, 100, 0, 0, 0,
+  // 5: an id
+  30, 0, 0, 0, 4, 0, 0, 0, 2, 0, 'I', 'd',
+  // 6: a handle of a pool of 2
+  20, 0, 0, 0, 1, 0, 'p', 2, 0, 0, 0,
+  // 7: `enum Sign { a = 3 b = 7 }`, which has retired 9
+  24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 7, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'c', 9, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  // 8: `struct { a: u8 b: u8 }`, which says `a - b <= 0`
+  27, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 0, 0, 0, 0, 1, 0,
+  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0,
+  0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255,
+  // 9: an enum with `none`, `word(i16 in -5..=5)` and `two(..)` of that struct, which has retired a fourth
+  24, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 'w', 'o', 'r', 'd', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
+  0, 't', 'w', 'o', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 'o', 'l',
+  'd', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0,
+  // 10: a pool of 3 `u32 in 1..=100`
+  19, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 'i',
+  // 11: a struct of that pool
+  18, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'i', 1, 0, 'i', 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  // 12: a pool of 2 of those, which counts the pools that it makes
+  19, 0, 0, 0, 11, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 'o',
+  // 13: an array of 2 of the enum
+  17, 0, 0, 0, 9, 0, 0, 0, 2, 0, 0, 0,
+  // 14: flags
+  24, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'f', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  // 15: `i16 in -5..=5?`
+  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0,
+  // 16: `i16 in -5..=5??`
+  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0,
+  // 17: `Sign?`
+  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255,
+  255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0,
+  // 18: the whole
+  18, 0, 0, 0, 10, 0, 0, 0, 1, 0, 'v', 1, 0, 'v', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'i', 1, 0, 'i', 5, 0, 0, 0, 8, 0,
+  0, 0, 0, 0, 1, 0, 'h', 1, 0, 'h', 6, 0, 0, 0, 16, 0, 0, 0, 0, 0, 1, 0, 'e', 1, 0, 'e', 7, 0, 0, 0, 32, 0, 0, 0, 0, 0,
+  1, 0, 'f', 1, 0, 'f', 14, 0, 0, 0, 33, 0, 0, 0, 0, 0, 3, 0, 'a', 'r', 'r', 3, 0, 'a', 'r', 'r', 13, 0, 0, 0, 36, 0, 0,
+  0, 0, 0, 1, 0, 'o', 1, 0, 'o', 15, 0, 0, 0, 44, 0, 0, 0, 0, 0, 2, 0, 'o', 'o', 2, 0, 'o', 'o', 16, 0, 0, 0, 46, 0, 0,
+  0, 0, 0, 1, 0, 's', 1, 0, 's', 17, 0, 0, 0, 48, 0, 0, 0, 0, 0, 1, 0, 'p', 1, 0, 'p', 12, 0, 0, 0, 56, 0, 0, 0, 0, 0,
+  0, 0
+]
+
+// Puts to [block] a value of [every_kind] that has something in each part: two arms of the enum, a taken slot of the
+// outer pool and two of the pool in it.
+fn fill(block: &[u8; 184]) {
+  store(u32, block[8..], 5)          // The id.
+  block[16] = 1                      // The place of the handle.
+  block[32] = 3                      // `Sign.a`.
+  block[36] = 2                      // `two`, of which `a` is 1 and `b` 2.
+  block[38] = 1
+  block[39] = 2
+  block[40] = 1                      // `word(-1)`.
+  store(u16, block[42..], greatest(u16))
+  block[56] = 1                      // The outer pool: its first slot is taken, its number is 100, and it has made 5.
+  block[64] = 1
+  block[72] = 100
+  block[80] = 5
+  block[88] = 5                  // The pool in that slot: two slots of three, and the number 103.
+  block[96] = 1
+  block[104] = 1
+  block[112] = 103
+  block[120] = 7
+  block[128] = 9
+}
+
+example {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 64]), text = every_kind) == .none
+  l.tabulate(stack([u8; 2048]))
+  let block = stack([u8; 184])
+  agrees(v = &l, block = block)
+  not l.holds(block)                 // An id of 0 is none.
+  fill(block = block)
+  l.holds(block)
+  agrees(v = &l, block = block)
+}
+
+// Each byte of that value changed to each value, and then two bytes at once.
+property(byte: u8) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 64]), text = every_kind) == .none
+  l.tabulate(stack([u8; 2048]))
+  let block = stack([u8; 184])
+  for at in 0..184 {
+    fill(block = block)
+    block[at] = byte
+    agrees(v = &l, block = block)
+  }
+}
+
+property(at: u32 in 0..184, byte: u8, also: u32 in 0..184, other: u8) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 64]), text = every_kind) == .none
+  l.tabulate(stack([u8; 2048]))
+  let block = stack([u8; 184])
+  fill(block = block)
+  block[at] = byte
+  block[also] = other
+  agrees(v = &l, block = block)
+}
+
+// A tabled layout reads nothing of its descriptor: with the text gone it says the same of values that are right and of
+// values with something wrong in each part. A table that is too short leaves the walk over the text.
+example {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 64]), text = every_kind) == .none
+  not l.tabulate(stack([u8; 8])) and not l.tabled
+  l.tabulate(stack([u8; 2048]))
+  l.text = ""
+  let block = stack([u8; 184])
+  fill(block = block)
+  l.holds(block)
+  // A lane of 6, an id of 101, a place of 2, the number 4 of `Sign`, a fifth variant, `b` below `a`, an `i16` of 6,
+  // a number that the outer pool has not made, a generation of 0, and a slot that is free with a byte in it.
+  for at in stack([0u32, 8, 16, 32, 36, 39, 42, 112, 96, 124]) {
+    let was = block[at % 184]
+    block[at % 184] = if at == 0 or at == 42 then 6
+        else if at == 8 then 101
+        else if at == 16 then 2
+        else if at == 32 or at == 36 then 4
+        else if at == 39 or at == 96 then 0
+        else if at == 112 then 106
+        else 1
+    if at == 42 { block[43] = 0 }
+    not l.holds(block)
+    block[at % 184] = was
+    if at == 42 { block[43] = 0xff }
+  }
+  l.holds(block)
 }
