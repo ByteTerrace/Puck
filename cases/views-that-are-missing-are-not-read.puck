@@ -1,0 +1,33 @@
+/// A missing struct that holds a view has no number that its type rules out: two are compared only where both are there.
+module ViewsThatAreMissingAreNotRead
+
+struct Named { name: [u8] = "" rank: u32 in 5..=9 = 5 }
+
+fn named(text: [u8], rank: u32) -> Named? {
+  if rank < 5 or rank > 9 { return none }
+  return Named(name = text, rank = rank)
+}
+
+// One that is missing is as another that is missing, and as nothing else.
+example { named(text = "a", rank = 0) == named(text = "b", rank = 1) }
+example { named(text = "a", rank = 0) != named(text = "a", rank = 5) }
+example { named(text = "a", rank = 5) != named(text = "a", rank = 0) }
+example { named(text = "a", rank = 5) == named(text = "a", rank = 5) }
+example { named(text = "a", rank = 5) != named(text = "b", rank = 5) }
+example { named(text = "a", rank = 5) != named(text = "a", rank = 6) }
+
+// The same beside one that is always there, on either side.
+example {
+  let one = named(text = "a", rank = 7) else Named()
+  named(text = "a", rank = 0) != one
+  one != named(text = "a", rank = 0)
+  named(text = "a", rank = 7) == one
+  one == named(text = "a", rank = 7)
+}
+
+// Two views by themselves, of which either may be missing.
+fn front_of(bytes: [u8], n: u32) -> [u8]? { return bytes[0..n] else none }
+example { front_of(bytes = "abc", n = 4) == front_of(bytes = "abc", n = 5) }
+example { front_of(bytes = "abc", n = 0) != front_of(bytes = "abc", n = 4) }
+example { front_of(bytes = "abc", n = 4) != "" }
+example { "ab" == front_of(bytes = "abc", n = 2) }
