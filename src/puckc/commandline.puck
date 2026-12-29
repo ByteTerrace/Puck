@@ -1459,6 +1459,8 @@ example {
   not accepts("profile", ["--self", "--ticks", "2"])
   accepts("why", ["a", "A.x", "--tick", "2", "--compare-path", "abc"])
   accepts("check", ["a", "--platform", "web", "--passes"])
+  accepts("check", ["a", "--isa", "both"]) and accepts("check", ["a", "--isa", "upper"])
+  not accepts("check", ["a", "--isa", "baseline"])
   accepts("check", ["a.puck", "--arm64"]) and accepts("check", ["--arm64", "a.puck"])
   accepts("check", ["--arm64", "qemu-aarch64", "a.puck"]) and not accepts("check", ["--arm64", "qemu-aarch64"])
   accepts("ask", ["A.x", "--code", "--arm64"])
