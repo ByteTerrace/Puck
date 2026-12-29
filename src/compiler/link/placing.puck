@@ -858,6 +858,8 @@ export positional fn link(
   to.outside = p.depths.all_outside
   for k in 0..length(p.order) {
     let one = p.order[k] else { break }
+    var recurses: u32 = Depths.nowhere
+    if let other = p.order[(p.depths.source[k] else Depths.nowhere)] { recurses = other.name }
     let place = Linked.Placed(
       piece = one,
       offset = p.offsets[k] else 0,
@@ -865,6 +867,7 @@ export positional fn link(
       stack = p.depths.stacks[k] else 0,
       outside = p.depths.outside[k] else Spans.Span(),
       cycle = p.depths.cycle[k] else 0,
+      recurses = recurses,
     )
     enter(&l.room, &to.placed_at, one.name, wrap(l.room.put(&to.functions, place) + 1))
   }

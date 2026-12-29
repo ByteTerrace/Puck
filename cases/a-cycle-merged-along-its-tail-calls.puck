@@ -1,6 +1,7 @@
 // A cycle of calls is merged into loops along its tail calls alone. `choose` and `wide` are tied by one and are one
 // loop, whose frame has the buffer of `wide`. `near` calls itself and them openly, so it is a function of its own, and
-// a level of its recursion pays for no buffer. The limits hold across both, as the last block of each module shows.
+// a level of its recursion pays for no buffer. The limits hold across both, as the last block of each module shows. All
+// functions that a tail call leaves or enters count their calls here, without which all would be one loop.
 // puckc check --passes
 // puckc check --platform web --passes
 // puckc ask Frames.near --code lacks "sub rsp, 20"

@@ -23,6 +23,7 @@ import ByBlock
 import CardTarget
 import Crews
 import Deepening
+import Depths
 import Edited
 import Effort
 import Grains
@@ -467,7 +468,11 @@ positional fn made(h: &Making, order: Order) -> bool {
 }
 
 /// Where a function lies in the code of a linked program, and how much stack it takes with all that it calls.
-export struct Entry { offset: u32 stack: u64 }
+export struct Entry {
+  offset: u32
+  stack: u64
+  recurses: [u8] = ""  /// A function on the cycle of calls from which the most of [stack] comes, or nothing.
+}
 
 /// Links the program of [steps] with examples into [image] and makes no file of it, for who runs it here ([Examining]).
 /// Once for each [Making], behind [steps] with the same [order].
@@ -615,7 +620,8 @@ export positional fn entry_at(h: &Making, name: [u8]) -> Entry? {
   let row = Linked.entry(&h.press.linked.placed_at, symbol)
   if row == 0 { return none }
   let one = &h.press.linked.functions.used()[row - 1] else { return none }
-  return Entry(offset = one.offset, stack = one.stack)
+  let recurses: [u8] = if one.recurses == Depths.nowhere then "" else Pir.text(of = &h.steps, symbol = one.recurses)
+  return Entry(offset = one.offset, stack = one.stack, recurses = recurses)
 }
 
 /// Where the routine that a `reveal` calls ([Routines.reveal]) begins in the code of [program], or `none` where nothing
