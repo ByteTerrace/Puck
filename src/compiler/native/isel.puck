@@ -923,8 +923,8 @@ positional fn ends_loop(w: &Work, makers: [u32], value: u32) -> bool depth deepe
 
 // Has each condition that one jump alone reads wait for it: an `and` or an `or`, which is a branch that gives a truth
 // value, and a `not`. The jump then goes straight where the answer of each part leads, and no register holds a truth
-// value only to be compared with zero. Such a branch or `not` stands right in front of its reader, so its steps are
-// written there in the order that they had.
+// value only to be compared with zero. Such a branch or `not` is written where its reader is, which only steps that
+// can change places with it lie between ([stands_before]).
 positional fn plan_conditions(w: &Work) {
   let s = &w.s
   // By value the step that makes it, and 1.
@@ -992,13 +992,14 @@ positional fn plan_one(w: &Work, makers: [u32], one: Asks, waiting: &Lists.List(
   }
 }
 
-// Whether nothing that can be told apart happens between the step at [place] and that at [reader], behind it.
+// Whether nothing that can be told apart happens between the step at [place] and that at [reader], behind it: what
+// lies there reads and writes no memory, cannot fault and needs nothing that the step at [place] makes.
 positional fn stands_before(w: &Work, place: u32, reader: u32) -> bool {
   var k = w.s.body.after(place)
   while k < reader bound greatest(u32) {
     let step = w.s.body.steps[k] else { return false }
     match step.op {
-      constant, prove, complement, equal, unequal, less, at_most, greater, at_least { }
+      constant, prove, complement, equal, unequal, less, at_most, greater, at_least, least, greatest, convert, wrap { }
       else { return false }
     }
     k = w.s.body.after(k)
@@ -1017,6 +1018,28 @@ positional fn plan_part(w: &Work, value: u32, reader: u32, waiting: &Lists.List(
   let had = w.tests[value] else { return }
   w.tests[value] = sat(had + 1) else { return }
   w.s.room.push(&waiting, Asks(value = value, reader = reader))
+}
+
+// The place of the branch in front of the `yield` at [last] in the region [number], where all that it does is asked by
+// the truth that the `yield` hands on: `if c { .. }` and then `yield c`, what `return false` in front of `return true`
+// becomes. Each way of it knows the truth, so a jump by what is handed on needs no second look. Its one way stands where
+// it is: without a call or a trap, [behind] takes it nowhere else.
+positional fn echoed(w: &Work, number: u32, last: u32) -> u32? {
+  let body = &w.s.body
+  let own = body.regions[number] else { return none }
+  var before: u32 = last
+  var k = own.first
+  while k < last bound greatest(u32) {
+    before = k
+    k = body.after(k)
+  }
+  if before == last { return none }
+  let step = body.steps[before] else { return none }
+  if step.op != .branch or step.results.count != 0 or step.other != 0 { return none }
+  let told = body.steps[last] else { return none }
+  if (body.reads(step)[0] else 0) != (body.reads(told)[0] else 1) { return none }
+  if w.in_region(w.calls, step.region) != 0 or w.traps(step.region) { return none }
+  return before
 }
 
 // The place of the last step of the region [number].
@@ -1168,16 +1191,52 @@ positional fn way(
   let own = w.s.body.regions[number] else { return }
   let last = w.yield_of(number) else { return }
   let divisions = w.s.divisions.count
+  let echo: u32? = w.echoed(number, last)
   var k = own.first
-  while k < last bound greatest(u32) {
+  while k < (echo else last) bound greatest(u32) {
     w.instruction(&m, k, at)
     k = w.s.body.after(k)
+  }
+  if let place = echo {
+    w.echo(&m, place, holds, to, at)
+    w.s.divisions.truncate(divisions)
+    return
   }
   w.s.divisions.truncate(divisions)
   let step = w.s.body.steps[last] else { return }
   let value = w.s.body.reads(step)[0] else 0
   let body = &w.s.body
   w.jump_when(&m, value, holds, to, at, Tallying.held(&body, value, Tallying.Odds()), guessed)
+}
+
+// Goes on at the label [to] if the condition of the branch at [place] is [holds], and else right behind, with the one
+// way of it written where the condition holds ([echoed]).
+positional fn echo(
+  w: &Work,
+  m: &Pir.Module,
+  place: u32,
+  holds: bool,
+  to: u32,
+  at: End,
+) depth deepest bound most_calls {
+  let s = &w.s
+  let step = s.body.steps[place] else { return }
+  if step.mark != 0 { s.code.statement = step.mark }
+  let c = s.body.reads(step)[0] else 0
+  let odds = Tallying.odds_of(step)
+  let guessed = step.answers == .guessed
+  var inner = at
+  inner.targets = Spans.Span()
+  if not holds {
+    w.jump_when(&m, c, false, to, at, odds, guessed)
+    w.region(&m, step.region, inner)
+    return
+  }
+  let past = s.code.label()
+  w.jump_when(&m, c, false, past, at, odds, guessed)
+  w.region(&m, step.region, inner)
+  s.code.jump(&s.room, to)
+  s.code.bind(&s.room, past)
 }
 
 // ---- Control flow
