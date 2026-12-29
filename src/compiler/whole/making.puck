@@ -422,7 +422,8 @@ positional fn recalls(h: &Making, key: [u8]) -> bool {
   let had = h.cache.find(key)
   if length(had) == 0 { return false }
   let p = stack(Pens.Pen)
-  p.read(had, &h.room.from)
+  // What is taken from it is a view into what was read, which has to last longer than the cache.
+  p.read(h.room.copy(had), &h.room.from)
   let messages = p.long_text("")
   let reveals = p.long_text("")
   let image = p.long_text("")
