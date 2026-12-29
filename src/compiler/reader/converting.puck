@@ -5,6 +5,7 @@ import Bounds
 import Core
 import Edges
 import Exacts
+import Ids
 import Kinds
 import Operators
 import Types
@@ -41,6 +42,10 @@ export positional fn made(c: &Writing.Writer, found: Writing.Found, type: u32, n
   }
   let from = c.s.row(found.type).is
   if from.form == .choice { return of_choice(&c, found, type, node, x) }
+  if Ids.of(&c, found.type) != 0 {
+    Ids.no_number(&c, x, found.type)
+    return c.broken()
+  }
   if from.form != .plain {
     c.s.tell(
       .T001,

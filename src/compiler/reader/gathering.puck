@@ -15,6 +15,7 @@ import Indexing
 import Lists
 import Operators
 import Designating
+import Ids
 import Settling
 import Turnings
 import Typing
@@ -255,6 +256,10 @@ export positional fn gathered(
     own = Operators.value(&c, value, type)
   }
   let kind = Operators.kind_of(&c, own.type)
+  if own.is == .value and Ids.of(&c, own.type) != 0 {
+    Ids.no_arithmetic(&c, at, own.type)
+    return c.broken()
+  }
   if own.is != .value or not (kind.is_integer() or kind.is_fixed()) or Operators.lanes_of(&c, own.type) != 1 {
     c.s.tell(
       .T006,

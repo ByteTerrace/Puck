@@ -41,6 +41,7 @@ export enum Means {
   people       /// A method of the population in front of the dot.
   hosted       /// An entry of the host's table.
   asks         /// A question to another world.
+  id_named     /// `named` of the id type [Route.at].
 }
 
 export struct Route { means: Means = .broken at: u32 = nowhere home: u32 = nowhere }
@@ -135,7 +136,9 @@ positional fn behind(c: &Writing.Writer, callee: u32) -> Route {
     if what.means == .type {
       let type = (c.s.m.declared.get(what.at) else Modules.Declared()).type
       if c.s.row(type).is.form == .choice { return Route(means = .variant, at = type) }
+      if is_named(&c, type, callee) { return Route(means = .id_named, at = type) }
     }
+    if what.means == .given and is_named(&c, what.at, callee) { return Route(means = .id_named, at = what.at) }
     if what.means == .nothing or what.means == .module { return there(&c, callee) }
   }
   // `Module.Enum.variant(..)`.
@@ -146,10 +149,16 @@ positional fn behind(c: &Writing.Writer, callee: u32) -> Route {
     let meant = Typing.meant(&c.s, base, 3)
     if meant.means == .type {
       let m = &c.s.home_of(meant.home)[0] else { return Route() }
-      return Route(means = .variant, at = (m.declared.get(meant.at) else Modules.Declared()).type)
+      let type = (m.declared.get(meant.at) else Modules.Declared()).type
+      return Route(means = if is_named(&c, type, callee) then .id_named else .variant, at = type)
     }
   }
   return Route(means = .method)
+}
+
+// Whether [callee] is `named` behind the id type [type].
+positional fn is_named(c: &Writing.Writer, type: u32, callee: u32) -> bool {
+  return c.s.row(type).is.marks & .id != .none and c.s.tree.tokens.text(Settling.last_token(&c, callee)) == "named"
 }
 
 positional fn called_constant(c: &Writing.Writer, callee: u32, name: [u8]) {

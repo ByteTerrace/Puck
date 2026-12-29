@@ -13,6 +13,7 @@ import Operators
 import People
 import Playing
 import Designating
+import Ids
 import Rooms
 import Settling
 import Typing
@@ -317,6 +318,10 @@ export positional fn numbers_over(
     let is_whole = (one.is == .exact and c.s.m.exacts.is_whole(one.exact))
         or (one.is == .value and Operators.is_whole(&c, one.type))
     if is_whole { continue }
+    if one.is == .value and Ids.of(&c, one.type) != 0 {
+      Ids.no_count(&c, at, one.type)
+      return Range()
+    }
     c.s.tell(
       .T001,
       at,

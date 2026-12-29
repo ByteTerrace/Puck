@@ -21,6 +21,7 @@ import Expressing
 import Gathering
 import Handing
 import IdentityLines
+import Ids
 import Indexing
 import Intrinsics
 import Invocations
@@ -1105,6 +1106,7 @@ positional fn routed(
     people { return on_people(&c, node, callee, led, args) }
     hosted { return on_host(&c, node, callee, led, args) }
     asks { return asked(&c, node, led, args) }
+    id_named { return named_id(&c, node, args, route.at) }
     else {
       unread(&c, args)
       return c.broken()
@@ -1629,6 +1631,12 @@ positional fn listed_turns(c: &Writing.Writer, state: &Written.Listed, node: u32
 }
 
 positional fn members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_said: bool) -> Writing.Found {
+  let marks = c.s.row(type).is.marks
+  if marks & (.id | .names) != .none {
+    if marks & .id != .none { Ids.not_made(&c, node, type) } else { Ids.no_parts(&c, node, type) }
+    unread(&c, args)
+    return c.broken()
+  }
   let state = stack(Constructing.begins_members(&c, node, args, type, is_said))
   if state.is_done {
     if state.unread { unread(&c, args) }
@@ -1902,6 +1910,12 @@ positional fn slice(c: &Writing.Writer, node: u32) -> Writing.Found {
 // `T(..)` of a declared type.
 positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, want: u32) -> Writing.Found {
   let args = c.s.part(node, 1)
+  let declared = Ids.declared_type(&c, at, home)
+  if c.s.row(declared).is.marks & .id != .none {
+    Ids.not_made(&c, node, declared)
+    unread(&c, args)
+    return c.broken()
+  }
   let call = Constructing.built(&c, node, at, home, want)
   match call.what {
     broken {
@@ -1923,6 +1937,21 @@ positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, want: u32
       return Constructing.at_address(&c, node, call.type, given)
     }
   }
+}
+
+// `T.named(number = n)` of the id type [type].
+positional fn named_id(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Writing.Found {
+  if not Calling.has_count(&c, node, args, 1) {
+    unread(&c, args)
+    return c.broken()
+  }
+  let one = c.s.first(args)
+  if c.s.tree.own_token(one) == none or c.s.word(one, 0) != "number" {
+    c.s.tell(.T018, one, "`named` takes `number`\nplaceholder: number = 0", "", "")
+    unread(&c, args)
+    return c.broken()
+  }
+  return Ids.named(&c, node, type, placed(&c, c.s.first(one), c.s.plain(.u64)))
 }
 
 // `T(x)` of a number type.

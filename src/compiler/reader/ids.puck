@@ -2,7 +2,6 @@
 /// conversions, and what is told where something else is done with an id.
 module Ids
 import Core
-import Lists
 import Modules
 import Types
 import Typing
