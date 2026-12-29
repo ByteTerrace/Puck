@@ -132,8 +132,10 @@ export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
 export positional fn key(c: &Writing.Writer, what: [u8], of: [u8], at: u32) -> [u8] {
   let f = c.s.m.functions.get(at) else { return "" }
   // The head of a generic function has the node of its versions and no code of its own, so it has no key: under one it
-  // would answer for the first of them.
+  // would answer for the first of them. A function that was made for the types of a table's element has the text of the
+  // one it was made from and no place among its versions, so under a key one would answer for another.
   if f.node == nowhere or (f.first != nowhere and f.role != .chosen) or length(of) == 0 { return "" }
+  if f.marks & .closed != .none { return "" }
   let span = c.s.tree.span(f.node)
   let source = c.s.tree.tokens.source
   let all = stack(Lists.List(u8))

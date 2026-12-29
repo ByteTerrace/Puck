@@ -15,6 +15,8 @@
 /// - Whether a program that `link` takes from the cache is the one that it makes without it, and whether a `run` into
 ///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, and with
 ///   `--cache-fault` the changed byte is found. Where nothing can be written into the cache folder, `link` says so.
+/// - Whether `link` proves a caller again where only what its callee says changed, and makes its code again where only
+///   what is written into it did.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
@@ -89,6 +91,7 @@ fn command(start: ptr) -> u32 {
   try_known(&r)
   try_unsettled(&r)
   try_link(&r)
+  try_recall(&r)
   try_run(&r)
   try_files(&r)
   try_ended(&r)
@@ -359,6 +362,16 @@ entry(start: ptr) -> u32 { return twice(n = 4) }
 
 """
 
+const narrow: [u8] = "fn small(x: u32) -> u32 in 0..=3 { return min(x, 3) }\n"
+const wide: [u8] = "fn small(x: u32) -> u32 in 0..=9 { return min(x, 3) }\n"
+const start: [u8] = "entry(start: ptr) -> u32 { return use_it(x = 5) }\n"
+
+// The two sides of a callee that is small enough to be written into its caller, around the number that it adds.
+const added: [[u8]] = [
+  "fn add(x: u32) -> u32 { return wrap(x + ",
+  ") }\nfn use_it(x: u32) -> u32 {\n  var s: u32 = 0\n  for i in 0..x { s = wrap(s + add(x = i)) }\n  return s\n}\n"
+]
+
 const world: [u8] = """
 module Count
 state { ticks: u32 = 0 }
@@ -432,6 +445,52 @@ positional fn try_link(r: &Run) {
     "link", source, "--platform", system, "--out-file", out, "--cache-at", path(&r, "link/blocked")
   ])
   says(&r, "  and one that cannot keep says so and links", unkept, true, "could not be written")
+}
+
+// The function that indexes four bytes with what [callee] gives, whose text is the same whatever that is.
+positional fn user(r: &Run, callee: [u8]) -> [u8] {
+  return r.program.room.joined([
+    "fn use_it(x: u32) -> u32 {\n  let t = stack([u8; 4])\n  t[", callee, "(x = x)] = 1\n  return u32(t[0])\n}\n"
+  ])
+}
+
+// A caller whose text stays while what its callee says changes, so that the proof of before must not be taken, and one
+// into which the callee is written, so that the code of before must not be.
+positional fn try_recall(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let kept = path(&r, "recall/kept")
+  let out = path(&r, "recall/built.exe")
+  let near = path(&r, "recall/near.puck")
+  let near_words = stack(["link", near, "--platform", system, "--out-file", out, "--cache-at", kept])
+  write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", narrow, r.user("small"), start]))
+  says(&r, "a proof is kept", near_words, true, "")
+  write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", wide, r.user("small"), start]))
+  says(&r, "  and not taken once the callee says more", near_words, false, "error R011")
+  let far = path(&r, "recall/far.puck")
+  let small = path(&r, "recall/small.puck")
+  let far_words = stack(["link", far, small, "--platform", system, "--out-file", out, "--cache-at", kept])
+  write(&r, "recall/far.puck", r.program.room.joined(["module Far\nimport Small\n", r.user("Small.small"), start]))
+  write(&r, "recall/small.puck", r.program.room.joined(["module Small\nexport ", narrow]))
+  says(&r, "  nor of a callee in another module", far_words, true, "")
+  write(&r, "recall/small.puck", r.program.room.joined(["module Small\nexport ", wide]))
+  says(&r, "  once that says more", far_words, false, "error R011")
+  let inlined = path(&r, "recall/inlined.puck")
+  for nth in 0..3u32 {
+    let body: [u8] = if nth == 0 then "1" else "2"
+    write(&r, "recall/inlined.puck", r.program.room.joined(["module Inlined\n", added[0], body, added[1], start]))
+    let cache = if nth == 2 then path(&r, "recall/empty") else kept
+    let to = path(&r, stack(["recall/one.exe", "recall/two.exe", "recall/cold.exe"])[nth])
+    says(
+      &r,
+      stack(["code is kept", "  and made anew where a callee within it changes", "  as with nothing cached"])[nth],
+      stack(["link", inlined, "--platform", system, "--out-file", to, "--cache-at", cache]),
+      true,
+      "",
+    )
+  }
+  let warm = text_of(&r, "recall/two.exe")
+  hold(&r, "  to the same bytes", warm != "" and warm == text_of(&r, "recall/cold.exe"), "")
+  hold(&r, "  which are not those of before", warm != text_of(&r, "recall/one.exe"), "")
 }
 
 // The plans of `run`, which the store of one run does not have when the next one has another.
