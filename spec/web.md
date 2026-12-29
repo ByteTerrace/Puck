@@ -90,7 +90,7 @@ the size.
 
 A module is WebAssembly 3.0 as `Wasm` writes it, with memory64, table64, several results,
 bulk memory, `v128` and atomic instructions. It takes no relaxed instruction, whose result can differ between machines.
-`WasmRules` is the one table of the instructions, held against the index of the
+[`WebRules`](../src/compiler/web/webrules.puck) is the one table of the instructions, held against the index of the
 specification.
 A [`switch`](pir.md#312-one-of-many-ways) is a `br_table` in the innermost of as many blocks as it has regions, each region
 behind the end of its block. A call by the number of a function is that too, with a `call` in each region: functions in a
@@ -132,7 +132,7 @@ for browsers with the wide arithmetic of 128 bits. `level` says 2 where `WebAsse
 Both give the same bits, and an image that would be the same in both has one. `puckc link --platform web --isa upper` makes
 a program of that form, which other browsers refuse.
 
-`puckc` reads its own modules back (`WasmReader`): it checks them as a browser does
+`puckc` reads its own modules back ([`WebReader`](../src/compiler/web/webreader.puck)): it checks them as a browser does
 and makes machine code of them. So `puckc check --platform web` runs every test as WebAssembly too, `puckc states` plays each
 world in both forms, and `puckc run` one with `--platform web` or `--platform web --isa upper`, all without a browser. This says what is
 right and never how long a page takes: that code works on the lanes of a `v128` in registers of 64 bits, where a
