@@ -15,8 +15,8 @@
 /// filters invalid endpoints. For hand-built graphs, supply valid destination numbers. [leads] exposes the stored
 /// numbers directly.
 ///
-/// A returned [Graph] or view stays in the source that it came from, so use a source such as an arena that you can reset
-/// after the last use of them. Scratch space is given back to the source before a call returns, also where the call
+/// A returned [Graph] or view stays in its source, so use a source such as an arena that you can reset after the last
+/// use of them. Scratch space is given back to the source before a call returns, also where the call
 /// fails. A heap frees it, and an arena has it back at once where it lies at its end. Searches use bounded
 /// stack space independent of graph size. Building and traversing a graph generally takes time proportional to vertices
 /// plus edges.
@@ -517,4 +517,104 @@ example {
       and not marks[1]
   graph.cycles(numbers = numbers, from = &few.source) == none
   graph.order(from = &few.source) == none and graph.way(start = 0, goal = 1, from = &few.source) == none
+}
+
+/// Writes all vertices into `to[0..n]`, where `n` is the number of them, in a topological order: for every edge from
+/// `u` to `v` between two of them, `u` stands before `v`. That is sources first, where [order] gives destinations
+/// first. Returns `true` for a graph without a cycle. Returns `false` where there is one, also a vertex that leads to
+/// itself, and `to[0..n]` then means nothing. Elements of [to] from `n` on stay as they are.
+///
+/// Vertices to which no edge leads come first, in ascending order. Each other one follows as soon as all that lead to
+/// it are written, in the order of the stored edges.
+///
+/// Returns `none` with [to] unchanged if [to] has fewer than `n` elements, if scratch space cannot be taken or if more
+/// than 4,294,967,295 edges lead to one vertex. The search takes 4 bytes per vertex from [from] and gives them back. A
+/// graph without vertices takes nothing.
+export fn topological_order(of: &Graph, to: &[u32], from: &Memory.Source) -> bool? {
+  let n: u32 = length(of.ways) else { return none }
+  if length(to) < n { return none }
+  if n == 0 { return true }
+  let into = room([u32; n], &from) else { return none }
+  let found = line_up(of = &of, queue = to[0..n], into = into)
+  Growable.free_room(block = into, from = &from)
+  return found
+}
+
+// Kahn (1962). [into] counts for each vertex the edges from vertices that are not yet in [queue], and the queue is
+// also the result, so each vertex stands in it once. Nothing is written to it before the counts are whole.
+fn line_up(of: &Graph, queue: &[u32], into: &[u32]) -> bool? {
+  let n: u32 = length(into) else { return none }
+  for k in 0..n {
+    for end in of.leads(k) {
+      let had = into[end] else { continue }
+      into[end] = had + 1 else { return none }
+    }
+  }
+  var count: u64 = 0
+  for k in 0..n {
+    if into[k] != 0 { continue }
+    queue[count] = k else { break }
+    count += 1
+  }
+  for head in 0..n {
+    if head >= count { break }
+    let at = queue[head] else { break }
+    for end in of.leads(at) {
+      let had = into[end] else { continue }
+      // Each edge that is met here was counted.
+      into[end] = had - 1 else { continue }
+      if had != 1 { continue }
+      queue[count] = end else { break }
+      count += 1
+    }
+  }
+  return count == n
+}
+
+/// What [distances] writes for a vertex that no path reaches from any start. A `[u32?]` would take 8 bytes a vertex
+/// where this takes 4. No distance is this large, since a graph has fewer vertices.
+export const unreachable: u32 = greatest(u32)
+
+/// Writes for each vertex into `to[0..n]`, where `n` is the number of them, the fewest edges on a path to it from any
+/// vertex of [starts]: 0 for a start and [unreachable] where no path leads. Starts that name no vertex are ignored, and
+/// so is a start that is named again. Elements of [to] from `n` on stay as they are.
+///
+/// Returns `false` with [to] unchanged if [to] has fewer than `n` elements or if scratch space cannot be taken. The
+/// search takes 4 bytes per vertex from [from] and gives them back. Where no start names a vertex, as in a graph
+/// without vertices, it takes nothing.
+export fn distances(of: &Graph, starts: [u32], to: &[u32], from: &Memory.Source) -> bool {
+  let n: u32 = length(of.ways) else { return false }
+  if length(to) < n { return false }
+  let far = to[0..n]
+  if not any(for start in starts { start < n }) {
+    for k in 0..n { far[k] = unreachable }
+    return true
+  }
+  // Breadth-first search from all starts at once. A vertex enters the queue when it gets its distance.
+  let queue = room([u32; n], &from) else { return false }
+  for k in 0..n { far[k] = unreachable }
+  var count: u64 = 0
+  for start in starts {
+    if start >= n { continue }
+    if far[start] == 0 { continue }
+    far[start] = 0
+    queue[count] = start else { break }
+    count += 1
+  }
+  for head in 0..n {
+    if head >= count { break }
+    let at = queue[head]
+    // The queue holds vertices and their distances are below `n`, which the memory does not show the checker.
+    let had = far[at] else { break }
+    let next = had + 1 else { break }
+    for end in of.leads(at) {
+      if end >= n { continue }
+      if far[end] != unreachable { continue }
+      far[end] = next
+      queue[count] = end else { break }
+      count += 1
+    }
+  }
+  Growable.free_room(block = queue, from = &from)
+  return true
 }
