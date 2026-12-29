@@ -1232,7 +1232,13 @@ positional fn try_named(r: &Run) {
   let itself = said_of(&r, stack(["check", "--root", path(&r, "named/itself.puck"), all]))
   hold(&r, "a `takes` of the interface itself names no implementer", is_open(itself), itself.text)
   let linked = stack([
-    "link", "--root", path(&r, "named/itself.puck"), all, "--platform", "windows", "--out-file",
+    "link",
+    "--root",
+    path(&r, "named/itself.puck"),
+    all,
+    "--platform",
+    "windows",
+    "--out-file",
     path(&r, "named/out/main")
   ])
   let refused = said_of(&r, linked)
@@ -1246,7 +1252,13 @@ positional fn try_named(r: &Run) {
   write(&r, "named/systems/linux/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
   write(&r, "named/only.puck", "raw module Main\nimport I\nentry(start: ptr) -> u32 { return 0 }\n")
   let only = stack([
-    "link", "--root", path(&r, "named/only.puck"), path(&r, "named/systems"), "--platform", "windows", "--out-file",
+    "link",
+    "--root",
+    path(&r, "named/only.puck"),
+    path(&r, "named/systems"),
+    "--platform",
+    "windows",
+    "--out-file",
     path(&r, "named/out/only")
   ])
   says(&r, "  and `--platform` leaves those of other systems out of the choice", only, true, "")

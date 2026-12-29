@@ -360,8 +360,7 @@ positional fn parameter(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t
 
 // Whether the comment [c] lies in what moves, and so goes to the other module with it.
 positional fn is_carried(w: &Refactors.Work, c: Comment, t: Target) -> bool {
-  return page(&w, t.page).source == c.source
-      and any(for one in t.spans { one.start <= c.byte and c.byte < one.end })
+  return page(&w, t.page).source == c.source and any(for one in t.spans { one.start <= c.byte and c.byte < one.end })
 }
 
 // Whether the name at [at] of the comment [c] can lead elsewhere once [t], or what stands around it, has moved.

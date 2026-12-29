@@ -331,8 +331,8 @@ positional fn end_of(w: &Walk, tree: &Grammar.Tree, one: Item) -> u32 {
 
 /// Has what the module [module] declares as each of [names] count, with the numbers that a world gives it, and the
 /// names in [order] ([Instance]) as they stand there. The order of the calls counts too, and that of [names] does not.
-/// With `tick` among the names, each script of the module counts as well: the `tick` goes on with every one that is due,
-/// which no name says. One that nothing in the sources starts runs all the same where a state has it at a `wait`.
+/// With `tick` among the names, each script of the module counts as well: the `tick` goes on with every one that is
+/// due, which no name says. One that nothing in the sources starts runs all the same where a state has it at a `wait`.
 export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u8]]) {
   let instance = w.room.put(&w.instances, Instance(module = module, numbers = numbers, order = order))
   let of: Interners.Name? = w.module_of(module)

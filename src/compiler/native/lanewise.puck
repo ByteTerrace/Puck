@@ -1544,15 +1544,7 @@ positional fn chosen_lanes(c: &Edited.Code, p: &Plan, which: u32, yes: u32, no: 
 // where both operands have the other one, for a difference where they differ and the result does not have that of [x].
 // Which end it passed, the sign of [x] says. No fixed-point type but `unit64` has the least number of its bits, which a
 // result of one is lifted from if [floor].
-positional fn stopping(
-  c: &Edited.Code,
-  p: &Plan,
-  op: Pir.Op,
-  x: u32,
-  y: u32,
-  floor: bool,
-  region: u32,
-) -> u32 {
+positional fn stopping(c: &Edited.Code, p: &Plan, op: Pir.Op, x: u32, y: u32, floor: bool, region: u32) -> u32 {
   let type = c.type(x)
   let made = two(&c, &p, op, x, y, type, region)
   let from_x = two(&c, &p, .bits_xor, x, made, type, region)
@@ -2871,13 +2863,11 @@ positional fn fixed_loop(
   return room.joined([
     "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u64, u64) effect sim {\n",
     "  %one = const u64 1\n  %lo = const ", kind, " -0.5\n  %hi = const ", kind, " 0.5\n",
-    "  %i.3 = loop bound 4096 ends carry(%i: u64 = %first) -> (u64) {\n",
-    "    %p = index %a, %i, ", bytes, "\n    %q = index %b, %i, ", bytes, "\n",
-    "    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
+    "  %i.3 = loop bound 4096 ends carry(%i: u64 = %first) -> (u64) {\n", "    %p = index %a, %i, ", bytes,
+    "\n    %q = index %b, %i, ", bytes, "\n", "    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
     "    ", if claimed then "%y" else "%w", " = load ", kind, ", %q + 0\n",
     if claimed then room.joined(["    %v = prove %x, ", claim, "\n    %w = prove %y, ", claim, "\n"]) else "",
-    if compares then "    %c = lt %v, %w\n" else "",
-    "    %t = ", does, "\n    store %t, %p + 0\n",
+    if compares then "    %c = lt %v, %w\n" else "", "    %t = ", does, "\n    store %t, %p + 0\n",
     "    %i.2 = add %i, %one\n    %more = lt %i.2, %until\n    next %i.2 while %more\n  }\n",
     "  return %i.3, %until\n}\n"
   ])
@@ -2939,21 +2929,14 @@ property(how: u32 in 7..9, masks: bool, first: u64 in 0..=3, turns: u32 in 0..=5
 // A loop that gathers into a number of [kind], which begins at 0, by the lines [does], which give `%s.2` of the
 // gathered one `%s` and each element `%v` of a row. Each element is claimed to lie within [claim], if that is two
 // numbers.
-positional fn gathering_of(
-  room: &Supplies.Supply,
-  kind: [u8],
-  bytes: [u8],
-  does: [u8],
-  claim: [u8],
-) -> [u8] {
+positional fn gathering_of(room: &Supplies.Supply, kind: [u8], bytes: [u8], does: [u8], claim: [u8]) -> [u8] {
   let claimed = claim != ""
   return room.joined([
     "module m\n\nfn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (", kind, ", u64) effect sim {\n",
     "  %one = const u64 1\n  %begins = const ", kind, " 0\n",
     "  %i.3, %s.3 = loop bound 4096 ends carry(%i: u64 = %first, %s: ", kind, " = %begins) -> (u64, ", kind, ") {\n",
     "    %p = index %a, %i, ", bytes, "\n    ", if claimed then "%x" else "%v", " = load ", kind, ", %p + 0\n",
-    if claimed then room.joined(["    %v = prove %x, ", claim, "\n"]) else "",
-    does,
+    if claimed then room.joined(["    %v = prove %x, ", claim, "\n"]) else "", does,
     "    %i.2 = add %i, %one\n    %more = lt %i.2, %until\n    next %i.2, %s.2 while %more\n  }\n",
     "  return %s.3, %i.3\n}\n"
   ])
