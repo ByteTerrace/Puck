@@ -223,7 +223,7 @@ u32 n   schedule            each module instance block index once, in tick order
 u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
                              optional), D layout of the record of one place, u32 offset of the marks of its
                              players, u32 answer whose askers bring players here (or 0xFFFFFFFF),
-                             u32 offset in that optional answer of what the function gives, a bool or a T? (PLN16)}, sorted by key
+                             u32 offset in that optional answer of what the function gives (PLN16)}, sorted by key
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,

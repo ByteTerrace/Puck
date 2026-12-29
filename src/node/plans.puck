@@ -86,7 +86,7 @@ export struct Seat {
   players: u32         /// arena offset of the mark of each place, which says who has it ([Players])
   from: u32            /// index of the function whose askers bring their players here, or `none`
   taken: u32           /// offset in that answer of what the function gives (`spec/input.md` §7)
-  gives: u32           /// number of the answer's value among the types of its layout, if [from] is not `none`, after [dress]
+  gives: u32           /// type of the answer's value in its layout, after [dress], if [from] is not `none`
 }
 /// A port and its place inside the world header block ("_world"): the 32-byte id of the world it is bound to, the `u64`
 /// tick of its last sample and an optional record (`spec/input.md` §5).
@@ -861,8 +861,8 @@ export fn receive(p: &Plan, i: u32, record: [u8], state: &[u8]) {
   Views.copy(to = to, from = record) else { return }
 }
 
-/// Returns the first byte of the answer to ask [i] of [p] that is there and says no, `false` or `none`. All bytes behind
-/// it are zero.
+/// Returns the first byte of the answer to ask [i] of [p] that is there and says no, `false` or `none`. All bytes
+/// behind it are zero.
 export fn declined(p: &Plan, i: u32) -> u8 {
   let ask = &p.asks[i] else { return 0 }
   let layout = view_from_pointer(&[Layouts.Layout], ask.answer.view, 1)
@@ -881,8 +881,8 @@ export fn declined(p: &Plan, i: u32) -> u8 {
   return stored[0]
 }
 
-// Returns whether [answer], the bytes that the function of [one] has given, takes a player along: `true`, or a value that
-// is there (`spec/input.md` §7).
+// Returns whether [answer], the bytes that the function of [one] has given, takes a player along: `true`, or a value
+// that is there (`spec/input.md` §7).
 fn takes_along(one: &Answer, seat: &Seat, answer: [u8]) -> bool {
   let layout = view_from_pointer(&[Layouts.Layout], one.answer.view, 1)
   let part = layout[0].types[seat.gives] else { return false }
@@ -1357,7 +1357,8 @@ fn opened(l: &Layouts.Layout, types: &[Layouts.Type], text: [u8], shape: &Shape)
 }
 
 // The state of a world with two ports: `port_fleet`, whose record is a `u32 in 0..=256?` and so one number, at 0, and
-// `port_wanted`, whose record is a `u32?` with a tag, at 48. Each has a sender of 32 bytes, its tick, and the record at 40.
+// `port_wanted`, whose record is a `u32?` with a tag, at 48. Each has a sender of 32 bytes, its tick, and the record at
+// 40.
 const two_ports: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 96, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0,
   2, 0, 0, 0,  // 0: `u8`
@@ -1461,8 +1462,8 @@ const given_answer: [u8] = [
   0, 0
 ]
 
-// An answer that has to be there is not zeros, `false` and `true` are both one, and only `true` or a value that is there
-// takes a player along, also where the first byte of that value is zero.
+// An answer that has to be there is not zeros, `false` and `true` are both one, and only `true` or a value that is
+// there takes a player along, also where the first byte of that value is zero.
 example {
   let layouts = stack([Layouts.Layout; 3])
   let blocks = stack([Block; 1])

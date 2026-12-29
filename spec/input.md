@@ -178,9 +178,10 @@ ask, in the asking world                     row, in the deciding world
 The row of a [script](lang.md#ports), which answers when it returns, has a `bool runs` at 44, before the answer.
 
 `Q` is a struct of the function's parameters after `&State` without the `asker`, and
-`R` its result. `R?` of a `bool`, of an enum or of a number with a range can be [one number](layout.md#2-sizes-and-alignment),
-and zeros are `none` in either form. A question or an answer in the input is there, so where it has bytes, not all are zero. Without parameters or a result that member is absent, and its bytes in
-the input are empty.
+`R` its result. Without parameters or a result that member is absent, and its bytes in
+the input are empty. `R?` of a `bool`, of an enum or of a number with a range can be
+[one number](layout.md#2-sizes-and-alignment), and zeros are `none` in either form. A question or an answer in the input
+is there, so where it has bytes, not all are zero.
 
 The question number is the tick that asked it. It grows even across removal and
 redeclaration of a port.
