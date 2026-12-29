@@ -2,7 +2,7 @@
 // puckc compose --out out/own
 module Helped
 state { sum: u32 = 0 }
-tick {}
+tick { }
 // says E018
 script count() {
   sum = step()

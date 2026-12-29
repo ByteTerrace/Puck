@@ -1220,7 +1220,13 @@ positional fn try_faces(r: &Run) {
   let written = stack(["check", path(&r, "faces/short.puck")])
   says(&r, "`check` takes a module with no world whose interface can be written", written, true, "passed")
   let refused = stack(["check", path(&r, "faces/long.puck")])
-  says(&r, "  and refuses one whose interface cannot be", refused, false, "Long: its interface could not be written")
+  says(
+    &r,
+    "  and refuses one whose interface cannot be, with its code and the function",
+    refused,
+    false,
+    "LAY09: This function cannot be part of the interface",
+  )
 }
 
 // Two modules that implement one interface: nothing but a `takes` says which of them a program has.

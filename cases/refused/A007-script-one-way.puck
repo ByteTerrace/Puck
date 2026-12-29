@@ -1,0 +1,7 @@
+module ScriptOneWay
+state { n: u32 = 0 }
+// says A007 placeholder
+script first() -> u32 {
+  if n == 77 { return 4 }
+}
+tick { if n == 0 { first() } }

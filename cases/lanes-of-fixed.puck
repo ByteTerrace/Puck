@@ -5,6 +5,8 @@
 // puckc ask LanesOfFixed.near_apart --code lacks "vpcmpgtq"
 // puckc ask LanesOfFixed.greater --code prints "vpcmpgtq ymm"
 // puckc ask LanesOfFixed.greater --code --ran ran "vpcmpgtq ymm"
+// puckc ask LanesOfFixed.most_of --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfFixed.most_of --code --isa upper prints "vpmaxsq zmm"
 // puckc ask LanesOfFixed.held --code prints "vpaddq ymm"
 // puckc ask LanesOfFixed.held --code --ran ran "vpaddq ymm"
 // puckc ask LanesOfFixed.units_apart --code prints "vpcmpgtq ymm"

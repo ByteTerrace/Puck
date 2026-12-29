@@ -1,0 +1,8 @@
+module ScriptWait
+state { n: u32 = 0 }
+// says A007 placeholder
+script first() -> u32 {
+  wait 5
+  n = 1
+}
+tick { if n == 0 { first() } }

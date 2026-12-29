@@ -530,5 +530,5 @@ world millipede {
   export show = Millipede.show
   export give = Millipede.give
   export rouse = Millipede.rouse
-  budget { cpu 8 MiB, gpu 32 MiB }
+  budget { cpu 16 MiB, gpu 32 MiB }
 }

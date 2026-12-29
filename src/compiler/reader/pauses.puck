@@ -575,7 +575,9 @@ export positional fn reads_again(c: &Writing.Writer, walk: Writing.Walk, parts: 
   if d.is_dead or not over.is_right { return }
   let now = d.standing(walk.position)
   let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([now, over.until]))
-  Settling.leave_unless(&c, walk.at, asked, walk.node)
+  // Where it leaves, a script that may end behind the loop is marked as running first, as [leaves_until] does.
+  let marks = if c.can_restart then standing(&c) else Writing.Found(is = .nothing)
+  Settling.leave_marked(&c, walk.at, asked, walk.node, marks)
   let own = d.locals.get(walk.element) else { return }
   if own.stands != .value { return }
   let made = copy_of(&c, over, parts, now)

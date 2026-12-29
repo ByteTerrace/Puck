@@ -547,6 +547,11 @@ list only has this noted. One that ran both ways for all its inputs before and d
 is no fault, since how many inputs the interpreter finishes moves with every change of code. `explain` holds the cases
 that fail in the same way: one that fails anew or says something else is `BAD`, and one that fails no longer is noted.
 
+`own` also asks its check with `--unjudged` for the functions that the memory check did not judge whole, and keeps their
+names in `own-unjudged.txt`. A function that the landing before did not have on that list makes the group `BAD` and is
+named; one that left the list is noted, so the list can only shrink. A landing before that kept no list only has this
+noted. Where the check does not pass, the list of the landing before is kept as it was.
+
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
 lanes. A program with fewer loops in lanes and more that stay than in the landing before is `BAD`.
 

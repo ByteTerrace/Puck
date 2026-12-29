@@ -569,7 +569,7 @@ positional fn hold_apart(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRun
 // The check of the program that `puckc` is, for the group [one]: plain for `own`; through the passes and as
 // WebAssembly for `own-web`, since a program that runs right as machine code can be written as a module that no browser
 // takes; and with `--scribble` for `scribble`, which has the prover hold what it knew at a mark against what it knows
-// when it comes back to it.
+// when it comes back to it. `own` also lists the functions that the memory check did not judge whole, by name.
 positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, one: Landings.Group) {
   let all = stack(Lists.List(u8))
   for word in stack(["check", "--cores", own_cores(&m), "--program", Systems.program_word(.puckc)]) {
@@ -581,8 +581,29 @@ positional fn own_check(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns
     praise = "as WebAssembly"
   }
   if one == .scribble { LandingRuns.put_word(&m, &all, "--scribble") }
+  if one == .own { LandingRuns.put_word(&m, &all, "--unjudged") }
   let name = Landings.rows[one].name
   lone_check(&m, &of, &t, all.used(), name, m.room.joined([name, "-apart.txt"]), praise)
+  if one == .own { own_unjudged(&m, &of, &t, m.room.joined([name, ".txt"])) }
+}
+
+// Holds the functions that the memory check of `own` did not judge whole, which its log [log] lists, against those that
+// the landing before kept. Where the check did not pass the group is `BAD` already, and the list of the landing before
+// is kept as it was, or else what the log says.
+positional fn own_unjudged(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tally, log: [u8]) {
+  let said = of.text_in(&m, log)
+  let file = Landings.own_unjudged_file
+  let before: [u8]? = m.read(of.in_baseline(&m, file))
+  let now = stack(Lists.List(u8))
+  let whole = Landings.put_unjudged(&m.room, said, &now)
+  let passed = Landings.report_of(said) != ""
+  if passed and whole {
+    t.keeps_file(&m, &of, file, now.used())
+    Landings.judge_unjudged(&m.room, before else "", before != none, now.used(), file, &t.bad, &t.notes)
+    return
+  }
+  if passed { t.tells_bad(&m, ["the functions not judged whole do not come to the number that says so (", log, ")"]) }
+  t.keeps_file(&m, &of, file, before else now.used())
 }
 
 // So many cores each program of `programs` has, so that several are checked at a time and each still runs its blocks

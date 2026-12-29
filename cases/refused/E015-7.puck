@@ -32,7 +32,7 @@ script row() {
     sum = wrap(sum + part.w)
   }
 }
-begin { local()  written()  called()  reference()  row() }
+begin { local() written() called() reference() row() }
 
 // A view that a script would take is refused where it is said.
 module Given
