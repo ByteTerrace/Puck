@@ -454,7 +454,9 @@ positional fn made(h: &Making, order: Order) -> bool {
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
   // Before any pass, so that another code generator gives other digests only to what makes machine code.
-  if not OwnCode.fill(&h.steps, by, h.tells_own, &h.room, &h.own_code, &h.lacks_digests) { return refuse(&h, no_memory) }
+  if not OwnCode.fill(&h.steps, &by, h.tells_own, &h.room, &h.own_code, &h.lacks_digests) {
+    return refuse(&h, no_memory)
+  }
   let row = Targets.row(order.target)
   if order.examples or is_guarded(order) or deepens(order) or asked.hear != 0 {
     if not put_behind(&h, order, asked, &told) {

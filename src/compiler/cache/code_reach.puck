@@ -85,8 +85,8 @@ positional fn precedes(a: [u8], b: [u8]) -> bool {
 /// [what] says what the symbols of [m] are.
 ///
 /// With [follows] the key is for results of this program alone: what comes from a system and what threads share stands
-/// there by what it is, and calls by address are followed as the module says. Without it, a key is refused for code that
-/// reaches any of these, as one for code that is compared between programs has to be.
+/// there by what it is, and calls by address are followed as the module says. Without it, a key is refused for code
+/// that reaches any of these, as one for code that is compared between programs has to be.
 export positional fn put(
   w: &Walker,
   s: &StepKeys.Keys,
@@ -189,7 +189,8 @@ positional fn list_taken(w: &Walker, room: &Supplies.Supply, m: &Pir.Module, wha
   for f in m.functions.used() {
     for step in (f.steps.view(m.steps.used()) else []) {
       if step.op != .address or (what[step.symbol] else CodeNames.Entry()).what != .function { continue }
-      if seen[step.symbol] else true { continue }
+      let is_had = seen[step.symbol] else true
+      if is_had { continue }
       seen[step.symbol] = true else { continue }
       room.push(&w.taken, step.symbol)
     }
@@ -202,13 +203,13 @@ positional fn fits(m: &Pir.Module, f: Pir.Function, body: &Pir.Body, step: Pir.S
   if step.operands.count == 0 or f.params.count != step.operands.count - 1 { return false }
   if f.gives.count != step.results.count { return false }
   for k in 0..f.params.count {
-    let own = m.values.get(sat(f.values.at + k)) else { return false }
+    let own = m.values.get(i64(f.values.at) + i64(k)) else { return false }
     let v = body.operands[sat(step.operands.at + k + 1)] else { return false }
     let handed = body.values[v] else { return false }
     if handed_as(own.type) != handed_as(handed.type) { return false }
   }
   for k in 0..f.gives.count {
-    let own = m.outcomes.get(sat(f.gives.at + k)) else { return false }
+    let own = m.outcomes.get(i64(f.gives.at) + i64(k)) else { return false }
     let got = body.values[sat(step.results.at + k)] else { return false }
     if handed_as(own.type) != handed_as(got.type) { return false }
   }
