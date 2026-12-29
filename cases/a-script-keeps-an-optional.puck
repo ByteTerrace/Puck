@@ -1,0 +1,67 @@
+// A script keeps a `T?` across a `wait`, as a local and as a parameter, of a number, an enum and a struct.
+// puckc check --passes
+
+module Local
+state {
+  h: u32 = 0
+  n: u32 = 0
+}
+script go() {
+  let o: u32? = 3
+  wait 1 tick
+  h = o else 7
+}
+tick {
+  if n == 0 { go() }
+  n = sat(n + 1)
+}
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.h == 3
+}
+
+module Missing
+state {
+  h: u32 = 0
+  n: u32 = 0
+}
+script go() {
+  let o: u32? = none
+  wait 1 tick
+  h = o else 7
+}
+tick {
+  if n == 0 { go() }
+  n = sat(n + 1)
+}
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.h == 7
+}
+
+module Others
+enum Side { left right }
+struct At { x: u32 = 0 }
+state {
+  h: u32 = 0
+  n: u32 = 0
+}
+script go(given: u32?) {
+  let side: Side? = .right
+  let at: At? = At(x = 20)
+  wait 1 tick
+  if side == .right { h = 1 }
+  if let found = at { h = sat(h + found.x) }
+  if let more = given { h = sat(h + more) }
+}
+tick {
+  if n == 0 { go(given = 300) }
+  n = sat(n + 1)
+}
+example {
+  let own = stack(State)
+  for i in 0..20 { tick(own = &own) }
+  own.h == 321
+}
