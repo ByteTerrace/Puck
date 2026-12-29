@@ -23,7 +23,7 @@ import Views
 /// A decimal in a text.
 export struct Decimal {
   digits: u64 = 0             /// Its first 19 digits, without zeros in front.
-  power: i32 = 0              /// It is [digits] × 10^[power].
+  power: i32 = 0              /// It is [digits] × 10^[power]. Beyond 361 either way it stays there: 0 or too large still.
   from: u64 = 0               /// The place of its first byte.
   end: u64 = 0                /// The place behind its last byte, or 0 if no number stands there.
   is_negative: bool = false   /// Whether a `-` stands in front of it.
@@ -34,8 +34,13 @@ export struct Decimal {
 // So many digits fit any `u64`.
 const most_digits: u32 = 19
 
-// An exponent beyond which a number is 0 or too large, whatever its digits are.
-const far: i32 = 100000000
+// The power of ten of a [Decimal] ends here either way. So far up, any digit but 0 is more than every reader takes. So far
+// down, all the digits of a `u64` stay below what [nearest] tells from 0. It is put to the power of the whole text only:
+// zeros behind the point can take back any exponent.
+const far: i32 = i32(most_digits) - least_power
+
+// Where the count of an exponent and of digits stops. No address has more than 57 bits, so no text takes back so much.
+const longest_written: i64 = 1 << 58
 
 /// Reads the number that begins at [from] in [text]: a `-` if it is below zero, digits without zeros in front, a point
 /// with digits behind it, and an `e` or `E` with a whole number. The point and the exponent can be missing. It ends
@@ -51,13 +56,15 @@ export positional fn read(text: [u8], from: u64) -> Decimal {
   if next != '.' and next | 0x20 != 'e' and whole.end - first <= most_digits { return own }
   own.is_plain = next != '.' and next | 0x20 != 'e'
   var count = whole.end - first
+  var behind_point: i64 in 0..=longest_written = 0
+  var exponent: i64 in -longest_written..=longest_written = 0
   if next == '.' {
     let behind = (whole.end + 1)
     let part = all_digits(text, behind, whole.digits)
     if part.end == behind { return Decimal() }
     own.digits = part.digits
     own.end = part.end
-    own.power = -i32(min(part.end - behind, u64(far)))
+    behind_point = i64(min(part.end - behind, u64(longest_written)))
     count = count + (part.end - behind)
   }
   let last = own.end
@@ -65,16 +72,18 @@ export positional fn read(text: [u8], from: u64) -> Decimal {
     let sign = text[last + 1] else 0
     let start = sat(last + (if sign == '+' or sign == '-' then 2 else 1))
     var at = start
-    var size: i32 in 0..=far = 0
+    var size: i64 in 0..=longest_written = 0
     while at < length(text) and Texts.is_digit(c = text[at]) bound Views.most {
-      size = min(size * 10 + (text[at] & 15), far)
+      size = min(size * 10 + (text[at] & 15), longest_written)
       at += 1
     }
     if at == start { return Decimal() }
     own.end = at
-    own.power = clamp(own.power + (if sign == '-' then -size else size), -far, far)
+    exponent = if sign == '-' then -size else size
   }
-  return if count <= most_digits then own else long(text, own, first, last)
+  let power = exponent - behind_point
+  own.power = i32(clamp(power, -i64(far), i64(far)))
+  return if count <= most_digits then own else long(text, own, first, last, power)
 }
 
 example {
@@ -86,7 +95,7 @@ example {
   read("12345678901234567890", 0).is_cut == false
   for wrong in stack(["", "-", "01", "-01", ".5", "1.", "1.e1", "1e", "1e+", "+1", "a"]) { read(wrong, 0).end == 0 }
   read("1", 1).end == 0 and read("1", 9).end == 0
-  read("1e99999999999999999999", 0).power == far
+  read("1e99999999999999999999", 0).power == far and read("1e-99999999999999999999", 0).power == -far
 }
 
 // Whole numbers of 1 to 9 digits, as most are.
@@ -138,12 +147,19 @@ positional fn all_digits(text: [u8], from: u64, digits: u64) -> Run where from <
   return Run(digits = all, end = at)
 }
 
-// The number [of] with its first 19 digits, which begin behind any zeros. They all go from [first] to before [last].
-positional fn long(text: [u8], of: Decimal, first: u64, last: u64) -> Decimal {
+// The number [of] with its first 19 digits, which begin behind any zeros. They all go from [first] to before [last],
+// and [power] is what the point and the exponent make of them.
+positional fn long(
+  text: [u8],
+  of: Decimal,
+  first: u64,
+  last: u64,
+  power: i64 in -2 * longest_written..=longest_written,
+) -> Decimal {
   var own = of
   own.digits = 0
   var count: u32 = 0
-  var left_out: i32 = 0
+  var left_out: i64 in 0..=longest_written = 0
   let digits = text[first..last] else ""
   for c in digits {
     if c == '.' or (count == 0 and c == '0') { continue }
@@ -151,11 +167,11 @@ positional fn long(text: [u8], of: Decimal, first: u64, last: u64) -> Decimal {
       own.digits = wrap(own.digits * 10 + (c & 15))
       count += 1
     } else {
-      left_out = min(left_out + 1, far)
+      left_out = min(left_out + 1, longest_written)
       if c != '0' { own.is_cut = true }
     }
   }
-  own.power = clamp(of.power + left_out, -far, far)
+  own.power = i32(clamp(power + left_out, -i64(far), i64(far)))
   return own
 }
 
@@ -527,8 +543,27 @@ positional fn nearest(digits: u64, power: i32, as: Format) -> u64 {
 
 // ---- All digits against a half
 
-// As many words as both sides of a comparison take: 770 digits, or 5 to the power of all zeros in front of so many.
-const most_words: u32 = 64
+// The powers of two of what lies halfway between two numbers of 64 bits, the wider of the formats: between 0 and the least
+// number, and between the largest one and what would follow it.
+const lowest_twos: i32 = double.least - i32(double.bits)
+const highest_twos: i32 = i32(double.beyond) + double.least - i32(double.bits) - 2
+
+// The most digits that such a number has. It is an odd number below 2^(bits + 2) times 2^-c, which is that number times
+// 5^c behind c places. So its digits are no more than 1 and (bits + 2) × log 2 + c × (1 - log 2). Where c is less, and in
+// [single], they are fewer.
+const most_told: u32 = (((double.bits + 2) * tens_of_two + u32(-lowest_twos) * ((1 << tens_bits) - tens_of_two))
+    >> tens_bits)
+    + 1
+
+// The lowest power of ten behind the digits that are compared. [bits_of] compares only where one of two numbers of 19
+// digits is not read as 0, so from 10^[least_power] on, and takes [most_told] digits and one more that says "more".
+const lowest_compared: i32 = least_power + i32(most_digits) - i32(most_told) - 1
+
+// As many words as each side of a comparison takes. The sides are next to equal, and the longer one is an odd number
+// below 2^(bits + 2) times 5 to the power of -[lowest_compared], or digits of the same size. 5 has log 10 - 1 bits.
+const most_words: u32 = (
+  double.bits + 2 + ((u32(-lowest_compared) * (twos_of_ten - (1 << twos_bits))) >> twos_bits) + 1
+) / 64 + 1
 
 // A long whole number, its lowest word first.
 struct Long { words: [u64; most_words] count: u32 in 0..=most_words = 0 }
@@ -541,8 +576,8 @@ positional fn multiply(n: &Long, times: u64, plus: u64) {
     n.words[i] = wrap(u64(all))
     carry = u64(all >> bits(u64))
   }
-  let end = n.count
-  if carry != 0 and end < most_words {
+  if carry != 0 {
+    let end: u32 in 0..most_words = n.count else { fault("a number to compare has more words than a halfway point needs") }
     n.words[end] = carry
     n.count = end + 1
   }
@@ -562,22 +597,29 @@ positional fn times_two_to(n: &Long, power: u32) {
   multiply(&n, 1u64 << (power % 63), 0)
 }
 
-// The most digits that a number halfway between two of 64 bits has.
-const most_told: u32 = 770
+// [of] × 2^[twos].
+struct Half { of: u64 = 0 twos: i32 in lowest_twos..=highest_twos = 0 }
 
-// What is told apart here has no higher power of ten than this, and none of two than that.
-const farthest = 1000
-const most_twos = 1100
-// Neither side needs a higher power of two than this.
-const most_apart = 2400
+// What lies halfway between the finite number with the bits [bits] of the format [as] and the next one.
+positional fn half_above(bits: u64, as: Format) -> Half {
+  let field: u32 = (bits >> as.bits) & as.beyond
+  let rest = bits & ((1u64 << as.bits) - 1)
+  let own = if field == 0 then rest else rest | (1u64 << as.bits)
+  let twos: i32 in lowest_twos..=highest_twos = (max(field, 1) + i64(as.least) - as.bits - 1) else {
+    fault("the format reaches beyond the numbers of 64 bits")
+  }
+  return Half(of = wrap(own * 2 + 1), twos = twos)
+}
 
 // Whether the number [of] in [text] lies above what is halfway between the number with the bits [near] and the next one,
 // or just there while [near] is odd.
 positional fn is_past_half(text: [u8], of: Decimal, near: u64, as: Format) -> bool {
   let one = stack(Long)
   let other = stack(Long)
+  // Of a number with a lower or a higher power [nearest] says 0 or infinite for its digits and for one more.
+  let first: i32 in least_power..=most_finite = of.power else { fault("a number beyond both formats is compared") }
   var count: u32 in 0..=most_told = 0
-  var power: i32 in -farthest..=farthest = clamp(of.power + i32(most_digits))
+  var is_more: u32 in 0..=1 = 0
   let written = text[of.from..of.end] else ""
   for c in written {
     if c == '-' or c == '.' or (c == '0' and count == 0) { continue }
@@ -586,20 +628,18 @@ positional fn is_past_half(text: [u8], of: Decimal, near: u64, as: Format) -> bo
       if c == '0' { continue }
       // Whatever follows only says that it is more.
       multiply(&one, 10, 1)
-      power = max(power - 1, -farthest)
+      is_more = 1
       break
     }
     multiply(&one, 10, c & 15)
     count += 1
-    power = max(power - 1, -farthest)
   }
-  let field: u32 = (near >> as.bits) & double.beyond
-  let rest = near & ((1u64 << as.bits) - 1)
-  let own = if field == 0 then rest else rest | (1u64 << as.bits)
-  multiply(&other, 1, wrap(own * 2 + 1))
-  let twos: i32 = clamp(max(field, 1) + i64(as.least) - as.bits - 1, -most_twos, most_twos)
+  // [of] has the power behind its first 19 digits, and this is the one behind all that were taken.
+  let power = first + i32(most_digits) - i32(count) - i32(is_more)
+  let half = half_above(near, as)
+  multiply(&other, 1, half.of)
   times_five_to(if power >= 0 then &one else &other, abs(power))
-  let more = clamp(power - twos, -most_apart, most_apart)
+  let more = power - half.twos
   times_two_to(if more >= 0 then &one else &other, abs(more))
   for k in 0..most_words {
     let i = most_words - 1 - k
@@ -654,6 +694,113 @@ positional fn times_all(to: &Long, of: Long, by: u128) {
     carry = u64(sum >> bits(u64))
   }
 }
+
+// The most digits that a trial strings behind others, more than [most_told], and room for them with all else.
+const most_strung: u32 = 2000
+const trial_room: u32 = 4096
+// The digits of any halfway point go here.
+const told_room: u32 = 800
+
+// [head], [count] times [digit], [tail] and `e` with [power], one behind the other in [to].
+positional fn strung(
+  head: [u8],
+  digit: [u8],
+  count: u32 in 0..=most_strung,
+  tail: [u8],
+  power: i32,
+  to: &[u8; trial_room],
+) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(head)
+  for _ in 0..count { w.write(digit) }
+  w.write(tail)
+  w.write("e")
+  w.write_number(power)
+  return w.to[0..w.used]
+}
+
+// What lies just below half of the least number of 64 bits, with so many zeros behind its digits.
+positional fn below_least(zeros: u32 in 0..=most_strung) -> u64? {
+  return doubled(strung("2.470328229206232720", "0", zeros, "", -324, stack([u8; trial_room])))
+}
+
+example {
+  below_least(0) == 0 and below_least(657) == 0 and below_least(658) == 0 and below_least(659) == 0
+  below_least(700) == 0 and below_least(most_strung) == 0
+  // Zeros behind the point take back an exponent that is beyond [far] by itself.
+  doubled(strung("0.", "0", 500, "1", 501, stack([u8; trial_room]))) == 0x3FF0000000000000
+  whole(strung("0.", "0", 500, "1", 501, stack([u8; trial_room]))) == 1
+}
+
+// Takes the last digit off [n] and returns it.
+positional fn last_digit(n: &Long) -> u8 {
+  var rest: u64 = 0
+  for k in 0..most_words {
+    let i = most_words - 1 - k
+    let all = (u128(rest) << 64) | n.words[i]
+    n.words[i] = wrap(u64(all / 10))
+    rest = wrap(u64(all % 10))
+  }
+  return wrap(u8(rest))
+}
+
+// Whether what is written about the halfway point above the finite number with the bits [bits] of the format [as] is read
+// to the right side: a little below it as [bits], a little above it as the next, and itself as the even one of the two.
+positional fn is_halved(as: Format, bits: u64, zeros: u32 in most_digits..=most_strung) -> bool {
+  let half = half_above(bits, as)
+  let n = stack(Long)
+  multiply(&n, 1, half.of)
+  var power: i32 = 0
+  // 2^-c is 5^c behind c places.
+  if half.twos >= 0 {
+    times_two_to(&n, abs(half.twos))
+  } else {
+    times_five_to(&n, abs(half.twos))
+    power = half.twos
+  }
+  let room = stack([u8; told_room])
+  var from: u32 in 0..=told_room = told_room
+  for _ in 0..told_room {
+    if all(for word in n.words { word == 0 }) { break }
+    let at = from - 1 else { break }
+    room[at] = '0' + min(last_digit(&n), 9)
+    from = at
+  }
+  var end: u32 in 0..=told_room = told_room
+  for _ in 0..told_room {
+    let at = end - 1 else { break }
+    if room[at] != '0' { break }
+    end = at
+    power = sat(power + 1)
+  }
+  let next: u64? = if wrap(bits + 1) < u64(as.beyond) << as.bits then wrap(bits + 1) else none
+  let even: u64? = if bits & 1 == 0 then bits else next
+  let to = stack([u8; trial_room])
+  let low: i32 = sat(power - i32(zeros))
+  let lower: i32 = sat(low - 1)
+  let same = strung(room[from..end] else "", "0", zeros, "", low, &to)
+  if bits_of(same, read(same, 0), as) != even { return false }
+  let above = strung(room[from..end] else "", "0", zeros, "1", lower, &to)
+  if bits_of(above, read(above, 0), as) != next { return false }
+  // One less in the last place and nines behind it. A number whose only digit is 1 has just the nines.
+  let last = end - 1 else { return false }
+  room[last] = wrap(room[last] - 1)
+  let head = room[from..end] else ""
+  let below = strung(if head == "0" then "" else head, "9", zeros, "", low, &to)
+  return bits_of(below, read(below, 0), as) == bits
+}
+
+// The least and the largest number, those with the most digits, and 10^23, whose halfway point is a 1.
+example {
+  is_halved(double, 0, 700) and is_halved(double, 1, most_strung) and is_halved(double, 0x000FFFFFFFFFFFFF, 20)
+  is_halved(double, 0x001FFFFFFFFFFFFF, 20) and is_halved(double, 0x7FEFFFFFFFFFFFFF, 700)
+  is_halved(double, 0x44B52D02C7E14AF6, 30)
+  is_halved(single, 0, 700) and is_halved(single, 0x7F7FFFFF, 100)
+}
+
+property(bits: u64 in 0..0x7FF0000000000000, zeros: u32 in most_digits..=most_strung) { is_halved(double, bits, zeros) }
+
+property(bits: u32 in 0..0x7F800000, zeros: u32 in most_digits..=most_strung) { is_halved(single, bits, zeros) }
 
 /// Returns the bits of the number of the format [as] that is nearest to [over] / [under], the even one of two, or
 /// `none` if it lies outside.
@@ -714,7 +861,10 @@ export positional fn shortest_of(bits: u64, as: Format) -> Shortest {
   let field: u32 = (bits >> as.bits) & as.beyond
   if rest == 0 and field == 0 { return Shortest() }
   let own: u64 in 1..1 << 54 = clamp(if field == 0 then rest else rest | (1u64 << as.bits))
-  let twos: i32 in -most_twos..=most_twos = clamp(max(field, 1) + i64(as.least) - as.bits)
+  // The exponent of an infinite number is one step past those of the finite ones.
+  let twos: i32 in lowest_twos..=highest_twos + 2 = (max(field, 1) + i64(as.least) - as.bits) else {
+    fault("the format reaches beyond the numbers of 64 bits")
+  }
   if twos <= 0 and twos > -whole_bits and own & ((1u64 << -twos) - 1) == 0 {
     return without_zeros(Shortest(digits = own >> -twos))
   }
@@ -758,10 +908,10 @@ positional fn times(bits: u128, of: u64) -> u64 {
 
 positional fn without_zeros(of: Shortest) -> Shortest {
   var digits = of.digits
-  var power: i32 in -2 * farthest..=2 * farthest = clamp(of.power)
+  var power = of.power
   while digits != 0 and digits % 10 == 0 bound 20 {
     digits /= 10
-    power = min(power + 1, 2 * farthest)
+    power = power + 1 else { fault("a power of ten has no room for one more zero") }
   }
   return Shortest(digits = digits, power = power)
 }
@@ -776,7 +926,7 @@ export positional fn written(of: Shortest, is_negative: bool, to: &[u8; Texts.lo
   let digits = Texts.decimal(of.digits, stack([u8; Texts.longest_number]))
   let count: i32 in 0..=20 = clamp(length(digits))
   // Where the point stands, from the first digit on.
-  let point: i32 in -400..=400 = clamp(i64(of.power) + count)
+  let point = i64(of.power) + count
   let zeros = "000000000000000000000"
   let w = stack(Texts.Writer(to = to))
   if is_negative { w.write("-") }
@@ -815,6 +965,12 @@ positional fn singled(text: [u8]) -> u64? { return bits_of(text, read(text, 0), 
 positional fn prints(bits: u64, text: [u8]) -> bool {
   return written(shortest_of(bits, double), bits >> 63 == 1, stack([u8; Texts.longest_number])) == text
       and doubled(text) == bits
+}
+
+// Any power that a [Shortest] holds is written as it is.
+example {
+  written(Shortest(digits = 1, power = 1000), false, stack([u8; Texts.longest_number])) == "1e+1000"
+  written(Shortest(digits = 1, power = -1000), false, stack([u8; Texts.longest_number])) == "1e-1000"
 }
 
 // The cases of RFC 8785, Appendix B.
