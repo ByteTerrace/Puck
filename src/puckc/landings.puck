@@ -384,8 +384,8 @@ example {
 export struct Line { name: [u8] = "" ran: bool = false ok: bool = false seconds: u64 = 0 }
 
 // The widths of the columns: the longest name with a blank behind it, `BAD` and a blank, and the digits of the seconds.
-const name_width: u64 = 15
-const verdict_width: u64 = 4
+const name_width: u32 = 15
+const verdict_width: u32 = 4
 
 /// Puts the table of [lines] and the [total] seconds of the landing behind [to]. Returns the exit code of the landing:
 /// 0 if it has a group and every one ran and is `ok`, else 1.
@@ -406,7 +406,7 @@ export positional fn table(room: &Supplies.Supply, lines: [Line], total: u64, to
   return if is_good then 0 else 1
 }
 
-positional fn put_padded(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8], width: u64) {
+positional fn put_padded(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8], width: u32) {
   room.push_all(&to, text)
   for _ in length(text)..width { room.push(&to, ' ') }
 }
@@ -574,9 +574,9 @@ export positional fn changes(
       room.push_all(&other, one.head)
     }
   }
-  let old = stack(Texts.Cursor(rest = before))
+  let earlier = stack(Texts.Cursor(rest = before))
   while true bound greatest(u32) {
-    let one = next_told(&old)
+    let one = next_told(&earlier)
     if one.head == "" { break }
     if told_of(now, one.head).head != "" { continue }
     room.push(&gone, ' ')

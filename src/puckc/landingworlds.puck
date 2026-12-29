@@ -129,9 +129,9 @@ positional fn texts_as_before(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
     let after = now.used()
     var differs = false
     for k in 0..length(before) {
-      let old = m.read(before[k].text) else ""
-      lines = sat(lines + count(for c in old where c == '\n'))
-      if old != (m.read((after[k] else Shell.Path()).text) else "") { differs = true }
+      let earlier = m.read(before[k].text) else ""
+      lines = sat(lines + count(for c in earlier where c == '\n'))
+      if earlier != (m.read((after[k] else Shell.Path()).text) else "") { differs = true }
     }
     if differs {
       m.room.push(&other, ' ')
@@ -273,10 +273,10 @@ export positional fn web_images(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Lan
     }
     if before != bytes { m.room.push_all(&differ, m.room.joined([" ", name])) }
   }
-  let old = of.in_baseline(&m, "web")
-  if Shell.is_folder(old) {
+  let earlier = of.in_baseline(&m, "web")
+  if Shell.is_folder(earlier) {
     let before = stack(Lists.List(Shell.Path))
-    if not m.list(old, false, &before) { t.tells_bad(&m, ["cannot list the images of t", of.before]) }
+    if not m.list(earlier, false, &before) { t.tells_bad(&m, ["cannot list the images of t", of.before]) }
     for one in before.used() {
       let file = Paths.name_of(one.text)
       if Texts.ends_with(text = file, end = ".wasm")
@@ -371,10 +371,10 @@ export positional fn composed(m: &Shell.Shell, of: &LandingRuns.Setup, t: &Landi
     wrap(held += 1)
     if before != manifest { m.room.push_all(&differ, m.room.joined([" ", name])) }
   }
-  let old = of.in_baseline(&m, "compose")
-  if Shell.is_folder(old) {
+  let earlier = of.in_baseline(&m, "compose")
+  if Shell.is_folder(earlier) {
     let before = stack(Lists.List(Shell.Path))
-    if not m.list(old, false, &before) { t.tells_bad(&m, ["cannot list what t", of.before, " composed"]) }
+    if not m.list(earlier, false, &before) { t.tells_bad(&m, ["cannot list what t", of.before, " composed"]) }
     for one in before.used() {
       let file = Paths.name_of(one.text)
       if Texts.ends_with(text = file, end = ".manifest")
