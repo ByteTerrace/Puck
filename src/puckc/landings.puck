@@ -414,16 +414,14 @@ export positional fn report_of(said: [u8]) -> [u8] {
   return ""
 }
 
-// [line] without what stands behind its last `: `, which in a line of a block that ran in part says how many of its
-// inputs ran both ways.
+// [line] without its last `:` and what stands behind it, which in a line of a block that ran in part says how many of
+// its inputs ran both ways.
 positional fn without_count(line: [u8]) -> [u8] {
-  var from: u64 = 0
-  var end: u64 = length(line)
-  while let at = Texts.find(text = line[from..] else "", part = ": ") bound greatest(u32) {
-    end = sat(from + at)
-    from = sat(end + 2)
+  for back in 0..length(line) {
+    let at = sat(length(line) - (back + 1))
+    if (line[at] else 0) == ':' { return line[0..at] else line }
   }
-  return line[0..end] else line
+  return line
 }
 
 example {
