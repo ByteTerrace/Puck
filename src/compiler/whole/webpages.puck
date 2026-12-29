@@ -88,7 +88,6 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   p.root = work
   p.objects = objects
   let plan = Performing.node(&m, &s, home, false, .web, &p)
-  Standing.close(&m, &s)
   if plan == "" { return 1 }
   add(&m.room, &all, m.room.joined([Performing.shipped, "/node"]), m.room.hex(plan))
   let table = m.read(m.room.joined([work, "/code/web/", m.room.hex(plan)])) else ""

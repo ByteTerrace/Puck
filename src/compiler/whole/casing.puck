@@ -348,7 +348,9 @@ positional fn compose(
     if not Assembling.worlds_of(&m, own, &names) { return }
     for name in names.used() {
       let made = stack(Assembling.Planned)
-      if not Assembling.made(&m, own, name, &asked, folder, &made)
+      let made_by = stack(Worldmaking.Order())
+      Assembling.start(&m, name.name, &asked, folder, &made_by)
+      if not Assembling.made(&m, own, name, &asked, &made_by, folder, &made)
           or not Stores.head(&m, order.out, name.name, made.digest) {
         m.room.push_all(&to.stops, m.room.joined(["`", name.name, "` of the program before has no plan\n"]))
         return
