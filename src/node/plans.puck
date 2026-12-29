@@ -860,7 +860,7 @@ export fn receive(p: &Plan, i: u32, record: [u8], state: &[u8]) -> Refusals.Why 
       types = layout[0].types,
       text = layout[0].text,
       part = part,
-      value = Layouts.low_bits(record),
+      value = Layouts.low_bits(bytes = record),
       stored = own,
     )
     return if why == .none then .none else .command_value
@@ -908,7 +908,7 @@ fn blank(shape: &Shape, to: &[u8]) {
 export fn unanswer(p: &Plan, state: &[u8]) {
   let asks = p.asks
   for i in 0..length(asks) {
-    let ask = &asks[i] else { return }
+    let ask = &asks[i]
     for k in 0..ask.places {
       let row = state[ask.place_of(k)..] else { return }
       let place = row[ask.answer_at..ask.answer_at + ask.answer.bytes] else { return }
@@ -964,7 +964,7 @@ export fn byte_at(d: Declined, k: u32) -> u8 {
   if k < d.at { return 0 }
   let past = k - d.at
   if past >= d.size { return 0 }
-  return wrap(u8(d.pattern >> (8 * past)))
+  return wrap(u8(d.pattern >> (8 * min(past, 15))))
 }
 
 // Returns whether [answer], the bytes that the function of [one] has given, takes a player along: `true`, or a value
@@ -1325,6 +1325,11 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, questio
   if one.later { row[runs_at] = 1 else { return } }
   Views.copy(to = room, from = question)
   let place = row[one.answer_at..] else { return }
+  // A script answers when it returns, and until then its row has `none`.
+  if one.later {
+    let unsaid = place[0..one.answer.bytes] else { return }
+    blank(shape = &one.answer, to = unsaid)
+  }
   let self = state[block.offset..] else { return }
   // A script also says whether it goes on. WebAssembly stops a call that asks for another result than the function gives.
   if one.later {
@@ -1335,7 +1340,7 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, questio
   let seat = &p.seats[one.seat] else { return }
   if brings == 0 { return }
   let given = place[0..one.answer.bytes] else { return }
-  if one.takes_along(seat = seat, answer = given) { seat.seat_player(state = state, place = asker, mark = brings) }
+  if one.takes_along(seat = &seat, answer = given) { seat.seat_player(state = state, place = asker, mark = brings) }
 }
 
 /// Runs tick [t] across all steps in plan order.
@@ -1377,15 +1382,16 @@ fn finish(
 }
 
 example {
+  let layout = stack(Layouts.Layout)
   let answers = stack([Answer; 1])
   let blocks = stack([Block; 1])
   blocks[0].offset = 96
   let one = &answers[0]
+  opened(l = &layout, types = stack([Layouts.Type; 32]), text = bool_answer, shape = &one.answer)
   one.later = true
   one.askers = 2
   one.stride = 48
   one.answer_at = 45
-  one.answer.bytes = 1
   let state = stack([u8; 97])
   let row = state[48..96]
   row[runs_at] = 1
@@ -1393,16 +1399,19 @@ example {
   // Only the second asker is running.
   finish(answers = answers, blocks = blocks, state = state, poll = (call, self, answer, asker) { asker == 1 })
   row[runs_at] == 1 and load(u64, row[decided_at..]) == 9
-  // An edit stopped the script without an answer. The question can be decided again.
+  // An edit stopped the script without an answer, so the row still has the `none` of a `bool`. The question can be
+  // decided again.
+  row[45] = 0xff
   finish(answers = answers, blocks = blocks, state = state, poll = (call, self, answer, asker) { false })
   row[runs_at] == 0 and load(u64, row[decided_at..]) == 8
   row[runs_at] = 1
   state[96] = 7
-  row[45] = 5
+  // `false` is an answer, though it is zeros.
+  row[45] = 0
   finish(answers = answers, blocks = blocks, state = state, poll = (call, self, answer, asker) {
-    load(u8, self) != 7 or load(u8, answer) != 5
+    load(u8, self) != 7 or load(u8, answer) != 0
   })
-  row[runs_at] == 0 and row[45] == 5 and load(u64, row[decided_at..]) == 8
+  row[runs_at] == 0 and row[45] == 0 and load(u64, row[decided_at..]) == 8
   state[runs_at] == 0 and state[45] == 0
 }
 
@@ -1433,14 +1442,6 @@ export fn copies(list: [u8], source: [u8], to: &[u8]) {
     Views.copy(to = writes, from = part) else { return }
     rest = rest[copy_bytes..]
   }
-}
-
-// Opens [text] into [l] with [types], has [shape] name it, and returns whether the descriptor was taken.
-fn opened(l: &Layouts.Layout, types: &[Layouts.Type], text: [u8], shape: &Shape) -> bool {
-  let fault = l.open(types = types, text = text)
-  shape.view = address(l)
-  shape.bytes = l.bytes
-  return fault == .none
 }
 
 // The state of a world with two ports: `port_fleet`, whose record is a `u32 in 0..=256?` and so one number, at 0, and
@@ -1489,6 +1490,40 @@ const wanted_record: [u8] = [
   0, 0
 ]
 
+// The answer of a function that gives a `bool`, which is one number.
+const bool_answer: [u8] = [
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+  1, 0, 0, 0,
+  2, 0, 0, 0,
+  24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
+  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0
+]
+// The answer of one that gives a `u32 in 0..=256?`, which has a tag and behind it one number.
+const given_answer: [u8] = [
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
+  2, 0, 0, 0,
+  26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
+  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
+  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
+  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
+  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0
+]
+
+// Opens [text] into [l] with [types], has [shape] name it, and returns whether the descriptor was taken.
+fn opened(l: &Layouts.Layout, types: &[Layouts.Type], text: [u8], shape: &Shape) -> bool {
+  let fault = l.open(types = types, text = text)
+  shape.view = address(l)
+  shape.bytes = l.bytes
+  return fault == .none
+}
+
 // A sample reaches a port as its layout has the record: one number that is the value itself, or a tag and behind it the
 // value. The lowest and the highest come back, and a forgotten sample leaves `none`, which of the one number has all
 // bits set.
@@ -1536,32 +1571,6 @@ property(drawn: u32 in 0..=256) {
   layouts[0].holds(state)
 }
 
-// The answer of a function that gives a `bool`, which is one number.
-const bool_answer: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
-  1, 0, 0, 0,
-  2, 0, 0, 0,
-  24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
-  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
-  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0
-]
-// The answer of one that gives a `u32 in 0..=256?`, which has a tag and behind it one number.
-const given_answer: [u8] = [
-  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 3, 1, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
-  2, 0, 0, 0,
-  26, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
-  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
-  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
-  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  24, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
-  4, 0, 'n', 'o', 'n', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0,
-  4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  18, 0, 0, 0, 1, 0, 0, 0, 5, 0, 'v', 'a', 'l', 'u', 'e', 5, 0, 'v', 'a', 'l', 'u', 'e', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0
-]
-
 // An answer that has to be there is not `none`, which of a `bool` has all bits set and of a `T?` of a `T?` the tag 0.
 // Only `true` or a value that is there takes a player along, also a value of zero, and bytes that are no value take
 // nobody.
@@ -1604,25 +1613,24 @@ example {
   p.takes_answer(i = 0, answer = stack([2u8])) == .command_value
   let refused = p.declined(0)
   refused.byte_at(0) == 0
-  not first.takes_along(seat = yes, answer = stack([0u8]))
-  first.takes_along(seat = yes, answer = stack([1u8]))
-  not first.takes_along(seat = yes, answer = stack([0xffu8]))
-  not first.takes_along(seat = yes, answer = stack([2u8]))
+  not first.takes_along(seat = &yes, answer = stack([0u8]))
+  first.takes_along(seat = &yes, answer = stack([1u8]))
+  not first.takes_along(seat = &yes, answer = stack([0xffu8]))
+  not first.takes_along(seat = &yes, answer = stack([2u8]))
   // `some(none)` of the `u32 in 0..=256?`, then `some` of 0, of 256 and of 257, which it does not have, and `none`.
-  not second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]))
-  second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 0, 0, 0, 0]))
-  second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 0, 1, 0, 0]))
-  not second.takes_along(seat = given, answer = stack([1u8, 0, 0, 0, 1, 1, 0, 0]))
-  not second.takes_along(seat = given, answer = stack([0u8, 0, 0, 0, 0, 0, 0, 0]))
+  not second.takes_along(seat = &given, answer = stack([1u8, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]))
+  second.takes_along(seat = &given, answer = stack([1u8, 0, 0, 0, 0, 0, 0, 0]))
+  second.takes_along(seat = &given, answer = stack([1u8, 0, 0, 0, 0, 1, 0, 0]))
+  not second.takes_along(seat = &given, answer = stack([1u8, 0, 0, 0, 1, 1, 0, 0]))
+  not second.takes_along(seat = &given, answer = stack([0u8, 0, 0, 0, 0, 0, 0, 0]))
   // What the node answers without asking: `some(none)`.
   let full = p.declined(1)
   full.byte_at(0) == 1 and full.byte_at(1) == 0 and full.byte_at(4) == 0xff and full.byte_at(7) == 0xff
   let bytes = stack([u8; 8])
   for k: u32 in 0..8 { bytes[k] = full.byte_at(k) }
   p.takes_answer(i = 1, answer = bytes) == .none
-  let head = bytes[0..1] else { return false }
-  blank(shape = &first.answer, to = head)
-  head[0] == 0xff
+  blank(shape = &first.answer, to = bytes[0..1])
+  bytes[0] == 0xff
 }
 
 // An answer that was seen is `none` afterwards, which of a `bool` has all bits set, and only the answer is written.

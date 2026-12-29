@@ -4,7 +4,8 @@
 // puckc run --headless --fresh --ticks 2 --out out/own
 module OptionalDefaults
 
-enum Way: u8 { north south }
+enum Way: u8 { north = 0 south = 1 }
+enum Step: u8 { up = 1 down = 2 }
 struct Slot { at: u8 in 0..=9? = 9 is_so: bool? = true }
 
 state {
@@ -14,18 +15,22 @@ state {
   signed: i8 in -5..=5? = -5
   is_so: bool? = false
   way: Way? = .south
+  step: Step? = .down
   slot: Slot
   slots: [Slot; 2]
   row: [u8 in 0..=9?; 3] = 4
   none_yet: u32 in 0..=9?
   none_of_one: u32 in 1..=9?
   none_of_many: [i8 in -5..=5?; 3]
+  none_of_way: Way?
+  none_of_step: Step?
 }
 
 tick {
   var fine = zero == 9 and least == 0 and one == 9 and signed == -5 and is_so == false and way == .south
   fine = fine and slot.at == 9 and slot.is_so == true and slots[1].at == 9 and row[2] == 4 and none_yet == none
   fine = fine and none_of_one == none and none_of_many[2] == none
+  fine = fine and step == .down and none_of_way == none and none_of_step == none
   while not fine bound 4 { }
 }
 

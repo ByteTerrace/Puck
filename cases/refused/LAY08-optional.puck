@@ -3,7 +3,8 @@
 module Carried
 
 enum Way: u8 { still = 0 north = 1 south = 2 }
-enum Move { rest step(u8 in 0..=9?) }
+struct Step { to: u8 in 0..=9? }
+enum Move { rest step(Step) }
 struct Slot { at: u16 in 0..=20? }
 
 state {
@@ -18,7 +19,7 @@ state {
   i: [u16 in 0..=9?; 3]
   j: [u32 in 0..=9?; 3]
   k: Slot
-  l: Move
+  l: Move = .rest
   z: u32 in 0..=9
 }
 

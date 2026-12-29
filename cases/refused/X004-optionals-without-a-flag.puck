@@ -18,9 +18,18 @@ fn is_not_true(b: bool?) -> bool { return b != true }
 property(b: bool?) { is_not_true(b = b) }  // says X004 "`b = true`"
 
 module Ways
-enum Way: u8 { north south }
-fn is_not_south(w: Way?) -> bool { return w != .south }
-property(w: Way?) { is_not_south(w = w) }  // says X004 "`w = .south`"
+enum Way: u8 { north = 0 south = 1 }
+fn is_not_north(w: Way?) -> bool { return w != .north }
+property(w: Way?) { is_not_north(w = w) }  // says X004 "`w = .north`"
+fn is_there(w: Way?) -> bool { return w != none }
+property(w: Way?) { is_there(w = w) }  // says X004 "`w = none`"
+
+module Steps
+enum Step: u8 { up = 1 down = 2 }
+fn is_not_down(s: Step?) -> bool { return s != .down }
+property(s: Step?) { is_not_down(s = s) }  // says X004 "`s = .down`"
+fn is_there(s: Step?) -> bool { return s != none }
+property(s: Step?) { is_there(s = s) }  // says X004 "`s = none`"
 
 module Negative
 fn is_other(d: i8 in -9..=-3?) -> bool { return d != -5 }

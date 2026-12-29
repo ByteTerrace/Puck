@@ -176,7 +176,8 @@ ask, in the asking world                     row, in the deciding world
   ..   Q?    question
 ```
 
-The row of a [script](lang.md#ports), which answers when it returns, has a `bool runs` at 44, before the answer.
+The row of a [script](lang.md#ports), which answers when it returns, has a `bool runs` at 44, before the answer. The node
+writes `none` as the answer when the script starts.
 
 `Q` is a struct of the function's parameters after `&State` without the `asker`, and
 `R` its result. Without parameters or a result that member is absent, and its bytes in

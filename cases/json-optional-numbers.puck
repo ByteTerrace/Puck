@@ -3,7 +3,7 @@
 module JsonOptionalNumbers
 import Json
 
-enum Way { north south }
+export enum Way { north south }
 
 export struct Marks {
   zero: u32 in 0..=9? = none

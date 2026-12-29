@@ -3,8 +3,10 @@
 /// fails the block, so each input that a condition here names was tried.
 module OptionalsAsInputs
 
-enum Way: u8 { north south }
-enum Held { nothing one(u8 in 0..=254?) }
+enum Way: u8 { north = 0 south = 1 }
+enum Step: u8 { up = 1 down = 2 }
+struct Cell { at: u8 in 0..=254? }
+enum Held { nothing one(Cell) }
 struct Pair { a: u8 in 0..=254? b: bool? }
 
 fn byte_of(a: u8 in 0..=254?) -> u32 { return if a == none then 1000 else u32(a else 0) }
@@ -33,6 +35,14 @@ identity(w: Way?) {
   way_of(w = w) == 0 when w == none
   way_of(w = w) == 1 when w == .north
   way_of(w = w) == 2 when w == .south
+}
+
+fn step_of(s: Step?) -> u32 { return if s == none then 0 else if s == .up then 1 else 2 }
+
+identity(s: Step?) {
+  step_of(s = s) == 0 when s == none
+  step_of(s = s) == 1 when s == .up
+  step_of(s = s) == 2 when s == .down
 }
 
 fn from_one(c: u32 in 1..=9?) -> u32 { return if c == none then 0 else (c else 1) }
@@ -92,7 +102,7 @@ identity(p: Pair) {
 fn held_of(h: Held) -> u32 {
   match h {
     nothing { return 0 }
-    one(x) { return wrap(byte_of(a = x) + 1) }
+    one(x) { return wrap(byte_of(a = x.at) + 1) }
   }
 }
 

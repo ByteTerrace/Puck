@@ -8,9 +8,11 @@ raw module OptionalWithoutFlag
 import Arenas
 import Memory
 
-enum Way: u8 { north south }
+// `Way` has a variant 0, so its `none` is all ones. `Step` has none, so its `none` is 0.
+enum Way: u8 { north = 0 south = 1 }
+enum Step: u8 { up = 1 down = 2 }
 
-struct Marks { first: u32 in 1..=9? second: u8 in 0..=254? third: bool? way: Way? }
+struct Marks { first: u32 in 1..=9? second: u8 in 0..=254? third: bool? way: Way? step: Step? }
 
 // A struct of each kind beside a word that the fill leaves alone.
 struct Zeroth { at: u32 in 0..=9? other: u32 }
@@ -73,29 +75,33 @@ example {
 fn fresh() -> u32 {
   let marks = stack(Marks)
   let ways = stack([Way?; 2])
+  let steps = stack([Step?; 2])
   var found: u32 = 0
   if marks.first == none { found = found + 1 }
   if marks.second == none { found = found + 1 }
   if marks.third == none { found = found + 1 }
   if marks.way == none { found = found + 1 }
   if ways[1] == none { found = found + 1 }
+  if marks.step == none { found = found + 1 }
+  if steps[1] == none { found = found + 1 }
   return found
 }
 
 example {
-  fresh() == 5
+  fresh() == 7
   size([u32 in 0..9?; 4]) == 16
   size(Marks) == 8
-  size(bool?) == 1
-  size(Way?) == 1
-  size(i8 in -127..=127?) == 1
+  size([bool?; 1]) == 1
+  size([Way?; 1]) == 1
+  size([Step?; 1]) == 1
+  size([i8 in -127..=127?; 1]) == 1
 }
 
 // A range that reaches the pattern of its width keeps the tag.
 example {
-  size(u8 in 0..=255?) == 2
-  size(i8 in -128..=5?) == 2
-  size(u32?) == 8
+  size([u8 in 0..=255?; 1]) == 2
+  size([i8 in -128..=5?; 1]) == 2
+  size([u32?; 1]) == 8
 }
 
 // The bytes of a fresh one are the pattern of `none`, and those of a value are the value.
@@ -123,9 +129,23 @@ fn bytes_of_bytes() -> u32 {
   return u32(truths[1])
 }
 
+fn bytes_of_enums() -> u32 {
+  let ways = stack([Way?; 2])
+  let steps = stack([Step?; 2])
+  ways[1] = .north
+  steps[1] = .down
+  let way_bytes = view_from_pointer([u8], address(ways), 2)
+  let step_bytes = view_from_pointer([u8], address(steps), 2)
+  if way_bytes[0] != 0xFF { return 1 }
+  if way_bytes[1] != 0 { return 2 }
+  if step_bytes[0] != 0 { return 3 }
+  return u32(step_bytes[1])
+}
+
 example {
   bytes_of_words() == 0
   bytes_of_bytes() == 1
+  bytes_of_enums() == 2
 }
 
 fn byte_from_zero(x: u8 in 0..=254) -> u8 in 0..=254? {
@@ -238,4 +258,21 @@ fn turned(w: Way?) -> Way? {
 
 example {
   turned(w = none) == none and turned(w = .north) == .north and turned(w = .south) == .south
+}
+
+fn same_step(a: Step?, b: Step?) -> bool { return a == b }
+
+example {
+  same_step(a = none, b = none) and same_step(a = .up, b = .up)
+  not same_step(a = none, b = .up) and not same_step(a = .up, b = .down)
+}
+
+fn stepped(s: Step?) -> Step? {
+  let kept = stack([Step?; 1])
+  kept[0] = s
+  return kept[0]
+}
+
+example {
+  stepped(s = none) == none and stepped(s = .up) == .up and stepped(s = .down) == .down
 }
