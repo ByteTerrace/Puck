@@ -74,7 +74,8 @@ to the effect limits in §4.
 - `sqrt` on `u128` rounds to nearest and caps at `i64.MAX`. `isqrt` on
   `u64` rounds down. `direction` takes a `unit64` vector.
 - `hash` and `rank` require an open operand (`PIR04`).
-- `lanes.eq` gives all ones for equal lanes and zero otherwise.
+- `lanes.eq` gives all ones for equal lanes and zero otherwise. It and `lanes.or` take a `u32x4` too. Two vectors
+  are compared as a whole by `lanes.or` of their `xor`, or of their `lanes.eq`, and one comparison with 0.
   `lanes.blend` selects the first data lane for all ones and the second
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
   eight-byte group into `u64x4` or `u64x8`, and `lanes.ones` counts the set bits of each. `lanes.bits` packs the top bit of each

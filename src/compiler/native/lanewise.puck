@@ -1596,9 +1596,18 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     var total = starts.get(sum.nth) else nowhere
     let type = c.type(total)
     let vector = outs.get((k + 1)) else nowhere
-    for lane in 0..p.lanes {
-      let got = put(&c, &p, Pir.Step(op = .extract, number = i64(lane)), [vector], type, yes)
+    if sum.op == .bits_and or sum.op == .bits_or or sum.op == .bits_xor {
+      // What all lanes give together is one step.
+      let all: Pir.Op = if sum.op == .bits_and then .lanes_and
+          else if sum.op == .bits_or then .lanes_or
+          else .lanes_xor
+      let got = put(&c, &p, Pir.Step(op = all), [vector], type, yes)
       total = two(&c, &p, sum.op, total, got, type, yes)
+    } else {
+      for lane in 0..p.lanes {
+        let got = put(&c, &p, Pir.Step(op = .extract, number = i64(lane)), [vector], type, yes)
+        total = two(&c, &p, sum.op, total, got, type, yes)
+      }
     }
     let _ = gives.set(index = sum.nth, item = total)
   }

@@ -182,8 +182,8 @@ export struct Ins {
   order: u8 = 0            /// What other threads see of its access: 0 nothing, 1 acquire, 2 release.
   takes: u8 = 0            /// Which operand of an arithmetic instruction lies in memory ([Operands]), or 0.
   /// What a comparison, a truth value and a choice ask of u0 and u1: 0 u0 - u1, 1 u0 & u1, 2 bit u1 of u0, which the
-  /// carry flag has ([BitOps]). With 1 and more than 8 [Ins.size] bytes, u0 and u1 are vectors of 16 or 32, which
-  /// x86-64 alone has made.
+  /// carry flag has ([BitOps]). With 1 and more than 8 [Ins.size] bytes, u0 and u1 are one vector of 16 or 32: whether
+  /// any bit of it is set.
   tests: u8 = 0
   call: u32 = 0
   statement: u32 = 0       /// Where in the source it comes from, or 0.

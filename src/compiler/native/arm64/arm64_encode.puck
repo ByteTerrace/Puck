@@ -360,8 +360,17 @@ positional fn def(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.cod
 
 positional fn wide(size: u8) -> bool { return size > 4 }
 
-// Sets the flags of a - b.
+// Sets the flags of a - b, or for two vectors of [size] 16 bytes, which are the same one, whether any bit of it is set:
+// the greatest of its four words is 0 only if all are (Arm ARM C7.2, UMAXV).
 positional fn compared(w: &ArmPlaces.Work, size: u8, a: Lir.Arg, b: Lir.Arg) {
+  if size > 8 {
+    let from = w.read_in_vector(a, ArmPlaces.first_vector)
+    let most = ArmPlaces.spare_vector
+    w.m.by_name("umaxv Zd,Vn.t", "qzdn", [1, 2, most, from])
+    w.m.by_name("fmov Wd,Sn", "dn", [x14, most])
+    w.m.compare_number(false, x14, 0)
+    return
+  }
   let first = w.real(a, x14)
   if b.what == .number and b.number < 4096 {
     w.m.compare_number(wide(size), first, wrap(u32(b.number)))

@@ -158,7 +158,7 @@ const refusals: [Refusal] = [
   ),
   (.deposit, .gather, "ab", "expects one `u32` or `u64` type for bits, mask and result, found `({a}, {b}) -> {r}`"),
   (.deposit, .gather, "n", "cannot deposit or extract bits in `gpu` code"),
-  (.lanes_equal, .lanes_equal, "ab", "expects two vectors of 32 bytes and gives one, found `({a}, {b}) -> {r}`"),
+  (.lanes_equal, .lanes_equal, "ab", "expects two vectors of 32 bytes or two `u32x4` and gives one, found `({a}, {b}) -> {r}`"),
   (
     .lanes_blend,
     .lanes_blend,
@@ -193,7 +193,12 @@ const refusals: [Refusal] = [
     "expects a vector of 32 bytes and a `u32` and gives such a vector, found `({a}, {b}) -> {r}`"
   ),
   (.bytes_pack, .bytes_pack, "ab", "expects a `u64` and a `u32` and gives a `u64`, found `({a}, {b}) -> {r}`"),
-  (.lanes_and, .lanes_xor, "a", "expects a vector of 32 or 64 bytes and gives `{g}`, found `({a}) -> {r}`"),
+  (
+    .lanes_and,
+    .lanes_xor,
+    "a",
+    "expects a vector of 32 or 64 bytes, for `lanes.or` also a `u32x4`, and gives `{g}`, found `({a}) -> {r}`"
+  ),
   (
     .lanes_upper,
     .lanes_upper,
@@ -612,8 +617,13 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
     paired {
       (kind == .u8 or kind == .i16 or kind == .i32 or kind == .u32) and (t.lanes * kind.bytes() == 32 or t.is_broad())
     }
-    full { is_full(t) }
-    filled { is_full(t) or t.is_broad() or (c.step.op == .lanes_reversed and is_row(t)) }
+    full { is_full(t) or (c.step.op == .lanes_equal and t == Pir.vector(kind = .u32, lanes = 4)) }
+    filled {
+      is_full(t)
+          or t.is_broad()
+          or (c.step.op == .lanes_reversed and is_row(t))
+          or (c.step.op == .lanes_or and t == Pir.vector(kind = .u32, lanes = 4))
+    }
     broad { t.is_broad() }
     words { t == Pir.vector(kind = .u64, lanes = 8) }
     mask { t.is_mask() }
