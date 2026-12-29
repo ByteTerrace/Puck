@@ -120,6 +120,9 @@ export flags Traits: u8 {
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
   /// thread has to do with what it reads and writes while it runs, as none has while that function does.
   quiet = 64
+  /// The [Op.branch] is an `if`, an `and` or an `or` that the source wrote, and no question of a `match` or one that
+  /// the compiler made. [Forks] leaves such a question in front of a `match` where it is.
+  written = 128
 }
 
 /// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.
@@ -460,6 +463,10 @@ export struct Region {
   /// Of a region of a [Op.switch] how often it runs, in parts of 2^31 and one more, or 0 where no `workload` counted.
   /// Only the estimate of time asks.
   often: u32 = 0
+  /// Of a region of a [Op.switch] that is known to run often, how often it does, in parts of 2^31, which the back end
+  /// may build on: it asks for such a way ahead of the others. A `workload` does not fill it, since a build runs none
+  /// and its code hangs on no case. That is [often], which only the estimate reads.
+  frequent: u32? = none
 }
 
 /// Bytes that hang on a type left open: over [nth] elements of a shape, or up to its part [nth].

@@ -29,6 +29,12 @@ A platform selects the system. An ISA selects the instructions. Native `--isa ba
 and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For example, compare
 `run <path> --platform web` with `run <path> --platform web --isa upper`.
 `check <path> --platform web` adds WebAssembly trials to the native ones.
+`check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
+together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
+`net-page`, `tools`, `trials`, `worlds` and `worlds-fall`. [Systems](systems.puck) says what each is made of. Every Puck
+file under `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a
+new module name that another file of the program has in another program. The check of a program runs the tests of its
+files on the machine of the check, also of those for another system: they cannot call a system.
 
 Put the command first. Each option value occupies a separate word. Quote a value with spaces.
 Use `--and` between complete programs or `--root <file>` with search directories for one program.
@@ -487,11 +493,23 @@ worlds in `out/cache-140`. It needs `src` and `tools` as Git has them, and else 
 [seed](../../bootstrap/seed/README.md), so run it whole on the machine that is meant for that. `--seed-by <compiler>`
 makes the first seed with another compiler than the one in the checkout.
 
+The group `own` checks the program `puckc`, `programs` each other program of `check --program`, and `covered` holds the
+Puck files that Git has under `src`, `tools` and `tests` to those programs. A file in no program makes the landing `BAD`
+and is named, unless [the list](landings.puck) of those that no check takes on the machine of a landing has it with why.
+The list is empty.
+
 The groups are [a table](landings.puck): the name of each, when it runs and on how many cores, what it runs, what it
 keeps, what it holds against the landing before and what makes it `BAD`. The seed comes first and alone. The seed that
 was made does the rest: the lanes `a` to `d` side by side where the machine has the cores of all of them, else one after
 the other, and then the groups that take all cores. `--only <group>`, as often as wanted, runs those alone in
 `out/t140-only`, which is nobody's baseline.
+
+A group that runs a `check` passes it where that ends with 0 and reports either `All checks passed.` or
+`No check failed, but not every block ran every way.`. It asks with `--one-way` for the list of the blocks that did not
+run both in the interpreter and as machine code, which names each by its file, function, kind and why, and keeps it. A
+block that the landing before did not have there, or one more of a name, makes the group `BAD`; a landing before that
+kept no list only has this noted. `explain` holds the cases that fail in the same way: one that fails anew or says
+something else is `BAD`, and one that fails no longer is noted.
 
 Each group says `name: ok` or `name: BAD why` and how long it took. A group that compared nothing, ended without a
 verdict or did not run is `BAD`. The table at the end has a line for each, and the command ends with 1 if one is `BAD`.
@@ -569,22 +587,18 @@ all sources, worlds and cases that is so for seven blocks: four of
 the price model.
 Without anything kept it takes many times as long as `check`.
 
-Plain `check` tries the blocks with their code as it is written. `--passes` runs them once more with the passes of a
-linked program, in the interpreter and as machine code, and with `--platform web` as WebAssembly. The code of each
-function then goes the same way as for `link`: the passes, and behind them the one step of a `match` or of a chain of
-questions, which the processor runs as a jump through a table. It is for changes of the compiler, and before a merge.
+Plain `check` has the interpreter run the blocks as they are written, and the processor what a linked program has of them.
+The code of each function goes the same way as for `link`: the passes, and behind them the one step of a `match` or of a
+chain of questions, which the processor runs as a jump through a table. So where only the machine code fails, a fault of
+`puckc` is likely, and the message says so. `--passes` adds the two other ways: the interpreter runs what the passes
+leave, and the processor the blocks as they are written. With `--platform web` they run as WebAssembly as the passes leave
+them too. It is for changes of the compiler, and before a merge.
 
 That machine code is of ISA 1. With `--isa upper` it is of ISA 2, whose registers are twice as wide and whose loops take
 turns under a mask. It needs a processor that has it, and says so on another one.
 
-Plain `check` does not try:
-
-- the calls that are put into others, the other rewrites of the passes, and the lines with `=>` where they are used,
-- a jump through a table, or any other `switch` that a `match` or a chain becomes,
-- loops in lanes and the other changes that widen loops and copies.
-
-Two things differ with `--passes` too. The interpreter runs the steps in front of the last two, so a chain stays a chain
-there and large structs go by value: only the machine code and the WebAssembly try those. And no block runs what
+The interpreter runs the steps in front of what only a back end reads, so a chain stays a chain there and large structs go by
+value, with `--passes` too: only the machine code and the WebAssembly try a jump through a table. And no block runs what
 only the image of a world has, whose long loops several cores share, or what a `workload` counted, by which `measure`
 and `price` arrange their code.
 
@@ -637,7 +651,8 @@ and what is asked are the same.
 
 All of that lies in `<out>/cache`, for `link` in `cache` beside what it writes, or in the
 [folder that several trees share](#several-agents-on-one-machine). Any number of commands can use it at once. Every file
-takes the place of the one before in one step and says which compiler made it, which alone reads it. A file that cannot be written, as where
+takes the place of the one before in one step. Every file but `lines` says which compiler made it, which alone reads
+it. A file that cannot be written, as where
 Windows keeps the one before while another command reads it, is named with the reason, the command goes on, and what it
 would have held is made again. `why` and `check`
 take none of the proofs and code, and every command that is not named here but `check`, `ask`, `rename`, `change`,
@@ -667,10 +682,11 @@ With `--processor least`, `check` takes the processor for one of ISA 1 without S
 it chooses which blocks run as machine code. A block that meets an SHA instruction in the interpreter is left there and
 counted, and one that the interpreter gives up is counted as not tried to its end. One that asks the processor first
 runs as machine code, where the processor answers as it is. What such a check finds is cached apart from what one
-without the variable finds.
+without the option finds.
 
 Which compiler a puckc is, for all that it caches, [the linker puts into it](../compiler/own_code.puck): the digest of
-the whole program as it is without that. So a new puckc makes, proves and tries everything again. No command reads its
+the whole program as it is without that. So a new puckc makes and tries everything again, and proves and weighs again
+[what its own code asks for](#what-is-kept-of-a-line). No command reads its
 own file for it, since `puckc seed` can put another puckc in that place while one starts, and what the old one caches
 would then count as made by the new one. So a copy, a link to it and one that was moved aside are the same compiler. A
 file that somebody changes after the link still takes itself for what was linked, so change the sources and link again
@@ -678,9 +694,31 @@ instead.
 A puckc that was linked by one without this knows no name for itself. It caches nothing, takes nothing that others cached,
 and `check --each` does not start. What it links knows itself.
 
+The linker also puts into a program a [digest of the code](../compiler/own_code.puck) of each part of the compiler that
+is in it: what proves a line with `=>`, what prices its two sides, what tries blocks, what makes machine code and what
+makes WebAssembly. It is of all that [this code reaches](../compiler/cache/code_reach.puck), so no comment and no other
+name changes it. The maker proves the lines with `=>` to rewrite by them, so its digest changes with the prover's.
+`link --cache-report` says of each part which modules its digest is of, by which chain of names each of them is reached,
+and whether the puckc that links has the same one. A part for which not all code can be shown has no digest, and `link`
+says why. What is kept of a line goes by two of these, and all else that is cached by the whole puckc.
+
+#### What is kept of a line
+
 `check` proves each line with `=>` of an `identity` for every version of its function, or tries all inputs where these are
-few, and tells one that nothing shows to hold. Where a module declares the `rules` of the operators it proves each for
-every choice of types that it allows. `puckc check src/std/maths/operatorrules.puck` does that for those of the compiler.
+few, and tells one that nothing shows to hold. Then it weighs what the two sides cost. Both are cached in the file
+`lines` for every command that decides lines: `check`, its cases too, `link`, `compose`, `run` and `ask --code`. Each has
+a [key](../compiler/cache/cached_lines.puck) of its own:
+
+- That a line holds goes by the code of the prover, by how hard it was told to look, by the code of both sides and of
+  all that they reach, and by what the parameters can be. So another puckc takes it as long as its prover is the same.
+- What the sides cost goes by that key, by the values whose range a use has to show, and by the code that prices, which
+  has the passes, the back end and the linker as far as the price model reaches them. So a change there weighs every line
+  again and proves none.
+
+A line that does not hold is never cached, nor is a price that the model did not come to, and `puckc seed` proves and
+weighs every line anew. `--cache-report` says how many lines and prices were taken and how many were made. Where a module
+declares the `rules` of the operators, `check` proves each for every choice of types that it allows.
+`puckc check src/std/maths/operatorrules.puck` does that for those of the compiler.
 
 `link --reveals` lists each place of the program where a [secret](../../spec/secrets.md) becomes public, by the
 function and the byte of its code that calls for it: `reveal` of a source is a call that stays one, so the list is
@@ -727,9 +765,9 @@ Whether every world has a plan for each system is asked first. Each world is mad
 that what it took of the system is given back before the next one: on Linux all of them in one process meet the limit
 `vm.max_map_count`. Processes that need nothing of each other run side by side, as many as the cores hold or as
 `--cores` says, and one that plays worlds keeps two cores, so that what runs on several threads is tried. What they say
-comes in the same order every time. Each says it to a file under `out/states/said`, which the last line names, and
-of a run that plays worlds only one that failed says it here as well. What
-was wrong stands once more at the end, with whether `--keep` wrote [the states](../../spec/states.txt). `puckc states
+comes in the same order every time. Each says it to a file under `out/states/said`, which a line near the end names,
+and of a run that plays worlds only one that failed says it here as well. It says whether `--keep` wrote
+[the states](../../spec/states.txt), and what was wrong stands once more at the very end, behind `In short:`. `puckc states
 pinball` plays that world and its replays alone, and with `--keep` changes no line of another. It leaves out what is asked
 of all worlds together, so it is no substitute for the whole before a push.
 

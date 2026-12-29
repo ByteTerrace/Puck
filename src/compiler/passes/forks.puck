@@ -14,6 +14,12 @@
 /// with the way of the constant that stands there. So there is one jump and no second one, and a table of classes in
 /// front of a `match`, as a decoder has one, costs no load.
 ///
+/// The passes in front work a number out ahead of the questions that lead to the arms which share it. What stands
+/// between two questions that way, and cannot fail, is written ahead of the `switch`.
+///
+/// An `if` that the source wrote for one number, in front of a `match` over the same value, stays a branch of its own:
+/// whoever writes it asks for that number first.
+///
 /// Where both sides of the last question of a chain only give a value, the passes in front have made a choice
 /// ([Pir.Op.select]) of it. It is a question of the fork all the same: the way that hands it on is two.
 ///
@@ -79,6 +85,8 @@ export struct Fork {
   list: Spans.Span = Spans.Span()     /// for each from there on its way, in [Finder.list],
   arms: Spans.Span = Spans.Span()
   wrong: u16 = 0                      /// How often nobody foresees which way it goes, as [Pir.Step.wrong] says it.
+  /// The steps between its questions that are written ahead of it, in [Finder.early].
+  early: Spans.Span = Spans.Span()
 }
 
 /// A branch that is still to be gone through: the numbers that get there, and what its side hands on.
@@ -107,6 +115,7 @@ export struct Finder {
   arms: Lists.List(Arm)
   outs: Lists.List(u32)
   list: Lists.List(u32)
+  early: Lists.List(u32)       /// The steps that the forks write ahead of themselves ([Fork.early]).
   given: Lists.List(i128)      /// The constants that a fork is composed with ([compose]).
   pieces: Lists.List(Stretch)
   tasks: Lists.List(Task)
@@ -133,6 +142,7 @@ export positional fn run(f: &Finder, m: &Pir.Module, body: Pir.Body, to: &Pourin
   f.arms = Lists.List(memory = [])
   f.outs = Lists.List(memory = [])
   f.list = Lists.List(memory = [])
+  f.early = Lists.List(memory = [])
   f.given = Lists.List(memory = [])
   f.pieces = Lists.List(memory = [])
   f.tasks = Lists.List(memory = [])
@@ -363,9 +373,42 @@ positional fn returns(f: &Finder, to: u32) {
   }
 }
 
-// The branch that is all that the region [r] has, and which asks for [subject] too, or [nowhere]. What only its
-// question reads is left out then.
-positional fn goes_on(f: &Finder, r: u32, subject: u32, all: Stretch) -> u32 {
+// Whether [set] is one number.
+positional fn is_one_number(f: &Finder, set: Spans.Span) -> bool {
+  if set.count != 1 { return false }
+  let one = f.pieces.get(i64(set.at)) else { return false }
+  return one.low == one.high
+}
+
+// Whether the step [at] can run though the question in front of it would not have come to it: it only works out a number
+// of one instruction or a few, fails for no operand and claims nothing that the question could have shown.
+positional fn may_run_early(f: &Finder, at: u32) -> bool {
+  let one = f.step_at(at)
+  let op = one.op
+  if op == .constant or op == .complement or op.is_comparison() or op == .wrap { return true }
+  if op.within(.least, .bits_xor) or op.within(.rotate_left, .rotate_right) { return true }
+  if op.within(.add, .multiply) { return one.mode != .proved }
+  // Zero and, for numbers with a sign, -1 are the divisors that a division can fail by.
+  if op == .divide or op == .remainder {
+    let by = f.number(f.read(at, 1)) else { return false }
+    return by != 0 and by != -1
+  }
+  // A count that is no constant is below the width by a claim.
+  if op.within(.shift_left, .shift_right) {
+    return f.number(f.read(at, 1)) != none and (op == .shift_right or one.mode != .proved)
+  }
+  return false
+}
+
+// The branch that is all that the region [r] has, but for steps in front of it that can run ahead of the fork
+// ([may_run_early]), and
+// which asks for [subject] too, or [nowhere]. What only its question reads is left out then, and those steps are added
+// to [Finder.early]. There are [most_twice] of them at most, little enough to work out in runs that need none.
+//
+// Where the branch around it [keeps_front], an `if` that the source wrote and that asks for one number, a question of
+// a `match` behind it is not one with it: the author asked that number first, and in the table it would be one place
+// among all.
+positional fn goes_on(f: &Finder, r: u32, subject: u32, all: Stretch, keeps_front: bool) -> u32 {
   let region = f.b.regions[r] else { return nowhere }
   if r == 0 or region.end < 2 { return nowhere }
   var found = nowhere
@@ -378,19 +421,26 @@ positional fn goes_on(f: &Finder, r: u32, subject: u32, all: Stretch) -> u32 {
     at = Pir.after(of = &f.b, at = at)
   }
   if found == nowhere or f.step_at(found).answers == .mostly { return nowhere }
+  if keeps_front and f.step_at(found).traits & .written != .written { return nowhere }
   let asks = f.read(found, 0)
   let pieces = f.pieces.count
   let is_one = holds(&f, asks, subject, all) != none
   f.pieces.truncate(pieces)
   if not is_one { return nowhere }
   let mark = f.undone.count
+  let early = f.early.count
   leaves_out(&f, asks)
   at = region.first
   while at < region.end bound greatest(u32) {
     let is_own = at == found or f.step_at(at).op == .yield or (f.is_out[at] else false)
     if not is_own {
-      returns(&f, mark)
-      return nowhere
+      // What stands behind the branch can read what it gives.
+      if at > found or sat(f.early.count - early) >= most_twice or not may_run_early(&f, at) {
+        returns(&f, mark)
+        f.early.truncate(early)
+        return nowhere
+      }
+      f.room.push(&f.early, at)
     }
     at = Pir.after(of = &f.b, at = at)
   }
@@ -536,6 +586,7 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
   let mark = f.undone.count
   let arms = f.arms.count
   let outs = f.outs.count
+  let early = f.early.count
   f.pieces.clear()
   f.tasks.clear()
   // The fork reads the number, whoever else does.
@@ -558,6 +609,8 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
     }
     let no = without(&f, all, yes)
     missed = clamp(missed + missed_at(one, task.share), 0, 1)
+    let is_written = one.traits & .written == .written
+    let keeps_front = is_written and (is_one_number(&f, yes) or is_one_number(&f, no))
     for side in 0..2 {
       let r = if side == 0 then one.region else one.other
       let set = both(&f, task.set, if side == 0 then yes else no)
@@ -565,7 +618,7 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
       if set.count == 0 { continue }
       let gives = handed(&f, task.step, r, task.gives)
       let share = side_share(one, side == 0, task.share)
-      let next = if asked < most_questions then goes_on(&f, r, subject, all) else nowhere
+      let next = if asked < most_questions then goes_on(&f, r, subject, all, keeps_front) else nowhere
       if next != nowhere {
         f.room.push(&f.tasks, Task(step = next, set = set, gives = gives, share = share))
       } else {
@@ -578,6 +631,7 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
       let row = stack(fork)
       row.index = index
       row.wrong = switch_wrong(&f, row.arms, missed)
+      row.early = Spans.between(at = early, end = f.early.count)
       compose(&f, &m, &row)
       f.room.push(&f.forks, row)
       Pools.note(&f.fork_of, root, f.forks.count)
@@ -589,6 +643,7 @@ positional fn begins(f: &Finder, m: &Pir.Module, root: u32) {
   Pools.note(&f.times, index, sat((f.times[index] else 1) - 1))
   f.arms.truncate(arms)
   f.outs.truncate(outs)
+  f.early.truncate(early)
 }
 
 // ---- What a `workload` counted
@@ -860,12 +915,19 @@ positional fn compose(f: &Finder, m: &Pir.Module, of: &Fork) {
 positional fn region(f: &Finder, to: &Pourings.Rows, r: u32, owner: u32, parent: u32) -> u32? {
   let had = f.b.regions[r] else Pir.Region()
   let mine = to.regions.count
-  f.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = owner, parent = parent, often = had.often))
+  let made = Pir.Region(
+    first = to.steps.count,
+    owner = owner,
+    parent = parent,
+    often = had.often,
+    frequent = had.frequent,
+  )
+  f.room.push(&to.regions, made)
   let params = values(&f, &to, had.params, nowhere, mine)
   let _ = inside(&f, &to, r, mine, true) else { return none }
-  if let made = &to.regions.used()[mine] {
-    made.params = params
-    made.end = to.steps.count
+  if let row = &to.regions.used()[mine] {
+    row.params = params
+    row.end = to.steps.count
   }
   return mine
 }
@@ -903,24 +965,35 @@ positional fn inside(
     if nth != 0 {
       let _ = fork(&f, &to, had, f.forks.get(nth - 1) else Fork(), mine)
     } else if not (f.is_out[at] else false) and (has_end or not is_end) {
-      let here = to.steps.count
-      let row = stack(had)
-      let first = to.operands.count
-      for v in Pir.reads(of = &f.b, step = had) { f.room.push(&to.operands, f.now[v] else nowhere) }
-      row.operands = Spans.between(at = first, end = to.operands.count)
-      row.results = values(&f, &to, had.results, here, mine)
-      f.room.push(&to.steps, row)
-      var one = had.region
-      var last: u32 = 0
-      while one != 0 bound greatest(u32) {
-        let own = f.b.regions[one] else { return false }
-        let made = region(&f, &to, one, here, mine) else { return false }
-        joins(&to, here, last, made)
-        last = made
-        one = Pir.next_region(had, one, own)
-      }
+      let _ = copied(&f, &to, had, mine) else { return false }
     }
     at = Pir.after(of = &f.b, at = at)
+  }
+  return true
+}
+
+// Copies the step [had], with its regions, into the region [mine] of the copy. Returns whether all went well.
+positional fn copied(
+  f: &Finder,
+  to: &Pourings.Rows,
+  had: Pir.Step,
+  mine: u32,
+) -> bool depth Pir.most_region_calls bound greatest(u32) {
+  let here = to.steps.count
+  let row = stack(had)
+  let first = to.operands.count
+  for v in Pir.reads(of = &f.b, step = had) { f.room.push(&to.operands, f.now[v] else nowhere) }
+  row.operands = Spans.between(at = first, end = to.operands.count)
+  row.results = values(&f, &to, had.results, here, mine)
+  f.room.push(&to.steps, row)
+  var one = had.region
+  var last: u32 = 0
+  while one != 0 bound greatest(u32) {
+    let own = f.b.regions[one] else { return false }
+    let made = region(&f, &to, one, here, mine) else { return false }
+    joins(&to, here, last, made)
+    last = made
+    one = Pir.next_region(had, one, own)
   }
   return true
 }
@@ -959,6 +1032,13 @@ positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Typ
 // Writes the branches that begin with [root] as the step [of] of many ways. The number that it goes by is unsigned and
 // has 32 or 64 bits, and begins with the least one of the list.
 positional fn fork(f: &Finder, to: &Pourings.Rows, root: Pir.Step, of: Fork, r: u32) -> bool {
+  for k in 0..of.early.count {
+    let at = f.early.get(i64(of.early.at) + k) else { return false }
+    // A question of a fork further in can be all that reads it.
+    let is_left = f.is_out[at] else false
+    if is_left { continue }
+    let _ = copied(&f, &to, f.step_at(at), r) else { return false }
+  }
   let had = f.type_of(of.index).kind
   let kind: Kinds.Kind = if had.bytes() == 8 then .u64 else .u32
   let type = Pir.single(kind = kind)
@@ -1111,4 +1191,61 @@ example {
     "    yield %s\n  }\n  return %r\n}\n",
   ])
   hands_on(&room, &from, source, stack([11u128, 12, 10, 13, 13, 13]))
+}
+
+// Two arms that share a number have it worked out between their questions: still one jump.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = room.joined([
+    "module m\nfn @f(%x: u32) -> (u32) effect pure {\n",
+    "  %z = const u32 0\n  %one = const u32 1\n  %two = const u32 2\n  %a = eq %x, %z\n",
+    "  %r = if %a -> (u32) {\n    %p = const u32 10\n    yield %p\n  } else {\n",
+    "    %s = or %x, %one\n    %b = eq %x, %one\n    %t = if %b -> (u32) {\n",
+    "      %q = const u32 11\n      yield %q\n    } else {\n      %d = eq %x, %two\n",
+    "      %u = if %d -> (u32) {\n        %v = const u32 12\n        yield %v\n      } else {\n",
+    "        %w = const u32 13\n        yield %w\n      }\n      yield %u\n    }\n",
+    "    yield %t\n  }\n  return %r\n}\n",
+  ])
+  hands_on(&room, &from, source, stack([10u128, 11, 12, 13]))
+}
+
+// A sum that claims to fit can rest on the question in front of it, so it ends the fork.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = room.joined([
+    "module m\nfn @f(%x: u32) -> (u32) effect pure {\n",
+    "  %z = const u32 0\n  %one = const u32 1\n  %two = const u32 2\n  %a = eq %x, %z\n",
+    "  %r = if %a -> (u32) {\n    %p = const u32 10\n    yield %p\n  } else {\n",
+    "    %s = sub %x, %one\n    %b = eq %x, %one\n    %t = if %b -> (u32) {\n",
+    "      %q = const u32 11\n      yield %q\n    } else {\n      %d = eq %x, %two\n",
+    "      %u = if %d -> (u32) {\n        %v = const u32 12\n        yield %v\n      } else {\n",
+    "        yield %s\n      }\n      yield %u\n    }\n",
+    "    yield %t\n  }\n  return %r\n}\n",
+  ])
+  not hands_on(&room, &from, source, stack([10u128, 11, 12]))
+}
+
+// What stands behind the inner question can read what that gives, so it is not written ahead of the fork.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = room.joined([
+    "module m\nfn @f(%x: u32) -> (u32) effect pure {\n",
+    "  %z = const u32 0\n  %one = const u32 1\n  %two = const u32 2\n  %a = eq %x, %z\n",
+    "  %r = if %a -> (u32) {\n    %p = const u32 10\n    yield %p\n  } else {\n",
+    "    %b = eq %x, %one\n    %t = if %b -> (u32) {\n",
+    "      %q = const u32 11\n      yield %q\n    } else {\n      %d = eq %x, %two\n",
+    "      %u = if %d -> (u32) {\n        %v = const u32 12\n        yield %v\n      } else {\n",
+    "        %w = const u32 13\n        yield %w\n      }\n      yield %u\n    }\n",
+    "    %s = or %t, %one\n    yield %t\n  }\n  return %r\n}\n",
+  ])
+  not hands_on(&room, &from, source, stack([10u128, 11, 12, 13]))
 }

@@ -6,7 +6,9 @@
 ///                [--version-text <text>]
 ///
 /// The program and the code of its functions are kept in the shared cache folder, or in `cache` beside what is written
-/// ([Packs]): the same sources give the same program again without being read further.
+/// ([Packs]): the same sources give the same program again without being read further. With `--cache-report` a line
+/// says of each part of the compiler that the program has which modules its digest is of, and lines for why each is
+/// one.
 raw module Shipping
 import CommandLines
 import Assembling
@@ -15,6 +17,7 @@ import CommandLine
 import Commands
 import Crews
 import Examining
+import LineBooks
 import Lists
 import Making
 import Packs
@@ -44,6 +47,7 @@ export positional fn link(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if not Making.open(&h, &m.system) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
+  h.program.lines_known = LineBooks.of(&m)
   let code = linked(&m, &h, &typed)
   Making.close(&h)
   return code
@@ -102,10 +106,13 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Pa
   for word in stack(["link", Systems.word_of(system), form, subsystem]) { m.room.push(&thing, word) }
   for one in files.used() { m.room.push(&thing, m.shown(one.text)) }
   Packs.open(&m, &h.cache, m.cache_in(folder), thing.used())
+  h.tells_own = m.reports_cache
   let is_made = Making.make(&h, order)
   Packs.close(&m, &h.cache, "the program")
+  LineBooks.give(&m)
   Shell.say(h.program.messages.used())
   Shell.warn(h.rows_counted.used())
+  Shell.warn(h.own_code.used())
   if not is_made { return m.cache_judged(wrong) }
   Shell.warn(h.warned)
   if asked.reveals {

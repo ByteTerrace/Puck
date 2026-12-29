@@ -37,6 +37,7 @@ import Expectations
 import Faults
 import Hosting
 import Kinds
+import LineBooks
 import Lists
 import Making
 import Merged
@@ -108,6 +109,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
+  h.program.lines_known = LineBooks.of(&m)
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let which: Targets.Which = if arm64 then .arm64 else if upper then .x64_wide else .x64
   let order = stack(Making.Order(

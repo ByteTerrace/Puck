@@ -1,0 +1,352 @@
+/// All the code that functions reach, put into a key of [StepKeys]:
+///
+///     k.begin()
+///     let missed = CodeReach.put(&w, &k, &m, what, from, follows = true)
+///     let digest = if missed.why == .whole then k.done() else ""
+///
+/// Each function that is reached is there once, in the order in which it is named: what it calls, what it takes the
+/// address of, and what it splits a loop into. With each stand the tables and the other names that it has. Names say
+/// nothing, nor does the order of the functions of the module.
+///
+/// A step that calls by an address does not name what it calls. An address that the reached code takes itself is named,
+/// and so it is reached. One that comes from outside, as that of an allocator, is one that the program takes somewhere:
+/// each function of which it takes the address, and that takes and gives what the call hands over, is reached too. That
+/// is more than runs, and never less. Where there is none, the key would not show all, and [put] says so.
+///
+/// Some calls are not followed:
+///
+/// - a call by the convention of a system, which leaves the program,
+/// - a call by address in the module of the threads (`Crews`). What runs there is the task that the caller of
+///   `Crews.run` names, which is asked of each such call, and what starts threads, which decides no result,
+/// - one in the module of the clock (`Clocks`), which is lent from outside and only says how long something took, and
+/// - one in the module of the faults (`Faults`). What it calls are the ways into a call that it lays out itself from
+///   its tables, which the key has. The target that they run is a function that the caller of `Faults.run` names, which
+///   is asked of each such call, or in `Trapping.call` code that was made of what the key stands beside.
+module CodeReach
+import Arenas
+import CachedCode
+import CodeKeys
+import CodeNames
+import Kinds
+import Lists
+import Merged
+import Pir
+import PirText
+import Sorts
+import Spans
+import StepKeys
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+// The modules whose calls by address are not followed, and the functions of the threads that are handed a task.
+const unfollowed: [[u8]] = ["Crews.", "Clocks.", "Faults."]
+const threads: [u8] = "Crews."
+const handing: [[u8]] = ["Crews.run", "Crews.try_run"]
+// The same of the faults. Only [hands_on] hands over what it got itself: a place in the image that was laid out, or what
+// the caller of its host names.
+const trying: [[u8]] = ["Faults.run", "Faults.run_trial", "Faults.run_inside", "Faults.run_tick"]
+const hands_on: [u8] = "Trapping.call"
+
+/// Why a key does not show all code that is reached.
+export enum Why: u8 {
+  whole = 0     /// It does.
+  unread = 1    /// The steps of a function cannot be shown.
+  shader = 2    /// A function reads a push block, which is nowhere here.
+  outside = 3   /// A name leads to what the program has no code of.
+  open = 4      /// A function leaves something open, which only its callers close.
+  pointer = 5   /// A call by address, for which no function of the program can be what is called.
+  task = 6      /// Threads are handed a task that is not named there.
+  folding = 7   /// Values are hashed, and the function that does that is not in the program.
+}
+
+/// Why, and the symbol of the function or the name where that was found.
+export struct Missed { why: Why = .whole at: u32 = 0 }
+
+/// How the last walk came to a name: from the function of the symbol [symbol], which is 0 for where it began, and
+/// whether by a call by address.
+export struct Came { symbol: u32 = 0 by_address: bool = false }
+
+/// What the walks through one module share. It is for one module at a time.
+export struct Walker {
+  came: Lists.List(Came)  /// For each name of the last walk, in the order in which its key names them.
+  taken: Lists.List(u32)  // The functions whose address the module takes anywhere, by their names,
+  is_listed: bool         // once a call by address asked for them.
+}
+
+/// Puts [symbols] of [m] in the order of their names, which hangs on nothing else in the module.
+export positional fn by_name(m: &Pir.Module, symbols: &[u32], room: &Supplies.Supply) {
+  let spare: &[u32] = room.zeros(length(symbols))
+  if length(symbols) > length(spare) { return }
+  Sorts.sort(
+    items = &symbols,
+    room = &spare,
+    less = (a, b) { precedes(Pir.text(of = &m, symbol = a), Pir.text(of = &m, symbol = b)) },
+  )
+}
+
+positional fn precedes(a: [u8], b: [u8]) -> bool {
+  for k in 0..min(length(a), length(b)) {
+    let x = a[k] else { break }
+    let y = b[k] else { break }
+    if x != y { return x < y }
+  }
+  return length(a) < length(b)
+}
+
+/// Puts the code of the functions [from] of [m], and of all that they reach, into the key that is under way in [s].
+/// [what] says what the symbols of [m] are.
+///
+/// With [follows] the key is for results of this program alone: what comes from a system and what threads share stands
+/// there by what it is, and calls by address are followed as the module says. Without it, a key is refused for code
+/// that reaches any of these, as one for code that is compared between programs has to be.
+export positional fn put(
+  w: &Walker,
+  s: &StepKeys.Keys,
+  m: &Pir.Module,
+  what: [CodeNames.Entry],
+  from: [u32],
+  follows: bool,
+) -> Missed {
+  w.came.truncate(0)
+  for symbol in from { s.put(stack([s.place(symbol)])) }
+  came_from(&w, &s, 0, false)
+  var next: u32 = 0
+  while next < s.names.met.count bound nowhere {
+    let symbol = s.names.met.get(next) else { break }
+    next += 1
+    let one = what[symbol] else CodeNames.Entry()
+    if one.what == .table or one.what == .nothing {
+      CachedCode.put_other(&s, &m, symbol, one)
+      continue
+    }
+    if one.what != .function {
+      let is_ours = one.what == .external and (m.externals.get(one.row) else Pir.External()).convention == .puck
+      if not follows or is_ours { return Missed(why = .outside, at = symbol) }
+      CachedCode.put_other(&s, &m, symbol, one)
+      continue
+    }
+    let f = m.functions.get(one.row) else { return Missed(why = .unread, at = symbol) }
+    if f.push != 0 { return Missed(why = .shader, at = symbol) }
+    if not follows and f.takes.count != 0 { return Missed(why = .open, at = symbol) }
+    s.put(stack([u8(one.what), u8(f.effect)]))
+    s.put_code(&m, f)
+    came_from(&w, &s, symbol, false)
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = f, to = &body) { return Missed(why = .unread, at = symbol) }
+    let name = Pir.text(of = &m, symbol = symbol)
+    let is_threads = Texts.starts_with(text = name, front = threads)
+    let is_unfollowed = any(for front in unfollowed { Texts.starts_with(text = name, front = front) })
+    for step in body.steps {
+      // The step does not name the function that it calls.
+      if step.op == .hash_values {
+        if not follows { return Missed(why = .folding, at = symbol) }
+        let fold = Pir.find(of = &m, name = Merged.hash_fold) else { return Missed(why = .folding, at = symbol) }
+        s.put(stack([s.place(fold)]))
+      }
+      if step.op == .call_pointer and step.convention == .puck {
+        if not follows { return Missed(why = .pointer, at = symbol) }
+        if is_unfollowed { continue }
+        // What the steps in front of this one named, the function names itself.
+        came_from(&w, &s, symbol, false)
+        if not put_called(&w, &s, &m, what, &body, step) { return Missed(why = .pointer, at = symbol) }
+        came_from(&w, &s, symbol, true)
+      }
+      if step.op == .call and not names_task(&body, what, step) {
+        let hands_task = not is_threads and is_handing(&m, step.symbol)
+        let hands_trial = CodeKeys.stem_of(name) != hands_on and is_trying(&m, step.symbol)
+        if hands_task or hands_trial { return Missed(why = .task, at = symbol) }
+      }
+    }
+    came_from(&w, &s, symbol, false)
+  }
+  return Missed()
+}
+
+// Notes that the names which the key got since the last note were named by [symbol].
+positional fn came_from(w: &Walker, s: &StepKeys.Keys, symbol: u32, by_address: bool) {
+  while w.came.count < s.names.met.count bound nowhere {
+    let had = w.came.count
+    s.room.push(&w.came, Came(symbol = symbol, by_address = by_address))
+    if w.came.count == had { return }
+  }
+}
+
+positional fn is_handing(m: &Pir.Module, symbol: u32) -> bool {
+  let name = CodeKeys.stem_of(Pir.text(of = &m, symbol = symbol))
+  return any(for one in handing { one == name })
+}
+
+positional fn is_trying(m: &Pir.Module, symbol: u32) -> bool {
+  let name = CodeKeys.stem_of(Pir.text(of = &m, symbol = symbol))
+  return any(for one in trying { one == name })
+}
+
+// Whether one of what the call [step] hands over is the address of a function, taken right there.
+positional fn names_task(body: &Pir.Body, what: [CodeNames.Entry], step: Pir.Step) -> bool {
+  for v in (step.operands.view(body.operands) else []) {
+    let value = body.values[v] else { continue }
+    if value.step == nowhere { continue }
+    let made = body.steps[value.step] else { continue }
+    if made.op == .address and (what[made.symbol] else CodeNames.Entry()).what == .function { return true }
+  }
+  return false
+}
+
+// How a value of [type] is handed over: the bytes and the number of its lanes, and whether they are floating-point
+// numbers, which lie in other registers.
+positional fn handed_as(type: Pir.Type) -> u32 {
+  let floats: u32 = if type.kind.is_float() then 1 else 0
+  return type.kind.bytes() | (u32(type.lanes) << 8) | (floats << 16)
+}
+
+// Puts into the key each function that the call by address [step] of [body] can be of, and returns whether there is one.
+positional fn put_called(
+  w: &Walker,
+  s: &StepKeys.Keys,
+  m: &Pir.Module,
+  what: [CodeNames.Entry],
+  body: &Pir.Body,
+  step: Pir.Step,
+) -> bool {
+  if not w.is_listed { list_taken(&w, &s.room, &m, what) }
+  var is_there = false
+  for symbol in w.taken.used() {
+    let one = what[symbol] else CodeNames.Entry()
+    let f = m.functions.get(one.row) else { continue }
+    if not fits(&m, f, &body, step) { continue }
+    s.put(stack([s.place(symbol)]))
+    is_there = true
+  }
+  return is_there
+}
+
+positional fn list_taken(w: &Walker, room: &Supplies.Supply, m: &Pir.Module, what: [CodeNames.Entry]) {
+  w.is_listed = true
+  let seen: &[bool] = room.zeros(m.symbols.count)
+  for f in m.functions.used() {
+    for step in (f.steps.view(m.steps.used()) else []) {
+      if step.op != .address or (what[step.symbol] else CodeNames.Entry()).what != .function { continue }
+      let is_had = seen[step.symbol] else true
+      if is_had { continue }
+      seen[step.symbol] = true else { continue }
+      room.push(&w.taken, step.symbol)
+    }
+  }
+  by_name(&m, w.taken.used(), &room)
+}
+
+// Whether [f] takes and gives what the call [step] of [body] hands over and gets. The first operand is the address.
+positional fn fits(m: &Pir.Module, f: Pir.Function, body: &Pir.Body, step: Pir.Step) -> bool {
+  if step.operands.count == 0 or f.params.count != step.operands.count - 1 { return false }
+  if f.gives.count != step.results.count { return false }
+  for k in 0..f.params.count {
+    let own = m.values.get(i64(f.values.at) + i64(k)) else { return false }
+    let v = body.operands[sat(step.operands.at + k + 1)] else { return false }
+    let handed = body.values[v] else { return false }
+    if handed_as(own.type) != handed_as(handed.type) { return false }
+  }
+  for k in 0..f.gives.count {
+    let own = m.outcomes.get(i64(f.gives.at) + i64(k)) else { return false }
+    let got = body.values[sat(step.results.at + k)] else { return false }
+    if handed_as(own.type) != handed_as(got.type) { return false }
+  }
+  return true
+}
+
+const sample: [u8] = """
+module m
+
+extern @e win64 "lib" "name" (u32) -> (u32) effect node
+
+fn @entry() -> () effect node {
+  %a = address @own
+  return
+}
+
+fn @named(%n: u32) -> (u32) effect pure {
+  %a = call @own(%n) -> (u32)
+  return %a
+}
+
+fn @own(%n: u32) -> (u32) effect pure {
+  return %n
+}
+
+fn @by(%of: ptr, %n: u32) -> (u32) effect node {
+  %a = callptr puck %of(%n) -> (u32)
+  return %a
+}
+
+fn @out(%n: u32) -> (u32) effect node {
+  %a = call @e(%n) -> (u32)
+  return %a
+}
+
+fn @Faults.run_trial(%of: ptr, %n: u32) -> (u32) effect node {
+  %a = callptr puck %of(%n) -> (u32)
+  return %a
+}
+
+fn @shown(%n: u32) -> (u32) effect node {
+  %a = address @own
+  %b = call @Faults.run_trial(%a, %n) -> (u32)
+  return %b
+}
+
+fn @stored(%at: ptr, %n: u32) -> (u32) effect node {
+  %a = load ptr, %at + 0
+  %b = call @Faults.run_trial(%a, %n) -> (u32)
+  return %b
+}
+
+fn @Trapping.call(%at: ptr, %n: u32) -> (u32) effect node {
+  %b = call @Faults.run_trial(%at, %n) -> (u32)
+  return %b
+}
+
+fn @Clocks.now(%of: ptr) -> (u64) effect node {
+  %a = callptr puck %of() -> (u64)
+  return %a
+}
+
+fn @Other.now(%of: ptr) -> (u64) effect node {
+  %a = callptr puck %of() -> (u64)
+  return %a
+}
+
+"""
+
+// What is missed from the function [root] of [sample].
+positional fn missed_from(room: &Supplies.Supply, root: [u8], follows: bool) -> Why {
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = sample, to = &m, told = &told, from = &room.from) { return .unread }
+  let k = stack(StepKeys.Keys)
+  k.room.open(&room.from)
+  k.open(&m)
+  k.begin()
+  let w = stack(Walker)
+  let symbol = Pir.find(of = &m, name = root) else { return .unread }
+  return put(&w, &k, &m, CodeNames.index(&room, &m), stack([symbol]), follows).why
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  missed_from(&room, "named", false) == .whole
+  missed_from(&room, "by", true) == .whole
+  missed_from(&room, "by", false) == .pointer
+  missed_from(&room, "out", true) == .whole
+  missed_from(&room, "out", false) == .outside
+  // Nothing of the program gives a time, so only in the module of the clock is such a call left out.
+  missed_from(&room, "Clocks.now", true) == .whole
+  // What runs under the faults is named where it is handed over. An address that somebody stored is named by nobody.
+  missed_from(&room, "shown", true) == .whole
+  missed_from(&room, "stored", true) == .task
+  missed_from(&room, "Trapping.call", true) == .whole
+  missed_from(&room, "Other.now", true) == .pointer
+}

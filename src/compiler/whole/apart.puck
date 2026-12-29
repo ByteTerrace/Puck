@@ -142,8 +142,8 @@ export struct Job {
 }
 
 /// Runs of `puckc`, as many side by side as their cores fit into those of the command. Hand all of them in, then ask
-/// for each in the order of the list ([until_over]), so that what is said of them never hangs on which ended first, and
-/// end with [finish] or [stop]. Leave it where it is: its threads write into it.
+/// for each in an order that is set before they run ([until_over]), so that what is said of them never hangs on which
+/// ended first, and end with [finish] or [stop]. Leave it where it is: its threads write into it.
 export struct Pool {
   jobs: Lists.List(Job)
   most: u32 = 0          /// The cores that all that run have together at most.

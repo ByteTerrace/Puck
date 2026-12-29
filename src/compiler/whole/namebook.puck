@@ -41,6 +41,7 @@ import Pages
 import Paths
 import Pens
 import ResultCaches
+import ResultFiles
 import Shell
 import SourceFacts
 import Sourcing
@@ -143,9 +144,6 @@ export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, sk
 // The paths of a program.
 struct Listed { files: [Shell.Path] = [] }
 
-// The launcher, by its files.
-const launcher: [u8] = "src/launcher src/host/gates.puck src/host/faults.puck src/host/store src/host/channeldownloads.puck src/host/storedhosts.puck src/host/installs.puck src/host/terminal.puck src/host/win"
-
 // Puts the paths of the programs that [words] name behind [to], or of all that the checkout has. Returns `false` once
 // it said why not.
 positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Listed)) -> bool {
@@ -170,14 +168,11 @@ positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Lis
   let library = Shell.Path(text = m.whole(m.room.joined([root, "/src/std"])))
   if Shell.is_folder(m.room.joined([root, "/src/node"])) {
     // The nodes of all systems lie together. The last one is the compiler.
-    for nth in 0..6 {
+    let engine: [Systems.Program] = [.node, .host_windows, .host_linux, .host_web, .launcher, .channel, .puckc]
+    for which in engine {
       let paths = stack(Lists.List(Shell.Path))
-      if nth == 0 { Systems.node(&m, root, &paths) }
-      if nth == 1 { Systems.host(&m, root, .windows, &paths) }
-      if nth == 2 { Systems.host(&m, root, .linux, &paths) }
-      if nth == 3 { Systems.host(&m, root, .web, &paths) }
-      if nth == 4 { Systems.paths(&m, root, launcher, &paths) }
-      if nth == 5 { Systems.compiler(&m, root, .windows, &paths) } else { m.room.push(&paths, library) }
+      Systems.program(&m, root, which, &paths)
+      m.room.push(&paths, library)
       m.room.push(&to, Listed(files = paths.used()))
     }
   } else {
@@ -494,7 +489,7 @@ export positional fn close(b: &Book, m: &Shell.Shell) {
     Shell.warn(m.room.joined(["cache: ", m.room.decimal(b.read), " files read for their names\n"]))
   }
   if b.store.is_open {
-    Verdicts.give(&m, &b.store, file)
+    ResultFiles.give(&m, &b.store, file)
     b.store.close()
   }
   Verdicts.close(&m, &b.facts)

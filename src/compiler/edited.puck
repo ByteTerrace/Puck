@@ -1065,7 +1065,15 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
       let params = c.numbered(was.params, nowhere, number, &values, &to)
       let above = regions[c.place(owner).region] else 0
       let new = if owner == nowhere then nowhere else (steps[owner] else 0)
-      let one = Pir.Region(params = params, first = here, end = 0, owner = new, parent = above, often = was.often)
+      let one = Pir.Region(
+        params = params,
+        first = here,
+        end = 0,
+        owner = new,
+        parent = above,
+        often = was.often,
+        frequent = was.frequent,
+      )
       c.room.push(&to.regions, one)
       if owner != nowhere {
         let up = &to.steps.used()[new] else { return false }

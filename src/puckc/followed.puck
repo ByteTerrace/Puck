@@ -15,6 +15,7 @@ import Lists
 import Os
 import Stores
 import Saves
+import RunRecords
 import Shell
 import Texts
 import Wrongs
@@ -111,10 +112,11 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   // That run has made the plans of the last save by itself.
   let taken = stack(Texts.Cursor(rest = (m.read(log) else "")[length(before)..] else ""))
   while length(taken.rest) > 0 bound greatest(u32) {
-    let said = taken.read_part('\n')
-    let plan = Stores.taken_in(said, Texts.nth_part(said, ' ', 1))
+    let record = RunRecords.read_logged(taken.read_part('\n')) else { continue }
+    let plan = if record.kind == .accepted then record.digest else ""
     // Without the number of the world: some begin while the others play, as the voyages of harbor do.
-    if plan != "" and count_of(before, m.room.joined([": plan ", plan, " accepted "])) == 0 {
+    let digits = plan[0..8] else ""
+    if plan != "" and count_of(before, m.room.joined([": plan ", digits, " accepted "])) == 0 {
       return "the run after it makes another plan than the last save gave"
     }
   }
@@ -237,9 +239,10 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
   }
   let lines = stack(Texts.Cursor(rest = m.read(log) else ""))
   while lines.rest != "" bound greatest(u32) {
-    let line = lines.read_part('\n')
-    let plan = Stores.taken_in(line, Texts.nth_part(line, ' ', 1))
-    if plan != "" and count_of(given.used(), m.room.joined([plan, " "])) == 0 {
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    let plan = if record.kind == .accepted then record.digest else ""
+    let digits = plan[0..8] else ""
+    if plan != "" and count_of(given.used(), m.room.joined([digits, " "])) == 0 {
       return Store(root = own.root, why = "a world took a plan that no save gave")
     }
   }
