@@ -1,5 +1,5 @@
-/// Trials of what `puckc check` and the builds keep, and of the processes of `check`, with a `puckc` that is started as a
-/// person starts it, from the root of the checkout:
+/// Trials of what `puckc check` and the builds keep, and of the processes of `check`, with a `puckc` that is started as
+/// a person starts it, from the root of the checkout:
 ///
 ///     checktrials <puckc> <folder>
 ///
@@ -369,7 +369,7 @@ const begins: [u8] = "entry(start: ptr) -> u32 { return use_it(x = 5) }\n"
 // The two sides of a callee that is small enough to be written into its caller, around the number that it adds.
 const added: [[u8]] = [
   "fn add(x: u32) -> u32 { return wrap(x + ",
-  ") }\nfn use_it(x: u32) -> u32 {\n  var s: u32 = 0\n  for i in 0..x { s = wrap(s + add(x = i)) }\n  return s\n}\n"
+  ") }\nfn use_it(x: u32) -> u32 {\n  var s: u32 = 0\n  for i in 0..x { s = wrap(s + add(x = i)) }\n  return s\n}\n",
 ]
 
 const world: [u8] = """
@@ -413,37 +413,45 @@ positional fn try_link(r: &Run) {
   for nth in 0..3u32 {
     let out = path(&r, stack(["link/one/built.exe", "link/two/built.exe", "link/fresh/built.exe"])[nth])
     let cache = if nth == 2 then path(&r, "link/empty") else kept
-    let words = stack([
-      "link", source, "--platform", system, "--out-file", out, "--cache-at", cache, "--cache-report"
-    ])
+    let words = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", cache, "--cache-report"])
     let part: [u8] = if nth == 1 then "cache: the program: 1 results taken, 0 made" else "cache: the program: 0 results"
-    says(&r, stack(["a program is linked", "  and taken whole the next time", "  and made with nothing cached"])[nth],
-        words, true, part)
+    says(
+      &r,
+      stack(["a program is linked", "  and taken whole the next time", "  and made with nothing cached"])[nth],
+      words,
+      true,
+      part,
+    )
   }
-  let told = said_of(&r, stack([
-    "link", source, "--platform", system, "--out-file", path(&r, "link/two/built.exe"), "--cache-at", kept,
-    "--cache-report"
-  ]))
+  let told = said_of(
+    &r,
+    stack([
+      "link",
+      source,
+      "--platform",
+      system,
+      "--out-file",
+      path(&r, "link/two/built.exe"),
+      "--cache-at",
+      kept,
+      "--cache-report"
+    ]),
+  )
   let is_denied = Texts.find(text = told.text, part = "takes nothing from it") != none
   hold(&r, "  and `link` is not told of as a command that keeps nothing", told.code == 0 and not is_denied, told.text)
   let first = text_of(&r, "link/one/built.exe")
-  let is_same = first != "" and first == text_of(&r, "link/two/built.exe")
+  let is_same = first != ""
+      and first == text_of(&r, "link/two/built.exe")
       and first == text_of(&r, "link/fresh/built.exe")
   hold(&r, "  and all three are the same bytes", is_same, "")
   let out = path(&r, "link/one/built.exe")
-  let verify = stack([
-    "link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-verify"
-  ])
+  let verify = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-verify"])
   says(&r, "  and `--cache-verify` makes it again and agrees", verify, true, "")
-  let fault = stack([
-    "link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-fault"
-  ])
+  let fault = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-fault"])
   says(&r, "  and `--cache-fault` is found", fault, false, found)
   // A file where the folder of the cache should be, so nothing can be kept.
   write(&r, "link/blocked", "")
-  let unkept = stack([
-    "link", source, "--platform", system, "--out-file", out, "--cache-at", path(&r, "link/blocked")
-  ])
+  let unkept = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", path(&r, "link/blocked")])
   says(&r, "  and one that cannot keep says so and links", unkept, true, "could not be written")
 }
 
@@ -505,18 +513,16 @@ positional fn try_run(r: &Run) {
       "run", source, "--fresh", "--headless", "--ticks", "1", "--out", outs[nth], "--cache-at", kept,
       stack(["--cache-report", "--cache-report", "--cache-verify", "--cache-fault"])[nth]
     ])
-    let part: [u8] = if nth == 0 then "cache: the plan of counter made" else if nth == 1 then taken
-        else if nth == 2 then "" else found
-    says(
-      &r,
-      stack([
-        "a world runs", "  and its plan is taken for another folder", "  and `--cache-verify` agrees",
-        "  and `--cache-fault` is found"
-      ])[nth],
-      words,
-      nth != 3,
-      part,
-    )
+    let part: [u8] = if nth == 0 then "cache: the plan of counter made"
+        else if nth == 1 then taken
+        else if nth == 2 then ""
+        else found
+    says(&r, stack([
+        "a world runs",
+        "  and its plan is taken for another folder",
+        "  and `--cache-verify` agrees",
+        "  and `--cache-fault` is found",
+      ])[nth], words, nth != 3, part)
   }
 }
 
