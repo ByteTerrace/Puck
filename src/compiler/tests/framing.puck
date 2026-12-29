@@ -151,8 +151,9 @@ export positional fn read_back(i: &Domains.Inputs, r: &Supplies.Supply, frame: [
   }
 }
 
-// A `u8 in 0..=254?`, a `bool?`, a `u8 in 1..=9?` and a `bool??`, each one byte: a value lies there as itself, `none` as
-// all bits set for the first two and as 0 for the third, and of the last the outer `none` as 254 and the inner as 255.
+// A `u8 in 0..=254?`, a `bool?`, a `u8 in 1..=9?` and a `bool??`, each one byte: a value lies there as itself, and
+// `none` as all bits set for the first two and as 0 for the third. Of the last the outer `none` is 254 and the inner one
+// 255.
 example {
   let i = stack(Domains.Inputs)
   i.items = Lists.List(memory = stack([Domains.Item; 9]))

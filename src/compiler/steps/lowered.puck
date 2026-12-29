@@ -774,7 +774,7 @@ positional fn sole_kind(l: &Lowered, of: u32) -> Kinds.Kind {
   return if kind == .bool then .u8 else kind
 }
 
-// The type in the code of what a `T?` of one number holds where [of] is `T`: that number again where `T` is such a `T?`.
+// The type in the code of what a `T?` of one number holds where [of] is `T`: that number again where `T` is one too.
 positional fn held_type(l: &Lowered, of: u32) -> Pir.Type {
   let row = l.row(of)
   return if row.none != none then l.sole(row.is.of) else l.plain(of)
@@ -1131,7 +1131,7 @@ positional fn gathers(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Li
     return
   }
   if is.form == .maybe and row.none != none {
-    // Whether it is there and what it holds make its one number. A `T?` of one number makes that first, of its own atoms.
+    // Whether it is there and what it holds make one number. A `T?` of one number makes that first, of its own atoms.
     let flag = atoms[at.at] else { return }
     at.at = sat(at.at + 1)
     let held = stack(Lists.List(u32))

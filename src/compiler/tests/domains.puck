@@ -7,8 +7,7 @@
 ///
 /// A `T?` that is one number (`spec/layout.md` §2) is two items here: whether it is there, which has no byte in a
 /// frame, and behind it the value, which lies there as itself, or as the flag's [Item.pattern] where there is none. So
-/// it is
-/// drawn, counted and made smaller as each other `T?` is.
+/// it is drawn, counted and made smaller as each other `T?` is.
 module Domains
 import Emptied
 import Kinds
