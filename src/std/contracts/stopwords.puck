@@ -4,6 +4,9 @@
 module StopWords
 import Texts
 
+/// The exit code of a linked program that stops itself.
+export const exit_code: u32 = 70
+
 /// What stands in front of the words on the line that tells of a stop.
 export const front: [u8] = "fault: "
 
