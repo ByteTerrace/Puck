@@ -1,6 +1,6 @@
 /// Fresh memory of a type whose `none` is not 0 is filled with it. A fill that no load can read is not made, nor is the
 /// room that it would fill. One that is read stays, and a long one goes in lanes. A buffer that a loop writes whole,
-/// the compiler's or one of the source, is not cleared first.
+/// the compiler's or one of the source, is not cleared first. A count that is a constant is not asked about.
 // puckc check --passes
 // puckc ask FillsThatNothingReads.known --code lacks "], -1"
 // puckc ask FillsThatNothingReads.known --code lacks "rsp"
@@ -17,6 +17,8 @@
 // puckc ask FillsThatNothingReads.long_words --code lacks "xmm15"
 // puckc ask FillsThatNothingReads.long_odd --code lacks "xmm15"
 // puckc ask FillsThatNothingReads.written --code lacks "xmm15"
+// puckc ask FillsThatNothingReads.long_words --code lacks "cmovb"
+// puckc ask FillsThatNothingReads.written --code lacks "cmovb"
 module FillsThatNothingReads
 
 // The compiler knows what `row[3]` holds, so nothing reads the row.

@@ -1170,15 +1170,18 @@ positional fn fresh(c: &Edited.Code, type: Pir.Type) -> u32 {
   return c.fresh(type, nowhere, added_name, c.copies)
 }
 
-// A step like [row] with one result of [type]: before [Plan.before], or at the end of [region].
+// A step like [row] with one result of [type]: before [Plan.before], or at the end of [region]. A number that the step
+// makes of constants alone is a constant here, since no pass behind this one folds it.
 positional fn put(c: &Edited.Code, p: &Plan, row: Pir.Step, reads: [u32], type: Pir.Type, region: u32) -> u32 {
   let made = fresh(&c, type)
   var one = row
   one.mark = c.step(p.loop_).mark
-  if region == nowhere {
-    let _ = c.add(one, reads, [made], p.before)
-  } else {
-    let _ = c.append(one, reads, [made], region)
+  let at = if region == nowhere then c.add(one, reads, [made], p.before) else c.append(one, reads, [made], region)
+  let is_number = type.lanes == 1 and Edited.is_expression(one.op) and one.op != .constant and one.op != .vector
+  if is_number and all(for v in reads { number_of(&c, v) != none }) {
+    c.work_out(at)
+    let known = c.known_at(made)
+    if known.count == 1 { c.become(at, Pir.Step(op = .constant, extra = known), c.no_values()) }
   }
   return made
 }
@@ -1618,21 +1621,38 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     all_done = two(&c, &p, .equal, full, turns, truth, yes)
   }
   c.room.push(&gives, all_done)
-  does(&c, &p, Pir.Step(op = .yield), gives.used(), yes)
-  let not_done = number(&c, &p, truth, 0, no)
-  let kept = stack(Lists.List(u32))
-  c.room.push_all(&kept, starts.used())
-  c.room.push(&kept, not_done)
-  does(&c, &p, Pir.Step(op = .yield), kept.used(), no)
+  // Where a constant says that the blocks run, as for a count that is one, nothing asks it: they stand where the branch
+  // stood, and what they reach is read as it is.
+  let runs_always = (number_of(&c, may) else 0) == 1
+  if runs_always {
+    c.splice(yes, first_branch)
+    c.remove(first_branch)
+  } else {
+    does(&c, &p, Pir.Step(op = .yield), gives.used(), yes)
+    let not_done = number(&c, &p, truth, 0, no)
+    let kept = stack(Lists.List(u32))
+    c.room.push_all(&kept, starts.used())
+    c.room.push(&kept, not_done)
+    does(&c, &p, Pir.Step(op = .yield), kept.used(), no)
+  }
+  let reached_ = if runs_always then gives.used() else after.used()
 
   // The loop as it was, for what is left, in a branch of its own. It goes on with what the blocks reached.
   let again = stack(Lists.List(u32))
-  for k in 0..carried { c.room.push(&again, after.get(k) else nowhere) }
+  for k in 0..carried { c.room.push(&again, reached_[k] else nowhere) }
+  // Where the blocks are known to do every turn, nothing is left and the loop goes.
+  if runs_always and (number_of(&c, all_done) else 0) == 1 {
+    for k in 0..gave.count { c.replace(gave.get(k) else nowhere, again.get(k) else nowhere) }
+    c.remove(at)
+    for one in c.order(0) { c.settle(one) }
+    return
+  }
   let results = stack(Lists.List(u32))
   for v in gave.used() { c.room.push(&results, fresh(&c, c.type(v))) }
   c.set_reads(at, again.used())
   c.set_gives(at, results.used())
-  let second = c.add(Pir.Step(op = .branch, mark = mark), [done], gave.used(), at)
+  let is_done = if runs_always then all_done else done
+  let second = c.add(Pir.Step(op = .branch, mark = mark), [is_done], gave.used(), at)
   let finished = c.region(second)
   let rest = c.region(second)
   if let branch = &c.steps.used()[second] {

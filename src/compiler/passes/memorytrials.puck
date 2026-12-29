@@ -464,7 +464,7 @@ const counted_and_read: [u8] = """
     %p = index %own, %i, 4
     store %five, %p + 0
     %j = add %i, %one
-    %more = lt %j, %all
+    %more = ne %j, %all
     next %j while %more
   }
   %k = and %x, %seven
@@ -480,7 +480,7 @@ const counted_short: [u8] = """
     %p = index %own, %i, 4
     store %five, %p + 0
     %j = add %i, %one
-    %more = lt %j, %all
+    %more = ne %j, %all
     next %j while %more
   }
   %k = and %x, %seven

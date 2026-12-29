@@ -272,9 +272,11 @@ positional fn turns_over(p: &Pools.Pool, one: Pools.Item, turn: Pools.Region, nu
     let is_index = skip == 1 and number == p.stand(params[0] else nowhere)
     return if is_index then i128(one.step.number) else none
   }
+  // A node asks `less`, or `equal` under a `not`, which is what `unequal` is here (`Folds`).
   let ask = p.stand(turn.until)
-  let how = p.node(ask).op
-  if how != .less and how != .unequal { return none }
+  let is_unequal = p.node(ask).op == .complement
+  let test = if is_unequal then p.stand(p.kid(ask, 0)) else ask
+  if p.node(test).op != (if is_unequal then Pir.Op.equal else .less) { return none }
   let starts = p.listed(one.reads)
   let ends = p.listed(turn.ends)
   for k in 0..length(starts) {
@@ -283,8 +285,11 @@ positional fn turns_over(p: &Pools.Pool, one: Pools.Item, turn: Pools.Region, nu
     let next = p.bare(p.stand(ends[k] else nowhere))
     if p.node(next).op != .add or p.bare(p.stand(p.kid(next, 0))) != number { return none }
     if (p.value(p.bare(p.stand(p.kid(next, 1)))) else 0) != 1 { return none }
-    if p.bare(p.stand(p.kid(ask, 0))) != next { return none }
-    let end = p.value(p.bare(p.stand(p.kid(ask, 1)))) else { return none }
+    let x = p.bare(p.stand(p.kid(test, 0)))
+    let y = p.bare(p.stand(p.kid(test, 1)))
+    // The two sides of `equal` stand in either order.
+    if x != next and (not is_unequal or y != next) { return none }
+    let end = p.value(if x == next then y else x) else { return none }
     return if end >= 1 and end <= i128(one.step.number) then end else none
   }
   return none
