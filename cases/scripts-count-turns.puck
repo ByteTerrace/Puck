@@ -50,3 +50,10 @@ example {
   for i in 0..40 { tick(own = &own) }
   own.turns == 12
 }
+
+/// No block calls this one. A check makes its code all the same, as a world does.
+module Unasked
+export script nap(who: asker in 0..8, seconds: u32 in 1..=60) -> u32 {
+  for _ in 0..seconds { wait 1 second }
+  return seconds
+}
