@@ -16,6 +16,7 @@
 /// Costs a walk over the steps of the module, one over each function that such a loop calls, and what [FreeTurns] asks
 /// of the loop.
 module Shares
+import Arenas
 import Bounds
 import Edited
 import Emptied
@@ -28,7 +29,9 @@ import Kinds
 import Lists
 import Merged
 import Pir
+import PirText
 import Spans
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -806,8 +809,16 @@ positional fn carry_of(x: &Split, k: u32) -> FreeTurns.Carry {
 }
 
 // What the carried value [k] that counts is at the turn [turn]. It wraps only past the last.
-positional fn value_at(c: &Edited.Code, w: &Work, x: &Split, k: u32, turn: u32, region: u32) -> u32 {
-  let start = c.now(slot_of(&x, k).start)
+positional fn value_at(
+  c: &Edited.Code,
+  w: &Work,
+  x: &Split,
+  renaming: Edited.Renaming,
+  k: u32,
+  turn: u32,
+  region: u32,
+) -> u32 {
+  let start = c.now(renaming, slot_of(&x, k).start)
   let is_zero = (Facts.constant(&c, slot_of(&x, k).start) else 1) == 0
   let type = c.type(start)
   let by = carry_of(&x, k).step
@@ -822,21 +833,22 @@ positional fn value_at(c: &Edited.Code, w: &Work, x: &Split, k: u32, turn: u32, 
 
 // Notes what the turn [turn] finds in the carried values. It does not read the last turn's own, so what was there
 // before the loop will do.
-positional fn give_turn(c: &Edited.Code, w: &Work, x: &Split, turn: u32, region: u32) {
-  if x.index != nowhere { c.set_now(x.index, turn) }
+positional fn give_turn(c: &Edited.Code, w: &Work, x: &Split, renaming: Edited.Renaming, turn: u32, region: u32) {
+  if x.index != nowhere { c.set_now(renaming, x.index, turn) }
   for k in 0..length(x.slots) {
     let way = carry_of(&x, k).way
     if way == .gathers { continue }
     let slot = slot_of(&x, k)
-    c.set_now(slot.param, if way == .counts then value_at(&c, &w, &x, k, turn, region) else c.now(slot.start))
+    let held = if way == .counts then value_at(&c, &w, &x, renaming, k, turn, region) else c.now(renaming, slot.start)
+    c.set_now(renaming, slot.param, held)
   }
 }
 
 // Copies the turn of the loop to the end of [region].
-positional fn copy_turn(c: &Edited.Code, w: &Work, x: &Split, region: u32) {
+positional fn copy_turn(c: &Edited.Code, w: &Work, x: &Split, renaming: Edited.Renaming, region: u32) {
   let first = c.ends(x.body).first
   wrap(w.made += 1)
-  if first != x.last { c.copy(first, x.last, region, "'s", w.made) }
+  if first != x.last { c.copy(renaming, first, x.last, region, "'s", w.made) }
 }
 
 // So many bytes for each of the number [count] lie behind an address, or nothing is known where that is [nowhere].
@@ -854,41 +866,62 @@ positional fn elements_of(c: &Edited.Code, w: &Work, v: u32) -> Elements {
 
 // Says of what was read for [value] out of the context what is known of that: where a function that a turn calls asks
 // for it, the steps in front of the loop do not say it here.
-positional fn claims(c: &Edited.Code, l: &FreeTurns.Loop, w: &Work, value: u32, root: u32) {
+positional fn claims(
+  c: &Edited.Code,
+  l: &FreeTurns.Loop,
+  w: &Work,
+  renaming: Edited.Renaming,
+  value: u32,
+  root: u32,
+) {
   let type = c.type(value)
   let at = c.maker(value)
   let row = c.step(at)
   let elements = elements_of(&c, &w, value)
   if elements.count != nowhere {
     let step = Pir.Step(op = .offset, holds = elements.bytes)
-    c.set_now(value, put(&c, &w, step, [c.now(value), c.now(elements.count)], type, root))
+    let reads = stack([c.now(renaming, value), c.now(renaming, elements.count)])
+    c.set_now(renaming, value, put(&c, &w, step, reads, type, root))
     return
   }
   if row.op == .prove {
     let step = Pir.Step(op = .prove, traits = row.traits, extra = row.extra)
-    c.set_now(value, put(&c, &w, step, [c.now(value)], type, root))
+    c.set_now(renaming, value, put(&c, &w, step, [c.now(renaming, value)], type, root))
   } else if Facts.is_word(type) {
     let lies = l.facts.range(&c, value)
     let full = Bounds.whole(type) else { return }
     if lies.is_empty() { return }
-    if not full.within(lies) { c.set_now(value, proved(&c, &w, lies, c.now(value), nowhere, 0, root)) }
+    if not full.within(lies) {
+      c.set_now(renaming, value, proved(&c, &w, lies, c.now(renaming, value), nowhere, 0, root))
+    }
   }
   // That a number is at most another one, which is there too if a turn hands both on.
   let param = w.params[Edited.place_in(c.params(0), value)] else Pir.Param()
   if at == nowhere {
     for top in stack([param.top, param.second_top]) {
-      if top.of != nowhere { ties(&c, &w, value, c.params(0)[top.of] else nowhere, top.less, root) }
+      if top.of != nowhere { ties(&c, &w, renaming, value, c.params(0)[top.of] else nowhere, top.less, root) }
     }
   }
-  if row.op == .prove and row.operands.count == 2 { ties(&c, &w, value, c.read_at(at, 1), row.number, root) }
+  if row.op == .prove and row.operands.count == 2 {
+    ties(&c, &w, renaming, value, c.read_at(at, 1), row.number, root)
+  }
 }
 
 // Says that [value] and [less] more are at most [other], where both are there.
-positional fn ties(c: &Edited.Code, w: &Work, value: u32, other: u32, less: i64, root: u32) {
+positional fn ties(
+  c: &Edited.Code,
+  w: &Work,
+  renaming: Edited.Renaming,
+  value: u32,
+  other: u32,
+  less: i64,
+  root: u32,
+) {
   let type = c.type(value)
-  if other == nowhere or c.now(other) == other { return }
+  if other == nowhere or c.now(renaming, other) == other { return }
   let full = Bounds.whole(type) else { return }
-  c.set_now(value, proved(&c, &w, full, c.now(value), c.now(other), less, root))
+  let near = c.now(renaming, value)
+  c.set_now(renaming, value, proved(&c, &w, full, near, c.now(renaming, other), less, root))
 }
 
 // The value [v], of which is said that it lies in [lies], and if there is an [other], that it and [less] more are at
@@ -959,21 +992,22 @@ positional fn put_steps(
   let end = fresh(&c, &w, word)
   let place = fresh(&c, &w, word)
   c.set_params(root, [context, from, end, place])
-  c.begin()
+  let renaming = c.rename()
   for one in x.held.used() {
     let type = c.type(one.value)
     let at = c.maker(one.value)
     let row = c.step(at)
     if one.at == nowhere {
-      c.set_now(one.value, put(&c, &w, Pir.Step(op = .constant, extra = row.extra), c.no_values(), type, root))
+      let same = Pir.Step(op = .constant, extra = row.extra)
+      c.set_now(renaming, one.value, put(&c, &w, same, c.no_values(), type, root))
       continue
     }
     var load = Pir.Step(op = .load, number = one.at)
     load.holds = behind(&c, &w, one.value)
     load.buffer = buffer_of(&c, &l, &w, one.value)
-    c.set_now(one.value, put(&c, &w, load, [context], type, root))
+    c.set_now(renaming, one.value, put(&c, &w, load, [context], type, root))
   }
-  for one in x.held.used() { if one.at != nowhere { claims(&c, &l, &w, one.value, root) } }
+  for one in x.held.used() { if one.at != nowhere { claims(&c, &l, &w, renaming, one.value, root) } }
   // The loop carries its turn, then the turn that left if one can, then the sums, and then what the last turn says.
   let starts = stack(Lists.List(u32))
   let params = stack(Lists.List(u32))
@@ -991,14 +1025,14 @@ positional fn put_steps(
   for one in x.sums.used() {
     let type = c.type(slot_of(&x, one.value).param)
     let own = fresh(&c, &w, type)
-    c.set_now(slot_of(&x, one.value).param, own)
+    c.set_now(renaming, slot_of(&x, one.value).param, own)
     c.room.push(&starts, number(&c, &w, type, neutral(type.kind, carry_of(&x, one.value).op), root))
     c.room.push(&params, own)
     c.room.push(&gives, fresh(&c, &w, type))
   }
   for one in x.lasts.used() {
     let type = c.type(slot_of(&x, one.value).param)
-    c.room.push(&starts, c.now(slot_of(&x, one.value).start))
+    c.room.push(&starts, c.now(renaming, slot_of(&x, one.value).start))
     c.room.push(&params, fresh(&c, &w, type))
     c.room.push(&gives, fresh(&c, &w, type))
   }
@@ -1013,11 +1047,11 @@ positional fn put_steps(
   if any(for at in c.order(x.body) { c.step(at).op == .loop or c.step(at).op == .call }) {
     held = two(&c, &w, .least, .proved, turn, number(&c, &w, word, (i256(x.most) - 1), body), body)
   }
-  give_turn(&c, &w, &x, held, body)
-  copy_turn(&c, &w, &x, body)
+  give_turn(&c, &w, &x, renaming, held, body)
+  copy_turn(&c, &w, &x, renaming, body)
   for at in c.order(x.body) {
     let was = c.result(at)
-    let made = c.maker(c.now(was))
+    let made = c.maker(c.now(renaming, was))
     let row = c.step(at)
     if at == x.last or was == nowhere { continue }
     if x.leaves and x.steps.test != nowhere and was == x.steps.test {
@@ -1047,12 +1081,12 @@ positional fn put_steps(
   let nexts = stack(Lists.List(u32))
   c.room.push(&nexts, after)
   if x.leaves {
-    let stays = c.now(c.read_at(x.last, u32(length(x.slots))))
+    let stays = c.now(renaming, c.read_at(x.last, u32(length(x.slots))))
     c.room.push(&nexts, put(&c, &w, Pir.Step(op = .select), [stays, stood, turn], word, body))
     goes = two(&c, &w, .bits_and, .proved, goes, stays, body)
   }
-  for one in x.sums.used() { c.room.push(&nexts, c.now(slot_of(&x, one.value).next)) }
-  for one in x.lasts.used() { c.room.push(&nexts, c.now(slot_of(&x, one.value).next)) }
+  for one in x.sums.used() { c.room.push(&nexts, c.now(renaming, slot_of(&x, one.value).next)) }
+  for one in x.lasts.used() { c.room.push(&nexts, c.now(renaming, slot_of(&x, one.value).next)) }
   c.room.push(&nexts, goes)
   act(&c, &w, Pir.Step(op = .next, traits = .optional), nexts.used(), c.no_values(), body)
   let first: u32 = if x.leaves then 2 else 1
@@ -1101,7 +1135,6 @@ positional fn in_place(
   name: u32,
   grain: u32,
 ) -> u32 {
-  c.begin()
   let front = c.region(x.at)
   let steps = x.steps
   // How many turns there are, which is at least one. A `while` that has more to do than its bound allows says so in the
@@ -1221,13 +1254,12 @@ positional fn whole(c: &Edited.Code, w: &Work, x: &Split, all: u32, name: u32, g
       row.region = again
       row.other = other
     }
-    c.begin()
-    give_turn(&c, &w, &x, ended, again)
-    copy_turn(&c, &w, &x, again)
+    let renaming = c.rename()
+    give_turn(&c, &w, &x, renaming, ended, again)
+    copy_turn(&c, &w, &x, renaming, again)
     let nexts = stack(Lists.List(u32))
-    for k in 0..length(x.slots) { c.room.push(&nexts, c.now(slot_of(&x, k).next)) }
+    for k in 0..length(x.slots) { c.room.push(&nexts, c.now(renaming, slot_of(&x, k).next)) }
     act(&c, &w, Pir.Step(op = .yield), nexts.used(), c.no_values(), again)
-    c.begin()
     put_ends(&c, &w, &x, context, all, [], other)
     act(&c, &w, Pir.Step(op = .yield), results.used(), c.no_values(), region)
     return
@@ -1264,7 +1296,7 @@ positional fn put_ends(c: &Edited.Code, w: &Work, x: &Split, context: u32, all: 
   for k in 0..length(x.slots) {
     let way = carry_of(&x, k).way
     if way == .counts {
-      c.room.push(&ends, value_at(&c, &w, &x, k, all, region))
+      c.room.push(&ends, value_at(&c, &w, &x, Edited.Renaming(), k, all, region))
       continue
     }
     if way == .gathers {
@@ -1288,6 +1320,13 @@ positional fn put_ends(c: &Edited.Code, w: &Work, x: &Split, context: u32, all: 
 // function that no loop around this one keeps, no turn reads them, and with the values that a leaving turn gives, no
 // step after the loop does.
 positional fn is_unread(c: &Edited.Code, w: &Work, x: &Split, accesses: [FreeTurns.Access]) -> bool {
+  let unread = looks_unread(&c, &w, &x, accesses)
+  // What was noted holds of the ways and the numbers that were looked at alone.
+  c.begin()
+  return unread
+}
+
+positional fn looks_unread(c: &Edited.Code, w: &Work, x: &Split, accesses: [FreeTurns.Access]) -> bool {
   let writes = stack(Lists.List(u32))
   for one in accesses { if one.writes { c.room.push(&writes, one.whole.base) } }
   if writes.count == 0 { return true }
@@ -1353,7 +1392,10 @@ positional fn leads(w: &Work, value: u32) -> bool { return w.aliases[value] else
 positional fn note(c: &Edited.Code, value: u32, number: i256) {
   let type = c.type(value)
   let span = c.lanes_of(Evaluator.bits(type.kind, number), type)
-  let _ = c.notes.set(index = value, item = Edited.Note(turn = c.turn, known = span))
+  var noted = c.notes.get(value) else Edited.Note()
+  noted.turn = c.turn
+  noted.known = span
+  let _ = c.notes.set(index = value, item = noted)
 }
 
 positional fn truth_of(c: &Edited.Code, value: u32) -> bool? {
@@ -1486,4 +1528,45 @@ positional fn goes_on(c: &Edited.Code, x: &Split, value: u32, number: i256) -> b
     learn(&c, at)
   }
   return truth_of(&c, condition)
+}
+
+// ---- Trials
+
+// A loop whose steps read what it carries and what each other give, so that a step read by a copy's values shows.
+const read_again: [u8] = """
+module m
+
+fn @main(%x: u32) -> (u32) effect sim {
+  %one = const u32 1
+  %all = loop %i bound 4 carry(%s: u32 = %x) -> (u32) {
+    %d = add.wrap %s, %one
+    %t = xor %d, %s
+    next %t
+  }
+  return %all
+}
+"""
+
+// What comes behind a copy of a turn reads the loop as it was, not what the copy made of its values.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 16]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = read_again, to = &m, told = &told, from = &from.source) { return false }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 16]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  let at = first(for one in c.order(0) where c.step(one).op == .loop { one }) else nowhere
+  let x = stack(Split)
+  x.body = c.step(at).region
+  x.last = c.ends(x.body).last
+  let w = stack(Work)
+  let to = c.region(at)
+  copy_turn(&c, &w, &x, c.rename(), to)
+  c.reads_its_own(x.body)
 }

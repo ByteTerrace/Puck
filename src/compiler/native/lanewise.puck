@@ -1618,10 +1618,8 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     branch.other = rest
   }
   does(&c, &p, Pir.Step(op = .yield), again.used(), finished)
-  // `take` reads what stands for each value now. A pass that copied this loop noted its copy's values there, and the
-  // loop as it was must go on reading its own.
-  c.begin()
-  c.take(at, c.place(at).after, rest)
+  // It reads its own values, also where a pass in front copied it ([Edited.Renaming]).
+  c.move_last(at, c.place(at).after, rest)
   does(&c, &p, Pir.Step(op = .yield), results.used(), rest)
 }
 
