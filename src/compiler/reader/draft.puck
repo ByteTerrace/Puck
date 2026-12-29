@@ -965,6 +965,36 @@ export positional fn give_back(d: &Draft, gives: [u32]) {
   d.is_dead = true
 }
 
+/// Notes that the source writes something around [value], also where that leaves the number as it is, as `+ 0` does:
+/// a call that gave it is then no tail call (`Tailcalls.keeps`). A way out of a construct hands the value of a call on,
+/// so the calls of all ways are meant.
+export positional fn computed(d: &Draft, value: u32) {
+  let all = stack(Lists.List(u32))
+  d.room.push(&all, value)
+  var k: u32 = 0
+  while k < all.count bound nowhere {
+    let at = all.get(k) else { break }
+    wrap(k += 1)
+    if at == nowhere or d.value(at).is != .result { continue }
+    let of = d.value(at).of
+    let maker = d.step(of)
+    if maker.op == .call {
+      if let own = &d.steps.used()[of] { own.sort = 1 }
+    } else if maker.op == .scale or maker.op == .round {
+      // What holds a number open on its way out of a construct ([held_open]).
+      d.room.push(&all, d.reads(maker)[0] else nowhere)
+    } else if maker.op == .branch or maker.op == .choose or maker.op == .attempt or maker.op == .loop {
+      let nth = d.value(at).nth
+      for j in 0..d.steps.count {
+        let way = d.step(j)
+        if way.op != .leave or way.to != of { continue }
+        let given = d.reads(way)[nth] else { continue }
+        if not any(for had in all.used() { had == given }) { d.room.push(&all, given) }
+      }
+    }
+  }
+}
+
 /// Ends the program, or whatever nothing comes behind.
 export positional fn stop(d: &Draft, step: Core.Step, operands: [u32]) {
   if d.is_dead { return }

@@ -469,7 +469,7 @@ places that a source does not look at. LaneTrials holds it to that.
 Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Depths](../src/compiler/depths.puck)); interpreter enforces them.
 
 **PIR has no tail call.** The [tail calls](lang.md#tail-calls) of a cycle arrive as turns of a loop, so no back end has
-any code for them. The core has no mark for them either: a `call` step is a tail call where
+any code for them. The core marks no call as one: a `call` step is a tail call where
 [`Tailcalls.keeps`](../src/compiler/reader/tailcalls.puck) says `nothing` of it, in the body as it was read and in each
 version of it.
 
