@@ -2012,6 +2012,9 @@ positional fn words_of(room: &Supplies.Supply) -> &[u8] {
 // Runs the function in row [row] on cells that are zeros, to its end or to what stops it.
 positional fn run(r: &Interpreter.Run, room: &Supplies.Supply, row: u32, steps: u64) -> Interpreter.Stop {
   Interpreter.clear_cells(&r)
+  // The first buffer has the line at which a block stands, and that of the block before is still there. One that is given
+  // up in front of its first line says none.
+  for k in 0..4u32 { r.buffers.memory[k] = 0 else { break } }
   r.left = steps
   let arguments = Interpreter.arguments(&r, 1, &room.from) else { return .full }
   arguments[0] = report_at else { return .full }
