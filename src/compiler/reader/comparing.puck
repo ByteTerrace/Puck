@@ -60,6 +60,16 @@ export positional fn compared(
     }
     return with_none(&c, op, a, b, node, x, y)
   }
+  if is_order and can_miss {
+    c.s.tell(
+      .T032,
+      node,
+      "What may be `none` has no order\nhelp: Say with `else` what stands for `none`.\nplaceholder: false",
+      "",
+      "",
+    )
+    return c.broken()
+  }
   if a.is == .exact or b.is == .exact or can_miss { return unlike(&c, a, b, node, x, y) }
   if is_order {
     c.s.tell(
@@ -400,6 +410,25 @@ positional fn with_none(
   let yes = d.number(bool_type, 1)
   let first = if p.form == .maybe then d.atom(a.value, 0) else yes
   let second = if q.form == .maybe then d.atom(b.value, 0) else yes
+  // Two that are each one number, with one `none`, are compared as those numbers.
+  if p.form == .maybe and q.form == .maybe and d.constant(first) == none and d.constant(second) == none {
+    let pattern = c.s.row(a.type).none
+    if pattern != none and pattern == c.s.row(b.type).none and is_stored_alike(&c, of, other) {
+      let bytes: u32 in 1..=16 = c.s.row(of).bytes else { return c.broken() }
+      let kind = c.s.row(of).is.kind
+      let number = c.s.plain(kind)
+      // A pattern with the sign bit of a signed type is that number below zero.
+      let bits = pattern else 0
+      let is_below = kind.is_signed() and bits >> (8 * bytes - 1) != 0
+      let whole: i256 = wrap(if is_below then i256(bits) - (1i256 << (8 * bytes)) else i256(bits))
+      let empty = d.number(number, whole)
+      let select = Core.Step(op = .select, type = number)
+      let one = d.pure(select, stack([first, d.atom(a.value, 1), empty]))
+      let two = d.pure(select, stack([second, d.atom(b.value, 1), empty]))
+      let same = d.pure(Core.Step(op = .equal, type = bool_type, number = number), stack([one, two]))
+      return truth(&c, if op == .equal then same else opposite(&c, same))
+    }
+  }
   let both = if first == yes then second
       else if second == yes then first
       else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([first, second]))
@@ -418,6 +447,15 @@ positional fn with_none(
     made = d.pure(Core.Step(op = .bits_or, type = bool_type), stack([made, neither]))
   }
   return truth(&c, if op == .equal then made else opposite(&c, made))
+}
+
+// Whether values of [a] and [b] are stored as one and the same number: whole numbers of one kind, or one enum. A `bool`
+// is not asked, whose number is not its value.
+positional fn is_stored_alike(c: &Writing.Writer, a: u32, b: u32) -> bool {
+  let x = c.s.row(a)
+  let y = c.s.row(b)
+  if x.is.form == .choice { return x.same == y.same }
+  return x.is.form == .plain and y.is.form == .plain and x.is.kind == y.is.kind and x.is.kind.is_integer()
 }
 
 positional fn compared_inside(

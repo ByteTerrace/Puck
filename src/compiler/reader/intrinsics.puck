@@ -685,6 +685,17 @@ positional fn ends_values(c: &Writing.Writer, state: &Invoked) -> Writing.Found 
     one.found = Settling.settled(&c, state.found[k] else Writing.Found(), taken_as(&c, &state), one.node)
   }
   if any(for it in taken { it.found.is == .broken }) { return c.broken() }
+  if (own.does == .extreme or own.does == .clamp)
+      and any(for it in taken { it.found.is == .value and c.s.row(it.found.type).is.form == .maybe }) {
+    c.s.tell(
+      .T032,
+      state.node,
+      "What may be `none` has no order\nhelp: Say with `else` what stands for `none`.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
   // `clamp(x)` takes the ends of the place that it is all of, and in a formula those of the type of that.
   let is_alone = own.does == .clamp and length(taken) == 1
   let want = if not is_alone then state.want
