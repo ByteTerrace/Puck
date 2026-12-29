@@ -21,26 +21,28 @@ candidate and `call_worker` for new work. Bypassing them can leave a world aslee
 
 Before `agree` admits the tick thread, the worker can free boot places. From then on
 only the tick thread frees a place or takes one. A failed start stays in `coming`
-until `attend` takes the result. A departing world stays in `going` until `free_gone`
-takes the last return, with the save answers in hand. The worker drops `called`
-and `busy` before either handoff. In `become`, removing the place from `used`
-makes it free. The next occupant replaces its link in the chain of ids.
-Lost and refused worlds keep their places.
+until `attend` takes the `refused` result. A departing world stays in `going` until
+`free_gone` takes the last return from `saver.finished`; places not in the save under
+way (`saver.in_save`) are freed immediately without waiting for `host.save`. The worker
+drops `called` and `busy` before either handoff (`Places.return_place`). In `become`
+(`Places.free_place`), storing `.none` comes before clearing `going`, and removing the
+place from `used` last makes it free. The next occupant replaces its link in the chain
+of ids. Lost and refused worlds keep their places.
 
 | Candidate | Who moves it here | What happens next |
 |---|---|---|
 | made | Worker | Wait for every plan of this edit |
 | ready | Worker | Switch at the scheduled tick, or later for a live edit. `brought` means the worker already migrated the state. |
 | moved | Tick thread | State has migrated. The first tick is pending |
-| switched or refused | Tick thread or worker | Report the outcome and clear the candidate |
+| switched or refused | Tick thread or worker | Report a switch outcome and clear the candidate, or on a preparing world free the place in `attend` |
 | missed | Tick thread | Report the missed deadline and discard the generation |
-| retry or no_room | Worker | Free the place and revisit open questions. Only retry can ask for a save to make room. |
-| abandoned | Worker after agreement | Finish a failed start without retrying it |
 
-A question claims `seating` in `edit_waits` before taking a place and keeps it
-through the call to the worker. An edit claims `editing` in the same word.
-If the start won, the worker checks the sets again after publication. If the edit
-won, the question stays open until the edit settles.
+In a timed run that follows edits, a question claims `seating` in `edit_waits`
+(`Places.claim_seat`) before taking a place and keeps it through `seat` and
+`call_worker`. An edit claims `editing` in the same word (`Places.claim_edit`) and
+rechecks `coming`. If the start won, the worker waits until it finishes preparing so
+the new world gets the edit too. If the edit won, the question stays open until the
+edit settles.
 
 On every wake reclaim for all worlds first (`collect_all`), before [admitting offers](../../spec/budget.md).
 A later world can free a place for an earlier one. Each world has three generation

@@ -4,8 +4,9 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Pacer, PassTimes, PlanMigrations, Plans, PresentBuffers, Scenes, Seats, SharedWords, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads, Stills
+raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Pacer, PassTimes, Places, PlanMigrations, Plans, PresentBuffers, Scenes, Seats, SharedWords, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads, Stills
 import AtomicBitSets
+import BitWords
 import Boots
 import Bytes
 import Cards
@@ -24,6 +25,7 @@ import Migrations
 import Origins
 import Os
 import Focus
+import Places
 import PlanMigrations
 import Plans
 import Players
@@ -49,9 +51,7 @@ import Xxh128
 
 // Lifecycle states documented in src/node/README.md.
 enum GenerationState { free made running retiring }
-enum CandidateState: u32 {
-  none = 0 made = 1 ready = 2 moved = 3 switched = 4 refused = 5 missed = 6 retry = 7 no_room = 8 abandoned = 9
-}
+enum CandidateState: u32 { none = 0 made = 1 ready = 2 moved = 3 switched = 4 refused = 5 missed = 6 }
 // A pattern ticks only once no port starts worlds of its family any more. A world that a question started is leaving once
 // nobody waits for it, and gone when its memory is free: only its place in the table and its saves are left then.
 enum WorldState: u32 { none = 0 preparing = 1 active = 2 dormant = 3 stopped = 4 pattern = 5 leaving = 6 gone = 7 }
@@ -93,6 +93,7 @@ struct Candidate {
   at: u64          // Earliest switch tick until moved; the first tick on the plan, or the refused one, once resolved.
   exact: bool      // The boot schedule requires switching strictly at tick at.
   brought: bool    // Its arena has the state already ([catch_up]).
+  passes: bool     // A failed start of a question's world may succeed after a save frees room.
   left: u32 in 0..3  // The generation that the world left while moved: frames show it until the next tick.
   reason_length: u32
   reason: [u8; reason_room]
@@ -211,11 +212,6 @@ struct World {
   failure_length: u32  // Length of that text until the worker has logged it. The world ticks again only after that.
 }
 
-// Work for [put_away] after the worker gave back memory or the save changed the index.
-const to_free: u32 = 1
-
-const to_sleep: u32 = 2
-
 // Periodic save handoff (`spec/release.md` §4): the tick thread begins a copy of every state between two instants. The
 // save thread makes these copies while the worlds go on, and then has them saved together. After it has ended, the thread of
 // [run] saves the worlds once more.
@@ -225,7 +221,8 @@ struct Saver {
   room: u64        // Committed capacity of the saves pool, in bytes: the sum of every world's save_room.
   at: u64 = never  // Host timestamp (ns) when the next periodic save is due.
   count: u32 in 0..=worlds_most  // How many of [saves] the save under way has, or the last one.
-  pending: u32     // [to_free] or [to_sleep] or both.
+  filed: bool      // The last save sent worlds to sleep that may still be in memory ([put_away]).
+  in_save: [u64; set_blocks]  // Places in [saves] of the save under way; only the tick thread reads or writes this.
   finished: AtomicBitSets.Set(worlds_most)  // Returned by the worker or taken out of the index.
   saves: [Identities.Save; worlds_most]
 }
@@ -326,7 +323,7 @@ state {
   heard: u32 = 0   // What host.edit answered last, or 2 for a file that names no plan of a world. Each change is logged.
   edit: [u8; 16] = 0  // The XXH3-128 of the last edit that was read, and the value of names then.
   edit_names: u64 = 0
-  edit_waits: u32 = 0          // [editing] until an edit settles, [seating] while a question takes a place.
+  edit_waits: u32 = 0          // [Places.editing] until an edit settles, [Places.seating] while a question takes a place.
   code: [u8; 32] = 0  // The digest of the code table of the node itself.
 }
 
@@ -514,7 +511,7 @@ positional fn bytes_in(piece: Piece) -> &[u8] {
 }
 positional fn piece_of(bytes: [u8]) -> Piece { return Piece(at = u64(address(bytes)), bytes = length(bytes)) }
 
-// Only the thread that ticks frees places once play begins. Until it takes the worker's retry or the save's
+// Only the thread that ticks frees places once play begins. Until it takes the worker's refusal or the save's
 // answer, the place stays in coming or going. No lookup or start runs inside this call. Removing it from used
 // hands it back to [begin_world], which alone changes its chain.
 positional fn become(node: &State, w: &World, state: WorldState) {
@@ -527,16 +524,18 @@ positional fn become(node: &State, w: &World, state: WorldState) {
     if let by = node.starter_of(&w) {
       let left = atomic_add(u32, address(node.worlds[by].children), less_one)
     }
-    store_release(WorldState, address(w.state), state)
-    node.coming.remove(i)
-    // The place of a world that the index has stays its own.
-    if w.lost or w.refused { return }
-    node.going.remove(i)
-    node.lasting.remove(i)
-    node.used.remove(i)
+    Places.free_place(
+      state = address(w.state),
+      coming = &node.coming,
+      going = &node.going,
+      lasting = &node.lasting,
+      used = &node.used,
+      i = i,
+      keep = w.lost or w.refused,
+    )
     return
   }
-  node.coming.set(number = i, on = state == .preparing)
+  // Mark going before clearing coming so a preparing world that leaves is never absent from both.
   if state == .leaving {
     node.going.add(i)
     if node.front == i { node.front = node.homes[0] }      // Frames can let go before another instant runs.
@@ -545,6 +544,7 @@ positional fn become(node: &State, w: &World, state: WorldState) {
     // Even a worker already busy here can take the world as soon as it sees leaving. Call it before that.
     node.called.add(i)
   }
+  node.coming.set(number = i, on = state == .preparing)
   node.awake.set(number = i, on = state == .active and not w.done)
   node.resting.set(number = i, on = state.is_there() and w.done and w.keyed)
   if state == .active { node.due_at(i = i, at = node.times[i]) }
@@ -3853,17 +3853,17 @@ positional fn is_asleep(w: &World) -> bool {
   return w.keyed and w.done and w.children == 0 and w.kept.memory.bytes == 0
 }
 
-// Gives back the memory of the worlds that rest and that the index has as they are now.
+// Frees places returned by the worker or save, and puts resting worlds to sleep once the index has them.
 positional fn put_away(host: Host, node: &State) {
-  if not node.short_of_room and load_acquire(u32, address(node.saver.pending)) == 0 { return }
-  if load_acquire(u32, address(node.saver.word)) != save_free { return }
-  let pending = atomic_exchange(u32, address(node.saver.pending), 0)
-  if pending & to_free != 0 { node.free_gone() }
+  let saving = load_acquire(u32, address(node.saver.word)) != save_free
+  if not node.saver.finished.is_empty() { node.free_gone(saving) }
+  if saving { return }
   if node.short_of_room {
     node.short_of_room = false
     if not node.resting.is_empty() or not node.going.is_empty() { node.saver.at = 0 }
   }
-  if pending & to_sleep == 0 { return }
+  if not node.saver.filed { return }
+  node.saver.filed = false
   var next: u32 = 0
   for _ in 0..worlds_most {
     let at = node.resting.first_from(next) else { break }
@@ -4459,19 +4459,18 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
     next = at + 1
     let w = &node.worlds[at]
     let candidate = w.candidate_state()
-    if candidate == .abandoned {
-      node.become(&w, .none)
-      node.rename()
+    if candidate == .refused {
+      if w.row != 0 or w.lost or w.refused {
+        node.become(&w, .none)
+        node.rename()
+      } else {
+        found_no_room(host, &node, w.candidate.passes)
+        node.become(&w, .none)
+        retry = true
+      }
       continue
     }
-    if w.row != 0 { continue }
-    if candidate == .retry or candidate == .no_room {
-      found_no_room(host, &node, candidate == .retry)
-      node.become(&w, .none)
-      retry = true
-      continue
-    }
-    if candidate != .ready { continue }
+    if w.row != 0 or candidate != .ready { continue }
     if node.is_awaited(&w) {
       w.postpone(node.after)
       w.heard = w.tick
@@ -4591,7 +4590,7 @@ positional fn may_start(host: Host, node: &State, now: u64) -> bool {
   if node.shortage == .found {
     if node.resting.is_empty() and node.going.is_empty() {
       node.come_to(.lasting)
-    } else if atomic_add(u32, address(node.saver.word), 0) == save_free {
+    } else if load_acquire(u32, address(node.saver.word)) == save_free {
       node.shortage = .saving
       node.saver.at = 0
       ring_ticks(host, &node)      // [save_play] may find nothing to save, and nobody else would ring then.
@@ -4602,7 +4601,8 @@ positional fn may_start(host: Host, node: &State, now: u64) -> bool {
     // Another question can ask again before [save_play] has even begun the requested save.
     if node.saver.at != 0
         and load_acquire(u32, address(node.saver.word)) == save_free
-        and load_acquire(u32, address(node.saver.pending)) == 0 {
+        and not node.saver.filed
+        and node.saver.finished.is_empty() {
       node.come_to(.retried)
     }
   }
@@ -4715,11 +4715,6 @@ positional fn begin_asked(host: Host, node: &State, x: &World, now: u64) -> bool
   return all
 }
 
-// Bits of edit_waits. The worker can ask for an edit during a start, but takes it only after the start.
-const editing: u32 = 1
-
-const seating: u32 = 2
-
 // Lets the worker prepare a world with this identity for question q of x, on the plan of the pattern [named]. The question
 // owns the world, unless the pattern is its maker: then it has a key. Returns its index, or none if there is no room or no
 // time for it now.
@@ -4757,10 +4752,10 @@ positional fn begin_world(
     }
     return none
   }
-  // [may_start] was only a hint. Keep the bit through the summary writes in [seat] and [call_worker].
-  if follows() and atomic_compare_exchange(u32, at = address(node.edit_waits), expected = 0, value = seating) != 0 {
-    return none
-  }
+  // [may_start] was only a hint. Keep [Places.seating] through the summary writes in [seat] and [call_worker].
+  // A timeless run never delays a question for live edits (matching [may_start]).
+  let sync_edit = follows() and not is_timeless()
+  if sync_edit and not Places.claim_seat(edit_waits = address(node.edit_waits)) { return none }
   let w = &node.worlds[i]
   let room = w.save_room      // The saves pool keeps the room of every place in the table.
   Bytes.fill(to = address(w), value = 0, count = size(World))
@@ -4778,7 +4773,7 @@ positional fn begin_world(
   node.seat(&w, i)
   node.has_begun = true
   call_worker(host, &node, &w)
-  if follows() { atomic_and(u32, address(node.edit_waits), ~seating) }
+  if sync_edit { Places.release_seat(edit_waits = address(node.edit_waits)) }
   return i
 }
 
@@ -4867,14 +4862,16 @@ positional fn copied(host: Host, node: &State) -> bool {
   return true
 }
 
-// Only the thread that ticks, while it owns the save answers. The worker returns a place once. If the
-// index still has the world awake, [add_gone] must take it out and the save returns the place a second time.
-positional fn free_gone(node: &State) {
+// Only the thread that ticks. Places not in the save under way ([Saver.in_save]) are freed immediately; those in
+// the save wait until `save_thread` publishes `save_free` with their updated `from` fields. The worker returns a
+// place once. If the index still has the world awake, [add_gone] takes it out and the save returns the place again.
+positional fn free_gone(node: &State, saving: bool) {
   var next: u32 = 0
   var keyed = false
   for _ in 0..worlds_most {
     let at = node.saver.finished.first_from(next) else { break }
     next = at + 1
+    if saving and BitWords.contains(of = node.saver.in_save, number = at) { continue }
     node.saver.finished.remove(at)
     let w = &node.worlds[at]
     if not w.keyed and not Views.is_zero(of = w.from) {
@@ -5102,14 +5099,15 @@ positional fn report_switch(host: Host, node: &State, w: &World) {
 
 positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   let w = &node.worlds[i]
-  if w.standing() == .none or w.standing() == .gone { return }
+  if w.standing() == .none or w.standing() == .gone or w.standing() == .preparing { return }
   // The log says what happened in its order, since `puckc` reads there which plan plays: a world that fails after a switch
   // has taken that plan before. So this looks at the fault first, which comes last.
   let has_failed = load_acquire(u32, address(w.failure_length)) != 0
   if w.candidate_state() == .switched and w.standing() != .leaving { report_switch(host, &node, &w) }
   if has_failed { report_stop(host, &node, &w) }
   if w.standing() == .leaving {
-    if node.watched.contains(i) or (load_acquire(u64, address(node.still_slot)) != 0 and node.still_world == i) {
+    if Places.leaving_watched(going = &node.going, watched = &node.watched, i = i)
+        or (load_acquire(u64, address(node.still_slot)) != 0 and node.still_world == i) {
       return
     }
     // The failure may have arrived between the first look and the handoff of the world.
@@ -5118,10 +5116,7 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
     clear_out(host, &node, &w)
     // Remove even a call that came while we were already busy. Once finished contains i, the tick
     // thread can give the place to another world before we even ring.
-    node.called.remove(i)
-    node.busy.remove(i)
-    node.saver.finished.add(i)
-    atomic_or(u32, address(node.saver.pending), to_free)
+    Places.return_place(called = &node.called, busy = &node.busy, finished = &node.saver.finished, i = i)
     ring_ticks(host, &node)
     return
   }
@@ -5217,10 +5212,11 @@ positional fn is_offered(node: &State, of: &AtomicBitSets.Set(worlds_most)) -> b
 
 // Returns true if the worker has something left to do for w, or waits for frames to release a plan of it.
 positional fn is_busy(w: &World) -> bool {
-  if w.standing() == .none or w.standing() == .gone { return false }
+  let state = w.standing()
+  if state == .none or state == .gone { return false }
+  if state == .preparing { return w.candidate_state() == .none }
   return load_acquire(u32, address(w.failure_length)) != 0
-      or w.standing() == .leaving
-      or (w.standing() == .preparing and w.candidate_state() == .none)
+      or state == .leaving
       or u32(w.candidate_state()) >= u32(CandidateState.switched)
       or w.switches_left() != 0
       or w.has_offer()
@@ -5358,9 +5354,10 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
     }
     // Keep coming set until [attend] has counted the shortage and freed the place.
     w.refused = false      // An earlier checkpoint may have been refused before this attempt.
+    w.candidate.passes = why.passes()
     node.called.remove(w.index)
     node.busy.remove(w.index)
-    node.hand(&w, if why.passes() then .retry else .no_room)
+    node.hand(&w, .refused)
     ring_ticks(host, &node)
     return
   }
@@ -5408,7 +5405,7 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
     node.become(&w, .none)
     node.rename()
   } else {
-    node.hand(&w, .abandoned)
+    node.hand(&w, .refused)
   }
   ring_ticks(host, &node)      // Wake tick thread so judged() observes the failed world.
 }
@@ -5725,8 +5722,9 @@ export fn watch(node: &State, i: u32, on: bool) -> bool extra {
   if on {
     // A frame can have read front before the world left. Either [collect] sees watched after going was
     // set, or we see going. Once going clears, the old state is already none.
-    node.watched.add(at)
-    if not node.going.contains(at) and node.worlds[at].has_state() { return true }
+    if Places.watch_enter(watched = &node.watched, going = &node.going, at = at) and node.worlds[at].has_state() {
+      return true
+    }
   }
   if node.watched.remove(at) {
     let signal = Shared(address(shared)).wake
@@ -6042,7 +6040,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 // alone keeps the checkpoint.
 positional fn save_last(host: Host, node: &State) {
   if is_apart() and not follows() { return }      // Whoever watches a replay keeps nothing of it.
-  node.free_gone()      // The worker has said what these held and released their memory.
+  node.free_gone(false)      // The worker has said what these held and released their memory.
   node.saver.count = 0
   node.add_gone()
   var next: u32 = 0
@@ -6173,6 +6171,7 @@ positional fn queue_save(node: &State, i: u32 in 0..worlds_most, state: ptr) {
   let one = &node.saver.saves[node.saver.count] else { return }
   add_save(&node.worlds[i], i, state, &one)
   if is_apart() { one.loose = true }
+  let _ = BitWords.add(to = node.saver.in_save, number = i)
   node.saver.count = min(node.saver.count + 1, worlds_most)
 }
 
@@ -6219,7 +6218,6 @@ positional fn take_answers(host: Host, node: &State, last: bool) {
       if not kept { continue }
       Views.clear(of = w.from)
       node.saver.finished.add(one.place)
-      atomic_or(u32, address(node.saver.pending), to_free)
       continue
     }
     if last and Views.is_zero(of = one.name) {
@@ -6231,7 +6229,7 @@ positional fn take_answers(host: Host, node: &State, last: bool) {
       w.from = one.name
       w.saved = one.body.tick
       w.filed = one.asleep
-      if one.asleep { atomic_or(u32, address(node.saver.pending), to_sleep) }
+      if one.asleep { node.saver.filed = true }
       w.save_failed = false
     }
     if one.answer == .refused and not last and not w.save_failed {
@@ -6278,10 +6276,12 @@ positional fn savable(w: &World) -> bool {
 // world that is gone leaves the index with the same save.
 // While saver.word != 0, save_thread owns the saver and the worlds' saved, unsaved, and from fields.
 positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
-  if atomic_add(u32, address(node.saver.word), 0) != save_free { return never }  // save_thread rings when done.
+  if load_acquire(u32, address(node.agreed)) == 0 { return never }
+  if load_acquire(u32, address(node.saver.word)) != save_free { return never }  // save_thread rings when done.
   if node.saver.at > now { return node.saver.at }
   node.saver.at = sat(now + save_every)
   node.saver.count = 0
+  BitWords.clear(of = node.saver.in_save)
   node.add_gone()
   // The copies of this save go where those of the last one lie. A world that is not in it would else go on to keep its
   // pages there.
@@ -6439,22 +6439,20 @@ positional fn go_back(host: Host, node: &State, w: &World, to: &World) {
 // edit is settled before the next is read. Logs when there is none to read, and when there is one again.
 //
 // While worlds come and go all the time there may never be a moment without one that is being prepared. So from the time an
-// edit claims [editing] until it settles, no question can claim [seating]. A start that claimed it first completes
-// before [offers] takes the edit, so its world gets the offer too.
+// edit claims [Places.editing] until it settles, no question can claim [Places.seating]. A start that claimed it first
+// completes before [offers] takes the edit, so its world gets the offer too.
 positional fn follow(host: Host, node: &State) {
   let is_free = node.coming.is_empty()
       and node.switching.is_empty()
       and node.called.is_empty()
       and not node.is_offered(&node.busy)
   if not is_free {
-    if load_acquire(u32, address(node.edit_waits)) & editing == 0 and is_edited(host, &node) {
-      atomic_or(u32, address(node.edit_waits), editing)
+    if load_acquire(u32, address(node.edit_waits)) & Places.editing == 0 and is_edited(host, &node) {
+      Places.note_edit(edit_waits = address(node.edit_waits))
     }
     return
   }
-  if not offers(host, &node) and atomic_and(u32, address(node.edit_waits), ~editing) & editing != 0 {
-    ring_ticks(host, &node)
-  }
+  if not offers(host, &node) and Places.clear_edit(edit_waits = address(node.edit_waits)) { ring_ticks(host, &node) }
 }
 
 // Whether the store has another edit than the last one that was taken.
@@ -6465,25 +6463,6 @@ positional fn is_edited(host: Host, node: &State) -> bool {
   let text = view_from_pointer([u8], load(ptr, view), min(load(u64, count), most_edit))
   let hash = stack([u8; Xxh128.digest_bytes])
   Xxh128.hash(data = text, out = hash)
-  // The first file normally names the very plans of the boot. Recognize it even while they are being
-  // prepared. Leave edit_names alone so [offers] still checks every world when the worker is free.
-  if node.edit_names == 0 and hash != node.edit {
-    let line = stack(Texts.Cursor)
-    let plan = stack([u8; 32])
-    var next: u32 = 0
-    var same = true
-    for _ in 0..worlds_most {
-      let at = node.lasting.first_from(next) else { break }
-      next = at + 1
-      let w = &node.worlds[at]
-      if not Views.is_zero(of = w.replay) { continue }
-      if not plan_in(text, &line, &w, plan) or plan != w.offer.plan {
-        same = false
-        break
-      }
-    }
-    if same { node.edit = hash }
-  }
   host.release(object = address(text))
   return hash != node.edit
 }
@@ -6494,20 +6473,16 @@ positional fn offers(host: Host, node: &State) -> bool {
   let view = stack(8)
   let count = stack(8)
   var answer = host.edit(view = view, length = count)
+  let hash = stack([u8; Xxh128.digest_bytes])
+  var names: u64 = 0
   if answer == 0 {
     let text = view_from_pointer([u8], load(ptr, view), min(load(u64, count), most_edit))
-    let hash = stack([u8; Xxh128.digest_bytes])
-    let names = atomic_add(u64, address(node.names), 0)
+    names = atomic_add(u64, address(node.names), 0)
     Xxh128.hash(data = text, out = hash)
-    if node.heard == 0
-        and hash == node.edit
-        and names == node.edit_names
-        and load_acquire(u32, address(node.edit_waits)) & editing == 0 {
+    if node.heard == 0 and hash == node.edit and names == node.edit_names {
       host.release(object = address(text))
       return false
     }
-    node.edit = hash
-    node.edit_names = names
     let line = stack(Texts.Cursor)
     var next: u32 = 0
     for _ in 0..worlds_most {
@@ -6548,16 +6523,16 @@ positional fn offers(host: Host, node: &State) -> bool {
     }
     if w.offer.plan != w.named { new = true }
   }
-  if not new { return false }
-  // A start since [follow] looked cannot be live in the walks above. This worker has yet to prepare it.
-  // Claim the edit only for a change. Even a short claim for the boot plans could delay a question by a
-  // tick in a counted run. Either a start still holds seating, or we see its completed additions.
-  if atomic_or(u32, address(node.edit_waits), editing) & seating != 0
-      or not node.coming.is_empty()
-      or not node.switching.is_empty()
-      or not node.called.is_empty() {
-    return true
+  if not new {
+    node.edit = hash
+    node.edit_names = names
+    return false
   }
+  // A start since [follow] looked cannot be live in the walks above; this worker has yet to prepare it.
+  // Either a start still holds [Places.seating], or its completed addition is visible in `coming`.
+  if not Places.claim_edit(edit_waits = address(node.edit_waits), coming = &node.coming) { return true }
+  node.edit = hash
+  node.edit_names = names
   var switches = false
   next = 0
   for _ in 0..worlds_most {

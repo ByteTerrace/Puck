@@ -1,19 +1,18 @@
 /// Trials of what threads share without a lock: they run several threads against each such module of the library.
 ///
-///     puckc link tests/threadtrials src/node/stages.puck src/node/seats.puck src/node/refusals.puck src/node/players.puck src/node/plans.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/threadtrials.exe
+///     puckc link tests/threadtrials src/node/places.puck src/node/stages.puck src/node/seats.puck src/node/refusals.puck src/node/players.puck src/node/plans.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/threadtrials.exe
 ///     out/threadtrials.exe
 ///
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/host/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Threads, TickEnvs, TurnTrials, WakeTrials
-import AtomicBitSets
-import Boots
+raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PlaceTrials, Places, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Threads, TickEnvs, TurnTrials, WakeTrials
 import Console
 import Crews
 import Environment
 import Lists
 import Os
+import PlaceTrials
 import PresentBuffers
 import Program
 import RegionTrials
@@ -35,7 +34,8 @@ fn command(start: ptr) -> u32 {
   if not m.environment.arguments(&m.room, &given, &why) { return m.end(2) }
   let word = (given.used()[0] else Environment.Argument()).text
   let milliseconds = u32(min(Texts.parse_u64(text = word) else 500, 3600000))
-  var is_right = places()
+  var is_right = places_return(milliseconds = milliseconds)
+  if not places_edit(milliseconds = milliseconds) { is_right = false }
   for slots in 2u64..=PresentBuffers.most_slots {
     for readers in 1u32..=3 {
       // Small halves have the writer come back to a slot soonest, and large ones keep a reader in it longest.
@@ -183,94 +183,32 @@ fn ring(sound: bool, milliseconds: u32) -> bool {
   return told(wrong = wrong, crew = &t.crew)
 }
 
-// One place in the last word, with the rest of the table full. The barriers stop the worker just before
-// it publishes finished, and a start just before it adds to coming, as in Scheduler.collect and Scheduler.follow.
-const last_place: u32 = Boots.worlds_most - 1
-
-struct Places {
-  crew: Crews.Crew
-  used: AtomicBitSets.Set(last_place + 1)
-  going: AtomicBitSets.Set(last_place + 1)
-  coming: AtomicBitSets.Set(last_place + 1)
-  busy: AtomicBitSets.Set(last_place + 1)
-  finished: AtomicBitSets.Set(last_place + 1)
-  edit: u32
-  took: bool
-}
-
-fn places() -> bool {
-  Console.write("one world leaves a full table and another starts during an edit")
-  let memory = Os.reserve(bytes = size(Places))
-  if memory == null {
-    Console.write(" without room for the trial\n")
+fn places_return(milliseconds: u32) -> bool {
+  let memory = Os.reserve(bytes = size(PlaceTrials.ReturnTrial))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[PlaceTrials.ReturnTrial], memory, 1)[0]
+  Console.write("places freed and watched across threads: ")
+  if not PlaceTrials.begin_return(t = &t, milliseconds = milliseconds) {
+    Console.write("the system gives no thread\n")
     return false
   }
-  let t = &view_from_pointer(&[Places], memory, 1)[0]
-  t.used.add_range(at = 0, count = last_place + 1)
-  t.busy.add(last_place)
-  t.going.add(last_place)
-  if not Crews.begin(crew = &t.crew, size = 2, shared = memory, work = address(change_place), milliseconds = 0) {
-    Console.write(" without both threads\n")
-    return false
-  }
-  let wrong = Crews.wait(crew = &t.crew)
-  return told(wrong = if wrong == "" and not t.took then "the place was never taken" else wrong, crew = &t.crew)
+  let wrong = PlaceTrials.end_return(t = &t)
+  tell(t.rounds, " rounds, ")
+  tell(t.watches, " watches")
+  return told(wrong = wrong, crew = &t.crew)
 }
 
-fn change_place(given: ptr) -> u32 {
-  let seat = &Crews.Seat(given)
-  let t = &view_from_pointer(&[Places], seat.shared, 1)[0]
-  let worker = seat.place == 0
-  let editing = 1u32
-  let seating = 2u32
-  if worker { t.busy.remove(last_place) }
-  Crews.meet(crew = &t.crew)
-  if not worker {
-    if t.going.is_empty() and t.used.first_absent() == none {
-      Crews.wrong(&t.crew, "all settled but no place free")
-    }
-    if t.used.contains(last_place) and not t.going.contains(last_place) {
-      Crews.wrong(&t.crew, "a question can bind to the departing world")
-    }
+fn places_edit(milliseconds: u32) -> bool {
+  let memory = Os.reserve(bytes = size(PlaceTrials.EditTrial))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[PlaceTrials.EditTrial], memory, 1)[0]
+  Console.write("starts and edits claiming one word: ")
+  if not PlaceTrials.begin_edit(t = &t, milliseconds = milliseconds) {
+    Console.write("the system gives no thread\n")
+    return false
   }
-  Crews.meet(crew = &t.crew)
-  if worker { t.finished.add(last_place) }
-  Crews.meet(crew = &t.crew)
-  if not worker {
-    if t.finished.first() != last_place or not t.finished.remove(last_place) or t.busy.contains(last_place) {
-      Crews.wrong(&t.crew, "the worker has not finished")
-    }
-    if not t.going.remove(last_place) or not t.used.remove(last_place) {
-      Crews.wrong(&t.crew, "the worker gave up the place before the tick took it back")
-    }
-    if t.used.first_absent() != last_place
-        or atomic_compare_exchange(u32, at = address(t.edit), expected = 0, value = seating) != 0 {
-      Crews.wrong(&t.crew, "the start could not take the freed place")
-    }
-  }
-  Crews.meet(crew = &t.crew)
-  if worker {
-    if not t.coming.is_empty() or atomic_or(u32, address(t.edit), editing) & seating == 0 {
-      Crews.wrong(&t.crew, "the edit missed a start before coming")
-    }
-  }
-  Crews.meet(crew = &t.crew)
-  if not worker {
-    t.coming.add(last_place)
-    t.took = t.used.add(last_place)
-    atomic_and(u32, address(t.edit), ~seating)
-    if atomic_compare_exchange(u32, at = address(t.edit), expected = 0, value = seating) == 0 {
-      Crews.wrong(&t.crew, "another start passed a waiting edit")
-    }
-  }
-  Crews.meet(crew = &t.crew)
-  if worker {
-    if load_acquire(u32, address(t.edit)) != editing
-        or t.coming.first() != last_place
-        or not t.used.contains(last_place) {
-      Crews.wrong(&t.crew, "the edit lost the new world")
-    }
-  }
-  Crews.leave(crew = &t.crew)
-  return 0
+  let wrong = PlaceTrials.end_edit(t = &t)
+  tell(t.starts, " starts, ")
+  tell(t.edits, " edits")
+  return told(wrong = wrong, crew = &t.crew)
 }

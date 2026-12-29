@@ -1,0 +1,225 @@
+/// Multi-threaded trials of [Places]: freeing and reusing the last place of a full table, watching a leaving place, and
+/// racing a new start against an edit. Runs the same functions that `Scheduler` calls. The module is `raw` because
+/// threads share the sets and handoff words.
+raw module PlaceTrials
+import AtomicBitSets
+import Crews
+import Os
+import Places
+
+const last_place: u32 = Places.worlds_most - 1
+const between_clocks: u64 = 1024
+
+/// Shared state for the leaving/freeing and watch trial.
+export struct ReturnTrial {
+  crew: Crews.Crew
+  used: AtomicBitSets.Set(Places.worlds_most)
+  going: AtomicBitSets.Set(Places.worlds_most)
+  coming: AtomicBitSets.Set(Places.worlds_most)
+  lasting: AtomicBitSets.Set(Places.worlds_most)
+  busy: AtomicBitSets.Set(Places.worlds_most)
+  called: AtomicBitSets.Set(Places.worlds_most)
+  finished: AtomicBitSets.Set(Places.worlds_most)
+  watched: AtomicBitSets.Set(Places.worlds_most)
+  state: u32           // 0 none, 2 active, 6 leaving
+  freed: u32           // 1 once the worker has cleared the departing world's memory
+  phase: u32           // 0 worker handles leaving, 1 tick frees and re-seats
+  rounds: u64
+  watches: u64
+}
+
+/// Starts worker, tick and frame threads exercising [Places.return_place], [Places.free_place], [Places.watch_enter]
+/// and [Places.leaving_watched] on the last place of a full table.
+export fn begin_return(t: &ReturnTrial, milliseconds: u32) -> bool {
+  t.used.add_range(at = 0, count = Places.worlds_most)
+  t.going.add(last_place)
+  t.busy.add(last_place)
+  t.called.add(last_place)
+  store_release(u32, address(t.state), 6)
+  store_release(u32, address(t.phase), 0)
+  return Crews.begin(
+    crew = &t.crew,
+    size = 3,
+    shared = address(t),
+    work = address(return_work),
+    milliseconds = milliseconds,
+  )
+}
+
+/// Waits for [ReturnTrial] to finish and returns what was wrong, or an empty text.
+export fn end_return(t: &ReturnTrial) -> [u8] { return Crews.wait(crew = &t.crew) }
+
+fn return_work(given: ptr) -> u32 {
+  let seat = &Crews.Seat(given)
+  let t = &view_from_pointer(&[ReturnTrial], seat.shared, 1)[0]
+  Crews.meet(crew = &t.crew)
+  if seat.place == 0 {
+    worker_return(t = &t)
+  } else if seat.place == 1 {
+    tick_return(t = &t)
+  } else {
+    frame_watch(t = &t)
+  }
+  Crews.leave(crew = &t.crew)
+  return 0
+}
+
+fn worker_return(t: &ReturnTrial) {
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    if load_acquire(u32, address(t.phase)) != 0 {
+      Os.step_aside()
+      continue
+    }
+    if Places.leaving_watched(going = &t.going, watched = &t.watched, i = last_place) {
+      Os.step_aside()
+      continue
+    }
+    store_release(u32, address(t.freed), 1)
+    Places.return_place(called = &t.called, busy = &t.busy, finished = &t.finished, i = last_place)
+    store_release(u32, address(t.phase), 1)
+  }
+}
+
+fn tick_return(t: &ReturnTrial) {
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    // While the worker is clearing the departing world, the place must stay both used and going.
+    while not t.finished.contains(last_place) unbounded {
+      if Crews.is_over(crew = &t.crew) { return }
+      if t.going.is_empty() and t.used.first_absent() == none {
+        Crews.wrong(&t.crew, "all settled with no place free")
+        return
+      }
+      if t.used.contains(last_place) and not t.going.contains(last_place) {
+        Crews.wrong(&t.crew, "a question can bind to a departing world")
+        return
+      }
+    }
+    if t.busy.contains(last_place) or t.called.contains(last_place) {
+      Crews.wrong(&t.crew, "worker left busy or called set on finished place")
+      return
+    }
+    let _ = t.finished.remove(last_place)
+    Places.free_place(
+      state = address(t.state),
+      coming = &t.coming,
+      going = &t.going,
+      lasting = &t.lasting,
+      used = &t.used,
+      i = last_place,
+      keep = false,
+    )
+    if t.used.first_absent() != last_place {
+      Crews.wrong(&t.crew, "freed place was not available")
+      return
+    }
+    // Wait until the worker has moved past the handoff before re-seating the same place.
+    while load_acquire(u32, address(t.phase)) == 0 unbounded {
+      if Crews.is_over(crew = &t.crew) { return }
+      Os.step_aside()
+    }
+    store_release(u32, address(t.freed), 0)
+    t.used.add(last_place)
+    store_release(u32, address(t.state), 2)
+    // Start departing again so frame_watch races against going and leaving_watched.
+    t.going.add(last_place)
+    t.called.add(last_place)
+    t.busy.add(last_place)
+    store_release(u32, address(t.state), 6)
+    store_release(u32, address(t.phase), 0)
+    wrap(t.rounds += 1)
+    if t.rounds % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
+  }
+}
+
+fn frame_watch(t: &ReturnTrial) {
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    if Places.watch_enter(watched = &t.watched, going = &t.going, at = last_place)
+        and load_acquire(u32, address(t.state)) == 2 {
+      for _ in 0..8 {
+        if load_acquire(u32, address(t.freed)) != 0 {
+          Crews.wrong(&t.crew, "worker freed a world while a frame watched it")
+          let _ = t.watched.remove(last_place)
+          return
+        }
+      }
+      wrap(t.watches += 1)
+    }
+    let _ = t.watched.remove(last_place)
+  }
+}
+
+/// Shared state for the start-vs-edit trial.
+export struct EditTrial {
+  crew: Crews.Crew
+  coming: AtomicBitSets.Set(Places.worlds_most)
+  edit_waits: u32
+  edit_active: u32
+  starts: u64
+  edits: u64
+}
+
+/// Starts worker and tick threads racing [Places.claim_seat]/[Places.release_seat] against
+/// [Places.claim_edit]/[Places.clear_edit].
+export fn begin_edit(t: &EditTrial, milliseconds: u32) -> bool {
+  return Crews.begin(
+    crew = &t.crew,
+    size = 2,
+    shared = address(t),
+    work = address(edit_work),
+    milliseconds = milliseconds,
+  )
+}
+
+/// Waits for [EditTrial] to finish and returns what was wrong, or an empty text.
+export fn end_edit(t: &EditTrial) -> [u8] { return Crews.wait(crew = &t.crew) }
+
+fn edit_work(given: ptr) -> u32 {
+  let seat = &Crews.Seat(given)
+  let t = &view_from_pointer(&[EditTrial], seat.shared, 1)[0]
+  Crews.meet(crew = &t.crew)
+  if seat.place == 0 { worker_edit(t = &t) } else { tick_seat(t = &t) }
+  Crews.leave(crew = &t.crew)
+  return 0
+}
+
+fn worker_edit(t: &EditTrial) {
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    if not Places.claim_edit(edit_waits = address(t.edit_waits), coming = &t.coming) {
+      Os.step_aside()
+      continue
+    }
+    store_release(u32, address(t.edit_active), 1)
+    for _ in 0..8 {
+      if not t.coming.is_empty() {
+        Crews.wrong(&t.crew, "a start slipped into coming during an edit")
+        store_release(u32, address(t.edit_active), 0)
+        let _ = Places.clear_edit(edit_waits = address(t.edit_waits))
+        return
+      }
+    }
+    store_release(u32, address(t.edit_active), 0)
+    let _ = Places.clear_edit(edit_waits = address(t.edit_waits))
+    wrap(t.edits += 1)
+    if t.edits % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
+  }
+  let _ = Places.clear_edit(edit_waits = address(t.edit_waits))
+}
+
+fn tick_seat(t: &EditTrial) {
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    if not Places.claim_seat(edit_waits = address(t.edit_waits)) {
+      Os.step_aside()
+      continue
+    }
+    if load_acquire(u32, address(t.edit_active)) != 0 {
+      Crews.wrong(&t.crew, "a start claimed seating during an edit")
+      Places.release_seat(edit_waits = address(t.edit_waits))
+      return
+    }
+    t.coming.add(last_place)
+    Places.release_seat(edit_waits = address(t.edit_waits))
+    wrap(t.starts += 1)
+    if t.starts % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
+    let _ = t.coming.remove(last_place)
+  }
+}
