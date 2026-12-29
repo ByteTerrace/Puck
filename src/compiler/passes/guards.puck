@@ -317,7 +317,7 @@ positional fn tries(source: [u8], lifts: bool, widens: bool, masks: bool, first:
   c.arena.over(stack([u8; 1 << 18]))
   if not made_of(&c, &m, source, lifts, &from) { return false }
   if widens {
-    let _ = Lanewise.run(&c, masks, [])
+    let _ = Lanewise.run(&c, masks, [], false)
     var blocks: u32 = 0
     for at in c.order(0) {
       if c.step(at).op != .loop { continue }

@@ -110,7 +110,7 @@ export positional fn run(c: &Edited.Code, ordered: bool, masks: bool, params: [P
       for one in c.order(0) { c.settle(one) }
       continue
     }
-    let how = copies(&c, &own, masks, params)
+    let how = copies(&c, &own, masks, params, ordered)
     for one in c.order(0) { c.settle(one) }
     if how != .stays { differs = true }
   }
@@ -624,7 +624,13 @@ positional fn extend(c: &Edited.Code, at: u32, value: u32) {
 
 // Has a copy of the loop of [own] keep its places where the bytes are apart, if the lanes take that copy. Returns what
 // they make of it.
-positional fn copies(c: &Edited.Code, own: &Loop, masks: bool, params: [Pir.Param]) -> Lanewise.Widening {
+positional fn copies(
+  c: &Edited.Code,
+  own: &Loop,
+  masks: bool,
+  params: [Pir.Param],
+  ordered: bool,
+) -> Lanewise.Widening {
   let at = own.at
   let yes = copied(&c, at)
   let truth = Pir.single(kind = .bool)
@@ -639,7 +645,7 @@ positional fn copies(c: &Edited.Code, own: &Loop, masks: bool, params: [Pir.Para
   for k in 0..4 { twin.places[k] = own.places[k] }
   keep(&c, &twin, copy)
   for one in c.order(0) { c.settle(one) }
-  let how = Lanewise.widening(&c, copy, masks, params)
+  let how = Lanewise.widening(&c, copy, masks, params, ordered)
   if how == .blocks {
     let holds = asked(&c, &own, around)
     c.set_reads(around, [holds])

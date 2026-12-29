@@ -54,8 +54,9 @@
 /// apart, and the loop as it was runs if they are not.
 ///
 /// Who calls gives it no function that has to do with secrets. What it makes would keep their time and addresses all
-/// the same: a mask comes from how many turns there are, and a choice by the value of a lane is a blend and no jump.
-/// Code of a node is not given to it either, since other threads may look at the order of what it writes.
+/// the same: a mask comes from how many turns there are, and a choice by the value of a lane is a blend and no jump. Of
+/// code of a node it takes only the loops that were taken in from other code ([Pir.Traits.quiet]), since other threads
+/// may look at the order of what the others write.
 ///
 /// Costs one walk over the steps of a function, and one over each loop that stands in no other's way.
 module Lanewise
@@ -116,7 +117,7 @@ export enum Stays: u8 {
   short = 12    /// It never has as many turns as a block.
   masks = 13    /// Only a processor with AVX-512 takes it.
   secret = 14   /// Its function has to do with secrets.
-  node = 15     /// Its function is code of a node, whose order of writes other threads may see.
+  node = 15     /// It is a loop of code of a node, whose order of writes other threads may see.
 }
 
 /// What [judge] finds of a loop: why it stays, and for [Stays.step] which step it is.
@@ -181,17 +182,20 @@ struct Plan {
   apart: Lists.List(Pair)
   why: Stays            // Why [takes] refused the loop that was asked last,
   why_op: Pir.Op        // and the step that it refused it for.
+  ordered: bool         // Whether the function is code of a node.
 }
 
 /// Widens the loops of [c] that it can, for registers of 64 bytes if [masks], else of 32. Returns whether a processor
-/// with the one gets other steps than one with the other: also for a loop that only masks can take.
-export positional fn run(c: &Edited.Code, masks: bool, params: [Pir.Param]) -> bool {
+/// with the one gets other steps than one with the other: also for a loop that only masks can take. In [ordered] code,
+/// that of a node, only the loops that are quiet are taken.
+export positional fn run(c: &Edited.Code, masks: bool, params: [Pir.Param], ordered: bool) -> bool {
   let loops = stack(Lists.List(u32))
   for at in c.order(0) { if c.step(at).op == .loop { c.room.push(&loops, at) } }
   if loops.count == 0 { return false }
   let p = stack(Plan)
   p.masks = masks
   p.params = params
+  p.ordered = ordered
   var differs = false
   for at in loops.used() {
     if c.room.short { break }
@@ -206,6 +210,8 @@ export positional fn run(c: &Edited.Code, masks: bool, params: [Pir.Param]) -> b
 /// It can move steps of the loop in front of it, as [run] does.
 export positional fn turns_at_once(c: &Edited.Code, at: u32) -> u32 {
   let p = stack(Plan)
+  // Who asks prices the code of loops that several cores may share, which none of a node is.
+  p.ordered = false
   return if takes(&c, &p, at) and widens(&p) then p.lanes else 1
 }
 
@@ -218,28 +224,31 @@ export enum Widening: u8 {
 
 /// What [run] makes of the loop [at] on a processor that has masks if [masks]. As [run] does, it can move steps of the
 /// loop in front of it.
-export positional fn widening(c: &Edited.Code, at: u32, masks: bool, params: [Pir.Param]) -> Widening {
+export positional fn widening(c: &Edited.Code, at: u32, masks: bool, params: [Pir.Param], ordered: bool) -> Widening {
   let p = stack(Plan)
   p.masks = masks
   p.params = params
+  p.ordered = ordered
   if not takes(&c, &p, at) { return .stays }
   return if widens(&p) then .blocks else .masked_only
 }
 
 /// Adds to [to], whose room is [room], what [run] would find of each loop of [c] on a processor that has masks if
-/// [masks]. As [run] does, it can move steps of a loop in front of it.
+/// [masks] and, as [run] has it, in [ordered] code. As [run] does, it can move steps of a loop in front of it.
 export positional fn judge(
   c: &Edited.Code,
   masks: bool,
   params: [Pir.Param],
   room: &Supplies.Supply,
   to: &Lists.List(Judged),
+  ordered: bool,
 ) {
   let loops = stack(Lists.List(u32))
   for at in c.order(0) { if c.step(at).op == .loop { c.room.push(&loops, at) } }
   let p = stack(Plan)
   p.masks = masks
   p.params = params
+  p.ordered = ordered
   for at in loops.used() {
     if c.room.short { break }
     var found = Judged()
@@ -319,12 +328,34 @@ positional fn lift(c: &Edited.Code, p: &Plan) {
   }
 }
 
+// Has nothing carried for a value that no step of a turn reads and whose value for the next turn is made outside the
+// loop: behind the loop, which has at least one turn, it is that value. `Keeps` makes such a one of a store that puts
+// the same number into the same place in each turn, as a block of a test does with the number of its line.
+positional fn drops_settled(c: &Edited.Code, p: &Plan) {
+  let is_read: &[bool] = c.room.zeros(c.values.count)
+  for s in c.order(p.body) { for v in c.reads(s) { is_read[v] = true else { return } } }
+  let all = stack(Lists.List(Edited.Slot))
+  let kept = stack(Lists.List(Edited.Slot))
+  c.slots(p.loop_, &all)
+  for one in all.used() {
+    if is_inside(&c, &p, one.next) or (is_read[one.param] else true) {
+      c.room.push(&kept, one)
+    } else {
+      c.replace(one.give, one.next)
+    }
+  }
+  if c.room.short or kept.count == all.count { return }
+  c.set_slots(p.loop_, kept.used())
+  for s in c.order(0) { c.settle(s) }
+}
+
 // Whether the loop [at] is one that [widen] can take, and notes in [p] what it needs of it.
 positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   let step = c.step(at)
   p.why = .none
   p.why_op = .nothing
   if step.op != .loop or step.number <= 0 { return refused(&p, .ending) }
+  if p.ordered and step.traits & .quiet == .none { return refused(&p, .node) }
   p.loop_ = at
   p.body = step.region
   let last = c.ends(p.body).last
@@ -340,6 +371,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     walk = c.place(walk).after
   }
   lift(&c, &p)
+  drops_settled(&c, &p)
   p.role = c.room.zeros(c.values.count)
   p.base = c.room.zeros(c.values.count)
   p.plus = c.room.zeros(c.values.count)
@@ -2202,7 +2234,7 @@ positional fn tries_over(source: [u8], masks: bool, holds: Holds, b: u32, first:
   let f = m.functions.get(0) else { return .unread }
   if not Pir.show(of = &m, function = f, to = &body) { return .unread }
   c.read(&body)
-  let _ = run(&c, masks, body.params)
+  let _ = run(&c, masks, body.params, false)
   if not any(for v in c.values.used() { v.type.lanes > 1 }) { return .refused }
   // The choosing of instructions takes one number for all lanes, and the rules of PIR want one for each.
   for at in c.order(0) {
@@ -2477,7 +2509,7 @@ positional fn loops_of(how: u32 in 0..20, nth: u32 in 0..8, masks: bool) -> u32?
   let f = m.functions.get(0) else { return none }
   if not Pir.show(of = &m, function = f, to = &body) { return none }
   c.read(&body)
-  let _ = run(&c, masks, body.params)
+  let _ = run(&c, masks, body.params, false)
   var loops: u32 = 0
   for at in c.order(0) { if c.step(at).op == .loop { loops = sat(loops + 1) } }
   return loops

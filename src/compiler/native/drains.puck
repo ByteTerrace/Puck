@@ -99,12 +99,14 @@ positional fn number(c: &Edited.Code, value: i256, at: u32) -> u32 {
 // behind the turn, if it [stops] there.
 struct Drain { asks: u32 some: u32 left: u32 counted: u32 end: u32 stops: bool = false }
 
-/// Does all loops in [c]. Returns whether there was one.
-export positional fn run(c: &Edited.Code) -> bool {
+/// Does all loops in [c]. In [ordered] code, that of a node, only those that are quiet ([Pir.Traits]), as the lanes
+/// that the copy is made for take no other one. Returns whether there was one.
+export positional fn run(c: &Edited.Code, ordered: bool) -> bool {
   // The branches in front of the loops that have a copy.
   let copies = stack(Lists.List(u32))
   for at in c.order(0) {
     if c.step(at).op != .loop or is_left(&c, copies.used(), at) { continue }
+    if ordered and c.step(at).traits & .quiet == .none { continue }
     let found = drain_of(&c, at) else { continue }
     split(&c, at, found, &copies)
   }
@@ -408,7 +410,7 @@ fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32, u32) effect sim {
 """
 
 // Holds the loop of [source] against what the pass makes of it, with [had] things there and [turns] turns.
-positional fn tries(source: [u8], had: u64, turns: u64) -> Trial {
+positional fn tries(source: [u8], had: u64, turns: u64, ordered: bool) -> Trial {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 18]))
   let room = stack(Supplies.Supply)
@@ -424,7 +426,7 @@ positional fn tries(source: [u8], had: u64, turns: u64) -> Trial {
   let f = m.functions.get(0) else { return .unread }
   if not Pir.show(of = &m, function = f, to = &body) { return .unread }
   c.read(&body)
-  if not run(&c) { return .refused }
+  if not run(&c, ordered) { return .refused }
   let written = stack(Edited.Written)
   if not c.write(0, &written) or c.is_short() { return .unread }
 
@@ -447,7 +449,19 @@ positional fn tries(source: [u8], had: u64, turns: u64) -> Trial {
 }
 
 // More turns than there are things, fewer, and as many; none there to begin with, and one turn alone.
-property(had: u64 in 0..=200, turns: u64 in 1..=260) { tries(taking, had, turns) == .same }
+property(had: u64 in 0..=200, turns: u64 in 1..=260) { tries(taking, had, turns, false) == .same }
+
+// In code of a node a loop whose writes another thread may watch stays, and one that was taken into it does not.
+example {
+  tries(taking, 5, 9, true) == .refused
+  let at = Texts.find(text = taking, part = " ends ") else 0
+  let room = stack(Supplies.Supply)
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 14]))
+  room.open(&from.source)
+  let quiet = room.joined([taking[0..at], " ends quiet ", taking[at + 6..]])
+  tries(quiet, 5, 9, true) == .same
+}
 
 // A loop whose steps read what it carries and what each other give, so that a step read by a copy's values shows.
 const read_again: [u8] = """
