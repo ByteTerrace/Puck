@@ -36,13 +36,13 @@ export struct Interner {
 }
 
 /// Returns how many distinct texts the table holds.
-export fn count(n: &Interner) -> u32 { return n.texts.count }
+export fn count(of: &Interner) -> u32 { return of.texts.count }
 
 /// Returns whether the table holds no text.
-export fn is_empty(n: &Interner) -> bool { return n.texts.count == 0 }
+export fn is_empty(of: &Interner) -> bool { return of.texts.count == 0 }
 
 /// Returns the texts in the order of their names, as a read-only view. Take it anew after any change to the table.
-export fn used(n: &Interner) -> [[u8]] { return n.texts.used() }
+export fn used(of: &Interner) -> [[u8]] { return of.texts.used() }
 
 /// Returns how many texts the table can hold in its present list and index slots, those that it holds included. The
 /// list or the [Indexes.capacity] of the index can set the limit. A copy that [intern_copy] keeps takes memory besides.
@@ -68,15 +68,15 @@ fn name_of(at: u32) -> Name? {
 
 /// Returns the name of the text that was met last, or `none` in an empty table. It is how far a [Tables.Beside] or a
 /// [Tables.IdSet] has to cover.
-export fn newest(n: &Interner) -> Name? {
-  if n.texts.count == 0 { return none }
-  return name_of(at = n.texts.count - 1)
+export fn newest(of: &Interner) -> Name? {
+  if of.texts.count == 0 { return none }
+  return name_of(at = of.texts.count - 1)
 }
 
 /// Returns the names of all texts, in the order of first meeting.
-export fn ids(n: &Interner) -> Tables.Run(Name) {
-  if n.texts.count == 0 { return Tables.Run() }
-  return Tables.Run(start = name_of(at = 0), count = n.texts.count)
+export fn ids(of: &Interner) -> Tables.Run(Name) {
+  if of.texts.count == 0 { return Tables.Run() }
+  return Tables.Run(start = name_of(at = 0), count = of.texts.count)
 }
 
 example {
@@ -99,11 +99,11 @@ fn same_text(texts: [[u8]], at: u32, text: [u8]) -> bool {
 
 // The position of [text]. A text that the table does not hold gets the next one in the index, and the caller has to
 // keep it there or [forget] it. A position below [count] is one that was there.
-fn enter(n: &Interner, text: [u8], from: &Memory.Source) -> u32? {
-  let next: u32 in 0..=Indexes.most = n.texts.count else { return none }
-  let texts = n.texts.used()
+fn enter(into: &Interner, text: [u8], from: &Memory.Source) -> u32? {
+  let next: u32 in 0..=Indexes.most = into.texts.count else { return none }
+  let texts = into.texts.used()
   return Growable.find_or_insert_text(
-    into = &n.index,
+    into = &into.index,
     text = text,
     number = next,
     same = (k) { same_text(texts = texts, at = k, text = text) },
@@ -113,17 +113,17 @@ fn enter(n: &Interner, text: [u8], from: &Memory.Source) -> u32? {
 
 // Takes [number], under which the index has [text], out of it again. Else the next new text would get a position that
 // is still mapped to this one.
-fn forget(n: &Interner, text: [u8], number: u32) {
-  let _ = n.index.remove_text(text = text, same = (k) { k == number })
+fn forget(from: &Interner, text: [u8], number: u32) {
+  let _ = from.index.remove_text(text = text, same = (k) { k == number })
 }
 
 /// Returns the name of [text], giving it one if needed, or `none` if [from] cannot grow the table for a new one. Keep
 /// newly stored bytes readable and unchanged. Failure preserves all names even if the index grew. For bytes that do not
 /// last, use [intern_copy].
-export positional fn intern(n: &Interner, text: [u8], from: &Memory.Source) -> Name? {
-  let found = enter(n = &n, text = text, from = &from) else { return none }
-  if found == n.texts.count and not Growable.push(to = &n.texts, item = text, from = &from) {
-    forget(n = &n, text = text, number = found)
+export positional fn intern(into: &Interner, text: [u8], from: &Memory.Source) -> Name? {
+  let found = enter(into = &into, text = text, from = &from) else { return none }
+  if found == into.texts.count and not Growable.push(to = &into.texts, item = text, from = &from) {
+    forget(from = &into, text = text, number = found)
     return none
   }
   return name_of(at = found)
@@ -212,23 +212,23 @@ workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in blo
 /// afterwards. The copy comes from [from] and only for a text that the table does not hold. An empty text takes none.
 /// Returns `none` if [from] has no room for the copy or for the table, which gives the copy back and preserves all
 /// names, though the index may have grown.
-export positional fn intern_copy(n: &Interner, text: [u8], from: &Memory.Source) -> Name? {
-  let found = enter(n = &n, text = text, from = &from) else { return none }
-  if found != n.texts.count { return name_of(at = found) }
+export positional fn intern_copy(into: &Interner, text: [u8], from: &Memory.Source) -> Name? {
+  let found = enter(into = &into, text = text, from = &from) else { return none }
+  if found != into.texts.count { return name_of(at = found) }
   if length(text) == 0 {
     // Not [text] itself, which may be an empty part of a buffer that goes away.
-    if Growable.push(to = &n.texts, item = "", from = &from) { return name_of(at = found) }
-    forget(n = &n, text = text, number = found)
+    if Growable.push(to = &into.texts, item = "", from = &from) { return name_of(at = found) }
+    forget(from = &into, text = text, number = found)
     return none
   }
   let own = room([u8; length(text)], &from) else {
-    forget(n = &n, text = text, number = found)
+    forget(from = &into, text = text, number = found)
     return none
   }
   Views.copy_items(to = &own, from = text)
-  if not Growable.push(to = &n.texts, item = own, from = &from) {
+  if not Growable.push(to = &into.texts, item = own, from = &from) {
     Growable.free_room(block = own, from = &from)
-    forget(n = &n, text = text, number = found)
+    forget(from = &into, text = text, number = found)
     return none
   }
   return name_of(at = found)
@@ -315,9 +315,9 @@ workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in blo
 }
 
 /// Returns the name of [text], or `none` without inserting it.
-export positional fn find(n: &Interner, text: [u8]) -> Name? {
-  let texts = n.texts.used()
-  let at = n.index.find_text(text = text, same = (k) { same_text(texts = texts, at = k, text = text) }) else {
+export positional fn find(of: &Interner, text: [u8]) -> Name? {
+  let texts = of.texts.used()
+  let at = of.index.find_text(text = text, same = (k) { same_text(texts = texts, at = k, text = text) }) else {
     return none
   }
   return name_of(at = at)
@@ -351,17 +351,17 @@ workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in blo
 
 /// Returns the stored byte view of [name], or `none` if the table has no text under it, as after [clear] or for a name
 /// of another table. An interned empty string is a text like any other.
-export positional fn text(n: &Interner, name: Name) -> [u8]? { return n.texts.get(i64(name.number) - 1) }
+export positional fn text(of: &Interner, name: Name) -> [u8]? { return of.texts.get(i64(name.number) - 1) }
 
 /// Returns whether the table holds [text].
-export positional fn contains(n: &Interner, text: [u8]) -> bool { return n.find(text) != none }
+export positional fn contains(of: &Interner, text: [u8]) -> bool { return of.find(text) != none }
 
 /// Ensures that the table can hold [least] texts, growing its list and its index from [from]. Returns `false` if either
 /// allocation fails, which preserves all texts and their names, though the index may have grown. Growth can invalidate
 /// the view that [used] gave.
-export fn reserve(n: &Interner, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
-  return Growable.reserve_numbers(of = &n.index, least = least, from = &from)
-      and Growable.reserve(of = &n.texts, least = least, from = &from)
+export fn reserve(of: &Interner, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
+  return Growable.reserve_numbers(of = &of.index, least = least, from = &from)
+      and Growable.reserve(of = &of.texts, least = least, from = &from)
 }
 
 // Reserved room is filled without the source, and a refused reservation leaves the names as they were.
@@ -383,16 +383,16 @@ example {
 
 /// Removes all texts, retaining capacity and seed. The names that were given are given again, to other texts: keep none
 /// across this.
-export fn clear(n: &Interner) {
-  n.texts.clear()
-  n.index.clear()
+export fn clear(of: &Interner) {
+  of.texts.clear()
+  of.index.clear()
 }
 
 /// Returns the list and the index slots to [from], removing all texts and capacity but preserving the seed. It does not
 /// give back the bytes of the texts, also not those that the table copied: an arena gives those back together.
-export fn free(n: &Interner, from: &Memory.Source) ends n {
-  Growable.free(of = &n.texts, from = &from)
-  Growable.free_numbers(of = &n.index, from = &from)
+export fn free(of: &Interner, from: &Memory.Source) ends of {
+  Growable.free(of = &of.texts, from = &from)
+  Growable.free_numbers(of = &of.index, from = &from)
 }
 
 // Freeing gives the list and the slots back to the arena, and the table starts over with the seed that it had.
