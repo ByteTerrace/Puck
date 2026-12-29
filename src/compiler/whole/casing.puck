@@ -12,6 +12,7 @@ import CommandLine
 import Commands
 import Examining
 import Excerpts
+import Effort
 import Emulating
 import Expectations
 import Overwriting
@@ -179,51 +180,10 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     let crew = Commands.deep_crew(&m)
     if order.tests {
       let _ = Trapping.open(&host)
-      // `--platform web` adds its trials to the native ones and takes the place of none: a block can fail in only one.
-      var usual = order.tries
-      usual.web = false
-      usual.reads = false
-      tried(&m, &h, crew, host, usual)
+      run_ways(&m, &h, crew, host, order.tries, &to)
     } else {
       let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew))
-    }
-    put_all(&m, &h.program, 0, &to)
-    // `--passes` adds the machine code of the steps as they are written.
-    for web in stack([false, true]) {
-      if not order.tests or not (if web then order.tries.web else order.tries.passes) { continue }
-      let more = stack(Making.Making)
-      if not Making.open(&more, &m.system) { return no_memory() }
-      more.program.effort = order.tries.effort
-      more.program.lines_known = LineBooks.of(&m)
-      for one in sources { Examining.add(&m, &more, one.path, one.text, one.is_asked) }
-      for one in ran.used() { Sourcing.runs(&more.program, one.name, one.state) }
-      var paged = order.tries
-      paged.reads = false
-      tried(&m, &more, crew, host, if web then paged else Examining.as_written(order.tries))
-      put_all(&m, &more.program, to.heard.count, &to)
-      Making.close(&more)
-    }
-    // And `--arm64` without a program adds their run in the ARM64 reader.
-    if order.tests and order.tries.reads and h.program.wrong == 0 {
-      let reading = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
-      if not ReaderHosting.open(&reading) {
-        m.room.push_all(&to.stops, "no ARM64 code runs here: the reader needs machine code of this processor\n")
-      } else {
-        let reread = stack(Making.Making)
-        if not Making.open(&reread, &m.system) { return no_memory() }
-        reread.program.effort = order.tries.effort
-        for one in sources { Examining.add(&m, &reread, one.path, one.text, one.is_asked) }
-        for one in ran.used() { Sourcing.runs(&reread.program, one.name, one.state) }
-        let tries = Examining.Tries(
-          passes = order.tries.passes,
-          reads = true,
-          least = order.tries.least,
-          effort = order.tries.effort,
-        )
-        tried(&m, &reread, crew, reading, tries)
-        put_all(&m, &reread.program, to.heard.count, &to)
-        Making.close(&reread)
-      }
+      put_all(&m, &h.program, 0, &to)
     }
     // A program has all of its modules or none, so one with a mistake has nothing to run.
     if order.tests and order.tries.arm64 != "" and h.program.wrong == 0 {
@@ -254,20 +214,60 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   return not m.lacks() or no_memory()
 }
 
-// Runs all blocks of the program that [h] has read, as [tries] asks, and says what had no run.
-positional fn tried(m: &Shell.Shell, h: &Making.Making, crew: Crews.Crew, host: Hosting.Host, tries: Examining.Tries) {
-  let told = stack(Examining.Told)
-  let _ = Examining.check_tried(&h, crew, &told, host, &m.system, tries)
+// Reads the program of [h] once and runs all its blocks in each way that [asked] asks for, and puts what is wrong
+// behind [to]. `--platform web` and `--passes` add ways to the usual one and take the place of none: a block can fail
+// in only one.
+positional fn run_ways(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  crew: Crews.Crew,
+  host: Hosting.Host,
+  asked: Examining.Tries,
+  to: &Look,
+) {
+  let ways = stack(Lists.List(Examining.Way))
+  Examining.ways_of(&m.room, asked, &ways)
+  let s = stack(Examining.Session)
+  let first = stack(Examining.Told)
+  let can_go = Examining.begin(&s, &h, crew, &first, host, &m.system, asked, ways.used())
+  let from = stack(Put)
+  var is_right = true
+  for nth in 0..ways.count {
+    if not can_go { break }
+    let way = ways.get(nth) else { break }
+    let told = stack(Examining.Told)
+    let own = stack(host)
+    if way == .reads {
+      // The reader is for a program in which nothing else was wrong.
+      if not is_right { break }
+      if not ReaderHosting.open(&own) {
+        m.room.push_all(&to.stops, "no ARM64 code runs here: the reader needs machine code of this processor\n")
+        break
+      }
+    }
+    if nth == 0 { told = first }
+    let _ = Examining.go(&s, &h, crew, &told, own, &m.system, way)
+    say_unrun(&m, told, h.program.effort, way)
+    put_more(&m, &h.program, if nth == 0 then 0 else to.heard.count, &from, &to)
+    if nth == 0 { is_right = h.program.wrong == 0 }
+  }
+  Examining.end(&s)
+  if not can_go { put_all(&m, &h.program, 0, &to) }
+}
+
+// Says which blocks had no run in [way], or none to its end within [effort], by what [told] counts.
+positional fn say_unrun(m: &Shell.Shell, told: Examining.Told, effort: Effort.Effort, way: Examining.Way) {
   let untried = Examining.untried_words(&m.room, told.untried)
   if untried != "" { Shell.warn(m.room.joined([untried, ".\n"])) }
   let unended = Examining.unended_words(&m.room, told.unended)
   if unended != "" { Shell.warn(m.room.joined([unended, ".\n"])) }
   let unpaired = Examining.unpaired_words(&m.room, told.hidden, told.twice)
   // The reader runs no two runs, and the run of machine code has told of them.
-  if unpaired != "" and not tries.reads { Shell.warn(m.room.joined([unpaired, ".\n"])) }
-  let seconds = h.program.effort.test_seconds
-  let unread = Examining.unread_words(&m.room, told.unread, told.unread_at, seconds)
+  if unpaired != "" and way != .reads { Shell.warn(m.room.joined([unpaired, ".\n"])) }
+  let unread = Examining.unread_words(&m.room, told.unread.count, told.unread.at, effort.test_seconds)
   if unread != "" { Shell.warn(m.room.joined([unread, ".\n"])) }
+  let partial = Examining.one_way_words(&m.room, told, effort.test_steps)
+  if partial != "" { Shell.warn(m.room.joined([partial, ".\n"])) }
 }
 
 fn no_memory() -> bool {
@@ -286,10 +286,19 @@ positional fn has_plan(text: [u8]) -> bool {
 // Puts what the reading [p] tells behind [to], but for what is there, and for what one of the first [said] messages of
 // [to] says already in other words: the same code of the same line.
 positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, said: u32, to: &Look) {
+  let from = stack(Put)
+  put_more(&m, &p, said, &from, &to)
+}
+
+// How much of what a program tells was put behind a [Look]: its messages, the mistakes among them, and their bytes.
+struct Put { told: u32 = 0 wrong: u32 = 0 bytes: u32 = 0 }
+
+// Does [put_all] with what [p] tells since [from], which goes on to its end.
+positional fn put_more(m: &Shell.Shell, p: &Sourcing.Program, said: u32, from: &Put, to: &Look) {
   Sourcing.settle(&p)
-  var mistakes: u32 = 0
-  for one in p.told.used() {
-    if not Sourcing.is_remark(one.said) { mistakes += 1 }
+  var mistakes = from.wrong
+  for one in (p.told.used()[from.told..] else []) {
+    if not Sourcing.is_remark(one.said) { mistakes = sat(mistakes + 1) }
     let heard = to.heard.used()
     let is_there = any(for k in 0..length(heard) {
       heard[k].path == one.path
@@ -327,7 +336,9 @@ positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, said: u32, to: &Loo
   // A program that is read several times says the same of itself each time.
   if to.notes.count == 0 { m.room.push_all(&to.notes, p.notes.used()) }
   // What has no place in a source, such as a fault of `puckc`, stands among the messages alone.
-  if p.wrong > mistakes { m.room.push_all(&to.stops, p.messages.used()) }
+  let messages: [u8] = p.messages.used()
+  if p.wrong > mistakes { m.room.push_all(&to.stops, messages[from.bytes..] else "") }
+  from = Put(told = p.told.count, wrong = p.wrong, bytes = p.messages.count)
 }
 
 /// How far an edit is trusted, as a case says it.
@@ -594,6 +605,25 @@ positional fn any_command(comments: [u8]) -> bool {
   return false
 }
 
+/// Says in [room] how many lines `// puckc ..` of the asked files of [sources] a check that takes them together did not
+/// run, or nothing where there is none.
+export positional fn unrun_words(room: &Supplies.Supply, sources: [Assembling.Source]) -> [u8] {
+  var count: u32 = 0
+  for one in sources {
+    if not one.is_asked { continue }
+    let lines = stack(Texts.Cursor(rest = one.text))
+    while lines.rest != "" bound greatest(u32) {
+      if Texts.starts_with(text = lines.read_part('\n'), front = command) { count = sat(count + 1) }
+    }
+  }
+  if count == 0 { return "" }
+  return room.joined([
+    room.decimal(count),
+    if count == 1 then " line `// puckc ..` was" else " lines `// puckc ..` were",
+    " not run: `puckc check --each` runs them"
+  ])
+}
+
 /// Checks the program of [sources], among which some are cases, and says where what is told is not what they say.
 /// Returns the exit code.
 export positional fn together(
@@ -617,7 +647,13 @@ export positional fn together(
   // What was not tried or judged is said beside the verdict, so that no run passes over it in silence.
   if json { Shell.warn(found.notes.used()) } else { Shell.say(found.notes.used()) }
   if text.count == 0 {
-    if not json { Shell.say("All checks passed. The diagnostics match the case.\n") }
+    let unrun = unrun_words(&m.room, sources)
+    if not json {
+      Shell.say(if unrun == "" then "All checks passed. The diagnostics match the case.\n"
+          else m.room.joined(["No check failed. The diagnostics match the case. ", unrun, ".\n"]))
+    } else if unrun != "" {
+      Shell.warn(m.room.joined([unrun, ".\n"]))
+    }
     return CommandLine.success
   }
   if json { say_line(&m, (sources[0] else Assembling.Source()).path, text.used()) } else { Shell.say(text.used()) }

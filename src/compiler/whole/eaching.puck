@@ -72,6 +72,10 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   let own = stack(Lists.List(Shell.Path))
   m.room.push_all(&own, files.used())
   m.room.push_all(&own, pages.used())
+  if own.count == 0 {
+    Shell.warn("puckc: there is no `.puck` file or page to check\n")
+    return 2
+  }
   m.sort_paths(&own.used())
   var wrong: u32 = 0
   var halves: u32 = 0
@@ -79,6 +83,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   var unended: u32 = 0
   var unpaired: u32 = 0
   var unread: u32 = 0
+  var partial: u32 = 0
   // The lines of cases that could not run here, each behind its file.
   var missed: u32 = 0
   let unrun = stack(Lists.List(u8))
@@ -125,6 +130,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       if says(said, Examining.unended_here) { wrap(unended += 1) }
       if says(said, Examining.unpaired_here) { wrap(unpaired += 1) }
       if says(said, Examining.unread_here) { wrap(unread += 1) }
+      if says(said, Examining.one_way_here) { wrap(partial += 1) }
       // These are no JSON, so they are taken out and told with those of the other files.
       let kept = stack(Lists.List(u8))
       let lines = stack(Texts.Cursor(rest = said))
@@ -170,10 +176,11 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     }
   }
   if not json {
-    if wrong == 0 and unread != 0 {
+    if wrong == 0 and (unread != 0 or partial != 0) {
       Shell.say("No program of ")
       Shell.say_number(own.count)
-      Shell.say(" said or did otherwise than it should, but not every block was held.\n")
+      Shell.say(if unread != 0 then " said or did otherwise than it should, but not every block was held.\n"
+          else " said or did otherwise than it should, but not every block ran every way.\n")
     } else if wrong == 0 {
       Shell.say("All ")
       Shell.say_number(own.count)
@@ -220,6 +227,15 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       some_have(&m.room, unpaired),
       " blocks that take secrets and for which the check of two runs with other secrets did not run. ",
       "`puckc check <file>` says for how many.\n"
+    ])
+    if json { Shell.warn(what) } else { Shell.say(what) }
+  }
+  if partial != 0 {
+    let what = m.room.joined([
+      some_have(&m.room, partial),
+      " blocks that were",
+      Examining.one_way_here,
+      ". `puckc check <file>` names them and says why.\n"
     ])
     if json { Shell.warn(what) } else { Shell.say(what) }
   }
