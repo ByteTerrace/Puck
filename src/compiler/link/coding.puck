@@ -162,6 +162,17 @@ positional fn tell_fault(
   if chosen == .kind {
     return begins(&told, "PIR04 `float16` has no machine code, in `", name, "`; use `float32` or convert on the GPU")
   }
+  if made == .large {
+    told.write("R008 The stack frame of `")
+    told.write(name)
+    told.write("` is 16 MiB or more, which ")
+    return begins(
+      &told,
+      "",
+      target,
+      " does not take: one `sub` says up to where the pages of a frame are touched. Move large buffers off the stack",
+    )
+  }
   if chosen == .frame or made == .frame {
     told.write("R008 The stack frame of `")
     told.write(name)

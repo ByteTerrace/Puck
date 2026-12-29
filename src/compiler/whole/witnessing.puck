@@ -3,9 +3,9 @@
 /// WebAssembly and back ([WebReader]), and once with each tick played twice. A mistake in what the worlds use is a
 /// number like any other, and only this comparison hears it. Then it plays each `*.replay` that lies beside a world and
 /// holds it to the states that it says itself (`spec/input.md` §10). It also asks whether each world is one for every
-/// code that is made of it, which compares each replay tick by tick in every form ([OneWorld]), saves into worlds that run
-/// ([Followed]), and looks at what a replay leaves that somebody watches ([Watched]). Worlds that are asked for by name
-/// are not compared so, and then each replay is played in the three ways.
+/// code that is made of it, which compares each replay tick by tick in every form ([OneWorld]), saves into worlds that
+/// run ([Followed]), and looks at what a replay leaves that somebody watches ([Watched]). Worlds that are asked for by
+/// name are not compared so, and then each replay is played in the three ways.
 ///
 /// The runs that need nothing of each other go side by side, as many as the cores hold ([Apart.Pool]), and what is said
 /// of them stands in the order in which they were asked for.
@@ -50,7 +50,7 @@ const twice: Form = ("low", " as code for every x86-64 with each tick played twi
 export positional fn states(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let code = compared(&m, &typed)
   // A part says its lines to the run that asked for it, which names the folder itself.
-  if not CommandLines.given(&typed, CommandLine.opt_part) { say_folder(&m) }
+  if not CommandLines.given(&typed, CommandLine.opt_states_part) { say_folder(&m) }
   return code
 }
 
@@ -84,7 +84,9 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   wrong.kept.open(&kept_arena.source)
-  if let part = CommandLines.value(&typed, CommandLine.opt_part) { return OneWorld.try_part(&m, &wrong, home, part) }
+  if let part = CommandLines.value(&typed, CommandLine.opt_states_part) {
+    return OneWorld.try_part(&m, &wrong, home, part)
+  }
   // Before anything is composed or played, what the runs of the last time said goes.
   let said = Apart.said_folder(&m, home)
   if not m.clear(said) { return 1 }
@@ -121,9 +123,10 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   }
   let now = stack(Lists.List(Shell.Path))
   let out = m.room.joined([home, "/out/states"])
-  // All that follows has one build cache, whatever the folders of its stores: with one for each folder the modules of every
-  // replay were joined from nothing five times. It begins empty, so the first world compiles from nothing. What comes behind
-  // it takes from the cache, and a wrong one shows as another state. The checkout has its own, so two can do this at a time.
+  // All that follows has one build cache, whatever the folders of its stores, which each child run is told of: a plan is
+  // made once and taken by each run with the same sources, and proofs and code of functions that two plans share are made
+  // once. It begins empty, so the first world compiles from nothing. What comes behind it takes from the
+  // cache, and a wrong one shows as another state. The checkout has its own, so two can do this at a time.
   m.shared = m.room.joined([out, "/cache"])
   if not m.clear(m.shared) { return 1 }
   let pages = stack([Lists.List(Shell.Path); length(forms) + 1])
@@ -286,7 +289,7 @@ positional fn play_replays(
   pool.open(&m)
   for tape in tapes.used() {
     if tape.goes_on { continue }
-    let own = m.room.joined([Paths.name_of(tape.folder), "-", Paths.name_of(tape.file)])
+    let own = tape_name(&m, tape.folder, tape.file)
     for n in 0..ways {
       let form = replayed_form(n)
       let place = m.room.joined([out, "/replays/", way_name(form), "/", own])
@@ -294,9 +297,11 @@ positional fn play_replays(
       for word in stack([tape.folder, "--fresh", "--headless", "--replay", tape.file, "--out", place]) {
         m.room.push(&all, Shell.Path(text = word))
       }
-      if form.word != "" { for word in OneWorld.form_words(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) } }
+      if form.word != "" {
+        for word in OneWorld.form_words(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) }
+      }
       let log = m.room.joined([said, "/", way_name(form), "-", own, ".txt"])
-      pool.hand(&m, m.run_words(all.used()), log, Apart.few_cores, none)
+      pool.hand(&m, Apart.run_words(&m, all.used()), log, Apart.few_cores, none)
     }
   }
   var is_good = true
@@ -322,6 +327,22 @@ positional fn play_replays(
     Shell.say(if ways == 1 then "\n" else " and as both forms of WebAssembly\n")
   }
   return is_good
+}
+
+// What the replay [file] of the world in [folder] is called among all replays, for its store and for what its runs say.
+// Two files have two names, also two of one name in folders of one world: their runs go side by side.
+positional fn tape_name(m: &Shell.Shell, folder: [u8], file: [u8]) -> [u8] {
+  let below = file[length(folder)..] else ""
+  return m.room.joined([Paths.name_of(folder), below])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  tape_name(&m, "w/marks", "w/marks/night.replay") == "marks/night.replay"
+  tape_name(&m, "w/marks", "w/marks/late/night.replay") == "marks/late/night.replay"
 }
 
 // Holds the runs of the replay [file], which are the jobs of [pool] from [first] on, one for each of [ways], to what it
@@ -401,7 +422,7 @@ positional fn play(
       let behind: u32? = if is_first then none else 0
       let cores = if is_first then pool.most else Apart.few_cores
       let log = m.room.joined([said, "/", way_name(form), "-", Paths.name_of(folder), ".txt"])
-      pool.hand(&m, m.run_words(played(&m, folder, place, form)), log, cores, behind)
+      pool.hand(&m, Apart.run_words(&m, played(&m, folder, place, form)), log, cores, behind)
     }
   }
   var is_whole = true

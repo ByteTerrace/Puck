@@ -1,4 +1,5 @@
-/// Trials of what `puckc check` keeps and of its processes, with a `puckc` that is started as a person starts it:
+/// Trials of what `puckc check` and the builds keep, and of the processes of `check`, with a `puckc` that is started as
+/// a person starts it, from the root of the checkout:
 ///
 ///     checktrials <puckc> <folder>
 ///
@@ -11,6 +12,11 @@
 ///   module that others import and of one that imports it.
 /// - Whether a module that is known is read as when it was checked, where the check of another one reads it.
 /// - Whether a check whose cache never settles tells what is wrong with the sources, and that it did not settle.
+/// - Whether a program that `link` takes from the cache is the one that it makes without it, and whether a `run` into
+///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, and with
+///   `--cache-fault` the changed byte is found. Where nothing can be written into the cache folder, `link` says so.
+/// - Whether `link` proves a caller again where only what its callee says changed, and makes its code again where only
+///   what is written into it did.
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
@@ -84,6 +90,9 @@ fn command(start: ptr) -> u32 {
   try_mistakes(&r)
   try_known(&r)
   try_unsettled(&r)
+  try_link(&r)
+  try_recall(&r)
+  try_run(&r)
   try_files(&r)
   try_ended(&r)
   try_rights(&r)
@@ -342,6 +351,179 @@ positional fn try_unsettled(r: &Run) {
   let praise = Texts.find(text = result.text, part = "All checks passed") else 0
   hold(&r, "  and the result says so in front of the praise", result.code == 1 and place < praise, result.text)
   hold(&r, "  and with 0 once nothing is doubted", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
+}
+
+// ---- What builds keep
+
+const built: [u8] = """
+module Built
+fn twice(n: u32 in 0..100) -> u32 { return n * 2 }
+entry(start: ptr) -> u32 { return twice(n = 4) }
+
+"""
+
+const narrow: [u8] = "fn small(x: u32) -> u32 in 0..=3 { return min(x, 3) }\n"
+const wide: [u8] = "fn small(x: u32) -> u32 in 0..=9 { return min(x, 3) }\n"
+const begins: [u8] = "entry(start: ptr) -> u32 { return use_it(x = 5) }\n"
+
+// The two sides of a callee that is small enough to be written into its caller, around the number that it adds.
+const added: [[u8]] = [
+  "fn add(x: u32) -> u32 { return wrap(x + ",
+  ") }\nfn use_it(x: u32) -> u32 {\n  var s: u32 = 0\n  for i in 0..x { s = wrap(s + add(x = i)) }\n  return s\n}\n",
+]
+
+const world: [u8] = """
+module Count
+state { ticks: u32 = 0 }
+tick { wrap(ticks += 1) }
+world counter {
+  rate 60
+  Count()
+  budget { cpu 64 KiB, gpu 0 }
+}
+
+"""
+
+// The code of `puckc` with the arguments [words] and all that it says.
+positional fn said_of(r: &Run, words: [[u8]]) -> Result {
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words, Children.Within(), &r.program.room, &said, &r.why) else Children.End(code = 1)
+  return Result(code = end.code, text = said.used())
+}
+
+// Holds that the command ended with 0, or not with it, and that it said [part].
+positional fn says(r: &Run, what: [u8], words: [[u8]], is_right: bool, part: [u8]) {
+  let one = said_of(&r, words)
+  let is_said = Texts.find(text = one.text, part = part) != none
+  hold(&r, what, (one.code == 0) == is_right and is_said, one.text)
+}
+
+positional fn text_of(r: &Run, name: [u8]) -> [u8] {
+  return FileSystem.read_whole(path(&r, name), &r.program.room, stack(SystemErrors.Failure)) else ""
+}
+
+const found: [u8] = "the changed byte of a cached result was found"
+
+positional fn try_link(r: &Run) {
+  write(&r, "link/built.puck", built)
+  let source = path(&r, "link/built.puck")
+  let kept = path(&r, "link/kept")
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  for nth in 0..3u32 {
+    let out = path(&r, stack(["link/one/built.exe", "link/two/built.exe", "link/fresh/built.exe"])[nth])
+    let cache = if nth == 2 then path(&r, "link/empty") else kept
+    let words = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", cache, "--cache-report"])
+    let part: [u8] = if nth == 1 then "cache: the program: 1 results taken, 0 made" else "cache: the program: 0 results"
+    says(
+      &r,
+      stack(["a program is linked", "  and taken whole the next time", "  and made with nothing cached"])[nth],
+      words,
+      true,
+      part,
+    )
+  }
+  let told = said_of(
+    &r,
+    stack([
+      "link",
+      source,
+      "--platform",
+      system,
+      "--out-file",
+      path(&r, "link/two/built.exe"),
+      "--cache-at",
+      kept,
+      "--cache-report"
+    ]),
+  )
+  let is_denied = Texts.find(text = told.text, part = "takes nothing from it") != none
+  hold(&r, "  and `link` is not told of as a command that keeps nothing", told.code == 0 and not is_denied, told.text)
+  let first = text_of(&r, "link/one/built.exe")
+  let is_same = first != ""
+      and first == text_of(&r, "link/two/built.exe")
+      and first == text_of(&r, "link/fresh/built.exe")
+  hold(&r, "  and all three are the same bytes", is_same, "")
+  let out = path(&r, "link/one/built.exe")
+  let verify = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-verify"])
+  says(&r, "  and `--cache-verify` makes it again and agrees", verify, true, "")
+  let fault = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-fault"])
+  says(&r, "  and `--cache-fault` is found", fault, false, found)
+  // A file where the folder of the cache should be, so nothing can be kept.
+  write(&r, "link/blocked", "")
+  let unkept = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", path(&r, "link/blocked")])
+  says(&r, "  and one that cannot keep says so and links", unkept, true, "could not be written")
+}
+
+// The function that indexes four bytes with what [callee] gives, whose text is the same whatever that is.
+positional fn user(r: &Run, callee: [u8]) -> [u8] {
+  return r.program.room.joined([
+    "fn use_it(x: u32) -> u32 {\n  let t = stack([u8; 4])\n  t[", callee, "(x = x)] = 1\n  return u32(t[0])\n}\n"
+  ])
+}
+
+// A caller whose text stays while what its callee says changes, so that the proof of before must not be taken, and one
+// into which the callee is written, so that the code of before must not be.
+positional fn try_recall(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let kept = path(&r, "recall/kept")
+  let out = path(&r, "recall/built.exe")
+  let near = path(&r, "recall/near.puck")
+  let near_words = stack(["link", near, "--platform", system, "--out-file", out, "--cache-at", kept])
+  write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", narrow, r.user("small"), begins]))
+  says(&r, "a proof is kept", near_words, true, "")
+  write(&r, "recall/near.puck", r.program.room.joined(["module Near\n", wide, r.user("small"), begins]))
+  says(&r, "  and not taken once the callee says more", near_words, false, "error R011")
+  let far = path(&r, "recall/far.puck")
+  let small = path(&r, "recall/small.puck")
+  let far_words = stack(["link", far, small, "--platform", system, "--out-file", out, "--cache-at", kept])
+  write(&r, "recall/far.puck", r.program.room.joined(["module Far\nimport Small\n", r.user("Small.small"), begins]))
+  write(&r, "recall/small.puck", r.program.room.joined(["module Small\nexport ", narrow]))
+  says(&r, "  nor of a callee in another module", far_words, true, "")
+  write(&r, "recall/small.puck", r.program.room.joined(["module Small\nexport ", wide]))
+  says(&r, "  once that says more", far_words, false, "error R011")
+  let inlined = path(&r, "recall/inlined.puck")
+  for nth in 0..3u32 {
+    let body: [u8] = if nth == 0 then "1" else "2"
+    write(&r, "recall/inlined.puck", r.program.room.joined(["module Inlined\n", added[0], body, added[1], begins]))
+    let cache = if nth == 2 then path(&r, "recall/empty") else kept
+    let to = path(&r, stack(["recall/one.exe", "recall/two.exe", "recall/cold.exe"])[nth])
+    says(
+      &r,
+      stack(["code is kept", "  and made anew where a callee within it changes", "  as with nothing cached"])[nth],
+      stack(["link", inlined, "--platform", system, "--out-file", to, "--cache-at", cache]),
+      true,
+      "",
+    )
+  }
+  let warm = text_of(&r, "recall/two.exe")
+  hold(&r, "  to the same bytes", warm != "" and warm == text_of(&r, "recall/cold.exe"), "")
+  hold(&r, "  which are not those of before", warm != text_of(&r, "recall/one.exe"), "")
+}
+
+// The plans of `run`, which the store of one run does not have when the next one has another.
+positional fn try_run(r: &Run) {
+  write(&r, "run/count.puck", world)
+  let source = path(&r, "run/count.puck")
+  let kept = path(&r, "run/kept")
+  let taken: [u8] = "cache: the plan of counter taken"
+  let outs = stack([path(&r, "run/one"), path(&r, "run/two"), path(&r, "run/three"), path(&r, "run/four")])
+  for nth in 0..4u32 {
+    let words = stack([
+      "run", source, "--fresh", "--headless", "--ticks", "1", "--out", outs[nth], "--cache-at", kept,
+      stack(["--cache-report", "--cache-report", "--cache-verify", "--cache-fault"])[nth]
+    ])
+    let part: [u8] = if nth == 0 then "cache: the plan of counter made"
+        else if nth == 1 then taken
+        else if nth == 2 then ""
+        else found
+    says(&r, stack([
+        "a world runs",
+        "  and its plan is taken for another folder",
+        "  and `--cache-verify` agrees",
+        "  and `--cache-fault` is found",
+      ])[nth], words, nth != 3, part)
+  }
 }
 
 // ---- What the threads have

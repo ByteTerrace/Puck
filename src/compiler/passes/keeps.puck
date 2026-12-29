@@ -229,6 +229,9 @@ positional fn look(
     own.places[k] = own.places[min(own.count, most_places - 1)]
   }
   if own.count == 0 { return false }
+  let held = stack([u32; 4])
+  let is_followed = follow(&c, &own, body, &held, most_deep, false) else { return false }
+  if not is_followed { return false }
   var cost: u32 = 0
   for one in c.order(body) {
     cost = sat(cost + c.cost(one))
@@ -432,7 +435,7 @@ positional fn keep(c: &Edited.Code, own: &Loop, at: u32) {
     has[k] = slots.count
     c.room.push(&slots, Edited.Slot(start = start, param = param, next = nowhere, give = give))
   }
-  follow(&c, &own, body, &now, most_deep) else { return }
+  let _ = follow(&c, &own, body, &now, most_deep, true) else { return }
   for k in 0..own.count {
     if has[k] < had { continue }
     if has[k] < slots.count { if let slot = &slots.used()[has[k]] { slot.next = now[k] } }
@@ -536,18 +539,20 @@ positional fn begins_there(c: &Edited.Code, at: u32, spot: Spot, start: u32) -> 
 }
 
 // Takes the loads and stores of the places out of [region]. [now] has what they hold in front of it, and behind it
-// then.
+// then. Unless it [takes], it changes nothing. It returns `false` where branches stand in each other deeper than it
+// follows, which [look] asks before anything is changed.
 positional fn follow(
   c: &Edited.Code,
   own: &Loop,
   region: u32,
   now: &[u32; 4],
   left: u32 in 0..=most_deep,
-) depth most_deep + 2 bound 1 << 20 {
-  if left == 0 { return }
+  takes: bool,
+) -> bool depth most_deep + 2 bound 1 << 20 {
+  if left == 0 { return false }
   for one in c.own(region) {
     let step = c.step(one)
-    if step.op == .load or step.op == .store {
+    if (step.op == .load or step.op == .store) and takes {
       let spot = address_of(&c, one)
       let nth = first(for k in 0..own.count where is_one(own.places[k], spot)) else { continue }
       if step.op == .load { c.replace(c.result(one), now[nth]) } else { now[nth] = c.stand(c.read_at(one, 0)) }
@@ -555,7 +560,7 @@ positional fn follow(
       continue
     }
     // Memory is what it would be at this fault: each place has what the turns up to here stored.
-    if step.op == .fault {
+    if step.op == .fault and takes {
       for k in 0..own.count {
         let spot = own.places[k]
         let row = c.step(spot.step)
@@ -571,8 +576,11 @@ positional fn follow(
       first[k] = now[k]
       second[k] = now[k]
     }
-    follow(&c, &own, step.region, &first, left - 1) else { return }
-    if step.other != 0 { follow(&c, &own, step.other, &second, left - 1) else { return } }
+    let is_first = follow(&c, &own, step.region, &first, left - 1, takes) else { return false }
+    let is_second = if step.other == 0 then true
+        else (follow(&c, &own, step.other, &second, left - 1, takes) else false)
+    if not is_first or not is_second { return false }
+    if not takes { continue }
     for k in 0..own.count {
       if first[k] == second[k] {
         now[k] = first[k]
@@ -581,6 +589,7 @@ positional fn follow(
       now[k] = given_by(&c, one, first[k], second[k])
     }
   }
+  return true
 }
 
 // A result of the branch [at] that is [one] in its first side and [two] in the other, a new one if it has none.
@@ -1315,6 +1324,35 @@ example {
   left_of(faults, false) == (1, 0, 2)
   // The copy stores nothing, and the loop as it was stands behind the question.
   left_of(sums_a_row, false) == (1, 1, 2)
+}
+
+// Whether [follow] finds [left] branches enough for the loop of [source], asked without changing it.
+positional fn followed(source: [u8], left: u32 in 0..=most_deep) -> bool {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 18]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  let now = stack([u32; 4])
+  for at in c.order(0) {
+    if c.step(at).op != .loop { continue }
+    let own = stack(Loop)
+    return follow(&c, &own, c.step(at).region, &now, left, false) else false
+  }
+  return false
+}
+
+// Where it has not enough it says so. The store of [one_way] lies behind a branch inside the body.
+example {
+  followed(one_way, 2) and followed(counts, 1)
+  not followed(one_way, 1) and not followed(counts, 0)
 }
 
 // Where the place stays in memory.

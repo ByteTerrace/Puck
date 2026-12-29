@@ -141,11 +141,7 @@ fn says_text(text: [u8]) -> bool {
 /// the worlds that somebody plays: one for each world of the release, as a launch without a replay has them. The node
 /// begins those that the text names, and the others when a world asks for one. Returns how many there are, or 0 after
 /// logging a refusal.
-export fn worlds(
-  text: [u8],
-  name: [u8; 32],
-  to: &[Boots.Entry; Boots.worlds_most],
-) -> u32 in 0..=Boots.worlds_most {
+export fn worlds(text: [u8], name: [u8; 32], to: &[Boots.Entry; Boots.worlds_most]) -> u32 in 0..=Boots.worlds_most {
   let r = stack(ReplayFiles.Reader)
   let head = stack(ReplayFiles.Head)
   r.open(lent(name = name))

@@ -559,3 +559,18 @@ export positional fn step_of(f: &Facts, c: &Edited.Code, at: u32, slot: Edited.S
   f.left = most_steps
   return if f.keeps(&c, at, slot.next, slot.param, slot.start, deepest) then 0 else none
 }
+
+/// Between which numbers [value] lies: by its range, and by what [learn] found of how it lies to constants.
+export positional fn bounded(f: &Facts, c: &Edited.Code, value: u32) -> Bounds.Range {
+  var found = f.range(&c, value)
+  let own = f.class(value)
+  let all = Bounds.whole(c.type(value)) else { return found }
+  for one in f.known.used() {
+    if one.low == nowhere and one.high == own {
+      found = found.meet(Bounds.between(one.gap, all.high.near()))
+    } else if one.high == nowhere and one.low == own {
+      found = found.meet(Bounds.between(all.low.near(), -i256(one.gap)))
+    }
+  }
+  return found
+}
