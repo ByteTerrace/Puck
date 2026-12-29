@@ -124,19 +124,31 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   return switched(&m, store, m.room.joined([folder, "left.replay"]), stranger.plan)
 }
 
-// Has the author's host go over to a [plan] of which nothing says what code it has. It leaves the question to the
-// node, whose line has to name that plan and not only the one that the world has. Returns what went wrong, or nothing.
+// Has the host go over to a [plan] that no release goes back to, which it refuses, and then the author's host, to which
+// nothing says what code it has. That one leaves the question to the node, whose record has to name that plan and not
+// only the one that the world has. Returns what went wrong, or nothing.
 positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> [u8] {
   Shell.remove(m.room.joined([store, "/code/x86-64/", plan]))
-  let more = m.room.joined(["--follow\0--switch\0", "20\0", plan, "\0"])
+  let to = m.room.joined(["--switch\0", "20\0", plan, "\0"])
+  let refused = launched(&m, store, file, to, "100") else { return "cannot start the host" }
+  if refused != 1 or not names_refused(&m, store, plan) {
+    return m.room.joined(["the host ends with ", m.room.decimal(refused), " and does not name the plan it refuses"])
+  }
+  let more = m.room.joined(["--follow\0", to])
   let code = launched(&m, store, file, more, "100") else { return "cannot start the host" }
   if code != 4 { return m.room.joined(["the host ends with ", m.room.decimal(code), " for a plan without code"]) }
+  return if names_refused(&m, store, plan) then "" else "the node does not name the plan that has no code"
+}
+
+// Whether a record of the log of [store] says that the [plan] was refused, or that another was for what is wrong with it.
+positional fn names_refused(m: &Shell.Shell, store: [u8], plan: [u8]) -> bool {
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
   while length(lines.rest) > 0 bound greatest(u32) {
     let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
-    if record.kind == .refused and Texts.starts_with(text = record.digest, front = plan) { return "" }
+    let named = if record.of_plan == "" then record.digest else record.of_plan
+    if record.kind == .refused and Texts.starts_with(text = named, front = plan) { return true }
   }
-  return "the node does not name the plan that has no code"
+  return false
 }
 
 // Plays the replay that lies beside the harbor by the host, which `puckc run` never does: it names four worlds, and

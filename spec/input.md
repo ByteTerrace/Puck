@@ -757,8 +757,8 @@ writes to the store, and it holds to this for the whole launch. Only the log tel
 ## 11. What a run says as data
 
 Lines of the store's `log.txt` that begin with `puck.record.` are records, and the other lines are for people, whose
-words can change. What a program learns of a run it takes from records alone. The node writes them into the file and
-shows them to nobody. [`RunRecords`](../src/std/contracts/runrecords.puck) writes and reads them: one line each, fields
+words can change. What a program learns of a run it takes from records alone. The node and the host write them into
+the file and show them to nobody. [`RunRecords`](../src/std/contracts/runrecords.puck) writes and reads them: one line each, fields
 in a fixed order with one blank between them, and ` .` at the end. A record that is cut, damaged or of another version is
 an error that is told, never a line that is passed over.
 
@@ -770,8 +770,12 @@ an error that is told, never a line that is passed over.
 | `replay` | name, WorldId, ticks, digest | the replay in bytes that was recorded |
 | `unrecorded` | name, why | a world is not recorded |
 | `accepted` | name, WorldId, plan, tick | a world took a plan |
-| `refused` | name, WorldId, plan, code of the refusal | a world did not come to take a plan |
+| `refused` | name, WorldId, plan, plan the refusal is of where that is another or `-`, `prepare` or the tick of the switch, why | a world did not come to take a plan |
 | `stopped` | name, WorldId, last whole tick, why | a world stopped by a fault |
+
+The why of `refused` and `stopped` goes to the end of the record. A refusal that has a code says that alone, as `NOD05`,
+and one without says it in words. A [report](#6-prepare-switch-and-report) of the same refusal is made from the same
+values.
 
 The verdicts are `same`, `differs`, `unsaid` (the text names no state), `stateless`, `absent` (no world of the name runs
 by itself), `unreached` and `unasked` (the run ended before the tick: by itself, or as asked). A run of a text has one

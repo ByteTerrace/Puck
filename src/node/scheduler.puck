@@ -745,6 +745,11 @@ positional fn explained(why: Refusals.Why, room: &[u8]) -> [u8] {
   return line.shortened()
 }
 
+// Returns true if what is wrong with [plan] is of the plan that the host was asked for last, which is another one.
+positional fn is_of_another(w: &World, plan: [u8; 32]) -> bool {
+  return w.wanted != plan and not Views.is_zero(of = w.wanted)
+}
+
 // Writes what [explained] does, and which data is missing ([find_data]). The line that this belongs to names [plan]. A
 // replay, a save or a migration can need another one, and what is wrong with that one is told with its name.
 positional fn told(w: &World, why: Refusals.Why, plan: [u8; 32], room: &[u8]) -> [u8] {
@@ -754,7 +759,7 @@ positional fn told(w: &World, why: Refusals.Why, plan: [u8; 32], room: &[u8]) ->
     line.write(": ")
     line.write(w.candidate.reason[0..min(w.candidate.reason_length, reason_room)])
   }
-  if w.wanted != plan and not Views.is_zero(of = w.wanted) {
+  if w.is_of_another(plan) {
     fill(&line, ": this is of the plan %", 0, 0, w.wanted, "", "")
   }
   return line.shortened()
@@ -5018,7 +5023,7 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
     let reason = w.candidate.reason[0..min(w.candidate.reason_length, reason_room)]
     // A report is printable ASCII (`spec/input.md` §6).
     for k in 0..length(reason) { if reason[k] < ' ' or reason[k] > '~' { reason[k] = '?' } }
-    report(host, &w, g.plan, "refused # $", w.candidate.at, reason)
+    refuse_switch(host, &w, g.plan, reason)
     discard(host, &node, &w, &g)
     node.hand(&w, .none)
   }
@@ -5163,11 +5168,22 @@ positional fn consider(host: Host, node: &State, w: &World) -> bool {
   return false
 }
 
+// Says as data and for people, from the same values, that w did not come to take [plan] while it was prepared.
 positional fn refuse_prepare(host: Host, w: &World, plan: [u8; 32], why: Refusals.Why) {
   let code = stack(Texts.Writer(to = stack([u8; 8])))
   Refusals.put_code(&code, why)
-  log_of_plan(host, &w, RunRecords.Record(kind = .refused, why = code.shortened()), plan)
+  let other = stack(Texts.Writer(to = stack([u8; 64])))
+  if w.is_of_another(plan) { other.write_hex(w.wanted) }
+  let record = RunRecords.Record(kind = .refused, of_plan = other.shortened(), why = code.shortened())
+  log_of_plan(host, &w, record, plan)
   report(host, &w, plan, "refused prepare $", 0, w.told(why, plan, stack([u8; why_room])))
+}
+
+// What [refuse_prepare] does for the switch to [plan], which was refused at the tick of the candidate for [reason].
+positional fn refuse_switch(host: Host, w: &World, plan: [u8; 32], reason: [u8]) {
+  let at = w.candidate.at
+  log_of_plan(host, &w, RunRecords.Record(kind = .refused, stage = .switching, tick = at, why = reason), plan)
+  report(host, &w, plan, "refused # $", at, reason)
 }
 
 // Reports that w plays [plan] since [World.accepted].
