@@ -85,6 +85,10 @@ export flags Marks: u32 {
   /// A struct with a default that has no number since of a mistake, which was said where that is. A default that its
   /// member cannot have at all is not one of these: without it the member has none.
   unsaid = 2097152
+  /// The id type that a module declares (`spec/lang.md`, Ids), or an open type that stands for one. The first is a
+  /// struct of one number, which counts from 1 to `count`, and `called` lists the modules that convert it beside
+  /// `home`. Nothing reads that number as a member unless it is one of these.
+  id = 4194304
 }
 
 /// What follows for a type from what it is made of.
@@ -116,6 +120,7 @@ export flags Traits: u32 {
   hides = 8388608      /// Some number of it is a secret.
   leads = 16777216     /// It is or holds a view or a reference of what hides a secret.
   writes_through = 33554432  /// It is or holds a view through which something can be written.
+  holds_id = 134217728       /// It is an id type that a module declares, or holds one.
 }
 
 /// Which type it is. Two are the same if all of these are.
@@ -138,7 +143,8 @@ export struct Type {
   retired: u32 = 0
   given: u32 = 0
   facts: u32 = 0
-  /// Of an enum the member in which JSON has the name of the variant, beside those of what that holds, or 0.
+  /// Of an enum the member in which JSON has the name of the variant, beside those of what that holds, or 0. Of an id
+  /// type the run of the names of the modules that convert it ([Marks.id]), or 0.
   called: u32 = 0
   /// The numbers left open by which it goes, as types: the length of an array, with `count` the greatest that it can
   /// be, or the least and the greatest number of one with limits, of which `low` and `high` hold the furthest. One of
@@ -180,6 +186,9 @@ export struct Row {
   bytes: u32 = 0
   align: u32 = 1
   room: u32 = 0
+  /// Of a `T?` that is one number the pattern that stands for `none`, as its bits; a value is stored as itself. `none`
+  /// for every other type.
+  none: u128? = none
   /// Where the parts of a struct or a population lie in it ([Measures.place]), and where the numbers of any type do, a
   /// u32 for each. An array is one number, whatever it holds.
   offsets: u32 = 0
@@ -527,6 +536,7 @@ const of_any: Traits = .open
     | .hides
     | .leads
     | .writes_through
+    | .holds_id
 const of_all: Traits = .can_start | .has_zero | .begins | .total | .constant | .fits
 
 // What nothing keeps from being zero has a value to begin with.
@@ -617,11 +627,11 @@ positional fn know(t: &Table, row: &Row) {
     population {
       t.know_pool(&row, of)
       let taken = (of.traits & (.addressed | .floating | .broken)) | when(of.has(.addressed), .holds_address)
-      startable | .peopled | .in_place | taken
+      startable | .peopled | .in_place | taken | (of.traits & .holds_id)
     }
     reference, owner {
       t.leaf(.ptr, 1, 0)
-      startable | (of.traits & .open) | when(of.traits & (.hides | .leads) != .none, .leads)
+      startable | (of.traits & (.open | .holds_id)) | when(of.traits & (.hides | .leads) != .none, .leads)
     }
     view { t.know_view(&row, of) }
     behaviour {
@@ -638,27 +648,35 @@ positional fn know(t: &Table, row: &Row) {
       (some & (.open | .broken)) | .entries
     }
     maybe {
-      // An optional view has a length that no view has where it is none. Others take a truth value.
-      t.take_leaves(of)
-      if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
-      // A member keeps it as an enum of two variants: whether it is there in the first byte, and then what it is.
-      let held = stack(Measures.Extent)
-      var fits = false
-      if let one = extent(of) {
-        held.hold(one)
-        fits = true
-      }
-      if let all = tagged(held, fits) {
-        row.take(all.all)
-        row.room = all.room
+      if let pattern = none_of(of) {
+        // One number.
+        t.take_leaves(of)
+        row.none = pattern
+        row.bytes = of.bytes
+        row.align = of.align
       } else {
-        row.bytes = too_large
+        // An optional view has a length that no view has where it is none. Others take a truth value.
+        t.take_leaves(of)
+        if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
+        // A member keeps it as an enum of two variants: whether it is there in the first byte, and then what it is.
+        let held = stack(Measures.Extent)
+        var fits = false
+        if let one = extent(of) {
+          held.hold(one)
+          fits = true
+        }
+        if let all = tagged(held, fits) {
+          row.take(all.all)
+          row.room = all.room
+        } else {
+          row.bytes = too_large
+        }
       }
       // Whoever says nothing of one means `none`.
       // By a size that is not known lie the bytes of what may be none of an open type.
       startable
           | .begins
-          | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
+          | (of.traits & (.open | .packs | .holds_name | .holds_id | .broken | .hides | .leads))
           | when(of.has(.open), .packs)
     }
     record { t.know_record(&row) }
@@ -715,6 +733,14 @@ positional fn know(t: &Table, row: &Row) {
       | when(stands, .stands)
 }
 
+// The pattern of `none` where `T?` of the type [of] is one number. No id is 0.
+positional fn none_of(of: Row) -> u128? {
+  return if of.is.form == .record and of.says(.id) then 0 else none
+}
+
+/// Whether [row] is an id type that a module declares, and not an open type that stands for one.
+export positional fn is_declared_id(row: Row) -> bool { return row.is.form == .record and row.is.marks & .id != .none }
+
 positional fn array(of: Row, count: u32) -> Measures.Extent? {
   let one = extent(of) else { return none }
   return one.array(count)
@@ -770,7 +796,7 @@ positional fn know_view(t: &Table, row: &Row, of: Row) -> Traits {
   let leads = of.traits & (.hides | .leads) != .none
   return startable
       | .holds_view
-      | (of.traits & (.open | .broken))
+      | (of.traits & (.open | .broken | .holds_id))
       | when(is_run, .run | .constant)
       | when(leads, .leads)
       | when(marks & .writes != .none or of.has(.writes_through), .writes_through)
@@ -800,7 +826,7 @@ positional fn know_record(t: &Table, row: &Row) -> Traits {
     for spot in t.types(part.spots) { t.put(&t.spots, sat(at + spot)) }
   }
   row.take(if fits then place.closed() else none)
-  some = some | when(row.says(.asks), .in_place) | when(row.says(.names), .holds_name)
+  some = some | when(row.says(.asks), .in_place) | when(row.says(.names), .holds_name) | when(row.says(.id), .holds_id)
   every = every | when(row.says(.names), .begins)
   if row.says(.fails) { every = every & ~.can_start }
   if row.says(.fails_zero) { every = every & ~.has_zero }
@@ -841,7 +867,7 @@ positional fn know_choice(t: &Table, row: &Row) -> Traits {
     row.bytes = too_large
   }
   let optional = row.says(.optional)
-  return (some & (.open | .holds_name | .hides | .leads))
+  return (some & (.open | .holds_name | .holds_id | .hides | .leads))
       | when(has_zero, startable)
       | when(row.says(.set), .total)
       | when(optional, .begins | (some & .in_place))
@@ -961,6 +987,30 @@ export positional fn is_held(t: &Table, type: u32, nth: u32) -> bool {
     if is.form == .choice { return left != 0 }
     if is.form == .maybe {
       if left == 0 { return false }
+      left -= 1
+      of = is.of
+      continue
+    }
+    if is.form != .record { return false }
+    let firsts = t.firsts(of)
+    var which: u64 = 0
+    for k in 0..length(firsts) { if firsts[k] <= left { which = k } }
+    left = sat(left - (firsts[which] else 0))
+    of = (t.parts(is.parts)[which] else Part()).type
+  }
+  return false
+}
+
+/// Whether the atom [nth] of a value of [type] says whether a `T?` is there that is one number ([Row.none]), by a path
+/// of members alone. Such an atom is no number of its own where the value is handed over or lies.
+export positional fn is_folded(t: &Table, type: u32, nth: u32) -> bool {
+  var of = type
+  var left = nth
+  for _ in 0..=2 * most_deep {
+    let row = t.row(of)
+    let is = row.is
+    if is.form == .maybe {
+      if left == 0 { return row.none != none }
       left -= 1
       of = is.of
       continue

@@ -148,7 +148,8 @@ positional fn is_ranked_by(f: Modules.Function, n: u64) -> bool {
 // the function that leaves it open says it.
 positional fn may_rank(types: &Types.Table, type: u32) -> bool {
   let row = types.row(type)
-  if row.is.form == .open { return true }
+  // An id has the order of its number.
+  if row.is.form == .open or Types.is_declared_id(row) { return true }
   if row.is.form == .choice { return row.is.marks & (.set | .optional) == .none and row.traits & .holds == .none }
   let kind = row.is.kind
   let is_number = kind.is_integer() or kind == .fixed32 or kind == .fixed64 or kind == .unit64 or kind == .bool

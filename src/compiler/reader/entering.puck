@@ -144,6 +144,7 @@ positional fn enter(c: &Writing.Writer, node: u32) {
         if c.s.word(node, if c.s.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice,
       )
     }
+    Id { declared(&c, node, .id) }
     State { state(&c, node) }
     Constant, Rules {
       // One whose value a file has is written again behind the module, and says nothing from then on.

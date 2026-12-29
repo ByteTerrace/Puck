@@ -750,6 +750,16 @@ positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> 
     )
     return s.desk.unknown
   }
+  if s.row(open).is.marks & .id != .none and s.row(type).is.marks & .id == .none {
+    s.tell(
+      .T011,
+      node,
+      "`{a}` stands for an id type, which `{b}` is not\nhelp: Declare one, as in `id Name: u32`.",
+      s.text(s.row(open).is.name),
+      told(&s, type),
+    )
+    return s.desk.unknown
+  }
   if s.row(open).is.marks & .zeroed != .none and s.row(type).traits & .has_zero == .none {
     s.tell(
       .T011,

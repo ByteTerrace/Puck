@@ -20,6 +20,7 @@ export positional fn all(c: &Writing.Writer) {
       state { declaration(&c, one.node, .Field, 0, true) }
       choice { declaration(&c, one.node, .EnumValue, 0, false) }
       flags { declaration(&c, one.node, .EnumValue, 0, false) }
+      id { }
     }
   }
 }

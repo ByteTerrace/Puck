@@ -174,11 +174,14 @@ positional fn members(p: &Maker, types: &Types.Table, type: u32) -> u8 {
   p.room.push(&p.shaped, key)
   let made: u8 = wrap(u8(p.shaped.count))
   // They lie there as the words come, each on a multiple of its own size, and whether something is there at all stands
-  // behind it (`spec/abi.md` §1).
+  // behind it, unless the number says that itself (`spec/abi.md` §1).
   let atoms = types.atoms(type)
-  let first: u64 = if types.row(type).is.form == .maybe then 1 else 0
+  let row = types.row(type)
+  let first: u64 = if row.is.form == .maybe and row.none == none then 1 else 0
   var at: i64 = 0
-  for k in first..length(atoms) { at = put_member(&p, &types, atoms[k], at, made) }
+  for k in first..length(atoms) {
+    if not types.is_folded(type, sat(u32(k))) { at = put_member(&p, &types, atoms[k], at, made) }
+  }
   if first != 0 { if let one = atoms[0] { let _ = put_member(&p, &types, one, at, made) } }
   return made
 }
@@ -235,6 +238,7 @@ positional fn put_member(p: &Maker, types: &Types.Table, atom: u32, at: i64, sha
 positional fn words(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(Word)) {
   let atoms = types.atoms(type)
   for k in 0..length(atoms) {
+    if types.is_folded(type, sat(u32(k))) { continue }
     let atom = atoms[k]
     let row = types.row(atom)
     let secret = SecretShapes.declared(&types, atom, []) != 0
@@ -366,7 +370,7 @@ positional fn lies(p: &Maker, all: [Word], is_result: bool, before: u32, to: &La
 positional fn handed(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(Word)) {
   if type == 0 { return }
   let is = types.row(type).is
-  if is.form != .maybe {
+  if is.form != .maybe or types.row(type).none != none {
     words(&p, &types, type, &to)
     return
   }

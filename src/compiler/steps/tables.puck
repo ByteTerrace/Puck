@@ -229,6 +229,14 @@ export positional fn lays(
     }
     return next
   }
+  if let pattern = row.none {
+    // Its two numbers make one: the value itself, or the pattern of `none`.
+    let flag = numbers[min(next, greatest(u32))] else Edges.End()
+    let value = numbers[min(sat(next + 1), greatest(u32))] else Edges.End()
+    let size = min(row.bytes, 16)
+    puts(&image, at, size, if flag == Edges.End() then Edges.of(i256(pattern)) else value)
+    return sat(next + 2)
+  }
   if is.form == .maybe {
     let flag = numbers[min(next, greatest(u32))] else Edges.End()
     next = sat(next + 1)

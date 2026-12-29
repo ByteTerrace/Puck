@@ -38,10 +38,16 @@ export positional fn leaves(l: &Lowered.Lowered, type: u32, to: &Lists.List(Pir.
   if type == 0 { return }
   let is = l.row(type).is
   let all = stack(Lists.List(Lowered.Piece))
-  let inner = if is.form == .maybe then is.of else type
-  l.pieces_of(inner, 0, &all)
+  let is_beside = is_flagged(&l, type)
+  l.pieces_of(if is_beside then is.of else type, 0, &all)
   for one in all.used() { l.c.room.push(&to, one.type) }
-  if is.form == .maybe and not is_view(&l, is.of) { l.c.room.push(&to, Pir.single(kind = .bool)) }
+  if is_beside and not is_view(&l, is.of) { l.c.room.push(&to, Pir.single(kind = .bool)) }
+}
+
+/// Whether a value of [type] is a `T?` that says beside what it holds whether it is there, and not by its one number.
+export positional fn is_flagged(l: &Lowered.Lowered, type: u32) -> bool {
+  let row = l.row(type)
+  return row.is.form == .maybe and row.none == none
 }
 
 /// Whether a value of [type] is an address and a length.

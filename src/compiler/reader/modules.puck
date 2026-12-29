@@ -45,9 +45,9 @@ export struct Meaning { name: u32 = 0 means: Means = .nothing at: u32 = 0 is_exp
 export enum State { unknown begun known broken }
 
 /// What sort of type somebody declares.
-export enum Sort { record choice flags state }
+export enum Sort { record choice flags state id }
 
-/// A struct, an enum, a set of flags or the state of the module.
+/// A struct, an enum, a set of flags, an id type or the state of the module.
 export struct Declared {
   name: u32 = 0
   node: u32 = nowhere
@@ -158,6 +158,9 @@ export struct Function {
   effect: Pir.Effect = .pure
   compares: u64 = 0         /// A bit for each open type whose values it compares or hashes,
   ranks: u64 = 0            /// and for each whose order it asks for.
+  /// Of the open id types that it converts, itself or through what it calls, pairs of the number of the open type and
+  /// the name of the module that converts it, as a run, or 0 ([Comparables.with_converter]).
+  converts: u32 = 0
   again: u64 = 0            /// A bit for each of its blocks that it can run twice with the same values ([Reruns]),
   unsure: u64 = 0           /// and of those each for which that is so only since the values are not known.
   depth: u32 = 0            /// How many calls can be open at once by its header, the greatest number for a sum, or 0,
