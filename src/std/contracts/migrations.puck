@@ -11,12 +11,10 @@ import Integers
 // The flags of a `hold`: its numbers have a sign, and they are integers.
 const signed_flag: u32 = 1
 const whole_flag: u32 = 2
-// The flags of a `shift`: the number that it reads has a sign, a 0 stays 0, and the number is held between two, which
-// have a sign.
+// The flags of a `some_or`: the number that it reads has a sign, and the number is held between two, which have a sign.
 const extends_flag: u32 = 1
-const stays_flag: u32 = 2
-const held_flag: u32 = 4
-const ordered_flag: u32 = 8
+const held_flag: u32 = 2
+const ordered_flag: u32 = 4
 // The most notes that a run keeps, and the most bytes of one. Both are choices.
 const most_notes: u32 = 8
 const longest_note: u64 = 240
@@ -25,7 +23,7 @@ const word_bits: u32 = bits(u64)
 
 /// Operation kind for a migration instruction.
 export enum Act: u32 {
-  none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 shift = 6 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
+  none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 some_or = 6 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
   hold = 12 gone = 13 mend = 14 fewer = 15
 }
 
@@ -43,16 +41,15 @@ export struct Op {
   number: u64          /// expected source value for [Act.unless] to execute following operations
   /// payload written by [Act.put], default element bytes checked by [Act.gone], or facts of [Act.mend]
   bytes: [u8]
-  signed: bool         /// true when [Act.hold] or [Act.shift] compares signed values
+  signed: bool         /// true when [Act.hold] or [Act.some_or] compares signed values
   whole: bool          /// true when [Act.hold] clamps integer values rather than fixed-point numbers
   low: [u8]
   high: [u8]    /// inclusive little-endian clamp bounds for [Act.hold], or in [low] the start value for [Act.mend]
   within: [u8]         /// human-readable range string logged for [Act.hold], or the facts for [Act.mend]
-  extends: bool        /// whether [Act.shift] extends the sign of what it reads
-  stays: bool          /// whether [Act.shift] writes 0 for 0
-  held: bool           /// whether [Act.shift] holds each number between [low] and [high]
-  add: [u8]            /// what [Act.shift] adds to what it reads,
-  less: [u8]           /// and what it takes off what it writes
+  extends: bool        /// whether [Act.some_or] extends the sign of what it reads
+  held: bool           /// whether [Act.some_or] holds each value between [low] and [high]
+  old_none: [u8]       /// the number that says `none` where [Act.some_or] reads,
+  new_none: [u8]       /// and the one that it writes for it
   ops: u32             /// number of operations skipped by [Act.unless] or repeated by [Act.repeat]
   turns: u64           /// extra iterations (`count - 1`) of the enclosing [Act.repeat]
   under: u32           // Remaining operations inside the enclosing repeat body.
@@ -92,7 +89,7 @@ export fn next(r: &Readers.Reader, op: &Op) {
       op.path = r.string()
     }
     nullh { op.block = r.word() }
-    shift {
+    some_or {
       op.from = r.word()
       op.to = r.word()
       op.count = r.word()
@@ -101,12 +98,11 @@ export fn next(r: &Readers.Reader, op: &Op) {
       let flags = r.byte()
       r.skip(1)
       op.extends = flags & extends_flag != 0
-      op.stays = flags & stays_flag != 0
       op.held = flags & held_flag != 0
       op.signed = flags & ordered_flag != 0
       op.whole = true
-      op.add = r.take(Layouts.widest)
-      op.less = r.take(Layouts.widest)
+      op.old_none = r.take(Layouts.widest)
+      op.new_none = r.take(Layouts.widest)
       if op.held {
         op.low = r.take(Layouts.widest)
         op.high = r.take(Layouts.widest)
@@ -200,12 +196,12 @@ export fn writes(op: &Op, arena: u32) -> bool {
     unless { op.ops > 0 and is_size(bytes = op.count, most = word) }
     put { sat(to + length(op.bytes)) <= arena }
     repeat { op.count > 0 and op.ops > 0 }
-    shift {
+    some_or {
       is_size(bytes = op.narrow, most = Layouts.widest)
           and is_size(bytes = op.wide, most = Layouts.widest)
           and op.narrow <= op.wide
-          and length(op.add) == Layouts.widest
-          and length(op.less) == Layouts.widest
+          and length(op.old_none) == Layouts.widest
+          and length(op.new_none) == Layouts.widest
           and (not op.held or (length(op.low) == Layouts.widest and length(op.high) == Layouts.widest))
           and sat(to + count * op.wide) <= arena
     }
@@ -250,7 +246,7 @@ export fn cuts(program: [u8]) -> bool {
   for i in 0..r.entries() {
     next(r = &r, op = &op)
     if op.act == .hold or op.act == .gone or op.act == .mend or op.act == .fewer { return true }
-    if op.act == .shift and op.held { return true }
+    if op.act == .some_or and op.held { return true }
   }
   return false
 }
@@ -265,7 +261,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
     if op.act == .repeat and op.living != every and op.living + living_bytes(slots = op.count) > arena { return false }
     let bytes: u64 = match op.act {
       copy, call, unless, fewer { op.count }
-      sext, zext, shift { op.count * op.narrow }
+      sext, zext, some_or { op.count * op.narrow }
       shrink { living_bytes(slots = op.count) }
       gone { (op.count * length(op.bytes)) }
       none, nullh, begin, put, repeat, hold, mend { 0 }
@@ -350,7 +346,7 @@ export fn run(
         Views.copy(to = to, from = part) else { return false }
       }
       sext, zext { widen(to = to, from = from, op = &op) }
-      shift { if not shift(to = to, from = from, op = &op, notes = &notes) { return false } }
+      some_or { if not some_or(to = to, from = from, op = &op, notes = &notes) { return false } }
       shrink {
         for slot in op.limit..op.count {
           let live = load(u64, from[u64(slot / word_bits) * word..]) else { return false }
@@ -501,15 +497,14 @@ property(bits: u64, kept: u32 in 0..64) {
   told.to[0..told.used] == line.to[0..line.used]
 }
 
-// A number of each width goes into each width that holds it, moved by a constant of either sign. A 0 stays where it is
-// asked to, and else is moved like any other.
+// A number of each width goes into each width that holds it, and the one that says `none` becomes the new one.
 property(
   narrow: u32 in 0..=5,
   more: u32 in 0..=5,
   stored: u64,
-  add: i8,
-  less: i8,
-  stays: bool,
+  old: u64,
+  new: u64,
+  is_none: bool,
   extends: bool,
 ) {
   let from = 1u32 << narrow
@@ -519,20 +514,18 @@ property(
   for i in 0..length(head) { store(u32, program[i * 4..], head[i]) }
   program[20] = wrap(from)
   program[21] = wrap(to)
-  program[22] = wrap((if extends then extends_flag else 0) | (if stays then stays_flag else 0))
-  let moves: i256 = i256(add)
-  let back: i256 = i256(less)
-  let plus: u256 = wrap(moves)
-  let minus: u256 = wrap(back)
-  store(u256, program[24..], plus)
-  store(u256, program[56..], minus)
+  program[22] = wrap(if extends then extends_flag else 0)
+  store(u64, program[24..], old)
+  store(u64, program[56..], new)
+  let given = if is_none then old else stored
   let before = stack([u8; 32])
-  store(u64, before, stored)
+  store(u64, before, given)
   let spare: u32 = sat(256 - 8 * from)
   let mask: u256 = greatest(u256) >> min(spare, 255)
-  var read = u256(stored) & mask
+  var read = u256(given) & mask
+  let is_old = read == u256(old) & mask
   if extends and read > mask >> 1 { read = read | ~mask }
-  let wanted: u256 = if read == 0 and stays then 0 else wrap(read + plus - minus)
+  let wanted: u256 = if is_old then u256(new) else read
   let after = stack([u8; 33])
   after[32] = 43
   let told = stack(Texts.Writer)
@@ -544,22 +537,22 @@ property(
 }
 
 example {
-  // Four optional numbers in one byte each, stored as `n + 1`, go to a range from 5 to 10, stored as they are. None
-  // stays none, and 0 and 12 are held and told of.
+  // Four optional numbers in one byte each, of which all bits say `none`, go to a range from 5 to 10, of which 0 says
+  // it. None stays none, and 0 and 12 are held and told of.
   let program = stack([u8; 163])
   let head = stack([1u32, 6, 0, 0, 4])
   for i in 0..length(head) { store(u32, program[i * 4..], head[i]) }
   program[20] = 1
   program[21] = 1
-  program[22] = wrap(stays_flag | held_flag)
-  store(u256, program[24..], greatest(u256))  // Adds -1.
+  program[22] = wrap(held_flag)
+  program[24] = 0xff
   store(u256, program[88..], 5)
   store(u256, program[120..], 10)
   program[152] = 1
   program[154] = 's'
   program[155] = 6
   Views.copy(to = program[157..], from = "5..=10")
-  let before = stack([0u8, 1, 13, 6])
+  let before = stack([0xffu8, 0, 12, 5])
   let after = stack([43u8, 43, 43, 43])
   let told = stack(Texts.Writer(to = stack([u8; 64])))
   reads(program = program, arena = 4) and writes_all(program = program, arena = 4) and cuts(program = program)
@@ -604,7 +597,7 @@ fn note(notes: &Notes, op: &Op, count: u64, was: [u8], now: [u8]) {
         count = 0,
         was = extended(of = was, signed = op.signed),
         now = extended(of = now, signed = op.signed),
-        plain = op.whole and ((op.act == .hold and op.narrow <= word) or (op.act == .shift and op.wide <= word)),
+        plain = op.whole and ((op.act == .hold and op.narrow <= word) or (op.act == .some_or and op.wide <= word)),
         signed = op.signed,
         within = op.within,
         kept = op.limit,
@@ -697,34 +690,29 @@ fn widen(to: &[u8], from: [u8], op: &Op) {
   }
 }
 
-// Reads each number, extends it, adds, holds it where that is asked, takes off and writes it in the new width. A 0 that
-// stays is neither worked on nor held.
-fn shift(to: &[u8], from: [u8], op: &Op, notes: &Notes) -> bool {
-  let add = load(u256, op.add) else { return false }
-  let less = load(u256, op.less) else { return false }
+// Writes for each number the new one of `none` where it is the old one, and else the number itself in the new width,
+// held where that is asked. So `none` is neither held nor told of.
+fn some_or(to: &[u8], from: [u8], op: &Op, notes: &Notes) -> bool {
   for i in 0..op.count {
     let part = from[i * op.narrow..i * op.narrow + op.narrow] else { return false }
     let out = to[i * op.wide..i * op.wide + op.wide] else { return false }
     let number = stack([u8; Layouts.widest])
-    let highest = part[wrap(length(part) - 1)] else { return false }
-    if op.extends and highest > greatest(i8) { for k in 0..Layouts.widest { number[k] = greatest(u8) } }
-    Views.copy(to = number, from = part) else { return false }
-    let read = load(u256, number)
-    var made: u256 = 0
-    if read != 0 or not op.stays {
-      var value: u256 = wrap(read + add)
+    let old = op.old_none[0..op.narrow] else { return false }
+    if part == old {
+      Views.copy(to = number, from = op.new_none) else { return false }
+    } else {
+      let highest = part[wrap(length(part) - 1)] else { return false }
+      if op.extends and highest > greatest(i8) { for k in 0..Layouts.widest { number[k] = greatest(u8) } }
+      Views.copy(to = number, from = part) else { return false }
       if op.held {
-        store(u256, number, value)
         let below = not Measures.ordered(a = op.low, b = number, signed = op.signed)
         if below or not Measures.ordered(a = number, b = op.high, signed = op.signed) {
           let end = if below then op.low else op.high
           notes.note(op = &op, count = 1, was = number, now = end)
-          value = load(u256, end) else { return false }
+          Views.copy(to = number, from = end) else { return false }
         }
       }
-      made = wrap(value - less)
     }
-    store(u256, number, made)
     let whole = number[0..op.wide] else { return false }
     Views.copy(to = out, from = whole) else { return false }
   }
