@@ -1733,7 +1733,7 @@ positional fn sums(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
       first = value(&c, x, wants)
       break
     }
-    // What [expression] and [expressed] do in front of the parts of [x].
+    // What [expression] and [expressed] do in front of the parts of `x`.
     outer = Expressing.begins(&c, x, wants)
     if wants == 0 and Calling.bare_of(&c, x) == .hangs {
       first = left_value(&c, x, Settling.waiting(&c, x), outer)
@@ -1788,7 +1788,7 @@ positional fn joins(c: &Writing.Writer, node: u32) -> Writing.Found {
       one = condition(&c, x)
       break
     }
-    // What [condition] and [expression] do in front of the parts of [x].
+    // What [condition] and [expression] do in front of the parts of `x`.
     let sense = Settling.begins_condition(&c)
     let outer = Expressing.begins(&c, x, c.s.plain(.bool))
     at = Joint(node = x, outer = outer, sense = sense)
