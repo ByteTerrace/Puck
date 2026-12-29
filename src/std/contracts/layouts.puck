@@ -97,9 +97,10 @@ const deepest: u32 = 16
 // The bytes of a key, at most (`spec/layout.md` §5).
 const longest_key: u32 = 64
 
-// The words of a descriptor (`spec/layout.md` §4). It begins with "PUCKLAY" and the version, 4, lowest byte first, and
-// then has the rule of a state.
-const first_word: u64 = 0x0359414c4b435550
+/// The first bytes of a descriptor (`spec/layout.md` §4): "PUCKLAY" and its version. Its writer puts them and [open]
+/// asks for them, so the two cannot name two versions.
+export const magic: [u8] = "PUCKLAY\u{4}"
+// Behind them stands the rule of a state.
 const state_rule: u32 = 1
 /// What stands in place of a [Kind] for a number with bounds, whose own kind is in the next byte, and for a struct with
 /// facts.
@@ -158,7 +159,7 @@ fn heads(slots: u32 in 0..=Measures.most_slots, makes: bool) -> u32 {
 export fn open(v: &Layout, types: &[Type], text: [u8]) -> Fault {
   let r = stack(Readers.Reader)
   r.open(text)
-  let magic = r.long()
+  let begun = r.take(length(magic))
   let rule = r.word()
   v.bytes = r.word()
   v.align = r.word()
@@ -166,7 +167,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Fault {
   v.root = r.word()
   v.runs = r.word()
   if r.cut { return .cut }
-  if magic != first_word { return .magic }
+  if begun != magic { return .magic }
   if rule != state_rule { return .kind }
   if count == 0 or v.root != wrap(count - 1) { return .order }
   let all = types[0..count] else { return .cut }
@@ -1135,6 +1136,16 @@ property(at: u32 in 0..32, byte: u8 in 1..=255) {
   }
 }
 
+// Every version but the one that [magic] names is refused.
+property(version: u8) {
+  let text = stack([u8; 96])
+  Views.copy(to = text, from = lone_pool)
+  let named = magic[length(magic) - 1]
+  text[length(magic) - 1] = version
+  let l = stack(Layout)
+  l.open(types = stack([Type; 32]), text = text[0..length(lone_pool)]) == (if version == named then Fault.none else Fault.magic)
+}
+
 // A struct with `a: [u32; 3]` and `b: bool`: 16 bytes, of which the last three belong to nothing.
 const words_and_truth: [u8] = [
   0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 4, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
@@ -1158,7 +1169,7 @@ property(at: u32 in 0..16, byte: u8 in 1..=255) {
 // A struct of 8 bytes whose members are each a `T?` of one number: `a: u32 in 1..=9?`, `b: u8 in 0..=10?`, `c: bool?`,
 // `d: i8 in -9..=-3?` and `w: Way?` of an enum of a byte with the numbers 0 and 1.
 const folded_members: [u8] = [
-  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 3, 1, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 12, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 26, 6,
+  'P', 'U', 'C', 'K', 'L', 'A', 'Y', 4, 1, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 12, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 26, 6,
   0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 2, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 4, 0, 'n', 'o', 'n', 'e',
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 4, 0, 's', 'o', 'm', 'e', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 2, 0, 0, 0, 10, 24, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0,
