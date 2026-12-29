@@ -1,0 +1,452 @@
+/// Has the code that comments show go along with a rename: what is indented or fenced there, and what stands between
+/// backticks. The reader reads none of it, so a name is written only where the comment says what it stands for, such as
+/// `one.bump()` behind `let one = stack(Thing)`, or behind the parameter `one` of the function that the comment is
+/// above. Where it can stand for the old name and nothing says so, the author is told to look. It is kept only where it
+/// stands for something else for sure: behind another module, or behind a value of another module's type.
+///
+///     CommentCode.go_along(&w, every, targets)
+raw module CommentCode
+import Alterations
+import Grammar
+import Lists
+import NameBook
+import Refactors
+import Symbols
+import Texts
+import Views
+
+const nowhere: u32 = Grammar.nowhere
+
+/// What gets another name. [called] is a function whose calls take other parameters: none of them is written.
+export enum Sort: u8 { declaration = 0 member = 1 parameter = 2 local = 3 module = 4 called = 5 }
+
+/// A name of the page [page] that is [was] and will be [now]. [of] is the declaration that has it, if it is a member or
+/// a parameter, and else its own name. [start] is the byte where a parameter or a local is declared.
+export struct Target {
+  sort: Sort = .declaration
+  page: u32 = 0
+  of: [u8] = ""
+  was: [u8] = ""
+  now: [u8] = ""
+  start: u32 = 0
+  is_function: bool = false
+}
+
+// What becomes of one place. Of two answers for one place the higher one counts.
+enum Verdict: u8 { keep = 0 look = 1 rewrite = 2 }
+
+// A comment that is being read: its code, the module that it stands in, and the item that it belongs to or stands in.
+struct Comment { code: [u8] = "" source: u32 = 0 page: u32 = 0 item: u32 = greatest(u32) }
+
+// A type by the name of its module and its own, or two empty texts where nobody says.
+struct Named { home: [u8] = "" name: [u8] = "" }
+
+// ---- The code of a comment
+
+// Puts into [to], which has as many bytes as [text], what of these comments is code. All else is a blank there, and a
+// byte 0 stands where a piece of code ends, behind which no call goes on.
+positional fn mask(text: [u8], to: &[u8]) {
+  for k in 0..length(to) { to[k] = ' ' }
+  var is_fenced = false
+  var is_ticked = false
+  var from: u64 = 0
+  while from < length(text) bound Views.most {
+    let end = from + Texts.end_of_part(text[from..], '\n')
+    let line = text[from..end] else ""
+    let start = from
+    from = end + 1
+    let slashes = Texts.find(text = line, part = "//") else { continue }
+    var lead = slashes + 2
+    if (line[lead] else ' ') == '/' { lead += 1 }
+    let body = line[lead..] else ""
+    let first = start + lead
+    let words = Texts.trimmed(body)
+    let is_fence = Texts.starts_with(text = words, front = "```")
+    if is_fence { is_fenced = not is_fenced }
+    if not is_fence and (is_fenced or Texts.starts_with(text = body, front = "     ")) {
+      for i in 0..length(body) { to[first + i] = body[i] else { break } }
+      continue
+    }
+    if words == "" { is_ticked = false }
+    if not is_ticked { to[start + slashes] = 0 else { break } }
+    if is_fence { continue }
+    for i in 0..length(body) {
+      let c = body[i] else { break }
+      if c == '`' {
+        if is_ticked { to[first + i] = 0 else { break } }
+        is_ticked = not is_ticked
+      } else if is_ticked {
+        to[first + i] = c else { break }
+      }
+    }
+  }
+}
+
+example {
+  let made = stack([u8; 32])
+  mask("/// a `b(` c\n///     d", made)
+  made[0] == 0 and made[7] == 'b' and made[8] == '(' and made[9] == 0 and made[11] == ' '
+  made[13] == ' ' and made[21] == 'd'
+}
+
+// The name that ends in front of the byte [at] of [code].
+positional fn name_ending(code: [u8], at: u64) -> [u8] {
+  var from = min(at, length(code))
+  while from > 0 and Texts.is_name_byte(c = code[from - 1] else ' ') bound Views.most { from -= 1 }
+  return code[from..at] else ""
+}
+
+// The place of the first byte of [code] from [at] on that is no blank.
+positional fn behind_blanks(code: [u8], at: u64) -> u64 {
+  var k = at
+  while (code[k] else 'a') == ' ' or (code[k] else 'a') == '\n' bound Views.most { sat(k += 1) }
+  return k
+}
+
+// Whether a dot that takes something apart stands in front of the byte [at] of [code]. The two of a range are none.
+positional fn is_dotted(code: [u8], at: u64) -> bool {
+  if at == 0 or (code[at - 1] else ' ') != '.' { return false }
+  return at == 1 or (code[at - 2] else ' ') != '.'
+}
+
+// Whether `=` stands behind the byte [at] of [code], as behind the name of an argument.
+positional fn is_label(code: [u8], at: u64) -> bool {
+  let k = behind_blanks(code, at)
+  return (code[k] else ' ') == '=' and (code[k + 1] else ' ') != '=' and (code[k + 1] else ' ') != '>'
+}
+
+positional fn is_called(code: [u8], at: u64) -> bool { return (code[behind_blanks(code, at)] else ' ') == '(' }
+
+// Where the name of the call begins in whose brackets the byte [at] of [code] stands.
+positional fn callee_at(code: [u8], at: u64) -> u64? {
+  var k = min(at, length(code))
+  var depth: u32 = 0
+  while k > 0 bound Views.most {
+    k -= 1
+    let c = code[k] else ' '
+    if c == 0 { break }
+    if c == ')' { sat(depth += 1) }
+    if c != '(' { continue }
+    if depth > 0 {
+      sat(depth -= 1)
+      continue
+    }
+    let name = name_ending(code, k)
+    if name == "" { return none }
+    return k - min(length(name), k)
+  }
+  return none
+}
+
+example {
+  callee_at("a.f(x = g(1), y = 2)", 14) == 2 and callee_at("f(g(x = 1))", 4) == 2 and callee_at("x = 1", 0) == none
+  is_label("y = 2", 1) and not is_label("y == 2", 1) and not is_dotted("0..n", 3) and is_dotted("a.b", 2)
+}
+
+// The type that [code] says at [at], behind `&` and `stack(`: a name that begins with a capital letter, with that of
+// its module if it says one. Nothing where no type is said so.
+positional fn type_said(code: [u8], at: u64) -> [u8] {
+  var from = behind_blanks(code, at)
+  if (code[from] else ' ') == '&' { from += 1 }
+  if Texts.starts_with(text = code[from..] else "", front = "stack(") { from = behind_blanks(code, sat(from + 6)) }
+  var end = from
+  var last = from
+  while end < length(code) bound Views.most {
+    let c = code[end] else ' '
+    if c == '.' {
+      last = end + 1
+    } else if not Texts.is_name_byte(c = c) {
+      break
+    }
+    end += 1
+  }
+  let first = code[last] else ' '
+  return if first >= 'A' and first <= 'Z' then (code[from..end] else "") else ""
+}
+
+// The type that [code] gives the variable [name]: none where it declares none of that name, and nothing where it does
+// not say which type, or says two.
+positional fn declared(code: [u8], name: [u8]) -> [u8]? {
+  var found: [u8] = ""
+  var is_found = false
+  var from: u64 = 0
+  while from < length(code) bound Views.most {
+    let at = Texts.find_word(text = code, word = name, from = from) else { break }
+    from = at + 1
+    var back = at
+    while back > 0 and (code[back - 1] else 'a') == ' ' bound Views.most { back -= 1 }
+    let word = name_ending(code, back)
+    let next = behind_blanks(code, (at + length(name)))
+    let sign = code[next] else ' '
+    var said: [u8] = ""
+    if word == "let" or word == "var" {
+      if sign == ':' or sign == '=' { said = type_said(code, sat(next + 1)) }
+    } else if sign == ':' {
+      said = type_said(code, sat(next + 1))
+    } else if word != "for" {
+      continue
+    }
+    if is_found and said != found { return "" }
+    found = said
+    is_found = true
+  }
+  if not is_found { return none }
+  return found
+}
+
+example {
+  (declared("let one = stack(Thing)  one.f()", "one") else "?") == "Thing"
+  (declared("fn f(one: &Things.Thing)", "one") else "?") == "Things.Thing"
+  (declared("var one = make()", "one") else "?") == "" and declared("one.f()", "one") == none
+  (declared("let a = A()  for a in all { }", "a") else "?") == ""
+}
+
+// ---- What the program declares
+
+positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page {
+  return w.names.now.table.pages.get(at) else Symbols.Page()
+}
+
+// Whether [name] is what others call the page [at]: its own name or that of the interface that it implements.
+positional fn is_home(w: &Refactors.Work, at: u32, name: [u8]) -> bool {
+  let own = page(&w, at)
+  return name != "" and (name == own.name or name == own.implements)
+}
+
+positional fn is_module(w: &Refactors.Work, name: [u8]) -> bool {
+  return name != "" and any(for one in w.names.now.table.pages.used() { one.name == name or one.implements == name })
+}
+
+// Whether the module [home] declares [name]: an item, or with [member] not empty that member of it.
+positional fn has(w: &Refactors.Work, every: [Symbols.Name], home: [u8], name: [u8], member: [u8]) -> bool {
+  return any(for n in every where not n.is_parameter and n.of == name and n.member == member {
+    page(&w, n.page).name == home
+  })
+}
+
+// Whether the module [home] declares something that is called [word], by itself or as a member.
+positional fn has_own(w: &Refactors.Work, every: [Symbols.Name], home: [u8], word: [u8]) -> bool {
+  return any(for n in every where not n.is_parameter and (n.member == word or (n.member == "" and n.of == word)) {
+    page(&w, n.page).name == home
+  })
+}
+
+// The type that [said] names in the module [here], as far as that is one that a module declares.
+positional fn type_named(w: &Refactors.Work, every: [Symbols.Name], here: [u8], said: [u8]) -> Named {
+  var dot = length(said)
+  while dot > 0 and (said[dot - 1] else ' ') != '.' bound Views.most { dot -= 1 }
+  let home: [u8] = if dot == 0 then here else (said[0..dot - 1] else "")
+  let name = said[dot..] else ""
+  if name == "" or not has(&w, every, home, name, "") { return Named() }
+  return Named(home = home, name = name)
+}
+
+// The type of the variable [name] in the comment [c].
+positional fn type_of(w: &Refactors.Work, every: [Symbols.Name], c: Comment, name: [u8]) -> Named {
+  let here = page(&w, c.page).name
+  if let said = declared(c.code, name) { return type_named(&w, every, here, said) }
+  if c.item == nowhere { return Named() }
+  let tree = &w.tree(c.page)[0].tree
+  let params = tree.child(c.item, .Parameters)
+  if params == nowhere { return Named() }
+  var at = wrap(params + 1)
+  while at < tree.node(params).next bound nowhere {
+    if tree.kind(at) == .Parameter and tree.own_name(at, 0) == name {
+      return type_named(&w, every, here, type_said(tree.text_of(Alterations.value_of(&tree, at)), 0))
+    }
+    at = tree.node(at).next
+  }
+  return Named()
+}
+
+// ---- What a place stands for
+
+// Whether the name at [at] of the comment [c] stands for the declaration [t].
+positional fn declaration(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
+  let end = sat(at + length(t.was))
+  if is_label(c.code, end) { return .keep }
+  let here = page(&w, c.page).name
+  if not is_dotted(c.code, at) {
+    return if not is_home(&w, t.page, here) and has_own(&w, every, here, t.was) then .keep else .look
+  }
+  let front = name_ending(c.code, sat(at - 1))
+  if front == "" { return .look }
+  if is_module(&w, front) { return if is_home(&w, t.page, front) then .look else .keep }
+  if is_dotted(c.code, sat(sat(at - 1) - length(front))) { return .look }
+  let type = type_of(&w, every, c, front)
+  if type.home == "" { return .look }
+  if not is_home(&w, t.page, type.home) { return .keep }
+  let is_method = t.is_function and is_called(c.code, end) and not has(&w, every, type.home, type.name, t.was)
+  return if is_method then .rewrite else .look
+}
+
+// Whether the name at [at] of the comment [c] is the member [t].
+positional fn member(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
+  let end = sat(at + length(t.was))
+  let here = page(&w, c.page).name
+  if is_label(c.code, end) {
+    let start = callee_at(c.code, at) else { return .look }
+    var stop = start
+    while Texts.is_name_byte(c = c.code[stop] else ' ') bound Views.most { sat(stop += 1) }
+    let callee = c.code[start..stop] else ""
+    let first = callee[0] else ' '
+    // What is called with a small letter is a function, whose parameter this is.
+    if first < 'A' or first > 'Z' { return .keep }
+    let front: [u8] = if is_dotted(c.code, start) then name_ending(c.code, sat(start - 1)) else ""
+    let type = if front == "" then type_named(&w, every, here, callee)
+        else type_named(&w, every, here, w.names.now.table.room.joined([front, ".", callee]))
+    if type.home == "" { return .look }
+    return if is_home(&w, t.page, type.home) and type.name == t.of then .rewrite else .keep
+  }
+  if not is_dotted(c.code, at) {
+    return if not is_home(&w, t.page, here) and has_own(&w, every, here, t.was) then .keep else .look
+  }
+  let front = name_ending(c.code, sat(at - 1))
+  if front == "" { return .look }
+  if is_module(&w, front) { return if is_home(&w, t.page, front) then .look else .keep }
+  if is_dotted(c.code, sat(sat(at - 1) - length(front))) { return .look }
+  if front == t.of and is_home(&w, t.page, here) { return .rewrite }
+  let type = type_of(&w, every, c, front)
+  if type.home == "" { return .look }
+  return if is_home(&w, t.page, type.home) and type.name == t.of then .rewrite else .keep
+}
+
+// Whether the comment [c] belongs to the item that declares what stands at the byte [start] of the page [of].
+positional fn is_within(w: &Refactors.Work, c: Comment, of: u32, start: u32) -> bool {
+  if c.item == nowhere or page(&w, of).source != c.source { return false }
+  let span = w.tree(c.page)[0].tree.span(c.item)
+  return start >= span.start and start < span.end
+}
+
+// Whether the name at [at] of the comment [c] is the parameter [t]. It can be named where its function is called, and
+// by that function's own comments.
+positional fn parameter(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
+  let here = page(&w, c.page).name
+  let is_own = is_within(&w, c, t.page, t.start)
+  if is_label(c.code, sat(at + length(t.was))) {
+    if let start = callee_at(c.code, at) {
+      if not Texts.starts_with(text = c.code[start..] else "", front = t.of)
+          or Texts.is_name_byte(c = c.code[start + length(t.of)] else ' ') {
+        return .keep
+      }
+      if not is_dotted(c.code, start) {
+        if is_home(&w, t.page, here) { return .rewrite }
+        return if has_own(&w, every, here, t.of) then .keep else .look
+      }
+      let front = name_ending(c.code, sat(start - 1))
+      if is_module(&w, front) { return if is_home(&w, t.page, front) then .rewrite else .keep }
+      let type = type_of(&w, every, c, front)
+      if type.home == "" { return .look }
+      return if is_home(&w, t.page, type.home) then .rewrite else .keep
+    }
+    return if is_home(&w, t.page, here) then .look else .keep
+  }
+  return if is_own and not is_dotted(c.code, at) then .look else .keep
+}
+
+positional fn judge(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
+  match t.sort {
+    declaration { return declaration(&w, every, c, t, at) }
+    member { return member(&w, every, c, t, at) }
+    parameter { return parameter(&w, every, c, t, at) }
+    local {
+      let is_plain = not is_dotted(c.code, at) and not is_label(c.code, sat(at + length(t.was)))
+      return if is_plain and is_within(&w, c, t.page, t.start) then .look else .keep
+    }
+    module { return .look }
+    called {
+      if not is_called(c.code, sat(at + length(t.was))) { return .keep }
+      return if declaration(&w, every, c, t, at) == .keep then .keep else .look
+    }
+  }
+}
+
+// ---- Over the sources
+
+// Whether the source [at] can have something to say of [t]: the standard library knows nothing of other programs, and
+// a local is named in its own file alone.
+positional fn can_name(w: &Refactors.Work, at: u32, t: Target) -> bool {
+  let own = page(&w, t.page).source
+  if t.sort == .local { return at == own }
+  let source = w.names.now.table.sources.get(at) else { return false }
+  let home = w.names.now.table.sources.get(own) else { return false }
+  return home.standard or not source.standard
+}
+
+// The page and the item of the byte [at] of the source [source], that of a comment above an item for that item.
+positional fn place(w: &Refactors.Work, source: u32, at: u32) -> Comment {
+  let from = w.names.now.table.sources.get(source) else { return Comment() }
+  var made = Comment(source = source, page = from.pages.at)
+  let tree = &w.tree(made.page)[0].tree
+  while made.page + 1 < from.pages.end() bound nowhere {
+    if tree.span(page(&w, made.page).node).end > at { break }
+    made.page += 1
+  }
+  let node = page(&w, made.page).node
+  if at < tree.span(node).start { return made }
+  var item = Symbols.next_item(&tree, node, nowhere)
+  while item != nowhere and tree.span(item).end <= at bound nowhere { item = Symbols.next_item(&tree, node, item) }
+  made.item = item
+  return made
+}
+
+/// Has the code in the comments of all sources go along with [targets]: writes the new names where they are meant for
+/// sure, behind the edits that are there already, and has the author look at each other place that can be one. [every]
+/// is all that the program declares.
+export positional fn go_along(w: &Refactors.Work, every: [Symbols.Name], targets: [Target]) {
+  let room = &w.names.now.table.room
+  // The places that are written already, by source and byte.
+  let done = stack(Lists.List(u64))
+  for edit in w.edits.list.used() {
+    if not edit.gone { room.push(&done, (u64(edit.source) << 32) | edit.start) }
+  }
+  let written = done.used()
+  room.sort(items = written, less = (a, b) { a < b })
+  let words = stack(Lists.List([u8]))
+  for t in targets { room.push(&words, t.was) }
+  for k in 0..w.names.now.table.sources.count {
+    if not NameBook.has_word(&w.names.now.table, k, words.used()) { continue }
+    if not any(for t in targets { can_name(&w, k, t) }) { continue }
+    let tokens = &w.names.now.table.tree(k)[0].tree.tokens
+    for i in 0..length(tokens.kinds) {
+      let text = tokens.trivia(sat(u32(i)))
+      if not any(for t in targets { Texts.find_word(text = text, word = t.was, from = 0) != none }) { continue }
+      let code: &[u8] = room.zeros(length(text))
+      mask(text, code)
+      let from = tokens.gap(sat(u32(i)))
+      for n in 0..length(targets) {
+        let was = targets[n].was
+        // Each word is looked at once, whichever of the targets have it.
+        if any(for before in 0..n { targets[before].was == was }) { continue }
+        var next: u64 = 0
+        while next < length(code) bound Views.most {
+          let at = Texts.find_word(text = code, word = was, from = next) else { break }
+          next = at + 1
+          let start: u32 = sat(from + u32(min(at, greatest(u32))))
+          let key = (u64(k) << 32) | start
+          let there = Views.partition_point(items = written, before = (it) { it < key })
+          if (written[there] else greatest(u64)) == key { continue }
+          var c = place(&w, k, start)
+          c.code = code
+          var best: Verdict = .keep
+          var now: [u8] = ""
+          for t in targets {
+            if t.was != was or not can_name(&w, k, t) { continue }
+            let said = judge(&w, every, c, t, at)
+            if said == .rewrite {
+              best = .rewrite
+              now = t.now
+            } else if said == .look and best == .keep {
+              best = .look
+            }
+          }
+          if best == .rewrite {
+            w.put_in(k, start, sat(start + u32(min(length(was), greatest(u32)))), now)
+          } else if best == .look {
+            w.look_at(c.page, start, room.joined(["a comment names `", was, "`"]))
+          }
+        }
+      }
+    }
+  }
+}

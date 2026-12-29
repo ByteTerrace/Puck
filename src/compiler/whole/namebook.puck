@@ -42,6 +42,7 @@ import Paths
 import Pens
 import ResultCaches
 import ResultFiles
+import Rooting
 import Shell
 import SourceFacts
 import Sourcing
@@ -269,6 +270,7 @@ struct Gathering {
   done: Interners.Interner
   is_in: &[bool]
   files: Lists.List(u32)
+  interfaces: Lists.List([u8])  // Those that a rooted program needs.
 }
 
 positional fn bring(m: &Shell.Shell, g: &Gathering, at: u32) {
@@ -288,18 +290,65 @@ positional fn ask_for(b: &Book, m: &Shell.Shell, g: &Gathering, library: &Shelf,
   }
   bring(&m, &g, there)
   if not g.is_rooted { return }
-  // Of who implements an interface the first one is meant.
   let pages = (b.facts.facts[there] else SourceFacts.Facts()).pages
-  if not any(for one in pages { one.is_interface and one.name == name }) { return }
+  if any(for one in pages { one.is_interface and one.name == name }) {
+    m.room.push(&g.interfaces, m.room.copy(name))
+  }
+}
+
+// The modules that a rooted program could have for the interface [wanted], each name once, with their numbers behind
+// [at]: none where it has one, or where a `takes` leaves it to the system ([Rooting]).
+positional fn open_choices(
+  b: &Book,
+  m: &Shell.Shell,
+  g: &Gathering,
+  wanted: [u8],
+  at: &Lists.List(u32),
+) -> [Rooting.Choice] {
+  for source in g.files.used() {
+    if any(for one in (b.facts.facts[source] else SourceFacts.Facts()).pages { one.implements == wanted }) { return [] }
+  }
+  let all = stack(Lists.List(Rooting.Choice))
   let listed = g.own.names.ids()
   for k in 0..listed.count {
     let which = listed.get_run(k) else { break }
-    let at = g.own.files.get_beside(which) else { continue }
-    if any(for one in (b.facts.facts[at] else SourceFacts.Facts()).pages { one.implements == name }) {
-      bring(&m, &g, at)
-      return
+    let source = g.own.files.get_beside(which) else { continue }
+    for page in (b.facts.facts[source] else SourceFacts.Facts()).pages {
+      if page.implements != wanted or any(for had in all.used() { had.name == page.name }) { continue }
+      let path = (b.files.files.get(source) else KeptFiles.Kept()).path
+      m.room.push(&all, Rooting.Choice(name = page.name, path = path))
+      m.room.push(&at, source)
     }
   }
+  if all.count == 0 { return [] }
+  let takes = stack(Lists.List([u8]))
+  for source in g.files.used() { Rooting.takes_of(&m, (b.files.files.get(source) else KeptFiles.Kept()).text, &takes) }
+  return if any(for had in takes.used() { had == wanted }) then [] else all.used()
+}
+
+// Brings the module of the first interface that only one can be meant for. Returns whether there was one.
+positional fn bring_only(b: &Book, m: &Shell.Shell, g: &Gathering) -> bool {
+  for k in 0..g.interfaces.count {
+    let at = stack(Lists.List(u32))
+    if length(open_choices(&b, &m, &g, g.interfaces.get(k) else "", &at)) != 1 { continue }
+    if let source = at.get(0) { bring(&m, &g, source) }
+    return true
+  }
+  return false
+}
+
+// Says of the first interface for which a rooted program names none of several modules that it has to, and returns
+// whether there is none.
+positional fn has_choices(b: &Book, m: &Shell.Shell, g: &Gathering) -> bool {
+  for k in 0..g.interfaces.count {
+    let wanted = g.interfaces.get(k) else ""
+    let at = stack(Lists.List(u32))
+    let found = open_choices(&b, &m, &g, wanted, &at)
+    if length(found) < 2 { continue }
+    Rooting.refuse_choice(&m, wanted, found)
+    return false
+  }
+  return true
 }
 
 positional fn begin(b: &Book, m: &Shell.Shell) -> bool {
@@ -355,13 +404,17 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
     for at in own { bring(&m, &g, at) }
     for nth in 0..Sourcing.relied_count { ask_for(&b, &m, &g, &library, Sourcing.relied(nth)) }
     var next: u32 = 0
-    while next < g.files.count bound nowhere {
-      let facts = b.facts.facts[(g.files.get(next) else nowhere)] else SourceFacts.Facts()
-      for name in facts.names { ask_for(&b, &m, &g, &library, name) }
-      for name in facts.tests { ask_for(&b, &m, &g, &library, name) }
-      wrap(next += 1)
+    var is_more = true
+    while is_more bound nowhere {
+      while next < g.files.count bound nowhere {
+        let facts = b.facts.facts[(g.files.get(next) else nowhere)] else SourceFacts.Facts()
+        for name in facts.names { ask_for(&b, &m, &g, &library, name) }
+        for name in facts.tests { ask_for(&b, &m, &g, &library, name) }
+        wrap(next += 1)
+      }
+      is_more = bring_only(&b, &m, &g)
     }
-    if not has_one_each(&b, &m, &g) { return false }
+    if not has_one_each(&b, &m, &g) or not has_choices(&b, &m, &g) { return false }
     m.room.push(&whole, m.room.copy(g.files.used()))
   }
   let is_open = list_sources(&b, &m, whole.used(), m.room.joined([front, "/"]))

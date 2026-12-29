@@ -47,6 +47,13 @@ places is one module. Where two folders are those of two systems, such as `src/h
 is meant: `link --platform` leaves unread each file in the folder of another system whose module is declared beside that
 folder too, in the folder of its own system or in that of none, and `check --program` takes the folders of a program by name. A module that `puckc` would add itself,
 from the standard library or from `src/system`, gives way to a given one of its name.
+### One implementer of an interface
+
+With `--root` a program has the modules that it names of those that implement an interface: in a `takes`, an instance
+of a world or in front of a dot. Where it names none and one is there, that one is meant. Where there are several, a
+command says "`I` is implemented by `A` (...) and by `B` (...): say which" and ends with 1. A `takes` that names the
+interface itself leaves it to the system.
+
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
 A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes. `format` names each file that it cannot read or that has a mistake, formats the others and exits 1. Review those changes before keeping them.
@@ -864,6 +871,12 @@ writes also what is not right afterwards.
 What the names of a file stand for is [kept](../compiler/whole/namebook.puck) in the cache, by its text and by what the
 modules declare that it leads to, and goes along with a rename. So the next command reads only what changed.
 `--cache-verify` reads all that it needs anew, and says where the cache was wrong.
+
+Comments hold code too: what is indented or fenced in them, and what stands between backticks. The reader reads none
+of it, so [a name in it](../compiler/whole/commentcode.puck) is written only where the comment says what it stands for:
+behind a module's name, or behind a variable that the comment declares or a parameter of the function below it. Each
+other place that can stand for the old name is listed to look at, and one that stands for something of another module
+is left out. `change` writes no call in a comment and lists them.
 
 A random source and a script of a world that saves get their old name behind `from`, as a field does, since draws and
 saves go by it.
