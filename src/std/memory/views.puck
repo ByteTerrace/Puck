@@ -591,7 +591,13 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
     let q = load(u32, b) | (u64(load(u32, b[n - size(u32)..n])) << bits(u32))
     return if p != q then first_less(a = p, b = q) else length(a) < length(b)
   }
-  return first(for i in 0..n where a[i] != b[i] { a[i] < b[i] }) else length(a) < length(b)
+  if n >= size(u16) {
+    // Two or three bytes as one number, the first the most significant. Of two, the last one counts twice.
+    let p = (u32(bswap(load(u16, a))) << bits(u8)) | u32(a[n - 1])
+    let q = (u32(bswap(load(u16, b))) << bits(u8)) | u32(b[n - 1])
+    return if p != q then p < q else length(a) < length(b)
+  }
+  return if n != 0 and a[0] != b[0] then a[0] < b[0] else length(a) < length(b)
 }
 
 // Later differences favor the opposite order. Length decides only if the shorter view is a prefix.
