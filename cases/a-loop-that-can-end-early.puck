@@ -8,6 +8,8 @@
 // puckc ask Early.breaks --code lacks "jne"
 // puckc ask Early.returns --code --arm64 lacks "cset"
 // puckc ask Early.fill --code lacks "jmp" behind "pop rbp"
+// The check of the bound in `whiles` traps, and the trap stands behind all of it.
+// puckc ask Early.whiles --code prints "ud1" behind "lea rax"
 module Early
 import Arenas
 

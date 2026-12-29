@@ -1191,6 +1191,18 @@ positional fn is_aside(w: &Work, calling: u32, usual: u32) -> bool {
   return w.in_region(w.timed, calling) <= most_aside
 }
 
+// Whether the region [number] ends the program by itself: nothing comes back from it.
+positional fn traps(w: &Work, number: u32) -> bool {
+  let body = &w.s.body
+  let own = body.regions[number] else { return false }
+  var k = own.first
+  while k < own.end bound greatest(u32) {
+    if (body.steps[k] else Pir.Step()).op == .fault { return true }
+    k = body.after(k)
+  }
+  return false
+}
+
 // In a loop a way that calls is taken for the rare one where the other way calls nobody and all that this one writes is
 // written behind the call too: what a list does where it has room, beside what it does to get some first. That both
 // come to the same says that the call only got what was missing. Of `if p(x) { f(x) } else { n += 1 }` nothing says
@@ -1206,6 +1218,13 @@ positional fn behind(w: &Work, step: Pir.Step) -> Behind {
     if w.is_aside(step.region, step.other) { return .first }
     return if step.other != 0 and w.is_aside(step.other, step.region) then .other else .neither
   }
+  // A trap ends the function, so in a loop it stands behind all of the body, and the check in front of it is a jump
+  // that is not taken. With the trap between the check and what follows, every turn takes a jump over it: by hand on a
+  // Steam Deck (Zen 2, sixteen places of a line, 2026-12-29) 18 of 7,100 parts of 10 ms ran at half speed with the
+  // trap within, 2 of 6,599 with it behind, and a turn takes one taken jump less. That the branch buffers are the
+  // cause is concluded from those counts, without a document.
+  if w.traps(step.region) { return .first }
+  if step.other != 0 and w.traps(step.other) { return .other }
   if step.other == 0 { return .neither }
   // A way with a loop of its own is one that does the work.
   let out = w.exits[step.results.at] else .neither
@@ -1320,7 +1339,7 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
     let way = if behind == .first then step.region else step.other
     // A way out of the loop goes on behind it, so there it stands, not behind all of the body: a search that ends on
     // an empty slot in every turn of a loop around it falls into what comes next.
-    if s.code.loop != Lir.none_such and (w.exits[step.results.at] else .neither) == behind {
+    if s.code.loop != Lir.none_such and not w.traps(way) and (w.exits[step.results.at] else .neither) == behind {
       if w.in_region(w.loops, way) == 0 {
         s.room.push(&w.later, Later(region = way, from = other, done = done, inner = inner))
         return
