@@ -214,8 +214,6 @@ positional fn named_by(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
     return
   }
   if what.means == .type {
-    // A value holds no value of what the type of a function takes and gives, so a struct can have such a member.
-    if item.sort == .type and is_of_function(&c, node) { return }
     all.put(Item(sort = .type, at = what.at))
     // All structs of a family come together.
     let own = c.s.m.declared.get(what.at) else Modules.Declared()
@@ -322,18 +320,6 @@ positional fn is_in_fact(c: &Writing.Writer, node: u32) -> bool {
   while at != nowhere bound nowhere {
     let kind = c.s.kind(at)
     if kind == .Fact { return true }
-    if kind == .Struct or kind == .State { return false }
-    at = c.s.tree.parent(at)
-  }
-  return false
-}
-
-// Whether [node] stands in the type of a function of which a member of a struct is.
-positional fn is_of_function(c: &Writing.Writer, node: u32) -> bool {
-  var at = node
-  while at != nowhere bound nowhere {
-    let kind = c.s.kind(at)
-    if kind == .BehaviourType { return true }
     if kind == .Struct or kind == .State { return false }
     at = c.s.tree.parent(at)
   }
