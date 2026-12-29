@@ -198,15 +198,20 @@ export positional fn claim(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzer
   let plain = Pools.full(Pools.lane(type))
   let least: i128 = Evaluator.number(type.kind, low) else least(i128)
   let most: i128 = Evaluator.number(type.kind, high) else greatest(i128)
-  if let is = p.value(value) {
-    // Where the claim is wrong nothing gets, and what stands there has to be right all the same.
-    let zero = nonzero and is == 0
-    if is >= least and is <= most and not zero { return value }
-    return p.number(type, if zero and least <= 1 and most >= 1 then 1 else least)
+  // A claim holds on every way that comes to it: the checker proved it of the source, a pass of what it knew there. A
+  // constant that breaks one says so that no way comes here, whether a question, a declared range or a pass made the
+  // claim: a function that goes into a caller brings its claims onto sides that the caller's numbers never take, and the
+  // side stays while no rule decides its question, as for `min(p, q) >= 2` of a `u128` with a `q` of 1. What stands
+  // there has to be right all the same, so it is a number of the claim, as [Edited.settle_claim] has it. A claim that
+  // the constant bears out says nothing beside it. So no claim stays over a constant, of any width and in every lane.
+  if not type.kind.is_float() and p.is_constant(value) {
+    if bears_out(&p, value, low, high, nonzero) { return value }
+    let bits = if nonzero and Evaluator.number(type.kind, low) == 0 then Evaluator.bits(type.kind, 1) else low
+    let lanes = stack([u128; Evaluator.most_lanes])
+    let count = max(min(u32(type.lanes), Evaluator.most_lanes), 1)
+    for k in 0..count { lanes[k] = bits }
+    return p.constant(type, lanes[0..count])
   }
-  // A claim says nothing of a constant that the constant does not, of any width and in every lane, so it goes. One that
-  // the constant breaks stays as it was written: it is not folded to another number.
-  if type.kind.is_integer() and p.is_constant(value) and bears_out(&p, value, low, high, nonzero) { return value }
   let had = p.node(value)
   let said = Pools.Range(is_known = plain.is_known, low = least, high = most)
   var into = value
