@@ -589,11 +589,10 @@ property(first: u64 in 0..6, until: u64 in 0..40) {
 
 // The loop as it was does the turns that the blocks of each copy leave, and reads its own values, not the other copy's:
 // for lengths around one block of 8 and of 32 lanes, and both answers.
-property(first: u64 in 0..=1, masks: bool) {
-  for until in stack([0u64, 1, 7, 8, 9, 31, 32, 33, 64, 65]) {
-    for source in stack([doubled, picked]) {
-      tries(source, false, false, false, first, until)
-      tries(source, false, true, masks, first, until)
-    }
-  }
+property(first: u64 in 0..=1, masks: bool, nth: u32 in 0..10, is_picked: bool) {
+  let lengths = stack([0u64, 1, 7, 8, 9, 31, 32, 33, 64, 65])
+  let until = lengths[nth]
+  let source = if is_picked then picked else doubled
+  tries(source, false, false, false, first, until)
+  tries(source, false, true, masks, first, until)
 }

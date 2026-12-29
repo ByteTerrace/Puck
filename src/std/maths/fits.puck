@@ -312,7 +312,14 @@ example {
   is_near(a.found.costs[0], 1, 0.001) and is_near(a.found.costs[1], 15, 0.01) and is_near(a.found.costs[2], 12, 0.01)
   is_near(a.found.costs[3], 0, 0.02) and a.found.middle < 0.0001 and a.found.rows == 200
   a.found.apart > 0.01
-  // With up to 10% noise, the misprediction correction falls within twice the margin in [Fit.off].
+}
+
+// With up to 10% noise, the misprediction correction falls within twice the margin in [Fit.off].
+example {
+  let a = stack(Asked)
+  a.arena.over(stack([u8; 200000]))
+  a.more.open(&a.arena.source)
+  let model = stack([fixed64(1), 0, 0, 0])
   draw(&a, 8, 10)
   fit(parts = a.parts, wholes = a.wholes, each = 4, before = model, more = &a.more, to = &a.found)
   is_near(a.found.costs[1], 15, 2 * a.found.off[1]) and a.found.off[1] < 4 and a.found.off[1] > 0.5
@@ -339,6 +346,13 @@ example {
   )
   a.found.apart < least_apart and a.found.costs[2] == 5 and a.found.rows == 199
   is_near(a.found.costs[0], 1, 0.01) and is_near(a.found.costs[1], 3, 0.01)
+}
+
+// Without a part there is no cost and no row.
+example {
+  let a = stack(Asked)
+  a.arena.over(stack([u8; 60000]))
+  a.more.open(&a.arena.source)
   fit(parts = [], wholes = a.wholes, each = 0, before = [], more = &a.more, to = &a.found)
   a.found.rows == 0 and a.found.costs[0] == 0
 }

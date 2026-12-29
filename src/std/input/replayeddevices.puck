@@ -742,7 +742,7 @@ property(seed: u64, second: bool, deck: bool) {
 
 // Every gamepad says the same of the same turn: around y to the left, and with its far edge up around x. 250 reports of
 // 4 ms.
-example {
+property(k: u32 in 0..5) {
   let t = stack(Trial)
   let products = stack([
     GamepadModels.dualsense, GamepadModels.switch_pro, GamepadModels.steam, GamepadModels.triton, GamepadModels.deck
@@ -750,30 +750,27 @@ example {
   let vendors = stack([
     GamepadModels.sony, GamepadModels.nintendo, GamepadModels.valve, GamepadModels.valve, GamepadModels.valve
   ])
-  for k in 0..5 {
-    t = Trial()
-    t.begins(vendor = vendors[k], product = products[k], is_bluetooth = false)
-    t.step()
-    t.state.rest(player = 0, now = 0)
-    // The gamepad of Nintendo measures how often it tells, and that of 2015 says that it does so each 9 ms.
-    let is_apart = k == 1 or k == 2
-    t.played.device.period = 4000
-    t.played.rate = (0, 0.25, 0)
-    for i in 0..250 { t.step() }
-    let slot = &t.state.entries[0]
-    let devices = t.state.devices_of(player = 0, now = 0, moves = true)
-    let turned = devices.motion.turned
-    abs(turned.y - 0.25) < 0.002 and abs(turned.x) < 0.001 and abs(turned.z) < 0.001
-    abs(devices.motion.pull.y - 1) < 0.01 and abs(devices.motion.pull.x) < 0.01
-    // As a control it goes to the left.
-    Controls.lower(last_turning(slot = &slot)) < -16000
-    t.state.rest(player = 0, now = 0)
-    t.played.rate = (0.1, 0, 0)
-    for i in 0..100 { t.step() }
-    let lifted = t.state.devices_of(player = 0, now = 0, moves = true).motion.turned
-    abs(lifted.x - 0.04) < 0.001 and abs(lifted.y) < 0.001
-    is_apart or t.state.entries[0].device == 1
-  }
+  t.begins(vendor = vendors[k], product = products[k], is_bluetooth = false)
+  t.step()
+  t.state.rest(player = 0, now = 0)
+  // The gamepad of Nintendo measures how often it tells, and that of 2015 says that it does so each 9 ms.
+  let is_apart = k == 1 or k == 2
+  t.played.device.period = 4000
+  t.played.rate = (0, 0.25, 0)
+  for i in 0..250 { t.step() }
+  let slot = &t.state.entries[0]
+  let devices = t.state.devices_of(player = 0, now = 0, moves = true)
+  let turned = devices.motion.turned
+  abs(turned.y - 0.25) < 0.002 and abs(turned.x) < 0.001 and abs(turned.z) < 0.001
+  abs(devices.motion.pull.y - 1) < 0.01 and abs(devices.motion.pull.x) < 0.01
+  // As a control it goes to the left.
+  Controls.lower(last_turning(slot = &slot)) < -16000
+  t.state.rest(player = 0, now = 0)
+  t.played.rate = (0.1, 0, 0)
+  for i in 0..100 { t.step() }
+  let lifted = t.state.devices_of(player = 0, now = 0, moves = true).motion.turned
+  abs(lifted.x - 0.04) < 0.001 and abs(lifted.y) < 0.001
+  is_apart or t.state.entries[0].device == 1
 }
 fn last_turning(slot: &Devices.Slot) -> i32 {
   var sum: i32 = 0

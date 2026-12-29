@@ -2610,46 +2610,45 @@ const ways_there: u32 = 12
 // Loops in each other of which nobody knows how often they run. Where the answer is known the rest of them is walked a few
 // times and not for its time: with all turns that say what one takes, each loop more was 16 to 32 times the work, and the
 // prices of a module that sorts names in lists of lists did not end.
-example {
-  for asks in stack([Asks.limit, .few]) {
-    let ran = stack([u64; 2])
-    for which in 0..2 {
-      let depth: u32 = if which == 0 then 3 else 5
-      let code = stack([u8; 61])
-      for k in 0..depth {
-        // xor r8d, r8d; and behind the loops in it: add r8, 1; cmp r8, rcx; jb again; the next one with r9, and so on
-        let begins: [u8] = [0x45, 0x31, u8(0xC0 + 9 * k)]
-        for i in 0..3 { code[3 * k + i] = begins[i] else { return false } }
-        let from = 3 * depth + 9 * (depth - 1 - k)
-        let ends: [u8] = [
-          0x49,
-          0x83,
-          u8(0xC0 + k),
-          0x01,
-          0x49,
-          0x39,
-          u8(0xC8 + k),
-          0x72,
-          u8(256 - (from + 9 - 3 * (k + 1)))
-        ]
-        for i in 0..9 { code[from + i] = ends[i] else { return false } }
-      }
-      code[12 * depth] = 0xC3 else { return false }
-      let arena = stack(Arenas.Arena)
-      arena.over(stack([u8; 1048576]))
-      let c = stack(Cost)
-      c.work_arena.over(stack([u8; 65536]))
-      c.states[0] = stack([Pipelines.State; 48])
-      let placed = stack([Linked.Placed; 1])
-      placed[0].piece.bytes = code[0..=12 * depth]
-      placed[0].piece.line = 16
-      c.open_over(&arena, code, placed)
-      c.renew(elements = if asks == .few then 1 << 20 else 0, turns = 0)
-      c.asks = asks
-      let time = c.time(0, false)
-      ran[which] = c.ran
-      c.is_unknown and not c.is_wrong and time == greatest(u64)
+property(is_few: bool) {
+  let asks: Asks = if is_few then .few else .limit
+  let ran = stack([u64; 2])
+  for which in 0..2 {
+    let depth: u32 = if which == 0 then 3 else 5
+    let code = stack([u8; 61])
+    for k in 0..depth {
+      // xor r8d, r8d; and behind the loops in it: add r8, 1; cmp r8, rcx; jb again; the next one with r9, and so on
+      let begins: [u8] = [0x45, 0x31, u8(0xC0 + 9 * k)]
+      for i in 0..3 { code[3 * k + i] = begins[i] else { return false } }
+      let from = 3 * depth + 9 * (depth - 1 - k)
+      let ends: [u8] = [
+        0x49,
+        0x83,
+        u8(0xC0 + k),
+        0x01,
+        0x49,
+        0x39,
+        u8(0xC8 + k),
+        0x72,
+        u8(256 - (from + 9 - 3 * (k + 1)))
+      ]
+      for i in 0..9 { code[from + i] = ends[i] else { return false } }
     }
-    ran[0] > 0 and ran[1] <= 16 * ran[0]
+    code[12 * depth] = 0xC3 else { return false }
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 1048576]))
+    let c = stack(Cost)
+    c.work_arena.over(stack([u8; 65536]))
+    c.states[0] = stack([Pipelines.State; 48])
+    let placed = stack([Linked.Placed; 1])
+    placed[0].piece.bytes = code[0..=12 * depth]
+    placed[0].piece.line = 16
+    c.open_over(&arena, code, placed)
+    c.renew(elements = if asks == .few then 1 << 20 else 0, turns = 0)
+    c.asks = asks
+    let time = c.time(0, false)
+    ran[which] = c.ran
+    c.is_unknown and not c.is_wrong and time == greatest(u64)
   }
+  ran[0] > 0 and ran[1] <= 16 * ran[0]
 }

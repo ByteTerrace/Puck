@@ -935,11 +935,11 @@ export fn step(
 
 // Expected hashes after 1 step for 256 agents on the grid with unconstrained 3D steering, and after 4 for 64 agents on the
 // ground: on the grid and all at the origin.
-example {
-  stress(count = tried_agents, steps = 1, together = false, grounded = false) == 0x57414705A51E004B
-  stress(count = 64, steps = 4, together = false, grounded = true) == 0x883664D68DCEB716
-  stress(count = 64, steps = 4, together = true, grounded = true) == 0xF3B03AACB8E29568
-}
+example { stress(count = tried_agents, steps = 1, together = false, grounded = false) == 0x57414705A51E004B }
+
+example { stress(count = 64, steps = 4, together = false, grounded = true) == 0x883664D68DCEB716 }
+
+example { stress(count = 64, steps = 4, together = true, grounded = true) == 0xF3B03AACB8E29568 }
 
 // The flight of the C# engine's FixedFlockPipelineStressTests.
 fn stressed(grounded: bool) -> Flight {

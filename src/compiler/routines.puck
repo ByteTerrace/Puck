@@ -476,7 +476,5 @@ fn is_whole(name: [u8]) -> bool {
   return made.fault == .none and made.step == 0
 }
 
-example {
-  // Every line is an instruction, and every jump leads somewhere.
-  all(for name in names { is_whole(name = name) })
-}
+// Every line is an instruction, and every jump leads somewhere.
+property(nth: u32 in 0..length(names)) { is_whole(name = names[nth]) }

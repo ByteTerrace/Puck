@@ -1383,14 +1383,13 @@ positional fn each_piece(count: u32 in 1..=1024, instructions: u32 in 0..=16, in
 }
 
 // Taken jumps, timed on a Steam Deck on 2026-12-24: 8 pieces by what they hold and where they begin, and then by number.
-example {
-  each_piece(8, 3, 0) == 10 and each_piece(8, 3, 56) == 20
-  each_piece(8, 8, 0) == 20 and each_piece(8, 12, 0) >= 25
-  each_piece(8, 0, 0) == 10
-      and each_piece(64, 0, 0) == 20
-      and each_piece(200, 0, 0) == 30
-      and each_piece(512, 0, 0) == 40
-}
+example { each_piece(8, 3, 0) == 10 and each_piece(8, 3, 56) == 20 }
+
+example { each_piece(8, 8, 0) == 20 and each_piece(8, 12, 0) >= 25 }
+
+example { each_piece(8, 0, 0) == 10 and each_piece(64, 0, 0) == 20 }
+
+example { each_piece(200, 0, 0) == 30 and each_piece(512, 0, 0) == 40 }
 
 // The cycles that a loop takes of [turns] turns with two instructions and a jump back, run again and again: with a jump
 // behind its end, or one out of its [middle].
@@ -1430,11 +1429,17 @@ positional fn each_run(turns: u32 in 1..=64, middle: bool) -> u64 {
 example {
   each_run(2, false) >= 2 and each_run(2, false) <= 4
   each_run(4, false) <= 6 and each_run(5, false) <= 7
+}
+
+example {
   each_run(6, false) >= 8 and each_run(6, false) <= 13
   each_run(8, false) >= 11 and each_run(8, false) <= 14
-  each_run(16, false) >= 19 and each_run(16, false) <= 24
-  each_run(32, false) >= 35 and each_run(32, false) <= 46
 }
+
+// And the longer ones of the same timing.
+example { each_run(16, false) >= 19 and each_run(16, false) <= 24 }
+
+example { each_run(32, false) >= 35 and each_run(32, false) <= 46 }
 
 // Such loops that a jump out of their middle ends, as one that looks for a byte: 3.2 cycles for 2 turns, 7.2 for 4 and
 // 10.3 for 6, each with another jump behind it.

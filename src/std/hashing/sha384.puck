@@ -368,7 +368,24 @@ example {
   is(digest = out, words = of_abc)
   hash(data = two_blocks, out = out)
   is(digest = out, words = of_two_blocks)
+}
 
+// The same messages as secrets, and the same digests.
+example {
+  let out = stack([secret u8; digest_bytes])
+  let some = stack([secret u8; thousand])
+  Views.copy(to = some, from = "abc")
+  hash(data = some[0..3], out = out)
+  is(digest = reveal(out), words = of_abc)
+  Views.copy(to = some, from = two_blocks)
+  hash(data = some[0..length(two_blocks)], out = out)
+  is(digest = reveal(out), words = of_two_blocks)
+}
+
+// The long ones: a million letters `a`, a thousand at a time, and then with the same hasher, which has begun anew, the
+// digests of all lengths, which a second hasher takes of secrets.
+example {
+  let out = stack([u8; digest_bytes])
   let h = stack(Hasher(u8))
   let some = stack([u8; thousand])
   for i in 0..thousand { some[i] = 'a' }
@@ -383,25 +400,15 @@ example {
   }
   h.finish(out)
   is(digest = out, words = of_each_length)
-}
 
-// The same messages as secrets, and the same digests.
-example {
-  let out = stack([secret u8; digest_bytes])
-  let some = stack([secret u8; thousand])
-  Views.copy(to = some, from = "abc")
-  hash(data = some[0..3], out = out)
-  is(digest = reveal(out), words = of_abc)
-  Views.copy(to = some, from = two_blocks)
-  hash(data = some[0..length(two_blocks)], out = out)
-  is(digest = reveal(out), words = of_two_blocks)
-
-  let h = stack(Hasher(secret u8))
-  for i in 0..thousand { some[i] = wrap(u8(i)) }
+  let hidden = stack([secret u8; digest_bytes])
+  let kept = stack([secret u8; thousand])
+  let other = stack(Hasher(secret u8))
+  for i in 0..thousand { kept[i] = wrap(u8(i)) }
   for n in 0..=longest {
-    hash(data = some[0..n], out = out)
-    h.update(out)
+    hash(data = kept[0..n], out = hidden)
+    other.update(hidden)
   }
-  h.finish(out)
-  is(digest = reveal(out), words = of_each_length)
+  other.finish(hidden)
+  is(digest = reveal(hidden), words = of_each_length)
 }
