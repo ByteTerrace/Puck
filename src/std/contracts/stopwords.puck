@@ -7,6 +7,9 @@ import Texts
 /// The exit code of a linked program that stops itself.
 export const exit_code: u32 = 70
 
+/// The module of each system in `src/system` that hears the stops of a linked program.
+export const hearer: [u8] = "Stops"
+
 /// What stands in front of the words on the line that tells of a stop.
 export const front: [u8] = "fault: "
 
