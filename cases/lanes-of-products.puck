@@ -10,6 +10,7 @@
 // puckc ask LanesOfProducts.held --code prints "vpaddq ymm"
 // puckc ask LanesOfProducts.held --code --ran ran "vpaddq ymm"
 // puckc ask LanesOfProducts.lowest --code prints "vpcmpgtq ymm"
+// puckc ask LanesOfProducts.between --code prints "vpsubq ymm"
 // puckc ask LanesOfProducts.clamped --code prints "vpcmpgtq ymm"
 // puckc ask LanesOfProducts.summed --code prints "vpaddq ymm"
 // puckc ask LanesOfProducts.stopped --code prints "vpcmpgtd ymm"
@@ -76,6 +77,11 @@ positional fn lowest(to: &[fixed64], a: [fixed64], b: [fixed64]) {
 positional fn lowest_alone(to: &[fixed64], a: [fixed64], b: [fixed64]) {
   let n = max(length(to), 1)
   for i in 0..min(length(to), min(length(a), length(b))) { to[i % n] = min(a[i % n] - b[i % n], 1) }
+}
+
+// The bounds written the other way round.
+positional fn between(to: &[fixed64], a: [fixed64], b: [fixed64]) {
+  for i in 0..min(length(to), min(length(a), length(b))) { to[i] = max(min(1, b[i] - a[i]), -1) }
 }
 
 positional fn clamped(to: &[fixed64], a: [fixed64]) {
@@ -193,6 +199,10 @@ property(seed: u64, n: u32 in 0..=26) {
   held(x[0..n], a[0..n], b[0..n])
   held_alone(y[0..n], a[0..n], b[0..n])
   all(for k in 0..26 { x[k] == y[k] })
+  // And against the exact sum of the steps that the two count.
+  all(for k in 0..n { x[k] == from_raw(i64(clamp(i128(raw(a[k])) + i128(raw(b[k])), 0, 65536))) })
+  between(x[0..n], a[0..n], b[0..n])
+  all(for k in 0..n { x[k] == from_raw(i64(clamp(i128(raw(b[k])) - i128(raw(a[k])), -65536, 65536))) })
   lowest(x[0..n], a[0..n], b[0..n])
   lowest_alone(y[0..n], a[0..n], b[0..n])
   all(for k in 0..26 { x[k] == y[k] })
