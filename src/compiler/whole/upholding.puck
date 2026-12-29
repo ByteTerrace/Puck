@@ -26,12 +26,16 @@
 raw module Upholding
 import Arenas
 import BitProofs
+import Bounds
 import Claiming
 import Corners
 import Crews
 import Domains
+import Edited
+import Evaluator
 import Enrolling
 import Exhausting
+import Facts
 import Framing
 import Interpreter
 import Kinds
@@ -765,10 +769,17 @@ positional fn price(own: &Worker, by: &Pages.System, m: &Pir.Module, c: &Claim) 
   draw_cases(&r, &work, &c, &lanes, &cases)
   if work.short { return false }
   cases.lanes = lanes.used()
-  // Both sides are made and weighed for the numbers that a use has to show, since it takes the right side only with
-  // those: what the left side learns from a branch of its own, the right side has no other way to know.
+  // Both sides are made and weighed for the numbers that a use has to show, and for those that `when` leaves: what
+  // the left side learns from a branch of its own, the right side has no other way to know.
+  let f = &m.functions.used()[c.row] else { return false }
+  let said = work.copy(m.params.used()[u64(f.params.at)..u64(f.params.at) + f.params.count] else [])
   says_bounds(&m, &c)
+  says_condition(&m, &c, &work)
   c.price = Weighed.weigh(&by, &m, c.row, c.fit.lefts, c.fit.rights, &cases, &stays)
+  // The function says to a use only what [mark] gives it.
+  for k in 0..length(said) {
+    if let param = &m.params.used()[u64(f.params.at) + k] { param.ends = said[k].ends }
+  }
   return c.price.state != .no_memory and not stays.short
 }
 
@@ -931,6 +942,44 @@ positional fn says_bounds(m: &Pir.Module, c: &Claim) {
   for one in c.bounds {
     let param = &m.params.used()[u64(f.params.at) + one.param] else { continue }
     param.ends = Pir.Ends(is_said = true, low = one.low, high = one.high)
+  }
+}
+
+// Narrows what the parameters of the function of [c] say by what stands behind its `when`, as far as [Facts] reads a
+// condition: comparisons with constants, and `and` of these. What it can not read says nothing, and where there is no
+// room nothing is narrowed.
+positional fn says_condition(m: &Pir.Module, c: &Claim, work: &Supplies.Supply) {
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = m.functions.get(c.row) else Pir.Function(), to = &body) { return }
+  var asked = Pir.nowhere
+  for s in body.steps {
+    if (ReportPlaces.place_of(&body, s) else 0) == ReportPlaces.asks_at {
+      asked = Pir.reads(of = &body, step = s)[0] else Pir.nowhere
+    }
+  }
+  if asked == Pir.nowhere { return }
+  let code = stack(Edited.Code)
+  code.room.open(&work.from)
+  code.read(&body)
+  let facts = stack(Facts.Facts)
+  Facts.learn(&facts, &code, asked, true)
+  if code.is_short() or code.room.short { return }
+  let f = &m.functions.used()[c.row] else { return }
+  let values = code.params(0)
+  for k in 0..min(length(values), f.params.count) {
+    let value = values[k]
+    let type = code.type(value)
+    if not Facts.is_word(type) { continue }
+    let all = Bounds.whole(type) else { continue }
+    let param = &m.params.used()[u64(f.params.at) + k] else { continue }
+    var range = Facts.bounded(&facts, &code, value)
+    if let had = Facts.said(&code, value, param) { range = range.meet(had) }
+    if range.is_empty() or all.within(range) { continue }
+    param.ends = Pir.Ends(
+      is_said = true,
+      low = wrap(u64(Evaluator.bits(type.kind, range.low.near()))),
+      high = wrap(u64(Evaluator.bits(type.kind, range.high.near()))),
+    )
   }
 }
 
