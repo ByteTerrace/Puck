@@ -201,6 +201,46 @@ workload(least: u32 in 1..=64) {
   desk.reserve(&list, least)
 }
 
+/// Runs [work] with the supply's source and records a shortage where it returns `false`, for what grows from a source
+/// by itself, as a table beside another does:
+///
+///     if not job.supply.grow((from) { facts.cover(last = last, from = &from) }) { return }
+///
+/// Returns whether [work] ran and succeeded. In a supply that is short, and outside [run] and [open], [work] does not
+/// run, also where it would have needed no memory. [work] must fail for want of memory alone.
+export positional fn grow(of: &Supply, work: fn(from: &Memory.Source) -> bool) -> bool {
+  if gives(&of) and work(from = &of.from) { return true }
+  of.mark_short()
+  return false
+}
+
+// A success records nothing, a failure is recorded, and after it nothing runs.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let list = stack(Lists.List(u32))
+  desk.grow((from) { Growable.push(to = &list, item = 7, from = &from) }) and not desk.short and list.count == 1
+  not desk.grow((from) { Growable.reserve(of = &list, least = 100, from = &from) }) and desk.short
+  var ran = false
+  let did = desk.grow((from) {
+    ran = true
+    true
+  })
+  not did and not ran
+}
+
+// Most calls find what they need there.
+workload(had: u32 in 0..32) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let list = stack(Lists.List(memory = stack([u32; 32]), count = had))
+  desk.grow((from) { Growable.reserve(of = &list, least = 32, from = &from) })
+}
+
 /// Replaces [list] with a copy of its elements in supply storage, leaving it empty on failure. You can move the list
 /// off the stack or out of an arena before reset. Views inside the elements still refer to the original data, which
 /// must remain valid. The caller remains responsible for the old storage.

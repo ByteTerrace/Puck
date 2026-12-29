@@ -234,10 +234,8 @@ positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
         m.room.mark_short()
         continue
       }
-      if to.files.cover(last = name, from = &m.room.from) {
+      if m.room.grow((from) { to.files.cover(last = name, from = &from) }) {
         let _ = to.files.set_beside(id = name, item = at)
-      } else {
-        m.room.mark_short()
       }
     }
   }

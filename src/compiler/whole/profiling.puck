@@ -762,10 +762,7 @@ positional fn add(t: &Tally, room: &Supplies.Supply, name: [u8], count: u64) {
     room.mark_short()
     return
   }
-  if not t.counts.cover(last = own, from = &room.from) {
-    room.mark_short()
-    return
-  }
+  if not room.grow((from) { t.counts.cover(last = own, from = &from) }) { return }
   let _ = t.counts.set_beside(id = own, item = sat((t.counts.get_beside(own) else 0) + count))
 }
 

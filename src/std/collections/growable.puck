@@ -106,6 +106,49 @@ workload(more: u32 in 1..=events) {
   reserve(of = &list, least = events + more, from = &arena.source)
 }
 
+/// Makes [of] longer, to [count] elements, the new ones zero bytes. A list that has as many is not changed. Returns
+/// `false` without changes if [from] cannot grow it, and for more elements than a list counts. Growth follows
+/// [reserve], so lengthening again and again costs no more than appending does. Where the memory holds [count]
+/// elements, [from] is not asked.
+export fn extend_zeroed(of: &Lists.List(T), count: u64, from: &Memory.Source) -> bool where T in zeroed {
+  if count <= of.count { return true }
+  let end: u32 = count else { return false }
+  if not reserve(of = &of, least = end, from = &from) { return false }
+  let memory = of.memory
+  let fresh = &memory[of.count..end] else { return false }
+  // Memory that the list was longer in before still has what it held.
+  erase(&fresh)
+  of = Lists.List(memory = memory, count = end)
+  return true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  // Room for nothing, so that a list that asks here gets none.
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  let list = stack(Lists.List(memory = stack([7u32, 8, 9]), count = 3))
+  list.clear()
+  // Room that the list has is not asked for, and what it held there is gone.
+  extend_zeroed(of = &list, count = 2, from = &spent.source) and list.count == 2 and list.get(1) == 0
+  extend_zeroed(of = &list, count = 1, from = &spent.source) and list.count == 2
+  not extend_zeroed(of = &list, count = 4, from = &spent.source) and list.count == 2
+  // More than a list counts, which a count of 32 bits would have taken for 2.
+  not extend_zeroed(of = &list, count = u64(greatest(u32)) + 3, from = &arena.source)
+  list.count == 2 and arena.in_use() == 0
+  let grown = stack(Lists.List(u32))
+  extend_zeroed(of = &grown, count = 12, from = &arena.source) and grown.count == 12 and grown.get(11) == 0
+}
+
+workload(held: u32 in 0..=events, more: u32 in 1..=events) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; room_bytes]))
+  let memory = room([u32; events], &arena.source) else { return }
+  let list = stack(Lists.List(memory = memory, count = held))
+  extend_zeroed(of = &list, count = held + more, from = &arena.source)
+}
+
 /// Returns [block], allocated by `room`, to its original source [from], ignoring empty views. Discard every view of the
 /// block and its predecessors. A heap can reuse the block immediately. An arena reclaims the tail immediately and other
 /// storage on reset.

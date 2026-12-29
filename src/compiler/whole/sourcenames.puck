@@ -126,10 +126,7 @@ positional fn declare(r: &Reading, tree: &Grammar.Tree, at: u32, as_: Local, roo
   let text = tree.tokens.text(at)
   if not is_name(&tree, at) or text == "_" { return }
   let own = r.intern(text, &room) else { return }
-  if not r.last.cover(last = own, from = &room.from) {
-    room.mark_short()
-    return
-  }
+  if not room.grow((from) { r.last.cover(last = own, from = &from) }) { return }
   var one = as_
   one.name = own
   one.next = r.last.get_beside(own) else 0

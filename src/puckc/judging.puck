@@ -192,10 +192,7 @@ positional fn note(
     room.mark_short()
     return
   }
-  if not w.met[side].cover(last = question, from = &room.from) {
-    room.mark_short()
-    return
-  }
+  if not room.grow((source) { w.met[side].cover(last = question, from = &source) }) { return }
   let run = max(w.met[side].get_beside(question) else 0, from)
   let _ = w.met[side].set_beside(id = question, item = sat(run + 1))
   w.most = max(w.most, sat(sat(run + 1) - from))
@@ -215,7 +212,7 @@ positional fn judged(w: &Work, room: &Supplies.Supply, runs: u32, share: unit64 
   // Where the numbers of each question begin.
   let starts = stack(Tables.Beside(Interners.Name, u64))
   if let last = w.names.newest() {
-    if not starts.cover(last = last, from = &room.from) { room.mark_short() }
+    let _ = room.grow((from) { starts.cover(last = last, from = &from) })
   }
   for k in 0..count {
     let question = asked.get_run(k) else { break }

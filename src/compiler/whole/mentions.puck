@@ -61,7 +61,7 @@ export positional fn list(of: &Grammar.Tree, module: u32, known: &Known, to: &Li
   // Those of [known] that the module imports or that are listed.
   let marks = stack(Tables.IdSet(Interners.Name))
   if let last = known.names.newest() {
-    if not marks.cover_set(last = last, from = &room.from) { room.mark_short() }
+    let _ = room.grow((from) { marks.cover_set(last = last, from = &from) })
   }
   let whole = of.node(module)
   var item = wrap(module + 1)

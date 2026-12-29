@@ -130,8 +130,7 @@ export positional fn open(w: &Walk, from: &Memory.Source) {
 export positional fn add(w: &Walk, one: Module) {
   // A module goes by its name, as no two have the same.
   let own = w.intern(one.name) else { return }
-  if not w.modules.cover(last = own, from = &w.room.from) or not w.known.cover(last = own, from = &w.room.from) {
-    w.room.mark_short()
+  if not w.room.grow((from) { w.modules.cover(last = own, from = &from) and w.known.cover(last = own, from = &from) }) {
     return
   }
   if w.module_at(own).tree != 0 { return }
@@ -167,10 +166,7 @@ positional fn first_at(w: &Walk, name: Interners.Name?) -> u32 {
 // Puts [name] into [to], which takes memory from [room].
 positional fn note_name(to: &Tables.IdSet(Interners.Name), name: Interners.Name?, room: &Supplies.Supply) {
   let own = name else { return }
-  if not to.cover_set(last = own, from = &room.from) {
-    room.mark_short()
-    return
-  }
+  if not room.grow((from) { to.cover_set(last = own, from = &from) }) { return }
   let _ = to.add(own)
 }
 
@@ -229,10 +225,7 @@ positional fn list(w: &Walk, module: Interners.Name?) {
   while all.count != 0 bound nowhere {
     at = all.pop() else { break }
     let name = w.intern(tree.titled(at)) else { break }
-    if not w.first.cover(last = name, from = &w.room.from) {
-      w.room.mark_short()
-      break
-    }
+    if not w.room.grow((from) { w.first.cover(last = name, from = &from) }) { break }
     let next = w.first.get_beside(name) else 0
     let made = w.room.put(&w.items, Item(module = module, node = at, name = name, next = next))
     let _ = w.first.set_beside(id = name, item = wrap(made + 1))

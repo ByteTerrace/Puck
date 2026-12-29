@@ -245,7 +245,7 @@ positional fn rows_of(w: &Work, room: &Supplies.Supply) -> Rows {
   let named = w.names.ids()
   let positions = stack(Tables.Beside(Interners.Name, u32))
   if let last = w.names.newest() {
-    if not positions.cover(last = last, from = &room.from) { room.mark_short() }
+    let _ = room.grow((from) { positions.cover(last = last, from = &from) })
   }
   for at in 0..named.count {
     let name = named.get_run(at) else { break }
