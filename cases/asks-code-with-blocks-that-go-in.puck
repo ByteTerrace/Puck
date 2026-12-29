@@ -1,6 +1,6 @@
 /// Two blocks go into a search and the search into its caller. A block that went in everywhere is no function any more,
 /// and `ask --code` and `ask --steps` show the caller without it.
-// puckc ask Tags.place --code lacks "call "
+// puckc ask Tags.place --code lacks "  call "
 // puckc ask Tags.place --steps lacks "call @"
 module Tags
 
