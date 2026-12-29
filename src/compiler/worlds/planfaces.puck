@@ -32,13 +32,25 @@ struct Face {
   it: Interfaces.Interface
   types: Lists.List(Interfaces.Type)
   numbers: Lists.List(u32)   // Which row of the table of types each of them is.
+  long: u32 = nowhere        // The node of the first declaration with a text too long for its length, or `nowhere`.
+  long_signature: bool = false  // Whether that text is the signature of a function, which is long for its numbers.
 }
 
 /// Why an interface or the layout of a state was not written.
 export enum Unwritten: u8 {
-  /// Memory ran out, or a name or a text is too long for its place in the bytes.
+  /// Memory ran out: what is written needs more room than there is.
   no_room = 0
   fault = 1            /// of the compiler: what it wrote is no interface or layout
+  /// A name, a text or a signature is longer than 65535 bytes, the most that its length can say in an interface.
+  too_long = 2
+}
+
+/// Why an interface was not written, and where. [node] is the declaration that does not fit, or the module where the
+/// reason is about all of it. [is_signature] says that the text too long is the signature of a function.
+export struct Refused {
+  why: Unwritten
+  node: u32
+  is_signature: bool = false
 }
 
 /// What is told of a module whose interface, or with [is_state] the layout of its state, [why] kept from being written.
@@ -46,7 +58,11 @@ export enum Unwritten: u8 {
 export positional fn unwritten(why: Unwritten, is_state: bool) -> [u8] {
   if why == .no_room {
     return if is_state then "its state layout could not be written: memory ran out, or a name or a text is too long"
-        else "its interface could not be written: memory ran out, or a name or a text in it is longer than 65535 bytes"
+        else "its interface could not be written: memory ran out"
+  }
+  if why == .too_long {
+    return if is_state then "its state layout could not be written: a name or a text in it is longer than 65535 bytes"
+        else "its interface could not be written: a name or a text in it is longer than 65535 bytes"
   }
   return if is_state then "its state layout could not be written: no layout has what its state says, or puckc has a bug"
       else "its interface could not be written. This is a puckc bug: report it with the source of the module"
@@ -58,12 +74,19 @@ example {
     false,
   ) == "its interface could not be written. This is a puckc bug: report it with the source of the module"
   unwritten(.no_room, false) != unwritten(.fault, false)
+  unwritten(.too_long, false) != unwritten(.no_room, false)
   unwritten(.no_room, true) != unwritten(.no_room, false)
   unwritten(.fault, true) != unwritten(.no_room, true)
 }
 
 /// Writes the interface of the module that [s] read to [to]. Returns why, where it could not.
 export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwritten? {
+  if let refused = write_placed(&s, &to) { return refused.why }
+  return none
+}
+
+/// As [write], but says also the declaration that does not fit, which a check tells as a mistake of its own.
+export positional fn write_placed(s: &Subjects.Subject, to: &Lists.List(u8)) -> Refused? {
   let f = stack(Face)
   f.it.module = s.text(s.m.name)
   if s.m.is_raw { f.it.marks = Interfaces.raw }
@@ -72,13 +95,68 @@ export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwritt
   functions(&s, &f)
   f.it.scripts = scripts(&s, &f)
   f.it.exported = exported(&s, &f)
-  if let why = start_values(&s, &f) { return why }
+  if too_long(f.it.module)
+      or any(for one in f.it.inputs { too_long(one.name) })
+      or any(for one in f.it.numbers { too_long(one.name) }) {
+    note_long(&f, s.node, false)
+  }
+  // Each text is checked where it is made, so that the declaration that holds it is named, and not only the module.
+  if f.long != nowhere { return Refused(why = .too_long, node = f.long, is_signature = f.long_signature) }
+  if let why = start_values(&s, &f) { return Refused(why = why, node = s.node) }
   f.it.types = f.types.used()
   let pen = stack(Pens.Pen)
   pen.write(&s.kept.from)
-  if not Interfaces.pass(&pen, &f.it) { return unpassed(&pen) }
+  if not Interfaces.pass(&pen, &f.it) { return Refused(why = unpassed(&pen), node = s.node) }
   to = pen.text
   return none
+}
+
+// Whether the text [of] is too long for the length of an interface, which is written in 16 bits.
+positional fn too_long(of: [u8]) -> bool { return length(of) > most_text }
+
+// The longest text that an interface writes with its length, which is 16 bits (`Pens.string`).
+const most_text: u64 = greatest(u16)
+
+// Notes that the declaration [node] has a text too long, unless an earlier one has one: that is what is told.
+positional fn note_long(f: &Face, node: u32, is_signature: bool) {
+  if f.long != nowhere { return }
+  f.long = node
+  f.long_signature = is_signature
+}
+
+// Whether a member of a record has a text too long.
+positional fn long_member(one: Interfaces.Member) -> bool {
+  return too_long(one.name) or too_long(one.called) or any(for was in one.was { too_long(was) })
+}
+
+// Whether a variant of an enum has a text too long.
+positional fn long_variant(one: Interfaces.Variant) -> bool {
+  return too_long(one.name)
+      or too_long(one.called)
+      or any(for was in one.was { too_long(was) })
+      or any(for bare in one.bare { too_long(bare) })
+}
+
+// Whether a type that is made has a text too long, of those that an interface writes with a length.
+positional fn long_type(made: Interfaces.Type) -> bool {
+  return too_long(made.home)
+      or too_long(made.name)
+      or too_long(made.low)
+      or too_long(made.high)
+      or too_long(made.called)
+      or any(for one in made.gone { too_long(one) })
+      or any(for one in made.facts { too_long(one.said) or too_long(one.plus) })
+      or any(for one in made.members { long_member(one) })
+      or any(for one in made.variants { long_variant(one) })
+      or any(for one in made.retired { long_variant(one) })
+}
+
+// The node of the declaration of the type [of], or the module's node where no declaration of it is.
+positional fn declared_node(s: &Subjects.Subject, of: u32) -> u32 {
+  for one in s.m.declared.used() {
+    if one.type == of and one.node != nowhere { return one.node }
+  }
+  return s.node
 }
 
 // Why [Interfaces.pass] did not write through [pen].
@@ -483,6 +561,10 @@ positional fn function(s: &Subjects.Subject, f: &Face, of: Modules.Function, to:
   to.keeping = Interfaces.keeps_all
   to.asker = of.asker
   to.facts = claimed(&s, of.claims)
+  if too_long(to.signature) { note_long(&f, of.node, true) }
+  if too_long(to.name) or any(for one in names { too_long(one) }) or any(for one in to.facts { too_long(one.said) }) {
+    note_long(&f, of.node, false)
+  }
 }
 
 // ---- What a `where` says
@@ -591,6 +673,7 @@ positional fn scripts(s: &Subjects.Subject, f: &Face) -> [Interfaces.Function] {
     to.names = names
     to.keeping = Interfaces.keeps_all
     to.asker = of.asker
+    if too_long(to.name) or any(for text in names { too_long(text) }) { note_long(&f, of.node, false) }
     wrap(at += 1)
   }
   return all
@@ -872,6 +955,8 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
   } else {
     s.stop(s.node, "An interface cannot represent this type")
   }
+  // Every type that is made ends here, so each text of one is checked once, whatever branch made it.
+  if long_type(made) { note_long(&f, declared_node(&s, of), false) }
   return put(&s, &f, made, of)
 }
 
