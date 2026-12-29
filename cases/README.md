@@ -83,6 +83,8 @@ the program as it is. A command that has to fail says so behind it, with a
 text that it has to say, as in `// puckc link --platform windows --out-file out/each fails "it is a folder"`.
 One that has to succeed and print a text says `prints` instead, as in
 `// puckc check prints "ran twice more"`.
+Every such line is judged, also behind one that fails. In a case with expectations `check` succeeds where its messages
+match them, so what it says beside them, such as which functions it did not judge, is held with `prints`.
 A command works on one thread, unless its line says `--cores`.
 A command that writes has `--out out/own`: that stands for a folder which no other
 run of the cases has.

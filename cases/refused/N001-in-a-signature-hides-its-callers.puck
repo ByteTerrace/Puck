@@ -10,8 +10,8 @@ import Arenas
 import Wiping
 fn read_late(d: &Wiping.Desk) -> u8 {
   let new = room([u8; 4], &d.arena.source) else { return 0 }
-  Wiping.clear(d = d, by = 1)
+  Wiping.clear(d = &d, by = 1)
   return new[0]
 }
-export fn above(d: &Wiping.Desk) -> u8 { return read_late(d = d) }
-// puckc check fails "Late.read_late, Late.above"
+export fn above(d: &Wiping.Desk) -> u8 { return read_late(d = &d) }
+// puckc check prints "Late.read_late, Late.above"

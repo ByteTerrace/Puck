@@ -143,6 +143,9 @@ export struct Program {
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
   again: bool              // Whether the tests of a module asked for something to be written.
   unjudged: Unjudged       // The functions of which the memory check could say nothing, since of mistakes.
+  /// What is said of the program beside its messages, which have it too: what was not tried or judged since of
+  /// mistakes.
+  notes: Lists.List(u8)
   jobs: Lists.List(Job)    // The modules to read, in the order of [order].
   done: u32                // How many of [jobs] are read.
   readers: &[Reader] = []  // What each thread reads with. What its modules name lies there, so they stay open.
@@ -1536,8 +1539,10 @@ positional fn judge(p: &Program) {
     }
     p.sound[k] = is_right else { continue }
   }
+  p.notes.truncate(0)
   tell_left_out(&p)
   tell_unjudged(&p)
+  p.room.push_all(&p.messages, p.notes.used())
 }
 
 // Notes the functions of the unit [k], whose module is [m], of which the memory check can say nothing since what they
@@ -1573,24 +1578,24 @@ positional fn tell_unjudged(p: &Program) {
   let count = p.unjudged.count
   if count == 0 { return }
   let t = &table(&p)[0] else { return }
-  p.room.push_all(&p.messages, "puckc: ")
-  p.room.push_number(&p.messages, count)
-  p.room.push_all(&p.messages, if count == 1 then " function was" else " functions were")
-  p.room.push_all(&p.messages, untold)
-  p.room.push_all(&p.messages, ", since there are mistakes in ")
+  p.room.push_all(&p.notes, "puckc: ")
+  p.room.push_number(&p.notes, count)
+  p.room.push_all(&p.notes, if count == 1 then " function was" else " functions were")
+  p.room.push_all(&p.notes, untold)
+  p.room.push_all(&p.notes, ", since there are mistakes in ")
   var is_first = true
   for at in p.unjudged.blamed.used() {
     let unit = p.units.get(at) else { continue }
-    p.room.push_all(&p.messages, if is_first then "`" else ", `")
-    p.room.push_all(&p.messages, t.run(unit.name))
-    p.room.push(&p.messages, '`')
+    p.room.push_all(&p.notes, if is_first then "`" else ", `")
+    p.room.push_all(&p.notes, t.run(unit.name))
+    p.room.push(&p.notes, '`')
     is_first = false
   }
-  if is_first { p.room.push_all(&p.messages, "what they call") }
-  p.room.push_all(&p.messages, ": ")
-  p.room.push_all(&p.messages, p.unjudged.names.used())
-  if count > most_named { p.room.push_all(&p.messages, " and more") }
-  p.room.push(&p.messages, '\n')
+  if is_first { p.room.push_all(&p.notes, "what they call") }
+  p.room.push_all(&p.notes, ": ")
+  p.room.push_all(&p.notes, p.unjudged.names.used())
+  if count > most_named { p.room.push_all(&p.notes, " and more") }
+  p.room.push(&p.notes, '\n')
 }
 
 // Says which of the modules that were asked for have nothing tried although they have no mistake of their own: one that
@@ -1606,11 +1611,11 @@ positional fn tell_left_out(p: &Program) {
     many = (many + 1)
   }
   if many == 0 { return }
-  p.room.push_all(&p.messages, "puckc: nothing is tried of what names a module with a mistake, which leaves out ")
-  p.room.push_number(&p.messages, many)
-  p.room.push_all(&p.messages, if many == 1 then " module: " else " modules: ")
-  p.room.push_all(&p.messages, names.used())
-  p.room.push(&p.messages, '\n')
+  p.room.push_all(&p.notes, "puckc: nothing is tried of what names a module with a mistake, which leaves out ")
+  p.room.push_number(&p.notes, many)
+  p.room.push_all(&p.notes, if many == 1 then " module: " else " modules: ")
+  p.room.push_all(&p.notes, names.used())
+  p.room.push(&p.notes, '\n')
 }
 
 /// Whether nothing is wrong in the unit [k] nor in what it names, behind [read].

@@ -125,6 +125,7 @@ export struct Look {
   heard: Lists.List(Expectations.Heard)
   messages: Lists.List(u8)  /// What is wrong, as `check` shows it, with the remarks behind.
   stops: Lists.List(u8)     /// What stopped `puckc` itself, which has no place in a source.
+  notes: Lists.List(u8)     /// What the check says of the program beside its messages ([Sourcing.Program.notes]).
   wrong: u32                /// How many of the messages are mistakes.
   went: bool                /// Whether the check left the command [Order.by] something to do.
   mended: [u8]              /// The program with the edits of all messages.
@@ -306,6 +307,8 @@ positional fn put_all(m: &Shell.Shell, p: &Sourcing.Program, said: u32, to: &Loo
     if not Sourcing.is_remark(one.said) { sat(to.wrong += 1) }
     m.room.push_all(&to.messages, one.shown)
   }
+  // A program that is read several times says the same of itself each time.
+  if to.notes.count == 0 { m.room.push_all(&to.notes, p.notes.used()) }
   // What has no place in a source, such as a fault of `puckc`, stands among the messages alone.
   if p.wrong > mistakes { m.room.push_all(&to.stops, p.messages.used()) }
 }
@@ -562,6 +565,8 @@ export positional fn together(
   if not look(&m, sources, Order(by = by, out = "out/before", tries = tries), &found) { return CommandLine.failed }
   let text = stack(Lists.List(u8))
   put_differences(&m, sources, &found, &text)
+  // What was not tried or judged is said beside the verdict, so that no run passes over it in silence.
+  if json { Shell.warn(found.notes.used()) } else { Shell.say(found.notes.used()) }
   if text.count == 0 {
     if not json { Shell.say("All checks passed. The diagnostics match the case.\n") }
     return CommandLine.success
@@ -637,8 +642,8 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
       let is_answer = if is_failure then code == 1 or code == 2 else code == 0
       if is_answer and part != "" and Texts.find(text = said, part = part) != none { continue }
     }
+    // The lines behind this one are judged as well.
     m.room.push_all(&to, m.room.joined(["`puckc ", one, "` ends with the code ", m.room.decimal(code), ":\n", said]))
-    return
   }
   let after = m.room.joined([path[0..sat(length(path) - 5)], ".after.puck"])
   let wanted = stack(Texts.Cursor(rest = m.read(after) else rest.used()))
