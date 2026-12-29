@@ -78,11 +78,13 @@ export positional fn follows(m: &Machine) -> bool { return m.made.misses }
 
 /// The row of a function for [body], which takes nothing and gives a value of [type], or `none` if that has no code.
 export positional fn code(m: &Machine, body: &Core.Body, type: u32) -> u32? {
-  let name = m.made.symbol("'made")
-  let before = m.made.o.m.functions.count
+  // Each has a name of its own, so that the one that a run ends in is found again, whichever it is ([halted]).
+  let spelled = stack(Lists.List(u8))
+  m.made.o.room.push_all(&spelled, "'made")
+  m.made.o.room.push_number(&spelled, m.made.all.count)
+  let name = m.made.symbol(spelled.used())
   m.made.code(m.made.o.root, name, &body, type)
   let row = m.made.row_of(name) else { return none }
-  if row < before { return none }
   m.made.makes_runs()
   return row
 }
@@ -159,7 +161,7 @@ export positional fn calls(m: &Machine, room: &Supplies.Supply, to: &Lists.List(
   for nth in 0..Interpreter.open_calls(&m.run) {
     let at = Interpreter.open_function(&m.run, nth) else { continue }
     for one in m.made.all.used() {
-      // All code that was handed in has one name, so its row is found by each of them.
+      // Code that was handed in is no function of the source.
       if one.function == nowhere or (m.made.row_of(one.symbol) else nowhere) != at { continue }
       room.push(&to, Halt(home = one.home, function = one.function))
     }
