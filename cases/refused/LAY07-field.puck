@@ -2,7 +2,7 @@
 module Dropped
 
 state {
-  kept: u32
+  kept: u32 = 0
 }
 
 world Bay {

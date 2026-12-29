@@ -2,8 +2,8 @@
 module Dropped
 
 state {
-  kept: u32
-  gone: u32
+  kept: u32 = 0
+  gone: u32 = 0
 }
 
 world Bay {

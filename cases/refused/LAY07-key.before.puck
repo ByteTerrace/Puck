@@ -2,7 +2,7 @@
 module Retaken
 
 state {
-  b: u32 from a
+  b: u32 = 0 from a
 }
 
 world Bay {
