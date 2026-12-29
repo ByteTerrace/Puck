@@ -1,0 +1,192 @@
+/// What a module says with the ids of tables (`spec/lang.md`, Ids): which types are ones, who converts them, the two
+/// conversions, and what is told where something else is done with an id.
+module Ids
+import Core
+import Lists
+import Modules
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+/// The id type that [type] is, or may be `none` of, or 0. An open type that stands for an id type is one.
+export positional fn of(c: &Writing.Writer, type: u32) -> u32 {
+  let row = c.s.row(type)
+  let own = if row.is.form == .maybe then row.is.of else type
+  return if c.s.row(own).is.marks & .id != .none then own else 0
+}
+
+/// Whether [type] is what names a member of a population, or may be `none` of it.
+export positional fn names_member(c: &Writing.Writer, type: u32) -> bool {
+  let row = c.s.row(type)
+  return c.s.row(if row.is.form == .maybe then row.is.of else type).is.marks & .names != .none
+}
+
+/// Tells at [node] that the id type [type] takes part in no arithmetic.
+export positional fn no_arithmetic(c: &Writing.Writer, node: u32, type: u32) {
+  c.s.tell(
+    .T054,
+    node,
+    "`{a}` is an id, which takes part in no arithmetic\nhelp: Calculate with positions, or take the `rank` of the id.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
+/// Tells that ids of the type [type] have no order.
+export positional fn no_order(c: &Writing.Writer, node: u32, type: u32) {
+  c.s.tell(
+    .T054,
+    node,
+    "`{a}` is an id, and ids have no order\nhelp: Compare what `rank` gives of each.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
+/// Tells that an id of the type [type] stands where a number is due.
+export positional fn no_number(c: &Writing.Writer, node: u32, type: u32) {
+  c.s.tell(
+    .T054,
+    node,
+    "`{a}` is an id and not a number\nhelp: Give it to the table that made it, or take its `rank`.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
+/// Tells that a number stands where an id of the type [type] is due.
+export positional fn no_id(c: &Writing.Writer, node: u32, type: u32) {
+  c.s.tell(
+    .T054,
+    node,
+    "A number is no `{a}`\nhelp: Take the id from the table that made it.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
+/// Tells that an id of the type [type] is the index of nothing.
+export positional fn no_index(c: &Writing.Writer, node: u32, type: u32) {
+  c.s.tell(
+    .T054,
+    node,
+    "`{a}` is an id, which indexes no list, view or array\nhelp: Give it to the table that made it.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
+/// Tells that an id of the type [type] is no count and no end of a range.
+export positional fn no_count(c: &Writing.Writer, node: u32, type: u32) {
+  c.s.tell(
+    .T054,
+    node,
+    "`{a}` is an id, which is no count and no end of a range\nhelp: Walk the ids of the table that made them.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
+/// Tells that `match` reads no id.
+export positional fn no_match(c: &Writing.Writer, node: u32, type: u32) {
+  c.s.tell(
+    .T054,
+    node,
+    "`match` reads no id, and `{a}` is one\nhelp: Compare it with `==`.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
+/// Tells that what names a member of a population has no members of its own and is made by no one but the population.
+export positional fn no_parts(c: &Writing.Writer, node: u32, type: u32) {
+  c.s.tell(
+    .T054,
+    node,
+    "`{a}` is an id, which has no members\nhelp: Ask its population, as `flock.slot(id)` gives the slot.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
+/// Tells that the id type [type] is made by no struct of its own.
+export positional fn not_made(c: &Writing.Writer, node: u32, type: u32) {
+  if not may_convert(&c, type) {
+    private(&c, node, type)
+    return
+  }
+  c.s.tell(
+    .T054,
+    node,
+    "`{a}` is an id, which is made by its number\nhelp: Use `{a}.named(number = n)`.",
+    Typing.told(&c.s, type),
+    "",
+  )
+}
+
+/// Whether the module that is written converts ids of the type [type]. Of an open type each call that says which it is
+/// asks this ([Writing.converts]).
+export positional fn may_convert(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  if is.form == .open or is.home == c.s.m.name { return true }
+  return any(for one in c.s.types_in(is.called) { one == c.s.m.name })
+}
+
+/// Tells at [node] that the module that is written does not convert ids of the type [type].
+export positional fn private(c: &Writing.Writer, node: u32, type: u32) {
+  c.s.tell(
+    .T055,
+    node,
+    "Only `{a}` and the modules it names convert `{b}`\nhelp: Get the id from the table that makes it.",
+    c.s.text(c.s.row(type).is.home),
+    Typing.told(&c.s, type),
+  )
+}
+
+/// The declared type number [at] of the module [home].
+export positional fn declared_type(c: &Writing.Writer, at: u32, home: u32) -> u32 {
+  let m = &c.s.home_of(home)[0] else { return 0 }
+  return (m.declared.get(at) else Modules.Declared()).type
+}
+
+/// `T.named(number = n)` of the id type [type], where [number] is `n` as a `u64`: `none` for 0 and above the greatest.
+export positional fn named(c: &Writing.Writer, node: u32, type: u32, number: u32) -> Writing.Found {
+  if number == nowhere { return c.broken() }
+  if not may_convert(&c, type) {
+    private(&c, node, type)
+    return c.broken()
+  }
+  let row = c.s.row(type)
+  let is_open = row.is.form == .open
+  if is_open { c.converts(type) }
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  let truth = c.s.plain(.bool)
+  let most = if is_open then d.pure(Core.Step(op = .bytes_of, sort = 1, type = long, number = type), [])
+      else d.number(long, row.is.count)
+  let some = d.pure(Core.Step(op = .unequal, type = truth, number = long), stack([number, d.number(long, 0)]))
+  let within = d.pure(Core.Step(op = .at_most, type = truth, number = long), stack([number, most]))
+  let is_there = d.pure(Core.Step(op = .bits_and, type = truth), stack([some, within]))
+  // Held to the numbers of ids, so that it is one of the type whether or not there is one.
+  let low = d.pure(Core.Step(op = .greatest, type = long), stack([number, d.number(long, 1)]))
+  let held = d.pure(Core.Step(op = .least, type = long), stack([low, most]))
+  // What fills an open type is stored in 4 bytes at most, and the code of each instance narrows it.
+  let stored = if is_open then c.s.plain(.u32) else (c.s.parts(type)[0] else Types.Part()).type
+  let one = d.pure(Core.Step(op = .wrap, type = stored), stack([held]))
+  let id = d.pure(Core.Step(op = .make, type = type), stack([one]))
+  let maybe = Typing.optional(&c.s, type)
+  return Writing.Found(is = .value, type = maybe, value = d.make(maybe, stack([is_there, id])))
+}
+
+/// `v.number` of an id whose type [type] is left open: the number, from 1, as a `u32`. [value] is the id.
+export positional fn open_number(c: &Writing.Writer, type: u32, value: u32) -> Writing.Found {
+  c.converts(type)
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  let word = d.pure(Core.Step(op = .rank, type = long, number = type), stack([value]))
+  let types = &c.s.desk.types[0] else { return c.broken() }
+  let counted = types.enter_whole(.u32, 1, greatest(u32))
+  return Writing.Found(is = .value, type = counted, value = d.pure(Core.Step(op = .wrap, type = counted), stack([word])))
+}

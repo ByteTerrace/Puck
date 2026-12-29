@@ -1025,6 +1025,31 @@ export positional fn is_folded(t: &Table, type: u32, nth: u32) -> bool {
   return false
 }
 
+// The most pairs that one run of [with_pair] lists. A generic function converts few open types for few modules.
+const most_pairs: u32 = 64
+
+/// The run that lists the pairs of the run [run] and, behind them, [first] and [second], or [run] if it has them. A run
+/// that is full takes (`first`, 0) for its last pair, which stands for a module that no id names, so that a call is
+/// refused where it could not be asked.
+export positional fn with_pair(t: &Table, run: u32, first: u32, second: u32) -> u32 {
+  let had = t.types(run)
+  let all = stack([u32; 2 * most_pairs])
+  var count: u32 = 0
+  for k in 0..length(had) / 2 {
+    let a = had[2 * k] else { break }
+    let b = had[2 * k + 1] else { break }
+    if a == first and b == second { return run }
+    if count >= most_pairs { break }
+    all[2 * count] = a
+    all[2 * count + 1] = b
+    count += 1
+  }
+  let at = min(count, most_pairs - 1)
+  all[2 * at] = first
+  all[2 * at + 1] = if count < most_pairs then second else 0
+  return t.enter_types(all[0..2 * (at + 1)])
+}
+
 // What [list] has for [type]. Unlike the rows it moves as it grows, and it is filled in place, so it is read under the
 // lock. The run that it gives never changes.
 positional fn noted(t: &Table, list: &Lists.List(u32), type: u32) -> u32 {

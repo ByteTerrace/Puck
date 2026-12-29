@@ -250,6 +250,17 @@ export positional fn compares(c: &Writer, type: u32, node: u32) {
   f.compares = f.compares | c.s.opens_in(c.opens_of(), type)
 }
 
+/// The same where it converts ids of [type], whose id type it leaves open: the module of this function has to be one
+/// that converts the ids that a call gives it.
+export positional fn converts(c: &Writer, type: u32) {
+  let f = &c.s.m.functions.used()[c.function] else { return }
+  let opens = c.s.opens_in(c.opens_of(), type)
+  let types = &c.s.desk.types[0] else { return }
+  for n in 0..64u32 {
+    if opens & (1u64 << n) != 0 { f.converts = types.with_pair(f.converts, n, c.s.m.name) }
+  }
+}
+
 /// The same where it asks for their order.
 export positional fn ranks(c: &Writer, type: u32) {
   let f = &c.s.m.functions.used()[c.function] else { return }

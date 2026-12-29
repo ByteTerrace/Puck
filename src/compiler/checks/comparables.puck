@@ -1,5 +1,6 @@
-/// Which of the types that a function leaves open it compares, and which it asks the order of, itself or through what
-/// it calls, and `T011` for a call that gives such a type which cannot be that. What may be compared holds no view.
+/// Which of the types that a function leaves open it compares, which it asks the order of and which ids it converts,
+/// itself or through what it calls, `T011` for a call that gives a type which cannot be compared or ordered, and `T055`
+/// for one that gives an id type which does not name the module that converts it. What may be compared holds no view.
 /// What may be ordered has an order of its own, or the call hands over the rule that the function goes by instead.
 ///
 /// [Modules.Function.compares] has a bit for each open type. [Modules.Function.ranks] has such bits four times, 16 bits
@@ -20,7 +21,7 @@ import Types
 const nowhere: u32 = Core.nowhere
 
 /// What a function asks of the types that it leaves open.
-export struct Asked { compares: u64 = 0 ranks: u64 = 0 }
+export struct Asked { compares: u64 = 0 ranks: u64 = 0 converts: u32 = 0 }
 
 // How many open types [Asked.ranks] has a bit for at each level, and how many levels there are.
 const row_bits: u32 = 16
@@ -89,7 +90,7 @@ positional fn guard_of(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
 /// What the function [of] of [m] asks, whose code is [body]. What it calls has to say its own first.
 export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, body: &Core.Body) -> Asked {
   let f = m.functions.get(of) else { return Asked() }
-  var made = Asked(compares = f.compares, ranks = f.ranks)
+  var made = Asked(compares = f.compares, ranks = f.ranks, converts = f.converts)
   if f.opens == 0 { return made }
   for k in 0..u32(length(body.steps)) {
     let step = body.step(k)
@@ -105,8 +106,9 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
       if let n = open_of(&types, step.number) { made.compares = made.compares | bit(n) }
     } else if step.op == .call {
       let to = m.functions.get(step.number) else { continue }
-      if to.compares == 0 and to.ranks == 0 { continue }
+      if to.compares == 0 and to.ranks == 0 and to.converts == 0 { continue }
       let given = types.types(step.other)
+      made.converts = handed_on(&types, made.converts, to, given)
       for n in 0..length(given) {
         let own = open_of(&types, given[n]) else { continue }
         if to.compares & bit(n) != 0 { made.compares = made.compares | bit(own) }
@@ -130,11 +132,26 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
     if one.is != .function { continue }
     let to = m.functions.get(one.number) else { continue }
     let given = types.types(one.types)
+    made.converts = handed_on(&types, made.converts, to, given)
     for n in 0..length(given) {
       let own = open_of(&types, given[n]) else { continue }
       if to.compares & bit(n) != 0 { made.compares = made.compares | bit(own) }
       if is_ranked_by(to, n) { made.ranks = made.ranks | at_level(own, 0) }
     }
+  }
+  return made
+}
+
+// [converts] with what [to] converts of the types of [given] that are left open in the caller too.
+positional fn handed_on(types: &Types.Table, converts: u32, to: Modules.Function, given: [u32]) -> u32 {
+  var made = converts
+  let pairs = types.types(to.converts)
+  for k in 0..length(pairs) / 2 {
+    let n = pairs[2 * k] else { break }
+    let module = pairs[2 * k + 1] else { break }
+    let type = given[n] else { continue }
+    let own = open_of(&types, type) else { continue }
+    if own < 1 << 32 { made = types.with_pair(made, u32(own), module) }
   }
   return made
 }
@@ -214,10 +231,44 @@ export positional fn check(
     for nth in 0..Callorder.runs(&types, &m, step) {
       let number = Callorder.run_by(&body, step, nth) else { continue }
       let to = m.functions.get(number) else { continue }
-      if to.compares == 0 and to.ranks == 0 { continue }
+      if to.compares == 0 and to.ranks == 0 and to.converts == 0 { continue }
+      if barred(&types, &body, step, to, nth, &tree, &book) { break }
       if lacks_one(&types, &body, step, to, nth, &tree, &book) { break }
     }
   }
+}
+
+// Tells the first id type that [to], which [step] runs as the one [nth], would convert for a module that the type does
+// not name. Returns whether there is one.
+positional fn barred(
+  types: &Types.Table,
+  body: &Core.Body,
+  step: Core.Step,
+  to: Modules.Function,
+  nth: u32,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+) -> bool {
+  let given = types.types(Callorder.given_to(&body, step, nth))
+  let pairs = types.types(to.converts)
+  for k in 0..length(pairs) / 2 {
+    let n = pairs[2 * k] else { break }
+    let module = pairs[2 * k + 1] else { break }
+    let row = types.row(element_of(&types, given[n] else 0))
+    if not Types.is_declared_id(row) or row.is.home == module { continue }
+    if any(for one in types.types(row.is.called) { one == module }) { continue }
+    let at = tree.span(step.node)
+    book.tell(
+      .T055,
+      at.start,
+      at.end,
+      "`{a}` does not name `{b}`, whose function converts its ids\nhelp: Name that module behind `with`.",
+      types.run(row.is.name),
+      if module == 0 then "a module" else types.run(module),
+    )
+    return true
+  }
+  return false
 }
 
 // Tells the first type that lacks something for [to], which [step] runs as the one [nth]. Returns whether one does.
