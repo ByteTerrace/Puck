@@ -448,7 +448,7 @@ positional fn takes(k: &Proof.Knowledge, at: u32, one: Proof.Open, own: Core.Ste
       // A way can hand on a whole number where the construct gives a `fixed64`.
       let range = if there == nowhere or Proof.unit_of(&k, there) != Proof.unit_of(&k, truth) then Bounds.any
           else range_in(&k, way, there)
-      k.room.push(&k.takens, Proof.Taken(value = truth, step = at, range = range, writes = k.c.writes, way = way))
+      Proof.push_taken(&k, Proof.Taken(value = truth, step = at, range = range, writes = k.c.writes, way = way))
       is_kept = true
     }
   }
@@ -473,17 +473,16 @@ positional fn took_one(k: &Proof.Knowledge, v: u32) -> u32 {
   var at = nowhere
   var step = nowhere
   // The rows of one value stand together, those of the last walk behind.
-  for n in 0..length(all) {
-    let one = all[length(all) - 1 - n]
-    if one.value != v {
-      if step != nowhere { break }
-      continue
-    }
+  let last = k.taken_last.get(v) else nowhere
+  if last >= length(all) { return nowhere }
+  for n in 0..=last {
+    let one = all[last - n] else { break }
+    if one.value != v { break }
     step = one.step
     let both = one.range.meet(range)
     if both.is_empty() or (range.excludes_zero() and one.range == Bounds.exactly(0)) { continue }
     if at != nowhere { return nowhere }
-    at = u32(length(all) - 1 - n)
+    at = last - n
   }
   let row = k.takens.get(at) else { return nowhere }
   let way = row.way
@@ -558,7 +557,7 @@ positional fn drops(k: &Proof.Knowledge, one: Proof.Open, is_kept: bool) {
   }
   k.ways.truncate(count)
   if is_kept or count > one.ways.at { return }
-  k.takens.truncate(one.takens)
+  Proof.cut_takens(&k, one.takens)
   k.facts.truncate(first.facts.at)
   k.ranges.truncate(first.ranges.at)
   k.held.truncate(first.held.at)
@@ -597,14 +596,12 @@ positional fn meets(k: &Proof.Knowledge, at: u32, one: Proof.Open, is_failure: b
     merged(&k, at, from, is_failure, it, count, one)
   }
   // A number lies where any of them has it.
+  gathers(&k, at, from, is_failure, first.ranges)
   for nth in 0..first.ranges.count {
     let it = k.ranges.get(i64(first.ranges.at) + nth) else { break }
-    var all = it.range
-    for way in ways_since(&k, from) {
-      if not is_way(way, at, is_failure) { continue }
-      all = all.join(range_in(&k, way, it.atom))
-    }
-    k.r.narrow(it.atom, all)
+    let has = k.joined.get(nth) else { break }
+    // A way that says nothing of it has it as it is here by now.
+    k.r.narrow(it.atom, if has.is_lacked then has.range.join(k.r.range(it.atom)) else has.range)
   }
   for nth in 0..first.facts.count {
     if (k.facts.get(i64(first.facts.at) + nth) else Proof.Kept(stays = false)).stays {
@@ -626,6 +623,40 @@ positional fn goes_on_with(k: &Proof.Knowledge, way: Proof.Way) {
   for nth in 0..way.unlike.count {
     let s = stack(Relations.Sum)
     if puts_kept(&k, sat(way.unlike.at + nth), &s) { k.r.learn_unlike(&s) }
+  }
+}
+
+// Puts into [Proof.Knowledge.joined] for each of the numbers [rows] where the ways of [meets] have it, those that say
+// so ([range_in]), and whether one does not. Each way is gone through once, however many numbers there are.
+positional fn gathers(k: &Proof.Knowledge, at: u32, from: u32, is_failure: bool, rows: Spans.Span) {
+  k.joined.clear()
+  for nth in 0..rows.count {
+    let it = k.ranges.get(i64(rows.at) + nth) else { break }
+    k.room.push(&k.joined, Proof.Joint(range = it.range, is_lacked = false))
+  }
+  for way in ways_since(&k, from) {
+    if not is_way(way, at, is_failure) { continue }
+    wrap(k.question += 1)
+    for part in stack([way.given, way.ranges]) {
+      for n in 0..part.count {
+        let row: u32 = sat(part.at + n)
+        let it = k.ranges.get(row) else { break }
+        if is_met(&k, it.atom) { continue }
+        for _ in k.row_of.count..max(k.row_of.count, sat(it.atom + 1)) { k.room.push(&k.row_of, nowhere) }
+        let _ = k.row_of.set(index = it.atom, item = row)
+      }
+    }
+    for nth in 0..rows.count {
+      let it = k.ranges.get(i64(rows.at) + nth) else { break }
+      var has = k.joined.get(nth) else { break }
+      if (k.met.get(it.atom) else 0) == k.question {
+        let row = k.row_of.get(it.atom) else nowhere
+        has.range = has.range.join((k.ranges.get(row) else it).range)
+      } else {
+        has.is_lacked = true
+      }
+      let _ = k.joined.set(index = nth, item = has)
+    }
   }
 }
 
