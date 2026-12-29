@@ -38,6 +38,7 @@ export struct Shell {
   verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.
   injects_cache_fault: bool
+  unsettles_cache: bool  /// Whether no reading of `check` settles what the cache knows.
   lessens: bool       /// Whether `check` takes the processor for one of ISA 1 without SHA instructions.
   tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
   tries_passes: bool  /// Whether the interpreter also runs what the passes make of the blocks.
@@ -159,9 +160,10 @@ export positional fn hold(m: &Shell, number: [u8]) -> bool {
 }
 
 /// Has the command do with the cache what [word] says, behind `--cache-`: `report`, `verify`, which reports too, or
-/// `fault`, which does both. Another word says nothing, and none takes back what one before it said.
+/// `fault`, which does both, or `unsettled`. Another word says nothing, and none takes back what one before it said.
 export positional fn use_cache(m: &Shell, word: [u8]) {
   m.injects_cache_fault = m.injects_cache_fault or word == "fault"
+  m.unsettles_cache = m.unsettles_cache or word == "unsettled"
   m.verifies_cache = m.verifies_cache or m.injects_cache_fault or word == "verify"
   m.reports_cache = m.reports_cache or m.verifies_cache or word == "report"
 }
@@ -209,7 +211,11 @@ positional fn cache_besides(m: &Shell, line: [u8]) -> [u8] {
       else if m.verifies_cache then CommandLine.opt_cache_verify.name
       else if m.reports_cache then CommandLine.opt_cache_report.name
       else ""
-  let told = if does == "" or is_said(line, does) then "" else m.room.joined([does, "\0"])
+  let unsettled = CommandLine.opt_cache_unsettled.name
+  let told = m.room.joined([
+    if does == "" or is_said(line, does) then "" else m.room.joined([does, "\0"]),
+    if not m.unsettles_cache or is_said(line, unsettled) then "" else m.room.joined([unsettled, "\0"])
+  ])
   if m.shared == "" or is_said(line, CommandLine.opt_cache_at.name) { return told }
   return m.room.joined([told, "--cache-at\0", m.shared, "\0"])
 }

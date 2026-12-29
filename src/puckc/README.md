@@ -621,8 +621,12 @@ into and which, and how long each part of `run` took. `--cache-verify` takes not
 checks every file and `run` makes every plan and program again, and either holds that against what was kept. It ends with
 1 where that is something else: then a key leaves something out. So a `run` with it that follows edits asks this of each
 save. `--cache-fault` shows that the comparison works: it changes one byte of the first result
-that is compared, so the command has to say so and to end with 1, and it says too if there was none to change. What comes
-out never hangs on how many threads there are: `puckc seed` makes the compiler once on several cores and once on one.
+that is compared, so the command has to say so and to end with 1, and it says too if there was none to change.
+What `check` learns of one file can bring back others that it knew, so it may read more than once. Where that does not
+settle, which is a bug of `puckc`, it checks everything anew without the cache, tells what that finds, names the files that
+did not settle and ends with 1. `--cache-unsettled` brings that about: it doubts one file that is known behind each reading
+and keeps nothing of what it checked.
+What comes out never hangs on how many threads there are: `puckc seed` makes the compiler once on several cores and once on one.
 
 `puckc states` plays each world four times: as machine code, as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again (WebReader), and as code for every x86-64

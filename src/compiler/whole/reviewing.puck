@@ -144,7 +144,14 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   Verdicts.open(&m, &v, sources.used(), processor, true, asked.tries.effort)
   var code: u32 = 0
   var is_done = false
-  for _ in 0..most_readings {
+  var is_settled = true
+  var fell: [u8] = ""
+  for nth in 0..=most_readings {
+    if nth == most_readings {
+      is_settled = false
+      fell = fallen(&m, &v)
+      Verdicts.forget(&v)
+    }
     Verdicts.decide(&m, &v)
     if m.reports_cache { report(&m, &v) }
     let round = stack(Round())
@@ -171,8 +178,19 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
     break
   }
   if not is_done {
-    let first: [u8] = "puckc bug: `check` finds no state of the cache that lasts. `--cache-at` with an empty folder does without it"
-    code = Checkouts.refuse(first = first, second = "", third = "")
+    code = Checkouts.refuse(
+      first = "puckc bug: a reading without the cache leaves sources to check",
+      second = "",
+      third = "",
+    )
+  }
+  // It is told behind what the last reading found, and it is no success where that found nothing.
+  if not is_settled {
+    code = Checkouts.refuse(
+      first = "puckc bug: what the cache knows does not settle for ",
+      second = fell,
+      third = ". So everything was checked anew without it, and what is told above comes from that. Report with these sources",
+    )
   }
   if v.faults != 0 { code = wrong }
   Verdicts.close(&m, &v)
@@ -180,8 +198,21 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
 }
 
 // What a source learns can bring back others that were known ([Verdicts.still_hold]). Those are checked in the second
-// reading, and by then all is known that could bring back more.
+// reading, and by then all is known that could bring back more. Where that is wrong one more reading does without the
+// cache, so that who wrote the sources sees what is wrong with them.
 const most_readings: u32 = 3
+
+// The sources that were known and did not stay so in the last reading.
+positional fn fallen(m: &Shell.Shell, v: &Verdicts.Book) -> [u8] {
+  let named = stack(Lists.List([u8]))
+  for at in v.fell.used() {
+    if named.count == most_named { break }
+    m.room.push(&named, if named.count == 0 then "`" else ", `")
+    m.room.push(&named, (v.sources[at] else Assembling.Source()).path)
+    m.room.push(&named, "`")
+  }
+  return m.room.joined([m.room.joined(named.used()), if v.fell.count > most_named then " and others" else ""])
+}
 
 // What came of one reading: the exit code, the blocks that ran, those of them that have no run as machine code, and
 // those that nothing tried to their end.

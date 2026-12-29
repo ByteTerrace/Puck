@@ -105,6 +105,10 @@ export const opt_cache_fault: CommandLines.Option = CommandLines.Option(
   name = "--cache-fault",
   says = "Test verification by changing a cached word before comparison.",
 )
+export const opt_cache_unsettled: CommandLines.Option = CommandLines.Option(
+  name = "--cache-unsettled",
+  says = "Test how `check` ends where its cache never settles, by doubting a cached verdict and keeping none.",
+)
 export const opt_cache_read_only: CommandLines.Option = CommandLines.Option(
   name = "--cache-read-only",
   says = "Worker option. Read the cache without adding entries.",
@@ -702,7 +706,7 @@ export positional fn with_command(
 ) -> u32? {
   let shared = stack([
     opt_cores, opt_cache_at, opt_in, opt_within, opt_cache_report, opt_cache_verify, opt_cache_fault,
-    opt_cache_read_only, opt_memory, opt_guard, opt_hashes, opt_processor
+    opt_cache_unsettled, opt_cache_read_only, opt_memory, opt_guard, opt_hashes, opt_processor
   ])
   if name == verb_help {
     let command = stack(CommandLines.Command(
